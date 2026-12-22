@@ -2,7 +2,8 @@
 
 Nothing goes out before the grab and its items are written, so two grabs can never cover
 the same episode or movie, and a crash never loses one that was sent. A grab says it
-replaces a file through its origin ``upgrade``.
+replaces a file through its origin ``upgrade``; one that does so unasked must first be
+allowed by ``allowance``.
 
 When the download client gives no answer, or fails in a way it does not document, the grab
 is looked for in the client's queue and history before it is sent again: such an add may
@@ -20,6 +21,7 @@ looked for by its tracking id in the client, and failed as ours when the client 
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import sqlite3
 import threading
@@ -46,6 +48,7 @@ from mediaman.domain.engine.clients.base import (
     DownloadRefusedError,
 )
 from mediaman.domain.engine.decide.types import TitleContext, Unit, Verdict
+from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.grab.nzb_fetch import HostPacer, blocked_everywhere, fetch_first
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.indexers.status import IndexerStatusService
@@ -75,6 +78,10 @@ WAITING_LIMIT = timedelta(hours=1)
 class WaitingFull(EngineUnavailable):
     """Too many grabs wait for the download client: no other release can be taken now, so a
     caller walking a list of picks stops instead of trying the next."""
+
+
+class HeldBack(GrabRefused):
+    """The allowance does not let this upgrade be sent now."""
 
 
 class SendTo(Protocol):
@@ -151,6 +158,8 @@ class Grabber:
         #: Waiting grabs the client is known to hold, which only their state write is owed.
         self._in_client: set[int] = set()
         self._lock = threading.Lock()
+        #: Held from the look at whether an upgrade may be sent until its grab is written.
+        self._record_lock = threading.Lock()
         self._stopping = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -188,12 +197,17 @@ class Grabber:
         origin: str,
         replace_existing: bool = False,
         requested_by: int | None = None,
+        asked: bool = False,
+        only_way: bool = False,
     ) -> str:
         """Take the verdict's release for the title of *ctx* and return the grab's ref.
 
         *origin* is why it is taken: ``press``, ``rss``, ``backlog``, ``retry``, or
         ``upgrade`` (which needs *replace_existing*). With *replace_existing* it is stored
         as ``upgrade``, and a release whose rejections are all ``EXISTING_FILE`` is taken.
+        *asked* says a person asked for it, which ``press`` says by itself; unasked, one that
+        replaces files is refused (``HeldBack``) while the allowance holds it back.
+        *only_way* says nothing else brought what is missing of it.
         A grab the client could not take yet is returned too: it waits for the client.
         Raises ``Evicted``, ``GrabRefused``, ``ReleaseGone`` and ``EngineUnavailable``, the
         last as ``WaitingFull`` when too many grabs already wait for the client.
@@ -223,33 +237,44 @@ class Grabber:
         if full:
             raise WaitingFull(f"{candidate.name}: too many grabs wait for the download client")
 
-        priority = _priority(origin, replace_existing=replace_existing)
+        asked = asked or origin == "press"
+        priority = _priority(origin, replace_existing=replace_existing, asked=asked)
+        limited = replace_existing and not asked and any(s in ctx.standings for s in slots)
         tracking_id = uuid.uuid4().hex
         quality, revision = candidate.quality, candidate.revision
         try:
-            grab_id = state.begin_grab(
-                conn,
-                tracking_id=tracking_id,
-                kind=unit.kind,
-                title_id=unit.title_id,
-                release_title=candidate.name,
-                origin="upgrade" if replace_existing else origin,
-                now=self._now(),
-                episode_ids=candidate.episode_ids if unit.kind == "tv" else (),
-                movie_id=unit.title_id if unit.kind == "movie" else None,
-                guid=candidate.guid,
-                indexer_id=candidate.indexer_id,
-                size_bytes=candidate.size_bytes or None,
-                quality_source=quality.source.name.lower(),
-                quality_resolution=quality.resolution,
-                quality_modifier=quality.modifier.name.lower(),
-                quality_name=quality.name,
-                revision_version=revision.version,
-                revision_real=min(revision.real, 1),
-                priority=priority,
-                requested_by=requested_by,
-                client_id=target.client_id,
-            )
+            # Only these take turns: a person's grab never waits on a disk that hangs.
+            with self._record_lock if limited else contextlib.nullcontext():
+                if limited:
+                    why = allowance.held_back(
+                        conn, unit, slots, candidate.size_bytes, self._clock(), only_way=only_way
+                    )
+                    if why:
+                        raise HeldBack(f"{candidate.name}: {why}")
+                grab_id = state.begin_grab(
+                    conn,
+                    tracking_id=tracking_id,
+                    kind=unit.kind,
+                    title_id=unit.title_id,
+                    release_title=candidate.name,
+                    origin="upgrade" if replace_existing else origin,
+                    now=self._now(),
+                    episode_ids=candidate.episode_ids if unit.kind == "tv" else (),
+                    movie_id=unit.title_id if unit.kind == "movie" else None,
+                    guid=candidate.guid,
+                    indexer_id=candidate.indexer_id,
+                    size_bytes=candidate.size_bytes or None,
+                    quality_source=quality.source.name.lower(),
+                    quality_resolution=quality.resolution,
+                    quality_modifier=quality.modifier.name.lower(),
+                    quality_name=quality.name,
+                    revision_version=revision.version,
+                    revision_real=min(revision.real, 1),
+                    priority=priority,
+                    requested_by=requested_by,
+                    asked=int(asked),
+                    client_id=target.client_id,
+                )
         except state.GrabRefused as exc:
             raise GrabRefused(f"{candidate.name}: a download already covers it") from exc
 
@@ -460,9 +485,11 @@ class Grabber:
                 logger.exception("sending waiting grabs again failed")
 
 
-def _priority(origin: str, *, replace_existing: bool) -> int:
+def _priority(origin: str, *, replace_existing: bool, asked: bool) -> int:
     if origin == "press":
         return PRESS_PRIORITY
+    if replace_existing and not asked:
+        return LOW_PRIORITY  # a retry of it too: it waits as any other upgrade does
     if origin == "retry":
         return RETRY_PRIORITY
     if origin == "rss" and not replace_existing:

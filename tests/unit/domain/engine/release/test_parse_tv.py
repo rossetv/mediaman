@@ -110,9 +110,14 @@ def test_no_group_when_name_has_none():
         ("[Aurora] Moon Tide - 05v2 [1080p]", ("Moon Tide", (), (), (5,))),
         ("[Aurora] Moon Tide - 112 [720p]", ("Moon Tide", (), (), (112,))),
         ("[Aurora] Moon Tide - 05 ~ 06 [720p]", ("Moon Tide", (), (), (5, 6))),
-        ("[Aurora] Moon Tide (Season 2) - 05 [720p]", ("Moon Tide", (2,), (), (5,))),
+        ("[Aurora] Moon Tide (Season 2) - 05 [720p]", ("Moon Tide", (2,), (5,), (5,))),
         ("[Aurora] Moon Tide S02E05 [1080p]", ("Moon Tide", (2,), (5,), ())),
         ("[Aurora] Moon Tide Episode 07 [720p]", ("Moon Tide", (), (), (7,))),
+        # "Series" is a word for a season, but not in front of a number that ends the title
+        ("[Aurora] Moon Series 00 S1 [1080p]", ("Moon Series 00", (1,), (), ())),
+        # a number in the title is not the episode: the one before the tags is
+        ("[Aurora] Moon Tide - 100 Nights - 05 (1080p)", ("Moon Tide - 100 Nights", (), (), (5,))),
+        ("[Aurora] Moon Tide 100 Nights 05 [720p]", ("Moon Tide 100 Nights", (), (), (5,))),
     ],
 )
 def test_anime_bracket_shapes(name, expected):

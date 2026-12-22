@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from mediaman.domain.auth.password_hash import create_user
-from mediaman.domain.engine.config_store import add_client, update_client
+from mediaman.domain.engine.config_store import add_client, add_indexer, update_client
 from mediaman.domain.setup.progress import read_progress
 
 
@@ -80,3 +82,32 @@ def test_the_download_step_is_a_download_client_switched_on(conn):
     assert _states(conn)["apps"] == "todo"
     update_client(conn, "", client, enabled=True)
     assert _states(conn)["apps"] == "done"
+
+
+def test_what_downloading_lacks_is_listed_until_each_is_set_up(conn, secret_key, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    assert read_progress(conn)["missing"] == ["indexer", "client", "tmdb"]
+    add_indexer(conn, secret_key, name="A", base_url="http://indexer.test", api_key="k", now="now")
+    add_client(conn, secret_key, kind="nzbget", name="N", url="http://nzbget.test", password="p")
+    _save(conn, tmdb_read_token="t")
+    assert read_progress(conn)["missing"] == []
+
+
+def test_nothing_is_lacking_while_downloads_are_switched_off(conn, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
+    assert read_progress(conn)["missing"] == []
+
+
+@pytest.mark.parametrize(
+    "off", [{"enabled": False}, {"search_enabled": False, "rss_enabled": False}]
+)
+def test_an_indexer_that_is_never_asked_counts_as_switched_off(conn, secret_key, monkeypatch, off):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    add_indexer(
+        conn, secret_key, name="A", base_url="http://indexer.test", api_key="k", now="now", **off
+    )
+    add_client(
+        conn, secret_key, kind="nzbget", name="N", url="http://nzbget.test", password="p",
+        enabled=False,
+    )  # fmt: skip
+    assert read_progress(conn)["missing"] == ["indexer_off", "client_off", "tmdb"]

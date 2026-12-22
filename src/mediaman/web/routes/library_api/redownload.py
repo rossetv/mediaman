@@ -64,6 +64,9 @@ def api_media_redownload(
         via="web",
         secret_key=request.app.state.config.secret_key,
     )
+    told: dict[str, object] = {"setup": result.setup} if result.setup else {}
     if result.ok:
-        return JSONResponse({"ok": True, "message": result.message})
-    return respond_err(result.error or result.message, status=result.status, message=result.message)
+        return JSONResponse({"ok": True, "message": result.message, **told})
+    return respond_err(
+        result.error or result.message, status=result.status, message=result.message, **told
+    )

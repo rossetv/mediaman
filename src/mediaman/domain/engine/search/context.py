@@ -11,6 +11,7 @@ from mediaman.domain.engine.api import TitleKey, UnknownTitle
 from mediaman.domain.engine.decide.planner import aired_at
 from mediaman.domain.engine.decide.profiles import base_and_merged, file_standing
 from mediaman.domain.engine.decide.types import Candidate, Episode, TitleContext, Unit
+from mediaman.domain.engine.metadata.refresh import awaits_xem
 from mediaman.domain.engine.release.series_type import SeriesType
 from mediaman.domain.engine.release.upgrade import Standing
 
@@ -230,6 +231,11 @@ def _series(conn: sqlite3.Connection, unit: Unit, now: datetime) -> TitleContext
         base,
         tvdb_id=series["tvdb_id"],
         series_type=cast(SeriesType, series["series_type"]),
+        # The first season is numbered alike by the sources and by releases. A frozen series
+        # takes no new episode while XEM is silent, and its stored numbers need no XEM.
+        awaiting_xem=frozenset(e.id for e in episodes if e.scene_season is None and e.season != 1)
+        if series["numbering_source"] != "frozen" and awaits_xem(conn, unit.title_id)
+        else frozenset(),
         episodes=tuple(episodes),
         wanted=frozenset(wanted),
         evicted=frozenset(evicted),
