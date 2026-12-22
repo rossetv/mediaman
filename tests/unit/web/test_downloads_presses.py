@@ -819,6 +819,40 @@ def test_the_last_to_cancel_a_whole_show_ends_its_following(fake, client, conn, 
     assert not _followed(fake) and _still_looked_for(fake) == set()
 
 
+@pytest.mark.parametrize("by", ["the app", "an emailed link"])
+@pytest.mark.parametrize("wanted", [{1}, {1, 2}], ids=["some of it wanted", "all of it wanted"])
+@pytest.mark.parametrize("followed", [False, True])
+def test_a_cancelled_ask_for_all_of_a_tracked_show_ends_the_following_it_began_alone(
+    fake, client, conn, app_factory, secret_key, by, wanted, followed
+):
+    fake.add_title(SHOW, frozenset(wanted), follow=followed)
+    if by == "the app":
+        _add(conn, "sam", show=True)
+    else:
+        link = _link(conn, secret_key, "sam", show=True)
+        TestClient(app_factory(submit.router, conn=conn)).post(link)
+
+    _keys(_press(client("sam"), "tv-601", "forget"))
+
+    assert _still_looked_for(fake) == wanted
+    assert _followed(fake) is followed
+
+
+def test_a_following_begun_for_two_who_asked_for_the_whole_show_ends_with_the_last(
+    fake, client, conn
+):
+    fake.add_title(SHOW, frozenset({1}))
+    _add(conn, "sam", show=True)
+    _add(conn, "maya", show=True)
+
+    _keys(_press(client("sam"), "tv-601", "forget"))
+    assert _followed(fake) and _still_looked_for(fake) == {1, 2, 3}
+
+    _keys(_press(client("maya"), "tv-601", "forget"))
+    fake.add_episodes(SHOW.tmdb_id, 4, NEXT_SEASON)
+    assert _still_looked_for(fake) == {1}
+
+
 @pytest.mark.parametrize("noted", [True, False], ids=["an ask", "an ask from before"])
 def test_a_whole_show_goes_on_until_the_last_who_asked_for_all_of_it_cancels(
     fake, client, conn, noted

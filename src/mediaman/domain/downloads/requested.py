@@ -107,6 +107,11 @@ def _spared(season: int) -> int:
     return -(season + 2)
 
 
+def whole_but(spared: Iterable[int]) -> frozenset[int]:
+    """The claim on a whole show, the seasons it gets later too, but for those *spared*."""
+    return _WHOLE | {_spared(n) for n in spared}
+
+
 def _claims(claim: frozenset[int], season: int) -> bool:
     return _spared(season) not in claim if TO_COME in claim else season in claim
 

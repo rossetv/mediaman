@@ -526,6 +526,7 @@ def add_title(
         row, created = _create(conn, key, seasons, anime, now, sources, refresh_title)
     scope = _scope(conn, key, row, seasons, specials=seasons is not None)
     outcome = AddOutcome.ADDED if created else _outcome(conn, key, row, scope)
+    followed = not created and _is_followed(conn, key)
     if key.kind == "movie":
         wanted.want(conn, "movie", row["id"])
     else:
@@ -537,7 +538,17 @@ def add_title(
     title = reads.title_for(conn, key.kind, tmdb_id=key.tmdb_id)
     assert title is not None  # it was found or created above
     _press(press, _units(key, row, _unevicted(conn, key, row, scope)))
-    return Added(title, outcome)
+    return Added(title, outcome, _is_followed(conn, key) and not followed)
+
+
+def _is_followed(conn: sqlite3.Connection, key: TitleKey) -> bool:
+    """Whether the seasons the source adds later to a show are wanted."""
+    if key.kind == "movie":
+        return False
+    row = conn.execute(
+        "SELECT monitor_new FROM engine_series WHERE tmdb_id = ?", (key.tmdb_id,)
+    ).fetchone()
+    return row is not None and row["monitor_new"] != "none"
 
 
 def _outcome(

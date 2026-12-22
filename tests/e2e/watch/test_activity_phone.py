@@ -19,8 +19,12 @@ _ROWS = """(e) => { const r = document.createRange(); r.selectNodeContents(e);
 
 
 def _phone(browser: Any, app: WatchApp, width: int) -> Any:
+    # With motion the live graphs slide on without end, so the page is never at rest.
     context = browser.new_context(
-        viewport={"width": width, "height": 740}, is_mobile=True, has_touch=True
+        viewport={"width": width, "height": 740},
+        is_mobile=True,
+        has_touch=True,
+        reduced_motion="reduce",
     )
     context.add_cookies([{"name": "session_token", "value": app.token("amy"), "url": app.url}])
     return context.new_page()
