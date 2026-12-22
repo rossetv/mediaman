@@ -34,6 +34,7 @@ from plexapi.exceptions import NotFound
 from mediaman.domain.downloads import requested
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
+    STOPPED,
     UNWANTED,
     AlreadyImporting,
     DailyLimitUsed,
@@ -1109,7 +1110,11 @@ def _follow_engine(
                 if taken is not None:
                     swap = taken
                     continue
-            if end is not None and end.kind is EventKind.CANCELLED and end.reason == UNWANTED:
+            if (
+                end is not None
+                and end.kind is EventKind.CANCELLED
+                and end.reason in (UNWANTED, STOPPED)
+            ):
                 return _close_stopped(conn, swap)
             if end is not None or item is None:
                 said = _STOPPED if end is not None and end.kind is EventKind.CANCELLED else None

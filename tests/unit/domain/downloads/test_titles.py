@@ -184,6 +184,29 @@ def test_a_better_copy_that_needs_a_person_is_counted_by_the_chip(conn, people, 
     assert titles.glance(conn, KEY, "alex", admin=True)["chip"]["needs"] == 1
 
 
+def test_a_viewer_s_chip_asks_nothing_of_them_for_what_only_an_admin_can_fix(conn, people, fake):
+    STATES["needs_attention"][0](fake)
+    _ask(conn, "mia", FILM)
+
+    assert titles.glance(conn, KEY, "mia", admin=False)["chip"]["needs"] == 0
+
+
+def test_the_chip_follows_what_moves_though_another_episode_of_the_show_is_stuck(
+    conn, people, fake
+):
+    fake.add_title(SHOW, frozenset({1}))
+    releases = [_release(SHOW, f"E{n}", episodes=[EpisodeRef(1, n)]) for n in (1, 2)]
+    for release in releases:
+        fake.offer(release)
+    moving, stuck = (fake.grab(release) for release in releases)
+    fake.progress(moving, 1000, bytes_per_second=1)
+    fake.hold(stuck, "The download is password protected")
+
+    chip = titles.glance(conn, KEY, "alex", admin=True)["chip"]
+
+    assert chip == {"next": {"state": "downloading", "percent": 75, "minutes": 16}, "needs": 1}
+
+
 def test_what_a_person_played_is_looked_up_by_the_titles_listed(conn, people):
     seen: list[str] = []
     conn.set_trace_callback(seen.append)

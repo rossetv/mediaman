@@ -962,6 +962,33 @@ class TestPlayOnTheRow:
 
         assert [i["play"] for i in _body(aoife)["items"]] == [play]
 
+    def test_what_the_ready_shows_play_is_read_for_all_of_them_together(
+        self, aoife, conn, monkeypatch
+    ):
+        seen: list[str] = []
+        opened = asked_api.get_db
+
+        def traced():
+            # The route runs on a thread of its own, with its own connection.
+            found = opened()
+            found.set_trace_callback(seen.append)
+            return found
+
+        monkeypatch.setattr(asked_api, "get_db", traced)
+
+        def reads(numbers: range) -> int:
+            for n in numbers:
+                _season(conn, f"s{n}", f"show{n}", 1, f"Shore {n}", 7700 + n)
+                _ask(conn, f"Shore {n}", tvdb_id=7700 + n)
+            catalog.clear_library_index()
+            seen.clear()
+            items = _body(aoife)["items"]
+            assert [i["play"] is not None for i in items] == [True] * numbers.stop
+            tables = ("episode_keys", "watch_progress", "pruned_progress", "MAX(tmdb_id)")
+            return sum(any(t in sql for t in tables) for sql in seen)
+
+        assert 0 < reads(range(1)) == reads(range(1, 6))
+
     def test_a_ready_film_plays_itself_and_a_show_with_no_episode_listed_nothing(self, aoife, conn):
         _film(conn, "101", "Glass House", 11)
         _season(conn, "s1", "show", 1, "Far Shore", 7700, episodes=())

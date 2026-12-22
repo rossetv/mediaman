@@ -853,8 +853,10 @@ def cancel_request(conn: sqlite3.Connection, row: Row, user: str) -> None:
         )
     ):
         raise JobError("gone", _NOT_LISTED)
-    if row.item["state"] in ("almost_ready", "ready"):
+    if row.item["state"] == "ready":
         raise JobError("changed", "It’s already here.")
+    if row.item["state"] == "almost_ready":
+        raise JobError("changed", "It’s almost ready, so it can no longer be cancelled.")
     engine = _engine()
     try:
         title = engine.title_for(key.kind, tmdb_id=key.tmdb_id)

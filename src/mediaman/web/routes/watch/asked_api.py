@@ -43,16 +43,18 @@ from mediaman.web.repository import asked, seen_titles
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.seen_titles import TitleKey, person_marks
 from mediaman.web.repository.watch_progress import (
+    KeptProgress,
+    WatchProgress,
     get_progress,
-    kept_show_places,
-    show_progress,
+    kept_places_of,
+    progress_of_shows,
 )
 from mediaman.web.responses import respond_err, respond_ok
 from mediaman.web.routes.watch.card_marks import card_marks, scored, title_key
 from mediaman.web.routes.watch.catalog_api import _with_kept, held_fields
 from mediaman.web.routes.watch.pages import (
     _primary_episode,
-    held_show_tmdb_id,
+    held_show_tmdb_ids,
     movie_subtitle,
     play_href,
     poster_url,
@@ -177,18 +179,16 @@ class _Row:
             if not {item["key"], item["ref"]} & shown:
                 unique.append(item)
             shown |= {item["key"], item["ref"]}
-        for item in unique[:_LIMIT]:
-            if item["state"] == "ready":
-                item["play"] = self._play(item["held_ref"])
+        self._set_plays([i for i in unique[:_LIMIT] if i["state"] == "ready"])
         return unique
 
-    def _play(self, ref: str) -> str | None:
-        kind, _, key = ref.partition("-")
-        if kind == "movie":
-            return play_href(key, resume=True)
-        show = self.held.shows[key]
-        counted = self.held.seen_shows.get(key)
-        return _show_play(self.conn, self.username, self.libraries, show, counted)
+    def _set_plays(self, ready: Sequence[dict[str, Any]]) -> None:
+        """Say where each ready card's poster's ``play`` goes."""
+        refs = [item["held_ref"].partition("-") for item in ready]
+        shows = [self.held.shows[key] for kind, _, key in refs if kind != "movie"]
+        plays = _show_plays(self.conn, self.username, self.libraries, shows, self.held.seen_shows)
+        for item, (kind, _, key) in zip(ready, refs, strict=True):
+            item["play"] = play_href(key, resume=True) if kind == "movie" else plays[key]
 
     def _with_ids(self, request: asked.Request) -> asked.Request:
         """*request* with the TMDB id of its TVDB one, where it lacks it."""
@@ -442,18 +442,43 @@ class _Row:
         }
 
 
-def _show_play(
+def _show_plays(
     conn: sqlite3.Connection,
     username: str,
     libraries: list[str],
+    shows: Sequence[lib.LibraryShow],
+    counted: Mapping[str, lib.ShowSeen],
+) -> dict[str, str | None]:
+    """By show key, where the main button of each show's title page goes, chosen by the page's
+    own rule from the episodes the last scan lists, so that the row asks Plex nothing; None
+    with none. Each thing is read for all the shows at once."""
+    if not shows:
+        return {}
+    keys = [show.key for show in shows]
+    listed_of = asked.listed_episodes(conn, keys)
+    progress_of = progress_of_shows(conn, username, keys)
+    covered = seen_titles.covered_seasons(conn, username, libraries)
+    tmdb_ids = held_show_tmdb_ids(conn, shows)
+    kept_of = kept_places_of(conn, username, [(s.tvdb_id, tmdb_ids[s.key]) for s in shows])
+    found: dict[str, str | None] = {}
+    for show, kept in zip(shows, kept_of, strict=True):
+        progress = seen_titles.with_covered(
+            conn, username, libraries, show.key, progress_of[show.key], covered
+        )
+        found[show.key] = _show_play(listed_of[show.key], progress, kept, show, counted)
+    return found
+
+
+def _show_play(
+    listed_keys: Sequence[tuple[int, int, str]],
+    progress: dict[str, WatchProgress],
+    kept: Mapping[tuple[int, int], KeptProgress],
     show: lib.LibraryShow,
-    counted: lib.ShowSeen | None,
+    counted: Mapping[str, lib.ShowSeen],
 ) -> str | None:
-    """Where the main button of the show's title page goes, chosen by the page's own rule from
-    the episodes the last scan lists, so that the row asks Plex nothing; None with none."""
     placed: dict[str, SimpleNamespace] = {}
     episodes: dict[str, list[PlexEpisode]] = {}
-    for season, number, key in asked.listed_episodes(conn, show.key):
+    for season, number, key in listed_keys:
         placed[key] = SimpleNamespace(parent_index=season, index=number)
         if season > 0:
             episode = PlexEpisode(key, number, "", 0, None, season_index=season)
@@ -464,10 +489,6 @@ def _show_play(
             raise PlexItemNotFound(rating_key)
         return placed[rating_key]
 
-    progress = seen_titles.with_covered(
-        conn, username, libraries, show.key, show_progress(conn, username, show.key)
-    )
-    kept = kept_show_places(conn, username, show.tvdb_id, held_show_tmdb_id(conn, show))
     for season_key, listed in episodes.items():
         _with_kept(progress, kept, listed, int(season_key), show.key)
     seasons = [
@@ -481,7 +502,7 @@ def _show_play(
         progress,
         episodes.__getitem__,
         "",
-        counted,
+        counted.get(show.key),
     )
     return primary["href"] if primary else None
 

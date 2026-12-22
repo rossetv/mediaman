@@ -577,7 +577,9 @@ def add_title(
         raise
     if limited and not result.ok:
         _release_download(user, tmdb_id, kind, token)
-    if result.ok or (ask_held and result.status == 409):
+    there = not result.ok and result.outcome == "already_there"
+    again = there and requested.took_back(conn, user, kind, tmdb_id) is not None
+    if result.ok or again or (ask_held and result.status == 409):
         try:
             requested.record_ask(
                 conn,
@@ -589,7 +591,7 @@ def add_title(
                 started=result.started,
                 seasons=result.started_seasons,
             )
-            if result.status == 409:
+            if again:
                 _mail_again(conn, kind, tmdb_id, title, user, notify_email)
         except (sqlite3.Error, EngineError):
             logger.exception("Who asked for '%s' could not be recorded", title)
@@ -607,8 +609,6 @@ def _mail_again(
 ) -> None:
     """Owe *user* a mail of a title on its way that they took back and now ask for again: it is
     what lists it for them, as their first one was closed."""
-    if not requested.took_back(conn, user, kind, tmdb_id):
-        return
     key = TitleKey(kind, tmdb_id)
     engine = current.engine()
     state = engine.states([key]).get(key)

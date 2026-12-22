@@ -262,8 +262,11 @@ def manage_wanted(ref: str, body: _Wanted, admin: str = Depends(get_current_admi
     except EngineUnavailable as exc:
         return respond_err("engine_unavailable", status=503, message=str(exc))
     if body.wanted:
-        of = None if body.season is None else frozenset({body.season})
-        requested.disclaim(conn, title.key.kind, title.key.tmdb_id, of)
+        named = None if body.season is None else frozenset({body.season})
+        found = engine.states([title.key]).get(title.key)
+        # Specials are no part of a show asked for whole.
+        every = frozenset(s.number for s in found.seasons if s.number) if found else frozenset()
+        requested.disclaim(conn, title.key.kind, title.key.tmdb_id, named, of=every)
     return _answer(conn, engine, title)
 
 

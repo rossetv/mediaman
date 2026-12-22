@@ -522,6 +522,12 @@ def remember_shown(
         _rows.pop(gone, None)
 
 
+def forget_card(username: str, key: str) -> None:
+    """Drop the card *key* from what is remembered of the person's row."""
+    if username in _rows:
+        _rows[username] = tuple(k for k in _rows[username] if k != key)
+
+
 def row_keys(username: str) -> tuple[str, ...]:
     """The keys of the cards of *username*'s row as last loaded, in its order."""
     return _rows.get(username, ())
@@ -571,17 +577,23 @@ def _in_library(conn: sqlite3.Connection, request: Request) -> bool:
     return row is not None
 
 
-def listed_episodes(conn: sqlite3.Connection, show_key: str) -> list[tuple[int, int, str]]:
-    """The season, number and rating key of each episode the last scan lists of a show."""
+def listed_episodes(
+    conn: sqlite3.Connection, show_keys: Collection[str]
+) -> dict[str, list[tuple[int, int, str]]]:
+    """By show, the season, number and rating key of each episode the last scan lists of it."""
     rows = conn.execute(
-        "SELECT mi.season_number AS season, json_extract(e.value, '$.number') AS number,"
-        " json_extract(e.value, '$.key') AS key"
+        "SELECT mi.show_rating_key AS show, mi.season_number AS season,"
+        " json_extract(e.value, '$.number') AS number, json_extract(e.value, '$.key') AS key"
         " FROM media_items mi, json_each(mi.episode_keys) e"
-        " WHERE mi.show_rating_key = ? AND mi.season_number IS NOT NULL"
-        " AND number IS NOT NULL AND key IS NOT NULL ORDER BY season, number",
-        (show_key,),
+        " WHERE mi.show_rating_key IN (SELECT value FROM json_each(?))"
+        " AND mi.season_number IS NOT NULL AND number IS NOT NULL AND key IS NOT NULL"
+        " ORDER BY season, number",
+        (json.dumps(list(show_keys)),),
     )
-    return [(r["season"], r["number"], str(r["key"])) for r in rows]
+    found: dict[str, list[tuple[int, int, str]]] = {key: [] for key in show_keys}
+    for r in rows:
+        found[r["show"]].append((r["season"], r["number"], str(r["key"])))
+    return found
 
 
 def has_any(

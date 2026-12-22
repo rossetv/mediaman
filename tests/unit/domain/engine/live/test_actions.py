@@ -731,3 +731,23 @@ def test_a_kept_download_the_client_lists_no_more_has_gone_only_with_its_folder(
     removed = actions.remove_kept(conn, "on", "t1", now=NOW, client=client, mapper=MAPPER)
 
     assert removed is gone and video.exists() is folder_left
+
+
+def test_a_dropped_download_that_brings_something_missing_is_not_blocklisted(conn, film):
+    _grab(conn, "movie", film, "t1", origin="upgrade")
+
+    actions.retry(conn, "on", "t1", now=NOW, client=None, mapper=MAPPER, next_release=None)
+
+    assert not state.is_blocklisted(conn, "movie", "Rel.1", guid="g-t1")
+
+
+def test_wanting_a_title_again_lifts_what_a_stop_blocklisted_and_nothing_else(conn, film, press):
+    store.add_movie_file(conn, film, "f.mkv", STAMP)
+    _grab(conn, "movie", film, "t1", origin="upgrade")
+    actions.retry(conn, "on", "t1", now=NOW, client=None, mapper=MAPPER, next_release=None)
+    state.add_blocklist(conn, "movie", film, "Bad.1", STAMP, guid="g-bad", reason="it failed")
+
+    actions.set_wanted(conn, "on", FILM, True, now=NOW, press=press, client=None, mapper=MAPPER)
+
+    assert not state.is_blocklisted(conn, "movie", "Rel.1", guid="g-t1")
+    assert state.is_blocklisted(conn, "movie", "Bad.1", guid="g-bad")

@@ -20,6 +20,7 @@ from mediaman.domain.engine.api import (
     CLIENT_PAUSED,
     EVENTS_KEPT,
     INDEXER_DOWN,
+    STOPPED,
     UNWANTED,
     Added,
     AddOutcome,
@@ -335,6 +336,8 @@ class FakeEngine:
         else:
             outcome = AddOutcome.ALREADY_TRACKED
         tracked.wanted |= units - tracked.evicted
+        if outcome is not AddOutcome.ALREADY_TRACKED:
+            self._unblock_stopped(key)
         self._clear_unwanted(tracked, units - tracked.evicted)
         if seasons is None and not tracked.evict_new:
             tracked.follow = True
@@ -358,6 +361,7 @@ class FakeEngine:
             for unit in units:
                 self._failures.pop((key, unit), None)
                 tracked.searches.pop(unit, None)
+            self._unblock_stopped(key)
             self._ask(key)
         else:
             tracked.wanted -= units
@@ -590,12 +594,13 @@ class FakeEngine:
         grab = self._stoppable(ref)
         del self._grabs[ref]
         key = grab.release.key
-        self._block_release(
-            grab.release, "tried another release" if fetch_next else "stopped by request"
-        )
-        self._emit(EventKind.CANCELLED, grab, reason="tried again with another release")
         if not fetch_next:
+            if all(slot in self._titles[key].files for slot in grab.slots):
+                self._block_release(grab.release, STOPPED)
+            self._emit(EventKind.CANCELLED, grab, reason=STOPPED)
             return None
+        self._block_release(grab.release, "tried another release")
+        self._emit(EventKind.CANCELLED, grab, reason="tried again with another release")
         if grab.replace_existing:
             started = [
                 self._start(r, replace_existing=True, asked=True) for r in self._replacements(grab)
@@ -719,6 +724,7 @@ class FakeEngine:
             tracked.wanted.add(season)
             tracked.unwanted |= {e for e in known if e.season == season}
         tracked.unwanted -= episodes
+        self._unblock_stopped(key)
         self._ask(key)
 
     def blocklist(self, key: TitleKey) -> tuple[BlockedRelease, ...]:
@@ -758,6 +764,13 @@ class FakeEngine:
 
     def _clear_unwanted(self, tracked: _Tracked, units: Collection[Unit]) -> None:
         tracked.unwanted = {e for e in tracked.unwanted if e.season not in units}
+
+    def _unblock_stopped(self, key: TitleKey) -> None:
+        self._blocklist = {
+            i: entry
+            for i, entry in self._blocklist.items()
+            if (entry[0].key, entry[0].reason) != (key, STOPPED)
+        }
 
     def _block_release(self, release: Release, reason: str) -> None:
         if self._blocked(release):

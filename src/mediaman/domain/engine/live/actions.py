@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING
 
 from mediaman.domain.engine import config_store, failures, state
 from mediaman.domain.engine.api import (
+    STOPPED,
     UNWANTED,
     Added,
     AddOutcome,
@@ -67,8 +68,6 @@ NextRelease = Callable[[Unit, frozenset[int]], object]
 _TABLE: dict[Kind, str] = {"tv": "engine_series", "movie": "engine_movies"}
 _STORE_KIND: dict[Kind, str] = {"tv": "series", "movie": "movie"}
 _FINISHED = ("imported", "failed", "cancelled")
-#: Why a download ended that was dropped with nothing fetched in its place.
-STOPPED = "stopped by request"
 _UNSAFE_IN_NAME = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 
 
@@ -315,6 +314,9 @@ def retry(
     # Not TRIED_ANOTHER where nothing follows: that says a person waits for another copy.
     said = state.TRIED_ANOTHER if next_release else STOPPED
     reason = held_as if held_as in failures.PROVED_BAD else said
+    # What a drop with no next brings of what is missing may be the only copy of it.
+    if not next_release and held_as not in failures.PROVED_BAD and _brings_missing(conn, row["id"]):
+        entries = []
     # Blocklisted first, so a stop from here on cannot leave the release free to be taken again.
     added = []
     for entry in entries:
@@ -366,6 +368,20 @@ def retry(
             _search_again(conn, unit, stamp)
         fetched = fetched or _active_ref(conn, unit)
     return fetched
+
+
+def _brings_missing(conn: sqlite3.Connection, grab_id: int) -> bool:
+    """Whether the download is for anything that has no file."""
+    return (
+        conn.execute(
+            "SELECT 1 FROM engine_grab_items i"
+            " LEFT JOIN engine_episodes e ON e.id = i.episode_id"
+            " LEFT JOIN engine_movies m ON m.id = i.movie_id"
+            " WHERE i.grab_id = ? AND COALESCE(e.file_id, m.file_id) IS NULL LIMIT 1",
+            (grab_id,),
+        ).fetchone()
+        is not None
+    )
 
 
 def _search_again(conn: sqlite3.Connection, unit: Unit, now: str) -> None:
@@ -425,6 +441,7 @@ def set_wanted(
             wanted.redownload(conn, "movie", row["id"], now=stamp)
         else:
             wanted.redownload_series(conn, row["id"], seasons, stamp)
+        state.unblock_reason(conn, key.kind, row["id"], STOPPED)
         _press(press, _units(key, row, scope))
         return
     _scope(conn, key, row, seasons, specials=True)
@@ -461,6 +478,7 @@ def set_episodes_wanted(
     except wanted.SeasonEvicted as exc:
         raise Evicted(str(exc)) from None
     if wanted_now:
+        state.unblock_reason(conn, key.kind, row["id"], STOPPED)
         _press(press, _units(key, row, {e.season for e in episodes}))
         return
     stamp = now.isoformat()
@@ -493,6 +511,8 @@ def add_title(
         wanted.want(conn, "movie", row["id"])
     else:
         wanted.want(conn, "series", row["id"], scope, follow=seasons is None)
+    if outcome is not AddOutcome.ALREADY_TRACKED:
+        state.unblock_reason(conn, key.kind, row["id"], STOPPED)
     title = reads.title_for(conn, key.kind, tmdb_id=key.tmdb_id)
     assert title is not None  # it was found or created above
     _press(press, _units(key, row, _unevicted(conn, key, row, scope)))

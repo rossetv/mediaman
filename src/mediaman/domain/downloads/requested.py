@@ -120,10 +120,16 @@ def _record(
 
 
 def disclaim(
-    conn: sqlite3.Connection, media_type: str, tmdb_id: int, seasons: frozenset[int] | None = None
+    conn: sqlite3.Connection,
+    media_type: str,
+    tmdb_id: int,
+    seasons: frozenset[int] | None = None,
+    *,
+    of: frozenset[int] = frozenset(),
 ) -> None:
     """An admin wants the title, or these *seasons* of it, for themselves: no open request
-    stops it when it is taken back."""
+    stops that when it is taken back. *of* is every season of the show, for a claim on all of
+    it, which then keeps the others."""
     with write_transaction(conn):
         rows = conn.execute(
             "SELECT id, started, started_seasons FROM user_download_requests"
@@ -132,8 +138,7 @@ def disclaim(
         ).fetchall()
         for row_id, started, held in rows:
             claim = _claim(started, held)
-            # Of a whole title's claim, which seasons are left is not known: all of it goes.
-            left = frozenset() if seasons is None or claim is None else claim - seasons
+            left = frozenset() if seasons is None else (of if claim is None else claim) - seasons
             _set_claim(conn, row_id, left)
 
 
@@ -178,6 +183,7 @@ def forget(
             claim = _join(claim, _claim(*row))
         conn.execute(f"DELETE{theirs}", (user[0], *title))
         asked.close_notices(conn, username, media_type, tmdb_id, tvdb_id, now)
+        asked.forget_card(username, f"{media_type}-{tmdb_id}")
         conn.execute(
             "INSERT INTO cancelled_requests (user_id, media_type, tmdb_id, cancelled_at)"
             " VALUES (?, ?, ?, ?) ON CONFLICT (user_id, media_type, tmdb_id)"

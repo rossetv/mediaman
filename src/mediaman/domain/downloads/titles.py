@@ -1115,7 +1115,11 @@ def glance(
         key=lambda i: place.get(i["key"], len(place)),
     )
     way = [i for i in listed if i["group"] == "way"]
-    moving = [i for i in way if i["state"] in ("downloading", "almost_ready")]
+    # A stuck part puts a title under Needs you while the rest of it still moves. A better copy
+    # is nothing anybody waits for.
+    moving = [
+        i for i in listed if i["group"] != "back" and i["state"] in ("downloading", "almost_ready")
+    ]
     first = min(
         moving,
         key=lambda i: (i["minutes"] is None, i["minutes"] or 0, -(i["percent"] or 0)),
@@ -1125,7 +1129,7 @@ def glance(
         "chip": {
             "next": first and {k: first[k] for k in ("state", "percent", "minutes")},
             # A better copy that needs a person keeps its place in the background.
-            "needs": sum(i["group"] == "needs" or "stuck" in i for i in listed),
+            "needs": sum(i["group"] == "needs" or "stuck" in i for i in listed) if admin else 0,
         },
         "own": [
             {

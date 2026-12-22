@@ -287,6 +287,34 @@ def test_stop_of_a_show_with_a_copy_on_its_way_stops_only_what_is_not_here(fake,
     ]
 
 
+def test_stop_of_a_pack_that_also_brings_what_is_missing_refuses_no_release(fake, admin):
+    _here(fake, 1)
+    pack = _release(SHOW, "pack", EpisodeRef(1, 1), EpisodeRef(1, 2))
+    fake.offer(pack)
+    fake.grab(pack, replace_existing=True)
+
+    _keys(_press(admin, "tv-601", "stop", seasons=[1]))
+
+    assert fake.queue() == ()
+    assert fake.blocklist(SHOW) == ()
+
+
+def test_a_copy_of_a_film_stopped_is_offered_again_once_the_film_is_wanted_again(
+    fake, admin, conn, app_factory
+):
+    fake.add_title(FILM)
+    fake.finish(_downloading(fake, _release(FILM, "one")))
+    release = _release(FILM, "two")
+    fake.offer(release)
+    fake.grab(release, replace_existing=True)
+    _keys(_press(admin, "movie-501", "stop"))
+    assert [b.release_name for b in fake.blocklist(FILM)] == ["two"]
+
+    _want(app_factory, conn, "movie")
+
+    assert fake.blocklist(FILM) == ()
+
+
 def test_stop_of_another_copy_of_a_film_keeps_the_film_wanted(fake, admin):
     fake.add_title(FILM)
     fake.finish(_downloading(fake, _release(FILM, "one")))
@@ -584,6 +612,37 @@ def test_a_cancelled_season_of_a_followed_show_stops_and_the_household_s_goes_on
 
     assert _seasons_wanted(fake) == {1}
     assert _seasons_still_to_come(fake) == {1}
+
+
+def test_a_cancel_while_it_unpacks_says_it_is_almost_ready(fake, client, conn):
+    _add(conn, "sam")
+    fake.unpacking(_downloading(fake, _release(FILM, "one")))
+
+    reply = _press(client("sam"), "movie-501", "forget")
+
+    assert _refused(reply) == (409, "changed")
+    assert "almost ready" in reply.json()["message"]
+
+
+def test_an_admin_s_want_of_one_season_takes_over_that_season_alone(
+    fake, client, conn, app_factory
+):
+    _add(conn, "sam", show=True)
+    _want(app_factory, conn, "show", season=1)
+
+    _keys(_press(client("sam"), "tv-601", "forget"))
+
+    assert _seasons_wanted(fake) == {1}
+
+
+def test_a_cancelled_title_leaves_the_remembered_home_row_at_once(fake, client, conn):
+    _add(conn, "sam")
+    reader = client("sam")
+    asked.remember_shown(conn, "sam", [], {}, ["movie-501", "movie-7"])
+
+    _keys(_press(reader, "movie-501", "forget"))
+
+    assert asked.row_keys("sam") == ("movie-7",)
 
 
 def test_a_season_two_people_asked_for_stops_only_when_both_have_cancelled(fake, client, conn):

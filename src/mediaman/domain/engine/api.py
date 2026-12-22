@@ -54,6 +54,9 @@ NO_ROOM = "The library disk is full"
 #: The reason of a ``CANCELLED`` event of a download stopped as its title, or what it was for of
 #: it, is no longer wanted.
 UNWANTED = "no longer wanted"
+#: The same of a download a person dropped with nothing fetched in its place; also why a release
+#: so dropped is blocklisted, until a person wants the title again.
+STOPPED = "stopped by request"
 #: The problem ``health`` names while the whole download client is paused.
 CLIENT_PAUSED = (
     "The download client is paused, so nothing downloads. Resume downloads in the download client."
