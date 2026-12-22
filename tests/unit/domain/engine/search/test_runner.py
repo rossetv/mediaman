@@ -420,6 +420,25 @@ def test_at_most_two_pressed_searches_run_at_once(world, monkeypatch):
     assert (len(done), most[0]) == (5, 2)
 
 
+def test_a_press_while_an_automatic_search_runs_makes_what_it_takes_the_persons(
+    world, monkeypatch
+):
+    # The press's own search is left waiting: what the running one takes is what is looked at.
+    monkeypatch.setattr(runner_module, "JOB_WORKERS", 0)
+
+    def press() -> None:
+        if len(grabber.calls) == 1:
+            runner.press(Unit("tv", world.series, 1))
+
+    grabber = _Grabber(each=press)
+    runner = world.runner(world.slots(_Indexer(E01, E02)), grabber, **FAST)
+
+    world.queue("backlog")
+    assert runner.run_next() == "grabbed"
+
+    assert grabber.asked == [False, True]
+
+
 def test_a_press_starts_no_grab_once_its_grab_budget_is_spent(world, monkeypatch):
     # No worker starts the rest of the press beside what is claimed here.
     monkeypatch.setattr(runner_module, "JOB_WORKERS", 0)

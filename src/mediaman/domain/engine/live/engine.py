@@ -67,8 +67,9 @@ PAUSE_KEPT_S = 5.0
 #: How long the client's folders are kept, and how long it is not asked again after no answer.
 FOLDERS_KEPT_S = 300.0
 NO_FOLDERS_KEPT_S = 60.0
-#: The outcomes of a search that looked: one that could not is made again at the next press.
-_LOOKED = ("grabbed", "none_found", "grab_failed")
+#: The outcomes of a search that looked and took nothing. One that could not look is made
+#: again at the next press, as is one whose download is gone: cancelled, say.
+_LOOKED = ("none_found", "grab_failed")
 
 _ACTIVE = tuple(sorted(GRAB_STATES - {"imported", "failed", "cancelled"}))
 _TITLES = {"movie": "engine_movies", "tv": "engine_series"}
@@ -596,12 +597,12 @@ class LiveEngine:
 
 
 def _search_stands(conn: sqlite3.Connection, unit: Unit, now: datetime) -> bool:
-    """Whether a person's search of the unit waits, one runs, or a person's has just looked."""
+    """Whether a person's search of the unit waits or runs, or has just looked."""
     row = conn.execute(
         "SELECT 1 FROM engine_search_jobs WHERE kind = ? AND title_id = ?"
         " AND (season_number IS ? OR season_number IS NULL)"
-        " AND ((finished_at IS NULL AND (reason = 'press' OR started_at IS NOT NULL))"
-        " OR (reason = 'press' AND finished_at > ? AND outcome IN (?, ?, ?)))",
+        " AND reason = 'press' AND (finished_at IS NULL"
+        " OR (finished_at > ? AND outcome IN (?, ?)))",
         (
             unit.kind,
             unit.title_id,

@@ -173,6 +173,9 @@ class SearchRunner:
         self._kept_first: set[int] = set()
         self._first: dict[int, Callable[[sqlite3.Connection], None]] = {}
         self._replacing_jobs: dict[int, frozenset[int]] = {}
+        #: The units pressed for that a search has yet to finish: what one already running takes
+        #: for them is the person's too.
+        self._pressed: set[Unit] = set()
         self._asked_lock = threading.Lock()
         #: What recent searches found, by title, oldest title first, for ``retry_next``.
         self._kept: OrderedDict[tuple[str, int], list[tuple[datetime, list[SearchHit]]]] = (
@@ -205,6 +208,7 @@ class SearchRunner:
     def press(self, unit: Unit, *, requested_by: int | None = None) -> int:
         """Queue a search a person asked for, start that search at once and return its job id;
         a search left waiting from before does not go ahead of it."""
+        self._pressed.add(unit)
         job_id = search_state.enqueue(
             self._connect(), unit, "press", self._clock().isoformat(), requested_by=requested_by
         )
@@ -272,6 +276,7 @@ class SearchRunner:
             logger.exception("search %s failed", job["id"])
         finally:
             state.finish_search_job(conn, job["id"], outcome, self._clock().isoformat())
+            self._pressed.discard(Unit(job["kind"], job["title_id"], job["season_number"]))
         return outcome
 
     def _run(self, conn: sqlite3.Connection, job: sqlite3.Row, now: datetime) -> str:
@@ -424,7 +429,8 @@ class SearchRunner:
                 ):
                     waiting.append(pick)
                     continue
-                theirs = asked and (missing or not chosen.isdisjoint(slots))
+                person = asked or ctx.unit in self._pressed  # pressed while this search ran
+                theirs = person and (missing or not chosen.isdisjoint(slots))
                 try:
                     self._grabber.grab(
                         Verdict(pick),
