@@ -124,7 +124,7 @@ def check(request: Request, body: _Check, admin: str = Depends(get_current_admin
     shaped as those of ``problems``, of each of them that does not work, whatever its level and
     whether or not it is switched on.
     """
-    refused = throttled(SETTINGS_TEST_LIMITER, admin, "Too many checks. Wait a minute.")
+    refused = throttled(SETTINGS_TEST_LIMITER, admin, "Too many checks.")
     if refused is not None:
         return refused
     from mediaman.domain.engine import health_check

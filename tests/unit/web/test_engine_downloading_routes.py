@@ -606,7 +606,9 @@ def test_many_indexers_cost_one_try_of_the_limit(api, working, conn, secret_key)
     assert len(_check(api)["checked"]) == 13
     for _ in range(9):
         _check(api, what="nzbget")
-    assert api.post("/api/engine/downloading/check", json={"what": "all"}).status_code == 429
+    over = api.post("/api/engine/downloading/check", json={"what": "all"})
+    assert over.status_code == 429
+    assert over.json()["message"].startswith("Too many checks. Try again in ")
 
 
 @pytest.mark.parametrize(
