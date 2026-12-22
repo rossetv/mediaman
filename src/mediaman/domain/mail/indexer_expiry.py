@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from urllib.parse import quote
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from mediaman.domain.engine.config_store import EXPIRY_MARKS
+from mediaman.domain.engine.config_store import EXPIRY_MARKS, EXPIRY_SENT_PREFIX
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.mail.choices import admin_addresses
 from mediaman.domain.mail.email_change import mail_template, send_logged
@@ -37,7 +37,7 @@ def _when(days: int) -> str:
 
 
 def _sent_key(to: str, indexer_id: int, expires_on: str) -> str:
-    return f"expiry_sent:{indexer_id}:{expires_on}:{to}"
+    return f"{EXPIRY_SENT_PREFIX}{indexer_id}:{expires_on}:{to}"
 
 
 def _had(conn: sqlite3.Connection, to: str, indexer_id: int, expires_on: str, mark: int) -> bool:
@@ -47,6 +47,19 @@ def _had(conn: sqlite3.Connection, to: str, indexer_id: int, expires_on: str, ma
         "SELECT value FROM engine_meta WHERE key = ?", (_sent_key(to, indexer_id, expires_on),)
     ).fetchone()
     return row is not None and int(row[0]) <= mark
+
+
+def _drop_old_records(conn: sqlite3.Connection, today: date) -> None:
+    """Forget who was mailed about a date more than a year past: it is never mailed again, and
+    the record holds an address."""
+    # The date follows the colon after the indexer id.
+    start = len(EXPIRY_SENT_PREFIX) + 1
+    with conn:
+        conn.execute(
+            "DELETE FROM engine_meta WHERE key LIKE ?"
+            " AND substr(key, ? + instr(substr(key, ?), ':'), 10) < ?",
+            (f"{EXPIRY_SENT_PREFIX}%", start, start, (today - timedelta(days=365)).isoformat()),
+        )
 
 
 def mail_expiring_indexers(
@@ -59,6 +72,7 @@ def mail_expiring_indexers(
     if engine_mode() == "off":
         return 0
     today = today or local_today(conn)
+    _drop_old_records(conn, today)
     due = []
     for row in conn.execute(
         "SELECT id, name, expires_on, expiry_notice FROM engine_indexers"

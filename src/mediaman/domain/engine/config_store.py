@@ -27,6 +27,8 @@ MONITOR_NEW = frozenset({"all", "future", "none"})
 CLIENT_KINDS = frozenset({"nzbget"})
 #: The days before an indexer expires on which admins are mailed.
 EXPIRY_MARKS = (30, 14, 7)
+#: ``engine_meta`` keys of the expiry notices sent: prefix, indexer id, date, address.
+EXPIRY_SENT_PREFIX = "expiry_sent:"
 
 # rank(quality_name) -> its place on the quality ladder, or None for a name not on it.
 Rank = Callable[[str], int | None]
@@ -348,6 +350,9 @@ def _shape_indexer(
 def delete_indexer(conn: sqlite3.Connection, indexer_id: int) -> None:
     with write_transaction(conn):
         conn.execute("DELETE FROM engine_indexers WHERE id = ?", (indexer_id,))
+        conn.execute(
+            "DELETE FROM engine_meta WHERE key LIKE ?", (f"{EXPIRY_SENT_PREFIX}{indexer_id}:%",)
+        )
 
 
 def set_indexer_expiry(

@@ -222,6 +222,22 @@ def test_a_date_changed_while_the_mail_goes_out_keeps_its_own_notices(conn, mail
     assert _check(conn, renewed - timedelta(days=30)) == 1
 
 
+def test_records_of_sent_notices_go_with_their_indexer_or_a_year_after_their_date(conn, mailer):
+    removed, kept = _indexer(conn, "First"), _indexer(conn, "Second")
+    _check(conn, _before(14))
+
+    def recorded() -> set[int]:
+        rows = conn.execute("SELECT key FROM engine_meta WHERE value = '14'")
+        return {int(row[0].split(":")[1]) for row in rows}
+
+    assert recorded() == {removed, kept}
+    config_store.delete_indexer(conn, removed)
+    _check(conn, EXPIRES + timedelta(days=365))
+    assert recorded() == {kept}
+    _check(conn, EXPIRES + timedelta(days=366))
+    assert recorded() == set()
+
+
 def test_nothing_is_marked_as_mailed_while_no_admin_can_be_reached(conn, mailer):
     _indexer(conn)
     conn.execute("UPDATE admin_users SET email = NULL WHERE username = 'amy'")
