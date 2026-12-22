@@ -1186,3 +1186,18 @@ def test_the_first_start_marks_the_engine_switched_on_and_a_later_one_keeps_that
         w.start()
         w.stop()
         assert _switched_on(conn) == NOW
+
+
+def test_a_cancelled_grabs_job_removed_from_the_queue_is_removed_again_once_in_the_history(
+    conn, client, make
+):
+    _cancelled(conn)
+    client.queued = [_job(status=JobStatus.DOWNLOADING)]
+    w = make()
+    w.poll()
+    # It finished as it was removed, so it turns up in the history instead.
+    client.queued = []
+    client.finished = [_job(status=JobStatus.COMPLETED, in_history=True)]
+    w.clock[0] += watcher.IDLE_SECONDS
+    w.poll()
+    assert [j.in_history for j in client.removed] == [False, True]

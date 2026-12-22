@@ -282,16 +282,17 @@ class Watcher:
         queue: dict[str, DownloadJob],
         history: dict[str, DownloadJob] | None,
     ) -> None:
-        """Remove the job of each cancelled grab in *stray* the client still holds. One the
-        client lacks is settled only on a round that read the history too, and only once its
-        cancel is older than ``SENDING_GRACE``, since an add on its way may still land."""
+        """Remove the job of each cancelled grab in *stray* the client still holds. A grab is
+        settled only on a round that read the history too and found its job in neither the
+        queue nor the history (a job removed from the queue as it finished turns up in the
+        history), and only once its cancel is older than ``SENDING_GRACE``, since an add on
+        its way may still land. A job the client keeps, refused, is not asked about again."""
         now = self._clock()
         for tracking, at in stray:
             job = (history or {}).get(tracking) or queue.get(tracking)
             if job is not None:
                 outcome = self._remove(job, "a cancelled grab's download")
-                # One the client did not answer for is tried again next round.
-                if outcome is not None and outcome is not cleanup.Outcome.FAILED:
+                if outcome in (cleanup.Outcome.REFUSED, cleanup.Outcome.KEPT):
                     self._settled.add(tracking)
                 continue
             since = parse_iso_utc(at)
