@@ -149,6 +149,23 @@ def claim_next(conn: sqlite3.Connection, now: str) -> sqlite3.Row | None:
             )
 
 
+def other_copy(conn: sqlite3.Connection, kind: str, tmdb_id: int) -> str | None:
+    """How a try for another copy of the title stands: ``looking`` while its retry search
+    waits or runs, the search's outcome when that is the last search of the title to have
+    finished, and None otherwise."""
+    table = "engine_movies" if kind == "movie" else "engine_series"
+    row = conn.execute(
+        "SELECT j.reason, j.finished_at, j.outcome FROM engine_search_jobs j"
+        f" JOIN {table} t ON t.id = j.title_id WHERE j.kind = ? AND t.tmdb_id = ?"
+        " AND (j.finished_at IS NOT NULL OR j.reason = 'retry')"
+        " ORDER BY j.finished_at IS NOT NULL, j.finished_at DESC, j.id DESC LIMIT 1",
+        (kind, tmdb_id),
+    ).fetchone()
+    if row is None or row["reason"] != "retry":
+        return None
+    return "looking" if row["finished_at"] is None else str(row["outcome"])
+
+
 def requeue_interrupted(conn: sqlite3.Connection, now: str) -> int:
     """Close each search a stopped process had started and never finished, and queue it again
     in its old place; returns how many. Only safe before any search runs in this process: a

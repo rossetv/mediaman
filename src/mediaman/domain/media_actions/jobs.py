@@ -47,6 +47,7 @@ from mediaman.domain.engine.api import (
     UnknownDownload,
     UnknownTitle,
 )
+from mediaman.domain.engine.decide import search_state
 from mediaman.domain.library import catalog
 from mediaman.platform.http import SafeHTTPError
 from mediaman.shared.audit import log_audit
@@ -102,6 +103,30 @@ def mark_retry_pending(items: list[dict[str, object]], *, complete: bool) -> Non
         if complete:
             for key in [k for k in _RETRY_PENDING if k not in waiting]:
                 del _RETRY_PENDING[key]
+
+
+#: What a title still searched for says of a try for another copy that brought none, by how
+#: its search ended.
+_NO_COPY = {
+    "none_found": "No other copy found yet",
+    "none_taken": "No other copy found yet",
+    "grab_failed": "Another copy couldn’t be fetched yet",
+    "unavailable": "No indexer answered the search for another copy",
+    "error": "The search for another copy failed",
+}
+
+
+def mark_other_copy(conn: sqlite3.Connection, items: list[dict[str, object]]) -> None:
+    """Say on each title the engine is searching for how a try for another copy of it stands:
+    ``other_copy`` is ``looking``, or in words that none was had."""
+    for item in items:
+        if not is_engine_id(str(item.get("id") or "")) or item.get("state") != "searching":
+            continue
+        key = key_of(item)
+        found = None if key is None else search_state.other_copy(conn, key.kind, key.tmdb_id)
+        said = found if found == "looking" else _NO_COPY.get(found or "")
+        if said:
+            item["other_copy"] = said
 
 
 class JobError(Exception):

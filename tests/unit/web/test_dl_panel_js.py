@@ -74,6 +74,17 @@ def test_once_tried_again_the_row_says_it_is_searching_again_and_offers_it_no_mo
     assert row["acts"] == []
 
 
+def test_a_row_says_it_is_looking_for_another_copy_until_it_hears_and_says_how_that_went() -> None:
+    out = _run("engineTryAgain")
+    assert (out["sent"]["line"], out["sent"]["acts"]) == ("Looking for another copy", [])
+    assert out["refused"]["acts"] == ["Try Tengine:t1 again"]
+    assert out["toasts"] == ["Couldn’t try it again. Try again."]
+    assert out["waiting"] == [
+        ["Looking for another copy", None],
+        ["No other copy found yet", "mediaman keeps looking"],
+    ]
+
+
 def test_a_confirmed_try_again_hands_the_focus_to_the_panel_not_the_row() -> None:
     assert _run("tryAgain")["focused"] == "dl-pop__panel"
 

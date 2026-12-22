@@ -14,6 +14,7 @@ from mediaman.domain.downloads import coming_up, requested, strip
 from mediaman.domain.downloads.queue import _reset_previous_queue
 from mediaman.domain.engine.api import QueueStatus, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
+from mediaman.domain.engine.library import store
 from mediaman.domain.library import catalog
 from mediaman.domain.library.catalog import clear_library_index
 from mediaman.web.cookies import HOST_SESSION_COOKIE
@@ -164,6 +165,30 @@ def test_on_an_admin_has_the_engine_try_another_copy_of_a_stuck_download(fake, a
 
     assert reply.status_code == 200
     assert [q.release_name for q in fake.queue() if q.key == FILM] == ["Release.Other"]
+
+
+@pytest.mark.parametrize(
+    ("finished", "outcome", "said"),
+    [(None, None, "looking"), (NOW.isoformat(), "none_taken", "No other copy found yet")],
+    ids=["still-searching", "none-found"],
+)
+def test_on_a_title_searched_for_says_how_its_try_for_another_copy_stands(
+    fake, admin, conn, finished, outcome, said
+):
+    fake.know_movie(FILM.tmdb_id, "Ember Coast", year=2025)
+    fake.add_title(FILM)
+    movie = store.add_movie(conn, tmdb_id=FILM.tmdb_id, title="Ember Coast", now=NOW.isoformat())
+    conn.execute(
+        "INSERT INTO engine_search_jobs (kind, title_id, reason, priority, created_at,"
+        " finished_at, outcome) VALUES ('movie', ?, 'retry', 1, ?, ?, ?)",
+        (movie, NOW.isoformat(), finished, outcome),
+    )
+    conn.commit()
+
+    body = admin.get("/api/downloads").json()
+
+    cards = [*([body["hero"]] if body["hero"] else []), *body["queue"]]
+    assert [c.get("other_copy") for c in cards] == [said]
 
 
 class _InlinePool:

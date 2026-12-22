@@ -257,6 +257,28 @@ const scenarios = {
     const focused = p.doc.activeElement.getAttribute('class');
     return { asked, posted: p.posted, toasts: p.toasts, row, focused };
   },
+  // The engine's row says it is looking while the press is on its way, shows a refusal and
+  // offers the button again; a title searched for says how its try for another copy stands.
+  async engineTryAgain() {
+    const stuck = item('engine:t1', 'needs_attention', { asked_by: [], stopped: 'Waits for you' });
+    const looked = item('engine:search-movie-2', 'searching', { asked_by: [], other_copy: 'looking' });
+    const none = item('engine:search-movie-3', 'searching', { asked_by: [], other_copy: 'No other copy found yet' });
+    const answers = { '/api/downloads': { hero: null, queue: [stuck, looked, none], upcoming: [], outage: '' }, '/api/downloads/coming-up': { items: [] } };
+    const p = page({ answers });
+    let refuse;
+    p.win.MM.api.post = (url, body) => { p.posted.push([url, body]); return new Promise((_, r) => { refuse = r; }); };
+    p.open(true);
+    await settle();
+    const row = () => p.groups().find((g) => g.head.startsWith('Needs attention')).rows[0];
+    const again = () => p.list.querySelector('[data-act="again"]');
+    click(p.doc, again());
+    click(p.doc, again());
+    const sent = row();
+    refuse(new Error('no'));
+    await settle();
+    const waiting = p.groups().find((g) => g.head.startsWith('Waiting')).rows.map((r) => [r.line, r.hint]);
+    return { sent, refused: row(), toasts: p.toasts, waiting };
+  },
   // After a reload, what the server says of a search to come.
   async retryPending() {
     const out = {};

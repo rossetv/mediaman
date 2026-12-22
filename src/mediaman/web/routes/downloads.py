@@ -232,11 +232,10 @@ def _page_payload(
     asked_at = strip.on_page.now()
     data = with_retrying(conn, built)
     index = library_of(conn, secret_key)
-    jobs.mark_retry_pending(
-        [*([data["hero"]] if data["hero"] else []), *data["queue"]], complete=not data["outage"]
-    )
-    every = [*([data["hero"]] if data["hero"] else []), *data["queue"], *data["upcoming"]]
-    every += data["recent"]
+    active = [*([data["hero"]] if data["hero"] else []), *data["queue"]]
+    jobs.mark_retry_pending(active, complete=not data["outage"])
+    jobs.mark_other_copy(conn, active)
+    every = [*active, *data["upcoming"], *data["recent"]]
     _hold_engine_posters(conn, secret_key, every)
     # The row's own view, as it was last read: the page's poll asks Radarr and Sonarr no more.
     held = catalog.held_arr_view()
