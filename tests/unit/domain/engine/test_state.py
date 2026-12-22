@@ -339,6 +339,7 @@ _WRITES = {
 
 def test_every_write_of_the_state_store_is_guarded():
     readers = {"get_grab", "grab_units", "is_blocklisted", "blocklist_of", "own_transaction"}
+    readers.add("replacements_asked_again")
     public = {
         name
         for name, value in vars(state).items()
