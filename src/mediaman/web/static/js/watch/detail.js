@@ -28,16 +28,16 @@
   /* A download that has not moved for this long is polled at POLL_SLOW_MS. */
   var POLL_BACKOFF_AFTER_MS = 120000;
   var POLL_SLOW_MS = 30000;
-  /* How often an open title asks again whether a download the Arr no longer
-     queues was removed or has not reached the Arr yet. */
+  /* How often an open title asks again whether a download no longer queued was
+     removed or has not been queued yet. */
   var RECHECK_MS = 60000;
   /* How long after this page's own Download a reply that knows nothing of it
-     is the Arr catching up rather than the download being gone. */
+     is the queue catching up rather than the download being gone. */
   var DOWNLOAD_GRACE_MS = 30000;
   var PENDING_MS = 2000;  // between readings of a title whose seasons' states are still to come
   var PENDING_ASKS = 5;
   var ARR_LATE_ASKS = 3;
-  var ARR_LATE_MS = 2000; // till a title the Arr had not answered for is asked again, and then twice as long, ARR_LATE_ASKS times
+  var ARR_LATE_MS = 2000; // till a title the server had not answered for is asked again, and then twice as long, ARR_LATE_ASKS times
   var PLAY_MS = 1300;     // Ready stands this long before the button becomes Play, as on a card
   var LATER_MS = 5000;    // till what another request is said to ask for is looked for again
   var CHECK_MS = 600;     // how long a check that was asked for shows at least
@@ -522,7 +522,7 @@
       ref: ref,
       origin: opts.origin || origin,
       card: opts.origin || null, // its own, that it shrinks back into: not the one of the title it was opened from
-      // Not out yet, so Radarr or Sonarr only waits for it: true, false, null while asked, undefined till then.
+      // Not out yet, so its download only waits for it: true, false, null while asked, undefined till then.
       soon: undefined,
       title: opts.title || '',
       kind: kindOf(ref, opts.kind),
@@ -1307,8 +1307,8 @@
   }
 
   /* What a title reply says of its download, into what this page knows. A
-     null state counts only when the Arr answered, and not just after this
-     page's own Download, which the Arr may not list yet. *opened*: the title
+     null state counts only when the server answered for it, and not just after this
+     page's own Download, which may not be listed yet. *opened*: the title
      was just opened, so its cards are brought into line even with no change.
      Says whether the panel has changed. */
   function takeDownload(ref, dl, opened) {
@@ -2675,12 +2675,12 @@
     return gone.length > 0 && out.length > 0 && out.every(function (s) { return gone.indexOf(s.number) >= 0; });
   }
 
-  /* What a reply says of the download, with an evicted title's own step where Radarr or Sonarr
+  /* What a reply says of the download, with an evicted title's own step where the reply
      names none: of a film its own, of a whole show its seasons' together. */
   function downloadOf(d) {
     var dl = d && d.download;
     if (!dl || !comesBack(d)) return dl;
-    // Downloading with nothing downloaded is the Arr having it queued: the way back says which.
+    // Downloading with nothing downloaded is queued: the way back says which.
     if (dl.state && !(dl.state === 'downloading' && !dl.pct)) return dl;
     var steps = d.kind === 'movie' ? [d.evicted] : seasonsEvicted(d);
     // A file in that the library does not hold yet is a download whole: it reads Almost ready.
@@ -2816,7 +2816,7 @@
   function offersDownload(d) {
     var k = stateOf(cur.ref);
     if (d.in_library || cur.justAdded || !d.download || k.state || k.tracked) return false;
-    // Until the Arr has said whether it holds the title, Download could ask for what it already has.
+    // Until the server has said whether it holds the title, Download could ask for what it already has.
     if (d.download.answered === false && !cur.arrQuiet) return false;
     if (d.kind === 'movie') return true;
     return (!d.sonarr_tracked || !!d.download_again) && !allHeld(d);
@@ -2844,7 +2844,7 @@
   }
 
   /* Whether a season can be ticked: with the Download button every one not here, until
-     Sonarr says otherwise; else those that can be asked for. */
+     the reply says otherwise; else those that can be asked for. */
   function canPick(d, s) {
     var e = evictedSeason(d, s);
     if (e && (e.step !== 'evicted' || comes(s))) return false; // on its way back already
@@ -2901,12 +2901,12 @@
     })[0]) || null;
   }
 
-  /* The card in the row of a download that Radarr or Sonarr will not import, or that is looked for again. */
-  function troubleOf(c) { return lookedFor(c, ['needs_attention', 'finding_copy']); }
+  /* The card in the row of a download that will not import. */
+  function troubleOf(c) { return lookedFor(c, ['needs_attention']); }
 
-  /* What an admin is told of it, as the card tells it; a viewer's card holds none, but what mediaman does about it. */
+  /* What an admin is told of it, as the card tells it; a viewer's card holds none. */
   function fixOf(item) {
-    return [item.attention, item.fixing || (item.retrying ? 'mediaman will look for another copy' : item.attention_hint)].filter(Boolean).join(' · ');
+    return [item.attention, item.attention_hint].filter(Boolean).join(' · ');
   }
 
   /* What else is said of a download, and where to follow it. */
@@ -2959,17 +2959,14 @@
     var trouble = inFlight(k) ? troubleOf(cur) || (held ? k.trouble || { unknown: true } : null) : null;
     if (trouble) {
       // Nothing to press: a line of how it stands, where the in-progress states have a pill.
-      var stuck = held || trouble.state === 'needs_attention';
-      var status = statusLine(stuck ? trouble.fixing || window.MM.downloading.label.needs_attention : window.MM.downloading.label.finding_copy,
-        stuck ? 'i-triangle-exclamation' : 'i-magnifying-glass', 'ttl__status--warn');
+      var status = statusLine(window.MM.downloading.label.needs_attention, 'i-triangle-exclamation', 'ttl__status--warn');
       status.setAttribute('role', 'status');
       status.setAttribute('tabindex', '-1');
       status.setAttribute('data-ttl-act', 'primary');
       under.appendChild(status);
       // Who mends it is not claimed before it is known.
-      var why = !stuck || trouble.unknown ? '' : trouble.fixing ? trouble.attention || ''
-        : fixOf(trouble) || 'It won’t finish until an admin sorts it out';
-      // What Radarr or Sonarr says may end with its own full stop.
+      var why = trouble.unknown ? '' : fixOf(trouble) || 'It won’t finish until an admin sorts it out';
+      // What the download says may end with its own full stop.
       followNote(under, why ? why.replace(/\.$/, '') + '. ' : '');
       if (rec && d.download && d.download.mail) under.appendChild(emailHint(d));
       return;
@@ -2993,7 +2990,7 @@
       if (cur.soon === undefined) askSoon(cur);
       var looked = lookedFor(cur, ['searching', 'stuck']);
       if (!looked && cur.soon) {
-        var soon = statusLine('Not yet released. ' + (d.kind === 'movie' ? 'Radarr' : 'Sonarr') + ' downloads it when it comes out.', 'i-clock');
+        var soon = statusLine('Not yet released. It downloads when it comes out.', 'i-clock');
         soon.setAttribute('role', 'status');
         soon.setAttribute('tabindex', '-1');
         soon.setAttribute('data-ttl-act', 'primary');
@@ -3051,7 +3048,7 @@
       return;
     }
     if (d.download.answered === false && !cur.arrQuiet) {
-      // Asked again meanwhile (askLate): Download waits for what the Arr says.
+      // Asked again meanwhile (askLate): Download waits for what the server says.
       var wait = statusLine('Checking if it is asked for', 'i-clock');
       wait.setAttribute('role', 'status');
       wait.setAttribute('tabindex', '-1');
@@ -3133,7 +3130,7 @@
 
   /* ── A show's seasons: the state of each, and asking for more ── */
 
-  var ON_THE_WAY = { downloading: 1, needs_attention: 1, finding_copy: 1, queued: 1, asked: 1 };
+  var ON_THE_WAY = { downloading: 1, needs_attention: 1, queued: 1, asked: 1 };
   var REFUSED = { removed: 'Deleted', not_listed: 'Can’t be asked for yet', show_unmonitored: 'Downloads are off' };
 
   function held(s) { return s.status ? s.status === 'held' : !!s.in_library; }
@@ -3163,7 +3160,6 @@
     function lead(text, after) { return after ? text + ' · ' + after : text; }
     if (held(s)) return { name: 'held', icon: 'i-check', text: 'In library' };
     if (s.status === 'needs_attention') return { name: 'queued', icon: 'i-triangle-exclamation', text: window.MM.downloading.label.needs_attention };
-    if (s.status === 'finding_copy') return { name: 'queued', icon: 'i-magnifying-glass', text: window.MM.downloading.label.finding_copy };
     var e = evictedSeason(d, s);
     if (e) {
       // On its way back it says each step once; a percent only from 1, once it is known.
@@ -3377,15 +3373,14 @@
       if (state.pct) chip.style.setProperty('--got', String(state.pct / 100));
       else chip.style.removeProperty('--got');
       var sub = chip.querySelector('.season-chip__sub');
-      var said = trouble && trouble.fixing ? 'Fixing' : state.text;
-      if (sub.textContent !== said) {
-        sub.textContent = said;
+      if (sub.textContent !== state.text) {
+        sub.textContent = state.text;
         // A percent that moves on is counted, not faded in again.
         if (!first && !(state.pct && /^Downloading/.test(sub.getAttribute('data-was') || ''))) core.fadeIn(sub);
       }
-      sub.setAttribute('data-was', said);
+      sub.setAttribute('data-was', state.text);
       // Its two lines are read as one name otherwise: "Season 1 8 episodes".
-      chip.setAttribute('aria-label', seasonName(s) + (said ? ', ' + said : ''));
+      chip.setAttribute('aria-label', seasonName(s) + (state.text ? ', ' + state.text : ''));
     });
     if (d.seasons_pending) wrap.classList.add('has-wait'); // their room is kept once the states are there
     var open = seasons.filter(function (s) { return canPick(d, s); });
@@ -3626,7 +3621,7 @@
     if (line) line.scrollIntoView({ block: 'nearest', behavior: core.reduceMotion() ? 'auto' : 'smooth' });
   }
 
-  /* Ask for seasons of a show that Sonarr has, or that the library holds. */
+  /* Ask for seasons of a show that is tracked, or that the library holds. */
   function askSeasons(numbers) {
     var c = cur;
     var d = c.data;
@@ -3678,7 +3673,7 @@
     return 'Couldn’t add those.' + (why ? ' ' + why : '');
   }
 
-  /* The Arr refused the request itself, or the server answered 4xx (a 429 aside): asking the same
+  /* The request itself was refused, or the server answered 4xx (a 429 aside): asking the same
      again would be refused again. */
   function refusedOutright(err) {
     if (!err) return false;
@@ -3730,7 +3725,7 @@
     if (s.status !== 'partly_held' && s.status !== 'not_out') s.status = 'asked';
   }
 
-  /* States known stay while Sonarr's are still to come. */
+  /* States known stay while the fresh ones are still to come. */
   function keepStates(was, data) {
     if (!data.seasons_pending) return;
     var old = {};
@@ -3811,7 +3806,7 @@
     scheduleSeasons();
   }
 
-  /* What failed may have reached Sonarr all the same: then that is what is said. */
+  /* What failed may have been taken all the same: then that is what is said. */
   function noteTaken(c) {
     var ask = c.ask;
     // The other request came to nothing.
@@ -3912,10 +3907,10 @@
         tookSeasons(c, ticked, each, MM.api.messageOf(err, 'That didn’t work.'), false, refusedOutright(err));
         return;
       }
-      // 409: the Arr already has it, so trying again can only fail again. The
+      // 409: it is already added, so trying again can only fail again. The
       // title asked for again says whether it is queued, coming in or in the
       // library. A movie's panel stays busy until it answers; a show is already
-      // in Sonarr whatever of it is downloaded, and says so meanwhile.
+      // tracked whatever of it is downloaded, and says so meanwhile.
       if (err && err.status === 409) {
         var movie = d.kind === 'movie';
         core.toast(MM.api.messageOf(err, title + ' has already been added.'));
@@ -3937,7 +3932,7 @@
       // A viewer is not told which service failed.
       var why = err && err.status === 0 ? 'No answer came.' : core.viewerRefusal(err) || MM.api.messageOf(err, 'Something went wrong.');
       k.error = 'Couldn’t add ' + title + '. ' + why;
-      // The Arr refused the request itself: the same press would be refused again.
+      // The request itself was refused: the same press would be refused again.
       k.errorFinal = refusedOutright(err);
       redrawActions(ref);
       if (c === cur && isOpen) reveal(root.querySelector('[data-ttl-part="under"] .ttl__error'));
@@ -3958,7 +3953,7 @@
     }).catch(function () {});
   }
 
-  /* A title the Arr already has: what its reply says is the title's state, on
+  /* A title already added: what its reply says is the title's state, on
      the panel and on every card of it. */
   function settleExisting(ref, k) {
     var c = cur;
@@ -3967,7 +3962,7 @@
       k.busy = false;
       if (c && c === cur && asks !== c.asks) takeDownload(ref, downloadOf(data));
       else takeReply(ref, data);
-      // The Arr has it yet lists nothing: pressing Re-download can only 409 again.
+      // It is added yet nothing is listed: pressing Re-download can only 409 again.
       k.tracked = !k.state;
       redrawActions(ref);
       if (!cur || cur.ref !== ref || !isOpen) return;
@@ -4080,8 +4075,8 @@
     return Date.now() - cur.movedAt < POLL_BACKOFF_AFTER_MS ? POLL_MS : POLL_SLOW_MS;
   }
 
-  /* The Arr no longer queues the download: ask the title again, whose reply
-     says whether the Arr still holds it. */
+  /* The download is no longer queued: ask the title again, whose reply says
+     whether it is still added. */
   function recheck(c) {
     var k = stateOf(c.ref);
     if (k.state !== 'queued' || inGrace(k)) return;
@@ -4090,7 +4085,7 @@
     askAgain(c).catch(function () {});
   }
 
-  /* The open title's first answer came before the Arr's: what it knows of the download comes
+  /* The open title's first answer came without the download's: what it knows of the download comes
      on one more, unless a Download pressed meanwhile has said more. Begun again when the title
      comes back, as one left meanwhile asks no more. */
   function askLate(c, n, run) {
@@ -4139,7 +4134,7 @@
     var ref = c.ref;
     // An evicted title's own reply says its step and percent, and when it is back.
     if (!inFlight(stateOf(ref)) || comesBack(c.data) || c.cameBack) {
-      // Already in the Arr with no download to follow: the title may yet be
+      // Already added with no download to follow: the title may yet be
       // queued there, or removed from it.
       askAgain(c).then(function () {
         if (c === cur && c.ref === ref) schedulePoll(POLL_MS);
@@ -4154,7 +4149,7 @@
       var was = k.state + ':' + k.pct;
       var said = function () { return k.sizeDone + k.sizeTotal + k.eta + JSON.stringify(k.trouble || null); };
       var sizes = said();
-      // 'unknown' is an Arr that did not answer: no news, so nothing changes.
+      // 'unknown' is a download that could not be read: no news, so nothing changes.
       if (r.state === 'ready') {
         k.state = 'in_library';
         k.pct = null;
@@ -4170,7 +4165,7 @@
       } else if (r.state === 'needs_attention') {
         k.state = 'needs_attention';
         k.pct = null;
-        k.trouble = { state: r.state, fixing: r.fixing || '', retrying: !!r.retrying, attention: r.attention || '', attention_hint: r.attention_hint || '' };
+        k.trouble = { state: r.state, attention: r.attention || '', attention_hint: r.attention_hint || '' };
       }
       if (k.state + ':' + k.pct !== was) {
         if (c === cur) c.movedAt = Date.now();

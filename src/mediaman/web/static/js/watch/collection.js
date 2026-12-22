@@ -16,7 +16,7 @@
   var toArray = core.toArray;
   var icon = window.MM.dom.icon;
 
-  /* How long after a film was asked for Radarr may not list it yet. */
+  /* How long after a film was asked for the server may not list it yet. */
   var GRACE_MS = 30000;
   /* How long what is known of a row on show is not asked for again. */
   var FRESH_MS = 60000;
@@ -185,7 +185,7 @@
 
   function title() { return document.getElementById('ttl-title'); }
 
-  /* Asked for a moment ago, and Radarr does not say so yet. */
+  /* Asked for a moment ago, and the server does not say so yet. */
   function inGrace(film) {
     if (film.download_state || film.in_library || !(Date.now() - asked[film.ref] < GRACE_MS)) return;
     changed(film, 'queued', null);

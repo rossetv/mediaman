@@ -1529,7 +1529,7 @@ const scenarios = {
     return { primary: primary(p).text, line: p.text('.dl-progress__line') };
   },
 
-  // A download Radarr will not import, as the title says it from the start, or as a poll comes to say it.
+  // A download that will not import, as the title says it from the start, or as a poll comes to say it.
   async downloadNeedsAttention() {
     const run = async (opened, said) => {
       const p = load({ routes: {
@@ -1544,8 +1544,7 @@ const scenarios = {
       return { first, primary: primary(p) && primary(p).text, status: p.text('[data-ttl-part="under"] .ttl__status'), bar: !!p.q('.dl-progress'),
         said: p.text('[data-ttl-part="actions"]') + p.text('[data-ttl-part="under"]') };
     };
-    return { opened: await run({ state: 'needs_attention', pct: null }), polled: await run({ state: 'downloading', pct: 100 }),
-      fixing: await run({ state: 'downloading', pct: 100 }, { retrying: true, fixing: 'Fixing — finding another copy', attention: '', attention_hint: '' }) };
+    return { opened: await run({ state: 'needs_attention', pct: null }), polled: await run({ state: 'downloading', pct: 100 }) };
   },
 
   async downloadMovie() {
@@ -1676,7 +1675,7 @@ const scenarios = {
     return out;
   },
 
-  // A film the Arr holds as downloading, whose card says it needs attention or is found another copy of.
+  // A film held as downloading, whose card says it needs attention.
   async troubled() {
     const downloading = { '/api/watch/title/tmdb-movie-77': Object.assign({}, MOVIE_DL, { download: Object.assign({}, MOVIE_DL.download, { state: 'downloading', pct: 42, answered: true }) }) };
     const p = load({ routes: downloading });
@@ -1689,19 +1688,14 @@ const scenarios = {
     const look = () => ({ pill: primary(p) && primary(p).text, status: p.text('[data-ttl-part="under"] .ttl__status'), note: p.text('.ttl__note'), bar: !!p.q('.dl-progress') });
     const to = (item) => { state = { items: [Object.assign({ ref: 'tmdb-movie-77' }, item)] }; tell(); return look(); };
     const out = { plain: look() };
-    out.admin = to({ state: 'needs_attention', attention: 'No files found are eligible for import', attention_hint: 'Fix it in Radarr: Activity → Queue' });
+    out.admin = to({ state: 'needs_attention', attention: 'No files found are eligible for import', attention_hint: 'Cancel it in Downloading' });
     out.viewer = to({ state: 'needs_attention', attention: '', attention_hint: '' });
-    out.retryingAdmin = to({ state: 'needs_attention', retrying: true, attention: 'No files found are eligible for import', attention_hint: 'Fix it in Radarr: Activity → Queue' });
-    out.retryingViewer = to({ state: 'needs_attention', retrying: true, attention: '', attention_hint: '' });
-    out.fixingAdmin = to({ state: 'needs_attention', retrying: true, fixing: 'Fixing — renaming files', attention: 'No files found are eligible for import', attention_hint: 'Fix it in Radarr: Activity → Queue' });
-    out.fixingViewer = to({ state: 'needs_attention', retrying: true, fixing: 'Fixing — renaming files', attention: '', attention_hint: '' });
-    out.fixingStopped = to({ state: 'needs_attention', retrying: true, fixing: 'Fixing — finding another copy', attention: 'Not an upgrade for existing movie file.', attention_hint: '' });
-    out.finding = to({ state: 'finding_copy' });
+    out.stopped = to({ state: 'needs_attention', attention: 'Not an upgrade for existing movie file.', attention_hint: '' });
     out.other = to({ ref: 'tmdb-movie-78', state: 'needs_attention' });
     return out;
   },
 
-  // A film or show Radarr or Sonarr waits for to come out, opened from wherever, and one Downloading
+  // A film or show still to come out, opened from wherever, and one Downloading
   // does not list as coming soon.
   async notOut() {
     const queued = (data, ref) => Object.assign({}, data, { ref, download: Object.assign({}, data.download, { state: 'queued', answered: true }) });
@@ -1744,9 +1738,9 @@ const scenarios = {
   // The seasons of a show, two of them held back.
   async seasonsTroubled() {
     const data = asked('tmdb-tv-90', {});
-    data.seasons = [one(1, 'needs_attention', { asked: true }), one(2, 'finding_copy', { asked: true }), one(3, 'downloading', { asked: true })];
+    data.seasons = [one(1, 'needs_attention', { asked: true }), one(3, 'downloading', { asked: true })];
     const p = load({ routes: { '/api/watch/title/tmdb-tv-90': data } });
-    p.ctx.MM.downloading = { label, last: () => ({ items: [{ ref: 'tmdb-tv-90', state: 'needs_attention', attention: 'No files found', attention_hint: 'Fix it in Sonarr' }] }), subscribe() {} };
+    p.ctx.MM.downloading = { label, last: () => ({ items: [{ ref: 'tmdb-tv-90', state: 'needs_attention', attention: 'No files found', attention_hint: 'Cancel it in Downloading' }] }), subscribe() {} };
     p.run();
     p.ctx.MMWatch.detail.open('tmdb-tv-90', {});
     await settle();

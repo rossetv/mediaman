@@ -916,7 +916,7 @@
     try { return !!JSON.parse(node ? node.textContent : '{}').is_admin; } catch (e) { return false; }
   })();
 
-  /* Whether a film, or a show, can be downloaded here: Radarr gets the one, Sonarr the other. */
+  /* Whether a film, or a show, can be downloaded here. */
   var canDownload = (function () {
     var node = document.getElementById('watch-page-data');
     try { return (JSON.parse(node ? node.textContent : '{}') || {}).can_download || {}; } catch (e) { return {}; }

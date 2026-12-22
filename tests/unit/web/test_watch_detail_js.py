@@ -1609,7 +1609,7 @@ def test_a_title_still_looked_for_says_so_as_its_card_does() -> None:
     }
 
 
-def test_a_film_the_arr_will_not_import_says_it_needs_attention_not_downloading() -> None:
+def test_a_film_that_will_not_import_says_it_needs_attention_not_downloading() -> None:
     out = _run("troubled")
     assert out["plain"] == {
         "pill": "Downloading 42%",
@@ -1617,7 +1617,7 @@ def test_a_film_the_arr_will_not_import_says_it_needs_attention_not_downloading(
         "note": "Follow it in Downloading.",
         "bar": True,
     }
-    stuck = "No files found are eligible for import · Fix it in Radarr: Activity → Queue"
+    stuck = "No files found are eligible for import · Cancel it in Downloading"
     assert out["admin"] == {
         "pill": None,
         "status": "Needs attention",
@@ -1625,12 +1625,6 @@ def test_a_film_the_arr_will_not_import_says_it_needs_attention_not_downloading(
         "bar": False,
     }
     assert (out["viewer"]["pill"], out["viewer"]["status"]) == (None, "Needs attention")
-    assert out["finding"] == {
-        "pill": None,
-        "status": "Finding another copy",
-        "note": "Follow it in Downloading.",
-        "bar": False,
-    }
     assert out["other"] == out["plain"]
 
 
@@ -1639,44 +1633,19 @@ def test_a_viewer_is_told_a_stuck_film_waits_for_an_admin_as_the_download_page_s
     assert note == "It won’t finish until an admin sorts it out. Follow it in Downloading."
 
 
-def test_a_film_that_mediaman_will_try_again_says_so_instead_of_where_to_fix_it() -> None:
-    out = _run("troubled")
-    retry = "mediaman will look for another copy"
-    assert out["retryingAdmin"]["note"] == (
-        "No files found are eligible for import · " + retry + ". Follow it in Downloading."
-    )
-    assert out["retryingViewer"]["note"] == retry + ". Follow it in Downloading."
-
-
-def test_a_stuck_film_says_what_mediaman_is_doing_in_place_of_needs_attention() -> None:
-    out = _run("troubled")
-    assert out["fixingAdmin"] == {
-        "pill": None,
-        "status": "Fixing — renaming files",
-        "note": "No files found are eligible for import. Follow it in Downloading.",
-        "bar": False,
-    }
-    assert (out["fixingViewer"]["status"], out["fixingViewer"]["note"]) == (
-        "Fixing — renaming files",
-        "Follow it in Downloading.",
-    )
-
-
-def test_a_season_the_arr_holds_back_or_looks_again_for_is_not_called_downloading() -> None:
+def test_a_season_held_back_is_not_called_downloading() -> None:
     out = _run("seasonsTroubled")
     assert [c[1] for c in out["chips"]] == [
         "Needs attention",
-        "Finding another copy",
         "Downloading",
     ]
-    assert out["titles"] == ["No files found · Fix it in Sonarr", None, None]
+    assert out["titles"] == ["No files found · Cancel it in Downloading", None]
 
 
 def test_a_season_tick_box_is_named_with_a_pause_between_its_season_and_its_state() -> None:
     out = _run("seasonsTroubled")
     assert out["names"] == [
         "Season 1, Needs attention",
-        "Season 2, Finding another copy",
         "Season 3, Downloading",
     ]
 
@@ -1802,12 +1771,6 @@ def test_a_title_opened_stuck_claims_nothing_of_who_mends_it_before_that_is_know
     assert "admin" not in out["said"]
 
 
-def test_a_poll_that_finds_a_title_stuck_says_at_once_what_mediaman_does_about_it() -> None:
-    out = _run("downloadNeedsAttention")["fixing"]
-    assert out["status"] == "Fixing — finding another copy"
-    assert "admin" not in out["said"]
-
-
 def test_only_a_title_asked_for_on_the_chance_it_opens_says_so_to_the_server() -> None:
     assert _run("aheadMarked") == {"hovered": ["/api/watch/title/movie-120?ahead=1"], "drawn": 1}
 
@@ -1909,17 +1872,15 @@ def test_a_title_opens_and_closes_without_touching_every_card_on_the_page() -> N
     assert out["sweeps"] == []
 
 
-def test_a_title_not_out_yet_says_so_and_who_downloads_it_instead_of_queued() -> None:
+def test_a_title_not_out_yet_says_so_instead_of_queued() -> None:
     out = _run("notOut")
-    film = "Not yet released. Radarr downloads it when it comes out."
+    film = "Not yet released. It downloads when it comes out."
     assert out["tmdb-movie-77"] == {
         "pill": None,
         "status": film,
         "note": "Follow it in Downloading.",
     }
-    assert out["tmdb-tv-90"]["status"] == (
-        "Not yet released. Sonarr downloads it when it comes out."
-    )
+    assert out["tmdb-tv-90"]["status"] == film
     # one Downloading does not list as coming soon is queued
     assert out["tmdb-movie-78"]["pill"] == "Queued"
 
@@ -1999,8 +1960,8 @@ def test_a_season_picked_on_a_show_is_named_in_the_address_without_a_new_entry()
     }
 
 
-def test_what_radarr_says_with_its_own_full_stop_is_not_given_a_second() -> None:
-    out = _run("troubled")["fixingStopped"]
+def test_what_a_download_says_with_its_own_full_stop_is_not_given_a_second() -> None:
+    out = _run("troubled")["stopped"]
     assert out["note"] == "Not an upgrade for existing movie file. Follow it in Downloading."
 
 
