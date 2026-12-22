@@ -262,12 +262,13 @@ def _not_found_due(conn: sqlite3.Connection) -> list[tuple[ClaimedNotificationRo
 
 def _claim(conn: sqlite3.Connection, row_id: int, column: str, guard: str) -> str | None:
     """Stamp *column* of the row, while it is unset and *guard* holds; the stamp, or None when
-    another pass has it."""
+    another pass has it or its account has been deleted since the row was read."""
     stamp = now_iso()
     with conn:
         cur = conn.execute(
             f"UPDATE download_notifications SET {column} = ? "
-            f"WHERE id = ? AND {column} IS NULL AND {guard}",
+            f"WHERE id = ? AND {column} IS NULL AND (email != '' OR username IS NOT NULL) "
+            f"AND {guard}",
             (stamp, row_id),
         )
     return stamp if cur.rowcount else None

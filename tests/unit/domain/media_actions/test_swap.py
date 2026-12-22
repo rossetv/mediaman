@@ -14,6 +14,7 @@ from types import SimpleNamespace
 import pytest
 from plexapi.exceptions import NotFound
 
+from mediaman.domain.auth.password_hash import create_user, delete_user
 from mediaman.domain.downloads.queue import build_downloads_response
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
@@ -32,6 +33,8 @@ from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.migrate.rekey import REKEYED_KEY
 from mediaman.domain.media_actions import jobs, swap
 from mediaman.shared.audit import log_audit
+from mediaman.web.history_text import shown_detail
+from mediaman.web.repository.asked import requests_of
 from tests.unit.domain.engine.grab.test_grabber import World
 
 NOW = datetime(2026, 3, 2, 12, 0, tzinfo=UTC)
@@ -1044,3 +1047,25 @@ def test_a_spare_link_to_a_file_no_longer_at_its_library_path_is_left(conn, old,
 
     assert os.listdir(safe) == ["spare"]
     assert "left for a person" in caplog.text
+
+
+@pytest.mark.parametrize("deleted_here", [True, False], ids=["now", "long-ago"])
+def test_a_new_account_of_a_deleted_name_takes_over_no_swap(monkeypatch, conn, plex, deleted_here):
+    create_user(conn, "boss", "pw", enforce_policy=False)
+    if deleted_here:
+        create_user(conn, "alice", "pw", enforce_policy=False)
+    fake = film_engine()
+    pressed_film(monkeypatch, conn, plex, fake)
+    if deleted_here:
+        gone = conn.execute("SELECT id FROM admin_users WHERE username = 'alice'").fetchone()[0]
+        assert delete_user(conn, gone, current_username="boss")
+    create_user(conn, "alice", "pw", enforce_policy=False)
+
+    monkeypatch.setattr(swap, "_sleep", finish(fake))
+    done = run(conn)
+
+    assert done.step == "done"
+    assert requests_of(conn, "alice") == []
+    assert conn.execute("SELECT COUNT(*) FROM user_download_requests").fetchone()[0] == 0
+    [line] = conn.execute("SELECT detail FROM audit_log WHERE action = 'downloaded'").fetchone()
+    assert shown_detail("downloaded", line) == "Asked for a copy of 'Film' without Dolby Vision"
