@@ -44,10 +44,10 @@ function page(answer, card) {
       ['svg', { class: 'stx-link__chev' }]],
     ['a', { 'data-ov-downloading': '', hidden: '' }, ['span', { class: 'ov-alert__i' }], ['span', { 'data-title': '' }],
       ['span', { 'data-sub': '' }]],
-    ['section', { 'data-setup-checklist': '' }],
+    ['div', { 'data-ov-setup': '' }, ['section', { 'data-card': 'left' }]],
     ['li', { 'data-ov-service': 'nzbget' }]]));
   doc.dispatchEvent = (e) => (doc.listeners[e.type] || []).forEach((fn) => fn(e));
-  const shown = doc.querySelector('[data-setup-checklist]');
+  const shown = doc.querySelector('[data-card="left"]');
   shown.hidden = !card;
   const gets = [];
   const stood = {};

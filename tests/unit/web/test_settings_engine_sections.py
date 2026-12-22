@@ -70,7 +70,7 @@ def test_with_the_engine_awake_an_admin_gets_each_engine_section_with_its_link_a
         assert f'id="setg-{name}-bar"' in html
     assert "/static/css/_settings_downloading.css?v=v1" in html
     assert "/static/js/settings/downloading/summary.js?v=v1" in html
-    assert "data-ov-setup" in html
+    assert "data-ov-setup" in html and "data-ov-downloading" in html
     assert "/static/js/setup/overview.js?v=v1" in html
     # The bootstrap that starts the modules still runs after every one of them.
     scripts = re.search(r'data-scripts="([^"]+)"', html).group(1).split()

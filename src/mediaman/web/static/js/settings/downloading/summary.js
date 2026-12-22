@@ -4,7 +4,7 @@
  * the page's words (words.js), and reads again as the list or Overview is shown.
  *
  * Exposes:
- *   MM.settings.downloadingSummary.paint()   setup-checklist.js calls it as its card changes
+ *   MM.settings.downloadingSummary.paint()   setup/overview.js calls it as its rows change
  */
 (function () {
   'use strict';
@@ -18,7 +18,7 @@
   // words of its own.
   var SOFT = ['indexer_used_up', 'indexer_limited', 'folder_slow'];
   var EXPIRY = ['indexer_expiring', 'indexer_expired'];
-  // What the setup card has a row for is not said a second time above it.
+  // What Overview has a row for, among those left to connect, is not said a second time above them.
   var ON_THE_CARD = ['no_nzbget', 'nzbget_off', 'no_indexer', 'indexers_off', 'no_tmdb'];
   var TONES = { ok: 'ok', care: 'warn', bad: 'err', off: 'off' };
 
@@ -61,7 +61,7 @@
     var row = document.querySelector('[data-ov-downloading]');
     if (!row) return;
     var p = all[0];
-    var card = document.querySelector('[data-setup-checklist]');
+    var card = document.querySelector('[data-ov-setup] [data-card="left"]');
     row.hidden = !p || (!!card && !card.hidden && ON_THE_CARD.indexOf(p.code) !== -1);
     if (!p) return;
     var words = W.problem(p, data);

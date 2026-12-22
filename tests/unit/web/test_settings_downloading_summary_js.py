@@ -72,7 +72,7 @@ def test_overview_s_two_tiles_say_how_nzbget_and_the_indexers_stand() -> None:
     }
 
 
-def test_the_line_is_left_out_where_the_setup_card_already_says_it() -> None:
+def test_the_line_is_left_out_where_a_row_left_to_connect_already_says_it() -> None:
     assert _run("besideTheSetupCard") == {"onIt": False, "cardGone": True, "notOnIt": True}
 
 

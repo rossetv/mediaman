@@ -51,6 +51,16 @@
   </section>
   {% endif %}
 
+  {# What stands in the way of downloading, leading to its section
+     (settings/downloading/summary.js). #}
+  {% if engine_settings %}
+  <a class="yo-row ov-alert" href="#setg-downloading" data-ov-downloading hidden>
+    <span class="yo-row__ico ov-alert__i" aria-hidden="true"><b>!</b>{{ c.icon("i-download") }}</span>
+    <span class="yo-row__label"><span data-title></span><span class="yo-row__sub" data-sub></span></span>
+    {{ c.icon("i-chevron-right", "yo-row__chev") }}
+  </a>
+  {% endif %}
+
   {# What is left to connect, what is connected and what can wait (js/setup/overview.js). #}
   <div class="ov-setup" data-ov-setup></div>
 

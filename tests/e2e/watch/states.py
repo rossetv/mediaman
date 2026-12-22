@@ -46,7 +46,7 @@ STATES = (
     "fresh",  # no account yet: the first-visit setup, its code printed in the log
     "fresh_closed",  # ... after its 30 minutes have run out
     "fresh_spent",  # ... after 1000 wrong tries, spread over addresses
-    "setup_partial",  # amy has Plex and libraries; apps and email are skipped
+    "setup_partial",  # amy has Plex and libraries, and no download client or email
     "ai_anthropic",  # keys for OpenAI and Claude, Claude in use, and this month's calls of both
     "mail",
     "no_mail",
@@ -1191,7 +1191,7 @@ def _upgrade(conn: sqlite3.Connection, world: World) -> None:
 
 
 def _setup_partial(conn: sqlite3.Connection, world: World) -> None:
-    """Plex and the libraries are saved; apps and email were skipped, and the address is left.
+    """Plex and the libraries are saved; no download client, email or address is.
 
     A new install, already checked at its first start, so it is not taken for an older one
     that finished setup before it was saved as finished.

@@ -205,6 +205,8 @@
         });
         card.hidden = !lists[c[0]].length;
       });
+      /* The line on downloading leaves out what a row left to connect now says. */
+      if (MM.settings && MM.settings.downloadingSummary) MM.settings.downloadingSummary.paint();
       if (wanted && rows[wanted] && rows[wanted].el.parentNode) {
         var name = wanted;
         wanted = null;
