@@ -69,6 +69,8 @@ class TitleContext:
     runtime_minutes: int | None = None
     #: Every episode of a show; empty for a movie.
     episodes: tuple[Episode, ...] = ()
+    #: Episodes XEM has yet to number for releases: none is taken for one by season and episode.
+    awaiting_xem: frozenset[int] = frozenset()
     #: Slots wanted in the library, with a file or not.
     wanted: frozenset[int] = frozenset()
     #: Slots evicted: never wanted again until a person asks.

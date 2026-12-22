@@ -47,6 +47,7 @@ from mediaman.domain.engine.api import (
     UnknownTitle,
 )
 from mediaman.domain.engine.clients.base import ClientCategory, DownloadJob, JobStatus
+from mediaman.domain.engine.clients.nzbget import NzbgetClient
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.fake import FakeEngine
@@ -932,8 +933,9 @@ def test_with_no_indexer_answering_the_engine_cannot_tell_and_says_so(world):
         engine.search_releases(FILM)
     with pytest.raises(EngineUnavailable):
         engine.grab(_film())
-    [problem] = engine.health().problems
     before, after = INDEXER_DOWN.format(name="Indexer A", why="\0").split("\0")
+    # The live engine also names what setup still lacks.
+    [problem] = [p for p in engine.health().problems if p.startswith(before)]
     assert problem.startswith(before) and problem.endswith(after)
     assert "No indexer answered" in problem
 
@@ -1001,6 +1003,7 @@ def test_a_shadow_engine_reads_what_the_engine_holds_and_sends_nothing(tmp_path,
             replace(live.parts, mode="shadow", grabber=None, watcher=None),
             clock=lambda: live.now,
             sources=live.sources,
+            secret_key="a" * 64,
         )
 
         assert shadow.states([FILM, SHOW]).keys() == {FILM, SHOW}
@@ -1011,7 +1014,20 @@ def test_a_shadow_engine_reads_what_the_engine_holds_and_sends_nothing(tmp_path,
         assert shadow.landing_by_disk() == on.landing_by_disk()
         assert shadow.files_of(FILM) == on.files_of(FILM) != ()
         assert shadow.imported_at() == on.imported_at()
-        assert shadow.health().ok
+        # Downloading is set up, so that the health says nothing is lacking.
+        config_store.add_client(
+            live.conn, "a" * 64, kind="nzbget", name="N", url="http://nzbget.test", password="p"
+        )
+        config_store.add_indexer(
+            live.conn, "a" * 64, name="A", base_url="http://indexer.test", api_key="k", now="now"
+        )
+        live.conn.execute(
+            "INSERT INTO settings (key, value, encrypted, updated_at)"
+            " VALUES ('tmdb_read_token', 't', 0, 'now')"
+        )
+        live.conn.commit()
+        monkeypatch.setattr(NzbgetClient, "keep_history_days", lambda self: 30)
+        assert shadow.health().problems == ()
         assert [r.guid for r in shadow.search_releases(SHOW, 2)] == ["s2"]
         assert shadow.can_redownload(SHOW, 2) is True
 

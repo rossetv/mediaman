@@ -716,8 +716,11 @@
     inSight(item);
     return window.MM.api.post('/api/search/download', {
       media_type: 'movie', tmdb_id: Number(f.ref.replace('tmdb-movie-', '')), title: f.title
-    }).then(function () { done(item, 'Queued'); }, function (err) {
+    }).then(function (r) {
+      if (r && r.setup) unsearched(j, item, r.setup); else done(item, 'Queued');
+    }, function (err) {
       if (j.run !== run) return;
+      if (err && err.data && err.data.setup) { unsearched(j, item, err.data.setup); return; }
       if (err && err.status === 409) {
         done(item, 'Already added');
         return;
@@ -733,6 +736,13 @@
       if (j.run === run) j.at += 1;
       update();
     });
+  }
+
+  /* Setup keeps it from being searched for: the server's sentence stands for it and the summary. */
+  function unsearched(j, item, said) {
+    item.state = 'failed';
+    item.note = said;
+    j.setup = said;
   }
 
   function done(item, note) {
@@ -776,7 +786,8 @@
       : plural(failed, 'film was', 'films were') + ' not queued.');
     if (unasked) words.push((items.length === 1 ? name + ' is' : got || failed ? plural(unasked, 'is', 'are')
       : unasked + ' films are') + ' not asked for yet: ' + WHEN);
-    var text = words.join(' ');
+    var text = j.setup || words.join(' ');
+    j.setup = null;
     say(j, text);
     j.endedAt = Date.now();
     if (!(dialog && dialog.open && job === j)) core.toast(text, { variant: failed ? 'error' : unasked ? 'info' : 'success' });

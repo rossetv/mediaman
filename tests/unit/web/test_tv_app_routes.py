@@ -776,7 +776,9 @@ def _grabbed(engine) -> str:
     return next(q.ref for q in engine.queue() if q.release_name)
 
 
-def test_a_request_is_queued_and_logged(tv, home, conn, engine):
+def test_a_request_is_queued_and_logged(tv, home, conn, engine, monkeypatch):
+    # The words asserted are those of a finished setup.
+    monkeypatch.setattr("mediaman.domain.setup.progress.download_gaps", lambda conn: [])
     resp = tv.post("app/request", _DUNE)
     assert (resp.status_code, resp.json()["outcome"]) == (200, "queued")
     # The words the TV's toast shows.

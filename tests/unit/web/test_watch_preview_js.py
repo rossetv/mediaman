@@ -804,3 +804,9 @@ def test_the_backdrop_is_asked_no_wider_than_the_panel_needs_on_a_big_screen() -
 
 def test_the_banners_own_title_reuses_the_backdrop_the_banner_loaded() -> None:
     assert _run("artOfTheBanner") == ["/api/poster/1?kind=art&w=1920"]
+
+
+def test_a_title_kept_before_setup_is_finished_is_not_said_to_have_failed() -> None:
+    [said] = _run("downloadKept")
+    assert "asked for already" in said and "searched for yet" in said
+    assert "Couldn’t" not in said

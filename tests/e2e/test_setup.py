@@ -288,7 +288,9 @@ def test_an_unfinished_setup_resumes_at_the_library_step_when_it_was_never_answe
         assert done == ["account", "plex", "libraries"]
         assert progress["next"] == "address"
         page.goto(f"{app.url}/settings/overview")
-        page.wait_for_selector('[data-setup-count]:has-text("3 of 6 done")')
+        # The six steps, and a row for the indexer this half-made install has not got.
+        page.wait_for_selector('[data-setup-count]:has-text("3 of 7 done")')
+        page.wait_for_selector('.setup-card-name:text-is("Indexer")')
         # The open steps' badge sits beside Overview's line without cutting it short.
         line = page.locator('.stx-link[data-sec="overview"] .stx-link__sub')
         page.wait_for_selector('.stx-link[data-sec="overview"] .stx-badge')
