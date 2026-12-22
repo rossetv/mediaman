@@ -331,8 +331,8 @@
 /* A gentle lift under the pointer. */
 @media (hover: hover) {
   .act-tile:hover, .act-res:hover { background: var(--s3); transform: translateY(-1px); }
-  .act-row:hover, .act-work__title:hover, .act-work__all:hover { background: var(--s2); }
-  .act-work__title:hover, .act-work__all:hover { color: var(--t1); }
+  .act-row:hover { background: var(--s2); }
+  .act-work__title:hover, .act-work__all:hover { background: var(--s2); color: var(--t1); }
   .act-work__open:hover::after { background: color-mix(in srgb, var(--t1) 5%, transparent); }
   .act-grow:hover { transform: translateY(-1px); }
 }
