@@ -28,6 +28,8 @@ GRAB_ORIGINS = frozenset({"press", "rss", "upgrade", "backlog", "retry"})
 SEARCH_REASONS = frozenset({"press", "new_episode", "cutoff", "backlog", "retry"})
 #: Why a grab a person had another copy looked for was cancelled, and its release blocklisted.
 TRIED_ANOTHER = "tried another release"
+#: The same once a person has cleared what was said of the try for another copy.
+_TRIED_ANOTHER_CLEARED = "tried another release, cleared"
 IMPORT_STEPS = ("planned", "transferring", "verified", "recorded", "old_removed", "done")
 IMPORT_FAILED = "failed"
 # 'sending' is a scan claimed by the sender; a new request then plans a fresh scan.
@@ -264,14 +266,17 @@ def asked_items(
     conn: sqlite3.Connection, kind: str, title_id: int, season: int | None
 ) -> frozenset[int]:
     """``asked_of`` the movie's, season's or (with no season) show's download that last failed
-    or was turned down, when a person asked for it: having another copy fetched is asking.
-    Empty otherwise."""
+    or was turned down, when a person asked for it: having another copy fetched is asking. One
+    kept for its video failed too. Empty otherwise."""
+    # Imported here: the import writes through this module.
+    from mediaman.domain.engine.importing.run import KEPT_SQL
+
     row = conn.execute(
         "SELECT g.id, g.asked OR g.state = 'cancelled' FROM engine_grabs g"
         " JOIN engine_grab_items i ON i.grab_id = g.id"
         " LEFT JOIN engine_episodes e ON e.id = i.episode_id"
         " WHERE g.kind = ? AND g.title_id = ?"
-        " AND (g.state = 'failed' OR (g.state = 'cancelled' AND g.last_error = ?))"
+        f" AND (g.state = 'failed' OR {KEPT_SQL} OR (g.state = 'cancelled' AND g.last_error = ?))"
         " AND (? IS NULL OR e.season_number = ?)"
         " ORDER BY g.state_since DESC, g.id DESC LIMIT 1",
         (kind, title_id, TRIED_ANOTHER, season, season),
@@ -359,6 +364,23 @@ def fail_sending_grab(
     return bool(moved)
 
 
+def hold_failed_grab(conn: sqlite3.Connection, grab_id: int, now: str, *, error: str) -> bool:
+    """Hold, as a fault of ours, a grab failed for its release that left a video a person should
+    see. Its episodes or movie stay free for another release, and it keeps no size, as nothing of
+    it is still to arrive: no version of mediaman then makes room for it. False when the grab is
+    not a failed release."""
+    with own_transaction(conn):
+        return (
+            conn.execute(
+                "UPDATE engine_grabs SET state = 'held', state_since = ?, updated_at = ?,"
+                " last_error = ?, our_fault = 1, size_bytes = NULL"
+                " WHERE id = ? AND state = 'failed' AND our_fault = 0",
+                (now, now, error, grab_id),
+            ).rowcount
+            > 0
+        )
+
+
 def fail_release(
     conn: sqlite3.Connection,
     grab_id: int,
@@ -439,10 +461,27 @@ def cancel_grab(conn: sqlite3.Connection, grab_id: int, now: str, *, error: str)
     return bool(moved)
 
 
+def clear_replacements_asked_again(conn: sqlite3.Connection, kind: str, tmdb_id: int) -> bool:
+    """Stop listing the title's replacements that had another copy looked for; False where none
+    was listed."""
+    table = "engine_movies" if kind == "movie" else "engine_series"
+    with own_transaction(conn):
+        cleared = conn.execute(
+            "UPDATE engine_grabs SET last_error = ? WHERE kind = ? AND state = 'cancelled'"  # nosec B608
+            " AND origin = 'upgrade' AND last_error = ?"
+            f" AND title_id IN (SELECT id FROM {table} WHERE tmdb_id = ?)",
+            (_TRIED_ANOTHER_CLEARED, kind, TRIED_ANOTHER, tmdb_id),
+        ).rowcount
+    return bool(cleared)
+
+
 def replacements_asked_again(conn: sqlite3.Connection, since: str) -> list[sqlite3.Row]:
     """The titles (kind, tmdb_id, title) whose replacement of a file a person had another copy
     looked for, at or after *since*: while the movie or an episode it was for still has a file,
-    and no grab of those since got to the client."""
+    and no grab of those since got to the client but one that failed, or is kept as only a part."""
+    # Imported here: the import writes through this module.
+    from mediaman.domain.engine.importing.run import KEPT_SQL
+
     return conn.execute(
         "SELECT g.kind, t.tmdb_id, t.title FROM engine_grabs g JOIN ("
         " SELECT 'movie' AS kind, id, tmdb_id, title FROM engine_movies UNION ALL"
@@ -456,7 +495,8 @@ def replacements_asked_again(conn: sqlite3.Connection, since: str) -> list[sqlit
         " AND NOT EXISTS (SELECT 1 FROM engine_grab_items i"
         " JOIN engine_grab_items j ON j.episode_id = i.episode_id OR j.movie_id = i.movie_id"
         " JOIN engine_grabs n ON n.id = j.grab_id"
-        " WHERE i.grab_id = g.id AND n.id > g.id AND n.state != 'failed')",
+        " WHERE i.grab_id = g.id AND n.id > g.id AND n.state != 'failed'"
+        f" AND n.id NOT IN (SELECT g.id FROM engine_grabs g WHERE {KEPT_SQL}))",
         (TRIED_ANOTHER, since),
     ).fetchall()
 
@@ -768,6 +808,10 @@ def _grab_event(conn: sqlite3.Connection, kind: str, grab_id: int, now: str) -> 
         conn, "SELECT 1 FROM engine_events WHERE grab_id = ? AND kind = 'grabbed'", grab_id
     ):
         return  # a held grab sent again
+    if kind == "cancelled" and _one(
+        conn, "SELECT 1 FROM engine_events WHERE grab_id = ? AND kind = 'failed'", grab_id
+    ):
+        return  # over since it failed; only what was kept of it goes
     replaced = kind == "imported" and bool(
         _one(
             conn,

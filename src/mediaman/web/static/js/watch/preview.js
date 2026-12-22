@@ -969,6 +969,7 @@
     if (dl.state === 'downloading') return 'Downloading' + (typeof dl.pct === 'number' ? ' ' + dl.pct + '%' : '');
     // Of a show partly there, whose card says Ready to watch too, the rest may be there to download.
     if (dl.state === 'in_library' || (dl.state !== 'partial' && posterOf(p.link).querySelector('.watch-badge--in'))) return 'Ready to watch';
+    if (dl.state === 'queued' && p.data.evicted && p.data.evicted.step === 'searching') return window.MM.downloading.label.searching;
     if (dl.state === 'queued' || posterOf(p.link).querySelector('.watch-badge--queued')) return 'Queued';
     return '';
   }

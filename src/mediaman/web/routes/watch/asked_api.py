@@ -24,9 +24,7 @@ from mediaman.platform.rate_limit import RateLimiter
 from mediaman.shared.time import now_utc, parse_iso_strict_utc, parse_iso_utc
 from mediaman.shared.title_states import (
     ACTION_DOWNLOADING,
-    ACTION_IN_LIBRARY,
     ACTION_NEEDS_ATTENTION,
-    ACTION_PARTIAL,
     ACTION_QUEUED,
     ACTION_WAITING_FOR_SPACE,
 )
@@ -57,8 +55,8 @@ _READY_WITHIN = timedelta(days=14)
 _RELEASES_AHEAD = timedelta(days=400)
 
 State = Literal["ready", "arriving", "downloading", "queued", "coming"]
-# The states of the engine's under which a title has a download.
-_FETCHED = (ACTION_DOWNLOADING, ACTION_NEEDS_ATTENTION, ACTION_WAITING_FOR_SPACE)
+# The states under which a title has a download; one waiting its turn is on its way too.
+_FETCHED = (ACTION_DOWNLOADING, ACTION_NEEDS_ATTENTION, ACTION_WAITING_FOR_SPACE, ACTION_QUEUED)
 # Where each state comes in the row.
 _ORDER = get_args(State)
 
@@ -67,7 +65,8 @@ _ORDER = get_args(State)
 def api_watch_asked(request: Request, username: str = Depends(get_current_user)) -> JSONResponse:
     """``items`` are cards as of a discover row, each with its ``state`` (ready, arriving: there
     but not yet in Plex, downloading, queued or coming), ``started`` and ``arrived_at`` of a
-    ready one and ``release_date`` of one that is coming, None when unknown. ``held_ref`` is the
+    ready one, its ``ready_note`` where only some episodes are coming ("1 of 3 episodes is
+    ready"), and ``release_date`` of one that is coming, None when unknown. ``held_ref`` is the
     library's own title of it, for a season on its way too, or None. ``complete`` is False when
     the download engine is off, starting or did not answer, so that some on their way may be
     missing."""
@@ -176,8 +175,9 @@ class _Row:
         self, request: asked.Request, title: str | None, ref: str | None, over: bool
     ) -> dict[str, Any] | None:
         if ref is not None:
-            watched = self.held.is_watched(ref, request.season)
-            return None if over or watched else self._ready(ref, request)
+            if over or self.held.is_watched(ref, request.season):
+                return None
+            return self._held_card(request, ref)
         if request.kind and not request.tmdb_id and isinstance(self.view, catalog.EngineView):
             if over:
                 return None
@@ -185,12 +185,34 @@ class _Row:
         if request.kind is None or not request.tmdb_id:
             return None
         self.asked_of.add(request.kind)
-        state, release_date = self._on_its_way(request, request.tmdb_id)
+        state, release_date, brought = self._on_its_way(request, request.tmdb_id)
         # Of a show, what is not out yet is none of what was deleted or played.
         if state is None or (over and (request.kind == "movie" or state != "coming")):
             return None
-        item = self._on_its_way_card(request, request.kind, request.tmdb_id, state, release_date)
+        item = self._on_its_way_card(
+            request, request.kind, request.tmdb_id, state, release_date, brought
+        )
         return {**item, "held_ref": title}
+
+    def _held_card(self, request: asked.Request, ref: str) -> dict[str, Any]:
+        """The card of what the library holds some of: ready by the rule the ready mail goes by,
+        saying how many episodes are where some were stopped; while the engine brings more that
+        the rule waits for, on its way."""
+        note: str | None = ""
+        found = None
+        tmdb_id = request.tmdb_id
+        if request.kind == "tv" and tmdb_id and isinstance(self.view, catalog.EngineView):
+            found = self.view.title_state("tv", tmdb_id)
+        if found is not None:
+            note = catalog.ready_note(found, request.season)
+        if note is None and tmdb_id:
+            self.asked_of.add("tv")
+            state, release_date, brought = self._on_its_way(request, tmdb_id)
+            if state in ("downloading", "queued", "coming"):
+                card = self._on_its_way_card(request, "tv", tmdb_id, state, release_date, brought)
+                return {**card, "held_ref": ref}
+        card = self._ready(ref, request)
+        return {**card, "ready_note": note} if note else card
 
     def _entry(self, kind: str, tmdb_id: int) -> Mapping[str, Any]:
         """The engine's name and year of the title; empty where it has none."""
@@ -209,33 +231,30 @@ class _Row:
 
     def _on_its_way(
         self, request: asked.Request, tmdb_id: int
-    ) -> tuple[State | None, datetime | None]:
-        """The state of a title the library lacks, and when one that is not out is. None when
-        nothing fetches it: cancelled, given up on or deleted."""
+    ) -> tuple[State | None, datetime | None, str | None]:
+        """The state of a title the library lacks some of, when one that is not out is, and what
+        its download does. None when nothing fetches it: cancelled, given up on or deleted."""
         view = self.view
-        if not isinstance(view, catalog.EngineView):
-            return None, None
         kind = "movie" if request.kind == "movie" else "tv"
-        state, _pct = view.state(kind, tmdb_id)
-        # One waiting its turn is on its way: its card says Queued, but it is no longer to come.
-        if state == ACTION_QUEUED and view.waits_its_turn(kind, tmdb_id):
-            state = ACTION_DOWNLOADING
-        found = view.title_state(kind, tmdb_id)
-        if kind == "tv" and request.season is not None:
-            state = _engine_season_state(found, request.season, state)
-        if state in (ACTION_IN_LIBRARY, ACTION_PARTIAL):
-            return ("arriving" if self._just_came(view, request, kind, tmdb_id) else None), None
-        if state in _FETCHED:
-            return "downloading", None
-        if state != ACTION_QUEUED:
-            return None, None
+        found = view.title_state(kind, tmdb_id) if isinstance(view, catalog.EngineView) else None
+        if found is None or not isinstance(view, catalog.EngineView):
+            return None, None, None
+        brought = view.brought(kind, tmdb_id, request.season if kind == "tv" else None)
+        if brought in _FETCHED:
+            return "downloading", None, brought
+        if brought is None and not _still_wanted(found, request.season):
+            return (
+                ("arriving" if self._just_came(view, request, kind, tmdb_id) else None),
+                None,
+                None,
+            )
         if kind == "movie":
             out = self._release_of(view, engine_api.TitleKey("movie", tmdb_id))
-            return ("coming", out) if out is not None else ("queued", None)
-        coming, airs = catalog.still_to_air(found.seasons if found else (), request.season)
+            return ("coming", out, None) if out is not None else ("queued", None, None)
+        coming, airs = catalog.still_to_air(found.seasons, request.season)
         if not coming:
-            return "queued", None
-        return "coming", datetime.combine(airs, time(), UTC) if airs else None
+            return "queued", None, None
+        return "coming", datetime.combine(airs, time(), UTC) if airs else None, None
 
     def _release_of(self, view: catalog.EngineView, key: engine_api.TitleKey) -> datetime | None:
         """When the film comes out, if that is still to come."""
@@ -341,11 +360,14 @@ class _Row:
         tmdb_id: int,
         state: State,
         release_date: datetime | None,
+        brought: str | None,
     ) -> dict[str, Any]:
         entry = self._entry(kind, tmdb_id)
         details = catalog.held_details(kind, tmdb_id) or {}
         year = entry.get("year") or details.get("year")
-        download_state, download_pct = self.view.state(kind, tmdb_id)
+        pct = None
+        if brought == ACTION_DOWNLOADING and isinstance(self.view, catalog.EngineView):
+            pct = self.view.queue_progress(kind, tmdb_id)
         ref = f"tmdb-{kind}-{tmdb_id}"
         return {
             **catalog.discover_card(
@@ -356,8 +378,8 @@ class _Row:
                 poster_url=details.get("poster_url"),
                 rating=None,
                 library_ref=None,
-                download_state=download_state if state == "downloading" else None,
-                download_pct=download_pct,
+                download_state=brought,
+                download_pct=pct,
             ),
             **self.fields(None),
             "tmdb_id": tmdb_id,
@@ -370,21 +392,15 @@ class _Row:
         }
 
 
-def _engine_season_state(
-    found: engine_api.TitleState | None, number: int, state: str | None
-) -> str | None:
-    """The state of one season of a show, by the engine's."""
-    season = next((s for s in found.seasons if s.number == number), None) if found else None
-    if season is None:
-        return None
-    if catalog.season_held(season):
-        return ACTION_IN_LIBRARY
-    if state in _FETCHED:
-        return state
+def _still_wanted(found: engine_api.TitleState, number: int | None) -> bool:
+    """Whether more of the title, or of its season, is still to come, though nothing brings it."""
+    if number is None:
+        return found.status is engine_api.TitleStatus.QUEUED
+    season = next((s for s in found.seasons if s.number == number), None)
+    if season is None or catalog.season_held(season):
+        return False
     # Partly stopped, with some of it here and nothing missing: nothing of it is on its way.
-    if season.stopped and season.with_file and not season.missing:
-        return None
-    return ACTION_QUEUED if season.active else None
+    return season.active and not (season.stopped and season.with_file and not season.missing)
 
 
 def _key(kind: str, tmdb_id: int | None, ref: str) -> str:

@@ -28,6 +28,8 @@ class Standing:
     #: ``QualityProfile.language_score`` of the release; Dolby Vision never counts here.
     score: int = 0
     release_group: str | None = None
+    #: The name of the release a file came from, where it is known.
+    release_name: str | None = None
 
 
 def is_upgrade(

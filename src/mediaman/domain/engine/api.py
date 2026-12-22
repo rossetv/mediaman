@@ -44,6 +44,10 @@ EVENTS_KEPT = timedelta(days=30)
 #: The problem ``health`` names for an indexer left alone after failing, given its name and
 #: why it failed.
 INDEXER_DOWN = "{name} can’t be used for now: {why}. It is tried again later."
+#: How a health line ends that needs nobody: what it says passes by itself.
+GOES_ON = "It goes on by itself after midnight UTC."
+#: The health line of an indexer at a daily limit, of ``{what}``: searches or downloads.
+DAILY_LIMIT = "{name} has used up its daily limit of {what}. " + GOES_ON
 #: What a download's ``attention`` says while it is held for want of room on its library disk;
 #: the engine imports it once there is room.
 NO_ROOM = "The library disk is full"
@@ -72,6 +76,13 @@ class UnknownTitle(EngineError, LookupError):
 class EngineUnavailable(EngineError):
     """No indexer or download client answered, so the engine cannot tell. Never read this as
     "no": a caller deciding whether something can be fetched again must treat it as unknown."""
+
+
+class DailyLimitUsed(EngineUnavailable):
+    """A search a person asked for was not made: every indexer is at a daily limit."""
+
+    def __init__(self) -> None:
+        super().__init__("Every indexer has used up its daily limit. Try again after midnight UTC.")
 
 
 class ReleaseGone(EngineError):
@@ -238,7 +249,8 @@ class QueueItem:
     added_at: datetime | None = None
     #: The new file will take the place of one the title has.
     replaces_existing: bool = False
-    #: What is wrong, in plain words, when it needs attention.
+    #: What is wrong, in plain words, when it needs attention; while searching, ``NO_ROOM`` when
+    #: the last search found a release the disk has no room for.
     attention: str = ""
     #: While searching: since when, how many searches found nothing, and the last one.
     searching_since: datetime | None = None
@@ -316,6 +328,40 @@ class Landing:
     title: str
     folder: str
     bytes: int
+
+
+@dataclass(frozen=True)
+class OldFile:
+    """A file a download's import deletes once what it brings is in place."""
+
+    path: str
+    #: What it takes up on disk.
+    bytes: int
+    #: Why it may stay, or give no space back; "" where it goes.
+    doubt: str = ""
+
+
+@dataclass(frozen=True)
+class DiskUse:
+    """What a download still does to one disk, measured from its files."""
+
+    #: A library root on the disk.
+    folder: str
+    #: The bytes it has still to write there.
+    left: int
+    #: The bytes of it there now that go by themselves, as it is unpacked, moved or copied on.
+    leaving: int = 0
+    #: What must be free at once for it to be written: more than ``left`` where a copy needs room
+    #: to spare, less where something of it goes first.
+    at_once: int = 0
+    #: None of it stays there: the title's library is on another disk.
+    passing: bool = False
+    #: Some of what it has written cannot be seen, and is taken to be there already.
+    guessed: bool = False
+    #: Passing, and not begun: nothing of it is there until its turn comes.
+    waits: bool = False
+    #: Of the disk of its library: the files it replaces, there until all of it is.
+    replaces: tuple[OldFile, ...] = ()
 
 
 class RejectionKind(StrEnum):
@@ -477,6 +523,17 @@ class Engine(Protocol):
         """Every download not yet imported, and every wanted title still being searched for."""
         ...
 
+    def kept_downloads(self) -> tuple[QueueItem, ...]:
+        """The failed downloads kept only for a video nobody could place, for an admin to look
+        at; ``attention`` says so. Nothing more comes of one, so ``queue``, ``states`` and
+        ``landing_by_disk`` leave them out."""
+        ...
+
+    def remove_kept(self, ref: str) -> None:
+        """Drop this kept download with its folder, and nothing else: nothing is searched for,
+        blocked or stopped for it. Raises ``UnknownDownload``."""
+        ...
+
     def events(
         self,
         after: int = 0,
@@ -495,8 +552,20 @@ class Engine(Protocol):
         ...
 
     def landing_by_disk(self) -> Mapping[str, tuple[Landing, ...]]:
-        """By root folder, the downloads that will land there once imported. Each needs its
-        whole size free on that folder's disk, with any file it replaces still there."""
+        """By root folder, the downloads that will land there once imported, each with its
+        whole size: ``still_to_write`` says how much of it is to come."""
+        ...
+
+    def still_to_write(self) -> Mapping[str, tuple[DiskUse, ...] | None]:
+        """By ref, what each download still does to each disk, measured now from its files;
+        None where that cannot be told, and nothing where it has nothing to do. One not in it is
+        changing just now. What is written meanwhile is taken off ``left`` already, so read a disk's free
+        space before this; what goes meanwhile is off ``leaving``, so for that read it after."""
+        ...
+
+    def temp_disk(self) -> tuple[str, int] | None:
+        """A folder on the disk downloads are written to before they are finished elsewhere, and
+        the bytes still to come there of those begun; None where that is not known."""
         ...
 
     def search_now(self, key: TitleKey, seasons: frozenset[int] | None = None) -> bool:

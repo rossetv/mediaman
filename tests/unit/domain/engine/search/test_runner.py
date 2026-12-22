@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from mediaman.domain.engine import state
+from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.api import EngineUnavailable, RejectionKind, ReleaseGone, TitleKey
 from mediaman.domain.engine.clients.base import DownloadJob
 from mediaman.domain.engine.decide import search_state
@@ -21,6 +21,7 @@ from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.grab.grabber import Grabber, WaitingFull
 from mediaman.domain.engine.grab.nzb_fetch import FETCH_BUDGET_S, HostPacer
+from mediaman.domain.engine.importing.run import not_placed_reason
 from mediaman.domain.engine.indexers import search as search_module
 from mediaman.domain.engine.indexers.newznab import (
     NZB_READ_TIMEOUT_S,
@@ -35,6 +36,7 @@ from mediaman.domain.engine.search import runner as runner_module
 from mediaman.domain.engine.search import space
 from mediaman.domain.engine.search.runner import SearchRunner
 from mediaman.domain.eviction.disks import LibraryDisk
+from mediaman.domain.media_actions import jobs
 from mediaman.platform.db import get_db
 
 NOW = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
@@ -576,7 +578,7 @@ def test_a_release_too_big_for_the_free_space_on_its_disk_is_not_taken(world, mo
     runner = world.runner(world.slots(_Indexer(PACK)), grabber, **FAST)
     world.queue()
 
-    assert runner.run_next() == "none_taken"
+    assert runner.run_next() == "no_space"
     assert grabber.calls == []
 
 
@@ -779,6 +781,13 @@ def test_looking_raises_unavailable_while_the_engine_is_off(world, monkeypatch):
 
 def test_an_evicted_season_can_be_downloaded_again_when_a_release_is_offered(world):
     wanted.mark_evicted(world.conn, "series", world.series, 1, ISO)
+    runner = world.runner(world.slots(_Indexer(PACK)), _Grabber(), **FAST)
+
+    assert runner.can_redownload(TitleKey("tv", 901), 1) is True
+
+
+def test_a_season_can_be_downloaded_again_however_full_its_disk_is(world, monkeypatch):
+    monkeypatch.setattr(runner_module, "free_bytes_for", lambda conn, unit: 0)
     runner = world.runner(world.slots(_Indexer(PACK)), _Grabber(), **FAST)
 
     assert runner.can_redownload(TitleKey("tv", 901), 1) is True
@@ -1238,6 +1247,59 @@ def test_judging_reads_the_blocked_names_once_however_many_releases_it_judges(wo
     assert len(read) == 1
 
 
+def test_a_copy_check_leaves_the_last_fifth_of_the_daily_queries_for_presses(world):
+    indexer = _Indexer(PACK)
+    slots = world.slots(indexer, daily_query_limit=10)
+    for _ in range(8):
+        world.status.record_query(indexer.id)
+    runner = world.runner(slots, _Grabber(), **FAST)
+
+    with pytest.raises(EngineUnavailable):
+        runner.can_redownload(TitleKey("tv", 901), 1)
+    assert indexer.asked == []
+    assert runner.search_releases(TitleKey("tv", 901), 1)
+
+
+@pytest.mark.parametrize(("origin", "asked"), [("press", True), ("backlog", False)])
+def test_a_copy_check_may_use_the_whole_limit_while_a_person_waits_for_a_download(
+    world, origin, asked
+):
+    indexer = _Indexer(PACK)
+    slots = world.slots(indexer, daily_query_limit=10)
+    for _ in range(8):
+        world.status.record_query(indexer.id)
+    state.begin_grab(
+        world.conn, tracking_id="track-1", kind="tv", title_id=world.series,
+        release_title=E01, origin=origin, now=ISO, episode_ids=world.episodes[:1],
+    )  # fmt: skip
+    runner = world.runner(slots, _Grabber(), **FAST)
+
+    if asked:
+        assert runner.can_redownload(TitleKey("tv", 901), 1) is True
+    else:
+        with pytest.raises(EngineUnavailable):
+            runner.can_redownload(TitleKey("tv", 901), 1)
+        assert indexer.asked == []
+
+
+def test_a_used_up_daily_limit_is_said_to_the_admin_and_to_whoever_pressed(world):
+    indexer = _Indexer(PACK)
+    slots = world.slots(indexer, daily_query_limit=10)
+    runner = world.runner(slots, _Grabber(), **FAST)
+    assert runner.problems() == []
+    for _ in range(10):
+        world.status.record_query(indexer.id)
+
+    (problem,) = runner.problems()
+    assert "Indexer 0" in problem and "daily limit" in problem and "midnight UTC" in problem
+    job = world.queue("press")
+    assert runner.run_next() == "daily_limit"
+    assert world.job(job)["outcome"] == "daily_limit"
+    with pytest.raises(EngineUnavailable, match="daily limit"):
+        runner.search_releases(TitleKey("tv", 901), 1)
+    assert indexer.asked == []
+
+
 BETTER_E01 = "Example.Show.S01E01.1080p.WEB-DL.x264-GRP"
 
 
@@ -1319,6 +1381,103 @@ def test_fetching_again_a_failed_episode_a_person_asked_for_asks_for_no_upgrade(
     runner.run_next()
 
     assert list(_sent(client)) == [E02]
+
+
+@pytest.mark.parametrize("kept", [False, True], ids=["bad", "kept as only a part"])
+def test_the_next_try_at_a_better_copy_a_person_asked_for_is_still_theirs(world, monkeypatch, kept):
+    runner, client = _with_e01_on_disk(world, monkeypatch, BETTER_E01)
+    failed = state.begin_grab(
+        world.conn, tracking_id="pressed", kind="tv", title_id=world.series, release_title=E01,
+        origin="upgrade", now=ISO, episode_ids=[world.episodes[0]], asked=1,
+    )  # fmt: skip
+    state.set_grab_state(world.conn, failed, "failed", ISO)
+    if kept:
+        state.hold_failed_grab(world.conn, failed, ISO, error=not_placed_reason(1))
+    world.queue("retry")
+
+    runner.run_next()
+
+    assert list(_sent(client)) == [BETTER_E01]
+
+
+HALF = "the download holds nothing to import"
+
+
+def _ends_as_a_part(world, runner, *, held: bool = True) -> bool:
+    """The last grab turns out to be only a part, and the next release is asked for; False where
+    none is on its way."""
+    grab = world.conn.execute("SELECT * FROM engine_grabs ORDER BY id DESC LIMIT 1").fetchone()
+    if grab["state"] != "queued":
+        return False
+    failures.release_failed(
+        world.conn, grab["id"], HALF, now=ISO,
+        next_release=lambda unit: runner.retry_next(unit, asked=False),
+    )  # fmt: skip
+    if held:
+        assert state.hold_failed_grab(world.conn, grab["id"], ISO, error=not_placed_reason(1))
+    waiting = "SELECT id FROM engine_search_jobs ORDER BY id DESC LIMIT 1"
+    if (job := world.conn.execute(waiting).fetchone()) is not None:
+        assert world.finished(job[0])
+    return True
+
+
+@pytest.mark.parametrize("held", [True, False], ids=["held", "not held yet"])
+def test_another_copy_stops_after_three_are_kept_as_parts_until_a_person_asks_again(
+    world, monkeypatch, held
+):
+    offers = [f"Example.Show.S01E01.1080p.WEB-DL.x264-GRP{n}" for n in range(9)]
+    runner, client = _with_e01_on_disk(world, monkeypatch, *offers)
+    unit, e01 = Unit("tv", world.series, 1), world.episodes[0]
+    refused = state.begin_grab(
+        world.conn, tracking_id="refused", kind="tv", title_id=world.series, release_title=E01,
+        origin="upgrade", now=ISO, episode_ids=[e01],
+    )  # fmt: skip
+    state.cancel_grab(world.conn, refused, ISO, error=state.TRIED_ANOTHER)
+    monkeypatch.setattr(jobs, "now_utc", lambda: NOW)
+
+    runner.retry_next(unit, frozenset({e01}))
+    assert world.finished(
+        world.conn.execute("SELECT MAX(id) FROM engine_search_jobs").fetchone()[0]
+    )
+    while len(client.adds) < len(offers) and _ends_as_a_part(world, runner, held=held):
+        pass
+
+    assert len(client.adds) == 3
+    [row] = jobs.other_copy_rows(world.conn, [])
+    assert row["finished"] and row["other_copy"] == "No better copy was found"
+
+    # A release a person picks starts it again.
+    pick = next(
+        found for found in runner.search_releases(TitleKey("tv", 901), 1, 1)
+        if found.name not in _sent(client)
+    )  # fmt: skip
+    verdict, ctx = runner.verdict_for(pick, replace_existing=True)
+    runner._grabber.grab(verdict, ctx, origin="press", replace_existing=True)
+    while len(client.adds) < len(offers) and _ends_as_a_part(world, runner, held=held):
+        pass
+    assert len(client.adds) == 6
+
+
+@pytest.mark.parametrize(
+    ("offer", "sent"),
+    [
+        ("Example.Show.S01E02.1080p.WEB-DL.x264-GRP{}", state.FAILURE_CAP),
+        # Each would also take the place of the first episode's file.
+        ("Example.Show.S01.1080p.WEB-DL.x264-GRP{}", 3),
+    ],
+    ids=["episode", "pack"],
+)
+def test_a_missing_episode_a_person_asked_for_is_not_fetched_in_parts_without_end(
+    world, monkeypatch, offer, sent
+):
+    offers = [offer.format(n) for n in range(12)]
+    runner, client = _with_e01_on_disk(world, monkeypatch, *offers)
+
+    assert world.finished(runner.press(Unit("tv", world.series, 1)))
+    while len(client.adds) < len(offers) and _ends_as_a_part(world, runner):
+        pass
+
+    assert len(client.adds) == sent
 
 
 def test_another_copy_cut_off_by_a_restart_is_still_the_persons(world, monkeypatch):

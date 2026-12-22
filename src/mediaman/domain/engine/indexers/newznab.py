@@ -309,11 +309,20 @@ class NewznabClient:
         self._config = config
         self._http = http or _IndexerHTTPClient(config.base_url.rstrip("/"))
         self._caps: NewznabCaps | None = None
+        self._caps_lock = threading.Lock()
 
     def caps(self, *, timeout: float | None = None) -> NewznabCaps:
         if self._caps is None:
-            root = self._get_xml({"t": "caps"}, timeout)
-            self._caps = _parse_caps(root)
+            # A search sends its queries at once: one of them asks, and the rest wait for it.
+            if not self._caps_lock.acquire(timeout=-1 if timeout is None else timeout):
+                raise NewznabIndexerError(
+                    f"{self._config.name}: no answer from the indexer (timed out)", 0
+                )
+            try:
+                if self._caps is None:
+                    self._caps = _parse_caps(self._get_xml({"t": "caps"}, timeout))
+            finally:
+                self._caps_lock.release()
         return self._caps
 
     def search(

@@ -56,12 +56,16 @@ from mediaman.domain.library.metadata.plex_watch import (
     is_in_libraries,
 )
 from mediaman.domain.library.metadata.tmdb import TmdbClient
+from mediaman.domain.library.scanner.repository.scheduled_actions import (
+    fetch_ids_without_own_files,
+)
 from mediaman.domain.mail.choices import user_choices
 from mediaman.domain.mail.provider import load_mailer
 from mediaman.platform.db import get_db
 from mediaman.platform.idle_pool import IdlePool
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.platform.storage import disk_cache
+from mediaman.shared.arr_move import library_still_in_arr
 from mediaman.shared.format import format_bytes
 from mediaman.shared.time import now_iso, now_utc, parse_iso_utc
 from mediaman.shared.title_path import title_path
@@ -1781,11 +1785,14 @@ _NO_COPY: dict[str | None, str] = {
 def _cleanup(
     conn: sqlite3.Connection, kind: str, key: str, facts: lib.TitleFacts, kept: bool, now: datetime
 ) -> dict[str, str | None]:
-    """What eviction does with a library title: never with a keep, not while it is new, not
-    while only what can be downloaded again is evicted and its copy check found none, else
-    only when its disk needs the room."""
+    """What eviction does with a library title: never with a keep; not at all while eviction or
+    downloads are off, the library is not brought in or another title uses its files; not
+    while it is new, nor while only what can be downloaded again is evicted and its copy check
+    found none; else only when its disk needs the room."""
     if kept:
         return {"label": "Never evicted", "sub": None}
+    if why := _never_evictable(conn, kind, facts):
+        return {"label": "Not evicted", "sub": why}
     added = parse_iso_utc(facts.added_at)
     if kind == "movie" and added is not None and now - added < ARRIVED_TODAY_FOR:
         tmdb_id = lib.film_tmdb_id(conn, key)
@@ -1805,6 +1812,21 @@ def _cleanup(
     ):
         return {"label": "Not evicted", "sub": _NO_COPY.get(check["reason"], _NO_COPY[None])}
     return {"label": "Reclaimable", "sub": "only if its disk needs room"}
+
+
+def _never_evictable(conn: sqlite3.Connection, kind: str, facts: lib.TitleFacts) -> str | None:
+    """Why eviction could not take the title whatever room its disk needs; None when it could."""
+    if read_eviction_config(conn).mode == "off":
+        return "eviction is off"
+    if engine_mode() != "on":
+        return "downloads are switched off"
+    if library_still_in_arr(conn):
+        return "the library isn\u2019t brought in yet"
+    # A show's earlier seasons stay while its latest one does.
+    latest = lib.last_evicted_of(conn, facts.item_ids)
+    if latest in fetch_ids_without_own_files(conn):
+        return f"another title uses its file{'' if kind == 'movie' else 's'}"
+    return None
 
 
 def _last_watched_by(
