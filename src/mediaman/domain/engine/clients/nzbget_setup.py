@@ -1,9 +1,10 @@
-"""Add categories to NZBGet's settings file without losing anything in it.
+"""Change NZBGet's settings file without losing anything in it: add categories, and switch off
+the renaming that loses a season pack's episodes.
 
 NZBGet's ``saveconfig`` rewrites the whole file from the list it is given: an option left out
 is gone, news servers and passwords with it. So what goes back is the whole of ``loadconfig``
-plus the new lines. Adding a category is only a convenience: whenever anything might change on
-the way, nothing is written and the owner is left to add it by hand.
+plus the change. Making it from here is only a convenience: whenever anything else might change
+on the way, nothing is written and the owner is left to do it by hand.
 
 The list holds every password NZBGet has: it is kept in memory only, and no value of a setting
 is put in a message or a log line.
@@ -17,13 +18,14 @@ import logging
 import re
 import threading
 import time
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
+from typing import NamedTuple
 
 from mediaman.domain.engine.importing.cleanup import INCOMING
 from mediaman.platform.http import SafeHTTPError
 
 from .base import DownloadClientError, DownloadLoginError, DownloadRefusedError
-from .nzbget import NzbgetClient
+from .nzbget import RENAME_OPTION, NzbgetClient, renames
 from .path_mapping import PathMapper
 
 logger = logging.getLogger(__name__)
@@ -32,7 +34,7 @@ logger = logging.getLogger(__name__)
 Option = tuple[str, str]
 
 _LOCK = threading.Lock()
-#: How long a restarted NZBGet is given to list the new categories.
+#: How long a restarted NZBGet is given to come back with the change.
 _COME_BACK_SECONDS = 30
 #: How long a restarted NZBGet is watched for a pause: it replays its scheduled tasks only once it
 #: has loaded its queue.
@@ -53,9 +55,9 @@ _CATEGORY_LINE = re.compile(r"category(\d+)\.", re.IGNORECASE)
 _UNWRITABLE = re.compile(r"[\x00-\x1f\x7f-\x9f\ud800-\udfff\U00010000-\U0010ffff]|\$\{")
 
 
-class CategoriesNotAdded(Exception):
-    """Why the categories were not added, or what is left to do. The message says it in plain
-    words; *code* is one of
+class SetupNotDone(Exception):
+    """Why NZBGet's settings were not changed, or what is left to do. The message says it in
+    plain words; *code* is one of
 
     nothing written:
     ``nzbget_old``: NZBGet is older than 25.4, or its version cannot be read;
@@ -68,10 +70,10 @@ class CategoriesNotAdded(Exception):
     ``nzbget_changed``: someone else saved the settings meanwhile; theirs are left as they are;
     ``nzbget_unsure``: the settings may be damaged and could not be put back;
 
-    the categories are saved:
+    the change is saved:
     ``nzbget_restart``: NZBGet was not restarted, being busy, and needs it;
-    ``nzbget_not_back``: NZBGet has not come back with them from its restart;
-    ``nzbget_left_paused``: they are there, and NZBGet is paused since the restart.
+    ``nzbget_not_back``: NZBGet has not come back with it from its restart;
+    ``nzbget_left_paused``: it is made, and NZBGet is paused since the restart.
     """
 
     def __init__(self, code: str, message: str) -> None:
@@ -79,18 +81,18 @@ class CategoriesNotAdded(Exception):
         self.code = code
 
 
-def _refused(message: str) -> CategoriesNotAdded:
-    return CategoriesNotAdded("nzbget_refused", message)
+def _refused(message: str) -> SetupNotDone:
+    return SetupNotDone("nzbget_refused", message)
 
 
-def _login() -> CategoriesNotAdded:
-    return CategoriesNotAdded(
-        "nzbget_login", "This NZBGet login may not change NZBGet's settings. Add it by hand."
+def _login() -> SetupNotDone:
+    return SetupNotDone(
+        "nzbget_login", "This NZBGet login may not change NZBGet's settings. Do it by hand."
     )
 
 
-def _changed(message: str) -> CategoriesNotAdded:
-    return CategoriesNotAdded("nzbget_changed", message)
+def _changed(message: str) -> SetupNotDone:
+    return SetupNotDone("nzbget_changed", message)
 
 
 def incoming_dest(folder: str, category: str, mappings: Iterable[tuple[str, str]]) -> str:
@@ -100,41 +102,97 @@ def incoming_dest(folder: str, category: str, mappings: Iterable[tuple[str, str]
     return PathMapper((ours, theirs) for theirs, ours in mappings).map(local)
 
 
+class _Change(NamedTuple):
+    """What NZBGet's settings file is to hold, and whether the settings NZBGet runs with have
+    it. A file that holds it already and is not loaded needs the restart alone."""
+
+    options: list[Option]
+    loaded: Callable[[list[Option]], bool]
+
+
 def add_categories(client: NzbgetClient, wanted: Mapping[str, str]) -> list[str]:
     """Add each category of *wanted* (name to output folder as NZBGet names it) that NZBGet's
-    settings file lacks, restart NZBGet and wait until it lists them. A category that is in the
-    file and not loaded needs the restart alone. Returns the names NZBGet did not list before.
+    settings file lacks, restart NZBGet and wait until it lists them. Returns the names NZBGet
+    did not list before.
 
-    Raises CategoriesNotAdded, whose code tells whether anything was written.
+    Raises SetupNotDone, whose code tells whether anything was written.
     """
     for name, folder in wanted.items():
         _check_writable(name, folder)
+    new: list[str] = []
+
+    def listed(options: list[Option]) -> set[str]:
+        return {name for name, _ in _categories(options)[0].values()}
+
+    def plan(before: list[Option], running: list[Option]) -> _Change | None:
+        added, lines = _new_lines(before, wanted)
+        there = listed(running)
+        new.extend(added)
+        new.extend(name for name in wanted if name not in added and name not in there)
+        if not new:
+            return None
+        return _Change(before + lines, lambda options: listed(options).issuperset(new))
+
+    if _change(client, plan):
+        logger.info("added %d categories to NZBGet", len(new))
+    return new
+
+
+def stop_renaming(client: NzbgetClient) -> bool:
+    """Have NZBGet leave the names of what it unpacks alone (``RENAME_OPTION``): switch that
+    off in its settings file, where it may be missing, being on by itself, restart NZBGet and
+    wait until it runs without. False when it does not rename.
+
+    Raises SetupNotDone, whose code tells whether anything was written.
+    """
+
+    def plan(before: list[Option], running: list[Option]) -> _Change | None:
+        if not renames(dict(running)):
+            return None
+        options = []
+        found = False
+        for name, value in before:
+            if name.lower() == RENAME_OPTION.lower():
+                found = True
+                value = "no" if renames({RENAME_OPTION: value}) else value
+            options.append((name, value))
+        if not found:
+            options.append((RENAME_OPTION, "no"))
+        return _Change(options, lambda options: not renames(dict(options)))
+
+    stopped = _change(client, plan)
+    if stopped:
+        logger.info("switched off the renaming of unpacked files in NZBGet")
+    return stopped
+
+
+def _change(
+    client: NzbgetClient, plan: Callable[[list[Option], list[Option]], _Change | None]
+) -> bool:
+    """Make the change that *plan* finds needed, given the settings file and the settings
+    NZBGet runs with. False when it finds none."""
     with _LOCK:
         try:
             check_version(client)
             _check_idle(client)
             before = _load(client)
             running = _options(client, "config")
-            added, lines = _new_lines(before, wanted)
-            listed = {name for name, _ in _categories(running)[0].values()}
-            unloaded = [name for name in wanted if name not in added and name not in listed]
-            if not added and not unloaded:
-                return []
+            change = plan(before, running)
+            if change is None:
+                return False
             if any(value == "***" for _, value in before):
                 raise _login()
-            if added:
+            if change.options != before:
                 _check_goes_back_unchanged(client, before, running)
-                _write(client, before, before + lines)
+                _write(client, before, change.options)
         except DownloadClientError as exc:
             if isinstance(exc, DownloadLoginError):
                 raise _login() from None
             raise _refused(
                 "mediaman could not read NZBGet's settings, so nothing was changed."
             ) from None
-        _restart(client, added + unloaded)
-    if added:
-        logger.info("added %d categories to NZBGet", len(added))
-    return added + unloaded
+        _restart(client, change.loaded)
+    return True
 
 
 def _check_writable(name: str, folder: str) -> None:
@@ -147,19 +205,19 @@ def _check_writable(name: str, folder: str) -> None:
         if not name.startswith(".") and "/" not in name and "\\" not in name:
             return
     raise _refused(
-        "mediaman cannot write that category name or folder into NZBGet's settings. Add it by hand."
+        "mediaman cannot write that category name or folder into NZBGet's settings. Do it by hand."
     )
 
 
 def check_version(client: NzbgetClient) -> None:
-    """Raise CategoriesNotAdded for an NZBGet whose settings saving could lose."""
+    """Raise SetupNotDone for an NZBGet whose settings saving could lose."""
     version = re.match(r"(\d+)\.(\d+)(.*)", client.version())
     number = (int(version[1]), int(version[2])) if version else (0, 0)
     if number < _MIN_VERSION or (version and number == _MIN_VERSION and version[3]):
-        raise CategoriesNotAdded(
+        raise SetupNotDone(
             "nzbget_old",
-            "NZBGet older than 25.4 can lose settings when another program saves them. Add the "
-            "category by hand.",
+            "NZBGet older than 25.4 can lose settings when another program saves them. Do it "
+            "by hand.",
         )
 
 
@@ -167,14 +225,14 @@ def _check_idle(client: NzbgetClient) -> None:
     """A restart breaks off what is running, and starts again what someone had paused."""
     status = client.status()
     if any(status.get(k) for k in _PAUSES):
-        raise CategoriesNotAdded(
+        raise SetupNotDone(
             "nzbget_paused",
-            "NZBGet is paused, and adding a category restarts it, which ends the pause. "
-            "Resume it first, or add the category by hand.",
+            "NZBGet is paused, and changing its settings restarts it, which ends the pause. "
+            "Resume it first, or do it by hand.",
         )
     if client.call_list("listgroups") or status.get("PostJobCount"):
-        raise CategoriesNotAdded(
-            "nzbget_busy", "NZBGet is downloading. Add it when that is done, or by hand."
+        raise SetupNotDone(
+            "nzbget_busy", "NZBGet is downloading. Try again when that is done, or do it by hand."
         )
 
 
@@ -206,19 +264,19 @@ def _check_goes_back_unchanged(
     names = [name.lower() for name, _ in options]
     if len(set(names)) != len(names):
         raise _refused(
-            "NZBGet's settings file has a setting written twice. Remove one of the two, or "
-            "add the category by hand."
+            "NZBGet's settings file has a setting written twice. Remove one of the two, or do "
+            "it by hand."
         )
     if _holds_non_ascii(client):
         raise _refused(
             "NZBGet's settings hold accented or special characters, such as é, which saving "
-            "could change. Add the category by hand."
+            "could change. Do it by hand."
         )
     # loadconfig trims the end of each value; the running settings still have it.
     if any(value != value.rstrip() for _, value in running):
         raise _refused(
             "A setting in NZBGet ends with a space, which saving would drop. Remove the space, "
-            "or add the category by hand."
+            "or do it by hand."
         )
     loaded = {name.lower(): value for name, value in running}
     if any(
@@ -226,10 +284,10 @@ def _check_goes_back_unchanged(
         and loaded.get(name.lower()) != value
         for name, value in options
     ):
-        raise CategoriesNotAdded(
+        raise SetupNotDone(
             "nzbget_unloaded",
             "NZBGet has saved settings it has not loaded yet. Restart NZBGet, then try again, "
-            "or add the category by hand.",
+            "or do it by hand.",
         )
 
 
@@ -287,7 +345,7 @@ def _new_lines(options: list[Option], wanted: Mapping[str, str]) -> tuple[list[s
     if added and unread:
         raise _refused(
             f"NZBGet has no category number {gap} but has later ones, which it does not read. "
-            "Number them without a gap in NZBGet, or add the category by hand."
+            "Number them without a gap in NZBGet, or do it by hand."
         )
     return added, lines
 
@@ -344,9 +402,9 @@ def _write(client: NzbgetClient, before: list[Option], sent: list[Option]) -> No
     raise _unsure()
 
 
-def _unsure() -> CategoriesNotAdded:
-    logger.error("NZBGet's settings may be damaged after adding categories")
-    return CategoriesNotAdded(
+def _unsure() -> SetupNotDone:
+    logger.error("NZBGet's settings may be damaged after saving them")
+    return SetupNotDone(
         "nzbget_unsure",
         "NZBGet may not have saved its settings properly. Open its Settings and check them "
         "before you restart it.",
@@ -383,29 +441,28 @@ def _cut_inside_an_option(found: list[Option], sent: list[Option]) -> bool:
     )
 
 
-def _restart(client: NzbgetClient, names: list[str]) -> None:
+def _restart(client: NzbgetClient, loaded: Callable[[list[Option]], bool]) -> None:
     """NZBGet reads its settings only when it starts; ``reload`` starts it over."""
     try:
         _check_idle(client)
-    except (CategoriesNotAdded, DownloadClientError):
-        raise CategoriesNotAdded(
+    except (SetupNotDone, DownloadClientError):
+        raise SetupNotDone(
             "nzbget_restart",
-            "The categories are saved, but NZBGet was not restarted just now. Restart it when "
+            "The change is saved, but NZBGet was not restarted just now. Restart it when "
             "nothing is downloading.",
         ) from None
-    # A lost answer may be NZBGet already going down: only what it lists afterwards tells.
+    # A lost answer may be NZBGet already going down: only its settings afterwards tell.
     with contextlib.suppress(DownloadClientError):
         client.call("reload")
     deadline = time.monotonic() + _COME_BACK_SECONDS
     while True:
         with contextlib.suppress(DownloadClientError):
-            listed = {name for name, _ in _categories(_options(client, "config"))[0].values()}
-            if listed.issuperset(names):
+            if loaded(_options(client, "config")):
                 break
         if time.monotonic() >= deadline:
-            raise CategoriesNotAdded(
+            raise SetupNotDone(
                 "nzbget_not_back",
-                "The categories are saved, but NZBGet has not come back with them. Restart "
+                "The change is saved, but NZBGet has not come back with it. Restart "
                 "NZBGet, then check again.",
             )
         time.sleep(1)
@@ -420,9 +477,9 @@ def _check_not_left_paused(client: NzbgetClient) -> None:
         with contextlib.suppress(DownloadClientError):
             status = client.status()
             if any(status.get(flag) for flag in _PAUSES):
-                raise CategoriesNotAdded(
+                raise SetupNotDone(
                     "nzbget_left_paused",
-                    "The categories are added, but NZBGet is paused since its restart. Look in "
+                    "The change is made, but NZBGet is paused since its restart. Look in "
                     "NZBGet, and resume it there.",
                 )
         if time.monotonic() >= deadline:

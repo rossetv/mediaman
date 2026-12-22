@@ -387,14 +387,22 @@
     });
   };
 
-  /* Adds them. A refusal stays as the view's answer until something else is pressed. */
-  S.cats = function (v, act, kinds) {
+  /* A change of NZBGet's settings: the categories of *kinds* added or, with none named, its
+     renaming switched off. */
+  S.change = function (kinds) {
+    return kinds ? { label: 'Adding…', title: 'Add the categories?', send: function () { return MM.api.post(API + '/categories', { kinds: kinds }); } }
+      : { label: 'Switching off…', title: 'Switch it off?', send: function () { return MM.api.post(API + '/stop-renaming', {}); } };
+  };
+
+  /* Makes it. A refusal stays as the view's answer until something else is pressed. */
+  function make(v, act, kinds) {
+    var change = S.change(kinds);
     // NZBGet is restarted and then watched, so the answer is slow to come.
-    v.busy = { act: act, label: 'Adding…', note: 'This can take a minute while NZBGet restarts.' };
+    v.busy = { act: act, label: change.label, note: 'This can take a minute while NZBGet restarts.' };
     v.said = null;
     v.refused = null;
     S.paint(v);
-    D.act(function () { return MM.api.post(API + '/categories', { kinds: kinds }); }, { title: 'Add the categories?', descText: WHY })
+    D.act(change.send, { title: change.title, descText: WHY })
       .then(function () {
         v.busy = null;
         v.fresh = true;
@@ -406,36 +414,40 @@
           v.refused = { code: err.error, message: err.data.message, kinds: kinds };
           S.paint(v);
           say(v);
-          // Some are refused with the categories saved: the page is read again.
+          // Some are refused with the change saved: the page is read again.
           D.reload();
           return;
         }
         S.failed(err);
         S.paint(v);
       });
-  };
+  }
 
   /* The refusal still to be shown, if any. */
   S.refused = function (v) {
-    // Another press is adding them: its result takes this one's place.
-    if (v.refused && v.refused.code === 'nzbget_adding' && !problems().some(function (p) { return p.code === 'category_missing'; })) {
+    // Another press is changing them: its result takes this one's place.
+    if (v.refused && v.refused.code === 'nzbget_adding' && !problems().some(function (p) { return p.code === S.about(v.refused); })) {
       v.refused = null;
     }
     return v.refused;
   };
 
+  /* The code of the problem that the refused change was to end. */
+  S.about = function (refused) { return refused.kinds ? 'category_missing' : 'nzbget_renames'; };
+
   /* The answer for such a refusal. *byHand* says where the names and folders to copy are. */
   S.refusedAnswer = function (v, byHand) {
-    var words = W.categories(v.refused.code, v.refused.message);
+    var words = W.refusal(v.refused.code, v.refused.message);
     var kinds = v.refused.kinds;
     var buttons = {
-      again: ['cats:' + kinds.join(','), 'Try again'], resume: ['resume', 'Resume'],
+      again: [kinds ? 'cats:' + kinds.join(',') : 'stop-renaming', 'Try again'], resume: ['resume', 'Resume'],
       check: ['check:nzbget', 'Check again'], visit: ['visit', 'Open NZBGet']
     };
     v.lead = null;
     return {
       key: 'refused ' + v.refused.code, tone: words.tone, title: words.title,
-      text: [words.text, words.byHand ? 'Add ' + (kinds.length > 1 ? 'them' : 'it') + ' in NZBGet by hand' + byHand : ''],
+      text: [words.text, !words.byHand ? '' : kinds ? 'Add ' + (kinds.length > 1 ? 'them' : 'it') + ' in NZBGet by hand' + byHand
+        : W.STOP_RENAMING],
       acts: words.next.map(function (next, i) { return buttons[next].concat(i ? 'ghost' : 'primary'); })
     };
   };
@@ -443,7 +455,7 @@
   /* The same away from a library's page: what must be done by hand leads to each one's. */
   S.refusedAway = function (v) {
     var a = S.refusedAnswer(v, ': each library’s page has the name and folder to copy.');
-    if (W.categories(v.refused.code).byHand) {
+    if (v.refused.kinds && W.refusal(v.refused.code).byHand) {
       a.acts = a.acts.concat(v.refused.kinds.map(function (kind) {
         return ['go:' + BASE + '/library-' + kind, 'Show ' + W.KINDS[kind], 'ghost'];
       }));
@@ -486,7 +498,9 @@
     } else if (verb === 'resume') {
       S.work(v, act, 'Resuming…', function () { return MM.api.post(API + '/resume', {}); }, 'Resume NZBGet?');
     } else if (verb === 'cats') {
-      S.cats(v, act, arg.split(','));
+      make(v, act, arg.split(','));
+    } else if (verb === 'stop-renaming') {
+      make(v, act, null);
     } else if (verb === 'switch-nzb') {
       S.work(v, act, 'Switching on…', function () { return MM.api.put('/api/engine/clients/' + D.data.nzbget.id, { enabled: true }); }, 'Switch NZBGet on?');
     } else {

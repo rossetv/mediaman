@@ -522,6 +522,16 @@ def test_the_settings_read_keeps_no_value_but_tells_a_restricted_login(
     assert "secret-value" not in repr(settings)
 
 
+@pytest.mark.parametrize(
+    ("value", "renames"),
+    [("yes", True), ("On", True), ("no", False), ("OFF", False), (None, False)],
+)
+def test_the_renaming_after_unpacking_is_read_as_nzbget_reads_it(client, rpc, value, renames):
+    options = [] if value is None else [{"Name": "RenameAfterUnpack", "Value": value}]
+    rpc.results["config"] = options
+    assert client.settings().renames is renames
+
+
 @pytest.mark.parametrize("status", [401, 403])
 def test_a_login_turned_away_is_told_from_a_client_that_does_not_answer(
     client, fake_http, fake_response, status

@@ -228,6 +228,7 @@ def _grab(conn, client_id, tracking_id="t1", held=None):
         ("post", "/api/engine/downloading/put-away"),
         ("post", "/api/engine/downloading/resume"),
         ("post", "/api/engine/downloading/categories"),
+        ("post", "/api/engine/downloading/stop-renaming"),
         ("post", "/api/engine/clients/1/use"),
     ],
 )
@@ -407,13 +408,32 @@ def test_a_library_whose_files_would_be_copied_is_told_from_the_last_check(
     ("version", "password", "offered"),
     [("25.4", PASSWORD, True), ("21.1", PASSWORD, False), ("25.4", "***", False)],
 )
-def test_adding_the_categories_is_offered_only_where_it_can_be_done(
+def test_changing_nzbgets_settings_is_offered_only_where_it_can_be_done(
     api, working, net, version, password, offered
 ):
     net.version = version
     net.config["ControlPassword"] = password
     net.config["Category2.Name"] = "something-else"
-    assert _read(api)["nzbget"]["can_add_categories"] is offered
+    nzbget = _read(api)["nzbget"]
+    assert (nzbget["can_add_categories"], nzbget["can_stop_renaming"]) == (offered, False)
+    net.config["RenameAfterUnpack"] = "yes"
+    read_cache.forget_all()
+    assert _read(api)["nzbget"]["can_stop_renaming"] is offered
+
+
+@pytest.mark.parametrize("value", ["yes", "no", None])
+def test_an_nzbget_that_renames_what_it_unpacks_is_told_from_the_settings_already_read(
+    api, working, net, value
+):
+    if value is not None:
+        net.config["RenameAfterUnpack"] = value
+    body = _read(api)
+    assert net.asked.count("config") == 1
+    if value == "yes":
+        assert (body["state"], _codes(body)) == ("care", ["nzbget_renames"])
+        assert body["nzbget"]["state"] == "nzbget_renames"
+    else:
+        assert (body["state"], _codes(body)) == ("ready", [])
 
 
 # --- secrets ---
@@ -501,9 +521,7 @@ def test_a_check_right_after_a_new_key_says_the_key_is_wrong_not_that_the_site_c
     _grab(conn, working["client"])
     conn.execute("UPDATE engine_grabs SET indexer_id = ?", (working["indexer"],))
     conn.commit()
-    config_store.update_indexer(
-        conn, secret_key, working["indexer"], api_key="typo", enabled=False
-    )
+    config_store.update_indexer(conn, secret_key, working["indexer"], api_key="typo", enabled=False)
     net.refusing.add("one.example")
     body = _check(api, what="indexer", id=working["indexer"])
     [failed] = body["failed"]
@@ -653,7 +671,7 @@ def test_the_categories_of_the_kinds_named_are_added_on_a_thread_of_their_own(
     assert _add(api, "tv").status_code == 200  # the first left nothing held
     wanted, thread = seen[0]
     assert wanted == {"mm-tv": f"{folders}/tv/.mediaman-incoming/mm-tv"}
-    assert thread.startswith("nzbget-categories")
+    assert thread.startswith("nzbget-settings")
 
 
 @pytest.mark.parametrize(
@@ -664,7 +682,7 @@ def test_why_the_categories_were_not_added_reaches_the_page(
     api, working, monkeypatch, code, status
 ):
     def add(client, wanted):
-        raise nzbget_setup.CategoriesNotAdded(code, "Said in plain words.")
+        raise nzbget_setup.SetupNotDone(code, "Said in plain words.")
 
     monkeypatch.setattr(nzbget_setup, "add_categories", add)
     for _ in range(2):
@@ -673,13 +691,42 @@ def test_why_the_categories_were_not_added_reaches_the_page(
         assert refused.json()["message"] == "Said in plain words."
 
 
-def test_a_second_press_while_categories_are_added_is_told_so(api, working):
-    assert engine_downloading._adding.acquire(blocking=False)
+def test_a_second_press_while_nzbgets_settings_change_is_told_so(api, working):
+    assert engine_downloading._changing.acquire(blocking=False)
     try:
-        refused = _add(api, "tv")
+        presses = [_add(api, "tv"), api.post("/api/engine/downloading/stop-renaming")]
     finally:
-        engine_downloading._adding.release()
-    assert (refused.status_code, refused.json()["error"]) == (409, "nzbget_adding")
+        engine_downloading._changing.release()
+    said = [(p.status_code, p.json()["error"]) for p in presses]
+    assert said == [(409, "nzbget_adding")] * 2
+
+
+def test_the_renaming_is_switched_off_and_the_answer_is_the_read_after_it(
+    api, working, net, monkeypatch
+):
+    net.config["RenameAfterUnpack"] = "yes"
+    assert _codes(_read(api)) == ["nzbget_renames"]
+
+    def stop(client):
+        net.config["RenameAfterUnpack"] = "no"
+
+    monkeypatch.setattr(nzbget_setup, "stop_renaming", stop)
+    done = api.post("/api/engine/downloading/stop-renaming")
+    assert (done.status_code, _codes(done.json())) == (200, [])
+
+
+def test_a_renaming_that_could_not_be_switched_off_says_why(api, working, monkeypatch):
+    def stop(client):
+        raise nzbget_setup.SetupNotDone("nzbget_busy", "Said in plain words.")
+
+    monkeypatch.setattr(nzbget_setup, "stop_renaming", stop)
+    refused = api.post("/api/engine/downloading/stop-renaming")
+    assert (refused.status_code, refused.json()["error"]) == (409, "nzbget_busy")
+
+
+def test_the_renaming_is_not_switched_off_with_no_nzbget_connected(api):
+    refused = api.post("/api/engine/downloading/stop-renaming")
+    assert (refused.status_code, refused.json()["error"]) == (409, "no_nzbget")
 
 
 @pytest.mark.parametrize("kinds", [["anime"], [], ["shows"]])

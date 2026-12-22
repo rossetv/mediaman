@@ -198,9 +198,35 @@ def test_a_refusal_that_is_only_done_by_hand_leads_to_the_library(seen) -> None:
 
 def test_a_refusal_outlasts_the_read_after_it_until_the_next_step_is_taken(seen) -> None:
     refused = seen["refused"]
-    assert refused["paused"]["title"] == "Added, but NZBGet is paused"
+    assert refused["paused"]["title"] == "Saved, but NZBGet is paused"
     assert refused["paused"]["rows"] == []
     assert refused["resumed"]["title"] == "Ready to download"
+
+
+def test_switching_nzbgets_renaming_off_says_what_it_does_first_and_is_sent(seen) -> None:
+    offered = seen["renaming"]["offered"]
+    assert offered["title"] == "NZBGet can lose episodes from a season pack"
+    assert "Downloading works, but" in offered["card"]
+    assert "writes NZBGet’s settings and restarts NZBGet" in offered["card"]
+    assert offered["buttons"] == ["Switch it off for me", "Open NZBGet"]
+    assert seen["renaming"]["sent"] == [["POST", "/api/engine/downloading/stop-renaming"]]
+    assert seen["renaming"]["done"]["title"] == "Ready to download"
+
+
+def test_where_nzbgets_renaming_can_only_be_switched_off_by_hand_the_card_says_where(seen) -> None:
+    for shown in (seen["renaming"]["byHand"], seen["renaming"]["old"]):
+        assert "set RenameAfterUnpack to no" in shown["card"]
+        assert shown["buttons"] == ["Check again", "Open NZBGet"]
+
+
+def test_a_refused_switch_off_takes_the_place_of_its_own_problem_only(seen) -> None:
+    busy = seen["renaming"]["busy"]
+    assert (busy["title"], busy["buttons"]) == ("NZBGet is downloading", ["Try again"])
+    assert busy["rows"] == ["NZBGet has no place for TV"]
+
+
+def test_nzbgets_row_does_not_call_an_nzbget_that_renames_broken(seen) -> None:
+    assert seen["renaming"]["line"][0] == "care"
 
 
 def test_a_check_of_everything_that_skipped_something_does_not_say_all_answers(seen) -> None:

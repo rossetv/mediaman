@@ -21,8 +21,11 @@
 
   var esc = D.esc;
 
+  /* What leads the page. With no category for a library NZBGet is not "Working" either. */
   function ofNzbget(data) {
-    return (data.problems || []).filter(function (p) { return p.about === 'nzbget' && p.level !== 'wait'; })[0];
+    return (data.problems || []).filter(function (p) {
+      return p.about === 'nzbget' && p.level !== 'wait' || p.code === 'category_missing';
+    })[0];
   }
 
   function answer(v) {
@@ -37,9 +40,6 @@
       a.acts = a.acts.filter(function (act) { return act[0] !== 'go:' + BASE + '/nzbget'; });
       return a;
     }
-    // With no category for a library it is not "Working".
-    var missing = (D.data.problems || []).filter(function (q) { return q.code === 'category_missing'; })[0];
-    if (missing) return S.fromProblem(v, missing);
     var days = client.history_days;
     var kept = days ? 'it keeps its history for ' + D.plural(days, 'day') : '';
     return {

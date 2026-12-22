@@ -70,6 +70,7 @@ CASES = [
     (_nzbget(history_days=0), "nzbget_no_history", "stop", None),
     (_nzbget(paused=True), "nzbget_paused", "stop", None),
     (_nzbget(paused=True, post_paused=True), "nzbget_paused", "stop", "post"),
+    (_nzbget(renames=True), "nzbget_renames", "warn", None),
     (replace(FINE, second_client=True), "nzbget_second", "wait", None),
     (_indexer(failure="key"), "indexer_key", "stop", None),
     (_indexer(key_unreadable=True), "indexer_key_unreadable", "stop", None),
@@ -202,6 +203,11 @@ def test_what_stops_downloads_comes_first_and_what_passes_by_itself_last():
         "indexer_down",
         "nzbget_second",
     ]
+
+
+def test_a_library_with_nowhere_to_file_is_told_before_episodes_that_may_be_lost():
+    facts = replace(_trouble("category_missing"), nzbget=replace(NZBGET, renames=True))
+    assert [p.code for p in judge(facts)] == ["category_missing", "nzbget_renames"]
 
 
 def test_while_setting_up_nzbget_comes_first_then_folders_then_the_indexer():

@@ -10,9 +10,10 @@ import requests
 from mediaman.domain.engine.clients import nzbget_setup
 from mediaman.domain.engine.clients.nzbget import NzbgetClient, NzbgetConfig
 from mediaman.domain.engine.clients.nzbget_setup import (
-    CategoriesNotAdded,
+    SetupNotDone,
     add_categories,
     incoming_dest,
+    stop_renaming,
 )
 
 SECRETS = ("news-stand-in", "control-stand-in", "token-stand-in")
@@ -109,6 +110,8 @@ class StandInNzbget:
         self.file = data
         self.login = "control"
         self.version = "26.3"
+        #: Options NZBGet has a value of its own for while its file has none.
+        self.defaults = {b"RenameAfterUnpack": b"yes"}
         #: Flags of ``status`` set after a restart, by a scheduled task, a bad setting or a
         #: person, and how many reads of the status come first.
         self.pauses_on_start: tuple[str, ...] = ()
@@ -135,7 +138,11 @@ class StandInNzbget:
         fake_http.handler(self._handle)
 
     def _start(self):
-        return _trimmed_options(self.file, b"\r")
+        options = dict(self.defaults)
+        own = {name.lower(): name for name in options}
+        for name, value in _trimmed_options(self.file, b"\r"):
+            options[own.get(name.lower(), name)] = value
+        return list(options.items())
 
     def after(self, method, change):
         """Run *change* once, right after the first *method* call has been answered."""
@@ -269,9 +276,13 @@ def client():
 VALUES = (*SECRETS, "news.example.invalid", "reader", "Films", "/srv/nzbget", "/srv/filmy")
 
 
-def refusal(client, wanted=WANTED) -> CategoriesNotAdded:
-    with pytest.raises(CategoriesNotAdded) as caught:
-        add_categories(client, wanted)
+def refusal(client, wanted=WANTED) -> SetupNotDone:
+    return refused(lambda: add_categories(client, wanted))
+
+
+def refused(change) -> SetupNotDone:
+    with pytest.raises(SetupNotDone) as caught:
+        change()
     told = "".join(traceback.format_exception(caught.value))
     told = told.replace(__file__, "")
     # The traceback quotes this file's own lines, so only the message and its causes count.
@@ -619,6 +630,85 @@ def test_nzbget_not_back_within_thirty_seconds_is_said_with_the_file_saved(clien
     assert refusal(client).code == "nzbget_not_back"
     assert nzbget.file == CONFIG + ADDED
     assert clock.now == 1030.0
+
+
+# --- the renaming after unpacking ---
+
+RENAMING = CONFIG.replace(b"\nDestDir=", b"\nrenameafterunpack=Yes\nDestDir=")
+SAVED = b"# saved by mediaman=\n"
+
+
+def _holds(nzbget, data: bytes) -> None:
+    nzbget.file = data
+    nzbget._running = nzbget._start()
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        (RENAMING, RENAMING.replace(b"unpack=Yes", b"unpack=no") + SAVED),
+        # As in a file from before NZBGet had the option.
+        (CONFIG, CONFIG + SAVED + b"RenameAfterUnpack=no\n"),
+    ],
+    ids=["in the file", "not in the file"],
+)
+def test_the_renaming_is_switched_off_and_nothing_else_changes(client, nzbget, before, after):
+    _holds(nzbget, before)
+
+    assert stop_renaming(client) is True
+
+    assert nzbget.file == after
+    assert nzbget.methods.count("reload") == 1
+
+
+@pytest.mark.parametrize("line", [b"RenameAfterUnpack=off", b"Unpack=yes"], ids=["off", "unknown"])
+def test_nothing_is_done_where_nzbget_does_not_rename(client, nzbget, line):
+    nzbget.defaults = {}
+    _holds(nzbget, data := CONFIG + b"\n" + line + b"\n")
+
+    assert stop_renaming(client) is False
+
+    assert nzbget.file == data
+    assert not {"saveconfig", "reload"} & set(nzbget.methods)
+
+
+def test_a_renaming_switched_off_and_not_loaded_needs_the_restart_alone(client, nzbget):
+    nzbget.file = data = CONFIG + b"\nRenameAfterUnpack=no\n"
+
+    assert stop_renaming(client) is True
+
+    assert nzbget.file == data
+    assert nzbget.methods.count("reload") == 1
+
+
+@pytest.mark.parametrize(
+    ("change", "code"),
+    [
+        (lambda n: n.queue.append({"NZBID": 1}), "nzbget_busy"),
+        (lambda n: n.status.update(DownloadPaused=True), "nzbget_paused"),
+        (lambda n: setattr(n, "login", "restricted"), "nzbget_login"),
+        (lambda n: setattr(n, "version", "25.3"), "nzbget_old"),
+        (lambda n: _holds(n, CONFIG + "\nServer2.Password=hasło\n".encode()), "nzbget_refused"),
+        (lambda n: setattr(n, "read_only", True), "nzbget_refused"),
+    ],
+    ids=["queue", "paused", "restricted", "old", "accented", "read only"],
+)
+def test_the_renaming_is_left_on_wherever_a_category_would_not_be_added(
+    client, nzbget, change, code
+):
+    change(nzbget)
+    data = nzbget.file
+
+    assert refused(lambda: stop_renaming(client)).code == code
+    assert nzbget.file == data
+    assert "reload" not in nzbget.methods
+
+
+def test_a_restart_that_leaves_the_renaming_on_is_not_taken_as_done(client, nzbget):
+    nzbget.down_for = None
+
+    assert refused(lambda: stop_renaming(client)).code == "nzbget_not_back"
+    assert b"RenameAfterUnpack=no\n" in nzbget.file
 
 
 def test_no_value_of_a_setting_is_logged(client, nzbget, caplog):

@@ -26,6 +26,7 @@
   var NO_SITE = 'Nothing by that name. Check the spelling.';
   var SILENT = 'Still no answer there.';
   var BARRED = 'mediaman doesn’t connect to that address.';
+  var STOP_RENAMING = 'In NZBGet, under Settings, Download queue, set RenameAfterUnpack to no. Save, then reload NZBGet.';
 
   /* ── Small parts ── */
 
@@ -264,6 +265,17 @@
       return alone('NZBGet is paused', 'It is paused, so everything mediaman sends waits there.',
         { acts: [['resume', 'Resume', 'primary']] });
     },
+    nzbget_renames: function (p, data) {
+      var can = !!(data.nzbget && data.nzbget.can_stop_renaming);
+      return alone('NZBGet can lose episodes from a season pack',
+        'It gives files with scrambled names the name of the download. In a pack, that is one name for every episode, ' +
+        'and each one replaces the last. mediaman names files itself, so NZBGet need not.', {
+          nav: 'NZBGet can lose episodes',
+          todo: can ? 'mediaman can switch that off: it writes NZBGet’s settings and restarts NZBGet.' : STOP_RENAMING,
+          acts: can ? [['stop-renaming', 'Switch it off for me', 'primary'], ['visit', 'Open NZBGet', 'ghost']]
+            : [check('nzbget', 'Check again'), ['visit', 'Open NZBGet', 'ghost']]
+        });
+    },
     nzbget_second: function (p, data) {
       return alone('Two NZBGets came over', '',
         { brief: data.nzbget ? 'mediaman uses ' + host(data.nzbget.url) + '.' : '' });
@@ -470,6 +482,7 @@
     var state = client.state;
     if (!client.enabled || state === 'off') return ['off', 'Switched off'];
     if (state === 'ok' || state === 'nzbget_second') return ['ok', host(client.url)];
+    if (state === 'nzbget_renames') return ['care', 'Can lose episodes'];
     if (state === 'nzbget_down') {
       var down = problemsOf(data, 'nzbget').filter(function (p) { return p.code === state; })[0];
       return ['bad', 'Not answering' + (down && down.since ? ' since ' + clock(down.since) : '')];
@@ -586,10 +599,10 @@
     return (Object.prototype.hasOwnProperty.call(RUNS, code) ? RUNS[code] : RUNS.other)(run);
   }
 
-  /* ── Adding NZBGet's categories ── */
+  /* ── Changing NZBGet's settings ── */
 
-  // Why they were not added, or what is left to do: title, text, and what can be pressed next.
-  // `byHand` says that pressing again cannot help, so the names and folders are to be copied.
+  // Why they were not changed, or what is left to do: title, text, and what can be pressed next.
+  // `byHand` says that pressing again cannot help, so it is to be done in NZBGet.
   var REFUSALS = {
     nzbget_old: ['This NZBGet is too old for that',
       'NZBGet older than 25.4 can lose settings when another program saves them.', ['check', 'visit'], true],
@@ -597,12 +610,12 @@
       'It could not save them back unchanged, so nothing was changed.', ['check', 'visit'], true],
     nzbget_login: ['This login may not change NZBGet’s settings',
       'NZBGet keeps that to its main login.', ['check', 'visit'], true],
-    nzbget_adding: ['The categories are already being added',
+    nzbget_adding: ['NZBGet’s settings are already being changed',
       'This takes a minute or so. The page shows how it went by itself.', []],
     nzbget_busy: ['NZBGet is downloading',
-      'Adding restarts NZBGet. Try again when nothing is downloading or being unpacked.', ['again']],
+      'mediaman has to restart it for this. Try again when nothing is downloading or being unpacked.', ['again']],
     nzbget_paused: ['NZBGet is paused',
-      'Adding restarts NZBGet, which would end the pause. Resume it, then try again.', ['resume', 'again']],
+      'mediaman has to restart it for this, which would end the pause. Resume it, then try again.', ['resume', 'again']],
     nzbget_unloaded: ['NZBGet has settings it has not loaded',
       'Nothing was changed. Reload it in NZBGet, then try again.', ['again', 'visit']],
     nzbget_changed: ['Someone saved NZBGet’s settings just now',
@@ -614,23 +627,24 @@
       'Restart NZBGet when nothing is downloading, then check again.', ['check', 'visit']],
     nzbget_not_back: ['Saved, but NZBGet hasn’t come back',
       'Restart NZBGet, then check again.', ['check', 'visit'], false, 'bad'],
-    nzbget_left_paused: ['Added, but NZBGet is paused',
+    nzbget_left_paused: ['Saved, but NZBGet is paused',
       'It stayed paused after its restart. Resume it; its settings may hold an error.', ['resume', 'visit']]
   };
 
-  /* A refusal of adding categories. The server's words stand where a code is not known here, and
+  /* A refusal to change them. The server's words stand where a code is not known here, and
      where they say which setting is in the way. */
-  function categories(code, message) {
+  function refusal(code, message) {
     var known = Object.prototype.hasOwnProperty.call(REFUSALS, code) ? REFUSALS[code]
-      : ['The categories weren’t added', '', ['again']];
-    // The page says where it is added by hand.
+      : ['That didn’t work', '', ['again']];
+    // The page says how it is done by hand.
     var text = code === 'nzbget_refused' && message
-      ? message.replace(/, or add (it|the category) by hand\./, '.').replace(/ Add (it|the category) by hand\./, '') : known[1];
+      ? message.replace(/(, or|\.) do it by hand\.$/i, '.') : known[1];
     return { title: known[0], text: text || message || '', next: known[2], byHand: !!known[3], tone: known[4] || 'care' };
   }
 
   MM.settings.downloadingWords = {
-    categories: categories,
+    refusal: refusal,
+    STOP_RENAMING: STOP_RENAMING,
     refusalCodes: Object.keys(REFUSALS),
     KINDS: KINDS,
     codes: Object.keys(PROBLEMS),

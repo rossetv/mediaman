@@ -117,6 +117,7 @@ class Asked(NamedTuple):
     history_days: int | None = None
     categories: tuple[ClientCategory, ...] = ()
     restricted: bool = False
+    renames: bool = False
 
 
 def client_rows(
@@ -164,7 +165,13 @@ def ask(client: dict[str, Any] | None, paused: Callable[[], bool] | None = None)
     except (DownloadClientError, SSRFRefused, requests.RequestException, ValueError) as exc:
         return _failed("silent", exc)
     return Asked(
-        "ok", downloading, post, settings.history_days, settings.categories, settings.restricted
+        "ok",
+        downloading,
+        post,
+        settings.history_days,
+        settings.categories,
+        settings.restricted,
+        settings.renames,
     )
 
 
@@ -269,6 +276,7 @@ def find(
             paused=asked.paused,
             post_paused=asked.post_paused,
             history_days=asked.history_days,
+            renames=asked.renames,
         ),
         second_client=second is not None,
         libraries=tuple(library.fact for library in libraries),

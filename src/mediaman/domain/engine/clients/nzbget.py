@@ -16,7 +16,7 @@ from __future__ import annotations
 import base64
 import json
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Literal, NamedTuple
 
@@ -76,6 +76,11 @@ _DELETE_FAILED = ("HEALTH", "DUPE", "SCAN", "COPY", "BAD")
 
 
 _CATEGORY_LINE = re.compile(r"Category(\d+)\.")
+#: Has NZBGet, from 24.6 on, give what it unpacks the name of the download where its own is
+#: scrambled: each video of a pack the same name, one written over the other.
+RENAME_OPTION = "RenameAfterUnpack"
+#: What NZBGet reads as no; anything else is a yes to it.
+_NO = frozenset({"no", "false", "0", "off", "disable", "disabled"})
 #: The calls whose reply is NZBGet's settings, passwords and all.
 _SETTINGS_CALLS = ("config", "loadconfig")
 
@@ -87,6 +92,14 @@ class NzbgetSettings(NamedTuple):
     categories: tuple[ClientCategory, ...]
     #: The login is one NZBGet hides its passwords from, which may not change its settings.
     restricted: bool
+    #: It renames what it unpacks (``RENAME_OPTION``).
+    renames: bool = False
+
+
+def renames(config: Mapping[str, str]) -> bool:
+    """Whether NZBGet's settings *config* have it rename what it unpacks. One that does not
+    know the option does not."""
+    return config.get(RENAME_OPTION, "no").lower() not in _NO
 
 
 @dataclass(frozen=True)
@@ -413,12 +426,13 @@ class NzbgetClient:
         }
 
     def settings(self) -> NzbgetSettings:
-        """The history, the categories and the kind of login, from one read."""
+        """All that ``NzbgetSettings`` holds, from one read."""
         config = self._config()
         return NzbgetSettings(
             self._keep_history_days(config),
             tuple(self._categories(config)),
             "***" in config.values(),
+            renames(config),
         )
 
     def categories(self) -> list[ClientCategory]:

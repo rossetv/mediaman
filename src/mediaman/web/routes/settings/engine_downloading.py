@@ -68,9 +68,9 @@ _KINDS = ("movie", "tv", "anime")
 #: How long one indexer is waited for by a check, and how long the whole check takes at most.
 _INDEXER_S = 10.0
 _CHECK_S = 25.0
-#: Held while NZBGet's categories are being added.
-_adding = threading.Lock()
-#: The reasons categories were not added under which NZBGet's settings are as they were.
+#: Held while NZBGet's settings are being changed.
+_changing = threading.Lock()
+#: The reasons of ``SetupNotDone`` under which NZBGet's settings are as they were.
 _NOTHING_WRITTEN = frozenset(
     {
         "nzbget_old",
@@ -202,9 +202,9 @@ def resume(request: Request, admin: str = Depends(get_current_admin)) -> Respons
     refused = throttled(SETTINGS_WRITE_LIMITER, admin, "Too many settings changes.")
     if refused is not None:
         return refused
-    client, _ = health_check.client_rows(get_db(), request.app.state.config.secret_key)
-    if client is None or not client["enabled"] or client.get("unreadable"):
-        return respond_err("no_nzbget", status=409, message="NZBGet is not connected.")
+    client = _client_in_use(request)
+    if isinstance(client, Response):
+        return client
     try:
         # As briefly as the page waits for it: a hung NZBGet must not hold a request thread.
         health_check.bounded(
@@ -228,45 +228,85 @@ def resume(request: Request, admin: str = Depends(get_current_admin)) -> Respons
 async def add_categories(
     request: Request, body: _Categories, admin: str = Depends(get_current_admin)
 ) -> Response:
-    """Add NZBGet's categories for the libraries of the kinds named, restart NZBGet and answer
-    as the read does. When they were not added, or something is left to do, the error is the
-    code of ``nzbget_setup.CategoriesNotAdded``: 409 when nothing was written, else 502. While
-    one add goes on another is refused with ``nzbget_adding``.
+    """Add NZBGet's categories for the libraries of the kinds named; see ``_change_nzbget``."""
+    from mediaman.domain.engine.clients import nzbget_setup
+
+    def change() -> Callable[[], object] | Response:
+        wanted = _to_add(request, body.kinds)
+        if isinstance(wanted, Response):
+            return wanted
+        return partial(nzbget_setup.add_categories, *wanted)
+
+    return await _change_nzbget(request, admin, change)
+
+
+@router.post("/downloading/stop-renaming")
+async def stop_renaming(request: Request, admin: str = Depends(get_current_admin)) -> Response:
+    """Have NZBGet no longer rename what it unpacks, which loses a pack's episodes; see
+    ``_change_nzbget``."""
+    from mediaman.domain.engine.clients import nzbget_setup
+
+    def change() -> Callable[[], object] | Response:
+        client = _client_in_use(request)
+        if isinstance(client, Response):
+            return client
+        return partial(nzbget_setup.stop_renaming, _nzbget_client(client))
+
+    return await _change_nzbget(request, admin, change)
+
+
+async def _change_nzbget(
+    request: Request, admin: str, prepare: Callable[[], Callable[[], object] | Response]
+) -> Response:
+    """Change NZBGet's settings by what *prepare* returns, restart NZBGet and answer as the read
+    does. When it was not done, or something is left to do, the error is the code of
+    ``nzbget_setup.SetupNotDone``: 409 when nothing was written, else 502. While one change
+    goes on another is refused with ``nzbget_adding``.
     """
     from mediaman.domain.engine import read_cache
-    from mediaman.domain.engine.clients import nzbget_setup
+    from mediaman.domain.engine.clients.nzbget_setup import SetupNotDone
     from mediaman.domain.engine.daemon_pool import DaemonPool
 
     refused = throttled(SETTINGS_WRITE_LIMITER, admin, "Too many settings changes.")
     if refused is not None:
         return refused
-    if not _adding.acquire(blocking=False):
+    if not _changing.acquire(blocking=False):
         return respond_err(
-            "nzbget_adding", status=409, message="The categories are already being added."
+            "nzbget_adding", status=409, message="NZBGet's settings are already being changed."
         )
-    added = None
+    done = None
     try:
-        wanted = await run_in_threadpool(_to_add, request, body.kinds)
-        if isinstance(wanted, Response):
-            return wanted
+        change = await run_in_threadpool(prepare)
+        if isinstance(change, Response):
+            return change
         # A thread of its own: this takes 20 seconds and more, and the few threads that
         # serve requests are every page's.
-        pool = DaemonPool(1, "nzbget-categories")
-        added = pool.submit(nzbget_setup.add_categories, *wanted)
+        pool = DaemonPool(1, "nzbget-settings")
+        done = pool.submit(change)
         # Freed when the work ends, whether or not anyone still waits for the answer.
-        added.add_done_callback(lambda _done: _adding.release())
+        done.add_done_callback(lambda _done: _changing.release())
         pool.shutdown(wait=False)
     finally:
-        if added is None:
-            _adding.release()
+        if done is None:
+            _changing.release()
     try:
-        await asyncio.wrap_future(added)
-    except nzbget_setup.CategoriesNotAdded as exc:
+        await asyncio.wrap_future(done)
+    except SetupNotDone as exc:
         status = 409 if exc.code in _NOTHING_WRITTEN else 502
         return respond_err(exc.code, status=status, message=str(exc))
     finally:
         read_cache.forget_all()  # NZBGet's settings may be new ones now
     return respond_ok(await run_in_threadpool(_body, request))
+
+
+def _client_in_use(request: Request) -> dict[str, Any] | Response:
+    """The download client in use, or why there is none to ask."""
+    from mediaman.domain.engine import health_check
+
+    client, _ = health_check.client_rows(get_db(), request.app.state.config.secret_key)
+    if client is None or not client["enabled"] or client.get("unreadable"):
+        return respond_err("no_nzbget", status=409, message="NZBGet is not connected.")
+    return client
 
 
 def _to_add(
@@ -472,7 +512,14 @@ def _nzbget_json(conn: sqlite3.Connection, found: Found) -> dict[str, Any] | Non
         (p.code for p in found.problems if p.about == "nzbget" and p.level != "wait"),
         "ok" if client["enabled"] else "off",
     )
-    missing = any(p.code == "category_missing" for p in found.problems)
+    codes = {p.code for p in found.problems}
+    # Asked only when there is something to change.
+    may_change = (
+        bool(codes & {"category_missing", "nzbget_renames"})
+        and asked is not None
+        and not asked.restricted
+        and _new_enough(client)
+    )
     return {
         "id": client["id"],
         "url": client["url"],
@@ -487,11 +534,8 @@ def _nzbget_json(conn: sqlite3.Connection, found: Found) -> dict[str, Any] | Non
         "answered_at": _iso(found.answered_at),
         "history_days": None if asked is None else asked.history_days,
         "under_way": _under_way(conn, client["id"]),
-        # Asked only when there is something to add.
-        "can_add_categories": missing
-        and asked is not None
-        and not asked.restricted
-        and _new_enough(client),
+        "can_add_categories": may_change and "category_missing" in codes,
+        "can_stop_renaming": may_change and "nzbget_renames" in codes,
     }
 
 
@@ -507,13 +551,13 @@ def _new_enough(client: dict[str, Any]) -> bool:
     """Whether NZBGet is one whose settings can be saved without losing any."""
     from mediaman.domain.engine import health_check, read_cache
     from mediaman.domain.engine.clients.base import DownloadClientError
-    from mediaman.domain.engine.clients.nzbget_setup import CategoriesNotAdded, check_version
+    from mediaman.domain.engine.clients.nzbget_setup import SetupNotDone, check_version
 
     key = ("downloading_version", client["id"], client["url"], client["username"])
     try:
         box = _nzbget_client(client)
         read_cache.remembered(key, partial(health_check.bounded, key, partial(check_version, box)))
-    except (CategoriesNotAdded, DownloadClientError, SSRFRefused, requests.RequestException):
+    except (SetupNotDone, DownloadClientError, SSRFRefused, requests.RequestException):
         return False
     return True
 

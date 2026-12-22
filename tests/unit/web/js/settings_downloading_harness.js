@@ -284,6 +284,33 @@ const scenarios = {
     return out;
   },
 
+  // NZBGet's own renaming, which loses a pack's episodes: switched off from the card, or by hand.
+  async renaming() {
+    const read = (can) => body([problem('nzbget_renames', { level: 'warn' }), problem('category_missing', { level: 'warn', kinds: ['tv'] })],
+      { nzbget: Object.assign({}, CLIENT, { state: 'nzbget_renames', can_stop_renaming: can }) });
+    let code = 'nzbget_busy';
+    const p = await page(read(true), (method, url) => {
+      if (!/\/stop-renaming$/.test(url)) return undefined;
+      return code ? { ok: false, error: code, message: 'Server words.', status: 409 } : body([]);
+    });
+    const shown = (q) => ({
+      title: q.title(), card: q.card().textContent, rows: q.texts('.dlg-also__t'),
+      buttons: Array.from(q.all('[data-now] .btn')).map((b) => b.textContent),
+    });
+    const out = { offered: shown(p), byHand: shown(await page(read(false))) };
+    await p.press('[data-act="stop-renaming"]');
+    out.busy = shown(p);
+    code = 'nzbget_old';
+    await p.press('[data-act="stop-renaming"]');
+    out.old = shown(p);
+    out.line = p.W.nzbgetLine(read(true));
+    const q = await page(read(true), (method, url) => (/\/stop-renaming$/.test(url) ? body([]) : undefined));
+    await q.press('[data-act="stop-renaming"]');
+    out.done = shown(q);
+    out.sent = q.writes().map((r) => r.slice(0, 2));
+    return out;
+  },
+
   // A check the server did not get to: of everything, of one asked again, and after a field.
   async skipped() {
     const shown = (p) => ({ card: p.card().textContent, toasts: p.seen.toasts.map(String) });

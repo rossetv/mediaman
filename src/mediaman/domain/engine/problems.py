@@ -45,6 +45,7 @@ _CODES: dict[str, tuple[str, str]] = {
     "nzbget_password_unreadable": ("get", "nzbget"),
     "nzbget_no_history": ("get", "nzbget"),
     "nzbget_paused": ("get", "nzbget"),
+    "nzbget_renames": ("get", "nzbget"),
     "nzbget_second": ("get", "nzbget"),
     "indexer_key": ("find", "indexer"),
     "indexer_key_unreadable": ("find", "indexer"),
@@ -152,6 +153,8 @@ class NzbgetFacts:
     #: NZBGet holds back what it does after a download, which a resume does not end.
     post_paused: bool = False
     history_days: int | None = None
+    #: NZBGet names what it unpacks after the download, where its own name is scrambled.
+    renames: bool = False
 
 
 @dataclass(frozen=True)
@@ -205,6 +208,17 @@ def judge(facts: Facts) -> list[Problem]:
         found += _nzbget(facts.nzbget)
     found += _indexers(facts.indexers, facts.now)
     found += _libraries(facts.libraries)
+    if facts.nzbget is not None and facts.nzbget.renames:
+        found.append(
+            _problem(
+                "nzbget_renames",
+                "warn",
+                "NZBGet can lose episodes from a season pack: it gives files with scrambled names"
+                " the name of the download, so each one replaces the last. Set RenameAfterUnpack"
+                " to no in NZBGet under Settings, Download queue.",
+                worked=facts.nzbget.worked,
+            )
+        )
     if facts.may_not_delete:
         kinds = tuple(dict.fromkeys(kind for kind, _ in facts.may_not_delete))
         paths = [path for _, path in facts.may_not_delete]

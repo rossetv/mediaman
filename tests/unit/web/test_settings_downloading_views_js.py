@@ -190,7 +190,8 @@ def test_a_refusal_no_retry_can_mend_points_to_adding_by_hand(seen) -> None:
         refused = seen["refusals"][code]
         assert "by hand, as below" in refused["own"]
         assert refused["acts"] == ["Check again", "Open NZBGet"]
-    assert "Server words for it." in seen["refusals"]["nzbget_refused"]["own"]
+    own = seen["refusals"]["nzbget_refused"]["own"]
+    assert "Server words for it." in own and "Do it by hand" not in own
 
 
 def test_each_other_refusal_offers_its_own_next_step(seen) -> None:
@@ -210,9 +211,17 @@ def test_nzbgets_page_shows_a_missing_category_and_where_to_copy_it_from(seen) -
     assert there["after"] == "NZBGet has no place for TV"
 
 
+def test_nzbgets_page_tells_its_renaming_after_a_library_with_nowhere_to_file(seen) -> None:
+    renaming = seen["renaming"]
+    assert renaming["title"] == "NZBGet can lose episodes from a season pack"
+    assert renaming["first"] == "NZBGet has no place for TV"
+    assert "A setting is written twice. Remove one of the two." in renaming["refused"]
+    assert "set RenameAfterUnpack to no" in renaming["refused"]
+
+
 def test_a_second_press_of_adding_waits_for_the_first_ones_result(seen) -> None:
     adding = seen["refusals"]["adding"]
-    assert "already being added" in adding["own"]
+    assert "already being changed" in adding["own"]
     assert adding["acts"] == []
     assert adding["after"] == "Working"
 

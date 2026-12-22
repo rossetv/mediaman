@@ -342,7 +342,7 @@ const scenarios = {
     });
     const run = async (view, code, status) => {
       const p = await page(view, gone, (method, url) => (/\/categories$/.test(url)
-        ? { ok: false, error: code, message: 'Server words for it. Add the category by hand.', status } : undefined));
+        ? { ok: false, error: code, message: 'Server words for it. Do it by hand.', status } : undefined));
       const before = p.own();
       await p.press('[data-act="cats:tv"]');
       return { before, title: p.title(), own: p.own(), acts: Array.from(p.top().querySelectorAll('[data-own] .btn')).map((b) => b.textContent), p };
@@ -362,6 +362,20 @@ const scenarios = {
     out.onNzbget = { before: nz.before, own: nz.own, acts: nz.acts };
     await nz.p.press('[data-act="check:nzbget"]');
     out.onNzbget.after = nz.p.title();
+    return out;
+  },
+
+  // On NZBGet's own page: its renaming is told, and a library with nowhere to file before it.
+  async renaming() {
+    const renames = problem('nzbget_renames', { level: 'warn' });
+    const client = Object.assign({}, CLIENT, { state: 'nzbget_renames', can_stop_renaming: true });
+    const p = await page(NZBGET, body({ problems: [renames], nzbget: client }), (method, url) => (/\/stop-renaming$/.test(url)
+      ? { ok: false, error: 'nzbget_refused', message: 'A setting is written twice. Remove one of the two, or do it by hand.', status: 502 } : undefined));
+    const out = { title: p.title() };
+    await p.press('[data-act="stop-renaming"]');
+    out.refused = p.own();
+    const missing = problem('category_missing', { level: 'warn', kinds: ['tv'] });
+    out.first = (await page(NZBGET, body({ problems: [missing, renames], nzbget: client }))).title();
     return out;
   },
 
