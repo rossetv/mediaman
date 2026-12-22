@@ -44,8 +44,8 @@ class Season:
     #: Episodes switched off one by one, of a season that is on.
     stopped: tuple[int, ...] = ()
     off: bool = False
-    #: This episode alone was then wanted, on the title page.
-    alone: int = 0
+    #: These episodes were then wanted, each by itself, on the title page.
+    alone: tuple[int, ...] = ()
     #: The show is unwanted as a whole, its seasons as they were: brought over from Sonarr so.
     unmonitored: bool = False
     evicted: bool = False
@@ -69,12 +69,15 @@ STANDS = {
     "part here, one stopped": replace(PART, stopped=(2,)),
     "part here, each switched off": replace(PART, stopped=(1, 2, 3)),
     "part here, off": replace(PART, off=True),
-    "part here, off, one wanted alone": replace(PART, off=True, alone=2),
+    "part here, off, one wanted alone": replace(PART, off=True, alone=(2,)),
+    "part here, off, each missing one wanted alone": replace(PART, off=True, alone=(2, 3)),
     "part here, from Sonarr unwanted": replace(PART, unmonitored=True),
     "all but one here, off": Season((1, 2), off=True),
     "on its way": Season(),
     "off": Season(off=True),
     "off, one listed": Season(listed=1, off=True),
+    "off, one listed, wanted alone": Season(listed=1, off=True, alone=(1,)),
+    "off, each wanted alone": Season(off=True, alone=(1, 2, 3)),
     "off, none aired yet": Season(airing=True, off=True),
     "from Sonarr unwanted": Season(unmonitored=True),
     "evicted": Season(evicted=True),
@@ -100,11 +103,14 @@ VIEWER: dict[str, Result] = {
     "part here, each switched off": (ALL, NONE, True),
     "part here, off": (ALL, NONE, True),
     "part here, off, one wanted alone": (ALL, NONE, True),
+    "part here, off, each missing one wanted alone": (ALL, NONE, True),
     "part here, from Sonarr unwanted": (ALL, NONE, True),
     "all but one here, off": (ALL, NONE, True),
     "on its way": (ALL, NONE, True),
     "off": (ALL, NONE, True),
     "off, one listed": ((1,), NONE, True),
+    "off, one listed, wanted alone": ((1,), NONE, True),
+    "off, each wanted alone": (ALL, NONE, True),
     "off, none aired yet": (ALL, NONE, True),
     "from Sonarr unwanted": (ALL, NONE, True),
     "evicted": (ALL, NONE, True),
@@ -137,7 +143,10 @@ NOTHING_TO_BRING = {
 ADMIN_ALL = {s: VIEWER[s] if s in NOTHING_TO_BRING else _all_of(s) for s in STANDS}
 # A season that is on, with nothing of it wanted, counts as on its way: the show is followed then,
 # as it is where a season beside this one is missing, and what is on grows.
-VIEWER_WHOLE = VIEWER | {"here, each switched off": (NONE, NONE, True)}
+VIEWER_WHOLE = VIEWER | {
+    "here, each switched off": (NONE, NONE, True),
+    "part here, off, each missing one wanted alone": ((2, 3), NONE, True),
+}
 ADMIN_WHOLE = ADMIN_ALL | {"here, each switched off": _all_of("here, each switched off")}
 ADMIN_OF_TWO = {s: _all_of(s) for s in STANDS}
 # The first episode that is neither here nor wanted, alone, on the title page.
@@ -163,6 +172,7 @@ COPY: dict[str, Result] = {
     "here, each switched off": ((1,), (1,), False),
     "here, from Sonarr unwanted": ((1,), (1,), False),
     "part here, off": ((1,), (1,), False),
+    "part here, off, each missing one wanted alone": (ALL, (1,), False),
     "part here, from Sonarr unwanted": ((1,), (1,), False),
 }
 TABLE = {
@@ -231,8 +241,8 @@ def _add(conn, engine: LiveEngine, number: int, season: Season) -> None:
     if not season.unmonitored:
         conn.execute("UPDATE engine_episode_files SET upgrades_stopped = 1")
         conn.commit()
-    if season.alone:
-        engine.set_episodes_wanted(SHOW, frozenset({EpisodeRef(number, season.alone)}), True)
+    for n in season.alone:
+        engine.set_episodes_wanted(SHOW, frozenset({EpisodeRef(number, n)}), True)
 
 
 def _ask(conn, engine, app_factory, secret_key, name: str, ask: str) -> int:
