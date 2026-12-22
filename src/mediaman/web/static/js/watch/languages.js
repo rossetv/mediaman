@@ -229,7 +229,8 @@
       return ' · about ' + window.MM.dom.minutes(m) + ' left';
     }
 
-    function service() { return episode() ? 'Sonarr' : 'Radarr'; }
+    // The server names who fetches the copies where it is not Sonarr or Radarr.
+    function service() { return (info && info.service) || (episode() ? 'Sonarr' : 'Radarr'); }
 
     function statusText(c) {
       if (c.status === 'downloading') return 'On its way';
@@ -952,7 +953,10 @@
         var code2 = err && err.error;
         var title = service + ' didn’t answer';
         var line = 'Nothing was asked for and nothing changed. It may be busy; try again in a moment.';
-        if (code2 === 'not_in_arr') { title = 'This ' + thing() + ' isn’t in ' + service; line = 'A copy can only be found for what ' + service + ' has.'; }
+        // The server's own words, where it gives them, say what went wrong in its terms.
+        var told = err && err.status !== 429 && err.data && err.data.message;
+        if (told) { title = 'Can’t look for a copy'; line = told; }
+        else if (code2 === 'not_in_arr') { title = 'This ' + thing() + ' isn’t in ' + service; line = 'A copy can only be found for what ' + service + ' has.'; }
         else if (code2 === 'not_set_up') { title = service + ' isn’t set up'; line = 'Ask whoever runs mediaman to connect it in Settings.'; }
         else if (err && err.status === 429) { title = 'Too many searches just now'; line = MM.api.messageOf(err, 'Each one asks every indexer. Wait a minute, then look again.'); }
         var e = emptyBox('i-triangle-exclamation', title, line,
@@ -1014,7 +1018,7 @@
               ? 'That search is too old. Go back and look again.'
               : err && err.error === 'already_asked'
                 ? 'A copy with ' + shortName(code) + ' audio is already on its way for this ' + thing() + '.'
-              : found.service + ' didn’t take it. Nothing was asked for; try again in a moment.';
+              : MM.api.messageOf(err, found.service + ' didn’t take it. Nothing was asked for; try again in a moment.');
         });
       });
       acts.appendChild(no);

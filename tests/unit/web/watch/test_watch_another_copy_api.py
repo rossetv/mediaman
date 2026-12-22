@@ -9,6 +9,7 @@ import defusedxml.ElementTree as ET
 import pytest
 from fastapi.testclient import TestClient
 
+from mediaman.domain import arr_or_engine
 from mediaman.domain.acquisition import swap
 from mediaman.domain.library.metadata.plex_watch import PlexItem, PlexMedia, PlexWatch
 from mediaman.domain.media_actions import requests as download
@@ -16,8 +17,17 @@ from mediaman.platform.db import get_db
 from mediaman.platform.http import SafeHTTPError
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.web.middleware.csrf import CSRFOriginMiddleware
-from mediaman.web.routes.watch import another_copy_api
+from mediaman.web.routes.watch import another_copy_api, languages_api
 from tests.unit.domain.acquisition.test_swap import FakePlex, FakeRadarr, FakeSonarr, _release
+from tests.unit.domain.acquisition.test_swap_engine import (
+    FILM,
+    _no_arr,
+    file_of,
+    film_engine,
+    switch_on,
+)
+from tests.unit.domain.acquisition.test_swap_engine import NOW as ENGINE_NOW
+from tests.unit.domain.acquisition.test_swap_engine import _Boom as Boom
 
 PLEX_URL = "http://plex-lan.example.test:32400"
 DV5 = PlexMedia(part_id="601", resolution="4k", dovi_profile=5)
@@ -284,3 +294,85 @@ def test_where_a_swap_is_is_limited_per_person(alice, monkeypatch):
 
     assert _state(alice)[0] is None
     assert alice.get("/api/watch/another-copy/401").status_code == 429
+
+
+# ── With the download engine on ──
+
+
+def _engine_world(monkeypatch, conn, engine, *, ready=True):
+    """The engine switched on in place of Radarr and Sonarr, which must not be built."""
+    switch_on(monkeypatch, conn, engine, ready=ready)
+    for module in (another_copy_api, swap, languages_api):
+        monkeypatch.setattr(module, "build_radarr_from_db", _no_arr)
+        monkeypatch.setattr(module, "build_sonarr_from_db", _no_arr)
+
+
+def test_with_the_engine_on_a_press_swaps_the_film_through_it(alice, conn, monkeypatch):
+    fake = film_engine()
+    _engine_world(monkeypatch, conn, fake)
+    monkeypatch.setattr(swap, "now_utc", lambda: ENGINE_NOW)
+    plays = FakePlex({"401": lambda: file_of(fake, FILM)})
+    monkeypatch.setattr(swap, "build_plex_from_db", lambda conn, secret: plays)
+    monkeypatch.setattr(swap, "_sleep", lambda s: fake.finish(fake.queue()[0].ref))
+
+    assert _press(alice).json()["step"] == "looking"
+
+    assert _state(alice)[0] == "done"
+    assert swap.load(conn, "401").arr_id == fake.ids_of(FILM).title
+    assert "HDR10" in file_of(fake, FILM)
+
+
+def test_with_the_engine_on_a_title_it_lacks_cannot_be_swapped_in_plain_words(
+    alice, conn, monkeypatch, started
+):
+    _engine_world(monkeypatch, conn, film_engine())
+
+    step, reason, _ = _state(alice, "402")
+
+    assert step == "not_in_arr" and "download engine" in reason and "Radarr" not in reason
+    assert _press(alice, "402").json()["step"] == "not_in_arr" and started == []
+
+
+def test_while_the_engine_starts_nothing_is_pressed_and_no_arr_is_asked(
+    alice, conn, monkeypatch, started
+):
+    _engine_world(monkeypatch, conn, None)
+
+    assert _state(alice) == (None, None, False)
+    resp = _press(alice)
+
+    assert resp.status_code == 503 and resp.json()["message"] == arr_or_engine.STARTING
+    assert swap.load(conn, "401") is None and started == []
+
+
+def test_until_the_swaps_are_moved_to_the_engines_ids_nothing_is_pressed(
+    alice, conn, monkeypatch, started
+):
+    _engine_world(monkeypatch, conn, Boom(), ready=False)
+
+    assert _state(alice) == ("not_in_arr", swap.NOT_READY, False)
+    assert _press(alice).json()["reason"] == swap.NOT_READY
+    assert swap.load(conn, "401") is None and started == []
+
+
+def test_with_the_engine_on_a_swap_kept_from_radarr_is_told_without_naming_it(
+    alice, conn, monkeypatch, started
+):
+    _press(alice)
+    conn.execute(
+        "UPDATE title_swaps SET step = 'not_in_arr', reason = ?",
+        (swap.not_in_arr_reason("radarr"),),
+    )
+    conn.commit()
+    _engine_world(monkeypatch, conn, film_engine())
+
+    assert _state(alice) == ("not_in_arr", None, True)
+
+
+def test_in_shadow_a_press_still_goes_through_radarr(alice, radarr, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
+    monkeypatch.setattr(arr_or_engine, "_published", [Boom()])
+
+    _press(alice)
+
+    assert ("grab", "hdr") in radarr.done

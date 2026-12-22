@@ -89,6 +89,18 @@ const scenarios = {
     }
     return out;
   },
+
+  /* A stuck copy names who will not put it in place: the server's word where it gives one. */
+  async stuck() {
+    const out = {};
+    for (const [name, extra] of [['plain', {}], ['engine', { service: 'mediaman' }]]) {
+      const p = page([{ ...LANGS, ...extra, copies: [{ id: 7, language: 'fr', status: 'stuck', progress: 99 }] }]);
+      p.langs.opened();
+      await settle();
+      out[name] = p.langs.audioRows()[0].querySelector('.lp-state').textContent;
+    }
+    return out;
+  },
 };
 
 scenarios[process.argv[2]]().then((out) => process.stdout.write(JSON.stringify(out)));

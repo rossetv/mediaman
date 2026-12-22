@@ -1,0 +1,228 @@
+"""Swapping a title's file for a copy that plays through the download engine, when it is on:
+the old file stays until the engine has put the new one in, and nothing asks Radarr or Sonarr."""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime
+
+import pytest
+
+from mediaman.domain import arr_or_engine
+from mediaman.domain.acquisition import swap
+from mediaman.domain.engine.api import EpisodeRef, Release, TitleKey
+from mediaman.domain.engine.fake import FakeEngine
+from mediaman.domain.engine.migrate.rekey import REKEYED_KEY
+from tests.unit.domain.acquisition.test_swap import FakePlex
+
+NOW = datetime(2026, 3, 2, 12, 0, tzinfo=UTC)
+FILM = TitleKey("movie", 603)
+SHOW = TitleKey("tv", 700)
+
+
+class _Boom:
+    def __getattr__(self, name: str):
+        raise AssertionError(f"the engine was asked for {name}")
+
+
+def _no_arr(*args, **kwargs):
+    raise AssertionError("an arr client was built")
+
+
+def _no_wait(seconds):
+    raise AssertionError("the swap waited with nothing to wait for")
+
+
+def release(key: TitleKey, name: str, *, quality="WEBDL-2160p", dv=False, **more) -> Release:
+    return Release(key, name, 1, "Indexer", name, quality, 4_000, 1, dolby_vision=dv, **more)
+
+
+def film_engine() -> FakeEngine:
+    """The engine tracking the film with a Dolby Vision file, and offering other copies."""
+    fake = FakeEngine(now=NOW)
+    fake.know_movie(603, "Film", year=2020)
+    fake.add_title(FILM)
+    fake.offer(release(FILM, "Film.2020.2160p.DV", dv=True))
+    fake.run_searches()
+    fake.finish(fake.queue()[0].ref)
+    fake.offer(release(FILM, "Film.2020.2160p.DoVi.REPACK"))
+    fake.offer(release(FILM, "Film.2020.2160p.HDR10"))
+    return fake
+
+
+def show_engine() -> FakeEngine:
+    """The engine tracking the show, with episodes 7 and 8 of season 1 each in a file of its
+    own, from one release; and offering copies of one, both or the whole season."""
+    fake = FakeEngine(now=NOW)
+    fake.know_show(700, "Show", tvdb_id=81, seasons={1: [date(2025, 1, d) for d in range(1, 9)]})
+    fake.add_title(SHOW, frozenset({1}))
+    both = (EpisodeRef(1, 7), EpisodeRef(1, 8))
+    fake.offer(release(SHOW, "Show.S01E07E08.2160p.DV", dv=True, episodes=both))
+    fake.run_searches()
+    fake.finish(next(q.ref for q in fake.queue() if q.release_name))
+    every = tuple(EpisodeRef(1, n) for n in range(1, 9))
+    fake.offer(release(SHOW, "Show.S01.2160p.HDR10", episodes=every, season_pack=True))
+    fake.offer(release(SHOW, "Show.S01E07E08.2160p.HDR10", episodes=both))
+    fake.offer(release(SHOW, "Show.S01E07.2160p.HDR10", episodes=both[:1]))
+    return fake
+
+
+def file_of(fake: FakeEngine, key: TitleKey, episode: EpisodeRef | None = None) -> str:
+    return next(f.path for f in fake.files_of(key) if episode is None or episode in f.episodes)
+
+
+@pytest.fixture
+def plex(monkeypatch):
+    found = FakePlex()
+    monkeypatch.setattr(swap, "build_plex_from_db", lambda conn, secret: found)
+    return found
+
+
+@pytest.fixture(autouse=True)
+def _world(monkeypatch, conn):
+    monkeypatch.setattr(swap, "now_utc", lambda: NOW)
+    monkeypatch.setattr(swap, "_sleep", _no_wait)
+    monkeypatch.setattr(swap, "build_radarr_from_db", _no_arr)
+    monkeypatch.setattr(swap, "build_sonarr_from_db", _no_arr)
+    conn.execute(
+        "INSERT INTO media_items (id, title, media_type, season_number, plex_library_id,"
+        " plex_rating_key, tmdb_id, added_at, file_path, file_size_bytes) VALUES"
+        " ('401', 'Film', 'movie', NULL, 1, '401', 603, datetime('now'), '/m', 1),"
+        " ('210', 'Show', 'tv_season', 1, 1, '210', 700, datetime('now'), '/m', 1)"
+    )
+    conn.commit()
+
+
+def switch_on(monkeypatch, conn, engine, *, ready: bool = True) -> None:
+    """The engine on and published; *ready* once the rows kept from before it are moved over."""
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    monkeypatch.setattr(arr_or_engine, "_published", [engine])
+    if ready:
+        conn.execute("INSERT INTO engine_meta (key, value) VALUES (?, ?)", (REKEYED_KEY, "x"))
+        conn.commit()
+
+
+def press(conn, key="401", *, arr_id, episode_id=None, media_id=None, service="radarr"):
+    swap.press(
+        conn,
+        swap.Pressed(
+            rating_key=key,
+            username="alice",
+            name="Film",
+            media_id=media_id or key,
+            section_id="1",
+            service=service,
+            arr_id=arr_id,
+            episode_id=episode_id,
+            height=2160,
+            dolby_vision=True,
+        ),
+    )
+
+
+def test_the_copy_replaces_the_file_through_the_engine_and_the_title_then_refuses_dolby_vision(
+    monkeypatch, conn, plex
+):
+    fake = film_engine()
+    switch_on(monkeypatch, conn, fake)
+    plex.files["401"] = lambda: file_of(fake, FILM)
+    press(conn, arr_id=fake.ids_of(FILM).title)
+    # The download is followed until the engine puts it in.
+    monkeypatch.setattr(swap, "_sleep", lambda s: fake.finish(fake.queue()[0].ref))
+
+    swap.run(conn, "secret", "401")
+
+    done = swap.load(conn, "401")
+    new = file_of(fake, FILM)
+    assert (done.step, done.done_count) == ("done", 1)
+    # Neither Dolby Vision copy was taken; the grab took the file's place, as only a
+    # replacement may when the film has its file.
+    assert "HDR10" in new
+    assert done.old_file_id == fake.ids_of(FILM).files[new]
+    assert fake.title_for("movie", tmdb_id=603).overrides.dolby_vision_allowed is False
+    assert plex.scanned
+
+
+def test_a_copy_of_an_episode_takes_only_a_release_of_just_the_episodes_its_file_holds(
+    monkeypatch, conn, plex
+):
+    fake = show_engine()
+    switch_on(monkeypatch, conn, fake)
+    plex.files["201"] = lambda: file_of(fake, SHOW, EpisodeRef(1, 7))
+    ids = fake.ids_of(SHOW)
+    press(
+        conn, "201", arr_id=ids.title, episode_id=ids.episodes[EpisodeRef(1, 7)],
+        media_id="210", service="sonarr",
+    )  # fmt: skip
+
+    swap.run(conn, "secret", "201", follow=False)
+
+    coming = swap.load(conn, "201")
+    assert coming.step == "downloading"
+    # The season and the two-episode copies, ranked first, would replace other files too.
+    assert coming.release == "Show.S01E07.2160p.HDR10"
+    assert coming.episode_ids == (ids.episodes[EpisodeRef(1, 7)],)
+    assert [q.release_name for q in fake.queue() if q.ref == coming.download_id] == [coming.release]
+
+
+def test_a_failed_download_is_tried_again_with_the_old_file_left_alone(monkeypatch, conn, plex):
+    fake = film_engine()
+    switch_on(monkeypatch, conn, fake)
+    old = file_of(fake, FILM)
+    plex.files["401"] = lambda: file_of(fake, FILM)
+    press(conn, arr_id=fake.ids_of(FILM).title)
+    monkeypatch.setattr(swap, "_sleep", lambda s: fake.fail(fake.queue()[0].ref, "broken"))
+
+    swap.run(conn, "secret", "401")
+
+    after = swap.load(conn, "401")
+    assert (after.step, after.download_id) == ("retry", None)
+    assert "failed" in after.reason
+    assert file_of(fake, FILM) == old
+
+
+def test_a_row_that_names_another_engine_title_is_closed_and_nothing_is_grabbed(
+    monkeypatch, conn, plex
+):
+    fake = film_engine()
+    switch_on(monkeypatch, conn, fake)
+    plex.files["401"] = lambda: file_of(fake, FILM)
+    press(conn, arr_id=fake.ids_of(FILM).title + 100)
+
+    swap.run(conn, "secret", "401")
+
+    after = swap.load(conn, "401")
+    assert after.step == "not_in_arr" and "Radarr" not in after.reason
+    assert not [q for q in fake.queue() if q.release_name]
+
+
+def test_while_the_engine_starts_no_swap_moves_and_no_arr_is_asked(monkeypatch, conn):
+    switch_on(monkeypatch, conn, None)
+    press(conn, arr_id=55)
+
+    swap.run(conn, "secret", "401")
+    swap.look_again(conn, "secret")
+
+    assert swap.load(conn, "401").step == "looking"
+
+
+def test_until_the_rows_are_moved_to_the_engines_ids_no_swap_moves(monkeypatch, conn):
+    # Before the move the row's 55 is Radarr's id, which names another title to the engine.
+    switch_on(monkeypatch, conn, _Boom(), ready=False)
+    press(conn, arr_id=55)
+
+    swap.run(conn, "secret", "401")
+    swap.look_again(conn, "secret")
+
+    assert swap.load(conn, "401").step == "looking"
+
+
+def test_in_shadow_the_swap_still_goes_through_radarr(monkeypatch, conn):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
+    monkeypatch.setattr(arr_or_engine, "_published", [_Boom()])
+    monkeypatch.setattr(swap, "build_radarr_from_db", lambda conn, secret: None)
+    press(conn, arr_id=55)
+
+    swap.run(conn, "secret", "401")
+
+    after = swap.load(conn, "401")
+    assert after.step == "not_in_arr" and "Radarr isn’t set up" in after.reason

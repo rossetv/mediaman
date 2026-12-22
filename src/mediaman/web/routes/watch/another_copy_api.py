@@ -1,6 +1,6 @@
 """Another copy of a film or an episode whose file cannot play here, nor be converted: one press
-has Radarr or Sonarr fetch a copy that plays and swap it in, with the old file kept until the new
-one is in (``domain.acquisition.swap``). The press stands for the later swap too: a title for which no
+has Radarr or Sonarr, or the download engine where it is on, fetch a copy that plays and swap it
+in, with the old file kept until the new one is in (``domain.acquisition.swap``). The press stands for the later swap too: a title for which no
 copy was found is looked at again every day.
 
 Anyone signed in may press, for a title they can watch; the copy shows with their downloads.
@@ -15,17 +15,24 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict
 from starlette.responses import Response
 
+from mediaman.domain import arr_or_engine
 from mediaman.domain.acquisition import swap as swaps
 from mediaman.domain.acquisition.base import ArrClient
 from mediaman.domain.acquisition.build import build_radarr_from_db, build_sonarr_from_db
 from mediaman.domain.auth.middleware import get_current_user
+from mediaman.domain.engine.api import Engine, EngineUnavailable
 from mediaman.domain.library.metadata.plex_watch import PlexItem
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.web.middleware.rate_limit import refusal
 from mediaman.web.responses import rate_limited, respond_err, respond_ok
 from mediaman.web.routes.search.download import _check_rate_limits
-from mediaman.web.routes.watch.languages_api import _ARR_FAILURES, _target
+from mediaman.web.routes.watch.languages_api import (
+    _ARR_FAILURES,
+    _engine_target,
+    _Target,
+    _target,
+)
 from mediaman.web.routes.watch.tracks_api import _title, _valid_key
 
 logger = logging.getLogger(__name__)
@@ -79,7 +86,46 @@ def _linked(conn: sqlite3.Connection, item: PlexItem) -> bool:
 
 def _not_in_arr(item: PlexItem, *, set_up: bool = True) -> Response:
     reason = swaps.not_in_arr_reason(_service(item), set_up=set_up)
+    return _cannot(reason)
+
+
+def _cannot(reason: str) -> Response:
     return respond_ok({"step": "not_in_arr", "reason": reason, "tried": False})
+
+
+def _not_tracked(item: PlexItem) -> Response:
+    return _cannot(swaps.not_tracked_reason("movie" if item.type == "movie" else "tv"))
+
+
+def _plain(said: dict[str, object]) -> dict[str, object]:
+    """*said* without a reason that names Radarr or Sonarr, as one kept from before the engine
+    does: the page says it in its own words then."""
+    reason = said.get("reason")
+    if isinstance(reason, str) and ("Radarr" in reason or "Sonarr" in reason):
+        return {**said, "reason": None}
+    return said
+
+
+def _engine_state(
+    request: Request, conn: sqlite3.Connection, engine: Engine | None, rating_key: str
+) -> Response:
+    """``another_copy_state`` with the engine on: *engine* None while it is starting, when a
+    swap is told as it is kept and none is carried on."""
+    if engine is not None and not swaps.engine_ready(conn):
+        return _cannot(swaps.NOT_READY)
+    swap = swaps.load(conn, rating_key)
+    if swap is not None:
+        told = swaps.shown(conn, swap)
+        if engine is not None and told.step in swaps.UNDER_WAY:
+            swaps.start(request.app.state.config.secret_key, told.rating_key)
+        return respond_ok(_plain(swaps.told(conn, told)))
+    title = _title(request, conn, rating_key)
+    if isinstance(title, Response):
+        return title
+    item = title[0]
+    if engine is not None and _engine_target(conn, engine, item) is None:
+        return _not_tracked(item)
+    return respond_ok({"step": None, "reason": None, "tried": False})
 
 
 @router.get("/api/watch/another-copy/{rating_key}")
@@ -97,6 +143,12 @@ def another_copy_state(
     if not _valid_key(rating_key):
         return respond_err("not_found", status=404)
     conn = get_db()
+    if arr_or_engine.engine_on():
+        try:
+            engine = arr_or_engine.engine_or_none()
+        except EngineUnavailable:
+            engine = None
+        return _engine_state(request, conn, engine, rating_key)
     swap = swaps.load(conn, rating_key)
     if swap is not None:
         told = swaps.shown(conn, swap)
@@ -143,16 +195,29 @@ def get_another_copy(
     if isinstance(title, Response):
         return title
     item = title[0]
-    client = _client(request, conn, item)
-    if client is None:
-        return _not_in_arr(item, set_up=False)
-    try:
-        target = _target(conn, client, item)
-    except _ARR_FAILURES:
-        logger.warning("watch.another_copy: the service could not be read", exc_info=True)
-        return respond_err("unreachable", status=502)
-    if target is None:
-        return _not_in_arr(item)
+    target: _Target | None
+    if arr_or_engine.engine_on():
+        try:
+            engine = arr_or_engine.engine_or_none()
+        except EngineUnavailable as exc:
+            return respond_err("engine_starting", status=503, message=str(exc))
+        assert engine is not None  # on
+        if not swaps.engine_ready(conn):
+            return _cannot(swaps.NOT_READY)
+        target = _engine_target(conn, engine, item)
+        if target is None:
+            return _not_tracked(item)
+    else:
+        client = _client(request, conn, item)
+        if client is None:
+            return _not_in_arr(item, set_up=False)
+        try:
+            target = _target(conn, client, item)
+        except _ARR_FAILURES:
+            logger.warning("watch.another_copy: the service could not be read", exc_info=True)
+            return respond_err("unreachable", status=502)
+        if target is None:
+            return _not_in_arr(item)
     if item.type == "movie":
         name, media_id = item.title, item.rating_key
     else:

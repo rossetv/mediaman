@@ -39,3 +39,9 @@ def test_a_copy_on_its_way_says_its_time_left_in_hours_and_minutes() -> None:
         "60": " · about 1 h left",
         "340": " · about 5 h 40 min left",
     }
+
+
+def test_a_stuck_copy_names_the_engine_where_the_server_says_it_fetches_copies() -> None:
+    out = _run("stuck")
+    assert "Radarr" in out["plain"]
+    assert "mediaman" in out["engine"] and "Radarr" not in out["engine"]

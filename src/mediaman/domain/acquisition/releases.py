@@ -1,14 +1,16 @@
-"""The copies of a title that Sonarr or Radarr find with an audio language: each release the
-service would take, with the languages it names, best first by the service's own score. And
-the copy to take in place of a Dolby Vision file that cannot play or be converted."""
+"""The copies of a title that Sonarr or Radarr, or the download engine, find with an audio
+language: each release that would be taken, with the languages it names, best first. And the
+copy to take in place of a Dolby Vision file that cannot play or be converted."""
 
 from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from functools import cache
 from typing import Any
 
+from mediaman.domain.engine.api import Release
 from mediaman.domain.tv.cast.tracks import LANGUAGES, normalise_language
 
 COPIES_MAX = 12
@@ -152,3 +154,48 @@ def in_place_of(
         if copy is not None:
             found[at] = copy
     return next((found[h] for h in wanted if h in found), None)
+
+
+# ── The engine's releases ──
+
+
+def audio_languages(release: Release) -> tuple[str, ...]:
+    """The audio languages the release names, as mediaman's codes; without the engine's
+    "unknown" and "multi", which name none."""
+    return tuple(code for code in release.languages if code in LANGUAGES)
+
+
+def engine_copies_with(releases: Iterable[Release], language: str) -> list[Release]:
+    """The releases that name *language* among their audio and that the engine takes in place
+    of the file there, in the engine's own order, best first."""
+    found = [
+        r for r in releases if language in audio_languages(r) and r.takeable(replace_existing=True)
+    ]
+    return found[:COPIES_MAX]
+
+
+@cache
+def _heights() -> dict[str, int]:
+    from mediaman.domain.engine.release import quality
+
+    return {q.name: q.resolution for q in vars(quality).values() if isinstance(q, quality.Quality)}
+
+
+def engine_in_place_of(
+    releases: Iterable[Release], height: int | None, *, refuse_dolby_vision: bool
+) -> list[Release]:
+    """The releases to try in place of a file *height* lines high that cannot play, best
+    first: those at that height in the engine's own order, then those at 1080p. One that has or
+    names Dolby Vision is passed over where *refuse_dolby_vision*."""
+    wanted = [None] if height is None else list(dict.fromkeys([height, 1080]))
+    found: dict[int | None, list[Release]] = {h: [] for h in wanted}
+    for release in releases:
+        at = None if height is None else _heights().get(release.quality)
+        if at not in found or not release.takeable(replace_existing=True):
+            continue
+        if refuse_dolby_vision and (
+            release.dolby_vision or _DOLBY_VISION_RE.search(f"{release.name} {release.quality}")
+        ):
+            continue
+        found[at].append(release)
+    return [r for h in wanted for r in found[h]]

@@ -7,6 +7,10 @@ import threading
 import defusedxml.ElementTree as ET
 import pytest
 
+from mediaman.domain import arr_or_engine
+from mediaman.domain.acquisition import swap
+from mediaman.domain.engine.api import EpisodeRef
+from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library.metadata.plex_watch import (
     PlexItem,
     PlexItemNotFound,
@@ -16,7 +20,17 @@ from mediaman.domain.library.metadata.plex_watch import (
 )
 from mediaman.domain.media_actions import requests as download
 from mediaman.platform.rate_limit import RateLimiter
+from mediaman.web.repository import language_copies
 from mediaman.web.routes.watch import languages_api, tracks_api
+from tests.unit.domain.acquisition.test_swap_engine import NOW as ENGINE_NOW
+from tests.unit.domain.acquisition.test_swap_engine import (
+    SHOW,
+    _no_arr,
+    release,
+    show_engine,
+    switch_on,
+)
+from tests.unit.domain.acquisition.test_swap_engine import _Boom as Boom
 
 PLEX_URL = "http://plex-lan.example.test:32400"
 
@@ -291,7 +305,8 @@ def test_a_season_copy_that_came_without_the_language_says_so_on_each_episode(al
 def test_the_same_copy_is_not_downloaded_twice(alice, sonarr):
     _search(alice)
     body = {"language": "en", "scope": "episode", "index": 0}
-    assert alice.post("/api/watch/languages/201/audio", json=body).status_code == 200
+    again = alice.post("/api/watch/languages/201/audio", json=body)
+    assert again.status_code == 200, again.text
     _search(alice)
 
     again = alice.post("/api/watch/languages/201/audio", json=body)
@@ -427,7 +442,8 @@ def test_a_search_result_is_taken_once(alice, sonarr, monkeypatch):
     _search(alice)
     monkeypatch.setattr(languages_api.language_copies, "asked_already", lambda *a: False)
     body = {"language": "en", "scope": "episode", "index": 0}
-    assert alice.post("/api/watch/languages/201/audio", json=body).status_code == 200
+    again = alice.post("/api/watch/languages/201/audio", json=body)
+    assert again.status_code == 200, again.text
 
     again = alice.post("/api/watch/languages/201/audio", json=body)
 
@@ -448,7 +464,8 @@ def test_a_copy_put_in_place_under_the_same_file_id_is_in_once_it_has_the_langua
 
     assert copies == []
     _search(alice)
-    assert alice.post("/api/watch/languages/201/audio", json=body).status_code == 200
+    again = alice.post("/api/watch/languages/201/audio", json=body)
+    assert again.status_code == 200, again.text
 
 
 def _ask_episode(client):
@@ -637,3 +654,106 @@ def test_a_copy_sonarr_has_no_rate_for_says_no_time_left(alice, sonarr):
     (copy,) = alice.get("/api/watch/languages/201").json()["copies"]
 
     assert copy["minutes_left"] is None
+
+
+# ── With the download engine on ──
+
+
+def _engine_on(monkeypatch, conn, engine, *, ready=True):
+    """The engine switched on in place of Sonarr, which must not be built; the season is the
+    engine's show by its TMDB id."""
+    conn.execute("UPDATE media_items SET tmdb_id = 700 WHERE id = '210'")
+    conn.commit()
+    switch_on(monkeypatch, conn, engine, ready=ready)
+    monkeypatch.setattr(languages_api, "build_sonarr_from_db", _no_arr)
+    # Asked at the engine's own time, as its events are dated by it.
+    monkeypatch.setattr(language_copies, "now_iso", lambda: ENGINE_NOW.isoformat())
+
+
+def _offering_audio() -> FakeEngine:
+    fake = show_engine()
+    seven = (EpisodeRef(1, 7),)
+    for name, languages in (
+        ("Show.S01E07.JAPANESE.1080p", ("ja",)),
+        ("Show.S01E07.MULTi.ENG.1080p", ("multi", "en", "ja")),
+        ("Show.S01E07.ENG.720p", ("en",)),
+    ):
+        fake.offer(release(SHOW, name, quality="Bluray-1080p", episodes=seven, languages=languages))
+    return fake
+
+
+def _copies(client):
+    resp = client.get("/api/watch/languages/201")
+    assert resp.status_code == 200, resp.text
+    return resp.json()["copies"]
+
+
+def test_with_the_engine_on_copies_with_the_audio_come_from_it_in_its_order(
+    alice, conn, monkeypatch
+):
+    _engine_on(monkeypatch, conn, _offering_audio())
+
+    body = _search(alice).json()
+
+    assert body["service"] == "mediaman"
+    assert [c["languages"] for c in body["found"]] == [["en", "ja"], ["en"]]
+    assert body["found"][0]["loses"] == ["de"]
+
+
+def test_with_the_engine_on_a_copy_is_grabbed_as_a_replacement_and_followed_to_its_end(
+    alice, conn, monkeypatch
+):
+    fake = _offering_audio()
+    _engine_on(monkeypatch, conn, fake)
+    _search(alice)
+    body = {"language": "en", "scope": "episode", "index": 0}
+
+    resp = alice.post("/api/watch/languages/201/audio", json=body)
+
+    assert resp.status_code == 200, resp.text
+    grab = next(q for q in fake.queue() if q.release_name)
+    assert grab.release_name == "Show.S01E07.MULTi.ENG.1080p" and grab.replaces_existing
+    row = conn.execute("SELECT arr_id, episode_id FROM language_copies").fetchone()
+    ids = fake.ids_of(SHOW)
+    assert (row["arr_id"], row["episode_id"]) == (ids.title, ids.episodes[EpisodeRef(1, 7)])
+    fake.progress(grab.ref, 1_000)
+    assert [(c["status"], c["progress"]) for c in _copies(alice)] == [("downloading", 75)]
+    fake.fail(grab.ref, "broken")
+    assert [c["status"] for c in _copies(alice)] == ["failed"]
+    # A failed copy no longer stands in the way of another, once nothing else covers it.
+    for other in [q for q in fake.queue() if q.release_name]:
+        fake.cancel(other.ref)
+    _search(alice)
+    again = alice.post("/api/watch/languages/201/audio", json=body)
+    assert again.status_code == 200, again.text
+
+
+def test_while_the_engine_starts_no_copy_is_searched_and_no_arr_is_asked(alice, conn, monkeypatch):
+    _engine_on(monkeypatch, conn, None)
+
+    resp = _search(alice)
+    got = alice.post(
+        "/api/watch/languages/201/audio", json={"language": "en", "scope": "episode", "index": 0}
+    )
+
+    assert resp.status_code == 503 and resp.json()["message"] == arr_or_engine.STARTING
+    assert got.status_code == 503
+    assert _copies(alice) == []
+
+
+def test_until_the_copies_are_moved_to_the_engines_ids_no_copy_is_searched(
+    alice, conn, monkeypatch
+):
+    _engine_on(monkeypatch, conn, Boom(), ready=False)
+
+    resp = _search(alice)
+
+    assert resp.status_code == 409 and resp.json()["message"] == swap.NOT_READY
+
+
+def test_in_shadow_copies_still_come_from_sonarr(alice, sonarr, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
+    monkeypatch.setattr(arr_or_engine, "_published", [Boom()])
+
+    assert _search(alice).json()["service"] == "Sonarr"
+    assert sonarr.searched == [{"episodeId": 9001}]
