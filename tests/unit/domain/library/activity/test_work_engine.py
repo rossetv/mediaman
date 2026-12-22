@@ -11,7 +11,14 @@ import pytest
 
 from mediaman.domain.downloads.space import NO_ROOM_WORDS
 from mediaman.domain.engine import current, failures
-from mediaman.domain.engine.api import EngineError, EpisodeRef, Health, Release, TitleKey
+from mediaman.domain.engine.api import (
+    DAILY_LIMIT,
+    EngineError,
+    EpisodeRef,
+    Health,
+    Release,
+    TitleKey,
+)
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library import activity
 from mediaman.domain.library.activity import _work
@@ -166,3 +173,10 @@ def test_an_engine_that_keeps_failing_is_logged_once_and_again_when_the_error_ch
         _work(conn)
         _work(conn)
     assert len(caplog.records) == 2
+
+
+def test_a_used_up_daily_limit_is_told_as_needing_nobody(conn, fake, monkeypatch):
+    line = DAILY_LIMIT.format(name="Indexer A", what="searches")
+    monkeypatch.setattr(fake, "health", lambda: Health((line,)))
+
+    assert _work(conn)["care"] == [{"line": line, "needs_you": False}]

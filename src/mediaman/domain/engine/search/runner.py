@@ -15,8 +15,9 @@ logged and not counted.
 
 An indexer's health is settled once per search from all its answers, so one slow indexer is
 counted as failing once, not once per query. Searches nobody pressed for leave
-``1 - AUTOMATIC_SHARE`` of each indexer's daily queries for the ones a person asks for. A
-search that finds nothing is no failure. In shadow mode nothing is grabbed.
+``1 - AUTOMATIC_SHARE`` of each indexer's daily queries for the ones a person asks for, as
+does a copy check, unless a download a person asked for is under way. A search a person asked
+for that the daily limits stopped says so. A search that finds nothing is no failure. In shadow mode nothing is grabbed.
 
 What each search found, the looks that grab nothing among them, is also kept in memory, up to
 ``KEPT_HITS`` releases for ``CANDIDATES_KEPT``, download links and all (the stored candidates
@@ -41,7 +42,9 @@ from datetime import datetime, timedelta
 
 from mediaman.domain.engine import failures, shadow, state
 from mediaman.domain.engine.api import (
+    DAILY_LIMIT,
     INDEXER_DOWN,
+    DailyLimitUsed,
     EngineUnavailable,
     EpisodeRef,
     Evicted,
@@ -320,7 +323,7 @@ class SearchRunner:
             requests = episode_queries(ctx, episodes)
         found = self._search(requests, pressed=asked)
         if not found.answered:
-            return "unavailable"
+            return "daily_limit" if asked and self._limits_used_up() else "unavailable"
         self._keep(unit, found.hits, now)
         hits, stopped = found.hits, frozenset[int]()
         if replacing:
@@ -343,7 +346,7 @@ class SearchRunner:
         if not verdicts:
             return "none_found"
         if not ranked:
-            return "none_taken"
+            return _none_taken(verdicts)
         if engine_mode() != "on":
             picks = best_set(ranked, ctx)
             logger.info("shadow: would grab %s", ", ".join(c.name for c in picks))
@@ -551,7 +554,7 @@ class SearchRunner:
             now=now,
         )
         if not ranked:
-            return "none_taken"
+            return _none_taken(verdicts)
         if engine_mode() != "on":
             picks = best_set(ranked, ctx)
             logger.info("shadow: would grab %s", ", ".join(c.name for c in picks))
@@ -745,9 +748,20 @@ class SearchRunner:
             requests = season_queries(ctx, searched)
         if not requests:
             return False
-        hits = self._answered(requests).hits
+        # Only an eviction asks this; where a person waits for a download, the room may be for it.
+        hits = self._answered(requests, pressed=self._someone_waits(conn)).hits
         self._keep(ctx.unit, hits, now)
-        return any(_takeable(v, replace_existing=True) for v in self._judge(conn, hits, ctx, aired))
+        # It is asked of titles on a full disk, which their going makes room on.
+        verdicts = self._judge(conn, hits, ctx, aired, any_size=True)
+        return any(_takeable(v, replace_existing=True) for v in verdicts)
+
+    def _someone_waits(self, conn: sqlite3.Connection) -> bool:
+        """Whether a download a person asked for is under way."""
+        row = conn.execute(
+            "SELECT 1 FROM engine_grabs g JOIN engine_grab_items i ON i.grab_id = g.id"
+            " AND i.active = 1 WHERE g.origin = 'press' OR g.asked = 1 LIMIT 1"
+        ).fetchone()
+        return row is not None
 
     def _looking(
         self, key: TitleKey, season: int | None
@@ -775,9 +789,11 @@ class SearchRunner:
             ),
         )
 
-    def _answered(self, requests: list[SearchRequest]) -> _Found:
-        found = self._search(requests, pressed=True)
+    def _answered(self, requests: list[SearchRequest], *, pressed: bool = True) -> _Found:
+        found = self._search(requests, pressed=pressed)
         if not found.answered:
+            if pressed and self._limits_used_up():
+                raise DailyLimitUsed
             raise EngineUnavailable("no indexer answered")
         return found
 
@@ -841,15 +857,29 @@ class SearchRunner:
         )
 
     def problems(self) -> list[str]:
-        """Each indexer left alone for now after failing, in plain words for an admin."""
+        """Each indexer not asked for now, after failing or at a daily limit, in plain words
+        for an admin."""
         now = self._clock()
         found = []
         for slot in self._indexers:
+            if used := self._used_up(slot):
+                found.append(DAILY_LIMIT.format(name=slot.name, what=used))
+                continue
             status = self._status.get(slot.id)
             if status.disabled_until is not None and status.disabled_until > now:
                 why = plain_failure(status.last_failure_reason or "it failed")
                 found.append(INDEXER_DOWN.format(name=slot.name, why=why))
         return found
+
+    def _used_up(self, slot: IndexerSlot) -> str | None:
+        return self._status.used_up(
+            slot.id, query_limit=slot.daily_query_limit, grab_limit=slot.daily_grab_limit
+        )
+
+    def _limits_used_up(self) -> bool:
+        """Whether every indexer that searches is at a daily limit."""
+        searching = [s for s in self._indexers if s.enabled and s.search_enabled]
+        return bool(searching) and all(self._used_up(s) for s in searching)
 
     def _may_ask(self, slot: IndexerSlot, *, pressed: bool) -> bool:
         """Whether the indexer may be asked one more query, counting it if so."""
@@ -891,11 +921,14 @@ class SearchRunner:
         hits: list[SearchHit],
         ctx: TitleContext,
         aired: frozenset[int],
+        *,
+        any_size: bool = False,
     ) -> list[Verdict]:
         """A verdict on each release, once however many queries found it. One with no guid is
         left out: it could be told apart from no other, nor blocklisted. A release that is not a
-        season pack is refused while an episode it holds has not aired."""
-        free = free_bytes_for(conn, ctx.unit)
+        season pack is refused while an episode it holds has not aired. With *any_size* none is
+        refused for want of room."""
+        free = None if any_size else free_bytes_for(conn, ctx.unit)
         bad = failures.bad_uploads(conn, ctx.unit.kind, ctx.unit.title_id)
         verdicts: dict[tuple[int, str], Verdict] = {}
         for hit in hits:
@@ -982,6 +1015,15 @@ def _key(c: Candidate) -> tuple[int, str]:
 
 def _hit_key(hit: SearchHit) -> tuple[int, str]:
     return hit.indexer_id, hit.item.guid
+
+
+def _none_taken(verdicts: Iterable[Verdict]) -> str:
+    """How a search that took none of *verdicts* ended: ``NO_SPACE`` when only want of room kept
+    one out."""
+    full = any(
+        v.rejections and all(r.reason is Reason.NO_SPACE for r in v.rejections) for v in verdicts
+    )
+    return search_state.NO_SPACE if full else "none_taken"
 
 
 def _takeable(verdict: Verdict, *, replace_existing: bool) -> bool:

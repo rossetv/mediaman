@@ -25,7 +25,7 @@ from mediaman.domain.media_actions import seasons as _seasons
 from mediaman.shared.title_states import ACTION_IN_LIBRARY, ACTION_QUEUED
 from mediaman.web.routes.download.confirm import read_download_state
 from mediaman.web.routes.download.status._engine import engine_status
-from mediaman.web.routes.watch.asked_api import _engine_season_state
+from mediaman.web.routes.watch.asked_api import _still_wanted
 from mediaman.web.routes.watch.manage_api import _state
 from mediaman.web.routes.watch.title_seasons import fill_season_status
 from tests.unit.domain.engine.live.test_engine import NOW, _on_engine
@@ -117,7 +117,7 @@ def test_every_reader_tells_a_stopped_season_as_not_on_its_way(conn, monkeypatch
     # The home page's row of what was asked for.
     title_state = view.state("tv", 700)[0]
     assert title_state == (ACTION_IN_LIBRARY if filed else ACTION_QUEUED if coming else None)
-    assert _engine_season_state(found, 1, title_state) == (ACTION_QUEUED if coming else None)
+    assert (view.brought("tv", 700, 1), _still_wanted(found, 1)) == (None, coming)
     assert catalog.still_to_air(found.seasons, 1) == (coming, TO_AIR if coming else None)
     # Downloads' Coming up.
     assert from_engine._not_out(SHOW, found) is (not filed)
@@ -164,8 +164,7 @@ def test_a_season_with_episodes_still_searched_for_is_not_called_stopped(conn, m
     engine = _stopped(conn, monkeypatch, filed=filed, airing=False, out=3, stop=(3,))
 
     assert engine_status(conn, engine, SHOW, 1)["state"] == "searching"
-    found = engine.states([SHOW])[SHOW]
-    assert _engine_season_state(found, 1, None) == ACTION_QUEUED
+    assert catalog.EngineView(engine=engine).brought("tv", 700, 1) == "asked"
 
 
 def test_manage_shows_a_partly_stopped_season_as_it_is_stored(conn, monkeypatch):

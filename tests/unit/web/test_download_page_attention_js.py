@@ -31,3 +31,8 @@ def test_it_says_an_admin_has_to_sort_it_out() -> None:
 def test_its_step_is_drawn_in_the_warning_colour_and_does_not_pulse() -> None:
     dot = style(".share-steps.is-held .is-now i::after", "_download_page.css")
     assert dot["background"] == "var(--warning)" and dot["animation"] == "none"
+
+
+def test_a_paused_download_is_told_as_paused_not_as_looked_for() -> None:
+    seen = _run("paused")
+    assert (seen["step"], seen["bar"], seen["said"]) == ("Paused", False, "Paused")

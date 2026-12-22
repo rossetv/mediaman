@@ -226,7 +226,7 @@ def test_download_again_goes_queued_downloading_ready_play_and_the_row_leaves():
     assert out["steps"] == [
         "Queued",
         "Downloading 40%",
-        "Downloading 40%",
+        "Queued",
         "Ready",
         "Windward is ready to watch.",
         "Play",

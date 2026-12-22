@@ -53,6 +53,7 @@ from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.grab.grabber import Grabber
 from mediaman.domain.engine.grab.nzb_fetch import HostPacer
+from mediaman.domain.engine.importing import cleanup
 from mediaman.domain.engine.importing.run import ROOT_MARKER, Importer
 from mediaman.domain.engine.importing.watcher import Watcher
 from mediaman.domain.engine.indexers.newznab import NewznabIndexerError, NewznabItem
@@ -100,6 +101,7 @@ class Driver(Protocol):
     def hold(self, ref: str, reason: str) -> None: ...
     def finish(self, ref: str) -> None: ...
     def fail(self, ref: str, reason: str) -> None: ...
+    def fail_unplaced(self, ref: str) -> None: ...
     def set_trouble(self, problem: str | None) -> None: ...
     def advance(self, delta: timedelta) -> None: ...
     def disk(self) -> frozenset[str]: ...
@@ -241,7 +243,7 @@ class LiveWorld:
             return own.conn
 
         self.library = folder / "library"
-        downloads = folder / "downloads"
+        downloads = folder / "downloads" / cleanup.INCOMING
         self.catalog = _Catalog()
         self.indexer = _Indexer(lambda: self.now)
         self.offers: dict[str, Release] = {}
@@ -418,6 +420,17 @@ class LiveWorld:
     def fail(self, ref, reason) -> None:
         self.client.change(ref, status=JobStatus.FAILED, in_history=True, message=reason)
         self._round()
+
+    def fail_unplaced(self, ref) -> None:
+        """A disc's image, which nothing can place, is all it holds."""
+        job = self.client.jobs[ref]
+        folder = self.client.downloads / job.category / job.name
+        folder.mkdir(parents=True)
+        (folder / "disc.iso").write_bytes(b"video" * 10)
+        self.client.change(ref, status=JobStatus.COMPLETED, remaining_bytes=0, in_history=True,
+                           output_path=str(folder))  # fmt: skip
+        self._round()
+        self.finish(ref)
 
     def set_trouble(self, problem) -> None:
         self.indexer.trouble = problem
@@ -1079,6 +1092,80 @@ def test_a_held_download_needs_attention_with_the_reason(world):
         "The library disk is full",
     )
     assert _status(engine, FILM) is TitleStatus.NEEDS_ATTENTION
+
+
+def _kept_beside_the_next(engine: Engine, driver: Driver) -> tuple[str, str]:
+    """The film's first download, kept for a video nobody could place, and the next one."""
+    engine.add_title(FILM)
+    driver.offer(_film())
+    driver.offer(_film("next"))
+    driver.run_searches()
+    [first] = engine.queue()
+    kept = first.ref
+    driver.fail_unplaced(kept)
+    [following] = engine.queue()
+    return kept, following.ref
+
+
+def test_a_kept_download_is_listed_apart_and_says_nothing_of_how_its_title_stands(world):
+    engine, driver = world
+    kept, following = _kept_beside_the_next(engine, driver)
+
+    [item] = engine.kept_downloads()
+    assert (item.ref, item.key) == (kept, FILM) and "couldn’t place the video" in item.attention
+    assert _status(engine, FILM) is TitleStatus.DOWNLOADING
+    assert [x.ref for of in engine.landing_by_disk().values() for x in of] == [following]
+
+    driver.finish(following)
+
+    assert engine.queue() == () and engine.landing_by_disk() == {}
+    assert _status(engine, FILM) is TitleStatus.IN_LIBRARY
+    assert [i.ref for i in engine.kept_downloads()] == [kept]
+
+
+def test_removing_a_kept_download_drops_it_with_its_folder_and_nothing_else(world):
+    engine, driver = world
+    kept, following = _kept_beside_the_next(engine, driver)
+    driver.finish(following)
+    before = (engine.events(), engine.blocklist(FILM), engine.files_of(FILM))
+    # It is no download any more: neither a search nor a stop may come of it.
+    for call in (engine.retry, engine.cancel):
+        with pytest.raises(UnknownDownload):
+            call(kept)
+
+    engine.remove_kept(kept)
+
+    assert engine.kept_downloads() == () and engine.queue() == ()
+    assert (engine.events(), engine.blocklist(FILM), engine.files_of(FILM)) == before
+    if isinstance(driver, LiveWorld):
+        assert not list(driver.client.downloads.rglob("*.iso"))
+        assert not driver.conn.execute(
+            "SELECT 1 FROM engine_search_jobs WHERE finished_at IS NULL"
+        ).fetchone()
+    with pytest.raises(UnknownDownload):
+        engine.remove_kept(kept)
+
+
+def test_evicting_a_title_drops_its_kept_download_too(world):
+    engine, driver = world
+    _, following = _kept_beside_the_next(engine, driver)
+    driver.finish(following)
+    events = engine.events()
+
+    engine.forget_files(FILM)
+
+    assert engine.kept_downloads() == () and engine.events() == events
+
+
+def test_a_download_a_person_must_see_to_is_not_a_kept_one(world):
+    engine, driver = world
+    engine.add_title(FILM)
+    ref = _grabbed(engine, driver, _film())
+    driver.hold(ref, "The library disk is full")
+
+    assert engine.kept_downloads() == ()
+    with pytest.raises(UnknownDownload):
+        engine.remove_kept(ref)
 
 
 def test_a_search_that_finds_nothing_is_counted_on_the_searching_item(world):

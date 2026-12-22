@@ -15,6 +15,7 @@ from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
     CLIENT_NOT_ANSWERING,
     CLIENT_PAUSED,
+    NO_ROOM,
     Engine,
     EngineError,
     EngineUnavailable,
@@ -56,6 +57,8 @@ class DownloadsResponse(TypedDict):
     outage: str
     #: The speed over everything that downloads, in bytes a second; 0 when not known.
     rate: NotRequired[int]
+    #: The failed downloads kept for a video nobody could place; on an admin's page alone.
+    kept: NotRequired[list[dict[str, object]]]
 
 
 def _reset_previous_queue() -> None:
@@ -135,7 +138,10 @@ def build_downloads_response(conn: sqlite3.Connection, *, hints: bool = True) ->
     hero = response["hero"]
     cards = cast("list[DownloadItem]", [*([hero] if hero else []), *response["queue"]])
     space = Space(conn, engine, hints=hints)
+    # A notice names a title: beside a download held for room it tells nothing of one that moves.
+    short = {key_of(card) for card in cards if card["attention"] == NO_ROOM}
     for card in cards:
-        space.mark(card, key_of(card), [ref_of(card)])
+        if card["state"] != "downloading" or key_of(card) not in short:
+            space.mark(card, key_of(card), [ref_of(card)])
     label_films(conn, engine, [*cards, *cast("list[DownloadItem]", response["upcoming"])])
     return response

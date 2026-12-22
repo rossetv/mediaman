@@ -172,7 +172,7 @@ def _show_seasons(tv, monkeypatch, strip_state: str, percent: int) -> list[objec
     monkeypatch.setattr(
         tv_app,
         "_strip_seasons",
-        lambda request: {"tmdb-tv-7": (strip_state, percent, (2,))},
+        lambda request: {"tmdb-tv-7": {2: (strip_state, percent)}},
         raising=False,
     )
     seasons = [{"number": n, "status": "queued"} for n in (1, 2, 3)]

@@ -794,19 +794,25 @@ def _stronger(a: Keep, b: Keep) -> Keep:
     return a if (a[1] or "") >= (b[1] or "") else b
 
 
+def last_evicted_of(conn: sqlite3.Connection, item_ids: Sequence[str]) -> str | None:
+    """The last of *item_ids* to be evicted: the latest season of a show, as every earlier
+    season stays while it does."""
+    row = conn.execute(
+        "SELECT id FROM media_items WHERE id IN (SELECT value FROM json_each(?))"
+        " ORDER BY COALESCE(season_number, 0) DESC LIMIT 1",
+        (json.dumps(list(item_ids)),),
+    ).fetchone()
+    return None if row is None else str(row["id"])
+
+
 def last_copy_check(conn: sqlite3.Connection, item_ids: Sequence[str]) -> sqlite3.Row | None:
-    """The copy check kept for the last of *item_ids* to be evicted, the latest season of a show
-    (every earlier season stays while it does), as ``checked_at``, ``found`` and ``reason``;
-    None where it has none."""
+    """The copy check kept for the last of *item_ids* to be evicted, as ``checked_at``,
+    ``found`` and ``reason``; None where it has none."""
     return cast(
         "sqlite3.Row | None",
         conn.execute(
-            "SELECT c.checked_at, c.found, c.reason FROM media_items mi"
-            " JOIN copy_checks c ON c.media_item_id = mi.id"
-            " WHERE mi.id = (SELECT id FROM media_items"
-            "  WHERE id IN (SELECT value FROM json_each(?))"
-            "  ORDER BY COALESCE(season_number, 0) DESC LIMIT 1)",
-            (json.dumps(list(item_ids)),),
+            "SELECT checked_at, found, reason FROM copy_checks WHERE media_item_id = ?",
+            (last_evicted_of(conn, item_ids),),
         ).fetchone(),
     )
 
