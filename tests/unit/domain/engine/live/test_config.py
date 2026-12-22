@@ -268,7 +268,7 @@ def test_an_inside_indexer_not_found_at_the_start_works_once_its_name_is(conn, m
     assert view[idx].client is client
 
 
-def test_an_indexer_whose_address_is_saved_again_forgets_what_a_request_found(conn, monkeypatch):
+def test_a_save_while_the_name_is_not_found_keeps_what_a_request_found(conn, monkeypatch):
     idx = _saved_before_it_was_noted(conn, monkeypatch)
     _found_at(monkeypatch, "10.0.0.5")
     view = build_slots(conn, KEY, connect=lambda: conn)
@@ -276,10 +276,11 @@ def test_an_indexer_whose_address_is_saved_again_forgets_what_a_request_found(co
     client.fetch_nzb(LINK)
 
     _found_at(monkeypatch, None)
-    cs.update_indexer(conn, KEY, idx, base_url="http://box.example:9117")
+    cs.update_indexer(conn, KEY, idx, base_url="http://box.example:9117", priority=3)
     build_slots(conn, KEY, view, connect=lambda: conn)
 
-    assert view[idx].client is not client
+    assert cs.get_indexer(conn, KEY, idx)["inside_address"] == 1
+    assert view[idx].client is client
 
 
 def test_an_inside_indexer_works_even_when_that_cannot_be_noted(conn, monkeypatch):

@@ -279,12 +279,37 @@ def test_an_indexer_saved_while_its_name_is_not_found_is_not_known_yet(conn, mon
     assert _inside(conn, iid) is None
 
 
-def test_saving_the_address_again_settles_it_afresh(conn, monkeypatch):
+@pytest.mark.parametrize("answer", ["192.168.1.20", None])
+def test_saving_the_same_address_keeps_what_is_known_of_it(conn, monkeypatch, answer):
     iid = _indexer(conn)
-    for answer, inside in (("192.168.1.20", 1), (None, None), ("93.184.216.34", 0)):
-        _lookups(monkeypatch, answer)
-        cs.update_indexer(conn, KEY, iid, base_url="https://idx.example")
-        assert _inside(conn, iid) == inside
+    _lookups(monkeypatch, answer)
+    cs.update_indexer(conn, KEY, iid, base_url="https://idx.example", priority=3)
+    assert _inside(conn, iid) == 0
+
+
+def test_saving_the_same_address_settles_what_is_not_known_yet(conn, monkeypatch):
+    _lookups(monkeypatch, None)
+    iid = _indexer(conn)
+    _lookups(monkeypatch, "192.168.1.20")
+    cs.update_indexer(conn, KEY, iid, base_url="https://idx.example")
+    assert _inside(conn, iid) == 1
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://box.example",
+        "http://idx.example",
+        "https://idx.example:8443",
+        "https://idx.example/nzb",
+    ],
+)
+@pytest.mark.parametrize(("answer", "inside"), [("192.168.1.20", 1), (None, None)])
+def test_an_edited_address_is_settled_afresh(conn, monkeypatch, url, answer, inside):
+    iid = _indexer(conn)
+    _lookups(monkeypatch, answer)
+    cs.update_indexer(conn, KEY, iid, base_url=url)
+    assert _inside(conn, iid) == inside
 
 
 def test_a_change_that_leaves_the_address_out_looks_nothing_up(conn, monkeypatch):

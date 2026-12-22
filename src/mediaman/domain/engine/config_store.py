@@ -319,12 +319,20 @@ def update_indexer(
     api_key: str | None = None,
     **changes: Any,
 ) -> None:
-    """Change an indexer; without a new *api_key* the stored one is kept. Saving its address,
-    even the same one, tells afresh whether it is an inside one."""
+    """Change an indexer; without a new *api_key* the stored one is kept. Whether it is an
+    inside one is told afresh when its address is edited, or while that is not known yet."""
     _unknown(changes, _INDEXER_FIELDS)
     fields = _prepare(changes)
     if "base_url" in fields:
-        fields["inside_address"] = leads_inside(fields["base_url"])
+        old = _row(
+            conn, "SELECT base_url, inside_address FROM engine_indexers WHERE id = ?", indexer_id
+        )
+        edited = old is not None and old["base_url"] != fields["base_url"]
+        if edited or (old is not None and old["inside_address"] is None):
+            inside = leads_inside(fields["base_url"])
+            # A request may have settled the same address since the row was read.
+            if edited or inside is not None:
+                fields["inside_address"] = inside
     with write_transaction(conn):
         _update(conn, "engine_indexers", indexer_id, fields)
         if api_key is not None:
