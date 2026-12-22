@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import threading
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import defusedxml.ElementTree as ET
 import pytest
@@ -772,6 +772,43 @@ def test_after_a_rollback_before_the_ids_are_turned_back_no_copy_is_searched_or_
     assert got.json()["message"] == languages_api.ROLLED_BACK
     assert sonarr.searched == [] and sonarr.grabbed == []
     assert conn.execute("SELECT COUNT(*) FROM language_copies").fetchone()[0] == 0
+
+
+def _ask_long_ago(conn) -> None:
+    conn.execute(
+        "INSERT INTO language_copies (username, rating_key, scope, language, service, arr_id,"
+        " release_languages, quality, asked_at, state)"
+        " VALUES ('alice', '201', 'episode', 'en', 'sonarr', 9001, '[]', '', ?, 'asked')",
+        ((datetime.now(UTC) - timedelta(days=20)).isoformat(),),
+    )
+    conn.commit()
+
+
+@pytest.mark.parametrize("mode", ["off", "shadow"])
+def test_after_a_rollback_before_the_ids_are_turned_back_a_view_writes_no_copy(
+    alice, conn, monkeypatch, mode
+):
+    _ask_long_ago(conn)
+    monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
+    conn.execute("INSERT INTO engine_meta (key, value) VALUES (?, ?)", ("arr_rekeyed_at", "x"))
+    conn.commit()
+
+    copies = _copies(alice)
+
+    assert [(c["language"], c["status"]) for c in copies] == [("en", "waiting")]
+    rows = conn.execute("SELECT state, done_at FROM language_copies").fetchall()
+    assert [tuple(r) for r in rows] == [("asked", None)]
+
+
+def test_without_the_mark_a_copy_asked_long_ago_is_still_given_up_on_a_view(
+    alice, conn, monkeypatch
+):
+    _ask_long_ago(conn)
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
+
+    assert _copies(alice) == []
+    rows = conn.execute("SELECT state FROM language_copies").fetchall()
+    assert [tuple(r) for r in rows] == [("gone",)]
 
 
 def test_in_shadow_copies_still_come_from_sonarr(alice, sonarr, monkeypatch):

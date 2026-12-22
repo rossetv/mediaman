@@ -511,19 +511,23 @@ def _copies(
     audio: list[Track],
 ) -> list[dict[str, object]]:
     """The copies asked for of the item, as they are getting on; each settled as it is found
-    in Plex with its language, or without it."""
+    in Plex with its language, or without it. While a rollback has not yet turned the ids back,
+    the rows are shown as stored and none is settled: the service that would tell is not asked."""
     asked = language_copies.for_item(conn, item.rating_key, item.parent_rating_key)
     if not asked:
         return []
+    held = not arr_or_engine.engine_on() and swaps.engine_ready(conn)
     have = _audio_languages(audio)
     part = item.media.part_id if item.media else None
     minutes: dict[int, int | None] = {}
     # One item, one service: its queue is read once for all the copies asked for.
-    read = _reader(request, conn, item, [c for c in asked if c.state == "asked"])
+    read = _reader(request, conn, item, [] if held else [c for c in asked if c.state == "asked"])
     shown: list[dict[str, object]] = []
     for copy in asked:
         status, progress = "lacks", None
-        if copy.state == "asked":
+        if copy.state == "asked" and held:
+            status = "waiting"
+        elif copy.state == "asked":
             got = read(copy)
             # Only a file of this item's that changed since the ask tells how the copy came.
             changed = part is not None and copy.parts.get(item.rating_key) not in (None, part)
