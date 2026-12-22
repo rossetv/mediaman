@@ -13,9 +13,11 @@ from mediaman.domain.engine.api import EngineError, GrabRefused, RejectionKind, 
 from mediaman.domain.engine.decide import planner
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.decide.whose import Show
+from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.grab.grabber import Grabber
 from mediaman.domain.engine.importing.run import Folder, Result, is_not_placed
 from mediaman.domain.engine.library import namesakes, store
+from mediaman.domain.engine.search.context import load_context
 from tests.unit.domain.engine.test_shows_of_one_name import ISO, NOW, World
 
 KEY = TitleKey("movie", 801)
@@ -415,19 +417,43 @@ def test_a_film_taken_in_doubt_is_put_before_a_person_until_they_keep_it(world):
 
     namesakes.settle(world.conn, file, replace=False, film=True)
     assert namesakes.films_in_doubt(world.conn) == [] == _asked_about(world)
-    assert world.search(HELD, reason="cutoff") == []
 
 
-def test_a_copy_that_is_surely_the_film_replaces_one_taken_in_doubt_by_itself(world):
-    _take_in_doubt(world, release=SILENT.replace("WEB-DL", "BluRay"))
-    # It is looked for though the file is at the cutoff, and taken though it is a worse copy.
-    assert [u.unit for u in planner.wanted_lists(world.conn, NOW).cutoff_unmet] == [world.unit]
-    assert world.search(HELD, reason="cutoff") == [HELD]
-    done, _ = world.download(
-        HELD, "b.mkv", minutes=100, there=130, origin="upgrade", tracking="second"
+@pytest.mark.parametrize(
+    ("release", "taken"),
+    [
+        (HELD, False),  # a step down
+        (SILENT.replace("GRP", "SURE"), True),
+        (SILENT.replace("WEB-DL", "BluRay"), True),
+    ],
+)
+def test_a_copy_as_good_that_is_surely_the_film_replaces_one_taken_in_doubt_by_itself(
+    world, release, taken
+):
+    # It is looked for, though at that quality no better copy is.
+    world.conn.execute(
+        "UPDATE engine_quality_profiles SET cutoff_quality = 'WEBDL-2160p' WHERE kind = 'movie'"
     )
-    assert done.result is Result.IMPORTED
-    assert _mark(world) is None and namesakes.films_in_doubt(world.conn) == []
+    file = _take_in_doubt(world)
+    assert [u.unit for u in planner.wanted_lists(world.conn, NOW).cutoff_unmet] == [world.unit]
+    assert world.search(release, reason="cutoff") == ([release] if taken else [])
+
+    done, _ = world.download(
+        release, "b.mkv", minutes=100, there=130, origin="upgrade", tracking="second"
+    )
+    assert done.result is (Result.IMPORTED if taken else Result.FAILED)
+    assert _mark(world) == (None if taken else "taken")
+    assert taken or store.get_movie(world.conn, world.film)["file_id"] == file
+
+
+def test_a_film_a_person_keeps_lives_on_like_any_other(world):
+    file = _take_in_doubt(world, release=HELD)
+    namesakes.settle(world.conn, file, replace=False, film=True)
+    # Better copies are looked for and taken, by the same rules as ever.
+    assert [u.unit for u in planner.wanted_lists(world.conn, NOW).cutoff_unmet] == [world.unit]
+    assert world.search(SILENT, reason="cutoff") == [SILENT]
+    ctx = load_context(world.conn, world.unit, NOW)
+    assert not ctx.standings[world.film].left_alone
 
 
 def test_a_copy_in_doubt_does_not_replace_another_in_doubt(world):
@@ -484,7 +510,7 @@ def _waiting(world):
 FOUR = [SILENT.replace("GRP", f"GRP{n}") for n in range(4)]
 
 
-def test_at_most_three_downloads_of_a_title_wait_for_a_person_the_newest(world):
+def test_at_most_three_downloads_of_a_film_wait_for_a_person_the_newest(world):
     world.other()
     world.hold()
     _wait(world, *FOUR)
@@ -492,6 +518,25 @@ def test_at_most_three_downloads_of_a_title_wait_for_a_person_the_newest(world):
     oldest = world.conn.execute("SELECT * FROM engine_grabs ORDER BY id").fetchone()
     assert oldest["state"] == "cancelled"
     assert world.held.exists()
+
+
+def test_a_download_kept_for_the_name_inside_it_counts_as_one_of_the_three(world):
+    """The release has the film's name, and the file in it another's."""
+    for n in range(5):
+        release = HELD.replace("GRP", f"GRP{n}")
+        done, _ = world.download(
+            release, "Quiet.Orchard.2011.1080p.mkv", minutes=100, tracking=release
+        )
+        assert done.folder is Folder.KEPT
+    assert _waiting(world) == [HELD.replace("GRP", f"GRP{n}") for n in (4, 3, 2)]
+
+
+def test_a_copy_let_go_still_counts_as_a_try_a_person_asked_for(world):
+    world.other()
+    world.hold()
+    for name in FOUR:
+        world.upgrade(name, 130, tracking=name, asked=True)
+    assert allowance.kept_enough(world.conn, world.unit) == {world.film}
 
 
 def test_while_three_wait_no_fourth_in_doubt_is_fetched(world):

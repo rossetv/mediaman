@@ -60,7 +60,7 @@ from mediaman.domain.engine.importing.sample import (
 )
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.library.namesakes import (
-    ASKED,
+    NOT_THERE,
     NOT_THERE_SQL,
     load_show,
     marked,
@@ -253,6 +253,8 @@ class Left:
     reason: Reason
     #: What a person is told of it, as "it runs 50 of 100 minutes"; empty for none.
     detail: str = ""
+    #: It is left as it may be another title, or another episode, than what was asked for.
+    in_doubt: bool = False
 
 
 @dataclass(frozen=True)
@@ -300,7 +302,7 @@ def find_grab(conn: sqlite3.Connection, job: DownloadJob) -> GrabMatch | None:
         ).fetchone()
         movie = store.get_movie(conn, row["title_id"])
         file = None if movie is None else movie["file_id"]
-        there = file is not None and marked(conn, films=True).get(file) != ASKED
+        there = file is not None and marked(conn, films=True).get(file) not in NOT_THERE
         return GrabMatch(
             grab_id,
             "movie",
@@ -715,7 +717,7 @@ class Videos:
             or (said.named is Named.DOUBT and risk)
             or (said.named is Named.OTHER and (risk or not self._in_its_language(file, said)))
         ):
-            return Left(file, Reason.NOT_MAIN, f"its name says {said.title}")
+            return Left(file, Reason.NOT_MAIN, f"its name says {said.title}", in_doubt=True)
         ids, parsed = self.episodes(file), self._series(file.path.stem)
         if not ids:
             return None
@@ -731,7 +733,8 @@ class Videos:
         for e in self._grab.season:
             if e.id == named:
                 where = f"episode {e.number} of season {e.season}"
-                return Left(file, Reason.AMBIGUOUS, f"its name says {e.title}, which is {where}")
+                why = f"its name says {e.title}, which is {where}"
+                return Left(file, Reason.AMBIGUOUS, why, in_doubt=True)
         return None
 
     def far_longer(self, file: VideoFile) -> Left | None:
@@ -747,7 +750,8 @@ class Videos:
             return None
         there = self._in_library(file)
         than = f"and the file there {round(there / 60)}" if there else f"not the {listed} listed"
-        return Left(file, Reason.NOT_MAIN, f"it runs {round(length / 60)} minutes, {than}")
+        why = f"it runs {round(length / 60)} minutes, {than}"
+        return Left(file, Reason.NOT_MAIN, why, in_doubt=True)
 
     def _claim_of(self, file: VideoFile) -> tuple[int, ...] | Reason | None:
         """The grab's episodes the file's name gives (see _claim); None for a film's."""

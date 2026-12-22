@@ -271,7 +271,9 @@ def free_folder(
     has = (
         posixpath.normpath(p).removeprefix(above).split("/") for p in mine if p.startswith(above)
     )
-    before = sorted({path[0] for path in has if len(path) > 1 and _letters(path[0]) in names})
+    # What a film lies in, or what a show's episodes do, which may be the show's own folder.
+    least = 2 if kind == "movie" else 1
+    before = sorted({path[0] for path in has if len(path) >= least and _letters(path[0]) in names})
     for choice in (*before, folder, *dated):
         at = folded(posixpath.normpath(posixpath.join(root, choice))) + "/"
         if not any(path.startswith(at) for path in held):

@@ -54,6 +54,8 @@ NO_ROOM = "The library disk is full"
 #: What the ``attention`` of a season still searched for says when all that was found of it are packs
 #: left out for their videos' names.
 UNNAMED_PACKS = "Only packs whose videos’ names don’t say their episodes were found"
+#: What the ``attention`` of what is still searched for says when copies of it wait for an admin.
+MAYBE_ANOTHER = "A copy was found that may be another title. An admin has to say"
 #: The reason of a ``CANCELLED`` event of a download stopped as its title, or what it was for of
 #: it, is no longer wanted.
 UNWANTED = "no longer wanted"
@@ -266,7 +268,7 @@ class QueueItem:
     replaces_existing: bool = False
     #: What is wrong, in plain words, when it needs attention; while searching, ``NO_ROOM`` when
     #: the last search found a release the disk has no room for, ``UNNAMED_PACKS`` when what was
-    #: found is left out for that.
+    #: found is left out for that, ``MAYBE_ANOTHER`` when what was found waits for an admin.
     attention: str = ""
     #: While searching: since when, how many searches found nothing, and the last one.
     searching_since: datetime | None = None

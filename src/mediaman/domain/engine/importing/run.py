@@ -43,6 +43,7 @@ import logging
 import os
 import posixpath
 import sqlite3
+from collections import Counter
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -565,13 +566,11 @@ class Importer:
         """Hold a failed grab whose folder stays for a video, so that a person sees it."""
         if done.result is Result.FAILED and done.folder is Folder.KEPT and done.grab_id is not None:
             reason, now = not_placed_reason(*why_kept(done.flagged)), self._clock()
-            in_doubt = any(f.reason is Reason.WHOSE for f in done.flagged)
+            in_doubt = any(f.in_doubt or f.reason is Reason.WHOSE for f in done.flagged)
             if state.hold_failed_grab(conn, done.grab_id, now, error=reason, in_doubt=in_doubt):
                 held = state.get_grab(conn, done.grab_id)
                 if held is not None and in_doubt:
-                    kept = state.kept_in_doubt(conn, held["kind"], held["title_id"])
-                    for old in kept[state.MOST_IN_DOUBT :]:
-                        state.drop_in_doubt(conn, old["id"], now)
+                    _trim_in_doubt(conn, held["kind"], held["title_id"], now)
 
     def _look_through(
         self,
@@ -1057,10 +1056,11 @@ class Importer:
         for file_id in _old_files(conn, grab, ids):
             if why := _spared(conn, grab, file_id, ids):
                 row = _file_row(conn, grab.kind, file_id)
-                marked = row is not None and _other_show_state(row) is not None
+                known = None if row is None else _other_show_state(row)
                 # One fetched for want of a file, and overtaken by a better one, is no copy of it
                 # that may go: nothing has weighed the one against the other.
-                reason = Reason.SPARED if marked or upgrades else Reason.WHOSE
+                stays = upgrades if known is None else known != namesakes.TAKEN
+                reason = Reason.SPARED if stays else Reason.WHOSE
                 return Left(chosen.file, reason, f"the file there stays: {why}")
         if chosen.file.path in selection.unproved:
             why = _nothing_tells(conn, grab, ids)
@@ -1092,16 +1092,19 @@ class Importer:
         whose a file is that replaces none."""
         if _a_person_says(state.get_grab(conn, grab.grab_id)):
             return {}
-        named = _by_id_alone(grab)
-        if not (named or grab.namesakes):
+        settled = namesakes.settled(conn, grab.title_id) if grab.kind == "tv" else frozenset()
+        named = _by_id_alone(grab) and namesakes.posted_as(_parsed(grab).title) not in settled
+        among = tuple(other for other in grab.namesakes if other.label not in settled)
+        if not (named or among):
             return {}
+        grab = dataclasses.replace(grab, namesakes=among)
         source, target = Path(step["source_path"]), Path(step["target_path"])
         look = Videos([VideoFile(source, source.name, 0)], grab, lambda _path: self._read(target))
         [file] = look.files
         marked = {"other_show_state": namesakes.TAKEN}
         if named and not _runs_like(grab, look.length(file), _listed(grab, ids)):
             return {**marked, "other_show": None}
-        if grab.namesakes and look.unproved(file):
+        if among and look.unproved(file):
             return {**marked, "other_show": _likeliest(grab).label}
         return {}
 
@@ -1881,6 +1884,19 @@ def _same_file(src: str, target: str) -> bool:
         return False
 
 
+def _trim_in_doubt(conn: sqlite3.Connection, kind: str, title_id: int, now: str) -> None:
+    """Let go the oldest downloads kept in doubt, of the movie or of an episode that has
+    ``MOST_IN_DOUBT`` newer ones; one of several episodes, once each of them has."""
+    newer: Counter[int] = Counter()
+    for row in state.kept_in_doubt(conn, kind, title_id):
+        slots = state.grab_slots(conn, row["id"])
+        if slots and all(newer[slot] >= state.MOST_IN_DOUBT for slot in slots):
+            logger.info("%s is let go: newer ones wait for a person", row["release_title"])
+            state.drop_in_doubt(conn, row["id"], now)
+        else:
+            newer.update(slots)
+
+
 def _grab_for(conn: sqlite3.Connection, job: DownloadJob) -> GrabMatch | None:
     """The grab of *job* (``find_grab``); a film's with the other films its release may be of by its
     name, if any, and the film itself."""
@@ -2062,7 +2078,7 @@ def _spared(
     if row["imported_from_grab_id"] == grab.grab_id:
         return None  # what this import brought, recorded just before it was cut short
     places = {(e.season, e.number) for e in grab.episodes if e.id in episode_ids}
-    if _other_show_state(row) is not None:
+    if _other_show_state(row) not in (None, namesakes.TAKEN):
         upgrades, says = fetched["origin"] == "upgrade", _a_person_says(fetched)
         return namesakes.spared(conn, row, places, path, upgrades=upgrades, asked=says)
     if not fetched["asked"]:

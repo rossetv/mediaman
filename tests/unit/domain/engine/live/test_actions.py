@@ -303,6 +303,14 @@ def test_a_new_show_that_plex_has_already_takes_the_folder_it_is_in(conn, librar
     assert _add(conn, SHOW, press=press).title.folder == "/media/tv/Harbour Lights"
 
 
+def test_a_show_whose_episodes_lie_in_its_own_folder_stays_in_it(conn, libraries, press):
+    insert_media_item(conn, id="s1", media_type="tv_season", file_path="/media/tv/Harbour Lights")
+    conn.execute("UPDATE media_items SET tvdb_id = 99")
+    conn.commit()
+
+    assert _add(conn, SHOW, press=press).title.folder == "/media/tv/Harbour Lights"
+
+
 def test_a_film_plex_has_in_a_folder_with_its_marks_written_otherwise_stays_in_it(
     conn, libraries, press
 ):

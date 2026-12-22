@@ -17,6 +17,7 @@ from __future__ import annotations
 import contextlib
 import json
 import sqlite3
+from collections import Counter
 from collections.abc import Collection, Iterable, Iterator, Mapping
 from datetime import timedelta
 from typing import Any
@@ -35,8 +36,8 @@ _TRIED_ANOTHER_CLEARED = "tried another release, cleared"
 OTHER_SHOW = "the download is of another show: "
 #: The same where it may be.
 MAYBE_OTHER_SHOW = "the download may be of another show: "
-#: The most downloads of a title kept for a person to say whether they are another title's: each
-#: takes the room of a film.
+#: The most downloads of a film, or of an episode, kept for a person to say whether they are another
+#: title's: each takes the room of a film.
 MOST_IN_DOUBT = 3
 _BLOCKS_SQL = (
     f"(title_id = ? OR (COALESCE(reason, '') NOT LIKE '{OTHER_SHOW}%'"
@@ -444,10 +445,18 @@ def kept_in_doubt(
     ).fetchall()
     if slots is None:
         return rows
-    return [row for row in rows if _grab_slots(conn, row["id"]) <= set(slots)]
+    return [row for row in rows if grab_slots(conn, row["id"]) <= set(slots)]
 
 
-def _grab_slots(conn: sqlite3.Connection, grab_id: int) -> set[int]:
+def in_doubt_by_slot(conn: sqlite3.Connection, kind: str, title_id: int) -> Counter[int]:
+    """How many downloads of each episode of the title, or of the movie, are kept in doubt."""
+    return Counter(
+        slot for row in kept_in_doubt(conn, kind, title_id) for slot in grab_slots(conn, row["id"])
+    )
+
+
+def grab_slots(conn: sqlite3.Connection, grab_id: int) -> set[int]:
+    """The episodes, or the movie, that a grab is for."""
     return {
         row[0]
         for row in conn.execute(
@@ -455,6 +464,10 @@ def _grab_slots(conn: sqlite3.Connection, grab_id: int) -> set[int]:
             (grab_id,),
         )
     }
+
+
+#: A row of ``engine_grabs`` named g, once kept in doubt and let go: a try that brought nothing.
+LET_GO_SQL = "(g.state = 'cancelled' AND g.in_doubt = 1)"
 
 
 def drop_in_doubt(conn: sqlite3.Connection, grab_id: int, now: str) -> None:
@@ -617,7 +630,7 @@ def replacements_asked_again(conn: sqlite3.Connection, since: str) -> list[sqlit
         " JOIN engine_grab_items j ON j.episode_id = i.episode_id OR j.movie_id = i.movie_id"
         " JOIN engine_grabs n ON n.id = j.grab_id"
         " WHERE i.grab_id = g.id AND n.id > g.id AND n.state != 'failed'"
-        f" AND n.id NOT IN (SELECT g.id FROM engine_grabs g WHERE {KEPT_SQL}))",
+        f" AND n.id NOT IN (SELECT g.id FROM engine_grabs g WHERE {KEPT_SQL} OR {LET_GO_SQL}))",
         (TRIED_ANOTHER, since),
     ).fetchall()
 

@@ -14,6 +14,7 @@ from mediaman.domain.downloads.queue import _reset_previous_queue
 from mediaman.domain.engine import current, news_server, state
 from mediaman.domain.engine.api import QueueStatus, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
+from mediaman.domain.engine.importing.run import not_placed_reason
 from mediaman.domain.engine.library import store
 from mediaman.domain.library.catalog import clear_library_index
 from mediaman.domain.media_actions import jobs
@@ -215,6 +216,45 @@ def test_on_a_replacement_asked_for_again_has_a_row_though_nothing_is_missing(
         ("Ember Coast", said, "The file you have stays")
     ]
     assert cards[0].get("finished", False) is (outcome is not None)
+
+
+@pytest.mark.parametrize("let_go", [False, True])
+def test_a_try_for_another_copy_that_brought_one_in_doubt_says_who_has_to_look(
+    fake, admin, conn, monkeypatch, let_go
+):
+    monkeypatch.setattr("mediaman.domain.media_actions.jobs.now_utc", lambda: NOW)
+    stamp = NOW.isoformat()
+    movie = store.add_movie(conn, tmdb_id=FILM.tmdb_id, title="Ember Coast", now=stamp)
+    store.add_movie_file(conn, movie, "Ember Coast.mkv", stamp)
+
+    def grab(tracking):
+        return state.begin_grab(
+            conn, tracking_id=tracking, kind="movie", title_id=movie, release_title=tracking,
+            origin="upgrade", now=stamp, movie_id=movie,
+        )  # fmt: skip
+
+    state.set_grab_state(conn, grab("t1"), "cancelled", stamp, error=state.TRIED_ANOTHER)
+    for tracking in ("t2", "t3"):
+        doubted = grab(tracking)
+        state.set_grab_state(conn, doubted, "failed", stamp)
+        state.hold_failed_grab(
+            conn, doubted, stamp, error=not_placed_reason(1, "its name says"), in_doubt=True
+        )
+        if let_go:
+            state.drop_in_doubt(conn, doubted, stamp)
+    conn.execute(
+        "INSERT INTO engine_search_jobs (kind, title_id, reason, priority, created_at,"
+        " finished_at, outcome) VALUES ('movie', ?, 'retry', 1, ?, ?, 'none_taken')",
+        (movie, stamp, stamp),
+    )
+    conn.commit()
+
+    body = admin.get("/api/downloads").json()
+
+    # One let go is a try that brought nothing: the row does not vanish with it.
+    cards = [*([body["hero"]] if body["hero"] else []), *body["queue"]]
+    [said] = [c["other_copy"] for c in cards if c.get("other_copy")]
+    assert ("No better copy" if let_go else "An admin has to say") in said
 
 
 def test_a_try_for_another_copy_the_news_server_holds_up_says_so_and_is_not_over(

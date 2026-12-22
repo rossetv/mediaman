@@ -346,6 +346,8 @@ def test_every_write_of_the_state_store_is_guarded():
     readers |= {"replacements_asked_again", "asked_items", "asked_of"}
     readers |= {
         "kept_in_doubt",
+        "in_doubt_by_slot",
+        "grab_slots",
         "another_copy_of",
         "imported_since",
         "replaced_by",

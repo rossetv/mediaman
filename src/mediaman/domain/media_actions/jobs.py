@@ -111,7 +111,11 @@ def _other_copy(
         why = f"{news_server.CAUSE}. This goes on by itself once the server answers"
         return why if admin else _HELD_UP, False
     if replacing and found in _NOTHING_BETTER:
-        return "No better copy was found", True
+        from mediaman.domain.engine.api import MAYBE_ANOTHER
+
+        # Nothing goes on by itself: what was found waits for a person.
+        waits = search_state.keeps_in_doubt(conn, key.kind, key.tmdb_id)
+        return MAYBE_ANOTHER if waits else "No better copy was found", True
     return _NO_COPY.get(found, ""), True
 
 

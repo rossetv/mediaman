@@ -141,9 +141,7 @@ def wanted_lists(conn: sqlite3.Connection, now: datetime) -> WantedLists:
             continue
         unit = Unit("movie", row["id"])
         out[unit] = parse_iso_utc(row["release_date"])
-        there = row["file_id"] is not None and marked.get(row["file_id"]) != namesakes.ASKED
-        if there and marked.get(row["file_id"]) == namesakes.KEPT:
-            continue
+        there = row["file_id"] is not None and marked.get(row["file_id"]) not in namesakes.NOT_THERE
         (cutoff if there else missing).setdefault(unit, []).append(row["id"])
     return WantedLists(
         missing=tuple(

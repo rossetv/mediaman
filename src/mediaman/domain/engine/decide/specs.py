@@ -29,6 +29,7 @@ from mediaman.domain.engine.release.parse_movie import ParsedMovie, normalise_ti
 from mediaman.domain.engine.release.parse_tv import normalize_title
 from mediaman.domain.engine.release.parsed import unfit_after
 from mediaman.domain.engine.release.profile import PREFERRED_LANGUAGE_SCORE, QualityProfile
+from mediaman.domain.engine.release.quality import UNKNOWN
 from mediaman.domain.engine.release.upgrade import Standing, is_upgrade
 from mediaman.domain.engine.state import MOST_IN_DOUBT
 
@@ -142,8 +143,6 @@ def _names_another(candidate: Candidate, ctx: TitleContext) -> bool:
     known = (*ctx.names, *ctx.aliases)
     if same_words((f"{t} {year}" for t in titles), known):
         return False  # the title ends in a number that reads as a year
-    if not _title_matches(candidate, replace(ctx, year=None)) and ctx.is_anothers(titles, year):
-        return True
     seasons = tuple(series.seasons) if series is not None else ()
     ours = ctx.show or Show(ctx.names[0], ctx.year)
     if year >= _EARLIEST_YEAR and not (
@@ -153,6 +152,8 @@ def _names_another(candidate: Candidate, ctx: TitleContext) -> bool:
         return True
     if _name_known(candidate, ctx):
         return False
+    if ctx.is_anothers(titles, year):
+        return True
     foreign = any(code not in ("en", "unknown") for code in candidate.languages)
     # A show is posted under the year of the season, which was seen to fit above.
     dated = year >= _EARLIEST_YEAR and (series is not None or year == ctx.year)
@@ -325,8 +326,8 @@ def _upgrade(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
             text = "whether the file there is this show's is a person's to say"
             return [Refusal(RejectionKind.EXISTING_FILE, text, Reason.NOT_AN_UPGRADE)]
         own = name_key(current.release_name or "") == name_key(candidate.name)
-        better = current.doubtful or is_upgrade(
-            ctx.merged, current, offered, series_type=ctx.series_type
+        better = is_upgrade(ctx.merged, current, offered, series_type=ctx.series_type) or (
+            current.doubtful and _as_good(ctx.merged, current, offered)
         )
         if better and not own and not _cannot_tell(candidate, ctx):
             continue
@@ -348,6 +349,14 @@ def _upgrade(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
     return []
 
 
+def _as_good(profile: QualityProfile, current: Standing, offered: Standing) -> bool:
+    """Whether *offered* is no step down from *current*, whose quality is known."""
+    there, new = profile.rank(current.quality), profile.rank(offered.quality)
+    if current.quality == UNKNOWN or there is None or new is None:
+        return False
+    return (new, offered.score) >= (there, current.score) and offered.score >= current.score
+
+
 def in_doubt(candidate: Candidate, ctx: TitleContext) -> bool:
     """Whether the release would take the place of a file though nothing would show it to be this
     title's, or though that file is a person's to judge."""
@@ -358,12 +367,12 @@ def in_doubt(candidate: Candidate, ctx: TitleContext) -> bool:
 def _cannot_tell(candidate: Candidate, ctx: TitleContext) -> bool:
     """Whether the release may be a namesake's as well as this title's, and the length of the video
     would not show it to be the namesake's, or is this title's by the indexer's id alone: no file
-    is given up for one. While enough of a title wait for a person, a length is not waited for."""
+    is given up for one. While enough wait for a person already, a length is not waited for."""
     if _tagged(candidate, ctx) and not _name_known(candidate, ctx):
         return True
     if ctx.show is None or not candidate.whose.among:
         return False
-    if ctx.in_doubt >= MOST_IN_DOUBT:
+    if all(ctx.in_doubt.get(s, 0) >= MOST_IN_DOUBT for s in _slots(candidate, ctx)):
         return True
     places = [(e.season, e.number) for e in ctx.episodes if e.id in candidate.episode_ids]
     return not length_would_tell(ctx.show, places, candidate.whose.among)

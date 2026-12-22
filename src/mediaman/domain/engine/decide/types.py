@@ -89,8 +89,8 @@ class TitleContext:
     #: The file each slot has, scored with ``merged.language_score``; a slot with no file, or
     #: with one that is another show's, is absent.
     standings: Mapping[int, Standing] = field(default_factory=dict)
-    #: How many downloads of the title wait for a person to say whether they are another title's.
-    in_doubt: int = 0
+    #: How many downloads that may be another title's wait for a person, by slot.
+    in_doubt: Mapping[int, int] = field(default_factory=dict)
     #: Whether a name, posted with that year or 0 for none, is exactly another library title's.
     is_anothers: Callable[[Collection[str], int], bool] = lambda _names, _year: False
     #: Slots an active grab already covers.

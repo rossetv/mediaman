@@ -277,7 +277,7 @@ def test_an_episode_noted_for_review_is_listed_and_can_be_settled(api, conn):
 
 @pytest.fixture
 def others(conn):
-    """The files of a show's first episodes, all another show's of the same name, or maybe."""
+    """The files of a show's first episodes, each another show's of the same name, or maybe."""
     series = store.add_series(conn, tmdb_id=1, title="Harbour Lights (2005)", now=NOW)
     found = []
     for n, how in enumerate(
@@ -286,9 +286,8 @@ def others(conn):
         episode = store.add_episode(conn, series, 1, n, title=f"Part {n}")
         file = store.add_episode_file(conn, [episode], f"{n}.mkv", NOW)
         conn.execute(
-            "UPDATE engine_episode_files SET other_show = 'Harbour Lights (2024)',"
-            " other_show_state = ? WHERE id = ?",
-            (how, file),
+            "UPDATE engine_episode_files SET other_show = ?, other_show_state = ? WHERE id = ?",
+            (f"Harbour Lights (200{n})", how, file),
         )
         found.append(file)
     conn.commit()
@@ -299,7 +298,8 @@ def test_an_admin_sees_which_files_are_another_shows_and_what_is_done(api, other
     rows = api.get("/api/engine/numbering-review").json()["others"]
     assert [r["file_id"] for r in rows] == others
     assert rows[0]["reason"] == (
-        "This is Harbour Lights (2024), not Harbour Lights. Looking for the right one."
+        "This is Harbour Lights (2001), not Harbour Lights. Looking for the right one. It replaces"
+        " this file once it is in."
     )
     assert [r["asks"] for r in rows] == [False] + [True] * 7
     # Each doubt is told apart.
@@ -318,6 +318,25 @@ def test_an_admin_settles_what_is_done_with_a_file_in_doubt(api, conn, others):
     assert [(r["file_id"], r["asks"]) for r in rows[:2]] == [(others[0], False), (lacks, False)]
     assert length not in {r["file_id"] for r in rows}
     assert api.post(f"/api/engine/other-shows/{length}", json={"replace": True}).status_code == 404
+
+
+def test_the_episodes_in_doubt_over_one_show_are_one_question_with_how_many_they_are(api, conn):
+    series = store.add_series(conn, tmdb_id=1, title="Harbour Lights", now=NOW)
+    for season, number in [(1, 1), (1, 2), (1, 3), (1, 5), (2, 1)]:
+        episode = store.add_episode(conn, series, season, number)
+        file = store.add_episode_file(
+            conn, [episode], f"{season}-{number}.mkv", NOW, other_show="Harbour Lights (2024)",
+            other_show_state="taken",
+        )  # fmt: skip
+    [row] = api.get("/api/engine/numbering-review").json()["others"]
+    assert (row["episodes"], row["which"]) == (5, "Season 1: 1–3 and 5; Season 2: 1")
+    assert "5 episodes may be from another show of the same name" in row["reason"]
+    # Any of its files answers for all, but for no more than were shown.
+    url = f"/api/engine/other-shows/{file}"
+    seen = api.post(url, json={"replace": True, "episodes": 4})
+    assert (seen.status_code, seen.json()["error"]) == (409, "changed")
+    assert api.post(url, json={"replace": False, "episodes": 5}).status_code == 200
+    assert api.get("/api/engine/numbering-review").json()["others"] == []
 
 
 def test_an_admin_sees_a_film_that_may_be_another_and_says_what_is_done(api, conn):

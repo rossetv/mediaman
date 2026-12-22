@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING
 from mediaman.domain.engine import api
 from mediaman.domain.engine.api import (
     EVENTS_KEPT,
+    MAYBE_ANOTHER,
     NO_ROOM,
     UNNAMED_PACKS,
     EngineUnavailable,
@@ -585,6 +586,7 @@ class LiveEngine:
             return []
         titles = _titles(conn, {(u.kind, u.title_id) for u in missing})
         progresses = _progress(conn, list(missing))
+        doubted = _in_doubt(conn)
         items = []
         for unit, held in missing.items():
             found = titles.get((unit.kind, unit.title_id))
@@ -606,6 +608,9 @@ class LiveEngine:
                     last_searched_at=progress.last_searched_at,
                     attention=NO_ROOM
                     if progress.no_space
+                    else MAYBE_ANOTHER
+                    if not doubted.isdisjoint((unit.kind, unit.title_id, e) for e, _ in held)
+                    or (unit.kind, unit.title_id, None) in doubted
                     else UNNAMED_PACKS
                     if progress.unnamed_packs
                     else "",
@@ -613,6 +618,24 @@ class LiveEngine:
             )
         items.sort(key=lambda i: (i.title, i.key.tmdb_id, i.episodes[:1]))
         return items
+
+
+def _in_doubt(conn: sqlite3.Connection) -> set[tuple[str, int, EpisodeRef | None]]:
+    """The films, and the episodes of shows, that a download kept in doubt is for."""
+    rows = conn.execute(
+        "SELECT g.kind, g.title_id, e.season_number AS season, e.episode_number AS number"
+        " FROM engine_grabs g JOIN engine_grab_items i ON i.grab_id = g.id"
+        " LEFT JOIN engine_episodes e ON e.id = i.episode_id"
+        " WHERE g.state = 'held' AND g.in_doubt = 1"
+    )
+    return {
+        (
+            r["kind"],
+            r["title_id"],
+            None if r["season"] is None else EpisodeRef(r["season"], r["number"]),
+        )
+        for r in rows
+    }
 
 
 def _found_unnamed_packs(conn: sqlite3.Connection) -> bool:

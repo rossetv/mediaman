@@ -147,25 +147,32 @@ def test_a_file_of_another_show_can_be_kept_and_one_in_doubt_replaced() -> None:
 
     assert got["before"] == {
         "buttons": [["Keep"], ["Keep", "Replace"]],
-        "nav": "1 file to check",
+        "nav": "1 title to check",
         "settled": 0,
     }
     assert got["after"]["buttons"] == [["Keep"], ["Keep"]]
-    assert got["after"]["nav"] != "1 file to check"
+    assert got["after"]["nav"] != "1 title to check"
     # one dealt with meanwhile is what was asked for
     assert got["left"] == 1 and got["errors"] == []
     assert got["posted"] == [
-        ["POST", "/api/engine/other-shows/2", {"replace": True}],
-        ["POST", "/api/engine/other-shows/1", {"replace": False}],
+        ["POST", "/api/engine/other-shows/2", {"replace": True, "episodes": 1}],
+        ["POST", "/api/engine/other-shows/1", {"replace": False, "episodes": 1}],
     ]
 
 
-def test_a_film_that_may_be_another_is_kept_apart_from_an_episode_of_the_same_file_number() -> None:
+def test_a_film_that_may_be_another_is_kept_apart_from_a_show_of_the_same_file_number() -> None:
     got = _run("otherFilms")
-    assert got["names"] == ["Example Show S1 E1", "Lantern (2019)"]
-    assert got["nav"] == "2 files to check"
-    assert got["left"] == ["Example Show S1 E1"] and got["errors"] == []
-    assert got["posted"] == [["POST", "/api/engine/other-films/1", {"replace": False}]]
+    assert got["names"] == ["Example Show", "Lantern (2019)"]
+    assert got["nav"] == "2 titles to check"
+    # How many episodes go is on the button, before it is pressed.
+    assert got["buttons"] == ["Keep", "Replace all 12"]
+    assert got["kept"] == 1 and got["errors"] == []
+    assert got["posted"] == [
+        ["POST", "/api/engine/other-films/1", {"replace": False, "episodes": None}],
+        ["POST", "/api/engine/other-shows/1", {"replace": True, "episodes": 12}],
+    ]
+    # Refused as more came in, the list is read again and says why.
+    assert "More episodes came in since." in got["said"] and len(got["left"]) == 2
 
 
 def test_a_folder_is_added_only_as_whole_paths_the_server_can_find() -> None:

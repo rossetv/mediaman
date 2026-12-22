@@ -197,7 +197,7 @@ async function doneAsShown(p) {
 
 const scenarios = {
   async otherShows() {
-    const file = (id, asks) => ({ file_id: id, series_title: 'Example Show', season_number: 1, episode_number: id,
+    const file = (id, asks) => ({ file_id: id, series_title: 'Example Show', season_number: 1, episode_number: id, episodes: 1,
       title: 'Pilot', reason: 'This is Example Show (2024), not Example Show.', asks });
     const p = await page('settings/files/doubts', { doubts: { episodes: 0, shows: [], show_count: 0, other_files: 2, files_to_check: 1 } }, {
       'GET /api/engine/numbering-review': { episodes: [], others: [file(1, false), file(2, true)] },
@@ -214,17 +214,20 @@ const scenarios = {
 
   async otherFilms() {
     const row = (more) => ({ file_id: 1, title: null, reason: 'This may be another film.', asks: true, ...more });
-    const show = row({ series_title: 'Example Show', season_number: 1, episode_number: 1 });
+    const show = row({ series_title: 'Example Show', season_number: null, episode_number: null, episodes: 12, which: 'Season 1: 1–12' });
     const film = row({ film: true, series_title: 'Lantern (2019)', season_number: null, episode_number: null });
     const p = await page('settings/files/doubts', { doubts: { episodes: 0, shows: [], show_count: 0, other_files: 2, files_to_check: 2 } }, {
       'GET /api/engine/numbering-review': { episodes: [], others: [show, film] },
       'POST /api/engine/other-films/1': { ok: true },
+      'POST /api/engine/other-shows/1': new APIError('changed', '', 409, null, { message: 'More episodes came in since.' }),
     });
     const rows = () => p.top().querySelectorAll('.stxl-file');
     const names = rows().map((li) => li.querySelector('.stxl-ep__n').textContent);
-    const nav = p.nav();
+    const nav = p.nav(), buttons = rows()[0].querySelectorAll('button').map((b) => b.textContent);
     await p.press(rows()[1].querySelectorAll('button')[0]);
-    return { names, nav, left: rows().map((li) => li.querySelector('.stxl-ep__n').textContent), posted: p.calls, errors: p.errors };
+    const kept = rows().length;
+    await p.press(rows()[0].querySelectorAll('button')[1]);
+    return { names, nav, buttons, kept, said: rows()[0].textContent, left: rows().map((li) => li.querySelector('.stxl-ep__n').textContent), posted: p.calls, errors: p.errors };
   },
 
   async doubtsSend() {

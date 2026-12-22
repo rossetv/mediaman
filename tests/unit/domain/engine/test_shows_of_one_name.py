@@ -102,6 +102,7 @@ class World:
         #: What is asked for.
         self.unit = Unit("tv", self.old, 1)
         self.tags: dict = {}
+        self.job_names: list[str] = []
         self.status = IndexerStatusService(InMemoryStatusStore(), clock=lambda: NOW)
 
     def show(self, title, tmdb_id, year, minutes, titles, aired):
@@ -456,6 +457,16 @@ def test_a_name_that_is_anothers_in_the_library_is_not_a_spin_offs_whatever_its_
     name = f"{title.removesuffix(' Junior').replace(' ', '.')}.S01E01.1080p.WEB-DL.H.264-GRP"
     assert world.search(name) == [] == world.feed(name)
     assert world.runner(name)[0].search_releases(TitleKey("tv", 903), 1) == ()
+
+
+@pytest.mark.parametrize("title", ["Harbour Lights (2020)", "Harbour Lights (US)"])
+def test_a_show_told_from_another_by_a_year_or_a_country_keeps_its_own_releases(world, title):
+    later, _ = world.show(title, 903, 2020, 23, ("One",), "2020-02-21")
+    namesakes.link(world.conn)
+    world.conn.commit()
+    world.unit, world.tags = Unit("tv", later, 1), {"tvdbid": 7903}
+    name = "Harbour.Lights.S01E01.1080p.WEB-DL.H.264-GRP"
+    assert world.search(name) == [name]
 
 
 def test_a_show_with_letters_for_a_name_may_be_posted_without_their_dots(world):
@@ -1122,12 +1133,72 @@ def test_an_episode_fetched_in_doubt_is_marked_and_a_sure_copy_replaces_it_by_it
     assert world.state_of(file) == namesakes.TAKEN
     assert world.search(SILENT, reason="cutoff") == []
 
-    worse = RIGHT.replace("1080p", "720p")
-    assert world.search(worse, reason="cutoff") == [worse]
-    done, _ = world.download(worse, "b.mkv", minutes=45, there=45, origin="upgrade", tracking="2")
+    assert world.search(RIGHT.replace("1080p", "720p"), reason="cutoff") == []
+    sure = RIGHT.replace("WEB-DL", "BluRay")
+    assert world.search(sure, reason="cutoff") == [sure]
+    done, _ = world.download(sure, "b.mkv", minutes=45, there=45, origin="upgrade", tracking="2")
     assert done.result is Result.IMPORTED
     assert store.get_episode_file(world.conn, file) is None
     assert namesakes.marked(world.conn) == {}
+
+
+def _doubted(world, *numbers):
+    """Those episodes of the older show, fetched with nothing to show whose they are."""
+    for n in numbers:
+        name = f"Harbour.Lights.S01E0{n}.1080p.WEB-DL.H.264-GRP"
+        done, _ = world.download(
+            name, f"{name}.mkv", minutes=45, episodes=[world.eps[n - 1]], tracking=name
+        )
+        assert done.result is Result.IMPORTED
+
+
+def test_the_files_of_a_show_in_doubt_over_one_other_are_one_question_kept_for_good(world):
+    world.add_newer()
+    world.lengths(45, 45)
+    _doubted(world, 1, 2, 3)
+    [line] = namesakes.lines(world.conn)
+    assert (line.asks, len(line.rows), line.other) == (True, 3, "Harbour Lights (2024)")
+
+    namesakes.settle(world.conn, line.file_id, replace=False, episodes=3)
+    # A later one is asked about no more, and all are files like any other.
+    _doubted(world, 4)
+    world.look(minutes=45)
+    assert namesakes.lines(world.conn) == [] and namesakes.marked(world.conn) == {}
+    better = RIGHT.replace("1080p", "2160p")
+    assert world.search(better, reason="cutoff") == [better]
+
+
+def test_a_whole_line_is_replaced_but_not_more_than_the_person_was_shown(world):
+    world.add_newer()
+    world.lengths(45, 45)
+    _doubted(world, 1, 2)
+    [line] = namesakes.lines(world.conn)
+    _doubted(world, 3)
+    with pytest.raises(namesakes.Changed):
+        namesakes.settle(world.conn, line.file_id, replace=True, episodes=2)
+    assert namesakes.lines(world.conn)[0].asks
+
+    namesakes.settle(world.conn, line.file_id, replace=True, episodes=3)
+    [line] = namesakes.lines(world.conn)
+    assert not line.asks and len(line.rows) == 3
+    assert world.missing() >= set(world.eps[:3])
+
+
+def test_downloads_in_doubt_of_one_episode_push_out_none_of_another(world):
+    world.add_newer()
+    world.lengths(45, 45)
+    for n in (1, 2):
+        world.file(world.old, [world.eps[n - 1]], None, name=f"{n}.mkv", quality="WEBDL-1080p")
+    for n in (1, 1, 1, 1, 2):
+        name = f"Harbour.Lights.S01E0{n}.2160p.WEB-DL.H.265-GRP{len(world.job_names)}"
+        world.job_names.append(name)
+        done, _ = world.download(
+            name, f"{name}.mkv", minutes=45, there=45, episodes=[world.eps[n - 1]],
+            origin="upgrade", tracking=name,
+        )  # fmt: skip
+        assert done.folder is Folder.KEPT
+    waiting = [g["release_title"] for g in state.kept_in_doubt(world.conn, "tv", world.old)]
+    assert waiting == world.job_names[:0:-1]
 
 
 @pytest.mark.parametrize(

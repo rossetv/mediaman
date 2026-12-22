@@ -9,6 +9,7 @@ import pytest
 from mediaman.domain.downloads.queue.from_engine import engine_queue
 from mediaman.domain.engine import state
 from mediaman.domain.engine.api import (
+    MAYBE_ANOTHER,
     UNNAMED_PACKS,
     EngineUnavailable,
     EpisodeRef,
@@ -610,6 +611,23 @@ def test_the_clients_folders_are_asked_for_once_in_a_while_and_not_again_at_once
         assert engine.still_to_write() == {"ref": None}
 
     assert [int((at - NOW).total_seconds()) for at in asked] == [0, 90, 600]
+
+
+def test_what_is_searched_for_says_that_a_copy_of_it_waits_for_an_admin(conn):
+    stamp = NOW.isoformat()
+    films = [store.add_movie(conn, tmdb_id=n, title=f"Film {n}", now=stamp) for n in (1, 2)]
+    grab = state.begin_grab(
+        conn, tracking_id="t1", kind="movie", title_id=films[0], release_title="Film.1.2019",
+        origin="backlog", now=stamp, movie_id=films[0],
+    )  # fmt: skip
+    state.set_grab_state(conn, grab, "failed", stamp)
+    assert state.hold_failed_grab(conn, grab, stamp, error="its name says", in_doubt=True)
+    engine = _on(conn, _Client(), _Watcher(None))
+
+    waiting = {q.title: q.attention for q in engine.queue() if q.status is QueueStatus.SEARCHING}
+    assert waiting == {"Film 1": MAYBE_ANOTHER, "Film 2": ""}
+    cards = {card["title"]: card["search_hint"] for card in engine_queue(engine, NOW)[0]}
+    assert cards["Film 1"].startswith(MAYBE_ANOTHER)
 
 
 def test_a_season_of_which_only_packs_with_unnamed_videos_are_found_says_so(conn):

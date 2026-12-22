@@ -16,7 +16,7 @@ from datetime import datetime, timedelta
 
 from mediaman.domain.engine.decide.specs import MIN_FREE_AFTER_BYTES
 from mediaman.domain.engine.decide.types import Unit
-from mediaman.domain.engine.state import TRIED_ANOTHER
+from mediaman.domain.engine.state import LET_GO_SQL, TRIED_ANOTHER
 from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.eviction.disks import library_disks
 from mediaman.domain.eviction.incoming import _by_path
@@ -88,7 +88,7 @@ def kept_enough(conn: sqlite3.Connection, unit: Unit) -> frozenset[int]:
 
     rows = conn.execute(
         "SELECT COALESCE(i.episode_id, i.movie_id) AS slot,"
-        f" g.origin = 'upgrade' AND g.asked = 1 AND ({KEPT_SQL}"
+        f" g.origin = 'upgrade' AND g.asked = 1 AND ({KEPT_SQL} OR {LET_GO_SQL}"
         "  OR g.state = 'failed' AND COALESCE(g.last_error, '') = ?) AS part,"
         " g.state = 'imported' OR g.priority = ? OR COALESCE(g.last_error, '') LIKE ? AS begins"
         " FROM engine_grabs g JOIN engine_grab_items i ON i.grab_id = g.id"
@@ -118,7 +118,7 @@ def _failing_seasons(conn: sqlite3.Connection, unit: Unit, now: datetime) -> set
         " JOIN engine_grab_items i ON i.grab_id = g.id"
         " LEFT JOIN engine_episodes e ON e.id = i.episode_id"
         " WHERE g.kind = ? AND g.title_id = ? AND g.origin = 'upgrade' AND g.asked = 0"
-        f" AND (g.state = 'failed' AND g.our_fault = 0 OR {KEPT_SQL})"
+        f" AND (g.state = 'failed' AND g.our_fault = 0 OR {KEPT_SQL} OR {LET_GO_SQL})"
         " AND g.client_job_id IS NOT NULL"
         " AND g.state_since > COALESCE((SELECT a.reset_at FROM engine_wanted_attempts a"
         "  WHERE a.kind = g.kind AND a.title_id = g.title_id"

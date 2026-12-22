@@ -192,6 +192,17 @@ def claim_next(conn: sqlite3.Connection, now: str) -> sqlite3.Row | None:
             )
 
 
+def keeps_in_doubt(conn: sqlite3.Connection, kind: str, tmdb_id: int) -> bool:
+    """Whether a download of the title waits for a person, as it may be another title's."""
+    table = "engine_movies" if kind == "movie" else "engine_series"
+    row = conn.execute(
+        f"SELECT 1 FROM engine_grabs g JOIN {table} t ON t.id = g.title_id"
+        " WHERE g.kind = ? AND t.tmdb_id = ? AND g.state = 'held' AND g.in_doubt = 1 LIMIT 1",
+        (kind, tmdb_id),
+    ).fetchone()
+    return row is not None
+
+
 def other_copy(conn: sqlite3.Connection, kind: str, tmdb_id: int) -> str | None:
     """How a try for another copy of the title stands: ``looking`` while its retry search
     waits or runs, the search's outcome when that is the last search of the title to have

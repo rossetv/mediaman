@@ -122,7 +122,7 @@ def _base(conn: sqlite3.Connection, unit: Unit, title: sqlite3.Row) -> TitleCont
         imdb_id=title["imdb_id"],
         original_language=title["original_language"],
         runtime_minutes=title["runtime_minutes"],
-        in_doubt=len(state.kept_in_doubt(conn, unit.kind, unit.title_id)),
+        in_doubt=state.in_doubt_by_slot(conn, unit.kind, unit.title_id),
         is_anothers=namesakes.belongs_elsewhere(conn, alias_kind, unit.title_id),
     )
 
@@ -160,7 +160,7 @@ def _movie(conn: sqlite3.Connection, unit: Unit) -> TitleContext:
         file = conn.execute(
             "SELECT * FROM engine_movie_files WHERE id = ?", (movie["file_id"],)
         ).fetchone()
-        if file is not None and file["other_show_state"] != namesakes.ASKED:
+        if file is not None and file["other_show_state"] not in namesakes.NOT_THERE:
             standings[slot] = _standing(file, base)
     active = conn.execute(
         "SELECT 1 FROM engine_grab_items WHERE active = 1 AND movie_id = ? LIMIT 1", (slot,)

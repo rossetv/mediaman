@@ -202,7 +202,7 @@
     var unset = !F.saved.libraries.length && F.plex && F.plex.libraries.length;
     sub.textContent = lost ? lost.path + ' can’t be found'
       : doubts ? plural(doubts, 'episode') + ' to check'
-        : files ? plural(files, 'file') + ' to check'
+        : files ? plural(files, 'title') + ' to check'
         : unset ? 'Not set up yet' : 'How good, and where it goes';
     sub.classList.toggle('is-bad', !!lost);
     sub.classList.toggle('is-warn', !lost && !!(doubts || files));

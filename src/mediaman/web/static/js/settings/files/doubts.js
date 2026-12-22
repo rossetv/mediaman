@@ -106,9 +106,6 @@
   /* The path of a file's answer, which no other file has: a film's may have the id of an episode's. */
   function keyOf(x) { return (x.film ? 'other-films/' : 'other-shows/') + x.file_id; }
 
-  /* How many files these rows are of: a file of several episodes has a row for each. */
-  function count(rows) { return new Set(rows.map(keyOf)).size; }
-
   /* The count on the home view and in the section list is of what is left here. */
   function recount() {
     var left = shows();
@@ -116,8 +113,8 @@
       episodes: total(left),
       shows: left.slice(0, 3).map(function (show) { return show.title; }),
       show_count: left.length,
-      other_files: count(others),
-      files_to_check: count(others.filter(function (x) { return x.asks; }))
+      other_files: others.length,
+      files_to_check: others.filter(function (x) { return x.asks; }).length
     };
     F.nav();
   }
@@ -483,18 +480,19 @@
   function fileButton(x, replace, name) {
     var busy = settling.get(keyOf(x)) === replace;
     return '<button type="button" class="btn btn--' + (replace ? 'secondary' : 'ghost') + '" data-settle="' + (replace ? 'replace' : 'keep') +
-      '" aria-label="' + F.esc(replace ? 'Replace the file of ' + name + ' once the right one is in' : 'Keep the file of ' + name) + '"' +
+      '" aria-label="' + F.esc(x.episodes > 1 ? (replace ? 'Replace the ' : 'Keep the ') + F.plural(x.episodes, 'episode') + ' of ' + name + (replace ? ' once the right ones are in' : '')
+        : replace ? 'Replace the file of ' + name + ' once the right one is in' : 'Keep the file of ' + name) + '"' +
       (settling.has(keyOf(x)) ? ' aria-disabled="true"' : '') + '>' +
-      (busy ? '<span class="btn-spinner"></span>Saving…' : replace ? 'Replace' : 'Keep') + '</button>';
+      (busy ? '<span class="btn-spinner"></span>Saving…' : !replace ? 'Keep' : x.episodes > 1 ? 'Replace all ' + x.episodes : 'Replace') + '</button>';
   }
 
-  function fileName(x) { return x.film ? x.series_title : x.series_title + ' ' + code(x.season_number, x.episode_number); }
+  function fileName(x) { return x.film || x.episodes > 1 ? x.series_title : x.series_title + ' ' + code(x.season_number, x.episode_number); }
 
   function fileHtml(x) {
     var name = fileName(x);
     var err = errors.get(keyOf(x));
     return '<li class="stxl-ep stxl-file" data-file="' + keyOf(x) + '"><div class="stxl-ep__t"><span class="stxl-ep__n">' +
-      F.esc(name + (x.title ? ' · ' + x.title : '')) + '</span><small class="stxl-ep__why">' + F.esc(x.reason) + '</small></div>' +
+      F.esc(name + (x.title ? ' · ' + x.title : '')) + '</span>' + (x.which ? '<small class="stxl-ep__why">' + F.esc(x.which) + '</small>' : '') + '<small class="stxl-ep__why">' + F.esc(x.reason) + '</small></div>' +
       '<div class="stxl-file__acts">' + fileButton(x, false, name) + (x.asks ? fileButton(x, true, name) : '') + '</div>' +
       (err ? '<p class="stxl-err" role="alert">' + F.esc(err) + '</p>' : '') + '</li>';
   }
@@ -520,7 +518,7 @@
     settling.set(key, replace);
     errors.delete(key);
     paintFiles();
-    MM.api.post('/api/engine/' + key, { replace: replace }).catch(function (err) {
+    MM.api.post('/api/engine/' + key, { replace: replace, episodes: file.film ? null : file.episodes }).catch(function (err) {
       // Dealt with already is what was asked for.
       if (err.error !== 'not_found') throw err;
     }).then(function () {
@@ -529,16 +527,19 @@
       others.forEach(function (x) {
         if (keyOf(x) !== key) return;
         x.asks = false;
-        x.reason = 'The right one replaces it once it is in.';
+        x.reason = x.episodes > 1 ? 'Looking for the right ones. Each replaces its file once it is in.' : 'Looking for the right one. It replaces this file once it is in.';
       });
       recount();
-      window.UIFeedback.success(fileName(file) + (replace ? ' will be replaced once the right one is in.' : ' is kept.'));
+      window.UIFeedback.success(file.episodes > 1
+        ? F.plural(file.episodes, 'episode') + ' of ' + fileName(file) + (replace ? ' will be replaced, each once its right one is in.' : ' are kept.')
+        : fileName(file) + (replace ? ' will be replaced once the right one is in.' : ' is kept.'));
       if (others.length) paintFiles();
       else paint();
     }, function (err) {
       settling.delete(key);
       errors.set(key, wordsOf(err));
-      paintFiles();
+      if (err.error === 'changed') read();
+      else paintFiles();
     });
   }
 
