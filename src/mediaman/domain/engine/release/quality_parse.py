@@ -158,20 +158,29 @@ def join_tags(name: str) -> str:
     return _HYPHENATED.sub(lambda tag: tag[0].replace("-", "."), name)
 
 
-def names_release_tag(text: str) -> bool:
-    """Whether *text* tags a resolution, a source, a codec, a picture or a revision."""
+# Whole-word tags the patterns above do not match standing alone, and audio and subtitle ones.
+_OTHER_TAG = re.compile(
+    r"(?:bd|uhd)?-?remux|bd|v\d|multi-?subs?"
+    r"|(?:dd[p+]?|e-?ac-?3|ac3|aac|flac|opus|dts(?:-?hd)?|truehd|atmos)(?:\d\d)?",
+    _I,
+)
+
+
+def is_release_tag(word: str) -> bool:
+    """Whether *word*, the whole of it, tags a resolution, source, codec, picture, audio or
+    revision."""
     patterns = (
         _RESOLUTION,
-        _RESOLUTION_ALT,
         _SOURCE["tv"],
-        _ANIME_BLURAY,
         _CODEC,
         _HD_CODEC,
-        _REMUX,
+        _HDR,
+        _DOLBY_VISION,
         _PROPER,
         _REPACK,
+        _OTHER_TAG,
     )
-    return any(rx.search(text) for rx in patterns) or any(picture_flags(text))
+    return any(rx.fullmatch(word) for rx in patterns)
 
 
 def picture_flags(text: str) -> tuple[bool, bool]:

@@ -23,7 +23,7 @@ from typing import NamedTuple
 from mediaman.domain.engine.release.entities import unescape_entities
 from mediaman.domain.engine.release.language import is_release_word, reads_as_title_word
 from mediaman.domain.engine.release.parse_movie import GROUP_NOISE_RE
-from mediaman.domain.engine.release.quality_parse import join_tags, names_release_tag
+from mediaman.domain.engine.release.quality_parse import is_release_tag, join_tags
 
 __all__ = ["BESIDE", "ParsedSeries", "normalize_title", "parse_series"]
 
@@ -61,7 +61,7 @@ _BR = r"^\[(?P<subgroup>[^\]]+?)\][-_. ]?"
 _NUM = r"\d{2,4}(?:\.\d{1,2})?"
 # Two numbers with a dash between; _is_range says whether the second ends a range.
 _NUM_OR_RANGE = _NUM + r"(?:[-_. ]*[-~][-_. ]*\d{2,4}(?:\.\d{1,2})?(?![\dip]))?"
-# In brackets, these are a picture's height and never an episode.
+# In brackets straight after a season, these are a picture's height and never an episode.
 _NOT_RESOLUTION = r"(?!(?:480|576|720|1080|2160)(?!\d))"
 # The tags, not more of the title, follow.
 _BEFORE_TAGS = r"(?=(?:v\d+)?[-_. ]*(?:[\[(]|$))"
@@ -323,21 +323,13 @@ _BRACKET = (
     ),
     _Pattern(
         _rx(  # [G] Title (01-12)
-            _BR
-            + _TITLE
-            + r"[-_. ]+\("
-            + _NOT_RESOLUTION
-            + r"(?P<abs>"
-            + _NUM
-            + r"(?:-"
-            + _NUM
-            + r")?)\)"
+            _BR + _TITLE + r"[-_. ]+\(" + r"(?P<abs>" + _NUM + r"(?:-" + _NUM + r")?)\)"
         ),
         True,
     ),
     _Pattern(
         _rx(  # [G] Title [05]
-            _BR + _TITLE + r"[-_. ]+\[" + _NOT_RESOLUTION + r"(?P<abs>" + _NUM + r")(?:v\d+)?\]"
+            _BR + _TITLE + r"[-_. ]+\[(?P<abs>" + _NUM + r")(?:v\d+)?\]"
         ),
         True,
     ),
@@ -480,9 +472,14 @@ _REQUEST_ID = re.compile(r"^(?:\[[^\[\]]*\])*\[\d{5,}\][-_. ]*")
 _HALF = re.compile(r"\.5(?!\.?\d)(?:[._ ]+([a-z0-9]+))?", _I)
 # A first number, a hyphen with whatever spaces it, and a second.
 _DASHED = re.compile(r"(\d+(?:\.\d+)?)([-_. ]*-[-_. ]*)(\d+(?:\.\d+)?)")
-_WORDS = re.compile(r"[a-z0-9]+")
+# A bracket or a word; a "+" is a word of its own unless written on to one ("DD+").
+_NEXT_TOKEN = re.compile(r"[\[\](){}]|[^\s_.\[\](){}]+")
+# What parts one tag into several words: "H 264", "AAC 2.0", "DD+5.1".
+_CODEC_GAP = re.compile(r"(?<![a-z])([xh])[\s_.](?=26[456](?!\d))", _I)
+_CHANNELS = re.compile(r"(?<=[a-z+])[\s_.]?([1-7])[\s_.]([01])(?![a-z\d])", _I)
+_DUAL_AUDIO = re.compile(r"dual[\s_.-]+audio", _I)
 # What a batch says beside the release tags.
-_BATCH_WORDS = frozenset({"batch", "end", "fin", "uncensored", "ova", "oad", "special", "specials"})
+_BATCH_WORDS = frozenset({"batch", "end", "fin", "dualaudio"})
 _REPEATED_EPISODE = re.compile(r"[ex](\d{1,3})(?!\d)", _I)
 _REPEATED_SEASON = re.compile(r"(?<![a-z\d])s?(\d{1,4})(?=[ex]\d)", _I)
 _NUMBER = re.compile(r"([^\d]*)(\d+)(\.\d+)?")
@@ -541,29 +538,34 @@ def _numbers(chain: str) -> tuple[list[int], bool]:
     return out, decimal
 
 
-def _is_tag(text: str) -> bool:
-    """Whether *text* holds a release tag or a word a batch carries."""
-    return names_release_tag(text.replace("_", " ")) or any(
-        is_release_word(word) or word in _BATCH_WORDS for word in _WORDS.findall(text.lower())
+def _is_tag(word: str) -> bool:
+    """Whether a whole word tags a release, as nothing in a title would be expected to."""
+    lower = word.lower()
+    return (
+        lower in _BATCH_WORDS
+        or is_release_word(lower)
+        or is_release_tag(word)
+        or _SIMPLE_TITLE.fullmatch(word) is not None
     )
 
 
 def _is_range(first: str, hyphen: str, second: str, after: str) -> bool:
-    """Whether the second number of "01 - 12" ends a range, and is not a title or its number
-    ("05 - 100 Nights"). *after* is what follows it in the name."""
+    """Whether the second number of "01 - 12" ends a range, and does not start an episode's
+    title ("07 - 10 Years Later"). *after* is what follows it in the name."""
     if float(second) <= float(first):
         return False
-    if hyphen == "-":
+    # A batch starts at episode 1, and an episode 1 with such a title hardly exists.
+    number = first.partition(".")[0]
+    if hyphen == "-" or (len(number) == len(second.partition(".")[0]) and int(number) == 1):
         return True
-    if len(first.partition(".")[0]) == len(second.partition(".")[0]):
-        # A range, unless words that are no tag follow and nothing before a bracket is one.
-        # A word hyphened on to the number is the release group.
-        part = re.sub(r"^-[^\W_]+", "", re.split(r"[\[({]", after, maxsplit=1)[0])
-        words = _WORDS.findall(part.lower())
-        return _is_tag(part) or not any(reads_as_title_word(word) for word in words)
-    # A longer number is a title's, unless a tag, a bracket or the end follows at once.
-    rest = re.sub(r"^[-_. ]*(?:v\d+[-_. ]*)?", "", after)
-    return not rest or rest[0] in "[({+" or _is_tag(f" {re.split(r'[-_. ]', rest)[0]} ")
+    # A word hyphened on to the last number of a name is the release group.
+    after = re.sub(r"^-[^\W_]+(?=$|[\s_.]*[\[({])", "", after)
+    after = _CHANNELS.sub(r"\1\2", _CODEC_GAP.sub(r"\1", _DUAL_AUDIO.sub("dualaudio", after)))
+    words = [w for w in _NEXT_TOKEN.findall(after) if w != "-"]
+    ends = ("[", "(", "{", "+")
+    if not words or words[0].startswith(ends):
+        return True
+    return _is_tag(words[0]) and (len(words) == 1 or words[1].startswith(ends) or _is_tag(words[1]))
 
 
 def _without_title_number(chain: str, name: str, after: str) -> str:

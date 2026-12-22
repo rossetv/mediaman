@@ -637,7 +637,7 @@ def test_a_season_or_episode_by_its_whole_name(title, name, outcome):
         ("Night Harbor", "Night.Harbor.S02.EP01-EP10.1080p", False, "101-110"),
         ("Night Harbor", "Night.Harbor.S02.EP01-10.1080p", False, "101-110"),
         ("Moon Tide", "[Group] Moon Tide EP01-EP10 [1080p]", True, "1-10"),
-        # two numbers as long as each other are a range, whatever tags follow
+        # from episode 1, two numbers as long as each other are a range, whatever follows
         *(
             ("Moon Tide", f"[Group] Moon Tide - 01 - 12 {tags}", True, "1-12")
             for tags in (
@@ -655,6 +655,12 @@ def test_a_season_or_episode_by_its_whole_name(title, name, outcome):
                 "END [1080p]",
                 "BD [1080p]",
                 "Dual Audio [1080p]",
+                "Completed [1080p]",
+                "Final [1080p]",
+                "TV [1080p]",
+                "Raw [1080p]",
+                "+ OVAs [1080p]",
+                "Multiple Subtitle [1080p]",
             )
         ),
         ("Moon Tide", "[Group] Moon Tide S2 - 01 - 12 1080p WEBRip", True, "101-112"),
@@ -663,6 +669,33 @@ def test_a_season_or_episode_by_its_whole_name(title, name, outcome):
         ("Moon Tide", "[Group] Moon Tide - 001 - 024 BDRip", True, "1-24"),
         ("Moon Tide", "[Group] Moon Tide - 13 - 24 WEBRip", True, "13-24"),
         ("Moon Tide", "[Group] Moon Tide - 99 - 100 [1080p]", True, "99-100"),
+        # from a later episode, a range only when a bracket, a "+" or release tags come next
+        *(
+            ("Moon Tide", f"[Group] Moon Tide - 13 - 24 {tags}", True, "13-24")
+            for tags in (
+                "BDRip 1080p",
+                "[1080p]",
+                "+ OVA [1080p]",
+                "v2 [1080p]",
+                "Dual Audio [1080p]",
+                "Batch [1080p]",
+                "END",
+                "x265 10bit",
+                "WEB-DL H.264",
+                "Multi-Subs [1080p]",
+                "DD+5.1 [1080p]",
+                "+OVA [1080p]",
+                "FLAC 2.0",
+                "AAC 2.0",
+                "DDP 5.1",
+                "H 264",
+            )
+        ),
+        ("Moon Tide", "[Group] Moon Tide - 07 - 10 Years Later 1080p", True, "7"),
+        ("Moon Tide", "[Group] Moon Tide - 05 - 12 Day Trip [1080p]", True, "5"),
+        ("Moon Tide", "[Group] Moon Tide - 05 - 12 Web of Lies [1080p]", True, "5"),
+        ("Moon Tide", "[Group] Moon Tide - 05 - 10 Proper Manners [1080p]", True, "5"),
+        ("Moon Tide", "[Group] Moon Tide - 13 - 24 Revised [1080p]", True, "13"),
         # a title, or a title's number
         ("Moon Tide", "[Group] Moon Tide - 11 - 511 Kinderheim [1080p]", True, "11"),
         ("Moon Tide", "[Group] Moon Tide - 05 - 12 Angry Days [1080p]", True, "5"),
@@ -681,12 +714,33 @@ def test_how_many_episodes_a_name_holds(title, name, anime, held):
     assert ids == tuple(range(int(first), int(last or first) + 1))
 
 
-@pytest.mark.parametrize("tag", ["[480]", "[576]", "[720]", "(720)", "[1080]", "(2160)"])
-def test_a_bracketed_resolution_is_no_episode_number(tag):
-    name = f"[Group] Moon Tide {tag}"
+@pytest.mark.parametrize(
+    "name",
+    [
+        "[Group] Moon Tide S2 [480]",
+        "[Group] Moon Tide S2 [576]",
+        "Moon Tide S2 [720]",
+        "[Group] Moon Tide S2 [1080]",
+    ],
+)
+def test_a_bracketed_resolution_after_a_season_is_no_episode_number(name):
     series = _candidate(name, _show("Moon Tide", _seasons(8), anime=True)).parsed.series
     assert series is not None
     assert (series.episodes, series.absolute_episodes) == ((), ())
+
+
+@pytest.mark.parametrize(
+    ("name", "first", "last"),
+    [
+        ("[Group] Moon Tide (480-492) [BD 1080p]", 480, 492),
+        ("[Group] Moon Tide (720-732) [BD 1080p]", 720, 732),
+        ("[Group] Moon Tide [1080][1080p]", 1080, 1080),
+    ],
+)
+def test_a_bracketed_number_with_no_season_is_the_episode(name, first, last):
+    series = _candidate(name, _show("Moon Tide", _seasons(8), anime=True)).parsed.series
+    assert series is not None
+    assert series.absolute_episodes == tuple(range(first, last + 1))
 
 
 # --- The indexer's id stands for the name -------------------------------------

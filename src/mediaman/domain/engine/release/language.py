@@ -162,8 +162,8 @@ def _is_plain_word(token: str) -> bool:
 
 
 def is_release_word(token: str) -> bool:
-    """Whether a word, lower case, tags a release (its audio, picture, service or source)."""
-    return token in _TECHNICAL_WORDS or token.endswith(_TECHNICAL_SUFFIXES)
+    """Whether a word, lower case and whole, tags a release: audio, picture, service or source."""
+    return token in _TECHNICAL_WORDS
 
 
 def names_a_language(token: str) -> bool:
