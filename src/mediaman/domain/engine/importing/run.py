@@ -100,6 +100,14 @@ SWEEP_DAYS = 14
 NOT_UNPACKED = "NZBGet did not unpack this download"
 #: How the reason starts of a grab held because its download's folder could not be read.
 CANNOT_READ = "the download cannot be read"
+#: How the reason starts of a failed download held so a person sees the video in its folder.
+NOT_PLACED = "mediaman couldn’t place the video in this download"
+
+
+def is_not_placed(grab_state: str, last_error: str | None) -> bool:
+    """Whether a grab is a failed download held only so a person sees the video it keeps:
+    nothing of it is still to be downloaded or copied."""
+    return grab_state == "held" and str(last_error).startswith(NOT_PLACED)
 
 _GRAB_QUALITY = (
     "quality_source",
