@@ -1133,7 +1133,7 @@ def test_removing_a_kept_download_drops_it_with_its_folder_and_nothing_else(worl
         with pytest.raises(UnknownDownload):
             call(kept)
 
-    engine.remove_kept(kept)
+    assert engine.remove_kept(kept) is True
 
     assert engine.kept_downloads() == () and engine.queue() == ()
     assert (engine.events(), engine.blocklist(FILM), engine.files_of(FILM)) == before

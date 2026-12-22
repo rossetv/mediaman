@@ -256,6 +256,16 @@ class QueueItem:
     searching_since: datetime | None = None
     searches: int = 0
     last_searched_at: datetime | None = None
+    #: A person asked for this very download.
+    asked: bool = False
+    #: While searching: a search waits or runs now; how the last one ended, in the engine's
+    #: words ("" where none has since the last download, "another" while a person's other copy
+    #: is looked for); when the next is due; and whether it has been given up on, and is looked
+    #: for rarely.
+    looking: bool = False
+    outcome: str = ""
+    next_search_at: datetime | None = None
+    gave_up: bool = False
 
     @property
     def progress(self) -> int:
@@ -516,7 +526,7 @@ class Engine(Protocol):
         ``landing_by_disk`` leave them out."""
         ...
 
-    def remove_kept(self, ref: str) -> None:
+    def remove_kept(self, ref: str) -> bool:
         """Drop this kept download with its folder, and nothing else: nothing is searched for,
         blocked or stopped for it. Raises ``UnknownDownload``."""
         ...
