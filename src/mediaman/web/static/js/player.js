@@ -3907,6 +3907,11 @@
       e.preventDefault();
       if (!e.repeat) togglePlay(playKeyIsButton());
     } else if (e.key === 'c' || e.key === 'C') {
+      if (chooser && chooser.isOpen()) {
+        e.preventDefault();
+        if (!e.repeat) chooser.close(true);
+        return;
+      }
       var tracksBtn = chooser && [els.tracks, els.tracksTop].map(function (wrap) {
         return wrap && wrap.querySelector('[data-av-btn]');
       }).filter(function (b) { return b && b.getClientRects().length; })[0];

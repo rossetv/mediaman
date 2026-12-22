@@ -94,7 +94,7 @@ function page(api, { ai = false, yes = true, tvs = '', changed = '', tiles = '',
   const you = { went: [], guards: [], shown: () => true, go: (to) => you.went.push(to), close: () => you.went.push('close'), guard: (group, how) => you.guards.push([group, how]), scroller: () => null };
   const MM = { api: { messageOf: (e, d) => (e instanceof Error && e.message) || d, ...api }, reauth: { run: (f, words) => { asked.push(words); return f(); } }, you };
   const dropped = [];
-  MM.tvRemote = { drop: (id) => dropped.push(id) };
+  MM.tvRemote = { drop: (id) => dropped.push(id), listed: () => null };
   const asked = [];
   const toasts = [];
   const UIFeedback = { toast: (text) => toasts.push(text), error: (text) => toasts.push('error: ' + text), confirm: (words) => { asked.push(words); return Promise.resolve(yes); } };

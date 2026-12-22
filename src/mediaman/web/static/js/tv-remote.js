@@ -4,6 +4,7 @@
  *   MM.tvRemote.open(tv)   opens the remote; tv is a TV as the API gives it, or its id.
  *   MM.tvRemote.plays(key) whether a TV plays that title, as last heard.
  *   MM.tvRemote.drop(id)   lets go, without a word, of a TV the person has just unpaired.
+ *   MM.tvRemote.listed()   the list of TVs as asked for a moment ago, or null.
  *
  * Every page asks once what plays. While something does, the bar asks every few seconds and the
  * open remote every second; both far less while the page is hidden, and not at all when nothing
@@ -581,9 +582,18 @@
   /* Whether what is shown is a lost play the person has dismissed. */
   function putAway() { return !isOpen && isLost() && play().play_id === dismissed; }
 
+  var lately = null; // the list as last asked for: {at, tvs}
+  /* It, asked a moment ago or being asked, so that a page loading does not ask twice; else null. */
+  function listed() {
+    return lately && now() - lately.at < BAR_MS ? lately.tvs.then(function (tvs) { return { tvs: tvs }; }) : null;
+  }
+
   function askAll() {
     var at = now();
-    return get('', 'tvs').then(function (all) {
+    lately = { at: at, tvs: get('', 'tvs') };
+    // One that failed is nobody's to share: the page asks for itself.
+    lately.tvs.catch(function () { lately = null; });
+    return lately.tvs.then(function (all) {
       heardAsks(all, at);
       all = withCast(all);
       others = all.filter(function (t) { return t.play; });
@@ -3566,7 +3576,7 @@
     tick();
   }
 
-  MM.tvRemote = { open: open, drop: drop, plays: plays };
+  MM.tvRemote = { open: open, drop: drop, plays: plays, listed: listed };
   // What else a page loaded on the remote's entry stands on opens first: it goes back to that.
   follow();
   tick();

@@ -40,6 +40,8 @@
 /* As wide as the bar and the figure it stands in for ("1.17 TB available", 8.1em), so the bar does
    not shift as they come. */
 .space-meter__skel { width: calc(52px + 10px + 8.1em); height: 8px; border-radius: var(--r-pill); background: var(--s3); }
+/* The figure takes the width the skeleton gives it, which faces draw it a few px short of. */
+@media (min-width: 700px) { .space-meter__bar + .space-meter__free { min-width: 8.1em; } }
 .space-meter__bar {
   position: relative;
   flex: none;

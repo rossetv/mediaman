@@ -71,7 +71,7 @@
 }
 
 /* The row's place while it loads. */
-.asked-skel .watch-row__title-skel { font-size: 19px; line-height: 1.1; height: 1lh; margin-bottom: 33px; }
+.asked-skel .watch-row__title-skel { font-size: 19px; line-height: 1.1; height: 1lh; margin-bottom: 29px; }
 .asked-skel .watch-card--skel .skel--line { font-size: 12px; margin-block: calc((1lh - 10px) / 2); }
 .asked-skel .watch-card--skel::after { content: ""; width: 78%; height: 10px; margin-block: 0 6px; border-radius: var(--r-xxs); background: var(--s2); }
 
@@ -79,6 +79,7 @@
   .asked-state { gap: 4px; font-size: 11px; letter-spacing: -.01em; }
   .asked-state > .ico { width: 10px; font-size: 9px; }
   .asked-state__dot { margin: 0 2px; }
+  .asked-skel .watch-row__title-skel { margin-bottom: 28px; }
 }
 /* Where a card is narrowest, 112 px with a mouse below 600 px and from 117 px on a touch screen just
    past it, "Arrived 13 days ago" still fits whole. */
@@ -91,7 +92,9 @@
 @media (max-width: 599.98px) {
   .asked-line { margin-bottom: 10px; font-size: 12px; }
   .asked-new { left: 6px; }
-  .asked-skel .watch-row__title-skel { font-size: 17px; margin-bottom: 28px; }
+  .asked-skel .watch-row__title-skel { font-size: 17px; margin-bottom: 22px; }
+  /* Room for the line of what is on its way. */
+  .asked-skel--coming .watch-row__title-skel { margin-bottom: 46px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

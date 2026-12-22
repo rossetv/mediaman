@@ -988,6 +988,31 @@ def test_one_opened_by_hand_and_closed_does_not_come_by_itself_afterwards(
         capture.close(page)
 
 
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+def test_the_page_behind_does_not_scroll_under_it_and_is_where_it_was_once_closed(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    taste_data.forget(watch_state, "amy")
+    page = context(browser, watch_state, "1440").new_page()
+    _knowing(page)
+    try:
+        _watch(page, watch_state)
+        dialog = page.locator(_DIALOG)
+        expect(dialog).to_have_attribute("open", "", timeout=8000)
+        for key in ("PageDown", "Space"):
+            page.keyboard.press(key)
+        page.wait_for_timeout(500)
+        assert page.evaluate("() => window.scrollY") == 0
+
+        page.keyboard.press("Escape")
+        expect(page.locator(_DIALOG)).to_have_count(0)
+        # The focus lands on something in view, which the page is not scrolled to reach.
+        assert _on_screen(page, ":focus")
+        assert page.evaluate("() => window.scrollY") == 0
+    finally:
+        capture.close(page)
+
+
 def _on_screen(page: Any, selector: str) -> bool:
     """Whether *selector* lies wholly in the viewport, and uncovered at its middle, once its scroll
     has settled."""

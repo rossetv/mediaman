@@ -1861,7 +1861,7 @@ def test_what_a_person_asked_for_comes_after_continue_watching_and_before_the_re
         for part in (
             'aria-label="Up next"',
             'id="watch-asked"',
-            'class="asked-skel"',
+            'class="asked-skel',
             'data-row-open="movies"',
         )
     ]

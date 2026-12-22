@@ -441,6 +441,12 @@ def remember_shown(
         _shown.pop(gone, None)
 
 
+def was_on_its_way(username: str) -> bool:
+    """Whether the row, as last loaded, had a title not yet ready: on a phone it then has a line
+    more, over its cards."""
+    return any(state not in (None, "ready") for state in _shown.get(username, {}).values())
+
+
 def has_any(
     conn: sqlite3.Connection,
     username: str,

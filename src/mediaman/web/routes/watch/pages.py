@@ -58,7 +58,7 @@ from mediaman.web.repository import seen_titles
 from mediaman.web.repository import tv as tvs
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository import watch_together as together
-from mediaman.web.repository.asked import has_any
+from mediaman.web.repository.asked import has_any, was_on_its_way
 from mediaman.web.repository.avatars import avatar_urls
 from mediaman.web.repository.library_query import count_titles
 from mediaman.web.repository.watch_progress import (
@@ -1427,6 +1427,7 @@ def watch_shell(
             "tmdb_configured": tmdb_configured,
             "picks_on": picks_on,
             "asked_waiting": set_up and asked_waiting,
+            "asked_coming": was_on_its_way(username),
             "dl_open": dl_open,
             "downloads_on": downloads_on["movie"] or downloads_on["show"],
             "downloading": listed,
