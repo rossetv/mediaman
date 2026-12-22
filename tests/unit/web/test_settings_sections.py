@@ -426,3 +426,22 @@ def test_the_downloads_folder_is_set_under_libraries_and_paths_and_not_under_cle
     )
     assert 'value="/downloads/done"' in _tag(libraries, "input", id="import_fix_folder")
     assert "import_fix_folder" not in _cleanup()
+
+
+def _extras(**context: object) -> str:
+    env = with_app_globals(Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True))
+    html = env.get_template("settings/_sec_overview.html").render(**context)
+    return html[html.index('id="ov-extras-h"') :] if 'id="ov-extras-h"' in html else ""
+
+
+def test_the_overview_offers_cleanup_only_when_eviction_is_off_by_default() -> None:
+    assert 'href="#setg-cleanup"' in _extras(settings={})
+    # with the engine on, eviction starts on without Radarr or Sonarr, as the cleanup section shows it
+    assert 'href="#setg-cleanup"' not in _extras(settings={}, engine_on=True)
+    assert 'href="#setg-cleanup"' not in _extras(settings={**_ARR})
+
+
+def test_the_page_is_given_whether_the_engine_is_on(client, monkeypatch) -> None:
+    assert client.get("/settings?pane=1").json()["engine_on"] is False
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    assert client.get("/settings?pane=1").json()["engine_on"] is True

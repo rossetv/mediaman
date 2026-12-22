@@ -537,10 +537,12 @@ class Engine(Protocol):
 
     def forget_files(self, key: TitleKey, season: int | None = None) -> tuple[MediaFile, ...]:
         """Evict: record the movie, or the seasons, as evicted and not wanted, cancel their
-        downloads not yet importing, and forget their files. Returns those files, which are
-        still on disk for the caller to delete; call it before deleting, so a crash between
-        the two cannot bring them back. A file still in use elsewhere (by an episode of
-        another season, or an import replacing it) is kept and not returned."""
+        downloads not yet importing, and forget their files. Returns the files it forgot. Call it
+        after removing them from disk: a crash between the two leaves the title held with no
+        files, and a later call forgets it, whereas files left behind a forgotten title are
+        lost track of. Only a file imported since the caller read the title is then still on
+        disk, for the caller to delete. A file still in use elsewhere (by an episode of another
+        season, or an import replacing it) is kept and not returned."""
         ...
 
     def imported_at(self) -> Mapping[str, datetime]:

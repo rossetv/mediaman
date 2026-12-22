@@ -20,6 +20,7 @@ from datetime import timedelta
 from mediaman.domain import arr_or_engine
 from mediaman.domain.acquisition.build import build_radarr_from_db, build_sonarr_from_db
 from mediaman.domain.library import catalog as watch_catalog
+from mediaman.domain.library.scanner.deletions import EngineItem, read_engine_removal
 from mediaman.domain.library.scanner.repository import (
     audit_lost_removals,
     read_delete_allowed_roots_setting,
@@ -233,6 +234,37 @@ def _tracked_file_on_disk(
     )
 
 
+def _engine_forgets(conn: sqlite3.Connection, item: sqlite3.Row, media_item_id: str) -> None:
+    """With the engine on, have it forget the title whose files an admin delete removed.
+
+    A delete cut short between the unlink and the forget leaves the engine holding a title
+    whose files are gone. Off and shadow have no engine to ask. Raises when the engine cannot
+    be reached or fails: the intent then stays pending, not booked.
+    """
+    engine = arr_or_engine.engine_or_none()
+    if engine is None:
+        return
+    entries = _parse_tracked_files(item["tracked_files"])
+    paths = [path for entry in entries or () if isinstance(path := entry.get("path"), str) and path]
+    movie = item["media_type"] == "movie"
+    # The engine writes on this thread's connection, so nothing may be left open.
+    conn.commit()
+    found = read_engine_removal(
+        engine,
+        [
+            EngineItem(
+                movie,
+                item["tmdb_id"],
+                item["tvdb_id"],
+                None if movie else item["season_number"],
+                paths,
+            )
+        ],
+    )
+    for target in found.targets:
+        engine.forget_files(target.key, target.season)
+
+
 def _reconcile_one_intent(
     conn: sqlite3.Connection,
     intent: sqlite3.Row,
@@ -246,8 +278,8 @@ def _reconcile_one_intent(
     media_item_id = intent["media_item_id"]
     last_error = intent["last_error"]
     item = conn.execute(
-        "SELECT title, media_type, tmdb_id, tvdb_id, season_number, file_size_bytes "
-        "FROM media_items WHERE id = ?",
+        "SELECT title, media_type, tmdb_id, tvdb_id, season_number, file_size_bytes, "
+        "tracked_files FROM media_items WHERE id = ?",
         (media_item_id,),
     ).fetchone()
     if item is None:
@@ -282,6 +314,8 @@ def _reconcile_one_intent(
         confirmed = intent["confirmed_at"] is not None
         arr_gone = confirmed or (verify_gone is not None and bool(verify_gone(intent)))
         on_disk = arr_gone and _tracked_file_on_disk(conn, media_item_id, delete_roots or [])
+        if arr_gone and not on_disk and intent["target_kind"] == "engine":
+            _engine_forgets(conn, item, media_item_id)
         if on_disk and not confirmed:
             detail = _FILE_LEFT_DETAIL.format(service=str(intent["target_kind"]).title())
             _fail_delete_intent(conn, intent_id, media_item_id, detail, detail)
