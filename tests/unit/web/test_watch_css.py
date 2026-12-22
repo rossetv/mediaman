@@ -76,7 +76,6 @@ def test_a_mark_s_check_is_drawn_only_once_watched_and_its_tip_says_what_a_press
 FORCED_CHOICES = [
     (SHEET, ".watch-pill.on"),
     (SHEET.with_name("_buttons.css"), ".fpill.on"),
-    (SHEET.with_name("_dl.css"), ".dl-ep-mini-fill"),
 ]
 
 

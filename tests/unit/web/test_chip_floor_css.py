@@ -85,7 +85,6 @@ SHEET_ORDER = [
     "_nav",
     "_buttons",
     "_tiles",
-    "_dl",
     "_download_page",
     "_settings",
     "_settings_pg",

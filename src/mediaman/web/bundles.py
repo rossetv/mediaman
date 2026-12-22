@@ -28,7 +28,6 @@ _BASE_CSS = (
     "css/_buttons.css",
     "css/_oauth.css",
     "css/_tiles.css",
-    "css/_dl.css",
     "css/_download_page.css",
     "css/_settings.css",
     "css/_settings_pg.css",
