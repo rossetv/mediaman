@@ -186,6 +186,8 @@ def plain_failure(reason: str) -> str:
         return "mediaman may not connect to its address"
     if "(no connection)" in reason:
         return "mediaman can’t connect to its site"
+    if "HTTP 0 from" in reason:  # no answer at all has no status
+        return "its site did not answer"
     if status is not None and status >= 500:
         return f"its site is down or not answering (HTTP {status})"
     if (

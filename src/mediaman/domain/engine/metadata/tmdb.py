@@ -429,6 +429,8 @@ class TmdbMetadataClient:
 
 
 def _http_error(status: int) -> TmdbError:
+    if status == 0:
+        return TmdbError("TMDB did not answer")
     if status in (401, 403):
         return TmdbAuthError(f"TMDB refused the read token (HTTP {status})")
     if status == 404:

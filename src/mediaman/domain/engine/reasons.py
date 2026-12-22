@@ -91,6 +91,8 @@ _OS_WORDS = {
     errno.EROFS: "The library disk is read-only",
     errno.ENOENT: "A file or folder the import needed disappeared",
 }
+#: A request that got no answer has no HTTP status: the indexer's client writes it as 0.
+_UNANSWERED = re.compile(r"HTTP 0 from the indexer(?: \([a-z ]+\))?")
 _CLASS_NAME = re.compile(r"[A-Za-z_]*(?:Error|Exception|Timeout|Failed|Disconnected)")
 
 
@@ -117,4 +119,4 @@ def plain_reason(reason: str) -> str:
         return _UNFETCHED
     if _CLASS_NAME.fullmatch(reason):
         return _UNFETCHED
-    return reason
+    return _UNANSWERED.sub("its site did not answer", reason)

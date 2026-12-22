@@ -126,10 +126,9 @@ def _safe_http_error_to_response(exc: SafeHTTPError) -> JSONResponse:
         snippet = exc.body_snippet
         if "refused by SSRF" in snippet:
             return _failure("ssrf_refused", "That address isn’t allowed.")
-        if "transport error" in snippet:
-            if "timeout" in snippet.lower():
-                return _failure("timeout", _TIMED_OUT)
-            return _failure("connection_refused", _UNREACHABLE)
+        if "Timeout" in snippet or "deadline" in snippet:
+            return _failure("timeout", _TIMED_OUT)
+        return _failure("connection_refused", _UNREACHABLE)
     if exc.status_code in (401, 403):
         return _failure("auth_failed", _REJECTED)
     return _failure(
