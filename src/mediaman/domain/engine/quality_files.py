@@ -241,6 +241,7 @@ def _profiles(conn: sqlite3.Connection, settings: list[dict[str, Any]]) -> list[
         libraries = [s["plex_library_id"] for s in settings if s["profile_id"] == profile["id"]]
         titles = used_by.get(profile["id"], [])
         own = len(libraries) == 1 and not titles and not profile["for_titles"]
+        del profile["page_made"]  # the save's own business
         out.append(
             {
                 **profile,
@@ -390,7 +391,8 @@ def _free_name(conn: sqlite3.Connection, wanted_name: str) -> str:
 
 def _copy(profile: Mapping[str, Any]) -> dict[str, Any]:
     """The rules of *profile*, without its name."""
-    return {k: v for k, v in profile.items() if k not in ("id", "name", "kind", "for_titles")}
+    own = ("id", "name", "kind", "for_titles", "page_made")
+    return {k: v for k, v in profile.items() if k not in own}
 
 
 class _Save:
@@ -440,19 +442,24 @@ class _Save:
             self.update(default, fields, key)
             return default
         base = _NEW_RULES if default is None else _copy(self.rules_before[default])
-        return self.add(kind, {**base, **fields}, library_id, key)
+        return self.add(kind, base, fields, library_id, key)
 
     def add(
         self,
         kind: q.Kind,
-        fields: dict[str, Any],
+        base: Mapping[str, Any],
+        changes: dict[str, Any],
         library_id: str | None,
         key: str | None,
     ) -> int:
+        """New rules: *base* with *changes* laid over it."""
+        fields = {**base, **changes}
         name = fields.pop("name", None)
         if name is None and library_id is not None:
             library_kind = self._kind_of(library_id) or kind
             name = _free_name(self.conn, self.names.get(library_id) or _UNNAMED[library_kind])
+            # A copy nobody named or changed is the page's to delete once it is left.
+            fields["page_made"] = all(base.get(k) == v for k, v in changes.items())
         if name is None:
             raise Refused("invalid_profile", "Give the rules a name.", profile=key)
         try:
@@ -497,8 +504,8 @@ class _Save:
         if library_id is None:
             if kind is None:
                 raise Refused("invalid_profile", "Say whether these are for films.", profile=key)
-            fields = {**_NEW_RULES, **fields, "for_titles": True}
-            self.made[key] = self.add(kind, fields, None, key)
+            fields = {**fields, "for_titles": True}
+            self.made[key] = self.add(kind, _NEW_RULES, fields, None, key)
             return
         library_kind = self._kind_of(library_id)
         kind = kind or (None if library_kind is None else _titles_kind(library_kind))
@@ -508,7 +515,7 @@ class _Save:
         if current is None:
             self.made[key] = self.first_rules(library_id, kind, fields, key)
         else:
-            self.made[key] = self.add(kind, {**_copy(current), **fields}, library_id, key)
+            self.made[key] = self.add(kind, _copy(current), fields, library_id, key)
         self.own[library_id] = key
 
     def library(self, entry: dict[str, Any], root_id: int | None) -> None:
@@ -565,20 +572,11 @@ class _Save:
         )
 
     def delete_left_rules(self) -> None:
-        """Delete the rules libraries moved off that only their own pages reached: nobody's now,
-        not made for single titles, and not the ones setup finds by name."""
-        used = {s["profile_id"] for s in config_store.list_library_settings(self.conn)}
-        used.update(
-            row[0]
-            for row in self.conn.execute(
-                "SELECT profile_id FROM engine_series UNION SELECT profile_id FROM engine_movies"
-            )
-        )
-        for left in {s["profile_id"] for s in self.before.values()} - used - {None}:
+        """Delete the rules libraries moved off that the page made for one and nobody has named
+        or changed since, unless a library or a title still uses them."""
+        for left in {s["profile_id"] for s in self.before.values()} - {None}:
             profile = config_store.get_profile(self.conn, left)
-            if profile is None or profile["for_titles"]:
-                continue
-            if profile["name"] not in DEFAULT_PROFILE_NAMES.values():
+            if profile and profile["page_made"] and not config_store.profile_used(self.conn, left):
                 config_store.delete_profile(self.conn, left)
 
     def _root(self, entry: dict[str, Any]) -> int | None:
@@ -713,6 +711,7 @@ def let_go(conn: sqlite3.Connection, profile_id: int, names: Mapping[str, str]) 
                 name=_free_name(conn, names.get(s["plex_library_id"]) or _UNNAMED[s["kind"]]),
                 kind=kind,
                 rank=_ranks(kind),
+                page_made=True,
                 **_NEW_RULES,
             )
             conn.execute(

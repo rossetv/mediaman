@@ -11,6 +11,7 @@ import pytest
 from mediaman.domain.engine import config_store as cs
 from mediaman.domain.engine import quality_files
 from mediaman.domain.engine.library import store, wanted
+from mediaman.domain.engine.migrate import config as migrate_config
 from mediaman.platform.db.engine_schema import DEFAULT_PROFILE_NAMES
 from mediaman.platform.rate_limit.instances import SETTINGS_WRITE_LIMITER
 from mediaman.platform.storage import disk_reads
@@ -204,7 +205,11 @@ def _resolved(conn):
     """The rules each title is judged by, as they read."""
     rows = _rules(conn)
     return [
-        {k: v for k, v in rows[r["resolved_profile_id"]].items() if k not in ("id", "name")}
+        {
+            k: v
+            for k, v in rows[r["resolved_profile_id"]].items()
+            if k not in ("id", "name", "page_made")
+        }
         for r in wanted.wanted_episodes(conn, lambda *_: False)
     ]
 
@@ -261,28 +266,118 @@ def test_new_rules_stay_a_named_set_when_one_library_takes_them(api, conn, share
     assert (made["for_titles"], made["own_of"], made["libraries"]) == (True, None, ["3"])
 
 
-@pytest.mark.parametrize(
-    ("for_titles", "picked", "kept"),
-    [(False, False, False), (True, False, True), (False, True, True)],
-    ids=["its own", "made for titles", "a title picks them"],
-)
-def test_rules_a_library_leaves_are_deleted_once_nothing_can_reach_them(
-    api, conn, shared, for_titles, picked, kept
-):
-    left = cs.add_profile(
-        conn, name="Cartoons", kind="tv", min_quality="SDTV", cutoff_quality="SDTV",
-        max_quality="SDTV", for_titles=for_titles, rank=lambda _: 0,
-    )  # fmt: skip
-    cs.set_library_settings(conn, "3", kind="tv", profile_id=left)
-    if picked:
-        store.add_series(conn, tmdb_id=9, title="Larkfield", now=NOW, profile_id=left)
-
+def _give(api, conn, library, rules, *profiles):
+    """One save: *library* takes *rules*, an id or the key of one of *profiles*."""
     resp = api.post(
-        URL, json={"libraries": [{"plex_library_id": "3", "profile": str(shared["both"])}]}
+        URL,
+        json={
+            "profiles": list(profiles),
+            "libraries": [{"plex_library_id": library, "profile": str(rules)}],
+        },
     )
-
     assert resp.status_code == 200, resp.text
-    assert (left in _rules(conn)) is kept
+    return cs.get_library_settings(conn, library)["profile_id"]
+
+
+def _own_rules(api, conn, **fields):
+    """Rules of library 3's own, as its page makes them."""
+    return _give(api, conn, "3", "new-1", {"key": "new-1", "for_library": "3", **fields})
+
+
+def _let_go(api, conn, shared):
+    assert api.delete(f"/api/engine/profiles/{shared['both']}?let_go=1").status_code == 200
+    return cs.get_library_settings(conn, "3")["profile_id"]
+
+
+def _first_of_its_own(api, conn, shared):
+    conn.execute("UPDATE engine_library_settings SET profile_id = NULL WHERE plex_library_id = '3'")
+    conn.commit()
+    resp = api.post(URL, json={"libraries": [{"plex_library_id": "3"}]})
+    assert resp.status_code == 200, resp.text
+    return cs.get_library_settings(conn, "3")["profile_id"]
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        # the page sends a copy's fields as they stood
+        lambda api, conn, shared: _own_rules(
+            api, conn, upgrades_allowed=False, refused_terms=["hardsub"]
+        ),
+        _first_of_its_own,
+        _let_go,
+    ],
+    ids=["a copy nobody touched", "a library that had none", "after a delete"],
+)
+def test_rules_the_page_made_for_a_library_are_deleted_when_it_leaves_them(api, conn, shared, make):
+    left = make(api, conn, shared)
+
+    _give(api, conn, "3", shared["own"])
+
+    assert left not in _rules(conn)
+
+
+def _named_on_the_old_page(api, conn, shared):
+    rules = cs.add_profile(
+        conn, name="Weekend", kind="tv", min_quality="SDTV", cutoff_quality="SDTV",
+        max_quality="SDTV", rank=lambda _: 0,
+    )  # fmt: skip
+    return _give(api, conn, "3", rules)
+
+
+def _brought_in(api, conn, shared):
+    fields = dict.fromkeys(("min_quality", "cutoff_quality", "max_quality"), "HDTV-720p")
+    rules, _added = migrate_config._profile_id(conn, "HD-720p", {"kind": "tv", **fields})
+    return _give(api, conn, "3", rules)
+
+
+def _renamed_default(api, conn, shared):
+    _give(api, conn, "2", shared["own"])
+    return _give(api, conn, "3", shared["both"], {"key": str(shared["both"]), "name": "Evenings"})
+
+
+def _made_then(**change):
+    def make(api, conn, shared):
+        rules = _own_rules(api, conn)
+        return _give(api, conn, "3", rules, {"key": str(rules), **change})
+
+    return make
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        _named_on_the_old_page,
+        _brought_in,
+        _renamed_default,
+        _made_then(name="Evenings"),
+        _made_then(max_quality="Bluray-2160p"),
+        lambda api, conn, shared: _own_rules(api, conn, max_quality="Bluray-2160p"),
+    ],
+    ids=[
+        "named on the old page",
+        "brought in",
+        "a renamed default",
+        "made by the page, then named",
+        "made by the page, then changed",
+        "changed as the page made it",
+    ],
+)
+def test_rules_someone_named_or_tuned_stay_when_a_library_leaves_them(api, conn, shared, make):
+    left = make(api, conn, shared)
+
+    _give(api, conn, "3", shared["own"])
+
+    assert left in _rules(conn)
+
+
+def test_rules_a_title_picks_stay_when_their_library_leaves_them(api, conn, shared):
+    left = _own_rules(api, conn)
+    store.add_series(conn, tmdb_id=9, title="Larkfield", now=NOW, profile_id=left)
+
+    _give(api, conn, "3", shared["own"])
+
+    assert left in _rules(conn)
 
 
 def test_the_default_rules_stay_when_the_last_library_leaves_them(api, conn, shared):

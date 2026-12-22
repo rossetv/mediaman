@@ -67,7 +67,7 @@
   }
 
   /* Listed with the rules for single titles: made for them, given to one, or nobody's. A library's
-     rules are reached from its own page, and those it has just left go with the save. */
+     rules are reached from its own page; those it has just left are listed once a save has kept them. */
   function named(profile) {
     if (deleted[profile.id] || blank(profile)) return false;
     if (profile.for_titles || profile.titles.length) return true;
