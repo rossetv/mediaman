@@ -51,8 +51,8 @@ class _Unresolved(Exception):
 
 class _LeftOut(_Unresolved):
     """A title that can never be adopted as the arr holds it, and that nothing done here
-    would change: no TMDB id to be found, or its TMDB id already the engine title of another
-    record the arr lists."""
+    would change: no TMDB id to be found, or a movie whose TMDB id is already the engine title
+    of another record the arr lists."""
 
 
 _QUALITIES: dict[str, q.Quality] = {
@@ -248,8 +248,9 @@ def _readded(
     """The engine title the arr record is, when the map names it by no id the arr lists: the
     one of the same TMDB id, or TVDB id of a series, the map names by an id the arr no longer
     lists (removed and added again), or that has no map row for the arr at all (added by the
-    engine itself, or adopted from Plex). Of the second, a series matches by TVDB id only
-    when the record has no TMDB id: a TMDB series of another id sharing it is another title.
+    engine itself, or adopted from Plex). Of the second, a series matches by TMDB id only
+    when its TVDB id is not another one, and by TVDB id only when the record has no TMDB id:
+    a series sharing one id and not the other is another title.
     None when no title, or more than one, matches."""
     tmdb_id = _positive(record.get("tmdbId"))
     tvdb_id = _positive(record.get("tvdbId")) if kind == "series" else None
@@ -273,7 +274,7 @@ def _readded(
         if mapped is not None:
             if mapped not in listed:
                 found.add(title)
-        elif title_tmdb == tmdb_id or (
+        elif (title_tmdb == tmdb_id and (tvdb_id is None or title_tvdb in (None, tvdb_id))) or (
             tmdb_id is None and tvdb_id is not None and title_tvdb == tvdb_id
         ):
             found.add(title)
@@ -345,7 +346,7 @@ def _adopt_series(
     root_id, relative = _location(conn, "series", series)
     taken = conn.execute("SELECT id FROM engine_series WHERE tmdb_id = ?", (tmdb_id,)).fetchone()
     if taken is not None:
-        raise _LeftOut(
+        raise _Unresolved(
             f"TMDB id {tmdb_id} is already another series in the engine;"
             " its episodes and files were not copied"
         )

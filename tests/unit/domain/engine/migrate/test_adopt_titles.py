@@ -936,6 +936,25 @@ def test_an_engine_series_of_another_tmdb_id_sharing_the_tvdb_id_is_not_merged(c
     assert conn.execute("SELECT COUNT(*) FROM engine_series").fetchone()[0] == 2
 
 
+def test_two_sonarr_series_of_one_tmdb_id_map_the_engine_series_of_the_same_tvdb_id(conn, roots):
+    root = conn.execute("SELECT id FROM engine_root_folders WHERE kind = 'anime'").fetchone()[0]
+    engine = store.add_series(
+        conn, tmdb_id=80001, title="Harbour Lights", now=NOW, tvdb_id=70001,
+        root_folder_id=root, path="Harbour Lights (2019)",
+    )  # fmt: skip
+    conn.commit()
+    # The other record is listed first and shares the TMDB id, but is another show by TVDB id.
+    data = _data(series=[_series(id=11, tvdbId=70002), _series(id=12, tvdbId=70001)])
+
+    report = FakeReport()
+    _adopt(conn, data, report, NOW)
+
+    assert id_map.engine_id(conn, "sonarr", "series", 12) == engine
+    assert id_map.engine_id(conn, "sonarr", "series", 11) is None
+    assert any("already another series" in line for line in report.lines)
+    assert not any("already another series" in line for line in report.left_out)
+
+
 def test_a_series_sonarr_holds_no_tmdb_id_for_is_matched_to_the_engines_by_tvdb_id(conn, roots):
     root = conn.execute("SELECT id FROM engine_root_folders WHERE kind = 'anime'").fetchone()[0]
     series = store.add_series(
