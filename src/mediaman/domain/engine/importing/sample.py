@@ -60,6 +60,11 @@ _PARTS = 64
 #: How much of a file may be missing before it is called cut short.
 _CUT_BYTES = 1024 * 1024
 _EBML, _SEGMENT = b"\x1a\x45\xdf\xa3", b"\x18\x53\x80\x67"
+# The parts an MP4 file is made of; anything else after them was put there since.
+_KNOWN_BOXES = frozenset(
+    {b"ftyp", b"moov", b"mdat", b"moof", b"free", b"skip", b"wide", b"mfra", b"sidx", b"ssix"}
+    | {b"styp", b"meta", b"uuid", b"udta", b"pdin", b"prft", b"emsg", b"pnot"}
+)
 # The most parts of an MP4 file walked through.
 _BOXES = 10_000
 # Flash video often reports no runtime, so it is never taken for a sample.
@@ -139,7 +144,7 @@ def _length_told(file: BinaryIO, size: int) -> int:
         length = int.from_bytes(head[:4], "big")
         if length == 1:
             length = int.from_bytes(head[8:], "big")
-        if length < 8:  # to the end of the file, or no box
+        if length < 8 or head[4:8] not in _KNOWN_BOXES:  # to the end of the file, or no box
             break
         end += length
         if end >= size:

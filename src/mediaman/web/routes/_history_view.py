@@ -321,7 +321,7 @@ def _eviction_summary(
         return "Eviction goes on there from the next pass"
     if action == "eviction_stopped":
         return {
-            "no_rise": f"Free space did not rise after {(evicted_title or 'a title').replace(' · ', _DOT)} was evicted",
+            "no_rise": f"Free space did not rise after {(evicted_title or 'a title').replace(' · ', _DOT)} was evicted; something else may have used it",
             "untrusted": "The disk could not be trusted, so nothing more is evicted from it",
         }.get(detail, "")
     waits = "waits until tomorrow, or until an admin allows more"

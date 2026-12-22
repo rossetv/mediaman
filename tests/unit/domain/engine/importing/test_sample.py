@@ -295,6 +295,8 @@ _FTYP = (16).to_bytes(4, "big") + b"ftypisom\0\0\0\0"
         ("a.mp4", _FTYP, (8 * _MB).to_bytes(4, "big") + b"mdat", False),
         ("a.mp4", _FTYP, b"\0\0\0\1mdat" + (8 * _MB).to_bytes(8, "big"), False),
         ("a.mp4", _FTYP, (4 * _MB).to_bytes(4, "big") + b"mdat", True),
+        # Something put after its end is no part of it.
+        ("a.mp4", _FTYP + (16).to_bytes(4, "big") + b"moovmmmmmmmm", b"TAG \0word", True),
         # To the end of the file, however long that is.
         ("a.mp4", _FTYP, b"\0\0\0\0mdat", True),
         ("a.ts", b"\x47", b"@\0", True),
