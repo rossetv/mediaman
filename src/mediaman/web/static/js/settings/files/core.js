@@ -1,6 +1,6 @@
 /**
- * settings/files/core.js — Quality & Files: the state, the views, the save bar, sending late
- * and the small parts the views are made of. All of it is MM.settings.files (F below).
+ * settings/files/core.js — Quality & Files: the state, the save and sending late, on the frame of
+ * views, bar and parts in settings/views.js. All of it is MM.settings.files (F below).
  *
  * A view registers under a name, and its address picks it (v.arg is the id):
  *   home `settings/files`, library `…/library-<id>` (also under `…/turned`), rules `…/rules-<id>`,
@@ -36,149 +36,24 @@
   window.MM = window.MM || {};
   MM.settings = MM.settings || {};
 
-  var BASE = 'settings/files';
   var API = '/api/engine/quality-files';
-  var LEAVE_MS = 270; // a view's slide (--dur-slow) has ended
-  var SAVED_MS = 1400;
-  var KEEPALIVE_MAX = 60000; // the browser refuses more than 64 KB of a request that outlives its page
   var NO_ANSWER = 'mediaman didn’t answer. Your changes are still here.';
   // Rules' fields that are the server's to say.
   var SERVERS = ['id', 'own_of', 'libraries', 'titles', 'for_titles'];
   var LIBRARY = ['kind', 'profile_id', 'root_folder_id', 'new_folder', 'series_type_default', 'monitor_new'];
 
-  var F = MM.settings.files = { data: null, plex: null, saved: null, draft: null, checks: [] };
+  var frame = MM.settings.views({ base: 'settings/files', name: 'files', attr: 'data-files', ids: ['library', 'rules'], load: load });
+  var F = MM.settings.files = frame.page;
+  Object.assign(F, { plex: null, saved: null, draft: null, checks: [] });
+  var bar = frame.bar;
+  var plural = F.plural;
 
-  var views = {};
-  var stack = []; // the views on show, the home view first
-  var states = {}; // what F.open handed to a view not yet drawn, by its path
   var fresh = {}; // new rules as they were added, by id
   var added = 0;
-  var pending = []; // what waits for its toast to go
-  var root = null;
-  var bar = null;
-  var showing = false;
+  var ready = false; // init found the section and its bar
   var loading = null;
-  var failed = false;
   var saving = false;
   var underWay = null; // the save the bar is on, a Promise of whether it was stored
-  var hideTimer = null;
-  var lastIn = null;
-
-  /* ── Small parts ── */
-
-  function esc(text) {
-    return String(text === null || text === undefined ? '' : text)
-      .replace(/[&<>"']/g, function (c) {
-        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
-      });
-  }
-
-  function ico(name, cls) {
-    return '<svg class="ico' + (cls ? ' ' + cls : '') + '" aria-hidden="true" focusable="false"><use href="#' + name + '"/></svg>';
-  }
-
-  function plural(n, word) { return n.toLocaleString('en-GB') + ' ' + word + (n === 1 ? '' : 's'); }
-
-  function join(list) {
-    return list.length < 2 ? list.join('') : list.slice(0, -1).join(', ') + ' and ' + list[list.length - 1];
-  }
-
-  function still() { return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); }
-  function wide() { return !!(window.matchMedia && window.matchMedia('(min-width: 1000px)').matches); }
-
-  function row(label, sub, control, attrs) {
-    return '<div class="setg-row"' + (attrs ? ' ' + attrs : '') + '><div><div class="setg-row-lbl">' + label + '</div>' +
-      (sub ? '<div class="setg-row-sub">' + sub + '</div>' : '') + '</div><div>' + control + '</div></div>';
-  }
-
-  function tog(key, on, label) {
-    return '<span class="tog' + (on ? ' on' : '') + '" role="switch" tabindex="0" aria-checked="' + !!on +
-      '" aria-label="' + esc(label) + '" data-tog="' + key + '"></span>';
-  }
-
-  function setTog(el, on) {
-    el.classList.toggle('on', !!on);
-    el.setAttribute('aria-checked', String(!!on));
-  }
-
-  function wireTog(el, changed) {
-    function flip() {
-      var on = !el.classList.contains('on');
-      setTog(el, on);
-      changed(on);
-    }
-    el.addEventListener('click', flip);
-    el.addEventListener('keydown', function (e) {
-      if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); flip(); }
-    });
-  }
-
-  /* A choice of a few; *options* are [value, label]. A value none of them has lights none. */
-  function seg(key, options, value, label) {
-    var at = options.map(function (o) { return o[0]; }).indexOf(value);
-    return '<div class="aio-seg stx-seg" role="radiogroup" aria-label="' + esc(label) + '" data-seg="' + key +
-      '" style="--c:' + options.length + ';--i:' + Math.max(0, at) + '"' + (at < 0 ? ' data-none' : '') +
-      '><span class="aio-seg-thumb" aria-hidden="true"></span>' + options.map(function (o, i) {
-        return '<button type="button" class="aio-seg-b" role="radio" data-v="' + esc(o[0]) + '" aria-checked="' + (i === at) +
-          '" tabindex="' + (i === Math.max(0, at) ? 0 : -1) + '">' + esc(o[1]) + '</button>';
-      }).join('') + '</div>';
-  }
-
-  function setSeg(el, value) {
-    var buttons = Array.prototype.slice.call(el.querySelectorAll('.aio-seg-b'));
-    var at = buttons.map(function (b) { return b.getAttribute('data-v'); }).indexOf(value);
-    if (at < 0) el.setAttribute('data-none', '');
-    else { el.removeAttribute('data-none'); el.style.setProperty('--i', at); }
-    buttons.forEach(function (b, i) {
-      b.setAttribute('aria-checked', String(i === at));
-      b.setAttribute('tabindex', i === Math.max(0, at) ? '0' : '-1');
-    });
-  }
-
-  function wireSeg(el, changed) {
-    el.addEventListener('click', function (e) {
-      var b = e.target.closest('.aio-seg-b');
-      if (!b) return;
-      setSeg(el, b.getAttribute('data-v'));
-      changed(b.getAttribute('data-v'));
-    });
-    el.addEventListener('keydown', function (e) {
-      var by = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
-      if (!by) return;
-      e.preventDefault();
-      var buttons = Array.prototype.slice.call(el.querySelectorAll('.aio-seg-b'));
-      var next = buttons[(buttons.indexOf(document.activeElement) + by + buttons.length) % buttons.length];
-      next.focus();
-      next.click();
-    });
-  }
-
-  function foldHtml(inner, open, attrs) {
-    return '<div class="setg-fold' + (open ? '' : ' is-shut') + '"' + (attrs ? ' ' + attrs : '') +
-      '><div class="setg-fold-inner">' + inner + '</div></div>';
-  }
-
-  function fold(el, open, now) {
-    if (el.classList.contains('is-shut') === !open) return;
-    if (now || still()) { el.classList.toggle('is-shut', !open); return; }
-    el.classList.add('is-moving');
-    void el.offsetHeight;
-    el.classList.toggle('is-shut', !open);
-    clearTimeout(el.foldTimer);
-    el.foldTimer = setTimeout(function () { el.classList.remove('is-moving'); }, LEAVE_MS);
-  }
-
-  /* Folds a row or card away and takes it out; the Promise settles once it is gone. */
-  function leave(node) {
-    return new Promise(function (done) {
-      if (still()) { node.remove(); done(); return; }
-      node.style.height = node.offsetHeight + 'px';
-      node.classList.add('stx-leaving');
-      void node.offsetHeight;
-      node.style.height = 0;
-      setTimeout(function () { node.remove(); done(); }, LEAVE_MS);
-    });
-  }
 
   /* ── The draft ── */
 
@@ -309,7 +184,7 @@
   /* ── The entry in the list of sections ── */
 
   function nav() {
-    var sub = root && root.querySelector('.stx-link[data-sec="files"] .stx-link__sub');
+    var sub = document.querySelector('.setg-pg .stx-link[data-sec="files"] .stx-link__sub');
     if (!sub || !F.data) return;
     var lost = F.data.roots.filter(function (r) { return r.exists === false && r.libraries.length; })[0];
     var doubts = F.data.doubts.episodes;
@@ -321,162 +196,7 @@
     sub.classList.toggle('is-warn', !lost && !!doubts);
   }
 
-  /* ── The views ── */
-
-  function register(name, view) { views[name] = view; }
-
-  /* The views a path stands for, the home view first; null where it names one there is not. */
-  function chainOf(path) {
-    var parts = String(path).split('/').slice(2);
-    var at = BASE;
-    var chain = [{ name: 'home', arg: null, path: BASE }];
-    for (var i = 0; i < parts.length; i++) {
-      var m = /^(library|rules)-(.+)$/.exec(parts[i]);
-      at += '/' + parts[i];
-      chain.push({ name: m ? m[1] : parts[i], arg: m ? m[2] : null, path: at });
-    }
-    return chain.every(function (v) { return views[v.name]; }) ? chain : null;
-  }
-
-  function title(path) {
-    var chain = chainOf(path);
-    var v = chain && chain[chain.length - 1];
-    if (!v || v.name === 'home' || !F.data) return 'Quality & Files';
-    return views[v.name].title(v);
-  }
-
-  function head(v, sub) {
-    var above = v.path === BASE ? '' : v.path.split('/').slice(0, -1).join('/');
-    return '<div class="setg-block-hd">' +
-      (above ? '<button type="button" class="stx-up" data-files-up>' + ico('i-chevron-left') + '<span>' + esc(title(above)) + '</span></button>' : '') +
-      '<h2 tabindex="-1">' + esc(title(v.path)) + '</h2>' + (sub ? '<span class="sub">' + sub + '</span>' : '') + '</div>';
-  }
-
-  function waiting(v) {
-    if (failed) {
-      return head(v) + '<div class="setg-card"><div class="tv-empty"><b>These didn’t load.</b>' +
-        '<button type="button" class="setg-retry" data-files-retry>Try again</button></div></div>';
-    }
-    return head(v) + '<div class="yo-group" aria-busy="true">' + [90, 130, 110].map(function (width) {
-      return '<div class="yo-row stx-skel"><span class="skel yo-row__ico"></span><span class="yo-row__label">' +
-        '<span class="skel skel--line" style="width:' + width + 'px"></span>' +
-        '<span class="skel skel--line" style="width:' + (width + 60) + 'px"></span></span></div>';
-    }).join('') + '</div><span class="sr-only" role="status">Loading</span>';
-  }
-
-  function render(v, why, ids) {
-    var view = views[v.name];
-    if (!F.data) {
-      v.body.innerHTML = waiting(v);
-      v.drawn = false;
-      return;
-    }
-    if (view.exists && !view.exists(v)) {
-      // After the step under way: the pane takes one at a time.
-      setTimeout(function () { if (showing && stack.indexOf(v) !== -1) MM.you.go(BASE, { replace: true }); }, 0);
-      return;
-    }
-    v.body.closest('.stx-sec').setAttribute('aria-label', title(v.path));
-    if (!v.drawn) {
-      v.drawn = true;
-      view.draw(v);
-      if (view.shown) window.requestAnimationFrame(function () { view.shown(v); });
-    } else if (view.redraw) {
-      view.redraw(v, why, ids);
-    } else {
-      var at = v.el.scrollTop;
-      view.draw(v);
-      v.el.scrollTop = at;
-    }
-  }
-
-  function renderAll(why, ids) {
-    stack.forEach(function (v) { render(v, why, ids); });
-    if (showing && MM.you) MM.you.retitle();
-  }
-
-  function push(spec, animate) {
-    var v = { name: spec.name, arg: spec.arg, path: spec.path, state: states[spec.path] || {} };
-    delete states[spec.path];
-    if (!stack.length) {
-      v.el = root.querySelector('.stx__body');
-      v.body = root.querySelector('.stx-sec[data-sec="files"] [data-files]');
-    } else {
-      var panel = document.createElement('div');
-      panel.className = 'stx__body stx__body--view' + (animate ? ' is-ahead' : '');
-      panel.innerHTML = '<section class="stx-sec is-on"><div data-files></div></section>';
-      root.insertBefore(panel, stack[stack.length - 1].el.nextSibling);
-      v.el = panel;
-      v.body = panel.querySelector('[data-files]');
-    }
-    stack.push(v);
-    render(v);
-    if (animate && stack.length > 1) {
-      void v.el.offsetWidth;
-      v.el.classList.remove('is-ahead');
-    }
-  }
-
-  function pop(animate) {
-    var v = stack.pop();
-    if (views[v.name].gone && v.drawn) views[v.name].gone(v);
-    v.el.inert = true;
-    if (!animate || still()) { v.el.remove(); return; }
-    v.el.classList.add('is-ahead');
-    setTimeout(function () { v.el.remove(); }, LEAVE_MS);
-  }
-
-  function sync(chain, animate) {
-    var had = stack.length;
-    var kept = 0;
-    while (kept < stack.length && kept < chain.length && stack[kept].path === chain[kept].path) kept++;
-    while (stack.length > Math.max(kept, 1)) pop(animate);
-    var back = animate && had > stack.length && chain.length === stack.length;
-    chain.slice(stack.length).forEach(function (spec) { push(spec, animate); });
-    var top = stack[stack.length - 1];
-    if (back) render(top, 'back');
-    stack.forEach(function (v) {
-      v.el.classList.toggle('is-under', v !== top);
-      // The section list keeps the home view's panel inert while another section shows.
-      if (showing) v.el.inert = v !== top;
-    });
-    // On a wide screen the pane's title says Settings, so the focus goes to the view's own.
-    var heading = animate && wide() && stack.length > had && top.el.querySelector('h2');
-    if (heading) heading.focus({ preventScroll: true });
-  }
-
-  function open(path, state) {
-    states[path] = state;
-    MM.you.go(path);
-  }
-
   /* ── The save bar ── */
-
-  function part(sel) { return bar.querySelector(sel); }
-
-  function button(label, busy) {
-    var b = part('[data-save]');
-    b.textContent = label;
-    if (busy) b.insertAdjacentHTML('afterbegin', '<span class="btn-spinner"></span>');
-    b.disabled = !!busy;
-    part('[data-discard]').hidden = !!busy;
-  }
-
-  function say(message, note) {
-    part('.sb-msg').textContent = message;
-    part('.stx-save__note').textContent = note;
-  }
-
-  function tellPage() {
-    if (MM.settings.savebar && MM.settings.savebar.tellPage) MM.settings.savebar.tellPage();
-  }
-
-  function hideBar() {
-    if (!bar.classList.contains('on')) return;
-    bar.classList.remove('on', 'is-error');
-    bar.classList.add('is-leaving');
-    hideTimer = setTimeout(function () { bar.classList.remove('is-leaving', 'is-saved'); }, still() ? 0 : 210);
-  }
 
   function changedNames(diff) {
     var profiles = diff.profiles.map(function (p) { return p.key; });
@@ -497,30 +217,19 @@
 
   /* The bar as the draft has it now. */
   function changed() {
-    if (!bar || saving || !F.saved) return;
+    if (!ready || saving || !F.saved) return;
     var diff = changes(F.saved, F.draft);
-    if (diff.profiles.length || diff.libraries.length) {
-      clearTimeout(hideTimer);
-      bar.classList.remove('is-leaving', 'is-saved', 'is-error');
-      bar.classList.add('on');
-      var names = changedNames(diff);
-      var setup = isSetup(diff);
-      say(setup ? 'Ready to set up' : 'Unsaved changes',
-        names.length > 2 ? names[0] + ' and ' + (names.length - 1) + ' more' : join(names));
-      button(setup ? 'Set Up' : 'Save Settings');
-    } else if (!bar.classList.contains('is-saved')) {
-      hideBar();
-    }
-    tellPage();
+    if (!diff.profiles.length && !diff.libraries.length) { bar.clear(); return; }
+    var names = changedNames(diff);
+    var setup = isSetup(diff);
+    bar.unsaved(setup ? 'Ready to set up' : 'Unsaved changes',
+      names.length > 2 ? names[0] + ' and ' + (names.length - 1) + ' more' : F.join(names),
+      setup ? 'Set Up' : 'Save Settings');
   }
 
   function fail(message, label, at) {
-    bar.classList.add('is-error', 'on');
-    say('Not saved', message);
-    button(label || 'Try Again');
-    var v = stack[stack.length - 1];
-    if (at && v && v.drawn && views[v.name].refused) views[v.name].refused(v, at, message);
-    tellPage();
+    bar.failed(message, label);
+    frame.refused(at, message);
   }
 
   function howLong(seconds) {
@@ -529,17 +238,8 @@
 
   function countDown(seconds, done) {
     if (seconds <= 0) { saving = false; done(); return; }
-    say('A lot of changes at once', 'Saving in ' + seconds + ' s');
+    bar.say('A lot of changes at once', 'Saving in ' + seconds + ' s');
     setTimeout(function () { countDown(seconds - 1, done); }, 1000);
-  }
-
-  // A save leaves nothing in the bar to press: a keyboard's focus goes back where it was working.
-  function giveFocusBack() {
-    var active = document.activeElement;
-    if (active && active !== document.body && !bar.contains(active)) return;
-    var top = stack[stack.length - 1];
-    var to = lastIn && document.body.contains(lastIn) ? lastIn : top && top.el.querySelector('h2');
-    if (to) to.focus({ preventScroll: true });
   }
 
   function save(fromKeyboard) {
@@ -551,36 +251,25 @@
     if (!F.saved) return Promise.resolve(false);
     for (var i = 0; i < F.checks.length; i++) {
       var no = F.checks[i]();
-      if (no) { fail(no.message, part('[data-save]').textContent, no.at); return Promise.resolve(false); }
+      if (no) { fail(no.message, bar.label(), no.at); return Promise.resolve(false); }
     }
     var sent = clone(F.draft);
     var body = changes(F.saved, sent);
     if (!body.profiles.length && !body.libraries.length) { changed(); return Promise.resolve(true); }
     var setup = isSetup(body);
     saving = true;
-    clearTimeout(hideTimer);
-    bar.classList.remove('is-leaving', 'is-saved', 'is-error');
-    bar.classList.add('on');
-    say(setup ? 'Ready to set up' : 'Unsaved changes', part('.stx-save__note').textContent);
-    button('Saving…', true);
-    tellPage();
+    bar.saving(setup ? 'Ready to set up' : 'Unsaved changes');
     return MM.reauth.run(function () { return MM.api.post(API, body); }, { title: 'Confirm it’s you' }).then(function (answer) {
       var ids = idsOf(sent, answer);
       F.draft = rebase(sent, F.draft, picked(answer), ids);
       F.data = answer;
       F.saved = picked(answer);
       saving = false;
-      // Before the views redraw: one that calls changed() must not take the bar away.
-      bar.classList.add('is-saved');
-      renderAll('saved', ids);
+      bar.stored();
+      frame.renderAll('saved', ids);
       nav();
       if (isDirty()) { changed(); return true; }
-      say('Saved', answer.trial ? 'Nothing is downloaded on trial.' : 'Counts from the next search.');
-      button('Saved ✓');
-      part('[data-save]').disabled = true;
-      part('[data-discard]').hidden = true;
-      if (fromKeyboard) giveFocusBack();
-      hideTimer = setTimeout(function () { hideBar(); tellPage(); }, SAVED_MS);
+      bar.saved('Saved', answer.trial ? 'Nothing is downloaded on trial.' : 'Counts from the next search.', fromKeyboard);
       return true;
     }).catch(function (err) {
       var wait = err && err.status === 429 && err.data && err.data.retry_after;
@@ -601,7 +290,7 @@
   function discard() {
     if (saving || !F.saved) return;
     F.draft = clone(F.saved);
-    renderAll('discard');
+    frame.renderAll('discard');
     changed();
   }
 
@@ -612,8 +301,8 @@
     if (loading) return loading;
     // A save's answer is a read too, but not of Plex's libraries.
     if (saving) return underWay.then(load);
-    failed = false;
-    if (!F.data) renderAll();
+    frame.lost = false;
+    if (!F.data) frame.renderAll();
     loading = Promise.all([
       MM.api.get(API),
       MM.api.get('/api/engine/libraries').catch(function () { return { libraries: [], plex_available: false }; })
@@ -624,143 +313,34 @@
       F.saved = next;
       F.data = got[0];
       F.plex = got[1];
-      renderAll('data');
+      frame.renderAll('data');
       nav();
       changed();
     }, function () {
       loading = null;
-      failed = true;
+      frame.lost = true;
       // What was read before stays on show.
-      if (!F.data) renderAll();
+      if (!F.data) frame.renderAll();
     });
     return loading;
   }
 
-  /* ── Sending late ── */
-
-  function request(method, url, body, keepalive) {
-    if (!keepalive) {
-      return method === 'DELETE' ? MM.api.delete(url) : MM.api[method.toLowerCase()](url, body);
-    }
-    return window.fetch(url, {
-      method: method,
-      credentials: 'same-origin',
-      headers: body ? { 'Content-Type': 'application/json' } : {},
-      body: body || undefined,
-      keepalive: true
-    }).then(function (res) {
-      return res.json().catch(function () { return {}; }).then(function (data) {
-        if (res.ok && data.ok !== false) return data;
-        throw new MM.api.APIError(data.error, data.message, res.status, null, data);
-      });
-    });
-  }
-
-  /* Says *message* with Undo, and sends once the toast goes, or at once when the pane or the page
-     does. Resolves with the answer, or with null where it was undone (*undo* has run by then). */
-  function later(message, what, undo) {
-    var body = what.body === undefined ? null : JSON.stringify(what.body);
-    return new Promise(function (resolve, reject) {
-      var item = { toast: null, send: null };
-      var done = false;
-      function settle() {
-        done = true;
-        pending.splice(pending.indexOf(item), 1);
-      }
-      item.send = function (keepalive) {
-        if (done) return;
-        settle();
-        request(what.method, what.url, body, keepalive).then(resolve, reject);
-      };
-      pending.push(item);
-      if (body && body.length > KEEPALIVE_MAX) {
-        window.UIFeedback.success(message);
-        item.send(false);
-        return;
-      }
-      item.toast = window.UIFeedback.toast(message, {
-        variant: 'success',
-        action: { label: 'Undo', onClick: function () { if (done) return; settle(); undo(); resolve(null); } }
-      });
-      // The toast says nothing when it goes, and it goes later than its time while it is pointed at.
-      var watch = new window.MutationObserver(function () {
-        if (!item.toast.classList.contains('is-leaving')) return;
-        watch.disconnect();
-        item.send(false);
-      });
-      watch.observe(item.toast, { attributes: true, attributeFilter: ['class'] });
-    });
-  }
-
-  function flush() {
-    pending.slice().forEach(function (item) {
-      item.send(true);
-      if (item.toast) window.UIFeedback.dismiss(item.toast);
-    });
-  }
-
   /* ── The pane ── */
 
-  function onShown(e) {
-    var d = e.detail || {};
-    if (d.group !== 'settings') return;
-    var on = d.view === BASE || d.view.indexOf(BASE + '/') === 0;
-    var was = showing;
-    showing = on;
-    if (MM.settings.savebar && MM.settings.savebar.standAside) MM.settings.savebar.standAside(on);
-    bar.hidden = !on;
-    if (on) {
-      var chain = chainOf(d.view);
-      if (chain) sync(chain, was);
-      else setTimeout(function () { MM.you.go(BASE, { replace: true }); }, 0);
-      if (!was) load();
-    } else if (stack.length) {
-      sync([stack[0]], false);
-    }
-    tellPage();
-  }
-
+  // What waits for its toast to go is sent as the pane does.
   function onHidden(e) {
-    if (!e.detail || e.detail.group !== 'settings') return;
-    showing = false;
-    flush();
-    tellPage();
+    if (e.detail && e.detail.group === 'settings') MM.later.flush();
   }
 
   function init() {
-    root = document.querySelector('.setg-pg[data-stx]');
-    bar = document.getElementById('setg-files-bar');
-    if (!root || !bar) return;
-    root.addEventListener('click', function (e) {
-      if (e.target.closest('[data-files-up]')) MM.you.up();
-      else if (e.target.closest('[data-files-retry]')) load();
-    });
-    root.addEventListener('focusin', function (e) {
-      if (e.target.closest('[data-files]')) lastIn = e.target;
-    });
-    part('[data-save]').addEventListener('click', function (e) { save(e.detail === 0); });
-    part('[data-discard]').addEventListener('click', function () {
-      // Safari gives a pressed button no focus, and the dialog hands the focus back to what had it.
-      part('[data-discard]').focus({ preventScroll: true });
-      window.UIFeedback.confirm({
-        title: 'Discard unsaved changes?',
-        body: 'Quality & Files goes back to how it was last saved.',
-        confirmLabel: 'Discard',
-        confirmVariant: 'danger'
-      }).then(function (yes) { if (yes) discard(); });
-    });
-    document.addEventListener('mm:you-shown', onShown);
+    ready = frame.init();
+    if (!ready) return;
+    bar.wire(save, discard);
     document.addEventListener('mm:you-hidden', onHidden);
-    window.addEventListener('pagehide', flush);
   }
 
   Object.assign(F, {
     init: init,
-    register: register,
-    open: open,
-    up: function () { MM.you.up(); },
-    title: title,
-    head: head,
     changed: changed,
     isDirty: isDirty,
     discard: discard,
@@ -771,20 +351,6 @@
     library: function (id) { return libraryIn(F.draft.libraries, id); },
     libraryName: libraryName,
     nav: nav,
-    later: later,
-    esc: esc,
-    ico: ico,
-    plural: plural,
-    join: join,
-    row: row,
-    tog: tog,
-    setTog: setTog,
-    wireTog: wireTog,
-    seg: seg,
-    setSeg: setSeg,
-    wireSeg: wireSeg,
-    foldHtml: foldHtml,
-    fold: fold,
-    leave: leave
+    later: function (message, what, undo) { return MM.later(message, what, undo); }
   });
 })();
