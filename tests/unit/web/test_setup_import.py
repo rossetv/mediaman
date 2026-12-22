@@ -1350,3 +1350,30 @@ def test_a_move_of_one_app_that_ends_after_setup_finished_leaves_the_reading_owe
 
     _until(move, "done")
     assert _setting(conn, "setup_source") == "plex_pending"
+
+
+def test_finishing_with_a_plex_that_does_not_answer_holds_nobody_up_and_leaves_the_reading_owed(
+    app, client_for, conn, monkeypatch
+):
+    asked, release = threading.Event(), threading.Event()
+
+    def silent(_conn, _key):
+        asked.set()
+        release.wait(10)
+        raise ConnectionError("http://192.168.1.20:32400?X-Plex-Token=secret timed out")
+
+    monkeypatch.setattr(setup_import, "build_plex_from_db", silent)
+    client = client_for()
+
+    job = _job(_finish(app, client))
+    assert asked.wait(5)
+    # Plex is still silent: both answer, and only the one reading is there.
+    assert setup_import._jobs_lock.acquire(timeout=1)
+    setup_import._jobs_lock.release()
+    assert client.get(f"/api/setup/import/{job.id}").json()["state"] == "running"
+    assert _finish(app, client) == job.id
+    release.set()
+
+    assert _until(job, "failed").error["code"] == "unreachable"
+    assert "secret" not in client.get(f"/api/setup/import/{job.id}").text
+    assert _setting(conn, "setup_source") == "plex_pending"

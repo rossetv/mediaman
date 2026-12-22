@@ -417,7 +417,12 @@ def _run_plex(
     try:
         conn = open_thread_connection(db_path)
         try:
-            plex = build_plex_from_db(conn, secret_key)
+            try:
+                plex = build_plex_from_db(conn, secret_key)
+            except Exception as exc:  # rationale: Plex's client raises many types, on connecting.
+                logger.warning("setup_import.plex_unreadable error=%s", type(exc).__name__)
+                _fail(job, _PLEX_UNREADABLE)
+                return
             if plex is None:
                 _fail(job, _NO_PLEX)
                 return
@@ -482,26 +487,34 @@ def _start(work: Any, *args: Any) -> None:
     threading.Thread(target=work, args=args, name="setup-import", daemon=True).start()
 
 
+def _let_waiting_moves_go() -> None:
+    for job in _jobs.values():
+        if job.kind == "arr" and job.state in ("running", "ready"):
+            job.ask_to_stop()
+
+
+def let_waiting_moves_go() -> None:
+    """Stop every move still being checked, or waiting to be applied, and let its keys go:
+    nothing of it was written."""
+    with _jobs_lock:
+        _let_waiting_moves_go()
+
+
 def start_reading(app: FastAPI, admin: str, session: str | None, ip: str) -> str | None:
     """Read the chosen Plex libraries into the engine as setup finishes: the job's id, for the
     page of *session* (the session token) to poll, or None where no reading starts now.
 
-    A move still being checked, or waiting to be applied, is stopped and its keys let go: nothing
-    of it was written. ``setup_source`` is ``plex_pending`` before the reading starts, so one a
-    restart or a missing TMDB token cuts short is known to be owed. A move being applied goes on
-    and no reading starts beside it. The caller has checked that *admin* may do this, and calls
-    it with no write open on the thread's connection.
+    Waiting moves are let go. ``setup_source`` is ``plex_pending`` before the reading starts, so
+    one that a restart, a Plex that is off or a missing TMDB token cuts short is known to be
+    owed. A move being applied goes on and no reading starts beside it. Plex is only asked in
+    the job, never here, as it may take long not to answer. The caller has checked that *admin*
+    may do this, and calls it with no write open on the thread's connection.
     """
-    conn = get_db()
     secret_key = app.state.config.secret_key
     key = _session(session)
     with _jobs_lock:
-        for held in _jobs.values():
-            if held.kind == "arr" and held.state in ("running", "ready"):
-                held.ask_to_stop()
-        _mark(conn, secret_key, PENDING)
-        if build_plex_from_db(conn, secret_key) is None:
-            return None
+        _let_waiting_moves_go()
+        _mark(get_db(), secret_key, PENDING)
         running = _jobs.get(key)
         if running is not None and running.kind == "plex" and running.state == "running":
             return running.id
@@ -663,7 +676,7 @@ def _saved_arrs(
     from mediaman.domain.engine.migrate.service import ArrTarget
 
     found: list[ArrTarget | None] = [None, None]
-    for app in arr_move._saved_apps(conn):
+    for app in arr_move.saved_apps(conn):
         url = get_string_setting(conn, f"{app}_url").strip()
         key = get_string_setting(conn, f"{app}_api_key", secret_key=secret_key).strip()
         if not key:

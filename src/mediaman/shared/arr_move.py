@@ -38,7 +38,7 @@ MOVE_IN_FIRST = (
 _TITLES = {"sonarr": "series", "radarr": "movie"}
 
 
-def _saved_apps(conn: sqlite3.Connection) -> list[str]:
+def saved_apps(conn: sqlite3.Connection) -> list[str]:
     """The apps with both an address and an API key saved.
 
     Reads the raw rows without decrypting, so a key that cannot be read still counts as set.
@@ -51,9 +51,12 @@ def _saved_apps(conn: sqlite3.Connection) -> list[str]:
     return [app for app in _TITLES if {f"{app}_url", f"{app}_api_key"} <= keys]
 
 
+_saved_apps = saved_apps
+
+
 def arr_is_configured(conn: sqlite3.Connection) -> bool:
     """Whether Radarr or Sonarr is set up."""
-    return bool(_saved_apps(conn))
+    return bool(saved_apps(conn))
 
 
 def has_titles_from(conn: sqlite3.Connection, app: str) -> bool:
@@ -98,4 +101,4 @@ def _moved_in(conn: sqlite3.Connection, app: str) -> bool:
 
 def library_still_in_arr(conn: sqlite3.Connection) -> bool:
     """Whether an app still set up has a library that was never brought in."""
-    return not all(_moved_in(conn, app) for app in _saved_apps(conn))
+    return not all(_moved_in(conn, app) for app in saved_apps(conn))
