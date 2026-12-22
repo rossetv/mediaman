@@ -459,6 +459,7 @@ def _file(folder: str, row: sqlite3.Row, episodes: tuple[EpisodeRef, ...]) -> Me
         quality=row["quality_name"] or "",
         imported_at=_when(row["added_at"]),
         episodes=episodes,
+        release_name=row["release_title"] or "",
     )
 
 

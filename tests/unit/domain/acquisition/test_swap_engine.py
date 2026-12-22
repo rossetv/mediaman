@@ -3,13 +3,14 @@ the old file stays until the engine has put the new one in, and nothing asks Rad
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, date, datetime
 
 import pytest
 
 from mediaman.domain import arr_or_engine
 from mediaman.domain.acquisition import swap
-from mediaman.domain.engine.api import EpisodeRef, Release, TitleKey
+from mediaman.domain.engine.api import EpisodeRef, EventKind, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.migrate.rekey import REKEYED_KEY
 from tests.unit.domain.acquisition.test_swap import FakePlex
@@ -101,7 +102,9 @@ def switch_on(monkeypatch, conn, engine, *, ready: bool = True) -> None:
         conn.commit()
 
 
-def press(conn, key="401", *, arr_id, episode_id=None, media_id=None, service="radarr"):
+def press(
+    conn, key="401", *, arr_id, episode_id=None, media_id=None, service="radarr", dolby_vision=True
+):
     swap.press(
         conn,
         swap.Pressed(
@@ -114,7 +117,7 @@ def press(conn, key="401", *, arr_id, episode_id=None, media_id=None, service="r
             arr_id=arr_id,
             episode_id=episode_id,
             height=2160,
-            dolby_vision=True,
+            dolby_vision=dolby_vision,
         ),
     )
 
@@ -228,3 +231,119 @@ def test_in_shadow_the_swap_still_goes_through_radarr(monkeypatch, conn):
 
     after = swap.load(conn, "401")
     assert after.step == "not_in_arr" and "Radarr isn’t set up" in after.reason
+
+
+class _Seen:
+    """The fake engine as the swap sees it, with what the test changes of its answers: its
+    failures said to be retried (the fake fetches nothing in a replacement's place), its files
+    without the release they came from, and the cursors the swap read events from."""
+
+    def __init__(self, fake: FakeEngine, *, retrying=False, release_names=True) -> None:
+        self._fake = fake
+        self._retrying = retrying
+        self._release_names = release_names
+        self.afters: list[int] = []
+
+    def __getattr__(self, name):
+        return getattr(self._fake, name)
+
+    def events(self, after=0, **kwargs):
+        self.afters.append(after)
+        found = self._fake.events(after, **kwargs)
+        if not self._retrying:
+            return found
+        return tuple(replace(e, retrying=e.kind is EventKind.FAILED) for e in found)
+
+    def files_of(self, key, season=None):
+        found = self._fake.files_of(key, season)
+        return found if self._release_names else tuple(replace(f, release_name="") for f in found)
+
+
+def plain_film_engine() -> FakeEngine:
+    """The engine tracking the film with a file from a release that plays everywhere."""
+    fake = FakeEngine(now=NOW)
+    fake.know_movie(603, "Film", year=2020)
+    fake.add_title(FILM)
+    fake.offer(release(FILM, "Film.2020.2160p.HDR10-GRP"))
+    fake.run_searches()
+    fake.finish(fake.queue()[0].ref)
+    return fake
+
+
+@pytest.mark.parametrize("release_names", [True, False], ids=["release kept", "file name only"])
+def test_the_release_the_file_came_from_is_not_grabbed_again_under_another_spelling(
+    monkeypatch, conn, plex, release_names
+):
+    fake = plain_film_engine()
+    twin = replace(release(FILM, "film 2020 2160p hdr10 grp"), guid="elsewhere")
+    fake.offer(twin)
+    fake.offer(release(FILM, "Film.2020.2160p.WEB-OTHER"))
+    switch_on(monkeypatch, conn, _Seen(fake, release_names=release_names))
+    plex.files["401"] = lambda: file_of(fake, FILM)
+    press(conn, arr_id=fake.ids_of(FILM).title, dolby_vision=False)
+
+    swap.run(conn, "secret", "401", follow=False)
+
+    assert swap.load(conn, "401").release == "Film.2020.2160p.WEB-OTHER"
+
+
+def _failed_then(fake: FakeEngine, then: Release):
+    """Fail the swap's download, the engine fetching *then* in its place as a replacement."""
+
+    def sleep(seconds):
+        coming = next(q for q in fake.queue() if q.release_name)
+        fake.fail(coming.ref, "broken")
+        fake.grab(then, replace_existing=True)
+
+    return sleep
+
+
+def test_a_failed_download_the_engine_retries_is_followed_to_the_engines_replacement(
+    monkeypatch, conn, plex
+):
+    fake = film_engine()
+    seen = _Seen(fake, retrying=True)
+    switch_on(monkeypatch, conn, seen)
+    plex.files["401"] = lambda: file_of(fake, FILM)
+    press(conn, arr_id=fake.ids_of(FILM).title)
+    then = release(FILM, "Film.2020.2160p.WEB-NEXT")
+    fake.offer(then)
+    sleeps = iter([_failed_then(fake, then), lambda s: fake.finish(fake.queue()[0].ref)])
+    monkeypatch.setattr(swap, "_sleep", lambda s: next(sleeps)(s))
+
+    swap.run(conn, "secret", "401")
+
+    done = swap.load(conn, "401")
+    assert (done.step, done.done_count) == ("done", 1)
+    assert file_of(fake, FILM).endswith("Film.2020.2160p.WEB-NEXT.mkv")
+    # Read on from the last event seen, never everything since the grab again.
+    assert seen.afters[0] == 0 and seen.afters[-1] > 0
+
+
+@pytest.mark.parametrize(
+    "then",
+    [
+        # Named so, though the engine did not judge it Dolby Vision.
+        release(FILM, "Film.2020.2160p.DV.WEB"),
+        release(FILM, "Film.2020.720p.WEB", quality="WEBDL-720p"),
+    ],
+    ids=["dolby vision", "too low"],
+)
+def test_an_engine_retry_the_swap_would_not_take_is_stopped_and_the_swap_picks_its_own(
+    monkeypatch, conn, plex, then
+):
+    fake = film_engine()
+    switch_on(monkeypatch, conn, _Seen(fake, retrying=True))
+    plex.files["401"] = lambda: file_of(fake, FILM)
+    press(conn, arr_id=fake.ids_of(FILM).title)
+    fake.offer(then)
+    fake.offer(release(FILM, "Film.2020.2160p.WEB-LAST"))
+    sleeps = iter([_failed_then(fake, then), lambda s: fake.finish(fake.queue()[0].ref)])
+    monkeypatch.setattr(swap, "_sleep", lambda s: next(sleeps)(s))
+
+    swap.run(conn, "secret", "401")
+
+    done = swap.load(conn, "401")
+    assert (done.step, done.done_count) == ("done", 1)
+    assert file_of(fake, FILM).endswith("Film.2020.2160p.WEB-LAST.mkv")
+    assert [e.release_name for e in fake.events(kinds=(EventKind.CANCELLED,))] == [then.name]

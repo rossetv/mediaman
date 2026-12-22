@@ -24,6 +24,7 @@ import hashlib
 import logging
 import os
 import posixpath
+import re
 import shutil
 import sqlite3
 import threading
@@ -55,11 +56,14 @@ from mediaman.domain.engine.api import (
     EngineError,
     EngineUnavailable,
     EpisodeRef,
+    Event,
     EventKind,
     Evicted,
     GrabRefused,
     Kind,
+    MediaFile,
     QueueStatus,
+    Release,
     ReleaseGone,
     TitleIds,
     TitleKey,
@@ -1464,6 +1468,7 @@ NOT_READY = (
 _NO_SEARCH = "mediaman couldn’t search for a copy just now."
 _STOPPED = "The download was stopped."
 _ENDS = (EventKind.IMPORTED, EventKind.FAILED, EventKind.CANCELLED)
+_NOT_ALNUM = re.compile(r"[^a-z0-9]+")
 
 
 def engine_ready(conn: sqlite3.Connection) -> bool:
@@ -1537,6 +1542,16 @@ def _episode(swap: Swap, ids: TitleIds) -> EpisodeRef | None:
     return next((e for e, row_id in ids.episodes.items() if row_id == swap.episode_id), None)
 
 
+def _release_of(file: MediaFile) -> str:
+    """The release the file came from, or its name where that is not known."""
+    return file.release_name or posixpath.splitext(posixpath.basename(file.path))[0]
+
+
+def _same_release(a: str, b: str) -> bool:
+    """Whether two names are one release, spelt with other case or separators."""
+    return _NOT_ALNUM.sub("", a.lower()) == _NOT_ALNUM.sub("", b.lower())
+
+
 def _engine_file(
     engine: Engine, key: TitleKey, ids: TitleIds, episode: EpisodeRef | None, plays: _File | None
 ) -> _File | None:
@@ -1551,7 +1566,7 @@ def _engine_file(
     if file is None:
         return None
     held = tuple(ids.episodes[e] for e in file.episodes if e in ids.episodes)
-    return _File(ids.files[file.path], file.path, None, held, file.size_bytes)
+    return _File(ids.files[file.path], file.path, _release_of(file), held, file.size_bytes)
 
 
 def _cancel(conn: sqlite3.Connection, engine: Engine, swap: Swap) -> None:
@@ -1635,10 +1650,13 @@ def _look_engine(
         logger.warning("swap: the download engine could not search", exc_info=True)
         return _retry(conn, swap, _NO_SEARCH)
     # Of a show, only a release of just the file's episodes: any other would replace other files.
+    # Never the release of the file there now, which would bring the same copy back.
+    there = file.scene_name if file else None
     left = [
         r
         for r in found
         if _mark(r.guid) not in swap.grabbed
+        and not (there and _same_release(r.name, there))
         and (key.kind == "movie" or (not r.season_pack and frozenset(r.episodes) == covers))
     ]
     chosen = engine_in_place_of(left, swap.height, refuse_dolby_vision=swap.dolby_vision)
@@ -1672,15 +1690,85 @@ def _look_engine(
     return _save(conn, swap, step="waiting", reason=_SAYS["waiting"])
 
 
+def _old_release(engine: Engine, key: TitleKey, ids: TitleIds, swap: Swap) -> str | None:
+    """The release of the file the swap replaces; None where it is not the engine's."""
+    episode = _episode(swap, ids)
+    return next(
+        (
+            _release_of(f)
+            for f in engine.files_of(key, episode.season if episode else None)
+            if swap.old_file_id is not None and ids.files.get(f.path) == swap.old_file_id
+        ),
+        None,
+    )
+
+
+def _engine_retry(
+    conn: sqlite3.Connection,
+    engine: Engine,
+    swap: Swap,
+    key: TitleKey,
+    ids: TitleIds,
+    failed: Event,
+) -> Swap | None:
+    """The engine's own download in the place of the swap's failed one, followed as the swap's
+    where the swap would have taken its release; None where there is none. One it would not
+    have taken (the release of the file there, or one its height or Dolby Vision rule passes
+    over) is stopped, and the swap looks for its own."""
+    try:
+        item = next(
+            (
+                q
+                for q in engine.queue()
+                if q.key == key
+                and q.replaces_existing
+                and q.ref != failed.ref
+                and frozenset(q.episodes) == frozenset(failed.episodes)
+                and (q.added_at is None or q.added_at >= failed.at)
+            ),
+            None,
+        )
+        old = None if item is None else _old_release(engine, key, ids, swap)
+    except EngineError:
+        logger.warning("swap: the engine's retry could not be read", exc_info=True)
+        return None
+    if item is None:
+        return None
+    judged = Release(
+        key, "", 0, "", item.release_name, item.quality, item.size_bytes, 0, item.episodes
+    )
+    if not (old and _same_release(item.release_name, old)) and engine_in_place_of(
+        [judged], swap.height, refuse_dolby_vision=swap.dolby_vision
+    ):
+        return _save(
+            conn,
+            swap,
+            release=item.release_name,
+            download_id=item.ref,
+            grabbed_at=now_utc().isoformat(),
+        )
+    logger.info("swap: the engine's retry %s is not one to take; it is stopped", item.release_name)
+    _cancel(conn, engine, replace(swap, download_id=item.ref))
+    return _save(
+        conn, swap, step="looking", reason=_SAYS["looking"], release=None, download_id=None
+    )
+
+
 def _follow_engine(
-    conn: sqlite3.Connection, engine: Engine, swap: Swap, key: TitleKey, secret_key: str
+    conn: sqlite3.Connection,
+    engine: Engine,
+    swap: Swap,
+    key: TitleKey,
+    ids: TitleIds,
+    secret_key: str,
 ) -> Swap:
     """Follow the download until the engine has put the copy in, it fails or is stopped, or a
-    day has gone."""
+    day has gone. A failure the engine fetches another release for goes on with that one."""
     if not swap.download_id:
         return _save(conn, swap, step="looking", reason=_SAYS["looking"])
     grabbed = parse_iso_utc(swap.grabbed_at) if swap.grabbed_at else None
     since = grabbed - timedelta(minutes=1) if grabbed else None
+    after = 0
     until = now_utc() + _DOWNLOAD_FOR
     while True:
         if _deleted(conn, swap):
@@ -1689,15 +1777,23 @@ def _follow_engine(
         try:
             # The queue first: a download that leaves it meanwhile has its end in the events.
             item = next((q for q in engine.queue() if q.ref == swap.download_id), None)
-            end = next(
-                (e for e in engine.events(kinds=_ENDS, since=since) if e.ref == swap.download_id),
-                None,
-            )
+            found = engine.events(after, kinds=_ENDS, since=since)
         except EngineError:
             logger.warning("swap: the download could not be followed", exc_info=True)
         else:
+            end = next((e for e in found if e.ref == swap.download_id), None)
+            # Read on from there; past an end, only once it is dealt with, as a retry taken on
+            # may have ended in the same read.
+            after = end.seq if end is not None else (found[-1].seq if found else after)
             if end is not None and end.kind is EventKind.IMPORTED:
                 return _finish_engine(conn, engine, swap, key, secret_key)
+            if end is not None and end.kind is EventKind.FAILED and end.retrying:
+                taken = _engine_retry(conn, engine, swap, key, ids, end)
+                if taken is not None and taken.step == "looking":
+                    return taken
+                if taken is not None:
+                    swap = taken
+                    continue
             if end is not None or item is None:
                 said = _STOPPED if end is not None and end.kind is EventKind.CANCELLED else None
                 return _retry(conn, swap, said or _DOWNLOAD_FAILED, release=None, download_id=None)
@@ -1790,13 +1886,14 @@ def _run_engine(conn: sqlite3.Connection, secret_key: str, swap: Swap, *, follow
         # A copy coming is followed again; else another is looked for.
         again: Step = "downloading" if swap.download_id else "looking"
         swap = _save(conn, swap, step=again, reason=_SAYS[again])
-    for _ in range(len(UNDER_WAY)):
+    # Twice round: a retry of the engine's that is stopped sends the swap back to looking.
+    for _ in range(2 * len(UNDER_WAY)):
         if swap.step != "looking" and not follow:
             return
         if swap.step == "looking":
             after = _look_engine(conn, engine, swap, key, ids, secret_key)
         elif swap.step in ("downloading", "replacing"):
-            after = _follow_engine(conn, engine, swap, key, secret_key)
+            after = _follow_engine(conn, engine, swap, key, ids, secret_key)
         else:
             return
         if after.step == swap.step:

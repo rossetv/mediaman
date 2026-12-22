@@ -359,6 +359,9 @@ class MediaFile:
     imported_at: datetime
     #: Empty for a movie.
     episodes: tuple[EpisodeRef, ...] = ()
+    #: The release it was imported from; empty where that is not known, as of a file taken
+    #: over from before the engine.
+    release_name: str = ""
 
 
 @dataclass(frozen=True)

@@ -912,6 +912,7 @@ class FakeEngine:
                 release.quality,
                 self._now,
                 () if slot is None else (slot,),
+                release.name,
             )
             self._disk.add(new.path)
             tracked.files[slot] = new
