@@ -648,10 +648,8 @@
       ['check', 'visit'], true],
     nzbget_changed: ['Someone saved NZBGet’s settings just now',
       'mediaman left theirs as they are. Look at them in NZBGet, then try again.', ['again', 'visit']],
-    nzbget_unsure: ['Check NZBGet’s settings before you restart it',
-      'They may not have been saved properly, perhaps for want of disk space. Try again: mediaman puts them back first. ' +
-      'Or open its Settings and look them over, the news servers first. Do not restart NZBGet until they are right.',
-      ['again', 'visit'], false, 'bad'],
+    // The server's words: whether it can still put them back, only it knows.
+    nzbget_unsure: ['Check NZBGet’s settings before you restart it', '', ['again', 'visit'], false, 'bad'],
     nzbget_restart: ['Saved. NZBGet needs a restart',
       'Restart NZBGet when nothing is downloading, then check again.', ['check', 'visit']],
     nzbget_not_back: ['Saved, but NZBGet hasn’t come back',

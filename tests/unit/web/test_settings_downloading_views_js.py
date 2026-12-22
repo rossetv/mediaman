@@ -199,7 +199,9 @@ def test_each_other_refusal_offers_its_own_next_step(seen) -> None:
     assert refusals["nzbget_busy"]["acts"] == ["Try again"]
     assert refusals["nzbget_left_paused"]["acts"] == ["Resume", "Open NZBGet"]
     assert refusals["nzbget_unsure"]["acts"] == ["Try again", "Open NZBGet"]
-    assert "Do not restart NZBGet" in refusals["nzbget_unsure"]["own"]
+    # Only the server knows whether another try can put the settings back.
+    assert "Server words for it." in refusals["nzbget_unsure"]["own"]
+    assert "puts them back" not in refusals["nzbget_unsure"]["own"]
     # A reload may not help, so the steps by hand are there beside another try.
     assert refusals["nzbget_unloaded"]["acts"] == ["Try again", "Open NZBGet"]
     assert "by hand, as below" in refusals["nzbget_unloaded"]["own"]
