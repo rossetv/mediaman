@@ -35,7 +35,7 @@ def _item(conn, key, library, media_type, path):
 def _movie(title, tmdb, path):
     return {
         "title": title, "year": 2020, "tmdb_id": tmdb, "file_path": path,
-        "tracked_files": [{"path": path, "size": 1000}],
+        "tracked_files": [{"path": path, "size": 0}],
     }  # fmt: skip
 
 
@@ -44,7 +44,7 @@ def _season(show, key, number, tmdb, tvdb, path):
         "show_title": show, "show_rating_key": key, "season_number": number,
         "tmdb_id": tmdb, "tvdb_id": tvdb, "year": 2019,
         "episodes": [{"key": f"{key}e1", "number": 1, "path": path, "air_date": None}],
-        "tracked_files": [{"path": path, "size": 500}],
+        "tracked_files": [{"path": path, "size": 0}],
     }  # fmt: skip
 
 
@@ -64,7 +64,7 @@ class FakePlex:
 
     def get_libraries(self):
         return [
-            {"id": lib, "type": "movie", "title": lib, "folders": folders}
+            {"id": lib, "type": "movie", "title": f"Library {lib}", "folders": folders}
             for lib, folders in self.locations.items()
         ]
 
@@ -72,7 +72,7 @@ class FakePlex:
         self.listed.append(library_id)
         return self.movies[library_id]
 
-    def get_show_seasons(self, library_id):
+    def get_show_seasons(self, library_id, *, specials=False):
         self.listed.append(library_id)
         return self.seasons[library_id]
 
@@ -384,7 +384,7 @@ def test_the_skipped_list_is_capped_but_counted(conn, folders):
     assert summary["skipped_total"] == adopt_run.SKIPPED_LISTED + 7
 
 
-def test_a_film_with_several_unusable_files_is_one_skipped_title(conn, folders):
+def test_a_film_with_several_unusable_files_is_one_owed_library(conn, folders):
     movies, _ = folders
     _choose(conn, "1")
     _item(conn, "m", 1, "movie", f"{movies}/A/a.mkv")
@@ -394,8 +394,7 @@ def test_a_film_with_several_unusable_files_is_one_skipped_title(conn, folders):
 
     summary = adopt_run.run(conn, FakePlex(movies={"1": [film]}), None, lambda *a: None)
 
-    assert (summary["movies"], summary["skipped_total"]) == (0, 1)
-    assert [s["title"] for s in summary["skipped"]] == ["Film"]
+    assert (summary["movies"], summary["skipped_total"], summary["owed_total"]) == (0, 0, 1)
     assert summary["partial_total"] == 0
 
 
@@ -492,7 +491,9 @@ def test_a_show_in_a_subfolder_of_the_library_keeps_its_own_folder_for_later_dow
     assert os.path.isfile(os.path.join(folder, held[0]))
 
 
-def test_a_title_whose_mapped_file_is_not_on_disk_is_skipped_with_the_reason(conn, tmp_path):
+def test_a_title_whose_mapped_file_is_not_on_disk_is_not_added_and_says_where_it_would_be(
+    conn, tmp_path
+):
     local = tmp_path / "films"
     local.mkdir()
     _choose(conn, "1")
@@ -506,8 +507,7 @@ def test_a_title_whose_mapped_file_is_not_on_disk_is_skipped_with_the_reason(con
     summary = adopt_run.run(conn, plex, None, lambda *a: None)
 
     assert summary["movies"] == 0
-    reasons = [s["reason"] for s in summary["skipped"]]
-    assert f"file is not on disk at {local}/Film (2020)/Film.mkv" in reasons
+    assert f"file is not on disk at {local}/Film (2020)/Film.mkv" in summary["owed"][0]["reason"]
     assert conn.execute("SELECT COUNT(*) FROM engine_movies").fetchone()[0] == 0
 
 
@@ -531,7 +531,7 @@ def test_of_several_plex_folders_only_the_one_named_like_the_root_is_mapped(conn
     assert conn.execute("SELECT tmdb_id FROM engine_movies").fetchone()[0] == 50
 
 
-def test_a_failing_library_is_skipped_and_the_others_still_run(conn, folders):
+def test_a_failing_library_is_owed_by_its_name_and_the_others_still_run(conn, folders):
     movies, tv = folders
     _choose(conn, "1", "2")
     _item(conn, "m1", 1, "movie", f"{movies}/A/a.mkv")
@@ -549,11 +549,14 @@ def test_a_failing_library_is_skipped_and_the_others_still_run(conn, folders):
             raise ConnectionError("down")
 
     episode = _touch(f"{tv}/Show/S01E01.mkv")
-    plex = Flaky(seasons={"2": [_season("Show", "k", 1, 7, 70, episode)]})
+    plex = Flaky(
+        locations={"1": [movies], "2": [tv]},
+        seasons={"2": [_season("Show", "k", 1, 7, 70, episode)]},
+    )
     summary = adopt_run.run(conn, plex, FakeTmdb({70: _info(7, 70, "Show")}), lambda *a: None)
 
     assert summary["series"] == 1
-    assert summary["skipped"][0]["title"] == "library 1"
+    assert [o["title"] for o in summary["owed"]] == ["Library 1"]
 
 
 def test_run_does_not_scan_when_the_libraries_already_have_items(conn, folders, monkeypatch):

@@ -17,16 +17,15 @@ from __future__ import annotations
 
 import contextlib
 import json
-import os
 import posixpath
 import sqlite3
 from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING, Any
 
 from mediaman.domain.engine import config_store, quality_files
-from mediaman.domain.engine.adopt_plex import AdoptSummary, adopt_from_plex
+from mediaman.domain.engine.adopt_plex import ALREADY, AdoptSummary, Skipped, adopt_from_plex
 from mediaman.domain.engine.clients.path_mapping import PathMapper
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library import on_disk, store
 from mediaman.platform.db import write_transaction
 from mediaman.platform.db.engine_schema import DEFAULT_PROFILE_NAMES
 from mediaman.shared.audit import security_event_or_raise
@@ -136,6 +135,7 @@ def suggest_libraries(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     read yet is left out: see ``ensure_scanned``.
     """
     locations = _locations(conn)
+    here = on_disk.folders(f for folders in locations.values() for f in _posix(folders))
     suggestions = []
     for library in chosen_libraries(conn):
         kind = _library_kind(conn, library)
@@ -147,7 +147,7 @@ def suggest_libraries(conn: sqlite3.Connection) -> list[dict[str, Any]]:
                 "plex_library": library,
                 "kind": kind,
                 "folder": folder,
-                "folder_present": bool(folder) and os.path.isdir(folder),
+                "folder_present": folder in here,
             }
         )
     return suggestions
@@ -528,20 +528,26 @@ def _count_wanted(conn: sqlite3.Connection) -> int:
     return int(movies + episodes)
 
 
+def _listed_part(titles: list[Skipped]) -> list[dict[str, str]]:
+    return [{"title": t.title, "reason": t.reason} for t in titles[:SKIPPED_LISTED]]
+
+
 def _summary(conn: sqlite3.Connection, adopted: AdoptSummary) -> dict[str, Any]:
     # A title tracked already is in the library, not one that could not be brought in.
-    skipped = [s for s in adopted.skipped if s.reason != "already tracked"]
+    skipped = [s for s in adopted.skipped if s.reason != ALREADY]
     return {
         "series": sum(1 for a in adopted.adopted if a.kind == "series"),
         "movies": sum(1 for a in adopted.adopted if a.kind == "movie"),
         "wanted": _count_wanted(conn),
-        "skipped": [{"title": s.title, "reason": s.reason} for s in skipped[:SKIPPED_LISTED]],
+        "skipped": _listed_part(skipped),
         "skipped_total": len(skipped),
         # Adopted, but without some of their files: not among those that cannot come across.
-        "partial": [
-            {"title": s.title, "reason": s.reason} for s in adopted.partial[:SKIPPED_LISTED]
-        ],
+        "partial": _listed_part(adopted.partial),
         "partial_total": len(adopted.partial),
+        # Not read this time, titles and whole libraries: another reading may bring them in.
+        "owed": _listed_part(adopted.owed),
+        "owed_total": len(adopted.owed),
+        "specials": adopted.specials,
     }
 
 
@@ -556,10 +562,12 @@ def run(
     Libraries are read one at a time, each reported through *progress* as ``("adopt", done,
     total)`` in libraries. A show Plex has no TMDB match for, any show without a TMDB client,
     and a title whose file is not on disk where its Plex folder maps to, is skipped with its
-    reason. It is safe to run again: what is tracked is left alone.
+    reason. What another reading may still bring in is ``owed``. It is safe to run again: what is
+    tracked is left alone.
     """
     # Plex's folders are read afresh: they decide which file on disk each title points at.
-    _remember_locations(conn, plex.get_libraries())
+    sections = plex.get_libraries()
+    _remember_locations(conn, sections)
     ensure_scanned(conn, plex, progress)
     libraries = config_store.list_library_settings(conn)
     total = len(libraries)
@@ -571,6 +579,7 @@ def run(
         tmdb,
         now=now_iso(),
         from_plex=_path_mapper(conn, _locations(conn)),
+        names={str(section["id"]): section["title"] for section in sections},
     )
     progress("adopt", total, total)
     return _summary(conn, adopted)

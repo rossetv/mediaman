@@ -15,7 +15,7 @@ from mediaman.domain.auth.reauth import grant_recent_reauth, revoke_reauth
 from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.engine import config_store, current
 from mediaman.domain.engine.importing import disks
-from mediaman.domain.engine.library import store, wanted
+from mediaman.domain.engine.library import on_disk, store, wanted
 from mediaman.domain.engine.migrate import service
 from mediaman.domain.setup import adopt_run
 from mediaman.platform.db import connection, write_transaction
@@ -408,7 +408,14 @@ def test_adopting_from_plex_prepares_the_choices_then_records_the_answer(
 ):
     prepared: list = []
     monkeypatch.setattr(adopt_run, "prepare", lambda conn, choices: prepared.append(choices))
-    summary = {"series": 1, "movies": 2, "wanted": 0, "skipped": [], "skipped_total": 0}
+    summary = {
+        "series": 1,
+        "movies": 2,
+        "wanted": 0,
+        "skipped": [],
+        "skipped_total": 0,
+        "owed_total": 0,
+    }
     monkeypatch.setattr(service, "tmdb_client", lambda conn, key: object())
     monkeypatch.setattr(adopt_run, "run", lambda conn, plex, tmdb, progress: summary)
     choice = {"plex_library": "1", "kind": "movie", "folder": "/media/films"}
@@ -428,7 +435,14 @@ def test_an_empty_disk_set_up_from_plex_counts_as_mounted_without_a_restart(
 ):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
     monkeypatch.setattr(disks, "is_own_mount", lambda path: True)
-    summary = {"series": 0, "movies": 0, "wanted": 0, "skipped": [], "skipped_total": 0}
+    summary = {
+        "series": 0,
+        "movies": 0,
+        "wanted": 0,
+        "skipped": [],
+        "skipped_total": 0,
+        "owed_total": 0,
+    }
     monkeypatch.setattr(adopt_run, "run", lambda conn, plex, tmdb, progress: summary)
     (tmp_path / "films").mkdir()
     choice = {"plex_library": "1", "kind": "movie", "folder": str(tmp_path / "films")}
@@ -624,7 +638,14 @@ def test_a_plex_adoption_reports_its_phase_by_name_for_the_page_to_word(
         progress("adopt", 1, 3)
         reported.set()
         release.wait(10)
-        return {"series": 0, "movies": 0, "wanted": 0, "skipped": [], "skipped_total": 0}
+        return {
+            "series": 0,
+            "movies": 0,
+            "wanted": 0,
+            "skipped": [],
+            "skipped_total": 0,
+            "owed_total": 0,
+        }
 
     monkeypatch.setattr(adopt_run, "run", run)
     client = client_for()
@@ -1126,7 +1147,14 @@ def test_finishing_lets_a_waiting_move_s_keys_go_and_reads_plex(
 ):
     monkeypatch.setattr(service, "dry_run", lambda *a, **_: {"series": 0, "roots": []})
     monkeypatch.setattr(service, "tmdb_client", lambda conn, key: object())
-    summary = {"series": 1, "movies": 2, "wanted": 0, "skipped": [], "skipped_total": 0}
+    summary = {
+        "series": 1,
+        "movies": 2,
+        "wanted": 0,
+        "skipped": [],
+        "skipped_total": 0,
+        "owed_total": 0,
+    }
     monkeypatch.setattr(adopt_run, "run", lambda conn, plex, tmdb, progress: summary)
     other = client_for("bea")
     waiting = _until(_job(_start_arr(other)), "ready")
@@ -1142,7 +1170,14 @@ def test_finishing_lets_a_waiting_move_s_keys_go_and_reads_plex(
 def test_a_reading_without_tmdb_or_cut_short_stays_owed(
     app, client_for, conn, plex_set_up, monkeypatch
 ):
-    summary = {"series": 0, "movies": 2, "wanted": 0, "skipped": [], "skipped_total": 0}
+    summary = {
+        "series": 0,
+        "movies": 2,
+        "wanted": 0,
+        "skipped": [],
+        "skipped_total": 0,
+        "owed_total": 0,
+    }
     monkeypatch.setattr(adopt_run, "run", lambda conn, plex, tmdb, progress: summary)
     client = client_for()
 
@@ -1316,7 +1351,14 @@ def test_a_reading_still_owed_may_start_after_setup_finished_and_uses_the_saved_
     client_for, conn, plex_set_up, tmp_path, monkeypatch
 ):
     monkeypatch.setattr(service, "tmdb_client", lambda conn, key: object())
-    summary = {"series": 1, "movies": 0, "wanted": 0, "skipped": [], "skipped_total": 0}
+    summary = {
+        "series": 1,
+        "movies": 0,
+        "wanted": 0,
+        "skipped": [],
+        "skipped_total": 0,
+        "owed_total": 0,
+    }
     monkeypatch.setattr(adopt_run, "run", lambda conn, plex, tmdb, progress: summary)
     insert_settings(conn, setup_finished="true", setup_source="plex_pending")
     client = client_for()
@@ -1415,3 +1457,61 @@ def test_a_library_read_from_plex_wants_nothing_old_and_no_better_copy_but_a_new
     ]
     store.refresh_episodes(conn, show, listed, "2026-01-02T00:00:00+00:00")
     assert [e["episode_number"] for e in wanted.wanted_episodes(conn, lambda *_: True)] == [3]
+
+
+def _two_film_libraries(conn, tmp_path) -> plex_fakes.FakePlex:
+    """Two libraries of one film each, with their folders saved."""
+    listed = {}
+    for library in ("1", "2"):
+        folder = f"{tmp_path}/films{library}"
+        path = plex_fakes._touch(f"{folder}/Film {library} (2020)/film.mkv")
+        listed[library] = [plex_fakes._movie(f"Film {library}", int(library), path)]
+        root = store.add_root_folder(conn, "movie", folder, "2026")
+        config_store.set_library_settings(
+            conn, library, kind="movie", root_folder_id=root, monitor_new="none"
+        )
+    conn.commit()
+    return plex_fakes.FakePlex(movies=listed)
+
+
+def test_a_reading_that_plex_cut_short_can_be_done_again_after_setup_finished(
+    app, client_for, conn, tmp_path, monkeypatch
+):
+    plex = _two_film_libraries(conn, tmp_path)
+    second = plex.movies.pop("2")  # listing it fails
+    monkeypatch.setattr(setup_import, "build_plex_from_db", lambda *_: plex)
+    monkeypatch.setattr(service, "tmdb_client", lambda *_: plex_fakes.FakeTmdb({}))
+    client = client_for()
+
+    part = _until(_job(_finish(app, client)), "done").summary
+    _finish_setup(conn)
+    assert (part["movies"], part["owed_total"]) == (1, 1)
+    assert _setting(conn, "setup_source") == "plex_pending"
+
+    plex.movies["2"] = second
+    again = client.post("/api/setup/import/plex", json={})
+    rest = _until(_job(again.json()["id"]), "done").summary
+
+    assert (rest["movies"], rest["owed_total"]) == (1, 0)
+    assert _setting(conn, "setup_source") == "plex"
+
+
+def test_a_disk_that_does_not_answer_ends_the_reading_and_frees_the_next(
+    app, client_for, conn, tmp_path, monkeypatch
+):
+    plex = _two_film_libraries(conn, tmp_path)
+    monkeypatch.setattr(setup_import, "build_plex_from_db", lambda *_: plex)
+    monkeypatch.setattr(service, "tmdb_client", lambda *_: plex_fakes.FakeTmdb({}))
+    back, real = threading.Event(), on_disk._size
+    monkeypatch.setattr(
+        on_disk, "_size", lambda path: real(path) if "films1" in path else back.wait(10) and None
+    )
+    monkeypatch.setattr(on_disk, "LOOK_SECONDS", 0.2)
+    client = client_for()
+
+    done = _until(_job(_finish(app, client)), "done").summary
+
+    assert (done["movies"], done["owed_total"]) == (1, 1)
+    assert "does not answer" in done["owed"][0]["reason"]
+    assert _setting(conn, "setup_source") == "plex_pending" and not setup_import.bringing_in()
+    back.set()

@@ -21,6 +21,7 @@ loads none of them.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import secrets
 import threading
@@ -52,6 +53,7 @@ from mediaman.web.routes.setup_plex import _reauth_required
 
 if TYPE_CHECKING:
     import sqlite3
+    from collections.abc import Iterator
 
     from mediaman.domain.engine.metadata.tmdb import TmdbMetadataClient
     from mediaman.domain.engine.migrate.reroot import RootMap
@@ -147,9 +149,9 @@ class _Job:
 
 _jobs: dict[str, _Job] = {}
 _jobs_lock = threading.Lock()
-#: Set, under ``_jobs_lock``, while "bring nothing in" is being written outside it: no start
-#: gets in meanwhile.
-_empty_reserved = False
+#: Set, under ``_jobs_lock``, while "bring nothing in" or the libraries are being written
+#: outside it: no start gets in meanwhile.
+_reserved = False
 
 
 def _in_the_way(job: _Job) -> bool:
@@ -165,7 +167,7 @@ def _in_the_way(job: _Job) -> bool:
 def _busy_now() -> bool:
     """Whether a job is bringing titles in or checking a move, or the empty choice is being
     written; hold ``_jobs_lock``."""
-    return _empty_reserved or any(_in_the_way(job) for job in _jobs.values())
+    return _reserved or any(_in_the_way(job) for job in _jobs.values())
 
 
 def _keep_locked(session: str, job: _Job) -> str | None:
@@ -448,7 +450,7 @@ def _run_plex(
             _mark(
                 conn,
                 secret_key,
-                "plex" if tmdb else PENDING,
+                "plex" if tmdb and not summary["owed_total"] else PENDING,
                 {
                     "event": "setup.plex_adopted",
                     "actor": job.username,
@@ -477,10 +479,11 @@ def _mark_roots(conn: sqlite3.Connection) -> None:
     if engine_mode() != "on":
         return
     from mediaman.domain.engine.importing.run import mark_root
-    from mediaman.domain.engine.library import store
+    from mediaman.domain.engine.library import on_disk, store
 
     for root in store.list_root_folders(conn):
-        mark_root(root["path"])
+        with contextlib.suppress(on_disk.DiskSilent):
+            on_disk.look(root["path"], mark_root)
 
 
 def _start(work: Any, *args: Any) -> None:
@@ -529,6 +532,22 @@ def bringing_in() -> bool:
     """Whether a move or a reading is at work now, anybody's, so libraries must stay as they are."""
     with _jobs_lock:
         return _busy_now()
+
+
+@contextlib.contextmanager
+def held_off() -> Iterator[bool]:
+    """Keep every move and reading from starting while the block writes the libraries; False,
+    with nothing kept off, where one is at work already."""
+    global _reserved
+    with _jobs_lock:
+        free = not _busy_now()
+        _reserved = _reserved or free
+    try:
+        yield free
+    finally:
+        if free:
+            with _jobs_lock:
+                _reserved = False
 
 
 def start_scan(app: FastAPI, admin: str, session: str | None) -> tuple[str | None, str | None]:
@@ -854,7 +873,7 @@ def start_empty(
     refused = _refused_start(admin, session_token)
     if refused is not None:
         return refused
-    global _empty_reserved
+    global _reserved
     # Reserved, not locked, while the choice is written: no import, this session's or another's,
     # starts meanwhile and writes its own, and the slow write never holds up a poll.
     with _jobs_lock:
@@ -866,7 +885,7 @@ def start_empty(
         job = _jobs.get(_session(session_token))
         if job is not None and job.username == admin:
             job.ask_to_stop()
-        _empty_reserved = True
+        _reserved = True
     try:
         if body is not None:
             from mediaman.domain.setup import adopt_run
@@ -889,7 +908,7 @@ def start_empty(
         )
     finally:
         with _jobs_lock:
-            _empty_reserved = False
+            _reserved = False
     return Response(status_code=204)
 
 
