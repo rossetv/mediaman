@@ -412,13 +412,14 @@ def calendar(conn: sqlite3.Connection, start: date, end: date) -> tuple[Calendar
 
 
 def unasked_upgrades(conn: sqlite3.Connection) -> list[tuple[int, str]]:
-    """The id and ref of each download on its way that only takes the place of files, another
-    title's among them, and that nobody asked for, the latest first."""
+    """The id and ref of each download on its way that no title goes for, the latest first: one
+    nobody asked for that only takes the place of files, another title's among them, and one that
+    may itself be another title's."""
     return [
         (row[0], row[1])
         for row in conn.execute(
             f"SELECT g.id, g.tracking_id FROM engine_grabs g WHERE {LIVE_SQL}"
-            " AND (g.origin = 'upgrade' OR EXISTS (SELECT 1 FROM engine_grab_items i"
+            " AND (g.unsure = 1 OR (g.origin = 'upgrade' OR EXISTS (SELECT 1 FROM engine_grab_items i"
             "  LEFT JOIN engine_episodes e ON e.id = i.episode_id"
             "  LEFT JOIN engine_movies m ON m.id = i.movie_id WHERE i.grab_id = g.id"
             f"  AND i.active = 1 AND (e.file_id IN ({NOT_THERE_SQL})"
@@ -426,7 +427,7 @@ def unasked_upgrades(conn: sqlite3.Connection) -> list[tuple[int, str]]:
             " AND g.asked = 0 AND NOT EXISTS ("
             "  SELECT 1 FROM engine_grab_items i LEFT JOIN engine_episodes e ON e.id = i.episode_id"
             "  LEFT JOIN engine_movies m ON m.id = i.movie_id WHERE i.grab_id = g.id"
-            "  AND i.active = 1 AND COALESCE(e.file_id, m.file_id) IS NULL)"
+            "  AND i.active = 1 AND COALESCE(e.file_id, m.file_id) IS NULL))"
             " ORDER BY g.id DESC",
             _ACTIVE,
         )

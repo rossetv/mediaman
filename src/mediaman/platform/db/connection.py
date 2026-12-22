@@ -225,6 +225,9 @@ _ADDED_COLUMNS = (
     ("engine_grabs", "picked", "INTEGER NOT NULL DEFAULT 0"),
     # 1 when the download is kept for a person to say whether it is another title's.
     ("engine_grabs", "in_doubt", "INTEGER NOT NULL DEFAULT 0"),
+    # 1 when its name left open whether it is the title's, and no person chose it: no title goes
+    # for its room.
+    ("engine_grabs", "unsure", "INTEGER NOT NULL DEFAULT 0"),
     # 1 while nothing is to take the file's place by itself: a person stopped a copy of it.
     ("engine_movie_files", "upgrades_stopped", "INTEGER NOT NULL DEFAULT 0"),
     ("engine_episode_files", "upgrades_stopped", "INTEGER NOT NULL DEFAULT 0"),

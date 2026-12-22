@@ -4,6 +4,7 @@ and a stop always returns by its deadline, even while the start is still going."
 
 from __future__ import annotations
 
+import contextlib
 import os
 import socket
 import subprocess
@@ -18,20 +19,28 @@ import pytest
 import mediaman
 from mediaman.domain.engine import config_store, given_up_mail, state, test_run
 from mediaman.domain.engine.api import EngineUnavailable, GrabRefused, TitleKey, UnknownTitle
-from mediaman.domain.engine.clients.base import DownloadClientError, DownloadJob, JobStatus
+from mediaman.domain.engine.clients.base import (
+    ClientCategory,
+    DownloadClientError,
+    DownloadJob,
+    JobStatus,
+)
 from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab import allowance
+from mediaman.domain.engine.importing import workers
 from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.indexers.search import IndexerSlot
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library import presence, store
 from mediaman.domain.engine.live import config, runtime
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.ticker import Ticker
 from mediaman.domain.engine.metadata.tmdb import TmdbNotFoundError
 from mediaman.domain.engine.search import runner as runner_module
-from mediaman.domain.engine.search import wishes
+from mediaman.domain.engine.search import space, wishes
 from mediaman.domain.engine.search.runner import SearchRunner
+from mediaman.platform.db import get_db
+from mediaman.platform.storage import disk_reads
 from tests.helpers.factories import insert_settings
 
 NOW = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
@@ -290,13 +299,8 @@ def test_a_client_saved_after_the_start_gets_the_next_grab_without_a_restart(
     assert "add_nzb" not in world.client.calls
 
 
-def test_what_a_killed_copy_left_is_gone_before_anything_is_copied(
-    conn, monkeypatch, tmp_path, stopped
-):
-    world = World(conn, monkeypatch, tmp_path, "on")
-    stopped(world)
-    part = world.root / "Existing Film (2010)" / ".mediaman-part-abcd1234"
-    part.write_bytes(b"x")
+def _killed_copy(conn, folder: Path) -> None:
+    """Record an import whose copy into *folder* was cut short."""
     film = conn.execute("SELECT id FROM engine_movies WHERE tmdb_id = 902").fetchone()[0]
     grab = state.begin_grab(
         conn, tracking_id="t", kind="movie", title_id=film, movie_id=film, release_title="r",
@@ -306,9 +310,19 @@ def test_what_a_killed_copy_left_is_gone_before_anything_is_copied(
     conn.execute(
         "INSERT INTO engine_import_steps (grab_id, source_path, target_path, step, updated_at)"
         " VALUES (?, '/gone/film.mkv', ?, 'failed', ?)",
-        (grab, str(part.with_name("film.mkv")), "2999-01-01T00:00:00+00:00"),
+        (grab, str(folder / "film.mkv"), "2999-01-01T00:00:00+00:00"),
     )
     conn.commit()
+
+
+def test_what_a_killed_copy_left_is_gone_before_anything_is_copied(
+    conn, monkeypatch, tmp_path, stopped
+):
+    world = World(conn, monkeypatch, tmp_path, "on")
+    stopped(world)
+    part = world.root / "Existing Film (2010)" / ".mediaman-part-abcd1234"
+    part.write_bytes(b"x")
+    _killed_copy(conn, part.parent)
     there = []
     start = runtime.ImportWorkers.start
     monkeypatch.setattr(
@@ -1000,3 +1014,143 @@ def test_the_files_the_library_holds_are_looked_over_as_the_engine_starts(
 
     assert world.runtime.start() is not None
     world.wait_for(lambda: store.get_episode_file(conn, wrong)["other_show_state"] == "unsure")
+
+
+@contextlib.contextmanager
+def _hangs(monkeypatch, folder: Path):
+    """While in it, whoever reads *folder* waits."""
+    answers = threading.Event()
+
+    def hung(real):
+        def call(path, *args, **kwargs):
+            if isinstance(path, str | os.PathLike) and str(path).startswith(str(folder)):
+                answers.wait()
+            return real(path, *args, **kwargs)
+
+        return call
+
+    for name in ("open", "scandir", "stat", "lstat", "statvfs"):
+        monkeypatch.setattr(os, name, hung(getattr(os, name)))
+    monkeypatch.setattr(disk_reads, "_DEADLINE_SECONDS", 0.2)
+    monkeypatch.setattr(runtime, "SWEEP_WAIT_S", 0.05)
+    try:
+        yield
+    finally:
+        answers.set()
+        for reads in (presence._looks, workers._disk_reads, space._free_reads):
+            reads.reset()
+
+
+def _hung_library(world: World, folder: Path) -> int:
+    """A library on a disk of its own, with a film in it that is one of the engine's."""
+    (folder / "Film").mkdir(parents=True)
+    root = store.add_root_folder(world.conn, "movie", str(folder), ISO)
+    return store.add_movie(
+        world.conn, tmdb_id=950, title="Film", now=ISO, year=2015, root_folder_id=root, path="Film"
+    )
+
+
+@pytest.mark.parametrize("there", ["a recent import", "an open import", "a finished download"])
+def test_other_downloads_are_sent_and_followed_while_a_librarys_disk_hangs(
+    conn, monkeypatch, tmp_path, stopped, there
+):
+    world = World(conn, monkeypatch, tmp_path, "on")
+    stopped(world)
+    hung = tmp_path / "hung"
+    film = _hung_library(world, hung)
+    if there == "a finished download":
+        grab = state.begin_grab(
+            conn, tracking_id="h", kind="movie", title_id=film, movie_id=film,
+            release_title="Film.2015", origin="press", now=ISO,
+        )  # fmt: skip
+        state.set_grab_state(conn, grab, "queued", ISO)
+        category = f"{hung}/.mediaman-incoming/mm-movies"
+        done = DownloadJob("9", "h", "Film.2015", JobStatus.COMPLETED, "mm-movies", 10, 0, True,
+                           output_path=f"{category}/Film.2015")  # fmt: skip
+        world.client.history = lambda: [done]
+        world.client.categories = lambda: [ClientCategory("mm-movies", category)]
+    else:
+        _killed_copy(conn, hung / "Film")
+        if there == "an open import":
+            conn.execute("UPDATE engine_import_steps SET step = 'transferring'")
+            conn.execute("UPDATE engine_grabs SET state = 'importing', title_id = ?", (film,))
+            conn.commit()
+    parts = []
+    start = threading.Thread(target=lambda: parts.append(world.runtime.start()), daemon=True)
+
+    with _hangs(monkeypatch, hung):
+        start.start()
+        start.join(WAIT)
+        assert parts and parts[0] is not None
+        world.wait_for(lambda: "add_nzb" in world.client.calls)
+        world.client.jobs = [
+            DownloadJob("77", world.client.sent, E01, JobStatus.DOWNLOADING, "mm-tv", 10, 5, False)
+        ]
+        sent = "SELECT state FROM engine_grabs WHERE tracking_id = ?"
+
+        def followed() -> bool:
+            parts[0].watcher.wake()
+            return conn.execute(sent, (world.client.sent,)).fetchone()[0] == "downloading"
+
+        world.wait_for(followed)
+
+
+def test_searches_the_feed_and_the_sweep_go_on_while_a_librarys_disk_hangs(
+    conn, monkeypatch, tmp_path, stopped
+):
+    world = World(conn, monkeypatch, tmp_path, "on")
+    stopped(world)
+    hung = tmp_path / "hung"
+    _hung_library(world, hung)
+    film = conn.execute("SELECT id FROM engine_movies WHERE tmdb_id = 902").fetchone()[0]
+    conn.execute(
+        "UPDATE engine_movies SET root_folder_id = (SELECT id FROM engine_root_folders"
+        " WHERE path = ?) WHERE id = ?",
+        (str(hung), film),
+    )
+    conn.commit()
+    assert world.runtime.start() is not None
+    assert world.runtime.rss is not None and world.runtime.runner is not None
+    search_state.enqueue(conn, Unit("movie", film), "cutoff", ISO)
+    asks = {
+        "feed": world.runtime.rss.poll,
+        "search": lambda: world.runtime.runner.search_releases(TitleKey("movie", 902)),
+        "sweep": lambda: search_state.claim_next(get_db(), ISO),
+    }
+
+    with _hangs(monkeypatch, hung):
+        threads = {n: threading.Thread(target=ask, daemon=True) for n, ask in asks.items()}
+        for thread in threads.values():
+            thread.start()
+        for thread in threads.values():
+            thread.join(WAIT)
+        assert [name for name, thread in threads.items() if thread.is_alive()] == []
+
+
+def test_a_sweep_that_ends_late_leaves_the_copies_begun_since(conn, monkeypatch, tmp_path, stopped):
+    world = World(conn, monkeypatch, tmp_path, "on")
+    stopped(world)
+    folder = world.root / "Existing Film (2010)"
+    old = folder / ".mediaman-part-abcd1234"
+    old.write_bytes(b"x")
+    os.utime(old, (time.time() - 60,) * 2)
+    _killed_copy(conn, folder)
+    answers, real = threading.Event(), runtime.cleanup.sweep_temp
+    swept = threading.Event()
+
+    def slow(*args):
+        answers.wait(WAIT)
+        gone = real(*args)
+        swept.set()
+        return gone
+
+    monkeypatch.setattr(runtime.cleanup, "sweep_temp", slow)
+    monkeypatch.setattr(runtime, "SWEEP_WAIT_S", 0.05)
+
+    assert world.runtime.start() is not None
+    new = folder / ".mediaman-part-efgh5678"
+    new.write_bytes(b"x")
+    answers.set()
+    assert swept.wait(WAIT)
+
+    assert (old.exists(), new.exists()) == (False, True)

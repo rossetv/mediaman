@@ -25,7 +25,7 @@ from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.candidate import build_candidate
 from mediaman.domain.engine.decide.specs import evaluate
 from mediaman.domain.engine.decide.types import Reason, Unit
-from mediaman.domain.engine.importing.run import not_placed_reason
+from mediaman.domain.engine.importing.run import DISK_AWAY, NOT_AT, not_placed_reason
 from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.live import actions, reads
@@ -826,6 +826,62 @@ def test_a_retry_blocklists_the_release_before_anything_that_could_fail(conn, fi
     with pytest.raises(RuntimeError):
         actions.retry(conn, "on", "t1", now=NOW, client=None, mapper=MAPPER, next_release=stopped)
 
+    assert state.is_blocklisted(conn, "movie", "Rel.1", guid="g-t1")
+
+
+def _held(conn, film, why):
+    gid = _grab(conn, "movie", film, "t1", st="held")
+    conn.execute("UPDATE engine_grabs SET last_error = ?, our_fault = 1 WHERE id = ?", (why, gid))
+    conn.commit()
+    return gid
+
+
+@pytest.mark.parametrize(
+    ("held_as", "missing", "told"),
+    [
+        (DISK_AWAY, DISK_AWAY, "disk with the download isn’t connected"),
+        (DISK_AWAY, "the root folder /media is not mounted", "folder /media isn’t connected"),
+        # Where nothing can be looked at, the grab's own word stands.
+        ("the root folder /media is not mounted", None, "folder /media isn’t connected"),
+    ],
+)
+def test_no_other_copy_is_fetched_for_a_download_whose_disk_is_away(
+    conn, film, held_as, missing, told
+):
+    gid = _held(conn, film, held_as)
+    asked = []
+
+    with pytest.raises(EngineUnavailable, match=f"{told}.*by itself"):
+        actions.retry(
+            conn, "on", "t1", now=NOW, client=None, mapper=MAPPER,
+            next_release=lambda *a: asked.append(a), disk_missing=lambda _ref: missing,
+        )  # fmt: skip
+
+    assert _state(conn, gid) == "held" and asked == []
+    assert not state.is_blocklisted(conn, "movie", "Rel.1", guid="g-t1")
+
+
+def test_a_download_whose_disk_is_away_can_be_stopped(conn, film):
+    gid = _held(conn, film, DISK_AWAY)
+
+    actions.retry(
+        conn, "on", "t1", now=NOW, client=None, mapper=MAPPER,
+        next_release=None, disk_missing=lambda _ref: DISK_AWAY,
+    )  # fmt: skip
+
+    assert _state(conn, gid) == "cancelled"
+
+
+def test_another_copy_is_fetched_once_the_disk_is_back_without_the_files(conn, film):
+    gid = _held(conn, film, DISK_AWAY)
+    asked = []
+
+    actions.retry(
+        conn, "on", "t1", now=NOW, client=None, mapper=MAPPER,
+        next_release=lambda *a: asked.append(a), disk_missing=lambda _ref: f"{NOT_AT}/gone",
+    )  # fmt: skip
+
+    assert _state(conn, gid) == "cancelled" and asked
     assert state.is_blocklisted(conn, "movie", "Rel.1", guid="g-t1")
 
 

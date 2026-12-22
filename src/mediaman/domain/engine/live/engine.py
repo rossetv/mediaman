@@ -40,9 +40,9 @@ from mediaman.domain.engine.clients.base import DownloadClientError, DownloadJob
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab import allowance
-from mediaman.domain.engine.importing.run import KEPT_SQL
+from mediaman.domain.engine.importing.run import KEPT_SQL, disk_is_away
 from mediaman.domain.engine.importing.watcher import MISSING, REMOVED_BEFORE_IMPORT
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library import presence, store
 from mediaman.domain.engine.library.namesakes import FILMS_NOT_THERE_SQL, NOT_THERE_SQL
 from mediaman.domain.engine.library.wanted import (
     _EPISODES_FROM,
@@ -331,10 +331,21 @@ class LiveEngine:
             read_at=self.client_read_at(),
         )
         # A second client saved is nothing wrong, only something Settings can tidy.
-        lines = [p.text for p in found.problems if p.code != "nzbget_second"]
         on = self._parts.mode == "on"
-        if on and (full := allowance.upgrades_waiting(conn)):
-            lines.append(api.UPGRADES_WAIT.format(folders=" and ".join(full)))
+        away = presence.disconnected(conn) if on else []
+        # One folder is told of once: that its disk is away says more than that it is missing.
+        shown = [p for p in found.problems if not (p.code == "folder_missing" and p.path in away)]
+        lines = [p.text for p in shown if p.code != "nzbget_second"]
+        if on:
+            lines += [presence.why_away(conn, folder) for folder in away]
+            told = {*away, *(p.path for p in shown if p.code == "not_writable")}
+            lines += [
+                presence.UNMARKED.format(folder=folder)
+                for folder in presence.unmarked(conn)
+                if folder not in told
+            ]
+            if full := allowance.upgrades_waiting(conn):
+                lines.append(api.UPGRADES_WAIT.format(folders=" and ".join(full)))
         if self._parts.watcher is not None:
             for title in allowance.made_way(conn, self._parts.watcher.refused()):
                 lines.append(api.NOT_REMOVED.format(title=title))
@@ -486,9 +497,14 @@ class LiveEngine:
             next_release=next_release if fetch_next else None,
             # With no search to follow, the old job is removed at once.
             later=removals.append if fetch_next else None,
+            disk_missing=self._disk_missing,
         )
         # The next one is fetched in the background: it has no ref yet.
         return None
+
+    def _disk_missing(self, ref: str) -> str | None:
+        watcher = self._parts.watcher
+        return None if watcher is None else watcher.disk_missing(self._conn(), ref)
 
     def resume(self, ref: str) -> bool:
         _require_on(self._parts.mode)
@@ -645,6 +661,7 @@ class LiveEngine:
                     replaces_existing=g["origin"] == "upgrade",
                     asked=bool(g["asked"]),
                     attention=plain_reason(g["last_error"] or "") if g["state"] == "held" else "",
+                    disk_away=disk_is_away(g["state"], g["last_error"]),
                 )
             )
         return items

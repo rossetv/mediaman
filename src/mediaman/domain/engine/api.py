@@ -303,6 +303,8 @@ class QueueItem:
     #: the last search found a release the disk has no room for, ``UNNAMED_PACKS`` when what was
     #: found is left out for that, ``MAYBE_ANOTHER`` when what was found waits for an admin.
     attention: str = ""
+    #: Held only while a disk is away: it goes on by itself once that is back.
+    disk_away: bool = False
     #: While searching: since when, how many searches found nothing, and the last one.
     searching_since: datetime | None = None
     searches: int = 0
@@ -396,7 +398,8 @@ class Landing:
     title: str
     folder: str
     bytes: int
-    #: A better copy of files there that nobody asked for: no title goes for its room.
+    #: A better copy of files there that nobody asked for, or one that may be another title's: no
+    #: title goes for its room.
     unasked: bool = False
 
 

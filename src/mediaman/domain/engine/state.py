@@ -86,6 +86,7 @@ _GRAB_COLUMNS = frozenset(
         "guid", "indexer_id", "client_id", "client_job_id", "size_bytes", "quality_source",
         "quality_resolution", "quality_modifier", "quality_name", "revision_version",
         "revision_real", "priority", "requested_by", "asked", "picked", "in_doubt",
+        "unsure",
     }
 )  # fmt: skip
 

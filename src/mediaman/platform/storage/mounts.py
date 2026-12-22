@@ -90,13 +90,6 @@ class MountTable:
         return self._over[folder]
 
 
-def is_own_mount(path: str) -> bool:
-    """Whether *path* is a mount point itself, not a folder on its parent's mount. False
-    where there is no mount table to tell. Raises OSError when *path* cannot be read."""
-    found = _place(path)
-    return found is not None and found[1] == ""
-
-
 def disk_key(folder: str) -> Hashable:
     """The key of the disk *folder* is on: the mount it lives on, so two bind mounts of
     different host folders are two disks, and two mounts of one host folder are one.

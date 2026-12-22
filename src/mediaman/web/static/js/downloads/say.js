@@ -34,14 +34,17 @@
   var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   var COUNTS = ['None', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten'];
   var NO_ROOM = 'There’s no room for it yet. It goes on once there is.';
+  var DISK_AWAY = 'The library’s disk isn’t connected. It goes on once the disk is back.';
   var TOLD = {
     none_found: 'No good copy is out there yet. mediaman keeps looking by itself.',
     none_taken: 'The copies out there don’t fit its rules.',
     unnamed_packs: 'Only packs whose videos’ names don’t say their episodes were found.',
     no_space: NO_ROOM,
+    unsure_no_space: 'A copy was found that may be another title’s, so nothing is removed to make room for it. It goes on once there is room.',
     daily_limit: 'The indexers are at their daily limit. It goes on after midnight UTC.',
     unavailable: 'No indexer answered.',
     client_busy: 'The download program was busy. It tries again by itself.',
+    library_away: DISK_AWAY,
     not_fetched: 'A copy was found but couldn’t be fetched. It tries again by itself.',
     failed: 'The last copy failed. mediaman keeps looking by itself.',
     none_better: 'The copy you have is the best there is right now.',
@@ -54,6 +57,7 @@
     none_taken: 'No good copy is out there yet.',
     unnamed_packs: 'No good copy is out there yet.',
     maybe_another: 'A copy was found that may be another title’s. An admin has to look at it first.',
+    library_away: 'An admin has to look at the library’s disk first. This one then goes on by itself.',
     news_server: 'An admin has to look at the downloads first. This one then goes on by itself.'
   };
 
@@ -175,7 +179,7 @@
     var got = some(item) || percent;
     if (isStuck(item)) {
       if (D.holds(item)) return said('', line(copy || kind, got, who), { pct: share(item) });
-      return said('Delayed', item.stuck === 'room' ? NO_ROOM : 'An admin has to sort this one out.', { pct: share(item) });
+      return said('Delayed', item.stuck === 'room' ? NO_ROOM : item.stuck === 'disk' ? DISK_AWAY : 'An admin has to sort this one out.', { pct: share(item) });
     }
     switch (state) {
       case 'downloading': {

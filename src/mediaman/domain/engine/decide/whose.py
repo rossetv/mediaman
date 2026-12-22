@@ -107,9 +107,7 @@ class Show:
     @cached_property
     def _called(self) -> frozenset[str]:
         names = (self.title, *self.names)
-        return frozenset(
-            self._fold(form) for name in names for form in (name, bare_name(name, self.year))
-        ) - {""}
+        return frozenset().union(*(forms_of(n, self.year, film=self.film) for n in names))
 
     def _fold(self, name: str) -> str:
         return film_name_of(name) if self.film else name_of(name)
@@ -219,6 +217,13 @@ def name_of(title: str) -> str:
 def film_name_of(title: str) -> str:
     """The same for films."""
     return normalise_title(plain_name(title))
+
+
+def forms_of(name: str, year: int | None, *, film: bool = False) -> frozenset[str]:
+    """The forms a title of that *year* is known in by *name*: whole, country and all, and without
+    the country and the year."""
+    whole, fold = (normalise_title, film_name_of) if film else (normalize_title, name_of)
+    return frozenset({whole(name), fold(name), fold(bare_name(name, year))}) - {""}
 
 
 def going_by(names: Collection[str], ours: Show, others: Iterable[Show]) -> tuple[Show, ...]:

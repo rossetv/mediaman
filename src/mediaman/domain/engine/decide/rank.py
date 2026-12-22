@@ -143,9 +143,9 @@ def _doubt(c: Candidate, ctx: TitleContext) -> tuple[int, bool]:
     """How far the release may be another title's of the name, and whether only the indexer's id
     says that it is not."""
     # Imported here: specs leads back to this module.
-    from mediaman.domain.engine.decide.specs import by_id_alone
+    from mediaman.domain.engine.decide.specs import unsure
 
-    return _DOUBT.get(c.whose.says, 0), bool(c.whose.among) or by_id_alone(c, ctx)
+    return _DOUBT.get(c.whose.says, 0), unsure(c, ctx)
 
 
 def _key(

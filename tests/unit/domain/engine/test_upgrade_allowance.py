@@ -16,11 +16,12 @@ from mediaman.domain.engine.api import DiskUse, GrabRefused, Landing, TitleKey, 
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.planner import DueSearch
 from mediaman.domain.engine.decide.types import Unit, Verdict
+from mediaman.domain.engine.decide.whose import Says, Show, Whose
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.importing.run import not_placed_reason
 from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library import presence, store
 from mediaman.domain.engine.live import reads, unwritten
 from mediaman.domain.engine.release import quality as q
 from mediaman.domain.engine.release.upgrade import Standing
@@ -219,6 +220,24 @@ def test_the_right_copy_of_another_films_file_is_sent_only_into_room_no_title_go
     assert ref not in [r for _, r in reads.unasked_upgrades(world.conn)]
 
 
+def test_only_a_persons_own_pick_is_sent_where_a_title_would_go_for_what_may_be_anothers(world):
+    ctx, release = _episode(world, 1, 30, on_disk=False)
+    other = Show("Example Show", 2019, tmdb_id=77)
+    doubted = ctx, replace(release, whose=Whose(Says.NOTHING, among=(other,)))
+    world.free["/media/movies"] = (KEEP_GB + 29) * GB
+    for origin in ("backlog", "press"):
+        with pytest.raises(GrabRefused):
+            _take(world, doubted, origin=origin)
+    ref = _take(world, doubted, origin="press", picked=True)
+    assert reads.unasked_upgrades(world.conn) == []
+
+    state.cancel_grab(world.conn, world.grab_row(ref)["id"], ISO, error="stopped")
+    world.free["/media/movies"] += GB
+    ref = _take(world, doubted, origin="press")
+    # Under way, it still makes way for what is surely wanted.
+    assert [r for _, r in reads.unasked_upgrades(world.conn)] == [ref]
+
+
 @pytest.mark.parametrize(("free_gb", "after"), [(59, "cancelled"), (60, "queued")])
 def test_a_wanted_download_takes_the_room_of_an_upgrade_not_begun_before_it_is_sent(
     world, monkeypatch, free_gb, after
@@ -402,3 +421,24 @@ def test_the_sweep_leaves_a_full_disks_titles_be_and_carries_on_elsewhere(world)
     world.free["/media/movies"] = (KEEP_GB + 1) * GB
     assert DueSearch(full, "cutoff") in planner.due_searches(world.conn, NOW)
     assert search_state.search_progress(world.conn, full).last_searched_at is None
+
+
+def test_an_upgrade_is_not_stopped_nor_said_to_want_room_as_its_librarys_disk_is_away(
+    world, monkeypatch
+):
+    upgrade = _film(world, 1, 30)
+    store.add_movie_file(world.conn, upgrade[0].unit.title_id, "old.mkv", ISO)
+    ref = _take(world, upgrade)
+    waits = (DiskUse("/media/movies", 30 * GB, waits=True),)
+    monkeypatch.setattr(world.engine, "still_to_write", lambda: {ref: waits})
+    # What is found now is the bare mount point, on a small disk.
+    world.free["/media/movies"] = GB
+    bare = presence.Look("/media", False, False, missing=True)
+    monkeypatch.setattr(presence, "look", lambda folder: bare)
+    presence._looks.reset()
+
+    allowance.make_way(world.conn, NOW)
+    allowance.note_waiting(world.conn)
+
+    assert world.grab_row(ref)["state"] == "queued"
+    assert allowance.upgrades_waiting(world.conn) == []

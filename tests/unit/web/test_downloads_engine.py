@@ -196,6 +196,16 @@ def test_a_try_for_another_copy_that_brought_one_in_doubt_says_who_has_to_look(
     assert said["told"] == ("none_better" if let_go else "maybe_another")
 
 
+def test_a_find_the_librarys_absent_disk_holds_up_is_told_as_such(fake, admin):
+    fake.know_movie(FILM.tmdb_id, "Ember Coast", year=2025)
+    fake.add_title(FILM)
+    fake.searched(FILM, outcome="library_away")
+
+    (row,) = _rows(admin)
+
+    assert row["told"] == "library_away"
+
+
 @pytest.mark.parametrize("held", [True, False], ids=["another-copy", "nothing-there"])
 def test_a_find_the_news_server_holds_up_is_told_as_such_and_is_not_over(fake, admin, conn, held):
     stamp = NOW.isoformat()

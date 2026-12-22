@@ -35,8 +35,8 @@ from mediaman.domain.engine.decide.whose import (
     Says,
     Show,
     Told,
-    bare_name,
     fits,
+    forms_of,
     going_by,
     name_of,
     places_in,
@@ -45,7 +45,7 @@ from mediaman.domain.engine.decide.whose import (
     whose_name,
 )
 from mediaman.domain.engine.importing.sample import NotAVideo, RuntimeReader, read_runtime
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library import presence, store
 from mediaman.domain.engine.release.parse_tv import ParsedSeries, parse_series
 from mediaman.domain.engine.state import (
     MAYBE_OTHER_SHOW,
@@ -320,7 +320,7 @@ def link(conn: sqlite3.Connection) -> list[int]:
         " SELECT s.id, s.year, a.alias FROM engine_title_aliases a"
         " JOIN engine_series s ON s.id = a.title_id WHERE a.kind = 'series'"
     ):
-        for folded in {name_of(name), name_of(bare_name(name, year))} - {""}:
+        for folded in forms_of(name, year):
             named[folded].add(series_id)
             known[series_id].add(folded)
     kept = {
@@ -379,10 +379,12 @@ def look_over(
     with own_transaction(conn):
         shows = link(conn)
     files: list[_File] = []
+    away = {title_id for kind, title_id in presence.titles_away(conn) if kind == "tv"}
     for series_id in shows:
         if should_stop():
             return 0
-        files += _files_in_question(conn, series_id)
+        if series_id not in away:
+            files += _files_in_question(conn, series_id)
     lengths = _read_lengths(conn, files, read, should_stop)
     new = 0
     for file in files:
@@ -390,7 +392,8 @@ def look_over(
             break
         was = file.row["other_show_state"]
         length = file.row["length_seconds"] or lengths.get(file.row["id"])
-        if length is None:
+        rivals = (*file.among, *([file.named] if file.named else []))
+        if length is None or any(other.series_id in away for other in rivals):
             continue
         other, now = _judge(conn, file, length)
         label = None if other is None else other.label
@@ -548,6 +551,8 @@ def has_its_own(
     has on its disk, for each episode, a file that is not that very one."""
     if not places or other.series_id is None:
         return False
+    if presence.library_away(conn, "tv", other.series_id) is not None:
+        return False  # nothing tells what is there, and a disk that hangs would hold this up
     folder = store.get_title_path(conn, "series", other.series_id)
     if folder is None:
         return False
@@ -632,6 +637,29 @@ def spared(
     if upgrades and asked:
         return None
     return "a person keeps it" if state == KEPT else "whose it is is a person's to say"
+
+
+def waits_for_another(
+    conn: sqlite3.Connection, kind: str, title_id: int, episode_ids: Collection[int]
+) -> bool:
+    """Whether a file of these episodes was taken for one another show has too, whose disk is away:
+    until it is back no copy replaces that file (``spared``), so none is to be fetched."""
+    if kind != "tv" or not episode_ids:
+        return False
+    marks = ", ".join("?" for _ in episode_ids)
+    labels = {
+        row[0]
+        for row in conn.execute(
+            "SELECT f.other_show FROM engine_episodes e JOIN engine_episode_files f"
+            f" ON f.id = e.file_id WHERE e.id IN ({marks}) AND f.other_show_state = ?",
+            (*episode_ids, REPLACE),
+        )
+    }
+    return bool(labels) and any(
+        presence.library_away(conn, "tv", other.series_id) is not None
+        for other in namesakes(conn, title_id)
+        if other.label in labels and other.series_id is not None
+    )
 
 
 def _note(conn: sqlite3.Connection, file_id: int, show: str | None, how: str | None) -> None:

@@ -369,6 +369,7 @@ def test_a_copy_found_that_has_no_room_needs_somebody_unless_room_is_on_its_way(
         ("", False, "maybe_another"),
         ("another", False, "another"),
         ("client_busy", True, "news_server"),
+        ("library_away", False, "library_away"),
     ],
 )
 def test_a_search_whose_find_may_be_another_titles_says_so(outcome, server_down, told):
@@ -377,6 +378,12 @@ def test_a_search_whose_find_may_be_another_titles_says_so(outcome, server_down,
     (row,) = _gathered(q, server_down=server_down)
 
     assert row.item["told"] == told
+
+
+def test_a_search_no_title_makes_room_for_says_why_it_waits():
+    (row,) = _gathered(_queued("searching", 1, outcome="unsure_no_space", searches=1))
+
+    assert (row.item["told"], row.item["state"]) == ("unsure_no_space", "searching")
 
 
 def test_the_list_is_ordered_by_where_each_title_stands():
@@ -451,6 +458,20 @@ def test_a_viewers_stuck_title_stands_on_its_way_and_names_no_reason(conn, peopl
 
     assert (item["group"], item["state"], item["stuck"]) == ("way", "needs_attention", "admin")
     assert "password" not in json.dumps(item)
+
+
+def test_a_download_held_for_an_absent_disk_is_told_as_that_and_offers_no_other_copy(
+    conn, people, fake
+):
+    ref = _download(fake)
+    fake.hold(ref, "the root folder /media/films is not mounted")
+    _ask(conn, "mia", FILM)
+
+    admins, viewers = _one(conn), _one(conn, "mia", admin=False)
+
+    assert (admins["stuck"], viewers["stuck"]) == ("disk", "disk")
+    assert "connected" in admins["why"] and "another" not in admins["can"]
+    assert "/media/films" not in json.dumps(viewers)
 
 
 def _in_plex(conn, key: str, **fields) -> None:

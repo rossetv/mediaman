@@ -7,17 +7,21 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from mediaman.domain.engine import current, failures, state
-from mediaman.domain.engine.api import EpisodeRef, Release, TitleKey
+from mediaman.domain.engine.api import EpisodeRef, GrabRefused, Release, TitleKey
 from mediaman.domain.engine.clients.base import DownloadJob, JobStatus
 from mediaman.domain.engine.decide import planner, search_state
-from mediaman.domain.engine.decide.types import Unit
+from mediaman.domain.engine.decide.candidate import build_candidate
+from mediaman.domain.engine.decide.types import Unit, Verdict
 from mediaman.domain.engine.decide.whose import Show, Told
 from mediaman.domain.engine.fake import FakeEngine
+from mediaman.domain.engine.grab.grabber import Grabber
 from mediaman.domain.engine.importing.run import Folder, Importer, Result, is_not_placed
 from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.indexers.search import IndexerSlot
@@ -1392,6 +1396,38 @@ def test_a_file_whose_disk_is_away_waits_for_a_later_look(world):
     assert world.look() == 1
 
 
+def test_while_the_disk_of_the_other_show_is_away_its_files_are_neither_read_nor_judged(world):
+    world.add_newer()
+    away = world.root.with_name("away")
+    away.mkdir()
+    (away / "Quiet Orchard").mkdir()
+    other = store.add_root_folder(world.conn, "tv", str(away), ISO)
+    store.set_title_path(world.conn, "series", world.new, other, "Harbour Lights (2024)")
+    world.conn.commit()
+    world.file(world.new, [world.new_eps[0]], None)
+    wrong = world.file(world.old, [world.eps[0]], YEAR_AFTER)
+    world.look()
+    row = store.get_episode_file(world.conn, wrong)
+    at = {(1, 1)}, world.folder(world.old) / "old.mkv"
+    assert row["other_show_state"] == namesakes.REPLACE
+    assert namesakes.spared(world.conn, row, *at, upgrades=False, asked=False) is None
+
+    away.rename(away.with_name("elsewhere"))
+    world.look()
+    # Nothing is asked for a disk that comes back, and nothing goes meanwhile.
+    assert world.state_of(wrong) == namesakes.REPLACE
+    assert namesakes.spared(world.conn, row, *at, upgrades=False, asked=False)
+    # So the right copy would be fetched only to be stopped, again and again.
+    waits = partial(namesakes.waits_for_another, world.conn, "tv", world.old)
+    assert waits({world.eps[0]}) and not waits({world.eps[1]})
+    ctx = load_context(world.conn, world.unit, NOW)
+    right = build_candidate(_Indexer(RIGHT)._items()[0], ctx)
+    to = SimpleNamespace(client=None, client_id=None, categories={})
+    grabber = Grabber(None, {}, world.status, connect=lambda: world.conn, send_to=lambda: to)
+    with pytest.raises(GrabRefused, match="disk is away"):
+        grabber.grab(Verdict(right), ctx, origin="backlog", pressed=True)
+
+
 # --- What it costs ------------------------------------------------------------
 
 
@@ -1440,6 +1476,37 @@ def test_under_a_shared_name_only_what_the_episode_proves_is_taken_and_is_then_f
         done, _ = world.download(name, "a.mkv", minutes=23)
         file = store.get_episode(world.conn, world.eps[0])["file_id"]
         assert done.result is Result.IMPORTED and world.state_of(file) is None
+
+
+US = "Harbour.Lights.US.S01E01.1080p.WEB-DL.H.264-GRP"
+
+
+def test_a_name_with_the_others_country_is_the_others_though_this_show_has_it_as_an_alias(world):
+    store.add_alias(world.conn, "series", world.old, "Harbour Lights US", "tmdb")
+    world.new, world.new_eps = world.show(
+        "Harbour Lights (US)", 903, 2024, 23, NEW_S1, "2024-02-21"
+    )
+    namesakes.link(world.conn)
+    world.conn.commit()
+    assert world.search(US) == []
+
+    # The id tag says that it is this one's, but not so surely that a good file goes for it.
+    world.tags = {"tvdbid": 7901}
+    world.file(world.old, [world.eps[0]], None, quality="WEBDL-720p")
+    assert world.search(US, reason="cutoff") == []
+    done, _ = world.download(US, "a.mkv", minutes=23, episodes=[world.eps[1]])
+    file = store.get_episode(world.conn, world.eps[1])["file_id"]
+    assert done.result is Result.IMPORTED and world.state_of(file) == namesakes.TAKEN
+
+    # Of the other show itself, whose very name it is, nothing is in doubt.
+    world.conn.execute("DELETE FROM engine_title_aliases")
+    world.conn.commit()
+    namesakes.link(world.conn)
+    world.conn.commit()
+    unit = Unit("tv", world.new, 1)
+    item = _Indexer(US)._items()[0]
+    ctx = load_context(world.conn, unit, NOW)
+    assert build_candidate(item, ctx).whose.among == ()
 
 
 def test_a_show_named_with_its_bare_year_is_of_the_same_name(world):

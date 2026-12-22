@@ -159,6 +159,11 @@ def by_id_alone(candidate: Candidate, ctx: TitleContext) -> bool:
     )
 
 
+def unsure(candidate: Candidate, ctx: TitleContext) -> bool:
+    """Whether the release's name leaves open that it is another title's."""
+    return bool(candidate.whose.among) or by_id_alone(candidate, ctx)
+
+
 def _is_an_episode(candidate: Candidate, ctx: TitleContext) -> bool:
     """Whether a name read as a film's numbers an episode or a season, which none of the film's
     own does."""

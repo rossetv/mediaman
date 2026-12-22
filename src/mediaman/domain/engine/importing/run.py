@@ -81,7 +81,7 @@ from mediaman.domain.engine.failures import (
     NOTHING_TO_IMPORT,
     UNREAD_RUNTIME,
 )
-from mediaman.domain.engine.importing import cleanup, disks, naming
+from mediaman.domain.engine.importing import cleanup, naming
 from mediaman.domain.engine.importing.sample import (
     NotAVideo,
     RuntimeReader,
@@ -118,9 +118,10 @@ from mediaman.domain.engine.importing.transfer import (
     Failure,
     Outcome,
     same_content,
+    sync_placed,
     transfer,
 )
-from mediaman.domain.engine.library import namesakes, store
+from mediaman.domain.engine.library import namesakes, presence, store
 from mediaman.domain.engine.release.parsed import ParsedRelease, parse_release
 from mediaman.domain.engine.release.quality import UNKNOWN, Kind, Revision, rank
 from mediaman.domain.eviction.removed import note_removal
@@ -156,6 +157,17 @@ SWEEP_DAYS = 14
 NOT_UNPACKED = "NZBGet did not unpack this download"
 #: How the reason starts of a grab held because its download's folder could not be read.
 CANNOT_READ = "the download cannot be read"
+#: How the reason starts of a grab whose download is not where the client said.
+NOT_AT = "the download is not at "
+#: Why a grab is held while the disk of its download cannot be seen; shown to people as it is.
+DISK_AWAY = "The disk with the download isn’t connected. It’s added by itself once the disk is back"
+#: How the reason ends of one held as its library folder is new and mediaman cannot write there.
+CANNOT_MARK = "cannot be marked as a library"
+#: Why a grab is held whose download the client could not move there; shown to people as it is.
+FINISH_AWAY = (
+    "The library’s disk isn’t connected. NZBGet finishes the download by itself once the disk is"
+    " back"
+)
 #: How the reason starts of a failed download held so a person sees the video in its folder.
 NOT_PLACED = "mediaman couldn’t place the video in this download"
 
@@ -165,6 +177,20 @@ def is_not_placed(grab_state: str, last_error: str | None) -> bool:
     nothing of it is still to be downloaded or copied."""
     reason = str(last_error)
     return grab_state == "held" and (reason.startswith(NOT_PLACED) or failures.cannot_tell(reason))
+
+
+def waits_for_disk(grab_state: str, last_error: str | None) -> bool:
+    """Whether a grab is held only while a disk is away: it goes on by itself once it is back."""
+    why = str(last_error)
+    unmounted = why.startswith("the root folder ") and why.endswith(
+        (" is not mounted", CANNOT_MARK)
+    )
+    return grab_state == "held" and (why in (DISK_AWAY, FINISH_AWAY) or unmounted)
+
+
+def disk_is_away(grab_state: str, last_error: str | None) -> bool:
+    """``waits_for_disk``, but for a disk that is there and mediaman cannot write to."""
+    return waits_for_disk(grab_state, last_error) and not str(last_error).endswith(CANNOT_MARK)
 
 
 #: ``is_not_placed`` of a row of ``engine_grabs`` named g.
@@ -313,42 +339,145 @@ class _Title:
     root: str
 
 
-def _mounted(root: str) -> bool:
-    """A media mount that dropped leaves its mount point missing or empty. What mediaman
-    makes itself (all named ``.mediaman-...``) does not count, but for the marker mediaman
-    writes into a root it has seen mounted: the download client can recreate the incoming
-    folder on the boot disk under a mount point left empty."""
+def shows_library(root: str) -> bool:
+    """What the disk alone says of a library folder: it holds something that is neither
+    mediaman's own nor hidden, or the marker mediaman writes into a root it has seen mounted
+    (the download client can recreate the incoming folder on the boot disk under a mount point
+    left empty). A bare mount point may keep the marker, so this never says it is there."""
     try:
-        if os.path.isfile(posixpath.join(root, ROOT_MARKER)):
-            return True
-        return _has_content(root)
+        seen = presence.look(root)
+    except OSError:
+        return False
+    return seen.holds or seen.marked
+
+
+def there(conn: sqlite3.Connection, root: str, seen: presence.Look) -> bool:
+    """Whether what a look at the library folder *root* found is the library: it shows one, and
+    presence does not take it for what an absent disk left behind."""
+    return (seen.holds or seen.marked) and not presence.is_away(conn, root, seen)
+
+
+def _fault(conn: sqlite3.Connection, root: str, seen: presence.Look | None) -> str:
+    """Why nothing goes into the library folder *root*, by what a look at it found (None: it
+    could not be read); "" where all is well."""
+    if seen is not None and there(conn, root, seen):
+        return ""
+    unmarked = presence.is_unmarked(conn, root)
+    return f"the root folder {root} {CANNOT_MARK if unmarked else 'is not mounted'}"
+
+
+def _root_fault(conn: sqlite3.Connection, root: str) -> str:
+    try:
+        return _fault(conn, root, presence.look(root))
+    except OSError:
+        return _fault(conn, root, None)
+
+
+def _mounted(conn: sqlite3.Connection, root: str) -> bool:
+    try:
+        return there(conn, root, presence.look(root))
     except OSError:
         return False
 
 
-def _has_content(root: str) -> bool:
-    with os.scandir(root) as entries:
-        return any(not entry.name.startswith(".mediaman-") for entry in entries)
+def disk_away(conn: sqlite3.Connection, path: str) -> bool:
+    """Whether the disk of the download's folder or file at *path* cannot be seen, so that what
+    is not found there may be again. In a library's incoming folder that is a library that is
+    not mounted; elsewhere a folder around it that cannot be read."""
+    library = _library_of(path)
+    return not (_listable(path) if library is None else _mounted(conn, library))
+
+
+def _library_of(path: str) -> str | None:
+    """The library folder whose incoming folder *path* is in; None outside one."""
+    parts = Path(path).parts
+    if cleanup.INCOMING not in parts:
+        return None
+    return str(Path(*parts[: parts.index(cleanup.INCOMING)]))
+
+
+def _listable(path: str) -> bool:
+    try:
+        with os.scandir(os.path.dirname(path)):
+            return True
+    except OSError:
+        return False
+
+
+def unreadable_reason(conn: sqlite3.Connection, path: str, exc: Exception) -> str:
+    """Why a grab is held whose download at *path* could not be read, failing with *exc*."""
+    if isinstance(exc, TimeoutError):
+        return DISK_AWAY  # it gave no answer in time: asked again here, it could hang for ever
+    return DISK_AWAY if disk_away(conn, path) else f"{CANNOT_READ}: {exc}"
+
+
+def library_root(conn: sqlite3.Connection, tracking_id: str) -> str | None:
+    """The library folder the download's files go to; None when it is not known."""
+    grab = find_grab(conn, _tracking(tracking_id))
+    title = None if grab is None else _title(conn, grab)
+    return None if title is None else title.root
+
+
+#: What a look at a held download's disks found, to be judged by what the database knows.
+Judge = Callable[[sqlite3.Connection], str]
+
+
+def disk_look(conn: sqlite3.Connection, tracking_id: str) -> Callable[[str], Judge]:
+    """A look at the disks of a download held for one of them, given its folder. The look reads
+    only the disks, so it may run on another thread, and raises OSError; what it returns says,
+    on the caller's thread, "" when all the import needs is there, else the reason it is not."""
+    grab = find_grab(conn, _tracking(tracking_id))
+    title = None if grab is None else _title(conn, grab)
+    root = None if title is None else title.root
+    steps = [] if grab is None else _steps(conn, grab.grab_id)
+    latest = {s["source_path"]: s for s in steps if s["target_path"]}
+    left = [s for s in latest.values() if s["step"] not in _RECORDED]
+
+    def look(folder: str) -> Judge:
+        library = _library_of(folder)
+        seen: dict[str, presence.Look | None] = {}
+        for at in filter(None, (library, root)):
+            try:
+                seen[at] = presence.look(at)
+            except OSError:
+                seen[at] = None
+        around = library is not None or _listable(folder)
+        gone = None
+        for step in left:
+            # A step a crash cut short may have its file at the target already.
+            moved = step["step"] != state.IMPORT_FAILED and _plain_file(step["target_path"])
+            if not (moved or os.path.lexists(step["source_path"])):
+                gone = step["source_path"]
+                break
+        try:
+            with os.scandir(folder) as entries:
+                holds = any(entries)
+        except FileNotFoundError:
+            holds = False
+        except NotADirectoryError:
+            holds = True  # the download is one file
+
+        def judge(conn: sqlite3.Connection) -> str:
+            if library is not None and (fault := _fault(conn, library, seen[library])):
+                return fault if fault.endswith(CANNOT_MARK) else DISK_AWAY
+            if not around:
+                return DISK_AWAY
+            if root is not None and (fault := _fault(conn, root, seen[root])):
+                return fault
+            if gone is not None:
+                return f"{Failure.SOURCE_VANISHED}: {gone}"
+            return "" if left or holds else f"{NOT_AT}{folder}"
+
+        return judge
+
+    return look
 
 
 def mark_root(root: str) -> bool:
-    """Write the marker into a root folder a person has just added, so that it counts as
-    mounted while it is still empty. A root that holds real content is marked. One that
-    holds nothing, or only mediaman's own folders (what an unmounted mount point looks like
-    once the download client recreates its incoming folder), is marked only when the mount
-    table shows it is a mount itself. A missing root is never marked. Returns whether the
-    root is marked."""
-    try:
-        with os.scandir(root) as entries:
-            names = [entry.name for entry in entries]
-        real = any(not name.startswith(".mediaman-") for name in names)
-        if not real and ROOT_MARKER not in names and not disks.is_own_mount(root):
-            return False
-    except OSError:
-        return False
-    if ROOT_MARKER in names:
-        return True
-    return _write_marker(root)
+    """Write the marker into a library folder, so that it counts as there while it is still
+    empty. Only for one a person has just added or presence calls new: the folder an absent disk
+    leaves behind looks the same. Returns whether it is marked, which a missing one never is."""
+    return os.path.isfile(posixpath.join(root, ROOT_MARKER)) or _write_marker(root)
 
 
 def _write_marker(root: str) -> bool:
@@ -371,7 +500,7 @@ def _mark_seen(root: str) -> None:
     """Mark a root seen holding real content, so it still counts as mounted if emptied."""
     try:
         marked = os.path.isfile(posixpath.join(root, ROOT_MARKER))
-        if not marked and _has_content(root):
+        if not marked and presence.look(root).holds:
             _write_marker(root)
     except OSError as exc:
         logger.warning("the root folder %s was not marked: %s", root, exc)
@@ -616,7 +745,7 @@ class Importer:
         sample or an extra (Videos.aside) or beside a main file that is bad, or in the library.
         Raises _Unjudged when that cannot be told now."""
         title = _title(conn, grab)
-        if title is not None and not _mounted(title.root):
+        if title is not None and not _mounted(conn, title.root):
             raise _Unjudged("the library is not mounted")
         steps = [s for s in _steps(conn, grab.grab_id) if s["target_path"] is not None]
         taken = {s["source_path"]: s["target_path"] for s in steps if s["step"] in _RECORDED}
@@ -792,7 +921,7 @@ class Importer:
         step = steps[0]
         grab = find_grab(conn, _tracking(step["tracking_id"]))
         title = None if grab is None else _title(conn, grab)
-        if grab is None or title is None or not _mounted(title.root):
+        if grab is None or title is None or not _mounted(conn, title.root):
             return
         old_id, target = step["old_file_id"], step["target_path"]
         if old_id is None or not _still_current(conn, grab.kind, old_id):
@@ -843,8 +972,8 @@ class Importer:
         ):
             return None  # another show's, or it may be: it says nothing of this one's length
         title = _title(conn, grab)
-        if files and title is not None and not _mounted(title.root):
-            raise _Hold(f"the root folder {title.root} is not mounted")
+        if files and title is not None and (fault := _root_fault(conn, title.root)):
+            raise _Hold(fault)
         if grab.kind == "tv":
             marks = ", ".join("?" for _ in files)
             held = conn.execute(f"SELECT id FROM engine_episodes WHERE file_id IN ({marks})", files)
@@ -909,11 +1038,15 @@ class Importer:
         except FileNotFoundError:
             if planned:
                 return ()
-            raise _Hold(f"the download is not at {local_path}") from None
+            gone = f"{NOT_AT}{local_path}"
+            raise _Hold(DISK_AWAY if disk_away(conn, local_path) else gone) from None
         except UnsafeJobPath as exc:
             raise _NothingToImport(str(exc), ()) from None
         except (JobTooLarge, OSError) as exc:
-            raise _Hold(f"{CANNOT_READ}: {exc}") from None
+            raise _Hold(unreadable_reason(conn, local_path, exc)) from None
+        # Under an empty mount point the client may have made the folder again, with nothing.
+        if not (files or discs or planned) and disk_away(conn, local_path):
+            raise _Hold(DISK_AWAY)
         selection = select_files(
             files, grab, read=self._read, elsewhere=self._elsewhere(conn, grab)
         )
@@ -982,8 +1115,8 @@ class Importer:
         title = _title(conn, grab)
         if title is None:
             raise _Hold("the title has no root folder to import into")
-        if not _mounted(title.root):
-            raise _Hold(f"the root folder {title.root} is not mounted")
+        if fault := _root_fault(conn, title.root):
+            raise _Hold(fault)
         _mark_seen(title.root)
         ids = [c.episode_ids for c in chosen] if grab.kind == "tv" else []
         if store.is_evicted(conn, episode_ids=[e for i in ids for e in i], movie_id=grab.movie_id):
@@ -1311,8 +1444,8 @@ class Importer:
         episode_ids = items.get(src, ())
         if current == "planned":
             self._check_live(conn, grab, episode_ids, cancelled)
-            if not _mounted(title.root):
-                raise _Hold(f"the root folder {title.root} is not mounted")
+            if fault := _root_fault(conn, title.root):
+                raise _Hold(fault)
             if (
                 os.path.lexists(target)
                 and not _same_file(src, target)
@@ -1335,7 +1468,9 @@ class Importer:
                 # A rename a crash cut short of its step: the file is at the target already.
                 vanished = outcome.failure is Failure.SOURCE_VANISHED
                 if not (vanished and _plain_file(target) and not _old_file_at(target, aside)):
-                    raise _Hold(f"{outcome.failure}: {outcome.detail}", fail=True)
+                    away = not os.path.lexists(src) and disk_away(conn, src)
+                    fault = DISK_AWAY if away else f"{outcome.failure}: {outcome.detail}"
+                    raise _Hold(fault, fail=True)
             current = self._advance(conn, step_id, "verified")
         if current == "verified":
             if cancelled:
@@ -1446,7 +1581,7 @@ class Importer:
         if path is None:
             logger.warning("old file %s kept: its title has no folder", old_id)
             return False
-        if not _mounted(title.root) or unavailable_folder(path, [title.root]) is not None:
+        if not _mounted(conn, title.root) or unavailable_folder(path, [title.root]) is not None:
             logger.warning("old file %s kept for now: its root folder is not mounted", path)
             return False
         protected = _current_paths(conn, grab, path)
@@ -1465,6 +1600,12 @@ class Importer:
                 _move_sidecars(target, aside)
             elif not (aside or others):
                 _move_sidecars(path, target)
+            try:
+                # A power cut must not find the old file gone and the new one not written.
+                sync_placed(target)
+            except OSError as exc:
+                logger.warning("old file %s kept for now, the new one is not synced: %s", path, exc)
+                return False
         try:
             done = self._delete(
                 [{"path": path, "size": row["size_bytes"]}],
@@ -1608,7 +1749,7 @@ class Importer:
         if target and _is_at(path, target) and not _old_file_at(target, step["temp_path"]):
             # What is at the old name may be the new file that could not be put back.
             return
-        if not _mounted(title.root) or unavailable_folder(path, [title.root]) is not None:
+        if not _mounted(conn, title.root) or unavailable_folder(path, [title.root]) is not None:
             return
         try:
             done = self._delete(
