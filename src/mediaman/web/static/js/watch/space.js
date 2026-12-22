@@ -1317,7 +1317,10 @@
           more: keptOn(d), link: ['See what is kept', '/?all=library&type=kept'] };
       case 'limit':
         return { look: 'warn', icon: 'i-triangle-exclamation', head: 'Eviction on ' + d + ' is held by today’s limit.',
-          rest: title ? ' ' + title + ' needs ' + nb(size(n.need_bytes)) + ' there, more than the ' + nb(n.allow_gb + ' GB') +
+          rest: n.next_bytes ? (title ? ' ' + title + ' needs ' + nb(size(n.need_bytes)) + ' there.' : '') +
+            ' The next title to go is ' + nb(size(n.next_bytes)) + ', more than the ' + nb(n.allow_gb + ' GB') +
+            ' a day mediaman may evict from one disk, so it stays.'
+            : title ? ' ' + title + ' needs ' + nb(size(n.need_bytes)) + ' there, more than the ' + nb(n.allow_gb + ' GB') +
             ' a day mediaman may evict from one disk, so nothing was evicted.'
             : ' mediaman has evicted the ' + nb(n.allow_gb + ' GB') + ' it may from one disk today.',
           more: 'It waits until you allow more:', act: ['allow', 'Allow ' + n.allow_gb + ' GB more today'] };

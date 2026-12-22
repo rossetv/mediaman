@@ -145,7 +145,7 @@ def foresee_engine(
                     Landing(item.title, item.bytes, item.ref, notice_key(item.key))
                 )
     for gone in [d for d in _room_made if d not in queued]:
-        _let_go(gone)
+        del _room_made[gone]
     return _report(landings, cannot, disks)
 
 
@@ -203,17 +203,13 @@ def ask_again(download_ids: Iterable[str], *, but_on: Collection[str] = ()) -> N
     Those whose room was made on a disk in *but_on* are left as they are."""
     for download_id in download_ids:
         made = _room_made.get(download_id)
-        if made is not None and made[0] not in but_on:
-            _let_go(download_id)
-
-
-def _let_go(download_id: str) -> None:
-    """Forget the room made for a download, and take its bytes out of what is reserved.
-    Which download wrote what cannot be told, so all of them go: with too little reserved a
-    pass evicts less, never the same bytes twice."""
-    disk_key, size = _room_made.pop(download_id)
-    if reserve := _reserve.get(disk_key):
-        reserve.left = max(reserve.left - size, 0)
+        if made is None or made[0] in but_on:
+            continue
+        del _room_made[download_id]
+        # It is asked for again whole, so it must not stay reserved as well. One that has
+        # left the queue has written its bytes, which the fall in free space takes off.
+        if reserve := _reserve.get(made[0]):
+            reserve.left = max(reserve.left - made[1], 0)
 
 
 def forget_room_made() -> None:

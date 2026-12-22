@@ -121,22 +121,40 @@ def test_bytes_room_was_made_for_stay_reserved_until_the_download_has_written_th
     assert passed(40 * GB, a, b).reserved == 20 * GB
 
 
-@pytest.mark.parametrize("how", ["asked for again", "gone from the queue"])
-def test_a_download_that_gives_up_its_room_takes_its_bytes_out_of_the_reserve(how):
-    a, b = _landing("a", bytes_=40 * GB, title="A"), _landing("b", bytes_=20 * GB, title="B")
-    c = _landing("c", bytes_=GB, title="C")
+def _after(free, *landings):
+    """What a pass reads of a disk with *free* bytes free and *landings* in the queue."""
+    disk = LibraryDisk("/media/movies", ("1",), ("/media/movies",), 8000 * GB, free, True)
+    return _foresee(*landings, disks=[disk]).by_disk["/media/movies"]
 
-    def passed(free, *landings):
-        disk = LibraryDisk("/media/movies", ("1",), ("/media/movies",), 8000 * GB, free, True)
-        return _foresee(*landings, disks=[disk]).by_disk["/media/movies"]
 
-    incoming.room_made_for("/media/movies", 80 * GB, passed(80 * GB, a, b).landings)
+def _covered(free, *landings):
+    incoming.room_made_for("/media/movies", free, _after(free, *landings).landings)
 
-    # 35 GB of A has been copied in since, so 5 GB of it is still to write.
-    if how == "asked for again":
-        incoming.ask_again(["b"])
-        report = passed(45 * GB, a, b)
-    else:
-        report = passed(45 * GB, a, c)
 
-    assert report.reserved == 5 * GB
+A = _landing("a", bytes_=40 * GB, title="A")
+B = _landing("b", bytes_=20 * GB, title="B")
+C = _landing("c", bytes_=GB, title="C")
+D = _landing("d", bytes_=10 * GB, title="D")
+
+
+def test_a_download_asked_for_again_takes_its_bytes_out_of_the_reserve():
+    _covered(80 * GB, A, B)
+    incoming.ask_again(["b"])
+
+    # 35 GB of A has been copied in, so 5 GB of it is still to write.
+    assert _after(45 * GB, A, B).reserved == 5 * GB
+
+
+def test_a_download_that_has_landed_leaves_the_others_bytes_reserved():
+    _covered(80 * GB, A, B)
+
+    # B wrote its 20 GB and left the queue; nothing of A is written yet.
+    assert _after(60 * GB, A, C).reserved == 40 * GB
+
+
+def test_one_landed_one_part_written_and_one_asked_again_leave_only_what_is_to_write():
+    _covered(100 * GB, A, B, D)
+    incoming.ask_again(["d"])
+
+    # B wrote its 20 GB and left the queue, and 35 GB of A has been copied in.
+    assert _after(45 * GB, A, D).reserved == 5 * GB

@@ -1030,7 +1030,8 @@ CREATE TABLE IF NOT EXISTS eviction_days (
 -- reclaimable_bytes is what the disk's line could still free; held lists, as JSON objects of
 -- title, kind (waiting or limit) and need, the other downloads the disk leaves waiting; on a
 -- stopped notice, every download waiting on the disk. free_bytes is the free space read when
--- eviction stopped.
+-- eviction stopped. On a limit notice, next_bytes is the size of the next title to go when that
+-- is over a whole day's limit.
 CREATE TABLE IF NOT EXISTS eviction_notices (
     disk_key TEXT PRIMARY KEY,
     kind TEXT NOT NULL,
@@ -1041,7 +1042,8 @@ CREATE TABLE IF NOT EXISTS eviction_notices (
     reclaimable_bytes INTEGER,
     held TEXT,
     free_bytes INTEGER,
-    for_key TEXT
+    for_key TEXT,
+    next_bytes INTEGER
 );
 
 -- What an eviction event knew, by its audit entry: the disk, how much room was short when it

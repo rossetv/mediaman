@@ -178,6 +178,7 @@ _ADDED_COLUMNS = (
     ("eviction_notices", "free_bytes", "INTEGER"),
     ("eviction_facts", "evicted_title", "TEXT"),
     ("eviction_notices", "for_key", "TEXT"),
+    ("eviction_notices", "next_bytes", "INTEGER"),
     ("download_notifications", "looking_sent_at", "TEXT"),
     ("download_notifications", "gave_up_at", "TEXT"),
     ("download_notifications", "gave_up_seasons", "TEXT"),

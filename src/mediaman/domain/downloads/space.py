@@ -49,9 +49,13 @@ class _Notice(NamedTuple):
     detail: str | None = None
     since: str | None = None
     reclaimable: int | None = None
+    #: The size of the next title to go, when it is over a whole day's limit.
+    next_bytes: int | None = None
 
 
-def _listed(disk: str, raw: str | None, reclaimable: int | None) -> list[_Notice]:
+def _listed(
+    disk: str, raw: str | None, reclaimable: int | None, next_bytes: int | None
+) -> list[_Notice]:
     """The other downloads a disk's notice lists as waiting, each as a notice of its own."""
     try:
         held = json.loads(raw) if raw else []
@@ -67,6 +71,7 @@ def _listed(disk: str, raw: str | None, reclaimable: int | None) -> list[_Notice
             h["title"],
             h.get("key"),
             reclaimable=reclaimable,
+            next_bytes=next_bytes if h["kind"] == "limit" else None,
         )
         for h in held
         if isinstance(h, dict) and h.get("kind") in _NOTICES and isinstance(h.get("title"), str)
@@ -87,14 +92,14 @@ class Space:
     def _notices(self) -> list[_Notice]:
         rows = self._conn.execute(
             "SELECT disk_key, kind, need_bytes, for_title, for_key, detail, updated_at,"
-            " reclaimable_bytes, held FROM eviction_notices"
+            " reclaimable_bytes, next_bytes, held FROM eviction_notices"
             " WHERE kind IN ('waiting', 'limit', 'making_room') ORDER BY disk_key"
         ).fetchall()
         notices: list[_Notice] = []
         for row in rows:
             if row[3]:
-                notices.append(_Notice(*row[:8]))
-            notices += _listed(row[0], row[8], row[7])
+                notices.append(_Notice(*row[:9]))
+            notices += _listed(row[0], row[9], row[7], row[8])
         return notices
 
     @cached_property
@@ -126,11 +131,12 @@ class Space:
 
     def _coming(self, notice: _Notice) -> bool:
         """Whether the room *notice* tells of is coming: the evictor is making it, or today's
-        limit alone holds it back and a whole day's limit is enough. A notice that waits is
-        one the evictor cannot cover."""
+        limit alone holds it back and a whole day's limit is enough, for what is needed and
+        for the next title to go. A notice that waits is one the evictor cannot cover."""
         if notice.kind == MAKING_ROOM:
             return True
-        return notice.kind == "limit" and (notice.need or 0) <= self._config.daily_limit_gb * GB
+        most = max(notice.need or 0, notice.next_bytes or 0)
+        return notice.kind == "limit" and most <= self._config.daily_limit_gb * GB
 
     def _notice_for(self, key: TitleKey | None, title: str) -> _Notice | None:
         """The notice of the title; of several, one that has no room coming."""
@@ -210,6 +216,12 @@ class Space:
             line = f"Evicting older titles from {disk}"
             return f"{line}, {need}" if need else line
         needs = f"Needs {need or 'room'}"
+        if notice.kind == "limit" and notice.next_bytes and not self._coming(notice):
+            after = format_bytes(notice.next_bytes).replace(".0 ", " ")
+            return (
+                f"{needs} on {disk}. The next title to go there is {after},"
+                " more than the daily eviction limit."
+            )
         if notice.kind == "limit":
             return f"{needs} on {disk}. Today’s limit there is reached."
         if notice.reclaimable:

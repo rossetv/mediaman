@@ -275,6 +275,21 @@ def test_a_held_download_waits_for_space_only_where_the_evictors_notice_has_room
     assert (item.line == "Waiting for space") is (state == "almost_ready")
 
 
+def test_a_title_over_the_daily_limit_in_the_way_is_given_as_the_reason_no_room_comes(conn, fake):
+    fake.hold(_fill(fake), NO_ROOM)
+    _notice(conn, "limit")
+    conn.execute("UPDATE eviction_notices SET next_bytes = ?", (900 << 30,))
+    conn.commit()
+
+    card, _ = _film_on_the_page_and_row(conn)
+
+    assert (card["state"], card["attention_hint"]) == (
+        "needs_attention",
+        "Needs 5 GB on /mnt/films. The next title to go there is 900 GB, more than the daily"
+        " eviction limit. Allow more today, or try another copy.",
+    )
+
+
 def test_a_disk_eviction_stopped_on_is_not_mistaken_for_another_of_its_folders_name(
     conn, fake, monkeypatch
 ):

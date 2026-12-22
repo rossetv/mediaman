@@ -70,6 +70,8 @@ class NoticeRow:
     updated_at: str | None
     #: The downloads waiting on the disk, as JSON objects of title, kind and need.
     held: str | None = None
+    #: On a limit notice, the size of the next title to go when it is over a day's limit.
+    next_bytes: int | None = None
 
 
 @dataclass(frozen=True)
@@ -228,7 +230,7 @@ def fetch_notices(conn: sqlite3.Connection) -> list[NoticeRow]:
     """Return what the evictor tells the admin, one row per disk, and the one for downloads
     whose disk cannot be told, ordered by disk."""
     rows = conn.execute(
-        "SELECT disk_key, kind, detail, need_bytes, for_title, updated_at, held "
+        "SELECT disk_key, kind, detail, need_bytes, for_title, updated_at, held, next_bytes "
         "FROM eviction_notices ORDER BY disk_key"
     ).fetchall()
     return [
@@ -240,6 +242,7 @@ def fetch_notices(conn: sqlite3.Connection) -> list[NoticeRow]:
             r["for_title"],
             r["updated_at"],
             r["held"],
+            r["next_bytes"],
         )
         for r in rows
     ]

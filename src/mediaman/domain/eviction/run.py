@@ -276,20 +276,33 @@ def _set_notice(
     reclaimable: int | None = None,
     held: str | None = None,
     free: int | None = None,
+    next_bytes: int | None = None,
 ) -> None:
     """Write the disk's notice, keeping when it began while it says the same. Commits."""
     if _notice(conn, disk_key) == (kind, detail):
         conn.execute(
             "UPDATE eviction_notices SET need_bytes = ?, reclaimable_bytes = ?, held = ?,"
-            " free_bytes = ?, for_key = ? WHERE disk_key = ?",
-            (need, reclaimable, held, free, for_key, disk_key),
+            " free_bytes = ?, for_key = ?, next_bytes = ? WHERE disk_key = ?",
+            (need, reclaimable, held, free, for_key, next_bytes, disk_key),
         )
     else:
         conn.execute(
             "INSERT OR REPLACE INTO eviction_notices (disk_key, kind, detail, need_bytes,"
-            " for_title, updated_at, reclaimable_bytes, held, free_bytes, for_key)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (disk_key, kind, detail, need, for_title, now_iso(), reclaimable, held, free, for_key),
+            " for_title, updated_at, reclaimable_bytes, held, free_bytes, for_key, next_bytes)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                disk_key,
+                kind,
+                detail,
+                need,
+                for_title,
+                now_iso(),
+                reclaimable,
+                held,
+                free,
+                for_key,
+                next_bytes,
+            ),
         )
     conn.commit()
 
@@ -545,22 +558,16 @@ def _named(candidate: Candidate) -> str:
 
 
 def _held_json(
-    plan: _Plan,
-    free: int,
-    named: Landing | None,
-    *,
-    with_landings: bool = False,
-    at_least: int = 0,
+    plan: _Plan, free: int, named: Landing | None, *, with_landings: bool = False
 ) -> str | None:
     """The downloads the disk leaves waiting or held by the limit, but the one its notice names;
-    with *with_landings*, those room was to be made for too. *at_least* is the least any of
-    them is told to need."""
+    with *with_landings*, those room was to be made for too."""
     held = [
         {
             "title": landing.title,
             "key": landing.key,
             "kind": kind,
-            "need": max(plan.short_for(landing, free), at_least),
+            "need": plan.short_for(landing, free),
         }
         for kind, landings in (
             ("waiting", plan.landings + plan.waiting if with_landings else plan.waiting),
@@ -776,8 +783,7 @@ def _make_room(
     if free < plan.need:
         kind = "limit" if by_limit else "waiting"
         action = "eviction_limit" if by_limit else "eviction_waiting"
-        # No less than such a title: what is over a day's limit is not told as on its way.
-        need = max(plan.need - free, over_limit)
+        need = plan.need - free
         _set_notice(
             conn,
             key,
@@ -787,7 +793,8 @@ def _make_room(
             for_title=plan.for_title,
             for_key=plan.for_key,
             reclaimable=reclaimable,
-            held=_held_json(plan, free, plan.named, at_least=over_limit),
+            held=_held_json(plan, free, plan.named),
+            next_bytes=over_limit or None,
         )
         _audit_change(
             conn,

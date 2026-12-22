@@ -19,6 +19,7 @@ _TABLES = {
         "reclaimable_bytes",
         "held",
         "free_bytes",
+        "next_bytes",
     },
     "copy_checks": {"media_item_id", "checked_at", "found", "reason"},
     "eviction_meta": {"key", "value"},

@@ -401,6 +401,7 @@ def _disk_notices(
                     disk=key,
                     title=title,
                     need_bytes=need,
+                    next_bytes=n.next_bytes if n else None,
                     allow_bytes=cfg.daily_limit_gb * GB,
                     allow_gb=cfg.daily_limit_gb,
                 )

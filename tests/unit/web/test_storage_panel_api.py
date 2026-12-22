@@ -1246,3 +1246,17 @@ def test_all_titles_offers_nothing_to_reclaim_and_no_order_while_not_moved_in(co
     assert library.reclaimable == {}
     assert all(t.untouched_at is None for t in library.titles) and library.titles
     assert "brought in" in said["fact"]
+
+
+def test_a_limit_notice_says_how_big_the_title_in_the_way_is(conn, world, get):
+    _film(conn, world, "old-film", 10)
+    conn.execute(
+        "INSERT INTO eviction_notices (disk_key, kind, for_title, need_bytes, next_bytes,"
+        " updated_at) VALUES (?, 'limit', 'A Film', ?, ?, '2026-01-01')",
+        (world.movies, 6 * GB, 900 * GB),
+    )
+    conn.commit()
+
+    (notice,) = [n for n in get("/api/dashboard/stats")["notices"] if n["kind"] == "limit"]
+
+    assert (notice["need_bytes"], notice["next_bytes"]) == (6 * GB, 900 * GB)

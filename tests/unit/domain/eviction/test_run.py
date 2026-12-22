@@ -1653,5 +1653,10 @@ def test_a_download_behind_a_title_bigger_than_the_daily_limit_is_not_told_as_wa
 
     assert os.path.exists(first)
     notice = _notice(conn, str(disk.root))
-    assert (notice["kind"], notice["need_bytes"]) == ("limit", 20 * GB)
+    # What the download lacks, and beside it what is in the way of making that much.
+    assert (notice["kind"], notice["need_bytes"], notice["next_bytes"]) == (
+        "limit",
+        6 * GB,
+        20 * GB,
+    )
     assert not Space(conn, disk.engine).waits(TitleKey("movie", 9), "Big", "ref")
