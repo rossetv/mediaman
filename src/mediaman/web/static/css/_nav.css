@@ -818,6 +818,7 @@ a.dl-pop__item:focus-visible { background: var(--s3); }
   .dl-chip__name,
   .dl-chip__play { display: none; }
   .nav-glass .nav-end:has(.dl-chip.is-ready) .space-meter > .space-meter__free { display: inline; overflow: visible; }
+  .nav-end:has(.dl-chip.is-ready) .space-meter__room::after { content: none; }
   .nav-end:has(.dl-chip.is-ready) .space-meter > :is(.space-meter__bar, .space-meter__leaving),
   .nav-end:has(.dl-chip.is-ready) .space-meter__word { display: none; }
 }

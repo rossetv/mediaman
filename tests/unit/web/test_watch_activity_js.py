@@ -470,6 +470,10 @@ def test_try_again_is_busy_while_it_asks_and_ready_again_in_place_when_it_fails(
     assert (out["sameAlert"], out["sameButton"], out["focused"]) == (True, True, True)
 
 
+def test_try_again_that_brings_the_figures_leaves_the_focus_on_its_tab():
+    assert _run("retryComes") == {"drawn": True, "focus": "space-tab-activity"}
+
+
 def test_a_new_figure_is_written_once_and_rolls_in_from_the_side_it_moved_from():
     out = _run("roll")
     assert out["rise"] == ["translateY(4px)"]
