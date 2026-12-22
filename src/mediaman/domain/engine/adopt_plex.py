@@ -109,13 +109,15 @@ class _Library:
     summary: AdoptSummary
     #: How many files of each of the library's shows every folder below the root holds.
     whose: dict[str, Counter[str]] = field(default_factory=dict)
+    #: The shows Plex knows that have a folder named after them somewhere inside each folder.
+    homes: dict[str, set[str]] = field(default_factory=dict)
     lost: list[Skipped] = field(default_factory=list)
     #: How many of its files are where Plex says, those the engine has already included; how
-    #: many are not; and how many could not be looked for, not being below the root folder. And
-    #: why the first of either is not there.
+    #: many are not; and how many could not be looked for, by why. And why the first of those
+    #: not found is not there.
     there: int = 0
     missing: int = 0
-    not_looked_for: int = 0
+    not_looked_for: Counter[str] = field(default_factory=Counter)
     first_missing: str = ""
     #: When each thing an earlier reading left owed was first found so; and what this one does.
     owed_since: Mapping[str, str] = field(default_factory=dict)
@@ -124,10 +126,15 @@ class _Library:
     silent: set[str] = field(default_factory=set)
 
     def is_overdue(self, what: str) -> bool:
-        """Whether *what* could not be read a week ago either, so that it is no longer owed."""
-        since = self.still_owed[what] = self.owed_since.get(what, self.now)
-        waited = datetime.fromisoformat(self.now) - datetime.fromisoformat(since)
-        return waited >= _GIVE_UP_AFTER
+        """Whether *what* could not be read a week ago either, so that it is no longer owed. A
+        first time told by a clock that was wrong says nothing: the week starts now."""
+        since, now = (
+            datetime.fromisoformat(t) for t in (self.owed_since.get(what, self.now), self.now)
+        )
+        if since.year < _FIRST_YEAR or since > now:
+            since = now
+        self.still_owed[what] = since.isoformat()
+        return now - since >= _GIVE_UP_AFTER
 
 
 class _Unadoptable(Exception):
@@ -152,8 +159,12 @@ _Found = tuple[str, int, list[str]]
 ALREADY = "already tracked"
 #: How long what is missing is waited for, from one reading to another.
 _GIVE_UP_AFTER = timedelta(days=7)
+#: No reading was made before this year: a clock that says so is wrong.
+_FIRST_YEAR = 2026
 #: The ``engine_meta`` key of what is owed: ``{library id: {what: first found so}}``, as JSON.
 _OWED_KEY = "plex_reading_owed"
+#: The ``engine_meta`` key of how many files each library's last reading did not find, as JSON.
+_MISSING_KEY = "plex_reading_missing"
 #: How many times in a row TMDB may fail before the reading stops asking it.
 _TMDB_FAILURES = 5
 
@@ -203,7 +214,8 @@ def adopt_from_plex(
     library Plex lists now, by id, with its name.
     """
     summary = AdoptSummary()
-    owed_before = _owed_before(conn)
+    owed_before, missing_before = _kept(conn, _OWED_KEY), _kept(conn, _MISSING_KEY)
+    missing_now: dict[str, int] = {}
     owed_now: dict[str, Mapping[str, str]] = {}
     asked: Any = _Tmdb(tmdb) if tmdb is not None else None
     for settings in list_library_settings(conn):
@@ -219,6 +231,7 @@ def adopt_from_plex(
             summary.skipped.append(Skipped(name, "Plex no longer has this library"))
             continue
         before = owed_now[plex_id] = owed_before.get(plex_id, {})
+        missing_now[plex_id] = missing_before.get(plex_id, 0)
         lib = _Library(
             settings, name, root, from_plex or PathMapper([]), now, summary, owed_since=before
         )
@@ -229,34 +242,49 @@ def adopt_from_plex(
             else:
                 listing = partial(plex.get_show_seasons, specials=True)
                 shows = _by_show(_listed(listing, plex_id))
-                lib.whose = _whose_folders(lib, shows)
+                _note_folders(lib, shows)
                 for title, seasons in shows:
                     _record(lib, title, partial(_series, conn, asked, lib, seasons))
         except (_ListingFailed, on_disk.DiskSilent) as exc:
             summary.owed.append(Skipped(name, str(exc)))
             continue
-        _say_missing(lib)
+        missing_now[plex_id] = _say_missing(lib)
         owed_now[plex_id] = lib.still_owed
-    if owed_now != owed_before:
-        with write_transaction(conn):
+    with write_transaction(conn):
+        for key, kept in ((_OWED_KEY, owed_now), (_MISSING_KEY, missing_now)):
             conn.execute(
                 "INSERT OR REPLACE INTO engine_meta (key, value) VALUES (?, ?)",
-                (_OWED_KEY, json.dumps({lib: what for lib, what in owed_now.items() if what})),
+                (key, json.dumps({lib: what for lib, what in kept.items() if what})),
             )
     return summary
 
 
-def _owed_before(conn: sqlite3.Connection) -> dict[str, dict[str, str]]:
-    row = conn.execute("SELECT value FROM engine_meta WHERE key = ?", (_OWED_KEY,)).fetchone()
-    return {} if row is None else cast("dict[str, dict[str, str]]", json.loads(row[0]))
+def _kept(conn: sqlite3.Connection, key: str) -> dict[str, Any]:
+    row = conn.execute("SELECT value FROM engine_meta WHERE key = ?", (key,)).fetchone()
+    return {} if row is None else cast("dict[str, Any]", json.loads(row[0]))
 
 
-def _say_missing(lib: _Library) -> None:
+def files_not_found(conn: sqlite3.Connection) -> int:
+    """How many files the last reading of Plex left out because they were not where Plex says:
+    while there are any, another reading may bring them in, whatever is still owed."""
+    return sum(_kept(conn, _MISSING_KEY).values())
+
+
+def _say_missing(lib: _Library) -> int:
     """List the titles none of whose files is there. Where so many of the library's files are
-    missing that a disk may be out, or none could be looked for, as where its folder is a wrong
-    one, the library is owed instead, for a week at most."""
-    root, looked_for = lib.root["path"], lib.missing + lib.there
-    missing = lib.missing if looked_for else lib.not_looked_for
+    missing that a disk may be out, or its folder is a wrong one, the library is owed instead,
+    for a week at most. Returns how many files another reading may find."""
+    root, missing = lib.root["path"], lib.missing
+    misplaced = sum(lib.not_looked_for[why] for why in (_OUTSIDE, _WINDOWS))
+    if lib.not_looked_for and not missing and not lib.there:
+        missing = lib.not_looked_for.total()
+        lib.first_missing = next(iter(lib.not_looked_for))
+        if not misplaced:
+            # Each title says why it was left out; no disk or other folder would help.
+            if lib.not_looked_for[_LOOSE]:
+                why = f"its files lie loose in {root}; put each in a folder of its own there"
+                lib.summary.skipped.append(Skipped(lib.name, why))
+            return missing
     total = missing + lib.there
     if on_disk.too_many_missing(missing, lib.there):
         if total == 1:
@@ -272,9 +300,10 @@ def _say_missing(lib: _Library) -> None:
                 " a week from now does not find either is left out"
             )
             lib.summary.owed.append(Skipped(lib.name, why))
-            return
+            return missing
         lib.summary.skipped.append(Skipped(lib.name, f"{why}. It was so a week ago too"))
     lib.summary.skipped.extend(lib.lost)
+    return missing
 
 
 def _record(lib: _Library, title: str, adopt: Callable[[], Adopted | str]) -> None:
@@ -328,7 +357,7 @@ def _below_root(lib: _Library, path: str) -> tuple[str, list[str]] | str:
     why the file cannot be used. Looks at no disk."""
     mine = _as_mediaman_sees(lib, path)
     if mine and not mine.startswith("/"):
-        return "is at a path mediaman cannot open, such as a Windows one"
+        return _WINDOWS
     below = lib.root["path"].rstrip("/") + "/"
     if not mine.startswith(below):
         return _OUTSIDE
@@ -336,10 +365,12 @@ def _below_root(lib: _Library, path: str) -> tuple[str, list[str]] | str:
         parts = store.clean_relative_path(mine[len(below) :]).split("/")
     except ValueError:
         return "has a name mediaman cannot use, such as one with a backslash"
-    return (mine, parts) if len(parts) > 1 else "is loose in the root folder"
+    return (mine, parts) if len(parts) > 1 else _LOOSE
 
 
 _OUTSIDE = "is outside the root folder"
+_WINDOWS = "is at a path mediaman cannot open, such as a Windows one"
+_LOOSE = "is loose in the root folder"
 
 
 def _unusable(root: str, sizes: Mapping[str, int]) -> dict[str, str]:
@@ -355,11 +386,6 @@ def _not_to_take(lib: _Library, sizes: Mapping[str, int]) -> dict[str, str]:
     lib.there += len(sizes) - len(wrong)
     lib.missing += len(wrong)
     return wrong
-
-
-def _not_looked_for(lib: _Library, why: str) -> None:
-    lib.not_looked_for += 1
-    lib.first_missing = lib.first_missing or why
 
 
 def _seen_outside(lib: _Library, sizes: Mapping[str, int]) -> set[str]:
@@ -383,6 +409,8 @@ def _seen_outside(lib: _Library, sizes: Mapping[str, int]) -> set[str]:
 
 # A season's own folder, as Plex names it: "Season 01", "Series 2", "S03", "Specials".
 _SEASON_FOLDER = re.compile(r"(?:season|series)[ ._-]*\d+|s\d{1,4}|specials", re.IGNORECASE)
+# In the name of a folder made for one episode's download, which is no show's own.
+_ONE_EPISODE = re.compile(r"(?<![^\W_])s\d+[ ._-]*e\d+", re.IGNORECASE)
 _SEASON_WORDS = (
     "season|series|staffel|saison|temporada|stagione|seizoen|sezon|sezona|säsong|sesong|sæson|kausi"
 )
@@ -427,28 +455,37 @@ def _show_key(seasons: list[PlexSeasonItem]) -> str:
     return f"? {first['show_rating_key']}"
 
 
-def _whose_folders(
-    lib: _Library, shows: list[tuple[str, list[PlexSeasonItem]]]
-) -> dict[str, Counter[str]]:
-    """How many files of each show every folder below the root holds, at any depth."""
-    whose: dict[str, Counter[str]] = {}
-    for _, seasons in shows:
+def _note_folders(lib: _Library, shows: list[tuple[str, list[PlexSeasonItem]]]) -> None:
+    """Count how many files of each show every folder below the root holds, at any depth, and
+    note which shows have a folder of their own name inside it."""
+    for title, seasons in shows:
         show = _show_key(seasons)
+        held: Counter[tuple[str, ...]] = Counter()
         for path in {e["path"] for s in seasons for e in s["episodes"] if e["path"]}:
             where = _below_root(lib, path)
-            parts = [] if isinstance(where, str) else where[1][:-1]
-            for depth in range(1, len(parts) + 1):
-                whose.setdefault(_folders(parts[:depth]), Counter())[show] += 1
-    return whose
+            if not isinstance(where, str):
+                held[tuple(where[1][:-1])] += 1
+        for folders, files in held.items():
+            for depth in range(1, len(folders) + 1):
+                lib.whose.setdefault(_folders(folders[:depth]), Counter())[show] += files
+            named = [
+                i
+                for i, name in enumerate(folders)
+                if _named_after(name, [title]) and not _ONE_EPISODE.search(name)
+            ]
+            for depth in range(1, max(named, default=0) + 1):
+                if not show.startswith("?"):
+                    lib.homes.setdefault(_folders(folders[:depth]), set()).add(show)
 
 
-def _is_own(
-    whose: Mapping[str, Counter[str]], show: str, titles: list[str], folder: Sequence[str]
-) -> bool:
+def _is_own(lib: _Library, show: str, titles: list[str], folder: Sequence[str]) -> bool:
     """Whether the folder is the show's own: no other show's files are in it, or it is named
-    after this one and holds more of its files than of others Plex knows, which are strays."""
-    held = whose.get(_folders(folder), Counter())
+    after this one, holds no other known show's folder and holds more of its files than of
+    others Plex knows, which are strays."""
+    held = lib.whose.get(_folders(folder), Counter())
     if _named_after(folder[-1], titles):
+        if lib.homes.get(_folders(folder), set()) - {show}:
+            return False
         return held[show] > sum(
             n for other, n in held.items() if other != show and not other.startswith("?")
         )
@@ -473,7 +510,7 @@ def _show_folder(
     ]
     if not placed:
         return None
-    own = partial(_is_own, lib.whose, show, titles)
+    own = partial(_is_own, lib, show, titles)
     found = _named_folder(placed, titles, own) or _common_folder(placed, titles, own)
     if found is not None:
         return found
@@ -491,8 +528,8 @@ def _show_folder(
 def _named_folder(
     placed: list[tuple[list[str], int]], titles: list[str], own: Callable[[Sequence[str]], bool]
 ) -> list[str] | None:
-    """The folder of the show's own named after it, not one of a season, that holds at least
-    half of its files; the deepest of those that hold the same."""
+    """The deepest folder of the show's own named after it, not one of a season, that holds at
+    least half of its files; of two as deep, the one that holds more."""
     seasons_in: dict[tuple[str, ...], list[int]] = {}
     for folders, season in placed:
         for depth in range(1, len(folders) + 1):
@@ -507,7 +544,7 @@ def _named_folder(
     ]
     if not named:
         return None
-    return list(max(named, key=lambda folder: (len(seasons_in[folder]), len(folder))))
+    return list(max(named, key=lambda folder: (len(folder), len(seasons_in[folder]))))
 
 
 def _common_folder(
@@ -517,19 +554,19 @@ def _common_folder(
     common = shared_by_all.split("/")
     if not shared_by_all or not own(common):
         return None
-    if _named_after(common[-1], titles):
+    seasons = {season for _, season in placed}
+    of_season = any(_is_of_season(common[-1], season) for season in seasons)
+    if _named_after(common[-1], titles) and not (of_season and len(seasons) == 1):
         return common
     below: dict[str, set[int]] = {}
     for folders, season in placed:
         if len(folders) > len(common):
             below.setdefault(folders[len(common)], set()).add(season)
     if any(
-        len(seasons) > 1 and not any(_is_of_season(folder, s) for s in seasons)
-        for folder, seasons in below.items()
+        len(held) > 1 and not any(_is_of_season(folder, s) for s in held)
+        for folder, held in below.items()
     ):
         return None
-    seasons = {season for _, season in placed}
-    of_season = any(_is_of_season(common[-1], season) for season in seasons)
     if len(seasons) > 1 and not of_season:
         # A folder of genres, say, whose folders are each a season of the one show in it.
         return None if below and _all_named(below, titles) else common
@@ -811,14 +848,20 @@ def _another_copy(lib: _Library) -> str:
 def _fill_movie(
     conn: sqlite3.Connection, lib: _Library, row: sqlite3.Row, item: Any, found: _Found
 ) -> Adopted | str:
-    """Give the tracked movie, which has no file, the one Plex has."""
+    """Give the tracked movie, which has no file, the one Plex has. A download under way goes on
+    where Plex gives the file no size, as nothing then shows it is whole."""
     path, size, parts = found
-    stopped = stop_downloads(conn, lib.now, movie_id=row["id"])
+    stopped = stop_downloads(conn, lib.now, movie_id=row["id"]) if size else {}
     with _atomic(conn):
-        if not movie_lacks_file(conn, row["id"]) or being_imported(conn, "movie", row["id"]):
+        downloading = not movie_lacks_file(conn, row["id"])
+        if (
+            not movie_lacks_file(conn, row["id"], idle=False)
+            or (downloading and size)
+            or being_imported(conn, "movie", row["id"])
+        ):
             return ALREADY
         _place(conn, "engine_movies", row, lib, _folders(parts[:-1]))
-        if lib.settings["monitor_new"] != "all":
+        if lib.settings["monitor_new"] != "all" and not downloading:
             conn.execute("UPDATE engine_movies SET monitored = 0 WHERE id = ?", (row["id"],))
         store.add_movie_file(
             conn, row["id"], parts[-1], _added(item, lib.now), **_file_fields(path, size, "movie")
@@ -846,15 +889,16 @@ def _fill_series(
     lib: _Library,
     row: sqlite3.Row,
     held: dict[str, _Held],
-    outside: list[_Place],
+    outside: list[tuple[int, list[_Place]]],
     unseen: list[tuple[str, list[_Place]]],
     home: list[str] | None,
     added: dict[int, str],
 ) -> Adopted | str:
     """Give the tracked series' episodes that have no file the ones Plex has, where they are
     in the series' own folder; one with no file at all is put in *home*, theirs. Episodes seen
-    elsewhere, *outside* the root folder too, are not wanted: the copy there is enough. Of the
-    *unseen*, each with why, nothing is changed."""
+    elsewhere, *outside* the root folder too, each with its size, are not wanted: the copy there
+    is enough. Of the *unseen*, each with why, nothing is changed. No download is stopped for a
+    file Plex gives no size of, as nothing then shows it is whole."""
     series_id, now = row["id"], lib.now
     rows = store.list_episodes(conn, series_id)
     numbered = {(e["season_number"], e["episode_number"]): e["id"] for e in rows}
@@ -864,17 +908,20 @@ def _fill_series(
         same_root = row["root_folder_id"] == lib.root["id"] and row["path"]
         home = row["path"].split("/") if same_root else None
     lacking = episodes_lacking_files(conn, series_id, idle=False)
+    downloading = lacking - episodes_lacking_files(conn, series_id)
     fits: dict[str, list[int]] = {}
     elsewhere: set[int] = set()
-    for path, (_, parts, places) in held.items():
+    for path, (size, parts, places) in held.items():
         ids = _episodes_at(numbered, dated, places) & lacking
         if home is None or parts[: len(home)] != home:
-            elsewhere |= ids
+            elsewhere |= ids if size else ids - downloading
         elif ids:
             fits[path] = sorted(ids)
             lacking -= ids
         lib.summary.specials += _specials_missed(numbered, dated, places)
-    elsewhere |= _episodes_at(numbered, dated, outside)
+    for size, places in outside:
+        ids = _episodes_at(numbered, dated, places)
+        elsewhere |= ids if size else ids - downloading
     elsewhere &= lacking
     lacking -= elsewhere
     not_seen = {i: why for why, at in unseen for i in _episodes_at(numbered, dated, at) & lacking}
@@ -894,10 +941,15 @@ def _fill_series(
     if not fits:
         return ALREADY
     assert home is not None
-    stopped = stop_downloads(conn, now, episode_ids=[i for ids in fits.values() for i in ids])
+    sure = [i for path, ids in fits.items() if held[path][0] for i in ids]
+    stopped = stop_downloads(conn, now, episode_ids=sure)
     with _atomic(conn):
-        lacking = episodes_lacking_files(conn, series_id)
-        kept = {path: [i for i in ids if i in lacking] for path, ids in fits.items()}
+        lacking = episodes_lacking_files(conn, series_id, idle=False)
+        downloading = lacking - episodes_lacking_files(conn, series_id)
+        kept = {
+            path: [i for i in ids if i in lacking and not (held[path][0] and i in downloading)]
+            for path, ids in fits.items()
+        }
         still = {path: ids for path, ids in kept.items() if ids}
         if not still or being_imported(conn, "tv", series_id):
             return ALREADY
@@ -914,7 +966,8 @@ def _fill_series(
                 **_file_fields(path, size, "tv"),
             )
         if lib.settings["monitor_new"] != "all":
-            store.set_episodes_monitored(conn, [i for ids in still.values() for i in ids], False)
+            filled = {i for ids in still.values() for i in ids}
+            store.set_episodes_monitored(conn, filled - downloading, False)
     if worse := worse_than_stopped(conn, stopped):
         lib.summary.partial.append(Skipped(row["title"], worse))
     return Adopted(row["title"], "series", len(still))
@@ -970,7 +1023,7 @@ def _movie(
         where = _below_root(lib, path)
         if isinstance(where, str):
             dropped.append(f"file {where}")
-            _not_looked_for(lib, where)
+            lib.not_looked_for[where] += 1
         else:
             places[where[0]] = (path, size, where[1])
     if row is not None and not movie_lacks_file(conn, row["id"], idle=False):
@@ -1050,7 +1103,7 @@ def _held_files(
             if isinstance(where, str) or episode["number"] is None:
                 why = where if isinstance(where, str) else "has no episode number"
                 if path not in loose:
-                    _not_looked_for(lib, why)
+                    lib.not_looked_for[why] += 1
                 loose.setdefault(path, (why, []))[1].append(place)
                 continue
             mine[where[0]] = path
@@ -1097,11 +1150,11 @@ def _series(
         }
         sizes = {f["path"]: f["size"] for s in seasons for f in s["tracked_files"]}
         seen = _seen_outside(lib, {mine: sizes.get(path, 0) for path, mine in there.items()})
-        outside: list[_Place] = []
+        outside: list[tuple[int, list[_Place]]] = []
         unseen: list[tuple[str, list[_Place]]] = []
         for path, (why, places) in loose.items():
             if there.get(path) in seen:
-                outside += places
+                outside.append((sizes.get(path, 0), places))
             else:
                 unseen.append(
                     (f"is not on disk at {there[path]}" if path in there else why, places)

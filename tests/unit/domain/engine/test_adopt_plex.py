@@ -695,7 +695,7 @@ def test_a_show_that_cannot_come_across_is_one_line_however_many_files_it_has(co
     summary = adopt_from_plex(conn, plex, FakeTmdb(_info()), now=NOW)
 
     assert summary.adopted == []
-    assert [(s.title, s.reason) for s in summary.skipped] == [
+    assert [(s.title, s.reason) for s in summary.skipped if s.title == "Example Show"] == [
         ("Example Show", "file is loose in the root folder (and 2 more files)")
     ]
 
@@ -1496,3 +1496,135 @@ def test_a_library_none_of_whose_files_could_be_looked_for_is_owed(conn, libs, s
 
     assert len(summary.skipped) == 3
     assert [o.title for o in summary.owed] == ([] if some_there else ["library 1"])
+
+
+# --- a file nobody knows the size of ---
+
+
+@pytest.mark.parametrize("size", [0, 4_000])
+def test_a_download_goes_on_beside_a_file_plex_gives_no_size_of(conn, libs, size):
+    film = _asked_movie(conn, libs(monitor_new="none"))
+    show = _asked_show(conn, libs("none", kind="tv", root="/media/tv", library="2"), seasons=1)
+    episodes = [e["id"] for e in store.list_episodes(conn, show)]
+    grabs = [_grab(conn, movie_id=film), _grab(conn, "t2", episode_ids=episodes)]
+    season = _season(1, [(1, EP1), (2, EP2.replace("Example Show/", "Second/"))])
+    season["tracked_files"] = [{**f, "size": size} for f in season["tracked_files"]]
+
+    adopt_from_plex(
+        conn, FakePlex(movies=[_movie(size=size)], seasons=[season]), FakeTmdb(_info()), now=NOW
+    )
+
+    row = store.get_movie(conn, film)
+    unsure = size == 0
+    assert row["file_id"] is not None and row["monitored"] == int(unsure)
+    states = {state.get_grab(conn, grab)["state"] for grab in grabs}
+    assert states == {"downloading" if unsure else "cancelled"}
+    assert _held(conn) == [(1, 1, True, int(unsure)), (1, 2, False, int(unsure))]
+
+
+# --- another reading may bring the rest ---
+
+
+def test_files_a_reading_did_not_find_are_known_until_one_does(conn, two_libraries, monkeypatch):
+    counts = []
+
+    def reading(days, *missing):
+        _missing(monkeypatch, *missing)
+        adopt_from_plex(conn, _Libraries(), FakeTmdb(), now=_later(days))
+        counts.append(adopt_plex.files_not_found(conn))
+
+    reading(0, "Film 201", "Film 202")
+    reading(9, "Film 201", "Film 202")  # owed no longer
+    reading(10, "Film 201")  # too few to be owed
+    reading(11)
+
+    assert counts == [2, 2, 1, 0]
+
+
+@pytest.mark.parametrize("first", ["1970-01-01T00:00:10+00:00", "2030-01-01T00:00:00+00:00"])
+def test_a_first_reading_at_a_wrong_clock_does_not_use_up_the_week(
+    conn, two_libraries, monkeypatch, first
+):
+    _missing(monkeypatch, "Film 20")
+    owed = [
+        len(adopt_from_plex(conn, _Libraries(), FakeTmdb(), now=now).owed)
+        for now in (first, _later(1), _later(5), _later(9))
+    ]
+
+    assert owed == [1, 1, 1, 0]
+
+
+def test_films_loose_in_the_folder_are_said_to_be_so_and_not_owed(conn, libs):
+    libs(monitor_new="none")
+    films = [_movie(f"Film {n}", n, f"/media/movies/Film {n}.mkv") for n in (1, 2, 3)]
+
+    summary = adopt_from_plex(conn, FakePlex(movies=films), None, now=NOW)
+
+    assert summary.owed == []
+    assert "folder of its own" in summary.skipped[-1].reason
+    assert adopt_plex.files_not_found(conn) == 3
+
+
+# --- whose folder it is ---
+
+
+def _files(season, folder, *numbers, **show):
+    files = [(n, f"/media/tv/{folder}/S0{season}E0{n}.mkv") for n in numbers]
+    return _season(season, files, **show)
+
+
+def test_the_deepest_folder_named_after_the_show_is_its_own_and_not_one_round_another_shows(
+    conn, libs
+):
+    libs(kind="tv", root="/media/tv", monitor_new="future")
+    outer, own = "Example Show", "Example Show/Example Show (2019)"
+    nights = {"show": "Example Show Nights", "key": "n", "tmdb": 8, "tvdb": 80}
+
+    class Both(FakeTmdb):
+        def series(self, tmdb_id):
+            if tmdb_id == 7:
+                return _three_seasons()
+            return replace(_info(), tmdb_id=8, tvdb_id=80, title="Example Show Nights")
+
+    plex = FakePlex(
+        seasons=[
+            _files(1, f"{own}/Season 01", 1, 2),
+            _files(2, f"{own}/Season 02", 1),
+            _files(3, outer, 1),
+            _files(1, f"{outer}/Example Show Nights/Season 01", 1, **nights),
+        ]
+    )
+
+    adopt_from_plex(conn, plex, Both(), now=NOW)
+
+    paths = conn.execute("SELECT path FROM engine_series ORDER BY tmdb_id").fetchall()
+    assert [p[0] for p in paths] == [own, f"{outer}/Example Show Nights"]
+
+
+def test_a_folder_round_another_shows_own_is_not_taken_for_the_shows(conn, libs):
+    libs(kind="tv", root="/media/tv", monitor_new="future")
+    nights = {"show": "Example Show Nights", "key": "n", "tmdb": None, "tvdb": 80}
+    plex = FakePlex(
+        seasons=[
+            _files(1, "Example Show", 1, 2),
+            _files(1, "Example Show/Example Show Nights", 1, **nights),
+        ]
+    )
+
+    summary = adopt_from_plex(conn, plex, FakeTmdb(_info()), now=NOW)
+
+    assert summary.adopted == []
+    assert "Example Show" in [x.title for x in summary.skipped]
+
+
+@pytest.mark.parametrize(
+    ("folder", "own"),
+    [("Box/Example.Show.S01.1080p-GRP", "Box"), ("Example.Show.S01.1080p-GRP", None)],
+)
+def test_the_folder_of_one_season_s_release_is_not_the_shows(conn, libs, folder, own):
+    libs(kind="tv", root="/media/tv", monitor_new="future")
+
+    adopt_from_plex(conn, FakePlex(seasons=[_files(1, folder, 1, 2)]), FakeTmdb(_info()), now=NOW)
+
+    paths = [row[0] for row in conn.execute("SELECT path FROM engine_series")]
+    assert paths == ([own] if own else [])

@@ -51,7 +51,8 @@ def _season(show, key, number, tmdb, tvdb, path):
 def _touch(path):
     """Put a file where Plex says one is, so mediaman finds it on disk."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    open(path, "wb").close()
+    with open(path, "wb") as f:
+        f.write(b"x")
     return path
 
 

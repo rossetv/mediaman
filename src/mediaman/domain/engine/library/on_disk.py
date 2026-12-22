@@ -140,8 +140,8 @@ def _folder(path: str) -> tuple[bool, bool]:
 
 def unusable(root: str, sizes: Mapping[str, int]) -> dict[str, str]:
     """Which of the files, given by full path below *root* with the size they should have,
-    must not be recorded, and why: not there, or of another size, as in a folder that holds
-    other copies of the same titles. A size of 0 is one nobody knows. Raises DiskSilent."""
+    must not be recorded, and why: not there, empty, or of another size, as in a folder that
+    holds other copies of the same titles. A size of 0 is one nobody knows. Raises DiskSilent."""
     wrong = {}
     for some in batched(sizes, _FILES_A_LOOK):
         there: dict[str, int | None] = {}
@@ -150,6 +150,8 @@ def unusable(root: str, sizes: Mapping[str, int]) -> dict[str, str]:
             size = there.get(path)
             if size is None:
                 wrong[path] = f"is not on disk at {path}"
+            elif size == 0:
+                wrong[path] = f"is empty at {path}"
             elif sizes[path] and size != sizes[path]:
                 wrong[path] = f"is not the one at {path}, which has another size"
     return wrong

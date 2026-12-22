@@ -124,3 +124,11 @@ def test_a_folder_that_never_answers_is_told_apart_from_one_that_is_not_there(
 )
 def test_one_missing_file_is_a_file_gone_and_one_in_ten_a_disk_out(missing, there, too_many):
     assert on_disk.too_many_missing(missing, there) is too_many
+
+
+def test_an_empty_file_is_not_the_one_listed_whatever_size_is_known(tmp_path):
+    (tmp_path / "a.mkv").touch()
+
+    wrong = on_disk.unusable(str(tmp_path), {f"{tmp_path}/a.mkv": 0})
+
+    assert "empty" in wrong[f"{tmp_path}/a.mkv"]
