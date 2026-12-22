@@ -5,13 +5,16 @@ open, through apply_engine_schema. Every table is prefixed ``engine_``. Foreign 
 run only between engine tables, plus ``admin_users`` for the people who added or
 asked for something.
 
+A database that had no engine tables starts with one quality profile for films and one for
+TV (DEFAULT_PROFILE_NAMES), which a newly set up library is given.
+
 ``CREATE … IF NOT EXISTS`` never changes a table that already exists, so the tables
 carry a version in ``engine_meta``. While the engine has never been switched on its
 tables hold nothing worth keeping, and a database at another version has them
 dropped and made again. The engine counts as switched on once switched_on_at is set
 or any table the owner fills through settings (ENGINE_CONFIG_TABLES) has a row; from
 then on a version change needs a written migration step, and opening the database is
-refused until one exists.
+refused until one exists. The two profiles mediaman added itself do not count.
 """
 
 from __future__ import annotations
@@ -48,6 +51,8 @@ ENGINE_CONFIG_TABLES = frozenset(
 _VERSION_KEY = "schema_version"
 # Written by engine.restart.mark_switched_on the first time the engine runs switched on.
 SWITCHED_ON_KEY = "switched_on_at"
+# By kind. Names neither Sonarr nor Radarr ships: their import reuses a profile of the same name.
+DEFAULT_PROFILE_NAMES = {"movie": "1080p films", "tv": "1080p TV"}
 
 
 class EngineSchemaChangedError(RuntimeError):
@@ -712,10 +717,12 @@ def engine_schema_hash() -> str:
 def _is_switched_on(conn: sqlite3.Connection, tables: list[str]) -> bool:
     if "engine_meta" in tables and _meta(conn, SWITCHED_ON_KEY) is not None:
         return True
-    return any(
-        conn.execute(f'SELECT 1 FROM "{table}" LIMIT 1').fetchone() is not None
-        for table in sorted(ENGINE_CONFIG_TABLES & set(tables))
-    )
+    for table in sorted(ENGINE_CONFIG_TABLES & set(tables)):
+        not_ours = " WHERE name NOT IN (?, ?)" if table == "engine_quality_profiles" else ""
+        names = tuple(DEFAULT_PROFILE_NAMES.values()) if not_ours else ()
+        if conn.execute(f'SELECT 1 FROM "{table}"{not_ours} LIMIT 1', names).fetchone():
+            return True
+    return False
 
 
 def check_engine_schema(conn: sqlite3.Connection) -> None:
@@ -746,18 +753,31 @@ def apply_engine_schema(conn: sqlite3.Connection) -> None:
     check_engine_schema(conn)
     tables = _engine_tables(conn)
     version = _meta(conn, _VERSION_KEY) if "engine_meta" in tables else None
+    fresh = not tables
     if tables and _can_migrate(version):
         _migrate(conn, int(version or 0))
     elif tables and version != str(ENGINE_SCHEMA_VERSION):
         _drop(conn, tables)
+        fresh = True
     conn.executescript(ENGINE_SCHEMA)
     if version != str(ENGINE_SCHEMA_VERSION):
         with conn:
+            if fresh:
+                _add_default_profiles(conn)
             conn.execute(
                 "INSERT INTO engine_meta (key, value) VALUES (?, ?)"
                 " ON CONFLICT (key) DO UPDATE SET value = excluded.value",
                 (_VERSION_KEY, str(ENGINE_SCHEMA_VERSION)),
             )
+
+
+def _add_default_profiles(conn: sqlite3.Connection) -> None:
+    """1080p, upgraded up to Bluray and never a remux; 720p is taken until there is better."""
+    conn.executemany(
+        "INSERT INTO engine_quality_profiles (name, kind, min_quality, cutoff_quality,"
+        " max_quality) VALUES (?, ?, 'HDTV-720p', 'Bluray-1080p', 'Bluray-1080p')",
+        [(name, kind) for kind, name in DEFAULT_PROFILE_NAMES.items()],
+    )
 
 
 def _migrate(conn: sqlite3.Connection, version: int) -> None:
