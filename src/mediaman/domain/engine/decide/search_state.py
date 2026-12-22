@@ -186,6 +186,19 @@ def claim_next(conn: sqlite3.Connection, now: str) -> sqlite3.Row | None:
             )
 
 
+def end_retries(conn: sqlite3.Connection, kind: str, tmdb_id: int, now: str) -> None:
+    """Close the title's searches for another copy still waiting, unrun: a person stopped
+    them."""
+    table = "engine_movies" if kind == "movie" else "engine_series"
+    with own_transaction(conn):
+        conn.execute(
+            "UPDATE engine_search_jobs SET finished_at = ?, outcome = ? WHERE kind = ?"  # nosec B608
+            " AND reason = 'retry' AND started_at IS NULL AND finished_at IS NULL"
+            f" AND title_id IN (SELECT id FROM {table} WHERE tmdb_id = ?)",
+            (now, NOT_WANTED, kind, tmdb_id),
+        )
+
+
 def other_copy(conn: sqlite3.Connection, kind: str, tmdb_id: int) -> str | None:
     """How a try for another copy of the title stands: ``looking`` while its retry search
     waits or runs, the search's outcome when that is the last search of the title to have

@@ -625,15 +625,20 @@ def stop_row(conn: sqlite3.Connection, row: Row, seasons: Collection[int] = ()) 
 def stop_title(conn: sqlite3.Connection, row: Row, seasons: Collection[int] = ()) -> None:
     """Stop the engine fetching what *row* lists and is not here yet, of *seasons* alone where
     any are given, so that later episodes still come. A film stops being wanted, as does a show
-    none of which is here when all it lists is picked. The library's files stay."""
+    none of which is here when all it lists is picked. A search for another copy is ended. The
+    library's files stay."""
     key = row.media
     if key is None:
         raise JobError("changed", _CHANGED)
     engine = _engine()
+    # A row of nothing but a search for another copy: the queue lists nothing of it.
+    looking_again = all(p.another and p.download is None for p in row.parts)
     try:
         if key.kind == "movie":
             engine.set_wanted(key, False)
             stopped: Sequence[QueueItem] = row.downloads
+        elif looking_again:
+            stopped = ()
         else:
             stopped = _stop_show(engine, key, row, frozenset(seasons))
     except EngineError as exc:
@@ -641,6 +646,14 @@ def stop_title(conn: sqlite3.Connection, row: Row, seasons: Collection[int] = ()
     except ValueError as exc:
         raise JobError("changed", _CHANGED) from exc
     finally:
+        forget_built()
+    if looking_again:
+        from mediaman.domain.engine import state
+        from mediaman.domain.engine.decide import search_state
+
+        search_state.end_retries(conn, key.kind, key.tmdb_id, now_utc().isoformat())
+        # Else its row stays, saying no better copy was found, when none was looked for.
+        state.clear_replacements_asked_again(conn, key.kind, key.tmdb_id)
         forget_built()
     from mediaman.domain.media_actions import swap as swaps
 

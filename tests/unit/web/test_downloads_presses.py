@@ -22,6 +22,8 @@ from mediaman.domain.engine.api import (
     TitleKey,
     TitleStatus,
 )
+from mediaman.domain.engine.decide import search_state
+from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.library import store
 from mediaman.domain.library.catalog import clear_library_index
@@ -268,6 +270,36 @@ def test_clear_takes_away_the_row_of_a_finished_try_for_another_copy(fake, admin
     assert "movie-501:tried" not in _keys(_press(admin, "movie-501:tried", "clear"))
 
     assert _refused(_press(admin, "movie-501:tried", "clear")) == (404, "gone")
+
+
+@pytest.mark.parametrize("media", [SHOW, FILM], ids=["show", "film"])
+def test_stop_ends_a_search_for_another_copy_and_leaves_no_row(fake, admin, conn, media):
+    stamp = now_utc().isoformat()
+    if media.kind == "tv":
+        title = store.add_series(conn, tmdb_id=media.tmdb_id, title="Salt Road", now=stamp)
+        episode = store.add_episode(conn, title, 1, 1)
+        store.add_episode_file(conn, episode, "S01E01.mkv", stamp)
+        held, unit = {"episode_ids": [episode]}, Unit("tv", title, 1)
+    else:
+        fake.add_title(media)
+        fake.finish(_downloading(fake, _release(media, "there")))
+        title = store.add_movie(conn, tmdb_id=media.tmdb_id, title="Ember Coast", now=stamp)
+        store.add_movie_file(conn, title, "Ember Coast.mkv", stamp)
+        held, unit = {"movie_id": title}, Unit("movie", title, None)
+    grab = state.begin_grab(
+        conn, tracking_id="t1", kind=media.kind, title_id=title, release_title="one",
+        origin="upgrade", now=stamp, **held,
+    )  # fmt: skip
+    state.set_grab_state(conn, grab, "cancelled", stamp, error=state.TRIED_ANOTHER)
+    search_state.enqueue(conn, unit, "retry", stamp)
+    key = f"{media.kind}-{media.tmdb_id}"
+
+    reply = _press(admin, key, "stop")
+
+    assert reply.status_code == 200, reply.text
+    # A film that has just arrived keeps its row for that.
+    assert not {item["state"] for item in reply.json()["items"]} & {"searching", "tried"}
+    assert search_state.claim_next(conn, stamp) is None
 
 
 # --- what any press refuses -----------------------------------------------------------------
