@@ -115,6 +115,13 @@ const scenarios = {
     return { before, body: copy(p.saves()[0]) };
   },
 
+  async unchosen() {
+    const p = await page({ [SAVE]: answer() });
+    p.F.draft.libraries.push({ plex_library_id: '3', kind: 'anime', profile_id: 7, root_folder_id: 1 });
+    await p.F.save();
+    return copy(p.saves()[0].libraries[0]);
+  },
+
   async editedWhileSaving() {
     let release;
     const stored = answer({ profiles: [rules(7, { max_quality: 'Bluray-1080p' }), rules(9, { name: 'Small' })] });

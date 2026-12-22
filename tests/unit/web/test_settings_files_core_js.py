@@ -39,6 +39,16 @@ def test_a_save_sends_only_what_changed_and_no_new_rules_left_untouched() -> Non
     ]
 
 
+def test_how_a_library_counts_and_what_it_fetches_are_left_to_the_server_until_chosen() -> None:
+    assert _run("unchosen") == {
+        "plex_library_id": "3",
+        "kind": "anime",
+        "profile": "7",
+        "root_folder_id": 1,
+        "new_folder": None,
+    }
+
+
 def test_what_is_changed_while_a_save_is_out_stays_unsaved_under_the_new_rules_own_id() -> None:
     got = _run("editedWhileSaving")
 

@@ -81,15 +81,17 @@
   }
 
   function libraryOut(entry) {
-    return {
+    var out = {
       plex_library_id: entry.plex_library_id,
       kind: entry.kind,
       profile: entry.profile_id === null || entry.profile_id === undefined ? null : String(entry.profile_id),
       root_folder_id: entry.root_folder_id === undefined ? null : entry.root_folder_id,
-      new_folder: entry.new_folder || null,
-      series_type_default: entry.series_type_default || 'standard',
-      monitor_new: entry.monitor_new || 'all'
+      new_folder: entry.new_folder || null
     };
+    // What nobody chose is the server's to say: it goes by the library's kind.
+    if (entry.series_type_default) out.series_type_default = entry.series_type_default;
+    if (entry.monitor_new) out.monitor_new = entry.monitor_new;
+    return out;
   }
 
   /* What a save of *mine* over *base* sends. New rules nobody uses are not sent while they have no
