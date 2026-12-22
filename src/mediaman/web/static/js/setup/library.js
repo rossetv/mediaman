@@ -18,6 +18,10 @@
   var LOCAL = /^(https?:\/\/)?(localhost|127\.|\[::1\])/i;
   var LOCAL_HINT = 'Inside mediaman, localhost is mediaman itself unless it shares this machine’s network. Use the machine’s address, such as 192.168.1.20.';
   var RESTING = { partly: 'stopped', arr: 'moved', reading: 'unread', plex: 'adopted', empty: 'empty' };
+  /* What the password box says at each press: its own words are of saving credentials. */
+  var LOOK = { descText: 'Enter your password to look at what Sonarr and Radarr hold. Nothing changes yet.', confirmLabel: 'Confirm' };
+  var BRING = { descText: 'Enter your password to bring your library over into mediaman. Your files aren’t moved.', confirmLabel: 'Confirm & bring over' };
+  var READ = { descText: 'Enter your password to read your Plex library into mediaman. Your files stay as they are.', confirmLabel: 'Confirm & read' };
 
   /* The addresses typed, to fill the fields with again. Keys are never kept. */
   var addresses = { radarr: '', sonarr: '' };
@@ -170,11 +174,11 @@
     };
   }
 
-  /* Sends a press, which may ask for the password first. o: {url, body, words, then, refused} */
+  /* Sends a press, which may ask for the password first. o: {url, body, words, ask, then, refused} */
   function send(body, form, btn, o) {
     var live = body.live(), undo = working(btn, o.words);
     say(form, '');
-    MM.reauth.run(function () { return MM.api.post(o.url, o.body); }).then(function () {
+    MM.reauth.run(function () { return MM.api.post(o.url, o.body); }, o.ask).then(function () {
       if (o.taken) o.taken();
       return reread(body.ctx).then(function () { if (live()) o.then(); });
     }, function (err) {
@@ -196,7 +200,7 @@
   function bring(body, form, btn) {
     if (!savedApps(body.ctx)) { move(body, 'form', {}, 1); return; }
     send(body, form, btn, {
-      url: JOBS + '/arr/dry-run', body: { saved: true }, words: 'Connecting…',
+      url: JOBS + '/arr/dry-run', body: { saved: true }, words: 'Connecting…', ask: LOOK,
       then: function () { usedSaved = true; typedFolders = {}; move(body, 'checking', {}, 1); },
       refused: function (err) {
         if (err.error !== 'none_saved') return false;
@@ -209,7 +213,7 @@
   /* Reads the Plex libraries in. `shut` closes the row, as the reading needs nobody. */
   function read(body, form, btn, shut) {
     send(body, form, btn, {
-      url: JOBS + '/plex', body: {}, words: 'Starting…',
+      url: JOBS + '/plex', body: {}, words: 'Starting…', ask: READ,
       then: function () { if (shut) body.done(); else move(body, 'adopting'); },
     });
   }
@@ -288,7 +292,7 @@
       typed[g.key] = { url: /^[a-z][a-z0-9+.-]*:\/\//i.test(g.url) ? g.url : 'http://' + g.url, key: g.secret };
     }
     send(body, form, btn, {
-      url: JOBS + '/arr/dry-run', body: typed, words: 'Connecting…',
+      url: JOBS + '/arr/dry-run', body: typed, words: 'Connecting…', ask: LOOK,
       /* The server has the keys now: they leave the page. */
       taken: function () { given.forEach(function (g) { form.querySelector('[name="' + g.key + 'K"]').value = ''; }); },
       then: function () { usedSaved = false; typedFolders = {}; move(body, 'checking', {}, 1); },
@@ -378,7 +382,7 @@
       } else if (r.was) pairs.push(r.was + '=' + r.path);
     }
     send(body, el, btn, {
-      url: JOBS + '/' + encodeURIComponent(body.ctx.job.job.id) + '/map', body: { root_map: pairs.join('\n') }, words: 'Looking…',
+      url: JOBS + '/' + encodeURIComponent(body.ctx.job.job.id) + '/map', body: { root_map: pairs.join('\n') }, words: 'Looking…', ask: LOOK,
       then: function () { move(body, 'checking'); },
       refused: function (err) {
         if (err.status === 404) { move(body, 'expired'); return true; }
@@ -420,7 +424,7 @@
       },
       submit: function (el, btn) {
         send(body, el, btn, {
-          url: JOBS + '/' + encodeURIComponent(job.id) + '/apply', body: {}, words: 'Starting…',
+          url: JOBS + '/' + encodeURIComponent(job.id) + '/apply', body: {}, words: 'Starting…', ask: BRING,
           then: function () { move(body, 'moving', {}, 1); },
           refused: function (err) {
             if (err.status !== 404) return false;

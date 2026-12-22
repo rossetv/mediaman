@@ -355,6 +355,20 @@ const scenarios = {
     return { sent: t.sent('POST', '/api/setup/import/arr/dry-run'), stage: t.stage(), keyFields: t.all('input').length };
   },
 
+  /* What the password box is told at a press that only looks, or only signs in. */
+  async askedFor() {
+    const asked = {};
+    const record = (t, name) => { t.page.MM.reauth.run = (request, words) => { asked[name] = words || null; return request(); }; };
+    const move = await open('library', { state: 'library_old_apps_saved', answers: { 'POST /api/setup/import/arr/dry-run': { id: 'j1' } } });
+    record(move, 'check');
+    await move.press('[data-bring]');
+    const plex = await open('plex', { state: 'nothing_connected', answers: { 'POST /api/setup/plex/pin': { id: 's1', url: 'https://app.plex.tv/auth#x' } } });
+    record(plex, 'signIn');
+    plex.page.win.open = () => fakeTab();
+    await plex.submit();
+    return asked;
+  },
+
   async noOldApps() {
     const t = await open('library', { state: 'tmdb_connected', answers: { 'POST /api/setup/import/plex': { id: 'j1' } } });
     await t.press('[data-read]');

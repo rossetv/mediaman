@@ -186,6 +186,15 @@ def test_saved_addresses_and_keys_are_used_without_showing_a_key_field():
     assert seen == {"sent": [{"saved": True}], "stage": "checking", "keyFields": 0}
 
 
+def test_the_password_box_for_a_press_that_saves_nothing_does_not_offer_to_save():
+    asked = _out()["askedFor"]
+    assert set(asked) == {"check", "signIn"}
+    for words in asked.values():
+        assert words["descText"]
+        assert "save" not in words["confirmLabel"].lower()
+        assert "credential" not in words["descText"]
+
+
 def test_without_sonarr_or_radarr_the_reading_of_plex_starts_and_the_row_shuts():
     seen = _out()["noOldApps"]
     assert seen == {"sent": [{}], "done": [["library", None]]}

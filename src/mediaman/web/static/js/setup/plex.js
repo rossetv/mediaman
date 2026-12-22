@@ -14,6 +14,9 @@
   var LOCAL = /^(https?:\/\/)?(localhost|127\.|\[::1\])/i;
   var LOCAL_HINT = 'Inside mediaman, localhost is mediaman itself unless it shares this machine’s network. Use the machine’s address, such as 192.168.1.20.';
   var EXAMPLES = { movie: '/media/films', tv: '/media/tv', anime: '/media/anime' };
+  /* What the password box says where its own words, of changing credentials, would not be true. */
+  var CONNECT = { descText: 'Enter your password to connect Plex to mediaman.', confirmLabel: 'Confirm' };
+  var KEEP = { descText: 'Enter your password to save which Plex libraries mediaman uses, and where their folders are.' };
 
   /* Why a sign-in ended, as a headline and what to do. */
   var BAD = {
@@ -27,7 +30,7 @@
     stopped: ['The Plex sign-in stopped', 'Sign in again.'],
   };
 
-  function reauth(request) { return MM.reauth.run(request); }
+  function reauth(request, words) { return MM.reauth.run(request, words); }
 
   function why(err, words) {
     if (err.error === 'reauth_cancelled') return 'Not done: this needs your password.';
@@ -86,7 +89,7 @@
     function next() {
       body.after(POLL_MS, function () {
         if (document.hidden) { next(); return; }
-        reauth(function () { return MM.api.get('/api/setup/plex/pin/' + encodeURIComponent(id)); }).then(function (r) {
+        reauth(function () { return MM.api.get('/api/setup/plex/pin/' + encodeURIComponent(id)); }, CONNECT).then(function (r) {
           if (live() && on(r)) next();
         }, function (err) {
           if (!live()) return;
@@ -138,7 +141,7 @@
     function start(form) {
       var live = body.live(), tab = d.tab, again = form.querySelector('[data-again]');
       again.disabled = true;
-      reauth(function () { return MM.api.post('/api/setup/plex/pin', {}); }).then(function (pin) {
+      reauth(function () { return MM.api.post('/api/setup/plex/pin', {}); }, CONNECT).then(function (pin) {
         if (!live() || !sendTab(tab, pin.url)) {
           if (tab) tab.close();
           if (live()) move(body, 'ask', { bad: 'blocked' });
@@ -188,7 +191,7 @@
       function on(r) { return heard(body, d.id, r); }
       reauth(function () {
         return MM.api.post('/api/setup/plex/pin/' + encodeURIComponent(d.id) + '/server', { server: Number(pick.getAttribute('data-server')) });
-      }).then(function (r) {
+      }, CONNECT).then(function (r) {
         if (live() && on(r)) follow(body, d.id, on);
       }, function (err) {
         if (!live()) return;
@@ -375,7 +378,7 @@
       var live = body.live(), undo = ui.busy(btn, 'Saving…');
       line.textContent = '';
       var chosen = { libraries: on.map(function (l) { return { id: l.id, kind: l.kind, folder: l.typed || l.folder }; }) };
-      reauth(function () { return MM.api.post('/api/setup/libraries', chosen); }).then(function (got) {
+      reauth(function () { return MM.api.post('/api/setup/libraries', chosen); }, KEEP).then(function (got) {
         /* The page reads its state again as the part is done. */
         if (live()) body.done((got.server || 'Plex') + ' is connected');
         else reread(body.ctx);
