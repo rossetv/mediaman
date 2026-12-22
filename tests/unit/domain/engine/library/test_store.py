@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 import pytest
 
 from mediaman.domain.engine import state
+from mediaman.domain.engine.decide import planner
 from mediaman.domain.engine.library import store
 
 NOW = "2026-01-01T12:00:00+00:00"
@@ -1270,8 +1273,44 @@ def test_an_episode_with_no_title_or_date_at_a_filed_episodes_number_is_not_fetc
     ep = store.list_episodes(conn, series)[0]["id"]
     store.add_episode_file(conn, ep, "a.mkv", NOW)
     store.refresh_episodes(conn, series, [_ep(900, 1, 1, title="Episode 1")], LATER)
-    assert _wanted_ids(conn) == set()
+    now = datetime(2026, 6, 1, tzinfo=UTC)
+    assert planner.wanted_lists(conn, now).missing == ()
     assert [r["id"] for r in store.episodes_for_review(conn, series)] == [ep]
+
+
+def _filed_and_a_nameless_newcomer(conn, series):
+    """A filed episode the source now lists under another id, with no title or date."""
+    old = _ep(100, 1, 1, title="Alpha", air_date_utc="2020-01-01")
+    store.refresh_episodes(conn, series, [old], NOW)
+    ep = store.list_episodes(conn, series)[0]["id"]
+    store.add_episode_file(conn, ep, "a.mkv", NOW)
+    store.refresh_episodes(conn, series, [_ep(900, 1, 1, title="Episode 1")], LATER)
+    return ep
+
+
+def test_a_nameless_newcomer_that_gets_the_filed_episodes_title_and_date_is_that_episode(
+    conn, series
+):
+    ep = _filed_and_a_nameless_newcomer(conn, series)
+    named = _ep(900, 1, 1, title="Alpha", air_date_utc="2020-01-01")
+    store.refresh_episodes(conn, series, [named], LATER)
+    rows = store.list_episodes(conn, series)
+    assert [(r["id"], r["tmdb_episode_id"]) for r in rows] == [(ep, 900)]
+    assert _wanted_ids(conn) == set() and store.episodes_for_review(conn) == []
+
+
+@pytest.mark.parametrize("stopped", [False, True], ids=["left-alone", "stopped-by-a-person"])
+def test_a_nameless_newcomer_that_gets_its_own_title_is_wanted_as_the_show_says(
+    conn, series, stopped
+):
+    _filed_and_a_nameless_newcomer(conn, series)
+    if stopped:
+        conn.execute("UPDATE engine_episodes SET monitored = 0 WHERE tmdb_episode_id = 900")
+        conn.commit()
+    named = _ep(900, 1, 1, title="Beta", air_date_utc="2999-01-01")
+    store.refresh_episodes(conn, series, [named], LATER)
+    new = next(r for r in store.list_episodes(conn, series) if r["tmdb_episode_id"] == 900)
+    assert (new["id"] in _wanted_ids(conn)) is not stopped
 
 
 @pytest.mark.parametrize(
