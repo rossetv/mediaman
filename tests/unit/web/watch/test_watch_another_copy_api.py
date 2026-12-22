@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from mediaman.domain import arr_or_engine
 from mediaman.domain.acquisition import swap
+from mediaman.domain.engine.api import EngineError
 from mediaman.domain.library.metadata.plex_watch import PlexItem, PlexMedia, PlexWatch
 from mediaman.domain.media_actions import requests as download
 from mediaman.platform.db import get_db
@@ -376,3 +377,22 @@ def test_in_shadow_a_press_still_goes_through_radarr(alice, radarr, monkeypatch)
     _press(alice)
 
     assert ("grab", "hdr") in radarr.done
+
+
+@pytest.mark.parametrize("method", ["title_for", "ids_of"])
+def test_with_the_engine_on_an_engine_that_cannot_be_read_refuses_the_press_in_plain_words(
+    alice, conn, monkeypatch, started, method
+):
+    fake = film_engine()
+    _engine_world(monkeypatch, conn, fake)
+
+    def unreadable(*args, **kwargs):
+        raise EngineError("the engine's store is locked")
+
+    monkeypatch.setattr(fake, method, unreadable)
+
+    resp = _press(alice)
+
+    assert resp.status_code == 502 and "download engine" in resp.json()["message"]
+    assert swap.load(conn, "401") is None and started == []
+    assert _state(alice) == (None, None, False)

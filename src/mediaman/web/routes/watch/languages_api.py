@@ -96,6 +96,8 @@ _FOUND_TTL_S = 30 * 60.0
 _FOUND_MAX = 500
 #: A copy asked for that has not come by then is no longer waited for.
 _GIVEN_UP_AFTER = timedelta(days=7)
+#: How long after the engine's grab a copy may be noted.
+_NOTED_AFTER = timedelta(minutes=1)
 
 Scope = Literal["episode", "season", "movie"]
 
@@ -226,7 +228,8 @@ def _target(conn: sqlite3.Connection, client: ArrClient, item: PlexItem) -> _Tar
 
 
 def _engine_target(conn: sqlite3.Connection, engine: Engine, item: PlexItem) -> _Target | None:
-    """Where *item* is in the download engine; None where the engine does not have it."""
+    """Where *item* is in the download engine; None where the engine does not have it. Raises
+    ``EngineError`` where the engine could not be read."""
     movie = item.type == "movie"
     media_id = item.rating_key if movie else item.parent_rating_key
     if not media_id:
@@ -394,15 +397,15 @@ def _engine_reader(
     episodes. One whose downloads have all left the queue, the last of them failed or stopped,
     is failed where nothing was put in since the ask: the engine keeps no failed download in
     its queue."""
-    target = _engine_target(conn, engine, item)
-    if target is None or target.key is None:
-        return _nothing_read
-    key = target.key
     try:
+        target = _engine_target(conn, engine, item)
+        if target is None or target.key is None:
+            return _nothing_read
+        key = target.key
         ids = engine.ids_of(key)
         # A copy asked for always takes the place of a file: any other download is not one.
         queue = [q for q in engine.queue() if q.key == key and q.replaces_existing]
-        since = min((a for a in map(_asked_at, asked) if a is not None), default=None)
+        since = min((a for a in map(_noted_from, asked) if a is not None), default=None)
         ended = [
             e
             for e in engine.events(
@@ -436,13 +439,24 @@ def _engine_reader(
             left = [q.seconds_left for q in entries if q.seconds_left]
             return "downloading", _engine_progress(entries), round(max(left) / 60) if left else None
         asked = _asked_at(copy)
-        since = [e for e in ended if ours(e.episodes) and asked and e.at >= asked]
+        if asked is None:
+            return None
+        noted = asked - _NOTED_AFTER
+        mine = [e for e in ended if ours(e.episodes)]
+        failed = any(e.kind is not EventKind.IMPORTED and e.at >= noted for e in mine)
         # Anything put in since the ask is for Plex's tracks to judge, whatever failed besides.
-        if since and all(e.kind is not EventKind.IMPORTED for e in since):
+        if failed and not any(e.kind is EventKind.IMPORTED and e.at >= asked for e in mine):
             return "failed", None, None
         return None
 
     return read
+
+
+def _noted_from(copy: Asked) -> datetime | None:
+    """From when the engine's events can be the copy's: a little before it was noted, as it is
+    noted only once the grab is sent, and a download can end before then."""
+    asked = _asked_at(copy)
+    return None if asked is None else asked - _NOTED_AFTER
 
 
 def _engine_progress(entries: list[Any]) -> int | None:
@@ -718,7 +732,11 @@ def _engine_title(
     if isinstance(title, Response):
         return title
     item, audio, wanted = title
-    target = _engine_target(conn, engine, item)
+    try:
+        target = _engine_target(conn, engine, item)
+    except EngineError:
+        logger.warning("watch.languages: the download engine could not be read", exc_info=True)
+        return respond_err("unreachable", status=502, message=_ENGINE_UNREACHABLE)
     if target is None:
         return _not_tracked(item)
     return item, audio, target, wanted

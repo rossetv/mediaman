@@ -20,7 +20,7 @@ from mediaman.domain.acquisition import swap as swaps
 from mediaman.domain.acquisition.base import ArrClient
 from mediaman.domain.acquisition.build import build_radarr_from_db, build_sonarr_from_db
 from mediaman.domain.auth.middleware import get_current_user
-from mediaman.domain.engine.api import Engine, EngineUnavailable
+from mediaman.domain.engine.api import Engine, EngineError, EngineUnavailable
 from mediaman.domain.library.metadata.plex_watch import PlexItem
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import RateLimiter
@@ -36,6 +36,11 @@ from mediaman.web.routes.watch.languages_api import (
 from mediaman.web.routes.watch.tracks_api import _title, _valid_key
 
 logger = logging.getLogger(__name__)
+
+#: Said where the engine is on and could not be read.
+_ENGINE_UNREACHABLE = (
+    "The download engine couldn’t be read just now. Nothing changed; try again in a moment."
+)
 
 router = APIRouter()
 
@@ -123,7 +128,13 @@ def _engine_state(
     if isinstance(title, Response):
         return title
     item = title[0]
-    if engine is not None and _engine_target(conn, engine, item) is None:
+    try:
+        tracked = engine is None or _engine_target(conn, engine, item) is not None
+    except EngineError:
+        # Told as while the engine starts: a press says why nothing can be done.
+        logger.warning("watch.another_copy: the download engine could not be read", exc_info=True)
+        tracked = True
+    if not tracked:
         return _not_tracked(item)
     return respond_ok({"step": None, "reason": None, "tried": False})
 
@@ -204,7 +215,13 @@ def get_another_copy(
         assert engine is not None  # on
         if not swaps.engine_ready(conn):
             return _cannot(swaps.NOT_READY)
-        target = _engine_target(conn, engine, item)
+        try:
+            target = _engine_target(conn, engine, item)
+        except EngineError:
+            logger.warning(
+                "watch.another_copy: the download engine could not be read", exc_info=True
+            )
+            return respond_err("unreachable", status=502, message=_ENGINE_UNREACHABLE)
         if target is None:
             return _not_tracked(item)
     else:

@@ -10,7 +10,7 @@ import pytest
 
 from mediaman.domain import arr_or_engine
 from mediaman.domain.acquisition import swap
-from mediaman.domain.engine.api import EpisodeRef
+from mediaman.domain.engine.api import EngineError, EpisodeRef
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library.metadata.plex_watch import (
     PlexItem,
@@ -776,3 +776,45 @@ def test_with_the_engine_on_a_copy_put_in_is_not_called_failed_for_a_later_failu
     fake.fail(fake.grab(later, replace_existing=True), "broken")
 
     assert "failed" not in [c["status"] for c in _copies(alice)]
+
+
+def test_with_the_engine_on_a_copy_that_failed_just_before_it_was_noted_says_it_failed(
+    alice, conn, monkeypatch
+):
+    fake = _offering_audio()
+    _engine_on(monkeypatch, conn, fake)
+    # Noted a little after the engine's clock, which dates the failure.
+    noted = ENGINE_NOW + timedelta(minutes=1, seconds=20)
+    monkeypatch.setattr(language_copies, "now_iso", lambda: noted.isoformat())
+    _search(alice)
+    alice.post(
+        "/api/watch/languages/201/audio", json={"language": "en", "scope": "episode", "index": 0}
+    )
+
+    fake.fail(next(q.ref for q in fake.queue() if q.replaces_existing), "broken")
+
+    assert [c["status"] for c in _copies(alice)] == ["failed"]
+
+
+def _unreadable(*args, **kwargs):
+    raise EngineError("the engine's store is locked")
+
+
+@pytest.mark.parametrize("method", ["title_for", "ids_of"])
+def test_with_the_engine_on_an_engine_that_cannot_be_read_refuses_in_plain_words(
+    alice, conn, monkeypatch, method
+):
+    fake = _offering_audio()
+    _engine_on(monkeypatch, conn, fake)
+    _search(alice)
+    asked = alice.post(
+        "/api/watch/languages/201/audio", json={"language": "en", "scope": "episode", "index": 0}
+    )
+    assert asked.status_code == 200, asked.text
+    monkeypatch.setattr(fake, method, _unreadable)
+
+    resp = _search(alice)
+
+    assert resp.status_code == 502 and "download engine" in resp.json()["message"]
+    # The copies asked for are still listed.
+    _copies(alice)
