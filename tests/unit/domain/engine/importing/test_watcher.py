@@ -6,6 +6,7 @@ import shutil
 import threading
 from concurrent.futures import Future
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -1451,3 +1452,60 @@ def test_a_cancelled_grabs_job_removed_from_the_queue_is_removed_again_once_in_t
     w.clock[0] += watcher.IDLE_SECONDS
     w.poll()
     assert [j.in_history for j in client.removed] == [False, True]
+
+
+def _held_for_room(conn, lib, tmdb_id=21, error="no_room: 9 bytes needed, 1 free"):
+    root, folder = lib
+    gid = _ended_grab(
+        conn, "trk-full", tmdb_id, "completed", "importing", "held", error=error, our_fault=True
+    )
+    step = state.begin_import_step(
+        conn,
+        gid,
+        str(folder / "Example.Show.S01E01.mkv"),
+        NOW,
+        target_path=str(root / "film.mkv"),
+    )
+    state.advance_import_step(conn, step, state.IMPORT_FAILED, NOW, error=error)
+    return gid
+
+
+def test_a_download_held_for_room_is_imported_once_its_folder_has_it_and_not_before(
+    conn, lib, client, imports, make, monkeypatch
+):
+    free = [1]
+    monkeypatch.setattr(
+        watcher.os, "statvfs", lambda _p: SimpleNamespace(f_bavail=free[0], f_frsize=1)
+    )
+    _held_for_room(conn, lib)
+    client.finished = [_done(tracking="trk-full")]
+    w = make()
+    w.poll()
+    assert imports.calls == [] and client.history_reads <= 1
+
+    free[0] = watcher.ROOM_MARGIN + 100
+    w.poll()
+
+    assert [job.tracking_id for job, _ in imports.calls] == ["trk-full"]
+    imports.futures[0].set_result(ImportResult(Result.HELD, 1, "no_room: again"))
+    w.poll()
+    w.poll()
+    assert len(imports.calls) == 1, "not tried again with no more free than before"
+    free[0] += 1
+    w.poll()
+    assert len(imports.calls) == 2
+
+
+def test_a_download_held_for_anything_else_as_well_stays_with_the_person(
+    conn, lib, client, imports, make
+):
+    gid = _held_for_room(conn, lib)
+    conn.execute(
+        "UPDATE engine_import_steps SET error = 'permission_denied: x' WHERE grab_id = ?", (gid,)
+    )
+    conn.commit()
+    client.finished = [_done(tracking="trk-full")]
+
+    make().poll()
+
+    assert imports.calls == []

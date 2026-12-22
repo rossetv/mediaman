@@ -1545,3 +1545,18 @@ def test_an_imported_grab_whose_old_file_still_waits_keeps_a_folder_with_a_file_
     _video(job / "Example.Show.S01E07.mkv")
     again = _importer(conn, delete=busy).import_job(_job(), str(job))
     assert again.result is Result.IMPORTED and not again.folder_removable
+
+
+def test_an_import_held_for_room_goes_through_when_handed_over_again(conn, lib, show):
+    _, job = lib
+    _, eps = show
+    _video(job / f"{RELEASE}.mkv")
+    gid = _grab(conn, [eps[0]])
+    full = _importer(conn, move=lambda *_a, **_k: Failed(Failure.NO_ROOM, "full"))
+    assert full.import_job(_job(), str(job)).result is Result.HELD
+    assert state.get_grab(conn, gid)["last_error"].startswith("no_room:")
+
+    assert _importer(conn).import_job(_job(), str(job)).result is Result.IMPORTED
+
+    assert state.get_grab(conn, gid)["state"] == "imported"
+    assert _current(conn, eps[0]) is not None

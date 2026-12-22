@@ -16,7 +16,7 @@ empty): its folder is looked for under the client's category folders, and import
 found, if the client keeps downloads still on their way elsewhere; otherwise the grab is
 held for the admin, and taken up again if the job comes back. Failed downloads an earlier
 process left in the client are removed once, on the first round that reads its history, and
-a download held because its runtime could not be read is imported once more then. The job of
+a download held because its runtime could not be read is imported once more then, and one held for nothing but want of room is imported again once its folder has room. The job of
 a title evicted meanwhile, a send that landed after the eviction among them, is removed with
 its folder and its grab cancelled, and so is the job of an import an eviction stopped.
 
@@ -42,6 +42,7 @@ Nothing runs until start() is called.
 from __future__ import annotations
 
 import logging
+import os
 import sqlite3
 import threading
 import time
@@ -69,6 +70,7 @@ from mediaman.domain.engine.importing.run import (
     unfinished_titles,
 )
 from mediaman.domain.engine.importing.select import Left, Reason
+from mediaman.domain.engine.importing.transfer import ROOM_MARGIN, Failure
 from mediaman.domain.engine.library import store
 from mediaman.shared.time import parse_iso_utc
 
@@ -102,6 +104,8 @@ REMOVED_BEFORE_IMPORT = "the download was removed from the download client befor
 _WATCHED = ("sending", "queued", "downloading", "completed", "importing")
 _BUSY = frozenset({"sending", "queued", "downloading", "completed"})
 _OPEN_STEPS = tuple(state.IMPORT_STEPS[:-1])
+_PAST_TRANSFER = frozenset(state.IMPORT_STEPS[state.IMPORT_STEPS.index("recorded") :])
+_NO_ROOM = f"{Failure.NO_ROOM}:%"
 
 HandOver = Callable[[DownloadJob, str], "Future[ImportResult]"]
 
@@ -157,6 +161,8 @@ class Watcher:
         self._pending: dict[str, tuple[DownloadJob, Future[ImportResult]]] = {}
         # How many imports of a grab have raised in a row, and when it may be handed over next.
         self._failed: dict[str, tuple[int, float]] = {}
+        # The free space of a grab's folder when it was last tried again for want of room.
+        self._tried_at_free: dict[int, int] = {}
         self._stop = threading.Event()
         self._wake = threading.Event()
         self._thread: threading.Thread | None = None
@@ -206,6 +212,7 @@ class Watcher:
         for job in left:
             if self._remove(job, "a failed download") is None:
                 break  # the client stopped answering
+        self._retry_no_room(conn)
         self._reap()
         return busy > 0 or bool(self._pending)
 
@@ -629,6 +636,38 @@ class Watcher:
             return
         self._pending[tracking] = (job, self._hand_over(job, local))
 
+    def _retry_no_room(self, conn: sqlite3.Connection) -> None:
+        """Hand over again each download held for nothing but want of room, once its folder
+        has it. Only sizes are compared until then; a try that fails is made again only with
+        more free than it had."""
+        ready: list[tuple[sqlite3.Row, int]] = []
+        for grab in conn.execute(
+            "SELECT id, tracking_id FROM engine_grabs"
+            " WHERE state = 'held' AND our_fault = 1 AND last_error LIKE ?",
+            (_NO_ROOM,),
+        ).fetchall():
+            room = _room_for(conn, grab["id"])
+            if room is None:
+                continue
+            free, needed = room
+            if free < needed:
+                self._tried_at_free.pop(grab["id"], None)
+            elif free > self._tried_at_free.get(grab["id"], -1):
+                ready.append((grab, free))
+        client = self._client_for() if ready else None
+        if client is None:
+            return
+        try:
+            history = _by_tracking(client.history())
+        except DownloadClientError as exc:
+            logger.warning("download client history not read: %s", exc)
+            return
+        for grab, free in ready:
+            job = history.get(grab["tracking_id"])
+            if job is not None and job.status is JobStatus.COMPLETED:
+                self._tried_at_free[grab["id"]] = free
+                self._hand_over_again(job)
+
     @staticmethod
     def _state_of(conn: sqlite3.Connection, grab: sqlite3.Row) -> str:
         row = state.get_grab(conn, grab["id"])
@@ -805,6 +844,28 @@ def _held_unread(conn: sqlite3.Connection, history: Mapping[str, DownloadJob]) -
     ).fetchall()
     jobs = [history[t] for (t,) in rows if t in history]
     return [job for job in jobs if job.status is JobStatus.COMPLETED]
+
+
+def _room_for(conn: sqlite3.Connection, grab_id: int) -> tuple[int, int] | None:
+    """The free bytes of the folder a grab's files still have to go to, and the bytes they
+    need there; None when they are held for more than room, or that cannot be told."""
+    latest = {
+        r["source_path"]: r
+        for r in conn.execute(
+            "SELECT source_path, target_path, step, error FROM engine_import_steps"
+            " WHERE grab_id = ? AND target_path IS NOT NULL ORDER BY id",
+            (grab_id,),
+        )
+    }
+    left = [r for r in latest.values() if r["step"] not in _PAST_TRANSFER]
+    if not left or not all(str(r["error"]).startswith(_NO_ROOM[:-1]) for r in left):
+        return None
+    try:
+        needed = sum(os.stat(r["source_path"]).st_size for r in left) + ROOM_MARGIN
+        room = os.statvfs(os.path.dirname(left[0]["target_path"]))
+    except OSError:
+        return None
+    return room.f_bavail * room.f_frsize, needed
 
 
 def _stand_in(tracking_id: str) -> DownloadJob:

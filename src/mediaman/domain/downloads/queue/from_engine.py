@@ -46,9 +46,9 @@ MAKING_ROOM = "making_room"
 _SPACE_LABELS = {WAITING: "Waiting for space", MAKING_ROOM: "Making room"}
 # A notice of the day's limit holds a download as one without room does.
 _SPACE_KIND = {"waiting": WAITING, "limit": WAITING, "making_room": MAKING_ROOM}
-# Only a download still on its way goes on once there is room: the engine does not retry one
-# it holds for a person.
+# A download on its way, or one the engine holds for want of room and tries again itself.
 _ON_ITS_WAY = frozenset({"downloading", "queued", "almost_ready"})
+_NO_ROOM = "no_room:"
 
 #: What a download that needs a person says an admin can do about it.
 TRY_ANOTHER = "Waits for you to try another copy"
@@ -384,22 +384,24 @@ def _space_hint(conn: sqlite3.Connection, notice: _Notice) -> str:
 
 
 def mark_space(conn: sqlite3.Connection, items: Iterable[DownloadItem]) -> None:
-    """Tell each of *items* that the evictor's notices say waits for room on its disk, or has
-    room made for it, so: it is shown as importing, with ``space`` saying which, never as a
-    fault. ``attention_hint`` says how much room on which disk, for an admin alone. A notice
-    names its title, a show's by the show's name."""
+    """Tell each of *items* that waits for room on its disk, or has room made for it, so: it is
+    shown as importing, with ``space`` saying which, never as a fault. That is one the evictor's
+    notices name, or one held for want of room, which the engine imports once there is some.
+    ``attention_hint`` says how much room on which disk, for an admin alone. A notice names its
+    title, a show's by the show's name."""
     notices = _notices(conn)
-    if not notices:
-        return
     for item in items:
-        if item["state"] not in _ON_ITS_WAY:
+        held = item["state"] == "needs_attention" and item["attention"].startswith(_NO_ROOM)
+        if not held and item["state"] not in _ON_ITS_WAY:
             continue
         name = normalise_for_match(item["title"])
         notice = next((n for n in notices if normalise_for_match(n.title) == name), None)
-        if notice is None:
+        if notice is None and not held:
             continue
-        kind = _SPACE_KIND[notice.kind]
+        kind = _SPACE_KIND[notice.kind] if notice else WAITING
         item["state"] = "almost_ready"
         item["state_label"] = _SPACE_LABELS[kind]
         item["space"] = kind
-        item["attention_hint"] = _space_hint(conn, notice)
+        item["attention"] = ""
+        item["attention_hint"] = _space_hint(conn, notice) if notice else ""
+        item["stopped"] = ""

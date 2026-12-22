@@ -250,14 +250,19 @@ def test_a_download_the_evictor_is_making_room_for_says_so(conn, fake):
     assert (item.space, item.line) == ("making_room", "Making room")
 
 
-def test_a_download_held_for_a_person_is_not_told_as_waiting_for_space(conn, fake):
+@pytest.mark.parametrize(
+    ("reason", "space"), [("no_room: 5 bytes needed, 1 free", "waiting"), ("broken", None)]
+)
+def test_only_a_download_held_for_want_of_room_is_told_as_waiting_for_space(
+    conn, fake, reason, space
+):
     ref = _fill(fake)
-    fake.hold(ref, "no_room: 5 bytes needed, 1 free")
-    _notice(conn, "waiting")
+    fake.hold(ref, reason)
 
     card = _card(build_downloads_response(conn, KEY), FILM)
 
-    assert card["state"] == "needs_attention" and "space" not in card
+    assert card.get("space") == space
+    assert card["state"] == ("almost_ready" if space else "needs_attention")
 
 
 # --- Abandon, try again, resume -----------------------------------------------------------
