@@ -7,9 +7,8 @@ a daemon, and a job that has a ``stopping`` check ends between its steps).
 
 ``queue_due`` and ``search_tick`` are the search jobs. While the engine is not ``on`` they
 keep to ``SHADOW_DAILY_SEARCHES`` searches in any 24 hours, spread over the day (no two start
-closer than ``shadow_spread``), because a shadow search really queries the indexers the live
-arrs share. Both are read from the searches the state store already records, so a restart
-resets neither.
+closer than ``shadow_spread``), because a shadow search really queries the indexers. Both are
+read from the searches the state store already records, so a restart resets neither.
 """
 
 from __future__ import annotations

@@ -28,7 +28,7 @@ from mediaman.domain.engine.release.upgrade import Standing, is_upgrade
 _MB = 1024 * 1024
 #: A release named "sample" and smaller than this is a sample, not the episode or film.
 SAMPLE_MAX_BYTES = 70 * _MB
-#: What must stay free on the disk once the release has landed (the arr default).
+#: What must stay free on the disk once the release has landed.
 MIN_FREE_AFTER_BYTES = 100 * _MB
 _EARLIEST_YEAR = 1800
 # Sonarr's and Radarr's raw disc names, and the disc tags their TV quality parser does not read.

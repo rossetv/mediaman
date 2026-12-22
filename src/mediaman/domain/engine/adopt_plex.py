@@ -180,7 +180,7 @@ def _below_root(root: str, mapper: PathMapper, path: str) -> list[str] | str:
     return parts
 
 
-# A season's own folder, as Plex and the arrs name it: "Season 01", "Series 2", "S03", "Specials".
+# A season's own folder, as Plex names it: "Season 01", "Series 2", "S03", "Specials".
 _SEASON_FOLDER = re.compile(r"(?:season|series)[ ._-]*\d+|s\d{1,4}|specials", re.IGNORECASE)
 
 
