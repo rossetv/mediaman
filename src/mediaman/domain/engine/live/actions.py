@@ -609,6 +609,10 @@ def rekey_at_switch_on(
             exc,
         )
         return
+    except Exception:
+        # The engine runs on without it; the next start tries again.
+        logger.exception("moving the rows kept by Sonarr and Radarr ids to the engine failed")
+        return
     if not done.already_done:
         logger.warning(
             "moved the rows kept by Sonarr and Radarr ids to the engine: %s; %d titles"

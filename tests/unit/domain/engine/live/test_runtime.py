@@ -546,3 +546,18 @@ def test_an_on_engine_that_cannot_move_the_arr_rows_yet_still_starts(
     parts = world.runtime.start()
 
     assert parts is not None and not _rekeyed(conn)
+
+
+def test_an_on_engine_whose_move_of_the_arr_rows_fails_still_starts(
+    conn, monkeypatch, tmp_path, stopped
+):
+    from mediaman.domain.engine.migrate import rekey
+
+    def broken(conn, *, now):
+        raise RuntimeError("disk I/O error")
+
+    monkeypatch.setattr(rekey, "rekey", broken)
+    world = World(conn, monkeypatch, tmp_path, "on")
+    stopped(world)
+
+    assert world.runtime.start() is not None

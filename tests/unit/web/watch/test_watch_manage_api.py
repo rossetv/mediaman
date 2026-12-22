@@ -69,21 +69,36 @@ def _wanted(state, season):
     return [e["number"] for e in found["episodes"] if e["wanted"]]
 
 
+# Each route, as (method, path, body).
+_ROUTES = [
+    ("get", "", None),
+    ("post", "/profile", {"profile_id": None}),
+    ("post", "/wanted", {"wanted": False, "season": 1}),
+    ("post", "/unblock", {}),
+    ("post", "/search", None),
+]
+
+
+def _ask(client, method, path, body):
+    url = f"/api/watch/manage/tmdb-tv-601{path}"
+    return client.get(url) if method == "get" else client.post(url, json=body)
+
+
+@pytest.mark.parametrize(("method", "path", "body"), _ROUTES)
 @pytest.mark.parametrize(("role", "status"), [(None, 401), ("viewer", 403)])
-def test_only_an_admin_reaches_any_route(app_factory, conn, fake, role, status):
+def test_only_an_admin_reaches_any_route(app_factory, conn, fake, role, status, method, path, body):
     client = _client(app_factory, conn, role)
 
-    assert client.get("/api/watch/manage/tmdb-tv-601").status_code == status
-    assert client.post("/api/watch/manage/tmdb-tv-601/search").status_code == status
-    assert fake.queue()[0].searches == 0
+    assert _ask(client, method, path, body).status_code == status
+    assert [s.wanted for s in fake.states([SHOW])[SHOW].seasons] == [True, False]
 
 
+@pytest.mark.parametrize(("method", "path", "body"), _ROUTES)
 @pytest.mark.parametrize("mode", ["off", "shadow"])
-def test_every_route_is_404_unless_the_engine_is_on(admin, monkeypatch, mode):
+def test_every_route_is_404_unless_the_engine_is_on(admin, monkeypatch, mode, method, path, body):
     monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
 
-    assert admin.get("/api/watch/manage/tmdb-tv-601").status_code == 404
-    assert admin.post("/api/watch/manage/tmdb-tv-601/unblock", json={}).status_code == 404
+    assert _ask(admin, method, path, body).status_code == 404
 
 
 def test_an_engine_still_starting_is_503(admin, monkeypatch):
