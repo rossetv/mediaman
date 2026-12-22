@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 from datetime import UTC, date, datetime
 from unittest.mock import patch
 
@@ -480,3 +481,25 @@ def test_a_symlink_is_never_removed_nor_its_title_forgotten(conn, root, monkeypa
     assert link.is_symlink()
     assert target.exists()
     assert not engine.states([FILM])[FILM].evicted
+
+
+@pytest.mark.parametrize("gone", ["empty", "missing"])
+def test_nothing_is_forgotten_or_booked_while_the_library_folder_is_unmounted(
+    conn, root, monkeypatch, gone
+):
+    engine = _engine(root)
+    paths = _film(engine)
+    _switch_on(monkeypatch, engine)
+    _item(conn, "m1", paths)
+    # What a dropped mount leaves behind: its mount point empty, or gone.
+    shutil.rmtree(root)
+    if gone == "empty":
+        root.mkdir()
+
+    with pytest.raises(DeleteRefused) as refused:
+        _delete(conn, "m1")
+
+    assert "not mounted" in (refused.value.message or "")
+    assert not engine.states([FILM])[FILM].evicted
+    assert _exists(conn, "m1")
+    assert _intent(conn) is None
