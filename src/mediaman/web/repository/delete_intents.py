@@ -470,7 +470,8 @@ def reconcile_pending_delete_intents(
     Returns the number of intents resolved during this call.
     """
     sql = (
-        "SELECT id, media_item_id, target_kind, target_id, last_error, confirmed_at, files "
+        "SELECT id, media_item_id, target_kind, target_id, started_at, last_error, confirmed_at,"
+        " files "
         "FROM delete_intents WHERE completed_at IS NULL"
     )
     params: tuple[str, ...] = ()

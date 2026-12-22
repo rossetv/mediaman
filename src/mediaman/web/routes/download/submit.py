@@ -40,6 +40,7 @@ from mediaman.domain.media_actions.requests import (
     engine_refusal,
     held_note,
     keep_if_read_fails,
+    leaving_film_refusal,
     noted_while_read,
     on_its_way,
     refusal_setup,
@@ -313,6 +314,9 @@ def _submit_to_engine(
     if movie and (refused := removed_film_refusal(conn, engine, payload["title"], tmdb_id, role)):
         _unmark_token_used(payload["token"])
         return respond_failure(refused, status=403, why=refused)
+    if movie and (refused := leaving_film_refusal(conn, payload["title"], tmdb_id)):
+        _unmark_token_used(payload["token"])
+        return respond_failure(refused, status=409, why=refused)
     season = payload["season"]
     season_number = season.season_number if season else None
     tracked = engine.title_for("movie" if movie else "tv", tmdb_id=tmdb_id)

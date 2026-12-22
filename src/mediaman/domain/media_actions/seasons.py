@@ -30,6 +30,7 @@ from mediaman.web.repository.season_requests import (
     record_season,
     season_refusals,
     season_standing,
+    seasons_being_deleted,
     show_ids,
 )
 
@@ -112,36 +113,38 @@ def want_whole_show(
     show = show_ids(conn, key.tmdb_id, tracked.tvdb_id, tracked)
     is_admin = get_user_role(conn, actor) == "admin"
     refused = season_refusals(conn, show, set(seasons))
+    going = seasons_being_deleted(conn, show)
     out: dict[int, Result] = {
         number: why
         for number, why in refused.items()
-        if not (why == "removed" and is_admin) and not watch_catalog.season_held(seasons[number])
+        if number in going
+        or not ((why == "removed" and is_admin) or watch_catalog.season_held(seasons[number]))
     }
     asked = {n: s for n, s in seasons.items() if n not in out}
-    # A show with no season read yet is wanted whole, as its seasons are read.
-    added = not seasons or any(
-        not (watch_catalog.season_held(s) or (s.wanted and not s.stopped)) for s in asked.values()
+    # Those that lack nothing that could be asked for.
+    settled = frozenset(
+        n for n, s in asked.items() if watch_catalog.season_held(s) or (s.wanted and not s.stopped)
     )
-    evicted = frozenset(n for n, s in asked.items() if s.evicted)
+    # A show with no season read yet is wanted whole, as its seasons are read.
+    added = not seasons or settled != asked.keys()
+    evicted = frozenset(n for n, s in asked.items() if s.evicted) - settled
     started = frozenset(
         n
         for n, s in asked.items()
         if (s.evicted or not s.wanted) and not watch_catalog.season_held(s)
     )
-    # Refused by the caller: all but what stays out is here, and nothing is on its way.
+    # Where nothing is added nor on its way the caller refuses it, so nothing changes.
     moving = found.status not in (TitleStatus.IN_LIBRARY, TitleStatus.NOT_WANTED)
-    refused_whole = bool(out) and not added and not moving
     # Season by season, so that what stays out is never wanted; where all of it does, the
     # later seasons are not followed either.
-    if not refused_whole and (asked or not seasons):
-        # A season that is wanted and here lacks nothing: asking for it again would only lift
-        # what an admin stopped of it.
-        settled = frozenset(
-            n
-            for n, s in asked.items()
-            if not is_admin and s.wanted and watch_catalog.season_held(s)
-        )
-        taken = engine.add_title(key, frozenset(asked) - evicted - settled, follow=True)
+    if (added or moving) and (asked or not seasons):
+        whole, partly = frozenset(asked) - evicted, frozenset[int]()
+        if not is_admin:
+            whole -= settled
+            partly = frozenset(n for n in whole if seasons[n].with_file)
+        taken = engine.add_title(key, whole - partly, follow=True)
+        if partly:
+            _want_missing(engine, key, partly)
         if taken.began_following:
             started = requested.whole_but(n for n in seasons if n not in started)
     if evicted:
@@ -223,6 +226,15 @@ def add_to_engine_show(
     return replace(answer, started=frozenset(started))
 
 
+def _want_missing(engine: Engine, key: TitleKey, seasons: frozenset[int]) -> None:
+    """Want, for a viewer, what is missing of *seasons*, some of which is here: that stays as
+    it is, switched off or its other copies stopped by an admin."""
+    missing = frozenset(
+        e.episode for number in seasons for e in engine.episodes(key, number) if not e.has_file
+    )
+    engine.set_episodes_wanted(key, missing, True, copies=False)
+
+
 def _stopped_episodes(engine: Engine, key: TitleKey, season: SeasonState) -> frozenset[EpisodeRef]:
     """The aired episodes of a wanted season with no file that were stopped."""
     if not season.stopped:
@@ -247,6 +259,8 @@ def _judge_engine_season(
     that some of it was stopped."""
     if season is None:
         return "not_listed"
+    if number in seasons_being_deleted(conn, show):
+        return "leaving"
     if watch_catalog.season_held(season):
         return "held"
     refused, evicted = season_standing(conn, show, {number})
@@ -281,6 +295,8 @@ def _want_season(
             engine.set_wanted(key, True, seasons)
         elif stopped:
             engine.set_episodes_wanted(key, stopped, True, copies=is_admin)
+        elif season.with_file and not is_admin:
+            _want_missing(engine, key, seasons)
         else:
             engine.add_title(key, seasons)
     except EngineUnavailable:

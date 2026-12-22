@@ -13,10 +13,11 @@ from unittest.mock import patch
 
 import pytest
 
+from mediaman.domain.downloads import requested
 from mediaman.domain.engine import current, state
 from mediaman.domain.engine.api import EngineError, TitleKey
 from mediaman.domain.engine.clients.path_mapping import PathMapper
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library import store, wanted
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.eviction.playing import PlayingNow
@@ -31,6 +32,7 @@ from mediaman.domain.media_actions.deletion import (
     delete_confirm,
 )
 from mediaman.platform.storage import deletion as storage
+from mediaman.shared.audit import log_audit
 from mediaman.shared.time import now_iso
 from mediaman.web.repository.dashboard import sum_reclaimed_bytes
 from mediaman.web.repository.delete_intents import (
@@ -471,6 +473,38 @@ def test_the_start_finishes_every_season_of_a_delete_cut_short(world, monkeypatc
     assert world.booked() == 2 and world.listed("s2") is None
     store.add_season(world.conn, 1, 3, now=STAMP)
     assert not _third(world).wanted
+
+
+@pytest.mark.parametrize("by", ["a request", "one more ask", "the title page"])
+def test_the_start_leaves_a_show_wanted_that_was_asked_for_since_its_delete_was_cut_short(
+    world, monkeypatch, by
+):
+    show = _two_seasons(world)
+    with monkeypatch.context() as dying:
+        _dies_after(dying, 1)
+        with pytest.raises(_Stopped):
+            press(world.conn, "s1", "s2", whole_show=True)
+    world.conn.rollback()
+    world.conn.execute("UPDATE delete_intents SET started_at = '2026-03-05T00:00:00+00:00'")
+    store.add_season(world.conn, show, 3, now=STAMP)
+    store.add_episode(world.conn, show, 3, 1, monitored=1)
+    if by == "a request":
+        world.conn.execute(
+            "INSERT INTO admin_users (username, password_hash, created_at, role)"
+            " VALUES ('aoife', 'x', '2020', 'viewer')"
+        )
+        requested.record(world.conn, "aoife", "tv", SHOW.tmdb_id, NOW, asked_for=frozenset({3}))
+    elif by == "one more ask":  # of somebody whose request was open already
+        log_audit(world.conn, f"tvdb:{SHOW.tmdb_id + 9000}:s3", "downloaded", "x", actor="aoife")
+    else:
+        world.conn.commit()
+        wanted.redownload_series(world.conn, show, {3}, STAMP)
+    world.conn.commit()
+
+    _restart(world)
+
+    assert world.booked() == 2
+    assert _third(world).wanted and not _third(world).evicted
 
 
 def test_the_start_keeps_a_season_kept_since_the_delete_of_several_was_cut_short(

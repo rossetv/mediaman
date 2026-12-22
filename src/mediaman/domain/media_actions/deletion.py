@@ -595,9 +595,32 @@ def finish_delete(conn: sqlite3.Connection, intent: sqlite3.Row, secret_key: str
             username=None,
             freed=freed,
         )
-        if intent["target_id"].endswith(_WHOLE_SHOW):
+        whole = intent["target_id"].endswith(_WHOLE_SHOW)
+        if whole and not _asked_since(conn, found[0][1], intent["started_at"]):
             _stop_following(conn, engine, plan, found, True)
         return True
+
+
+def _asked_since(conn: sqlite3.Connection, show: MediaDeleteSnapshot, since: str) -> bool:
+    """Whether anything of the show has been asked for, or wanted on its page, after *since*."""
+    ids = {"tmdb": show.tmdb_id, "tvdb": show.tvdb_id, "title": show.title, "since": since}
+    row = conn.execute(
+        "SELECT 1 FROM user_download_requests WHERE media_type = 'tv' AND tmdb_id = :tmdb"
+        " AND requested_at > :since"
+        " UNION ALL SELECT 1 FROM download_notifications WHERE media_type = 'tv'"
+        " AND (tmdb_id = :tmdb OR tvdb_id = :tvdb) AND created_at > :since"
+        # One more ask of somebody whose request was open already has only its history line.
+        " UNION ALL SELECT 1 FROM audit_log WHERE action IN ('downloaded', 're_downloaded')"
+        " AND (media_item_id IN (:title, 'tvdb:' || :tvdb)"
+        " OR media_item_id LIKE 'tvdb:' || :tvdb || ':s%') AND created_at > :since"
+        # Switching a season on or off starts its count of failed searches again.
+        " UNION ALL SELECT 1 FROM engine_series s JOIN engine_seasons n ON n.series_id = s.id"
+        " JOIN engine_wanted_attempts a ON a.kind = 'tv' AND a.title_id = s.id"
+        " AND a.season_number = n.season_number WHERE (s.tmdb_id = :tmdb OR s.tvdb_id = :tvdb)"
+        " AND n.monitored = 1 AND a.reset_at > :since LIMIT 1",
+        ids,
+    ).fetchone()
+    return row is not None
 
 
 def _drop_unbegun(

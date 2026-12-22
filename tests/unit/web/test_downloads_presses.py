@@ -982,6 +982,47 @@ def test_a_cancelled_ask_for_all_of_a_tracked_show_ends_the_following_it_began_a
     assert _followed(fake) is followed
 
 
+@pytest.mark.parametrize("ask_held", [True, False], ids=["the app", "a recommendation"])
+def test_an_ask_for_a_show_that_is_all_here_begins_no_following(fake, client, conn, ask_held):
+    fake.add_title(SHOW, frozenset({1, 2}))
+    for season in (1, 2):
+        both = EpisodeRef(season, 1), EpisodeRef(season, 2)
+        fake.finish(_downloading(fake, _release(SHOW, f"s{season}", *both)))
+
+    said = media_requests.add_title(
+        conn, kind="tv", tmdb_id=SHOW.tmdb_id, seasons=None, user="sam", via="web",
+        title="Salt Road", secret_key="k" * 64, limited=False, ask_held=ask_held,
+    )  # fmt: skip
+
+    assert said.outcome == "already_there" and not said.ok
+    assert not _followed(fake)
+    # Nothing is left that a press could not end.
+    _press(client("sam"), "tv-601", "forget")
+    assert _still_looked_for(fake) == set()
+
+
+@pytest.mark.parametrize("by", ["whole show", "season", "whole show link"])
+def test_a_viewer_who_asks_for_what_an_admin_switched_off_gets_only_what_is_missing(
+    others_file, client, conn, app_factory, secret_key, by
+):
+    client("sam")
+    conn.execute("UPDATE engine_episode_files SET other_show_state = NULL")
+    store.add_episode(conn, others_file, 1, 3, air_date_utc="2025-01-01T00:00:00+00:00")
+    conn.commit()
+    current.engine().set_wanted(SHOW, False)
+
+    if "link" in by:
+        link = _link(conn, secret_key, "sam", show=True)
+        reply = TestClient(app_factory(submit.router, conn=conn)).post(link)
+        assert reply.json()["ok"], reply.text
+    else:
+        _add(conn, "sam", show=True, seasons=[1] if by == "season" else None)
+
+    assert _wants(conn) == [3]
+    stops = conn.execute("SELECT upgrades_stopped FROM engine_episode_files").fetchall()
+    assert [s[0] for s in stops] == [1, 1]
+
+
 def test_a_following_begun_for_two_who_asked_for_the_whole_show_ends_with_the_last(
     fake, client, conn
 ):
