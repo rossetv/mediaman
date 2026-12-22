@@ -90,11 +90,8 @@ class Further:
         pages = [replace(n.request, offset=n.next_offset or 0) for n in more if n.pages < MAX_PAGES]
         if pages:
             return pages
-        seasons = [
-            n.request for n in more if n.request.season is not None and n.request.episode is None
-        ]
-        unread = [e for e in needed if any(is_for(s, [e]) for s in seasons)]
-        singles = single_queries(self._ctx, unread, self._turn)
+        seasons = {n.request.season for n in more if n.request.episode is None}
+        singles = single_queries(self._ctx, needed, self._turn, seasons)
         if singles := [r for r in singles if (slot_id, r) not in self._asked]:
             return singles
         by_name = self._by_name.get(slot_id)

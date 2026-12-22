@@ -183,6 +183,22 @@ def test_a_post_tagged_with_the_shows_id_is_taken_whatever_its_name(world):
     assert world.loop(world.indexers(feed)).poll() == 1
 
 
+def test_a_post_named_by_the_day_an_episode_aired_is_taken_for_that_episode(world):
+    world.conn.execute(
+        "UPDATE engine_episodes SET air_date_utc = '2026-02-28', aired_on = '2026-02-28' WHERE id = ?",
+        (world.episodes[1],),
+    )
+    world.conn.commit()
+    dated = "Example.Show.2026.02.28.Some.Guest.1080p.WEB-DL.x264-GRP"
+    feed = _Indexer(_item(dated, 0), _item(dated.replace("28", "21"), 0))
+
+    assert world.loop(world.indexers(feed)).poll() == 1
+
+    assert world.client.adds == [(dated, "mm-tv", 50)]
+    [held] = world.conn.execute("SELECT episode_id FROM engine_grab_items").fetchall()
+    assert held["episode_id"] == world.episodes[1]
+
+
 def test_a_post_under_an_alias_is_taken_when_the_name_has_joining_words(world):
     store.add_alias(world.conn, "series", world.series, "Tales of the Orchard", "user")
     feed = _Indexer(_item("Tales.of.the.Orchard.S01E01.1080p.WEB-DL.x264-GRP", 0))

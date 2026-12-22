@@ -79,6 +79,7 @@ def _episodes():
             "id": 101, "seasonNumber": 1, "episodeNumber": 1, "absoluteEpisodeNumber": 1,
             "sceneSeasonNumber": 2, "sceneEpisodeNumber": 5, "sceneAbsoluteEpisodeNumber": 14,
             "tvdbId": 90001, "title": "Arrival", "airDateUtc": "2019-04-06T15:30:00Z",
+            "airDate": "2019-04-07",
             "monitored": True, "episodeFileId": 501,
         },
         {
@@ -197,6 +198,7 @@ def test_a_series_keeps_sonarr_numbering_scene_numbers_and_specials_unwanted(con
     assert (first["scene_season"], first["scene_episode"], first["scene_absolute"]) == (2, 5, 14)
     assert (first["absolute_number"], first["tvdb_episode_id"]) == (1, 90001)
     assert first["air_date_utc"] == "2019-04-06T15:30:00+00:00"
+    assert first["aired_on"] == "2019-04-07"
     assert eps[0, 1]["monitored"] == 0 and eps[0, 1]["file_id"] is None
     aliases = conn.execute(
         "SELECT alias, season_number, source FROM engine_title_aliases"

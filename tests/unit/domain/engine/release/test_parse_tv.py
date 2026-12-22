@@ -398,6 +398,90 @@ def test_an_episode_after_a_season_with_no_dash_is_not_a_season_pack(name, title
 
 
 @pytest.mark.parametrize(
+    ("name", "title", "year", "air_date"),
+    [
+        ("Made.Up.Tonight.2026.12.01.Some.Guest.1080p.WEB-GRP", "Made Up Tonight", None, "2026-12-01"),
+        ("Made Up Tonight - 2026-12-01 - Some Guest [1080p]", "Made Up Tonight", None, "2026-12-01"),
+        ("Made Up Tonight 2026 12 01 Some Guest 1080p WEB-GRP", "Made Up Tonight", None, "2026-12-01"),
+        ("Made Up Tonight (2026-12-01) 1080p", "Made Up Tonight", None, "2026-12-01"),
+        ("Made.Up.Tonight.2019.2026.12.01.1080p.WEB-GRP", "Made Up Tonight", 2019, "2026-12-01"),
+        ("Made.Up.Tonight.20261201.Some.Guest.1080p.WEB-GRP", "Made Up Tonight", None, "2026-12-01"),
+        ("Made.Up.Tonight.25.12.2026.1080p.WEB-GRP", "Made Up Tonight", None, "2026-12-25"),
+        ("Made.Up.Tonight.12.25.2026.1080p.WEB-GRP", "Made Up Tonight", None, "2026-12-25"),
+        ("Made.Up.Tonight.05.05.2026.1080p.WEB-GRP", "Made Up Tonight", None, "2026-05-05"),
+        ("Made.Up.Tonight.2026.12.01.Part.2.1080p.WEB-GRP", "Made Up Tonight", None, "2026-12-01"),
+        ("Newsroom.360.2026.12.01.1080p.WEB-GRP", "Newsroom 360", None, "2026-12-01"),
+        ("Made.Up.Tonight.2026.12.01.The.911.Call.1080p.WEB-GRP", "Made Up Tonight", None, "2026-12-01"),
+        ("Made.Up.Tonight.2026.12.01.10th.Anniversary.1080p.WEB-GRP", "Made Up Tonight", None, "2026-12-01"),
+        ("Made.Up.Tonight.2026.12.01.12.Angry.Guests.1080p.WEB-GRP", "Made Up Tonight", None, "2026-12-01"),
+        ("Made Up Tonight - 2026-12-01 - 24 Hours in Example [1080p]", "Made Up Tonight", None, "2026-12-01"),
+        ("Made.Up.Tonight.2026.12.01.30fps.1080p.WEB-GRP", "Made Up Tonight", None, "2026-12-01"),
+        ("made.up.tonight.2026.12.01.mkv", "made up tonight", None, "2026-12-01"),
+    ],
+)  # fmt: skip
+def test_a_name_with_an_air_date_gives_the_show_and_the_day(name, title, year, air_date):
+    p = parse_series(name)
+    assert (p.title, p.year, str(p.air_date)) == (title, year, air_date)
+    assert (p.unparsed, p.seasons, p.episodes, p.part) == (False, (), (), None)
+    assert not p.is_full_season
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Made.Up.Tonight.01.12.2026.1080p.WEB-GRP",  # the first of December or the 12th of January
+        "Made.Up.Tonight.2026.13.01.1080p.WEB-GRP",
+        "Made.Up.Tonight.2026.02.30.1080p.WEB-GRP",
+        "Made.Up.Tonight.20261301.1080p.WEB-GRP",
+        "Made.Up.Tonight.120261201.1080p.WEB-GRP",
+        "Made.Up.Tonight.2026.12.01-05.1080p.WEB-GRP",
+        "Made.Up.Tonight.2026.12.01-2026.12.05.1080p.WEB-GRP",
+        "Made.Up.Tonight.2026.12.01.and.2026.12.02.1080p.WEB-GRP",
+        "Made.Up.Tonight.2026.12.01.and.02.1080p.WEB-GRP",
+        "Made.Up.Tonight.2026.12.01-12.05.1080p.WEB-GRP",
+        "Made.Up.Tonight.2026.12.01-05.Some.Guest.1080p.WEB-GRP",
+        "Made.Up.Tonight.2026.12.01.05.1080p.WEB-GRP",
+        "Made.Up.Tonight.2026.12.01.05.WEB-GRP",
+        "Made.Up.Tonight.2026.12.01.05-GRP",
+        "Made.Up.Tonight.2026.12.01.05.December.1080p.WEB-GRP",
+        "Made.Up.Tonight.2026.12.01.12.Dec.1080p.WEB-GRP",
+        "Made.Up.Tonight.2026.12.01.02.Bob.Someone.1080p.WEB-GRP",
+        "Made.Up.Tonight.2026.12.11.12.Bob.Someone.1080p.WEB-GRP",
+        "Made.Up.Tonight.Special.1080p.WEB.H264-GRP.20261201",  # the day it was posted
+        "Made.Up.Tonight.Special.1080p.WEB.H264-GRP.2026.12.01",
+        "Made.Up.Tonight.2026.1080p.WEB-GRP",
+        "Made.Up.Tonight.2026.12.1080p.WEB-GRP",
+    ],
+)
+def test_a_date_that_could_be_misread_is_not_read(name):
+    assert parse_series(name).unparsed
+
+
+@pytest.mark.parametrize(
+    ("name", "series_type", "title", "numbers"),
+    [
+        ("Made.Up.Show.S02E05.2026.12.01.1080p.WEB-GRP", "standard", "Made Up Show", ((2,), (5,))),
+        ("Made.Up.Show.2x05.2026-12-01.HDTV-GRP", "standard", "Made Up Show", ((2,), (5,))),
+        ("Made.Up.Show.S02.2026.12.01.1080p.WEB-GRP", "standard", "Made Up Show", ((2,), ())),
+        ("Made.Up.Show.105.1080p.WEB-GRP", "standard", "Made Up Show", ((1,), (5,))),
+        ("Made.Up.Show.2026.12.01.S02E05.1080p.WEB-GRP", "standard",
+         "Made Up Show 2026 12 01", ((2,), (5,))),
+        ("[Grp] Made Up Show - 105 [20261201]", "anime", "Made Up Show", ((), ())),
+    ],
+)  # fmt: skip
+def test_a_numbered_name_that_also_holds_a_date_is_read_by_its_number(
+    name, series_type, title, numbers
+):
+    p = parse_series(name, series_type)
+    assert (p.title, (p.seasons, p.episodes), p.air_date) == (title, numbers, None)
+
+
+def test_a_miniseries_part_beside_a_date_is_still_read_by_its_part():
+    p = parse_series("Made.Up.Show.3of8.2026.12.01.1080p.WEB-GRP")
+    assert (p.title, p.part, p.parts, p.air_date) == ("Made Up Show", 3, 8, None)
+
+
+@pytest.mark.parametrize(
     ("name", "series_type", "full"),
     [
         ("[Grp] Example Show S2 - NCOP1 [1080p]", "anime", False),

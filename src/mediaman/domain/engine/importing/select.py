@@ -22,19 +22,21 @@ import re
 import sqlite3
 import stat
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from functools import cache
 from pathlib import Path
 
 from mediaman.domain.engine.clients.base import DownloadJob
+from mediaman.domain.engine.decide.dated import aired_then, gives_only_a_day
 from mediaman.domain.engine.decide.reading import Reading, read_series, scene_season
 from mediaman.domain.engine.decide.types import Episode as ShowEpisode
 from mediaman.domain.engine.decide.whose import (
     Place,
     Says,
     Show,
+    Told,
     Whose,
     fits,
     runs_as,
@@ -49,6 +51,7 @@ from mediaman.domain.engine.importing.sample import (
     read_runtime,
 )
 from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library.dated import airs_daily, posted_by_date
 from mediaman.domain.engine.library.namesakes import load_show, namesakes
 from mediaman.domain.engine.release.parse_tv import ParsedSeries, parse_series
 from mediaman.domain.engine.release.parsed import ParsedRelease, parse_release
@@ -176,6 +179,12 @@ class GrabMatch:
     #: The show's own title, and every episode it has, which a season said by a name is read in.
     name: str = ""
     show_episodes: tuple[ShowEpisode, ...] = ()
+    #: What is known of every episode of the show, for a file named by the day it aired.
+    told: Mapping[Place, Told] = field(default_factory=dict, compare=False)
+    #: Whether the show's releases are named by it.
+    by_date: bool = False
+    #: Whether it is news, a talk show or on most days of the week.
+    daily: bool = False
 
 
 @dataclass(frozen=True)
@@ -295,16 +304,12 @@ def find_grab(conn: sqlite3.Connection, job: DownloadJob) -> GrabMatch | None:
         (grab_id,),
     ).fetchall()
     series = conn.execute(
-        "SELECT series_type FROM engine_series WHERE id = ?", (row["title_id"],)
+        "SELECT id, series_type FROM engine_series WHERE id = ?", (row["title_id"],)
     ).fetchone()
-    others = namesakes(conn, row["title_id"])
-    name = conn.execute(f"SELECT title FROM {table} WHERE id = ?", (row["title_id"],)).fetchone()
-    listed = conn.execute(
-        "SELECT id, season_number, episode_number, absolute_number, scene_season, scene_episode,"
-        " scene_absolute FROM engine_episodes WHERE series_id = ? AND (gone_from_source_at IS NULL"
-        " OR id IN (SELECT episode_id FROM engine_grab_items WHERE grab_id = ?))",
-        (row["title_id"], grab_id),
-    ).fetchall()
+    others, show = namesakes(conn, row["title_id"]), load_show(conn, row["title_id"])
+    rows = store.list_episodes(conn, row["title_id"])
+    daily = series is not None and airs_daily(conn, series, rows)
+    grabbed = {e["id"] for e in episodes}
     return GrabMatch(
         grab_id,
         "tv",
@@ -331,8 +336,11 @@ def find_grab(conn: sqlite3.Connection, job: DownloadJob) -> GrabMatch | None:
         series_type="standard" if series is None else series["series_type"],
         titles=titles,
         namesakes=others,
-        show=load_show(conn, row["title_id"]) if others else None,
-        name="" if name is None else name["title"],
+        show=show if others else None,
+        told=show.episodes if show else {},
+        by_date=series is not None and posted_by_date(conn, series, daily=daily),
+        daily=daily,
+        name=show.title if show else "",
         show_episodes=tuple(
             ShowEpisode(
                 id=e["id"],
@@ -343,7 +351,8 @@ def find_grab(conn: sqlite3.Connection, job: DownloadJob) -> GrabMatch | None:
                 scene_number=e["scene_episode"],
                 scene_absolute=e["scene_absolute"],
             )
-            for e in listed
+            for e in rows
+            if e["gone_from_source_at"] is None or e["id"] in grabbed
         ),
     )
 
@@ -634,6 +643,8 @@ class Videos:
             return None
         read = self._reading(Path(file.path.name).stem)
         series = read.series
+        if series.air_date:
+            return self._aired_claim(series)
         if not (
             self._grab.series_type == "anime"
             and read.season is not None
@@ -674,6 +685,25 @@ class Videos:
         if len(episodes) == 1 and sum(size * 3 >= largest for size in videos) == 1:
             return (episodes[0].id,)
         return Reason.AMBIGUOUS
+
+    def _aired_claim(self, parsed: ParsedSeries) -> tuple[int, ...] | Reason | None:
+        """The same for a name that gives the day it aired. A file that says no more than the day
+        its release does is what the release was taken for, as is one of several episodes of that
+        day. A day on which nothing aired names no episode, unless the release is named by its day
+        too, which then is another."""
+        day = self._series(self._grab.release_title).air_date
+        alone = day is not None and len(self._grab.episodes) == 1
+        if alone and parsed.air_date == day and gives_only_a_day(parsed):
+            return (self._grab.episodes[0].id,)
+        found = aired_then(
+            parsed, self._grab.told, by_date=self._grab.by_date, daily=self._grab.daily
+        )
+        ours = tuple(e.id for e in self._grab.episodes if (e.season, e.number) in found)
+        if ours and (len(found) == 1 or alone):
+            return ours
+        if ours:
+            return Reason.AMBIGUOUS
+        return Reason.NOT_IN_GRAB if found or day else None
 
     def episodes(self, file: VideoFile) -> tuple[int, ...]:
         """The episodes the file is taken to hold: those its name gives, or the one episode of

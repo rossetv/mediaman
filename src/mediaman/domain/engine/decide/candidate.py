@@ -1,6 +1,7 @@
 """Read an indexer's item as a release for one title: its parse and the episodes it holds.
 
-The numbers its name gives are read as reading.py says.
+The numbers its name gives are read as reading.py says; one named by the day it aired is read by
+``dated``.
 """
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 
 from mediaman.domain.engine.api import Kind
+from mediaman.domain.engine.decide.dated import aired_then
 from mediaman.domain.engine.decide.reading import read_series
 from mediaman.domain.engine.decide.types import Candidate, TitleContext
 from mediaman.domain.engine.decide.whose import Says, Whose, whose_name
@@ -34,6 +36,8 @@ def build_candidate(
         )
         series, episode_ids = read.series, read.episode_ids
         parsed = replace(parsed, series=series)
+        if series.air_date and not read.unsure:
+            episode_ids = _aired_id(series, ctx)
         if series.seasons or series.part:
             episode_ids = tuple(i for i in episode_ids if i not in ctx.awaiting_xem)
     posted = iso_utc(item.pubdate)
@@ -100,3 +104,13 @@ def iso_utc(when: datetime | None) -> str | None:
     """``when`` as ISO 8601 in UTC, the form the blocklist compares; a feed's RFC 822 date
     carries the poster's own offset."""
     return when.astimezone(UTC).isoformat() if when is not None else None
+
+
+def _aired_id(series: ParsedSeries, ctx: TitleContext) -> tuple[int, ...]:
+    """The episode a name gives by the day it aired; none where that leaves it open."""
+    ids = {(e.season, e.number): e.id for e in ctx.episodes}
+    told = ctx.show.episodes if ctx.show else {}
+    here = {place: t for place, t in told.items() if place in ids}
+    by_date = any(e.asked_days for e in ctx.episodes)
+    found = aired_then(series, here, by_date=by_date, daily=ctx.daily)
+    return (ids[found[0]],) if len(found) == 1 else ()
