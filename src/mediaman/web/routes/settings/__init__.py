@@ -41,9 +41,9 @@ from mediaman.web.repository.settings import fetch_encrypted_key_set, load_setti
 from mediaman.web.routes.settings.ai_budget import router as ai_budget_router
 from mediaman.web.routes.settings.api import MODEL_KEYS
 from mediaman.web.routes.settings.api import router as api_router
-from mediaman.web.routes.settings.engine_check import router as engine_check_router
 from mediaman.web.routes.settings.engine_clients import router as engine_clients_router
 from mediaman.web.routes.settings.engine_doubts import router as engine_doubts_router
+from mediaman.web.routes.settings.engine_downloading import router as engine_downloading_router
 from mediaman.web.routes.settings.engine_files import router as engine_files_router
 from mediaman.web.routes.settings.engine_indexers import router as engine_indexers_router
 from mediaman.web.routes.settings.engine_media import router as engine_media_router
@@ -208,5 +208,5 @@ router.include_router(engine_clients_router)
 router.include_router(engine_media_router)
 router.include_router(engine_files_router)
 router.include_router(engine_doubts_router)
-router.include_router(engine_check_router)
 router.include_router(engine_test_router)
+router.include_router(engine_downloading_router)

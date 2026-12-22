@@ -42,7 +42,7 @@
   var solid = false; // the bar was solid as it opened, under a sheet
   var drops = []; // what lets go of a drag of the sheet under way
   var admin = false;
-  var data = null; // the last answer: {admin, outage, setup, rate, items}
+  var data = null; // the last answer: {admin, outage, stops, setup, rate, items}
   var readAt = 0;
   var failures = 0;
   var cut = ''; // "unreached" or "signedout", which the answer itself cannot say
@@ -103,7 +103,7 @@
     if (!answer || !Array.isArray(answer.items)) return false;
     var outage = answer.outage || '';
     var items = SILENT[outage] && !answer.items.length && data ? data.items : answer.items;
-    data = { admin: !!answer.admin, outage: outage, setup: answer.setup || '', rate: answer.rate || 0, items: items };
+    data = { admin: !!answer.admin, outage: outage, stops: answer.stops || [], setup: answer.setup || '', rate: answer.rate || 0, items: items };
     admin = data.admin;
     readAt = Date.now();
     failures = 0;
@@ -156,7 +156,7 @@
     var rate = admin && down && data.rate > 0 ? window.MM.dom.rate(data.rate) : '';
     if (parts.rate.textContent !== rate) parts.rate.textContent = rate;
     list.draw({
-      items: items, admin: admin, outage: outage, setup: data ? data.setup : '', asOf: readAt,
+      items: items, admin: admin, outage: outage, stops: data ? data.stops : [], setup: data ? data.setup : '', asOf: readAt,
       loading: !data && !cut, open: state.open, pressed: state.pressed, plans: state.plans, busy: state.busy, errors: state.errors, all: all
     }, quiet);
   }

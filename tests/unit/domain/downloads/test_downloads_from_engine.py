@@ -18,11 +18,13 @@ from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
     EngineUnavailable,
     EpisodeRef,
+    Health,
     QueueStatus,
     Release,
     TitleKey,
 )
 from mediaman.domain.engine.fake import FakeEngine
+from mediaman.domain.engine.problems import Problem
 from mediaman.domain.eviction.disks import LibraryDisk
 from mediaman.domain.media_actions import jobs
 from tests.helpers.factories import (
@@ -699,3 +701,22 @@ def test_a_film_is_named_by_its_year_only_where_another_has_its_title(conn, fake
             None: ["Ember Coast"],
         }[other]
     )
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "no_nzbget",
+        "nzbget_off",
+        "nzbget_login",
+        "nzbget_address",
+        "nzbget_password_unreadable",
+        "nzbget_no_history",
+    ],
+)
+def test_on_whatever_stops_the_download_client_is_told_as_an_outage(conn, fake, monkeypatch, code):
+    problem = Problem(code, "stop", "get", "nzbget", "In words of its own.")
+    health = Health((problem.text, "An indexer is down."), found=(problem,))
+    monkeypatch.setattr(fake, "health", lambda: health)
+
+    assert build_downloads_response(conn)["outage"] == "In words of its own."

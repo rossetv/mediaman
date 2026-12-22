@@ -59,6 +59,7 @@ from mediaman.domain.engine.api import (
     Way,
 )
 from mediaman.domain.engine.importing.run import not_placed_reason
+from mediaman.domain.engine.problems import Problem
 from mediaman.domain.engine.reasons import plain_reason
 from mediaman.domain.engine.state import FAILURE_CAP
 
@@ -623,6 +624,20 @@ class FakeEngine:
     def carry_over(self) -> None:
         """The fake keeps no row by another app's id."""
 
+    def indexer_answered(
+        self, indexer_id: int, reason: str | None = None, retry_after: float | None = None
+    ) -> None:
+        """The fake keeps no status of an indexer."""
+
+    def indexers_changed(self) -> None:
+        """The fake reads no saved indexer."""
+
+    def client_resumed(self) -> None:
+        self._client_paused = False
+
+    def client_read_at(self) -> datetime | None:
+        return None
+
     def cancel(self, ref: str) -> None:
         grab = self._stoppable(ref)
         del self._grabs[ref]
@@ -704,7 +719,10 @@ class FakeEngine:
             else []
         )
         problems = tuple(INDEXER_DOWN.format(name=n, why=self._trouble) for n in names)
-        return Health(problems + ((CLIENT_PAUSED,) if self._client_paused else ()))
+        if not self._client_paused:
+            return Health(problems)
+        paused = Problem("nzbget_paused", "stop", "get", "nzbget", CLIENT_PAUSED)
+        return Health((*problems, CLIENT_PAUSED), (paused,))
 
     def can_redownload(self, key: TitleKey, season: int | None = None) -> bool:
         self._answering()

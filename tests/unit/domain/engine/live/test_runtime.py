@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 import mediaman
-from mediaman.domain.engine import config_store, given_up_mail, state
+from mediaman.domain.engine import config_store, given_up_mail, state, test_run
 from mediaman.domain.engine.api import EngineUnavailable, GrabRefused, TitleKey, UnknownTitle
 from mediaman.domain.engine.clients.base import DownloadClientError, DownloadJob, JobStatus
 from mediaman.domain.engine.decide import search_state
@@ -865,6 +865,23 @@ def test_a_download_that_failed_by_itself_waits_for_the_ticker_to_search_again(
 
     assert search_state.waiting_units(conn) == {Unit("movie", 1)}
     assert pool.given == []
+
+
+@pytest.mark.parametrize("owed", [True, False])
+def test_what_a_test_left_in_nzbget_is_tried_again_only_while_it_is_still_there(
+    conn, monkeypatch, tmp_path, stopped, owed
+):
+    world = World(conn, monkeypatch, tmp_path, "on")
+    stopped(world)
+    assert world.runtime.start() is not None
+    cleared = []
+    monkeypatch.setattr(test_run, "cleanup_due", lambda: owed)
+    monkeypatch.setattr(test_run, "retry_cleanup", lambda *args: cleared.append(args[1]))
+
+    job, _due = world.runtime.ticker._due["test-leftovers"]
+    job.fn()
+
+    assert cleared == ([world.client] if owed else [])
 
 
 @pytest.mark.parametrize(

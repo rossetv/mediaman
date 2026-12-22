@@ -1,0 +1,617 @@
+"""Change NZBGet's settings file without losing anything in it: add categories, and switch off
+the renaming that loses a season pack's episodes.
+
+NZBGet's ``saveconfig`` rewrites the whole file from the list it is given: an option left out
+is gone, news servers and passwords with it. So what goes back is the whole of ``loadconfig``
+plus the change. Making it from here is only a convenience: whenever anything else might change
+on the way, nothing is written and the owner is left to do it by hand.
+
+The list holds every password NZBGet has: it is kept in memory only, and no value of a setting
+is put in a message or a log line.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import logging
+import re
+import sqlite3
+import threading
+import time
+from collections.abc import Callable, Iterable, Mapping
+from typing import NamedTuple
+
+from mediaman.domain.engine.importing.cleanup import INCOMING
+from mediaman.platform.db import get_db, write_transaction
+from mediaman.platform.http import SafeHTTPError
+
+from .base import (
+    DownloadClientError,
+    DownloadLoginError,
+    DownloadNoAnswerError,
+    DownloadRefusedError,
+)
+from .nzbget import RENAME_OPTION, NzbgetClient, renames
+from .path_mapping import PathMapper
+
+logger = logging.getLogger(__name__)
+
+#: One option of the settings file: its name and value.
+Option = tuple[str, str]
+
+_LOCK = threading.Lock()
+#: The settings before a save, and as sent, while that save may have left the file broken off.
+_unsettled: tuple[list[Option], list[Option]] | None = None
+#: Kept in ``engine_meta`` as long as ``_unsettled`` is, for a mediaman restarted meanwhile: the
+#: time of that save, in seconds since 1970, and nothing of the settings.
+_UNSETTLED_KEY = "nzbget_unsettled"
+#: How long after that save NZBGet must have started to be known to have started since: it gives
+#: its age in whole seconds.
+_SINCE_SECONDS = 10
+#: How long a restarted NZBGet is given to come back with the change.
+_COME_BACK_SECONDS = 30
+#: How long a restarted NZBGet is watched for a pause: it replays its scheduled tasks only once it
+#: has loaded its queue.
+_PAUSE_WATCH_SECONDS = 20
+#: How long the file is read again while NZBGet does not answer after a save.
+_READ_SECONDS = 5
+#: Before this version NZBGet misreads two escaped characters in a row: a value ending in two
+#: backslashes loses every option after it, and ``""`` or ``\"`` cuts its own value short.
+#: Testing builds of 25.4 itself still have that reader.
+_MIN_VERSION = (25, 4)
+_PAUSES = ("DownloadPaused", "PostPaused", "ScanPaused")
+#: Written as a comment ahead of the new lines: NZBGet appends them straight after the file's
+#: last line, which may be a comment, or spaces alone, that ends without a line break.
+_COMMENT: Option = ("\n# saved by mediaman", "")
+#: Saved over a file broken off inside a name. NZBGet keeps a line with no "=" but does not list
+#: it, and pauses over it at each start. The first makes an option of it, one that a save without
+#: it takes out; the second, once listed, shows that the first was written whole.
+_MENDING: list[Option] = [(":", ""), ("mediaman:", "")]
+#: What an earlier save can have left as an option: the comment joined to a last line of spaces,
+#: which NZBGet does not know and pauses over, and the two above.
+_LEFTOVERS = frozenset({"# saved by mediaman", ":", "mediaman:"})
+#: What Docker images can have NZBGet start with, whatever its settings file says.
+_START_OPTIONS = frozenset({"controlusername", "controlpassword"})
+_CATEGORY_LINE = re.compile(r"category(\d+)\.", re.IGNORECASE)
+#: What a new name or folder may not hold: control characters, what NZBGet cannot send back,
+#: and the ``${`` it expands.
+_UNWRITABLE = re.compile(r"[\x00-\x1f\x7f-\x9f\ud800-\udfff\U00010000-\U0010ffff]|\$\{")
+
+
+class SetupNotDone(Exception):
+    """Why NZBGet's settings were not changed, or what is left to do. The message says it in
+    plain words; *code* is one of
+
+    nothing written:
+    ``nzbget_old``: NZBGet is older than 25.4, or its version cannot be read;
+    ``nzbget_login``: this login may not change the settings;
+    ``nzbget_busy``: something is downloading or being unpacked;
+    ``nzbget_paused``: NZBGet is paused, and a restart would end the pause;
+    ``nzbget_unloaded``: a user name or password was saved that NZBGet has not loaded;
+    ``nzbget_start_options``: NZBGet runs with another login than its file holds, most likely
+    given to it as it starts, which no restart ends;
+    ``nzbget_refused``: the file cannot be saved back unchanged, or NZBGet did not save it;
+
+    ``nzbget_changed``: someone else saved the settings meanwhile; theirs are left as they are;
+    ``nzbget_unsure``: the settings may be damaged and could not be put back;
+
+    the change is saved:
+    ``nzbget_restart``: NZBGet was not restarted, being busy, and needs it;
+    ``nzbget_not_back``: NZBGet has not come back with it from its restart;
+    ``nzbget_left_paused``: it is made, and NZBGet is paused since the restart.
+    """
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+def _refused(message: str) -> SetupNotDone:
+    return SetupNotDone("nzbget_refused", message)
+
+
+def _login() -> SetupNotDone:
+    return SetupNotDone(
+        "nzbget_login", "This NZBGet login may not change NZBGet's settings. Do it by hand."
+    )
+
+
+def _changed(message: str) -> SetupNotDone:
+    return SetupNotDone("nzbget_changed", message)
+
+
+def incoming_dest(folder: str, category: str, mappings: Iterable[tuple[str, str]]) -> str:
+    """The folder for *category* inside the library *folder*, as NZBGet names it. *mappings*
+    are the (NZBGet's, mediaman's) path prefixes."""
+    local = f"{folder.rstrip('/')}/{INCOMING}/{category}"
+    return PathMapper((ours, theirs) for theirs, ours in mappings).map(local)
+
+
+class _Change(NamedTuple):
+    """What NZBGet's settings file is to hold, and whether the settings NZBGet runs with have
+    it. A file that holds it already and is not loaded needs the restart alone."""
+
+    options: list[Option]
+    loaded: Callable[[list[Option]], bool]
+
+
+def add_categories(client: NzbgetClient, wanted: Mapping[str, str]) -> list[str]:
+    """Add each category of *wanted* (name to output folder as NZBGet names it) that NZBGet's
+    settings file lacks, restart NZBGet and wait until it lists them. Returns the names NZBGet
+    did not list before.
+
+    Raises SetupNotDone, whose code tells whether anything was written.
+    """
+    for name, folder in wanted.items():
+        _check_writable(name, folder)
+    new: list[str] = []
+
+    def listed(options: list[Option]) -> set[str]:
+        return {name for name, _ in _categories(options)[0].values()}
+
+    def plan(before: list[Option], running: list[Option]) -> _Change | None:
+        added, lines = _new_lines(before, wanted)
+        there = listed(running)
+        new.extend(added)
+        new.extend(name for name in wanted if name not in added and name not in there)
+        if not new:
+            return None
+        return _Change(before + lines, lambda options: listed(options).issuperset(new))
+
+    if _change(client, plan):
+        logger.info("added %d categories to NZBGet", len(new))
+    return new
+
+
+def stop_renaming(client: NzbgetClient) -> bool:
+    """Have NZBGet leave the names of what it unpacks alone (``RENAME_OPTION``): switch that
+    off in its settings file, where it may be missing, being on by itself, restart NZBGet and
+    wait until it runs without. False when it does not rename.
+
+    Raises SetupNotDone, whose code tells whether anything was written.
+    """
+
+    def plan(before: list[Option], running: list[Option]) -> _Change | None:
+        if not renames(dict(running)):
+            return None
+        options = []
+        found = False
+        for name, value in before:
+            if name.lower() == RENAME_OPTION.lower():
+                found = True
+                value = "no" if renames({RENAME_OPTION: value}) else value
+            options.append((name, value))
+        if not found:
+            options.append((RENAME_OPTION, "no"))
+        return _Change(options, lambda options: not renames(dict(options)))
+
+    stopped = _change(client, plan)
+    if stopped:
+        logger.info("switched off the renaming of unpacked files in NZBGet")
+    return stopped
+
+
+def _change(
+    client: NzbgetClient, plan: Callable[[list[Option], list[Option]], _Change | None]
+) -> bool:
+    """Make the change that *plan* finds needed, given the settings file and the settings
+    NZBGet runs with. False when it finds none."""
+    with _LOCK:
+        try:
+            check_version(client)
+            _check_idle(client)
+            _settle(client)
+            read = _load(client)
+            before = [option for option in read if option[0].strip() not in _LEFTOVERS]
+            running = _options(client, "config")
+            change = plan(before, running)
+            if change is None:
+                return False
+            if any(value == "***" for _, value in read):
+                raise _login()
+            if change.options != read:
+                _check_goes_back_unchanged(client, before, running)
+                _write(client, read, before, change.options)
+        except DownloadClientError as exc:
+            if isinstance(exc, DownloadLoginError):
+                raise _login() from None
+            raise _refused(
+                "mediaman could not read NZBGet's settings, so nothing was changed."
+            ) from None
+        _restart(client, change.loaded)
+    return True
+
+
+def _check_writable(name: str, folder: str) -> None:
+    for text in (name, folder):
+        # NZBGet trims the end of a line as it reads it back.
+        if not text or text != text.strip() or _UNWRITABLE.search(text):
+            break
+    else:
+        # The name is a folder's too, inside the library's hidden incoming folder.
+        if not name.startswith(".") and "/" not in name and "\\" not in name:
+            return
+    raise _refused(
+        "mediaman cannot write that category name or folder into NZBGet's settings. Do it by hand."
+    )
+
+
+def check_version(client: NzbgetClient) -> None:
+    """Raise SetupNotDone for an NZBGet whose settings saving could lose."""
+    version = re.match(r"(\d+)\.(\d+)(.*)", client.version())
+    number = (int(version[1]), int(version[2])) if version else (0, 0)
+    if number < _MIN_VERSION or (version and number == _MIN_VERSION and version[3]):
+        raise SetupNotDone(
+            "nzbget_old",
+            "NZBGet older than 25.4 can lose settings when another program saves them. Do it "
+            "by hand.",
+        )
+
+
+def _check_idle(client: NzbgetClient) -> None:
+    """A restart breaks off what is running, and starts again what someone had paused."""
+    status = client.status()
+    if any(status.get(k) for k in _PAUSES):
+        raise SetupNotDone(
+            "nzbget_paused",
+            "NZBGet is paused, and changing its settings restarts it, which ends the pause. "
+            "Resume it first, or do it by hand.",
+        )
+    if client.call_list("listgroups") or status.get("PostJobCount"):
+        raise SetupNotDone(
+            "nzbget_busy", "NZBGet is downloading. Try again when that is done, or do it by hand."
+        )
+
+
+def _options(client: NzbgetClient, method: str) -> list[Option]:
+    # With an object hook the reply is decoded strictly: a byte NZBGet passes on raw fails
+    # rather than being guessed at.
+    options = []
+    for item in client.call_list(method, object_hook=dict):
+        name, value = item.get("Name"), item.get("Value")
+        if not isinstance(name, str) or not isinstance(value, str):
+            raise DownloadClientError(f"NZBGet reply for '{method}' is not a list of options")
+        options.append((name, value))
+    if not options:
+        raise DownloadClientError(f"NZBGet reply for '{method}' holds no option")
+    return options
+
+
+def _load(client: NzbgetClient) -> list[Option]:
+    """The settings file as it is, ``${MainDir}`` and the like unexpanded."""
+    return _options(client, "loadconfig")
+
+
+def _check_goes_back_unchanged(
+    client: NzbgetClient, options: list[Option], running: list[Option]
+) -> None:
+    """Refuse whatever saving the list back would alter."""
+    # NZBGet matches names without their case, writes the first value to every line of that
+    # name and appends the option once more.
+    names = [name.lower() for name, _ in options]
+    if len(set(names)) != len(names):
+        raise _refused(
+            "NZBGet's settings file has a setting written twice. Remove one of the two, or do "
+            "it by hand."
+        )
+    if _holds_non_ascii(client):
+        raise _refused(
+            "NZBGet's settings hold accented or special characters, such as é, which saving "
+            "could change. Do it by hand."
+        )
+    # loadconfig trims the end of each value; the running settings still have it.
+    if any(value != value.rstrip() for _, value in running):
+        raise _refused(
+            "A setting in NZBGet ends with a space, which saving would drop. Remove the space, "
+            "or do it by hand."
+        )
+    loaded = {name.lower(): value for name, value in running}
+    unlike = {
+        name.lower()
+        for name, value in options
+        if ("password" in name.lower() or "username" in name.lower())
+        and loaded.get(name.lower()) != value
+    }
+    if unlike - _START_OPTIONS:
+        raise SetupNotDone(
+            "nzbget_unloaded",
+            "NZBGet has saved settings it has not loaded yet. Restart NZBGet, then try again, "
+            "or do it by hand.",
+        )
+    if unlike:
+        raise SetupNotDone(
+            "nzbget_start_options",
+            "NZBGet runs with another login than its settings file holds, as it does when Docker "
+            "gives it one. mediaman leaves such a file alone. Do it by hand.",
+        )
+
+
+def _holds_non_ascii(client: NzbgetClient) -> bool:
+    """Whether the settings file holds anything but plain ASCII, which alone is sure to go
+    back as it is: NZBGet lists the one byte of a Latin-1 "é" and the two of a UTF-8 one alike.
+    It reads a byte that is not ASCII together with those after it, so the
+    text may decode to anything, ASCII too; in the reply as it is sent, though, each is a
+    ``\\u`` escape or a byte of its own. Bytes it drops at the very end of a value cannot be
+    seen."""
+    reply = client.reply("loadconfig")
+    if b'"Name"' not in reply:
+        raise DownloadClientError("NZBGet reply for 'loadconfig' holds no option")
+    return not reply.isascii() or b"u" in re.findall(rb"\\(.)", reply)
+
+
+def _categories(options: list[Option]) -> tuple[dict[str, tuple[str, int]], int]:
+    """The categories NZBGet reads from *options*, by name in lower case, each with its name and
+    number; and the first number with no line, where it stops reading."""
+    values = {name.lower(): value for name, value in options}
+    used = {int(m[1]) for name, _ in options if (m := _CATEGORY_LINE.match(name))}
+    found: dict[str, tuple[str, int]] = {}
+    n = 1
+    while n in used:
+        if name := values.get(f"category{n}.name"):
+            found.setdefault(name.lower(), (name, n))
+        n += 1
+    return found, n
+
+
+def _new_lines(options: list[Option], wanted: Mapping[str, str]) -> tuple[list[str], list[Option]]:
+    """The names of *wanted* that the file lacks, and the lines that add them."""
+    used = {int(m[1]) for name, _ in options if (m := _CATEGORY_LINE.match(name))}
+    there, gap = _categories(options)
+    unread = any(m > gap for m in used)
+
+    added: list[str] = []
+    lines: list[Option] = []
+    n = gap
+    for name, folder in wanted.items():
+        if other := there.get(name.lower()):
+            if other[0] == name:
+                continue
+            # NZBGet takes the first category of a name whatever its case.
+            raise _refused(
+                f"NZBGet's Category{other[1]} has the name mediaman wants, written with other "
+                "capitals. Change one of the two."
+            )
+        while n in used:
+            n += 1
+        used.add(n)
+        there[name.lower()] = (name, n)
+        added.append(name)
+        lines += [(f"Category{n}.Name", name), (f"Category{n}.DestDir", folder)]
+    # Filling the gap would have NZBGet read the categories after it, which it does not now.
+    if added and unread:
+        raise _refused(
+            f"NZBGet has no category number {gap} but has later ones, which it does not read. "
+            "Number them without a gap in NZBGet, or do it by hand."
+        )
+    return added, lines
+
+
+def _save(client: NzbgetClient, options: list[Option]) -> None:
+    """Raises DownloadClientError unless NZBGet says it wrote the file."""
+    entries = [{"Name": name, "Value": value} for name, value in options]
+    # NZBGet keeps one byte of a "\u00e9", so text goes as UTF-8, and it reads the two
+    # fields of an entry by position: Name, then Value.
+    body = json.dumps({"method": "saveconfig", "params": [entries]}, ensure_ascii=False)
+    if client.call("saveconfig", body=body.encode()) is not True:
+        raise DownloadRefusedError("NZBGet did not run saveconfig")
+
+
+def _write_note(when: int) -> None:
+    with write_transaction(conn := get_db()):
+        conn.execute(
+            "INSERT OR REPLACE INTO engine_meta (key, value) VALUES (?, ?)",
+            (_UNSETTLED_KEY, str(when)),
+        )
+
+
+def _note_unsettled(before: list[Option], sent: list[Option]) -> None:
+    global _unsettled
+    try:
+        _write_note(int(time.time()))
+    except sqlite3.Error:
+        logger.exception("could not note that NZBGet's settings are being saved")
+        raise _refused(
+            "mediaman could not write to its own database, so nothing was changed. Check that "
+            "its disk is not full."
+        ) from None
+    _unsettled = before, sent
+
+
+def _note_settled() -> None:
+    global _unsettled
+    _unsettled = None
+    # A note left behind only holds up the next press until NZBGet has been restarted.
+    try:
+        with write_transaction(conn := get_db()):
+            conn.execute("DELETE FROM engine_meta WHERE key = ?", (_UNSETTLED_KEY,))
+    except sqlite3.Error:
+        logger.exception("could not note that NZBGet's settings are saved")
+
+
+def _check_not_forgotten(client: NzbgetClient) -> None:
+    """Leave alone what a save of an earlier run of mediaman may have left broken off: nothing
+    is known of it now. Once NZBGet has started since, it runs with whatever is there."""
+    noted = (
+        get_db()
+        .execute("SELECT value FROM engine_meta WHERE key = ?", (_UNSETTLED_KEY,))
+        .fetchone()
+    )
+    if noted is None:
+        return
+    # A clock that was ahead when the note was made would keep every later start before it.
+    since = min(int(noted[0]), int(time.time()))
+    if since < int(noted[0]):
+        # The press is refused either way, and the next one tries to write it again.
+        with contextlib.suppress(sqlite3.Error):
+            _write_note(since)
+    age = client.status().get("UpTimeSec")
+    if not isinstance(age, int) or time.time() - age < since + _SINCE_SECONDS:
+        raise SetupNotDone(
+            "nzbget_unsure",
+            "mediaman was restarted before it could tell whether NZBGet had saved its settings "
+            "whole. Open NZBGet's Settings and look them over, the news servers first. Once they "
+            "are right, restart NZBGet, then try again. If NZBGet then pauses, its Messages name "
+            "the line to take out of its settings file.",
+        )
+    _note_settled()
+
+
+def _settle(client: NzbgetClient) -> None:
+    """Put back what an earlier save may have left broken off, before anything is made of it."""
+    if _unsettled is None:
+        _check_not_forgotten(client)
+        return
+    before, sent = _unsettled
+    found = _read_back(client)
+    if not found:
+        raise _unsure()
+    # Equal to *before* it may still end in a piece of a name, which is not listed.
+    if found != sent and (_shortened(found, before) or _shortened(found, sent)):
+        _note_unsettled(before, sent)
+        _put_back(client, before)
+    _note_settled()
+
+
+def _write(
+    client: NzbgetClient, read: list[Option], before: list[Option], sent: list[Option]
+) -> None:
+    """Save *sent* over the file that holds *read*, and read it back; put *before* back if the
+    save left the file broken off."""
+    # A save from NZBGet's own page, or a download, may have arrived since the file was read.
+    _check_idle(client)
+    if _load(client) != read:
+        raise _changed(
+            "NZBGet's settings were saved by someone else just now, so nothing was changed. "
+            "Try again."
+        )
+    failure: DownloadClientError | None = None
+    _note_unsettled(before, sent)
+    try:
+        _save(client, [_COMMENT, *sent])
+    except DownloadClientError as exc:
+        failure = exc
+    after = _read_back(client)
+    if after is None:
+        raise _unsure()
+    if after == sent:  # written, whether or not the answer arrived
+        _note_settled()
+        return
+    if after == read and failure and not isinstance(failure, DownloadNoAnswerError):
+        _note_settled()
+        if isinstance(failure, DownloadLoginError):
+            raise _login()
+        raise _refused(
+            "NZBGet did not save the change, so nothing was changed. Check that NZBGet may "
+            "write its settings file."
+        )
+    if after and after != read and not _shortened(after, sent):
+        _note_settled()
+        raise _changed(
+            "NZBGet's settings are not as mediaman saved them, perhaps because someone else "
+            "changed them, so they were left as they are. Check them in NZBGet."
+        )
+    # NZBGet is not restarted: it goes on with the settings it has in memory.
+    _put_back(client, before)
+    _note_settled()
+    raise _refused(
+        "NZBGet did not save the settings as they were sent, so they were put back as they "
+        "were. Check that its disk is not full."
+    )
+
+
+def _put_back(client: NzbgetClient, options: list[Option]) -> None:
+    """Save *options* over a file that was broken off, leaving nothing of the break."""
+    with contextlib.suppress(DownloadClientError):
+        _save(client, [*_MENDING, *options])
+    if _MENDING[-1] in (_read_back(client) or []):
+        with contextlib.suppress(DownloadClientError):
+            _save(client, options)
+        if _read_back(client) == options:
+            return
+    raise _unsure()
+
+
+def _unsure() -> SetupNotDone:
+    logger.error("NZBGet's settings may be damaged after saving them")
+    return SetupNotDone(
+        "nzbget_unsure",
+        "NZBGet may not have saved its settings properly, perhaps for want of disk space. Try "
+        "again: mediaman puts them back first. Or open its Settings and look them over, the "
+        "news servers first. Do not restart NZBGet until they are right.",
+    )
+
+
+def _read_back(client: NzbgetClient) -> list[Option] | None:
+    """The file after a save: empty when NZBGet answers with no list of settings, None when it
+    does not answer."""
+    deadline = time.monotonic() + _READ_SECONDS
+    while True:
+        try:
+            return _load(client)
+        except DownloadClientError as exc:
+            if not isinstance(exc.__cause__, SafeHTTPError):
+                return []
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(1)
+
+
+def _shortened(found: list[Option], whole: list[Option]) -> bool:
+    """Whether *found* is what NZBGet lists of a file of *whole* broken off somewhere."""
+    if not 0 < len(found) <= len(whole):
+        return False
+    last = len(found) - 1
+    name, value = found[last]
+    # The first byte alone of an accented letter is listed as another letter.
+    if value and not value[-1].isascii():
+        value = value[:-1]
+    return (
+        found[:last] == whole[:last] and name == whole[last][0] and whole[last][1].startswith(value)
+    )
+
+
+def _restart(client: NzbgetClient, loaded: Callable[[list[Option]], bool]) -> None:
+    """NZBGet reads its settings only when it starts; ``reload`` starts it over."""
+    try:
+        _check_idle(client)
+    except (SetupNotDone, DownloadClientError):
+        raise SetupNotDone(
+            "nzbget_restart",
+            "The change is saved, but NZBGet was not restarted just now. Restart it when "
+            "nothing is downloading.",
+        ) from None
+    # A lost answer may be NZBGet already going down: only its settings afterwards tell.
+    with contextlib.suppress(DownloadClientError):
+        client.call("reload")
+    deadline = time.monotonic() + _COME_BACK_SECONDS
+    while True:
+        with contextlib.suppress(DownloadClientError):
+            if loaded(_options(client, "config")):
+                break
+        if time.monotonic() >= deadline:
+            raise SetupNotDone(
+                "nzbget_not_back",
+                "The change is saved, but NZBGet has not come back with it. Restart "
+                "NZBGet, then check again.",
+            )
+        time.sleep(1)
+    _check_not_left_paused(client)
+
+
+def _check_not_left_paused(client: NzbgetClient) -> None:
+    """NZBGet was not paused before the restart. It is never resumed from here: a person may
+    have paused it since, and errors in its settings pause it too."""
+    deadline = time.monotonic() + _PAUSE_WATCH_SECONDS
+    while True:
+        with contextlib.suppress(DownloadClientError):
+            status = client.status()
+            if any(status.get(flag) for flag in _PAUSES):
+                raise SetupNotDone(
+                    "nzbget_left_paused",
+                    "The change is made, but NZBGet is paused since its restart. Look in "
+                    "NZBGet, and resume it there.",
+                )
+        if time.monotonic() >= deadline:
+            return
+        time.sleep(1)
