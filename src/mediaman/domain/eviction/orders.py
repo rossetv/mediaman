@@ -13,11 +13,12 @@ import sqlite3
 from collections.abc import Iterable, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta
+from typing import NamedTuple
 
 from mediaman.domain.eviction.disks import known_disks
 from mediaman.domain.eviction.incoming import _by_path
 from mediaman.domain.library.scanner.repository.scheduled_actions import fetch_eviction_ids
-from mediaman.shared.time import parse_iso_utc
+from mediaman.shared.time import now_utc, parse_iso_utc
 
 _KEY = "ordered:"
 #: How long after the press titles may go for it: what was agreed to then is not agreed to for ever.
@@ -58,6 +59,8 @@ class Order:
     #: The bytes that were missing at the press, and that are now.
     start: int
     need: int
+    #: What must be free on the disk for its downloads to be written.
+    room: int = 0
     #: The titles that went, by id, and the bytes they freed.
     gone: tuple[str, ...] = ()
     freed: int = 0
@@ -95,7 +98,7 @@ def _read(disk: str, value: str) -> Order | None:
             kept[name] = parse_iso_utc(kept[name])
         for name in ("refs", "gone", "rest"):
             kept[name] = tuple(map(str, kept[name]))
-        for name in ("start", "need", "freed"):
+        for name in ("start", "need", "room", "freed"):
             kept[name] = int(kept[name])
         kept["titles"] = tuple(Ordered(**one) for one in kept["titles"])
         kept["kept_back"] = tuple((str(name), str(why)) for name, why in kept["kept_back"])
@@ -172,21 +175,68 @@ def unfinished(conn: sqlite3.Connection) -> set[str]:
     return rest.intersection(row[0] for row in rows)
 
 
-def is_kept_for_another(
-    conn: sqlite3.Connection, folder: str | None, ref: str, now: datetime
-) -> bool:
-    """Whether the room on the disk of the engine's title *folder*, None for any disk, is being
-    made as somebody pressed for it, or was just now, and not for *ref*. It is so for a while
-    alone, by when the press was and when the room was there, whoever is there to end it."""
+class Reserve(NamedTuple):
+    """Room on a disk that is kept for the downloads it was made for."""
+
+    disk: str
+    #: What must be free there for them to be written.
+    bytes: int
+    #: The downloads, held until then.
+    refs: tuple[str, ...]
+    #: The title a release of which is still to be fetched, as a notice keys it, or "".
+    key: str
+
+
+def reserves(conn: sqlite3.Connection, now: datetime | None = None) -> list[Reserve]:
+    """The room kept for what titles were or are being removed for. It is taken for everybody else
+    who asks whether there is room, and is no need of its own: no title goes for it. It is kept
+    until its downloads go on, and for a while alone, by when the press was and when the room was
+    there, whoever is there to end it."""
+    now = now or now_utc()
+    found = []
     for order in read_orders(conn):
         takes = order.is_open and abs(now - order.at) < LASTS
-        if ref in order.refs or not (takes or order.goes_on(now)):
+        if not (takes or order.goes_on(now)):
             continue
-        disk = _by_path(folder, known_disks(conn)) if folder else None
-        # One that cannot be told may be that disk.
-        if disk is None or disk.disk_key == order.disk:
-            return True
-    return False
+        marks = ",".join("?" * len(order.refs))
+        # rationale: only "?" placeholders are interpolated; every value is bound
+        states = conn.execute(
+            f"SELECT state FROM engine_grabs WHERE tracking_id IN ({marks})",  # nosec B608
+            order.refs,
+        ).fetchall()
+        if states:
+            if any(state == "held" for (state,) in states):
+                found.append(Reserve(order.disk, order.room, order.refs, ""))
+        elif not _is_fetched(conn, order):
+            found.append(Reserve(order.disk, order.room, order.refs, order.key))
+    return found
+
+
+def _is_fetched(conn: sqlite3.Connection, order: Order) -> bool:
+    """Whether a download of the order's title was sent since the press."""
+    kind, _, tmdb_id = order.key.partition(":")
+    row = conn.execute(
+        "SELECT 1 FROM engine_grabs g"
+        " LEFT JOIN engine_movies m ON g.kind = 'movie' AND m.id = g.title_id"
+        " LEFT JOIN engine_series t ON g.kind = 'tv' AND t.id = g.title_id"
+        " WHERE g.kind = ? AND COALESCE(m.tmdb_id, t.tmdb_id) = ? AND g.created_at >= ? LIMIT 1",
+        (kind, int(tmdb_id), order.at.isoformat()),
+    ).fetchone()
+    return row is not None
+
+
+def is_on(conn: sqlite3.Connection, reserve: Reserve, folder: str) -> bool:
+    """Whether *reserve* is on the disk of the engine's *folder*, of a title or a finished
+    download. One that cannot be told may be."""
+    disk = _by_path(folder, known_disks(conn))
+    return disk is None or disk.disk_key == reserve.disk
+
+
+def kept_for_others(conn: sqlite3.Connection, folder: str, ref: str) -> int:
+    """The bytes on the disk of *folder* that are kept for other downloads than *ref*."""
+    return sum(
+        one.bytes for one in reserves(conn) if ref not in one.refs and is_on(conn, one, folder)
+    )
 
 
 def hold(conn: sqlite3.Connection, orders: Iterable[Order], why: str, now: datetime) -> None:

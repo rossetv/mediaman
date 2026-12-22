@@ -108,6 +108,8 @@ class Share:
 
     disk: LibraryDisk
     need: int
+    #: What must be free there for the downloads to be written.
+    room: int
     titles: tuple[tuple[Candidate, Ordered], ...]
 
 
@@ -402,7 +404,9 @@ def _share(
                 room.stay(candidate)
         whole = [(candidate, ordered) for candidate, ordered in titles if ordered is not None]
         if len(whole) == len(titles):
-            return Share(disk, need, tuple(whole))
+            ours = [one for one in look.incoming.landings if one.download_id in refs]
+            room_for = sum(max(one.at_once, one.bytes) for one in ours)
+            return Share(disk, need, room_for, tuple(whole))
     frees = room.reclaimable()
     may = f"only {_size(frees)} there may go" if frees else "nothing there may go"
     raise Refused(
@@ -437,6 +441,7 @@ def place(conn: sqlite3.Connection, shown: Shown, *, by: str, now: datetime) -> 
                         titles=tuple(one for _, one in share.titles),
                         start=share.need,
                         need=share.need,
+                        room=share.room,
                         rest=tuple(sorted(before.get(share.disk.disk_key, ()))),
                     )
                 ],

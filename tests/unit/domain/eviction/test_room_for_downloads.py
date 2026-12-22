@@ -1320,13 +1320,13 @@ def search(world, monkeypatch):
     conn.commit()
     runners = []
 
-    def ask(units: int) -> str | None:
+    def ask(units: int, reason: str = "press") -> str | None:
         slot = IndexerSlot(id=1, name="one", client=_Indexer(units))
         status = IndexerStatusService(InMemoryStatusStore(), clock=lambda: NOW)
         runner = SearchRunner([slot], status, _Grabber(world), clock=lambda: NOW)
         runner.start()
         runners.append(runner)
-        return runner.run_job(search_state.enqueue(conn, Unit("movie", film), "press", ISO))
+        return runner.run_job(search_state.enqueue(conn, Unit("movie", film), reason, ISO))
 
     yield ask
     for runner in runners:

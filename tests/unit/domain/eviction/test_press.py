@@ -16,6 +16,7 @@ import pytest
 
 from mediaman.domain.downloads import space
 from mediaman.domain.downloads.space import Space
+from mediaman.domain.engine.api import NO_ROOM as ROOM_WORDS
 from mediaman.domain.engine.api import QueueItem, QueueStatus, TitleKey
 from mediaman.domain.engine.clients.base import DownloadJob, JobStatus
 from mediaman.domain.engine.clients.path_mapping import PathMapper
@@ -23,11 +24,11 @@ from mediaman.domain.engine.importing import watcher
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.engine.search import wishes
-from mediaman.domain.eviction import press, run
+from mediaman.domain.eviction import orders, press, run
 from mediaman.domain.eviction.config import EvictionConfig
 from mediaman.domain.eviction.copies import CopyResult
 from mediaman.domain.eviction.disks import NO_ANSWER
-from mediaman.domain.eviction.orders import read_orders
+from mediaman.domain.eviction.orders import read_orders, reserves
 from mediaman.domain.eviction.playing import PlayingNow
 from mediaman.domain.eviction.removed import note_removal
 from mediaman.domain.library.scanner.repository.scheduled_actions import schedule_eviction
@@ -64,6 +65,8 @@ def home(world, monkeypatch):  # noqa: F811
     live = LiveEngine(parts, clock=lambda: world.now)
     monkeypatch.setattr(world.engine, "queue", live.queue)
     monkeypatch.setattr(press, "library_disks", lambda conn: run.library_disks(conn))
+    # The world's clock, for whoever asks what room is kept.
+    monkeypatch.setattr(orders, "now_utc", lambda: world.now)
     monkeypatch.setattr(space, "library_disks", lambda conn: run.library_disks(conn))
     monkeypatch.setattr(press, "check_now", lambda conn, media_id: CopyResult(True))
     return world
@@ -1166,6 +1169,16 @@ def test_room_made_on_one_disk_holds_up_no_import_on_another(home, imports):
     assert imports() == ["Birch"]
 
 
+def _as_for_another_film(home) -> None:
+    """The order is for a release of another film than the one that is searched for."""
+    home.conn.execute(
+        "UPDATE eviction_meta SET value ="
+        """ replace(replace(value, '"wish-', '"other-'), '"movie:77"', '"movie:78"')"""
+        " WHERE key LIKE 'ordered:%'"
+    )
+    home.conn.commit()
+
+
 def test_the_room_made_for_a_film_found_is_not_searched_for_another(home, search):  # noqa: F811
     for _ in range(3):
         home.title(4)
@@ -1173,12 +1186,88 @@ def test_the_room_made_for_a_film_found_is_not_searched_for_another(home, search
     assert search(6) == "no_space"
     order(home, FOUND, searched=True)
     home.run_pass()
-    # As were it made for another release than the one that was found.
-    home.conn.execute("""UPDATE eviction_meta SET value = replace(value, '"wish-', '"other-')""")
-    home.conn.commit()
+    _as_for_another_film(home)
     assert wishes.search_again(home.conn, home.now) == 0
     home.now += timedelta(minutes=6)
     assert wishes.search_again(home.conn, home.now) == 1
+
+
+# "press" is what a person asking for a film starts, "backlog" what goes on by itself.
+@pytest.mark.parametrize("reason", ["press", "backlog"])
+@pytest.mark.parametrize("made_for", ["a film found", "a film held"])
+def test_no_search_or_request_takes_the_room_made_for_another(
+    home,
+    search,  # noqa: F811
+    reason,
+    made_for,
+):
+    for _ in range(3):
+        home.title(4)
+    home.set_free(1)
+    if made_for == "a film found":
+        assert search(6) == "no_space"
+        order(home, FOUND, searched=True)
+        home.run_pass()
+        _as_for_another_film(home)
+    else:
+        # 9 are free then: 8 for it, and the 1 to spare it is copied with.
+        order(home, held(home), "Amber")
+        home.run_pass()
+    went = gone(home)
+    assert home.free() == 9 * UNIT
+
+    size = 4 if made_for == "a film found" else 1
+    assert search(size, reason) == "no_space"
+    waits = [q.attention for q in home.engine.queue() if q.key == FOUND]
+    assert waits == [ROOM_WORDS], "it says that it waits for room"
+    home.run_pass()
+    assert gone(home) == went, "nothing goes for it by itself"
+    home.now += timedelta(minutes=6)
+    if made_for == "a film found":
+        assert wishes.search_again(home.conn, home.now) == 1
+
+
+def test_the_room_made_for_a_film_is_there_for_its_own_search(home, search):  # noqa: F811
+    for _ in range(3):
+        home.title(4)
+    home.set_free(1)
+    assert search(6) == "no_space"
+    order(home, FOUND, searched=True)
+    home.run_pass()
+    assert wishes.search_again(home.conn, home.now) == 1
+    assert search(6) == "grabbed"
+    # Once it is on its way its own bytes are counted, and what was kept for it no more.
+    assert reserves(home.conn, home.now) == []
+
+
+def test_what_does_not_need_the_room_that_is_kept_is_fetched(home, search):  # noqa: F811
+    for _ in range(3):
+        home.title(4)
+    home.set_free(1)
+    order(home, held(home), "Amber")
+    home.run_pass()
+    home.set_free(12)
+    assert search(3) == "grabbed"
+
+
+@pytest.mark.parametrize("kept", [True, False])
+def test_the_evictor_makes_no_room_for_what_is_kept(home, search, kept):  # noqa: F811
+    for _ in range(9):
+        home.title(4)
+    home.set_free(1)
+    order(home, held(home), "Amber")
+    home.run_pass()
+    settings(home, eviction_mode="on")
+    # What went is back, and no longer taken to be on its way.
+    home.conn.execute("DELETE FROM eviction_meta WHERE key LIKE 'removed:%'")
+    home.conn.commit()
+    assert search(3) == "no_space"
+    if not kept:
+        home.conn.execute("DELETE FROM eviction_meta WHERE key LIKE 'ordered:%'")
+        home.conn.commit()
+    home.run_pass()
+    # 8 and 3, and the 2 that stay free, with 9 free: one title more, with the room kept or not.
+    assert len(gone(home)) == 3
 
 
 def test_no_better_copy_is_stopped_when_what_was_shown_is_no_longer_enough(home):
