@@ -9,7 +9,14 @@ from mediaman.domain.downloads import titles
 from mediaman.domain.downloads.format import build_item
 from mediaman.domain.downloads.format._types import DownloadItem
 from mediaman.domain.downloads.space import MAKING_ROOM, NO_ROOM_WORDS, WAITING
-from mediaman.domain.engine.api import NO_ROOM, Engine, TitleKey, TitleState, TitleStatus
+from mediaman.domain.engine.api import (
+    NO_ROOM,
+    Engine,
+    EngineError,
+    TitleKey,
+    TitleState,
+    TitleStatus,
+)
 from mediaman.domain.library import catalog
 from mediaman.shared.format import format_bytes, time_left
 
@@ -28,8 +35,11 @@ def engine_status(
     """How the title, or its season *season_number*, stands, as the list of downloads tells it.
     Of what the list says is there, and of what it does not list, "ready" goes by
     ``catalog.ready_note``, whose words come with it where episodes were stopped; the caller
-    checks the library has it too. "stopped" means nothing is bringing the rest."""
+    checks the library has it too. "stopped" means nothing is bringing the rest. Raises
+    ``EngineError`` while the list cannot be built, as how the title stands is not known then."""
     found = titles.built(conn, secret_key)
+    if found.outage in ("off", "starting", "engine"):
+        raise EngineError("the list of downloads could not be built")
     row_key = f"{key.kind}-{key.tmdb_id}"
     listed = (
         titles.one(conn, found, row_key, None, admin=True)

@@ -51,7 +51,9 @@
   function busy() {
     var sum = state.summary;
     return sum.active > 0 || Date.now() < eagerUntil ||
-      state.items.some(function (item) { return item.state === 'queued'; });
+      state.items.some(function (item) { return item.state === 'queued'; }) ||
+      // One of the person's own that the titles and their count leave out.
+      state.own.some(function (item) { return item.state === 'downloading'; });
   }
 
   function wait(ms) {

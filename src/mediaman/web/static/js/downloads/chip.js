@@ -162,14 +162,22 @@
     return 'on ' + at.getDate() + ' ' + MONTHS[at.getMonth()];
   }
 
+  /* The link the panel's Play has for this title, or null: the server tells it of one's own, by
+     the title's key, which a strip item's tmdb_ref holds after "tmdb-". */
+  function playOf(state, item) {
+    var key = String(item.tmdb_ref || '').replace(/^tmdb-/, '');
+    var mine = (state.own || []).filter(function (o) { return o.key === key; })[0];
+    return mine && mine.play && safeHref(mine.play) === mine.play ? mine.play : null;
+  }
+
   /* The ready toast as the bar shows it: the title's poster, when they asked for it, and a way to
-     close it besides Play. */
-  function dressToast(node, item) {
+     close it besides its button. */
+  function dressToast(node, item, plays) {
     var feedback = window.UIFeedback;
     var said = node && node.querySelector && node.querySelector('.ui-toast__msg');
     if (!said) return;
     node.classList.add('ui-toast--ready');
-    var play = node.querySelector('.ui-toast__action');
+    var play = plays && node.querySelector('.ui-toast__action');
     if (play) play.insertBefore(window.MM.dom.icon('i-play'), play.firstChild);
     if (item.poster_url && safeHref(item.poster_url) === item.poster_url) {
       var img = el('img', 'ui-toast__poster');
@@ -187,7 +195,7 @@
   }
 
   /* One of this person's own that this tab saw on its way and that is now ready: a toast offers
-     to play it. */
+     to play it, or where there is nothing to play yet, to open its page. */
   function noticeReady(state) {
     if (state.lost) return;
     var own = ownOf(state);
@@ -198,10 +206,11 @@
     var item = done[0];
     var feedback = window.UIFeedback;
     if (!item || !feedback) return;
+    var play = playOf(state, item);
     dressToast(feedback.toast(item.title + ' is ready', {
       variant: 'success',
-      action: { label: 'Play', onClick: function () { window.location.assign(safeHref(item.href)); } }
-    }), item);
+      action: { label: play ? 'Play' : 'Open title', onClick: function () { window.location.assign(play || safeHref(item.href)); } }
+    }), item, !!play);
   }
 
   /* ── The ways in ── */
@@ -256,10 +265,14 @@
   // The old address of Downloads, /?dl=1, and its own, /downloads, open the panel, and leave the address as the page's own.
   var onPath = window.location.pathname === '/downloads';
   if (onPath || /[?&]dl=1(&|$)/.test(window.location.search || '')) {
+    // Profile, History and Settings open over Watch as its scripts run, after this one: the panel
+    // waits for them, so as to stand over them.
+    var sheet = pane && (/^\/(account|history|settings)$/.test(window.location.pathname) || /[?&]you=/.test(window.location.search || ''));
     if (window.history && window.history.replaceState) {
       var rest = (window.location.search || '').slice(1).split('&').filter(function (p) { return p && p !== 'dl=1'; }).join('&');
       window.history.replaceState(window.history.state, '', (onPath ? '/' : window.location.pathname) + (rest ? '?' + rest : '') + (window.location.hash || ''));
     }
-    open(null);
+    if (sheet) document.addEventListener('DOMContentLoaded', function () { open(null); });
+    else open(null);
   }
 })();

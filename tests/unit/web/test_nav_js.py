@@ -343,11 +343,16 @@ def test_one_of_theirs_that_becomes_ready_is_told_by_the_chip_and_a_toast_offeri
         "label": "Downloads, 1 ready to watch",
         "toast": [["Dune is ready", "Play"]],
     }
-    assert out["toastPlayed"] == ["/#title=tmdb-movie-1"]
+    assert out["toastPlayed"] == ["/watch/play/9?resume=1"]
 
 
 def test_a_ready_link_or_poster_with_control_characters_is_refused() -> None:
-    assert _run("unsafeReady") == {"poster": None, "went": ["/?dl=1"]}
+    # and with nothing it can play, the button does not say Play
+    assert _run("unsafeReady") == {"poster": None, "label": "Open title", "went": ["/?dl=1"]}
+
+
+def test_the_old_address_over_a_sheet_opens_the_panel_once_the_sheet_is_up() -> None:
+    assert _run("dlOverSheet") == {"early": False, "open": True, "address": ["/history"]}
 
 
 def test_an_admin_s_chip_says_ready_only_of_the_admin_s_own_downloads() -> None:

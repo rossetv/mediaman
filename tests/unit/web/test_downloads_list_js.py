@@ -13,10 +13,14 @@ HARNESS = Path(__file__).parent / "js" / "downloads_list_harness.js"
 
 
 @cache
-def _run(scenario: str):
-    result = run_node(HARNESS, scenario)
+def _run(scenario: str, *args: str):
+    result = run_node(HARNESS, scenario, *args)
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout)
+
+
+def _body(item: dict) -> dict:
+    return _run("stopBody", json.dumps(item), "[]")
 
 
 def test_one_list_by_when_it_can_be_watched_with_the_stuck_ones_first() -> None:
@@ -139,6 +143,29 @@ def test_a_refusal_that_comes_after_the_panel_shut_is_still_told() -> None:
     assert _run("closedRefusal")["errors"] == ["Paper Lanterns: It is being imported."]
 
 
+def test_a_refused_or_lost_stop_or_remove_is_told_by_name_with_the_panel_open() -> None:
+    out = _run("toldRefusal")
+    assert out["errors"] == [
+        "Paper Lanterns: Could not reach mediaman.",
+        "Nine Stairs: Could not reach mediaman.",
+    ]
+    assert out["back"] and out["kept"]
+
+
+def test_tab_reaches_undo_and_pressing_it_leaves_the_keyboard_on_its_row() -> None:
+    out = _run("undoKeys")
+    assert (out["back"], out["round"]) == (True, "dlp__x")
+    assert (out["row"], out["act"]) == (True, "fold")
+
+
+def test_shut_it_gives_the_keyboard_to_what_opened_it_only_while_that_shows() -> None:
+    assert _run("focusBack") == {"shown": True, "gone": True, "under": True}
+
+
+def test_opened_over_a_sheet_on_a_phone_it_leaves_the_sheet_as_it_was() -> None:
+    assert _run("overSheet") == {"sheet": True}
+
+
 def test_cancel_request_says_no_more_than_that() -> None:
     out = _run("forget")
     assert out["said"] == "Request cancelled"
@@ -219,6 +246,45 @@ def test_a_viewer_keeps_their_rows_through_an_outage_that_lists_nothing() -> Non
 
 def test_it_opens_at_its_top_each_time() -> None:
     assert _run("again") == {"top": 0}
+
+
+def test_what_an_admin_has_to_act_on_stands_under_needs_you_with_its_button() -> None:
+    out = _run("held")
+    assert out["heads"] == ["Needs you", "On the way"]
+    assert out["keys"][:3] == ["head-needs", "movie-503", "movie-508:better"]
+    assert (out["copy"]["why"], out["copy"]["help"]) == (
+        "The copy is locked.",
+        ["Try another copy"],
+    )
+    # Held for room with no room to be made, it can still be looked for.
+    assert out["room"]["help"] == ["Look now"]
+    assert [url for url, _ in out["posted"]] == ["/api/downloads/movie-503/look"]
+    assert out["next"] == [2000]
+    assert out["unpacking"][-1] == "Stop"
+
+
+def test_stop_of_a_show_names_its_season_and_of_a_film_none() -> None:
+    show = {
+        "key": "tv-9",
+        "group": "way",
+        "state": "queued",
+        "kind": "show",
+        "title": "T",
+        "href": "",
+        "poster_url": "",
+        "percent": None,
+        "minutes": None,
+        "season": 0,
+        "episode": None,
+        "ready": 0,
+        "of": 2,
+        "play": None,
+        "mine": False,
+        "can": ["stop"],
+    }
+    assert _body(show) == {"seasons": [0]}
+    assert _body(show | {"season": None, "seasons": [{"n": 1, "missing": 2}]}) == {"seasons": [1]}
+    assert _body(show | {"kind": "film"} | {"season": None}) == {}
 
 
 def test_before_the_first_answer_it_is_loading_and_with_nothing_it_says_so() -> None:

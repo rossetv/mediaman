@@ -44,7 +44,6 @@ from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.library import catalog
 from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.domain.setup.progress import setup_note
-from mediaman.shared.arr_move import library_still_in_arr
 from mediaman.shared.time import now_utc, parse_iso_utc
 from mediaman.shared.title_path import title_path
 from mediaman.shared.title_states import most_telling
@@ -288,6 +287,8 @@ def _download_part(
     elif state == "paused" and outage != "paused":
         stuck = "paused"
     started = state in ("downloading", "paused", "almost_ready")
+    # One held or waiting may have fetched any of it, and says so where it has.
+    started = started or (state in ("needs_attention", "waiting_for_space") and q.progress > 0)
     seconds = q.seconds_left if state == "downloading" and not outage else None
     left = min(max(q.remaining_bytes, 0), q.size_bytes)
     size: Size | None = None
@@ -356,10 +357,12 @@ def _can(state: State, parts: Sequence[Part], *, outage: str, makes_room: bool) 
         can.append("another")
     if outage != "paused" and any(p.state == "paused" for p in downloads):
         can.append("resume")
-    if state in _SEARCHED and any(p.search for p in parts) and not any(p.looking for p in parts):
+    # A search that found no room is looked for again once there is some.
+    searched = any(p.search and (state in _SEARCHED or p.stuck == "room") for p in parts)
+    if searched and not any(p.looking for p in parts):
         can.append("look")
-    # What is being put in its place can no longer be stopped.
-    if any(p.state != "almost_ready" for p in parts):
+    # What is being put in its place can no longer be stopped; what is still unpacked can.
+    if any(p.state != "almost_ready" or (p.download and p.download.finishing) for p in parts):
         can.append("stop")
     return can
 
@@ -879,7 +882,8 @@ def _build(conn: sqlite3.Connection, secret_key: str) -> Built:
             arrived=_still_there(engine, arrived),
             room=_room_of(conn, engine, response),
             outage=outage,
-            makes_room=engine_mode() == "on" and not library_still_in_arr(conn),
+            # "Make room" is offered nowhere while its routes (downloads_room) do nothing.
+            makes_room=False,
         )
         rows = _dress(conn, secret_key, engine, rows, now.date())
         rows = _ordered(_labelled(conn, engine, rows))
@@ -1034,14 +1038,23 @@ def _tell(
 
 def items(conn: sqlite3.Connection, found: Built, username: str, *, admin: bool) -> list[Item]:
     """The rows of *found* that *username* may see, as they are told them, in order. An admin
-    sees everybody's and what nobody asked for, and a viewer what they asked for themselves.
+    sees everybody's and what nobody asked for, and a viewer what they asked for themselves,
+    one held only as a mail notice too.
     What is ready is told where somebody asked for it, and one's own until it is begun."""
+    # Imported here: what that module reads imports this one.
+    from mediaman.web.repository.asked import list_keys
+
     asked = _asked(conn)
+    named = [(row, _names(row, asked)) for row in found.rows]
+    others = {row.item["key"] for row, names in named if username not in names}
+    mailed = list_keys(conn, username, others)
     keys = [key for row in found.rows for _, key in row.plays]
     begun, watched = _watched(conn, username, keys)
     listed: list[tuple[Row, Item]] = []
-    for row in found.rows:
-        names = _names(row, asked)
+    for row, names in named:
+        anyway = mailed.get(row.item["key"])
+        if anyway or (anyway is False and row.item["group"] == "coming"):
+            names = [*names, username]
         mine = username in names
         if not admin and (not mine or row.item["group"] == "back"):
             continue
@@ -1085,13 +1098,28 @@ def _fill(item: Item) -> int:
 
 
 def glance(
-    conn: sqlite3.Connection, secret_key: str, username: str, *, admin: bool
+    conn: sqlite3.Connection,
+    secret_key: str,
+    username: str,
+    *,
+    admin: bool,
+    row: Sequence[str] = (),
 ) -> dict[str, object]:
     """What the header's chip and the home page's row are told: the title that lands first and
-    how many need an admin, and *username*'s own titles, at most twenty."""
+    how many need an admin, and *username*'s own titles, at most twenty. *row* is the keys of
+    the cards of their home page's row, in its order: those come first."""
+    place = {key: n for n, key in enumerate(row)}
     listed = items(conn, built(conn, secret_key), username, admin=admin)
+    own = sorted(
+        (i for i in listed if i["mine"] and i["group"] != "back"),
+        key=lambda i: place.get(i["key"], len(place)),
+    )
     way = [i for i in listed if i["group"] == "way"]
-    moving = [i for i in way if i["state"] in ("downloading", "almost_ready")]
+    # A stuck part puts a title under Needs you while the rest of it still moves. A better copy
+    # is nothing anybody waits for.
+    moving = [
+        i for i in listed if i["group"] != "back" and i["state"] in ("downloading", "almost_ready")
+    ]
     first = min(
         moving,
         key=lambda i: (i["minutes"] is None, i["minutes"] or 0, -(i["percent"] or 0)),
@@ -1100,7 +1128,8 @@ def glance(
     return {
         "chip": {
             "next": first and {k: first[k] for k in ("state", "percent", "minutes")},
-            "needs": sum(i["group"] == "needs" for i in listed),
+            # A better copy that needs a person keeps its place in the background.
+            "needs": sum(i["group"] == "needs" or "stuck" in i for i in listed) if admin else 0,
         },
         "own": [
             {
@@ -1115,9 +1144,8 @@ def glance(
                 "looking": i.get("looking", False),
                 "play": i["play"],
             }
-            for i in listed
-            if i["mine"] and i["group"] != "back"
-        ][:20],
+            for i in own[:20]
+        ],
     }
 
 

@@ -22,6 +22,7 @@ from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.platform.db import get_db
 from mediaman.shared.time import now_utc, parse_iso_utc
 from mediaman.shared.title_path import title_path
+from mediaman.web.repository import asked as asked_repo
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.seen_titles import person_marks
 from mediaman.web.responses import respond_err, respond_ok
@@ -54,7 +55,13 @@ def api_downloads_strip(
     return respond_ok(
         {
             **payload_for(conn, secret_key, username, answer),
-            **titles.glance(conn, secret_key, username, admin=admin),
+            **titles.glance(
+                conn,
+                secret_key,
+                username,
+                admin=admin,
+                row=asked_repo.row_keys(username),
+            ),
         }
     )
 

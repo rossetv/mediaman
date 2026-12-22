@@ -28,7 +28,8 @@ Node.prototype.scrollTo = function (o) { this.scrollLeft = o.left; };
 function item(n, state, over) {
   return Object.assign({ key: 'movie-' + n, ref: (state === 'ready' ? 'movie-' : 'tmdb-movie-') + n,
     held_ref: state === 'ready' ? 'movie-' + n : null, kind: 'movie', title: 'Film ' + n, poster_url: '/api/poster/' + n,
-    subtitle: null, state, arrived_at: null, release_date: null, leaving_days: null, download_state: null }, over);
+    subtitle: null, state, arrived_at: null, release_date: null, leaving_days: null, download_state: null,
+    play: state === 'ready' ? '/watch/play/' + n + '?resume=1' : null }, over);
 }
 
 // One of the header strip's own titles.
@@ -169,6 +170,14 @@ const scenarios = {
     await settle();
     await t.strip([own(2, 'downloading', { percent: 50, minutes: 9, fill: 44, ready: 3, of: 8, play: '/watch/play/5511?resume=1' })]);
     return { lines: t.lines(), fills: t.fills(), greys: t.greys(), plays: t.plays() };
+  },
+  async ready_show() {
+    const t = load({ items: [item(2, 'ready', { kind: 'show', held_ref: 'show-2', play: '/watch/play/21' })] });
+    await settle();
+    const unheard = t.plays();
+    // Every episode that just came is seen, so the strip offers none.
+    await t.strip([own(2, 'ready', { play: null })]);
+    return { unheard, heard: t.plays() };
   },
   async outage() {
     const t = load({ items: [item(2, 'downloading', { download_state: 'downloading' })] });

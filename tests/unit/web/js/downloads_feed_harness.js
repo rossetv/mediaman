@@ -165,6 +165,8 @@ const scenarios = {
       busy: await asksIn(answer([item('A')]), 30000), idle: await asksIn(answer([]), 60000),
       stuck: await asksIn(answer([item('A', { state: 'stuck' })]), 60000), refused: await asksIn(401, 300000),
       failing: await asksIn(500, 600000), ready: await asksIn(answer([ready('B')]), 60000),
+      // One of the person's own that the titles and their count leave out.
+      own: await asksIn({ ...answer([]), own: [{ key: 'movie-1', state: 'downloading' }] }, 30000),
     };
   },
   async hidden() {

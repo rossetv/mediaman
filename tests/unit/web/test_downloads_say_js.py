@@ -54,7 +54,7 @@ def test_the_line_under_the_name_says_what_kind_of_thing_and_how_far() -> None:
     subs = {key: told["say"]["sub"] for key, told in _run("admin").items()}
     assert subs["movie-512"] == "Film · 63%"
     assert subs["tv-601"] == "S1 · 3 of 8 ready · next in 9 min"
-    assert subs["tv-602"] == "Season 2 · for sam and 2 others"
+    assert subs["tv-602"] == "Season 2 · 2 of 6 ready · for sam and 2 others"
     assert subs["tv-605"] == "3 seasons · since last week"
     assert subs["movie-516"] == "Film · still looks once a week · for mia"
     assert subs["movie-503"] == "Film · since Tuesday · for mia"
@@ -71,7 +71,8 @@ def test_a_stuck_title_gives_an_admin_the_reason_with_the_disk_and_what_stayed()
     whys = {key: told["why"] for key, told in _run("admin").items() if told["why"]}
     assert whys == {
         "movie-501": "The download is password protected",
-        "movie-502": "Films is full. This one needs 24 GB more.",
+        "movie-502": "Films is full. This one needs 24 GB more. "
+        "It goes on by itself once there is room.",
         "tv-602": "Paused in the download program.",
         "tv-603": "Episode 2: The copy is locked with a password",
         "movie-506": "Two went, 13 GB. Hollow Summer stays: it was kept meanwhile. "
@@ -225,3 +226,28 @@ def test_the_words_load_on_an_old_tv_s_browser() -> None:
         r"\btoLocale\w*String\b",
     ):
         assert not re.search(new, js), new
+
+
+def test_a_held_title_says_how_much_of_it_came() -> None:
+    held = _run("made")["held"]
+    assert (held["say"]["when"], held["say"]["sub"], held["say"]["pct"]) == (
+        "",
+        "Film · 38% · for jo",
+        38,
+    )
+    assert held["facts"].endswith("1.5 of 4 GB.")
+    assert (held["viewer"]["when"], held["viewer"]["pct"]) == ("Delayed", 38)
+    assert "GB" not in held["viewerFacts"]
+    # While room is made the bar is of the room, and the line says how much came.
+    assert (held["waiting"]["sub"], held["waiting"]["pct"]) == ("Film · 38% · 9 GB to go", 60)
+    assert (held["paused"]["sub"], held["paused"]["pct"]) == ("Film · 38%", 38)
+    # The one button of a title's page does not fill for what stands still: full would read as done.
+    assert held["pills"] == [None, None]
+
+
+def test_a_stuck_better_copy_is_an_admin_s_to_act_on_though_it_stays_in_the_background() -> None:
+    better = _run("made")["better"]
+    assert better["why"] == "The copy is locked."
+    assert (better["say"]["when"], better["say"]["sub"]) == ("", "Better copy")
+    assert better["facts"].startswith("This copy won’t be tried again")
+    assert better["pill"]["text"] == "Needs you"

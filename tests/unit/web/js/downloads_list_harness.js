@@ -326,6 +326,83 @@ const scenarios = {
     return { errors: p.sent.errors };
   },
 
+  // Stop and Remove refused or lost with the panel open, whatever of it is in sight.
+  async toldRefusal() {
+    const p = page();
+    await p.open();
+    await p.act('movie-512', 'fold');
+    await p.act('movie-512', 'stop');
+    p.server.post = () => Promise.reject(Object.assign(new Error('Could not reach mediaman.'), { status: 0 }));
+    p.sent.later[0].go();
+    await settle();
+    const back = !!p.told('movie-512');
+    await p.press(p.q('[data-g="back"]'));
+    await p.act('kept:ab12', 'fold');
+    await p.act('kept:ab12', 'remove');
+    p.sent.confirms[0].answer(true);
+    await settle();
+    return { back, kept: !!p.told('kept:ab12'), errors: p.sent.errors };
+  },
+
+  // The keyboard while a message with Undo is up.
+  async undoKeys() {
+    const p = page();
+    await p.open();
+    await p.act('movie-512', 'fold');
+    await p.act('movie-512', 'stop');
+    const host = p.doc.body.appendChild(p.doc.createElement('div'));
+    host.id = 'ui-toast-host';
+    const toast = host.appendChild(p.doc.createElement('div'));
+    toast.className = 'ui-toast';
+    const undo = toast.appendChild(p.doc.createElement('button'));
+    const at = () => p.doc.activeElement;
+    const tab = (shiftKey) => fire(p.doc, at(), 'keydown', { key: 'Tab', shiftKey });
+    p.q('.dlp__title').focus();
+    tab(true);
+    const back = at() === undo;
+    tab(false);
+    const round = at().className;
+    tab(true);
+    // Pressed, the message goes with the focus on its button.
+    p.sent.later[0].undo();
+    toast.className = 'ui-toast is-leaving';
+    await settle();
+    return { back, round, row: p.row('movie-512').contains(at()), act: at().getAttribute('data-act') };
+  },
+
+  // What the keyboard goes back to as the panel shuts.
+  async focusBack() {
+    const p = page();
+    const link = p.doc.body.appendChild(p.doc.createElement('a'));
+    p.panel.open(p.chip, true, link);
+    await settle();
+    p.panel.close(true);
+    const shown = p.doc.activeElement === link;
+    p.panel.open(p.chip, true, link);
+    await settle();
+    link.getClientRects = () => [];
+    p.panel.close(true);
+    const gone = p.doc.activeElement === p.chip;
+    // Over a sheet the chip is out of reach: the focus goes back where it was.
+    const sheet = p.doc.body.appendChild(p.doc.createElement('section'));
+    sheet.focus();
+    p.chip.setAttribute('inert', '');
+    p.panel.open(p.chip, true);
+    await settle();
+    p.panel.close(true);
+    return { shown, gone, under: p.doc.activeElement === sheet };
+  },
+
+  // On a phone, opened over a sheet that has the bar solid, the panel leaves it so.
+  async overSheet() {
+    const p = page({ phone: true });
+    const root = p.doc.documentElement;
+    root.classList.add('has-nav-sheet');
+    await p.open();
+    p.panel.close(true);
+    return { sheet: root.classList.contains('has-nav-sheet') };
+  },
+
   async forget() {
     const p = page({ answer: answers.viewer });
     await p.open(false);
@@ -461,6 +538,47 @@ const scenarios = {
     p.panel.close(true);
     await p.open();
     return { top: p.q('.dlp__body').scrollTop };
+  },
+
+  // Rows an admin has to act on, wherever the answer puts them, and one still being unpacked.
+  async held() {
+    const find = (key) => answers.admin.items.find((i) => i.key === key);
+    const copy = { ...find('movie-508:better'), state: 'needs_attention', stuck: 'other', why: 'The copy is locked.',
+      percent: null, minutes: null, play: null, can: ['another', 'stop'] };
+    const room = { ...find('movie-503'), group: 'needs', state: 'needs_attention', stuck: 'room', told: 'no_space', why: '', can: ['look', 'stop'] };
+    const unpacking = { ...find('movie-511'), can: ['stop'] };
+    const p = page({ answer: { ...answers.admin, items: [room, unpacking, copy] } });
+    await p.open();
+    const out = { keys: p.keys(), heads: p.heads(), copy: p.told(copy.key), room: p.told(room.key) };
+    await p.act(unpacking.key, 'fold');
+    out.unpacking = p.told(unpacking.key).inside;
+    // While it searches, the route says so only by no longer offering the look.
+    const searching = { ...answers.admin, items: [{ ...room, can: ['stop'] }, unpacking, copy] };
+    p.server.post = () => Promise.resolve(JSON.parse(JSON.stringify(searching)));
+    p.server.answer = searching;
+    await p.act(room.key, 'look');
+    await p.advance(2000);
+    out.next = p.due();
+    out.posted = p.sent.posted;
+    return out;
+  },
+
+  // The body Stop sends for one row, given as an argument; with a second, only those seasons stay ticked.
+  async stopBody() {
+    const item = JSON.parse(process.argv[3]);
+    const keep = JSON.parse(process.argv[4]);
+    const p = page({ answer: { ok: true, admin: true, outage: null, setup: '', rate: 0, items: [item] } });
+    await p.open();
+    if (!p.row(item.key)) await p.press(p.q('[data-g="back"]'));
+    await p.act(item.key, 'fold');
+    await p.act(item.key, 'stop');
+    const dialog = p.sent.confirms[0];
+    if (dialog) {
+      if (keep.length) dialog.card.querySelectorAll('input').forEach((b) => { b.checked = keep.includes(Number(b.getAttribute('value'))); });
+      dialog.answer(true);
+      await settle();
+    }
+    return p.sent.later[0].what.body;
   },
 
   async first() {

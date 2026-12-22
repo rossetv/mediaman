@@ -227,11 +227,14 @@ def _upgrade(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
             text = "whether the file there is this show's is a person's to say"
             return [Refusal(RejectionKind.EXISTING_FILE, text, Reason.NOT_AN_UPGRADE)]
         own = name_key(current.release_name or "") == name_key(candidate.name)
+        stopped = slot in ctx.stopped
         better = is_upgrade(ctx.merged, current, offered, series_type=ctx.series_type)
-        if better and not own and not _cannot_tell(candidate, ctx):
+        if better and not stopped and not own and not _cannot_tell(candidate, ctx):
             continue
         text = "it is no better than the file already there"
-        if own:
+        if stopped:
+            text = "a person stopped another copy of the file already there"
+        elif own:
             text = "it is the release the file already there came from"
         elif better:
             text = "it may be of another show of that name, which nothing in it would tell"

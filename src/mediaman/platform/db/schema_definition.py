@@ -778,6 +778,7 @@ CREATE TABLE IF NOT EXISTS plex_plays (
     PRIMARY KEY (username, history_key)
 );
 CREATE INDEX IF NOT EXISTS idx_plex_plays_user_viewed ON plex_plays(username, viewed_at);
+CREATE INDEX IF NOT EXISTS idx_plex_plays_user_title ON plex_plays(username, rating_key);
 
 -- How a person rated a title: -2, -1, 1 or 2. The title's name is for the AI, which knows no ids.
 CREATE TABLE IF NOT EXISTS user_ratings (
@@ -916,8 +917,13 @@ CREATE TABLE IF NOT EXISTS user_download_requests (
     tmdb_id INTEGER NOT NULL,
     requested_at TEXT NOT NULL,
     done_at TEXT,
-    -- 1 when this ask is what made the title wanted, so that taking it back may stop it.
-    started INTEGER NOT NULL DEFAULT 0
+    -- 1 when this ask is what made something wanted, so that taking it back may stop it:
+    -- of a show the seasons in started_seasons (a JSON list), else the whole title.
+    started INTEGER NOT NULL DEFAULT 0,
+    started_seasons TEXT,
+    -- The seasons of a show they asked to have, as a JSON list, -1 for those yet to come;
+    -- NULL reads as the whole title.
+    asked_seasons TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_user_download_requests_title
     ON user_download_requests(media_type, tmdb_id);
@@ -1234,6 +1240,10 @@ CREATE INDEX IF NOT EXISTS idx_newsletter_deliveries_action ON newsletter_delive
 CREATE INDEX IF NOT EXISTS idx_reauth_tickets_username ON reauth_tickets(username);
 CREATE INDEX IF NOT EXISTS idx_delete_intents_completed ON delete_intents(completed_at) WHERE completed_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_download_notifications_claimed ON download_notifications(claimed_at) WHERE notified=2;
+-- For reading what was asked for and deleted of a few titles, however long the history.
+CREATE INDEX IF NOT EXISTS idx_download_notifications_tmdb_id ON download_notifications(tmdb_id);
+CREATE INDEX IF NOT EXISTS idx_download_notifications_title ON download_notifications(title);
+CREATE INDEX IF NOT EXISTS idx_deleted_media_tmdb_id ON deleted_media(tmdb_id);
 
 -- Tamper-evidence triggers on audit_log. UPDATE and DELETE are forbidden;
 -- dropping the trigger to bypass them shows up in sqlite_master and is

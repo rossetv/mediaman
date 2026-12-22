@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mediaman.domain.engine import current
-from mediaman.domain.engine.api import EpisodeRef, Release, TitleKey, TitleStatus
+from mediaman.domain.engine.api import EngineError, EpisodeRef, Release, TitleKey, TitleStatus
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.platform.crypto import generate_download_token
 from mediaman.platform.db import get_db
@@ -305,3 +305,34 @@ def test_the_poll_tells_a_film_held_for_room_as_the_downloads_list_does(
 
     assert (data["state"], data["state_label"], data.get("space")) == shown
     assert data["held_for_room"] is True
+
+
+def test_the_poll_says_how_much_of_a_held_film_came(db_path, secret_key, fake):
+    client = _authed_client(db_path, secret_key)
+    fake.add_title(FILM)
+    fake.offer(_film())
+    ref = fake.grab(_film())
+    fake.progress(ref, 1_000)
+    fake.hold(ref, "The download is password protected")
+
+    data = client.get(f"/api/download/status?service=radarr&tmdb_id={FILM.tmdb_id}").json()
+
+    assert (data["state"], data["progress"]) == ("needs_attention", 75)
+
+
+def test_the_poll_does_not_say_searching_while_the_list_cannot_be_built(
+    db_path, secret_key, fake, monkeypatch
+):
+    client = _authed_client(db_path, secret_key)
+    fake.add_title(FILM)
+    fake.offer(_film())
+    fake.progress(fake.grab(_film()), 1_000)
+
+    def fail() -> None:
+        raise EngineError("down")
+
+    monkeypatch.setattr(fake, "queue", fail)
+
+    data = client.get(f"/api/download/status?service=radarr&tmdb_id={FILM.tmdb_id}").json()
+
+    assert data["state"] == "unknown"

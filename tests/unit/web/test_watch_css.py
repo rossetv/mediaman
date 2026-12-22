@@ -86,6 +86,11 @@ def test_forced_colours_show_what_is_on_and_how_far_a_download_is(
     assert "background: Highlight" in _of(selector, FORCED, sheet)
 
 
+def test_forced_colours_keep_the_dot_of_one_just_arrived() -> None:
+    sheet = SHEET.with_name("_watch_asked.css")
+    assert "background: CanvasText" in _of(".asked-state__dot", FORCED, sheet)
+
+
 def test_forced_colours_give_keep_an_edge() -> None:
     assert "border: 1px solid" in _of(".watch-keep::before", FORCED)
 

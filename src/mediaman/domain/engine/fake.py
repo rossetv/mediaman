@@ -20,6 +20,7 @@ from mediaman.domain.engine.api import (
     CLIENT_PAUSED,
     EVENTS_KEPT,
     INDEXER_DOWN,
+    STOPPED,
     UNWANTED,
     Added,
     AddOutcome,
@@ -130,6 +131,11 @@ class _Grab:
     speed: int = 0
     #: A person asked for this very download.
     asked: bool = False
+    finishing: bool = False
+
+    @property
+    def stoppable(self) -> bool:
+        return self.status is not QueueStatus.IMPORTING or self.finishing
 
     @property
     def slots(self) -> tuple[Slot, ...]:
@@ -241,6 +247,12 @@ class FakeEngine:
         """The download finished and its import began."""
         grab = self._download(ref)
         grab.status, grab.remaining, grab.speed = QueueStatus.IMPORTING, 0, 0
+        grab.finishing = False
+
+    def unpacking(self, ref: str) -> None:
+        """All of it is fetched, and the download client is repairing or unpacking it."""
+        self.downloaded(ref)
+        self._grabs[ref].finishing = True
 
     def hold(self, ref: str, reason: str) -> None:
         grab = self._download(ref)
@@ -324,6 +336,8 @@ class FakeEngine:
         else:
             outcome = AddOutcome.ALREADY_TRACKED
         tracked.wanted |= units - tracked.evicted
+        if outcome is not AddOutcome.ALREADY_TRACKED:
+            self._unblock_stopped(key)
         self._clear_unwanted(tracked, units - tracked.evicted)
         if seasons is None and not tracked.evict_new:
             tracked.follow = True
@@ -331,7 +345,12 @@ class FakeEngine:
         return Added(tracked.title, outcome)
 
     def set_wanted(
-        self, key: TitleKey, wanted: bool, seasons: frozenset[int] | None = None
+        self,
+        key: TitleKey,
+        wanted: bool,
+        seasons: frozenset[int] | None = None,
+        *,
+        search: bool = True,
     ) -> None:
         tracked = self._tracked(key)
         units = self._units(key, seasons, specials=not wanted or seasons is not None)
@@ -347,11 +366,16 @@ class FakeEngine:
             for unit in units:
                 self._failures.pop((key, unit), None)
                 tracked.searches.pop(unit, None)
-            self._ask(key)
+            self._unblock_stopped(key)
+            if search:
+                self._ask(key)
         else:
             tracked.wanted -= units
             self._clear_unwanted(tracked, units)
             self._stop(key, units, UNWANTED)
+
+    def unfollow(self, key: TitleKey) -> None:
+        self._tracked(key).follow = False
 
     def states(self, keys: Iterable[TitleKey]) -> Mapping[TitleKey, TitleState]:
         return {key: self._state(key) for key in keys if key in self._titles}
@@ -450,6 +474,7 @@ class FakeEngine:
                 and any(s in self._titles[grab.release.key].files for s in grab.slots),
                 attention=grab.attention,
                 asked=grab.asked,
+                finishing=grab.finishing,
             )
             for grab in grabs.values()
         ]
@@ -575,11 +600,16 @@ class FakeEngine:
         del self._grabs[ref]
         self._emit(EventKind.CANCELLED, grab, reason="cancelled")
 
-    def retry(self, ref: str) -> str | None:
+    def retry(self, ref: str, *, fetch_next: bool = True) -> str | None:
         self._answering()
         grab = self._stoppable(ref)
         del self._grabs[ref]
         key = grab.release.key
+        if not fetch_next:
+            if all(slot in self._titles[key].files for slot in grab.slots):
+                self._block_release(grab.release, STOPPED)
+            self._emit(EventKind.CANCELLED, grab, reason=STOPPED)
+            return None
         self._block_release(grab.release, "tried another release")
         self._emit(EventKind.CANCELLED, grab, reason="tried again with another release")
         if grab.replace_existing:
@@ -683,7 +713,12 @@ class FakeEngine:
         return tuple(found)
 
     def set_episodes_wanted(
-        self, key: TitleKey, episodes: frozenset[EpisodeRef], wanted: bool
+        self,
+        key: TitleKey,
+        episodes: frozenset[EpisodeRef],
+        wanted: bool,
+        *,
+        search: bool = True,
     ) -> None:
         if key.kind == "movie":
             raise ValueError("a movie has no episodes")
@@ -697,7 +732,7 @@ class FakeEngine:
         if not wanted:
             tracked.unwanted |= episodes
             for ref, grab in list(self._grabs.items()):
-                if grab.release.key != key or grab.status is QueueStatus.IMPORTING:
+                if grab.release.key != key or not grab.stoppable:
                     continue
                 if set(grab.slots) & episodes and all(
                     not self._wants(tracked, s) for s in grab.slots if s is not None
@@ -711,7 +746,9 @@ class FakeEngine:
             tracked.wanted.add(season)
             tracked.unwanted |= {e for e in known if e.season == season}
         tracked.unwanted -= episodes
-        self._ask(key)
+        self._unblock_stopped(key)
+        if search:
+            self._ask(key)
 
     def blocklist(self, key: TitleKey) -> tuple[BlockedRelease, ...]:
         self._tracked(key)
@@ -751,6 +788,13 @@ class FakeEngine:
     def _clear_unwanted(self, tracked: _Tracked, units: Collection[Unit]) -> None:
         tracked.unwanted = {e for e in tracked.unwanted if e.season not in units}
 
+    def _unblock_stopped(self, key: TitleKey) -> None:
+        self._blocklist = {
+            i: entry
+            for i, entry in self._blocklist.items()
+            if (entry[0].key, entry[0].reason) != (key, STOPPED)
+        }
+
     def _block_release(self, release: Release, reason: str) -> None:
         if self._blocked(release):
             return
@@ -786,7 +830,7 @@ class FakeEngine:
 
     def _stoppable(self, ref: str) -> _Grab:
         grab = self._download(ref)
-        if grab.status is QueueStatus.IMPORTING:
+        if not grab.stoppable:
             raise AlreadyImporting(f"{ref} is being imported")
         return grab
 
@@ -980,7 +1024,7 @@ class FakeEngine:
             if grab.release.key == key and any(_unit(s) in units for s in grab.slots):
                 del self._kept[ref]
         for ref, grab in list(self._grabs.items()):
-            if grab.release.key != key or grab.status is QueueStatus.IMPORTING:
+            if grab.release.key != key or not grab.stoppable:
                 continue
             if any(_unit(s) in units for s in grab.slots):
                 del self._grabs[ref]

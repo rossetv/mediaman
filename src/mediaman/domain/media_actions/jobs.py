@@ -32,7 +32,6 @@ from mediaman.domain.engine.api import (
     Engine,
     EngineError,
     EngineUnavailable,
-    EpisodeRef,
     EventKind,
     QueueItem,
     QueueStatus,
@@ -407,8 +406,8 @@ def cancel_item(
 ) -> dict[str, object]:
     """Cancel *item*, a download already found in the queue, by the way of *via*. A series
     that is stuck takes *seasons*, or all of its stuck seasons where none are given; of one not
-    out yet, all of it; of a download held for want of room, the episodes it holds. The
-    library's files stay; a kept download is removed with its video. The caller has checked that
+    out yet, all of it; of a download held for want of room, the episodes it holds that are not
+    here. The library's files stay; a kept download is removed with its video. The caller has checked that
     the user may cancel.
     *before* runs after every check that can refuse, and before the engine is asked."""
     if item.get("kept"):
@@ -432,8 +431,18 @@ def cancel_item(
     if before is not None:
         before()
     try:
-        if held and not movie:
-            engine.set_episodes_wanted(key, _episodes_of(engine, ref_of(item)), False)
+        download = _download_of(engine, ref_of(item)) if held else None
+        # A copy of what is here is dropped alone: stopping it wants no less of the library.
+        if download is not None and not movie:
+            episodes = frozenset(download.episodes)
+            missing = frozenset(
+                s.episode for s in engine.episodes(key) if not s.has_file and s.episode in episodes
+            )
+            engine.set_episodes_wanted(key, missing, False)
+            if missing != episodes:
+                _drop_copies(engine, [download])
+        elif download is not None and download.replaces_existing and download.asked:
+            _drop_copies(engine, [download])
         else:
             engine.set_wanted(key, False, None if whole else frozenset(chosen))
     except EngineError as exc:
@@ -492,15 +501,15 @@ def _cancel_kept(
     return {"kind": kind_of(item), "removed": removed}
 
 
-def _episodes_of(engine: Engine, ref: str) -> frozenset[EpisodeRef]:
-    """The episodes of the download *ref*; raises gone when it is no longer in the queue."""
+def _download_of(engine: Engine, ref: str) -> QueueItem:
+    """The download *ref*; raises gone when it is no longer in the queue."""
     try:
         queued = engine.queue()
     except EngineError as exc:
         raise _engine_error(exc) from exc
     for found in queued:
         if found.ref == ref:
-            return frozenset(found.episodes)
+            return found
     raise JobError("gone", "It’s no longer in the queue.")
 
 
@@ -625,36 +634,50 @@ def _check_offered(row: Row, press: Press) -> None:
 
 def _check_importing(downloads: Sequence[QueueItem], searches: Sequence[QueueItem]) -> None:
     """Refuse to stop what is all being imported."""
-    if downloads and not searches and all(d.status is QueueStatus.IMPORTING for d in downloads):
+    if downloads and not searches and not any(d.stoppable for d in downloads):
         raise JobError("importing", "It’s being imported and can no longer be stopped.")
 
 
 def stop_row(conn: sqlite3.Connection, row: Row, seasons: Collection[int] = ()) -> None:
-    """Stop, as pressed on *row*: see stop_title."""
+    """Stop, as pressed on *row*: see stop_title. A show's *seasons* must be named, so that
+    nothing is stopped that was listed only after the page was drawn."""
     _check_importing(row.downloads, row.searches)
     _check_offered(row, "stop")
+    of_a_show = row.media is not None and row.media.kind == "tv"
+    if of_a_show and not seasons and not _looks_again(row):
+        raise JobError("changed", _CHANGED)
     stop_title(conn, row, seasons)
 
 
-def stop_title(conn: sqlite3.Connection, row: Row, seasons: Collection[int] = ()) -> None:
+def _looks_again(row: Row) -> bool:
+    """Whether *row* is nothing but a search for another copy: the queue lists nothing of it."""
+    return all(p.another and p.download is None for p in row.parts)
+
+
+def stop_title(
+    conn: sqlite3.Connection, row: Row, seasons: Collection[int] = (), *, copies: bool = True
+) -> None:
     """Stop the engine fetching what *row* lists and is not here yet, of *seasons* alone where
     any are given, so that later episodes still come. A film stops being wanted, as does a show
-    none of which is here when all it lists is picked. A search for another copy is ended. The
-    library's files stay."""
+    none of which is here when all it lists is picked. A search for another copy is ended. A
+    copy on its way to take the place of one that is here is dropped alone, and not at all
+    without *copies*. The library's files stay."""
     key = row.media
     if key is None:
         raise JobError("changed", _CHANGED)
     engine = _engine()
-    # A row of nothing but a search for another copy: the queue lists nothing of it.
-    looking_again = all(p.another and p.download is None for p in row.parts)
+    looking_again = _looks_again(row)
     try:
-        if key.kind == "movie":
-            engine.set_wanted(key, False)
-            stopped: Sequence[QueueItem] = row.downloads
-        elif looking_again:
-            stopped = ()
+        if looking_again:
+            stopped: Sequence[QueueItem] = ()
+        elif key.kind == "tv":
+            stopped = _stop_show(engine, key, row, frozenset(seasons), copies=copies)
+        elif row.downloads and all(d.replaces_existing and d.asked for d in row.downloads):
+            stopped = row.downloads if copies else ()
+            _drop_copies(engine, stopped)
         else:
-            stopped = _stop_show(engine, key, row, frozenset(seasons))
+            engine.set_wanted(key, False)
+            stopped = row.downloads
     except EngineError as exc:
         raise _engine_error(exc) from exc
     except ValueError as exc:
@@ -672,12 +695,20 @@ def stop_title(conn: sqlite3.Connection, row: Row, seasons: Collection[int] = ()
     from mediaman.domain.media_actions import swap as swaps
 
     for download in stopped:
-        if download.status is not QueueStatus.IMPORTING:
+        if download.stoppable:
             swaps.stopped_by_a_person(conn, download.ref)
 
 
+def _drop_copies(engine: Engine, downloads: Sequence[QueueItem]) -> None:
+    """Drop these downloads, whose release is not to be taken again, leaving what they are for
+    as wanted as it was."""
+    for download in downloads:
+        if download.stoppable:
+            engine.retry(download.ref, fetch_next=False)
+
+
 def _stop_show(
-    engine: Engine, key: TitleKey, row: Row, seasons: frozenset[int]
+    engine: Engine, key: TitleKey, row: Row, seasons: frozenset[int], *, copies: bool
 ) -> Sequence[QueueItem]:
     """stop_title of a show; returns the downloads it stops."""
     items = (*row.downloads, *row.searches)
@@ -688,18 +719,25 @@ def _stop_show(
     if picked == listed and not engine.files_of(key):
         engine.set_wanted(key, False)
         return row.downloads
+    missing = frozenset(
+        state.episode
+        for number in picked
+        for state in engine.episodes(key, number)
+        if not state.has_file
+    )
     if items:
-        episodes = frozenset(e for i in items for e in i.episodes if e.season in picked)
+        of_picked = frozenset(e for i in items for e in i.episodes if e.season in picked)
     else:  # not out yet: the queue lists nothing of it
-        episodes = frozenset(
-            state.episode
-            for number in picked
-            for state in engine.episodes(key, number)
-            if not state.has_file
-        )
-    downloads = [d for d in row.downloads if set(d.episodes) <= episodes]
-    _check_importing(downloads, [s for s in row.searches if set(s.episodes) & episodes])
-    engine.set_episodes_wanted(key, episodes, False)
+        of_picked = missing
+    downloads = [d for d in row.downloads if set(d.episodes) <= of_picked]
+    # One that brings an episode that is here is a copy: that episode stays wanted.
+    replacing = [d for d in downloads if not set(d.episodes) <= missing]
+    if not copies:
+        downloads = [d for d in downloads if d not in replacing]
+        replacing = []
+    _check_importing(downloads, [s for s in row.searches if set(s.episodes) & of_picked])
+    engine.set_episodes_wanted(key, of_picked & missing, False)
+    _drop_copies(engine, replacing)
     return downloads
 
 
@@ -806,35 +844,85 @@ def remove_row(row: Row) -> None:
     finally:
         forget_built()
     if not all(gone):
-        raise JobError("failed", "Its folder couldn’t be removed yet. It’s tried again by itself.")
+        raise JobError(
+            "failed",
+            "Its folder is still there. It’s tried again by itself: if it stays, delete it by hand.",
+        )
 
 
 def cancel_request(conn: sqlite3.Connection, row: Row, user: str) -> None:
     """Take back *user*'s own request of *row*'s title, stopping the title only where that
     request is what started it and nobody else waits for it. A title they did not ask for is
     answered as one that is not there."""
+    # Imported here: what that module reads imports this one.
+    from mediaman.web.repository.asked import list_keys
+
     key = row.media
     if (
         key is None
         or row.item["group"] == "back"
-        or user not in requested.askers(conn).get((key.kind, key.tmdb_id), [])
+        or (
+            user not in requested.askers(conn).get((key.kind, key.tmdb_id), [])
+            and row.item["key"] not in list_keys(conn, user, {row.item["key"]})
+        )
     ):
         raise JobError("gone", _NOT_LISTED)
-    if row.item["state"] in ("almost_ready", "ready"):
+    if row.item["state"] == "ready":
         raise JobError("changed", "It’s already here.")
+    if row.item["state"] == "almost_ready":
+        raise JobError("changed", "It’s almost ready, so it can no longer be cancelled.")
     engine = _engine()
     try:
         title = engine.title_for(key.kind, tmdb_id=key.tmdb_id)
+        found = engine.states([key]).get(key)
         # Stopping a title drops what is kept of it for a video nobody could place.
         holds_video = any(k.key == key for k in engine.kept_downloads())
     except EngineError as exc:
         raise _engine_error(exc) from exc
     tvdb_id = title.tvdb_id if title else None
-    stop = requested.forget(conn, user, key.kind, key.tmdb_id, tvdb_id, now_utc())
-    if stop and not holds_video:
+    # Specials are no part of a show asked for whole.
+    every = frozenset(s.number for s in found.seasons if s.number) if found else frozenset()
+    started = requested.forget(conn, user, key.kind, key.tmdb_id, tvdb_id, now_utc(), every)
+    if started != frozenset() and not holds_video:
         try:
-            stop_title(conn, row)
+            _stop_started(conn, row, started)
         except JobError as exc:
             # The request is gone, and the answer is the same: only an admin is told.
             logger.warning("downloads.cancelled_request_not_stopped key=%s: %s", key, exc.message)
     forget_built()
+
+
+def _stop_started(conn: sqlite3.Connection, row: Row, seasons: frozenset[int] | None) -> None:
+    """Stop what a request alone switched on: these *seasons* of *row*'s show, with TO_COME
+    for the following of it, or the whole film when None. A copy to take the place of one that
+    is here is never part of it, nor is a film such a copy is of."""
+    key = row.media
+    assert key is not None  # a row with no title has no request
+    copies = [d for d in row.downloads if d.replaces_existing]
+    if key.kind == "movie":
+        if not (_looks_again(row) or copies):
+            stop_title(conn, row, copies=False)
+        return
+    assert seasons is not None  # only a film is stopped whole
+    engine = _engine()
+    try:
+        found = engine.states([key]).get(key)
+        have = {s.number for s in found.seasons} if found else set()
+        # Switching a season off would drop a copy of it too, or end the search for one: there
+        # only what is missing goes.
+        copied = seasons & (
+            have if _looks_again(row) else {e.season for d in copies for e in d.episodes}
+        )
+        if off := frozenset((seasons & have) - copied):
+            engine.set_wanted(key, False, off)
+        missing = frozenset(
+            state.episode
+            for number in copied
+            for state in engine.episodes(key, number)
+            if not state.has_file
+        )
+        engine.set_episodes_wanted(key, missing, False)
+        if requested.TO_COME in seasons:
+            engine.unfollow(key)
+    except EngineError as exc:
+        raise _engine_error(exc) from exc
