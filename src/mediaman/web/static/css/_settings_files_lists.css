@@ -1,60 +1,5 @@
-/* Quality & Files: the lists. Episodes to check, turned down and finished downloads. */
+/* Quality & Files: finished downloads. */
 
-/* episodes to check */
-.setg-pg .setg-card.stxl-show { padding: 0 16px; content-visibility: auto; contain-intrinsic-size: auto 90px; }
-.setg-pg [data-shows] > .setg-card + .setg-card { margin-top: 14px; }
-.stxl-poster { flex: none; display: grid; place-items: center; width: 40px; height: 60px; border-radius: 6px; font: 700 1rem/1 var(--font-display); color: rgb(255 255 255 / .8); background: linear-gradient(160deg, var(--tint), color-mix(in srgb, var(--tint) 45%, #000)); }
-.stxl-show__hd { display: flex; align-items: center; gap: 14px; width: 100%; padding: 14px 0; text-align: left; border-radius: 0; }
-.stxl-show__t { flex: 1; min-width: 0; }
-.stxl-show__t b { display: block; font-size: calc(16rem / 17); font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
-.stxl-show__t small { display: block; margin-top: 3px; font-size: calc(13rem / 17); line-height: 1.4; color: var(--t3); text-wrap: pretty; }
-.stxl-show__hd > .ico { flex: none; font-size: 11px; color: var(--t3); transition: transform var(--dur) var(--ease-out); }
-.stxl-show__hd[aria-expanded="true"] > .ico { transform: rotate(180deg); }
-.stxl-show [data-body] > .setg-fold-inner > :first-child:not(.setg-fold) { border-top: 1px solid var(--hair); }
-.stxl-facts { padding: 12px 0; font-size: calc(13.5rem / 17); line-height: 1.45; color: var(--t2); text-wrap: pretty; }
-.stxl-eps { margin: 0; padding: 0; list-style: none; }
-.stxl-ep { display: grid; grid-template-columns: minmax(0, 1fr) min(calc(330rem / 17), 70%); align-items: center; column-gap: 20px; padding: 10px 0; border-top: 1px solid var(--hair); }
-.stxl-ep__n { font-size: calc(15rem / 17); line-height: 1.35; overflow-wrap: anywhere; }
-.stxl-ep--all .stxl-ep__n { font-size: calc(13.5rem / 17); font-weight: 600; color: var(--t2); }
-.stxl-ep__f { margin-left: 8px; font-size: calc(12.5rem / 17); color: var(--t3); white-space: nowrap; }
-.stxl-ep__why { display: block; margin-top: 2px; font-size: calc(12.5rem / 17); line-height: 1.4; color: var(--t3); }
-.stxl-err { padding: 8px 0 10px; font-size: calc(13rem / 17); line-height: 1.4; color: var(--danger-text); overflow-wrap: anywhere; }
-.stxl-ep > .stxl-err { grid-column: 1 / -1; padding: 6px 0 0; text-align: right; }
-.stxl-ep > .setg-fold { grid-column: 1 / -1; justify-self: end; width: min(calc(330rem / 17), 100%); }
-.setg-pg .stxl-ep .aio-seg-b { font-variant-numeric: tabular-nums; }
-.stxl-own { display: flex; justify-content: flex-end; gap: 16px; padding-top: 10px; }
-.stxl-own label { display: flex; align-items: center; gap: 8px; font-size: calc(13rem / 17); color: var(--t2); }
-.setg-pg .stxl-own .inp { width: 64px; min-height: 40px; text-align: center; font-size: calc(15rem / 17); }
-.stxl-ft { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 12px 0 14px; border-top: 1px solid var(--hair); }
-.stxl-ft .btn { min-width: 92px; }
-.stxl-ft > .stxl-err { flex-basis: 100%; padding: 0; text-align: right; }
-.setg-pg .stxl-ft > .setg-row-sub { flex-basis: 100%; max-width: none; text-align: right; }
-.stxl-all { display: flex; justify-content: center; margin-top: 20px; }
-.setg-pg .tv-empty.stxl-done { display: grid; justify-items: center; gap: 2px; padding-block: 40px; }
-.stxl-done > .ico { margin-bottom: 10px; font-size: 32px; color: var(--success); }
-
-/* files that may be another title's; a line takes the focus once the one before it is answered */
-.stxl-file:focus { outline: 0; }
-.stxl-file:focus-visible { margin-inline: -10px; padding-inline: 10px; border-radius: 12px; outline: 2px solid var(--g-focus); outline-offset: -3px; }
-/* Opened at the titles, their heading stands clear of the view's faded top edge. */
-[data-others] > h3 { scroll-margin-top: 24px; outline: 0; }
-.setg-pg .stxf-foot.stxl-files__sub { margin: 0 0 10px; }
-.setg-pg .setg-card.stxl-files { padding: 0 16px; }
-.stxl-file:first-child { border-top: 0; }
-.stxl-file .stxl-ep__why { text-wrap: pretty; }
-.stxl-file__acts { display: flex; justify-content: flex-end; gap: 8px; }
-.stxl-file__acts .btn { min-width: 92px; }
-
-/* turned down: hundreds of rows, laid out as they come into view */
-.setg-pg .stxl-day { margin-top: 4px; }
-.setg-pg .stxl-group + .stxl-day { margin-top: 22px; }
-.setg-pg .stxl-td { min-height: 60px; padding-block: 12px; content-visibility: auto; contain-intrinsic-size: auto 84px; }
-.setg-pg .stxl-td + .stxl-td::before { left: 66px; }
-.stxl-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.stxl-y { color: var(--t3); }
-.stxl-why { color: var(--t2); }
-
-/* finished downloads */
 .stxl-map dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 14px; font-size: calc(14rem / 17); line-height: 1.4; }
 .stxl-map dt { color: var(--t3); }
 .stxl-map dd { overflow-wrap: anywhere; }
@@ -62,77 +7,18 @@
 .stxl-bad, .stxl-unread { margin-top: 8px; font-size: calc(13rem / 17); line-height: 1.4; color: var(--danger-text); }
 .stxl-unread { color: var(--g-warning-text); }
 .setg-pg .btn.stxl-del { margin-right: -10px; background: none; color: var(--t3); }
+.stxl-err { padding: 8px 0 10px; font-size: calc(13rem / 17); line-height: 1.4; color: var(--danger-text); overflow-wrap: anywhere; }
 .stxl-mapf__a { display: flex; justify-content: flex-end; margin-top: 14px; }
 .stxl-mapf .stxl-err { padding-bottom: 0; }
 .setg-pg .stxl-mapf .inp { min-height: 40px; }
 .stxl-act { margin-top: 14px; }
 
-/* A show whose files are partly another's: the one question, and the moves. */
-.setg-pg .setg-card.stxl-mix { padding: 0 16px; }
-.stxl-mix:focus-visible { outline-offset: -3px; }
-[data-mixed]:not(:empty) + [data-filelist]:not(:empty) { margin-top: 22px; }
-.stxl-count { margin: 0; padding: 0; list-style: none; }
-.stxl-count li { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; padding: 8px 0; border-top: 1px solid var(--hair); font-size: calc(15rem / 17); line-height: 1.35; }
-.stxl-count span { min-width: 0; overflow-wrap: anywhere; }
-.stxl-count small { display: block; font-size: calc(12.5rem / 17); color: var(--t3); }
-.stxl-count b { flex: none; font-size: calc(14rem / 17); font-weight: 600; font-variant-numeric: tabular-nums; }
-.setg-pg .setg-row.stxl-ans { gap: 8px 20px; padding: 12px 0; }
-.setg-pg .stxl-ans > .stxl-err { flex: 1 1 100%; padding: 4px 0 0; }
-.stxl-untold .stxl-err { flex-basis: 100%; padding: 0; }
-.setg-pg .stxl-ans .setg-row-sub { max-width: 72ch; text-wrap: pretty; }
-.stxl-ans .btn { min-width: 156px; }
-.stxl-untold { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 10px 0; border-top: 1px solid var(--hair); }
-.stxl-untold p { flex: 1 1 220px; font-size: calc(13rem / 17); line-height: 1.4; color: var(--t3); text-wrap: pretty; }
-.stxl-untold div { display: flex; gap: 8px; }
-.stxl-mix__seasons { border-top: 1px solid var(--hair); }
-.stxl-seasons, .stxl-which, .stxl-left ul { margin: 0; padding: 0; list-style: none; }
-.stxl-seasons li + li { border-top: 1px solid var(--hair); }
-.stxl-more { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 44px; padding: 10px 0; text-align: left; font-size: calc(13.5rem / 17); line-height: 1.4; color: var(--t2); border-radius: 0; overflow-wrap: anywhere; }
-.stxl-more > .ico { flex: none; font-size: 11px; color: var(--t3); transition: transform var(--dur) var(--ease-out); }
-.stxl-more[aria-expanded="true"] > .ico { transform: rotate(180deg); }
-.stxl-season { padding: 0 0 12px; font-size: calc(13rem / 17); line-height: 1.45; }
-.stxl-season dl { display: grid; grid-template-columns: fit-content(60%) minmax(0, 1fr); gap: 2px 16px; }
-.stxl-season dt { color: var(--t3); overflow-wrap: anywhere; }
-.stxl-season dd { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
-.stxl-season p { margin-top: 8px; color: var(--t3); text-wrap: pretty; }
-.stxl-mix__now { padding: 0 0 12px; font-size: calc(13rem / 17); line-height: 1.45; color: var(--t2); font-variant-numeric: tabular-nums; }
-.stxl-mix__now .stxl-unread { margin-top: 6px; }
-.stxl-left { padding: 10px 0; border-top: 1px solid var(--hair); font-size: calc(13.5rem / 17); line-height: 1.45; color: var(--t2); }
-.stxl-left b { font-weight: 600; color: var(--t1); }
-.stxl-left p { text-wrap: pretty; }
-.stxl-left li { margin-top: 6px; overflow-wrap: anywhere; }
-.stxl-left small { display: block; font-size: calc(12.5rem / 17); color: var(--t3); font-variant-numeric: tabular-nums; }
-.stxl-left .stxl-which li { margin-top: 2px; font-size: calc(13rem / 17); color: var(--t3); }
-.stxl-left .stxl-which { margin-top: 6px; }
-
-@media (min-width: 700px) {
-  /* A file's words take what its buttons leave: one Keep holds no half of the row. */
-  .stxl-file { grid-template-columns: minmax(0, 1fr) auto; }
-}
 @media (hover: hover) {
-  .stxl-more:hover, .stxl-more:hover > .ico { color: var(--t1); }
-  .stxl-show__hd:hover > .ico { color: var(--t1); }
   .setg-pg .btn.stxl-del:hover { color: var(--t1); background: var(--s3); }
 }
 @media (max-width: 699.98px), (pointer: coarse) {
-  /* Its words go on a second line, and it grows, where a person has them drawn larger. */
-  .setg-pg .stxl-show .aio-seg.stx-seg { height: auto; min-height: 46px; }
-  .setg-pg .stxl-show .aio-seg.stx-seg .aio-seg-b { padding-block: 6px; line-height: 1.15; white-space: normal; overflow-wrap: anywhere; }
-  .setg-pg .stxl-own .inp, .setg-pg .stxl-mapf .inp { min-height: 44px; font-size: max(16px, calc(16rem / 17)); }
-  .setg-pg .stxl-file__acts .btn, .setg-pg .stxl-mix .btn { min-height: 44px; }
+  .setg-pg .stxl-mapf .inp { min-height: 44px; font-size: max(16px, calc(16rem / 17)); }
 }
 @media (max-width: 699.98px) {
-  .stxl-ep { grid-template-columns: minmax(0, 1fr); row-gap: 8px; padding: 12px 0; }
-  .stxl-ep > .setg-fold { width: auto; justify-self: stretch; }
-  .stxl-own { justify-content: flex-start; }
-  .stxl-ep > .stxl-err { text-align: left; }
-  .stxl-ft .btn { flex: 1; }
-  .setg-pg .stxl-ft > .setg-row-sub { text-align: left; }
-  .stxl-all .btn, .stxl-mapf__a .btn { width: 100%; }
-  .setg-pg .setg-row.stxl-ans { flex-direction: column; align-items: stretch; }
-  .setg-pg .setg-row.stxl-ans > * { flex: none; }
-  .stxl-ans .btn { width: 100%; }
-  /* A long label takes a line of its own, not the next button's room. */
-  .stxl-mix .stxl-ft .btn { flex: 1 1 auto; }
-  .stxl-untold div, .stxl-untold .btn { flex: 1; }
+  .stxl-mapf__a .btn { width: 100%; }
 }

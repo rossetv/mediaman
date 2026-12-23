@@ -3,8 +3,8 @@
  * views, bar and parts in settings/views.js. All of it is MM.settings.files (F below).
  *
  * A view registers under a name, and its address picks it (v.arg is the id):
- *   home `settings/files`, library `…/library-<id>` (also under `…/turned`), rules `…/rules-<id>`,
- *   new, doubts, turned, paths.
+ *   home `settings/files`, library `…/library-<id>`, rules `…/rules-<id>`,
+ *   new, paths.
  *
  *   F.register(name, {
  *     title(v),                 its heading and the bar's title, from v.arg alone
@@ -198,15 +198,12 @@
     if (!sub || !F.data) return;
     var lost = F.data.roots.filter(function (r) { return r.exists === false && r.libraries.length; })[0];
     var empty = F.data.roots.filter(function (r) { return r.asks && r.libraries.length; })[0];
-    var doubts = F.data.doubts.episodes;
-    var files = F.data.doubts.files_to_check;
     var unset = !F.saved.libraries.length && F.plex && F.plex.libraries.length;
     sub.textContent = lost ? lost.path + ' can’t be found'
       : empty ? (empty.unmarked ? 'Can’t write to ' + empty.path : empty.path + ' is empty')
-      : doubts || files ? [doubts && plural(doubts, 'episode'), files && plural(files, 'title')].filter(Boolean).join(' and ') + ' to check'
-        : unset ? 'Not set up yet' : 'How good, and where it goes';
+      : unset ? 'Not set up yet' : 'How good, and where it goes';
     sub.classList.toggle('is-bad', !!lost);
-    sub.classList.toggle('is-warn', !lost && !!(empty || doubts || files));
+    sub.classList.toggle('is-warn', !lost && !!empty);
   }
 
   /* ── The save bar ── */
