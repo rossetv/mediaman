@@ -61,6 +61,26 @@ def _patched(route: Any) -> None:
     route.fulfill(response=answer, json=said)
 
 
+def _drawn(page: Any) -> None:
+    """Waits for three frames, as a description is measured in the frames after its width changes.
+    Headless WebKit on Linux draws hardly any unless a picture is asked for."""
+    page.evaluate(
+        "() => { window.frames3 = 0; const tick = () => { if (++window.frames3 < 3) "
+        "requestAnimationFrame(tick); }; requestAnimationFrame(tick); }"
+    )
+    for _ in range(30):
+        if page.evaluate("() => window.frames3") == 3:
+            return
+        page.screenshot()
+    raise AssertionError("no frames drawn")
+
+
+def _sized(page: Any, width: int, height: int) -> None:
+    page.set_viewport_size({"width": width, "height": height})
+    page.wait_for_timeout(700)
+    _drawn(page)
+
+
 @pytest.fixture
 def page(browser: Any, watch_app: WatchApp) -> Iterator[Any]:
     context = capture.new_context(
@@ -79,14 +99,14 @@ def page(browser: Any, watch_app: WatchApp) -> Iterator[Any]:
     page.goto(f"{watch_app.url}/show/little-hours-3015")
     page.wait_for_selector(".sl__s.is-open .watch-eprow .ep-more")
     page.wait_for_timeout(700)
+    _drawn(page)
     yield page
     capture.close(page)
 
 
 def test_more_never_stands_over_an_episodes_text(page: Any) -> None:
     for width in _WIDTHS:
-        page.set_viewport_size({"width": width, "height": 900})
-        page.wait_for_timeout(400)
+        _sized(page, width, 900)
         assert page.evaluate(_OFFERED) == [True, False], width
         assert page.evaluate(_OVERLAPS) == [], f"folded at {width}"
         more = page.locator(".sl__s.is-open .watch-eprow .ttl-more").first
@@ -99,22 +119,16 @@ def test_more_never_stands_over_an_episodes_text(page: Any) -> None:
 
 @pytest.mark.parametrize("width", [1280, 844, 390, 340])
 def test_more_stands_under_its_own_text(page: Any, width: int) -> None:
-    page.set_viewport_size({"width": width, "height": 800})
-    page.wait_for_timeout(400)
+    _sized(page, width, 800)
     aside = page.evaluate(_ASIDE)
 
     assert aside and set(aside) == {0}
 
 
-def _turn(page: Any, width: int, height: int) -> None:
-    page.set_viewport_size({"width": width, "height": height})
-    page.wait_for_timeout(700)
-
-
 def test_a_turned_phone_offers_more_for_what_is_now_cut_off(page: Any) -> None:
     offered = [page.evaluate(_MIDDLING_OFFERED)]
     for size in ((844, 390), (390, 844)):
-        _turn(page, *size)
+        _sized(page, *size)
         offered.append(page.evaluate(_MIDDLING_OFFERED))
 
     assert offered == [True, False, True]
@@ -123,7 +137,7 @@ def test_a_turned_phone_offers_more_for_what_is_now_cut_off(page: Any) -> None:
 def test_an_opened_description_stays_whole_through_a_turn(page: Any) -> None:
     page.locator(".sl__s.is-open .watch-eprow .ttl-more").first.click()
     page.wait_for_timeout(700)
-    _turn(page, 360, 844)
+    _sized(page, 360, 844)
     hidden = page.eval_on_selector(
         ".sl__s.is-open .watch-ep__about", "(t) => t.scrollHeight - t.clientHeight"
     )
