@@ -220,8 +220,8 @@ def write_poster_cache(
     temp_path: str | None = None
     try:
         with tempfile.NamedTemporaryFile(dir=cache_dir, delete=False, suffix=".tmp") as temp_file:
-            temp_file.write(content)
             temp_path = temp_file.name
+            temp_file.write(content)
         os.replace(temp_path, cached_path)
         temp_path = None  # Success — replace consumed the temp.
         # Persist the served mime so subsequent cache hits return the
@@ -281,8 +281,8 @@ def write_sidecar_mime(cache_path: Path, mime: str) -> None:
         with tempfile.NamedTemporaryFile(
             dir=cache_path.parent, delete=False, suffix=".mime.tmp"
         ) as temp_file:
-            temp_file.write(safe.encode("ascii"))
             temp_path = temp_file.name
+            temp_file.write(safe.encode("ascii"))
         os.replace(temp_path, sidecar)
     except OSError:
         logger.debug("Sidecar mime write failed for %s", cache_path, exc_info=True)

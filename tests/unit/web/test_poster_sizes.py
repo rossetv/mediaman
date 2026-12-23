@@ -9,6 +9,7 @@ import hashlib
 import os
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -334,6 +335,24 @@ def test_an_empty_answer_from_plex_is_neither_served_nor_kept(client, plex, tmp_
 
     assert _get(client).status_code == 503
     assert not _cache_file(tmp_path, "12345:w600").exists()
+
+
+@pytest.mark.parametrize("suffix", [".tmp", ".mime.tmp"], ids=["picture", "sidecar"])
+def test_a_write_that_fails_on_a_full_disk_leaves_no_temp_file(
+    client, plex, tmp_path, monkeypatch, suffix
+):
+    real = tempfile.NamedTemporaryFile
+
+    def full(*args, **kwargs):
+        made = real(*args, **kwargs)
+        if kwargs.get("suffix") == suffix:
+            made.write = MagicMock(side_effect=OSError(errno.ENOSPC, "No space left"))
+        return made
+
+    monkeypatch.setattr(tempfile, "NamedTemporaryFile", full)
+
+    assert _get(client).status_code == 200
+    assert not list((tmp_path / "poster_cache").glob("*.tmp"))
 
 
 _NOT_RESIZED = [
