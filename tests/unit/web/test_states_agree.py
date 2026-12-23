@@ -29,7 +29,7 @@ from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes import downloads_act, tv_app
 from mediaman.web.routes.download.status._engine import engine_status
 from mediaman.web.routes.downloads import router as downloads_router
-from mediaman.web.routes.watch import asked_api, catalog_api, manage_api, title_now
+from mediaman.web.routes.watch import asked_api, catalog_api, library_row_api, manage_api, title_now
 from tests.helpers.factories import insert_admin_user, insert_download_notification
 from tests.helpers.node_batch import run_node
 from tests.unit.web.test_tv_app_routes import (  # noqa: F401 - fixtures
@@ -248,7 +248,7 @@ def pages(app_factory, conn, home, amy):
     insert_admin_user(conn, username="alex", role="admin")
     web = app_factory(
         catalog_api.router, title_now.router, asked_api.router, downloads_router,
-        downloads_act.router, manage_api.router, conn=conn,
+        downloads_act.router, manage_api.router, library_row_api.router, conn=conn,
     )  # fmt: skip
 
     def client(name: str) -> TestClient:
@@ -365,6 +365,36 @@ def test_a_card_says_the_words_of_its_title_s_page(conn, fake, pages, state, key
         assert told == [card_words.as_told(says, admin=admin) for admin in (True, False)]
         on_tv = [tv_app._says(n)((f"tmdb-{key.kind}-{key.tmdb_id}",)) for n in ("alex", "amy")]
         assert on_tv == told
+
+
+@pytest.mark.parametrize("key", [FILM, SHOW], ids=["film", "show"])
+@pytest.mark.parametrize("go", [_searching, _asked_again], ids=["asked", "asked-again"])
+@pytest.mark.parametrize(
+    ("searches", "outcome", "said"),
+    [(0, "", "Not looked for yet"), (1, "", "Not found yet"), (1, "grabbed", "Last copy failed")],
+    ids=["never-searched", "found-nothing", "copy-failed"],
+)
+def test_a_card_of_a_search_that_only_waits_says_what_its_title_s_page_says(
+    conn, fake, pages, monkeypatch, searches, outcome, said, go, key
+):
+    # Until setup is finished every page says that nothing is looked for yet.
+    for module in (card_words, title_now):
+        monkeypatch.setattr(module, "setup_note", lambda *_a, **_k: None)
+    go(World(conn, fake, key))
+    fake.searched(key, 1 if key.kind == "tv" else None, times=searches, outcome=outcome)
+    conn.commit()
+    d = pages("amy").get(f"/api/watch/title/tmdb-{key.kind}-{key.tmdb_id}").json()
+    harness = Path(__file__).parent / "js" / "title_words_harness.js"
+    ran = run_node(harness, json.dumps([["stand", d, d["now"], False]]))
+    assert ran.returncode == 0, ran.stderr
+    button = json.loads(ran.stdout)[0]["text"]
+
+    says = catalog.download_view().says(key.kind, key.tmdb_id)
+
+    assert says is not None and says["text"] == button
+    assert button == said
+    for card in pages("amy").get("/api/watch/library/library/row?type=evicted").json()["items"]:
+        assert card["download_state"] == "queued"
 
 
 @pytest.mark.parametrize("press", ["stop", "resume", "look", "switch-off", "switch-on"])
