@@ -243,6 +243,25 @@ def test_a_pack_of_several_seasons_is_left_when_one_of_them_is_partly_here(home)
     assert home.client.sent == []
 
 
+def test_one_loose_episode_does_not_shut_out_a_pack_of_several_seasons(home):
+    show = _two_seasons(home)
+    home.indexer(post(SEASONS, gb=16), post(_single(1)))
+
+    home.press(Unit("tv", show, 1))
+    home.press(Unit("tv", show, 2))
+
+    assert home.client.sent == [SEASONS]
+
+
+def test_single_episodes_that_make_the_whole_season_go_before_several_seasons(home):
+    show = _two_seasons(home)
+    home.indexer(post(SEASONS, gb=16), post(_single(1)), post(_single(2)))
+
+    home.press(Unit("tv", show, 1))
+
+    assert sorted(home.client.sent) == [_single(1), _single(2)]
+
+
 def test_a_pack_of_one_season_goes_before_one_of_several(home):
     show = _two_seasons(home)
     home.indexer(post(SEASONS.replace("1080p", "Bluray-1080p"), gb=16), post(PACK, gb=8))

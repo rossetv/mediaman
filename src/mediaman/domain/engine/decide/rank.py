@@ -104,18 +104,26 @@ def best_set(ranked: Iterable[Candidate], ctx: TitleContext) -> list[Candidate]:
     What brings an episode with no file is taken first, so that a better copy of one that is
     there does not shut out the only release of one that is missing. One that may be another
     show's brings what is left of it where a surer one is taken for a part. A pack that fills
-    gaps and one of several seasons take only what all others leave.
+    gaps takes only what all others leave, and so does one of several seasons, but where the
+    others do not make up what it brings of the season searched: then it goes first.
     """
     ordered = list(ranked)
     if ctx.unit.kind == "movie":
         return ordered[:1]
-    first: list[Candidate] = []
+    several = [bool(c.parsed.series and c.parsed.series.is_multi_season) for c in ordered]
+    offered = {
+        e for c, many in zip(ordered, several, strict=True) if not many for e in c.episode_ids
+    }
+    searched = {e.id for e in ctx.episodes if ctx.unit.season in (None, e.season)}
+    ahead: list[Candidate] = []
+    others: list[Candidate] = []
     last: list[Candidate] = []
-    for c in ordered:
-        series = c.parsed.series
-        behind_all = fills_gaps(c, ctx) or (series is not None and series.is_multi_season)
-        (last if behind_all else first).append(c)
-    ordered = first
+    for c, many in zip(ordered, several, strict=True):
+        if many and searched.intersection(c.episode_ids) - offered:
+            ahead.append(c)
+        else:
+            (last if many or fills_gaps(c, ctx) else others).append(c)
+    ordered = ahead + others
     taken: list[Candidate] = []
     covered: set[int] = set()
     missing = ctx.wanted - ctx.standings.keys()
