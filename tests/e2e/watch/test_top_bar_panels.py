@@ -351,6 +351,7 @@ def test_top_bar_downloads_sheet_shut_with_reduced_motion_is_gone_at_once_and_le
         if way == "close":
             page.click(".dlp__x")
         elif way == "dim":
+            page.wait_for_timeout(450)  # a person's next press
             page.touchscreen.tap(195, panel["top"] / 2)
         else:
             page.keyboard.press("Escape")
@@ -423,6 +424,7 @@ def _shut_sheet(page: Any, sheet: str, way: str) -> None:
     if way == "close":
         page.click(close)
     elif way == "outside":
+        page.wait_for_timeout(450)  # a person's next press
         page.touchscreen.tap(195, page.evaluate(_RECT, panel)["top"] / 2)
     else:
         page.keyboard.press("Escape")
@@ -484,6 +486,7 @@ def test_top_bar_meter_gets_its_words_back_once_a_phone_search_is_left(
         elif way == "escape":
             page.keyboard.press("Escape")
         else:
+            page.wait_for_timeout(450)  # a person's next press
             page.touchscreen.tap(8, 830)
         page.wait_for_selector(".watch-search:not(.is-focus, .is-open, .is-shutting)")
         capture.settle(page)

@@ -30,8 +30,7 @@
   var IDLE_MS = 30000;
   var FRESH_MS = 5000; // a held answer younger than this is not read again while shut
   var FAIL_MAX_MS = 60000;
-  var MOVED_MS = 340;
-  var ASKED_MS = 600; // a double tap on Make room must not answer what it asked
+  var MOVED_MS = 340; // what a change of the list moves has come to a stop
   // While the engine cannot be asked, the answer lists nothing: what was last drawn stays. A viewer
   // is told "unavailable" for any of these.
   var SILENT = { off: true, starting: true, engine: true, unavailable: true };
@@ -153,7 +152,8 @@
     });
   }
 
-  function draw(quiet) {
+  /* *how*: 'mine' where the press only unfolds something (MM.dom.moving). */
+  function draw(quiet, how) {
     if (!isOpen()) return;
     var outage = cut || (data ? data.outage : '');
     var items = D.visible(data ? data.items : []);
@@ -162,15 +162,19 @@
     var down = !outage && items.some(function (i) { return i.state === 'downloading'; });
     var rate = admin && down && data.rate > 0 ? window.MM.dom.rate(data.rate) : '';
     if (parts.rate.textContent !== rate) parts.rate.textContent = rate;
+    var was = list.stands();
+    var still = window.MM.dom.moving(how, parts.body);
     list.draw({
       items: items, admin: admin, outage: outage, stops: data ? data.stops : [], setup: data ? data.setup : '', asOf: readAt,
       loading: !data && !cut, open: state.open, pressed: state.pressed, plans: state.plans, busy: state.busy, errors: state.errors, answered: state.answered, all: all
     }, quiet);
+    if (quiet || calm() || list.stands() === was) still();
+    else window.setTimeout(still, MOVED_MS);
   }
 
   var host = {
     state: state,
-    redraw: function () { draw(); },
+    redraw: function (how) { draw(false, how); },
     /* *key*: the row whose press this answers. It may stand elsewhere now, and where it was on the
        screen it stays there. */
     take: function (answer, key) {
@@ -233,16 +237,21 @@
     return !!r && r.bottom > b.top && r.top < b.bottom;
   }
 
-  function toView(row) { row.scrollIntoView({ block: 'nearest', behavior: calm() ? 'auto' : 'smooth' }); }
+  function toView(row, how) {
+    var still = window.MM.dom.moving(how, parts.body);
+    row.scrollIntoView({ block: 'nearest', behavior: calm() ? 'auto' : 'smooth' });
+    if (calm()) still();
+    else window.setTimeout(still, MOVED_MS);
+  }
 
   function fold(row, key) {
     state.open = state.open === key ? null : key;
     delete state.plans[key];
-    draw();
+    draw(false, 'mine');
     if (state.open !== key) return;
     // Once it has unfolded.
     window.setTimeout(function () {
-      if (row.isConnected) toView(row);
+      if (row.isConnected) toView(row, 'mine');
     }, 240);
   }
 
@@ -250,8 +259,6 @@
     var target = e.target;
     if (target.closest('.dlp__x') || target === parts.veil) { close(true); return; }
     var row = target.closest('.dlp-row');
-    // A row that has just slid under the finger was not the one meant.
-    if (row && Date.now() - (row._moved || 0) < MOVED_MS) { e.preventDefault(); return; }
     var link = target.closest('a');
     if (link) {
       // Followed, the page goes on without the panel; in another tab it stays.
@@ -269,14 +276,11 @@
     var button = target.closest('[data-act]');
     if (!button) return;
     var act = button.getAttribute('data-act');
-    if (act === 'make' || act === 'room-no') {
-      if (Date.now() - (row.querySelector('.dlp-row__help')._askedAt || 0) < ASKED_MS) return;
-    }
     if (act === 'more') {
       var group = button.getAttribute('data-g');
       all[group] = !all[group];
       if (!all[group]) state.pressed = null;
-      draw();
+      draw(false, 'mine');
       if (group === 'back' && all.back) parts.body.scrollTo({ top: parts.body.scrollHeight, behavior: calm() ? 'auto' : 'smooth' });
     } else if (act === 'search') search();
     else if (act === 'reach') reach();
@@ -408,6 +412,7 @@
     void parts.panel.offsetWidth;
     parts.panel.style.transition = '';
     root.classList.add('is-open');
+    window.MM.dom.placed(root);
     draw(true);
     // From the top each time: it keeps its place only while it is read again.
     parts.body.scrollTop = 0;

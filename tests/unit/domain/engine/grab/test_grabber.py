@@ -12,7 +12,7 @@ from typing import NamedTuple
 
 import pytest
 
-from mediaman.domain.engine import failures, state
+from mediaman.domain.engine import config_store, failures, state
 from mediaman.domain.engine.api import (
     EngineUnavailable,
     Evicted,
@@ -264,7 +264,19 @@ def test_a_replacing_grab_is_stored_as_an_upgrade(world):
     assert world.grab_row(ref)["origin"] == "upgrade"
 
 
+def _anime_library(conn) -> None:  # type: ignore[no-untyped-def]
+    root = store.add_root_folder(conn, "anime", "/media/anime", ISO)
+    config_store.set_library_settings(conn, "3", kind="anime", root_folder_id=root)
+
+
+def test_an_animes_download_goes_with_tv_where_no_anime_library_is_set_up(world):
+    anime = world.tv(series_type="anime")
+    world.grabber().grab(Verdict(world.release(anime)), anime, origin="press")
+    assert [a[2] for a in world.client.adds] == ["mm-tv"]
+
+
 def test_movies_and_anime_go_to_their_own_categories(world):
+    _anime_library(world.conn)
     movie = world.movie_ctx()
     anime = world.tv(series_type="anime")
     g = world.grabber()

@@ -167,7 +167,11 @@ function makeDocument() {
     createElement: (t) => new Node(doc, t),
     createElementNS: (ns, t) => new Node(doc, t),
     createTextNode: (t) => { const n = new Node(doc, '#text'); n._text = t; return n; },
-    addEventListener: (t, fn) => { (doc.listeners[t] = doc.listeners[t] || []).push(fn); },
+    captures: new Set(),
+    addEventListener: (t, fn, how) => {
+      (doc.listeners[t] = doc.listeners[t] || []).push(fn);
+      if (how === true || (how && how.capture)) doc.captures.add(fn);
+    },
     removeEventListener: (t, fn) => { doc.listeners[t] = (doc.listeners[t] || []).filter((f) => f !== fn); },
     getElementById: (id) => doc.documentElement.querySelector('#' + id),
     querySelector: (s) => doc.documentElement.querySelector(s),
@@ -210,6 +214,9 @@ function fire(doc, target, type, extra) {
   const path = [];
   for (let a = target; a; a = a.parentNode) path.push(a);
   const heard = (a, capturing) => (a.listeners[type] || []).filter((fn) => !!(a.captures && a.captures.has(fn)) === capturing);
+  const onDoc = doc.listeners[type] || [];
+  const captures = doc.captures || new Set();
+  onDoc.filter((fn) => captures.has(fn)).forEach((fn) => fn(e));
   for (const a of path.slice().reverse()) {
     if (stopped) return;
     e.currentTarget = a;
@@ -220,7 +227,7 @@ function fire(doc, target, type, extra) {
     e.currentTarget = a;
     heard(a, false).forEach((fn) => fn(e));
   }
-  (doc.listeners[type] || []).forEach((fn) => fn(e));
+  (doc.listeners[type] || []).filter((fn) => !captures.has(fn)).forEach((fn) => fn(e));
 }
 
 function click(doc, target, extra) { fire(doc, target, 'click', extra); }

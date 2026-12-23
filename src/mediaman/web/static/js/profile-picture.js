@@ -164,6 +164,7 @@
     function showPane(placing) {
       byId('pic-pick').hidden = placing;
       byId('pic-place').hidden = !placing;
+      MM.dom.placed(byId(placing ? 'pic-place' : 'pic-pick'));
     }
 
     /* Nothing else can be chosen while a picture is sent, as the answer closes the dialog. */

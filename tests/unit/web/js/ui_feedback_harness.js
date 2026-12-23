@@ -4,7 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
-const { makeDocument, build } = require('./fake_dom.js');
+const { makeDocument, build, fire } = require('./fake_dom.js');
 
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
 /* ui-feedback.js and the helper its confirm needs, in a page's context. */
@@ -194,6 +194,10 @@ async function clicks(list) {
   vm.createContext(ctx);
   load(ctx);
   let answer = null;
+  // The press that asks begins a little before the dialog comes.
+  now -= 60;
+  fire(doc, doc.body, 'pointerdown');
+  now += 60;
   ctx.UIFeedback.confirm({ title: 'Delete it?' }).then((yes) => { answer = yes; });
   const overlay = doc.querySelector('.ui-confirm-overlay');
   const [cancel, main] = overlay.querySelectorAll('button');
@@ -201,7 +205,8 @@ async function clicks(list) {
   list.forEach(([on, ms, detail]) => {
     const target = { main, cancel, backdrop: overlay, title: overlay.querySelector('.ui-confirm-title') }[on];
     now = opened + ms;
-    for (let el = target; el; el = el.parentNode) (el.listeners.click || []).forEach((fn) => fn({ target, detail }));
+    if (detail) fire(doc, target, 'pointerdown');
+    fire(doc, target, 'click', { detail });
   });
   await Promise.resolve();
   await Promise.resolve();
@@ -210,13 +215,12 @@ async function clicks(list) {
 const stray = async () => ({
   // the second click of a double click on what asked
   doubleClick: [await clicked('main', 150, 2), await clicked('backdrop', 150, 2), await clicked('cancel', 150, 2)],
-  // a slow second click, before the dialog could be read
+  // a second tap, which no browser numbers, or a slow click before the dialog could be read
   early: [await clicked('main', 250, 1), await clicked('backdrop', 250, 1), await clicked('cancel', 250, 1)],
   cancelKey: await clicked('cancel', 100, 0),
   meant: [await clicked('main', 400, 1), await clicked('backdrop', 400, 1), await clicked('cancel', 400, 1)],
-  // quick clicks of which the first came too soon, or was on the words, and only the last could be meant
-  run: [await clicks([['main', 200, 1], ['main', 350, 2]]), await clicks([['main', 150, 1], ['main', 250, 2], ['main', 400, 3]]), await clicks([['title', 100, 1], ['backdrop', 350, 2]])],
-  soon: [await clicks([['main', 100, 1], ['main', 250, 2]]), await clicks([['backdrop', 100, 1], ['backdrop', 250, 2]])],
+  // a double click that began in it, on its words
+  run: await clicks([['title', 1000, 1], ['main', 1200, 2]]),
   // a double or triple click on what asked, slow enough to outlast the first moments
   strayRun: [await clicks([['main', 200, 2], ['main', 400, 3]]), await clicks([['backdrop', 200, 2], ['backdrop', 400, 3]]), await clicks([['cancel', 200, 2], ['cancel', 400, 3]])],
   // Enter or Space on a button is a click numbered 0

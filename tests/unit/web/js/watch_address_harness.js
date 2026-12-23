@@ -72,6 +72,7 @@ function open(tab, opts = {}) {
   // Too short for its scroll, the page moves at once.
   Object.defineProperty(ctx, 'scrollY', { get: () => (win.scrollY = Math.min(win.scrollY, win.tallest)) });
   ctx.window = ctx;
+  ctx.performance = ctx.performance || performance;
   vm.createContext(ctx);
   ['core/dom.js', 'watch/core.js', 'watch/address.js'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx));
   const address = ctx.MMWatch.address;
