@@ -85,7 +85,7 @@ class NewznabError(Exception):
 
 
 class NewznabCredentialsError(NewznabError):
-    """The indexer refused the api key (Newznab codes 100-199)."""
+    """The indexer refused the api key (Newznab codes 100-199, bar 101 and 102)."""
 
 
 class NewznabIndexerError(NewznabError):
@@ -231,13 +231,20 @@ def failure_code(reason: str) -> IndexerFailure:
         return "silent"
     if status is not None and status >= 500:
         return "silent"
+    if re.search(r"indexer error 10[12]\b", reason):
+        return "fault"
     if (
         status in (401, 403)
         or "credentials refused" in reason
         or re.search(r"indexer error 1\d\d\b", reason)
     ):
         return "key"
-    if status == 429 or "rate limited" in reason or "request limit reached" in reason:
+    if (
+        status == 429
+        or "rate limited" in reason
+        or "request limit reached" in reason
+        or re.search(r"indexer error 50[01]\b", reason)
+    ):
         return "limited"
     if status == 404:
         return "path"
@@ -260,14 +267,25 @@ def plain_failure(reason: str) -> str:
     if "HTTP 0 from" in reason:  # no answer at all has no status
         return "its site did not answer"
     if status is not None and status >= 500:
-        return f"its site is down or not answering (HTTP {status})"
+        return f"its site answers, but has trouble of its own (HTTP {status})"
+    if "indexer error 101" in reason:
+        return "your account there is suspended or has ended; look on its site"
+    if "indexer error 102" in reason:
+        return "your account there isn’t allowed to do this; look on its site"
     if (
         status in (401, 403)
         or "credentials refused" in reason
         or re.search(r"indexer error 1\d\d\b", reason)
     ):
         return "it refused the API key"
-    if status == 429 or "rate limited" in reason or "request limit reached" in reason:
+    if "indexer error 501" in reason:
+        return "its download limit is used up"
+    if (
+        status == 429
+        or "rate limited" in reason
+        or "request limit reached" in reason
+        or "indexer error 500" in reason
+    ):
         return "its request limit is used up"
     if status == 404:
         return "nothing is at its address (HTTP 404)"
@@ -651,9 +669,10 @@ class NewznabClient:
         if self._config.api_key:
             desc = desc.replace(self._config.api_key, "***")
         message = f"{self._config.name}: indexer error {code}: {desc}"
-        if code is not None and 100 <= code <= 199:
+        # 101 and 102 are of the account, which a new key does not mend.
+        if code is not None and 100 <= code <= 199 and code not in (101, 102):
             raise NewznabCredentialsError(message)
-        if "request limit reached" in desc.lower():
+        if code == 500 or "request limit reached" in desc.lower():
             raise NewznabRateLimitedError(message, code)
         raise NewznabIndexerError(message, code)
 
