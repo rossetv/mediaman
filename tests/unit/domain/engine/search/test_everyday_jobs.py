@@ -3,6 +3,7 @@ post, and what is sent to the download client, in order."""
 
 from __future__ import annotations
 
+import contextlib
 import itertools
 import threading
 from collections.abc import Callable
@@ -12,7 +13,7 @@ from typing import NamedTuple, get_args, get_type_hints
 import pytest
 
 from mediaman.domain.engine import current, failures
-from mediaman.domain.engine.api import EpisodeRef, TitleKey
+from mediaman.domain.engine.api import EngineUnavailable, EpisodeRef, TitleKey
 from mediaman.domain.engine.clients import nzbget
 from mediaman.domain.engine.clients.base import DownloadClientError
 from mediaman.domain.engine.clients.path_mapping import PathMapper
@@ -467,6 +468,21 @@ def test_a_fetch_the_indexer_never_served_is_no_download_of_its_day(home):
     home.search_due()
 
     assert len(home.client.sent) == 2
+
+
+def test_copy_checks_under_a_press_leave_presses_half_of_their_half(home):
+    indexer = home.indexer(post(E1), daily_query_limit=20)
+    home.press(_show()(home))  # its download stays under way, so checks may draw on presses
+    old = [home.film(f"Old Film {n}") for n in range(20)]
+
+    with contextlib.suppress(EngineUnavailable):
+        for unit in old:
+            (tmdb,) = home.conn.execute(
+                "SELECT tmdb_id FROM engine_movies WHERE id = ?", (unit.title_id,)
+            ).fetchone()
+            home.parts[0].can_redownload(TitleKey("movie", tmdb))
+
+    assert home.status.get(indexer.id).query_count == 5
 
 
 def test_an_expired_account_is_left_alone_while_the_others_go_on(home):

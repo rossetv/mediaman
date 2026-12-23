@@ -1651,7 +1651,7 @@ def test_a_copy_check_leaves_half_of_the_daily_queries_for_presses(world):
     # another copy a person asked for is stored as an upgrade
     [("press", 0, True), ("upgrade", 1, True), ("backlog", 0, False)],
 )
-def test_a_copy_check_may_use_the_whole_limit_while_a_person_waits_for_a_download(
+def test_a_copy_check_may_draw_on_the_presses_queries_while_a_person_waits_for_a_download(
     world, origin, stored, asked
 ):
     indexer = _Indexer(PACK)
