@@ -209,7 +209,7 @@
       waiting_for_space: 'Waiting for space',
       searching: 'Looking for a copy',
       stuck: 'Not found yet',
-      queued: 'Up next'
+      queued: 'Getting it'
     },
     importing: function (state, percent) { return state === 'almost_ready' || (state === 'downloading' && percent >= 100); }
   };

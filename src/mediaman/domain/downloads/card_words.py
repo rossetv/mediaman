@@ -5,11 +5,14 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Mapping
+from datetime import datetime
 from typing import Final, TypedDict
 
 from mediaman.domain.downloads import titles
 from mediaman.domain.downloads.space import label
 from mediaman.domain.setup.progress import setup_note
+from mediaman.shared.format import format_day_month
+from mediaman.shared.time import now_utc
 
 
 class Says(TypedDict):
@@ -42,6 +45,14 @@ def _search_words(item: titles.Item) -> str:
     return "Not available yet"
 
 
+def _out(day: str | None) -> str:
+    """When a title comes out, as its own page says it: "Out 25 Dec"."""
+    if day is None:
+        return "Not out yet"
+    said = format_day_month(datetime.fromisoformat(day)).removesuffix(f" {now_utc().year}")
+    return f"Out {said.replace(' ', chr(0xA0), 1)}"
+
+
 def _said(row: titles.Row, outage: str, setup: str) -> Says | None:
     item, state = row.item, row.item["state"]
     if row.is_arrival:
@@ -54,6 +65,8 @@ def _said(row: titles.Row, outage: str, setup: str) -> Says | None:
         elif state == "paused" or item.get("stuck") in ("disk", "paused"):
             text, icon = _WORDS["paused"]
         return {"text": text, "icon": icon, "arriving": False}
+    if state == "coming":
+        return {"text": _out(item.get("day")), "icon": "i-clock", "arriving": False}
     if state in _SEARCHED:
         if item.get("copy") and not (item.get("looking") or item.get("told") == "another"):
             return None  # it is here, and only no other copy of it has been found

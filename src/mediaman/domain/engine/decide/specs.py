@@ -504,7 +504,7 @@ def _upgrade(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
                 return [Refusal(RejectionKind.EXISTING_FILE, text, Reason.NOT_AN_UPGRADE)]
             continue
         if current.left_alone:
-            text = "whether the file there stays is a person's to say"
+            text = "a person keeps the file there"
             return [Refusal(RejectionKind.EXISTING_FILE, text, Reason.NOT_AN_UPGRADE)]
         own = name_key(current.release_name or "") == name_key(candidate.name)
         stopped = slot in ctx.stopped
@@ -548,7 +548,7 @@ def _is_of_the_file(candidate: Candidate, ctx: TitleContext, slot: int) -> bool:
 
 def in_doubt(candidate: Candidate, ctx: TitleContext) -> bool:
     """Whether the release would take the place of a file though nothing would show it to be this
-    title's, or though that file is a person's to judge."""
+    title's, or though a person keeps that file."""
     there = [s for slot in _slots(candidate, ctx) if (s := ctx.standings.get(slot))]
     good = bool(there) or not ctx.dubbed.isdisjoint(candidate.episode_ids)
     return any(s.left_alone for s in there) or (good and _cannot_tell(candidate, ctx))

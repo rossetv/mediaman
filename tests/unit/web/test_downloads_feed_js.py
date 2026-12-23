@@ -28,7 +28,7 @@ def test_each_state_is_told_in_the_words_of_downloads(out) -> None:
         "Almost": "Nearly there",
         "All": "100% · Downloading",
         "Waits": "Nearly there",
-        "Queued": "Up next",
+        "Queued": "Getting it",
         "Paused": "Paused",
         "Room": "Waiting for space",
         "Looking": "Looking for a copy",

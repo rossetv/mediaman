@@ -278,27 +278,7 @@ def test_the_episodes_counted_to_check_are_those_the_review_lists(conn):
         "episodes": 2,
         "shows": ["Harbour Lights"],
         "show_count": 1,
-        "other_files": 0,
-        "files_to_check": 0,
     }
-
-
-def test_the_titles_with_files_of_another_are_counted_and_those_a_person_decides_on(conn):
-    show = store.add_series(conn, tmdb_id=1, title="Harbour Lights (2005)", now=NOW)
-    episodes = [store.add_episode(conn, show, 1, number) for number in range(1, 5)]
-    # one file of two episodes being replaced, one in doubt, one a person has kept
-    for held, how in ((episodes[:2], "replace"), (episodes[2], "unsure"), (episodes[3], "kept")):
-        file = store.add_episode_file(conn, held, f"{how}.mkv", NOW)
-        conn.execute(
-            "UPDATE engine_episode_files SET other_show = 'Harbour Lights (2024)',"
-            " other_show_state = ? WHERE id = ?",
-            (how, file),
-        )
-
-    doubts = quality_files.read(conn)["doubts"]
-
-    # Two questions of one show are one title to look at.
-    assert (doubts["other_files"], doubts["files_to_check"]) == (1, 1)
 
 
 @pytest.mark.parametrize(

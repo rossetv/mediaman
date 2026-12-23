@@ -108,7 +108,7 @@ def room_for(
 
 
 def with_another_shows_file(conn: sqlite3.Connection, episodes: Iterable[int]) -> frozenset[int]:
-    """Those of *episodes* whose file is to be replaced, as a person says, be it another show's or
+    """Those of *episodes* whose file is to be replaced, be it another show's or
     in a language nobody asked for: there still is one, so the right copy waits for spare room."""
     held = tuple(episodes)
     rows = conn.execute(

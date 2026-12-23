@@ -674,8 +674,8 @@ def test_a_persons_page_lists_what_the_library_holds_first_under_its_own_heading
     assert [t.split("Movie")[0] for t in out["second"]] == [
         "T3",
         "Available to download2 titles",
-        "T4Up next",
-        "T5Up next",
+        "T4Getting it",
+        "T5Getting it",
     ]
 
 
@@ -844,7 +844,7 @@ def test_an_evicted_card_is_drawn_as_any_title_s_with_the_badge_of_its_download(
     assert (resting["sub"], resting["badges"], resting["imgs"]) == ("Movie · 2019", [], 1)
     assert all(b.startswith("card-tool ") for b in resting["buttons"])
     assert coming["badges"] == ["Downloading 40%"]
-    assert queued["badges"] == ["Up next"]
+    assert queued["badges"] == ["Getting it"]
 
 
 def test_a_search_before_the_categories_are_in_waits_for_them_and_lists_its_own() -> None:
@@ -1514,7 +1514,7 @@ def test_a_chip_narrows_the_answer_and_pressed_again_gives_all_of_it_back() -> N
 def test_a_film_of_an_answer_queued_from_its_page_says_so_on_its_card() -> None:
     out = _run("askDownload")
     assert out["before"] == [["Ready"], []]
-    assert out["queued"] == [["Ready"], ["Up next"]]
+    assert out["queued"] == [["Ready"], ["Getting it"]]
     # the card follows the page's word alone: nothing is read or posted for it
     assert out["calls"] == []
 
@@ -1732,7 +1732,7 @@ def test_where_no_title_has_the_words_return_is_still_said_to_ask() -> None:
 
 def test_a_card_of_an_answer_drawn_again_keeps_the_focus() -> None:
     out = _run("askFocus")
-    assert out == {"ref": "tmdb-movie-2", "there": True, "badge": "Up next"}
+    assert out == {"ref": "tmdb-movie-2", "there": True, "badge": "Getting it"}
 
 
 def test_clearing_forgets_the_answers_and_the_question_remembered() -> None:
@@ -1807,7 +1807,7 @@ def test_a_title_picked_from_half_its_name_is_kept_by_its_name() -> None:
 def test_what_is_downloading_leads_the_results_from_what_the_page_knows_already() -> None:
     out = _run("downloading")
     gate = ["The Órchard Gate", "42% · 14 min left", "tmdb-movie-9", "/#title=tmdb-movie-9"]
-    salt = ["Salt", "Up next", None, "/?dl=1"]
+    salt = ["Salt", "Getting it", None, "/?dl=1"]
     # Shown as it is typed, before anything is asked, and nothing is asked for it.
     assert out["typed"] == [gate]
     assert out["calls"] == [0, 4]

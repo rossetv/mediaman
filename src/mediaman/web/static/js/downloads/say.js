@@ -260,7 +260,7 @@
           { pct: known(room.share) ? room.share : share(item) });
       }
       case 'queued':
-        word = held ? onHold : 'Up next';
+        word = held ? onHold : 'Getting it';
         return said(word, line(copy || kind, got, item.play ? word.toLowerCase() : '', who), { pct: share(item) });
       case 'paused':
         return said('Paused', line(kind, got, item.play ? 'paused' : '', who), { pct: share(item) });

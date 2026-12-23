@@ -128,6 +128,17 @@ def test_lengths_that_agree_tell_nothing_where_another_show_has_the_name(two):
     assert _file_of(two) is None
 
 
+def test_copies_cut_short_beside_a_whole_file_do_not_vouch_for_one_another(show):
+    """What the library had showed them to be cut, though it is to be replaced since."""
+    whole = show.tagged(1, languages='["en"]')
+    for size in (1, 2):
+        release = EPISODE.format("ABC"[size])
+        _comes(show, 30, release=release, size=size, there=58, origin="upgrade")
+    _mark(show, whole)
+    assert _comes(show, 30, there=58)[0].result is Result.FAILED
+    assert _file_of(show) == whole
+
+
 def _once_held(show, group, minutes, why="mediaman couldn’t place the video in this download: x"):
     """A download that an earlier version held for a person, and what hands it over again."""
     _, grab = _comes(show, minutes, release=EPISODE.format(group), size=len(group))
@@ -198,21 +209,22 @@ def test_a_download_held_for_a_disk_is_left_as_it_is(show):
 )
 def test_eight_refused_downloads_end_the_fetching(show, release, file, minutes):
     """An indexer that never runs out of releases, each refused for the same reason."""
-    fetched = 0
+    packs = fetched = 0
     while (not fetched or show.next) and fetched < 30:
         group = f"{chr(65 + fetched)}RP"
         if not show.search(release.format(group)):
             # Of such packs no third is taken: it goes on with single episodes.
-            assert release is PACK and fetched == failures.PACKS_UNTOLD
+            assert release is PACK
             release, file, minutes = EPISODE, None, 29
         fetched += 1
+        packs += release is PACK
         episodes = show.eps[:2] if release is PACK else None
         done, _ = _comes(
             show, minutes, release=release.format(group), file=file, episodes=episodes,
             renamed_alike=lambda _job: 0,
         )  # fmt: skip
         assert (done.result, done.folder) == (Result.FAILED, Folder.MAY_GO)
-    assert fetched == state.FAILURE_CAP
+    assert fetched == state.FAILURE_CAP and packs in (0, failures.PACKS_UNTOLD)
     [row] = planner.attempts(show.conn).values()
     # By itself it is looked for once a week from then on.
     week = planner.next_search_at(NOW, gave_up_at=NOW, last_searched_at=NOW) - NOW
@@ -276,7 +288,8 @@ def test_a_better_one_by_the_rules_of_the_title_goes_over_both(show, shape):
 def test_a_file_a_person_keeps_stays(show):
     kept = show.tagged(1)
     _mark(show, kept, ("kept", "dubbed"))
-    done, _ = _comes(show, 60)
+    # Sent for as a better copy, before they said so.
+    done, _ = _comes(show, 60, origin="upgrade")
     assert done.result is not Result.IMPORTED and _file_of(show) == kept
 
 

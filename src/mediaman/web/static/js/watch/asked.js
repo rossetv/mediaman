@@ -25,7 +25,7 @@
   var NEW_DAYS = 14;
   var DAY_MS = 86400000;
   // By what say.js calls it: what the title's own page does, short.
-  var SHORT = { 'Looking for a copy': 'Looking', 'Not looked for yet': 'Looking', 'Up next': 'Getting it', Paused: 'On hold',
+  var SHORT = { 'Looking for a copy': 'Looking', 'Not looked for yet': 'Looking', Paused: 'On hold',
     'Not found yet': 'Not available yet', 'Couldn’t find it': 'Not available yet', 'Last copy failed': 'Not available yet' };
   var AGAIN_MS = 5000; // at least, from one asking to the next
   var SWEEP_MS = 1400; // past the arrival's animations

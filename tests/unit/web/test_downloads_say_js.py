@@ -36,7 +36,7 @@ def test_every_state_answers_when_it_can_be_watched() -> None:
         "tv-601": "9 min",
         "movie-512": "12 min",
         "movie-513": "Making room",
-        "movie-514": "Up next",
+        "movie-514": "Getting it",
         "movie-515": "Looking",
         "movie-505": "Looking",
         "movie-503": "Not found yet",
@@ -107,7 +107,7 @@ def test_a_row_with_play_still_says_how_it_stands() -> None:
     busy = _run("busy")
     assert [sub.split(" · ")[-1] for _, sub, _ in busy["nearly"]] == [
         "nearly there",
-        "up next",
+        "getting it",
         "paused",
     ]
     assert [pct for _, _, pct in busy["nearly"]] == [45, 45, 45]

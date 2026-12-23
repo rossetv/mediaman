@@ -251,7 +251,7 @@ def test_one_button_goes_from_get_it_to_play(run: dict) -> None:
 
     assert said == {
         "searching": ("Looking for a copy", "scaleX(0)", "Looking for a copy"),
-        "queued": ("Up next", "scaleX(0)", "Up next"),
+        "queued": ("Getting it", "scaleX(0)", "Getting it"),
         "notFound": ("Not found yet", "scaleX(0)", "Not found yet"),
         "downloading": ("5 min left", "scaleX(0.34)", "Downloading"),
         "later": ("Downloading", "scaleX(0.8)", "Downloading"),
