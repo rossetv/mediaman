@@ -13,7 +13,12 @@ const LONE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:^|[^\uD800-\uDBFF])[\uDC00-\
 /* One of app/asked's cards, its download standing as `d` says; one of its ready ones. */
 const asked = (title, d, more) => aCard(title, { key: 'movie-' + title, asked_state: 'downloading', release_date: null, ready_note: '',
   download: d && { key: 'movie-' + title, group: 'way', kind: 'film', title, percent: null, minutes: null, season: null, episode: null, ready: 0, of: 0, mine: true, play: null, ...d }, ...more });
-const come = (title, more) => held(title, { key: 'movie-' + title, asked_state: 'ready', release_date: null, ready_note: '', arrival: title + ' 1', new_season: null, ...more });
+const come = (title, more) => {
+  const card = held(title, { key: 'movie-' + title, asked_state: 'ready', release_date: null, ready_note: '', arrival: title + ' 1', new_season: null, ...more });
+  // The names it is said once each by, with the season to say it of.
+  card.arrivals = card.arrivals || { [card.arrival]: card.new_season };
+  return card;
+};
 const list = (more) => ({ ready: [], way: [], later: [], gone: [], outage: null, stops: [], setup: '', complete: true, ...more });
 const HALF = { state: 'downloading', percent: 34, minutes: 12 };
 
@@ -377,7 +382,7 @@ const scenarios = {
     out.once = await t.hears(32000);
     t.s.asked = list({ ready: [come('Foxes'), come('Ferry'), come('Lanterns')] });
     out.more = [await t.hears(32000), count()];
-    out.kept = JSON.parse(t.store['mm-tv-told-1']).length;
+    out.kept = JSON.parse(t.store['mm-tv-said-1']).length;
     return { ...out, errors: t.errors };
   },
   // Opened again another day, it says only what came since; somebody else is told on their own.
@@ -433,6 +438,68 @@ const scenarios = {
     await t.open();
     out.under = t.rows()[0].querySelectorAll('small span').map((n) => n.textContent);
     return { ...out, errors: t.errors };
+  },
+  // A season is said once, whichever landed last; what an older page told of stays told.
+  async newsSeasons() {
+    const t = await onHome({}, { store: { 'mm-tv-told-1': JSON.stringify(['tv-7:s1@a']) } });
+    const show = (key, arrivals, more) => come(key, { kind: 'show', key, arrivals, ...more });
+    const seven = { 'tv-7@a': null, 'tv-7:s1@a': 1, 'tv-7:s2@a': null };
+    const old = show('tv-7', seven, { arrival: 'tv-7:s1@a' });
+    const hear = async (...ready) => { t.s.asked = list({ ready }); const said = await t.hears(32000); await t.step(6500); return said; };
+    const out = { older: await hear(old) };
+    const second = show('tv-9', { 'tv-9@b': null, 'tv-9:s2@b': 2 }, { arrival: 'tv-9:s2@b', new_season: 2 });
+    const both = show('tv-9', { 'tv-9@b': null, 'tv-9:s1@c': 1, 'tv-9:s2@b': 2 }, { arrival: 'tv-9:s2@b', new_season: 2 });
+    out.second = await hear(second, old);
+    out.first = await hear(both, old);
+    out.gone = await hear(second, old);
+    out.back = await hear(both, old);
+    out.later = await hear(show('tv-7', { ...seven, 'tv-7:s3@d': 3 }, { arrival: 'tv-7:s3@d', new_season: 3 }), both);
+    return { ...out, errors: t.errors };
+  },
+  // While mediaman cannot say all that is ready, the shows on the screen stay.
+  async keptReady() {
+    const t = await onFind({}, { asked: { ready: [come('Harbour', { kind: 'show', key: 'tv-9' }), come('Lanterns')], way: [asked('Kites', HALF)] } });
+    const read = async (more) => { t.s.asked = list(more); await t.step(70000); return t.seen(); };
+    const cut = { complete: false, ready_complete: false };
+    const out = { cut: await read({ ready: [come('Foxes'), come('Lanterns')], ...cut }) };
+    out.moved = await read({ ready: [come('Lanterns')], way: [asked('Harbour', { state: 'queued' }, { kind: 'show', key: 'tv-9' })], ...cut });
+    await read({ ready: [come('Harbour', { kind: 'show', key: 'tv-9' }), come('Lanterns')] });
+    // With downloads off the list is never complete, though all that is ready is in it.
+    out.played = await read({ ready: [come('Lanterns')], complete: false });
+    return { ...out, errors: t.errors };
+  },
+  // Find opened while someone else is being chosen: nothing of whoever watched before is read.
+  async switching() {
+    const t = await onHome();
+    t.s.asked = list({ ready: [come('Lanterns')] });
+    t.win.TV.asked.change();
+    const before = t.paths('app/asked').length;
+    await t.open();
+    await t.step(1000);
+    const out = { during: t.seen(), asks: t.paths('app/asked').length - before };
+    t.s.asked = list({ ready: [come('Foxes')] });
+    t.s.viewer = { id: 2, name: 'x' };
+    t.win.TV.asked.watch(2);
+    await t.step(500);
+    return { ...out, after: t.seen(), errors: t.errors };
+  },
+  // A film asked for has not come: another title is played all the same, the same one not again.
+  async another() {
+    const t = await onFind({}, { asked: { ready: [come('Foxes'), come('Kites')] } });
+    const answers = [[200, { ok: true }, null, 2000]];
+    t.answers.play = () => answers.shift() || { ok: true };
+    const press = async () => { t.key(OK); await t.step(500); };
+    await t.go(LEFT);
+    await press();
+    await t.go(DOWN);
+    await t.step(500);
+    await press();
+    // Till mediaman has answered, no other is sent.
+    const unanswered = t.paths('play').length;
+    await t.step(2000);
+    await press();
+    await press();
+    return { unanswered, plays: t.paths('play').map((c) => c.body.rating_key), errors: t.errors };
   },
   // A note takes the lines it is laid out on, and what stands under it starts right after them.
   async noteRoom(height) {

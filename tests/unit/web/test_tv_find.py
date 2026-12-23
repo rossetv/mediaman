@@ -315,6 +315,37 @@ def test_the_list_showing_what_came_says_no_more_of_it_and_a_search_over_it_does
     assert typed["said"] == ["Lanterns is ready"] and typed["same"] is True
 
 
+def test_a_season_is_said_once_each_and_what_an_older_page_told_of_is_not_said_again() -> None:
+    out = _run("newsSeasons")
+    assert out["older"] == []
+    assert out["second"] == ["tv-9: Season 2 is ready"]
+    assert out["first"] == ["tv-9: Season 1 is ready"]
+    assert out["gone"] == out["back"] == []
+    assert out["later"] == ["tv-7: Season 3 is ready"]
+
+
+def test_ready_shows_stay_on_the_screen_while_not_all_of_them_can_be_told() -> None:
+    out = _run("keptReady")
+    cut = out["cut"]
+    ready = cut[cut.index("# Ready to watch") + 1 : cut.index("# On the way")]
+    assert ready == ["Foxes [Play]", "Harbour [Play]", "Lanterns [Play]"]
+    # One on its way now stands there alone, and one played goes where all that is ready is told.
+    assert [line.startswith("Harbour [") for line in out["moved"]].count(True) == 1
+    assert "Harbour [Play]" not in out["moved"]
+    assert not any(line.startswith("Harbour") for line in out["played"])
+
+
+def test_find_opened_as_someone_else_is_chosen_lists_nothing_of_whoever_watched_before() -> None:
+    out = _run("switching")
+    assert out["asks"] == 0 and "Lanterns [Play]" not in out["during"]
+    assert out["after"] == ["# Ready to watch", "Foxes [Play]"]
+
+
+def test_a_film_that_has_not_come_keeps_no_other_title_from_being_played() -> None:
+    out = _run("another")
+    assert (out["unanswered"], out["plays"]) == (1, ["Foxes", "Kites"])
+
+
 # ── ideas ──
 
 
