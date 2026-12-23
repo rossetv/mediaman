@@ -99,6 +99,8 @@ class TitleContext:
     #: The aliases that other titles of the library are known by too, with those titles' names.
     shared: Mapping[str, frozenset[KnownName]] = field(default_factory=dict)
     year: int | None = None
+    #: For a film, when it can be had at home; None while only a cinema date is known.
+    home_at: datetime | None = None
     #: For a film, the years of its premiere and cinema dates in any country; empty while not
     #: known.
     release_years: frozenset[int] = frozenset()

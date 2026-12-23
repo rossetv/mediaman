@@ -30,7 +30,7 @@ from mediaman.domain.engine.decide.whose import bare_name
 from mediaman.domain.engine.library import namesakes
 from mediaman.domain.engine.library.dated import airs_daily, asked_days, posted_by_date
 from mediaman.domain.engine.library.store import normalise_alias
-from mediaman.domain.engine.metadata.refresh import awaits_xem
+from mediaman.domain.engine.metadata.refresh import _HOME_DATE_KNOWN, awaits_xem
 from mediaman.domain.engine.release.parse_movie import normalise_title
 from mediaman.domain.engine.release.parse_tv import normalize_title
 from mediaman.domain.engine.release.parsed import parse_release
@@ -441,8 +441,12 @@ def _movie(
     ).fetchone()
     film, *others = namesakes.films(conn, slot)
     years = {movie["year"], *(o.year for o in others)}
+    dated_home = conn.execute(
+        "SELECT 1 FROM engine_meta WHERE key = ?", (f"{_HOME_DATE_KNOWN}{slot}",)
+    ).fetchone()
     return replace(
         base,
+        home_at=parse_iso_utc(movie["release_date"]) if dated_home else None,
         record_of=_record_of(conn, base, base.series_type, now),
         read_at=now,
         show=film,

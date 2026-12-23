@@ -30,7 +30,6 @@ MISSES = {
     case: why
     for why, cases in {
         "a German title with no language word is taken as the original": "L24",
-        "a web copy is taken days after the cinema opening": "F4",
         "a pack that holds an episode already here is refused": "S5 S6",
         "a pack that holds an episode not asked for is refused": "S4 S14 S15",
         "the name Complete Series is not read": "S11",
@@ -254,6 +253,12 @@ def set_up_film(home, case):
         )
         told = [namesakes.as_kept(show, ended=False)]
     namesakes.learn_films(home.conn, unit.title_id, told, NOW.isoformat())
+    if case.get("digital") not in (None, "unknown"):
+        # As a refresh notes that the date is a home one, not the cinema's.
+        home.conn.execute(
+            "INSERT INTO engine_meta (key, value) VALUES (?, '1')",
+            (f"home_release:{unit.title_id}",),
+        )
     if have := DISK.get(case["id"]):
         store.add_movie_file(
             home.conn, unit.title_id, f"{have[1]}.mkv", NOW.isoformat(), **file_fields(*have[1:])

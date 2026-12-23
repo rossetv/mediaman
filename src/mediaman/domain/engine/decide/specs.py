@@ -21,7 +21,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Iterator
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from itertools import islice
 
 from mediaman.domain.engine.api import Kind, RejectionKind
@@ -48,7 +48,12 @@ from mediaman.domain.engine.release import parsed as names
 from mediaman.domain.engine.release.parse_movie import ParsedMovie, normalise_title
 from mediaman.domain.engine.release.parse_tv import normalize_title
 from mediaman.domain.engine.release.profile import PREFERRED_LANGUAGE_SCORE, QualityProfile
-from mediaman.domain.engine.release.quality import CINEMA_SOURCES, UNKNOWN, Modifier
+from mediaman.domain.engine.release.quality import (
+    CINEMA_SOURCES,
+    UNKNOWN,
+    Modifier,
+    Source,
+)
 from mediaman.domain.engine.release.quality_parse import is_show_disc
 from mediaman.domain.engine.release.upgrade import Standing, is_upgrade
 from mediaman.domain.tv.cast.tracks import LANGUAGES
@@ -76,6 +81,8 @@ _SEASON = re.compile(
     r"(?<![a-z0-9])(?:S\d{2}|\d{1,2}x(?!26[456])\d{2,3}|Season[-_. ]?\d{1,2})(?![a-z0-9])", re.I
 )
 
+#: How long before the home date a disc or streaming copy may still be a real one.
+_HOME_SOON = timedelta(days=14)
 _PROFILE = RejectionKind.PROFILE
 _UNFIT = {
     names.SUBTITLE_PACK: Reason.SUBTITLE_PACK,
@@ -139,6 +146,7 @@ def evaluate(
         *_dead_group(candidate, ctx),
         *_sample(candidate),
         *_packs(candidate, ctx),
+        *_too_early(candidate, ctx),
         *_wanted(candidate, ctx),
         *_upgrade(candidate, ctx, every=every),
     ]
@@ -621,6 +629,19 @@ def _packs(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
         why = "it is a whole season, and not all of it has aired"
         found.append(Refusal(_PROFILE, why, Reason.NOT_AIRED))
     return found
+
+
+def _too_early(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
+    """A name that says a source there cannot be yet."""
+    if chosen(candidate, ctx) or not ctx.home_at or not ctx.read_at:
+        return []
+    quality = candidate.quality
+    at_home = quality.source in (Source.DVD, Source.WEBDL, Source.WEBRIP, Source.BLURAY)
+    screener = quality.modifier in (Modifier.SCREENER, Modifier.REGIONAL)
+    if not at_home or screener or ctx.home_at - ctx.read_at <= _HOME_SOON:
+        return []
+    text = "it is named as a disc or streaming copy, and the film is not out at home yet"
+    return [Refusal(RejectionKind.GROUP, text, Reason.BEFORE_HOME)]
 
 
 # --- The title's state ----------------------------------------------------

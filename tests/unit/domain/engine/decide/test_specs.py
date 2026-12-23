@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -826,6 +826,8 @@ _CASES = [
     (Reason.MULTI_SEASON, "Example.Show.S01-S02.1080p.WEB-DL-GRP", _tv(unit=Unit("tv", 1)), {}),
     (Reason.NOT_AIRED, "Example.Show.S01.1080p.WEB-DL-GRP",
      _tv(episodes=(*EPISODES[:2], Episode(103, 1, 3, aired=False))), {}),
+    (Reason.BEFORE_HOME, f"{FILM}.1080p.WEB-DL-GRP",
+     _movie(home_at=POSTED + timedelta(days=30), read_at=POSTED), {}),
     (Reason.EVICTED, EPISODE, _tv(evicted=frozenset({102}), wanted=WANTED - {102}), {}),
     (Reason.NOT_WANTED, EPISODE, _tv(wanted=WANTED - {102}), {}),
     (Reason.QUEUED, EPISODE, _tv(active=frozenset({102})), {}),
@@ -968,3 +970,22 @@ def test_the_few_words_of_a_language_name_the_one_the_home_asks_for(wished, shor
     ctx = _tv(profile=profile, merged=profile, original_language="en")
     verdict = _judge("Example.Show.S01E02.FRENCH.1080p.WEB-DL-GRP", ctx)
     assert {r.short for r in verdict.rejections if r.reason is Reason.LANGUAGE} == {short}
+
+
+@pytest.mark.parametrize(
+    ("name", "days_off", "early"),
+    [
+        ("The.Lord.of.Things.2014.1080p.WEB-DL-GRP", 15, True),
+        ("The.Lord.of.Things.2014.1080p.BluRay.x264-GRP", 40, True),
+        ("The.Lord.of.Things.2014.1080p.WEB-DL-GRP", 13, False),
+        ("The.Lord.of.Things.2014.1080p.HDTV.x264-GRP", 40, False),
+        ("The.Lord.of.Things.2014.1080p.WEB-DL-GRP", None, False),
+    ],
+)
+def test_a_web_or_disc_name_long_before_the_home_date_is_refused(name, days_off, early) -> None:
+    home_at = None if days_off is None else POSTED + timedelta(days=days_off)
+    verdict = _judge(name, _movie(home_at=home_at, read_at=POSTED))
+
+    assert (Reason.BEFORE_HOME in _reasons(verdict)) is early
+    picked = _movie(home_at=home_at, read_at=POSTED, chosen=frozenset({(3, "guid-1")}))
+    assert Reason.BEFORE_HOME not in _reasons(_judge(name, picked))

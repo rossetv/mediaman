@@ -575,6 +575,8 @@ class Reason(StrEnum):
     SAMPLE = "sample"
     MULTI_SEASON = "multi_season"
     NOT_AIRED = "not_aired"
+    #: A disc or streaming name long before the film is out at home.
+    BEFORE_HOME = "before_home"
     EVICTED = "evicted"
     NOT_WANTED = "not_wanted"
     QUEUED = "queued"
@@ -627,6 +629,7 @@ HOME_RULES = frozenset(
         Reason.SEASON_DOUBT,
         Reason.DEAD_GROUP,
         Reason.REPOST,
+        Reason.BEFORE_HOME,
     }
 )
 
@@ -657,6 +660,7 @@ _SHORT = {
     Reason.SAMPLE: "Only a sample",
     Reason.MULTI_SEASON: "Several seasons",
     Reason.NOT_AIRED: "Not aired yet",
+    Reason.BEFORE_HOME: "Not out yet",
     Reason.EVICTED: "Removed on purpose",
     Reason.NOT_WANTED: "Not looked for",
     Reason.QUEUED: "Already coming",
