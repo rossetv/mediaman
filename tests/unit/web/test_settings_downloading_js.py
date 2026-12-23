@@ -70,6 +70,7 @@ def test_a_new_indexer_that_answers_with_an_error_is_not_said_to_be_silent(seen)
         assert "trouble of its own" in title
     assert "never answered" not in seen["unsure"]["row"][1]
 
+
 def test_the_groups_are_not_drawn_before_it_is_known_what_they_hold(seen) -> None:
     assert seen["first"] == {"groups": [], "card": True}
 
