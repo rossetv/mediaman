@@ -75,7 +75,9 @@ function load(state, facts) {
     fetch: (url, opts) => {
       const name = opts.method + ' ' + url;
       calls.push([name, opts.body ? (opts.body[0] === '{' ? JSON.parse(opts.body) : opts.body) : null]);
-      const list = replies[name] || [[200, { ok: true }]];
+      // The title's facts read anew are those the page holds, unless a scenario says otherwise.
+      const facts = name === 'GET /api/watch/admin/title/' + encodeURIComponent(page.d.ref) && page.f;
+      const list = replies[name] || [[200, facts || { ok: true }]];
       const [status, body] = list.length > 1 ? list.shift() : list[0];
       if (!status) return Promise.reject(new TypeError('gone'));
       return Promise.resolve({ ok: status < 400, status, json: () => Promise.resolve(copy(body)) });
@@ -272,45 +274,55 @@ const scenarios = {
     }
     return out;
   },
-  /* What the question says is fetched no more: by whether the show is followed, and by which of
-     its seasons have more to come. */
+  /* What the question says of what stays and what is fetched no more, from what the server answers
+     as it is asked: *more* the seasons with more to come, *stays* those it would follow on. */
   async stopsFetching() {
-    const row = (number, more) => ({ number, status: 'held', asked: false, have: 8, out: 8, all: 8, stopped: 0, sought: 0, part: null, coming: [], ...more });
-    const airing = { have: 6, out: 6, all: 10 };
-    const set = ({ follows = false, second = {}, wanted = true, announced = false }) => {
-      const p = show([season(1), { ...season(2), wanted }].concat(announced ? [{ ...season(3), id: null, bytes: null }] : []));
+    const facts = ({ more = [], stays = [], announced = false }) => {
+      const f = showFacts([season(1), season(2)].concat(announced ? [{ ...season(3), id: null, bytes: null }] : []));
+      f.engine.seasons.forEach((s) => { s.more = more.includes(s.number); });
+      if (stays) f.engine.stays = stays;
+      else delete f.engine.stays;
+      return f;
+    };
+    const set = ({ follows = false, drawn, answer, ...how }) => {
+      const p = show();
+      p.page.f = facts(how);
       p.page.n.follows = follows;
-      p.page.n.seasons = [row(1), row(2, second)].concat(announced ? [row(3, { status: 'not_out', have: 0, out: 0, all: 0 })] : []);
+      // What the server says as the question is asked, where the page holds something older.
+      if (answer) p.replies['GET /api/watch/admin/title/' + encodeURIComponent(p.page.d.ref)] = answer;
       return p;
     };
     const asked = async (how, key = 'all') => {
       const p = set(how);
       await p.press(p.row('delete'));
       await p.tick(key);
+      const label = p.row('go', p.sheet()).textContent;
       await p.press(p.row('go', p.sheet()));
-      return p.question()[1];
+      const question = p.question()[1];
+      await p.answer(true);
+      return { label, question, sent: p.writes().map(([, body]) => body.whole_show || false) };
     };
     // As the season's own Delete in the list of episodes asks.
-    const list = set({ second: airing });
+    const list = set({ more: [2] });
     list.win.MMWatch.admin.deleteSeasons('1234', 'Harbour Lights', [{ id: '4402', number: 2 }], list.row('delete'));
     await list.wait(400);
     return {
       followed: await asked({ follows: true }),
       notFollowed: await asked({}),
-      finishedOne: await asked({ follows: true, second: airing }, 'season-4401'),
-      airingAll: await asked({ second: airing }),
-      airingOne: await asked({ follows: true, second: airing }, 'season-4402'),
-      switchedOff: await asked({ second: airing, wanted: false }),
-      stoppedByHand: await asked({ second: { have: 6, out: 8, stopped: 2 } }),
-      announced: await asked({ announced: true }),
+      airingAll: await asked({ more: [2] }),
+      airingOne: await asked({ follows: true, more: [2] }, 'season-4402'),
+      finishedOne: await asked({ follows: true, more: [2] }, 'season-4401'),
+      announced: await asked({ announced: true, more: [3] }),
+      staysSinceDrawn: await asked({ follows: true, answer: [[200, facts({ stays: [3] })]] }),
+      cannotSay: await asked({ follows: true, stays: null }),
+      unanswered: await asked({ follows: true, answer: [[500, { ok: false }]] }),
       list: list.question()[1],
     };
   },
   /* All that is here ticked, with a season downloading, one looked for and one only announced. */
   async stillComing() {
     const p = show([season(1), season(2)]);
-    const now = (number, more) => ({ number, status: 'asked', asked: true, have: 0, out: 8, all: 8, part: null, coming: [], ...more });
-    p.page.n.seasons = [now(1, { have: 8 }), now(2, { have: 8 }), now(3, { part: { state: 'downloading' } }), now(4), now(5, { out: 0, part: { state: 'coming' } })];
+    p.page.f.engine.stays = [3, 4];
     p.page.n.follows = true;
     await p.press(p.row('delete'));
     const all = p.sheet().querySelector('.tk--all').textContent;

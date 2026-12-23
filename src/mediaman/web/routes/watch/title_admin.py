@@ -6,6 +6,7 @@ For every title: one in the library, one evicted, and one only asked for or yet 
 
 from __future__ import annotations
 
+import logging
 import re
 import sqlite3
 from dataclasses import asdict
@@ -17,7 +18,14 @@ from fastapi.responses import JSONResponse
 
 from mediaman.domain.auth.middleware import get_current_admin
 from mediaman.domain.engine import current
-from mediaman.domain.engine.api import Engine, EngineUnavailable, Kind, Title, UnknownTitle
+from mediaman.domain.engine.api import (
+    Engine,
+    EngineError,
+    EngineUnavailable,
+    Kind,
+    Title,
+    UnknownTitle,
+)
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.eviction.copies import is_fresh
@@ -39,6 +47,8 @@ from mediaman.web.responses import not_found, respond_err, respond_ok
 from mediaman.web.routes.kept import _keep_reply
 from mediaman.web.routes.watch.catalog_api import REF_RE
 from mediaman.web.routes.watch.pages import held_show_tmdb_id
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
@@ -324,18 +334,24 @@ def _engine_block(
     ref: str,
     held: list[SeasonRow],
     now: datetime,
+    admin: str,
 ) -> dict[str, Any]:
     """What the engine holds of the title, with every season of it the library has, those the
-    engine does not track too."""
+    engine does not track too.
+
+    A show's ``stays`` are the seasons that would be followed on once every season held here is
+    deleted by *admin*, absent where the engine cannot say."""
     # Imported here, so that a start with downloads off loads no engine.
     from mediaman.domain.engine import config_store
+    from mediaman.domain.media_actions.deletion import fetches_more, still_to_come
 
     settings = _library_settings(conn, ref, title)
     kind = "movie" if _is_film(ref) else "tv"
     profiles = {p["id"]: p for p in config_store.list_profiles(conn)}
     library_profile = profiles.get(settings["profile_id"]) if settings else None
     state = engine.states([title.key]).get(title.key) if title else None
-    wanted = {s.number: s.wanted for s in state.seasons} if state else {}
+    tracked = {s.number: s for s in state.seasons} if state else {}
+    wanted = {number: s.wanted for number, s in tracked.items()}
     seasons = [
         {
             "number": s.season_number,
@@ -353,7 +369,10 @@ def _engine_block(
         for number, is_wanted in wanted.items()
         if number not in here
     ]
-    return {
+    for season in seasons:
+        of = tracked.get(season["number"])
+        season["more"] = of is not None and fetches_more(of)
+    block = {
         "profile_id": title.overrides.quality_profile_id if title else None,
         "library_profile": library_profile["name"] if library_profile else "Not set",
         # Rules can only be chosen for a title the engine tracks.
@@ -366,6 +385,13 @@ def _engine_block(
         "refused": len(engine.blocklist(title.key)) if title else 0,
         "seasons": sorted(seasons, key=lambda s: s["number"]),
     }
+    if kind == "tv":
+        gone: set[int | None] = {s.season_number for s in held}
+        try:
+            block["stays"] = still_to_come(conn, engine, title.key, gone, admin) if title else []
+        except (EngineError, sqlite3.Error):
+            logger.warning("watch.admin_title_stays_unread ref=%s", ref, exc_info=True)
+    return block
 
 
 def _is_starting_with(conn: sqlite3.Connection, ref: str) -> bool:
@@ -409,10 +435,10 @@ def card_of(conn: sqlite3.Connection, ref: str, admin: str) -> dict[str, Any] | 
     out["engine"] = None
     if engine is not None:
         try:
-            out["engine"] = _engine_block(conn, engine, title, ref, held, now)
+            out["engine"] = _engine_block(conn, engine, title, ref, held, now, admin)
         except UnknownTitle:
             # Taken out of the engine as it was read.
-            out["engine"] = _engine_block(conn, engine, None, ref, held, now)
+            out["engine"] = _engine_block(conn, engine, None, ref, held, now, admin)
     return out
 
 
