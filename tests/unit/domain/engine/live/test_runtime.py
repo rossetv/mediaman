@@ -1029,13 +1029,14 @@ def test_a_sweep_that_ends_late_leaves_the_copies_begun_since(conn, monkeypatch,
 
 
 def test_files_are_judged_again_soon_after_something_that_judges_them_changed(
-    conn, monkeypatch, tmp_path
+    conn, monkeypatch, tmp_path, stopped
 ):
     looks = []
     monkeypatch.setattr(namesakes, "look_over", lambda conn, **_k: looks.append("whose"))
     monkeypatch.setattr(dubbed, "look_over", lambda conn: looks.append("language"))
     monkeypatch.setattr(Ticker, "start", lambda self: None)
     world = World(conn, monkeypatch, tmp_path, "on")
+    stopped(world)
     world.runtime.start()
     job = world.runtime.ticker._due["judge-again"][0]
 
@@ -1049,12 +1050,13 @@ def test_files_are_judged_again_soon_after_something_that_judges_them_changed(
     assert looks == ["whose", "language"]
 
 
-def test_refusals_are_lifted_before_the_searches_are_queued(conn, monkeypatch, tmp_path):
+def test_refusals_are_lifted_before_the_searches_are_queued(conn, monkeypatch, tmp_path, stopped):
     did = []
     monkeypatch.setattr(failures, "lift_refusals", lambda *_a: did.append("lifted"))
     monkeypatch.setattr(ticker, "queue_due", lambda *_a, **_k: did.append("queued"))
     monkeypatch.setattr(Ticker, "start", lambda self: None)
     world = World(conn, monkeypatch, tmp_path, "on")
+    stopped(world)
     world.runtime.start()
     for name in world.runtime.ticker._due:
         if name in ("lift-refusals", "queue-searches"):
