@@ -58,6 +58,8 @@ _SHADOW_THREADS = (
     "engine-search",
     "engine-test-leftovers",
     "indexer-search",
+    # One look at a disk, which only reads; whether it has ended by the count is a matter of timing.
+    "disk-read",
 )
 
 
