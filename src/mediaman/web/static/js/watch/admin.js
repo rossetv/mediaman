@@ -1162,25 +1162,26 @@
     return listNames((all[0] === 0 ? ['Specials'] : []).concat(names)) || '';
   }
 
-  /* "350 MB", "2.6 GB", "124 GB", as the server writes a size; *about*: "26 GB", where it is only about so much. */
-  function sizeOf(bytes, about) {
+  /* "350 MB", "2.6 GB", "124 GB", as the server writes a size. */
+  function sizeOf(bytes) {
     var units = ['MB', 'GB', 'TB'];
     var n = bytes / 1048576;
     while (n >= 1023.5 && units.length > 1) {
       n /= 1024;
       units.shift();
     }
-    var whole = n >= 100 || units[0] === 'MB' || (about && units[0] === 'GB');
+    var whole = n >= 100 || units[0] === 'MB';
     return (whole ? Math.round(n) : n.toFixed(1).replace('.0', '')) + ' ' + units[0];
   }
 
-  /* What a delete is asked about with: *bytes* is what the library last saw, so it is said as about so
-     much; *stays*: the numbers of the seasons it leaves, of which *here* are in already and the rest
-     still to come; *ends*: what is fetched no more, as fetchedNoMore gives it. */
-  function goesBody(bytes, many, stays, ends, here) {
+  /* What a delete is asked about with: *bytes*, said as the page says them; *stays*: the numbers of
+     the seasons it leaves, of which *here* are in already and the rest still to come; *ends*: what is
+     fetched no more, as fetchedNoMore gives it; *what*: the names of what goes, where the question's
+     title does not give them. */
+  function goesBody(bytes, many, stays, ends, here, what) {
     function left(list, one, more) { return list.length ? seasonNames(list) + (list.length > 1 ? more : one) : ''; }
     var isHere = function (n) { return (here || []).indexOf(n) !== -1; };
-    return (many ? 'They go' : 'It goes') + ' for everyone' + (bytes ? ', and about ' + sizeOf(bytes, true) + ' comes free' : '') + '. ' +
+    return (what || (many ? 'They' : 'It')) + (many ? ' go' : ' goes') + ' for everyone' + (bytes ? ', and ' + sizeOf(bytes) + ' comes free' : '') + '. ' +
       left((stays || []).filter(function (n) { return !isHere(n); }), ' is still on its way and stays. ', ' are still on their way and stay. ') +
       left((stays || []).filter(isHere), ' is here already and stays. ', ' are here already and stay. ') +
       noMore(ends) + 'This can’t be undone.';
@@ -1280,10 +1281,11 @@
         // Never a question about a title that is closed, or over another.
         if (onShow() !== visit) return null;
         ends = fetchedNoMore(engine, seasons, whole);
+        var allOfIt = whole && !!engine.stays && !engine.stays.length;
         return window.UIFeedback.confirm({
-          title: 'Delete ' + names + ' of ' + title + '?',
+          title: 'Delete ' + (allOfIt ? '' : names + ' of ') + title + '?',
           body: (again ? CHANGED_SINCE + ' ' : '') + goesBody(items.reduce(function (sum, i) { return sum + i.bytes; }, 0), items.length > 1,
-            whole && engine.stays, ends, engine.here),
+            whole && engine.stays, ends, engine.here, allOfIt ? names : ''),
           confirmLabel: 'Delete',
           confirmVariant: 'danger'
         });

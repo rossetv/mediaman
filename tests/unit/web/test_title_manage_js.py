@@ -28,7 +28,7 @@ def _run(scenario: str):
 def test_seasons_are_named_in_one_question_and_deleted_by_one_request() -> None:
     out = _run("deleteSome")
     assert out["question"][0] == "Delete Season 1 and Season 3 of Harbour Lights?"
-    assert "about 40 GB" in out["question"][1]
+    assert "and 40 GB comes free" in out["question"][1]
     assert "can’t be undone" in out["question"][1]
     assert out["before"] == 0
     assert out["sent"] == [[DELETE, BOTH]]
@@ -53,15 +53,24 @@ def test_every_season_to_go_is_named_however_many() -> None:
     assert out["sent"] == []
 
 
-def test_a_size_is_written_as_the_server_writes_it_and_rounded_in_a_question() -> None:
-    assert _run("sizes") == [
-        ["350 MB", "350 MB"],
-        ["1 GB", "1 GB"],
-        ["2.6 GB", "3 GB"],
-        ["26 GB", "26 GB"],
-        ["124 GB", "124 GB"],
-        ["1.3 TB", "1.3 TB"],
-    ]
+def test_a_show_with_one_season_here_is_asked_about_at_once_with_nothing_to_choose() -> None:
+    out = _run("oneSeason")
+    assert out["open"] is False, "no chooser behind the question"
+    assert out["question"][0] == "Delete Harbour Lights?"
+    assert "Season 1 goes for everyone, and 10 GB comes free" in out["question"][1]
+    one = {"shown": {"4401": {"season": 1, "bytes": 10 * GB}}, "whole_show": True}
+    assert out["sent"] == [[DELETE, one]]
+
+
+def test_a_kept_season_that_is_all_there_is_of_a_show_is_not_offered_for_a_delete() -> None:
+    out = _run("oneKeptSeason")
+    assert "Kept. Stop keeping it first" in out["row"]
+    assert out["title"] == "Keep Season 1"
+    assert (out["question"], out["sent"]) == (None, [])
+
+
+def test_a_size_is_written_as_the_server_writes_it() -> None:
+    assert _run("sizes") == ["350 MB", "1 GB", "2.6 GB", "26 GB", "124 GB", "1.3 TB"]
 
 
 def test_the_question_opens_on_cancel_and_cancel_sends_nothing() -> None:
@@ -157,6 +166,14 @@ def test_what_is_fetched_no_more_is_said_of_what_the_server_says_ends() -> None:
     assert "no longer fetched" not in out["finishedOne"]["question"]
 
 
+def test_a_whole_show_is_asked_about_by_name_with_its_seasons_and_the_size_on_the_button() -> None:
+    whole = _run("stopsFetching")["followed"]
+    assert whole["title"] == "Delete Harbour Lights?"
+    assert "Season 1 and Season 2 go for everyone" in whole["question"]
+    size = whole["label"].rpartition(" · ")[2]
+    assert size and f", and {size} comes free" in whole["question"]
+
+
 def test_a_show_that_stays_followed_by_the_time_it_is_asked_about_is_said_to() -> None:
     stays = _run("stopsFetching")["staysSinceDrawn"]
     assert "Season 3 is still on its way and stays." in stays["question"]
@@ -209,7 +226,7 @@ def test_what_changed_in_the_library_is_asked_about_anew_and_never_deleted_by_it
     asked = out["bigger"]
     assert asked["asked"][0] == "Delete Season 1 and Season 3 of Harbour Lights?"
     assert "changed since you were asked" in asked["asked"][1]
-    assert "about 60 GB" in asked["asked"][1], "what it holds now"
+    assert "and 60 GB comes free" in asked["asked"][1], "what it holds now"
     assert (asked["focus"], asked["sent"], asked["refreshed"]) == ("Cancel", 1, 1)
     assert asked["shown"] == [{"season": 3, "bytes": 30 * GB}, {"season": 3, "bytes": 50 * GB}]
     assert asked["after"] == ["Gone"]
@@ -224,7 +241,7 @@ def test_the_server_is_told_what_the_question_said_not_what_was_read_since() -> 
 
 def test_a_film_that_changed_is_asked_about_anew() -> None:
     out = _run("filmChanged")
-    assert "about 40 GB" in out["again"][1]
+    assert "and 40 GB comes free" in out["again"][1]
     assert out["before"] == 1
     assert [s["bytes"] for s in out["shown"]] == [9 * GB, 40 * GB]
     assert out["toasts"] == ["Gone"]
@@ -264,7 +281,7 @@ def test_a_tick_is_of_the_season_not_of_its_place_in_the_list() -> None:
 def test_a_film_is_asked_about_by_name_with_what_comes_free() -> None:
     out = _run("film")
     assert out["question"][0] == "Delete Quarry?"
-    assert "about 9 GB" in out["question"][1]
+    assert "and 9 GB comes free" in out["question"][1]
     assert out["focus"] == "Cancel"
     assert out["sent"] == [
         ["POST /api/media/501/delete", {"shown": {"501": {"season": None, "bytes": 9 * GB}}}]
@@ -275,7 +292,7 @@ def test_a_film_is_asked_about_by_name_with_what_comes_free() -> None:
 def test_delete_of_a_kept_title_opens_its_keep_and_there_is_none_without_the_engine() -> None:
     out = _run("keptIsNotDeleted")
     assert (out["asked"], out["title"]) == (None, "Keep")
-    assert out["off"] == [None, False, "Delete…Not while downloading is off"]
+    assert out["off"] == [None, False, "DeleteNot while downloading is off"]
 
 
 def test_a_show_s_keep_goes_with_its_seasons_keeps_after_a_question_that_says_so() -> None:
