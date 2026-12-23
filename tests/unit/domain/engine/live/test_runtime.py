@@ -567,6 +567,7 @@ def test_a_part_that_will_not_stop_does_not_hold_the_stop_past_its_deadline(
 ):
     world = World(conn, monkeypatch, tmp_path, "on")
     stuck = threading.Event()
+    real_stop = SearchRunner.stop
     monkeypatch.setattr(SearchRunner, "stop", lambda self: stuck.wait(WAIT))
     assert world.runtime.start() is not None
 
@@ -575,6 +576,7 @@ def test_a_part_that_will_not_stop_does_not_hold_the_stop_past_its_deadline(
 
     assert time.monotonic() - began < 2
     stuck.set()
+    real_stop(world.runtime.runner)
 
 
 def test_a_part_slow_to_stop_does_not_keep_the_others_from_being_told_to_stop(
@@ -582,7 +584,7 @@ def test_a_part_slow_to_stop_does_not_keep_the_others_from_being_told_to_stop(
 ):
     world = World(conn, monkeypatch, tmp_path, "on")
     stuck, told = threading.Event(), threading.Event()
-    real_stop = Ticker.stop
+    real_stop, real_runner_stop = Ticker.stop, SearchRunner.stop
     monkeypatch.setattr(Ticker, "stop", lambda self, timeout: stuck.wait(WAIT))
     monkeypatch.setattr(SearchRunner, "stop", lambda self: told.set())
     assert world.runtime.start() is not None
@@ -592,6 +594,7 @@ def test_a_part_slow_to_stop_does_not_keep_the_others_from_being_told_to_stop(
     assert told.is_set()
     stuck.set()
     assert real_stop(world.runtime.ticker, WAIT)
+    real_runner_stop(world.runtime.runner)
 
 
 def test_a_part_that_reports_it_did_not_stop_in_time_is_warned_about(
@@ -1144,13 +1147,14 @@ def test_a_sweep_that_ends_late_leaves_the_copies_begun_since(conn, monkeypatch,
 
 
 def test_files_are_judged_again_soon_after_something_that_judges_them_changed(
-    conn, monkeypatch, tmp_path
+    conn, monkeypatch, tmp_path, stopped
 ):
     looks = []
     monkeypatch.setattr(namesakes, "look_over", lambda conn, **_k: looks.append("whose"))
     monkeypatch.setattr(dubbed, "look_over", lambda conn: looks.append("language"))
     monkeypatch.setattr(Ticker, "start", lambda self: None)
     world = World(conn, monkeypatch, tmp_path, "on")
+    stopped(world)
     world.runtime.start()
     job = world.runtime.ticker._due["judge-again"][0]
 
@@ -1164,12 +1168,13 @@ def test_files_are_judged_again_soon_after_something_that_judges_them_changed(
     assert looks == ["whose", "language"]
 
 
-def test_refusals_are_lifted_before_the_searches_are_queued(conn, monkeypatch, tmp_path):
+def test_refusals_are_lifted_before_the_searches_are_queued(conn, monkeypatch, tmp_path, stopped):
     did = []
     monkeypatch.setattr(failures, "lift_refusals", lambda *_a: did.append("lifted"))
     monkeypatch.setattr(ticker, "queue_due", lambda *_a, **_k: did.append("queued"))
     monkeypatch.setattr(Ticker, "start", lambda self: None)
     world = World(conn, monkeypatch, tmp_path, "on")
+    stopped(world)
     world.runtime.start()
     for name in world.runtime.ticker._due:
         if name in ("lift-refusals", "queue-searches"):
