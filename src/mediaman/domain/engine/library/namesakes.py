@@ -717,6 +717,9 @@ def runs_so_itself(
     foreign = _mostly_foreign(show, season)
     beside = []
     for file in show:
+        # One that a person has replaced as it is wrong tells nothing.
+        if file.row["other_show_state"] in NOT_THERE:
+            continue
         if file.named is None and len(file.places) == 1:
             [(its, at)] = file.places
             if its == season:

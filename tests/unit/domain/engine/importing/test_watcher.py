@@ -3997,6 +3997,33 @@ def test_a_kept_copy_an_admin_uses_is_handed_over_after_a_restart_and_once_its_d
     assert [job.tracking_id for job, _ in imports.calls] == ["trk-part-0"]
 
 
+def test_a_held_copy_is_looked_at_again_by_itself_once_the_file_there_is_to_be_replaced(
+    conn, lib, client, imports, make
+):
+    [(gid, _folder)] = _kept_downloads(conn, lib, client, 1)
+    movie = state.get_grab(conn, gid)["title_id"]
+    store.add_movie_file(conn, movie, "wrong.mkv", NOW)
+    make().poll()
+    assert imports.calls == []
+
+    conn.execute("UPDATE engine_movie_files SET other_show_state = 'again'")
+    conn.commit()
+    w = make()
+    w.poll()
+    assert [job.tracking_id for job, _ in imports.calls] == ["trk-part-0"]
+    assert client.finished_again == [] and _state(conn, gid) == "held"
+
+    # It could not go in yet: not at every round, and never again once that was judged.
+    imports.futures[0].set_result(ImportResult(Result.HELD, gid))
+    w.poll()
+    w.poll()
+    assert len(imports.calls) == 1
+    looked = state.marked_for(conn, gid)
+    state.put_back(conn, gid, looked=looked) if state.take_up(conn, gid, NOW) else None
+    make().poll()
+    assert len(imports.calls) == 1
+
+
 @pytest.mark.parametrize("beside", ["a sample", "another video", "another download of its name"])
 def test_a_copy_an_older_version_kept_in_doubt_can_be_used_only_where_its_file_is_certain(
     conn, lib, client, make, monkeypatch, beside

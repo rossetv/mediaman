@@ -35,7 +35,7 @@ from mediaman.domain.engine.decide.profiles import below_cutoff
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.library import namesakes, wanted
-from mediaman.domain.engine.state import GAVE_UP_SQL
+from mediaman.domain.engine.state import GAVE_UP_SQL, waiting_for_a_person
 from mediaman.shared.time import parse_iso_utc
 
 # Past the first day too: an evening show airs after its date has ended in UTC.
@@ -83,9 +83,11 @@ def _active_slots(conn: sqlite3.Connection) -> tuple[set[int], set[int]]:
     rows = conn.execute(
         "SELECT episode_id, movie_id FROM engine_grab_items WHERE active = 1"
     ).fetchall()
+    # One whose copy waits for a person's answer is not looked for beside it.
+    episodes, films = waiting_for_a_person(conn)
     return (
-        {r["episode_id"] for r in rows if r["episode_id"] is not None},
-        {r["movie_id"] for r in rows if r["movie_id"] is not None},
+        episodes | {r["episode_id"] for r in rows if r["episode_id"] is not None},
+        films | {r["movie_id"] for r in rows if r["movie_id"] is not None},
     )
 
 

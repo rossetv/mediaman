@@ -93,6 +93,12 @@ _BLOCKED_SQL = (
     " JOIN engine_grabs g ON g.kind = b.kind AND g.title_id = b.title_id AND g.guid = b.guid"
     " JOIN engine_grab_items i ON i.grab_id = g.id JOIN engine_episodes e ON e.id = i.episode_id"
 )
+#: Of such an entry: only the length of the file there spoke against the copy, which says nothing
+#: of whose that is.
+_UNLIKE_THE_FILE_SQL = (
+    f"(b.reason LIKE '{MAYBE_OTHER_SHOW}it runs % minutes, and the file there %'"
+    f" OR b.reason LIKE '{MAYBE_OTHER_SHOW}it runs %, and the length of the file there%')"
+)
 #: From when a season's wrong copies count, in ``engine_meta``.
 _COUNT_ANEW_SQL = (
     "INSERT INTO engine_meta (key, value) VALUES ('wrong_from:' || ? || ':' || ?, ?)"
@@ -658,6 +664,118 @@ def end_asks(conn: sqlite3.Connection, items_sql: str, params: Iterable[object])
         " WHERE state = 'held' AND id IN"
         f" (SELECT grab_id FROM engine_grab_items WHERE {items_sql})",
         (ASK_OVER, *params),
+    )
+
+
+def take_up(conn: sqlite3.Connection, grab_id: int, now: str) -> bool:
+    """Begin the import of a download held for a person anew, unless another for any of the same is
+    on its way or they have said something of it: False then. ``put_back`` undoes it."""
+    from mediaman.domain.engine.importing.run import KEPT_SQL
+
+    with own_transaction(conn):
+        moved = conn.execute(
+            "UPDATE engine_grabs AS g SET state = 'importing', state_since = ?, updated_at = ?"
+            f" WHERE g.id = ? AND g.used = 0 AND {KEPT_SQL} AND NOT EXISTS ("
+            "SELECT 1 FROM engine_grab_items i JOIN engine_grab_items j ON j.active = 1"
+            " AND (j.episode_id = i.episode_id OR j.movie_id = i.movie_id) WHERE i.grab_id = g.id)",
+            (now, now, grab_id),
+        ).rowcount
+        if moved:
+            conn.execute("UPDATE engine_grab_items SET active = 1 WHERE grab_id = ?", (grab_id,))
+    return bool(moved)
+
+
+def put_back(
+    conn: sqlite3.Connection,
+    grab_id: int,
+    *,
+    looked: str | None = None,
+    says: tuple[str, bool, str | None] | None = None,
+) -> None:
+    """Hold again for a person a download ``take_up`` began to import. *looked* is what
+    ``marked_for`` said as it was judged, and *says* why it is held now, whether they are asked of
+    it, and its ``kept_file``."""
+    why, asks, kept = says or (None, None, None)
+    # What an earlier look kept and this one does not say goes.
+    patch = {"by_length": None, **json.loads(kept)} if kept else {}
+    if looked is not None:
+        patch["looked"] = looked
+    with own_transaction(conn):
+        conn.execute(
+            "UPDATE engine_grabs SET state = 'held', last_error = COALESCE(?, last_error),"
+            " in_doubt = COALESCE(?, in_doubt),"
+            " kept_file = json_patch(COALESCE(kept_file, '{}'), ?)"
+            " WHERE id = ? AND state = 'importing'",
+            (why, asks, json.dumps(patch), grab_id),
+        )
+        conn.execute("UPDATE engine_grab_items SET active = 0 WHERE grab_id = ?", (grab_id,))
+
+
+#: Of a grab g: the files of what it is for that a person has replaced as they are wrong.
+_MARKED_FOR_SQL = (
+    "(SELECT GROUP_CONCAT(file) FROM (SELECT DISTINCT COALESCE(e.file_id, m.file_id) AS file"
+    " FROM engine_grab_items i LEFT JOIN engine_episodes e ON e.id = i.episode_id"
+    " LEFT JOIN engine_movies m ON m.id = i.movie_id WHERE i.grab_id = g.id AND ("
+    "e.file_id IN (SELECT id FROM engine_episode_files WHERE other_show_state IN ('asked', 'again'))"
+    " OR m.file_id IN (SELECT id FROM engine_movie_files WHERE other_show_state IN ('asked', 'again')))"
+    " ORDER BY file))"
+)
+
+
+def marked_for(conn: sqlite3.Connection, grab_id: int) -> str:
+    """The files of what the grab is for that a person has replaced as they are wrong; "" for none."""
+    row = _one(conn, f"SELECT {_MARKED_FOR_SQL} FROM engine_grabs g WHERE g.id = ?", grab_id)
+    return "" if row is None or row[0] is None else str(row[0])
+
+
+def to_look_at_again(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    """The downloads held for a person, oldest first, that were not looked at since the files there
+    were marked for replacement; one at a time for each film or episode."""
+    from mediaman.domain.engine.importing.run import KEPT_SQL, WAITS_FOR_A_FIX_SQL
+
+    rows = conn.execute(
+        f"SELECT g.*, {_MARKED_FOR_SQL} AS marked FROM engine_grabs g"
+        f" WHERE {KEPT_SQL} AND g.used = 0 AND {WAITS_FOR_A_FIX_SQL} ORDER BY g.id"
+    ).fetchall()
+    found, taken = [], set[int]()
+    for row in rows:
+        if row["marked"] and row["marked"] != json.loads(row["kept_file"] or "{}").get("looked"):
+            slots = grab_slots(conn, row["id"])
+            if taken.isdisjoint(slots):
+                found.append(row)
+                taken |= slots
+    return found
+
+
+def waiting_for_a_person(conn: sqlite3.Connection) -> tuple[set[int], set[int]]:
+    """The episodes, and the films, of which a copy is held that a person is asked about: no other
+    is fetched by itself."""
+    from mediaman.domain.engine.importing.run import KEPT_SQL, WAITS_FOR_A_FIX_SQL
+
+    rows = conn.execute(
+        "SELECT i.episode_id, i.movie_id FROM engine_grabs g JOIN engine_grab_items i"
+        f" ON i.grab_id = g.id WHERE g.in_doubt = 1 AND {KEPT_SQL} AND {WAITS_FOR_A_FIX_SQL}"
+    ).fetchall()
+    return {r[0] for r in rows if r[0] is not None}, {r[1] for r in rows if r[1] is not None}
+
+
+def was_just_stopped(
+    conn: sqlite3.Connection, kind: str, title_id: int, release: str, now: datetime
+) -> bool:
+    """Whether a download of *release* for the title was stopped within the last day as others like
+    it were another show's."""
+    return (
+        _one(
+            conn,
+            "SELECT 1 FROM engine_grabs WHERE kind = ? AND title_id = ? AND state = 'cancelled'"
+            " AND last_error = ? AND release_title = ? COLLATE NOCASE AND state_since > ?",
+            kind,
+            title_id,
+            LIKE_ANOTHERS,
+            release,
+            (now - timedelta(days=1)).isoformat(),
+        )
+        is not None
     )
 
 
@@ -1596,7 +1714,7 @@ def wrong_copies(
         " LEFT JOIN engine_meta m"
         " ON m.key = 'wrong_from:' || g.title_id || ':' || e.season_number"
         f" WHERE b.kind = 'tv' AND (? IS NULL OR b.title_id = ?) AND {_WRONG_SQL}"
-        f" AND b.reason NOT LIKE '{MAYBE_OTHER_SHOW}{FILE_STAYS}%'"
+        f" AND b.reason NOT LIKE '{MAYBE_OTHER_SHOW}{FILE_STAYS}%' AND NOT {_UNLIKE_THE_FILE_SQL}"
         # Not one a person said is the show's.
         " AND g.picked = 0 AND g.state != 'imported' AND b.created_at > COALESCE(m.value, '')"
         " GROUP BY g.title_id, e.season_number",

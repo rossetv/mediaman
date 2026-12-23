@@ -312,6 +312,8 @@ class Watcher:
         # failed to answer; and those it will not remove, by when it was last told.
         self._told: dict[str, float] = {}
         self._refused: dict[str, float] = {}
+        # When a download held for a person may next be handed over again, by tracking id.
+        self._held_looks: dict[str, float] = {}
         # Held downloads left as they are until the next tidy, by tracking id.
         self._stuck: set[str] = set()
         # The imports handed over and not yet cleaned up after, by tracking id.
@@ -416,6 +418,7 @@ class Watcher:
                 self._missing = {t: at for t, at in self._missing.items() if t in watched}
         self._retry_no_room(conn, found)
         self._retry_disk(conn, found)
+        self._look_at_held(conn)
         self._reap()
         self._drop_kept(conn)
         more = self._clear_past(conn)
@@ -1888,6 +1891,29 @@ class Watcher:
             self._look_again(job.tracking_id or "", job)
         if not self._looking:
             self._tell_kept()
+
+    def _look_at_held(self, conn: sqlite3.Connection) -> None:
+        """Hand over again each download held for a person once the file there is one they have
+        replaced as it is wrong, which may be all that spoke against it."""
+        now = self._clock()
+        due = [
+            grab
+            for grab in state.to_look_at_again(conn)
+            if grab["tracking_id"] not in self._pending
+            and now >= self._held_looks.get(grab["tracking_id"], 0.0)
+        ]
+        client = self._client_for() if due else None
+        if client is None:
+            return
+        try:
+            history = _by_tracking(client.history())
+            for grab in due:
+                self._held_looks[grab["tracking_id"]] = now + MAX_RETRY_SECONDS
+                job = history.get(grab["tracking_id"]) or self._on_disk(grab)
+                if job is not None and job.status is JobStatus.COMPLETED:
+                    self._hand_over_again(job)
+        except (DownloadClientError, _Unreadable) as exc:
+            logger.warning("a held download was not looked at again: %s", exc)
 
     def _look_again(self, tracking: str, job: DownloadJob) -> None:
         """Hand *job* over to have its folder looked through, which no round waits for."""

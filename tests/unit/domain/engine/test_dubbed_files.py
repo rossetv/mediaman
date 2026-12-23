@@ -202,15 +202,6 @@ def test_a_file_replaced_for_its_language_counts_as_a_good_one_until_then(show):
     assert find_grab(show.conn, _tracking("later")).filled == frozenset()
 
 
-def test_the_length_of_a_file_being_replaced_for_its_language_still_tells_the_shows(show):
-    """The guide says 23 minutes and is wrong: the file there runs 45, as the new copy does."""
-    show.tagged(1)
-    [[file]] = show.asked()
-    show.answer(file, replace=True)
-    done, _ = show.download("The.Lamplighters.S01E01.1080p.WEB-GRP", "a.mkv", minutes=45, there=45)
-    assert done.result is Result.IMPORTED
-
-
 def test_a_yes_is_asked_again_where_another_file_is_wanted_since(show):
     show.tagged(1)
     show.tagged(2)

@@ -100,10 +100,12 @@ def release_failed(
     *,
     now: str,
     next_release: NextRelease | None = None,
+    follow: bool = True,
 ) -> list[int] | None:
     """The grab's release is bad: fail and blocklist it with its twins, count the failure, then
     hand each season or movie that has not given up to *next_release* (a retry search is
-    queued for it without one, or when it raises), flag the failed event as retrying when
+    queued for it without one, or when it raises), unless not to *follow* it as it waits for a
+    person, flag the failed event as retrying when
     another grab now holds what this one held, and owe the requesters of each that just
     gave up their mail. Returns the seasons (-1 for a movie) that gave up; None when the
     grab could not fail from where it is, and then nothing follows."""
@@ -127,7 +129,8 @@ def release_failed(
     except Exception:
         # rationale: what is under way is judged as it comes in too, and the next must follow.
         logger.exception("stopping the others like %s failed", grab["release_title"])
-    grab_next(conn, grab_id, now=now, next_release=next_release)
+    if follow:
+        grab_next(conn, grab_id, now=now, next_release=next_release)
     for unit in stopped:
         if not _given_up(conn, unit.kind, unit.title_id, unit.season or 0):
             _next(conn, unit, now, next_release)

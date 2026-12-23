@@ -331,6 +331,8 @@ _WRITES = {
     "use_kept": lambda c: state.use_kept(c, 1, NOW, why="used", replace=[]),
     "hand_over": lambda c: state.hand_over(c, 1, 2, [1], NOW, why="x"),
     "ask_again": lambda c: state.ask_again(c, 1, NOW),
+    "take_up": lambda c: state.take_up(c, 1, NOW),
+    "put_back": lambda c: state.put_back(c, 1),
     "cancel_grab": lambda c: state.cancel_grab(c, 1, NOW, error="x"),
     "release_kept": lambda c: state.release_kept(c, 1, NOW),
     "mark_retrying": lambda c: state.mark_retrying(c, 1),
@@ -388,6 +390,10 @@ def test_every_write_of_the_state_store_is_guarded():
         "given_up_items",
         "import_waits",
         "doubted_since",
+        "marked_for",
+        "to_look_at_again",
+        "waiting_for_a_person",
+        "was_just_stopped",
         "wrong_copies",
     }
     public = {

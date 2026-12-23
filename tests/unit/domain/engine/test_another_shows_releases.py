@@ -363,8 +363,8 @@ def test_what_is_under_way_by_such_a_group_is_stopped_and_searched_for_again(due
     stopped = state.get_grab(duel.conn, theirs)
     assert (stopped["state"], stopped["last_error"]) == ("cancelled", state.LIKE_ANOTHERS)
     assert state.get_grab(duel.conn, others)["state"] == "downloading"
-    # Its own season first, then that of what was stopped, still as the person's.
-    assert duel.next == [Unit("tv", duel.old, 1), Unit("tv", duel.old, 2)]
+    # The season of what was stopped, still as the person's; of its own one waits for them.
+    assert duel.next == [Unit("tv", duel.old, 2)]
     assert state.asked_items(duel.conn, "tv", duel.old, 2) == {duel.later}
 
 
