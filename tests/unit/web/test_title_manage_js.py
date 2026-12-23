@@ -349,29 +349,8 @@ def test_allow_all_allows_the_copies_shown_and_no_other() -> None:
     assert out["sent"] == [{"ids": [17]}, {"ids": [18, 19]}]
 
 
-def test_look_is_asked_for_once_and_says_when_nothing_is_missing() -> None:
-    out = _run("look")
-    assert (out["looking"], out["sent"]) == ("Looking…", 1)
-    assert "Nothing is missing" in out["said"]
-    assert out["refreshed"] == 1
-
-
-def test_looking_for_what_is_already_downloading_says_so_at_once() -> None:
-    out = _run("lookComing")
-    assert out["sent"] == 1
-    assert "already downloading" in out["atOnce"]
-    assert "already downloading" in out["after"]
-
-
-def test_a_film_that_has_not_arrived_can_be_looked_after_but_not_deleted() -> None:
-    assert _run("look")["rows"] == ["quality", "look", "fetch", "refused"]
-
-
-def test_a_film_is_no_longer_looked_for_only_after_its_undo() -> None:
-    out = _run("stopLooking")
-    assert out["late"] == [{"method": "POST", "url": "/api/downloads/movie-501/stop", "body": {}}]
-    assert out["focus"] == "fetch", "the switch has it back from the Undo"
-    assert (out["off"], out["undone"], out["sent"]) == ("false", "true", [])
+def test_a_film_that_has_not_arrived_has_nothing_to_look_for_by_hand_nor_to_delete() -> None:
+    assert _run("toCome") == ["quality", "refused"]
 
 
 def test_files_go_by_season_and_episode_and_the_file_s_own_name_is_last() -> None:

@@ -13,7 +13,7 @@
  * GET /api/watch/admin/title/{ref}: undefined until it is read, null where there is none, and false
  * where it could not be read. page.refresh() is called after every change to the title.
  *
- * Requires: core/api.js, core/dom.js, core/later.js, ui-feedback.js, title/sheet.js, watch/admin.js.
+ * Requires: core/api.js, core/dom.js, ui-feedback.js, title/sheet.js, watch/admin.js.
  */
 (function (global) {
   'use strict';
@@ -33,7 +33,7 @@
   var own = { ref: null };
   function mine() {
     var ref = T.page.ref();
-    if (own.ref !== ref) own = { ref: ref, looking: false, looked: '', stopping: false, saving: false, picks: {}, files: {}, why: '' };
+    if (own.ref !== ref) own = { ref: ref, saving: false, picks: {}, files: {}, why: '' };
     return own;
   }
 
@@ -164,7 +164,6 @@
     var show = isShow();
     var now = T.page.now() || {};
     var out = [];
-    if (!now.item) mine().stopping = false;
     if (isHere()) {
       out.push(row('keep', 'Keep', upper(f.keep.label.replace(/^Kept /, '').replace('seasons kept', 'seasons')),
         isKept() ? (forever(f.keep.label) ? 'Stays for good' : 'Stays until then') : cleanup(f.cleanup),
@@ -179,8 +178,6 @@
         // The engine does not track it: only the library's size is known.
         out.push(el('div', 'yo-row adm-row', [label('On disk'), el('span', 'yo-row__value', f.size)]));
       }
-      if (waits(now)) out.push(lookRow(now));
-      if (!show && now.item && now.item.can.indexOf('stop') !== -1) out.push(fetchRow(now.item.key));
       if (e.refused) out.push(opens(row('refused', 'Refused copies', String(e.refused), '', function (b) { open(refusedView(), b); }), 'refused'));
     }
     if (isHere()) out.push(deleteRow(show, e, now));
@@ -200,86 +197,6 @@
   function profileName(e) {
     var set = e.profiles.filter(function (p) { return p.id === e.profile_id; })[0];
     return set ? set.name : e.library_profile;
-  }
-
-  /* Whether something of it is asked for and not here, that a look could find. */
-  function waits(now) {
-    if (!isShow()) return !!now.item && (now.item.looking || now.item.can.indexOf('look') !== -1);
-    return (now.seasons || []).some(function (s) { return s.asked && s.have < s.out; });
-  }
-
-  function isLooking(now) {
-    return mine().looking || (now.item && now.item.looking) || (now.seasons || []).some(function (s) { return s.part && s.part.looking; });
-  }
-
-  function lookRow(now) {
-    var on = isLooking(now);
-    var last = (now.item && now.item.last_look) || (now.seasons || []).reduce(function (at, s) {
-      return s.part && s.part.last_look > at ? s.part.last_look : at;
-    }, '');
-    var b = row('look', on ? 'Looking…' : isShow() ? 'Look for what’s missing' : 'Look for it now', '',
-      mine().had && downloading(now) ? 'It’s already downloading.' : on ? '' : mine().looked || (last ? 'Last looked ' + MM.dom.lately(last) : ''), look,
-      on ? el('span', 'btn-spinner', null, { 'aria-hidden': 'true' }) : icon('i-magnifying-glass', 'adm-row__ico'));
-    if (on) b.setAttribute('aria-disabled', 'true');
-    return b;
-  }
-
-  /* Whether all of it that is waited for is downloading already. */
-  function downloading(now) {
-    function busy(x) { return !!x && (x.state === 'downloading' || x.state === 'almost_ready'); }
-    if (!isShow()) return busy(now.item);
-    var waited = (now.seasons || []).filter(function (s) { return s.asked && s.have < s.out; });
-    return waited.length > 0 && waited.every(function (s) { return busy(s.part); });
-  }
-
-  function look() {
-    var me = mine();
-    me.looking = true;
-    me.looked = '';
-    me.had = downloading(T.page.now() || {});
-    changed();
-    MM.api.post(url('search'), {}).then(function (got) {
-      if (got.searching === false) me.looked = 'Nothing is missing.';
-    }, function (err) {
-      global.UIFeedback.error(MM.api.messageOf(err, 'Couldn’t look just now. Try again.'));
-    }).then(function () {
-      me.looking = false;
-      if (own !== me) return;
-      T.page.refresh();
-      changed();
-    });
-  }
-
-  /* Off, it stops looking for a film, once the message that says so has gone. */
-  function fetchRow(key) {
-    var on = !mine().stopping;
-    var tog = el('button', 'tog' + (on ? ' on' : ''), null, {
-      type: 'button', role: 'switch', 'aria-checked': String(on), 'aria-label': 'Keep looking for ' + T.page.data().title, 'data-k': 'fetch'
-    });
-    tog.addEventListener('click', function () { if (on && !mine().stopping) stop(key); });
-    return el('div', 'yo-row adm-row', [label('Keep looking', 'Until a copy is here'), tog]);
-  }
-
-  function stop(key) {
-    var me = mine();
-    function over() {
-      me.stopping = false;
-      if (own === me) changed();
-    }
-    /* The Undo goes with its message: the focus goes back to the switch, in the sheet or on the page. */
-    function undone() {
-      over();
-      if (own === me) backTo('[data-k="fetch"]');
-    }
-    me.stopping = true;
-    changed();
-    MM.later('No longer looking for ' + T.page.data().title, { method: 'POST', url: '/api/downloads/' + encodeURIComponent(key) + '/stop', body: {} }, undone)
-      .then(function (sent) {
-        if (sent && own === me) T.page.refresh();
-      }, function (err) {
-        global.UIFeedback.error(MM.api.messageOf(err, 'Couldn’t stop it. Try again.'));
-        over();
-      });
   }
 
   /* A deletion is the download engine's work: without it the server refuses one. */

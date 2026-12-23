@@ -6,10 +6,12 @@
 .ttl__actions:has(> .ttl-go) > .mk-title { position: relative; inset: auto; }
 .ttl__actions > .btn.ttl-round { flex: 0 0 44px; width: 44px; min-width: 44px; height: 44px; padding: 0; border-radius: 50%; }
 .ttl__actions > .btn.ttl-round > .ico { font-size: 16px; }
+.ttl__actions:has(> .ttl-go) > .btn.ttl-cancel { flex: 0 0 auto; min-width: 0; margin: 0; padding-inline: 18px; font-size: calc(16rem / 17); }
 @media (max-width: 699.98px) {
   /* The round buttons stand beside it, and with a trailer under it, beside that. */
   .ttl__actions:has(> .ttl-go) > .btn.ttl-go { flex: 1 1 0; min-width: max-content; }
   .ttl__actions:has(> .ttl__trailer) > .btn.ttl-go { flex: 1 1 100%; }
+  .ttl__actions > .btn.ttl-go:has(+ .ttl-cancel:not([hidden])) { flex: 1 1 calc(100% - 130px); }
   .ttl__actions:has(> .ttl-go) > .btn.ttl__trailer { flex: 1 1 0; min-width: max-content; }
 }
 

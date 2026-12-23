@@ -18,12 +18,17 @@ function world() {
   const document = makeDocument();
   const clock = { at: START, timers: [], next: 1 };
   const reads = [];
+  const posts = [];
+  const toasts = [];
   const window = {
+    UIFeedback: { toast: (text, opts) => toasts.push({ text, undo: opts && opts.action && opts.action.onClick }), error: (text) => toasts.push({ text }) },
     performance,
     MMWatch: { core: { safePath: (p) => p, settingsUrl: '/settings#notifications' } },
     MM: {
       api: {
         poll: (fn) => fn,
+        messageOf: (err, words) => err.message || words,
+        post: (url, body) => new Promise((resolve, reject) => posts.push({ url, body, resolve, reject })),
         get: (url) => new Promise((resolve, reject) => reads.push({ url, at: clock.at - START, resolve, reject })),
       },
     },
@@ -50,7 +55,7 @@ function world() {
   };
   const answer = async (now) => { reads[reads.length - 1].resolve(copy(now)); await settle(); };
   const fail = async (status) => { reads[reads.length - 1].reject({ status }); await settle(); };
-  return { window, document, clock, reads, next, step, answer, fail };
+  return { window, document, clock, reads, posts, toasts, next, step, answer, fail };
 }
 
 function watching(first) {
@@ -72,11 +77,12 @@ function paged(name, admin) {
     admin: !!admin,
     data: () => state.d,
     now: () => state.now,
+    ref: () => state.d.ref,
     ask: (seasons, from) => new Promise((resolve, reject) => { state.asked.push({ seasons, from }); state.resolve = resolve; state.reject = reject; }),
     refresh: () => state.refreshed++,
   };
   const go = w.window.MM.title.go.make(page);
-  [go.button, go.more, go.under].forEach((n) => w.document.body.appendChild(n));
+  [go.button, go.cancel, go.more, go.under].forEach((n) => w.document.body.appendChild(n));
   go.draw();
   return Object.assign(w, { state, go });
 }
@@ -86,7 +92,46 @@ const face = (b) => ({
   href: b.getAttribute('href'), role: b.getAttribute('role'), busy: b.getAttribute('aria-busy'),
 });
 
+/* A press on Cancel, answered, and the title as it then is: what was sent at the press, and said. */
+async function cancelling(name, now, change) {
+  const p = paged(name, true);
+  if (change) change(p.state.now);
+  p.go.draw();
+  const shown = !p.go.cancel.hasAttribute('hidden');
+  click(p.document, p.go.cancel);
+  const said = p.go.cancel.textContent;
+  await settle();
+  const sent = p.posts.map((c) => [c.url, c.body]);
+  p.posts[0].resolve({ ok: true });
+  await settle();
+  p.reads[p.reads.length - 1].resolve(now(copy(p.state.now)));
+  await settle();
+  p.state.now = now(copy(p.state.now));
+  p.go.draw();
+  const toast = p.toasts[0];
+  if (toast.undo) toast.undo();
+  await settle();
+  return { shown, said, sent, toast: toast.text, undone: p.state.asked, over: p.go.cancel.hasAttribute('hidden') };
+}
+
 const SCENARIOS = {
+  async cancelFilm() {
+    const over = await cancelling('ttl_coming', (now) => Object.assign(now, { item: null }));
+    const late = await cancelling('ttl_coming', (now) => Object.assign(now, { item: null, library_ref: 'movie-501' }));
+    return { over, late: [late.toast, late.undone] };
+  },
+  async cancelShow() {
+    return cancelling('ttl_coming_show', (now) => { now.item = null; now.seasons[0].have = 2; now.seasons.forEach((s) => { s.part = null; }); return now; },
+      (now) => { now.item.season = null; now.item.seasons = [{ n: 1 }, { n: 2 }]; });
+  },
+  async cancelRefused() {
+    const p = paged('ttl_coming', true);
+    click(p.document, p.go.cancel);
+    await settle();
+    p.posts[0].reject({ message: 'It is being put in its place.' });
+    await settle();
+    return { toast: p.toasts[0].text, button: p.go.cancel.textContent };
+  },
   /* "Try again" goes as it is pressed: the focus goes to the button above it. */
   async retryFocus() {
     const w = paged('ttl_none', false);

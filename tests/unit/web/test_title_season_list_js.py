@@ -90,12 +90,9 @@ def test_a_switch_off_is_said_by_its_episodes_at_once_and_undo_gives_the_switch_
         "focused": ["sl-3", "Fetch Season 3"],
     }
     partly, none, landing = out["rows"]
-    assert partly == [
-        "6 of 10 here · The rest isn’t fetched",
-        "6 of 10 here · The rest is looked for",
-    ]
-    assert none == ["10 episodes", "Looking for a copy"]
-    assert landing == ["Nearly there", "Nearly there"], "it can no longer be stopped"
+    assert partly == "6 of 10 here · The rest isn’t fetched"
+    assert none == "10 episodes"
+    assert landing == "Nearly there", "it can no longer be stopped"
     assert out["episode"]["focused"] == ["sl-3", "Fetch episode 2"]
 
 
@@ -171,29 +168,31 @@ def test_a_long_season_comes_25_at_a_time_from_the_part_that_plays_next():
     assert out["then"] == 76
 
 
-def test_a_switch_off_is_sent_late_outlives_an_older_answer_and_comes_back_by_undo_or_refusal():
+def test_a_switch_off_is_sent_at_the_press_and_undo_or_a_refusal_turns_it_on_again():
     out = _run("switchOff")
-    assert out["start"] == ["true", "true"]
+    body = {"season": 3, "episodes": [2]}
     assert out["pressed"] == {
         "on": ["false", "true"],
         "said": "Not fetched",
-        "later": {
-            "method": "POST",
-            "url": "/api/watch/manage/show-1234/wanted",
-            "body": {"wanted": False, "season": 3, "episodes": [2]},
-        },
-        "posted": 0,
+        "sent": [["/api/watch/manage/show-1234/wanted", {"wanted": False, **body}]],
     }
     assert out["stale"] == ["false", "true"]
-    assert out["undone"] == ["true", "true"]
     assert out["refused"] == {"on": ["true", "true"], "said": "The download program is busy."}
+    assert out["undone"] == {"on": ["true", "true"], "sent": {"wanted": True, **body}}
 
 
-def test_on_again_is_sent_only_after_the_off_that_was_waiting():
+def test_on_again_is_sent_only_after_the_off_was_answered():
     out = _run("switchBack")
-    assert out["before"] == {"flushed": 1, "posted": 0}
-    assert out["after"] == [{"wanted": True, "season": 3}]
+    assert out["before"] == 1
+    assert out["after"] == [{"wanted": False, "season": 3}, {"wanted": True, "season": 3}]
     assert out["on"] == "true"
+
+
+def test_undo_of_a_season_brings_back_only_the_episodes_that_were_wanted():
+    assert _run("undoOfOne") == [
+        {"wanted": False, "season": 3},
+        {"wanted": True, "season": 3, "episodes": [2]},
+    ]
 
 
 def test_an_admin_looks_now_keeps_and_deletes_a_season_and_a_kept_one_offers_no_delete():

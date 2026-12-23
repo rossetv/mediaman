@@ -166,3 +166,24 @@ def test_a_button_that_goes_leaves_the_focus_on_the_line_that_says_why():
         "takes": "-1",
         "said": "It waits to be listed.",
     }
+
+
+def test_cancel_is_sent_at_the_press_and_its_undo_asks_again() -> None:
+    out = _run("cancelFilm")
+    over = out["over"]
+    assert (over["shown"], over["said"], over["over"]) == (True, "Cancelling…", True)
+    assert over["sent"] == [["/api/downloads/movie-501/stop", {}]]
+    assert (over["toast"], over["undone"]) == ("Cancelled", [{"seasons": None, "from": "main"}])
+    assert out["late"] == ["Too late to cancel, it has arrived", []]
+
+
+def test_a_cancel_says_what_had_arrived_and_undoes_only_what_was_cancelled() -> None:
+    out = _run("cancelShow")
+    assert out["sent"][0][1] == {"seasons": [1, 2]}
+    assert out["toast"] == "2 arrived, the rest cancelled"
+    assert out["undone"] == [{"seasons": [1, 2], "from": "main"}]
+
+
+def test_a_refused_cancel_says_why_and_can_be_pressed_again() -> None:
+    out = _run("cancelRefused")
+    assert out == {"toast": "It is being put in its place.", "button": "Cancel"}

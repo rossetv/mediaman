@@ -564,16 +564,6 @@ const scenarios = {
     click(p.doc, one());
     return { waiting, unread: one().textContent, tried: p.page.refreshed };
   },
-  // Look for what is missing, where all that is waited for is already coming.
-  async lookComing() {
-    const p = load('ttl_here_show', showFacts());
-    Object.assign(p.page.n.seasons[1], { have: 3, part: { state: 'downloading', percent: 40, looking: false } });
-    p.page.changed();
-    click(p.doc, p.row('look'));
-    const atOnce = p.row('look').textContent;
-    await settle();
-    return { atOnce, sent: p.writes().length, after: p.row('look').textContent };
-  },
   async notTracked() {
     const p = film();
     Object.assign(p.page.f.engine, { files: 0, refused: 0, library_profile: 'Not set', profiles: [] });
@@ -750,27 +740,9 @@ const scenarios = {
     await p.press(p.row('allow-all', p.sheet()));
     return { names, unknown, left, focus: p.focus(), sent: p.writes().map((c) => c[1]), text: p.sheet().querySelector('.tl-view').textContent };
   },
-  async look() {
+  async toCome() {
     const p = load('ttl_lost', filmToCome());
-    p.replies['POST /api/watch/manage/tmdb-movie-501/search'] = [[200, { ok: true, searching: false }]];
-    const key = p.page.ref();
-    p.replies['POST /api/watch/manage/' + key + '/search'] = [[200, { ok: true, searching: false }]];
-    const rows = p.host.querySelectorAll('.adm-card [data-k]').map((b) => b.getAttribute('data-k'));
-    click(p.doc, p.row('look'));
-    const looking = p.row('look').textContent;
-    click(p.doc, p.row('look'));
-    await settle();
-    return { rows, looking, sent: p.writes().length, said: p.row('look').textContent, refreshed: p.page.refreshed };
-  },
-  async stopLooking() {
-    const p = load('ttl_lost', filmToCome());
-    click(p.doc, p.row('fetch'));
-    const off = p.row('fetch').getAttribute('aria-checked');
-    click(p.doc, p.row('fetch'));
-    const late = p.late.map((l) => l.what);
-    p.doc.activeElement = p.doc.body;
-    p.late[0].undo();
-    return { focus: p.focus(), off, late, undone: p.row('fetch').getAttribute('aria-checked'), sent: p.writes() };
+    return p.host.querySelectorAll('.adm-card [data-k]').map((b) => b.getAttribute('data-k'));
   },
   async files() {
     const p = show();

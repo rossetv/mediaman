@@ -1,7 +1,9 @@
 /* The one button of a title's page, which turns from Get into Play where it stands, and the
- * line under it. MM.title.go.make(page) answers {button, more, under, draw()}: the three nodes
- * for the page to place, and draw() to bring them up to what page.data() and page.now() say.
- * *more* is a held film's "..." button.
+ * line under it. MM.title.go.make(page) answers {button, cancel, more, under, draw()}: the four
+ * nodes for the page to place, and draw() to bring them up to what page.data() and page.now() say.
+ * *cancel* stops what is on its way, and *more* is a held film's "..." button.
+ * MM.title.go.cancelled(ref, was, again) says what a cancel that was answered came to: *was* is the
+ * `now` it was pressed on, and *again* asks once more for just what was cancelled.
  */
 (function () {
   'use strict';
@@ -11,6 +13,24 @@
 
   var LOOKS = { play: 'watch-btn--play', get: 'btn--primary', off: 'btn--primary', way: 'watch-btn--grey', stuck: 'watch-btn--grey' };
   var DOWNLOADS = '/?dl=1';
+
+  /* How many episodes came between the two, or whether the film did. */
+  function arrived(was, now) {
+    if (!was.seasons.length) return (now.library_ref && !was.library_ref) || (now.item && now.item.state === 'almost_ready') ? 1 : 0;
+    var had = {};
+    was.seasons.forEach(function (s) { had[s.number] = s.have || 0; });
+    return (now.seasons || []).reduce(function (n, s) { return n + Math.max(0, (s.have || 0) - (had[s.number] || 0)); }, 0);
+  }
+
+  function cancelled(ref, was, again) {
+    window.MM.api.get('/api/watch/title/' + encodeURIComponent(ref) + '/now').then(function (now) { return arrived(was, now); }, function () { return 0; }).then(function (n) {
+      if (n && !was.seasons.length) {
+        window.UIFeedback.toast('Too late to cancel, it has arrived');
+        return;
+      }
+      window.UIFeedback.toast(n ? n + ' arrived, the rest cancelled' : 'Cancelled', { variant: 'success', action: { label: 'Undo', onClick: again } });
+    });
+  }
 
   function make(page) {
     var dom = window.MM.dom;
@@ -23,6 +43,7 @@
     var label = null;
     var faceOf = '';
     var more = el('button', 'btn watch-btn--grey ttl-round', dom.icon('i-ellipsis'), { type: 'button', 'aria-haspopup': 'dialog' });
+    var cancel = el('button', 'btn btn--lg watch-btn--grey ttl-cancel', 'Cancel', { type: 'button', 'data-ttl-act': 'cancel' });
     var under = el('div', 'ttl__under ttl-under');
 
     var stand = null;
@@ -30,6 +51,7 @@
     var langs = null;
     var size; // what a film would take, asked for once
     var pending = false;
+    var cancelling = null; // the `now` that Cancel was pressed on, till the title is read anew
     var refused = null; // {text, final, seasons, mode} of a press the server turned down
     var drawn = {};
     var spoken = el('p', 'sr-only', null, { role: 'status' }); // what the button turned into, where no line says it
@@ -60,6 +82,44 @@
       e.preventDefault();
       press();
     });
+    /* Sent at the press: what comes while it is thought over would have to be thrown away. */
+    function stop() {
+      var now = page.now();
+      var item = now.item;
+      if (cancelling || !item) return;
+      var ref = page.ref();
+      var admin = item.can.indexOf('stop') !== -1;
+      var coming = now.seasons.filter(function (s) { return s.part; });
+      // Of a season some of which was not wanted, only what was comes back.
+      var partly = admin ? coming.filter(function (s) { return s.stopped; }) : [];
+      var whole = coming.filter(function (s) { return partly.indexOf(s) < 0; }).map(function (s) { return s.number; });
+      var url = '/api/watch/title/' + encodeURIComponent(ref) + '/season/';
+      cancelling = now;
+      draw();
+      Promise.all(partly.map(function (s) {
+        return window.MM.api.get(url + s.number).then(function (got) {
+          return { wanted: true, season: s.number, episodes: got.missing.filter(function (m) { return m.wanted; }).map(function (m) { return m.number; }) };
+        });
+      })).then(function (some) {
+        var listed = typeof item.season === 'number' ? [item.season] : (item.seasons || []).map(function (s) { return s.n; });
+        return window.MM.api.post('/api/downloads/' + encodeURIComponent(item.key) + (admin ? '/stop' : '/forget'), admin && listed.length ? { seasons: listed } : {}).then(function () {
+          cancelled(ref, now, function () {
+            some.reduce(function (before, body) {
+              return before.then(function () { return window.MM.api.post('/api/watch/manage/' + encodeURIComponent(ref) + '/wanted', body); });
+            }, Promise.resolve()).then(function () {
+              return whole.length || !coming.length ? page.ask(coming.length ? whole : null, 'main') : page.refresh();
+            }).catch(function (why) { window.UIFeedback.error(why.text || window.MM.api.messageOf(why, 'Couldn’t ask for it again.')); });
+          });
+          page.refresh();
+        });
+      }).catch(function (err) {
+        cancelling = null;
+        window.UIFeedback.error(window.MM.api.messageOf(err, 'Couldn’t cancel it. Try again.'));
+        page.refresh();
+        draw();
+      });
+    }
+    cancel.addEventListener('click', stop);
     more.addEventListener('click', function () { window.MM.title.more.open(film, more); });
 
     function attr(node, name, value) {
@@ -98,6 +158,16 @@
         label = face.appendChild(el('span', 'ttl-go__text'));
       }
       dom.setText(label, stand.text);
+    }
+
+    /* On what is on its way, for whoever may stop it. Of a show that plays, each season has its own. */
+    function drawCancel(now) {
+      var can = now.item && (stand.mode === 'way' || stand.mode === 'stuck') && now.item.can.some(function (c) { return c === 'stop' || c === 'forget'; });
+      var busy = !!cancelling && cancelling === now;
+      if (!busy) cancelling = null;
+      attr(cancel, 'hidden', can ? null : '');
+      attr(cancel, 'aria-disabled', busy ? 'true' : null);
+      dom.setText(cancel, busy ? 'Cancelling…' : 'Cancel');
     }
 
     /* The held film *d* as more.js takes it, or null. */
@@ -205,11 +275,13 @@
       stand = window.MM.title.words.stand(d, now, page.admin);
       var pressedUnder = under.contains(document.activeElement);
       var pressed = document.activeElement === button;
+      var stopped = document.activeElement === cancel;
       var was = drawn.mode;
       var lineWas = (drawn.line || {}).key;
       // Said until the title stands otherwise than when it was pressed.
       if (refused && refused.mode !== stand.mode) refused = null;
       drawButton();
+      drawCancel(now);
       var held = heldFilm(d);
       attr(more, 'hidden', held ? null : '');
       if (held) attr(more, 'aria-label', 'More for ' + d.title);
@@ -217,6 +289,7 @@
       drawUnder(d, now);
       speak(was, lineWas);
       // What was pressed under the button went with its words.
+      if (stopped && cancel.hasAttribute('hidden')) button.focus({ preventScroll: true });
       if (pressedUnder && !under.contains(document.activeElement)) button.focus({ preventScroll: true });
       // Gone itself, it leaves the focus on the line that says why.
       if (pressed && stand.mode === 'none') {
@@ -225,8 +298,8 @@
       }
     }
 
-    return { button: button, more: more, under: under, draw: draw };
+    return { button: button, cancel: cancel, more: more, under: under, draw: draw };
   }
 
-  T.go = { make: make };
+  T.go = { make: make, cancelled: cancelled };
 })();

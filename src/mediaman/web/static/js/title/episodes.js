@@ -1,6 +1,6 @@
 /* Title page: an opened season. Its own words and Watched mark, what an admin can do to it, and
  * its episodes 25 at a time, those not here among them. On window.MM.title.episodes; drawn by
- * title/seasons.js into the season's fold, in place. Needs watch/core.js and core/later.js.
+ * title/seasons.js into the season's fold, in place. Needs watch/core.js and title/go.js.
  */
 (function () {
   'use strict';
@@ -548,43 +548,53 @@
     });
   }
 
-  /* Fetch, or stop fetching, a season or one episode of it. Off waits out its Undo before it is sent. */
+  /* What asks once more for all of the season, or of its episodes, that is wanted now. */
+  function askedNow(s, episode) {
+    if (episode !== null) return { wanted: true, season: s.number, episodes: [episode] };
+    if (!(s.now || {}).stopped) return { wanted: true, season: s.number };
+    var missing = (at(s.number).data || {}).missing || [];
+    return { wanted: true, season: s.number, episodes: missing.filter(function (m) { return m.wanted; }).map(function (m) { return m.number; }) };
+  }
+
+  /* Fetch, or stop fetching, a season or one episode of it. It is sent at the press. */
   function flip(s, episode, on) {
+    var back = on ? null : askedNow(s, episode);
+    send(s, episode, on, episode === null ? { wanted: on, season: s.number } : { wanted: on, season: s.number, episodes: [episode] }, back);
+  }
+
+  function send(s, episode, on, body, back) {
     var key = episode === null ? String(s.number) : s.number + '|' + episode;
     var before = fetching[key] && fetching[key].request;
     var press = fetching[key] = { on: on, sent: false };
-    var what = { method: 'POST', url: '/api/watch/manage/' + encodeURIComponent(kit().ref()) + '/wanted',
-      body: episode === null ? { wanted: on, season: s.number } : { wanted: on, season: s.number, episodes: [episode] } };
+    var ref = kit().ref();
+    var was = page().now();
     var mine = loaded;
+    function post(what) { return MM.api.post('/api/watch/manage/' + encodeURIComponent(ref) + '/wanted', what); }
     function undo() {
-      if (fetching[key] === press) delete fetching[key];
-      kit().redraw();
+      if (mine !== loaded) {
+        post(back);
+        return;
+      }
+      send(s, episode, true, back);
       // The toast takes its Undo with it: the focus goes back to the switch, not to the title's top.
-      if (mine === loaded) kit().focus(s.number, episode === null ? '.st__f .tog' : '[data-episode="' + episode + '"] .tog');
+      kit().focus(s.number, episode === null ? '.st__f .tog' : '[data-episode="' + episode + '"] .tog');
     }
-    function done(answer) {
-      if (mine !== loaded || answer === null) return;
+    kit().fail(s.number, '');
+    // One press of this switch at a time.
+    press.request = before ? before.then(function () { return post(body); }, function () { return post(body); }) : post(body);
+    press.request.then(function () {
+      if (!on) MM.title.go.cancelled(ref, was, undo);
+      if (mine !== loaded) return;
       press.sent = true;
       press.from = readFrom(s.number, episode);
       at(s.number).sig = null;
       page().refresh();
       kit().redraw();
-    }
-    function refused(err) {
+    }, function (err) {
       if (mine !== loaded) return;
       if (fetching[key] === press) delete fetching[key];
       kit().fail(s.number, MM.api.messageOf(err, 'Couldn’t change that. Try again.'));
-    }
-    kit().fail(s.number, '');
-    var name = episode === null ? s.name : 'Episode ' + episode + ' of ' + s.name;
-    function send() {
-      if (on) return MM.api.post(what.url, what.body);
-      return MM.later(name + ' is no longer fetched' + ((episode === null ? s.now && s.now.have : (at(s.number).data || { episodes: [] }).episodes.some(function (e) { return e.number === episode; })) ? '. What is here stays' : ''), what, undo);
-    }
-    // One press of this switch at a time: what still waits for its Undo goes first.
-    if (before) MM.later.flush();
-    press.request = before ? before.then(send, send) : send();
-    press.request.then(done, refused);
+    });
     kit().redraw();
   }
 
