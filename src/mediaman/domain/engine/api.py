@@ -799,7 +799,8 @@ class Engine(Protocol):
 
     def remove_kept(self, ref: str) -> bool:
         """Drop this kept download with its folder, and nothing else: nothing is searched for,
-        blocked or stopped for it. Raises ``UnknownDownload``."""
+        blocked or stopped for it. False where a folder of its own is still there, which goes by
+        itself once it can. Raises ``UnknownDownload``."""
         ...
 
     def past_folders(self) -> PastFolders | None:

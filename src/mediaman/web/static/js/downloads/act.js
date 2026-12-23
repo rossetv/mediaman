@@ -18,7 +18,8 @@
   var el = window.MM.dom.el;
 
   var ANSWERS = ['use', 'remove', 'give', 'clear_others']; // to what is asked of a kept copy
-  var FAILED = 'That didn’t go through. Nothing was changed.';
+  // For a failure that came with no reason: a part of it may have been done.
+  var FAILED = 'That didn’t go through, and no reason came back. The list shows how it is now.';
   var pending = {}; // by item key: what is said and not yet answered, {seasons: the picked, or null}
 
   function address(key, path) { return '/api/downloads/' + encodeURIComponent(key) + path; }
@@ -40,7 +41,7 @@
     // Said until the server answers again (panel.js).
     host.state.lost[key] = !!err && err.status === 0;
     // What is asked now is another question than the one answered.
-    if (err && (err.error === 'gone' || (err.error === 'changed' && item && (item.kept || item.folders)))) host.reread();
+    if (err && (err.error === 'gone' || host.state.errors[key] === FAILED || (err.error === 'changed' && item && (item.kept || item.folders)))) host.reread();
   }
 
   /* What was to go has not: the row that says so may be scrolled away, or the panel shut. */
@@ -66,6 +67,7 @@
       delete state.plans[key];
       if (state.open === key && D.holds(item)) state.open = null;
       if (item.kept && ANSWERS.indexOf(act) >= 0) answered(act, item, host, answer);
+      if (answer.folder_stays) window.UIFeedback.toast(item.title + ': the download is removed, but its folder is still there. It goes by itself once it can.');
       took(answer, host, key);
       if (act === 'look' || act === 'another' || act === 'smaller') host.hurry(key, act);
     }, function (err) {

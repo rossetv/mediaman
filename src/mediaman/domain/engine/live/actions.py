@@ -408,8 +408,9 @@ def remove_kept(
     client: DownloadClient | None,
     mapper: PathMapper,
 ) -> bool:
-    """Drop this kept download with its folder; whether the folder has gone now. Where the
-    client lists it no more, the folder is left to the watcher and this is False."""
+    """Drop this kept download with its folder; whether the folder has gone now, or is another
+    download's too, which it goes with. Where the client lists it no more, the folder is left to
+    the watcher and this is False."""
     _require_on(mode)
     row = _download(conn, ref, kept=True)
     removals: list[Removal] = []
@@ -423,6 +424,9 @@ def remove_kept(
         later=removals.append,
     )
     gone = [removal(conn) for removal in removals]
+    named = cleanup.letters(row["release_title"])
+    if any(cleanup.letters(other.title) == named for other in folder_owners(conn, but=ref)):
+        return True
     return gone == [True] and not _left_on_disk(client, row["release_title"], mapper)
 
 

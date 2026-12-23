@@ -978,9 +978,18 @@ def _answer_found(download: str, *, use: bool) -> None:
         forget_built()
 
 
-def remove_row(row: Row, download: str = "") -> None:
+def is_let_go(conn: sqlite3.Connection, key: str, download: str = "") -> bool:
+    """Whether the download that a Remove on the row *key* was about has gone already, as after a
+    second press: *download*, or the one a leftover's own key names."""
+    from mediaman.domain.engine.live import reads
+
+    return reads.is_let_go(conn, download or key.removeprefix("kept:"))
+
+
+def remove_row(row: Row, download: str = "") -> bool:
     """Remove the download kept for a video nobody could place, with its folder: of a title's row
-    the one it asks of, which has to be *download*. A release only found is refused."""
+    the one it asks of, which has to be *download*. A release only found is refused. Whether a
+    folder is still there, which goes by itself once it can."""
     if row.item["key"].startswith(PAST):
         _check_offered(row, "remove")
         try:
@@ -991,13 +1000,13 @@ def remove_row(row: Row, download: str = "") -> None:
             raise _engine_error(exc) from exc
         finally:
             forget_built()
-        return
+        return False
     if row.media is None:
         _check_offered(row, "remove")
         refs = [kept.ref for kept in row.downloads]
     elif _kept_shown(row, "remove", download)["found"]:
         _answer_found(download, use=False)
-        return
+        return False
     else:
         refs = [download]
     try:
@@ -1011,11 +1020,7 @@ def remove_row(row: Row, download: str = "") -> None:
                     raise
     finally:
         forget_built()
-    if not all(gone):
-        raise JobError(
-            "failed",
-            "Its folder is still there. It’s tried again by itself: if it stays, delete it by hand.",
-        )
+    return not all(gone)
 
 
 def cancel_request(conn: sqlite3.Connection, row: Row, user: str) -> None:

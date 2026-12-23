@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 from mediaman.domain.auth.middleware import get_current_admin, get_current_user
 from mediaman.domain.auth.password_hash import get_user_role
 from mediaman.domain.downloads import titles
+from mediaman.domain.engine.reasons import plain_reason
 from mediaman.domain.media_actions import jobs
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import RateLimiter
@@ -44,7 +45,8 @@ _STATUS = {
     "none_smaller": 409,
     "client_paused": 409,
     "unavailable": 503,
-    "failed": 502,
+    # Never a 502 or a 504: a proxy may put a page of its own in place of the reason.
+    "failed": 503,
 }
 
 
@@ -89,11 +91,13 @@ def _press(
     *,
     ahead: Callable[[titles.Row], None] | None = None,
     more: Callable[[], dict[str, object]] = dict,
+    over: Callable[[sqlite3.Connection], bool] | None = None,
     limiter: RateLimiter = _ITEM_ACTION_LIMITER,
     admin: bool = True,
 ) -> JSONResponse:
     """Run *act* on the row *key*. *ahead* runs on it first, outside the lock, for what takes
-    seconds and changes nothing. *more* is told with the list once it is done."""
+    seconds and changes nothing. *more* is told with the list once it is done. Of a row that is
+    not as the page showed it, *over* says whether what was asked is done already."""
     if not limiter.check(username):
         logger.warning("downloads.press_throttled user=%r", username)
         return respond_err(
@@ -110,7 +114,18 @@ def _press(
         with _PRESS_LOCK:
             act(conn, jobs.find_row(conn, secret_key, key))
     except jobs.JobError as exc:
-        return respond_err(exc.code, status=_STATUS[exc.code], message=exc.message, **exc.extra)
+        if over is not None and exc.code in ("gone", "changed") and over(conn):
+            answer = titles.answer(conn, secret_key, username, admin=admin)
+            return JSONResponse({**answer, **more()})
+        message = exc.message
+        if exc.code == "failed":
+            why = str(exc.__cause__ or message)
+            logger.warning(
+                "downloads.press_failed path=%r by=%r why=%r", request.url.path, username, why
+            )
+            if admin and exc.__cause__ is not None:
+                message = f"The download engine didn’t take it: {plain_reason(why).rstrip('.')}."
+        return respond_err(exc.code, status=_STATUS[exc.code], message=message, **exc.extra)
     logger.info("downloads.pressed path=%r by=%r", request.url.path, username)
     return JSONResponse({**titles.answer(conn, secret_key, username, admin=admin), **more()})
 
@@ -214,8 +229,22 @@ def downloads_remove(
     request: Request, key: str, body: RemoveBody, admin: str = Depends(get_current_admin)
 ) -> JSONResponse:
     """Remove a failed download kept for a video nobody could place, with its folder, and
-    nothing else."""
-    return _press(request, admin, key, lambda _conn, row: jobs.remove_row(row, body.download))
+    nothing else. The answer's ``folder_stays`` says whether a folder is still there, which goes
+    by itself once it can."""
+    stays = False
+
+    def remove(_conn: sqlite3.Connection, row: titles.Row) -> None:
+        nonlocal stays
+        stays = jobs.remove_row(row, body.download)
+
+    return _press(
+        request,
+        admin,
+        key,
+        remove,
+        more=lambda: {"folder_stays": stays},
+        over=lambda conn: jobs.is_let_go(conn, key, body.download),
+    )
 
 
 @router.post("/api/downloads/{key}/forget")

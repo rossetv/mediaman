@@ -4,6 +4,8 @@ whoever may."""
 from __future__ import annotations
 
 import json
+import shutil
+from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -27,6 +29,12 @@ from mediaman.domain.engine.api import (
     TitleKey,
     TitleStatus,
     UnknownDownload,
+)
+from mediaman.domain.engine.clients.base import (
+    ClientCategory,
+    DownloadClientError,
+    DownloadJob,
+    JobStatus,
 )
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide import search_state
@@ -927,7 +935,9 @@ def test_the_room_of_what_a_press_stops_is_waited_for_at_once(
     )  # fmt: skip
     monkeypatch.setattr(current, "_published", [LiveEngine(parts, clock=now_utc)])
 
-    _press(client(by), "kept:ref-1" if press == "remove" else "movie-501", press.split()[0])
+    key = "kept:ref-1" if press == "remove" else "movie-501"
+    # With no download client to tell of it either.
+    assert _press(client(by), key, press.split()[0]).status_code == 200
 
     assert state.get_grab(conn, grab)["state"] == "cancelled"
     [waited] = removed.removals(conn)
@@ -962,6 +972,187 @@ def others_file(fake, conn, tmp_path, monkeypatch) -> int:
     )  # fmt: skip
     monkeypatch.setattr(current, "_published", [LiveEngine(parts, clock=now_utc)])
     return show
+
+
+class _Client:
+    """A download client with folders of its own under *root*, as far as a press asks it."""
+
+    def __init__(self, root: Path):
+        self.root, self.jobs, self.down = root, [], False
+
+    def queue(self):
+        if self.down:
+            raise DownloadClientError("no answer")
+        return [j for j in self.jobs if not j.in_history]
+
+    def history(self):
+        return [j for j in self.jobs if j.in_history]
+
+    def categories(self):
+        return [ClientCategory("tv", "/downloads/tv")]
+
+    def inter_dir(self):
+        return "/unfinished"
+
+    def downloads_paused(self):
+        return False
+
+    def remove(self, job):
+        self.jobs.remove(job)
+
+    def finished(self, ref: str, name: str) -> Path:
+        """A finished job, with a video in the folder the client names after it."""
+        video = self.root / name / f"{ref}.mkv"
+        video.parent.mkdir(parents=True, exist_ok=True)
+        video.write_bytes(b"x")
+        self.jobs.append(
+            DownloadJob(
+                client_id=f"c-{ref}", tracking_id=ref, name=name, category="tv", in_history=True,
+                status=JobStatus.COMPLETED, total_bytes=9, remaining_bytes=0,
+                output_path=f"/downloads/tv/{name}",
+            )
+        )  # fmt: skip
+        return video.parent
+
+
+@pytest.fixture
+def copies(fake, conn, tmp_path, monkeypatch) -> _Client:
+    """The live engine, with three finished copies of one episode, a to c, each kept for a person;
+    a and b were posted under one name, so they are in one folder."""
+    stamp = now_utc().isoformat()
+    show = store.add_series(conn, tmdb_id=SHOW.tmdb_id, title="Salt Road", now=stamp)
+    root = store.add_root_folder(conn, "tv", str(tmp_path), stamp)
+    store.set_title_path(conn, "series", show, root, "Salt Road")
+    episode = store.add_episode(
+        conn, show, 1, 1, monitored=1, air_date_utc="2025-01-01T00:00:00+00:00"
+    )
+    conn.commit()
+    made = _Client(tmp_path / ".mediaman-incoming" / "tv")
+    for ref, name in (("a", "Salt.Road.GRP"), ("b", "Salt.Road.GRP"), ("c", "Salt.Road.TWO")):
+        grab = state.begin_grab(
+            conn, tracking_id=ref, kind="tv", title_id=show, release_title=name, origin="backlog",
+            now=stamp, episode_ids=[episode],
+        )  # fmt: skip
+        state.set_grab_state(conn, grab, "downloading", stamp)
+        why = not_placed_reason(9, "it runs 29 of 60 minutes")
+        state.set_grab_state(conn, grab, "failed", stamp, error="it holds no such video")
+        file = json.dumps({"file": f"{ref}.mkv", "videos": 1, "bytes": 9})
+        state.hold_failed_grab(conn, grab, stamp, error=why, in_doubt=True, kept_file=file)
+        made.finished(ref, name)
+    runner = SimpleNamespace(
+        problems=list,
+        press=lambda *a, **k: 1,
+        retry_later=lambda *a, **k: None,
+        waited_for=frozenset,
+    )
+    parts = RuntimeParts(
+        mode="on", connect=lambda: downloads_act.get_db(), runner=runner, grabber=None,  # type: ignore[arg-type]
+        watcher=None, workers=None, client_for=lambda: made, slots={},  # type: ignore[arg-type]
+        mapper=PathMapper([("/downloads", str(tmp_path / ".mediaman-incoming"))]),
+    )  # fmt: skip
+    monkeypatch.setattr(current, "_published", [LiveEngine(parts, clock=now_utc)])
+    return made
+
+
+def _states(conn) -> dict[str, str]:
+    return dict(conn.execute("SELECT tracking_id, state FROM engine_grabs").fetchall())
+
+
+def _lose(copies: _Client, lost: str) -> None:
+    """What became of the copies in the download client since they were kept."""
+    if lost == "no job":
+        copies.jobs.clear()
+    elif lost == "no job and no folder":
+        copies.jobs.clear()
+        shutil.rmtree(copies.root)
+    elif lost == "paused":
+        copies.jobs = [
+            replace(j, in_history=False, status=JobStatus.PAUSED, output_path=None)
+            for j in copies.jobs
+        ]
+    elif lost == "no answer":
+        copies.down = True
+
+
+_LOST = ["nothing", "no job", "no job and no folder", "paused", "no answer"]
+
+
+@pytest.mark.parametrize("lost", _LOST)
+def test_each_of_several_kept_copies_of_an_episode_is_removed_whatever_the_client_has_of_it(
+    copies, admin, conn, lost
+):
+    _lose(copies, lost)
+
+    for ref, then in (("a", "b"), ("b", "c")):
+        row = _row(_press(admin, "tv-601", "remove", download=ref), "tv-601")
+        assert (row["kept"]["download"], _states(conn)[ref]) == (then, "cancelled")
+        if ref == "a" and lost == "nothing":
+            assert (copies.root / "Salt.Road.GRP" / "b.mkv").exists()
+    reply = _press(admin, "tv-601", "remove", download="c")
+
+    assert reply.status_code == 200 and set(_states(conn).values()) == {"cancelled"}
+    assert lost != "nothing" or not list(copies.root.iterdir())
+
+
+@pytest.mark.parametrize("lost", _LOST)
+@pytest.mark.parametrize("ref", ["a", "b", "c"])
+def test_the_kept_copy_asked_about_is_used_whatever_the_client_has_of_it(
+    copies, admin, conn, lost, ref
+):
+    for before in "abc"[: "abc".index(ref)]:
+        _press(admin, "tv-601", "remove", download=before)
+    _lose(copies, lost)
+
+    reply = _press(admin, "tv-601", "use", download=ref)
+
+    assert reply.status_code == 200, reply.text
+    [used] = conn.execute("SELECT used FROM engine_grabs WHERE tracking_id = ?", (ref,)).fetchone()
+    assert used == 1
+
+
+def test_a_second_remove_of_a_copy_is_done_already_and_takes_no_other(copies, admin, conn):
+    for _ in range(2):
+        row = _row(_press(admin, "tv-601", "remove", download="a"), "tv-601")
+
+    assert row["kept"]["download"] == "b"
+    assert _states(conn) == {"a": "cancelled", "b": "held", "c": "held"}
+
+    _press(admin, "tv-601", "use", download="b")
+    # One that is used by now was not removed, and is not said to be.
+    assert _refused(_press(admin, "tv-601", "remove", download="b")) == (409, "changed")
+
+
+def test_a_removed_copy_whose_folder_stays_is_said_to_be_removed_and_its_folder_to_follow(
+    copies, admin
+):
+    copies.jobs = [j for j in copies.jobs if j.tracking_id == "c"]
+
+    def stays(ref: str) -> bool:
+        return _press(admin, "tv-601", "remove", download=ref).json()["folder_stays"]
+
+    # That of the first is the second's too, and goes with it.
+    assert [stays(ref) for ref in "abc"] == [False, True, False]
+
+
+@pytest.mark.parametrize("press", ["use", "remove"])
+def test_a_press_the_engine_refused_says_so_past_a_proxy_and_the_log_says_why(
+    fake, admin, monkeypatch, caplog, press
+):
+    fake.add_title(FILM)
+    ref = _in_doubt(fake)
+
+    def refuses(*_a, **_k):
+        raise EngineError("the shelf is wet")
+
+    monkeypatch.setattr(fake, f"{press}_kept", refuses)
+
+    reply = _press(admin, "movie-501", press, download=ref)
+
+    # A proxy puts a page of its own in place of a 502 or a 504, and the reason is lost.
+    assert _refused(reply) == (503, "failed")
+    assert "the shelf is wet" in reply.json()["message"]
+    [line] = [r.getMessage() for r in caplog.records if "press_failed" in r.getMessage()]
+    assert "the shelf is wet" in line and press in line
 
 
 def _grabbed(conn, show: int, number: int, origin: str) -> int:

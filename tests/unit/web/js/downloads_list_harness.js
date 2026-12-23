@@ -588,6 +588,28 @@ const scenarios = {
     return out;
   },
 
+  // A Remove that left the folder for later, and a press that failed with no reason.
+  async folderStays() {
+    const p = page();
+    await p.open();
+    await p.press(p.q('[data-g="back"]'));
+    await p.act('kept:ab12', 'fold');
+    await p.act('kept:ab12', 'remove');
+    const answer = p.server.answer;
+    p.server.answer = { ...answer, folder_stays: true };
+    p.sent.confirms[0].answer(true);
+    await settle();
+    const toasts = p.sent.toasts.slice();
+    p.server.answer = answer;
+    p.server.post = () => Promise.reject(Object.assign(new Error(''), { error: 'http_502', status: 502, data: {} }));
+    await p.advance(1000);
+    const reads = p.sent.got.length;
+    await p.act('kept:ab12', 'remove');
+    p.sent.confirms[1].answer(true);
+    await settle();
+    return { toasts, read: p.sent.got.length - reads, errors: p.sent.errors };
+  },
+
   /* A copy that may be another title's: what the row asks, and what each answer sends. */
   async kept() {
     const kept = { download: 'ref-1', file: 'A.Winter.Post.mkv', videos: 1, bytes: 3221225472, why: 'its name says A Winter Post (1998)', replaces: [], more: 1, found: false, evicts: false, pick: '' };

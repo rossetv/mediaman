@@ -1451,6 +1451,20 @@ def test_a_held_show_names_the_part_of_it_that_is_paused(conn, people, fake):
     assert _busy_row(conn)["paused"] == "2 episodes"
 
 
+def test_a_paused_download_with_nothing_left_to_fetch_is_told_as_downloaded(conn, people, fake):
+    held, paused, *_ = _busy(fake, 2)
+    fake.fail_in_doubt(held, "a.mkv", "its name says another country")
+    fake.pause(paused)
+    assert "fetched" not in _busy_row(conn)
+
+    fake.progress(paused, 0)
+    fake.pause(paused)
+
+    row = _busy_row(conn)
+    # The held one's episode is still looked for, so not all of the show is in.
+    assert (row["fetched"], row["percent"], "resume" in row["can"]) == (True, 99, True)
+
+
 def test_the_chip_tells_when_the_next_one_lands_and_when_all_are_in(conn, people, fake):
     first, *_ = _busy(fake)
     fake.progress(first, 600, bytes_per_second=10)
