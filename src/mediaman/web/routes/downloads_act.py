@@ -147,12 +147,19 @@ def downloads_look(
 def downloads_forget(
     request: Request, key: str, username: str = Depends(get_current_user)
 ) -> JSONResponse:
-    """Cancel one's own request. The answer never says whether the title was stopped."""
+    """Cancel one's own request. The answer never says whether the title was stopped; its
+    ``again`` is what a new request for the same names besides the title."""
+    said: dict[str, object] = {}
+
+    def forget(conn: sqlite3.Connection, row: titles.Row) -> None:
+        said["again"] = [jobs.cancel_request(conn, row, username)]
+
     return _press(
         request,
         username,
         key,
-        lambda conn, row: jobs.cancel_request(conn, row, username),
+        forget,
+        more=lambda: said,
         limiter=_FORGET_LIMITER,
         admin=get_user_role(get_db(), username) == "admin",
     )

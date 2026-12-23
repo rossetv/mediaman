@@ -74,11 +74,13 @@ def test_a_cancel_says_what_became_of_it_and_offers_undo_only_where_it_stopped_s
         "again": [["/api/watch/manage/tmdb-movie-1/wanted", {"wanted": True}]],
     }
     assert out["here"] == {"said": "Film 1 is already here", "again": []}
+    # Pressed twice, the second has stopped nothing more.
+    assert out["twice"] == {"said": "Film 1 is cancelled", "again": []}
     assert out["copy"] == {"said": "Film 1 is cancelled", "again": []}
     assert out["viewer"]["again"] == [
         [
             "/api/search/download",
-            {"media_type": "tv", "tmdb_id": 9, "title": "Small Hours", "seasons": [1]},
+            {"media_type": "tv", "tmdb_id": 9, "title": "Small Hours", "search_seasons": [1]},
         ]
     ]
 

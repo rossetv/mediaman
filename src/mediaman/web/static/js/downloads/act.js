@@ -39,12 +39,11 @@
 
   function undoOf(row, answer, host) {
     var id = /^(movie|tv)-(\d+)/.exec(row.key);
+    if (!(answer.again || []).length) return null;
     if (row.cancel === 'forget') {
-      var ask = { media_type: id[1], tmdb_id: Number(id[2]), title: row.title };
-      if (row.kind === 'show') ask.seasons = seasonsOf(row);
+      var ask = Object.assign({ media_type: id[1], tmdb_id: Number(id[2]), title: row.title }, answer.again[0]);
       return function () { askAgain(row, '/api/search/download', [ask], host); };
     }
-    if (!(answer.again || []).length) return null;
     return function () {
       askAgain(row, '/api/watch/manage/tmdb-' + id[0] + '/wanted', answer.again.map(function (one) {
         return Object.assign({ wanted: true }, one);

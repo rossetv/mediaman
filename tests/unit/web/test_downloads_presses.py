@@ -43,6 +43,7 @@ from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository import asked
 from mediaman.web.routes import downloads_act
 from mediaman.web.routes.download import reset_used_tokens, submit
+from mediaman.web.routes.search import download as search_download
 from mediaman.web.routes.watch import manage_api
 from tests.helpers.factories import insert_download_notification
 from tests.helpers.node_batch import run_node
@@ -200,14 +201,40 @@ def test_stop_reaches_what_the_download_program_still_unpacks(fake, admin):
     assert fake.queue() == ()
 
 
-def _page_cancel(conn, key: str) -> dict:
-    """The body the panel's Cancel sends for the row *key*, made by the page's own script."""
+def _cancel_and_undo(conn, page: TestClient, name: str, key: str) -> dict:
+    """*name* presses Cancel on the row *key* of the panel and then Undo: each request is made by the
+    page's own script and answered by the app's own route. Returns what the cancel answered."""
+
+    def script(answer: dict) -> list:
+        ran = run_node(LIST_PAGE, "undo", json.dumps(row), json.dumps(answer))
+        assert ran.returncode == 0, ran.stderr
+        return json.loads(ran.stdout)
+
     titles.forget_built()
-    listed = titles.glance(conn, "0" * 64, "alex", admin=True)["arriving"]
+    listed = titles.glance(conn, "0" * 64, name, admin=name == "alex")["arriving"]
     row = next(i for i in listed if i["key"] == key)
-    result = run_node(LIST_PAGE, "cancelBody", json.dumps(row))
-    assert result.returncode == 0, result.stderr
-    return json.loads(result.stdout)
+    ((url, body), *_) = script({})
+    reply = page.post(url, json=body)
+    assert key not in _keys(reply)
+    _, *again = script(reply.json())
+    assert again
+    for url, body in again:
+        asked_again = page.post(url, json=body)
+        assert asked_again.status_code == 200, asked_again.text
+    return reply.json()
+
+
+@pytest.fixture
+def page(app_factory, conn, client):
+    """The app with every route the panel's Cancel and Undo use."""
+    app = app_factory(downloads_act.router, manage_api.router, search_download.router, conn=conn)
+
+    def signed_in(name: str) -> TestClient:
+        made = TestClient(app)
+        made.cookies.set(HOST_SESSION_COOKIE, create_session(conn, name))
+        return made
+
+    return signed_in
 
 
 @pytest.mark.parametrize(
@@ -215,26 +242,36 @@ def _page_cancel(conn, key: str) -> dict:
     [(FILM, ()), (SHOW, (EpisodeRef(1, 1),)), (TitleKey("tv", 602), (EpisodeRef(0, 1),))],
     ids=["a film", "a show", "specials alone"],
 )
-def test_the_page_s_cancel_is_taken_by_the_route_and_what_it_answers_asks_again(
-    fake, admin, conn, app_factory, media, episodes
-):
+def test_an_admins_undo_wants_again_what_the_cancel_stopped(fake, page, conn, media, episodes):
     fake.know_show(602, "Quiet Mill", tvdb_id=902, seasons={0: [date(2025, 1, 1)]})
     fake.add_title(media, frozenset(e.season for e in episodes) or None)
     _downloading(fake, _release(media, "one", *episodes))
-    key = f"{media.kind}-{media.tmdb_id}"
+    before = {(q.key, e.season) for q in fake.queue() for e in q.episodes or (EpisodeRef(0, 0),)}
 
-    reply = _press(admin, key, "stop", **_page_cancel(conn, key))
+    said = _cancel_and_undo(conn, page("alex"), "alex", f"{media.kind}-{media.tmdb_id}")
 
-    assert key not in _keys(reply) and fake.queue() == ()
-    said = reply.json()
     assert (said["arrived"], said["all"]) == (0, False)
-    app = app_factory(manage_api.router, conn=conn)
-    page = TestClient(app)
-    page.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "alex"))
-    for again in said["again"]:
-        asked = page.post(f"/api/watch/manage/tmdb-{key}/wanted", json={"wanted": True, **again})
-        assert asked.status_code == 200, asked.text
-    assert [q.key for q in fake.queue()] == [media]
+    after = {(q.key, e.season) for q in fake.queue() for e in q.episodes or (EpisodeRef(0, 0),)}
+    assert after == before
+
+
+@pytest.mark.parametrize(
+    ("show", "seasons"), [(False, None), (True, [1]), (True, None)], ids=["film", "season", "show"]
+)
+def test_a_viewers_undo_asks_again_for_the_same(fake, page, conn, show, seasons):
+    media = SHOW if show else FILM
+    _add(conn, "sam", seasons=seasons, show=show)
+    _downloading(fake, _release(media, "one", *([EpisodeRef(1, 1)] if show else [])))
+    wanted = _seasons_wanted(fake) if show else None
+
+    _cancel_and_undo(conn, page("sam"), "sam", f"{media.kind}-{media.tmdb_id}")
+
+    assert media.tmdb_id in [r.tmdb_id for r in asked.requests_of(conn, "sam")]
+    if show:
+        assert _seasons_wanted(fake) == wanted
+        assert requested.seasons_of(conn, "sam", SHOW.tmdb_id) == (seasons and frozenset(seasons))
+    else:
+        assert _wanted(fake)
 
 
 def test_a_cancel_says_what_had_arrived_and_asks_again_for_the_rest_alone(fake, admin):

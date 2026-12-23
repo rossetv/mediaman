@@ -215,7 +215,8 @@ const scenarios = {
       film: await run(film(1), { arrived: 0, all: false, again: [{}] }),
       here: await run(film(1), { arrived: 1, all: true, again: [] }),
       copy: await run(film(1, { copy: 'another' }), { arrived: 0, all: false, again: [] }),
-      viewer: await run(show({ cancel: 'forget' }), {}),
+      viewer: await run(show({ cancel: 'forget' }), { again: [{ search_seasons: [1] }] }),
+      twice: await run(film(1), {}),
     };
   },
 
@@ -280,13 +281,16 @@ const scenarios = {
     return out;
   },
 
-  // The body Cancel sends for one row, given as an argument.
-  async cancelBody() {
-    const row = JSON.parse(process.argv[3]);
+  // What Cancel sends for one row, and then its Undo, once the server answered as given.
+  async undo() {
+    const [row, answer] = process.argv.slice(3).map((a) => JSON.parse(a));
     const p = await page({ arriving: [row] }).start();
     await p.open();
+    p.server.post = () => answer;
     await p.cancel(row.key);
-    return p.sent.posted[0][1];
+    if (p.sent.undos[0]) p.sent.undos[0]();
+    await settle();
+    return p.sent.posted;
   },
 
   async loading() {

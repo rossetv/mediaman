@@ -775,10 +775,11 @@ def another_copy(row: Row) -> None:
         forget_built()
 
 
-def cancel_request(conn: sqlite3.Connection, row: Row, user: str) -> None:
+def cancel_request(conn: sqlite3.Connection, row: Row, user: str) -> dict[str, list[int]]:
     """Take back *user*'s own request of *row*'s title, stopping the title only where that
     request is what started it and nobody else waits for it. A title they did not ask for is
-    answered as one that is not there."""
+    answered as one that is not there. Returns the seasons that a new request for the same names,
+    as ``SeasonPicks`` takes them: none of a film, nor of a show asked for whole."""
     # Imported here: what that module reads imports this one.
     from mediaman.web.repository.asked import list_keys
 
@@ -805,6 +806,11 @@ def cancel_request(conn: sqlite3.Connection, row: Row, user: str) -> None:
     tvdb_id = title.tvdb_id if title else None
     # Specials are no part of a show asked for whole.
     every = frozenset(s.number for s in found.seasons if s.number) if found else frozenset()
+    again: dict[str, list[int]] = {}
+    if key.kind == "tv" and (named := requested.seasons_of(conn, user, key.tmdb_id)) is not None:
+        # One held only as a mail notice does not say.
+        listed = named or {e.season for p in row.parts for e in p.episodes}
+        again = {"search_seasons": sorted(listed)}
     started = requested.forget(conn, user, key.kind, key.tmdb_id, tvdb_id, now_utc(), every)
     if started != frozenset():
         try:
@@ -813,6 +819,7 @@ def cancel_request(conn: sqlite3.Connection, row: Row, user: str) -> None:
             # The request is gone, and the answer is the same: only an admin is told.
             logger.warning("downloads.cancelled_request_not_stopped key=%s: %s", key, exc.message)
     forget_built()
+    return again
 
 
 def _stop_started(conn: sqlite3.Connection, row: Row, seasons: frozenset[int] | None) -> None:
