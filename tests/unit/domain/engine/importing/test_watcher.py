@@ -3497,6 +3497,113 @@ def test_a_past_folder_that_cannot_go_is_told_of_again_with_why(
     assert why in told["stays"]
 
 
+def _waiting(conn, title, at=NOW):
+    """A finished download that waits to be imported, which the client lists no more."""
+    movie = store.add_movie(conn, tmdb_id=9000, title="Waits", now=NOW)
+    gid = state.begin_grab(
+        conn, tracking_id="waits", kind="movie", title_id=movie, movie_id=movie,
+        release_title=title, origin="press", now=at,
+    )  # fmt: skip
+    for step in ("completed", "held"):
+        state.set_grab_state(conn, gid, step, at)
+    return gid
+
+
+@pytest.mark.parametrize("told_by", ["its import", "its name", "nothing"])
+def test_a_past_folder_never_takes_along_the_copy_of_a_download_that_waits(
+    conn, lib, client, make, told_by
+):
+    folder = _past(conn, lib, client, "One_ Another", listed=False)
+    # Sent after the folder last changed, only its import or its name tells of it.
+    sent = NOW if told_by == "nothing" else LONG_AFTER.isoformat()
+    gid = _waiting(conn, "One: Another" if told_by == "its name" else "Wholly.Different", sent)
+    copy = folder / "waits.mkv"
+    if told_by == "its import":
+        state.begin_import_step(conn, gid, str(copy), NOW, target_path="/films/waits.mkv")
+    w = make()
+    w.poll()
+    copy.write_bytes(b"the one copy there is")
+
+    for _ in range(3):
+        _let_go(conn)
+        w.poll()
+        assert copy.exists()
+        [told] = run.past_folders(conn).values()
+        assert "another download" in told["stays"]
+        assert copy.name not in [name for name, _size in told["videos"]]
+
+
+def test_a_past_folder_untouched_since_a_download_was_sent_does_not_wait_for_it(
+    conn, lib, client, make
+):
+    folder = _past(conn, lib, client, "one", listed=False)
+    _waiting(conn, "Wholly.Different", at=LONG_AFTER.isoformat())
+    _let_go(conn)
+    make().poll()
+    assert not folder.exists()
+
+
+def test_a_past_folder_another_finished_download_shares_says_so_though_its_own_entry_went(
+    conn, lib, client, make
+):
+    folder = _past(conn, lib, client, "one")
+    path = "/downloads/.mediaman-incoming/mm-movies/one"
+    client.finished.append(_done(path, tracking=None, category="mm-movies", client_id="other"))
+    _let_go(conn)
+    make().poll()
+    assert folder.exists() and [job.client_id for job in client.removed] == ["one"]
+    [told] = run.past_folders(conn).values()
+    assert "another download" in told["stays"]
+
+
+def test_a_round_over_slow_past_folders_stays_short_and_the_next_comes_soon(
+    conn, lib, client, make, monkeypatch
+):
+    folders = [_past(conn, lib, client, "x" * n) for n in range(1, 8)]
+    w = make()
+    w.poll()
+    _let_go(conn)
+    tried = []
+
+    def slow(folder, *_):
+        tried.append(folder)
+        w.clock[0] += 4
+        raise TimeoutError
+
+    monkeypatch.setattr(w, "_clear_folder", slow)
+    assert w.poll()
+    assert len(tried) == 3 and all(folder.exists() for folder in folders)
+
+
+def test_the_past_folders_behind_a_slow_delete_are_seen_to_soon_after_it(
+    conn, lib, client, make, monkeypatch
+):
+    folders = [_past(conn, lib, client, name) for name in ("one", "three")]
+    w = make()
+    w.poll()
+    _let_go(conn)
+    answers, real = threading.Event(), os.unlink
+
+    def hangs(*args, **kwargs):
+        answers.wait(10)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(os, "unlink", hangs)
+    monkeypatch.setattr(watcher, "REMOVE_SECONDS", 0.05)
+    try:
+        assert w.poll()
+        assert all(folder.exists() for folder in folders)
+        # Nor is any said to have been refused by the disk.
+        assert run.past_folders(conn) == {}
+    finally:
+        answers.set()
+    for thread in [t for t in threading.enumerate() if t.name == "download-remove"]:
+        thread.join(5)
+    monkeypatch.setattr(watcher, "REMOVE_SECONDS", 5)
+    w.poll()
+    assert not any(folder.exists() for folder in folders)
+
+
 def test_many_past_folders_go_a_few_a_round_with_the_client_read_once_for_each(
     conn, lib, client, make
 ):

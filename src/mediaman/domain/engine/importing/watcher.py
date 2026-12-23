@@ -69,6 +69,7 @@ import logging
 import math
 import os
 import posixpath
+import re
 import sqlite3
 import threading
 import time
@@ -186,9 +187,14 @@ TIDY_SECONDS = 3600.0
 KEPT_COPIES = 3
 #: How many folders of past downloads one round removes, so that none keeps the others waiting.
 CLEAR_A_ROUND = 10
+#: And for how long it goes on: folders on a slow disk take their time too.
+CLEAR_SECONDS = 10.0
 # Why such a folder stays, by how its removal went.
+_NEEDED = "another download still needs the folder"
 _PAST_STAYS = {
-    cleanup.Outcome.KEPT: "another download still needs the folder",
+    # Of two finished downloads in one folder only the entry goes, and the other takes the folder.
+    cleanup.Outcome.REMOVED: _NEEDED,
+    cleanup.Outcome.KEPT: _NEEDED,
     cleanup.Outcome.REFUSED: "it isn’t a folder of NZBGet’s downloads alone",
     cleanup.Outcome.FAILED: "the disk refused",
     cleanup.Outcome.ALREADY_GONE: "NZBGet has another download in its place",
@@ -2034,19 +2040,25 @@ class Watcher:
             # The queue first: a job that finishes between the two reads is then in the history.
             listed = [*client.queue(), *client.history()]
             categories = client.categories()
-            seen = 0
+            seen, until, passed = 0, self._clock() + CLEAR_SECONDS, set()
             for folder, kept in going.items():
                 if self._pending.keys() & set(kept["by"]):
                     continue
-                if seen == CLEAR_A_ROUND:
+                if seen == CLEAR_A_ROUND or self._clock() >= until:
                     return True
+                if self._removing(disk := _disk_of(folder)):
+                    passed.add(disk)
+                    continue
                 try:
                     why = self._clear_folder(folder, kept, (client, listed), categories)
                     if why is not None:
                         self._tell_past(conn, folder, kept, why)
                 except TimeoutError:
-                    continue  # it is tried again once its disk answers
+                    passed.add(disk)
+                    continue
                 seen += 1
+            # One that does not answer at all is asked no sooner than any other round comes.
+            return any(map(self._answers, passed))
         except DownloadClientError as exc:
             logger.warning("download client not read: %s", exc)
         return False
@@ -2068,6 +2080,8 @@ class Watcher:
         if not jobs:
             return "NZBGet has no such download folder any more"
         gone = self._ask("gone", folder, _is_gone, afresh=True)
+        if not gone and self._needed(conn, folder, look[1], categories):
+            return _NEEDED
         if not gone and self._ask("videos", folder, _videos_in, afresh=True) != kept["videos"]:
             self._look_again(jobs[0].tracking_id or "", jobs[0])
             return "its videos have changed since you looked"
@@ -2086,6 +2100,52 @@ class Watcher:
         if _disk_of(folder) in self._silent:
             raise TimeoutError(f"the disk of {folder} does not answer")
         return why or "the disk refused"
+
+    def _needed(
+        self,
+        conn: sqlite3.Connection,
+        folder: str,
+        listed: list[DownloadJob],
+        categories: Sequence[ClientCategory],
+    ) -> bool:
+        """Whether a download that is not over may have its files in *folder*: by what the client
+        lists, its import, or its name as the client may have changed it. One whose files nothing
+        tells of may, but where nothing in the folder has changed since it was sent."""
+        jobs, at, unplaced = _by_tracking(listed), PurePosixPath(folder.casefold()), []
+
+        def within(path: str) -> bool:
+            return PurePosixPath(path.casefold()).is_relative_to(at)
+
+        homes = {t: home for home, of in kept_folders(conn).items() for t in of.get("by", [])}
+        for grab in conn.execute(
+            "SELECT * FROM engine_grabs WHERE state NOT IN ('imported', 'failed', 'cancelled')"
+        ).fetchall():
+            job = jobs.get(grab["tracking_id"])
+            steps = conn.execute(
+                "SELECT source_path FROM engine_import_steps WHERE grab_id = ?", (grab["id"],)
+            )
+            known = [source for (source,) in steps]
+            known += [homes[grab["tracking_id"]]] if grab["tracking_id"] in homes else []
+            known += [local] if job is not None and (local := self._local(job)) else []
+            if any(map(within, known)):
+                return True
+            if known or (job is not None and not job.in_history):
+                continue  # one still in the queue is told by its name (cleanup.sharer_of)
+            if _letters(grab["release_title"]) == _letters(at.name):
+                return True
+            try:
+                placed = self._on_disk(grab, categories) is not None
+            except _Unreadable:
+                placed = False
+            if not placed:
+                unplaced.append(parse_iso_utc(grab["created_at"]))
+        if not unplaced:
+            return False
+        changed = self._ask("changed", folder, _last_change, afresh=True)
+        # The disk's clock may be another machine's.
+        return changed is None or any(
+            sent is None or changed >= sent.timestamp() - LATE_SECONDS for sent in unplaced
+        )
 
     def _past_jobs(
         self,
@@ -2113,9 +2173,10 @@ class Watcher:
     def _tell_past(
         self, conn: sqlite3.Connection, folder: str, kept: Mapping[str, Any], why: str
     ) -> None:
-        """Tell again of a past download's *folder* that stays, with *why* and what it holds now."""
-        videos = self._ask("videos", folder, _videos_in, afresh=True)
+        """Tell again of a past download's *folder* that stays, with *why* and what it holds now, but
+        for what may be another download's."""
         record = {k: v for k, v in kept.items() if k != CLEAR} | {"stays": why}
+        videos = [] if why == _NEEDED else self._ask("videos", folder, _videos_in, afresh=True)
         if videos and videos != kept["videos"]:
             record |= {"videos": videos, "bytes": sum(cast(int, size) for _name, size in videos)}
         _keep_folder(conn, folder, record)
@@ -2441,6 +2502,11 @@ def _unplaced_bytes(folder: str, *, videos: bool) -> int | None:
     except (OSError, JobTooLarge, UnsafeJobPath):
         return None
     return sum(file.size for file in files) if files else None
+
+
+def _letters(name: str) -> str:
+    """*name* without what a client may change in it for a folder's name."""
+    return re.sub(r"[\W_]+", "", name.casefold())
 
 
 def _last_change(folder: str) -> float | None:
