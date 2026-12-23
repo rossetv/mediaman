@@ -305,20 +305,20 @@ const scenarios = {
       open: { stage: 'form' },
       answers: {
         'POST /api/setup/import/arr/dry-run': () => {
-          job.job = { id: 'j1', kind: 'arr', state: 'running', phase: 'Reading Sonarr', done: 0, total: 0, summary: null, error: null };
+          job.job = { id: 'j1', kind: 'arr', state: 'running', phase: 'Reading your series', done: 0, total: 0, summary: null, error: null };
           return { id: 'j1' };
         },
       },
     });
-    await t.type('sonarrA', '192.168.1.20:8989');
-    await t.type('sonarrK', 'key-one');
-    const field = t.q('[name="sonarrK"]');
+    await t.type('url0', '192.168.1.20:8989');
+    await t.type('key0', 'key-one');
+    const field = t.q('[name="key0"]');
     await t.submit();
     const taken = { sent: t.sent('POST', '/api/setup/import/arr/dry-run'), keyLeft: field.value, stage: t.stage() };
-    Object.assign(job.job, { state: 'failed', error: { code: 'unreachable', message: 'Sonarr refused the API key (HTTP 401). Nothing was changed.' } });
+    Object.assign(job.job, { state: 'failed', error: { code: 'not_identified', message: 'That key was refused. Copy it again.', at: 0, field: 'key' } });
     await t.tick();
     await t.tick();
-    return { taken, stage: t.stage(), address: t.value('sonarrA'), key: t.value('sonarrK'), why: t.help('sonarrK'), invalid: t.invalid('sonarrK') };
+    return { taken, stage: t.stage(), address: t.value('url0'), key: t.value('key0'), why: t.help('key0'), invalid: t.invalid('key0') };
   },
 
   async lostRoot() {
@@ -401,7 +401,7 @@ const scenarios = {
   },
 
   async brokeOff() {
-    const message = 'Sonarr could not be reached (ConnectionError) after 3 tries. What was adopted before this is kept, each title whole; run it again to adopt the rest.';
+    const message = 'The series app could not be reached (ConnectionError) after 3 tries. What was adopted before this is kept, each title whole; run it again to adopt the rest.';
     const t = await open('library', {
       state: 'library_partly',
       job: { job: { id: 'j1', kind: 'arr', state: 'failed', phase: '', done: 0, total: 0, summary: null, error: { code: 'unreachable', message } }, elsewhere: null },
@@ -452,7 +452,7 @@ const scenarios = {
       job,
       answers: {
         'POST /api/setup/import/arr/dry-run': () => {
-          job.job = { id: 'j1', kind: 'arr', state: 'running', phase: 'Reading Sonarr', done: 0, total: 0, summary: null, error: null };
+          job.job = { id: 'j1', kind: 'arr', state: 'running', phase: 'Reading your series', done: 0, total: 0, summary: null, error: null };
           return { id: 'j1' };
         },
       },
@@ -507,25 +507,6 @@ const scenarios = {
     return { words: t.words(), later: later.words() };
   },
 
-  async longList() {
-    const t = await cameTo('plex', 'overview_read_still_owed', { owed: named(50, 'TMDB could not be read for it'), owed_total: 55 });
-    const rest = () => t.q('[data-rest]');
-    const cut = { hidden: rest().hidden, behind: rest().querySelectorAll('.fs-left').length, all: t.all('.fs-left').length };
-    await t.press('[data-all]');
-    return { cut, shown: !rest().hidden, buttons: t.all('[data-all]').length, last: t.all('.fs-left')[50].textContent };
-  },
-
-  async movedPartly() {
-    const partial = [{ title: 'The Lantern Keepers', reason: '1 file was left out and will not be fetched again' }];
-    const sum = { series: 86, movies: 1240, partial, partial_total: 3 };
-    const seen = {};
-    for (const [name, jobState, state] of [['ready', 'ready', 'tmdb_connected'], ['moved', 'done', 'library_moved']]) {
-      const t = await cameTo('arr', state, sum, {}, jobState);
-      seen[name] = { heads: t.all('.fs-h2').map((h) => h.textContent), folds: t.all('summary').map((x) => x.textContent), words: t.words() };
-    }
-    return seen;
-  },
-
   async focusOfALongResult() {
     const partial = named(8, '1 file was left out');
     const t = await cameTo('arr', 'library_one_app', { partial, partial_total: 8 });
@@ -548,14 +529,14 @@ const scenarios = {
 
     const l = await open('library', { state: 'tmdb_connected' });
     await l.press('[data-bring]');
-    await l.type('sonarrA', '192.168.1.20:8989');
-    await l.type('sonarrK', 'made-up');
+    await l.type('url0', '192.168.1.20:8989');
+    await l.type('key0', 'made-up');
     await reopen(l);
     await l.press('[data-bring]');
     return {
       plex: [p.value('addr'), p.value('tok')],
       tmdb: m.value('tok'),
-      library: [l.value('sonarrA'), l.value('sonarrK')],
+      library: [l.value('url0'), l.value('key0')],
     };
   },
 

@@ -1,6 +1,6 @@
-"""Bring a library in during setup, from Sonarr and Radarr or from Plex.
+"""Bring a library in during setup, from another app or from Plex.
 
-Each import is a job on a thread of its own, which the page polls. The Sonarr and Radarr keys
+Each import is a job on a thread of its own, which the page polls. The other apps' keys
 are held by the job, in memory, for as long as it needs them and no longer; they are never put
 in an answer, a log line, an audit row or a setting. A job is bound to the session that started
 it, and only one runs at a time. It goes on when the tab is closed or the setup's password
@@ -10,7 +10,7 @@ whole, and it can simply be run again.
 
 It is offered on first run: once setup has finished nothing new starts here, though a job
 already running can still be watched and stopped. Two things may still start then: the move from
-Sonarr and Radarr, for an install that still has their settings saved or whose move may bring more,
+the other apps, for an install that still has their settings saved or whose move may bring more,
 and the reading from Plex, while one is owed or files it did not find are left. Reading Plex's libraries for the folders to
 suggest can take minutes, so that is a job too (a ``scan``), under the same rules.
 
@@ -105,8 +105,11 @@ class _Stopped(Exception):
 class _Job:
     username: str
     kind: Kind
-    # The keys live here, and only while the job runs, waits to be applied or is held.
+    # The keys live here and in ``given``, and only while the job runs, waits to be applied or
+    # is held.
     targets: tuple[ArrTarget | None, ArrTarget | None] | None = field(default=None, repr=False)
+    #: Addresses typed without saying which app each is, until the job has asked.
+    given: list[ArrTarget] = field(default_factory=list, repr=False)
     # The apps' folders as mediaman sees them, for the dry run and the apply alike.
     root_map: RootMap = field(default_factory=list)
     #: The folders the summary was made with.
@@ -218,7 +221,7 @@ def _find(session: str, username: str, job_id: str | None = None) -> _Job | None
 
 def _end(job: _Job) -> None:
     with job.lock:
-        job.targets, job.held = None, False
+        job.targets, job.given, job.held = None, [], False
         job.ended_at = time.monotonic()
 
 
@@ -236,6 +239,8 @@ def _migration_error(exc: Exception) -> dict[str, Any]:
     """The page's error for a migration that refused or stopped; its text never holds a key."""
     from mediaman.domain.engine.migrate import service
 
+    if isinstance(exc, service.NotIdentified):
+        return {"code": "not_identified", "message": str(exc), "at": exc.at, "field": exc.field}
     if isinstance(exc, service.MissingRootsError):
         return {"code": "missing_roots", "message": str(exc), "paths": list(exc.paths)}
     for cls, code in (
@@ -335,6 +340,10 @@ def _run_arr(job: _Job, db_path: str, secret_key: str) -> None:
     from mediaman.domain.engine.migrate.reroot import RootMapRefused
 
     try:
+        if job.given:
+            job.note("Connecting", 0, 0)
+            job.targets = service.identify(job.given, lambda: job.note("Connecting", 0, 0))
+            job.given = []
         assert job.targets is not None
         _sync_first(job, db_path, secret_key)
         while True:
@@ -795,8 +804,8 @@ class _Arr(BaseModel):
 
 class _ArrBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    sonarr: _Arr | None = None
-    radarr: _Arr | None = None
+    # One or two: the job asks each what it is.
+    apps: Annotated[list[_Arr], Field(max_length=2)] = []
     # The addresses and keys this install has saved, which never leave the server.
     saved: bool = False
     # One ARR=MEDIAMAN pair a line, for apps that see the library under other folders.
@@ -859,12 +868,12 @@ def _saved_arrs(
             return (None, None), respond_err(
                 "none_saved",
                 status=409,
-                message=f"{app.capitalize()}'s saved key can no longer be read. Type it in again.",
+                message="A saved key can no longer be read. Type it in again.",
             )
         found[app == "radarr"] = ArrTarget(url, key)
     if found == [None, None]:
         return (None, None), respond_err(
-            "none_saved", status=409, message="No address and key of Sonarr or Radarr are saved."
+            "none_saved", status=409, message="No address and key of another app are saved."
         )
     return (found[0], found[1]), None
 
@@ -886,34 +895,33 @@ def start_arr_import(
     admin: str = Depends(get_current_admin),
     session_token: str | None = Depends(read_session_token),
 ) -> Response:
-    """Read Sonarr, Radarr or both and try the move on a copy; the page polls ``id``."""
+    """Read one app or two and try the move on a copy; the page polls ``id``."""
     refused = _refused_start(admin, session_token, from_arr=True)
     if refused is not None:
         return refused
     from mediaman.domain.engine.migrate.service import ArrTarget, validate_arr_url
 
+    targets = None
+    given: list[ArrTarget] = []
     if body.saved:
-        (sonarr, radarr), refused = _saved_arrs(get_db(), request.app.state.config.secret_key)
+        targets, refused = _saved_arrs(get_db(), request.app.state.config.secret_key)
         if refused is not None:
             return refused
     else:
-        sonarr, radarr = (
-            None if given is None else ArrTarget(given.url, given.key.get_secret_value())
-            for given in (body.sonarr, body.radarr)
-        )
-    if sonarr is None and radarr is None:
-        return respond_err("no_app", message="Give Sonarr, Radarr or both.")
-    for label, target in (("Sonarr", sonarr), ("Radarr", radarr)):
+        given = [ArrTarget(app.url, app.key.get_secret_value()) for app in body.apps]
+        if not given:
+            return respond_err("no_app", message="Give an address and its key.")
+    for at, target in enumerate(given or targets or ()):
         why = None if target is None else validate_arr_url(target.url)
         if why is not None:
-            return respond_err("bad_url", message=f"{label}: {why}", app=label.lower())
+            return respond_err("bad_url", message=why, at=at)
     root_map = _typed_map(body.root_map)
     if isinstance(root_map, Response):
         return root_map
-    job = _Job(username=admin, kind="arr", targets=(sonarr, radarr), root_map=root_map)
+    job = _Job(username=admin, kind="arr", targets=targets, given=given, root_map=root_map)
     code = _keep(_session(session_token), job)
     if code is not None:
-        job.targets = None
+        job.targets, job.given = None, []
         return _refusal(code)
     _start(_run_arr, job, request.app.state.db_path, request.app.state.config.secret_key)
     return respond_ok({"id": job.id}, status=202)

@@ -602,6 +602,8 @@ def import_arr(app: str, data_dir: str, path: str) -> Any:
     disk and a film still to find."""
     root = f"{data_dir}/{IMPORT_ROOTS[app]}"
     added = "2024-03-01T10:00:00Z"
+    if path == "system/status":
+        return {"appName": app.capitalize()}
     if path == "qualityprofile":
         names = ("WEBDL-1080p", "Bluray-1080p")
         return [_profile("Full HD", *names)]

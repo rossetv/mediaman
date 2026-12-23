@@ -52,7 +52,7 @@ Open `http://<host>:8282` from your home network within 30 minutes and type the 
 | I want to | Read |
 |---|---|
 | Finish setting up, add people | [Install](docs/install.md) |
-| Download films and shows, or leave Sonarr and Radarr | [Downloads](docs/downloads.md) |
+| Download films and shows, or bring your library from another app | [Downloads](docs/downloads.md) |
 | Make room on a full disk | [Storage](docs/storage.md) |
 | Watch on a TV | [TVs](docs/tv.md) |
 | Open it from outside, over https | [Https](docs/https.md) |

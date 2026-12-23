@@ -27,8 +27,8 @@ def test_each_state_the_server_answers_names_what_is_still_missing_and_the_part_
     assert seen["library_partly"]["next"] == "nzbget"
     assert seen["downloads_off"]["missing"] == []
     assert seen["trial"]["missing"] == ["indexer"]
-    assert seen["library_partly"]["library"] == ["", "412 titles came over"]
-    assert seen["library_one_app"]["library"] == ["ok", "Brought over from Radarr"]
+    assert seen["library_partly"]["library"] == ["", "Not all brought in yet"]
+    assert seen["library_one_app"]["library"] == ["ok", "In mediaman"]
 
 
 def test_a_problem_unconnects_the_part_it_is_about_and_one_that_passes_does_not():
@@ -59,8 +59,8 @@ def test_a_job_under_way_shows_on_the_library_row_and_a_scan_does_not():
 
 def test_a_move_the_person_stopped_reads_as_what_is_saved_and_only_a_failed_one_as_a_fault():
     assert _out("state")["ended"] == [
-        ["", "412 titles came over", "nzbget"],
-        ["", "412 titles came over", "nzbget"],
+        ["", "Not all brought in yet", "nzbget"],
+        ["", "Not all brought in yet", "nzbget"],
         ["bad", "It stopped. Open it to carry on", "library"],
     ]
 
@@ -88,7 +88,7 @@ def test_the_plex_row_takes_the_server_s_name_and_says_which_library_has_no_fold
 def test_finishing_names_only_what_would_be_lost():
     losses = _out("state")["losses"]
     assert losses["nothing"] == 3
-    assert not [line for line in losses["saved"] if "Sonarr" in line]
+    assert not [line for line in losses["saved"] if "another app" in line]
     assert losses["moved"] == []
 
 

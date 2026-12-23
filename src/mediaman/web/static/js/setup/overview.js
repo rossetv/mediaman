@@ -19,7 +19,7 @@
   var ORDER = ['plex', 'tmdb', 'library', 'nzbget', 'indexer', 'email', 'address', 'delete'];
   var CONNECTED = ['plex', 'tmdb', 'nzbget', 'indexer'];
   var CARDS = [['left', 'Before you can download'], ['on', 'Connected'], ['more', 'When you like']];
-  var TILES = { library: 'pair', delete: 'delete' };
+  var TILES = { delete: 'delete' };
   var ACT = { plex: 'Connect', tmdb: 'Connect', library: 'Open', nzbget: 'Connect', indexer: 'Add', email: 'Set up', address: 'Set up', delete: 'Show how' };
   var NO_ANSWER = 'mediaman didn’t answer. Try again.';
   var UNCHECKED = 'Couldn’t check just now.';
@@ -57,6 +57,8 @@
       if (parts.library.state === 'bad') return 'left';
       /* Never answered and past answering: there is nothing to press. */
       if (lib.state === 'ask' && !lib.open) return null;
+      /* Brought in and nothing left to do with it: no row only says so. */
+      if (parts.library.quiet && !(s.old && s.old.state === 'in')) return null;
       return lib.state === 'reading' || lib.state === 'partly' || lib.state === 'ask' || lib.unread ? 'more' : 'on';
     }
     if (!parts[name]) return null;

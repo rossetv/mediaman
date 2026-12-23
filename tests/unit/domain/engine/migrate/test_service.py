@@ -156,7 +156,7 @@ def _apps(monkeypatch, sonarr=None, radarr=None) -> list[str]:
 
     def reader(label, url, key, **_):
         keys.append(key)
-        return {"Sonarr": sonarr, "Radarr": radarr}[label]
+        return {"The series app": sonarr, "The films app": radarr}[label]
 
     monkeypatch.setattr(service, "ArrReader", reader)
     return keys
@@ -295,7 +295,7 @@ def test_the_missing_tmdb_token_is_noted_only_when_a_series_was_skipped_for_it(
     summary = service.dry_run(_database(tmp_path), SECRET_KEY, SONARR, None, _no_progress)
 
     assert [n for n in summary["notes"] if "TMDB Read Token" in n] == [
-        "2 series in Sonarr have no TMDB id, and no TMDB Read Token is set to look them up,"
+        "2 series in the series app have no TMDB id, and no TMDB Read Token is set to look them up,"
         " so they were skipped."
     ]
 
@@ -456,7 +456,7 @@ def test_an_address_the_settings_would_refuse_stops_the_move_before_any_app_is_r
         service.dry_run(db, SECRET_KEY, target, None, _no_progress)
 
     assert given == []
-    assert "Sonarr" in str(refused.value) and "Nothing was changed" in str(refused.value)
+    assert "series app" in str(refused.value) and "Nothing was changed" in str(refused.value)
     assert "secret" not in str(refused.value) and SONARR_KEY not in str(refused.value)
 
 
@@ -775,7 +775,7 @@ def test_a_move_most_of_whose_files_are_missing_is_not_finished_until_they_are_b
     _only_there(monkeypatch, "Example Film 1")
 
     tried = service.dry_run(db, SECRET_KEY, None, RADARR, _no_progress)
-    with pytest.raises(service.MigrationError, match="9 of the 10 files Radarr lists"):
+    with pytest.raises(service.MigrationError, match="9 of the 10 files the films app lists"):
         _apply(db, None, RADARR)
     guarded = _still_guarded(db)
 

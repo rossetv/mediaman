@@ -30,9 +30,8 @@ ARR_SETTING_KEYS = (
 
 #: What a person is told where a delete is refused for it.
 MOVE_IN_FIRST = (
-    "Nothing was deleted: not everything Sonarr or Radarr holds has been brought into mediaman,"
-    " so it would download this again. An admin can bring it in, or remove their settings, under"
-    " Settings → Overview."
+    "Nothing was deleted: not everything your other app holds has been brought into mediaman,"
+    " so it would download this again. An admin can bring it in under Settings → Overview."
 )
 
 _MISSING_KEY = "move_files_missing"

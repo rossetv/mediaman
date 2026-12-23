@@ -1,4 +1,4 @@
-"""``mediaman-migrate-arr``: copy a Sonarr and Radarr library into mediaman's own.
+"""``mediaman-import``: copy another app's library into mediaman's own.
 
 Run it as a dry run first: it reads the apps, tries the whole move on a temporary copy of
 the database, and prints what would happen. ``--apply`` does it
@@ -6,21 +6,21 @@ for real, committing in short steps so mediaman keeps working meanwhile: the
 configuration, then the titles a few at a time. Each title goes in whole, with
 its blocklist entries, and a title already adopted is skipped, so a run that stops
 part-way can simply be run again. It may run with the engine on: the engine never
-sees half a title, nor one whose refused releases are not yet blocked. Both apps are
+sees half a title, nor one whose refused releases are not yet blocked. The apps are
 only ever read with GET.
 
-The API keys come from ``MEDIAMAN_MIGRATE_SONARR_KEY`` and
-``MEDIAMAN_MIGRATE_RADARR_KEY``, or from the files named by ``--sonarr-key-file``
-and ``--radarr-key-file``. They are never stored or printed.
+``--url`` is given once for each app, and each is asked what it is. The API keys come from
+``MEDIAMAN_IMPORT_KEY`` and ``MEDIAMAN_IMPORT_KEY_2``, or from the files named by
+``--key-file``, in the order of the addresses. They are never stored or printed.
 
-``--root-map ARR=MEDIAMAN``, given once per folder, is for apps that see the library
+``--root-map THEIRS=MEDIAMAN``, given once per folder, is for apps that see the library
 under other folders than mediaman does: their folders are renamed as they are adopted, and
 the engine's root folders already adopted are renamed too, which is all it does when no
 app is given. ``--refresh`` makes each title already adopted what the apps hold now (its
 files, episodes and what is wanted), until the engine is first switched on.
 The map is remembered, and a later run that reads the apps must give the same.
 ``--undo-rekey`` turns the rows the engine carried over to its own ids at its first start
-switched on back to Sonarr's and Radarr's, for a rollback to the apps without restoring the
+switched on back to the apps' ids, for a rollback to the apps without restoring the
 database, and lets ``--refresh`` run again before the next switch; ``--apply`` needs the
 engine not switched on. Each is a dry run without ``--apply``.
 
@@ -59,14 +59,17 @@ from mediaman.domain.engine.migrate.reroot import (
 )
 from mediaman.domain.engine.migrate.service import (
     KEPT,
+    ArrTarget,
     FilesMissing,
     MigrationError,
     MissingRootsError,
     NoRoomForCopy,
+    NotIdentified,
     SchemaTooOld,
     apps_moved,
     compare_numbering_safely,
     dry_run_copy,
+    identify,
     no_pause,
     note_move_start,
     read_arrs,
@@ -79,7 +82,7 @@ from mediaman.platform.db.engine_schema import EngineSchemaChangedError
 from mediaman.shared.arr_move import MOVE_APPLIED
 from mediaman.shared.audit import security_event_or_raise
 
-_KEY_ENV = {"Sonarr": "MEDIAMAN_MIGRATE_SONARR_KEY", "Radarr": "MEDIAMAN_MIGRATE_RADARR_KEY"}
+_KEY_ENVS = ("MEDIAMAN_IMPORT_KEY", "MEDIAMAN_IMPORT_KEY_2")
 _TITLE_KINDS = ("series", "movie", "series refreshed", "movie refreshed")
 # Distinct from argparse's 2, so a script can tell it from a command line nothing ran for.
 _EXIT_LEFT_OUT = 3
@@ -96,26 +99,32 @@ def _fail(message: str) -> NoReturn:
     sys.exit(1)
 
 
-def _read_key(label: str, key_file: str | None) -> str:
-    if key_file:
+def _read_key(at: int, key_files: list[str]) -> str:
+    if at < len(key_files):
         try:
-            key = Path(key_file).read_text().strip()
+            key = Path(key_files[at]).read_text().strip()
         except OSError as exc:
-            _fail(f"the {label} key file could not be read ({type(exc).__name__}).")
+            _fail(f"key file {at + 1} could not be read ({type(exc).__name__}).")
     else:
-        key = os.environ.get(_KEY_ENV[label], "").strip()
+        key = os.environ.get(_KEY_ENVS[at], "").strip()
     if not key:
-        _fail(f"no {label} API key. Set {_KEY_ENV[label]} or give --{label.lower()}-key-file.")
+        _fail(f"no API key for address {at + 1}. Set {_KEY_ENVS[at]} or give --key-file.")
     return key
 
 
-def _reader(label: str, url: str | None, key_file: str | None) -> ArrReader | None:
-    if not url:
-        return None
+def _readers(urls: list[str], key_files: list[str]) -> tuple[ArrReader | None, ArrReader | None]:
+    """A reader for the series app and one for the films app, as each address says it is."""
+    targets = [ArrTarget(url, _read_key(at, key_files)) for at, url in enumerate(urls)]
     try:
-        return ArrReader(label, url, _read_key(label, key_file))
-    except ArrReadError as exc:
-        _fail(str(exc))
+        series, films = identify(targets, lambda: None)
+    except NotIdentified as exc:
+        _fail(f"address {exc.at + 1}: {exc} Nothing was changed.")
+    readers = (
+        None if target is None else ArrReader(label, target.url.strip(), target.key.strip())
+        for label, target in (("The series app", series), ("The films app", films))
+    )
+    sonarr, radarr = readers
+    return sonarr, radarr
 
 
 @contextlib.contextmanager
@@ -144,7 +153,7 @@ def _report_path(given: str | None, data_dir: str) -> Path:
     if given:
         return Path(given)
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-    return Path(data_dir) / f"migrate-arr-report-{stamp}.txt"
+    return Path(data_dir) / f"import-report-{stamp}.txt"
 
 
 def _write_report(report: MigrationReport, path: Path) -> None:
@@ -201,13 +210,13 @@ def _undo_rekey(db_path: Path, *, apply: bool) -> None:
     if done.not_rekeyed:
         print("The rows were never carried over to the engine's ids.")
     for table, count in done.rows.items():
-        print(f"{table}: {count} rows keyed by Sonarr and Radarr ids again")
+        print(f"{table}: {count} rows keyed by the old apps' ids again")
     for line in done.unmatched:
-        print(f"No Sonarr or Radarr id for {line}; kept, naming nothing.")
+        print(f"No old id for {line}; kept, naming nothing.")
     if done.retried:
         print(
             f"{len(done.retried)} swaps the engine was downloading for are tried again through"
-            f" Sonarr or Radarr: {', '.join(done.retried)}."
+            f" the other apps: {', '.join(done.retried)}."
         )
     if done.downloads:
         print(
@@ -235,21 +244,30 @@ def migrate_arr_cli() -> None:
     """CLI entry point. Exits 1 on bad input or any failure, saying what was kept, and 3
     when applied with only titles left out that can never be adopted."""
     parser = argparse.ArgumentParser(
+        prog="mediaman-import",
         description=(
-            "Copy a Sonarr and Radarr library into mediaman. Without --apply it only "
+            "Copy another app's library into mediaman. Without --apply it only "
             "reports what would be done and changes nothing. It may run with the engine on."
         ),
         epilog=_EXIT_STATUS,
     )
-    parser.add_argument("--sonarr-url", help="Sonarr's address, e.g. http://sonarr:8989")
-    parser.add_argument("--radarr-url", help="Radarr's address, e.g. http://radarr:7878")
-    parser.add_argument("--sonarr-key-file", help="a file holding Sonarr's API key")
-    parser.add_argument("--radarr-key-file", help="a file holding Radarr's API key")
+    parser.add_argument(
+        "--url",
+        action="append",
+        default=[],
+        help="the address of an app to read, e.g. http://192.168.1.20:8000; give it once per app",
+    )
+    parser.add_argument(
+        "--key-file",
+        action="append",
+        default=[],
+        help="a file holding an app's API key, in the order of the addresses",
+    )
     parser.add_argument(
         "--root-map",
         action="append",
         default=[],
-        metavar="ARR=MEDIAMAN",
+        metavar="THEIRS=MEDIAMAN",
         help="a folder as the apps see it, and as mediaman sees it, e.g. /tv=/media/tv;"
         " give it once per folder. Without an app it renames the adopted root folders only",
     )
@@ -272,13 +290,15 @@ def migrate_arr_cli() -> None:
     )
     args = parser.parse_args()
 
-    apps = bool(args.sonarr_url or args.radarr_url)
+    apps = bool(args.url)
+    if len(args.url) > len(_KEY_ENVS):
+        _fail("give --url twice at most.")
     if args.undo_rekey and (apps or args.root_map or args.refresh):
         _fail("--undo-rekey goes alone, with --apply or without.")
     if args.refresh and not apps:
-        _fail("--refresh reads the apps: give --sonarr-url, --radarr-url or both.")
+        _fail("--refresh reads the apps: give --url.")
     if not apps and not args.root_map and not args.undo_rekey:
-        _fail("give --sonarr-url, --radarr-url or both.")
+        _fail("give --url.")
     try:
         pairs = parse_root_map(args.root_map)
     except RootMapRefused as exc:
@@ -300,8 +320,7 @@ def migrate_arr_cli() -> None:
     report = MigrationReport()
     report_path = _report_path(args.report_file, config.data_dir)
 
-    sonarr = _reader("Sonarr", args.sonarr_url, args.sonarr_key_file)
-    radarr = _reader("Radarr", args.radarr_url, args.radarr_key_file)
+    sonarr, radarr = _readers(args.url, args.key_file)
     try:
         data = read_arrs(sonarr, radarr, report)
     except ArrReadError as exc:
@@ -365,7 +384,7 @@ def migrate_arr_cli() -> None:
 
     print(report.render())
     if args.apply:
-        print("Now stop Sonarr and Radarr, or they download again what mediaman deletes.")
+        print("Now switch the other apps off, or they download again what mediaman deletes.")
     _write_report(report, report_path)
     if not args.apply:
         print("Dry run: nothing was changed. Run again with --apply.")

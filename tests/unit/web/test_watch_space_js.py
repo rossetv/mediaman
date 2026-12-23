@@ -103,7 +103,7 @@ def test_a_plex_server_that_is_another_one_is_said_with_nothing_being_deleted():
 
 def test_a_library_not_all_brought_in_says_why_nothing_is_evicted():
     (note,) = _run("notMovedIn")
-    assert note.startswith("Not everything Sonarr or Radarr holds has been brought in.")
+    assert note.startswith("Not all of your library has been brought in.")
     assert "still set up" not in note
 
 

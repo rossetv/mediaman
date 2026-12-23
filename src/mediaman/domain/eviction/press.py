@@ -271,9 +271,7 @@ def work_out(
         EngineUnavailable: while the download engine is not running.
     """
     if library_still_in_arr(conn):
-        raise Refused(
-            "not_moved_in", "Bring the library over from Sonarr and Radarr first, under Settings."
-        )
+        raise Refused("not_moved_in", "Bring in the rest of your library first, under Settings.")
     if plex_server.is_another(conn):
         raise Refused("plex_unread", plex_server.trouble(conn) or "")
     now = now or now_utc()

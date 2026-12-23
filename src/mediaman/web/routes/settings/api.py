@@ -39,12 +39,11 @@ from mediaman.domain.ai.models import current_model
 from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.domain.auth.middleware import get_current_admin
 from mediaman.domain.auth.reauth import has_recent_reauth
-from mediaman.domain.engine import current
 from mediaman.domain.engine.current import DOWNLOADS_OFF
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.library.metadata.build import build_plex_from_db
 from mediaman.domain.library.scanner.repository import read_delete_allowed_roots_setting
-from mediaman.platform.db import get_db, write_transaction
+from mediaman.platform.db import get_db
 from mediaman.platform.http import SafeHTTPError, SSRFRefused
 from mediaman.platform.rate_limit import get_client_ip
 from mediaman.platform.rate_limit.instances import (
@@ -61,8 +60,7 @@ from mediaman.platform.storage import (
     resolve_safe_readonly_path,
 )
 from mediaman.platform.storage.disk_reads import DiskReads, settings_disk_reads
-from mediaman.shared.arr_move import ARR_SETTING_KEYS
-from mediaman.shared.audit import security_event, security_event_or_raise
+from mediaman.shared.audit import security_event
 from mediaman.shared.settings_reader import ConfigDecryptError, get_setting
 from mediaman.shared.time import now_iso
 from mediaman.web.cookies import read_session_token
@@ -378,56 +376,6 @@ def _switch_without_key(conn: sqlite3.Connection, body_dict: dict[str, object]) 
     if not isinstance(provider, str) or provider == get_provider(conn):
         return None
     return None if _set_after(conn, body_dict, f"{provider}_api_key") else provider
-
-
-@router.delete("/api/settings/arr")
-def api_forget_arrs(
-    request: Request,
-    admin: str = Depends(get_current_admin),
-    session_token: str | None = Depends(read_session_token),
-) -> Response:
-    """Remove the saved Sonarr and Radarr addresses and keys, for an install that no longer
-    uses them or gives up bringing them in: while a move of theirs is not finished, nothing is
-    deleted, and this ends it, saved settings or none. Needs a recent password.
-    """
-    conn = get_db()
-    needs_reauth = not has_recent_reauth(conn, session_token, admin)
-    reserved = _reserve_settings_write(request, conn, admin, {}, needs_reauth=needs_reauth)
-    if isinstance(reserved, JSONResponse):
-        return reserved
-    if needs_reauth:
-        _SETTINGS_WRITE_LIMITER.release(admin, reserved)
-        return _settings_reauth_required(admin)
-    from mediaman.domain.engine.migrate import adopt_titles
-    from mediaman.web.routes import setup_import
-
-    # A move being applied would carry on with deleting back on, so none is given up meanwhile.
-    with setup_import.held_off() as free:
-        if not free:
-            _SETTINGS_WRITE_LIMITER.release(admin, reserved)
-            return respond_err(
-                "busy",
-                status=409,
-                message="The move or a reading from Plex is still running. Wait for it to finish,"
-                " then try again.",
-            )
-        marks = ",".join("?" * len(ARR_SETTING_KEYS))
-        with write_transaction(conn):
-            # rationale: only "?" placeholders are interpolated; every value is bound
-            conn.execute(f"DELETE FROM settings WHERE key IN ({marks})", ARR_SETTING_KEYS)  # nosec B608
-            security_event_or_raise(
-                conn,
-                event="settings.write",
-                actor=admin,
-                ip=get_client_ip(request),
-                detail={"removed": list(ARR_SETTING_KEYS)},
-            )
-            # Not wanted only while their files might still come with the move.
-            adopt_titles.want_left_out(conn)
-        # A move waiting to be applied or tried again lets go of its keys.
-        setup_import.let_waiting_moves_go()
-    current.carry_over()
-    return respond_ok()
 
 
 @router.put("/api/settings")

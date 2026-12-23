@@ -1466,9 +1466,9 @@
         return { look: 'warn', icon: 'i-triangle-exclamation', head: 'Downloads are switched off on this server.',
           rest: ' Nothing is evicted to make room and nothing new is downloaded until they are switched on again.' };
       case 'not_moved_in':
-        return { look: 'warn', icon: 'i-triangle-exclamation', head: 'Not everything Sonarr or Radarr holds has been brought in.',
-          rest: ' Nothing is evicted until it is: they could download it again.',
-          link: ['Bring in the rest, or give up, on Overview', '/settings/overview'] };
+        return { look: 'warn', icon: 'i-triangle-exclamation', head: 'Not all of your library has been brought in.',
+          rest: ' Nothing is evicted until it is: your other app could download it again.',
+          link: ['Bring in the rest on Overview', '/settings/overview/library'] };
       case 'off':
         if (where === 'reclaimable') {
           return { look: 'info', icon: 'i-circle-info', head: 'Automatic eviction is off.',

@@ -73,10 +73,10 @@ function state() {
   });
   const stopped = of(ready, null, { job: { kind: 'plex', state: 'failed', error: { code: 'plex_unread' } }, elsewhere: null });
   out.stoppedHeading = MM.setup.heading(stopped, ready)[0];
-  // What finishing says of Sonarr and Radarr, by how the library question stands.
+  // What finishing says of another app, by how the library question stands.
   const move = (library, job) => {
     const s = { ...STATE.tmdb_connected, old: null, library: { open: true, apps: [], came: 0, unfound: 0, ...library } };
-    return MM.setup.losses(of(s, null, job), s, job || null).filter((line) => line.includes('Sonarr')).length;
+    return MM.setup.losses(of(s, null, job), s, job || null).filter((line) => line.includes('another app')).length;
   };
   out.moveLost = {
     unanswered: move({ state: 'ask' }),

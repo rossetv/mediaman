@@ -31,10 +31,9 @@ SONARR_KEY = "sonarr-key-setup-import-5d1e"
 RADARR_KEY = "radarr-key-setup-import-8c2f"
 SONARR_URL = "http://192.168.1.20:8989"
 RADARR_URL = "http://192.168.1.20:7878"
-BODY = {
-    "sonarr": {"url": SONARR_URL, "key": SONARR_KEY},
-    "radarr": {"url": RADARR_URL, "key": RADARR_KEY},
-}
+SERIES_APP = {"url": SONARR_URL, "key": SONARR_KEY}
+FILMS_APP = {"url": RADARR_URL, "key": RADARR_KEY}
+BODY = {"apps": [SERIES_APP, FILMS_APP]}
 
 
 @pytest.fixture(autouse=True)
@@ -49,6 +48,17 @@ def _clean_jobs():
     for job in jobs:
         _until(job, "done", "failed")
     setup_import._jobs.clear()
+
+
+@pytest.fixture(autouse=True)
+def _apps_tell_what_they_are(monkeypatch):
+    """Stand in for asking each address what it is, which has a test of its own."""
+
+    def identify(targets, check):
+        found = {target.url: target for target in targets}
+        return found.get(SONARR_URL), found.get(RADARR_URL)
+
+    monkeypatch.setattr(service, "identify", identify)
 
 
 @pytest.fixture
@@ -103,7 +113,7 @@ def _fake_readers(monkeypatch, sonarr=None, radarr=None) -> None:
     monkeypatch.setattr(
         service,
         "ArrReader",
-        lambda label, url, key, **_: {"Sonarr": sonarr, "Radarr": radarr}[label],
+        lambda label, url, key, **_: {"The series app": sonarr, "The films app": radarr}[label],
     )
 
 
@@ -236,17 +246,19 @@ def test_a_poll_is_answered_while_the_apply_holds_the_write_lock(client_for, mon
 
 
 @pytest.mark.parametrize(
-    ("body", "named"),
+    ("urls", "at"),
     [
-        ({"sonarr": {"url": SONARR_URL, "key": "k"}, "radarr": {"url": "ftp://192.168.1.20/", "key": "k"}}, "radarr"),
-        ({"sonarr": {"url": "http://169.254.169.254/", "key": "k"}}, "sonarr"),
-        ({"sonarr": {"url": "http://admin:pw@192.168.1.20:8989", "key": "k"}}, "sonarr"),
+        ((SONARR_URL, "ftp://192.168.1.20/"), 1),
+        (("http://169.254.169.254/",), 0),
+        (("http://admin:pw@192.168.1.20:8989",), 0),
     ],
-)  # fmt: skip
-def test_an_address_the_settings_refuse_is_bad_url_and_starts_nothing(client_for, body, named):
+)
+def test_an_address_the_settings_refuse_is_bad_url_and_starts_nothing(client_for, urls, at):
+    body = {"apps": [{"url": url, "key": "k"} for url in urls]}
+
     resp = client_for().post("/api/setup/import/arr/dry-run", json=body)
 
-    assert (resp.status_code, resp.json()["error"], resp.json()["app"]) == (400, "bad_url", named)
+    assert (resp.status_code, resp.json()["error"], resp.json()["at"]) == (400, "bad_url", at)
     assert setup_import._jobs == {}
 
 
@@ -263,7 +275,7 @@ def test_apply_with_a_root_folder_mediaman_cannot_see_fails_naming_it(
     unseen = tmp_path / "not-mounted"
     _fake_readers(monkeypatch, FakeSonarr(unseen, 1))
     client = client_for()
-    job_id = _start_arr(client, {"sonarr": BODY["sonarr"]})
+    job_id = _start_arr(client, {"apps": [SERIES_APP]})
     _until(_job(job_id), "ready")
 
     client.post(f"/api/setup/import/{job_id}/apply")
@@ -312,14 +324,14 @@ def test_cancel_stops_a_read_of_an_app_that_keeps_failing_before_its_next_try(
 
     monkeypatch.setattr(service, "ArrReader", lambda label, url, key, check, **_: Retrying(check))
     client = client_for()
-    job_id = _start_arr(client, {"sonarr": BODY["sonarr"]})
+    job_id = _start_arr(client, {"apps": [SERIES_APP]})
     job = _job(job_id)
     assert retrying.wait(5)
 
     client.post(f"/api/setup/import/{job_id}/cancel")
 
     assert _until(job, "failed").error["code"] == "cancelled"
-    assert set(tries) == {"Reading Sonarr"}
+    assert set(tries) == {"Reading your series"}
 
 
 def test_an_unexpected_error_ends_the_job_with_a_fixed_message_and_no_key(
@@ -360,7 +372,7 @@ def test_an_apply_that_breaks_part_way_leaves_the_key_out_of_every_trace(
     sonarr = BreakingSonarr(tmp_path / "tv", 2)
     _fake_readers(monkeypatch, sonarr)
     client = client_for()
-    job_id = _start_arr(client, {"sonarr": BODY["sonarr"]})
+    job_id = _start_arr(client, {"apps": [SERIES_APP]})
     _until(_job(job_id), "ready")
     sonarr.breaking = True
 
@@ -1149,7 +1161,7 @@ def test_a_folder_the_app_names_otherwise_is_typed_without_the_keys_being_sent_a
     (tmp_path / "tv").mkdir()
     _fake_readers(monkeypatch, _RenamedSonarr(tmp_path / "tv", 2))
     client = client_for()
-    job = _job(_start_arr(client, {"sonarr": BODY["sonarr"]}))
+    job = _job(_start_arr(client, {"apps": [SERIES_APP]}))
     url = f"/api/setup/import/{job.id}"
     _until(job, "ready")
     unseen = {"path": "/srv/tv", "was": None, "titles": 2, "present": False}
@@ -1192,7 +1204,7 @@ def test_a_move_into_a_folder_that_holds_none_of_the_files_is_refused(
     (tmp_path / "wrong").mkdir()
     _fake_readers(monkeypatch, _RenamedSonarr(tmp_path / "tv", 2))
     client = client_for()
-    body = {"sonarr": BODY["sonarr"], "root_map": f"/srv/tv={tmp_path / 'wrong'}"}
+    body = {"apps": [SERIES_APP], "root_map": f"/srv/tv={tmp_path / 'wrong'}"}
     job = _until(_job(_start_arr(client, body)), "ready")
 
     client.post(f"/api/setup/import/{job.id}/apply")
@@ -1301,7 +1313,7 @@ def test_a_move_of_one_app_that_ends_after_setup_finished_leaves_the_reading_owe
 
     monkeypatch.setattr(service, "apply", apply)
     client = client_for()
-    move = _until(_job(_start_arr(client, {"radarr": BODY["radarr"]})), "ready")
+    move = _until(_job(_start_arr(client, {"apps": [FILMS_APP]})), "ready")
     client.post(f"/api/setup/import/{move.id}/apply")
     assert applying.wait(5)
     _finish(app, client)
@@ -1577,7 +1589,7 @@ def test_after_setup_a_move_may_be_run_again_while_it_may_bring_more(client_for,
     _finish_setup(conn)
     monkeypatch.setattr(setup_import, "_run_arr", _ends_at_once)
     client = client_for()
-    body = {"radarr": BODY["radarr"]}
+    body = {"apps": [FILMS_APP]}
     assert client.post("/api/setup/import/arr/dry-run", json=body).json()["error"] == "setup_done"
     service.note_move_start(conn, "amy", ["radarr"])
 

@@ -425,45 +425,7 @@
     paintSideLine();
   }
 
-  /* Sonarr and Radarr no longer used, or their move given up: their saved addresses and keys go,
-     so deleting works again. */
-  function wireArrForget() {
-    var card = document.querySelector('[data-arr-card]');
-    var btn = card && card.querySelector('[data-arr-forget]');
-    if (!btn) return;
-    var msg = card.querySelector('[data-arr-msg]');
-    var moving = card.getAttribute('data-arr-card') === 'move';
-    var asking = false;
-    btn.addEventListener('click', function () {
-      if (asking) return;
-      asking = true;
-      window.UIFeedback.confirm(moving ? {
-        title: 'Give up the move and turn deleting back on?',
-        body: 'mediaman stops waiting for what Sonarr and Radarr still hold, and deletes and evicts again. What hasn\u2019t been brought in stays out. If either app still runs, it can download again what mediaman deletes.',
-        confirmLabel: 'Give up the move',
-      } : {
-        title: 'Remove the Sonarr and Radarr settings?',
-        body: 'If either is still running, it can download again what mediaman deletes or evicts. Their addresses and keys cannot be brought back from here.',
-        confirmLabel: 'Remove their settings',
-      }).then(function (ok) {
-        if (!ok) { asking = false; return; }
-        msg.hidden = true;
-        MM.reauth.run(function () { return MM.api.delete('/api/settings/arr'); }, {
-          title: 'Confirm it\u2019s you',
-          descText: moving ? 'Turning deleting back on needs your password.' : 'Removing saved keys needs your password.',
-          confirmLabel: moving ? 'Give up' : 'Remove',
-        }).then(function () { card.remove(); }, function (err) {
-          asking = false;
-          if (err && err.error === 'reauth_cancelled') return;
-          msg.textContent = MM.api.messageOf(err, 'Couldn\u2019t remove them. Try again.');
-          msg.hidden = false;
-        });
-      });
-    });
-  }
-
   function init(opts) {
-    wireArrForget();
     setSchedule((opts && opts.boot) || {});
     paintStorage();
     paintSideLine();

@@ -394,7 +394,7 @@ def _opens(title: lib.LibraryTitle) -> bool:
     return title_ref(kind, (title.ref or "").partition("-")[2]) is not None
 
 
-_NOT_MOVED_IN = "Nothing is evicted until your library is brought in from Sonarr and Radarr."
+_NOT_MOVED_IN = "Nothing is evicted until the rest of your library is brought in."
 
 
 def seen_of(films: set[str], shows: dict[str, lib.ShowSeen]) -> set[str]:

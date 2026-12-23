@@ -382,7 +382,7 @@ def test_a_library_with_titles_the_arrs_do_not_have_is_reported_not_linked(conn,
     _library(conn, 2, [])
     _run(conn, report, **_arr_data())
     assert config_store.list_library_settings(conn) == []
-    assert report.said("Plex library 1 has no title that Radarr also has")
+    assert report.said("Plex library 1 has no title that the films app also has")
     assert report.said("Plex library 2 has no scanned titles")
 
 

@@ -46,7 +46,7 @@ def _clean(path: str, what: str) -> str:
 
 
 def parse_root_map(values: Iterable[str]) -> RootMap:
-    """Each ``ARR=MEDIAMAN`` pair, cleaned, longest arr prefix first.
+    """Each ``THEIRS=MEDIAMAN`` pair, cleaned, longest arr prefix first.
 
     Raises:
         RootMapRefused: a pair is not two absolute folders, or an arr prefix is given twice.
@@ -55,8 +55,8 @@ def parse_root_map(values: Iterable[str]) -> RootMap:
     for value in values:
         arr, sep, ours = value.partition("=")
         if not sep:
-            raise RootMapRefused(f"{value!r} is not ARR=MEDIAMAN.")
-        arr = _clean(arr, "The arr folder")
+            raise RootMapRefused(f"{value!r} is not THEIRS=MEDIAMAN.")
+        arr = _clean(arr, "The other app's folder")
         if arr in pairs:
             raise RootMapRefused(f"{arr} is mapped twice.")
         pairs[arr] = _clean(ours, "mediaman's folder")
@@ -252,7 +252,7 @@ def keep_root_map(conn: sqlite3.Connection, pairs: RootMap) -> tuple[RootMap, Ro
     if changed := [arr for arr, ours in pairs if before.get(arr, ours) != ours]:
         given = " ".join(f"{arr}={ours}" for arr, ours in kept)
         raise RootMapRefused(
-            f"Sonarr's and Radarr's folders were mapped to mediaman's before, as {given}."
+            f"The other app's folders were mapped to mediaman's before, as {given}."
             f" {', '.join(changed)} cannot be mapped to another folder now (--root-map), or"
             " its titles would come in twice. Leave it as it was, or leave it out."
         )

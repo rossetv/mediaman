@@ -428,17 +428,16 @@ def test_the_page_is_told_that_searching_waits_for_setup(client, templates_stub)
     assert given["setup_waiting"] is True and given["plex_trouble"] is None
 
 
-@pytest.mark.parametrize(
-    ("saved", "way_out"), [(False, "Give up the move"), (True, "Remove their settings")]
-)
-def test_overview_offers_a_way_to_end_a_move_that_holds_deleting(saved, way_out) -> None:
+@pytest.mark.parametrize("move_in_path", ["/settings/overview/library", None])
+def test_overview_leads_to_an_unfinished_import_and_offers_no_way_round_it(move_in_path) -> None:
     env = with_app_globals(Environment(loader=FileSystemLoader(_TEMPLATE_DIR), autoescape=True))
     page = env.get_template("settings/_sec_overview.html")
 
-    card = page.render(settings={}, move_in_path="/setup/source", arr_saved=saved)
+    card = page.render(settings={}, move_in_path=move_in_path)
 
-    assert "Not everything Sonarr or Radarr holds has been brought" in card
-    assert "still set up" not in card and way_out in card
+    assert ("Nothing is deleted yet" in card) is bool(move_in_path)
+    assert ('href="/settings/overview/library"' in card) is bool(move_in_path)
+    assert "data-arr" not in card
 
 
 def _extras(**context: object) -> str:

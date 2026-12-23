@@ -43,9 +43,9 @@ There are no version numbers. Each build is tagged with its date (`2026.12.19`) 
     image: ghcr.io/rossetv/mediaman:sha-<commit>
 ```
 
-## Coming from a version that used Sonarr and Radarr
+## Coming from a version that downloaded through other apps
 
 1. Let any "another copy" swap finish before you update.
-2. [Bring your library in](downloads.md#moving-from-sonarr-or-radarr) under Settings → Overview. Until then mediaman deletes and evicts nothing.
+2. [Bring your library in](downloads.md#coming-from-another-app) under Settings → Overview. Until then mediaman deletes and evicts nothing.
 3. Add the [NZBGet categories](downloads.md#1-set-up-nzbget).
-4. Stop Sonarr and Radarr, and remove their settings under Settings → Overview.
+4. Stop those apps, so they do not download again what mediaman deletes.

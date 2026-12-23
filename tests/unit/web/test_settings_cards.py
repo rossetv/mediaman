@@ -198,8 +198,6 @@ def test_each_card_shows_its_service_s_logo_not_a_letter() -> None:
         "logo-ses",
         "logo-smtp",
         # Setup's import and the download client draw these.
-        "logo-sonarr",
-        "logo-radarr",
         "logo-nzbget",
     } == _logos()
 
