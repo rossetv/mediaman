@@ -46,8 +46,11 @@
     if (!link) return;
     var p = all[0];
     var sub = link.querySelector('.stx-link__sub');
-    sub.textContent = p ? entryWords(p, data) : 'Indexers and NZBGet';
-    sub.classList.toggle('is-bad', !!p && p.level === 'stop');
+    // A full disk is no problem of the read's, so only what stops or is not set up outranks it.
+    var full = !(p && (p.level === 'stop' || p.level === 'setup')) &&
+      (data.libraries || []).some(function (l) { return l.full; });
+    sub.textContent = full ? 'The disk is full' : p ? entryWords(p, data) : 'Indexers and NZBGet';
+    sub.classList.toggle('is-bad', full || (!!p && p.level === 'stop'));
     var badge = link.querySelector('.stx-badge');
     if (badge) badge.remove();
     if (!p || p.level === 'setup') return;
