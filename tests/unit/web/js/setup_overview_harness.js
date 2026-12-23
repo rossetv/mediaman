@@ -215,6 +215,13 @@ async function learned() {
   return { then: open_, again: said(t) };
 }
 
+/* The same, where the database too has something against downloading. */
+async function knownFaultBesideFolders() {
+  const folders = { code: 'no_folders', level: 'setup', about: 'library', text: 'x' };
+  const t = await open({}, NEVER, {}, { known: nzbget([down('nzbget_down', 'nzbget'), folders]), unread: true });
+  return said(t);
+}
+
 async function recovered() {
   const t = await open({}, nzbget([]), {}, { known: nzbgetDown() });
   return said(t);
@@ -249,7 +256,7 @@ async function downloadingUnread() {
   return { ...said(t), marked: t.q('.conn-dot').classList.contains('lost') };
 }
 
-const scenarios = { recovered, stillDown, sentWithThePage, healthy, knownFault, learned, pressedUnanswered, stateUnread, downloadingUnread, words: async () => words(), cards, putOff, done, webAddress, unfinished, addressed, back };
+const scenarios = { knownFaultBesideFolders, recovered, stillDown, sentWithThePage, healthy, knownFault, learned, pressedUnanswered, stateUnread, downloadingUnread, words: async () => words(), cards, putOff, done, webAddress, unfinished, addressed, back };
 (async () => {
   const out = {};
   /* One that breaks says so under its own name and leaves the others to run. */

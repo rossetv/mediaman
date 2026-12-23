@@ -63,6 +63,13 @@ def test_a_fault_the_server_knows_of_has_its_card_from_the_first_draw_and_is_not
     )
 
 
+def test_an_old_fault_is_not_claimed_beside_one_the_database_knows():
+    seen = _out()["knownFaultBesideFolders"]
+
+    assert seen["line"] == "Waiting for Plex’s folders"
+    assert "NZBGet isn’t answering" not in seen["answer"]
+
+
 def test_a_fault_still_there_is_said_in_the_card_it_stands_in():
     seen = _out()["stillDown"]
 

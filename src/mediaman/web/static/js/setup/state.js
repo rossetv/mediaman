@@ -134,11 +134,12 @@
     var about = ['nzbget', 'library', 'folder'];
     var bad = problems(downloading, about, ['setup', 'stop']);
     if (!saved) return part('Downloads', 'Through NZBGet', '', false);
-    /* Until NZBGet has answered, what it was last heard to fail at only holds the row's place,
-       and nothing is ticked. */
-    if (downloading.checking && downloading.nzbget.enabled !== false &&
-        bad.every(function (p) { return p.about === 'nzbget'; })) {
-      return part('Downloads', CHECKING.nzbget, 'now', !bad.length);
+    /* Until NZBGet has answered, what it was last heard to fail at is not claimed and nothing is
+       ticked: it only holds the row's place. What is known without asking it is said. */
+    if (downloading.checking && downloading.nzbget.enabled !== false) {
+      var own = bad.filter(function (p) { return p.about !== 'nzbget'; });
+      if (!own.length) return part('Downloads', CHECKING.nzbget, 'now', !bad.length);
+      bad = own;
     }
     var away = bad.filter(function (p) { return p.what === 'away'; })[0];
     if (away) {
