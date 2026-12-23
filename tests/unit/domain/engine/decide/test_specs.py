@@ -830,7 +830,7 @@ _CASES = [
     (Reason.BEFORE_HOME, f"{FILM}.1080p.WEB-DL-GRP",
      _movie(home_at=POSTED + timedelta(days=30), read_at=POSTED), {}),
     (Reason.BEFORE_AIRED, EPISODE,
-     _tv(episodes=(Episode(102, 1, 2, aired_at=POSTED + timedelta(days=5)),)), {}),
+     _tv(episodes=(Episode(102, 1, 2, aired_at=POSTED + timedelta(days=400)),)), {}),
     (Reason.EVICTED, EPISODE, _tv(evicted=frozenset({102}), wanted=WANTED - {102}), {}),
     (Reason.NOT_WANTED, EPISODE, _tv(wanted=WANTED - {102}), {}),
     (Reason.QUEUED, EPISODE, _tv(active=frozenset({102})), {}),
@@ -998,12 +998,13 @@ def test_a_web_or_disc_name_long_before_the_home_date_is_refused(name, days_off,
 @pytest.mark.parametrize(
     ("name", "days_after", "early"),
     [
-        ("Example.Show.S01E02.1080p.WEB-DL-GRP", 3, True),
-        ("Example.Show.S01E02.1080p.WEB-DL-GRP", 2, False),
+        ("Example.Show.S01E02.1080p.WEB-DL-GRP", 366, True),
+        # A season may all go online on one day while the guide dates it week by week.
+        ("Example.Show.S01E02.1080p.WEB-DL-GRP", 365, False),
         ("Example.Show.S01E02.1080p.WEB-DL-GRP", None, False),
         # A pack is held to the first of its episodes.
-        ("Example.Show.S01.1080p.WEB-DL-GRP", 3, True),
-        ("Example.Show.S00E01.1080p.WEB-DL-GRP", 30, False),
+        ("Example.Show.S01.1080p.WEB-DL-GRP", 366, True),
+        ("Example.Show.S00E01.1080p.WEB-DL-GRP", 900, False),
     ],
 )
 def test_a_post_older_than_the_episodes_air_date_is_refused(name, days_after, early) -> None:

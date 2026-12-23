@@ -84,8 +84,9 @@ _SEASON = re.compile(
 
 #: How long before the home date a disc or streaming copy may still be a real one.
 _HOME_SOON = timedelta(days=14)
-#: Air dates are a day out often enough, by time zone.
-_AIR_SLACK = timedelta(days=2)
+#: A guide may date weekly a season that all went online in one day, so only a post far older than
+#: the air date is surely of something else.
+_AIR_SLACK = timedelta(days=365)
 _PROFILE = RejectionKind.PROFILE
 _UNFIT = {
     names.SUBTITLE_PACK: Reason.SUBTITLE_PACK,
