@@ -1064,6 +1064,7 @@ class SearchRunner:
         *,
         replace_existing: bool = False,
         posts: Collection[tuple[int, str]] = (),
+        by_hand: bool = False,
     ) -> tuple[Verdict, TitleContext]:
         """*release* judged now for its title, and the context it was judged in, as a grab of
         it takes them. It is found among what searches kept, else looked for again, in every way
@@ -1071,6 +1072,8 @@ class SearchRunner:
         *replace_existing* it holds only the episodes with no file, when it has any of them:
         the grab fills those and leaves the files there alone. Its other posts follow it, for when
         one is gone: *posts* are those known of it, as (indexer id, guid), any of which will do.
+        What a copy chosen by hand waits for counts as on its way, unless this one is chosen
+        *by_hand* too.
 
         Raises ``UnknownTitle`` when the title is not tracked, ``ReleaseGone`` when no indexer
         offers the release, and ``EngineUnavailable`` when none answered, or not its own.
@@ -1100,6 +1103,13 @@ class SearchRunner:
         # still count.
         slots = [e.id for e in ctx.episodes] if unit.kind == "tv" else [unit.title_id]
         picked = replace(ctx, wanted=frozenset(slots), awaiting_xem=frozenset())
+        if not by_hand:
+            theirs = (
+                one.slots
+                for one in state.waiting_choices(conn, now).values()
+                if one.by_hand and (one.kind, one.title_id) == (unit.kind, unit.title_id)
+            )
+            picked = replace(picked, active=picked.active.union(*theirs))
         candidate = self._with_twins(conn, picked, wanted, now)
         empty = tuple(i for i in candidate.episode_ids if i not in ctx.standings)
         if unit.kind == "tv" and not replace_existing and empty:
@@ -1173,8 +1183,9 @@ class SearchRunner:
         assert chosen is not None  # only such a one is taken by itself
         try:
             verdict, ctx = self.verdict_for(
-                chosen.release, replace_existing=chosen.replaces, posts=chosen.posts
-            )
+                chosen.release, replace_existing=chosen.replaces, posts=chosen.posts,
+                by_hand=chosen.by_hand,
+            )  # fmt: skip
             if chosen.by_hand:
                 left = tuple(r for r in verdict.rejections if not _overruled(r))
                 verdict = replace(verdict, rejections=left)

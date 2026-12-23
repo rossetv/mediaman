@@ -1105,6 +1105,8 @@ class WaitingChoice(NamedTuple):
     slots: frozenset[int]
     #: A person chose that very release, and not only that another be fetched.
     picked: bool
+    #: They chose it from the list of every copy, over the home's own rules.
+    by_hand: bool
 
 
 def waiting_choices(conn: sqlite3.Connection, now: datetime) -> dict[int, WaitingChoice]:
@@ -1125,7 +1127,11 @@ def waiting_choices(conn: sqlite3.Connection, now: datetime) -> dict[int, Waitin
             continue
         slots = [row["title_id"]] if row["kind"] == "movie" else kept["episode_ids"]
         found[row["id"]] = WaitingChoice(
-            row["kind"], row["title_id"], frozenset(slots), kept["picked"]
+            row["kind"],
+            row["title_id"],
+            frozenset(slots),
+            kept["picked"],
+            bool(kept.get("by_hand")),
         )
     return found
 

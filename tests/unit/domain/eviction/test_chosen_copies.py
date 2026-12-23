@@ -35,6 +35,7 @@ from mediaman.domain.engine.library import namesakes, store
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.engine.search import wishes
+from mediaman.domain.engine.search.context import load_context
 from mediaman.domain.eviction import press, run
 from mediaman.web.repository.history import Filters, history_page, viewer_for
 from mediaman.web.routes.history import _build_item
@@ -799,6 +800,7 @@ def test_a_copy_chosen_for_a_film_with_no_file_waits_through_a_restart_and_is_fe
     chosen.look()
     [waits] = [q for q in chosen.engine().queue() if q.unfetched]
     assert waits.ref == ref
+    assert not waits.replaces_existing, "nothing is there to be another copy of"
     assert chosen.indexer.fetched == []
 
     assert world.evicts() > 0
@@ -922,14 +924,15 @@ def test_nothing_else_is_fetched_for_a_season_while_the_choice_of_a_pack_waits(
         assert planner.wanted_lists(world.conn, world.now).missing == ()
 
 
-def test_a_new_choice_takes_the_place_of_one_that_only_waits(chosen):
+@pytest.mark.parametrize("by_hand", [(False, False), (False, True), (True, True)])
+def test_a_new_choice_takes_the_place_of_one_that_only_waits(chosen, by_hand):
     world = chosen.world  # noqa: F811
     _without_a_file(chosen)
     chosen.indexer.offered = {"g": 12, "h": 13}
     chosen.indexer.names = {"h": "Glass.Harbour.2020.1080p.WEB-DL.H.264-OTHER"}
-    first = _choose(chosen, "g")
+    first = _choose(chosen, "g", by_hand=by_hand[0])
 
-    second = _choose(chosen, "h")
+    second = _choose(chosen, "h", by_hand=by_hand[1])
 
     assert [q.ref for q in chosen.engine().queue() if q.unfetched] == [second]
     [end] = [e for e in chosen.engine().events() if e.ref == first]
@@ -937,3 +940,104 @@ def test_a_new_choice_takes_the_place_of_one_that_only_waits(chosen):
     assert world.evicts() > 0
     chosen.look()
     assert chosen.indexer.fetched == ["h"]
+
+
+@pytest.mark.parametrize("size", [1, 13])
+def test_a_copy_chosen_by_hand_gives_way_to_no_search_for_another_sound_language(chosen, size):
+    """With room for that one or without."""
+    _without_a_file(chosen)
+    chosen.indexer.offered = {"g": 12, "h": size}
+    chosen.indexer.names = {"h": "Glass.Harbour.2020.1080p.WEB-DL.H.264-OTHER"}
+    ref = _choose(chosen, "g", by_hand=True)
+
+    with pytest.raises(GrabRefused):
+        _choose(chosen, "h")
+
+    assert chosen.indexer.fetched == []
+    assert [q.ref for q in chosen.engine().queue() if q.unfetched] == [ref]
+
+
+def test_a_copy_chosen_by_hand_keeps_its_place_though_another_was_judged_before_it(chosen):
+    """The other press looked before this one was kept: only keeping it can tell."""
+    _without_a_file(chosen)
+    release = chosen.engine().search_releases(FILM)[0]
+    verdict, ctx = chosen.hunt.runner.verdict_for(release)
+    ref = _choose(chosen, by_hand=True)
+
+    with pytest.raises(GrabRefused):
+        wishes.keep(chosen.world.conn, ctx.unit, verdict.candidate, chosen.world.now, picked=True)
+
+    assert [q.ref for q in chosen.engine().queue() if q.unfetched] == [ref]
+
+
+def test_a_copy_chosen_by_hand_waits_one_day_even_beside_a_file(chosen):
+    world = chosen.world  # noqa: F811
+    chosen.indexer.offered = {"g": 40}
+    ref = _choose(chosen, by_hand=True)
+    world.now += timedelta(hours=23)
+    chosen.look()
+    assert [q.ref for q in chosen.engine().queue()] == [ref]
+
+    world.now += timedelta(hours=2)
+    chosen.look()
+
+    assert chosen.engine().queue() == ()
+    [line] = _history(world)
+    assert "no room for it in a day" in line["detail"]
+
+
+# --- What may take the place of a chosen copy once it is here ----------------------------------
+
+PASSED_OVER = "you chose the copy that is here, and this one was on offer then"
+
+
+@pytest.mark.parametrize(
+    ("picked", "chose_at", "taken"),
+    [
+        (True, timedelta(0), False),
+        (True, -timedelta(hours=4), True),
+        (False, timedelta(0), True),
+    ],
+    ids=["on offer then", "posted since", "nobody chose it"],
+)
+def test_only_a_copy_posted_since_the_choice_takes_the_place_of_a_chosen_one_by_itself(
+    chosen, picked, chose_at, taken
+):
+    """The better copy was posted three hours before now."""
+    world = chosen.world  # noqa: F811
+    conn = world.conn
+    at = (NOW + chose_at).isoformat()
+    grab = state.begin_grab(
+        conn, tracking_id="had", kind="movie", title_id=chosen.film, release_title="Had",
+        origin="press", now=at, movie_id=chosen.film, picked=int(picked),
+    )  # fmt: skip
+    conn.execute("UPDATE engine_grabs SET state = 'imported'")
+    conn.execute("UPDATE engine_grab_items SET active = 0")
+    conn.execute(
+        "UPDATE engine_movie_files SET quality_name = 'HDTV-720p', quality_known = 1,"
+        " imported_from_grab_id = ?",
+        (grab,),
+    )
+    conn.commit()
+    chosen.indexer.offered = {"g": 5}
+    world.set_free(100)
+
+    [release] = chosen.engine().search_releases(FILM)
+    chosen.hunt.search("cutoff")
+
+    assert [r.text for r in release.rejections] == ([] if taken else [PASSED_OVER])
+    assert chosen.indexer.fetched == (["g"] if taken else [])
+
+
+def test_an_episode_knows_when_its_file_was_chosen(world, search):  # noqa: F811
+    with _Hunt(world, ["", ""], _Episodes({}), _Sent(world)) as hunt:
+        conn = world.conn
+        first, _second = [e["id"] for e in store.list_episodes(conn, hunt.unit.title_id)]
+        grab = state.begin_grab(
+            conn, tracking_id="had", kind="tv", title_id=hunt.unit.title_id, release_title="Had",
+            origin="press", now=ISO, episode_ids=(first,), picked=1,
+        )  # fmt: skip
+        conn.commit()
+        store.record_episode_file(conn, (first,), "one.mkv", ISO, imported_from_grab_id=grab)
+
+        assert load_context(conn, hunt.unit, world.now).chosen_at == {first: NOW}

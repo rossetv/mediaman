@@ -54,8 +54,8 @@ from mediaman.shared.time import parse_iso_utc
 KEPT = timedelta(days=1)
 #: The same of a copy a person chose in place of a file: no search looks for it again.
 CHOSEN_KEPT = timedelta(days=7)
-#: The same where something of what was chosen has no file: nothing is there to play meanwhile.
-CHOSEN_KEPT_EMPTY = timedelta(days=1)
+#: The same of one chosen by hand, and where something of what was chosen has no file.
+CHOSEN_KEPT_SHORT = timedelta(days=1)
 # That a release was kept out for want of room.
 _LACKED_ROOM = 'c.rejection LIKE \'%"reason": "no_space"%\''
 # How a search ends that was not made to its end, or could not send what it found.
@@ -430,9 +430,9 @@ def _is_coming(conn: sqlite3.Connection, kind: str, slots: Collection[int]) -> b
     return row is not None
 
 
-def _kept_for(files: Collection[str], slots: Collection[int]) -> timedelta:
+def _kept_for(files: Collection[str], slots: Collection[int], by_hand: bool) -> timedelta:
     """How long a chosen copy of *slots* waits, of which those of *files* have one."""
-    return CHOSEN_KEPT if len(files) >= len(slots) else CHOSEN_KEPT_EMPTY
+    return CHOSEN_KEPT if len(files) >= len(slots) and not by_hand else CHOSEN_KEPT_SHORT
 
 
 def keep(
@@ -446,9 +446,10 @@ def keep(
 ) -> str:
     """Keep the copy a person chose, which only want of room keeps out, until it can be fetched;
     one chosen *by_hand* is fetched whatever the home's rules say of it. Returns its ref, which its
-    download then has. One a person *picked* takes the place of those that wait for the same.
+    download then has. One a person *picked* takes the place of those that wait for the same, but
+    of one chosen by hand only another chosen *by_hand* does.
     Raises ``GrabRefused`` where one is on its way already, where this very choice waits, and where
-    nobody picked it and another waits."""
+    it may not take the place of one that waits."""
     slots = set(candidate.episode_ids) or {unit.title_id}
     ref, at = uuid.uuid4().hex, now.isoformat()
     refusal = {"kind": "room", "reason": "no_space", "text": "not enough free space to import it"}
@@ -467,7 +468,8 @@ def keep(
             for wish in waits
             if wish.chosen
         )
-        if _is_coming(conn, unit.kind, slots) or again or (waits and not picked):
+        theirs = not by_hand and any(wish.chosen and wish.chosen.by_hand for wish in waits)
+        if _is_coming(conn, unit.kind, slots) or again or theirs or (waits and not picked):
             raise GrabRefused(f"{candidate.name}: another copy already waits for room")
         for wish in waits:
             if row := _row_of(conn, wish.ref):
@@ -480,7 +482,7 @@ def keep(
             "ref": ref,
             "picked": picked,
             "by_hand": by_hand,
-            "until": (now + _kept_for(files, slots)).isoformat(),
+            "until": (now + _kept_for(files, slots, by_hand)).isoformat(),
             "tries": 0,
             "after": "",
         }
@@ -662,10 +664,10 @@ def _is_bad(conn: sqlite3.Connection, row: sqlite3.Row) -> bool:
     return all(whys) or any(why - {GONE, SUSPECT} for why in whys)
 
 
-def _said(why: str, files: Collection[str], slots: Collection[int]) -> str:
+def _said(why: str, kept: Mapping[str, Any], slots: Collection[int]) -> str:
     """What History says of why nothing waits for a copy any more."""
     if why == NO_ROOM_CAME:
-        days = _kept_for(files, slots).days
+        days = _kept_for(kept["files"], slots, bool(kept.get("by_hand"))).days
         return f"There was no room for it in {'a day' if days == 1 else f'{days} days'}"
     return "Another copy came first" if why == ANOTHER_COPY else ""
 
@@ -681,7 +683,7 @@ def tidy(conn: sqlite3.Connection, now: datetime) -> None:
             is_sent(conn, ref)
         elif why := _is_over(conn, row, now):
             slots = [row["title_id"]] if row["kind"] == "movie" else kept["episode_ids"]
-            said = _said(why, kept["files"], slots)
+            said = _said(why, kept, slots)
             end(conn, ref, now, why, stopped=why != NO_ROOM_CAME, said=said)
         elif not _chosen_title(conn, row, kept):
             end(conn, ref, now, "what it was to replace is gone")
