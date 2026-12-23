@@ -173,6 +173,22 @@ const scenarios = {
     return { lead, changed, off: cartoons.getAttribute('aria-checked'), refused, sent: t.sent('POST', '/api/setup/libraries'), done: t.done };
   },
 
+  // A folder still waiting when the row is opened again.
+  async waitingFolder() {
+    let asks = [{ id: 5, path: '/media/films' }];
+    const t = await open('plex', {
+      answers: {
+        'GET /api/setup/state': () => copy({ ...fixtures.state.plex_connected, asks }),
+        'GET /api/setup/libraries?counts=1': libraries('found'),
+        'POST /api/engine/roots/5/connected': () => { asks = []; return { ok: true }; },
+      },
+    });
+    t.page.win.UIFeedback = { success() {}, error() {} };
+    const before = t.words();
+    await t.press('[data-yes]');
+    return { before, yes: t.sent('POST', '/api/engine/roots/5/connected').length, still: !!t.q('[data-yes]') };
+  },
+
   // Each empty folder is asked about; the first is said yes to, the second no.
   async emptyFolders() {
     const saved = { ...libraries('saved_reading'), empty: [{ id: 5, path: '/media/films' }, { id: 6, path: '/media/telly' }] };

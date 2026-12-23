@@ -18,3 +18,6 @@ def test_an_empty_folder_is_asked_about_and_the_yes_is_sent():
     assert "Is its disk connected?" in seen["asked"]
     assert seen["calls"] == [["POST", "/api/engine/roots/4/connected"]]
     assert not seen["stillAsks"]
+    # The yes is confirmed, and the keyboard stays by the folder.
+    assert len(seen["told"]) == 1 and "/media/films" in seen["told"][0]
+    assert seen["focused"] == "stxf-pick"

@@ -336,6 +336,12 @@
     }, Promise.resolve());
   }
 
+  /* The question of a folder still empty, kept here until a yes. */
+  function asked(at) {
+    return ui.msg('This folder is empty. Is its disk connected?', esc(at.path) + ' gets no downloads without a yes.', 'warn') +
+      '<div class="fs-acts">' + button('Yes, it is', 'secondary', ' data-yes="' + at.id + '"') + '</div>';
+  }
+
   function libs(body, d) {
     var other = button('Use another server', 'ghost', ' data-go="ask" data-dir="-1"');
     var again = button('Look again', 'primary', ' data-go="libs"');
@@ -435,10 +441,23 @@
     return {
       lead: '<span data-takes>' + esc(takes(list)) + '</span>',
       html: (d.got.other_server ? ui.msg('This is another Plex server', 'Saving forgets the old one’s ticks, folders and cleanup limits.', 'warn') : '') +
-        '<div class="fs-list">' + list.map(libRow).join('') + '</div><p class="fs-bad" role="alert" data-bad>' + esc(d.said) + '</p>',
+        (body.ctx.state.asks || []).map(asked).join('') + '<div class="fs-list">' + list.map(libRow).join('') + '</div><p class="fs-bad" role="alert" data-bad>' + esc(d.said) + '</p>',
       acts: button(body.ctx.state.plex.state === 'ok' ? 'Save' : 'Use these', 'primary') + other,
       wire: function (form) {
         var bad = form.querySelector('[data-bad]'), lead = form.querySelector('[data-takes]');
+        form.querySelectorAll('[data-yes]').forEach(function (yes) {
+          yes.addEventListener('click', function () {
+            var live = body.live(), undo = ui.busy(yes, 'Saving…');
+            MM.api.post('/api/engine/roots/' + yes.getAttribute('data-yes') + '/connected').then(function () {
+              window.UIFeedback.success('mediaman uses that folder now.');
+              return reread(body.ctx).then(function () { if (live()) move(body, 'libs', { got: d.got, was: list }); });
+            }, function (err) {
+              if (!live()) return;
+              undo();
+              bad.textContent = why(err, 'mediaman couldn’t use this folder.');
+            });
+          });
+        });
         form.addEventListener('input', function (e) {
           var name = e.target.getAttribute('name') || '';
           if (name.indexOf('at') === 0) folders[d.got.server + '/' + name.slice(2)] = e.target.value.trim();

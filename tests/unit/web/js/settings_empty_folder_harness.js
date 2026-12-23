@@ -23,7 +23,8 @@ function files(win) {
     },
   };
   win.MM.settings = { files: F };
-  win.UIFeedback = { error() {}, success() {} };
+  win.UIFeedback = { error() {}, success: (words) => win.told.push(words) };
+  win.told = [];
 }
 
 (async () => {
@@ -34,5 +35,7 @@ function files(win) {
   const asked = block.el.querySelector('[data-state]').textContent;
   page.click(page.doc, yes());
   await page.settle();
-  process.stdout.write(JSON.stringify({ asked, calls: page.calls, stillAsks: !!yes() }));
+  const at = page.doc.activeElement;
+  process.stdout.write(JSON.stringify({ asked, calls: page.calls, stillAsks: !!yes(),
+    told: page.win.told, focused: String((at && at.className) || '') }));
 })();

@@ -52,6 +52,13 @@ function state() {
     saved: MM.setup.losses(of(STATE.library_old_apps_saved, null), STATE.library_old_apps_saved, null),
     moved: MM.setup.losses(of(STATE.ready_for_a_title, null), STATE.ready_for_a_title, null),
   };
+  // An empty folder that waits for a yes, after a reload.
+  const asking = { ...ready, asks: [{ id: 5, path: '/media/films' }] };
+  const askingParts = of(asking, null);
+  out.asks = {
+    row: [askingParts.plex.state, askingParts.plex.line], heading: MM.setup.heading(askingParts, asking),
+    next: MM.setup.next(askingParts, asking), losses: MM.setup.losses(askingParts, asking, null),
+  };
   // A reading that found none of the files is still owed.
   const lost = { ...ready, library: { ...ready.library, state: 'reading', apps: [], came: 0, unfound: 12 } };
   const lostParts = of(lost, null);

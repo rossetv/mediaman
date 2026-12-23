@@ -220,6 +220,16 @@ def waiting(conn: sqlite3.Connection) -> list[str]:
     return [f for f, found in looks.items() if found is not None and _asks(conn, f, found)]
 
 
+def noted_waiting(conn: sqlite3.Connection) -> list[str]:
+    """``waiting`` by what was noted at the last looks, so that no disk is asked."""
+    return [
+        f
+        for f in _folders(conn)
+        if _noted(conn, f) in (_WAS_EMPTY, _SAID_NOT_MARKED)
+        and not (has_titles(conn, f) or _has_files(conn, f))
+    ]
+
+
 def say_connected(
     conn: sqlite3.Connection, folder: str, mark: Callable[[str], bool]
 ) -> bool | None:

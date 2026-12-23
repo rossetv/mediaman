@@ -273,13 +273,18 @@
       else look(read.path);
     });
     input.addEventListener('input', function () { say(''); });
-    function connected(button) {
-      button.disabled = true;
-      MM.api.post('/api/engine/roots/' + button.getAttribute('data-yes') + '/connected').then(null, function (err) {
+    function connected(yes) {
+      var path = F.libs.folder(F.library(id)).path;
+      yes.disabled = true;
+      MM.api.post('/api/engine/roots/' + yes.getAttribute('data-yes') + '/connected').then(function () {
+        window.UIFeedback.success('mediaman uses ' + path + ' now.');
+      }, function (err) {
         window.UIFeedback.error(MM.api.messageOf(err, 'mediaman didn’t answer. Try again.'));
       }).then(F.reload).then(function () {
         drawn.state = null;
         sync();
+        // The button pressed is gone with its note, or drawn anew.
+        (el.querySelector('[data-yes]') || button).focus({ preventScroll: true });
       });
     }
 

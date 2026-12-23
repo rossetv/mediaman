@@ -44,6 +44,8 @@
     if (saved === 'no_libraries') return part(title, 'Choose its libraries', '', false);
     if (saved === 'no_folders') return part(title, 'Check its libraries', '', false);
     if (read && read.error === 'plex_unread') return part(title, 'Not answering at ' + host(s.plex.url), 'bad', true);
+    var ask = (s.asks || [])[0];
+    if (ask) return faulty(title, 'An empty folder waits for your yes', true, 'Is the disk of ' + ask.path + ' connected?');
     var on = ((read && read.libraries) || []).filter(function (l) { return l.on; });
     var lost = on.filter(function (l) { return !l.seen; })[0];
     /* Until the libraries are named, a blank line: an address would only be swapped for them. */
@@ -191,7 +193,7 @@
   setup.heading = function (parts, s, first) {
     var n = parts.missing.length, phase = first && first.phase;
     if (n) return [(COUNTS[n] || n) + (n === 1 ? ' thing' : ' things') + ' to connect', 'Then you can ask for any film or show.'];
-    var fix = parts.library.fix || (parts.nzbget && parts.nzbget.fix);
+    var fix = parts.plex.fix || parts.library.fix || (parts.nzbget && parts.nzbget.fix);
     if (fix) return ['One thing to fix', fix];
     if (s.mode === 'off') return ['You can watch what you have', 'Downloading is switched off.'];
     if (s.mode === 'shadow') return ['Everything is connected', 'On trial: mediaman searches but downloads nothing.'];
@@ -204,6 +206,8 @@
 
   setup.next = function (parts, s) {
     return ORDER.filter(function (name) {
+      /* A question still open is where to start. */
+      if (name === 'plex' && (s.asks || []).length) return true;
       if (name !== 'library') return parts.missing.indexOf(name) > -1;
       var lib = parts.library;
       return lib.state !== 'now' && parts.tmdb.ok && (lib.state === 'bad' || (s.library.state === 'ask' && s.library.open));
@@ -227,6 +231,10 @@
       lines.push('Bringing your library over from Sonarr and Radarr is only possible before you finish.');
     }
     if (job && job.job && job.job.state === 'ready') lines.push('What you looked at to bring over is dropped.');
+    var asks = (s.asks || []).map(function (a) { return a.path; });
+    if (asks.length) {
+      lines.push('Nothing is downloaded into ' + asks.join(' or ') + ' until you say the disk is connected. Settings keeps the question, under Quality & Files.');
+    }
     return lines;
   };
 })();

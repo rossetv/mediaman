@@ -17,7 +17,6 @@ from starlette.responses import Response
 
 from mediaman.domain.auth.middleware import get_current_admin
 from mediaman.domain.auth.reauth import has_recent_reauth
-from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.library.metadata.build import plex_connector
 from mediaman.domain.library.plex_link.bounded import PLEX_LIBRARIES
 from mediaman.domain.setup import plex_server
@@ -104,20 +103,6 @@ def _read_plex(
     return server_id, name, sections
 
 
-def _empty_folders(conn: sqlite3.Connection) -> list[dict[str, Any]]:
-    """The library folders the person is to be asked about, as they are empty."""
-    if engine_mode() != "on":
-        return []
-    from mediaman.domain.engine.library import presence, store
-
-    asks = set(presence.waiting(conn))
-    return [
-        {"id": r["id"], "path": r["path"]}
-        for r in store.list_root_folders(conn)
-        if r["path"] in asks
-    ]
-
-
 def _unread() -> Response:
     return respond_err(
         "plex_unread",
@@ -162,7 +147,7 @@ def save_libraries(
     job's id for the page to poll, or null where none was started. ``empty`` is each library
     folder that is empty, for the page to ask whether its disk is connected.
     """
-    from mediaman.domain.setup import adopt_run
+    from mediaman.domain.setup import adopt_run, state
 
     conn = get_db()
     if not has_recent_reauth(conn, session_token, admin):
@@ -211,6 +196,6 @@ def save_libraries(
             "server": server,
             "libraries": adopt_run.library_choices(conn, sections),
             "scan": scan,
-            "empty": _empty_folders(conn),
+            "empty": state.asks(conn),
         }
     )

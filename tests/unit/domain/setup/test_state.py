@@ -10,7 +10,8 @@ import pytest
 
 from mediaman.domain.auth.password_hash import create_user
 from mediaman.domain.engine import config_store
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine.importing.run import mark_root
+from mediaman.domain.engine.library import presence, store
 from mediaman.domain.library.metadata.plex import PlexClient
 from mediaman.domain.setup import state
 from mediaman.shared.time import now_utc
@@ -139,6 +140,20 @@ def test_one_app_brought_over_still_leaves_plex_to_be_read(conn):
     assert state.reading_due(conn, "arr") is True
 
 
+def test_an_empty_library_folder_is_named_until_someone_says_its_disk_is_connected(
+    conn, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    (tmp_path / "films").mkdir()
+    _library(conn, "1", "movie", str(tmp_path / "films"))
+    presence.note_seen(conn, mark_root)
+    [root] = store.list_root_folders(conn)
+
+    assert _read(conn)["asks"] == [{"id": root["id"], "path": root["path"]}]
+    presence.say_connected(conn, root["path"], mark_root)
+    assert _read(conn)["asks"] == []
+
+
 def test_neither_plex_nor_a_disk_is_asked(conn, monkeypatch):
     _moved(conn)
     _arr_saved(conn, "sonarr")
@@ -148,6 +163,8 @@ def test_neither_plex_nor_a_disk_is_asked(conn, monkeypatch):
 
     monkeypatch.setattr(PlexClient, "__init__", asked)
     monkeypatch.setattr(os.path, "isdir", asked)
+    monkeypatch.setattr(os, "scandir", asked)
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
 
     assert _read(conn, "arr")["plex"]["state"] == "ok"
 
