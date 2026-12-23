@@ -131,7 +131,7 @@
 
 .tvt-sec.is-tiles { margin-top: 34px; }
 .is-tiles .tvt-strip { padding-top: 16px; padding-bottom: 8px; margin: 0; }
-.tva .tvt-tile { display: inline-block; vertical-align: top; width: 262px; height: 100px; margin-right: 20px; padding: 0 22px; border-radius: 26px;
+.tva .tvt-tile { display: inline-block; vertical-align: top; width: 270px; height: 100px; margin-right: 20px; padding: 0 18px; border-radius: 26px;
   text-align: left; white-space: normal; background: rgba(255, 255, 255, .1); color: #fff; }
 .tvt-tile b { display: block; font-size: 28px; font-weight: 700; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tvt-tile small { display: block; font-size: 24px; line-height: 1.3; color: rgba(255, 255, 255, .74); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

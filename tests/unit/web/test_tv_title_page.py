@@ -430,3 +430,5 @@ def test_a_title_opens_and_is_asked_for_on_a_tv_of_2016() -> None:
 def test_after_asking_for_the_season_not_out_alone_the_line_offers_no_show() -> None:
     out = _run("askedNotOut")
     assert out["line"] == "Season 3 is asked for. You can get the others below."
+    # A tile has no room for a month spelt out.
+    assert out["tile"] == "Coming 14\xa0Mar 2027"

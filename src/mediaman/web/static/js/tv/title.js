@@ -1031,7 +1031,10 @@
     // The rest of the words has no room.
     if (row.mark === 'off' && n.status !== 'not_out') return W.run([n], s.now).text;
     if (n.status === 'held' && n.airs && n.out) return episodesSaid(n.out);
-    return toldOf(s, n, row, row.text.split(/ · |\. | to make | because /)[0]);
+    var text = row.text.split(/ · |\. | to make | because /)[0];
+    // Find's words spell the month out, which a tile has no room for.
+    if ((n.asked || n.part) && /^Out \d/.test(text)) return 'Coming ' + text.slice(4);
+    return toldOf(s, n, row, text);
   }
 
   /* *text* of the row of a season asked for, in the words of Find's list. */

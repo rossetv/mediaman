@@ -252,7 +252,7 @@ const SCENARIOS = {
     Object.assign(f.now.seasons[2], { asked: true, askable: false, part: { state: 'coming', percent: null, minutes: null, looking: false, told: null, day: '2027-03-14', stuck: null } });
     f.now = { ...f.now, tracked: true, item: { ...fixture('ttl_coming_show').now.item, state: 'coming', percent: null, minutes: null, season: 3, day: '2027-03-14' } };
     const t = await titled(f);
-    return { line: t.line(), buttons: t.look().buttons };
+    return { line: t.line(), buttons: t.look().buttons, tile: t.tiles()[2][1] };
   },
   // What a press on Get sends for a show of `arg` seasons: `whole` keeps every tick, `pick` takes
   // the second off, `tracked` is a show already followed.
