@@ -25,7 +25,13 @@ from typing import Any, NamedTuple, cast
 import requests
 from cryptography.exceptions import InvalidTag
 
-from mediaman.domain.engine import config_store, news_server, problems, read_cache
+from mediaman.domain.engine import (
+    config_store,
+    news_server,
+    nzbget_right,
+    problems,
+    read_cache,
+)
 from mediaman.domain.engine.clients import checks, nzbget
 from mediaman.domain.engine.clients.base import (
     ClientCategory,
@@ -366,7 +372,7 @@ def find(
     pages = asking.pages(conn) if away else {}
     judged = [
         replace(p, asks=pages.get(p.path or "")) if p.code == "library_away" else p
-        for p in problems.judge(facts)
+        for p in nzbget_right.told(problems.judge(facts), mode)
     ]
     return Found(
         today,

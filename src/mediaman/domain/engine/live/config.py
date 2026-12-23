@@ -20,7 +20,7 @@ from typing import Any, NamedTuple
 
 from cryptography.exceptions import InvalidTag
 
-from mediaman.domain.engine import config_store, news_server
+from mediaman.domain.engine import config_store, news_server, nzbget_right
 from mediaman.domain.engine.api import EngineUnavailable
 from mediaman.domain.engine.clients.base import DownloadClientError
 from mediaman.domain.engine.clients.nzbget import NzbgetClient, NzbgetConfig
@@ -240,8 +240,9 @@ class SavedClient:
 
     def send_to(self) -> DownloadSetup:
         """The setup a grab may be sent with; ``EngineUnavailable`` when there is none, or
-        its client keeps no history, and ``WaitingFull`` while its news server gives nothing. A
-        client that cannot be read now is let through."""
+        its client keeps no history, and ``WaitingFull`` while its news server gives nothing
+        or what it takes could not be filed yet. A client that cannot be read now is let
+        through."""
         setup = self.setup()
         if setup is None:
             raise EngineUnavailable("no download client is set up")
@@ -256,6 +257,8 @@ class SavedClient:
                 self._checked = setup
         if not news_server.may_send(self._connect(), self._clock()):
             raise WaitingFull(news_server.PROBLEM)
+        if waits_for := nzbget_right.holds():
+            raise WaitingFull(waits_for)
         return setup
 
 

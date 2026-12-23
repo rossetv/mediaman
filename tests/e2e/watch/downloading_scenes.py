@@ -130,7 +130,6 @@ def _usual() -> dict[str, Any]:
             "answered_at": NOW,
             "history_days": 30,
             "under_way": 0,
-            "can_add_categories": True,
         },
         "second": None,
         "libraries": [
@@ -171,7 +170,7 @@ def _nocat(body: dict[str, Any]) -> None:
 
 
 def _renames(body: dict[str, Any]) -> None:
-    body["nzbget"].update(state="nzbget_renames", can_stop_renaming=True)
+    body["nzbget"].update(state="nzbget_renames")
     body["problems"] = [_problem("nzbget_renames", "nzbget", "warn")]
 
 

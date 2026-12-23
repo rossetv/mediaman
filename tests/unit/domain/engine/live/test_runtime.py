@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 
 import mediaman
-from mediaman.domain.engine import config_store, given_up_mail, state, test_run
+from mediaman.domain.engine import config_store, given_up_mail, nzbget_right, state, test_run
 from mediaman.domain.engine.api import EngineUnavailable, GrabRefused, TitleKey, UnknownTitle
 from mediaman.domain.engine.clients.base import (
     ClientCategory,
@@ -60,6 +60,12 @@ _SHADOW_THREADS = (
     # One look at a disk, which only reads; whether it has ended by the count is a matter of timing.
     "disk-read",
 )
+
+
+@pytest.fixture(autouse=True)
+def _nzbget_is_left_alone(monkeypatch):
+    """No look at NZBGet's settings, which goes past the client that stands in here."""
+    monkeypatch.setattr(nzbget_right, "look", lambda *_args, **_how: None)
 
 
 def _item(name: str, indexer_id: int, **ids) -> NewznabItem:

@@ -4,7 +4,7 @@
 const { load } = require('./setup_dom');
 
 const FIRST = { key: 'movie-501', kind: 'movie', title: 'Harbour Lights', year: 2019, poster_url: null };
-const nzbget = (more) => ({ id: 1, url: 'http://192.168.1.20:6789', username: 'nzbget', has_password: true, can_add_categories: true, ...more });
+const nzbget = (more) => ({ id: 1, url: 'http://192.168.1.20:6789', username: 'nzbget', has_password: true, ...more });
 const problem = (code, more) => ({ code, level: 'stop', about: 'nzbget', id: null, kinds: [], path: null, ...more });
 const NEWS = problem('nzbget_no_news');
 const HISTORY = problem('nzbget_no_history');
@@ -74,23 +74,32 @@ async function open(name, data, answers = {}, stubs = {}) {
 }
 
 async function fourChecks() {
-  const can = await open('nzbget', downloading([NEWS, HISTORY, CATEGORY]));
-  const cannot = await open('nzbget', downloading([CATEGORY], { nzbget: nzbget({ can_add_categories: false }) }));
+  const t = await open('nzbget', downloading([NEWS, HISTORY, CATEGORY]));
+  const alone = await open('nzbget', downloading([CATEGORY]));
   return {
-    stage: can.stage(), checks: can.checks(), acts: can.words(),
-    fixes: can.all('.fs-fix').map((f) => f.textContent),
-    cannotActs: cannot.words(), cannotCopies: cannot.all('[data-copy]').map((b) => b.getAttribute('data-copy')),
+    stage: t.stage(), checks: t.checks(),
+    fixes: t.all('.fs-fix').map((f) => f.textContent),
+    copies: alone.all('[data-copy]').map((b) => b.getAttribute('data-copy')),
   };
 }
 
+// mediaman adds the categories by itself: the part waits for that, then for what is put right, unpressed.
 async function setItUp() {
-  const t = await open('nzbget', downloading([CATEGORY]), {
-    'POST /api/engine/downloading/categories': () => { t.world.data = downloading([]); return t.world.data; },
-    'POST /api/engine/downloading/check': () => t.world.data,
-  });
-  await t.submit();
+  const going = problem('category_missing', { about: 'library', kinds: ['tv'], level: 'wait', what: 'setting' });
+  const refused = { ...CATEGORY, level: 'stop', what: 'nzbget_refused' };
+  // Opened while it goes on, the check is sent at once.
+  const t = await open('nzbget', downloading([going]), { 'POST /api/engine/downloading/check': downloading([going]) });
   await t.run();
-  return { posts: t.sent('POST'), notes: t.notes };
+  const last = t.all('.fs-checks > li')[3];
+  const out = { during: [t.stage(), t.checks(), t.notes.length], row: last.textContent };
+  t.world.data = downloading([refused]);
+  await t.run();
+  out.refused = [t.stage(), t.checks(), t.words()];
+  t.world.data = downloading([], { nzbget: nzbget({ set: 'Added it.' }) });
+  await t.run();
+  await t.run();
+  const busy = await open('nzbget', downloading([{ ...going, what: 'nzbget_busy' }]));
+  return { ...out, posts: t.sent('POST'), notes: t.notes, busy: [busy.stage(), busy.all('.fs-fix').map((f) => f.textContent)] };
 }
 
 async function refusedLogin() {
@@ -121,6 +130,8 @@ async function saveThatFails() {
 }
 
 async function otherNames() {
+  const lacking = [UNSEEN, problem('nzbget_paused'), problem('nzbget_renames', { level: 'warn', what: 'nzbget_refused' })];
+  const lacks = (await open('nzbget', downloading(lacking))).words()[0];
   const t = await open('nzbget', downloading([UNSEEN]), {
     'POST /api/engine/path-mappings': {},
     'POST /api/engine/downloading/check': () => t.world.data,
@@ -132,7 +143,7 @@ async function otherNames() {
   t.field('path').value = '/media/films';
   await t.submit();
   await t.run();
-  return { bare, acts, posts: t.sent('POST'), under: t.help('path'), notes: t.notes };
+  return { lacks, bare, acts, posts: t.sent('POST'), under: t.help('path'), notes: t.notes };
 }
 
 const saved = (more) => ({ id: 3, name: 'Example', base_url: 'https://indexer.example', api_path: '/api', enabled: true, has_key: true, line: ['ok', ''], ...more });
@@ -183,22 +194,6 @@ async function silentIndexer() {
   t.field('key').focus();
   await t.submit();
   return t.doc.activeElement.getAttribute('name');
-}
-
-async function restarting() {
-  const pending = () => new Promise(() => {});
-  const press = async (answer) => {
-    const t = await open('nzbget', downloading([CATEGORY]), { 'POST /api/engine/downloading/categories': answer });
-    const button = t.q('[type="submit"]');
-    button.focus();
-    await t.submit();
-    const at = t.doc.activeElement;
-    return at === button ? 'button' : at.className;
-  };
-  return {
-    working: await press(pending),
-    cancelled: await press(() => ({ fail: { error: 'reauth_cancelled' } })),
-  };
 }
 
 async function removal() {
@@ -263,14 +258,9 @@ async function newsFaults() {
     out[code] = t.checks();
   }
   // Only the next download proves a news server, so the part is connected meanwhile.
-  const unproven = await open('nzbget', downloading([CATEGORY]), {
-    'POST /api/engine/downloading/categories': () => {
-      unproven.world.data = downloading([problem('nzbget_news_unproven', { level: 'warn' })]);
-      return unproven.world.data;
-    },
-    'POST /api/engine/downloading/check': () => unproven.world.data,
-  });
-  await unproven.submit();
+  const unproven = await open('nzbget', downloading([NEWS]), { 'POST /api/engine/downloading/check': () => unproven.world.data });
+  unproven.world.data = downloading([problem('nzbget_news_unproven', { level: 'warn' })]);
+  await unproven.press('[data-go="checking"]');
   await unproven.run();
   out.unproven = unproven.notes;
   const moved = await open('nzbget', downloading([problem('folder_missing', { about: 'folder', kinds: ['tv'] })]));
@@ -325,7 +315,7 @@ async function checking() {
 
 (async () => {
   const out = {};
-  for (const run of [fourChecks, setItUp, refusedLogin, saveThatFails, otherNames, pasted, refusedKey, silentIndexer, restarting, removal, typedAndLeft, typedFolder, noFolders, newsFaults, checking]) {
+  for (const run of [fourChecks, setItUp, refusedLogin, saveThatFails, otherNames, pasted, refusedKey, silentIndexer, removal, typedAndLeft, typedFolder, noFolders, newsFaults, checking]) {
     out[run.name] = await run();
   }
   process.stdout.write(JSON.stringify(out));

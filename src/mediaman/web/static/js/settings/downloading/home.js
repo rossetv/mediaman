@@ -7,8 +7,7 @@
  * not pass by itself leads the card, and the rest are its lines. The card is changed part by
  * part, so what is typed into its field stays while the rest of the page moves on.
  *
- * Load after core.js and words.js; fix.js and run.js are used once a view is drawn, indexer.js
- * once NZBGet's settings are changed.
+ * Load after core.js and words.js; fix.js and run.js are used once a view is drawn.
  */
 (function () {
   'use strict';
@@ -26,12 +25,12 @@
   var TONES = { ok: ['ok', 'Working'], care: ['warn', 'Needs a look'], bad: ['err', 'Not working'], off: ['off', 'Off'] };
   var SHOWN_INDEXERS = 6;
   var SHOWN_HELD = 3;
+  var FOLLOW_MS = 5000;
 
   var view = null;
   var busy = null; // {act, label, check}: the press under way
   var tried = {}; // problems a press of ours did not clear
   var said = null; // {key, text}: why a press on the lead failed
-  var change = { refused: null }; // why NZBGet's settings were not changed, until the next step is taken
   var checked = null; // the read a check of everything answered with
   var allIndexers = false;
   var allHeld = false;
@@ -74,6 +73,9 @@
   function keyOf(p) { return p.code + '|' + p.about + '|' + p.id; }
 
   function problems(data) { return Array.isArray(data.problems) ? data.problems : []; }
+
+  /* What mediaman sets in NZBGet by itself: under way, waiting, or refused. */
+  function settingUp(p) { return !!p.what && (p.code === 'category_missing' || p.code === 'nzbget_renames'); }
 
   function indexer(id) {
     return D.data.indexers.filter(function (i) { return i.id === id; })[0] || null;
@@ -226,26 +228,12 @@
     };
   }
 
-  /* A refused change of NZBGet's settings takes the card's place, with what can be done next. */
-  function refusedCard(list) {
-    var a = D.sub.refusedAway(change);
-    var resume = a.acts.some(function (act) { return act[0] === 'resume'; });
-    return {
-      key: a.key,
-      head: headHtml(null, a.title, a.text, said ? said.text : ''),
-      acts: a.acts,
-      // The card stands for what the change was to end, and for the pause where it offers Resume.
-      rows: rowsHtml(D.data, list.filter(function (p) {
-        return p.code !== D.sub.about(change.refused) && !(resume && p.code === 'nzbget_paused');
-      }))
-    };
-  }
-
   function cardOf(data) {
     var all = problems(data);
-    if (change.refused && D.sub.refused(change)) return refusedCard(all);
-    var need = all.filter(function (p) { return p.level !== 'wait'; });
-    var waits = all.filter(function (p) { return p.level === 'wait'; });
+    // Nothing is sent to NZBGet while it is being set up: that is not "Ready to download".
+    function leads(p) { return p.level !== 'wait' || settingUp(p); }
+    var need = all.filter(leads);
+    var waits = all.filter(function (p) { return !leads(p); });
     var card;
     if (data.state === 'trial') {
       card = {
@@ -583,14 +571,11 @@
   function working(act, label, what, request, confirm, done, note) {
     var lead = problems(D.data).filter(function (p) { return p.level !== 'wait'; })[0];
     var key = lead ? keyOf(lead) : null;
-    var refusal = change.refused;
     busy = { act: act, label: label, check: what, note: note };
     said = null;
     paint();
     request(confirm).then(function () {
       busy = null;
-      // The next step taken, the refusal shown before it has been read.
-      if (change.refused === refusal) change.refused = null;
       var why = what ? missed(what) : '';
       if (why) window.UIFeedback.error('Not checked. ' + why);
       var stays = key && problems(D.data).some(function (p) { return keyOf(p) === key; });
@@ -610,20 +595,6 @@
 
   function acting(request) {
     return function (confirm) { return D.act(request, confirm); };
-  }
-
-  /* Adds the categories of *kinds* to NZBGet or, with none named, switches its renaming off. */
-  function changeNzbget(act, kinds) {
-    var what = D.sub.change(kinds);
-    change.refused = null;
-    working(act, what.label, null, acting(function () {
-      return what.send().catch(function (err) {
-        if (!err || String(err.error).indexOf('nzbget_') !== 0) throw err;
-        change.refused = { code: err.error, message: err.data.message, kinds: kinds };
-        // Some are refused with the change saved: null has the page read again.
-        return null;
-      });
-    }), words(what.title), null, what.note);
   }
 
   function check(arg, el) {
@@ -722,10 +693,6 @@
       }, words('Switch it on?'));
     } else if (verb === 'resume') {
       working(all, 'Resuming…', null, acting(function () { return MM.api.post(API + '/resume', {}); }), words('Resume NZBGet?'));
-    } else if (verb === 'cats') {
-      changeNzbget(all, arg.split(','));
-    } else if (verb === 'stop-renaming') {
-      changeNzbget(all, null);
     } else if (verb === 'renew') {
       renew(Number(arg));
     } else if (verb === 'date') {
@@ -789,14 +756,23 @@
   document.addEventListener('mm:you-shown', function (e) {
     var d = e.detail || {};
     if (d.group !== 'settings') return;
-    // Seen to on another page, a refusal here would be out of date.
-    if (d.view !== BASE) change.refused = null;
-    else release();
+    if (d.view === BASE) release();
     D.run.show(d.view === BASE, d.view !== BASE && d.view.indexOf(BASE + '/') !== 0);
   });
   document.addEventListener('mm:you-hidden', function (e) {
     if (e.detail && e.detail.group === 'settings') D.run.show(false, true);
   });
+
+  /* What mediaman sets in NZBGet, or could not yet, goes on by itself: it is read again meanwhile. */
+  var following = null;
+  function follow() {
+    clearTimeout(following);
+    var going = D.data && problems(D.data).some(settingUp);
+    if (!going || document.hidden || !MM.you.shown('settings')) return;
+    following = setTimeout(MM.api.poll ? MM.api.poll(D.reload) : D.reload, FOLLOW_MS);
+  }
+  ['mm:downloading-read', 'mm:you-shown', 'visibilitychange'].forEach(function (name) { document.addEventListener(name, follow); });
+
   // A phone's address bar changes the height alone, as the page under the thumb is scrolled.
   window.addEventListener('resize', function () {
     if (window.innerWidth !== heldWidth) release();

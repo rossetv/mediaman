@@ -1,7 +1,6 @@
 /**
  * settings/downloading/indexer.js — the view of one indexer and the one that adds one, and, as
- * D.sub, what the views below Downloading's first are made of. The first takes from it only the
- * answer to a refused add of categories.
+ * D.sub, what the views below Downloading's first are made of.
  *
  * Such a view draws a [data-own] box, filled by S.paint(v) with what v.answer() gives: null, or
  * {key, tone, title, text, form, acts, side} (v.lead names the problem it shows). S.wire(v) sends
@@ -390,84 +389,6 @@
     });
   };
 
-  /* A change of NZBGet's settings: the categories of *kinds* added or, with none named, its
-     renaming switched off. */
-  S.change = function (kinds) {
-    var change = kinds ? { label: 'Adding…', title: 'Add the categories?', send: function () { return MM.api.post(API + '/categories', { kinds: kinds }); } }
-      : { label: 'Switching off…', title: 'Switch it off?', send: function () { return MM.api.post(API + '/stop-renaming', {}); } };
-    // NZBGet is restarted and then watched, so the answer is slow to come.
-    change.note = 'This can take a minute while NZBGet restarts.';
-    return change;
-  };
-
-  /* Makes it. A refusal stays as the view's answer until something else is pressed. */
-  function make(v, act, kinds) {
-    var change = S.change(kinds);
-    v.busy = { act: act, label: change.label, note: change.note };
-    v.said = null;
-    v.refused = null;
-    S.paint(v);
-    D.act(change.send, { title: change.title, descText: WHY })
-      .then(function () {
-        v.busy = null;
-        v.fresh = true;
-        S.paint(v);
-        say(v);
-      }, function (err) {
-        v.busy = null;
-        if (err && String(err.error).indexOf('nzbget_') === 0) {
-          v.refused = { code: err.error, message: err.data.message, kinds: kinds };
-          S.paint(v);
-          say(v);
-          // Some are refused with the change saved: the page is read again.
-          D.reload();
-          return;
-        }
-        S.failed(err);
-        S.paint(v);
-      });
-  }
-
-  /* The refusal still to be shown, if any. */
-  S.refused = function (v) {
-    // Another press is changing them: its result takes this one's place.
-    if (v.refused && v.refused.code === 'nzbget_adding' && !problems().some(function (p) { return p.code === S.about(v.refused); })) {
-      v.refused = null;
-    }
-    return v.refused;
-  };
-
-  /* The code of the problem that the refused change was to end. */
-  S.about = function (refused) { return refused.kinds ? 'category_missing' : 'nzbget_renames'; };
-
-  /* The answer for such a refusal. *byHand* says where the names and folders to copy are. */
-  S.refusedAnswer = function (v, byHand) {
-    var words = W.refusal(v.refused.code, v.refused.message);
-    var kinds = v.refused.kinds;
-    var buttons = {
-      again: [kinds ? 'cats:' + kinds.join(',') : 'stop-renaming', 'Try again'], resume: ['resume', 'Resume'],
-      check: ['check:nzbget', 'Check again'], visit: ['visit', 'Open NZBGet']
-    };
-    v.lead = null;
-    return {
-      key: 'refused ' + v.refused.code, tone: words.tone, title: words.title,
-      text: [words.text, !words.byHand ? '' : kinds ? 'Add ' + (kinds.length > 1 ? 'them' : 'it') + ' in NZBGet by hand' + byHand
-        : W.STOP_RENAMING],
-      acts: words.next.map(function (next, i) { return buttons[next].concat(i ? 'ghost' : 'primary'); })
-    };
-  };
-
-  /* The same away from a library's page: what must be done by hand leads to each one's. */
-  S.refusedAway = function (v) {
-    var a = S.refusedAnswer(v, ': each library’s page has the name and folder to copy.');
-    if (v.refused.kinds && W.refusal(v.refused.code).byHand) {
-      a.acts = a.acts.concat(v.refused.kinds.map(function (kind) {
-        return ['go:' + BASE + '/library-' + kind, 'Show ' + W.KINDS[kind], 'ghost'];
-      }));
-    }
-    return a;
-  };
-
   /* A press that changes something, with its button spinning. Resolves true once done. */
   S.work = function (v, act, label, request, title) {
     var lead = v.lead;
@@ -495,17 +416,11 @@
     var verb = colon < 0 ? act : act.slice(0, colon);
     var arg = colon < 0 ? '' : act.slice(colon + 1);
     if (v.busy || v.checking) return;
-    // The next step taken, the refusal has been read.
-    if (verb === 'check' || verb === 'resume') v.refused = null;
     if (verb === 'check') {
       var at = arg.split(':');
       S.check(v, at[1] ? { what: at[0], id: Number(at[1]) } : { what: at[0] });
     } else if (verb === 'resume') {
       S.work(v, act, 'Resuming…', function () { return MM.api.post(API + '/resume', {}); }, 'Resume NZBGet?');
-    } else if (verb === 'cats') {
-      make(v, act, arg.split(','));
-    } else if (verb === 'stop-renaming') {
-      make(v, act, null);
     } else if (verb === 'switch-nzb') {
       S.work(v, act, 'Switching on…', function () { return MM.api.put('/api/engine/clients/' + D.data.nzbget.id, { enabled: true }); }, 'Switch NZBGet on?');
     } else {

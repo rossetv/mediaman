@@ -11,9 +11,9 @@ from mediaman.domain.engine.clients import nzbget_setup
 from mediaman.domain.engine.clients.nzbget import NzbgetClient, NzbgetConfig
 from mediaman.domain.engine.clients.nzbget_setup import (
     SetupNotDone,
-    add_categories,
     incoming_dest,
-    stop_renaming,
+    pause_again,
+    set_right,
 )
 from mediaman.platform.db import init_db, set_connection
 
@@ -112,7 +112,7 @@ class StandInNzbget:
         self.login = "control"
         self.version = "26.3"
         #: Options NZBGet has a value of its own for while its file has none.
-        self.defaults = {b"RenameAfterUnpack": b"yes"}
+        self.defaults: dict[bytes, bytes] = {}
         #: Options given on its command line, which count over the file at every start.
         self.start_options: dict[bytes, bytes] = {}
         #: Flags of ``status`` set after a restart, by a scheduled task, a bad setting or a
@@ -129,6 +129,7 @@ class StandInNzbget:
         }
         self.started = nzbget_setup.time.monotonic() - 3600
         self.queue: list[dict] = []
+        self.resumes_in = 0
         self.read_only = False
         #: What the disk makes of each file written.
         self.damage = lambda data: data
@@ -187,6 +188,12 @@ class StandInNzbget:
             return self._reply(json.dumps(self.version).encode())
         if method == "resumedownload":
             self.status["DownloadPaused"] = False
+            return self._reply(b"true")
+        if method == "pausedownload":
+            self.status["DownloadPaused"] = True
+            return self._reply(b"true")
+        if method == "scheduleresume":
+            self.resumes_in = json.loads(body)["params"][0]
             return self._reply(b"true")
         if method == "status":
             if self._reads_to_pause is not None:
@@ -311,6 +318,20 @@ def client():
 VALUES = (*SECRETS, "news.example.invalid", "reader", "Films", "/srv/nzbget", "/srv/filmy")
 
 
+def add_categories(client, wanted) -> list[str]:
+    return set_right(client, wanted)[0]
+
+
+def stop_renaming(client) -> bool:
+    return set_right(client, {})[1]
+
+
+def _renames(nzbget) -> None:
+    """NZBGet renames by itself, as one whose file does not say so does."""
+    nzbget.defaults = {b"RenameAfterUnpack": b"yes"}
+    nzbget._running = nzbget._start()
+
+
 def refusal(client, wanted=WANTED) -> SetupNotDone:
     return refused(lambda: add_categories(client, wanted))
 
@@ -376,7 +397,7 @@ def test_nothing_is_added_while_a_category_line_stands_after_a_gap(client, nzbge
     [
         (lambda n: n.queue.append({"NZBID": 1}), "nzbget_busy"),
         (lambda n: n.status.update(PostJobCount=1), "nzbget_busy"),
-        (lambda n: n.status.update(DownloadPaused=True), "nzbget_paused"),
+        (lambda n: n.queue.append({"NZBID": 1, "Status": "UNPACKING"}), "nzbget_busy"),
         (lambda n: n.status.update(PostPaused=True), "nzbget_paused"),
         (lambda n: n.status.update(ScanPaused=True), "nzbget_paused"),
         (lambda n: setattr(n, "login", "restricted"), "nzbget_login"),
@@ -385,8 +406,8 @@ def test_nothing_is_added_while_a_category_line_stands_after_a_gap(client, nzbge
     ],
     ids=[
         "queue",
+        "post job",
         "unpacking",
-        "paused",
         "post paused",
         "scan paused",
         "restricted",
@@ -539,6 +560,7 @@ def test_a_cut_not_seen_for_nzbgets_silence_is_put_back_before_any_restart(clien
     _damaged_once(nzbget, lambda data: data[: data.index(b"ControlUsername")])
     nzbget.after("saveconfig", lambda: setattr(nzbget, "_down", 10**6))
     assert refused(lambda: stop_renaming(client)).code == "nzbget_unsure"
+    nzbget.defaults = {b"RenameAfterUnpack": b"yes"}
     nzbget._down = 0
 
     assert stop_renaming(client) is True
@@ -613,6 +635,7 @@ def test_nothing_is_saved_when_that_cannot_be_noted_first(client, nzbget, meta):
 
 def test_a_change_made_leaves_nothing_to_hold_up_the_next(client, nzbget):
     add_categories(client, {"mm-tv": "/srv/tv"})
+    _renames(nzbget)
 
     assert stop_renaming(client) is True
 
@@ -688,7 +711,7 @@ def test_a_download_arriving_before_the_save_leaves_the_file(client, nzbget):
 
 @pytest.mark.parametrize(
     "arrives",
-    [lambda n: n.queue.append({"NZBID": 1}), lambda n: n.status.update(DownloadPaused=True)],
+    [lambda n: n.queue.append({"NZBID": 1}), lambda n: n.status.update(PostPaused=True)],
     ids=["a download", "a pause"],
 )
 def test_nzbget_is_not_restarted_over_what_arrived_after_the_save(client, nzbget, arrives):
@@ -763,6 +786,32 @@ def test_nzbget_25_4_and_later_is_new_enough(client, nzbget, version):
     assert add_categories(client, WANTED) == ["mm-tv"]
 
 
+def test_a_pause_of_the_downloading_is_there_again_after_the_restart(client, nzbget):
+    nzbget.queue.append({"NZBID": 1, "Status": "QUEUED"})
+    nzbget.status |= {"DownloadPaused": True, "ServerTime": 5000, "ResumeTime": 5600}
+
+    assert add_categories(client, WANTED) == ["mm-tv"]
+
+    assert nzbget.methods.count("reload") == 1
+    assert nzbget.status["DownloadPaused"]
+    assert 0 < nzbget.resumes_in <= 600
+
+
+def test_a_pause_is_set_again_by_a_mediaman_stopped_during_the_restart(client, nzbget):
+    nzbget.status["DownloadPaused"] = True
+    nzbget.after("reload", lambda: setattr(nzbget, "_down", 10**6))
+    assert refusal(client).code == "nzbget_not_back"
+    nzbget._down = 0
+    assert not nzbget.status["DownloadPaused"]
+
+    pause_again(client)
+    assert nzbget.status["DownloadPaused"]
+
+    nzbget.status["DownloadPaused"] = False  # a person resumes it
+    pause_again(client)
+    assert not nzbget.status["DownloadPaused"]
+
+
 @pytest.mark.parametrize(
     "flags", [("DownloadPaused",), ("DownloadPaused", "PostPaused", "ScanPaused")]
 )
@@ -810,6 +859,18 @@ def test_nzbget_not_back_within_thirty_seconds_is_said_with_the_file_saved(clien
 
 # --- the renaming after unpacking ---
 
+
+def test_both_are_set_in_one_save_and_one_restart(client, nzbget):
+    _renames(nzbget)
+
+    assert set_right(client, WANTED) == (["mm-tv"], True)
+
+    assert (nzbget.methods.count("saveconfig"), nzbget.methods.count("reload")) == (1, 1)
+    assert nzbget.file == CONFIG + ADDED.replace(
+        b"mediaman=\n", b"mediaman=\nRenameAfterUnpack=no\n"
+    )
+
+
 RENAMING = CONFIG.replace(b"\nDestDir=", b"\nrenameafterunpack=Yes\nDestDir=")
 SAVED = b"\n# saved by mediaman=\n"
 
@@ -829,6 +890,7 @@ def _holds(nzbget, data: bytes) -> None:
     ids=["in the file", "not in the file"],
 )
 def test_the_renaming_is_switched_off_and_nothing_else_changes(client, nzbget, before, after):
+    _renames(nzbget)
     _holds(nzbget, before)
 
     assert stop_renaming(client) is True
@@ -839,7 +901,6 @@ def test_the_renaming_is_switched_off_and_nothing_else_changes(client, nzbget, b
 
 @pytest.mark.parametrize("line", [b"RenameAfterUnpack=off", b"Unpack=yes"], ids=["off", "unknown"])
 def test_nothing_is_done_where_nzbget_does_not_rename(client, nzbget, line):
-    nzbget.defaults = {}
     _holds(nzbget, data := CONFIG + b"\n" + line + b"\n")
 
     assert stop_renaming(client) is False
@@ -849,6 +910,7 @@ def test_nothing_is_done_where_nzbget_does_not_rename(client, nzbget, line):
 
 
 def test_a_renaming_switched_off_and_not_loaded_needs_the_restart_alone(client, nzbget):
+    _renames(nzbget)
     nzbget.file = data = CONFIG + b"\nRenameAfterUnpack=no\n"
 
     assert stop_renaming(client) is True
@@ -861,7 +923,7 @@ def test_a_renaming_switched_off_and_not_loaded_needs_the_restart_alone(client, 
     ("change", "code"),
     [
         (lambda n: n.queue.append({"NZBID": 1}), "nzbget_busy"),
-        (lambda n: n.status.update(DownloadPaused=True), "nzbget_paused"),
+        (lambda n: n.status.update(PostPaused=True), "nzbget_paused"),
         (lambda n: setattr(n, "login", "restricted"), "nzbget_login"),
         (lambda n: setattr(n, "version", "25.3"), "nzbget_old"),
         (lambda n: _holds(n, CONFIG + "\nServer2.Password=hasło\n".encode()), "nzbget_refused"),
@@ -872,6 +934,7 @@ def test_a_renaming_switched_off_and_not_loaded_needs_the_restart_alone(client, 
 def test_the_renaming_is_left_on_wherever_a_category_would_not_be_added(
     client, nzbget, change, code
 ):
+    _renames(nzbget)
     change(nzbget)
     data = nzbget.file
 
@@ -881,6 +944,7 @@ def test_the_renaming_is_left_on_wherever_a_category_would_not_be_added(
 
 
 def test_a_restart_that_leaves_the_renaming_on_is_not_taken_as_done(client, nzbget):
+    _renames(nzbget)
     running = nzbget._running
     nzbget._start = lambda: running
 
@@ -895,6 +959,7 @@ CHANGES = [lambda client: add_categories(client, {"mm-tv": "/srv/tv"}), stop_ren
 
 @pytest.mark.parametrize("change", CHANGES, ids=["add", "stop renaming"])
 def test_the_new_lines_stay_apart_from_a_last_line_of_spaces(client, nzbget, change):
+    _renames(nzbget)
     _holds(nzbget, CONFIG + b"\n   ")
 
     assert change(client)
@@ -905,6 +970,7 @@ def test_the_new_lines_stay_apart_from_a_last_line_of_spaces(client, nzbget, cha
 
 @pytest.mark.parametrize("change", CHANGES, ids=["add", "stop renaming"])
 def test_a_comment_of_ours_joined_to_such_a_line_is_taken_out(client, nzbget, change):
+    _renames(nzbget)
     ours = b"RenameAfterUnpack=no\nCategory2.Name=mm-tv\nCategory2.DestDir=/srv/tv\n"
     nzbget.file = CONFIG + b"\n   # saved by mediaman=\n" + ours
 
@@ -936,8 +1002,9 @@ def test_no_value_of_a_setting_is_logged(client, nzbget, caplog):
         ),
         ([("D:\\media", "/media")], "D:\\media\\tv\\.mediaman-incoming\\mm-tv"),
         ([("/elsewhere", "/media/television")], "/media/tv/.mediaman-incoming/mm-tv"),
+        ([("/data/films/in", "/media/films/in")], "/data/tv/.mediaman-incoming/mm-tv"),
     ],
-    ids=["same paths", "longest match", "windows", "no match"],
+    ids=["same paths", "longest match", "windows", "no match", "beside a mapped one"],
 )
 def test_a_category_folder_is_named_as_nzbget_sees_it(mappings, expected):
     assert incoming_dest("/media/tv/", "mm-tv", mappings) == expected

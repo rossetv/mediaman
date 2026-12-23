@@ -53,7 +53,7 @@ const INDEXER = {
 };
 const CLIENT = {
   id: 1, url: 'http://nzbget.example:6789', username: 'mediaman', enabled: true, state: 'ok',
-  answered_at: NOW, under_way: 0, can_add_categories: true,
+  answered_at: NOW, under_way: 0,
 };
 
 function problem(code, more) {
@@ -119,7 +119,7 @@ async function page(first, answer = () => undefined) {
   };
   ctx.window = ctx;
   ctx.performance = ctx.performance || performance;
-  doc.dispatchEvent = () => {};
+  doc.dispatchEvent = (e) => (doc.listeners[e.type] || []).forEach((fn) => fn(e));
   ctx.UIFeedback = {
     error: (m) => seen.toasts.push(m),
     toast: (m, how) => seen.toasts.push({ message: m, action: how.action }),
@@ -492,67 +492,24 @@ const scenarios = {
     return { toasts: p.seen.toasts, title: p.title(), pressable: p.$('[data-act="check:all"]').getAttribute('aria-disabled') };
   },
 
-  async refused() {
-    const missing = body([problem('category_missing', { level: 'warn', kinds: ['tv'] })]);
-    const paused = body([problem('nzbget_paused')]);
-    let answer;
-    let after = missing;
-    let underWay;
-    const p = await page(missing, (method, url) => {
-      if (/\/categories$/.test(url)) {
-        underWay = underWay || p.card().textContent;
-        return { ok: false, error: answer, message: 'Server words.', status: 502 };
-      }
-      return url.indexOf('/api/engine/downloading') === 0 ? after : undefined;
-    });
+  // What mediaman sets in NZBGet by itself: under way, then refused, then done.
+  async settingUp() {
+    const missing = (level, what, text) => body([problem('category_missing', { level, what, text, kinds: ['tv'] })]);
+    let after = missing('wait', 'setting', 'It takes about a minute.');
+    const p = await page(after, (method, url) => (url === '/api/engine/downloading' ? after : undefined));
     const shown = () => ({
       title: p.title(), card: p.card().textContent, rows: p.texts('.dlg-also__t'),
       buttons: Array.from(p.all('[data-now] .btn')).map((b) => b.textContent),
     });
-    const add = async (code, read) => {
-      answer = code;
-      after = read || missing;
-      await p.press('[data-act="cats:tv"]');
-      return shown();
-    };
-    const out = { busy: await add('nzbget_busy') };
-    out.underWay = underWay;
-    await p.show('settings/general');
-    await p.show('settings/downloading');
-    out.left = shown();
-    out.byHand = await add('nzbget_refused');
-    await p.press('[data-act="check:nzbget"]');
-    out.paused = await add('nzbget_left_paused', paused);
+    const out = { going: shown() };
+    after = missing('stop', 'nzbget_refused', 'NZBGet did not save the change.');
+    await p.tick();
+    out.refused = shown();
     after = body([]);
-    await p.press('[data-act="resume"]');
-    out.resumed = shown();
-    return out;
-  },
-
-  // NZBGet's own renaming, which loses a pack's episodes: switched off from the card, or by hand.
-  async renaming() {
-    const read = (can) => body([problem('nzbget_renames', { level: 'warn' }), problem('category_missing', { level: 'warn', kinds: ['tv'] })],
-      { nzbget: Object.assign({}, CLIENT, { state: 'nzbget_renames', can_stop_renaming: can }) });
-    let code = 'nzbget_busy';
-    const p = await page(read(true), (method, url) => {
-      if (!/\/stop-renaming$/.test(url)) return undefined;
-      return code ? { ok: false, error: code, message: 'Server words.', status: 409 } : body([]);
-    });
-    const shown = (q) => ({
-      title: q.title(), card: q.card().textContent, rows: q.texts('.dlg-also__t'),
-      buttons: Array.from(q.all('[data-now] .btn')).map((b) => b.textContent),
-    });
-    const out = { offered: shown(p), byHand: shown(await page(read(false))) };
-    await p.press('[data-act="stop-renaming"]');
-    out.busy = shown(p);
-    code = 'nzbget_old';
-    await p.press('[data-act="stop-renaming"]');
-    out.old = shown(p);
-    out.line = p.W.nzbgetLine(read(true));
-    const q = await page(read(true), (method, url) => (/\/stop-renaming$/.test(url) ? body([]) : undefined));
-    await q.press('[data-act="stop-renaming"]');
-    out.done = shown(q);
-    out.sent = q.writes().map((r) => r.slice(0, 2));
+    await p.tick();
+    out.done = shown();
+    out.waits = p.waiting();
+    out.line = p.W.nzbgetLine(body([], { nzbget: Object.assign({}, CLIENT, { state: 'nzbget_renames' }) }));
     return out;
   },
 

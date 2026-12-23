@@ -50,6 +50,7 @@ function state() {
   out.losses = {
     nothing: MM.setup.losses(of(STATE.nothing_connected, null), STATE.nothing_connected, null).length,
     moved: MM.setup.losses(of(STATE.ready_for_a_title, null), STATE.ready_for_a_title, null),
+    news: MM.setup.losses(of(ready, downloading([problem('nzbget_no_news', 'stop', 'nzbget')])), ready, null),
   };
   // An empty folder that waits for a yes, after a reload.
   const asking = { ...ready, asks: [{ id: 5, path: '/media/films' }] };

@@ -118,7 +118,7 @@ def add_client(
     session_token: str | None = Depends(read_session_token),
 ) -> Response:
     """Add a client; ``{"ok": true, "client": {...}}`` with status 201."""
-    from mediaman.domain.engine import config_store
+    from mediaman.domain.engine import config_store, nzbget_right
 
     conn = get_db()
     refused = throttled(SETTINGS_WRITE_LIMITER, admin, "Too many settings changes.")
@@ -140,6 +140,7 @@ def add_client(
         **fields,
     )
     logger.info("engine.client_added id=%d", client_id)
+    nzbget_right.look(secret_key)
     return respond_ok({"client": _one(conn, secret_key, client_id)}, status=201)
 
 
@@ -152,7 +153,7 @@ def update_client(
     session_token: str | None = Depends(read_session_token),
 ) -> Response:
     """Change the fields sent; an empty or absent ``password`` keeps the stored one."""
-    from mediaman.domain.engine import config_store
+    from mediaman.domain.engine import config_store, nzbget_right
 
     conn = get_db()
     secret_key = request.app.state.config.secret_key
@@ -174,6 +175,7 @@ def update_client(
         config_store.update_client(conn, secret_key, client_id, password=password, **fields)
     except KeyError:
         return not_found()
+    nzbget_right.look(secret_key)
     return respond_ok({"client": _one(conn, secret_key, client_id)})
 
 

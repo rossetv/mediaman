@@ -205,11 +205,6 @@ def test_folders_that_may_not_be_deleted_from_are_all_named_with_the_setting(see
     assert "MEDIAMAN_DELETE_ROOTS" in card and "restart" in card
 
 
-def test_adding_categories_says_that_nzbget_restarts_while_it_is_under_way(seen) -> None:
-    assert "while NZBGet restarts" in seen["refused"]["underWay"]
-    assert "while NZBGet restarts" not in seen["refused"]["busy"]["card"]
-
-
 def test_a_refused_key_stays_in_its_field_with_the_reason(seen) -> None:
     refused = seen["key"]["no"]
     assert refused["value"] == "wrong-key"
@@ -328,54 +323,19 @@ def test_a_run_the_server_no_longer_knows_is_said_and_no_longer_asked_about(seen
     assert lost["timers"] == 0
 
 
-def test_a_refused_add_of_categories_is_told_in_the_pages_words(seen) -> None:
-    busy = seen["refused"]["busy"]
-    assert busy["title"] == "NZBGet is downloading"
-    assert "Server words" not in busy["card"]
-    assert busy["buttons"] == ["Try again"]
-    assert busy["rows"] == []
-
-
-def test_a_refusal_is_gone_after_a_look_at_another_page(seen) -> None:
-    buttons = seen["refused"]["left"]["buttons"]
-    assert buttons == ["Add it for me", "Show me how", "Try a real download", "Check now"]
-
-
-def test_a_refusal_that_is_only_done_by_hand_leads_to_the_library(seen) -> None:
-    assert "Show TV" in seen["refused"]["byHand"]["buttons"]
-
-
-def test_a_refusal_outlasts_the_read_after_it_until_the_next_step_is_taken(seen) -> None:
-    refused = seen["refused"]
-    assert refused["paused"]["title"] == "Saved, but NZBGet is paused"
-    assert refused["paused"]["rows"] == []
-    assert refused["resumed"]["title"] == "Ready to download"
-
-
-def test_switching_nzbgets_renaming_off_says_what_it_does_first_and_is_sent(seen) -> None:
-    offered = seen["renaming"]["offered"]
-    assert offered["title"] == "NZBGet can lose episodes from a season pack"
-    assert "Downloading works, but" in offered["card"]
-    assert "writes NZBGet’s settings and restarts NZBGet" in offered["card"]
-    assert offered["buttons"][:2] == ["Switch it off for me", "Open NZBGet"]
-    assert seen["renaming"]["sent"] == [["POST", "/api/engine/downloading/stop-renaming"]]
-    assert seen["renaming"]["done"]["title"] == "Ready to download"
-
-
-def test_where_nzbgets_renaming_can_only_be_switched_off_by_hand_the_card_says_where(seen) -> None:
-    for shown in (seen["renaming"]["byHand"], seen["renaming"]["old"]):
-        assert "set RenameAfterUnpack to no" in shown["card"]
-        assert shown["buttons"][:2] == ["Check again", "Open NZBGet"]
-
-
-def test_a_refused_switch_off_takes_the_place_of_its_own_problem_only(seen) -> None:
-    busy = seen["renaming"]["busy"]
-    assert (busy["title"], busy["buttons"]) == ("NZBGet is downloading", ["Try again"])
-    assert busy["rows"] == ["NZBGet has no place for TV"]
+def test_what_mediaman_sets_in_nzbget_is_followed_on_the_page_without_a_press(seen) -> None:
+    going, refused, done = (seen["settingUp"][k] for k in ("going", "refused", "done"))
+    assert (going["title"], going["rows"]) == ("mediaman is setting NZBGet up", [])
+    assert "It takes about a minute." in going["card"]
+    assert refused["title"] == "mediaman can’t set NZBGet up"
+    assert "NZBGet did not save the change." in refused["card"]
+    assert refused["buttons"][:2] == ["Check again", "Do it by hand"]
+    assert (done["title"], done["rows"]) == ("Ready to download", [])
+    assert seen["settingUp"]["waits"] == 0
 
 
 def test_nzbgets_row_does_not_call_an_nzbget_that_renames_broken(seen) -> None:
-    assert seen["renaming"]["line"][0] == "care"
+    assert seen["settingUp"]["line"][0] == "care"
 
 
 def test_a_check_of_everything_that_skipped_something_does_not_say_all_answers(seen) -> None:

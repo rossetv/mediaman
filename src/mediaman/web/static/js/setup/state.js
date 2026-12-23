@@ -137,6 +137,9 @@
   /* With nothing read of downloading, the state's own list of gaps is all there is to go on. */
   function unread(s, gap) { return (s.progress.missing || []).indexOf(gap) < 0; }
 
+  /* NZBGet is not connected under these; under any other it is, and lacks something. */
+  var SIGN_IN = ['nzbget_never', 'nzbget_address', 'nzbget_login', 'nzbget_password_unreadable'];
+
   function nzbget(s, downloading) {
     if (!downloading) {
       var there = unread(s, 'client');
@@ -162,9 +165,11 @@
       var code = bad[0].code;
       /* Folders come from Plex's libraries: NZBGet has nothing to put right yet. */
       if (bad.every(function (p) { return p.code === 'no_folders'; })) return part('Downloads', 'Waiting for Plex’s folders', '', false);
-      return part('Downloads', code === 'nzbget_no_news' ? 'NZBGet has no news server yet'
+      var p = part('Downloads', code === 'nzbget_no_news' ? 'NZBGet has no news server yet'
         : code === 'nzbget_down' || code === 'nzbget_paused' ? MM.settings.downloadingWords.problem(bad[0], downloading).title
         : code === 'nzbget_never' ? 'NZBGet isn’t answering' : 'NZBGet needs a little more', 'bad', false);
+      if (SIGN_IN.indexOf(code) < 0) p.lacks = MM.settings.downloadingWords.problem(bad[0], downloading).title;
+      return p;
     }
     var waits = problems(downloading, about, ['wait'])[0];
     return connected('Downloads', waits ? waits.text : 'Through NZBGet', downloading, about, waits);
@@ -236,13 +241,17 @@
 
   setup.losses = function (parts, s, job) {
     var lines = [], m = parts.missing;
-    var downloads = [['nzbget', 'NZBGet'], ['indexer', 'an indexer']].filter(function (x) { return m.indexOf(x[0]) > -1; });
+    var lacks = parts.nzbget && parts.nzbget.lacks;
+    var downloads = [['nzbget', 'NZBGet'], ['indexer', 'an indexer']].filter(function (x) {
+      return m.indexOf(x[0]) > -1 && !(x[0] === 'nzbget' && lacks);
+    });
     if (m.indexOf('plex') > -1) lines.push('mediaman has nothing to play until Plex is connected.');
     if (m.indexOf('tmdb') > -1) lines.push('Nothing new can be asked for until TMDB is connected.');
     else if (downloads.length) {
       lines.push('Nothing can be downloaded until ' + downloads.map(function (x) { return x[1]; }).join(' and ') +
         (downloads.length > 1 ? ' are' : ' is') + ' connected. Settings keeps the list.');
     }
+    if (lacks) lines.push(lacks + '. Nothing new reaches your library until that is put right.');
     /* Their saved settings keep the move open afterwards, and an app already brought in is in.
        Reading Plex instead answers the question, unless a move had already brought titles. */
     var j = job && job.job;

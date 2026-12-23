@@ -87,6 +87,9 @@ def test_finishing_names_only_what_would_be_lost():
     losses = _out("state")["losses"]
     assert losses["nothing"] == 3
     assert losses["moved"] == []
+    # A connected NZBGet that lacks something is not called unconnected.
+    [news] = losses["news"]
+    assert "news server" in news and "connected" not in news
 
 
 def test_a_folder_that_waits_for_a_yes_is_shown_on_return_and_named_before_finishing():

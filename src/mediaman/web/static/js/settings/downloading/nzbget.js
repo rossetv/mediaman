@@ -24,7 +24,7 @@
   /* What leads the page. With no category for a library NZBGet is not "Working" either. */
   function ofNzbget(data) {
     return (data.problems || []).filter(function (p) {
-      return p.about === 'nzbget' && p.level !== 'wait' || p.code === 'category_missing';
+      return p.about === 'nzbget' && p.level !== 'wait' || p.code === 'category_missing' || p.code === 'nzbget_renames';
     })[0];
   }
 
@@ -33,7 +33,6 @@
     v.lead = null;
     if (!client) return null;
     if (!client.enabled) return { key: 'off', tone: W.nzbgetLine(D.data)[0], title: 'Switched off', text: ['Nothing is sent to it.'] };
-    if (S.refused(v)) return S.refusedAway(v);
     var p = ofNzbget(D.data);
     if (p) {
       var a = S.fromProblem(v, p);
@@ -45,7 +44,7 @@
     return {
       key: v.fresh ? 'fresh' : 'ok', tone: 'ok', title: 'Working', side: ['check:nzbget', 'Check now'],
       text: [v.fresh ? 'Checked just now. The login is good' + (kept ? ' and ' + kept : '') + '.'
-        : kept ? kept.charAt(0).toUpperCase() + kept.slice(1) + ', which mediaman needs.' : 'mediaman can reach it.']
+        : kept ? kept.charAt(0).toUpperCase() + kept.slice(1) + ', which mediaman needs.' : 'mediaman can reach it.', client.set]
     };
   }
 
@@ -337,7 +336,6 @@
     v.id = client ? client.id : null;
     v.tried = {};
     v.said = null;
-    v.refused = null;
     v.fresh = false;
     v.folders = '';
     v.body.innerHTML = '<div class="setg-block dlg dlgf">' + D.head(v, client ? '' : 'The program that does the downloading.') +

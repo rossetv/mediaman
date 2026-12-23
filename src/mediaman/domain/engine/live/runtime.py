@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import cast
 
-from mediaman.domain.engine import given_up_mail, test_run
+from mediaman.domain.engine import given_up_mail, nzbget_right, test_run
 from mediaman.domain.engine.api import EngineUnavailable, EventKind
 from mediaman.domain.engine.clients.base import DownloadClient
 from mediaman.domain.engine.clients.path_mapping import PathMapper
@@ -498,6 +498,7 @@ class Runtime:
         tk.register("judge-again", SEARCH_EVERY_S, judge_again)
         tk.register("show-asked", SEARCH_EVERY_S, show_asked)
         tk.register("settings", SETTINGS_EVERY_S, reload_indexers)
+        tk.register("nzbget", SETTINGS_EVERY_S, lambda: nzbget_right.look(self._secret_key))
 
     def _read_tmdb(self, conn: sqlite3.Connection) -> None:
         """Make the TMDB client again when the saved token has changed; none once cleared."""
