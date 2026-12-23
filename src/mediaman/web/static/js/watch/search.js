@@ -1852,11 +1852,23 @@
     function downloadsFor(q) {
       var state = downloads && window.MM.downloading.last();
       var typed = folded(q);
-      return state && typed ? state.items.filter(function (item) { return folded(item.title).indexOf(typed) !== -1; }) : [];
+      // The answer the page came with does not say how the list has each (`listed`): the next does.
+      return state && typed ? state.items.filter(function (item) { return item.listed !== undefined && folded(item.title).indexOf(typed) !== -1; }) : [];
+    }
+
+    function downloadsOutage() {
+      var state = window.MM.downloading.last();
+      return state.chip && state.chip.outage;
     }
 
     function downloadRows(list) {
-      return [headRow('dl', 'Downloading', list.length)].concat(list.map(function (item) {
+      return [].concat.apply([], downloads.sections(list, downloadsOutage()).map(function (s) {
+        return [headRow('dl-' + s.key, s.title, s.items.length)].concat(titleRows(s.items));
+      }));
+    }
+
+    function titleRows(list) {
+      return list.map(function (item) {
         var ref = downloads.ref(item);
         var poster = downloads.picture(item.poster_url);
         var scores = core.scores(item);
@@ -1878,9 +1890,9 @@
             text.appendChild(el('small'));
             return link;
           },
-          update: function (node) { node.querySelector('small').textContent = downloads.line(item); }
+          update: function (node) { node.querySelector('small').textContent = downloads.line(item, downloadsOutage()); }
         };
-      }));
+      });
     }
 
     function withDownloads(q, rows) {
@@ -2181,7 +2193,7 @@
     function unasked() { return pillAs === 'wish'; }
 
     function readOut(c, all, coming) {
-      var parts = coming ? [coming + ' downloading'] : [];
+      var parts = coming.length ? downloads.sections(coming, downloadsOutage()).map(function (s) { return s.items.length + ' ' + lower(s.title); }) : [];
       if (c.lib.state === 'ok' && all.lib.length) parts.push((all.total > all.lib.length ? all.lib.length + ' of ' : '') + all.total + ' in your library');
       if (all.out.length) parts.push(all.out.length + ' ' + outTitle.toLowerCase());
       status.textContent = [parts.length
@@ -2359,7 +2371,7 @@
       refocus(c, 'tmdb', tmdb);
       if (settled) {
         last = c;
-        readOut(c, all, coming.length);
+        readOut(c, all, coming);
         autoAsk();
       }
     }

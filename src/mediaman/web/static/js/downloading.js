@@ -12,7 +12,6 @@
  *                  left, which every page says as "Importing", with no time left.
  *
  *   label[state]   what every page calls a download in that state.
- *   left(minutes)  "<1m left", "20 min left", "1 h 5 min left".
  *
  * lost: mediaman itself has stopped answering, and the rest is as it last was;
  * signedOut: because nobody is signed in any more.
@@ -179,7 +178,6 @@
       stuck: 'Not found yet',
       queued: 'Up next'
     },
-    left: function (minutes) { return minutes < 1 ? '<1m left' : window.MM.dom.minutes(minutes) + ' left'; },
     importing: function (state, percent) { return state === 'almost_ready' || (state === 'downloading' && percent >= 100); }
   };
 })();

@@ -121,6 +121,22 @@ def test_on_the_strip_tells_a_title_the_engines_year_and_a_ready_films_size(fake
     assert items["Dry Harbour"]["size_bytes"] == 4096
 
 
+def test_on_the_strip_tells_each_title_as_the_downloads_list_has_it(fake, admin):
+    _fill(fake)
+    fake.know_movie(603, "Still Water", year=2024)
+    fake.add_title(TitleKey("movie", 603))
+    fake.run_searches()  # nothing is offered, so it is only wanted
+
+    items = {i["title"]: i for i in admin.get("/api/downloads/strip").json()["items"]}
+    listed = {r["title"]: r for r in _rows(admin)}
+
+    for title, group in (("Still Water", "looking"), ("Ember Coast", "way")):
+        told = items[title]["listed"]
+        assert told["group"] == group
+        assert (told["key"], told["state"]) == (listed[title]["key"], listed[title]["state"])
+        assert "episodes" not in told
+
+
 def test_on_while_starting_the_strip_leaves_every_open_request_open(on, admin, conn):
     requested.record(conn, "alex", "movie", FILM.tmdb_id, NOW - timedelta(days=1))
 

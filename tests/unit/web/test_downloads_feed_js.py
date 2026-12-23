@@ -22,25 +22,26 @@ def out() -> dict:
     return json.loads(result.stdout)
 
 
-def test_each_state_is_told_in_words(out) -> None:
+def test_each_state_is_told_in_the_words_of_downloads(out) -> None:
     assert out["lines"] == {
         "Down": "71% · 6 min left",
-        "Unknown": "40%",
+        "Unknown": "40% · Downloading",
         "Almost": "Nearly there",
         "All": "Nearly there",
         "Waits": "Waiting to import",
         "Queued": "Up next",
         "Paused": "Paused",
+        "Room": "Waiting for space",
         "Looking": "Looking for a copy",
-        "Stuck": "Not found yet · next attempt in ~4h",
-        "Wanted": "Wanted",
-        "Later": "Wanted · next attempt in ~4h",
+        "Wanted": "Not found yet",
+        "Turn": "Not looked for yet",
+        "Failed": "Last copy failed",
+        "GivenUp": "Couldn’t find it",
         "Ready": "Ready to watch",
         "Part": "Some episodes ready",
-        "Told": "Needs attention · " + _WHY,
-        "Viewer": "Needs attention",
-        # One mediaman stopped replacing says so alone, without the long reason.
-        "Stopped": "Stopped trying after 3 copies failed",
+        "Told": _WHY,
+        "Viewer": "Delayed",
+        "NoRow": "Not found yet",
     }
 
 

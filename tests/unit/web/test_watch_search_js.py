@@ -1783,6 +1783,8 @@ def test_what_is_downloading_leads_the_results_from_what_the_page_knows_already(
     out = _run("downloading")
     gate = ["The Órchard Gate", "42% · 14 min left", "tmdb-movie-9", "/#title=tmdb-movie-9"]
     salt = ["Salt", "Up next", None, "/?dl=1"]
+    # Nothing is said of a title before the answer that says how Downloads has it.
+    assert out["unsaid"] == []
     # Shown as it is typed, before anything is asked, and nothing is asked for it.
     assert out["typed"] == [gate]
     assert out["calls"] == [0, 4]
@@ -1794,8 +1796,36 @@ def test_what_is_downloading_leads_the_results_from_what_the_page_knows_already(
     assert out["allIn"] == "Nearly there", "all in, it imports, with no time left"
     assert out["done"] == [[], ["In your library", "Available to download"]]
     # Found alone, it is not said that nothing matches.
-    assert out["alone"] == [[salt], ["Downloading"], False]
+    assert out["alone"] == [[salt], ["On the way"], False]
     assert out["gone"] == [[], True]
+
+
+def test_only_a_title_coming_in_stands_under_downloading_and_the_rest_as_downloads_has_them() -> (
+    None
+):
+    out = _run("downloadingStands")
+    assert out["shown"] == [
+        "Needs you",
+        ["Orchard Stopped", "The disk refused it."],
+        "Ready to watch",
+        ["Orchard Done", "Ready to watch"],
+        "Downloading",
+        ["Orchard Coming In", "42% · 14 min left"],
+        "On the way",
+        ["Orchard Sought", "Looking for a copy"],
+        ["Orchard Waiting", "Waiting for space"],
+        ["Orchard Held", "Paused"],
+        "Still looking",
+        ["Orchard Wanted", "Not found yet"],
+        ["Orchard Broke", "Last copy failed"],
+        "Coming up",
+        ["Orchard Unmade", "Out 10\u00a0Mar 2099"],
+    ]
+    # Read out under the same names, so a wanted title is never counted as downloading.
+    assert out["status"].startswith(
+        "1 needs you, 1 ready to watch, 1 downloading, 3 on the way, 2 still looking, 1 coming up"
+    )
+    assert out["held"] == ["On the way", ["Orchard Coming In", "42% · On hold"]]
 
 
 def test_a_title_downloading_shows_what_critics_scored_it_over_its_name() -> None:

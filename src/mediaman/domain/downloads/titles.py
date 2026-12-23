@@ -1445,10 +1445,12 @@ def glance(
     *,
     admin: bool,
     row: Sequence[str] = (),
+    of: Collection[str] = (),
 ) -> dict[str, object]:
-    """What the header's chip and the home page's row are told: the title that lands first and
-    how many need an admin, and *username*'s own titles, at most twenty. *row* is the keys of
-    the cards of their home page's row, in its order: those come first."""
+    """What the header's chip, the home page's row and the search are told: the title that
+    lands first and how many need an admin, *username*'s own titles, at most twenty, and as
+    "listed" the rows of the list with the keys *of*, without their episodes. *row* is the keys
+    of the cards of their home page's row, in its order: those come first."""
     place = {key: n for n, key in enumerate(row)}
     found = built(conn, secret_key)
     listed = items(conn, found, username, admin=admin)
@@ -1468,7 +1470,13 @@ def glance(
         key=lambda i: (i["minutes"] is None, i["minutes"] or 0, -(i["percent"] or 0)),
         default=way[0] if way else None,
     )
+    wanted = [i for i in listed if i["key"] in of]
+    setup = (setup_note(conn, "admin" if admin else "viewer") or "") if wanted else ""
     return {
+        "listed": {
+            i["key"]: {**{k: v for k, v in i.items() if k != "episodes"}, "setup": setup}
+            for i in wanted
+        },
         "chip": {
             "next": first and {k: first[k] for k in ("state", "percent", "minutes")},
             # A better copy that needs a person keeps its place in the background.
