@@ -475,14 +475,19 @@ def _blank(key: str, kind: Kind, title: str, group: Group, state: State) -> Item
     }
 
 
-def _numbers(item: Item, episodes: Iterable[EpisodeRef]) -> None:
-    """Say which season all of *episodes* are in, or how many of each, and the one episode."""
+def _numbers(
+    item: Item,
+    episodes: Iterable[EpisodeRef],
+    counted: Literal["missing", "arrived"] = "missing",
+) -> None:
+    """Say which season all of *episodes* are in, or how many of each are *counted* so, and the
+    one episode."""
     wanted = set(episodes)
     seasons = sorted({e.season for e in wanted})
     if len(seasons) == 1:
         item["season"] = seasons[0]
     elif seasons:
-        item["seasons"] = [{"n": n, "missing": sum(e.season == n for e in wanted)} for n in seasons]
+        item["seasons"] = [{"n": n, counted: sum(e.season == n for e in wanted)} for n in seasons]
     if len(wanted) == 1:
         item["episode"] = next(iter(wanted)).number
 
@@ -607,7 +612,7 @@ def _arrival_row(media: TitleKey, title: str, events: Sequence[Event]) -> Row:
     item = _blank(f"{media.kind}-{media.tmdb_id}", kind, title, "ready", "ready")
     episodes = frozenset(e for event in events for e in event.episodes)
     at = max(event.at for event in events)
-    _numbers(item, episodes)
+    _numbers(item, episodes, "arrived")
     item["percent"], item["at"] = 100, at.isoformat()
     return Row(item, media, arrived=episodes, arrived_at=at)
 

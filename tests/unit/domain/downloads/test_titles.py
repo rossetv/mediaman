@@ -422,6 +422,26 @@ def test_a_row_says_the_one_season_and_episode_or_how_many_of_each(
 
 
 @pytest.mark.parametrize(
+    ("here", "coming", "season", "seasons"),
+    [
+        ([(1, 1), (1, 2), (2, 1)], [], None, [{"n": 1, "arrived": 2}, {"n": 2, "arrived": 1}]),
+        ([(1, 1), (1, 2)], [], 1, None),
+        ([(1, 1)], [(1, 2), (2, 1)], None, [{"n": 1, "missing": 1}, {"n": 2, "missing": 1}]),
+        ([(1, 1)], [(1, 2)], 1, None),
+    ],
+)
+def test_a_season_counts_as_missing_only_what_is_not_here(here, coming, season, seasons):
+    event = Event(
+        1, NOW, EventKind.IMPORTED, "", SHOW, "Small Hours",
+        episodes=tuple(EpisodeRef(*e) for e in here),
+    )  # fmt: skip
+
+    (row,) = _gathered(*(_queued("queued", s, n) for s, n in coming), arrived=[event])
+
+    assert (row.item["season"], row.item.get("seasons")) == (season, seasons)
+
+
+@pytest.mark.parametrize(
     ("asked", "keys"),
     [
         (False, ["tv-701", "tv-701:better"]),

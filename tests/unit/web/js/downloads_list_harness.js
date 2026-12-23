@@ -815,6 +815,15 @@ const scenarios = {
     return p.sent.later[0].what.body;
   },
 
+  // What an opened row, given as an argument, says of each of its seasons.
+  async seasonLines() {
+    const item = JSON.parse(process.argv[3]);
+    const p = page({ answer: { ok: true, admin: true, outage: null, setup: '', rate: 0, items: [item] } });
+    await p.open();
+    await p.act(item.key, 'fold');
+    return p.row(item.key).querySelectorAll('.dlp-seasons li').map((li) => li.textContent);
+  },
+
   async first() {
     const p = page();
     p.server.wait = true;

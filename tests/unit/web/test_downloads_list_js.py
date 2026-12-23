@@ -407,6 +407,38 @@ def test_stop_of_a_show_names_its_season_and_of_a_film_none() -> None:
     assert _body(show | {"kind": "film"} | {"season": None}) == {}
 
 
+def test_an_opened_row_says_of_each_season_what_arrived_or_what_is_missing() -> None:
+    show = {
+        "key": "tv-9",
+        "group": "ready",
+        "state": "ready",
+        "kind": "show",
+        "title": "T",
+        "href": "",
+        "poster_url": "",
+        "percent": 100,
+        "minutes": None,
+        "season": None,
+        "episode": None,
+        "ready": 0,
+        "of": 0,
+        "play": None,
+        "mine": True,
+        "can": [],
+    }
+    here = [{"n": 1, "arrived": 8}, {"n": 2, "arrived": 1}]
+    coming = [{"n": 1, "missing": 8}, {"n": 2, "missing": 1}]
+
+    assert _run("seasonLines", json.dumps(show | {"seasons": here})) == [
+        "Season 18 episodes arrived",
+        "Season 21 episode arrived",
+    ]
+    assert _run("seasonLines", json.dumps(show | {"seasons": coming})) == [
+        "Season 18 episodes missing",
+        "Season 21 episode missing",
+    ]
+
+
 def test_before_the_first_answer_it_is_loading_and_with_nothing_it_says_so() -> None:
     out = _run("first")
     assert out["loading"] == 3
