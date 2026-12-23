@@ -1490,7 +1490,8 @@ _SETTINGS_SECTIONS = frozenset(
 _ENGINE_SETTINGS_SECTIONS = frozenset(
     {"downloading", "indexers", "clients", "engine", "files", "profiles", "media"}
 )
-# The views below those that have a path. One with a number in it stays a query.
+# The views below those that have a path. One with a number in it stays a query. "doubts" and
+# "turned" are older addresses: the page is served and its script steps up to "files".
 _ENGINE_SETTINGS_SUBS = frozenset(
     [("files", sub) for sub in ("new", "doubts", "turned", "paths")]
     + [
@@ -1585,7 +1586,7 @@ def row_at(request: Request, row: str) -> Response:
 
 
 def engine_settings_shown() -> bool:
-    """Whether Settings has the engine's sections: only while the engine is in shadow or on."""
+    """Whether Settings has the engine's sections: only while the engine is on."""
     return engine_mode() != "off"
 
 

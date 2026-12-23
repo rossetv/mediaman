@@ -160,32 +160,7 @@
     return '<h3 class="yo-group__head' + (first ? ' stxf-h1' : '') + '">' + title + '</h3><div class="yo-group">' + body + '</div>';
   }
 
-  /* *asks*: it waits for the person, and is marked so; what is being done by itself is not. */
-  function askRow(title, sub, asks, attrs) {
-    return row(attrs, asks ? '<span class="yo-row__ico stxf-ico--ask">' + F.ico('i-circle-exclamation') + '</span>' : tile('grey', 'i-rotate-right'),
-      '<span class="stxf-name">' + title + '</span>', '<span class="stxf-name">' + sub + '</span>', chev());
-  }
-
-  function doubtsRow() {
-    var doubts = F.data.doubts;
-    var out = '';
-    // Both rows open one view: the way back from it is to the one that did.
-    var from = doubts.episodes && (view.from !== 'titles' || !doubts.other_files) ? 'episodes' : 'titles';
-    function opens(at) { return 'data-doubts="' + at + '"' + (at === from ? ' data-you-from="settings/files/doubts"' : ''); }
-    if (doubts.episodes) {
-      var shows = doubts.shows;
-      var names = doubts.show_count > shows.length || doubts.show_count > 3
-        ? shows.slice(0, 2).join(', ') + ' and ' + (doubts.show_count - 2) + ' others' : F.join(shows);
-      out += askRow(F.plural(doubts.episodes, 'episode') + ' to check', F.esc(names), true, opens('episodes'));
-    }
-    if (doubts.other_files) {
-      var asks = doubts.files_to_check;
-      out += askRow(asks ? F.plural(asks, 'title') + ' to check' : 'Files of another film or show', asks ? 'Files that may be another title’s' : 'Moves and replacements', asks, opens('titles'));
-    }
-    return out ? '<div class="yo-group stxf-top">' + out + '</div>' : '';
-  }
-
-  function libraries(first) {
+  function libraries() {
     var all = ids();
     var rows = all.length ? all.map(libraryRow).join('')
       : '<div class="tv-empty"><b>No libraries yet</b>Connect Plex, and its film and TV libraries show up here.' +
@@ -202,7 +177,7 @@
     }
     var away = !F.plex.plex_available && all.length
       ? '<p class="stxf-foot">Plex can’t be reached, so the names are missing. <button type="button" class="setg-retry" data-plex>Try again</button></p>' : '';
-    return group('Libraries', rows, first) + accept + away;
+    return group('Libraries', rows, true) + accept + away;
   }
 
   function singles() {
@@ -225,9 +200,8 @@
     var lost = data.mappings.filter(function (m) { return m.exists === false; })[0];
     var found = lost ? '<span class="stxf-bad">' + F.esc(lost.local_prefix) + ' can’t be found</span>'
       : F.esc(data.mappings.length ? 'Found in ' + data.mappings[0].local_prefix : 'Found where the download client puts them');
-    var rows = (data.turned_down ? row(to('turned'), tile('grey', 'i-link-slash'), 'Turned down lately', 'Copies mediaman didn’t take, and why', chev()) : '') +
-      // Only a path is cut short: the other two are sentences, read whole.
-      row(to('paths'), tile('grey', 'i-download'), 'Finished downloads', found, chev(), !lost && data.mappings.length > 0) +
+    // Only a path is cut short: the other two are sentences, read whole.
+    var rows = row(to('paths'), tile('grey', 'i-download'), 'Finished downloads', found, chev(), !lost && data.mappings.length > 0) +
       '<button type="button" class="yo-row stxf-row" aria-expanded="' + view.names + '" data-names>' + tile('grey', 'i-pencil') +
       '<span class="yo-row__label">How files are named</span>' + chev('i-chevron-down') + '</button>' +
       F.foldHtml('<div class="stxf-names">' + tree('i-tv', 'Harbour Lights', 'Season 2', 'Harbour Lights - S02E05 - The Ferry WEBDL-1080p.mkv') +
@@ -238,10 +212,8 @@
 
   function paint() {
     if (!view || !view.body.isConnected) return;
-    var top = doubtsRow();
-    var out = F.head(view, F.data.trial ? 'On trial: you can change the rules, and nothing is downloaded yet.'
-      : 'How good a copy must be, and where it goes.') +
-      top + libraries(!top) + (ids().length ? singles() + files() : '');
+    var out = F.head(view, 'How good a copy must be, and where it goes.') +
+      libraries() + (ids().length ? singles() + files() : '');
     if (out === view.html) return;
     var held = view.body.contains(document.activeElement) && document.activeElement.id;
     view.html = out;
@@ -282,10 +254,6 @@
       button.setAttribute('aria-expanded', String(view.names));
       F.fold(view.body.querySelector('[data-namesf]'), view.names);
       view.html = null;
-    } else if (button.hasAttribute('data-doubts')) {
-      view.from = button.getAttribute('data-doubts');
-      paint();
-      F.open('settings/files/doubts', { titles: view.from === 'titles' });
     } else if (button.hasAttribute('data-open-new')) F.open('settings/files/new', { pid: button.getAttribute('data-open-new') });
   }
 
@@ -295,7 +263,6 @@
       view = v;
       v.all = false;
       v.names = false;
-      v.from = '';
       v.html = null;
       v.body.addEventListener('click', pressed);
       paint();

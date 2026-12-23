@@ -1580,6 +1580,24 @@ def test_a_file_whose_episodes_are_all_gone_from_the_library_holds_the_grab(
     assert state.get_grab(conn, gid)["state"] == "held"
 
 
+def test_a_download_that_failed_part_way_through_its_import_has_its_open_step_closed(
+    conn, lib, show
+):
+    root, job = lib
+    _, eps = show
+    source = _video(job / f"{RELEASE}.mkv")
+    gid = _grab(conn, [eps[0]])
+    state.set_grab_state(conn, gid, "importing", NOW)
+    target = root / "Example Show" / "Season 1" / "new.mkv"
+    step = state.begin_import_step(conn, gid, str(source), NOW, target_path=str(target))
+    state.advance_import_step(conn, step, "transferring", NOW)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    source.rename(target)
+    state.set_grab_state(conn, gid, "failed", NOW)
+    _importer(conn).import_job(_job(), str(job))
+    assert _steps(conn, gid) == ["failed"] and not target.exists()
+
+
 def test_a_scan_request_that_fails_on_the_database_leaves_the_import_recorded(conn, lib, show):
     _, job = lib
     _, eps = show

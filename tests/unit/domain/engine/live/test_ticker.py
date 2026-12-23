@@ -1,9 +1,8 @@
 """The ticker thread: jobs run on their intervals, one failing never stops the rest, and stop is
-bounded. The search jobs keep a shadow engine to its daily budget, counted from the database."""
+bounded."""
 
 from __future__ import annotations
 
-import itertools
 import logging
 import threading
 from datetime import UTC, datetime, timedelta
@@ -11,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from mediaman.domain.engine import state
-from mediaman.domain.engine.decide import search_state
+from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.live import ticker
@@ -185,21 +184,9 @@ def _started_ago(conn, movie_id, ago):
     conn.commit()
 
 
-def test_a_shadow_engine_queues_only_the_newest_titles_its_budget_has_room_for(
-    conn, movies, monkeypatch
-):
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
-    _started_ago(conn, movies[0], timedelta(hours=1))
-
-    assert ticker.queue_due(conn, NOW, budget=3) == 2
-    assert _waiting_titles(conn) == [movies[5], movies[4]]
-    # Asked again, the two already waiting use the room: nothing more is queued.
-    assert ticker.queue_due(conn, NOW, budget=3) == 0
-
-
 def test_an_engine_that_is_on_queues_every_due_search(conn, movies, monkeypatch):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    assert ticker.queue_due(conn, NOW, budget=1) == len(movies)
+    assert ticker.queue_due(conn, NOW) == len(movies)
 
 
 def test_nothing_is_searched_for_unasked_until_setup_is_finished(conn, movies, monkeypatch):
@@ -228,72 +215,65 @@ def test_nothing_is_queued_while_nothing_could_be_downloaded(conn, movies, monke
     assert ticker.queue_due(conn, NOW) == 0
 
 
-def test_a_shadow_tick_stops_at_the_day_budget_counted_from_the_database(conn, movies, monkeypatch):
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
-    _started_ago(conn, movies[0], timedelta(hours=15))
-    _started_ago(conn, movies[1], timedelta(hours=8))
-    _started_ago(conn, movies[2], timedelta(hours=40))  # outside the day: not counted
-    for movie in movies[3:6]:
-        search_state.enqueue(conn, Unit("movie", movie), "backlog", NOW.isoformat())
+def _filed_or_not(conn, tmdb_id, *states):
+    """A film whose download came as far as the last of *states*."""
+    film = store.add_movie(conn, tmdb_id=tmdb_id, title="Another Film", now=NOW.isoformat())
+    grab = state.begin_grab(
+        conn, tracking_id=f"trk-{tmdb_id}", kind="movie", title_id=film, movie_id=film,
+        release_title="Another.Film", origin="press", now=NOW.isoformat(),
+    )  # fmt: skip
+    for step in states:
+        why = {"error": "verify_failed: x", "our_fault": True} if step == "held" else {}
+        state.set_grab_state(conn, grab, step, (NOW + timedelta(days=1)).isoformat(), **why)
+    return grab
 
-    # A new runner object stands for a restart: the count comes from the rows.
+
+def _a_day_of_searches(conn, runner, begin):
+    ran = runner.ran
+    for step in range(24 * 12):
+        runner.now = begin + timedelta(minutes=5 * step)
+        ticker.queue_due(conn, runner.now)
+        ticker.search_tick(conn, runner, runner.now, cap=50)
+    return runner.ran - ran
+
+
+def test_while_nothing_can_be_filed_ten_titles_cost_the_searches_of_one(conn, movies, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    ten = movies + [
+        store.add_movie(conn, tmdb_id=950 + number, title="Film", now=NOW.isoformat())
+        for number in range(4)
+    ]
+    for number in range(3):
+        _filed_or_not(conn, 960 + number, "downloading", "held")
     runner = _Runner(conn)
-    assert ticker.search_tick(conn, runner, NOW, cap=10, budget=3) == 1
-    # Past the spread, so only the budget is what holds the next one.
-    runner.now = NOW + timedelta(hours=7, minutes=20)
-    assert ticker.search_tick(conn, runner, runner.now, cap=10, budget=3) == 0
-    assert len(_waiting_titles(conn)) == 2
+
+    in_a_day = _a_day_of_searches(conn, runner, NOW)
+    one_title = next(
+        n
+        for n in range(50)
+        if sum(map(planner.backoff, range(n)), timedelta()) >= timedelta(days=1)
+    )
+    assert 0 < in_a_day <= one_title
+
+    # A press goes all the same.
+    search_state.enqueue(conn, Unit("movie", movies[0]), "press", runner.now.isoformat())
+    assert ticker.search_tick(conn, runner, runner.now) == 1
+
+    _filed_or_not(conn, 970, "completed", "importing", "imported")
+    ticker.queue_due(conn, NOW + timedelta(days=3))
+    assert set(ten) <= set(_waiting_titles(conn))
 
 
-def test_a_shadow_tick_starts_one_search_and_leaves_the_next_until_the_spread_has_passed(
+def test_no_other_title_is_tried_while_a_download_is_on_its_way_that_will_tell(
     conn, movies, monkeypatch
 ):
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
-    for movie in movies[:3]:
-        search_state.enqueue(conn, Unit("movie", movie), "backlog", NOW.isoformat())
-    runner = _Runner(conn)
-    spread = ticker.shadow_spread(budget=4)
-
-    assert ticker.search_tick(conn, runner, NOW, cap=5, budget=4) == 1
-    later = NOW + spread - timedelta(seconds=1)
-    runner.now = later
-    assert ticker.search_tick(conn, runner, later, cap=5, budget=4) == 0
-    runner.now = NOW + spread
-    assert ticker.search_tick(conn, runner, runner.now, cap=5, budget=4) == 1
-    assert len(_waiting_titles(conn)) == 1
-
-
-def test_an_engine_that_is_on_is_not_spread_out(conn, movies, monkeypatch):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    for movie in movies:
-        search_state.enqueue(conn, Unit("movie", movie), "backlog", NOW.isoformat())
-
-    assert ticker.search_tick(conn, _Runner(conn), NOW, cap=5, budget=4) == 5
-
-
-def test_a_shadow_engine_ticking_every_minute_spreads_its_day_and_still_spends_all_of_it(
-    conn, monkeypatch
-):
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
-    budget = ticker.SHADOW_DAILY_SEARCHES
-    for n in range(budget + 10):
-        movie = store.add_movie(
-            conn, tmdb_id=2000 + n, title=f"Example Film {n}", now=NOW.isoformat()
-        )
-        search_state.enqueue(conn, Unit("movie", movie), "backlog", NOW.isoformat())
-    runner = _Runner(conn)
-
-    for minute in range(26 * 60):
-        runner.now = NOW + timedelta(minutes=minute)
-        ticker.search_tick(conn, runner, runner.now)
-
-    starts = runner.started
-    gaps = [b - a for a, b in itertools.pairwise(starts)]
-    assert min(gaps) >= ticker.shadow_spread(budget)
-    in_first_day = [t for t in starts if t < NOW + timedelta(days=1)]
-    assert len(in_first_day) == budget
-    for first in starts:
-        assert len([t for t in starts if first <= t < first + timedelta(days=1)]) <= budget
+    for number in range(3):
+        _filed_or_not(conn, 960 + number, "downloading", "held")
+    trial = _filed_or_not(conn, 970, "downloading")
+    assert ticker.queue_due(conn, NOW) == 0
+    state.set_grab_state(conn, trial, "held", NOW.isoformat(), error="verify_failed: x")
+    assert ticker.queue_due(conn, NOW) == 1
 
 
 def test_a_tick_runs_at_most_its_cap_and_stops_when_nothing_waits_or_it_is_told_to(
@@ -304,7 +284,7 @@ def test_a_tick_runs_at_most_its_cap_and_stops_when_nothing_waits_or_it_is_told_
         search_state.enqueue(conn, Unit("movie", movie), "backlog", NOW.isoformat())
     runner = _Runner(conn)
 
-    assert ticker.search_tick(conn, runner, NOW, cap=4, budget=1) == 4  # budget is for shadow only
-    assert ticker.search_tick(conn, runner, NOW, cap=4, budget=1, keep_going=lambda: False) == 0
+    assert ticker.search_tick(conn, runner, NOW, cap=4) == 4
+    assert ticker.search_tick(conn, runner, NOW, cap=4, keep_going=lambda: False) == 0
     assert ticker.search_tick(conn, runner, NOW, cap=4) == 2
     assert ticker.search_tick(conn, runner, NOW, cap=4) == 0

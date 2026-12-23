@@ -214,7 +214,6 @@ const scenarios = {
       address: [[problem('nzbget_address', { what: 'refused' })]],
       paused: [[problem('nzbget_paused')]],
       news: [[problem('indexer_key', { level: 'warn' }), problem('nzbget_news_server')]],
-      trial: [[problem('nzbget_down')], { state: 'trial' }],
       // A warning is told at once, and may have passed all the same.
       warned: [[problem('nzbget_renames', { level: 'warn' })], { state: 'care' }],
     };

@@ -5,10 +5,7 @@ thread; a job that raises is logged and runs again at its next turn. ``stop`` se
 and waits a bounded time, so a long job never holds shutdown past its deadline (the thread is
 a daemon, and a job that has a ``stopping`` check ends between its steps).
 
-``queue_due`` and ``search_tick`` are the search jobs. While the engine is not ``on`` they
-keep to ``SHADOW_DAILY_SEARCHES`` searches in any 24 hours, spread over the day (no two start
-closer than ``shadow_spread``), because a shadow search really queries the indexers. Both are
-read from the searches the state store already records, so a restart resets neither.
+``queue_due`` and ``search_tick`` are the search jobs.
 """
 
 from __future__ import annotations
@@ -19,24 +16,18 @@ import threading
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Protocol
 
 from mediaman.domain.engine.decide import planner, search_state
-from mediaman.domain.engine.gate import engine_mode
+from mediaman.domain.engine.importing import run
 from mediaman.domain.engine.search.runner import searches_wait
 from mediaman.domain.setup.progress import setup_under_way
 
 logger = logging.getLogger(__name__)
 
-#: Searches a shadow engine may start in any 24 hours.
-SHADOW_DAILY_SEARCHES = 40
 #: Searches one tick starts at most.
 SEARCHES_PER_TICK = 5
-#: The spread is a tenth under an even share of the day, so the ticks' own lateness never
-#: keeps the last searches of the day from starting.
-_SPREAD_SHARE = 0.9
-_DAY = timedelta(days=1)
 
 
 @dataclass(frozen=True)
@@ -133,57 +124,37 @@ class _Runner(Protocol):
     def run_next(self) -> str | None: ...
 
 
-def _started_in_a_day(conn: sqlite3.Connection, now: datetime) -> int:
-    row = conn.execute(
-        "SELECT COUNT(*) FROM engine_search_jobs WHERE started_at > ?", ((now - _DAY).isoformat(),)
-    ).fetchone()
-    return int(row[0])
-
-
-def shadow_spread(budget: int = SHADOW_DAILY_SEARCHES) -> timedelta:
-    """The least time between two shadow searches starting."""
-    return _DAY / budget * _SPREAD_SHARE
-
-
-def _spread_passed(conn: sqlite3.Connection, now: datetime, budget: int) -> bool:
-    """True when the last search started long enough ago for another to start now (always
-    while ``on``)."""
-    if engine_mode() == "on":
-        return True
-    last = conn.execute("SELECT MAX(started_at) FROM engine_search_jobs").fetchone()[0]
-    try:
-        return last is None or now - datetime.fromisoformat(last) >= shadow_spread(budget)
-    except (TypeError, ValueError):
-        return True
-
-
-def _room(conn: sqlite3.Connection, now: datetime, budget: int) -> int:
-    """How many more searches may start now: all of them while on, else what is left of the
-    day's budget."""
-    if engine_mode() == "on":
-        return budget
-    return max(0, budget - _started_in_a_day(conn, now))
-
-
-def queue_due(
-    conn: sqlite3.Connection, now: datetime, *, budget: int = SHADOW_DAILY_SEARCHES
-) -> int:
-    """Queue the searches that are due and return how many were queued.
-
-    Short of ``on``, only as many as the day's budget has room for after those already waiting,
-    the newest titles first, so a backlog never piles up past what may run. None are queued
-    while searches are held back, or while setup is under way.
-    """
+def queue_due(conn: sqlite3.Connection, now: datetime) -> int:
+    """Queue the searches that are due and return how many were queued. None are queued
+    while searches are held back, or while setup is under way. While nothing can be put in the
+    library (run.cannot_file) one is at a time, so that the fault costs the indexers' daily limits
+    no more than one title would."""
     if setup_under_way(conn) or searches_wait(conn):
         return 0
     due = planner.due_searches(conn, now)
-    if engine_mode() != "on":
-        due.sort(key=lambda d: (d.unit.title_id, d.unit.season or 0), reverse=True)
-        waiting = len(search_state.waiting_units(conn))
-        due = due[: max(0, _room(conn, now, budget) - waiting)]
+    if due and (stopped := run.cannot_file(conn)):
+        since = None if stopped.since is None else stopped.since.isoformat()
+        due = due[:1] if _next_may_try(conn, since or "", now) else []
     for item in due:
         search_state.enqueue(conn, item.unit, item.reason, now.isoformat())
     return len(due)
+
+
+def _next_may_try(conn: sqlite3.Connection, since: str, now: datetime) -> bool:
+    """Whether another title may be searched for to see if it can be put in the library by now: no
+    download is on its way that will tell, and the wait is over that one title's searches would
+    have had after as many as were made since *since*."""
+    if conn.execute(
+        "SELECT 1 FROM engine_grabs WHERE state IN ('sending', 'queued', 'downloading', 'completed')"
+        " LIMIT 1"
+    ).fetchone():
+        return False
+    searches, last = conn.execute(
+        "SELECT COUNT(*), MAX(created_at) FROM engine_search_jobs"
+        " WHERE reason IN ('new_episode', 'backlog', 'cutoff') AND created_at >= ?",
+        (since,),
+    ).fetchone()
+    return last is None or datetime.fromisoformat(last) + planner.backoff(searches) <= now
 
 
 def search_tick(
@@ -192,19 +163,12 @@ def search_tick(
     now: datetime,
     cap: int = SEARCHES_PER_TICK,
     *,
-    budget: int = SHADOW_DAILY_SEARCHES,
     keep_going: Callable[[], bool] = lambda: True,
 ) -> int:
-    """Run up to *cap* waiting searches, one at a time, and return how many ran. Short of
-    ``on`` it also stops at the day's budget and starts them no closer than the spread; it
-    stops early too when *keep_going* says no."""
+    """Run up to *cap* waiting searches, one at a time, and return how many ran; it stops
+    early when *keep_going* says no."""
     ran = 0
-    while (
-        ran < cap
-        and keep_going()
-        and _room(conn, now, budget) > 0
-        and _spread_passed(conn, now, budget)
-    ):
+    while ran < cap and keep_going():
         if runner.run_next() is None:
             break
         ran += 1

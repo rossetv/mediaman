@@ -2,16 +2,19 @@
 
 * The release's fault (the client failed it on a par, unpack or health check, or the import
   found nothing usable in it): it is blocklisted with every copy of the same post other
-  indexers carry, one failure is counted for each season (or the movie) it was for, and the
-  next release recent searches found is grabbed at once, or a retry search queued.
-* Ours (no space, a move or permission error, a path mapping, an unmounted root folder): the
-  grab is held with the reason and the admin is told; nothing is blocklisted or counted.
+  indexers carry, and the next release recent searches found is grabbed at once, or a retry
+  search queued. A download that arrived counts one failure for each season (or the movie) it was
+  for; a dead post (``articles_missing``) or one that only stood still (``STOOD_STILL``) never
+  arrived, and counts nothing.
+* Ours, or one that may pass (no space, a permission, a path mapping, an unmounted root folder, a
+  folder not there yet): the grab is held with the reason; nothing is blocklisted or counted. It
+  goes on, or fails, by itself (importing.watcher).
 * A job the download client reports as deleted by hand: the grab is cancelled; nothing is
   blocklisted or counted. Only a person asking takes that release again, and the next search
   waits as after one that took nothing. A job that is merely gone from the client is no proof
-  of a deletion, and its grab is held instead (importing.watcher).
+  of a deletion: its grab is held for a time, and what it was for is then fetched again.
 
-Whatever was wrong with them, after ``FAILURE_CAP`` failures a season or movie gives up: nothing is
+After ``FAILURE_CAP`` counted failures a season or movie gives up: nothing is
 grabbed in the failed one's place, the planner searches it only weekly, and its requesters are owed the
 "couldn't find it" mail. A successful import, or a person asking for it again, resets the
 count. Each decision is written in one transaction before anything follows from it, so a
@@ -30,16 +33,18 @@ from __future__ import annotations
 import logging
 import sqlite3
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import NamedTuple
 
 from mediaman.domain.engine import state
 from mediaman.domain.engine.api import DELETED_BY_HAND as DELETED_BY_HAND
+from mediaman.domain.engine.clients.base import DownloadJob
 from mediaman.domain.engine.decide.rank import merge_twins, name_key
 from mediaman.domain.engine.decide.search_state import enqueue
 from mediaman.domain.engine.decide.types import Candidate, TitleContext, Unit
 from mediaman.domain.engine.decide.whose import Show
 from mediaman.domain.engine.indexers.newznab import NewznabItem
+from mediaman.domain.engine.news_server import SET_ASIDE
 from mediaman.domain.engine.release.parsed import parse_release
 from mediaman.domain.engine.release.same import release_key
 
@@ -54,6 +59,12 @@ NO_VIDEO = "the download holds no video to import"
 NOT_A_VIDEO = "the download holds no readable video"
 #: Why a grab failed whose file was cut short, as NZBGet does when it moves one to a full disk.
 CUT_SHORT = "the download's file was cut short as the disk was full"
+#: Why a grab failed whose download NZBGet could have gone on with and did not.
+STOOD_STILL = "NZBGet stopped working on the download"
+#: The reasons that say nothing against a release the first time: it is only blocked for a second.
+_FORGIVEN_ONCE = (CUT_SHORT, STOOD_STILL)
+#: How soon after the first the second must come to say something: months apart they are chance.
+AGAIN_WITHIN = timedelta(days=7)
 #: Why a grab failed that NZBGet turned away as one it has or had already, with no files of it left.
 SKIPPED = "NZBGet skipped it as one it had before"
 #: Why a grab failed whose download's videos are not what it is for, or only a part of it.
@@ -64,6 +75,11 @@ UNREAD_RUNTIME = "no file's runtime could be read"
 #: a takedown or a password say nothing against a repost. An unread runtime counts only once a
 #: person asks for another copy, which is when such a grab is blocklisted at all.
 PROVED_BAD = (NO_VIDEO, NOT_A_VIDEO, UNREAD_RUNTIME)
+#: From so many downloads of a title in a row that ended with nothing blamed, as lost ones do, the next
+#: waits: a day, then twice as long each time, up to a week.
+BLAMELESS_IN_A_ROW = 3
+BLAMELESS_WAIT = timedelta(days=1)
+BLAMELESS_WAIT_MAX = timedelta(days=7)
 #: One group's postings of one release differ in size by at most this share.
 _SAME_UPLOAD_SIZE = 0.005
 
@@ -102,6 +118,16 @@ class BadUploads(NamedTuple):
     others: frozenset[tuple[str, ...]]
 
 
+def articles_missing(job: DownloadJob) -> bool:
+    """Whether the client failed *job* because articles of it are gone, so that it never arrived:
+    given up for its health, or not repaired or unpacked with some missing."""
+    said = set(job.message.split("; "))
+    if "deleted HEALTH" in said:
+        return True
+    unmade = said & {"par FAILURE", "unpack FAILURE"}
+    return bool(unmade) and job.articles_failed > 0 and "marked bad" not in said
+
+
 def release_failed(
     conn: sqlite3.Connection,
     grab_id: int,
@@ -109,8 +135,10 @@ def release_failed(
     *,
     now: str,
     next_release: NextRelease | None = None,
+    dead: bool = False,
 ) -> list[int] | None:
-    """The grab's release is bad: fail and blocklist it with its twins, count the failure, then
+    """The grab's release is bad: fail and blocklist it with its twins, count the failure unless
+    it never arrived (*dead*, or it stood still), then
     hand each season or movie that has not given up to *next_release* (a retry search is
     queued for it without one, or when it raises), flag the failed event as retrying when
     another grab now holds what this one held, and owe the requesters of each that just
@@ -119,10 +147,15 @@ def release_failed(
     grab = state.get_grab(conn, grab_id)
     if grab is None:
         return None
-    # Cut short once is the disk's doing; again, it was posted so.
-    blamed = reason != CUT_SHORT or _cut_short_before(conn, grab)
+    # Once is the disk's or the client's doing; again, it was posted so.
+    blamed = reason not in _FORGIVEN_ONCE or _ended_so_before(conn, grab, reason, now)
     gave_up = state.fail_release(
-        conn, grab_id, now, error=reason, blocklist=_blocklist_entries(conn, grab) if blamed else ()
+        conn,
+        grab_id,
+        now,
+        error=reason,
+        blocklist=_blocklist_entries(conn, grab) if blamed else (),
+        counted=blamed and not dead and reason != STOOD_STILL,
     )
     if gave_up is None:
         return None
@@ -187,12 +220,15 @@ def lift_refusals(conn: sqlite3.Connection, now: str) -> int:
     return lifted
 
 
-def _cut_short_before(conn: sqlite3.Connection, grab: sqlite3.Row) -> bool:
+def _ended_so_before(conn: sqlite3.Connection, grab: sqlite3.Row, reason: str, now: str) -> bool:
+    """Whether another download of the same release for the title failed for *reason* within
+    ``AGAIN_WITHIN``."""
+    since = (datetime.fromisoformat(now) - AGAIN_WITHIN).isoformat()
     return (
         conn.execute(
             "SELECT 1 FROM engine_grabs WHERE kind = ? AND title_id = ? AND release_title = ?"
-            " AND id != ? AND last_error = ? LIMIT 1",
-            (grab["kind"], grab["title_id"], grab["release_title"], grab["id"], CUT_SHORT),
+            " AND id != ? AND last_error = ? AND state_since > ? LIMIT 1",
+            (grab["kind"], grab["title_id"], grab["release_title"], grab["id"], reason, since),
         ).fetchone()
         is not None
     )
@@ -218,6 +254,59 @@ def set_aside(conn: sqlite3.Connection, grab_id: int, reason: str, *, now: str) 
     entries = _blocklist_entries(conn, grab)
     failed = state.fail_release(conn, grab_id, now, error=reason, blocklist=entries, ours=True)
     return failed is not None
+
+
+def blameless(
+    conn: sqlite3.Connection,
+    grab_id: int,
+    reason: str,
+    *,
+    now: str,
+    next_release: NextRelease | None = None,
+) -> None:
+    """Fail the grab for *reason*, which says nothing against its release: nothing is blocklisted
+    or counted, and the next one grabbed may be the same. While nothing can be put in the library
+    the next is left to the planner, which tries one title at a time then."""
+    # Imported here: the importer imports this module.
+    from mediaman.domain.engine.importing.run import cannot_file
+
+    if state.fail_release(conn, grab_id, now, error=reason, ours=True) is None:
+        return
+    if not cannot_file(conn):
+        grab_next(conn, grab_id, now=now, next_release=next_release)
+
+
+def skipped(
+    conn: sqlite3.Connection, grab_id: int, *, now: str, next_release: NextRelease | None = None
+) -> None:
+    """The client turned the grab's download away as a duplicate: the same release is sent once
+    more, and left out for a time when that ended so too."""
+    grab = state.get_grab(conn, grab_id)
+    if grab is None:
+        return
+    if not _ended_so_before(conn, grab, SKIPPED, now):
+        blameless(conn, grab_id, SKIPPED, now=now, next_release=next_release)
+    elif set_aside(conn, grab_id, SKIPPED, now=now):
+        grab_next(conn, grab_id, now=now, next_release=next_release)
+
+
+def next_waits(conn: sqlite3.Connection, grab_id: int, *, now: str) -> bool:
+    """Whether the grab is to end later, as too many of its title in a row that the client had ended
+    with nothing blamed (``blameless``) and the wait since the last is not over. A success of the
+    title, or a person asking for it again, begins the count anew."""
+    ended, last = conn.execute(
+        "SELECT COUNT(*), MAX(g.state_since) FROM engine_grabs g JOIN engine_grabs own ON own.id = ?"
+        " WHERE g.kind = own.kind AND g.title_id = own.title_id AND g.state = 'failed'"
+        " AND g.our_fault = 1 AND g.client_job_id IS NOT NULL AND g.last_error NOT IN (?, ?)"
+        " AND g.state_since > COALESCE((SELECT MAX(a.reset_at) FROM engine_wanted_attempts a"
+        " WHERE a.kind = own.kind AND a.title_id = own.title_id), '')",
+        (grab_id, SKIPPED, SET_ASIDE),
+    ).fetchone()
+    over = ended + 1 - BLAMELESS_IN_A_ROW
+    if over < 0:
+        return False
+    wait = min(BLAMELESS_WAIT * 2 ** min(over, 10), BLAMELESS_WAIT_MAX)
+    return datetime.fromisoformat(now) - datetime.fromisoformat(last) < wait
 
 
 def grab_next(

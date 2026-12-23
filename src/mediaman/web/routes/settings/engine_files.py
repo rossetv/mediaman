@@ -84,7 +84,7 @@ def _page() -> JSONResponse:
         root["asks"] = root["path"] in asks
         root["unmarked"] = root["asks"] and presence.is_unmarked(conn, root["path"])
         root["warning"] = presence.warning(conn, root["path"]) if root["asks"] else ""
-    return respond_ok({"trial": engine_mode() == "shadow", **page})
+    return respond_ok(page)
 
 
 @router.get("/quality-files")
@@ -137,8 +137,6 @@ def say_connected(root_id: int, admin: str = Depends(get_current_admin)) -> JSON
     refused = throttled(SETTINGS_WRITE_LIMITER, admin, "Too many settings changes.")
     if refused is not None:
         return refused
-    if engine_mode() != "on":
-        return respond_err("trial", status=409, message="Nothing is downloaded on trial.")
     conn = get_db()
     path = next((r["path"] for r in store.list_root_folders(conn) if r["id"] == root_id), None)
     if path is None:

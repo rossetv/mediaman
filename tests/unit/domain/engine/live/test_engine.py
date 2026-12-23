@@ -1,4 +1,4 @@
-"""The live engine: in shadow it reads and refuses every change a person asks for, and it\nshows only what the download client said lately."""
+"""The live engine: while off it reads and refuses every change a person asks for, and it\nshows only what the download client said lately."""
 
 from __future__ import annotations
 
@@ -42,7 +42,7 @@ FILM = TitleKey("movie", 501)
 
 
 class _Runner:
-    """Records searches and grabs asked for; a shadow engine must ask for none."""
+    """Records searches and grabs asked for; an engine that is off must ask for none."""
 
     def __init__(self) -> None:
         self.pressed: list[object] = []
@@ -52,7 +52,7 @@ class _Runner:
     def waited_for(self) -> frozenset[int]:
         return frozenset(self.waited)
 
-    def press(self, unit, *, requested_by=None, anew=True) -> int:
+    def press(self, unit, *, requested_by=None, anew=True, first=frozenset()) -> int:
         self.pressed.append(unit)
         return 1
 
@@ -64,11 +64,11 @@ class _Runner:
 
 
 @pytest.fixture
-def shadow(conn):
+def switched_off(conn):
     store.add_movie(conn, tmdb_id=FILM.tmdb_id, title="The Glass Orchard", now=NOW.isoformat())
     runner = _Runner()
     parts = RuntimeParts(
-        mode="shadow", connect=lambda: conn, runner=runner, grabber=None,  # type: ignore[arg-type]
+        mode="off", connect=lambda: conn, runner=runner, grabber=None,  # type: ignore[arg-type]
         watcher=None, workers=None, client_for=lambda: None, mapper=PathMapper([]), slots={},
     )  # fmt: skip
     return LiveEngine(parts, clock=lambda: NOW), runner
@@ -103,8 +103,8 @@ def shadow(conn):
         "unblock",
     ],
 )
-def test_a_shadow_engine_refuses_each_change_and_changes_nothing(shadow, conn, change):
-    engine, runner = shadow
+def test_an_engine_that_is_off_refuses_each_change_and_changes_nothing(switched_off, conn, change):
+    engine, runner = switched_off
     before = engine.states([FILM])
 
     with pytest.raises(EngineUnavailable):
@@ -115,10 +115,10 @@ def test_a_shadow_engine_refuses_each_change_and_changes_nothing(shadow, conn, c
     assert runner.pressed == []
 
 
-def test_a_shadow_engine_refuses_a_grab_before_it_looks_the_release_up(shadow):
+def test_an_engine_that_is_off_refuses_a_grab_before_it_looks_the_release_up(switched_off):
     from mediaman.domain.engine.api import Release
 
-    engine, _ = shadow
+    engine, _ = switched_off
     release = Release(FILM, "g1", 1, "Indexer A", "The.Glass.Orchard.2024.1080p.WEB-DL",
                       "WEBDL-1080p", 4_000, 2)  # fmt: skip
 
@@ -921,8 +921,8 @@ def test_carry_over_moves_the_rows_kept_by_arr_ids_without_waiting_for_a_start(c
     assert conn.execute(done, (rekey.REKEYED_KEY,)).fetchone()
 
 
-def test_carry_over_does_nothing_while_the_engine_is_in_shadow(shadow, conn):
-    engine, _ = shadow
+def test_carry_over_does_nothing_while_the_engine_is_off(switched_off, conn):
+    engine, _ = switched_off
 
     engine.carry_over()
 
