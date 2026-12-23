@@ -108,12 +108,15 @@
     frame.lost = false;
     if (!D.data) {
       frame.renderAll();
-      // The first view need not wait for NZBGet to show what is set up.
-      MM.api.get(API + '?known=true').then(function (known) {
-        if (mine !== reads || frame.lost || !known.checking) return;
-        D.known = known;
-        frame.renderAll();
-      }, function () {});
+      // The first view need not wait for NZBGet to show what is set up. With no view drawn,
+      // as when the read is for the list or Overview, there is none to show it in.
+      if (frame.top()) {
+        MM.api.get(API + '?known=true').then(function (known) {
+          if (mine !== reads || frame.lost || !known.checking) return;
+          D.known = known;
+          frame.renderAll();
+        }, function () {});
+      }
     }
     return MM.api.get(API).then(function (data) {
       if (mine === reads) paint(data);
