@@ -124,6 +124,8 @@
       out.quiet = true;
       return out;
     }
+    // Held already, and why it cannot play: there is nothing to get.
+    if (card.unplayed) { out.text = card.unplayed; out.quiet = true; return out; }
     if (from.outage === 'unavailable') return out;
     out.text = card.evicted ? 'Get it back' : card.release_date ? 'Get it when it’s out' : 'Get';
     out.icon = 'i-download';

@@ -280,6 +280,26 @@ def test_a_found_title_says_how_it_stands_whoever_asked_for_it(tv, asked, conn, 
     assert (answer["outage"], "admin has to finish" in answer["setup"]) == (None, True)
 
 
+def test_a_found_title_that_is_held_and_cannot_play_says_why_as_the_web_does(
+    tv, asked, engine, tmdb
+):
+    key = TitleKey("movie", 611)
+    engine.advance(timedelta(days=-90))
+    engine.know_movie(611, "Paper Kiln", year=2024)
+    engine.add_title(key)
+    release = _release(key)
+    engine.offer(release)
+    engine.finish(engine.grab(release))
+    engine.advance(timedelta(days=90))
+    tmdb.search_results = [
+        {"id": number, "media_type": "movie", "title": title}
+        for number, title in ((611, "Paper Kiln"), (612, "Paper Comet"))
+    ]
+    kiln, comet = tv.get("app/search?q=paper").json()["elsewhere"]
+    assert (kiln["title"], kiln["unplayed"]) == ("Paper Kiln", "File can’t be found")
+    assert "unplayed" not in comet
+
+
 def test_a_search_goes_on_where_how_its_titles_stand_cannot_be_read(tv, asked, conn, monkeypatch):
     def broken(*_args):
         raise RuntimeError("no")

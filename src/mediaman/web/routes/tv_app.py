@@ -36,7 +36,12 @@ from mediaman.platform.db import get_db
 from mediaman.platform.idle_pool import IdlePool
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.shared.settings_reader import plex_is_configured
-from mediaman.shared.title_states import ACTION_WAITING_FOR_SPACE, TELLING_ORDER
+from mediaman.shared.title_states import (
+    ACTION_IN_LIBRARY,
+    ACTION_PARTIAL,
+    ACTION_WAITING_FOR_SPACE,
+    TELLING_ORDER,
+)
 from mediaman.web.repository import seen_titles
 from mediaman.web.repository import tv as repo
 from mediaman.web.repository import watch_library as lib
@@ -531,7 +536,7 @@ def _found(
 ) -> tuple[titles.Built, Callable[[Mapping[str, Any]], dict[str, Any]]]:
     """(the list of downloads, what a found title says beside its card), for the *raws* found:
     how it stands, as its own page tells a viewer, whoever asked for it; the day one not out
-    yet comes out; and whether it was evicted."""
+    yet comes out; why one that is held cannot play; and whether it was evicted."""
     conn = get_db()
     try:
         built = titles.built(conn, request.app.state.config.secret_key)
@@ -551,6 +556,10 @@ def _found(
         told: dict[str, Any] = {"download": None, "key": None}
         if raw.get("release_date"):
             told["release_date"] = raw["release_date"]
+        # Held, and not listed by Plex: the web's card of it says why.
+        says = raw.get("download_says")
+        if says and raw.get("download_state") in (ACTION_IN_LIBRARY, ACTION_PARTIAL):
+            told["unplayed"] = card_words.as_told(says, admin=False)
         ref = _TMDB_REF.fullmatch(str(raw.get("tmdb_ref") or raw.get("ref")))
         if ref is None:
             return told
