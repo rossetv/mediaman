@@ -176,6 +176,8 @@
     chips.replaceChildren();
     big.replaceChildren();
     note.textContent = '';
+    var sum = document.getElementById('ov-storage-sum');
+    if (sum) sum.textContent = '';
     var shown = !!f && f.readable;
     // An empty track says all of it is free.
     bar.hidden = key.hidden = !shown;
@@ -213,6 +215,10 @@
     document.getElementById('ov-key-reclaimable').textContent = size(f.reclaimable_bytes);
     document.getElementById('ov-key-reclaimable-word').textContent = f.configured && f.would_be ? 'Would be reclaimable' : 'Reclaimable';
     document.getElementById('ov-key-free').textContent = size(f.free_bytes);
+    // The key's parts add up to the total; this says how the available figure comes out of them.
+    if (sum && f.configured) {
+      sum.textContent = 'Available: ' + (f.would_be ? 'only what is free, with eviction off.' : nowSum(f).trim());
+    }
     note.textContent = f.configured
       ? NOTES[foot && foot.state] || NOTES[mode] || ''
       : 'Whole media folder. Give each library a folder under Libraries & Paths to see what is reclaimable.';
@@ -235,17 +241,18 @@
 
   // What makes up the figure, from each disk's own figures. A disk counts its free space and what it
   // can reclaim less what it keeps free, and nothing below that, so a disk under its mark by more than
-  // it can reclaim is named rather than the sum made to balance.
+  // it can reclaim is named rather than the sum made to balance. A disk that cannot be read is in none
+  // of the figures.
   function nowSum(f) {
     var room = f.reclaimable_bytes || 0;
     var free = f.free_bytes || 0;
     var disks = f.disks || [];
     var kept = 0, short = 0, under = 0, uncovered = 0;
-    disks.forEach(function (d) {
+    var read = disks.filter(function (d) { return d.readable !== false; });
+    read.forEach(function (d) {
       var keep = d.keep_free_bytes || 0, gap = keep - (d.free_bytes || 0);
       kept += keep;
-      // A disk that cannot be read has no free space to fall short with.
-      if (gap > 0 && d.readable !== false) {
+      if (gap > 0) {
         short += gap;
         under += 1;
         if ((d.reclaimable_bytes || 0) < gap) uncovered += 1;
@@ -253,11 +260,11 @@
     });
     var parts = [room && nb(size(room)) + ' reclaimable', free && nb(size(free)) + ' free'].filter(Boolean);
     var line = parts.length ? parts.join(' and ') : 'nothing is reclaimable or free';
-    if (kept) line += ', less the ' + nb(size(kept)) + (disks.length > 1 ? ' the disks keep' : ' the disk keeps') + ' free';
+    if (kept) line += ', less the ' + nb(size(kept)) + (read.length > 1 ? ' the disks keep' : ' the disk keeps') + ' free';
     if (!room && free) line += '; nothing is reclaimable';
     line += '. ';
     if (under === 1) {
-      line += (disks.length === 1 ? 'The disk is ' : 'A disk is ') + nb(size(short)) + ' under what it keeps free' +
+      line += (read.length === 1 ? 'The disk is ' : 'A disk is ') + nb(size(short)) + ' under what it keeps free' +
         (uncovered ? ', more than it can reclaim' : '') + '. ';
     } else if (under > 1) {
       line += under + ' disks are ' + nb(size(short)) + ' under what they keep free' +
@@ -355,6 +362,8 @@
     var words = document.getElementById('set-now-words');
     if (big) big.replaceChildren(el('small', '', READING));
     if (chips) chips.replaceChildren();
+    var sum = document.getElementById('ov-storage-sum');
+    if (sum) sum.textContent = '';
     if (words) words.textContent = READING;
     if (box) box.classList.add('is-loading');
     [bar, now].forEach(function (node) {
@@ -373,7 +382,8 @@
 
   function paintStorage() {
     var mine = ++storageAsked;
-    MM.api.get('/api/dashboard/stats')
+    // The meter and the storage panel ask for the same figures as the page opens.
+    MM.api.get('/api/dashboard/stats', { recent: true })
       .then(function (data) {
         if (mine !== storageAsked) return;
         paintOverviewStorage(data.storage, data.mode, data.foot);

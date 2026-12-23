@@ -95,6 +95,7 @@
 .adm-row.is-held > .yo-row__label { color: var(--t3); }
 .adm-row[aria-disabled="true"] { cursor: default; }
 .adm-side { min-width: 0; }
+.tl-note.adm-why { color: var(--danger-text); overflow-wrap: anywhere; }
 .adm-card { display: none; }
 .adm-card > .yo-group__head { margin-top: 0; }
 /* What is under the card holds still as its rows come: room for Keep's, whose line of why takes two,

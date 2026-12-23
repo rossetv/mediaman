@@ -229,7 +229,8 @@ def test_top_bar_fades_under_what_has_scrolled_and_is_gone_at_the_top(
 def test_top_bar_activity_filters_are_44px_to_a_finger_on_a_phone(
     browser: Any, watch_state: WatchApp, viewport: str
 ) -> None:
-    page = _open(browser, watch_state, viewport)
+    # Still: the live graphs slide on with every answer, so with motion the page is never at rest.
+    page = _open(browser, watch_state, viewport, reduced=True)
     try:
         page.click(".space-meter")
         page.wait_for_selector(".space.is-open .space__panel")

@@ -483,6 +483,8 @@ def test_no_card_names_the_disk_an_eviction_kept_free(titled, read, conn):
 class _FilmState:
     """A view that knows one thing of a film: its download state and percent."""
 
+    off = False
+
     def __init__(self, state, pct=None):
         self.answer = (state, pct)
 
@@ -515,6 +517,19 @@ def test_an_evicted_card_says_how_its_download_stands_as_any_title_s_does(
     (card,) = viewer.get(f"{ROW}?type=evicted").json()["items"]
 
     assert (card["download_state"], card["download_pct"]) == badge
+
+
+def test_an_evicted_film_asked_back_with_downloads_off_is_not_said_to_be_up_next(
+    titled, viewer, conn, monkeypatch
+):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
+    _evict(conn, "70", "Windward", tmdb_id=44)
+    log_audit(conn, "tmdb:44", "re_downloaded", "Re-downloaded 'Windward'")
+    conn.commit()
+
+    (card,) = viewer.get(f"{ROW}?type=evicted").json()["items"]
+
+    assert (card["download_state"], card["download_says"]) == (None, None)
 
 
 def test_a_film_evicted_before_the_next_scan_is_no_longer_on_disk(titled, read, viewer, conn):

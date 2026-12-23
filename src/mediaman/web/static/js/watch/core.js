@@ -133,7 +133,11 @@
 
   /* A delete's answer is the server's own words, up long enough to read: what went, what stayed
      and why one was refused. */
-  function tellDelete(message, variant) { toast(message, { variant: variant, duration: 8000 }); }
+  /* *say*: writes why it was refused where the delete was pressed, false where that is not on show. */
+  function tellDelete(message, variant, say) {
+    if (variant === 'error' && say && say(message)) return;
+    toast(message, { variant: variant, duration: 8000 });
+  }
 
   function sayDeleted(title, data) {
     tellDelete((data && data.message) || 'Deleted ' + title + '.', 'success');
@@ -142,12 +146,12 @@
   /* What went wrong before is done with once a dialog opens, and would lie over it. */
   function clearErrors() { window.MM.dom.qa('.ui-toast--error:not(.is-leaving)').forEach(function (node) { window.UIFeedback.dismiss(node); }); }
 
-  /* *seasons*: how many of them were to go together. */
-  function sayNotDeleted(title, err, seasons) {
+  /* *seasons*: how many of them were to go together; *say*: as tellDelete's. */
+  function sayNotDeleted(title, err, seasons, say) {
     var went = ((err && err.data && err.data.deleted) || []).length;
     if (went) {
       return tellDelete((went === seasons ? title + ' was deleted, but the server then reported a problem. '
-        : 'Only part of ' + title + ' was deleted: ' + went + ' of ' + seasons + ' seasons. ') + window.MM.api.messageOf(err, 'Try again.'), 'error');
+        : 'Only part of ' + title + ' was deleted: ' + went + ' of ' + seasons + ' seasons. ') + window.MM.api.messageOf(err, 'Try again.'), 'error', say);
     }
     if (err && err.error === 'already_deleted') {
       return tellDelete(seasons > 1 ? 'Part or all of ' + title + ' was already deleted. Nothing was deleted now.' : title + ' was already deleted.', 'info');
@@ -157,7 +161,7 @@
     }
     if (err && err.error === 'already_deleting') return tellDelete(title + ' is being deleted.', 'info');
     var why = window.MM.api.messageOf(err, '');
-    tellDelete(why ? title + ': ' + why : 'Couldn’t delete ' + title + '. Try again.', 'error');
+    tellDelete(why ? title + ': ' + why : 'Couldn’t delete ' + title + '. Try again.', 'error', say);
   }
 
   /* What a request is told about email: the line, and where to change it. *mail* is the

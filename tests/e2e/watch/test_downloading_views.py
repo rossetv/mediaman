@@ -8,6 +8,7 @@ The views' read is the made-up one of ``downloading_scenes``; the last test take
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime
@@ -19,7 +20,7 @@ from playwright.sync_api import expect
 
 from tests.e2e.watch import capture
 from tests.e2e.watch.app import WatchApp
-from tests.e2e.watch.downloading_scenes import NOW, stand_in
+from tests.e2e.watch.downloading_scenes import NOW, read, stand_in
 
 pytestmark = pytest.mark.e2e
 
@@ -280,3 +281,73 @@ def test_the_apps_own_read_draws_nzbget_and_a_library(browser: Any, watch_state:
         page.click(f'[data-downloading] [data-you-go="{HOME}/library-tv"]')
         _shown(page, f"{HOME}/library-tv")
         expect(page.locator(f"{VIEW} [data-cards]")).to_contain_text("Library folder")
+
+
+@pytest.mark.parametrize("answer", ["ready", "not_ready"])
+@pytest.mark.parametrize(("width", "held"), [(390, True), (1440, False)], ids=["390", "1440"])
+def test_nothing_under_the_card_moves_as_nzbget_answers(
+    browser: Any, watch_state: WatchApp, width: int, held: bool, answer: str
+) -> None:
+    ready = read("usual")
+    # NZBGet has not answered before, so what is known of it says less than the answer will.
+    known = {**ready, "checking": True, "nzbget": {**ready["nzbget"], "answered_at": None}}
+    waiting: list[Any] = []
+    answering = False
+
+    def answered(route: Any) -> None:
+        if answer == "ready":
+            route.fulfill(json=ready)
+        else:
+            # The app's own: no library folder is chosen, so downloading is not ready.
+            route.continue_()
+
+    def reply(route: Any) -> None:
+        if route.request.url.endswith("?known=true") and answer == "ready":
+            route.fulfill(json=known)
+        elif route.request.url.endswith("?known=true") or answering:
+            answered(route)
+        else:
+            waiting.append(route)
+
+    context = browser.new_context(
+        viewport={"width": width, "height": 900}, has_touch=held, is_mobile=held
+    )
+    context.add_cookies(
+        [{"name": "session_token", "value": watch_state.token("amy"), "url": watch_state.url}]
+    )
+    try:
+        page = context.new_page()
+        page.route(re.compile(r"/api/engine/downloading(\?known=true)?$"), reply)
+        page.goto(f"{watch_state.url}/?you={HOME}")
+        page.wait_for_selector(".dlg-now[aria-busy] .dlg-now__t")
+        # At rest with the answer still out, so there is no quiet network to settle on yet.
+        page.wait_for_function("() => document.fonts.status === 'loaded'")
+        page.wait_for_function(capture._AT_REST)
+        under = "() => document.querySelector('[data-groups]').getBoundingClientRect().top"
+        before = page.evaluate(under)
+        answering = True
+        for route in waiting:
+            answered(route)
+        page.wait_for_selector("[data-now] .dlg-now__t")
+        capture.settle(page)
+        assert page.evaluate(under) == pytest.approx(before, abs=1)
+    finally:
+        capture.close(page)
+
+
+def test_overview_asks_how_downloading_stands_once(browser: Any, watch_state: WatchApp) -> None:
+    context = browser.new_context(viewport={"width": 1440, "height": 900})
+    context.add_cookies(
+        [{"name": "session_token", "value": watch_state.token("amy"), "url": watch_state.url}]
+    )
+    try:
+        page = context.new_page()
+        asked: list[str] = []
+        page.on("request", lambda r: asked.append(r.url))
+        page.goto(f"{watch_state.url}/?you=settings/overview")
+        capture.settle(page)
+        assert [u.split("/api/")[1] for u in asked if "/api/engine/downloading" in u] == [
+            "engine/downloading"
+        ]
+    finally:
+        capture.close(page)

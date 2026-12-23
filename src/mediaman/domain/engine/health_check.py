@@ -241,19 +241,24 @@ def find(
     started: bool = True,
     paused: Callable[[], bool] | None = None,
     read_at: datetime | None = None,
+    probe: bool = True,
 ) -> Found:
     """Everything that stands in the way of a download, and what it was read from.
 
     *delete_roots* are the folders mediaman may delete from. *started* is False when the
     engine should be running and is not. A running engine gives *paused*, how it learns
     whether the client is paused, and *read_at*, when it last read the client's queue.
+    Without *probe* only what is already known is read: the client is not asked, no folder is
+    looked at, and what either would tell counts as well.
     """
     from mediaman.domain.mail.indexer_expiry import local_today
 
     today = local_today(conn, now)
     client, second = client_rows(conn, secret_key)
     in_use = client if client is not None and client["enabled"] else None
-    asked = ask(client, paused) if paused is not None or in_use is not None else None
+    asked = None
+    if probe and (paused is not None or in_use is not None):
+        asked = ask(client, paused)
     seen = kept_json(conn, f"client_seen:{client['id']}") if client else {}
     checked_at = parse_iso_utc(seen.get("ok_at") or "")
 
@@ -279,7 +284,9 @@ def find(
     )
     # Short of ``on`` nothing is downloaded, so no disk is missed.
     away = presence.disconnected(conn) if mode == "on" else []
-    libraries, may_not_delete = _libraries(conn, client, asked, mappings, delete_roots, away)
+    libraries, may_not_delete = _libraries(
+        conn, client, asked, mappings, delete_roots, away, probe=probe
+    )
     notice = not_moved_over(conn) if mode == "on" else None
     if notice and _kept(conn, "put_away:not_moved_over") == fingerprint(notice):
         notice = None
@@ -452,6 +459,8 @@ def _libraries(
     mappings: list[tuple[str, str]],
     delete_roots: list[str],
     away: list[str],
+    *,
+    probe: bool,
 ) -> tuple[list[Library], list[tuple[problems.Kind, str]]]:
     """Each kind of library, and the folders mediaman may not delete from. Folders are only
     looked at: none is made or written in."""
@@ -484,7 +493,8 @@ def _libraries(
                 ours[kind] = mapper.map(remote)
 
     every = [r["path"] for r in roots]
-    looks = _looks([*every, *ours.values()], delete_roots)
+    paths = [*every, *ours.values()]
+    looks = _looks(paths, delete_roots) if probe else dict.fromkeys(paths, (True, True, True))
 
     # A disk that does not answer in time leaves a folder unknown: neither there nor missing.
     def gone(path: str) -> bool:

@@ -154,6 +154,8 @@ const scenarios = {
         problem('indexer_key', { level: 'warn' }), problem('indexer_down', { level: 'wait' })]),
       waiting: body([problem('indexer_down', { level: 'wait' })]),
       failedRun: body([], { last_run: { at: '2026-12-18T09:00:00+00:00', ok: false } }),
+      proven: body([], { last_run: null, proven_at: '2026-12-03T10:00:00+00:00' }),
+      provenSince: body([], { last_run: { at: '2026-12-18T09:00:00+00:00', ok: false }, proven_at: '2026-12-20T10:00:00+00:00' }),
       warned: body([problem('indexer_expiring', { level: 'warn', days: 9 })]),
       undeletable: body([problem('may_not_delete', {
         level: 'warn', kinds: ['movie', 'tv'], path: '/media/films', folders: [['movie', '/media/films'], ['tv', '/media/tv']],
@@ -172,6 +174,19 @@ const scenarios = {
   async first() {
     const p = await page(body([]), () => 'never');
     return { groups: p.texts('.yo-group__head'), card: !!p.$('.dlg-now') };
+  },
+
+  // What needs no outside call is drawn while NZBGet is still being asked.
+  async knownFirst() {
+    const known = body([], { checking: true, libraries: [{ kind: 'movie', folder: '/media/films', more: 0, state: 'unknown' }] });
+    const asked = (what) => page(body([]), (method, url) => (url === '/api/engine/downloading' ? 'never' : url.endsWith('?known=true') ? what : undefined));
+    const p = await asked(known);
+    const marks = Array.from(p.all('.dlg-mk > i')).map((i) => i.hasAttribute('hidden'));
+    const held = Array.from(p.all('[data-act]')).map((b) => [b.textContent, b.getAttribute('aria-disabled')]);
+    const off = await asked(Object.assign({}, known, { state: 'setup', nzbget: Object.assign({}, known.nzbget, { enabled: false }),
+      problems: [problem('nzbget_off', { level: 'setup' })] }));
+    return { groups: p.texts('.yo-group__head'), title: p.texts('.dlg-now__t')[0], rows: p.texts('.dlg-row'), marks,
+      card: p.$('.dlg-now').textContent, held, off: { title: off.texts('.dlg-now__t')[0], card: off.$('.dlg-now').textContent } };
   },
 
   // What each place of the first view draws in which colour: the card's lead, the marks and the rows.

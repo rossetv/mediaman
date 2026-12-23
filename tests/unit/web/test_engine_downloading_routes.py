@@ -900,6 +900,35 @@ def test_switching_nzbget_needs_a_recent_password_check_and_a_client_that_is_the
     assert _enabled(conn) == [working["client"]]
 
 
+def test_the_read_says_when_a_download_last_went_through_the_whole_way(
+    api, working, conn, secret_key
+):
+    assert _read(api)["proven_at"] is None
+    _grab(conn, working["client"])
+    assert _read(api)["proven_at"] is None  # taken by NZBGet, not yet imported
+    conn.execute(
+        "UPDATE engine_grabs SET state = 'imported', state_since = '2026-01-02T09:00:00+00:00'"
+    )
+    conn.commit()
+    assert _read(api)["proven_at"] == "2026-01-02T09:00:00+00:00"
+
+    # What went through an NZBGet at another address proves nothing of this one.
+    config_store.update_client(conn, secret_key, working["client"], url="http://other.example:6789")
+    assert _read(api)["proven_at"] is None
+
+
+def test_what_is_known_is_answered_without_asking_nzbget(api, working, net):
+    body = api.get("/api/engine/downloading", params={"known": "true"}).json()
+
+    assert net.asked == []
+    assert body["checking"] is True
+    assert [i["name"] for i in body["indexers"]] == ["one.example"]
+    assert body["nzbget"]["url"] == "http://nzbget.example:6789"
+    # Nothing is made of folders that were not looked at, or of categories NZBGet was not asked for.
+    assert {lib["state"] for lib in body["libraries"] if lib["folder"]} == {"unknown"}
+    assert "checking" not in _read(api)
+
+
 def test_an_emptied_library_is_told_once_though_its_folder_is_still_there(
     api, working, conn, folders, monkeypatch
 ):

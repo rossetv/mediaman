@@ -386,16 +386,17 @@
 
   /* ── Opening and closing ── */
 
+  var letPageGo = null;
+
   function lockPage(on) {
     var html = document.documentElement;
     if (on) {
-      // The scrollbar goes with the page's scroll; its width is held so nothing shifts.
-      var bar = window.innerWidth - html.clientWidth;
-      if (bar > 0) html.style.paddingRight = bar + 'px';
+      if (!letPageGo) letPageGo = MM.dom.holdPage();
       html.classList.add('has-ttl');
     } else {
       html.classList.remove('has-ttl');
-      html.style.paddingRight = '';
+      if (letPageGo) letPageGo();
+      letPageGo = null;
     }
   }
 
@@ -2289,6 +2290,12 @@
     // Its cards say it as its button does; how far a download is has a number of its own.
     var stand = window.MM.title.words.stand(d, d.now, isAdmin);
     var says = state && (state !== 'downloading' || pct === 100) ? { text: stand.text, icon: stand.icon } : null;
+    // Its files are here and do not play: no card of it may say Ready, or offer to get it.
+    if (d.now.plex && d.now.plex.badge) {
+      state = 'in_library';
+      pct = null;
+      says = { text: d.now.plex.badge, icon: 'i-circle-exclamation' };
+    }
     c.says = says;
     var told = [state, pct, says && says.text].join(':');
     var first = c.told === undefined;
