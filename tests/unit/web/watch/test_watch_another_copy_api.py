@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EngineError, EpisodeRef
+from mediaman.domain.engine.library import store
 from mediaman.domain.library.metadata.plex_watch import PlexItem, PlexMedia, PlexWatch
 from mediaman.domain.media_actions import requests as download
 from mediaman.domain.media_actions import swap
@@ -197,6 +198,62 @@ def test_a_press_takes_a_copy_that_was_stopped_before(alice, engine):
 
     assert _state(alice)[0] == "done"
     assert "HDR10" in file_of(engine, FILM)
+
+
+@pytest.fixture
+def mia(app, conn, authed_client):
+    client = authed_client(app, conn, username="mia")
+    conn.execute("UPDATE admin_users SET role = 'viewer' WHERE username = 'mia'")
+    conn.commit()
+    return client
+
+
+def test_a_viewers_press_leaves_a_film_that_was_switched_off_so(mia, engine):
+    engine.set_wanted(FILM, False)
+    asked = []
+    engine.set_wanted = lambda *a, **k: asked.append(a)
+
+    _press(mia)
+
+    assert _state(mia)[0] == "done" and "HDR10" in file_of(engine, FILM)
+    assert asked == []
+
+
+@pytest.mark.parametrize(
+    ("engine", "key"), [(film_engine, "401"), (show_engine, "201")], indirect=["engine"]
+)
+def test_a_viewers_press_is_refused_where_copies_of_the_file_were_stopped(
+    mia, conn, engine, started, key
+):
+    was = file_of(engine, FILM if key == "401" else SHOW)
+    if key == "401":
+        title = engine.ids_of(FILM).title
+        conn.execute(
+            "INSERT INTO engine_movies (id, tmdb_id, title, added_at) VALUES (?, 603, 'F', '')",
+            (title,),
+        )
+        store.add_movie_file(conn, title, "F.mkv", NOW.isoformat())
+        conn.execute("UPDATE engine_movie_files SET upgrades_stopped = 1")
+    else:
+        ids = engine.ids_of(SHOW)
+        conn.execute(
+            "INSERT INTO engine_series (id, tmdb_id, title, added_at) VALUES (?, 700, 'S', '')",
+            (ids.title,),
+        )
+        episode = store.add_episode(conn, ids.title, 1, 7)
+        conn.execute(
+            "UPDATE engine_episodes SET id = ? WHERE id = ?",
+            (ids.episodes[EpisodeRef(1, 7)], episode),
+        )
+        store.add_episode_file(conn, ids.episodes[EpisodeRef(1, 7)], "S.mkv", NOW.isoformat())
+        conn.execute("UPDATE engine_episode_files SET upgrades_stopped = 1")
+    conn.commit()
+
+    said = _press(mia, key).json()
+
+    assert (said["step"], said["tried"]) == ("not_in_arr", False) and "admin" in said["reason"]
+    assert started == [] and coming(engine) == [] and swap.load(conn, key) is None
+    assert file_of(engine, FILM if key == "401" else SHOW) == was
 
 
 @pytest.mark.parametrize("engine", [show_engine], indirect=True)

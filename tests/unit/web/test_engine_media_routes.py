@@ -408,6 +408,28 @@ def test_what_is_replaced_still_says_what_is_known_of_it_and_what_keep_then_sett
     }
 
 
+@pytest.mark.parametrize(
+    ("year", "how", "may"),
+    [
+        (2005, "lacks", True),
+        # A file taken in doubt waits for spare room.
+        (2005, "taken", False),
+        # Where no year tells the two shows apart, every copy's name is in doubt.
+        (2024, "lacks", False),
+        (None, "lacks", False),
+    ],
+)
+def test_a_question_says_titles_may_be_removed_only_where_they_may(api, conn, year, how, may):
+    series = store.add_series(conn, tmdb_id=1, title="Harbour Lights", now=NOW, year=year)
+    episode = store.add_episode(conn, series, 1, 1)
+    store.add_episode_file(
+        conn, [episode], "1.mkv", NOW, other_show="Harbour Lights (2024)", other_show_state=how
+    )
+    [row] = api.get("/api/engine/numbering-review").json()["others"]
+    assert row["asks"]
+    assert ("Titles may be removed to make room for the new copy." in row["reason"]) is may
+
+
 def test_an_admin_sees_a_film_that_may_be_another_and_says_what_is_done(api, conn):
     film = store.add_movie(conn, tmdb_id=2, title="Lantern", now=NOW, year=2019)
     file = store.add_movie_file(
@@ -416,6 +438,8 @@ def test_an_admin_sees_a_film_that_may_be_another_and_says_what_is_done(api, con
     [row] = api.get("/api/engine/numbering-review").json()["others"]
     assert (row["file_id"], row["film"], row["series_title"]) == (file, True, "Lantern (2019)")
     assert row["asks"] and "another film of the same name" in row["reason"]
+    # No title ever goes for a film's copy.
+    assert "removed" not in row["reason"]
 
     assert _answer(api, file, replace=True).status_code == 404
     said = _answer(api, file, replace=True, kind="films").json()

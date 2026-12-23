@@ -156,12 +156,12 @@ def test_an_eviction_records_its_audit_entry(conn, series):
     assert store.get_movie(conn, mid)["evicted_by_audit_id"] == 43
 
 
-def test_a_redownload_monitors_the_series_again(conn, series):
+def test_a_redownload_monitors_the_series_again_with_that_season_alone(conn, series):
     wanted.mark_evicted(conn, "series", series, 1, LATER)
     conn.execute("UPDATE engine_series SET monitored = 0")
     conn.commit()
     wanted.redownload(conn, "series", series, 1, now=LATER)
-    assert [r["season_number"] for r in wanted.wanted_episodes(conn, _never)] == [1, 1, 2]
+    assert [r["season_number"] for r in wanted.wanted_episodes(conn, _never)] == [1, 1]
 
 
 def test_a_redownload_of_a_season_that_does_not_exist_is_refused(conn, series):

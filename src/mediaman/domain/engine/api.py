@@ -885,6 +885,8 @@ class Engine(Protocol):
         wanted: bool,
         *,
         search: bool = True,
+        copies: bool = True,
+        for_season: bool = False,
     ) -> None:
         """A person's press. ``True`` wants these episodes and, unless *search* is False,
         searches at once, lifting what was stopped as ``set_wanted`` does. An episode is
@@ -893,6 +895,11 @@ class Engine(Protocol):
         season and show are marked wanted: only these become wanted. When the season was
         wanted, only these episodes' flags change. It raises ``Evicted``, changing nothing,
         when any is in an evicted season: only ``set_wanted(key, True, {season})`` clears that.
+        With *copies*, a stopped download that was to bring one of them may again replace the
+        files it was to replace beside: not for a viewer, whose press lifts no such stop.
+        *for_season* says the season was asked for, of which these are what is missing: what is
+        here of it is wanted too, never to be replaced where it was switched off, and so is
+        what is listed later.
         ``False`` stops searching for them and cancels a download only when every episode it
         covers is now unwanted. ValueError for a movie or an episode the show does not have."""
         ...

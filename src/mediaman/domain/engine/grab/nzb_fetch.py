@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Protocol, cast, runtime_checkable
@@ -108,7 +108,7 @@ def fetch_first(
         if n and clock() >= ends:
             unavailable.append(f"no time left to try {len(candidate.fallbacks) + 1 - n} more")
             break
-        slot = _slot(copy, indexers)
+        slot = _slot(copy.indexer_id, indexers)
         if slot is None:
             gone.append(f"indexer {copy.indexer_id} is not configured")
             continue
@@ -152,12 +152,22 @@ def blocked_everywhere(
 ) -> bool:
     """Whether every configured indexer that offers *candidate* is backing off or over its
     daily grab limit, so a fetch now cannot succeed."""
-    slots = [s for c in (candidate, *candidate.fallbacks) if (s := _slot(c, indexers))]
-    return bool(slots) and all(_blocked(s, status) for s in slots)
+    offered = [c.indexer_id for c in (candidate, *candidate.fallbacks)]
+    configured = any(_slot(indexer_id, indexers) for indexer_id in offered)
+    return configured and none_may_serve(offered, indexers, status)
 
 
-def _slot(copy: Candidate, indexers: Mapping[int, IndexerSlot]) -> IndexerSlot | None:
-    slot = indexers.get(copy.indexer_id)
+def none_may_serve(
+    offered: Iterable[int], indexers: Mapping[int, IndexerSlot], status: IndexerStatusService
+) -> bool:
+    """Whether each of the indexers *offered* is backing off, over its daily grab limit, switched
+    off or no longer configured."""
+    slots = [s for indexer_id in offered if (s := _slot(indexer_id, indexers))]
+    return all(_blocked(s, status) for s in slots)
+
+
+def _slot(indexer_id: int, indexers: Mapping[int, IndexerSlot]) -> IndexerSlot | None:
+    slot = indexers.get(indexer_id)
     if slot is None or not slot.enabled or not isinstance(slot.client, NzbSource):
         return None
     return slot

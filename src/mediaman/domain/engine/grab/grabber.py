@@ -31,7 +31,7 @@ import logging
 import sqlite3
 import threading
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import NamedTuple, Protocol
@@ -57,7 +57,12 @@ from mediaman.domain.engine.clients.base import (
 from mediaman.domain.engine.decide.specs import chosen, in_doubt, unsure
 from mediaman.domain.engine.decide.types import Candidate, TitleContext, Unit, Verdict
 from mediaman.domain.engine.grab import allowance
-from mediaman.domain.engine.grab.nzb_fetch import HostPacer, blocked_everywhere, fetch_first
+from mediaman.domain.engine.grab.nzb_fetch import (
+    HostPacer,
+    blocked_everywhere,
+    fetch_first,
+    none_may_serve,
+)
 from mediaman.domain.engine.grab.nzb_names import names_no_episode
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.indexers.status import IndexerStatusService
@@ -123,7 +128,12 @@ class LibraryAway(WaitingFull):
 
 
 class HeldBack(GrabRefused):
-    """The allowance does not let this upgrade be sent now."""
+    """The allowance does not let this upgrade, or right copy of another show's file, be sent now;
+    *for_room* where only room is wanting."""
+
+    def __init__(self, message: str, *, for_room: bool = False) -> None:
+        super().__init__(message)
+        self.for_room = for_room
 
 
 class SendTo(Protocol):
@@ -260,12 +270,12 @@ class Grabber:
         ``upgrade`` (which needs *replace_existing*). With *replace_existing* it is stored
         as ``upgrade``, and a release whose rejections are all ``EXISTING_FILE`` is taken.
         *asked* says a person asked for it, which ``press`` says by itself; unasked, one that
-        replaces files is refused (``HeldBack``) while the allowance holds it back.
-        *only_way* says nothing else brought what is missing of it. One *pressed* for is asked for
-        however many of the title's are gone, and though its indexer is backing off. *picked* says
-        the same, and that a person chose this very release; any other takes the place of a file
-        only where it is surely the title's, whoever asked. One a person chose before counts as
-        picked too, but for taking a file's place.
+        replaces files, be they another show's, is refused (``HeldBack``) while the allowance
+        holds it back. *only_way* says nothing else brought what is missing of it. One *pressed*
+        for is asked for however many of the title's are gone, and though its indexer is backing
+        off. *picked* says the same, and that a person chose this very release; any other takes the
+        place of a file only where it is surely the title's, whoever asked. One a
+        person chose before counts as picked too, but for taking a file's place.
         A grab the client could not take yet is returned too: it waits for the client.
         A pack whose NZB lists videos nobody could tell apart is not sent (``NamesNoEpisode``).
         Raises ``Evicted``, ``GrabRefused``, ``ReleaseGone`` and ``EngineUnavailable``, the
@@ -303,7 +313,8 @@ class Grabber:
                 f"{candidate.name}: every indexer that offers it is backing off or over its"
                 " daily grab limit"
             )
-        if not pressed and self._asked_enough(unit, candidate):
+        offered = [c.indexer_id for c in (candidate, *candidate.fallbacks)]
+        if not pressed and self._asked_enough(unit, offered):
             raise TooManyGone(
                 f"{candidate.name}: too many releases of the title are gone from its indexers;"
                 " tried again later"
@@ -324,11 +335,15 @@ class Grabber:
 
         asked = asked or picked or origin == "press"
         priority = _priority(origin, replace_existing=replace_existing, asked=asked)
-        # The right copy of what is there as another title's file is no more urgent than a better one.
-        missing = any(s not in ctx.standings and s not in ctx.mistaken for s in slots)
-        limited = not asked and (
-            (replace_existing and any(s in ctx.standings for s in slots)) or not missing
-        )
+        # The right copy of what is there as another show's file is no more urgent than a better
+        # one, unless a person asked for it.
+        upgrades = replace_existing and any(s in ctx.standings for s in slots)
+        others = allowance.with_another_shows_file(conn, candidate.episode_ids)
+        if unit.kind == "movie":
+            # Another film's file is none of this one's, whoever said so.
+            others |= ctx.mistaken
+        fills = any(s not in ctx.standings and s not in others for s in slots)
+        limited = not asked and (upgrades or bool(others))
         doubted = not picked and unsure(candidate, ctx)
         tracking_id = uuid.uuid4().hex
         quality, revision = candidate.quality, candidate.revision
@@ -336,12 +351,18 @@ class Grabber:
             # Only these take turns: a person's grab never waits on a disk that hangs.
             with self._record_lock if limited or doubted else contextlib.nullcontext():
                 if limited:
-                    why = allowance.held_back(
-                        conn, unit, slots, candidate.size_bytes, self._clock(),
-                        only_way=only_way and missing,
-                    )  # fmt: skip
+                    size = candidate.size_bytes
+                    alone = only_way and fills
+                    if upgrades:
+                        why = allowance.held_back(
+                            conn, unit, slots, size, self._clock(), only_way=alone
+                        )
+                    else:
+                        why = None if alone else allowance.short_of_room(conn, unit, size)
                     if why:
-                        raise HeldBack(f"{candidate.name}: {why}")
+                        raise HeldBack(
+                            f"{candidate.name}: {why}", for_room=why == allowance.NO_SPARE_ROOM
+                        )
                 spare = allowance.spare_room(conn, unit) if doubted else None
                 if spare is not None and candidate.size_bytes > spare:
                     raise HeldBack(
@@ -698,15 +719,21 @@ class Grabber:
         self._gone_in_a_row[indexer_id] = lately
         return lately
 
-    def _asked_enough(self, unit: Unit, candidate: Candidate) -> bool:
-        """Whether every indexer that offers the release has lately said ``GONE_PER_TITLE`` of
+    def may_fetch(self, unit: Unit, offered: Collection[int]) -> bool:
+        """Whether any of the indexers *offered*, which have a release of the title, would be asked
+        for it now."""
+        blocked = none_may_serve(offered, self._indexers, self._status)
+        return not blocked and not self._asked_enough(unit, offered)
+
+    def _asked_enough(self, unit: Unit, offered: Collection[int]) -> bool:
+        """Whether every indexer *offered*, those with the release, has lately said ``GONE_PER_TITLE`` of
         the title's releases are gone."""
         title = (unit.kind, unit.title_id)
         with self._lock:
             return all(
-                [t for t, _ in self._lately_gone(c.indexer_id).values()].count(title)
+                [t for t, _ in self._lately_gone(indexer_id).values()].count(title)
                 >= GONE_PER_TITLE
-                for c in (candidate, *candidate.fallbacks)
+                for indexer_id in offered
             )
 
     def _rest_broken(

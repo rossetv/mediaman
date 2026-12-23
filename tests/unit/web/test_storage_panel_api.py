@@ -22,6 +22,8 @@ from mediaman.domain.engine.api import TitleKey
 from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.eviction.disks import disk_name, library_disks
 from mediaman.domain.eviction.line import GB, eviction_day
+from mediaman.domain.eviction.removed import CLIENT_SILENT, FILES_STAY
+from mediaman.domain.eviction.run import CLIENT_KEY
 from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.shared.time import now_utc
@@ -380,6 +382,21 @@ class TestNotices:
         assert (making["evicted"], making["freed_bytes"]) == (2, 20 * GB)
         assert making["tabs"] == ["storage", "reclaimable"]
 
+    def test_that_making_room_waits_for_nzbget_is_said_once_and_in_place_of_making_room(
+        self, get, conn, world
+    ):
+        _notice(conn, world.tv, "making_room", FILES_STAY, 30 * GB, "Brightwater")
+        _notice(conn, world.movies, "making_room", CLIENT_SILENT, 30 * GB, "Paper Lanterns")
+        _notice(conn, CLIENT_KEY, "waits", CLIENT_SILENT)
+
+        assert get("/api/dashboard/stats")["notices"] == [
+            {
+                "kind": "waits",
+                "tabs": ["storage", "reclaimable"],
+                "say": "Making room waits for NZBGet to answer.",
+            }
+        ]
+
     def test_a_download_that_waits_names_the_title_the_disk_and_how_much_is_needed(
         self, get, conn, world
     ):
@@ -667,6 +684,17 @@ class TestReclaimable:
 
 
 class TestHeaviest:
+    def test_a_title_asked_after_is_listed_though_it_is_not_among_the_heaviest(
+        self, get, conn, world
+    ):
+        _film(conn, world, "huge", 60)
+        _film(conn, world, "big", 40)
+        _film(conn, world, "small", 5)
+
+        body = get("/api/dashboard/heaviest?kind=movie&limit=1&also=small&also=huge&also=gone")
+
+        assert [i["media_item_id"] for i in body["items"]] == ["huge", "small"]
+
     def test_the_titles_of_a_kind_come_heaviest_first_each_tagged(self, get, conn, world):
         _film(conn, world, "small", 5)
         _film(conn, world, "kept", 40)

@@ -438,21 +438,18 @@ def kept_copy(conn: sqlite3.Connection, grab: sqlite3.Row) -> KeptCopy | None:
 
 def unasked_upgrades(conn: sqlite3.Connection) -> list[tuple[int, str]]:
     """The id and ref of each download on its way that no title goes for, the latest first: one
-    nobody asked for that only takes the place of files, another title's among them, and one that
-    may itself be another title's."""
+    nobody asked for that only takes the place of files, another show's among them, and one that
+    may itself be another title's. A file of another show's that a person wants replaced is asked
+    for."""
     return [
         (row[0], row[1])
         for row in conn.execute(
             f"SELECT g.id, g.tracking_id FROM engine_grabs g WHERE {LIVE_SQL}"
-            " AND (g.unsure = 1 OR (g.origin = 'upgrade' OR EXISTS (SELECT 1 FROM engine_grab_items i"
-            "  LEFT JOIN engine_episodes e ON e.id = i.episode_id"
-            "  LEFT JOIN engine_movies m ON m.id = i.movie_id WHERE i.grab_id = g.id"
-            f"  AND i.active = 1 AND (e.file_id IN ({NOT_THERE_SQL})"
-            f"  OR m.file_id IN ({FILMS_NOT_THERE_SQL}))))"
-            " AND g.asked = 0 AND NOT EXISTS ("
+            " AND (g.unsure = 1 OR g.origin != 'press' AND g.asked = 0 AND NOT EXISTS ("
             "  SELECT 1 FROM engine_grab_items i LEFT JOIN engine_episodes e ON e.id = i.episode_id"
             "  LEFT JOIN engine_movies m ON m.id = i.movie_id WHERE i.grab_id = g.id"
-            "  AND i.active = 1 AND COALESCE(e.file_id, m.file_id) IS NULL))"
+            "  AND i.active = 1 AND (COALESCE(e.file_id, m.file_id) IS NULL OR e.file_id IN"
+            "   (SELECT id FROM engine_episode_files WHERE other_show_state = 'asked'))))"
             " ORDER BY g.id DESC",
             _ACTIVE,
         )

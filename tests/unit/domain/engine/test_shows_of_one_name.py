@@ -5,6 +5,7 @@ one is in."""
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
@@ -27,6 +28,7 @@ from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
 from mediaman.domain.engine.library import namesakes, store
+from mediaman.domain.engine.search import wishes
 from mediaman.domain.engine.search.context import load_context
 from mediaman.domain.engine.search.rss import RssLoop
 from mediaman.domain.engine.search.runner import SearchRunner
@@ -1427,6 +1429,34 @@ def test_while_the_disk_of_the_other_show_is_away_its_files_are_neither_read_nor
     grabber = Grabber(None, {}, world.status, connect=lambda: world.conn, send_to=lambda: to)
     with pytest.raises(GrabRefused, match="disk is away"):
         grabber.grab(Verdict(right), ctx, origin="backlog", pressed=True)
+
+
+def test_no_room_is_made_for_a_pack_the_other_shows_away_disk_would_have_refused(world):
+    world.add_newer()
+    away = world.root.with_name("away")
+    (away / "Quiet Orchard").mkdir(parents=True)
+    other = store.add_root_folder(world.conn, "tv", str(away), ISO)
+    store.set_title_path(world.conn, "series", world.new, other, "Harbour Lights (2024)")
+    world.conn.commit()
+    world.file(world.new, [world.new_eps[0]], None)
+    world.file(world.old, [world.eps[0]], YEAR_AFTER)
+    world.look()
+    away.rename(away.with_name("elsewhere"))
+    job = search_state.enqueue(world.conn, world.unit, "backlog", ISO)
+    world.conn.execute(
+        "UPDATE engine_search_jobs SET started_at = ?, finished_at = ?, outcome = 'no_space'",
+        (ISO, ISO),
+    )
+    world.conn.commit()
+    # The pack found: the right copy of the wrong file, and an episode that is missing.
+    pack = {"guid": "g", "release_title": "Pack", "size_bytes": 1, "rank": 0}
+    pack["parsed"] = {"episode_ids": world.eps[:2]}
+    pack["rejection"] = json.dumps([{"kind": "other", "reason": "no_space", "text": "no room"}])
+    state.record_candidates(world.conn, job, [pack], (NOW + timedelta(days=1)).isoformat())
+
+    assert wishes.waiting(world.conn, NOW) == []
+    away.with_name("elsewhere").rename(away)
+    assert [wish.unit for wish in wishes.waiting(world.conn, NOW)] == [world.unit]
 
 
 # --- What it costs ------------------------------------------------------------

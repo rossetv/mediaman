@@ -32,6 +32,7 @@ from mediaman.domain.engine.api import (
     Engine,
     EngineError,
     EngineUnavailable,
+    EpisodeRef,
     Evicted,
     QueueItem,
     QueueStatus,
@@ -696,6 +697,20 @@ def _drop_copies(engine: Engine, downloads: Sequence[QueueItem]) -> None:
             engine.retry(download.ref, fetch_next=False)
 
 
+def _missing(
+    engine: Engine, key: TitleKey, row: Row, seasons: Collection[int]
+) -> frozenset[EpisodeRef]:
+    """The episodes of *seasons* that are not here, and those looked for though they have a file:
+    it is another show's."""
+    searched = {e for s in row.searches for e in s.episodes}
+    return frozenset(
+        state.episode
+        for number in seasons
+        for state in engine.episodes(key, number)
+        if not state.has_file or state.episode in searched
+    )
+
+
 def _stop_show(
     engine: Engine, key: TitleKey, row: Row, seasons: frozenset[int], *, copies: bool
 ) -> Sequence[QueueItem]:
@@ -708,12 +723,7 @@ def _stop_show(
     if picked == listed and not engine.files_of(key):
         engine.set_wanted(key, False)
         return row.downloads
-    missing = frozenset(
-        state.episode
-        for number in picked
-        for state in engine.episodes(key, number)
-        if not state.has_file
-    )
+    missing = _missing(engine, key, row, picked)
     if items:
         of_picked = frozenset(e for i in items for e in i.episodes if e.season in picked)
     else:  # not out yet: the queue lists nothing of it
@@ -919,14 +929,18 @@ def cancel_request(conn: sqlite3.Connection, row: Row, user: str) -> None:
         title = engine.title_for(key.kind, tmdb_id=key.tmdb_id)
         found = engine.states([key]).get(key)
         # Stopping a title drops what is kept of it for a video nobody could place.
-        holds_video = any(k.key == key for k in engine.kept_downloads())
+        kept = [k for k in engine.kept_downloads() if k.key == key]
     except EngineError as exc:
         raise _engine_error(exc) from exc
     tvdb_id = title.tvdb_id if title else None
     # Specials are no part of a show asked for whole.
     every = frozenset(s.number for s in found.seasons if s.number) if found else frozenset()
     started = requested.forget(conn, user, key.kind, key.tmdb_id, tvdb_id, now_utc(), every)
-    if started != frozenset() and not holds_video:
+    if kept and started is not None:
+        # Those it is of, or any where that is not known.
+        of_kept = {e.season for k in kept for e in k.episodes} or every
+        started -= of_kept
+    if started != frozenset() and not (kept and key.kind == "movie"):
         try:
             _stop_started(conn, row, started)
         except JobError as exc:
@@ -958,13 +972,16 @@ def _stop_started(conn: sqlite3.Connection, row: Row, seasons: frozenset[int] | 
         )
         if off := frozenset((seasons & have) - copied):
             engine.set_wanted(key, False, off)
-        missing = frozenset(
-            state.episode
-            for number in copied
-            for state in engine.episodes(key, number)
-            if not state.has_file
-        )
+        missing = _missing(engine, key, row, copied)
         engine.set_episodes_wanted(key, missing, False)
+        # What is to take the place of another show's file is no copy of what is here.
+        of_others = [
+            d
+            for d in row.downloads
+            if not (d.replaces_existing or set(d.episodes) <= missing)
+            and {e.season for e in d.episodes} <= copied
+        ]
+        _drop_copies(engine, of_others)
         if requested.TO_COME in seasons:
             engine.unfollow(key)
     except EngineError as exc:

@@ -336,6 +336,11 @@ def show_evicted(conn: sqlite3.Connection, series_id: int) -> bool:
     )
 
 
+#: In engine_meta, each season of which some episodes alone were wanted while it was off: the
+#: prefix, the series' id and the season's number. None listed later is wanted for that.
+ALONE = "episodes_alone:"
+
+
 def add_season(
     conn: sqlite3.Connection,
     series_id: int,
@@ -1218,6 +1223,20 @@ def refresh_episodes(
             "UPDATE engine_episodes SET review_reason = ? WHERE series_id = ? AND review_reason = ?",
             (_WAS_HELD, series_id, _HELD),
         )
+        # Of a show whose later seasons nobody wants, a season wanted to its last episode still is
+        # as it grows, but where only some episodes of it were asked for.
+        unwanted = {r["season_number"] for r in rows if not r["monitored"]}
+        wanted_whole = {
+            s["season_number"]
+            for s in get_seasons(conn, series_id)
+            if s["monitored"]
+            and _one(
+                conn,
+                "SELECT 1 FROM engine_meta WHERE key = ?",
+                f"{ALONE}{series_id}:{s['season_number']}",
+            )
+            is None
+        } & ({r["season_number"] for r in rows} - unwanted)
         for ep in new:
             season = ep["season_number"]
             place = (series_id, season, ep["episode_number"])
@@ -1229,7 +1248,8 @@ def refresh_episodes(
                 continue
             air: str = ep.get("air_date_utc") or ""
             policy = series["monitor_new"]
-            monitored = is_wanted(ep, season) and not _was_reissued(
+            grows = policy == "none" and season in wanted_whole and season not in evicted
+            monitored = (is_wanted(ep, season) or (grows and season != 0)) and not _was_reissued(
                 _reissue_key(ep.get("title"), air), reissued
             )
             add_season(conn, series_id, season, policy != "none" and season != 0, now=now)

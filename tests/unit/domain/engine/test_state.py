@@ -360,6 +360,7 @@ def test_every_write_of_the_state_store_is_guarded():
         "imported_since",
         "replaced_by",
         "block_reasons",
+        "given_up_items",
     }
     public = {
         name
