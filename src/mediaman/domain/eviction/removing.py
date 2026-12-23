@@ -22,6 +22,8 @@ logger = logging.getLogger(__name__)
 
 #: Seconds; a large file can take a slow disk many of them to remove.
 ANSWERS_WITHIN = 30.0
+#: What even a slow disk gives back of one large file in a second.
+BYTES_A_SECOND = 100 * 1024**2
 #: Seconds for a look at all the files of a disk, each of which may answer in time.
 LOOKS_WITHIN = 120.0
 
@@ -101,13 +103,14 @@ class _Entered:
     def __init__(self, folders: Collection[str]) -> None:
         self.folders = frozenset(folders)
         self._heard = time.monotonic()
+        self._size = 0
 
-    def got_on(self) -> None:
-        self._heard = time.monotonic()
+    def got_on(self, size: int = 0) -> None:
+        self._heard, self._size = time.monotonic(), size
 
     @property
     def left(self) -> bool:
-        return time.monotonic() - self._heard >= ANSWERS_WITHIN
+        return time.monotonic() - self._heard >= ANSWERS_WITHIN + self._size / BYTES_A_SECOND
 
 
 _lock = threading.Lock()
@@ -115,9 +118,9 @@ _running: set[_Removal[Any] | _Entered] = set()
 
 
 @contextmanager
-def entered(folders: Collection[str]) -> Iterator[Callable[[], None]]:
+def entered(folders: Collection[str]) -> Iterator[Callable[..., None]]:
     """Have a delete on the disk of *folders*, made on this thread, known while the block runs;
-    it calls what it is given each time it gets on."""
+    it calls what it is given each time it gets on, with the bytes of a file about to go."""
     delete = _Entered(folders)
     with _lock:
         _running.add(delete)

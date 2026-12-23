@@ -22,8 +22,8 @@ Each item goes through the same two-phase, three-transaction layout, deliberatel
    the media_items row, mark the intent complete.
 
 A slow disk takes seconds to give back a large file, and nobody waits for that: the files are
-only put aside on their disk, which takes them out of the library at once, and ``free_aside``
-removes them behind the answer. Where a restart cuts that short, the next library sync goes on.
+only put aside on their disk, which takes them out of the library at once, and
+``eviction.aside`` removes them behind the answer.
 
 Items are deleted in turn; a failure stops the rest and names the ids already deleted. What
 went of an item that failed half way is taken off its row and off the engine's record.
@@ -35,7 +35,6 @@ import hashlib
 import logging
 import os
 import re
-import threading
 import time
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, replace
@@ -58,7 +57,7 @@ from mediaman.domain.engine.api import (
     SeasonState,
     TitleKey,
 )
-from mediaman.domain.eviction import removing
+from mediaman.domain.eviction import aside, removing
 from mediaman.domain.eviction.disks import disk_of_path, library_disks
 from mediaman.domain.eviction.playing import playing_now, plex_sessions
 from mediaman.domain.eviction.removed import note_removal
@@ -75,13 +74,11 @@ from mediaman.domain.library.scanner.removal import (
 )
 from mediaman.domain.library.scanner.repository import read_delete_allowed_roots_setting
 from mediaman.domain.library.scanner.repository.scheduled_actions import is_latest_audit
-from mediaman.platform.db import close_db, get_db, write_transaction
+from mediaman.platform.db import write_transaction
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.platform.storage import (
-    ASIDE,
     DeletionRefused,
     delete_tracked_files,
-    empty_aside,
     remove_empty_folders,
     same_file,
     saw_it_go,
@@ -369,12 +366,12 @@ def _run_delete(
                 sweep_sidecars_of=before,
                 note=note,
                 stamps={path: file.stamp for path, file in files.items()},
-                aside=_note_aside(conn, files, [*folders, *roots]),
+                aside=[*folders, *roots],
             )
             removed, failed = result.removed, dict(result.failed)
             if time.monotonic() - began >= removing.ANSWERS_WITHIN:
                 # Noted before the disk hung, but gone only now, and its space may still be late.
-                for path in result.removed:
+                for path in noted.keys() & set(result.removed):
                     note_removal(conn, path, noted[path])
     # rationale: whatever stopped it, what went must be told and recorded.
     except Exception as exc:
@@ -647,99 +644,6 @@ def _disk_folders(conn: sqlite3.Connection, paths: Collection[str]) -> set[str]:
     disks = library_disks(conn)
     held = [disk_of_path(path, disks) for path in {os.path.dirname(path) for path in paths}]
     return {folder for disk in held if disk is not None for folder in disk.folders}
-
-
-# In ``eviction_meta``, before a folder files were put aside in, with when that was last done.
-_ASIDE_KEY = "aside:"
-
-
-def _note_aside(
-    conn: sqlite3.Connection, paths: Collection[str], folders: Collection[str]
-) -> list[str]:
-    """The nearest of *folders* above each of *paths*, noted first as where files are put aside:
-    a folder that is not on record would never be emptied after a restart."""
-    nearest = {
-        max(above, key=len)
-        for path in paths
-        if (above := [f for f in folders if path.startswith(os.path.join(f, ""))])
-    }
-    with write_transaction(conn):
-        conn.executemany(
-            "INSERT OR REPLACE INTO eviction_meta (key, value) VALUES (?, ?)",
-            [(_ASIDE_KEY + folder, now_utc().isoformat()) for folder in nearest],
-        )
-    return sorted(nearest)
-
-
-_freeing: set[str] = set()
-_freeing_lock = threading.Lock()
-
-
-def free_aside(conn: sqlite3.Connection) -> None:
-    """Remove what deletes put aside, on a thread of its own: their disk may take long over it."""
-    # rationale: the titles are deleted already, and the next library sync tries again.
-    try:
-        waiting = conn.execute(
-            "SELECT substr(key, ?), value FROM eviction_meta WHERE substr(key, 1, ?) = ?",
-            (len(_ASIDE_KEY) + 1, len(_ASIDE_KEY), _ASIDE_KEY),
-        ).fetchall()
-        if waiting:
-            threading.Thread(
-                target=_free, args=([tuple(row) for row in waiting],), name="delete-aside",
-                daemon=True,
-            ).start()  # fmt: skip
-    except Exception:
-        logger.warning("media.delete_aside_failed", exc_info=True)
-
-
-def _free(waiting: list[tuple[str, str]]) -> None:
-    """Empty the folders of *waiting*, each with when files were last put aside there. One that a
-    thread is at already is left to it, so a disk that hangs holds one. The evictor removes
-    nothing beside it meanwhile: the space it waits for is on its way."""
-    try:
-        for folder, noted_at in waiting:
-            with _freeing_lock:
-                if folder in _freeing:
-                    continue
-                _freeing.add(folder)
-            began = time.monotonic()
-            try:
-                empty, went = _empty(folder)
-            except OSError as exc:
-                logger.warning("media.delete_aside_stays folder=%s — %s", folder, exc)
-                continue
-            finally:
-                with _freeing_lock:
-                    _freeing.discard(folder)
-            conn = get_db()
-            if time.monotonic() - began >= removing.ANSWERS_WITHIN:
-                # Its files were noted before the disk took so long, and the space may still be late.
-                note_removal(conn, os.path.join(folder, ASIDE), went)
-            if empty:
-                with conn:
-                    # Not where another delete put files there since.
-                    conn.execute(
-                        "DELETE FROM eviction_meta WHERE key = ? AND value = ?",
-                        (_ASIDE_KEY + folder, noted_at),
-                    )
-    # rationale: nobody is there to hear it, and the next library sync tries again.
-    except Exception:
-        logger.warning("media.delete_aside_failed", exc_info=True)
-    finally:
-        close_db()
-
-
-def _empty(folder: str) -> tuple[bool, int]:
-    """Whether nothing put aside in *folder* is left, and the bytes that went now."""
-    went = 0
-    with entered([folder]) as got_on:
-
-        def freed(size: int) -> None:
-            nonlocal went
-            got_on()
-            went += size
-
-        return empty_aside(folder, freed), went
 
 
 def _asked_since(conn: sqlite3.Connection, show: MediaDeleteSnapshot, since: str) -> bool:
@@ -1243,7 +1147,7 @@ def delete_confirm(
         # The list of downloads is told of what went at once, not at its next build.
         if sent:
             forget_built()
-            free_aside(conn)
+            aside.free(conn)
         # Titles the delete never reached give their slot back; one that was sent keeps it.
         untouched = sum(1 for group in groups if not any(each in sent for each in group))
         for at in reserved[len(reserved) - untouched :]:

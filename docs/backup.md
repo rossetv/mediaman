@@ -43,6 +43,8 @@ There are no version numbers. Each build is tagged with its date (`2026.12.19`) 
     image: ghcr.io/rossetv/mediaman:sha-<commit>
 ```
 
+If a library folder still holds a hidden `.mediaman-deleted` folder, delete it yourself: older builds leave it there.
+
 ## Coming from a version that used Sonarr and Radarr
 
 1. Let any "another copy" swap finish before you update.

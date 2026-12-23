@@ -28,7 +28,8 @@ The package is split into:
   and the allowlist *validation* helpers.
 * ``deletion`` — the destructive operations: ``delete_tracked_files`` (an
   item's own files and their sidecars only) and ``remove_empty_folders``
-  (folders those removals left bare), ``empty_aside`` and ``still_on_disk``.
+  (folders those removals left bare), ``set_aside`` and ``remove_set_aside``
+  (what a delete put aside), and ``still_on_disk``.
 * ``disk_usage`` — the read-only queries ``get_aggregate_disk_usage``
   and ``get_directory_size``.
 * ``disk_reads`` — the deadline a request thread puts on such a read.
@@ -55,19 +56,19 @@ from mediaman.platform.storage._delete_roots import (
     _validate_single_root,
 )
 from mediaman.platform.storage.deletion import (
-    ASIDE,
     Stamp,
     TrackedFilesResult,
     delete_state,
     delete_tracked_files,
-    empty_aside,
     file_stamp,
     folded,
     path_on_delete_root_device,
     path_within_delete_roots,
     remove_empty_folders,
+    remove_set_aside,
     same_file,
     saw_it_go,
+    set_aside,
     still_on_disk,
     unavailable_folder,
 )
@@ -86,7 +87,6 @@ from mediaman.platform.storage.path_safety import (
 logger = logging.getLogger(__name__)
 
 __all__ = [
-    "ASIDE",
     "_FORBIDDEN_ROOTS",
     "DeletionRefused",
     "PathSafetyError",
@@ -99,7 +99,6 @@ __all__ = [
     "delete_state",
     "delete_tracked_files",
     "disk_usage_allowed_roots",
-    "empty_aside",
     "file_stamp",
     "folded",
     "get_aggregate_disk_usage",
@@ -110,9 +109,11 @@ __all__ = [
     "path_on_delete_root_device",
     "path_within_delete_roots",
     "remove_empty_folders",
+    "remove_set_aside",
     "resolve_safe_readonly_path",
     "same_file",
     "saw_it_go",
+    "set_aside",
     "still_on_disk",
     "unavailable_folder",
 ]

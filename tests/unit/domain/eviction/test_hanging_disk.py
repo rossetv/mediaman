@@ -17,8 +17,8 @@ import pytest
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import TitleKey
 from mediaman.domain.engine.fake import FakeEngine
+from mediaman.domain.eviction import aside, removed, removing, run
 from mediaman.domain.eviction import disks as disks_module
-from mediaman.domain.eviction import removed, removing, run
 from mediaman.domain.eviction.disks import NO_ANSWER
 from mediaman.domain.eviction.incoming import IncomingReport
 from mediaman.domain.eviction.line import GB
@@ -167,6 +167,8 @@ def world(conn, tmp_path, monkeypatch):
     monkeypatch.setattr(run, "_unanswered", set())
     monkeypatch.setattr(removed, "now_utc", lambda: made.now)
     monkeypatch.setattr(removing, "ANSWERS_WITHIN", 0.2)
+    # A file's size gives its disk no more time.
+    monkeypatch.setattr(removing, "BYTES_A_SECOND", float("inf"), raising=False)
     monkeypatch.setattr(deletion.os, "unlink", made.unlink)
     monkeypatch.setattr(
         shutil,
@@ -431,6 +433,39 @@ def test_a_persons_delete_that_failed_holds_its_disk_no_longer(world, db_path):
     world.run_pass(minutes=30)
 
     assert ("second", 10 * GB) in world.evicted()
+
+
+def test_the_space_of_a_slow_delete_is_counted_once(world, db_path):
+    """The disk lacks 15 GB and 10 are on their way, so one more title goes, and not none."""
+    _hang_on_disk_one(world)
+    world.free["one"] = 5 * GB
+    _person_deletes(world, db_path, "first")
+    time.sleep(0.25)
+    world.answer()
+
+    world.run_pass()
+
+    assert "second" in [title for title, _ in world.evicted()]
+
+
+def test_no_title_goes_for_the_space_of_files_put_aside_however_long_they_lie(
+    world, db_path, monkeypatch
+):
+    [first], second = _hang_on_disk_one(world)
+    world.hung.clear()
+    monkeypatch.setattr(aside, "free", lambda _conn: None)
+    conn = open_thread_connection(str(db_path))
+    delete_confirm(
+        conn, DeletePlan(("first",), None), user="ann", role="admin", via="web", reauthed=True,
+        even_if_playing=True, secret_key="x",
+    )  # fmt: skip
+    conn.close()
+    assert not os.path.exists(first)
+
+    world.run_pass()
+    world.run_pass(minutes=60)
+
+    assert os.path.exists(second)
 
 
 @pytest.fixture

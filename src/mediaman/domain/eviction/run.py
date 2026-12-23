@@ -49,6 +49,7 @@ from mediaman.domain.engine.api import (
     QueueStatus,
 )
 from mediaman.domain.engine.gate import engine_mode
+from mediaman.domain.eviction import aside
 from mediaman.domain.eviction.config import EvictionConfig, read_eviction_config
 from mediaman.domain.eviction.copies import check_ahead, check_now, stale_misses
 from mediaman.domain.eviction.disks import (
@@ -540,16 +541,25 @@ class _Pass:
         """The time now, ``now`` being when the pass began."""
         return self.now + timedelta(seconds=time.monotonic() - self.started)
 
-    def coming(self, disk: LibraryDisk) -> tuple[int, int]:
-        """The bytes of the files that went lately whose space may be on its way to *disk*, those
-        of one whose disk cannot be told being maybe on their way to any; and the bytes there of
-        stopped downloads."""
+    def coming(self, disk: LibraryDisk) -> tuple[int, int] | None:
+        """The bytes of the files that went lately, or are put aside to go, whose space may be on
+        its way to *disk*, those of one whose disk cannot be told being maybe on their way to any;
+        and the bytes there of stopped downloads. None when the disk does not say what is put
+        aside there."""
         now, disks = self.time(), list(self.disks)
+        put_aside: dict[str, int] = {}
+        # Before the notes: a file that goes in between is then told by both, once.
+        for folder in aside.folders(self.conn):
+            if disk_of_path(folder, disks) in (None, disk):
+                if (files := aside.waiting(folder)) is None:
+                    return None
+                put_aside |= files
         found = [
             one
             for one in removals(self.conn)
             if one.is_recent(now)
             and one.path not in self.own
+            and one.path not in put_aside
             and (
                 (on := disk_of_path(os.path.dirname(one.path), disks)) is None
                 # One a crash or a failure left in place frees nothing.
@@ -557,7 +567,8 @@ class _Pass:
             )
         ]
         stopped = sum(one.bytes for one in found if one.held_for)
-        return sum(one.bytes for one in found) - stopped, stopped
+        lately = sum(one.bytes for one in found) - stopped
+        return lately + sum(put_aside.values()), stopped
 
     def look(self, disk: LibraryDisk) -> _Look | None:
         """What is free on *disk* now, and what the downloads still do to it; None when it
@@ -576,7 +587,8 @@ class _Pass:
             unsure=max(before.unsure, now.unsure),
             replaces=(*before.replaces, *now.replaces),
         )
-        return _Look(free, both, *self.coming(disk))
+        coming = self.coming(disk)
+        return None if coming is None else _Look(free, both, *coming)
 
     def late_space(self, disk: LibraryDisk, look: _Look) -> tuple[Space, str]:
         """How it stands with the space of what was evicted from *disk* and was not there at once,
