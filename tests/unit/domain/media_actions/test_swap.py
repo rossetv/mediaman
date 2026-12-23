@@ -33,12 +33,11 @@ from mediaman.domain.engine.api import (
     Release,
     TitleKey,
 )
+from mediaman.domain.engine.decide.rank import name_key
 from mediaman.domain.engine.decide.types import Verdict
 from mediaman.domain.engine.failures import NOTHING_TO_IMPORT
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.grab.grabber import LibraryAsks, LibraryAway, LibraryWaking
-from mediaman.domain.engine.importing.run import not_placed_reason
-from mediaman.domain.engine.importing.select import SHORTER_THAN_LIBRARY
 from mediaman.domain.engine.indexers.newznab import NewznabIndexerError
 from mediaman.domain.engine.library import plex_folders, plex_paths, store, wanted
 from mediaman.domain.engine.live.engine import LiveEngine
@@ -574,6 +573,19 @@ def test_the_release_the_file_came_from_is_not_grabbed_again_under_another_spell
     assert fake.title_for("movie", tmdb_id=603).overrides.dolby_vision_allowed is not False
 
 
+def test_the_release_of_a_file_a_person_asked_another_copy_for_is_refused_for_the_title(
+    monkeypatch, conn, plex
+):
+    """Else a press on the second copy brings the first one again."""
+    fake = plain_film_engine()
+    [there] = fake.files_of(FILM)
+    pressed_film(monkeypatch, conn, plex, fake, dolby_vision=False)
+    run(conn, follow=False)
+    title = fake.ids_of(FILM).title
+    refused = engine_state.refused(conn, "movie", title)
+    assert there.release_name and refused == {name_key(there.release_name)}
+
+
 def _failed_then(fake: FakeEngine, then: Release):
     """Fail the swap's download, the engine fetching *then* in its place as a replacement."""
 
@@ -688,30 +700,6 @@ def test_the_copy_the_engine_fetches_after_the_third_unusable_one_is_stopped(
 
     assert coming(fake) == []
     assert swap.state(after)["gave_up"]
-
-
-def test_a_copy_refused_for_being_shorter_than_the_library_file_is_said_to_be(
-    monkeypatch, conn, plex
-):
-    fake = film_engine()
-    pressed_film(monkeypatch, conn, plex, fake)
-    why = f"it runs 22 minutes, {SHORTER_THAN_LIBRARY} (40 minutes)"
-
-    def refused(seconds):
-        ref = fake.queue()[0].ref
-        _unused_copies(conn, fake, 1)
-        conn.execute(
-            "UPDATE engine_grabs SET tracking_id = ?, state = 'held', last_error = ?",
-            (ref, not_placed_reason(1024, why)),
-        )
-        conn.commit()
-        fake.fail(ref, "broken")
-
-    monkeypatch.setattr(swap, "_sleep", refused)
-
-    after = run(conn)
-
-    assert after.step == "retry" and why in after.reason
 
 
 # ── What the engine does not keep is left alone ──

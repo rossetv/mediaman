@@ -20,7 +20,6 @@ from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.library import presence, wanted
 from mediaman.domain.engine.state import (
-    LET_GO_SQL,
     SEARCH_REASONS,
     TRIED_ANOTHER,
     own_transaction,
@@ -296,8 +295,6 @@ def end_retries(conn: sqlite3.Connection, kind: str, tmdb_id: int, now: str) -> 
     """Close the title's searches for another copy still waiting, unrun: a person stopped
     them. Nothing takes the place of the files they were for by itself until they are wanted
     again."""
-    from mediaman.domain.engine.importing.run import KEPT_SQL
-
     table = "engine_movies" if kind == "movie" else "engine_series"
     with own_transaction(conn):
         conn.execute(
@@ -314,8 +311,7 @@ def end_retries(conn: sqlite3.Connection, kind: str, tmdb_id: int, now: str) -> 
             " AND NOT EXISTS (SELECT 1 FROM engine_grab_items i"
             " JOIN engine_grab_items j ON j.episode_id = i.episode_id OR j.movie_id = i.movie_id"
             " JOIN engine_grabs n ON n.id = j.grab_id"
-            " WHERE i.grab_id = g.id AND n.id > g.id AND n.state != 'failed'"
-            f" AND n.id NOT IN (SELECT g.id FROM engine_grabs g WHERE {KEPT_SQL} OR {LET_GO_SQL}))",
+            " WHERE i.grab_id = g.id AND n.id > g.id AND n.state != 'failed')",
             (kind, TRIED_ANOTHER, tmdb_id),
         ).fetchall()
     for grab in grabs:

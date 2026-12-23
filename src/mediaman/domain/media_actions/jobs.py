@@ -8,7 +8,6 @@ Admin. Each item carries a ``job_ref``, an opaque string only this module makes 
 from __future__ import annotations
 
 import base64
-import contextlib
 import hashlib
 import json
 import logging
@@ -25,8 +24,8 @@ from mediaman.domain.downloads.queue import (
     build_downloads_response,
     downloads_subtitle,
 )
-from mediaman.domain.downloads.queue.from_engine import ID_PREFIX, kept_cards, key_of, ref_of
-from mediaman.domain.downloads.titles import PAST, forget_built
+from mediaman.domain.downloads.queue.from_engine import key_of, ref_of
+from mediaman.domain.downloads.titles import forget_built
 from mediaman.domain.engine.api import (
     CLIENT_PAUSED,
     AlreadyImporting,
@@ -35,10 +34,8 @@ from mediaman.domain.engine.api import (
     EngineUnavailable,
     EpisodeRef,
     EventKind,
-    Evicted,
     QueueItem,
     QueueStatus,
-    TakesAFilesPlace,
     TitleKey,
     UnknownDownload,
     UnknownTitle,
@@ -50,7 +47,7 @@ from mediaman.shared.time import now_utc
 from mediaman.web.routes.downloads_strip import current, kind_of, known_year, tmdb_id_of
 
 if TYPE_CHECKING:
-    from mediaman.domain.downloads.titles import Kept, Press, Row
+    from mediaman.domain.downloads.titles import Press, Row
 
 logger = logging.getLogger(__name__)
 
@@ -108,11 +105,8 @@ def find_item(payload: DownloadsResponse, dl_id: str) -> dict[str, object] | Non
 
 
 def _lookup(conn: sqlite3.Connection, secret_key: str, job_ref: str) -> dict[str, object]:
-    """The download *job_ref* names, one kept for a video nobody could place marked ``kept``."""
-    dl_id = _open(job_ref)
-    if kept := next((i for i in kept_rows() if i["id"] == dl_id), None):
-        return {**kept, "kept": True}
-    item = find_item(build_downloads_response(conn, hints=False), dl_id)
+    """The download *job_ref* names."""
+    item = find_item(build_downloads_response(conn, hints=False), _open(job_ref))
     if item is None:
         raise JobError("gone", "It’s no longer in the queue.")
     return item
@@ -181,8 +175,7 @@ def scope(conn: sqlite3.Connection, data: DownloadsResponse, user: str, *, admin
 def queue(conn: sqlite3.Connection, secret_key: str, *, user: str, role: str) -> dict[str, object]:
     """What is downloading, for *user*: {"items": [...], "subtitle", "outage"}. Each item has
     job_ref (an admin's only), title, kind, year, progress, state, mine and, for an admin,
-    asked_by, with no_room on one held for want of room and kept on one kept for a video nobody
-    could place."""
+    asked_by, with no_room on one held for want of room."""
     admin = role == "admin"
     data = build_downloads_response(conn, hints=False)
     every = [*([data["hero"]] if data["hero"] else []), *data["queue"], *data["upcoming"]]
@@ -212,21 +205,6 @@ def queue(conn: sqlite3.Connection, secret_key: str, *, user: str, role: str) ->
             if item.get("held_for_room"):
                 row["no_room"] = True
         items.append(row)
-    for item in kept_rows() if admin else []:
-        tmdb_id = tmdb_id_of(item)
-        items.append(
-            {
-                "job_ref": _mint(item),
-                "title": item["title"],
-                "kind": kind_of(item),
-                "year": known_year(kind_of(item), tmdb_id) if tmdb_id else None,
-                "progress": item.get("progress"),
-                "state": item.get("state"),
-                "mine": False,
-                "asked_by": [],
-                "kept": True,
-            }
-        )
     return {"items": items, "subtitle": data["subtitle"], "outage": outage}
 
 
@@ -349,16 +327,6 @@ def cancel_preview(
     cancel is only sound while the digest is the one shown."""
     _require_admin(role)
     item = _lookup(conn, secret_key, job_ref)
-    if item.get("kept"):
-        return {
-            "job_ref": job_ref,
-            "title": item["title"],
-            "kind": kind_of(item),
-            "state": item.get("state"),
-            "seasons": [],
-            "deletes_video": True,
-            "digest": _digest(item, []),
-        }
     _check_cancellable(item)
     seasons = [] if item.get("kind") == "movie" else _stuck_seasons(item)
     episodes = item.get("episodes")
@@ -388,8 +356,7 @@ def cancel(
     digest: str | None = None,
     before: Callable[[], None] | None = None,
 ) -> dict[str, object]:
-    """Stop the engine wanting a download that is stuck searching, or has not come out yet, or
-    remove one kept for a video nobody could place, and note who did it. With the *digest* of a
+    """Stop the engine wanting a download that is stuck searching, or has not come out yet, and note who did it. With the *digest* of a
     preview, only while it is still in the state the
     preview read. *before* runs once every check has passed, and just before the engine is
     asked, so that whatever it spends is spent only on a cancel that is tried. Raises gone when
@@ -413,11 +380,8 @@ def cancel_item(
     """Cancel *item*, a download already found in the queue, by the way of *via*. A series
     that is stuck takes *seasons*, or all of its stuck seasons where none are given; of one not
     out yet, all of it; of a download held for want of room, the episodes it holds that are not
-    here. The library's files stay; a kept download is removed with its video. The caller has checked that
-    the user may cancel.
+    here. The library's files stay. The caller has checked that the user may cancel.
     *before* runs after every check that can refuse, and before the engine is asked."""
-    if item.get("kept"):
-        return _cancel_kept(conn, item, user=user, via=via, digest=digest, before=before)
     _check_cancellable(item)
     stuck = _stuck_seasons(item)
     movie = item.get("kind") == "movie"
@@ -488,25 +452,6 @@ def _note_cancel(conn: sqlite3.Connection, item: dict[str, object], *, user: str
         logger.exception("downloads.cancel_audit_failed dl_id=%s via=%s", item["id"], via)
 
 
-def _cancel_kept(
-    conn: sqlite3.Connection,
-    item: dict[str, object],
-    *,
-    user: str,
-    via: str,
-    digest: str | None,
-    before: Callable[[], None] | None,
-) -> dict[str, object]:
-    if digest is not None and digest != _digest(item, []):
-        raise JobError("changed", "It has changed since you looked. Look again before cancelling.")
-    if before is not None:
-        before()
-    removed = remove_kept(str(item["id"]))
-    forget_built()
-    _note_cancel(conn, item, user=user, via=via)
-    return {"kind": kind_of(item), "removed": removed}
-
-
 def _download_of(engine: Engine, ref: str) -> QueueItem:
     """The download *ref*; raises gone when it is no longer in the queue."""
     try:
@@ -565,24 +510,6 @@ def retry_item(item: dict[str, object]) -> str:
     return ref
 
 
-def kept_rows() -> list[dict[str, object]]:
-    """A row for each failed download kept for a video nobody could place, for an admin alone;
-    none while the engine cannot be asked."""
-    try:
-        return kept_cards(running_engine())
-    except EngineError:
-        return []
-
-
-def remove_kept(dl_id: str) -> bool:
-    """Drop the download *dl_id*, kept for a video nobody could place, with its folder; whether
-    the folder has gone. Raises gone when it is no longer kept."""
-    try:
-        return _engine().remove_kept(dl_id.removeprefix(ID_PREFIX))
-    except EngineError as exc:
-        raise _engine_error(exc) from exc
-
-
 def retry(
     conn: sqlite3.Connection,
     job_ref: str,
@@ -595,8 +522,6 @@ def retry(
     """Try a stuck download again, or resume one that is paused by itself."""
     _require_admin(role)
     item = _lookup(conn, secret_key, job_ref)
-    if item.get("kept"):
-        raise JobError("not_retryable", "There’s nothing to try again. Cancel removes it.")
     if item.get("state") == "paused":
         resume_item(item)
         logger.info("downloads.resumed dl_id=%s by=%s via=%s", item["id"], user, via)
@@ -610,14 +535,7 @@ def retry(
 
 _NOT_LISTED = "It’s no longer listed."
 _CHANGED = "It has changed since you looked."
-_OTHER_FOLDERS = (
-    "The old downloads have changed since you looked. Look again before you remove them."
-)
 _NOT_STUCK = "It isn’t stuck any more."
-_OLD_PAGE = "Titles may be deleted to make room for it. Reload this page before you use it."
-_MAY_EVICT = "Titles may now be deleted to make room for it. Look again before you use it."
-_NONE_CLEARED = "Nothing was removed: the other show’s files of them can’t be found right now."
-_HAS_A_COPY = "It has a copy now, which this one would replace. Look again before you use it."
 
 
 def find_row(conn: sqlite3.Connection, secret_key: str, key: str) -> Row:
@@ -634,8 +552,6 @@ def find_row(conn: sqlite3.Connection, secret_key: str, key: str) -> Row:
     except EngineError as exc:
         down = "Downloads aren’t answering right now. Try again later."
         raise JobError("unavailable", down) from exc
-    if key.startswith(PAST) and engine.past_folders() is not None:
-        raise JobError("changed", _OTHER_FOLDERS)
     raise JobError("gone", _NOT_LISTED)
 
 
@@ -676,15 +592,13 @@ def stop_title(
     any are given, so that later episodes still come. A film stops being wanted, as does a show
     none of which is here when all it lists is picked. A search for another copy is ended. A
     copy on its way to take the place of one that is here is dropped alone, and not at all
-    without *copies*. A kept copy *row* asks about goes too: nobody is asked about what they
-    stopped. The library's files stay."""
+    without *copies*. The library's files stay."""
     key = row.media
     if key is None:
         raise JobError("changed", _CHANGED)
     engine = _engine()
     looking_again = _looks_again(row)
     try:
-        asked = _asked_about(engine, key, seasons) if copies and "kept" in row.item else []
         if looking_again:
             stopped: Sequence[QueueItem] = ()
         elif key.kind == "tv":
@@ -695,10 +609,6 @@ def stop_title(
         else:
             engine.set_wanted(key, False)
             stopped = row.downloads
-        for ref in asked:
-            # Most went with what they were for.
-            with contextlib.suppress(UnknownDownload):
-                engine.remove_kept(ref)
     except EngineError as exc:
         raise _engine_error(exc) from exc
     except ValueError as exc:
@@ -720,21 +630,8 @@ def stop_title(
             swaps.stopped_by_a_person(conn, download.ref)
 
 
-def _asked_about(engine: Engine, key: TitleKey, seasons: Collection[int]) -> list[str]:
-    """The kept copies of the title that wait for a person's word, of *seasons* alone where any are
-    given."""
-    return [
-        download.ref
-        for download in engine.kept_downloads()
-        if download.key == key
-        and download.kept is not None
-        and (not seasons or {e.season for e in download.episodes} <= set(seasons))
-    ]
-
-
 def _drop_copies(engine: Engine, downloads: Sequence[QueueItem]) -> None:
-    """Drop these downloads, whose release is not to be taken again, leaving what they are for
-    as wanted as it was."""
+    """Drop these downloads, leaving what they are for as wanted as it was."""
     for download in downloads:
         if download.stoppable:
             engine.retry(download.ref, fetch_next=False)
@@ -882,142 +779,6 @@ def clear_tried(conn: sqlite3.Connection, row: Row) -> None:
         raise JobError("changed", _CHANGED)
 
 
-def _kept_shown(row: Row, press: Press, download: str) -> Kept:
-    """The kept copy that *row* asks of, where it is still the *download* the page showed."""
-    kept = row.item.get("kept")
-    if kept is None or kept["download"] != download:
-        raise JobError("changed", _CHANGED)
-    _check_offered(row, press)
-    return kept
-
-
-def use_row(row: Row, download: str, *, replaces: Collection[int], evicts: bool | None) -> bool:
-    """Put the kept copy *download* in its title's place, as an admin said that it is the title's;
-    whether it waits for room first. *replaces* holds the copies that the page told them it takes
-    the place of, and *evicts* whether it told them titles may be deleted to make room: None for a
-    page of before it could, which nothing but loading it anew teaches."""
-    kept = _kept_shown(row, "use", download)
-    if not set(kept["replaces"]) <= set(replaces):
-        raise JobError("changed", _HAS_A_COPY)
-    if kept["evicts"] and not evicts:
-        raise JobError("changed", _OLD_PAGE if evicts is None else _MAY_EVICT, evicts=True)
-    if kept["found"]:
-        _answer_found(download, use=True)
-        return True
-    try:
-        return _engine().use_kept(download, replace=replaces)
-    except TakesAFilesPlace as exc:
-        raise JobError("changed", _HAS_A_COPY) from exc
-    except Evicted as exc:
-        gone = "It was removed to make room. Ask for it again first."
-        raise JobError("changed", gone) from exc
-    except AlreadyImporting as exc:
-        busy = "Another copy is being put in its place right now. Look again in a moment."
-        raise JobError("importing", busy) from exc
-    except EngineError as exc:
-        raise _engine_error(exc) from exc
-    finally:
-        forget_built()
-
-
-def give_row(row: Row, download: str, *, evicts: bool) -> bool:
-    """Put the kept copy *download* in the show it is of, which has no file of it, as an admin said;
-    whether it waits for room first. *evicts* is as in ``use_row``."""
-    give = _kept_shown(row, "give", download).get("give")
-    if give is None:
-        raise JobError("changed", _CHANGED)
-    if give["evicts"] and not evicts:
-        raise JobError("changed", _MAY_EVICT, evicts=True)
-    try:
-        return _engine().give_kept(download)
-    except Evicted as exc:
-        gone = "It was removed to make room. Ask for it again first."
-        raise JobError("changed", gone) from exc
-    except AlreadyImporting as exc:
-        busy = "Another copy is being put in its place right now. Look again in a moment."
-        raise JobError("importing", busy) from exc
-    except EngineError as exc:
-        raise _engine_error(exc) from exc
-    finally:
-        forget_built()
-
-
-def clear_others(row: Row, downloads: Collection[str]) -> tuple[int, int]:
-    """Remove those of *downloads*, the kept copies the page showed as one other show's which has
-    them, that are so still; how many went and how many of them stay."""
-    others = row.item["kept"].get("others") if "kept" in row.item else None
-    _check_offered(row, "clear_others")
-    # What came since the page was drawn was not said, so it stays for the next question.
-    shown = set(downloads)
-    still = [ref for ref in others["downloads"] if ref in shown] if others else []
-    if not still:
-        raise JobError("changed", _CHANGED)
-    try:
-        engine = _engine()
-        gone = engine.remove_others(still)
-        # One that someone else answered for meanwhile is not there to stay.
-        stay = sum(kept.ref in shown for kept in engine.kept_downloads())
-    except EngineError as exc:
-        raise _engine_error(exc) from exc
-    finally:
-        forget_built()
-    if not gone:
-        raise JobError("changed", _NONE_CLEARED if stay else _CHANGED)
-    return gone, stay
-
-
-def _answer_found(download: str, *, use: bool) -> None:
-    try:
-        _engine().answer_found(download, use=use)
-    except UnknownDownload as exc:
-        gone = "That copy isn’t there to take any more. mediaman goes on looking."
-        raise JobError("changed", gone) from exc
-    except EngineError as exc:
-        raise _engine_error(exc) from exc
-    finally:
-        forget_built()
-
-
-def remove_row(row: Row, download: str = "") -> None:
-    """Remove the download kept for a video nobody could place, with its folder: of a title's row
-    the one it asks of, which has to be *download*. A release only found is refused."""
-    if row.item["key"].startswith(PAST):
-        _check_offered(row, "remove")
-        try:
-            _engine().clear_past_folders(row.item["key"].removeprefix(PAST))
-        except UnknownDownload as exc:
-            raise JobError("changed", _OTHER_FOLDERS) from exc
-        except EngineError as exc:
-            raise _engine_error(exc) from exc
-        finally:
-            forget_built()
-        return
-    if row.media is None:
-        _check_offered(row, "remove")
-        refs = [kept.ref for kept in row.downloads]
-    elif _kept_shown(row, "remove", download)["found"]:
-        _answer_found(download, use=False)
-        return
-    else:
-        refs = [download]
-    try:
-        gone = []
-        for ref in refs:
-            try:
-                gone.append(remove_kept(ref))
-            except JobError as exc:
-                # One of several that went by itself meanwhile keeps none of the others.
-                if exc.code != "gone" or len(refs) == 1:
-                    raise
-    finally:
-        forget_built()
-    if not all(gone):
-        raise JobError(
-            "failed",
-            "Its folder is still there. It’s tried again by itself: if it stays, delete it by hand.",
-        )
-
-
 def cancel_request(conn: sqlite3.Connection, row: Row, user: str) -> None:
     """Take back *user*'s own request of *row*'s title, stopping the title only where that
     request is what started it and nobody else waits for it. A title they did not ask for is
@@ -1043,19 +804,13 @@ def cancel_request(conn: sqlite3.Connection, row: Row, user: str) -> None:
     try:
         title = engine.title_for(key.kind, tmdb_id=key.tmdb_id)
         found = engine.states([key]).get(key)
-        # Stopping a title drops what is kept of it for a video nobody could place.
-        kept = [k for k in engine.kept_downloads() if k.key == key]
     except EngineError as exc:
         raise _engine_error(exc) from exc
     tvdb_id = title.tvdb_id if title else None
     # Specials are no part of a show asked for whole.
     every = frozenset(s.number for s in found.seasons if s.number) if found else frozenset()
     started = requested.forget(conn, user, key.kind, key.tmdb_id, tvdb_id, now_utc(), every)
-    if kept and started is not None:
-        # Those it is of, or any where that is not known.
-        of_kept = {e.season for k in kept for e in k.episodes} or every
-        started -= of_kept
-    if started != frozenset() and not (kept and key.kind == "movie"):
+    if started != frozenset():
         try:
             _stop_started(conn, row, started)
         except JobError as exc:

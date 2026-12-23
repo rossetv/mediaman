@@ -65,8 +65,7 @@ def request(
 def queue(page: int = 1, per_page: int = 25) -> CallToolResult:
     """What is downloading now, with progress. Use it for "what's downloading" or "is my movie
     ready yet". An admin sees every download, each with a job_ref for cancel_download and
-    retry_download, and those kept for a video nobody could place (kept), which
-    cancel_download removes; anyone else sees only their own, with no job_ref."""
+    retry_download; anyone else sees only their own, with no job_ref."""
     caller = current_caller()
     data = jobs.queue(get_db(), _shared.config().secret_key, user=caller.username, role=caller.role)
     items: list[dict[str, Any]] = [
@@ -109,8 +108,7 @@ def coming_up(page: int = 1, per_page: int = 25) -> CallToolResult:
 
 @tool(role="admin", twin="POST /api/downloads/{key}/stop", destructive=True)
 def cancel_download(job_ref: str | None = None, code: str | None = None) -> CallToolResult:
-    """Cancel a download that is stuck, has not started or has no_room, or remove a kept one,
-    which deletes its video (admin). Two steps.
+    """Cancel a download that is stuck, has not started or has no_room (admin). Two steps.
     First call with the job_ref from the queue: it returns what would be cancelled and a code.
     Show that to the user and get a clear yes in the chat; only then call again with the code
     (and no job_ref)."""
@@ -161,14 +159,7 @@ def cancel_download(job_ref: str | None = None, code: str | None = None) -> Call
         if exc.code == "changed":
             return refusal("That download has changed since the preview. Preview it again.")
         return refusal(exc.message)
-    said = f"Cancelled '{title}'."
-    if "removed" in done:
-        said = (
-            f"Removed '{title}'."
-            if done["removed"]
-            else f"'{title}' is off the list, but its folder couldn’t be removed yet."
-        )
-    return ok(said, {"title": title, **done})
+    return ok(f"Cancelled '{title}'.", {"title": title, **done})
 
 
 @tool(role="admin", twin="POST /api/downloads/{key}/another")

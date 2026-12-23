@@ -10,10 +10,8 @@ holds has a file.
 
 from __future__ import annotations
 
-import dataclasses
 import itertools
 import re
-import zlib
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
@@ -23,7 +21,6 @@ from mediaman.domain.engine.api import (
     DELETED_BY_HAND,
     EVENTS_KEPT,
     INDEXER_DOWN,
-    MAYBE_ANOTHER,
     NO_ROOM,
     NO_ROOM_CAME,
     STOPPED,
@@ -43,22 +40,18 @@ from mediaman.domain.engine.api import (
     Evicted,
     GrabRefused,
     Health,
-    KeptCopy,
     Kind,
     Landing,
     MediaFile,
     Overrides,
-    PastFolders,
     QueueItem,
     QueueStatus,
     Rejection,
     RejectionKind,
     Release,
     ReleaseGone,
-    RoomLeft,
     SeasonState,
     TakenOut,
-    TakesAFilesPlace,
     Title,
     TitleIds,
     TitleKey,
@@ -68,7 +61,7 @@ from mediaman.domain.engine.api import (
     UnknownTitle,
     Way,
 )
-from mediaman.domain.engine.importing.run import disk_is_away, not_placed_reason
+from mediaman.domain.engine.importing.run import disk_is_away
 from mediaman.domain.engine.problems import Problem
 from mediaman.domain.engine.reasons import plain_reason
 from mediaman.domain.engine.state import FAILURE_CAP
@@ -112,8 +105,6 @@ class _Search:
     looking: bool = False
     outcome: str = ""
     due: datetime | None = None
-    #: A release found that waits for a person's word before room is made for it.
-    asks: KeptCopy | None = None
 
 
 @dataclass
@@ -151,10 +142,6 @@ class _Grab:
     finishing: bool = False
     #: Chosen, and to be fetched once there is room.
     unfetched: bool = False
-    #: Of a kept one: the video a person has to say of, how many there are, and why.
-    doubt: tuple[str, int, str] | None = None
-    #: Of such a one: the show it is of, and whether that has it already.
-    other: tuple[str, bool] = ("", False)
 
     @property
     def stoppable(self) -> bool:
@@ -178,9 +165,6 @@ class FakeEngine:
         #: Row ids as ``ids_of`` gives them, made the first time each is asked for.
         self._row_ids: dict[tuple[str, object], int] = {}
         self._grabs: dict[str, _Grab] = {}
-        #: Failed downloads kept for a video nobody could place.
-        self._kept: dict[str, _Grab] = {}
-        self._past: PastFolders | None = None
         self._events: list[Event] = []
         self._next_seq = itertools.count(1)
         self._pending: list[TitleKey] = []
@@ -317,50 +301,6 @@ class FakeEngine:
         for release in picks:
             self._start(release, replace_existing=False)
 
-    def fail_unplaced(self, ref: str) -> None:
-        """The download finished and holds a video nobody can place: it failed, and is kept."""
-        grab = self._grabs[ref]
-        self.fail(ref, "nothing to import")
-        reason = not_placed_reason(grab.release.size_bytes)
-        self._kept[ref] = replace(
-            grab, status=QueueStatus.NEEDS_ATTENTION, remaining=0, speed=0, attention=reason
-        )
-
-    def fail_in_doubt(
-        self, ref: str, file: str, why: str, *, videos: int = 1, other: str = "", has: bool = False
-    ) -> None:
-        """The same, of a video that may be another title's: of the show *other*, which *has* it."""
-        self.fail_unplaced(ref)
-        doubt = (file, videos, why)
-        self._kept[ref] = replace(self._kept[ref], doubt=doubt, other=(other, has))
-
-    def _kept_copy(self, grab: _Grab) -> KeptCopy | None:
-        tracked = self._titles[grab.release.key]
-        if grab.doubt is None or not any(self._wants(tracked, s) for s in grab.slots):
-            return None
-        there = tracked.files
-        file, videos, why = grab.doubt
-        return KeptCopy(
-            grab.ref,
-            file,
-            videos,
-            grab.release.size_bytes,
-            why,
-            tuple(sorted({zlib.crc32(there[s].path.encode()) for s in grab.slots if s in there})),
-            other=grab.other[0],
-            other_has=grab.other[1],
-        )
-
-    def find_in_doubt(
-        self, key: TitleKey, name: str, why: str, season: int | None = None, *, size: int = 4000
-    ) -> str:
-        """A search found a release there is no room for that may be another title's; its ref."""
-        self.searched(key, season, outcome="unsure_no_space")
-        ref = f"wish-{next(self._ids)}"
-        search = self._titles[key].searches[season]
-        search.asks = KeptCopy(ref, name, 1, size, why, found=True)
-        return ref
-
     def block(self, key: TitleKey, release_name: str, reason: str = "") -> int:
         """A release refused for the title, as if a download of it had failed; its id."""
         return self._add_block(key, release_name, -1, release_name, "", reason)
@@ -484,9 +424,6 @@ class FakeEngine:
                     episodes.append(slot)
             for unit, episodes in by_unit.items():
                 search = tracked.searches.get(unit)
-                waits = (self._kept_copy(g) for g in self._kept.values()
-                         if g.release.key == key and any(_unit(s) == unit for s in g.slots))  # fmt: skip
-                kept = next(filter(None, waits), None)
                 ref = f"search-{key.kind}-{key.tmdb_id}" + ("" if unit is None else f"-s{unit}")
                 items.append(
                     QueueItem(
@@ -503,91 +440,10 @@ class FakeEngine:
                         outcome=search.outcome if search else "",
                         next_search_at=search.due if search else None,
                         gave_up=self._failures.get((key, unit), 0) >= FAILURE_CAP,
-                        attention=NO_ROOM
-                        if search and search.outcome == "no_space"
-                        else ""
-                        if kept is None
-                        else MAYBE_ANOTHER,
-                        kept=kept or (search.asks if search else None),
+                        attention=NO_ROOM if search and search.outcome == "no_space" else "",
                     )
                 )
         return tuple(items)
-
-    def kept_downloads(self) -> tuple[QueueItem, ...]:
-        return tuple(self._items(self._kept))
-
-    def use_kept(self, ref: str, *, replace: Collection[int] = ()) -> bool:
-        self._answering()
-        grab = self._kept.get(ref)
-        kept = None if grab is None else self._kept_copy(grab)
-        if grab is None or kept is None or not kept.videos:
-            raise UnknownDownload(f"no download {ref}")
-        if not set(kept.replaces) <= set(replace):
-            raise TakesAFilesPlace(f"the title of {ref} has a file")
-        if any(
-            g.status is QueueStatus.IMPORTING and any(s in g.slots for s in grab.slots)
-            for g in self._grabs.values() if g.release.key == grab.release.key
-        ):  # fmt: skip
-            raise AlreadyImporting(f"another copy than {ref} is being imported")
-        short = self.room_for_kept(ref) == "short"
-        del self._kept[ref]
-        self._grabs[ref] = dataclasses.replace(
-            grab, status=QueueStatus.NEEDS_ATTENTION if short else QueueStatus.IMPORTING,
-            attention=NO_ROOM if short else "", doubt=None, replace_existing=True, asked=True,
-        )  # fmt: skip
-        return short
-
-    def give_kept(self, ref: str) -> bool:
-        grab = self._kept.get(ref)
-        if grab is None or not grab.other[0] or grab.other[1]:
-            raise UnknownDownload(f"no show lacks {ref}")
-        short = self.room_for_kept(ref) == "short"
-        del self._kept[ref]
-        return short
-
-    def remove_others(self, refs: Collection[str]) -> int:
-        gone = [ref for ref in refs if ref in self._kept and self._kept[ref].other[1]]
-        for ref in gone:
-            del self._kept[ref]
-        return len(gone)
-
-    def room_for_kept(self, ref: str, *, given: bool = False) -> RoomLeft:
-        if ref not in self._kept:
-            raise UnknownDownload(f"no download {ref}")
-        size = self._kept[ref].release.size_bytes
-        return "enough" if self._room is None or size <= self._room else "short"
-
-    def answer_found(self, ref: str, *, use: bool) -> None:
-        for key, tracked in self._titles.items():
-            for search in tracked.searches.values():
-                if search.asks is not None and search.asks.ref == ref:
-                    if use:
-                        search.outcome = "no_space"
-                    else:
-                        self.block(key, search.asks.file, "refused")
-                        search.outcome, search.looking = "", True
-                    search.asks = None
-                    return
-        raise UnknownDownload(f"no release waits as {ref}")
-
-    def leave_folders(self, *names: str, size: int, stays: Mapping[str, str] | None = None) -> None:
-        """These folders of past downloads are kept for videos the library lacks; *stays* says why
-        some could not be removed."""
-        self._past = PastFolders(f"past-{len(names)}", names, size, stays or {})
-
-    def past_folders(self) -> PastFolders | None:
-        return self._past
-
-    def clear_past_folders(self, ref: str) -> None:
-        self._answering()
-        if self._past is None or self._past.ref != ref:
-            raise UnknownDownload("the folders of past downloads are others by now")
-        self._past = None
-
-    def remove_kept(self, ref: str) -> bool:
-        if self._kept.pop(ref, None) is None:
-            raise UnknownDownload(f"no download {ref}")
-        return True
 
     def searched(
         self,
@@ -626,7 +482,6 @@ class FakeEngine:
                 asked=grab.asked,
                 finishing=grab.finishing,
                 unfetched=grab.unfetched,
-                kept=self._kept_copy(grab),
             )
             for grab in grabs.values()
         ]
@@ -821,12 +676,10 @@ class FakeEngine:
         self._answering()
         grab = self._stoppable(ref)
         del self._grabs[ref]
-        key = grab.release.key
         if not fetch_next:
-            if all(slot in self._titles[key].files for slot in grab.slots):
-                self._block_release(grab.release, STOPPED)
             self._emit(EventKind.CANCELLED, grab, reason=STOPPED)
             return None
+        key = grab.release.key
         self._block_release(grab.release, "tried another release")
         self._emit(EventKind.CANCELLED, grab, reason="tried again with another release")
         if grab.replace_existing:
@@ -1248,9 +1101,6 @@ class FakeEngine:
         tracked = self._titles[key]
         for unit in units:
             tracked.searches.pop(unit, None)
-        for ref, grab in list(self._kept.items()):
-            if grab.release.key == key and any(_unit(s) in units for s in grab.slots):
-                del self._kept[ref]
         for ref, grab in list(self._grabs.items()):
             if grab.release.key != key or not grab.stoppable:
                 continue
