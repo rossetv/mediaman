@@ -45,6 +45,7 @@ _NOW_LIMITER = RateLimiter(max_attempts=60, window_seconds=60, key="actor")
 _FIND_LIMITER = RateLimiter(max_attempts=40, window_seconds=60, key="actor")
 _MOST_COMING = 10
 _MOST_FOUND = 7
+_CANT_PLAY = "Can’t play yet"
 
 # What a viewer is told of a season on its way; an admin is told the rest of it too.
 _VIEWER_PART = ("state", "percent", "minutes", "looking", "told", "day", "stuck")
@@ -136,7 +137,7 @@ def _title(conn: sqlite3.Connection, username: str, ref: str) -> _Title | str | 
 NOTHING: dict[str, Any] = {
     "ok": True, "library_ref": None, "tracked": False, "follows": False, "setup": "",
     "outage": None, "mail": None, "mailed": False, "item": None, "copy": None, "evicted": None,
-    "airs": None, "seasons": [],
+    "airs": None, "seasons": [], "plex": None,
 }  # fmt: skip
 
 
@@ -209,7 +210,63 @@ def build(
         "evicted": evicted,
         "airs": airs,
         "seasons": seasons,
+        "plex": _plex(conn, title, library_ref, arriving=item is not None, admin=admin),
     }
+
+
+def _plex(
+    conn: sqlite3.Connection,
+    title: _Title,
+    library_ref: str | None,
+    *,
+    arriving: bool,
+    admin: bool,
+) -> dict[str, str] | None:
+    """Why Plex keeps a file the engine holds from playing as this title, and what its cards
+    say then; for an admin also that this title's page plays a file of another. None where
+    neither is so. *arriving*: something of it is on its way, or has only just landed."""
+    if title.engine is None or (library_ref is not None and not admin):
+        return None
+    # Imported where used: an app that starts with downloads off loads no engine code.
+    from mediaman.domain.engine.library import plex_match
+
+    if library_ref is not None:
+        kind, _, key = library_ref.partition("-")
+        ids = {key}
+        if kind == "show":
+            sql = "SELECT id FROM media_items WHERE show_rating_key = ?"
+            ids = {row["id"] for row in conn.execute(sql, (key,))}
+        wrong = next((m for m in plex_match.mismatches(conn) if m.media_id in ids), None)
+        which = "pick the other one, not the one on this page"
+    else:
+        if title.tracked is None:
+            return None
+        ours = (title.kind, title.tracked.key.tmdb_id)
+        try:
+            if not title.engine.files_of(title.tracked.key):
+                return None
+        except (EngineError, sqlite3.Error):
+            return None
+        wrong = next((m for m in plex_match.mismatches(conn) if (m.kind, m.tmdb_id) == ours), None)
+        which = "pick the one on this page"
+    noun = "film" if title.kind == "movie" else "show"
+    if wrong is not None and admin:
+        note = plex_match.told(wrong)
+        if wrong.ours == wrong.theirs:
+            note += f" Two {noun}s have that name: {which}."
+        return {"note": note, "badge": "Needs you"}
+    if wrong is not None:
+        note = (
+            f"It’s here, but filed as another {noun} by mistake, so it can’t be played until"
+            " an admin puts it right."
+        )
+    elif library_ref is not None or arriving:
+        return None
+    elif admin:
+        note = "It’s in place, and waits for Plex to list it."
+    else:
+        note = "It’s here, and can be played as soon as the library has listed it."
+    return {"note": note, "badge": _CANT_PLAY}
 
 
 def _rows(

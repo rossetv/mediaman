@@ -179,6 +179,7 @@ def test_the_screen_goes_by_how_the_title_stands_not_by_the_old_fields() -> None
         ("covered", 0),
         ("film", 0),
         ("hidden", 0),
+        ("plex", 2),
     ],
 )
 def test_how_the_title_stands_is_read_only_while_it_may_change_and_is_seen(

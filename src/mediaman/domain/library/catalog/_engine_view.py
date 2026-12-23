@@ -110,6 +110,7 @@ class EngineView(DownloadView):
     _unread: set[str] = field(default_factory=set)
     _space: list[Space] = field(default_factory=list)
     _said: list[dict[str, Says]] = field(default_factory=list)
+    _wrong: list[set[tuple[str, int]]] = field(default_factory=list)
 
     def answers_for(self, kind: str) -> bool:
         """Whether the engine answered for titles of *kind*. Before anything was read, it is
@@ -173,7 +174,8 @@ class EngineView(DownloadView):
         return status, found.progress or 0
 
     def says(self, kind: str, tmdb_id: int) -> Says | None:
-        if self.title_state(kind, tmdb_id) is None:
+        found = self.title_state(kind, tmdb_id)
+        if found is None:
             return None
         if not self._said:
             # Imported here: what that module reads imports this one.
@@ -181,7 +183,29 @@ class EngineView(DownloadView):
 
             self._said.append(card_words.of_titles(get_db()))
         key = _key(kind, tmdb_id)
-        return self._said[0].get(f"{key.kind}-{key.tmdb_id}")
+        said = self._said[0].get(f"{key.kind}-{key.tmdb_id}")
+        if found.status not in (TitleStatus.IN_LIBRARY, TitleStatus.PARTIAL):
+            return said
+        # ``arriving`` keeps both off the card of a title the library lists.
+        wrong = self._taken_for_another(key)
+        if wrong or said is None:
+            return {
+                "text": "Can’t play yet",
+                "icon": "i-circle-exclamation",
+                "stuck": wrong,
+                "arriving": True,
+            }
+        return said
+
+    def _taken_for_another(self, key: TitleKey) -> bool:
+        """Whether Plex lists a file of the title as another's."""
+        if not self._wrong:
+            # Imported where used: an app that starts with downloads off loads no engine code.
+            from mediaman.domain.engine.library import plex_match
+
+            found = plex_match.mismatches(get_db())
+            self._wrong.append({(m.kind, m.tmdb_id) for m in found})
+        return (key.kind, key.tmdb_id) in self._wrong[0]
 
     def _waits_for_room(self, item: QueueItem) -> bool:
         """Whether *item* is held for want of room that is on its way: it is then told as

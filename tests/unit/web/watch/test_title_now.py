@@ -17,8 +17,10 @@ from mediaman.domain.downloads.notifications import has_unsent_notification
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EpisodeRef, EpisodeState, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
+from mediaman.domain.engine.library import store
 from mediaman.domain.library import catalog
 from mediaman.domain.library.metadata.tmdb import TmdbClient
+from mediaman.domain.library.scanner.repository.media_items import upsert_media_item
 from mediaman.domain.media_actions import requests as media_requests
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.shared.audit import log_audit
@@ -64,7 +66,7 @@ ITEM = {
 VIEWER = {
     "now": {
         "ok", "library_ref", "tracked", "follows", "setup", "outage", "mail", "mailed", "item",
-        "copy", "evicted", "airs", "seasons",
+        "copy", "evicted", "airs", "seasons", "plex",
     },
     "item": ITEM | {"since", "day", "arriving", "at", "copy", "episodes", "stuck"},
     "season": {
@@ -806,3 +808,135 @@ def test_a_search_for_an_episode_is_limited(client, fake, monkeypatch):
     url = "/api/watch/title/tmdb-tv-601/find?q=tide"
 
     assert [client("mia").get(url).status_code for _ in range(2)] == [200, 429]
+
+
+# --- a file the engine holds, that Plex has under no title of its own, or another's -------------
+
+FILM_FILE = "/films/Quarry (2024)/Quarry.mkv"
+EPISODE_FILE = "/tv/Harbour Lights/Season 1/one.mkv"
+
+
+def _engine_film(conn, fake) -> None:
+    """The engine holds the film's file, fetched just now."""
+    stamp = NOW.isoformat()
+    root = store.add_root_folder(conn, "movie", "/films", stamp)
+    film = store.add_movie(
+        conn, tmdb_id=FILM.tmdb_id, title="Quarry", now=stamp, year=2024, root_folder_id=root,
+        path="Quarry (2024)",
+    )  # fmt: skip
+    store.add_movie_file(conn, film, "Quarry.mkv", stamp)
+    conn.commit()
+    fake.add_title(FILM)
+    fake.finish(_grab(fake, FILM, "a"))
+
+
+def _engine_show(conn, fake) -> None:
+    stamp = NOW.isoformat()
+    root = store.add_root_folder(conn, "tv", "/tv", stamp)
+    show = store.add_series(
+        conn, tmdb_id=SHOW.tmdb_id, tvdb_id=9601, title="Harbour Lights", now=stamp, year=2024,
+        root_folder_id=root, path="Harbour Lights",
+    )  # fmt: skip
+    store.add_episode_file(conn, store.add_episode(conn, show, 1, 1), "Season 1/one.mkv", stamp)
+    conn.commit()
+    fake.add_title(SHOW, frozenset({1}))
+    fake.finish(_grab(fake, SHOW, "s1", *[(1, n) for n in (1, 2, 3, 4)]))
+
+
+def _plex_lists_film(conn, tmdb_id: int, key: str = "300") -> None:
+    """Plex lists the film's file as the film of *tmdb_id*, of the same name and year."""
+    upsert_media_item(
+        conn,
+        item={
+            "plex_rating_key": key, "title": "Quarry", "year": 2024, "tmdb_id": tmdb_id,
+            "file_path": FILM_FILE, "tracked_files": [{"path": FILM_FILE, "size": 1}],
+        },
+        library_id="1", media_type="movie", import_date=NOW.isoformat(),
+    )  # fmt: skip
+    conn.commit()
+
+
+def test_a_film_plex_takes_for_another_says_so_until_plex_is_put_right(client, fake, conn):
+    _engine_film(conn, fake)
+    _plex_lists_film(conn, 999)
+
+    admin, viewer = _film(client), _film(client, "mia")
+
+    assert admin["library_ref"] is None
+    assert "Fix Match and pick Quarry (2024)" in admin["plex"]["note"]
+    assert "pick the one on this page" in admin["plex"]["note"]
+    assert admin["plex"]["badge"] == "Needs you"
+    assert viewer["plex"] == {
+        "note": "It’s here, but filed as another film by mistake, so it can’t be played until"
+        " an admin puts it right.",
+        "badge": "Can’t play yet",
+    }
+
+    _plex_lists_film(conn, FILM.tmdb_id)
+    catalog.clear_library_index()
+    titles.forget_built()
+
+    put_right = _film(client)
+    assert put_right["library_ref"] == "movie-300"
+    assert put_right["plex"] is None
+
+
+def test_the_page_that_plays_another_films_file_tells_an_admin_alone(client, fake, conn):
+    _engine_film(conn, fake)
+    _plex_lists_film(conn, 999)
+
+    note = _now(client, "movie-300")["plex"]["note"]
+
+    assert "Fix Match and pick Quarry (2024)" in note
+    assert "not the one on this page" in note
+    assert _now(client, "movie-300", "mia")["plex"] is None
+
+
+def test_a_film_that_has_just_arrived_is_not_warned_about(client, fake, conn):
+    _engine_film(conn, fake)
+
+    now = _film(client)
+
+    assert now["item"]["arriving"] is True
+    assert now["plex"] is None
+
+
+def test_a_file_plex_has_still_not_listed_a_day_on_is_waited_for(client, fake, conn):
+    fake.advance(timedelta(days=-2))
+    _engine_film(conn, fake)
+
+    admin, viewer = _film(client), _film(client, "mia")
+
+    assert admin["item"] is None
+    assert admin["plex"]["note"] == "It’s in place, and waits for Plex to list it."
+    assert viewer["plex"]["badge"] == "Can’t play yet"
+    assert "Plex" not in viewer["plex"]["note"]
+
+
+def test_a_film_with_no_file_has_nothing_to_say_of_plex(client, fake):
+    fake.add_title(FILM)
+
+    assert _film(client)["plex"] is None
+
+
+def test_a_show_plex_takes_for_another_says_so_on_both_pages(client, fake, conn):
+    _engine_show(conn, fake)
+    upsert_media_item(
+        conn,
+        item={
+            "plex_rating_key": "200", "title": "Season 1", "show_title": "Harbour Lights",
+            "season_number": 1, "show_rating_key": "2000", "year": 2024, "tmdb_id": 888,
+            "tvdb_id": 9888, "file_path": EPISODE_FILE.rsplit("/", 1)[0],
+            "tracked_files": [{"path": EPISODE_FILE, "size": 1}],
+        },
+        library_id="1", media_type="tv", import_date=NOW.isoformat(),
+    )  # fmt: skip
+    conn.commit()
+
+    ours = _now(client, "tmdb-tv-601")
+    theirs = _now(client, "show-2000")
+
+    assert "Two shows have that name: pick the one on this page." in ours["plex"]["note"]
+    assert "filed as another show" in _now(client, "tmdb-tv-601", "mia")["plex"]["note"]
+    assert "Fix Match and pick Harbour Lights (2024)" in theirs["plex"]["note"]
+    assert _now(client, "show-2000", "mia")["plex"] is None

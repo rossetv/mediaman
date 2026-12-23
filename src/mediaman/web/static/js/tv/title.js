@@ -695,6 +695,7 @@
       if (!text && s.playGo) text = s.playGo.left;
     }
     say(s.parts.note, text, 'tvt-note' + (bad ? ' is-err' : ''));
+    s.parts.head.classList[s.now.plex ? 'add' : 'remove']('is-told');
   }
 
   /* ── its presses ── */
@@ -747,7 +748,8 @@
     // Nothing of it is listed while the downloader is out, wanted or not.
     if (now.outage === 'off' || now.outage === 'engine' || now.outage === 'unavailable') return WAITING_MS;
     var all = brought(now);
-    if (!all.length) return null;
+    // Plex may be put right at any time.
+    if (!all.length) return now.plex ? WAITING_MS : null;
     if (Date.now() - s.pressedAt < MINUTE_MS && all.some(looking)) return SOON_MS;
     return all.some(function (x) { return MOVING[x.state]; }) ? MOVING_MS : WAITING_MS;
   }

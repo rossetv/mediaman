@@ -189,6 +189,8 @@
 
   function standing(d, now, admin) {
     if (d.play && d.in_library) return shown('play', d.play.label || 'Play', 'i-play', { href: d.play.href });
+    // Its files are here already: asking would fetch them a second time.
+    if (now.plex) return shown('none', '', null);
     if (now.item) {
       if (d.kind === 'movie' && now.airs && AWAITED[now.item.state]) return shown('way', 'Out ' + day(now.airs, true), 'i-clock');
       return onItsWay(now.item, now, admin);
@@ -423,6 +425,9 @@
     var outage = now.outage;
     if (!playing) {
       if (d.in_library && PLEX_SAYS[d.plex_error]) return say(PLEX_SAYS[d.plex_error]);
+    }
+    if (now.plex) return say(now.plex.note);
+    if (!playing) {
       if (now.setup) return say(now.setup);
       if (outage === 'off') {
         return admin ? say('Not here, and downloading is switched off.', { link: { act: 'settings', text: 'Turn it on' } })

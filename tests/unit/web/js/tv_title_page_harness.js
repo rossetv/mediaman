@@ -314,9 +314,10 @@ const SCENARIOS = {
   },
   // How often `now` is read: `how` names what stands, or what covers the screen.
   async reads(how) {
-    const name = { nothing: 'ttl_none', searching: 'ttl_lost', off: 'ttl_off', starting: 'ttl_starting' }[how] || 'ttl_coming';
+    const name = { nothing: 'ttl_none', searching: 'ttl_lost', off: 'ttl_off', starting: 'ttl_starting' }[how] || (how === 'plex' ? 'ttl_none' : 'ttl_coming');
     const f = fixture(name);
     f.d.cast = FACES;
+    if (how === 'plex') f.now.plex = { note: 'N', badge: 'B' };
     const t = await titled(f);
     if (how === 'covered') {
       t.win.TV.screen.push('person', { id: 7, name: 'Ana Lund' });

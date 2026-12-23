@@ -2289,6 +2289,12 @@
     // Its cards say it as its button does; how far a download is has a number of its own.
     var stand = window.MM.title.words.stand(d, d.now, isAdmin);
     var says = state && (state !== 'downloading' || pct === 100) ? { text: stand.text, icon: stand.icon } : null;
+    // Its files are here and do not play: no card of it may say Ready, or offer to get it.
+    if (d.now.plex) {
+      state = 'in_library';
+      pct = null;
+      says = { text: d.now.plex.badge, icon: 'i-circle-exclamation' };
+    }
     c.says = says;
     var told = [state, pct, says && says.text].join(':');
     var first = c.told === undefined;

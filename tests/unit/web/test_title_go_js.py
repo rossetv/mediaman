@@ -26,6 +26,7 @@ def test_how_often_a_title_is_read_follows_what_is_wanted_of_it() -> None:
         "ttl_none": None,
         "ttl_off": 30000,
         "ttl_mixed": 5000,
+        "plexToPutRight": 30000,
     }
 
 
