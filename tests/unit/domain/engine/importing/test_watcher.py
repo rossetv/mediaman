@@ -3028,7 +3028,7 @@ def test_a_download_for_a_new_library_mediaman_cannot_write_to_says_so_and_goes_
     films.rounds()
     assert _state(conn, films.gid) == "held" and "write" in films.why()
 
-    presence.choose(conn, mark_root)
+    presence.choose(conn, mark_root, [str(films.root)])
     films.rounds()
     assert _state(conn, films.gid) == "imported"
 

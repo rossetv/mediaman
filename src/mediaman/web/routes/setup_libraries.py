@@ -191,14 +191,8 @@ def save_libraries(
         setup_import.forget_readings()
     # Where Plex has each library, so that what it lists is known in the folders just chosen.
     adopt_run.remember_locations(conn, sections)
-    setup_import.mark_roots(conn)
-    folders = [
-        path
-        for (path,) in conn.execute(
-            "SELECT r.path FROM engine_library_settings l"
-            " JOIN engine_root_folders r ON r.id = l.root_folder_id ORDER BY l.plex_library_id"
-        )
-    ]
+    folders = setup_import.library_folders(conn).values()
+    setup_import.mark_roots(conn, folders)
     scan = None
     if first and adopt_run.needs_scan(conn):
         scan, _ = setup_import.start_scan(request.app, admin, session_token)

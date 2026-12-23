@@ -1,12 +1,11 @@
-"""Admin JSON routes of the Quality & Files page: one read, one save, and a library
-folder chosen once more.
+"""Admin JSON routes of the Quality & Files page: one read, one save, and one more try
+to write to a library folder.
 
 Every route is absent (404) while the engine gate is off.
 """
 
 from __future__ import annotations
 
-import sqlite3
 from collections.abc import Sequence
 from typing import Annotated, Literal
 
@@ -83,9 +82,12 @@ def _page(said: Sequence[str] = ()) -> JSONResponse:
     page = quality_files.read(conn)
     on = engine_mode() == "on"
     away = set(presence.disconnected(conn)) if on else set()
+    unwritable = set(presence.unwritable(conn)) if on else set()
     for root in page["roots"]:
         # mediaman could not write there as it was chosen: the page's button tries once more.
         root["asks"] = root["unmarked"] = on and presence.is_unmarked(conn, root["path"])
+        # So is one that holds titles, which play all the same.
+        root["unwritable"] = root["path"] in unwritable
         # There or not, it is not the library: its disk is away.
         root["away"] = root["path"] in away and not root["asks"]
     return respond_ok({"trial": engine_mode() == "shadow", "said": said, **page})
@@ -119,7 +121,10 @@ def save_quality_files(
     libraries = [lib.model_dump(exclude_unset=True) for lib in body.libraries]
     # Plex is asked before the save's transaction, and only when a name is needed.
     names = library_names(request) if quality_files.needs_names(conn, profiles, libraries) else {}
-    before = _folders(conn)
+    # Here, as setup's routes import the settings ones.
+    from mediaman.web.routes import setup_import
+
+    before = setup_import.library_folders(conn)
     try:
         quality_files.save(conn, profiles, libraries, names=names, now=now_iso())
     except quality_files.Refused as exc:
@@ -130,30 +135,20 @@ def save_quality_files(
         for lib in libraries
         if lib.get("new_folder") is not None or lib.get("root_folder_id") is not None
     }
-    chosen = {lib: path for lib, path in _folders(conn).items() if lib in named}
+    now = setup_import.library_folders(conn)
+    chosen = {lib: path for lib, path in now.items() if lib in named}
     if not chosen:
         return _page()
-    # Here, as setup's routes import the settings ones.
-    from mediaman.web.routes import setup_import
-
-    # The library's own folder, named once more, is a person's word that it is right as it is.
-    setup_import.mark_roots(conn, [p for lib, p in chosen.items() if before.get(lib) == p])
+    # The library's own folder, or one no library had, is a person's word that it is right as it
+    # is; one that another library has says nothing of its disk.
+    again = [p for lib, p in chosen.items() if before.get(lib) == p or p not in before.values()]
+    setup_import.mark_roots(conn, chosen.values(), again)
     return _page(setup_import.said_of_folders(conn, chosen.values()))
-
-
-def _folders(conn: sqlite3.Connection) -> dict[str, str]:
-    """Each library's folder, by the library's id."""
-    return dict(
-        conn.execute(
-            "SELECT l.plex_library_id, r.path FROM engine_library_settings l"
-            " JOIN engine_root_folders r ON r.id = l.root_folder_id"
-        ).fetchall()
-    )
 
 
 @router.post("/roots/{root_id}/connected")
 def say_connected(root_id: int, admin: str = Depends(get_current_admin)) -> JSONResponse:
-    """Take a library folder that is away as it is now: chosen once more."""
+    """Try once more to write to a library folder that took no writing when it was chosen."""
     from mediaman.domain.engine.library import presence, store
     from mediaman.web.routes import setup_import
 
@@ -166,8 +161,8 @@ def say_connected(root_id: int, admin: str = Depends(get_current_admin)) -> JSON
     path = next((r["path"] for r in store.list_root_folders(conn) if r["id"] == root_id), None)
     if path is None:
         return respond_err("not_found", status=404, message="This folder is gone.")
-    if path in presence.away(conn):
+    if presence.may_try_again(conn, path):
         setup_import.mark_roots(conn, [path])
-        if path in presence.away(conn):
-            return respond_err("cannot_use", status=409, message=presence.why_away(conn, path))
+    if path in presence.away(conn):
+        return respond_err("cannot_use", status=409, message=presence.why_away(conn, path))
     return respond_ok()

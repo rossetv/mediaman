@@ -450,6 +450,18 @@ def test_a_plex_that_never_answers_holds_the_page_for_one_deadline(client, conn,
     assert took < 3
 
 
+def test_an_empty_folder_the_engine_looked_at_before_is_used_once_setup_saves_it(
+    client, conn, scans, folders, monkeypatch
+):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    store.add_root_folder(conn, "tv", folders["telly"], "2026-01-01T12:00:00+00:00")
+    presence.note_seen(conn, lambda _: False)
+
+    _save(client, ("2", "tv", folders["telly"]))
+
+    assert presence.away(conn) == []
+
+
 def test_empty_folders_saved_are_used_at_once_and_told_of_in_one_line(
     client, conn, scans, folders, monkeypatch
 ):
