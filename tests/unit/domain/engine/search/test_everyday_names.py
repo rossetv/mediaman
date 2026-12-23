@@ -48,3 +48,21 @@ def test_a_show_with_a_colon_is_found_by_its_words(home):
     home.press(Unit("tv", home.show("Harbour: Nightfall")))
 
     assert home.client.sent == [release]
+
+
+def test_a_film_posted_without_its_stroked_letters_is_taken_for_it(home):
+    release = "Brodhosten.2019.1080p.WEB-DL.H264-GRP"
+    _literal(home, release)
+
+    home.press(home.film("Brødhøsten"))
+
+    assert home.client.sent == [release]
+
+
+def test_a_show_posted_without_its_stroked_letters_is_taken_for_it(home):
+    release = "Brodhosten.S01E01.1080p.WEB-DL.H264-GRP"
+    _literal(home, release)
+
+    home.press(Unit("tv", home.show("Brødhøsten")))
+
+    assert home.client.sent == [release]

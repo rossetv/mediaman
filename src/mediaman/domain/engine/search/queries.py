@@ -23,15 +23,11 @@ from mediaman.domain.engine.decide.specs import year_fits
 from mediaman.domain.engine.decide.types import Episode, TitleContext
 from mediaman.domain.engine.indexers.newznab import SearchKind
 from mediaman.domain.engine.indexers.search import SearchRequest
+from mediaman.domain.engine.release.parse_movie import LATIN_SPELT
 
 EPISODE_QUERY_CAP = 4
 
 _APOSTROPHES = str.maketrans("", "", "'’‘`´ʼ")
-#: Latin letters that carry no separable accent, as post names spell them.
-_SPELT = str.maketrans(
-    {"ß": "ss", "ẞ": "SS", "ø": "o", "Ø": "O", "æ": "ae", "Æ": "AE"}
-    | {"œ": "oe", "Œ": "OE", "ł": "l", "Ł": "L", "đ": "d", "Đ": "D"}
-)
 
 
 def searched_episodes(ctx: TitleContext, aired: Collection[int]) -> list[Episode]:
@@ -188,7 +184,9 @@ def _sent(name: str) -> str:
     carry no accents or punctuation."""
     text = unicodedata.normalize("NFC", name).translate(_APOSTROPHES).replace("&", " and ")
     # Letter by letter: decomposing the whole name would split Hangul and unvoice kana.
-    spelt = (c if not (b := _plain(c).translate(_SPELT)) or not b.isascii() else b for c in text)
+    spelt = (
+        c if not (b := _plain(c).translate(LATIN_SPELT)) or not b.isascii() else b for c in text
+    )
     kept = "".join(
         c if unicodedata.category(c)[0] in "LMN" or c in "\u200c\u200d" else " "
         for c in "".join(spelt)
@@ -201,7 +199,7 @@ def _words(name: str) -> set[str]:
 
 
 def _is_latin(name: str) -> bool:
-    return not any(c.isalpha() and not c.isascii() for c in _plain(name))
+    return not any(c.isalpha() and not c.isascii() for c in _sent(name))
 
 
 def _name(ctx: TitleContext) -> str:

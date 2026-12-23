@@ -296,3 +296,11 @@ def test_an_other_name_that_differs_only_by_punctuation_is_not_asked_for_again()
     )
 
     assert [r.query for r in other_name_queries(ctx, ctx.episodes)] == ["Vinegar Lane Return"]
+
+
+def test_an_other_name_with_letters_posts_spell_in_ascii_is_asked_for():
+    ctx = replace(_show(Episode(1, 1, 1)), known_as=("Тихий дом", "Łódź Straße Ærø þing œuf đað"))
+
+    assert [r.query for r in other_name_queries(ctx, ctx.episodes)] == [
+        "Lodz Strasse AEro thing oeuf dad"
+    ]
