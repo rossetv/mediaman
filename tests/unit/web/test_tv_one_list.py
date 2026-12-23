@@ -216,7 +216,7 @@ def test_the_light_check_asks_nothing_outside_and_keeps_a_title_until_it_is_play
     monkeypatch.setattr(PlexWatch, "__init__", outside)
     monkeypatch.setattr(titles, "built", outside)
     (card,) = tv.get("app/arrived").json()["ready"]
-    assert (card["key"], card["rating_key"], bool(card["at"])) == ("movie-506", "106", True)
+    assert (card["key"], card["rating_key"], bool(card["arrival"])) == ("movie-506", "106", True)
 
     _played(conn, "106", watched=False)
     conn.commit()

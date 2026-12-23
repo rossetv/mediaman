@@ -479,7 +479,6 @@ def _asked_card(
         asked_state=raw.get("state"),
         release_date=raw.get("release_date"),
         ready_note=raw.get("ready_note") or "",
-        at=raw.get("arrived_at"),
         arrival=raw.get("arrival"),
         new_season=raw.get("new_season"),
     )

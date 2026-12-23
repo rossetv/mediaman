@@ -11,9 +11,9 @@ const NONE = { library: [], elsewhere: [] };
 const LONE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:^|[^\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
 /* One of app/asked's cards, its download standing as `d` says; one of its ready ones. */
-const asked = (title, d, more) => aCard(title, { key: 'movie-' + title, asked_state: 'downloading', release_date: null, ready_note: '', at: null,
+const asked = (title, d, more) => aCard(title, { key: 'movie-' + title, asked_state: 'downloading', release_date: null, ready_note: '',
   download: d && { key: 'movie-' + title, group: 'way', kind: 'film', title, percent: null, minutes: null, season: null, episode: null, ready: 0, of: 0, mine: true, play: null, ...d }, ...more });
-const come = (title, more) => held(title, { key: 'movie-' + title, asked_state: 'ready', release_date: null, ready_note: '', at: '2026-01-10T08:00:00Z', arrival: title + ' 1', new_season: null, ...more });
+const come = (title, more) => held(title, { key: 'movie-' + title, asked_state: 'ready', release_date: null, ready_note: '', arrival: title + ' 1', new_season: null, ...more });
 const list = (more) => ({ ready: [], way: [], later: [], gone: [], outage: null, stops: [], setup: '', complete: true, ...more });
 const HALF = { state: 'downloading', percent: 34, minutes: 12 };
 
@@ -420,12 +420,12 @@ const scenarios = {
     for (let i = 0; i < 100; i += 1) { await t.step(100); if (t.win.MMTV.mode() !== 'idle') over.push(up()); }
     return { before, played: over.length > 50, over: over.some(Boolean) };
   },
-  // A season is named; the same arrival told again under another time is no news, a new one is.
+  // A season is named; the same arrival with more of it here is no news, a new one is.
   async newsSeason() {
     const t = await onHome();
     t.s.asked = list({ ready: [come('Harbour', { kind: 'show', key: 'tv-9', arrival: 'a', new_season: 4 })] });
     const out = { first: await t.hears(4000) };
-    t.s.asked = list({ ready: [come('Harbour', { kind: 'show', key: 'tv-9', arrival: 'a', new_season: 4, at: '2026-01-11T08:00:00Z' })] });
+    t.s.asked = list({ ready: [come('Harbour', { kind: 'show', key: 'tv-9', arrival: 'a', new_season: 4, ready_note: '3 of 8 episodes are ready' })] });
     await t.step(6500);
     out.same = await t.hears(32000);
     t.s.asked = list({ ready: [come('Harbour', { kind: 'show', key: 'tv-9', arrival: 'b', new_season: 0 })] });
