@@ -506,20 +506,148 @@ class RejectionKind(StrEnum):
     BLOCKLISTED = "blocklisted"
     #: The title's overrides refuse it: a refused term, or Dolby Vision.
     OVERRIDE = "override"
-    #: The downloads by its release group, or for its season, were another title's: only a person's
-    #: pick takes it.
+    #: A person's pick takes it: others of its release group, or for its season, were another
+    #: title's, or its language or size is not what a copy of this title should have.
     GROUP = "group"
-    #: The quality profile does not take it: its quality, size, language or age.
+    #: The quality profile does not take it, or nothing would, whatever the profile.
     PROFILE = "profile"
     #: There is no room for it now.
     ROOM = "room"
 
 
+class Reason(StrEnum):
+    """Why a release is not taken: a stable code for each reason, finer than ``RejectionKind``."""
+
+    UNPARSED = "unparsed"
+    WRONG_TITLE = "wrong_title"
+    NO_EPISODE = "no_episode"
+    WRONG_SEASON = "wrong_season"
+    PICTURE = "picture"
+    UNKNOWN_PICTURE = "unknown_picture"
+    CINEMA_RECORDING = "cinema_recording"
+    RAW_DISC = "raw_disc"
+    DOLBY_VISION = "dolby_vision"
+    REFUSED_WORD = "refused_word"
+    LANGUAGE = "language"
+    #: Too large; one too small is ``TOO_SMALL``.
+    SIZE = "size"
+    TOO_SMALL = "too_small"
+    SUBTITLE_PACK = "subtitle_pack"
+    HARDCODED_SUBTITLES = "hardcoded_subtitles"
+    THREE_D = "three_d"
+    UPSCALED = "upscaled"
+    PASSWORD = "password"
+    PROGRAM = "program"
+    EXTRAS = "extras"
+    PART_SEASON = "part_season"
+    SAMPLE = "sample"
+    MULTI_SEASON = "multi_season"
+    NOT_AIRED = "not_aired"
+    EVICTED = "evicted"
+    NOT_WANTED = "not_wanted"
+    QUEUED = "queued"
+    CHOICE_WAITS = "choice_waits"
+    #: These seven are about the file already there (``kind`` EXISTING_FILE).
+    NOT_AN_UPGRADE = "not_an_upgrade"
+    SAME_RELEASE = "same_release"
+    COPY_STOPPED = "copy_stopped"
+    FILE_KEPT = "file_kept"
+    LESSER_COPY = "lesser_copy"
+    MAY_BE_ANOTHER = "may_be_another"
+    PASSED_OVER = "passed_over"
+    #: Too many others of its release group, or for its season, were another title's.
+    GROUP_DOUBT = "group_doubt"
+    SEASON_DOUBT = "season_doubt"
+    BLOCKLISTED = "failed_before"
+    NO_SPACE = "no_space"
+    #: There is too little room that no title would go for, and none is to go for it.
+    NO_SPARE_ROOM = "no_spare_room"
+
+
+#: The home's own rules: a copy a person chooses by hand is taken though these refuse it. Every
+#: reason not listed here refuses that one too.
+HOME_RULES = frozenset(
+    {
+        Reason.PICTURE,
+        Reason.UNKNOWN_PICTURE,
+        Reason.CINEMA_RECORDING,
+        Reason.DOLBY_VISION,
+        Reason.REFUSED_WORD,
+        Reason.LANGUAGE,
+        Reason.SIZE,
+        Reason.TOO_SMALL,
+        Reason.UPSCALED,
+        Reason.NOT_WANTED,
+        Reason.NOT_AN_UPGRADE,
+        Reason.SAME_RELEASE,
+        Reason.COPY_STOPPED,
+        Reason.FILE_KEPT,
+        Reason.LESSER_COPY,
+        Reason.MAY_BE_ANOTHER,
+        Reason.PASSED_OVER,
+        Reason.GROUP_DOUBT,
+        Reason.SEASON_DOUBT,
+    }
+)
+
+
+#: Each reason in a few words, for a button that counts the copies it refuses.
+_SHORT = {
+    Reason.UNPARSED: "Unreadable name",
+    Reason.WRONG_TITLE: "Another title",
+    Reason.NO_EPISODE: "No episode",
+    Reason.WRONG_SEASON: "Another season",
+    Reason.PICTURE: "Quality",
+    Reason.UNKNOWN_PICTURE: "Unknown quality",
+    Reason.CINEMA_RECORDING: "Cinema recording",
+    Reason.RAW_DISC: "Raw disc",
+    Reason.DOLBY_VISION: "Dolby Vision",
+    Reason.REFUSED_WORD: "Refused word",
+    Reason.LANGUAGE: "Wrong language",
+    Reason.SIZE: "Too large",
+    Reason.TOO_SMALL: "Too small",
+    Reason.SUBTITLE_PACK: "Subtitles only",
+    Reason.HARDCODED_SUBTITLES: "Burnt-in subtitles",
+    Reason.THREE_D: "3D copy",
+    Reason.UPSCALED: "Upscaled picture",
+    Reason.PASSWORD: "Needs password",
+    Reason.PROGRAM: "A program",
+    Reason.EXTRAS: "Extras only",
+    Reason.PART_SEASON: "Part season",
+    Reason.SAMPLE: "Only a sample",
+    Reason.MULTI_SEASON: "Several seasons",
+    Reason.NOT_AIRED: "Not aired yet",
+    Reason.EVICTED: "Removed on purpose",
+    Reason.NOT_WANTED: "Not looked for",
+    Reason.QUEUED: "Already coming",
+    Reason.CHOICE_WAITS: "Another chosen",
+    Reason.NOT_AN_UPGRADE: "No better",
+    Reason.SAME_RELEASE: "Same copy",
+    Reason.COPY_STOPPED: "Copy stopped",
+    Reason.FILE_KEPT: "File kept",
+    Reason.LESSER_COPY: "Lesser copy",
+    Reason.MAY_BE_ANOTHER: "Maybe another title",
+    Reason.PASSED_OVER: "Passed over",
+    Reason.GROUP_DOUBT: "Doubtful group",
+    Reason.SEASON_DOUBT: "Doubtful season",
+    Reason.BLOCKLISTED: "Failed before",
+    Reason.NO_SPACE: "No room",
+    Reason.NO_SPARE_ROOM: "No spare room",
+}
+
+
 @dataclass(frozen=True)
 class Rejection:
     kind: RejectionKind
-    #: In plain words, for a person.
+    #: In plain words, for a person; it may quote words from outside, so it is never HTML.
     text: str
+    reason: Reason | None = None
+    #: Words of this home's in place of the reason's own ``short``.
+    own_short: str = ""
+
+    @property
+    def short(self) -> str:
+        return self.own_short or (_SHORT[self.reason] if self.reason else "")
 
 
 @dataclass(frozen=True)
@@ -541,6 +669,13 @@ class Release:
     dolby_vision: bool = False
     season_pack: bool = False
     rejections: tuple[Rejection, ...] = ()
+    #: The indexer did not say when it was posted: ``age_days`` is 0 then.
+    age_unknown: bool = False
+
+    @property
+    def can_choose(self) -> bool:
+        """Whether only the home's own rules keep it from being taken."""
+        return all(r.reason in HOME_RULES for r in self.rejections)
 
     def takeable(
         self, *, replace_existing: bool = False, waits: bool = False, picked: bool = False
@@ -554,6 +689,24 @@ class Release:
             *([RejectionKind.GROUP] if picked else []),
         }
         return all(r.kind in passes for r in self.rejections)
+
+
+@dataclass(frozen=True)
+class Unheard:
+    """An indexer a look for copies has no full answer from."""
+
+    name: str
+    #: ``no_answer``, or ``day_used`` where it is at a daily limit.
+    why: Literal["no_answer", "day_used"]
+
+
+@dataclass(frozen=True)
+class Offers:
+    """What is on offer for what was asked: what would be taken first, best first, then the rest,
+    each with every rejection."""
+
+    releases: tuple[Release, ...] = ()
+    unheard: tuple[Unheard, ...] = ()
 
 
 @dataclass(frozen=True)

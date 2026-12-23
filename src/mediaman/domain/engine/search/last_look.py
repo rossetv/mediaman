@@ -14,7 +14,7 @@ from datetime import datetime
 
 from mediaman.domain.engine.api import Kind
 from mediaman.domain.engine.decide import search_state
-from mediaman.domain.engine.decide.types import Reason
+from mediaman.domain.engine.decide.types import PROFILE_RULES, Reason
 from mediaman.domain.engine.live.reads import chunks
 from mediaman.domain.engine.search.runner import _NOT_THIS_TITLE
 from mediaman.shared.time import parse_iso_utc
@@ -26,7 +26,9 @@ _NO_LOOK = (
 )  # fmt: skip
 #: What a refusal is called, the first of two as common winning.
 _WHY = {
-    Reason.PROFILE: "rules",
+    **dict.fromkeys(PROFILE_RULES, "rules"),
+    Reason.GROUP_DOUBT: "refused",
+    Reason.SEASON_DOUBT: "refused",
     Reason.BLOCKLISTED: "refused",
     Reason.NO_SPACE: "room",
     Reason.NO_SPARE_ROOM: "room",

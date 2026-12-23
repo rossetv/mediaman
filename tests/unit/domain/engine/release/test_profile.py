@@ -26,7 +26,8 @@ def _reject(
     **kw: object,
 ) -> str | None:
     args: dict[str, object] = {"languages": ["unknown"], "dolby_vision": False} | kw
-    return p.rejection(name, quality, **args)  # type: ignore[arg-type]
+    refused = p.refusal(name, quality, **args)  # type: ignore[arg-type]
+    return None if refused is None else refused[1]
 
 
 def test_range_is_inclusive_and_webrip_shares_webdl_tier() -> None:
@@ -37,8 +38,8 @@ def test_range_is_inclusive_and_webrip_shares_webdl_tier() -> None:
 
 def test_always_rejected_and_out_of_range() -> None:
     p = _tv()
-    assert "never taken" in (_reject(p, quality=q.RAWHD) or "")
-    assert "never taken" in (_reject(p, quality=q.BRDISK) or "")
+    assert "raw" in (_reject(p, quality=q.RAWHD) or "")
+    assert "raw" in (_reject(p, quality=q.BRDISK) or "")
     assert _reject(p, quality=q.REMUX_2160P) is not None
     assert _reject(p, quality=q.WEBDL_1080P) is None
 
@@ -86,7 +87,7 @@ def test_the_refused_word_remux_refuses_a_remux_however_it_is_joined(tag: str) -
     name = f"Some.Show.S01E01.1080p.{tag}.x264-GRP"
     quality = parse_release(name, "tv").quality
     refusal = _reject(_tv(refused_terms=("Remux",)), name, quality)
-    assert refusal == "contains the refused term 'Remux'"
+    assert refusal == "it has the refused word “Remux”"
     assert _reject(_tv(), name, quality) is None
 
 

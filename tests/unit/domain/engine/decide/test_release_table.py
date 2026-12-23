@@ -14,7 +14,15 @@ import pytest
 from mediaman.domain.engine.api import RejectionKind
 from mediaman.domain.engine.decide.candidate import build_candidate
 from mediaman.domain.engine.decide.specs import evaluate
-from mediaman.domain.engine.decide.types import Candidate, Episode, TitleContext, Unit, Verdict
+from mediaman.domain.engine.decide.types import (
+    PROFILE_RULES,
+    Candidate,
+    Episode,
+    Reason,
+    TitleContext,
+    Unit,
+    Verdict,
+)
 from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.release import quality as q
 from mediaman.domain.engine.release.profile import QualityProfile
@@ -124,7 +132,24 @@ def _read(candidate: Candidate) -> str:
 
 
 def _outcome(verdict: Verdict) -> str:
-    return ",".join(sorted({r.reason.value for r in verdict.rejections})) or "ok"
+    """The reasons, those of the profile and those of an unfit post each under one word."""
+    return ",".join(sorted({_group(r.reason) for r in verdict.rejections})) or "ok"
+
+
+_UNFIT = {
+    Reason.SUBTITLE_PACK,
+    Reason.HARDCODED_SUBTITLES,
+    Reason.THREE_D,
+    Reason.UPSCALED,
+    Reason.PASSWORD,
+    Reason.PROGRAM,
+    Reason.EXTRAS,
+    Reason.PART_SEASON,
+}
+
+
+def _group(reason: Reason) -> str:
+    return "profile" if reason in PROFILE_RULES else "unfit" if reason in _UNFIT else reason.value
 
 
 def _check(name: str, ctx: TitleContext, read: str, outcome: str) -> None:

@@ -61,17 +61,20 @@ from typing import Any
 
 from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.api import (
+    HOME_RULES,
     STOPPED,
     DailyLimitUsed,
     EngineUnavailable,
     EpisodeRef,
     Evicted,
     GrabRefused,
+    Offers,
     Rejection,
     RejectionKind,
     Release,
     ReleaseGone,
     TitleKey,
+    Unheard,
     UnknownTitle,
 )
 from mediaman.domain.engine.daemon_pool import DaemonPool
@@ -186,6 +189,8 @@ _NOT_THIS_TITLE = frozenset(
 _NOT_AIRED = Refusal(
     RejectionKind.PROFILE, "an episode it holds has not aired yet", Reason.NOT_AIRED
 )
+#: Refusals for what was downloaded before, which no file there bears on.
+_SHUNNED = frozenset({Reason.BLOCKLISTED, Reason.GROUP_DOUBT, Reason.SEASON_DOUBT})
 #: How a search ends that looked and found nothing it would take.
 _NOTHING = ("none_found", "none_taken", search_state.UNNAMED_PACKS)
 #: Why one a person chose is not taken now and may be later.
@@ -199,8 +204,6 @@ _PASSES = frozenset(
         Reason.WRONG_SEASON,
     }
 )
-#: Why the home's own rules refuse a release; a choice by hand overrules these.
-_OVERRULED = frozenset({Reason.PROFILE, Reason.NOT_AN_UPGRADE, Reason.NOT_WANTED})
 #: The most queries a search asks again for the releases chosen, but for the further pages of one.
 AGAIN_MOST = 6
 #: The searches that keep to an even spread over the day.
@@ -993,7 +996,7 @@ class SearchRunner:
         # Only a file the release would take the place of can change the verdict, and only
         # what the files refuse, so the blocklist is not asked again.
         if not replacing & set(_slots(candidate, ctx)) or any(
-            r.reason is Reason.BLOCKLISTED for r in verdict.rejections
+            r.reason in _SHUNNED for r in verdict.rejections
         ):
             return False
         offered = ctx.merged.rank(candidate.quality)
@@ -1103,13 +1106,15 @@ class SearchRunner:
         # still count.
         slots = [e.id for e in ctx.episodes] if unit.kind == "tv" else [unit.title_id]
         picked = replace(ctx, wanted=frozenset(slots), awaiting_xem=frozenset())
+        waiting: frozenset[int] = frozenset()
         if not by_hand:
             theirs = (
                 one.slots
                 for one in state.waiting_choices(conn, now).values()
                 if one.by_hand and (one.kind, one.title_id) == (unit.kind, unit.title_id)
             )
-            picked = replace(picked, active=picked.active.union(*theirs))
+            waiting = frozenset().union(*theirs) - ctx.active
+            picked = replace(picked, active=picked.active | waiting)
         candidate = self._with_twins(conn, picked, wanted, now)
         empty = tuple(i for i in candidate.episode_ids if i not in ctx.standings)
         if unit.kind == "tv" and not replace_existing and empty:
@@ -1117,7 +1122,16 @@ class SearchRunner:
         aired = aired_ids(conn, unit, now)
         bad = failures.bad_uploads(conn, unit.kind, unit.title_id)
         free = free_bytes_for(conn, unit)
-        return self._verdict(conn, candidate, picked, aired, free, bad), ctx
+        verdict = self._verdict(conn, candidate, picked, aired, free, bad, every=True)
+        its = set(_slots(candidate, picked))
+        if its & waiting and not its & ctx.active:
+            why = "another copy was chosen for it and waits for room"
+            said = tuple(
+                replace(r, reason=Reason.CHOICE_WAITS, text=why) if r.reason is Reason.QUEUED else r
+                for r in verdict.rejections
+            )
+            verdict = replace(verdict, rejections=said)
+        return verdict, ctx
 
     def _with_twins(
         self,
@@ -1187,7 +1201,7 @@ class SearchRunner:
                 by_hand=chosen.by_hand,
             )  # fmt: skip
             if chosen.by_hand:
-                left = tuple(r for r in verdict.rejections if not _overruled(r))
+                left = tuple(r for r in verdict.rejections if r.reason not in HOME_RULES)
                 verdict = replace(verdict, rejections=left)
             self._grabber.grab(
                 verdict, ctx, origin="press", replace_existing=chosen.replaces, pressed=True,
@@ -1214,9 +1228,16 @@ class SearchRunner:
     def search_releases(
         self, key: TitleKey, season: int | None = None, episode: int | None = None
     ) -> tuple[Release, ...]:
+        """The releases of ``offers``."""
+        return self.offers(key, season, episode).releases
+
+    def offers(
+        self, key: TitleKey, season: int | None = None, episode: int | None = None
+    ) -> Offers:
         """What the indexers offer for the title, or one season or episode of it: what the
-        engine would take first, best first, then the rest with their rejections. Eviction,
-        wanting and downloads under way are left to ``grab``, as the contract has it."""
+        engine would take first, best first, then the rest with every rejection, and which
+        indexers have not been heard in full. Eviction, wanting and downloads under way are left
+        to ``grab``, as the contract has it."""
         if episode is not None and season is None:
             raise ValueError("an episode needs its season")
         conn, now, ctx = self._looking(key, season)
@@ -1233,19 +1254,20 @@ class SearchRunner:
         else:
             requests = season_queries(ctx, episodes)
         if not requests:
-            return ()
+            return Offers()
         found = self._answered(requests)
         found, _ = self._look_further(
             conn, found, ctx, aired, [e for e in episodes if e.id in aired], asked=True
         )
         self._settle(found.rests)
-        hits = found.hits
+        hits, heard = found.hits, found.heard
         if again := self._beside_its_year(conn, hits, ctx, aired):
-            hits = [*hits, *self._answered([again]).hits]
+            second = self._answered([again])
+            hits, heard = [*hits, *second.hits], heard & second.heard
         self._keep(ctx.unit, hits, now)
         verdicts = [
             v
-            for v in self._judge(conn, hits, ctx, aired)
+            for v in self._judge(conn, hits, ctx, aired, every=True)
             if not any(r.reason in _NOT_THIS_TITLE for r in v.rejections)
             and (episode is None or episodes[0].id in v.candidate.episode_ids)
         ]
@@ -1255,9 +1277,18 @@ class SearchRunner:
             *rank((v.candidate for v in verdicts if not v.accepted), ctx, now=now),
         ]
         numbers = {e.id: e for e in ctx.episodes}
-        return tuple(
+        releases = tuple(
             self._release(key, c, by_key[_key(c)].rejections, numbers, now) for c in listed
         )
+        unheard = tuple(
+            Unheard(
+                slot.name,
+                "day_used" if slot.id in found.limited or self._used_up(slot) else "no_answer",
+            )
+            for slot in self._searching()
+            if slot.id not in heard
+        )
+        return Offers(releases, unheard)
 
     def _beside_its_year(
         self,
@@ -1362,7 +1393,8 @@ class SearchRunner:
             languages=c.languages,
             dolby_vision=c.dolby_vision,
             season_pack=c.season_pack,
-            rejections=tuple(Rejection(r.kind, r.text) for r in rejections),
+            rejections=tuple(Rejection(r.kind, r.text, r.reason, r.own_short) for r in rejections),
+            age_unknown=posted is None,
         )
 
     # --- Asking the indexers ------------------------------------------------
@@ -1740,6 +1772,7 @@ class SearchRunner:
         *,
         any_size: bool = False,
         fills: bool = False,
+        every: bool = False,
     ) -> list[Verdict]:
         """A verdict on each release, once however many queries found it. One with no guid is
         left out: it could be told apart from no other, nor blocklisted. A release that is not a
@@ -1763,7 +1796,10 @@ class SearchRunner:
                     judged = ctx
                     if fills and empty and candidate.season_pack and chosen(candidate, ctx):
                         judged = replace(ctx, standings={})
-                    verdict = self._verdict(conn, candidate, judged, aired, room(candidate), bad)
+                    free_left = room(candidate)
+                    verdict = self._verdict(
+                        conn, candidate, judged, aired, free_left, bad, every=every
+                    )
                     if judged is not ctx:
                         # Only now, as its size is that of the whole season.
                         filling = replace(candidate, episode_ids=empty)
@@ -1798,10 +1834,13 @@ class SearchRunner:
         aired: frozenset[int],
         free: int | None,
         bad: failures.BadUploads,
+        *,
+        every: bool = False,
     ) -> Verdict:
         blocklisted = failures.is_blocked(conn, ctx, candidate, bad)
-        verdict = evaluate(candidate, ctx, blocklisted=blocklisted, free_bytes=free)
-        if holds_unaired(ctx.unit, candidate, aired):
+        verdict = evaluate(candidate, ctx, blocklisted=blocklisted, free_bytes=free, every=every)
+        told = any(r.reason is Reason.NOT_AIRED for r in verdict.rejections)
+        if not told and holds_unaired(ctx.unit, candidate, aired):
             verdict = replace(verdict, rejections=(*verdict.rejections, _NOT_AIRED))
         return verdict
 
@@ -1881,12 +1920,6 @@ def _queries(slot: IndexerSlot, *, pressed: bool) -> int | None:
 
 def _key(c: Candidate) -> tuple[int, str]:
     return c.indexer_id, c.guid
-
-
-def _overruled(refusal: Refusal) -> bool:
-    """Whether a copy a person chose by hand is taken though *refusal* is said of it: it is one of
-    the home's own rules."""
-    return refusal.kind is RejectionKind.GROUP or refusal.reason in _OVERRULED
 
 
 def _hit_key(hit: SearchHit) -> tuple[int, str]:
