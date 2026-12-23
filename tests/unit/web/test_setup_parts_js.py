@@ -141,6 +141,11 @@ def test_a_click_into_the_field_during_a_check_does_not_join_two_tokens():
     assert _out()["touchedWhileChecking"]["clicked"] == {"checked": ["old", "new"], "left": ""}
 
 
+def test_a_token_typed_right_during_a_check_is_not_put_back_to_the_refused_one():
+    seen = _out()["touchedWhileChecking"]["corrected"]
+    assert seen == {"checked": ["old"], "left": "new"}
+
+
 def test_a_stray_key_during_a_check_that_fails_does_not_take_the_token_s_place():
     assert _out()["touchedWhileChecking"]["key"] == {"checked": ["old"], "left": "old"}
 

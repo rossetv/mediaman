@@ -96,7 +96,7 @@
             if (replaced()) { drop(); return; }
             over();
             /* Keys that slipped over the selected token are not what was refused. */
-            if (input.value && input.value.trim() !== token) {
+            if (input.value && input.value.trim().length < 40) {
               input.value = token;
               forget();
             }

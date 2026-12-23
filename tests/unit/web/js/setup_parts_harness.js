@@ -327,6 +327,7 @@ const scenarios = {
     return {
       clicked: await run(async (t, field) => { field.selected = null; enter(t, field, token); await t.tick(); }),
       key: await run(async (t, field) => { enter(t, field, 'x', 'insertText'); await t.tick(); }),
+      corrected: await run(async (t, field) => { enter(t, field, token, 'insertText'); await t.tick(); }),
     };
   },
 
