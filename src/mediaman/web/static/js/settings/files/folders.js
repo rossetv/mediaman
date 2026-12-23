@@ -15,8 +15,6 @@
 
   /* Folders asked to be forgotten, while their toast still offers Undo. */
   var forgotten = {};
-  /* Whether each folder picked and not saved yet takes no writing, by path. */
-  var unwritable = {};
 
   function kept() { return F.data.roots.filter(function (r) { return !forgotten[r.id]; }); }
 
@@ -63,10 +61,11 @@
       return note('bad', '<b>This folder can’t be found.</b> Finished downloads wait until its disk is back. Nothing is lost.', true);
     }
     if (root.exists === null) return note('warn', '<b>This folder’s disk didn’t answer.</b> mediaman can’t tell how it is.', true);
-    if (root.unmarked) return ''; // said at the top of the page
+    if (root.asks) return ''; // said at the top of the page, with a button
     if (root.away) {
       return note('warn', '<b>This folder isn’t connected.</b> Downloads for it wait until its disk is back. Nothing is lost. If you emptied it yourself, choose it again.', true);
     }
+    if (root.unwritable) return note('warn', '<b>mediaman can’t write to this folder.</b> Nothing new can be added to it. What is in it still plays.');
     var full = root.free_bytes !== null && root.free_bytes < F.libs.FULL;
     var why = {
       no: 'mediaman may not delete in this folder, so better copies can’t replace what you have. To allow it, add the folder to <code>MEDIAMAN_DELETE_ROOTS</code> where mediaman is set up on your server.',
@@ -77,10 +76,9 @@
     return full ? note('warn', '<b>The disk is full.</b> Downloads wait until there is room.') : '';
   }
 
-  /* *root* is null for a folder not saved yet, which has nothing to try again with. */
   function cantWrite(root) {
     return '<div class="stxf-note is-warn" role="status"><p><b>mediaman can’t write to this folder.</b> Check its permissions, then try again.</p>' +
-      (root ? '<button type="button" class="btn-test" data-retry="' + root.id + '">Try again</button>' : '') + '</div>';
+      '<button type="button" class="btn-test" data-retry="' + root.id + '">Try again</button></div>';
   }
 
   function space(root) {
@@ -208,19 +206,10 @@
       paint('rows', list, rows(id, kind));
       paint('state', el.querySelector('[data-state]'), state(at && at.root));
       var first = warns === undefined;
-      warns = !!(at && (at.root ? at.root.unmarked : unwritable[at.path]));
+      warns = !!(at && at.root && at.root.asks);
       // The words stay while it folds away, so that what is below moves up and does not jump.
       if (warns) paint('ask', askFold.querySelector('.setg-fold-inner'), cantWrite(at.root));
       F.fold(askFold, warns, first);
-      if (at && !at.root && unwritable[at.path] === undefined) lookAtWriting(at.path);
-    }
-
-    function lookAtWriting(path) {
-      unwritable[path] = false;
-      MM.api.get('/api/engine/folder?path=' + encodeURIComponent(path)).then(function (got) {
-        unwritable[path] = !!got.unwritable;
-        if (el.isConnected && F.library(id)) sync();
-      }, function () { delete unwritable[path]; });
     }
 
     /* Puts the library's titles in *choice*: {root} or {path}. */
@@ -228,8 +217,6 @@
       var entry = F.library(id);
       entry.root_folder_id = choice.root === undefined ? null : choice.root;
       entry.new_folder = choice.root === undefined ? choice.path : null;
-      // Picked again, it is looked at again.
-      delete unwritable[entry.new_folder];
       say('');
       input.value = '';
       F.changed();
@@ -319,14 +306,18 @@
     input.addEventListener('input', function () { say(''); });
     function connected(rootId) {
       var path = F.libs.folder(F.library(id)).path;
+      var taken = false;
       MM.api.post('/api/engine/roots/' + rootId + '/connected').then(function () {
-        window.UIFeedback.success('mediaman uses ' + path + ' now.');
+        taken = true;
       }, function (err) {
         window.UIFeedback.error(MM.api.messageOf(err, 'mediaman didn’t answer. Try again.'));
       }).then(F.reload).then(function () {
         drawn.state = null;
         drawn.ask = null;
         sync();
+        // The server takes the press for a folder it does not try to write to, so the read says.
+        if (taken && warns) window.UIFeedback.error('mediaman still can’t write to ' + path + '.');
+        else if (taken) window.UIFeedback.success('mediaman uses ' + path + ' now.');
         // Still warned: the button, drawn anew. Not: where the warning was.
         (warns ? ask.querySelector('[data-retry]') : ask).focus({ preventScroll: true });
       });

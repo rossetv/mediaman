@@ -90,6 +90,8 @@ def test_a_folder_that_takes_no_writing_or_is_away_is_said_in_the_list() -> None
         "warn": "mediaman can’t write to the films folder. Check its permissions."
     }
     assert got["nav"].startswith("Can’t write to /media/films")
+    assert got["readOnly"] == got["shut"]
+    assert got["readOnlyNav"] == got["nav"]
     assert got["away"] == {"bad": "/media/films isn’t connected"}
     assert got["awayNav"] == "/media/films isn’t connected"
 
@@ -125,11 +127,17 @@ def test_a_folder_chosen_again_is_called_back_only_once_the_answer_has_it_back()
     assert len(got["back"]["told"]) == 1 and "/media/films" in got["back"]["told"][0]
 
 
-def test_a_folder_that_takes_no_writing_is_said_as_soon_as_it_is_picked() -> None:
+def test_a_folder_that_takes_no_writing_is_called_used_only_once_the_read_has_it_so() -> None:
     got = _run("folderUnwritable")
 
-    assert "can’t write to this folder. Check its permissions" in got["inUse"]
-    assert got["posts"] == ["/api/engine/roots/4/connected"] and got["tried"] == ""
-    # Not saved yet, so there is nothing to try again with: picking it looks once more.
-    assert "can’t write to this folder" in got["picked"] and not got["button"]
-    assert got["other"] == ""
+    assert "can’t write to this folder. Check its permissions" in got["asked"]
+    assert got["beside"] == ""  # said once, at the top
+    assert got["still"] == {"errors": ["mediaman still can’t write to /media/films."], "told": 0}
+    assert got["tried"]["top"] == "" and len(got["tried"]["told"]) == 1
+
+
+def test_a_folder_with_titles_that_takes_no_writing_gets_one_line_and_no_button() -> None:
+    got = _run("folderUnwritable")["readOnly"]
+
+    assert "can’t write to this folder" in got["state"] and "still plays" in got["state"]
+    assert got["top"] == "" and not got["button"]

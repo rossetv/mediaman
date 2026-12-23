@@ -197,7 +197,7 @@
     var sub = document.querySelector('.setg-pg .stx-link[data-sec="files"] .stx-link__sub');
     if (!sub || !F.data) return;
     var lost = F.data.roots.filter(function (r) { return r.exists === false && r.libraries.length; })[0];
-    var shut = F.data.roots.filter(function (r) { return r.unmarked && r.libraries.length; })[0];
+    var shut = F.data.roots.filter(function (r) { return (r.asks || r.unwritable) && r.libraries.length; })[0];
     var away = F.data.roots.filter(function (r) { return r.away && r.libraries.length; })[0];
     var unset = !F.saved.libraries.length && F.plex && F.plex.libraries.length;
     sub.textContent = lost ? lost.path + ' can’t be found'

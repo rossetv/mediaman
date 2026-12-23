@@ -178,10 +178,14 @@ const scenarios = {
 
   /* What is said of a library whose folder takes no writing, or whose disk is away. */
   async folderShut() {
-    const root = { id: 4, kind: 'movie', path: '/media/films', exists: true, unmarked: true, deletable: 'no', free_bytes: null, libraries: ['1'] };
+    const root = { id: 4, kind: 'movie', path: '/media/films', exists: true, asks: true, unwritable: true, deletable: 'no', free_bytes: null, libraries: ['1'] };
     const p = await page('settings/files', { libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 7, root_folder_id: 4 }], roots: [root] });
     const out = { shut: p.F.libs.trouble('1'), nav: p.nav() };
-    Object.assign(p.F.data.roots[0], { unmarked: false, away: true });
+    Object.assign(p.F.data.roots[0], { asks: false });
+    out.readOnly = p.F.libs.trouble('1');
+    p.F.nav();
+    out.readOnlyNav = p.nav();
+    Object.assign(p.F.data.roots[0], { unwritable: false, away: true });
     out.away = p.F.libs.trouble('1');
     p.F.nav();
     out.awayNav = p.nav();
@@ -194,7 +198,7 @@ const scenarios = {
     let answers = 0;
     const films = () => ({ ok: true, profiles: [], mappings: [], client: null, found: [],
       libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 7, root_folder_id: 4, monitor_new: 'all' }],
-      roots: [{ id: 4, kind: 'movie', path: '/media/films', exists: true, away, unmarked: false, deletable: 'yes',
+      roots: [{ id: 4, kind: 'movie', path: '/media/films', exists: true, away, asks: false, unwritable: false, deletable: 'yes',
         free_bytes: 9e10, total_bytes: 1e11, libraries: ['1'], titles: 0 }] });
     const p = await page('settings/files', {}, {
       'GET /api/engine/quality-files': films,
@@ -234,31 +238,37 @@ const scenarios = {
     return out;
   },
 
-  // A folder that takes no writing: one in use, then one picked and not saved yet.
+  // A folder that takes no writing: one that can be tried again, then one that only says so.
   async folderUnwritable() {
-    const look = (where) => 'GET /api/engine/folder?path=' + encodeURIComponent(where);
-    let shut = true;
-    const root = () => ({ id: 4, kind: 'movie', path: '/media/films', exists: true, unmarked: shut, deletable: 'yes',
-      free_bytes: 9e10, total_bytes: 1e11, libraries: ['1'], titles: 0 });
+    let asks = true;
+    let unwritable = true;
+    let tries = 0;
+    const root = () => ({ id: 4, kind: 'movie', path: '/media/films', exists: true, away: false, asks, unwritable,
+      deletable: 'yes', free_bytes: 9e10, total_bytes: 1e11, libraries: ['1'], titles: 0 });
     const p = await page('settings/files', {}, {
       'GET /api/engine/quality-files': () => ({ ok: true, profiles: [], mappings: [], client: null, roots: [root()],
-        found: ['/media/new', '/media/open'], libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 7, root_folder_id: 4 }] }),
-      'POST /api/engine/roots/4/connected': () => { shut = false; return { ok: true }; },
-      [look('/media/new')]: { ok: true, found: true, unwritable: true },
-      [look('/media/open')]: { ok: true, found: true, unwritable: false },
+        found: [], libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 7, root_folder_id: 4 }] }),
+      // Taken both times; only the second finds it writable.
+      'POST /api/engine/roots/4/connected': () => {
+        tries += 1;
+        if (tries === 2) asks = unwritable = false;
+        return { ok: true };
+      },
     });
     const block = folderView(p);
     await p.go('settings/files/library-1');
     const top = () => (block().ask.querySelector('.setg-fold').classList.contains('is-shut') ? '' : block().ask.textContent);
-    const pick = (where) => p.press(p.top().querySelectorAll('[data-path]').find((r) => r.getAttribute('data-path') === where));
-    const inUse = top();
-    await p.press(block().ask.querySelector('[data-retry]'));
-    const out = { inUse, posts: p.calls.filter((c) => c[0] === 'POST').map((c) => c[1]), tried: top() };
-    await pick('/media/new');
-    out.picked = top();
-    out.button = !!block().ask.querySelector('[data-retry]');
-    await pick('/media/open');
-    out.other = top();
+    const state = () => p.top().querySelector('[data-state]').textContent;
+    const retry = () => p.press(block().ask.querySelector('[data-retry]'));
+    const out = { asked: top(), beside: state() };
+    await retry();
+    out.still = { errors: p.errors.splice(0), told: p.toasts.length };
+    await retry();
+    out.tried = { top: top(), told: p.toasts.map((t) => t.message) };
+    unwritable = true;
+    await p.F.reload();
+    await settle();
+    out.readOnly = { top: top(), state: state(), button: !!p.top().querySelector('[data-state]').querySelector('button') };
     return out;
   },
 
