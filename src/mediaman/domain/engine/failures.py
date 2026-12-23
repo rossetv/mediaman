@@ -122,9 +122,10 @@ class BadUploads(NamedTuple):
     shut: dict[int, str]
     #: Of its seasons those whose packs are, as ``_shut_packs``.
     packs: dict[int, str]
-    #: The size, when the entry was made, and whether a person turned it down, of each that came to
-    #: nothing or was turned down and was not another title's.
-    dropped: Mapping[tuple[str, ...], list[tuple[int, str, bool]]] = MappingProxyType({})
+    #: The size, and when the entry was made, of each that came to nothing and was not another title's.
+    dropped: Mapping[tuple[str, ...], list[tuple[int, str]]] = MappingProxyType({})
+    #: Those a person asked for another copy in place of.
+    refused: frozenset[tuple[str, ...]] = frozenset()
 
 
 def articles_missing(job: DownloadJob) -> bool:
@@ -522,9 +523,9 @@ def bad_uploads(conn: sqlite3.Connection, kind: str, title_id: int) -> BadUpload
     from mediaman.domain.engine.grab.grabber import GONE, SUSPECT
 
     # These say nothing of the post itself, which another may well have whole.
-    not_the_post = (GONE, SUSPECT, SKIPPED, SET_ASIDE)
+    not_the_post = (GONE, SUSPECT, SKIPPED, SET_ASIDE, state.REFUSED, state.TRIED_ANOTHER)
     broken: dict[tuple[str, ...], list[int]] = {}
-    dropped: dict[tuple[str, ...], list[tuple[int, str, bool]]] = {}
+    dropped: dict[tuple[str, ...], list[tuple[int, str]]] = {}
     for title, size, reason, made in conn.execute(
         "SELECT release_title, size_bytes, reason, created_at FROM engine_blocklist WHERE kind = ?"
         " AND title_id = ? AND size_bytes IS NOT NULL AND reason NOT LIKE ? AND reason NOT LIKE ?",
@@ -533,9 +534,7 @@ def bad_uploads(conn: sqlite3.Connection, kind: str, title_id: int) -> BadUpload
         if reason in PROVED_BAD:
             broken.setdefault(release_key(title), []).append(size)
         if reason not in not_the_post:
-            theirs = reason in (state.REFUSED, state.TRIED_ANOTHER)
-            entry = size, made, theirs
-            dropped.setdefault(release_key(title, with_year=True), []).append(entry)
+            dropped.setdefault(release_key(title, with_year=True), []).append((size, made))
     others: dict[tuple[str, ...], list[int]] = {}
     for title, size in conn.execute(
         "SELECT release_title, size_bytes FROM engine_blocklist WHERE kind = ? AND title_id = ?"
@@ -543,10 +542,21 @@ def bad_uploads(conn: sqlite3.Connection, kind: str, title_id: int) -> BadUpload
         (kind, title_id, *(f"{start}%" for start in _ANOTHERS)),
     ):
         others.setdefault(release_key(title, with_year=True), []).extend([size] if size else [])
+    refused = _refused(conn, kind, title_id)
     if kind == "movie":
-        return BadUploads(broken, others, {}, {}, dropped)
+        return BadUploads(broken, others, {}, {}, dropped, refused)
     shut, packs = _shut(conn, title_id), _shut_packs(conn, title_id)
-    return BadUploads(broken, others, shut, packs, dropped)
+    return BadUploads(broken, others, shut, packs, dropped, refused)
+
+
+def _refused(conn: sqlite3.Connection, kind: str, title_id: int) -> frozenset[tuple[str, ...]]:
+    """The releases a person asked for another copy in place of, however posted again."""
+    names = conn.execute(
+        "SELECT release_title FROM engine_blocklist WHERE kind = ? AND title_id = ?"
+        " AND reason IN (?, ?)",
+        (kind, title_id, state.REFUSED, state.TRIED_ANOTHER),
+    )
+    return frozenset(release_key(name, with_year=True) for (name,) in names)
 
 
 def _names_another(conn: sqlite3.Connection, series_id: int) -> Callable[[str], str | None]:
@@ -763,16 +773,19 @@ def is_blocked(
 def _is_repost(ctx: TitleContext, candidate: Candidate, bad: BadUploads) -> bool:
     """Whether *candidate* is one of *bad.dropped* under another name, "-xpost" and the like. One
     posted since is a new upload, which may well be whole. An older one is tried after
-    ``TRY_AGAIN``, as it may be the only copy left, unless a person turned the release down: its
-    own failure blocks it, so once at most."""
+    ``TRY_AGAIN``, as it may be the only copy left: its own failure blocks it, so once at most.
+    One of a release a person turned down is what they did not want, whenever posted."""
+    key = release_key(candidate.name, with_year=True)
+    if key in bad.refused:
+        return True
     if candidate.published_at is None:
         return False
     posted = datetime.fromisoformat(candidate.published_at)
     there = []
-    for size, made, theirs in bad.dropped.get(release_key(candidate.name, with_year=True), ()):
+    for size, made in bad.dropped.get(key, ()):
         at = datetime.fromisoformat(made)
         lapsed = ctx.read_at is not None and ctx.read_at - at >= TRY_AGAIN
-        if posted <= at and (theirs or not lapsed):
+        if posted <= at and not lapsed:
             there.append(size)
     return _is_near(candidate.size_bytes, there)
 
@@ -825,7 +838,14 @@ def why_blocked(conn: sqlite3.Connection, ctx: TitleContext, candidate: Candidat
             title_id=ctx.unit.title_id,
         )
     )
-    if name_key(candidate.name) in ctx.refused or said & {state.REFUSED, state.TRIED_ANOTHER}:
+    theirs = _refused(conn, ctx.unit.kind, ctx.unit.title_id)
+    if (
+        name_key(candidate.name) in ctx.refused
+        or said & {state.REFUSED, state.TRIED_ANOTHER}
+        or (
+            candidate.parsed.release_group and release_key(candidate.name, with_year=True) in theirs
+        )
+    ):
         return "a person asked for another copy in its place"
     if said & {GONE, SUSPECT}:
         return "the indexer no longer had it"

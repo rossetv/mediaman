@@ -1113,3 +1113,21 @@ def test_the_only_copy_left_posted_again_before_the_failure_arrives_after_a_week
 
 def test_a_repost_of_what_a_person_turned_down_stays_refused(home):
     assert _refused_twin(home, state.REFUSED, 0, judged_after_days=30)
+
+
+@pytest.mark.parametrize("posted_after_days", [0, 2])
+def test_what_a_person_had_replaced_stays_refused_however_and_whenever_posted_again(
+    home, posted_after_days
+):
+    name = "Example.Show.S01E01.1080p.WEB-DL.x264-ALPHA"
+    home.indexer(post(f"{name}-xpost", gb=2, hours=-24 * posted_after_days + 1))
+    show = home.show()
+    state.refuse_file(home.conn, "tv", show, name, NOW.isoformat())
+    home.now = NOW + timedelta(days=30)
+    ctx = load_context(home.conn, Unit("tv", show, 1), home.now)
+    [item] = home.indexers[0].search()
+    candidate = build_candidate(item, ctx, indexer_priority=1)
+
+    bad = failures.bad_uploads(home.conn, "tv", show)
+    assert failures.is_blocked(home.conn, ctx, candidate, bad)
+    assert "a person asked" in failures.why_blocked(home.conn, ctx, candidate)
