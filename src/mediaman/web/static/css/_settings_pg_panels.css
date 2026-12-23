@@ -242,12 +242,13 @@
   width: 34px; height: 34px; border-radius: 9px;
   display: grid; place-items: center; flex-shrink: 0;
 }
-/* The name and what it is for keep the room; the answer and the chevron stay on the row's right. */
-.setg-pg .intg-card-hd .hd-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; }
-.setg-pg .intg-card-hd .h-info { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+/* The name and what it is for keep the room; the answer and the chevron stay on the row's right,
+   and go under the words where large text leaves them too little. */
+.setg-pg .intg-card-hd .hd-main { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.setg-pg .intg-card-hd .h-info { flex: 1 1 6em; min-width: 0; display: flex; flex-direction: column; gap: 2px; overflow-wrap: anywhere; }
 .setg-pg .intg-card-hd .h-info h3 { font-size: calc(15rem / 17); font-weight: 400; letter-spacing: -.01em; font-family: var(--font-text); }
 .setg-pg .intg-card-hd .h-info .sub { font-size: calc(12.5rem / 17); color: var(--t3); }
-.setg-pg .intg-card-hd .hd-actions { flex: none; display: flex; gap: 10px; align-items: center; max-width: 48%; }
+.setg-pg .intg-card-hd .hd-actions { flex: none; display: flex; gap: 10px; align-items: center; max-width: 100%; margin-left: auto; }
 .setg-pg .intg-card-hd .hd-btns { display: flex; gap: 10px; align-items: center; margin-left: auto; }
 /* The answer: a dot alone while all is well, and a pill with the dot and its word for a problem. */
 .setg-pg .intg-card-hd .conn {
@@ -594,6 +595,8 @@
 /* Red is all that marks a note as an error; forced colours drop it, so a bar stands in. */
 .setg-pg .fld-sub.is-err { color: var(--danger-text); }
 .setg-pg #newsletter-base-note > .fld-sub { margin-top: 8px; }
+.setg-pg .inline-form-actions .nl-last { margin: 0; }
+.setg-pg .nl-last:empty { display: none; }
 /* Try again, after a list or the libraries could not load: a word in the note's line. */
 .setg-pg .setg-retry {
   position: relative; padding: 0; margin-left: 2px;

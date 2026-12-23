@@ -257,15 +257,28 @@ def test_a_newsletter_sent_in_the_background_is_followed_and_its_outcome_told_in
     for case in ("shapeless", "lost"):
         assert out[case]["said"]["ok"] == [] and len(out[case]["said"]["err"]) == 1, case
     # a send that was accepted and then lost track of is never put as one to try again
-    assert "History" in out["lost"]["said"]["err"][0]
-    # and it says when the send began, to find it in History by
-    assert re.search(r"A send started at \d{1,2}[:.]\d{2}", out["lost"]["said"]["err"][0])
+    for case in ("lost", "halfSent", "unanswered"):
+        words = out[case]["said"]["err"][0]
+        assert re.fullmatch(r"This started at \d\d:\d\d and may already have gone out\.", words), (
+            case
+        )
     # a send the server named is followed by its name, so a newer send's outcome is not taken
     assert out["named"]["urls"] == ["/api/newsletter/send/status?send_id=a%20b"] * 2
     assert out["sent"]["urls"] == ["/api/newsletter/send/status"] * 2
     for case, seen in out.items():
         assert seen["disabled"] is False, case
         assert "undefined" not in seen["shown"], case
+
+
+def test_the_line_beside_the_send_button_says_when_the_last_one_went_and_to_how_many() -> None:
+    out = _run("newsletterFollows")
+    latest = r"Last sent today at \d\d:\d\d to 2 people\."
+    assert out["line"]["before"] == "Last sent 6\u00a0Mar 2020 to 1 person."
+    assert re.fullmatch(latest, out["line"]["after"])
+    assert out["sent"]["before"] == out["sent"]["after"] == ""  # never sent
+    # after losing track, it is read again, also when mediaman does not answer at once
+    for case in ("halfSent", "unanswered"):
+        assert re.fullmatch(latest, out[case]["after"]), case
 
 
 def test_panels_say_whether_they_are_open_and_give_the_focus_back() -> None:
@@ -565,7 +578,7 @@ def test_library_count_never_says_more_are_selected_than_plex_has() -> None:
     assert _run("libraryCount") == {
         "unreachable": "3 selected",
         "none": "3 selected",
-        "oneGone": "2 of 3 selected",
+        "oneGone": "3 of 4 selected",
     }
 
 
@@ -1634,7 +1647,8 @@ def test_plex_libraries_show_once_a_save_sets_plex_up_and_a_failed_load_can_be_t
     assert out["plexSaved"] == {"asked": 2, "pills": ["1", "2"], "rows": True}
     assert out["failed"]["asked"] == 3 and out["failed"]["retry"] is True
     assert "reload" not in out["failed"]["note"]
-    assert out["retried"] == {"asked": 4, "pills": ["3"]}
+    # the library still ticked and not on this server stays, to be unticked
+    assert out["retried"] == {"asked": 4, "pills": ["3", "1"]}
     # only the read made as the page opens takes one already on its way
     assert out["tookARecentRead"] == [True, False, False, False]
 
@@ -1829,3 +1843,13 @@ def test_a_user_row_shows_the_address_and_which_emails_they_get() -> None:
         ["d@x.example", ["Emails off"], "Change email"],
         ["No email", [], "Add email"],
     ]
+
+
+def test_a_ticked_library_plex_no_longer_lists_can_be_unticked() -> None:
+    assert _run("goneLibrary") == {
+        "down": [],
+        "kept": ["1", "9"],
+        "up": [["Films", "true"], ["No longer in Plex", "true"]],
+        "unticked": [["Films", "true"], ["No longer in Plex", "false"]],
+        "sent": ["1"],
+    }

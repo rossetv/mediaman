@@ -55,10 +55,12 @@ from .sent import (
     Sent,
     put_back_mailed_picks,
     read_invited,
+    read_last,
     read_mailed_picks,
     read_sent,
     this_week,
     write_invited,
+    write_last,
     write_mailed_picks,
     write_sent,
 )
@@ -237,9 +239,12 @@ def send_newsletter(
     )
     before = read_sent(conn)
     had_it = set(week.to)
+    last_before = read_last(conn)
+    this_send: set[str] = set()
 
     def write_down(email: str, invited: bool, drawn: int) -> None:
         with conn:
+            write_last(conn, (now, len(this_send | {email})))
             if invited:
                 write_invited(conn, email, True)
             if mark_notified:
@@ -248,10 +253,13 @@ def send_newsletter(
                 picked = [(p["media_type"], p["tmdb_id"]) for p in own_picks.get(email, [])[:drawn]]
                 write_mailed_picks(conn, {email: [(t, i) for t, i in picked if i]})
         had_it.add(email)
+        this_send.add(email)
 
     def take_back(email: str, invited: bool) -> None:
         had_it.discard(email)
+        this_send.discard(email)
         with conn:
+            write_last(conn, (now, len(this_send)) if this_send else last_before)
             if invited:
                 write_invited(conn, email, False)
             if mark_notified:

@@ -605,6 +605,7 @@ def _library_json(library: Library, found: Found) -> dict[str, Any]:
         if fact.folder is None
         else incoming_dest(fact.folder, library.category, found.mappings),
         "state": state,
+        "full": library.full,
     }
 
 

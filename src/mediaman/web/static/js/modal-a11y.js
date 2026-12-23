@@ -181,7 +181,9 @@
         return el === active || focusables.indexOf(el) !== -1;
       });
     }
-    var stops = stopsIn(modal).concat(stopsIn(bar));
+    // A message's buttons stand outside every modal: Tab goes on to them.
+    var said = Array.prototype.filter.call(document.querySelectorAll('#ui-toast-host .ui-toast:not(.is-leaving) button'), isVisible);
+    var stops = stopsIn(modal).concat(stopsIn(bar), said);
     if (!stops.length) { focusFirst(modal); return; }
     var at = stops.indexOf(active);
     if (e.shiftKey) at = at <= 0 ? stops.length - 1 : at - 1;

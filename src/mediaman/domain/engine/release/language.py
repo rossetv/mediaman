@@ -100,6 +100,13 @@ _DUB_WORDS = frozenset({"dub", "dubbed", "dubbing", "dabing", "lektor"})
 _CODE_BY_TOKEN |= {s + word: code for s, code in _SHORT_CODES.items() for word in _DUB_WORDS}
 # Nationalities that group names, and titles after "the" or "a", hold more often than a dub tag.
 _TITLE_NATIONALITIES = frozenset({"brazilian", "catalan", "georgian", "irish", "persian"})
+# An anime-style name begins with its group in brackets: "[Group] Title". A web address there,
+# or "[x]-[y]-", is what a repost puts before any name.
+_ANIME_STYLE = re.compile(r"(?!\[[^\[\]]*\w\.[a-z]{2})\[[^\[\]]+\][ _]*[^ _.\d-]", re.I)
+# An anime file's checksum, or its episode's number in brackets: no repost adds either.
+_ANIME_MARK = re.compile(r"\[(?:[0-9A-F]{8}|\d{2}(?:v\d)?)\]", re.I)
+# Tags that only ever mean a dubbed voice track, so they say what is heard wherever they stand.
+_VOICE_TAGS = frozenset({"truefrench", "vf", "vff", "vfq", "vfi", "vf2"})
 # What may follow the release group at the end of a name.
 _AFTER_GROUP = re.compile(
     r"(?:[ ._]*\[[^\[\]]*\])*(?:\.(?:mkv|mp4|m4v|avi|ts|m2ts|nzb|torrent))?", re.I
@@ -119,6 +126,8 @@ _LIST_WORDS = frozenset(
         "slk", "ron",
     }
 )  # fmt: skip
+# Say that there are subtitles, not which: a language before one of these is heard.
+_MANY_SUBTITLES = frozenset({"multisub", "multisubs"})
 # These say what is heard, wherever they stand.
 _AUDIO_TAGS = frozenset({"dualaudio", "multiaudio"})
 # Tags that are subtitles on their own, whatever the surrounding tokens.
@@ -273,8 +282,14 @@ def _is_title_word(tokens: list[str], i: int, title: tuple[int, int]) -> bool:
     return tokens[i - 1] == "the" or (tokens[i - 1] == "a" and tokens[i] in _TITLE_NATIONALITIES)
 
 
-def _listed_as_subtitles(tokens: list[str], tags: list[str | None]) -> set[int]:
-    """The tokens of the language lists that follow a word for subtitles, or lead up to one."""
+def _listed_as_subtitles(
+    tokens: list[str], tags: list[str | None], bracketed: list[bool]
+) -> set[int]:
+    """The tokens of the language lists that follow a word for subtitles, or lead up to one.
+
+    After a word for many subtitles a list is in brackets or names several: "MULTiSUBS.FRENCH"
+    says what is heard.
+    """
 
     def of_the_list(i: int) -> bool:
         return 0 <= i < len(tokens) and (tags[i] is not None or tokens[i] in _LIST_WORDS)
@@ -283,15 +298,19 @@ def _listed_as_subtitles(tokens: list[str], tags: list[str | None]) -> set[int]:
     for k, token in enumerate(tokens):
         if token not in _SUBTITLE_WORDS:
             continue
+        many = token in _MANY_SUBTITLES
         j = k + 1
+        after: list[int] = []
         # A language with "dub" behind it, and nothing after that, is heard ("Multi-Subs ENG DUB").
         while of_the_list(j) and not (
             tokens[j + 1 : j + 2] and tokens[j + 1] in _DUB_WORDS and not any(tags[j + 2 : j + 3])
         ):
-            listed.add(j)
+            after.append(j)
             j += 1
+        if not many or len(after) > 1 or (after and bracketed[after[0]]):
+            listed.update(after)
         # With a language behind it the word opens a list: "ITA.SPA.Sub.Ita.Eng" keeps ITA.SPA.
-        if k + 1 < len(tokens) and tags[k + 1] is not None:
+        if many or (k + 1 < len(tokens) and tags[k + 1] is not None):
             continue
         j = k - 1
         while of_the_list(j):
@@ -300,11 +319,39 @@ def _listed_as_subtitles(tokens: list[str], tags: list[str | None]) -> set[int]:
     return listed
 
 
-def parse_languages(name: str, title_end: int = 0) -> list[str]:
+def _bare_dub(
+    tokens: list[str], after_hyphen: list[bool], title: tuple[int, int], bracketed: list[bool]
+) -> bool:
+    """Whether "Dub" or "Dubbed" is a tag: not the group, nor a word of an episode's title."""
+    if {"nl", "nordic"}.intersection(tokens):
+        return False  # these name the dub's language
+    for i, token in enumerate(tokens):
+        if token not in ("dub", "dubbed") or (after_hyphen[i] and i == len(tokens) - 1):
+            continue
+        beside = [
+            j for j in (i - 1, i + 1) if title[0] <= i < title[1] and title[0] <= j < title[1]
+        ]
+        if bracketed[i] or not any(reads_as_title_word(tokens[j]) for j in beside):
+            return True
+    return False
+
+
+def _reads_as_anime(name: str, anime: bool | None) -> bool:
+    """Whether a lone tag of *name* is read as an anime's. *anime* is what the show is known to
+    be, or None, and then only the name's own marks can tell."""
+    if not _ANIME_STYLE.match(name) or anime is False:
+        return False
+    return bool(anime or _ANIME_MARK.search(name) or _LOOSE_MARKER.search(name))
+
+
+def parse_languages(
+    name: str, title_end: int = 0, *, bare_dub: bool = True, anime: bool | None = None
+) -> list[str]:
     """The audio languages a release name tags, in the order named, without repeats.
 
     ``["unknown"]`` when it tags none. A multi-audio or dual-audio tag adds ``"multi"``.
     A language written as a subtitle (``ENG.SUBS``, ``Sub.French``, ``VOSTFR``) is not audio.
+    "Dub" or "Dubbed" with no language named is English, unless *bare_dub* is false.
     A lone German tag with ``DL`` adds ``"unknown"``: the original audio is on the release too.
     Between an episode marker (``S02E05``, ``2x05``, a date, ``- 05``) and the first technical
     tag a language word after "the", or a nationality such as "Irish" after "a", is title text,
@@ -329,19 +376,28 @@ def parse_languages(name: str, title_end: int = 0) -> list[str]:
         i
         for i, t in enumerate(raw)
         if (t != _DUAL or _is_dual_tag(raw, i) or _is_bare_dual(text, matches, i))
-        and not (t == "multi" and raw[i + 1 : i + 2] and raw[i + 1] in _SUBTITLE_WORDS)
+        and not (
+            t in ("multi", "multiple") and raw[i + 1 : i + 2] and raw[i + 1] in _SUBTITLE_WORDS
+        )
     ]
     # A bare "DUAL" says two languages; only "Dual Audio" is read as saying which.
     tokens = [
         raw[i] if raw[i] != _DUAL else "dualaudio" if _is_dual_tag(raw, i) else "multi"
         for i in keep
     ]
+    # "Multi-Subs" and "Multiple Subtitle" say the same as "MultiSubs".
+    tokens = [
+        "multisubs" if t in _SUBTITLE_WORDS and i and raw[i - 1] in ("multi", "multiple") else t
+        for i, t in zip(keep, tokens, strict=True)
+    ]
     # A token written after a hyphen is the release group, not a word of an episode title.
     after_hyphen = [matches[i].start() > 0 and text[matches[i].start() - 1] == "-" for i in keep]
     sxe_title, any_title = _episode_title_spans(tokens, [matches[i].start() for i in keep], text)
     written = [matches[i].group() for i in keep]
     tags = [_tag(tokens, written, i) for i in range(len(tokens))]
-    listed = _listed_as_subtitles(tokens, tags)
+    opened = [text[: matches[i].start()] for i in keep]
+    bracketed = [sum(map(p.count, "[(")) > sum(map(p.count, "])")) for p in opened]
+    listed = _listed_as_subtitles(tokens, tags, bracketed)
     found: list[str] = []
     i = 0
     while i < len(tokens):
@@ -385,4 +441,24 @@ def parse_languages(name: str, title_end: int = 0) -> list[str]:
     # "Dual Audio" that names neither language is the original one and an English dub.
     if found == [MULTI] and "dualaudio" in tokens:
         found.append("en")
+    if bare_dub and not found and _bare_dub(tokens, after_hyphen, any_title, bracketed):
+        found = ["en"]
+    # "[Group] Show [ENG]" most often says what its subtitles are in. A language written the
+    # dotted way outside brackets is the sound's all the same.
+    dotted = any(
+        tags[j]
+        and not bracketed[j]
+        and "." in (text[matches[i].start() - 1 : matches[i].start()], text[matches[i].end() :][:1])
+        for j, i in enumerate(keep)
+    )
+    if (
+        _reads_as_anime(name, anime)
+        and not dotted
+        and "ja" not in tags
+        and not {MULTI, UNKNOWN}.intersection(found)
+        and not any(
+            "dub" in t or "audio" in t or t in _DUB_WORDS or t in _VOICE_TAGS for t in tokens
+        )
+    ):
+        return [UNKNOWN]
     return found or [UNKNOWN]

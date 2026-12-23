@@ -30,12 +30,17 @@ function load(files, extra) {
     addEventListener: () => {},
     innerHeight: 800, scrollY: 0,
     UIFeedback: {
-      toast: (m, o) => say(o && o.variant === 'error' ? 'error' : 'toast')(m),
+      // A toast that stays is asked where it lies: here, clear of every button.
+      toast: (m, o) => {
+        say(o && o.variant === 'error' ? 'error' : 'toast')(m);
+        return { getBoundingClientRect: () => ({ top: 700, bottom: 830, left: 0, right: 390 }) };
+      },
       success: say('success'), error: say('error'),
     },
     MM: {
       api: { poll: (fn) => fn, post: (u) => (p.post ? p.post(u) : Promise.resolve({})), get: () => Promise.resolve({}), messageOf: (e, w) => w },
       dom: { placed() {}, moving: () => () => {}, focusStillIn: () => false },
+      you: { shown: () => true },
       settings: {
         rows: { open: (b) => p.folds.push(['open', b.id]), close: (b) => p.folds.push(['close', b.id]) },
         savebar: { isEdited: (el) => !!(extra && extra.edited && extra.edited.includes(el.id)) },

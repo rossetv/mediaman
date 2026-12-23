@@ -3,7 +3,8 @@ the most wanted episodes.
 
 Adapted from Sonarr (https://github.com/Sonarr/Sonarr) and Radarr (https://github.com/Radarr/Radarr),
 DecisionEngine/DownloadDecisionComparer.cs, Copyright (c) Team Sonarr and Team Radarr, GPL-3.0.
-Order, first difference wins: language (the one asked for, then the original), a copy to take
+Order, first difference wins: language (the one asked for, then the original; where that is
+not known, a release that names another one last), a copy to take
 only where there is no other (``specs.awkward``), quality, revision, which languages a tie holds,
 Dolby Vision (after the rest where nothing else shows it too), episode count (a season pack
 outranks any other release, then a standard show prefers fewer episodes and an anime more), lowest
@@ -171,7 +172,7 @@ def _doubt(c: Candidate, ctx: TitleContext) -> tuple[int, bool]:
     return -1 if chosen(c, ctx) else _DOUBT.get(c.whose.says, tagged), unsure(c, ctx)
 
 
-def _picture(c: Candidate, ctx: TitleContext) -> int:
+def picture(c: Candidate, ctx: TitleContext) -> int:
     """1 for Dolby Vision with a picture behind it, -1 for it alone, which a screen without it
     shows in wrong colours, 0 for the rest."""
     if not (c.dolby_vision and ctx.merged.dolby_vision_allowed):
@@ -197,11 +198,12 @@ def _key(
         doubt,
         # The language comes before the picture: a dub is not watched however sharp it is.
         ctx.merged.sound(languages, ctx.original_language),
+        ctx.merged.is_third(languages, ctx.original_language),
         bool(awkward(c, ctx)),
         -(quality if quality is not None else -1),
         -c.revision.real,
         -c.revision.version,
-        -_picture(c, ctx),
+        -picture(c, ctx),
         *ctx.merged.language_tie(languages, ctx.original_language),
         by_id,
         not c.season_pack,

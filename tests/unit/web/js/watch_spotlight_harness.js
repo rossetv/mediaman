@@ -387,6 +387,12 @@ const scenarios = {
   // The first picture is asked for alone; once it has come the strip's small pictures follow,
   // and each other pick's own as it is next or chosen. A title's preview is asked for as its
   // pick is about to be shown.
+  // Each strip picture stands in a box that has its title's tint, with or without a picture.
+  async thumbs() {
+    const p = load({ items: [pick(1), pick(2, { poster_url: '', backdrop_url: '' })] });
+    return p.box.querySelectorAll('.rec-spot__thumb').map((t) => [t.hasAttribute('data-tint'), t.hasAttribute('data-noart')]);
+  },
+
   async pictures() {
     const p = load({ items: [pick(1), pick(2), pick(3), pick(4)] });
     const srcs = () => p.box.querySelectorAll('.rec-spot__bg').map((i) => i.getAttribute('src'));

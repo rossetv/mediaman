@@ -184,7 +184,7 @@
 
   var PROBLEMS = {
     not_started: function () {
-      return alone('Downloading didn’t start', 'Restart mediaman; its log says why.', { to: null });
+      return alone('Downloading didn’t start', 'Restart mediaman where it’s installed. It tries to start downloading again as it comes up.', { to: null });
     },
 
     no_nzbget: function () {
@@ -210,7 +210,7 @@
     },
     no_tmdb: function () {
       return alone('New titles can’t be asked for yet',
-        'mediaman needs a TMDB key to look titles up. What you already wanted still downloads.',
+        'mediaman needs a TMDB key to look titles up. Anything already asked for still downloads.',
         { acts: [go('settings/integrations', 'Open Integrations')], to: 'settings/integrations' });
     },
 
@@ -638,6 +638,7 @@
     var where = (library.folder || '') + (library.more ? ' and ' + library.more + ' more' : '');
     if (state === 'no_folder') return ['off', 'No folder chosen yet'];
     if (state === 'with_tv') return ['off', 'Goes with TV'];
+    if (library.full && ['ok', 'slow', 'unknown'].indexOf(state) !== -1) return ['bad', 'The disk is full'];
     if (state === 'unknown') return ['', where];
     if (state === 'ok') return ['ok', where];
     if (state === 'slow') return ['care', 'Copied from another disk, which is slower'];
