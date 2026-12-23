@@ -886,6 +886,20 @@ const scenarios = {
     return Object.assign(before, { title: asked[0].title, said: asked[0].body, confirm: asked[0].confirmLabel, toast: p.toasts.map((t) => t.message) });
   },
 
+  /* Files that are filed under another number where they go, said before Move is pressed. */
+  async mixedGoesIn() {
+    const q = aQuestion();
+    q.seasons[0].goes_in_as = [{ which: '10', as: 'episode 4' }, { which: '11 and 12', as: 'episodes 1 and 2 of Season 2' }];
+    const p = await mixedPage(() => ({ shows: [q, aQuestion({ series_id: 32, file_id: 813 })] }), {});
+    const [renumbered, plain] = p.top().querySelectorAll('[data-mix]');
+    const read = (card) => ({
+      move: card.querySelector('.stxl-ans').textContent,
+      line: card.querySelector('[data-open="s1"]').textContent,
+      season: card.querySelector('.stxl-season').textContent,
+    });
+    return { renumbered: read(renumbered), plain: read(plain) };
+  },
+
   async mixedMoved() {
     const lacks = { episodes: 22, which: 'Season 1: 10–12; Season 2: 1–19', not_wanted: 22, bytes: 16.5e9 };
     const left = ['Season 2: 4', 'Season 2: 9'].map((which) => ({ which, reason: 'no_episode', text: 'The other show has no such episode.' }));

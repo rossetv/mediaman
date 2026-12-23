@@ -92,6 +92,9 @@
     }).join('') + '</ul>';
   }
 
+  /* The files of *season* that are filed under another number where a move takes them. */
+  function renumbered(season) { return season.goes_in_as || []; }
+
   function seasonLine(q, season) {
     var of = groups(q, season);
     var say = short(q);
@@ -108,7 +111,7 @@
         return g[2] + ' ' + words;
       }).join(', ');
     }
-    return season.name + ' · ' + rest;
+    return season.name + ' · ' + rest + (renumbered(season).length ? ', some get new numbers' : '');
   }
 
   function episodes(which) { return (/[–,]| and /.test(which) ? 'Episodes ' : 'Episode ') + which; }
@@ -118,7 +121,11 @@
       return '<dt>' + F.esc(capital(inSeason(q, g))) + '</dt><dd>' + F.esc(g[3] ? episodes(g[3]) : files(g[2])) + '</dd>';
     }).join('');
     var why = season.why.map(function (w) { return '<p>' + F.esc(w.text) + '</p>'; }).join('');
-    return '<li>' + foldOf(card, 's' + season.season, seasonLine(q, season), '<div class="stxl-season"><dl>' + rows + '</dl>' + why + '</div>', open) + '</li>';
+    var goes = renumbered(season).map(function (file) {
+      var which = episodes(file.which);
+      return '<p>' + F.esc(which + (which.indexOf('Episodes ') === 0 ? ' go' : ' goes') + ' in as ' + file.as) + '</p>';
+    }).join('');
+    return '<li>' + foldOf(card, 's' + season.season, seasonLine(q, season), '<div class="stxl-season"><dl>' + rows + '</dl>' + goes + why + '</div>', open) + '</li>';
   }
 
   function seasonsHtml(card, q, open) {
@@ -159,6 +166,7 @@
     var lines = [
       files(n) + about(move.bytes) + '. Nothing is downloaded or deleted.',
       'You can move them back until you close the move.',
+      q.seasons.some(function (s) { return renumbered(s).length; }) ? 'Some are filed there under another episode number: the seasons below say which.' : '',
       move.adds_show ? q.other + ' is added to your library. None of its other episodes is downloaded.' : '',
       !move.copies ? '' : (move.copies === n ? one(n, 'It goes', 'They go') : move.copies + ' of them go') + ' to another disk: ' +
         one(move.copies, 'it is copied and checked before it leaves', 'each is copied and checked before it leaves') + ' the first one.'

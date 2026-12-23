@@ -460,3 +460,14 @@ def test_a_moved_video_whose_subtitles_wait_is_not_said_to_be_unmoved() -> None:
         ["Moved, not yet complete", "Season 7: 1"],
         ["Can’t be moved yet", "Season 2: 7"],
     ]
+
+
+def test_an_episode_that_goes_in_under_another_number_is_said_before_the_move() -> None:
+    got = _run("mixedGoesIn")
+
+    new, same = got["renumbered"], got["plain"]
+    assert "another episode number" in new["move"] and "new numbers" in new["line"]
+    assert "Episode 10 goes in as episode 4" in new["season"]
+    assert "Episodes 11 and 12 go in as episodes 1 and 2 of Season 2" in new["season"]
+    for said in same.values():
+        assert "number" not in said and "goes in" not in said
