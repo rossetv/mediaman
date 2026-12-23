@@ -8,24 +8,32 @@ wider than the rules (libraries, what was since removed), never narrower.
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Collection
+from collections import defaultdict
+from collections.abc import Collection, Hashable
 
 from mediaman.domain.library.scanner.repository.rekeyed import (
-    ids_match,
+    Ids,
     is_kept_under_another_key,
     title_files,
     title_ids,
 )
 from mediaman.shared.time import now_iso
 
+_Key = tuple[Hashable, ...]
+_ANY_SHOW = "any show"
 
-def kept_under_another_key(conn: sqlite3.Connection, media_ids: Collection[str]) -> set[str]:
-    """Those of *media_ids* that ``is_kept_under_another_key`` says yes to."""
-    reached = _a_keep_could_reach(conn)
+
+def kept_under_another_key(
+    conn: sqlite3.Connection, media_ids: Collection[str], could_reach: set[str] | None = None
+) -> set[str]:
+    """Those of *media_ids* that ``is_kept_under_another_key`` says yes to. *could_reach* is
+    ``a_keep_could_reach`` where it was read already."""
+    reached = a_keep_could_reach(conn) if could_reach is None else could_reach
     return {i for i in media_ids if i in reached and is_kept_under_another_key(conn, i)}
 
 
-def _a_keep_could_reach(conn: sqlite3.Connection) -> set[str]:
+def a_keep_could_reach(conn: sqlite3.Connection) -> set[str]:
+    """The ids of the titles a live keep could make ``is_kept_under_another_key`` say yes to."""
     now = now_iso()
     kept = {
         r[0]
@@ -49,37 +57,48 @@ def _a_keep_could_reach(conn: sqlite3.Connection) -> set[str]:
         "SELECT id, file_path, season_number, show_rating_key, tmdb_id, tvdb_id, last_tmdb_id,"
         " last_tvdb_id, tracked_files, episode_keys FROM media_items"
     ).fetchall()
-    files = {r["id"]: title_files(r) for r in rows}
-    ids = {r["id"]: title_ids(r) for r in rows}
-    of_kept_shows = [r for r in rows if r["show_rating_key"] in kept_shows]
+    # Each title under all it can be found by, so that a keep is looked up, not compared.
+    found_by: defaultdict[_Key, list[str]] = defaultdict(list)
+    shows: defaultdict[str, list[str]] = defaultdict(list)
+    show_of: dict[str, str] = {}
+    for r in rows:
+        scopes: list[object] = [("season", r["season_number"])]
+        if show := r["show_rating_key"]:
+            shows[show].append(r["id"])
+            show_of[r["id"]] = show
+            scopes += [_ANY_SHOW, ("show season", r["season_number"])]
+        tvdb_id, tmdb_id = title_ids(r)
+        marks: list[_Key] = [("file", f) for f in title_files(r)]
+        if r["file_path"]:
+            marks.append(("path", r["file_path"]))
+        if tvdb_id is not None:
+            marks.append(("tvdb", tvdb_id))
+        if tmdb_id is not None:
+            marks.append(("tmdb", tmdb_id))
+            if tvdb_id is None:
+                marks.append(("tmdb alone", tmdb_id))
+        for scope in scopes:
+            for mark in marks:
+                found_by[scope, mark].append(r["id"])
 
-    def same_file_or_ids(a: sqlite3.Row, b: sqlite3.Row) -> bool:
-        return bool(files[a["id"]] & files[b["id"]]) or ids_match(ids[a["id"]], ids[b["id"]])
-
-    def same_path(a: sqlite3.Row, b: sqlite3.Row) -> bool:
-        return bool(a["file_path"]) and a["file_path"] == b["file_path"]
-
-    reached: set[str] = set()
-    # A kept film or season: its path, its file or its ids, in the same season.
-    for keep in (r for r in rows if r["id"] in kept):
-        reached.update(
-            r["id"]
-            for r in rows
-            if r["season_number"] == keep["season_number"]
-            and (same_path(r, keep) or same_file_or_ids(r, keep))
-        )
-    # A kept show: another key of one of its seasons, or of its show.
-    for season in of_kept_shows:
-        for r in rows:
-            same_season = r["season_number"] == season["season_number"]
-            if same_season and same_path(r, season):
-                reached.add(r["id"])
-                show = r["show_rating_key"]
-                reached.update(o["id"] for o in rows if show and o["show_rating_key"] == show)
-            if same_season and same_file_or_ids(r, season):
-                reached.add(r["id"])
-            if r["show_rating_key"] and ids_match(ids[r["id"]], ids[season["id"]]):
-                reached.add(r["id"])
+    sought: set[_Key] = set()
+    paths_of_kept_shows: set[_Key] = set()
+    for r in rows:
+        in_kept_show = r["show_rating_key"] in kept_shows
+        if r["id"] not in kept and not in_kept_show:
+            continue
+        season = ("season", r["season_number"])
+        ids = _sought_by_ids(title_ids(r))
+        marks = [("file", f) for f in title_files(r)] + ids
+        path = [("path", r["file_path"])] if r["file_path"] else []
+        # A kept film or season: its path, its file or its ids, in the same season.
+        if r["id"] in kept:
+            sought.update((season, mark) for mark in marks + path)
+        # A kept show: another key of one of its seasons, or of its show.
+        if in_kept_show:
+            sought.update((season, mark) for mark in marks)
+            sought.update((_ANY_SHOW, mark) for mark in ids)
+            paths_of_kept_shows.update((season, mark) for mark in path)
     # A kept show that had a season Plex no longer lists under its key.
     for gone in conn.execute(
         "SELECT show_rating_key, season_number, tmdb_id, tvdb_id FROM pruned_show_seasons"
@@ -87,11 +106,25 @@ def _a_keep_could_reach(conn: sqlite3.Connection) -> set[str]:
         if gone["show_rating_key"] not in kept_shows:
             continue
         had = title_ids({**dict(gone), "last_tmdb_id": None, "last_tvdb_id": None})
-        reached.update(
-            r["id"]
-            for r in rows
-            if r["show_rating_key"]
-            and r["season_number"] == gone["season_number"]
-            and ids_match(ids[r["id"]], had)
-        )
+        scope = ("show season", gone["season_number"])
+        sought.update((scope, mark) for mark in _sought_by_ids(had))
+
+    reached: set[str] = set()
+    for key in sought:
+        reached.update(found_by.get(key, ()))
+    # One at a kept show's season's path brings the rest of its show.
+    beside = {i for key in paths_of_kept_shows for i in found_by.get(key, ())}
+    reached |= beside
+    for show in {show_of[i] for i in beside if i in show_of}:
+        reached.update(shows[show])
     return reached
+
+
+def _sought_by_ids(ids: Ids) -> list[_Key]:
+    """What the titles ``ids_match`` says yes to are found by."""
+    tvdb_id, tmdb_id = ids
+    marks: list[_Key] = [] if tvdb_id is None else [("tvdb", tvdb_id)]
+    if tmdb_id is not None:
+        # Beside a TVDB id, the TMDB id counts only for a title that has none.
+        marks.append(("tmdb" if tvdb_id is None else "tmdb alone", tmdb_id))
+    return marks

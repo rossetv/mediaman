@@ -38,7 +38,7 @@ from mediaman.domain.eviction.disks import (
     library_disks,
     linked_titles,
 )
-from mediaman.domain.eviction.kept import kept_under_another_key
+from mediaman.domain.eviction.kept import a_keep_could_reach, kept_under_another_key
 from mediaman.domain.eviction.playing import PlayingNow
 from mediaman.domain.library.scanner.repository._protection import (
     fetch_kept_show_keys,
@@ -412,6 +412,7 @@ def line_for(
     cfg: EvictionConfig | None = None,
     now: datetime | None = None,
     may: Mapping[str, bool] | None = None,
+    could_reach: set[str] | None = None,
 ) -> list[Candidate]:
     """Every tracked title on *disk*, in the order they would be evicted, each with its status.
 
@@ -420,7 +421,7 @@ def line_for(
     come back are evicted. Titles known to play are held as playing; when Plex
     could not be read none more are, since the figures only estimate and the evictor itself
     stops when sessions cannot be read. *may* is whether mediaman may delete each of ``paths_on``,
-    read now unless given.
+    read now unless given, as is *could_reach*, ``a_keep_could_reach``.
     """
     cfg = cfg or read_eviction_config(conn)
     now = now or now_utc()
@@ -468,6 +469,7 @@ def line_for(
     kept_elsewhere = kept_under_another_key(
         conn,
         [r["id"] for r in rows if r["id"] not in kept and r["show_rating_key"] not in kept_shows],
+        could_reach,
     )
 
     def status(t: _Title, place_readable: bool) -> tuple[str, str | None]:
@@ -598,11 +600,20 @@ def reclaimable_by_disk(
     """Each disk's figures and line, as line_for orders it."""
     cfg = cfg or read_eviction_config(conn)
     now = now or now_utc()
+    could_reach = a_keep_could_reach(conn)
     return [
         _figures(
             conn,
             disk,
-            line_for(conn, disk, playing=playing, queue=queue, cfg=cfg, now=now),
+            line_for(
+                conn,
+                disk,
+                playing=playing,
+                queue=queue,
+                cfg=cfg,
+                now=now,
+                could_reach=could_reach,
+            ),
             cfg,
             now,
         )

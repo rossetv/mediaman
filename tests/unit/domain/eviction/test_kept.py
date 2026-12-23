@@ -4,6 +4,7 @@ it gets when asked alone."""
 from __future__ import annotations
 
 import json
+import sqlite3
 
 import pytest
 
@@ -178,3 +179,29 @@ def test_with_no_live_keep_no_title_is_asked(conn, monkeypatch):
     monkeypatch.setattr(kept_module, "is_kept_under_another_key", pytest.fail)
 
     assert kept_under_another_key(conn, ["one", "two"]) == set()
+
+
+class _CountedRow(sqlite3.Row):
+    reads = 0
+
+    def __getitem__(self, key):
+        _CountedRow.reads += 1
+        return super().__getitem__(key)
+
+
+def test_many_keeps_read_the_library_no_more_often_than_few(conn):
+    for number in range(400):
+        _title(conn, f"film-{number}", tmdb_id=number + 1)
+    conn.row_factory = _CountedRow
+
+    def reads(keeps) -> int:
+        for number in keeps:
+            _keep(conn, f"film-{number}")
+        conn.commit()
+        _CountedRow.reads = 0
+        kept_under_another_key(conn, [])
+        return _CountedRow.reads
+
+    few = reads(range(2))
+
+    assert reads(range(2, 300)) < 2 * few
