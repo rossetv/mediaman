@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import math
 import secrets
 import threading
 import time
@@ -98,6 +99,11 @@ _PLEX_UNREADABLE = {
 }
 #: The audit event of a reading of Plex that ended.
 _PLEX_READ = "setup.plex_adopted"
+_TOO_LATE = {
+    "code": "failed",
+    "message": "Setup finished before mediaman found every folder of your other app, so the"
+    " import ended.",
+}
 _SETUP_DONE = "Setup has finished, so this can no longer be done from here."
 
 
@@ -127,6 +133,8 @@ class _Job:
     again: bool = False
     #: Failed, with its keys kept a while to try again.
     held: bool = False
+    #: An import that began to write, so that something may have come.
+    begun: bool = False
     #: A reading whose next one, if any, is seen to by whoever started it.
     followed: bool = False
     ended_at: float | None = None
@@ -149,7 +157,7 @@ class _Job:
         with self.lock:
             if self.stop:
                 raise _Stopped
-            self.state = "applying"
+            self.state, self.begun = "applying", True
 
     def ask_to_stop(self) -> None:
         with self.lock:
@@ -215,12 +223,13 @@ def _keep(session: str, job: _Job) -> str | None:
 
 def _find(session: str, username: str, job_id: str | None = None) -> _Job | None:
     """The job of *session* that *username* started, else one mediaman started by itself, which
-    is every admin's; one of those at work comes before an ended one of the session's."""
+    is every admin's; one of those at work comes first, then the one that ended last."""
     with _jobs_lock:
         mine, own = _jobs.get(session), _jobs.get(_session(None))
     if mine is not None and mine.username != username:
         mine = None
     found = [job for job in (mine, own) if job is not None and job_id in (None, job.id)]
+    found.sort(key=lambda job: job.ended_at or math.inf, reverse=True)
     at_work = [job for job in found if _in_the_way(job)]
     return next(iter(at_work or found), None)
 
@@ -244,11 +253,13 @@ def _unexpected(job: _Job, exc: Exception) -> None:
 def _migration_error(exc: Exception) -> dict[str, Any]:
     """The page's error for a migration that refused or stopped; its text never holds a key."""
     from mediaman.domain.engine.migrate import service
+    from mediaman.domain.engine.migrate.arr_read import as_the_app_writes_it
 
     if isinstance(exc, service.NotIdentified):
         return {"code": "not_identified", "message": str(exc), "at": exc.at, "field": exc.field}
     if isinstance(exc, service.MissingRootsError):
-        return {"code": "missing_roots", "message": str(exc), "paths": list(exc.paths)}
+        folders = [{"path": as_the_app_writes_it(path), "app": app} for path, app in exc.folders]
+        return {"code": "missing_roots", "message": str(exc), "folders": folders}
     code = "unreachable" if isinstance(exc, service.ArrUnreachable) else "failed"
     return {"code": code, "message": str(exc)}
 
@@ -296,13 +307,16 @@ def _bring_over(job: _Job, db_path: str, secret_key: str) -> None:
 
 
 def look_again_if_no_import_can_follow(conn: sqlite3.Connection) -> None:
-    """Once setup has finished, want again the episodes an import left out because it did not
-    find their files: one that stopped partway can no longer be run again. Not while an import
-    is being applied, which may yet find them."""
+    """Once setup has finished, let go of an import that waits to be tried again, and want again
+    the episodes one left out because it did not find their files: one that stopped partway can
+    no longer be run again. Not while an import is being applied, which may yet find them."""
     from mediaman.domain.engine.migrate.adopt_titles import want_left_out
 
     try:
-        if read_progress(conn)["finished"] and not library_still_in_arr(conn):
+        if not read_progress(conn)["finished"]:
+            return
+        let_waiting_moves_go()
+        if not library_still_in_arr(conn):
             with write_transaction(conn):
                 want_left_out(conn)
     except Exception as exc:  # rationale: the import or setup that is ending keeps its own result.
@@ -319,15 +333,30 @@ def _a_disk_may_mend(exc: Exception) -> bool:
     return isinstance(exc, lacking) or isinstance(exc.__cause__, on_disk.DiskSilent)
 
 
-def _wait_to_try_again(job: _Job, error: dict[str, Any]) -> bool:
+def _setup_finished(db_path: str) -> bool:
+    conn = open_thread_connection(db_path)
+    try:
+        return bool(read_progress(conn)["finished"])
+    finally:
+        conn.close()
+
+
+def _wait_to_try_again(job: _Job, error: dict[str, Any], db_path: str) -> bool:
     """Say why the move failed and keep its keys ``_HELD_SECONDS``: True once another try is
-    asked for, False once that time is up."""
+    asked for, False once that time is up, or at once where setup has finished meanwhile, as no
+    import can be tried again then."""
     with job.lock:
         if job.stop:
             raise _Stopped
         job.go.clear()
         _fail(job, error)
         job.held = True
+    # Looked at only now: setup lets go of every move held as it finishes.
+    if _setup_finished(db_path):
+        with job.lock:
+            job.held = False
+            _fail(job, _TOO_LATE if error["code"] == "missing_roots" else error)
+        return False
     job.go.wait(_HELD_SECONDS)
     with job.lock:
         if job.stop:
@@ -336,12 +365,14 @@ def _wait_to_try_again(job: _Job, error: dict[str, Any]) -> bool:
         return job.go.is_set()
 
 
-def _run_arr(job: _Job, db_path: str, secret_key: str) -> None:
+def _run_arr(job: _Job, app: FastAPI, ip: str) -> None:
     """Carry a move through, holding it for another try where a disk stopped it; the keys go
-    when this ends, however it ends."""
+    when this ends, however it ends. Where setup finished meanwhile, what is owed of Plex is
+    read then: finishing starts no reading beside a move."""
     from mediaman.domain.engine.migrate import service
     from mediaman.domain.engine.migrate.reroot import RootMapRefused
 
+    db_path, secret_key = app.state.db_path, app.state.config.secret_key
     try:
         if job.given:
             job.note("Connecting", 0, 0)
@@ -358,11 +389,13 @@ def _run_arr(job: _Job, db_path: str, secret_key: str) -> None:
                     raise
                 if isinstance(exc, service.MissingRootsError):
                     # A place that was wrong is not tried again.
-                    job.root_map = [pair for pair in job.root_map if pair[0] not in exc.paths]
-                if not _wait_to_try_again(job, _migration_error(exc)):
+                    job.root_map = [
+                        pair for pair in job.root_map if (pair[0], pair[2]) not in exc.folders
+                    ]
+                if not _wait_to_try_again(job, _migration_error(exc), db_path):
                     break
     except _Stopped:
-        _fail(job, _CANCELLED)
+        _fail(job, {**_CANCELLED, "begun": job.begun})
     except service.MigrationError as exc:
         _fail(job, _migration_error(exc))
     except RootMapRefused as exc:
@@ -371,6 +404,10 @@ def _run_arr(job: _Job, db_path: str, secret_key: str) -> None:
         _unexpected(job, exc)
     finally:
         _end(job)
+    try:
+        read_if_owed(app, job.username, ip)
+    except Exception:  # rationale: the Overview still offers the reading.
+        logger.exception("the owed reading of Plex did not start")
 
 
 def _source_after_move(
@@ -775,10 +812,18 @@ class _ArrBody(BaseModel):
     apps: Annotated[list[_Arr], Field(min_length=1, max_length=2)]
 
 
+class _Place(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    # One of theirs as its app writes it, and whose it is, as ``missing_roots`` told them.
+    path: Annotated[str, Field(max_length=4096)]
+    app: Literal["sonarr", "radarr"] | None = None
+    here: Annotated[str, Field(max_length=4096)]
+
+
 class _MapBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    #: One THEIRS=OURS pair a line, for the folders not found; empty to look for them again.
-    root_map: Annotated[str, Field(max_length=4096)]
+    #: Where the folders not found are; empty to look for them again.
+    folders: Annotated[list[_Place], Field(max_length=100)]
 
 
 class _Choice(BaseModel):
@@ -823,9 +868,11 @@ def current_import(
 
 def _last_import(conn: sqlite3.Connection) -> dict[str, object]:
     """``cut_short``: the last import from another app began to write and never ended, as a
-    restart leaves it. ``left``: how many titles the last import of films and the last of series
-    left behind. ``read``: what the last reading of Plex left out, as its summary names it."""
-    cut_short, left = False, {"series": 0, "movie": 0}
+    restart leaves it; ``stopped``: it ended before all had come. ``moved``: what the last import
+    of films and the last of series left out, as their summary names it. ``read``: the same of
+    the last reading of Plex."""
+    cut_short = stopped = False
+    left: dict[str, tuple[int, str | None, int]] = {}
     read = {"skipped_total": 0, "skipped_libraries": 0}
     for action, line in conn.execute(
         "SELECT action, detail FROM audit_log WHERE action IN (?, ?, ?) ORDER BY id",
@@ -839,19 +886,27 @@ def _last_import(conn: sqlite3.Connection) -> dict[str, object]:
                 "skipped_libraries": int(detail.get("skipped_libraries") or 0),
             }
             continue
-        cut_short = action == f"sec:{MOVE_STARTED}"
-        for kind in left:
+        cut_short, stopped = action == f"sec:{MOVE_STARTED}", bool(detail.get("failed"))
+        incomplete = detail.get("incomplete") or {}
+        for kind in ("series", "movie"):
             if isinstance(counted := detail.get(kind), dict):
-                left[kind] = int(counted.get("unresolved") or 0)
-    return {"cut_short": cut_short, "left": sum(left.values()), "read": read}
+                count = int(counted.get("unresolved") or 0)
+                left[kind] = (count, detail.get("why"), int(incomplete.get(kind) or 0))
+    whys = {why for count, why, _ in left.values() if count}
+    moved = {
+        "skipped_total": sum(count for count, *_ in left.values()),
+        "skipped_why": whys.pop() if len(whys) == 1 else None,
+        "partial_total": sum(partial for *_, partial in left.values()),
+    }
+    return {"cut_short": cut_short, "stopped": stopped, "moved": moved, "read": read}
 
 
-def _typed_map(text: str) -> RootMap | Response:
-    """The folders typed, one ARR=MEDIAMAN pair a line, or the refusal."""
-    from mediaman.domain.engine.migrate.reroot import RootMapRefused, parse_root_map
+def _typed_map(places: list[_Place]) -> RootMap | Response:
+    """The folders typed as pairs, or the refusal."""
+    from mediaman.domain.engine.migrate.reroot import RootMapRefused, pair_of
 
     try:
-        return parse_root_map(line for line in text.splitlines() if line.strip())
+        return [pair_of(place.path, place.here, place.app) for place in places]
     except RootMapRefused as exc:
         return respond_err("bad_root_map", message=str(exc))
 
@@ -864,7 +919,7 @@ def start_arr_import(
     session_token: str | None = Depends(read_session_token),
 ) -> Response:
     """Bring in the library of one app or two; the page polls ``id``. It stops, holding its
-    keys, where a folder of theirs is not found here: ``missing_roots``, with their ``paths``."""
+    keys, where a folder of theirs is not found here: ``missing_roots``, with their ``folders``."""
     refused = _refused_start(admin, session_token)
     if refused is not None:
         return refused
@@ -880,7 +935,7 @@ def start_arr_import(
     if code is not None:
         job.targets, job.given = None, []
         return _refusal(code)
-    _start(_run_arr, job, request.app.state.db_path, request.app.state.config.secret_key)
+    _start(_run_arr, job, request.app, get_client_ip(request))
     return respond_ok({"id": job.id}, status=202)
 
 
@@ -897,7 +952,7 @@ def map_folders(
     refused = _refused_start(admin, session_token)
     if refused is not None:
         return refused
-    pairs = _typed_map(body.root_map)
+    pairs = _typed_map(body.folders)
     if isinstance(pairs, Response):
         return pairs
     job = _find(_session(session_token), admin, job_id[:64])
@@ -912,7 +967,8 @@ def map_folders(
             over = _over_limit(admin)
             if over is not None:
                 return over
-            job.root_map = list({**dict(job.root_map), **dict(pairs)}.items())
+            given = {(theirs, whose) for theirs, _, whose in pairs}
+            job.root_map = [p for p in job.root_map if (p[0], p[2]) not in given] + pairs
             job.error, job.held = None, False
             job.state, job.phase, job.done, job.total = "running", "", 0, 0
             job.go.set()

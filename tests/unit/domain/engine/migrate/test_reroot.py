@@ -198,7 +198,7 @@ def test_a_folder_of_theirs_is_the_one_of_ours_that_holds_the_same_files(conn, t
 
     pairs, lost = reroot.find_folders(conn, _films(40), [])
 
-    assert (pairs, lost) == ([("/movies", str(tmp_path / "films"))], [])
+    assert (pairs, lost) == ([("/movies", str(tmp_path / "films"), "radarr")], [])
 
 
 @pytest.mark.parametrize(
@@ -212,7 +212,7 @@ def test_half_of_the_files_must_be_there(conn, tmp_path, there, fits):
     pairs, lost = reroot.find_folders(conn, _films(5), [])
 
     assert bool(pairs) is fits
-    assert lost == ([] if fits else ["/movies"])
+    assert lost == ([] if fits else [("/movies", "radarr")])
 
 
 def test_two_folders_with_the_same_files_are_told_apart_only_by_their_name(conn, tmp_path):
@@ -222,7 +222,7 @@ def test_two_folders_with_the_same_files_are_told_apart_only_by_their_name(conn,
         if n < 10:
             put("mirror", n)
 
-    assert reroot.find_folders(conn, _films(10), []) == ([], ["/movies"])
+    assert reroot.find_folders(conn, _films(10), []) == ([], [("/movies", "radarr")])
     # The name the app has for it is a folder here, with the files in it.
     assert reroot.find_folders(conn, _films(10, root=str(tmp_path / "mirror")), []) == ([], [])
 
@@ -234,17 +234,21 @@ def test_a_nearly_empty_library_asks_nothing(conn, tmp_path, count, with_files):
 
     pairs, lost = reroot.find_folders(conn, _films(count, with_files), [])
 
-    assert (pairs, lost) == ([("/movies", str(tmp_path / "films"))], [])
+    assert (pairs, lost) == ([("/movies", str(tmp_path / "films"), "radarr")], [])
 
 
 def test_with_nothing_downloaded_yet_a_folder_is_not_guessed_among_several(conn, tmp_path):
     _library(tmp_path, conn, films="movie", more="movie")
 
-    assert reroot.find_folders(conn, _films(2, 0), []) == ([], ["/movies"])
+    assert reroot.find_folders(conn, _films(2, 0), []) == ([], [("/movies", "radarr")])
 
 
-def test_a_disk_that_does_not_answer_is_not_a_folder_that_is_missing(conn, tmp_path, monkeypatch):
-    put = _library(tmp_path, conn, films="movie", more="movie")
+def test_a_disk_that_does_not_answer_is_said_and_a_copy_of_its_files_is_not_taken(
+    conn, tmp_path, monkeypatch
+):
+    put = _library(tmp_path, conn, films="movie", mirror="movie")
+    for n in (1, 2, 3):
+        put("mirror", n)
     unusable = on_disk.unusable
 
     def silent(root, sizes):
@@ -255,12 +259,8 @@ def test_a_disk_that_does_not_answer_is_not_a_folder_that_is_missing(conn, tmp_p
     monkeypatch.setattr(on_disk, "unusable", silent)
     with pytest.raises(on_disk.DiskSilent):
         reroot.find_folders(conn, _films(3), [])
-
-    # It holds nobody up where the files are found on another.
-    for n in (1, 2, 3):
-        put("more", n)
-    pairs, _ = reroot.find_folders(conn, _films(3), [])
-    assert pairs == [("/movies", str(tmp_path / "more"))]
+    # It holds nobody up where the files are found under the app's own name for the folder.
+    assert reroot.find_folders(conn, _films(3, root=str(tmp_path / "mirror")), []) == ([], [])
 
 
 def test_a_folder_of_theirs_with_no_title_is_not_asked_about_nor_kept(conn, tmp_path):
@@ -278,6 +278,35 @@ def test_a_place_typed_that_holds_none_of_the_files_is_not_taken(conn, tmp_path)
     put = _library(tmp_path, conn, films="movie", wrong="movie")
     put("films", 1)
 
-    _, lost = reroot.find_folders(conn, _films(1), [("/movies", str(tmp_path / "wrong"))])
+    _, lost = reroot.find_folders(conn, _films(1), [("/movies", str(tmp_path / "wrong"), "radarr")])
 
-    assert lost == ["/movies"]
+    assert lost == [("/movies", "radarr")]
+
+
+def test_a_folder_inside_another_is_found_by_where_the_outer_one_is(conn, tmp_path):
+    put = _library(tmp_path, conn, films="movie", more="movie")
+    for n in range(1, 4):
+        put("films", n)
+    (tmp_path / "films" / "Old").mkdir()
+    for n in range(4, 7):
+        (tmp_path / "films" / f"Film {n}").mkdir()
+        put("films", n)
+        (tmp_path / "films" / f"Film {n}").rename(tmp_path / "films" / "Old" / f"Film {n}")
+    outer, inner = _films(3), _films(3, root="/movies/Old")
+    for film in inner["radarr_movies"]:
+        film.update(id=film["id"] + 3, path=f"/movies/Old/Film {film['id'] + 3}")
+    data = {key: inner[key] + outer[key] for key in outer}  # the inner one first
+
+    _, lost = reroot.find_folders(conn, data, [])
+
+    assert lost == []
+
+
+def test_the_sample_is_taken_from_all_over_a_small_library_too(conn, tmp_path):
+    put = _library(tmp_path, conn, films="movie")
+    for n in range(12, 31):  # 19 of 30, and of the first 20 only 9
+        put("films", n)
+
+    _, lost = reroot.find_folders(conn, _films(30), [])
+
+    assert lost == []

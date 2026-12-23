@@ -40,7 +40,12 @@ function state() {
     const parts = of(partly, downloading([problem('nzbget_down', 'stop', 'nzbget')]), { job: { kind: 'arr', state: 'failed', error: { code } }, elsewhere: null });
     return [parts.library.state, parts.library.line, MM.setup.next(parts, partly)];
   });
-  out.cutShort = of(partly, null, { job: null, elsewhere: null, last: { cut_short: true, left: 0 } }).library.line;
+  out.cutShort = of(partly, null, { job: null, elsewhere: null, last: { cut_short: true } }).library.line;
+  const partWay = { job: { kind: 'arr', state: 'failed', error: { code: 'cancelled', begun: true } }, elsewhere: null };
+  out.stoppedPartWay = [partWay, { job: null, elsewhere: null, last: { stopped: true } }].map((j) => of(partly, null, j).library.line);
+  // An import that broke off is no fault to mend once setup has finished.
+  const after = { ...STATE.library_moved, library: { ...STATE.library_moved.library, open: false } };
+  out.brokeOffAfterSetup = of(after, null, { job: { kind: 'arr', state: 'failed', error: { code: 'failed' } }, elsewhere: null }).library.state;
   out.tmdb = [{ ok: false, error: 'auth_failed: refused', message: 'Refused.' }, { ok: false, error: 'timeout', message: 'Slow.' }]
     .map((check) => { const p = of(waiting, null, null, { tmdb: check }).tmdb; return [p.state, p.ok]; });
   const keyed = { ...problem('indexer_key', 'stop', 'indexer', 'It is tried again later.'), id: 1, name: 'Example Indexer' };

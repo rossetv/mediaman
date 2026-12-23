@@ -163,16 +163,36 @@ def test_a_refused_key_brings_back_all_that_was_typed_with_the_reason_under_that
 
 def test_the_keys_are_never_stored_and_leave_the_page_once_the_library_has_come():
     seen = _out()["refusedKey"]
-    assert (seen["came"], seen["after"], seen["stored"]) == ("moved", [""] * 4, [])
+    assert (seen["came"], seen["after"], seen["stored"]) == (True, [""] * 4, [])
+
+
+def test_what_stayed_can_be_brought_over_again_with_the_address_and_key_still_there():
+    assert _out()["refusedKey"]["some"] == {"stage": "moved", "keyLeft": "key-three"}
 
 
 def test_a_folder_that_is_not_found_can_be_looked_for_again_or_named():
     seen = _out()["lostRoot"]
     assert (seen["lost"]["stage"], seen["lost"]["asked"]) == ("folders", 1)
     assert "/srv/tv" in seen["lost"]["words"] and "disk" in seen["lost"]["words"]
-    assert seen["lookedAgain"] == [{"root_map": ""}]
+    assert seen["lookedAgain"] == [{"folders": []}]
     assert seen["relative"] == {"invalid": True, "sent": 1}
-    assert seen["sent"] == {"root_map": "/srv/tv=/media/telly"}
+    place = {"path": "/srv/tv", "app": "sonarr", "here": "/media/telly"}
+    assert seen["sent"] == {"folders": [place]}
+
+
+def test_two_folders_of_one_name_are_told_apart_by_what_is_in_them():
+    seen = _out()["sameName"]
+    assert seen["lines"] == [
+        ["/media", "Your series"],
+        ["/media", "Your films"],
+        ["D:\\Films", "Your films"],
+    ]
+    assert seen["examples"] == ["/media/tv", "/media/films", "/media/films"]
+    assert [tuple(place.values()) for place in seen["sent"]["folders"]] == [
+        ("/media", "sonarr", "/lib/shows"),
+        ("/media", "radarr", "/lib/films"),
+        ("D:\\Films", "radarr", "/lib/more"),
+    ]
 
 
 def test_a_place_that_does_not_hold_the_files_comes_back_as_typed_and_says_so():
@@ -189,6 +209,8 @@ def test_a_stopped_move_waits_for_the_job_to_end_and_offers_the_import_again():
     seen = _out()["stopped"]
     assert seen["at"] == "412 of 1,326"
     assert (seen["cancels"], seen["waiting"], seen["stage"]) == (1, "moving", "ask")
+    for words in (seen["words"], seen["later"]):
+        assert "The import was stopped" in words and "What came is kept" in words
 
 
 def test_a_move_whose_app_hangs_is_left_at_once_for_the_form():
@@ -204,8 +226,10 @@ def test_a_restart_during_a_move_is_told_with_what_is_kept_and_how_to_get_the_re
 
 
 def test_after_a_restart_titles_that_stayed_behind_are_still_said():
-    words = _out()["restarted"]["left"]
-    assert "3 films or series couldn’t be brought in." in words
+    seen = _out()["restarted"]
+    assert "3 films or series couldn’t be brought in: TMDB isn’t connected" in seen["left"]
+    assert "2 films or series didn’t come over completely." in seen["left"]
+    assert "Bring it over again" in seen["again"]
 
 
 def test_a_move_an_app_broke_off_says_what_came_over_and_how_to_get_the_rest():
@@ -218,7 +242,7 @@ def test_a_move_an_app_broke_off_says_what_came_over_and_how_to_get_the_rest():
 
 def test_a_move_that_still_holds_its_keys_is_tried_again_without_asking_for_them():
     assert _out()["heldKeys"] == {
-        "sent": [{"root_map": ""}],
+        "sent": [{"folders": []}],
         "started": 0,
         "stage": "moving",
         "keyFields": 0,
@@ -242,7 +266,7 @@ def test_what_did_not_come_over_is_counted():
     assert seen["title"] == "Brought in"
     assert "3 films or series couldn’t be brought in" in seen["words"]
     assert "switch" not in seen["words"]
-    assert seen["other"] == "Bring in your series too"
+    assert seen["other"] == ["Bring it over again", "Bring in your series too"]
 
 
 def test_a_move_that_brought_nothing_says_so_and_why_and_offers_another_address():

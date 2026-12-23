@@ -215,3 +215,11 @@ def test_coming_back_to_the_list_shows_what_nzbget_says_now_not_a_moment_ago():
     assert "isn’t answering" not in out["after"]
     # NZBGet's settings are asked anew on the return alone
     assert out["reread"] == [0, 1]
+
+
+def test_an_import_that_was_stopped_is_told_on_its_row_now_and_after_a_restart():
+    assert _out("state")["stoppedPartWay"] == ["It was stopped. Bring it over again"] * 2
+
+
+def test_an_import_that_broke_off_is_nothing_to_mend_once_setup_has_finished():
+    assert _out("state")["brokeOffAfterSetup"] == "ok"

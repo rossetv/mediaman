@@ -7,6 +7,7 @@ anything else. It returns the apps' JSON untouched.
 from __future__ import annotations
 
 import logging
+import re
 import time
 from collections.abc import Callable, Iterator
 from typing import Any
@@ -17,10 +18,10 @@ import requests
 from mediaman.platform.http import SafeHTTPClient, SafeHTTPError
 
 #: To connect, and between bytes: a whole library is one answer.
-_TIMEOUT_SECONDS = (5.0, 60.0)
+_TIMEOUT_SECONDS = (5.0, 120.0)
 #: How long one request may take in all, its tries included, so a server that hangs or trickles
 #: its answer is let go.
-_DEADLINE_SECONDS = 120.0
+_DEADLINE_SECONDS = 300.0
 #: The same for what an app says of itself, which takes it no time.
 _HELLO_SECONDS = 15.0
 #: A library of tens of thousands of titles fits well within this.
@@ -347,9 +348,46 @@ _FILE_KEYS = (
 )  # fmt: skip
 
 
+_WINDOWS = re.compile(r"(?:[A-Za-z]:(?:[\\/]|$)|\\\\)")
+#: Such a path as ``with_slashes`` writes it.
+WINDOWS_WITH_SLASHES = re.compile(r"/(?:/|[A-Za-z]:(?:/|$))")
+
+
+def with_slashes(path: str) -> str:
+    """A path of an app as mediaman works with it: one on Windows, ``D:\\TV`` or
+    ``\\\\box\\TV``, becomes ``/D:/TV`` or ``//box/TV``."""
+    if not _WINDOWS.match(path):
+        return path
+    path = path.replace("\\", "/")
+    return path if path.startswith("/") else f"/{path}"
+
+
+def as_the_app_writes_it(path: str) -> str:
+    """The path that ``with_slashes`` made *path* of."""
+    if not WINDOWS_WITH_SLASHES.match(path):
+        return path
+    path = path.replace("/", "\\")
+    if path.startswith("\\\\"):
+        return path
+    return f"{path[1:]}\\" if path.endswith(":") else path[1:]
+
+
+def slim_folder(raw: dict[str, Any]) -> dict[str, Any]:
+    """A root folder, its path with slashes."""
+    return {**raw, **_paths_with_slashes(raw)}
+
+
+def _paths_with_slashes(raw: dict[str, Any]) -> dict[str, str]:
+    paths = {key: raw.get(key) for key in ("path", "rootFolderPath")}
+    return {key: with_slashes(path) for key, path in paths.items() if isinstance(path, str)}
+
+
 def slim_file(f: dict[str, Any]) -> dict[str, Any]:
     """An episode or movie file with only the fields the adopters read."""
     slim = _pick(f, _FILE_KEYS)
+    if isinstance(name := f.get("relativePath"), str):
+        # An app on Windows; no name mediaman can use holds a backslash.
+        slim["relativePath"] = name.replace("\\", "/")
     if "language" in f:
         slim["language"] = _pick(f["language"], ("name",))
     if isinstance(f.get("languages"), list):
@@ -371,7 +409,7 @@ def slim_file(f: dict[str, Any]) -> dict[str, Any]:
 
 
 def _slim_title(raw: dict[str, Any], keys: tuple[str, ...]) -> dict[str, Any]:
-    slim = _pick(raw, keys)
+    slim = _pick(raw, keys) | _paths_with_slashes(raw)
     if "originalLanguage" in raw:
         slim["originalLanguage"] = _pick(raw["originalLanguage"], ("name",))
     if isinstance(raw.get("alternateTitles"), list):

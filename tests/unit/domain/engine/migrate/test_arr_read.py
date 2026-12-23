@@ -216,7 +216,7 @@ class TestArrReader:
             reader.series()
 
         # the first try may wait its longest, the second the 50 s left, the third none: it is not made
-        assert [t[1] for t in session.timeouts] == [60.0, 50.0]
+        assert [t[1] for t in session.timeouts] == [120.0, 50.0]
 
     def test_a_stop_asked_between_attempts_ends_the_read_before_the_next_request(self, fake):
         url = f"{BASE}/api/v3/series"

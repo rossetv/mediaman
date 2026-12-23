@@ -48,6 +48,9 @@ from mediaman.domain.engine.migrate.arr_read import (
     ArrUnanswered,
     MovieFilesByMovie,
     PerSeries,
+    as_the_app_writes_it,
+    slim_file,
+    slim_folder,
     slim_movie,
     slim_series,
 )
@@ -55,6 +58,7 @@ from mediaman.domain.engine.migrate.config import adopt_blocklist, adopt_config
 from mediaman.domain.engine.migrate.numbering_check import compare_numbering
 from mediaman.domain.engine.migrate.report import MigrationReport, common_cause
 from mediaman.domain.engine.migrate.reroot import (
+    App,
     RootMap,
     apply_root_map,
     find_folders,
@@ -90,15 +94,11 @@ _COPY_MARGIN_BYTES = 64 * 1024 * 1024
 
 ADDING_TITLES = "Adding titles"
 _TITLE_KINDS = ("series", "movie")
-# What a title that came lacks of its files.
-_PARTIAL_KINDS = (
-    "files left out",
-    "series files",
-    "movie files",
-    "worse copies",
-    "series put off",
-    "films put off",
-)
+# What a title that came lacks of its files, by the kind of title.
+_PARTIAL_KINDS = {
+    "series": ("files left out", "series files", "series put off"),
+    "movie": ("movie files", "films put off", "worse copies"),
+}
 #: Each kind of app, as a person is told of it: by what it brings.
 _APP_LABELS = {"sonarr": "The series app", "radarr": "The films app"}
 #: The kind of app that answers with each name.
@@ -154,10 +154,12 @@ class NotIdentified(MigrationError):
 
 class MissingRootsError(MigrationError):
     """Root folders that titles would go in are not folders this process can see, or hold none
-    of the titles' files."""
+    of the titles' files: *folders*, each with the app that names it so, or None where it goes by
+    mediaman's name. ``paths`` are they as the apps write them."""
 
-    def __init__(self, paths: list[str]) -> None:
-        self.paths = list(paths)
+    def __init__(self, folders: Sequence[tuple[str, App]]) -> None:
+        self.folders = list(folders)
+        self.paths = list(dict.fromkeys(as_the_app_writes_it(path) for path, _ in folders))
         super().__init__(
             "mediaman cannot see these root folders, or finds none of their titles' files in"
             f" them: {', '.join(self.paths)}. Mount them in mediaman's container at the same"
@@ -250,11 +252,13 @@ def read_arrs(
             continue
         data[f"{app}_blocklist"] = reader.blocklist()
         data[f"{app}_profiles"] = reader.quality_profiles()
-        data[f"{app}_rootfolders"] = reader.root_folders()
+        data[f"{app}_rootfolders"] = [slim_folder(r) for r in reader.root_folders()]
     if sonarr is not None:
         data["sonarr_series"] = [slim_series(s) for s in sonarr.series()]
         data["sonarr_episodes"] = PerSeries(sonarr.episodes)
-        data["sonarr_episodefiles"] = PerSeries(sonarr.episode_files)
+        data["sonarr_episodefiles"] = PerSeries(
+            lambda series_id: [slim_file(f) for f in sonarr.episode_files(series_id)]
+        )
     if radarr is not None:
         data["radarr_movies"] = [slim_movie(m) for m in radarr.movies()]
         data["radarr_moviefiles"] = MovieFilesByMovie(radarr, data["radarr_movies"])
@@ -417,7 +421,7 @@ def run_adopters(
             raise RefreshRefused()
         whole_map, kept_map = keep_root_map(conn, root_map or [])
         # Nothing is known of a folder whose disk is silent: it is not one that is not there.
-        if asked := silent & {ours for _, ours in whole_map}:
+        if asked := silent & {ours for _, ours, _ in whole_map}:
             raise on_disk.DiskSilent(min(asked))
         for old, new in apply_root_map(conn, whole_map, data, kept_map, here):
             report.note(f"Root folder {old} is now {new}.")
@@ -427,7 +431,7 @@ def run_adopters(
         if asked := silent & set(used):
             raise on_disk.DiskSilent(min(asked))
         if used and refuse_missing_roots:
-            raise MissingRootsError(used)
+            raise MissingRootsError([(path, None) for path in used])
         conn.commit()
         for path, count in missing.items() if roots_fix else ():
             titles = "1 title goes" if count == 1 else f"{count} titles go"
@@ -829,6 +833,23 @@ def _read(
         raise ArrUnreachable(f"{exc}. {_NOTHING_CHANGED}") from exc
 
 
+def _incomplete(report: MigrationReport) -> dict[str, int]:
+    """How many titles of each kind came without some of their files."""
+    return {
+        kind: sum(report.count(sort, "unresolved") for sort in sorts)
+        for kind, sorts in _PARTIAL_KINDS.items()
+    }
+
+
+def _to_audit(report: _SummaryReport) -> dict[str, Any]:
+    """What the audit entry of a move says of it, for the page to tell after a restart."""
+    return {
+        **report.totals(),
+        "why": common_cause(report.left),
+        "incomplete": _incomplete(report),
+    }
+
+
 def _summary(conn: sqlite3.Connection, report: _SummaryReport) -> dict[str, Any]:
     """What the library holds from the apps now, as the setup page shows it."""
     # Aired, monitored and without a file: what the engine would search for first.
@@ -857,7 +878,7 @@ def _summary(conn: sqlite3.Connection, report: _SummaryReport) -> dict[str, Any]
         "wanted": wanted_episodes + wanted_movies,
         "skipped_total": len(report.left),
         "skipped_why": common_cause(report.left),
-        "partial_total": sum(report.count(kind, "unresolved") for kind in _PARTIAL_KINDS),
+        "partial_total": sum(_incomplete(report).values()),
     }
 
 
@@ -880,7 +901,7 @@ def note_move_start(conn: sqlite3.Connection, actor: str, apps: Sequence[str]) -
 
 
 def _audit_failed_move(
-    conn: sqlite3.Connection, actor: str, report: MigrationReport, apps: list[str]
+    conn: sqlite3.Connection, actor: str, report: _SummaryReport, apps: list[str]
 ) -> None:
     """Record a move that stopped part-way, with what it had done; never hides the failure."""
     try:
@@ -889,7 +910,7 @@ def _audit_failed_move(
                 conn,
                 event=MOVE_APPLIED,
                 actor=actor,
-                detail={**report.totals(), "apps": apps, "failed": True},
+                detail={**_to_audit(report), "apps": apps, "failed": True},
             )
     except Exception:  # rationale: the move's own failure is what the caller must see
         logger.exception("The audit entry for a move that stopped part-way could not be written")
@@ -964,7 +985,7 @@ def apply(
             conn,
             event=MOVE_APPLIED,
             actor=actor,
-            detail={**report.totals(), "apps": apps_moved(conn, apps, data)},
+            detail={**_to_audit(report), "apps": apps_moved(conn, apps, data)},
         )
         # Only episodes are noted: an import of films alone says nothing about their disks.
         if "sonarr" in apps:

@@ -159,11 +159,16 @@ def test_an_import_brings_the_library_in_and_its_keys_are_never_answered_logged_
     assert not {"sonarr_api_key", "radarr_api_key"} & {row[0] for row in settings}
 
 
+def _place(path: str, here: str, app: str = "sonarr") -> dict:
+    """Where a person says that a folder of an app's is."""
+    return {"path": path, "app": app, "here": here}
+
+
 def _holding(client: TestClient, monkeypatch) -> setup_import._Job:
     """A move that waits to be told where a folder is, its keys held."""
 
     def apply(*_args, **_kwargs):
-        raise service.MissingRootsError(["/srv/tv"])
+        raise service.MissingRootsError([("/srv/tv", "sonarr")])
 
     monkeypatch.setattr(service, "apply", apply)
     return _until(_job(_start_arr(client)), "failed")
@@ -176,7 +181,7 @@ def test_another_session_is_told_the_job_expired_just_as_for_an_unknown_id(clien
     unknown = other.get("/api/setup/import/not-a-job")
     for resp in (
         other.get(f"/api/setup/import/{job.id}"),
-        other.post(f"/api/setup/import/{job.id}/map", json={"root_map": ""}),
+        other.post(f"/api/setup/import/{job.id}/map", json={"folders": []}),
         other.post(f"/api/setup/import/{job.id}/cancel"),
     ):
         assert (resp.status_code, resp.json()) == (unknown.status_code, unknown.json())
@@ -272,7 +277,8 @@ def test_a_folder_that_is_not_here_is_named_as_the_app_names_it_and_the_keys_are
     job = _until(_job(_start_arr(client, {"apps": [SERIES_APP]})), "failed")
 
     error = client.get(f"/api/setup/import/{job.id}").json()["error"]
-    assert (error["code"], error["paths"]) == ("missing_roots", [str(unseen)])
+    lost = [{"path": str(unseen), "app": "sonarr"}]
+    assert (error["code"], error["folders"]) == ("missing_roots", lost)
     assert job.held  # the disk may yet be mounted, and the move tried again
     assert conn.execute("SELECT COUNT(*) FROM audit_log").fetchone()[0] == 0  # nothing written
     assert _setting(conn, "setup_source") is None
@@ -715,7 +721,7 @@ def test_going_on_without_a_recent_password_is_refused_and_the_move_keeps_waitin
     job = _holding(client, monkeypatch)
     revoke_reauth(conn, client.cookies.get(HOST_SESSION_COOKIE))
 
-    resp = client.post(f"/api/setup/import/{job.id}/map", json={"root_map": ""})
+    resp = client.post(f"/api/setup/import/{job.id}/map", json={"folders": []})
 
     assert (resp.status_code, resp.json()["error"]) == (403, "reauth_required")
     assert job.held and not job.go.is_set()
@@ -805,7 +811,7 @@ def test_once_setup_has_finished_a_waiting_move_does_not_go_on(client_for, conn,
     job = _holding(client, monkeypatch)
     _finish_setup(conn)
 
-    resp = client.post(f"/api/setup/import/{job.id}/map", json={"root_map": ""})
+    resp = client.post(f"/api/setup/import/{job.id}/map", json={"folders": []})
 
     assert (resp.status_code, resp.json()["error"]) == (409, "setup_done")
     assert job.held and not job.go.is_set()
@@ -974,7 +980,9 @@ def test_a_folder_map_that_is_not_two_folders_starts_nothing(client_for, monkeyp
     client = client_for()
     job = _holding(client, monkeypatch)
 
-    resp = client.post(f"/api/setup/import/{job.id}/map", json={"root_map": "/tv media/tv"})
+    resp = client.post(
+        f"/api/setup/import/{job.id}/map", json={"folders": [_place("/tv", "media/tv")]}
+    )
 
     assert resp.status_code == 400 and resp.json()["error"] == "bad_root_map"
     assert job.held and not job.go.is_set()
@@ -1095,12 +1103,14 @@ def test_a_folder_that_is_none_of_ours_is_typed_without_the_keys_being_sent_agai
     client = client_for()
     job = _job(_start_arr(client, {"apps": [SERIES_APP]}))
     url = f"/api/setup/import/{job.id}"
-    assert _until(job, "failed").error["paths"] == ["/srv/tv"]
+    lost = [{"path": "/srv/tv", "app": "sonarr"}]
+    assert _until(job, "failed").error["folders"] == lost
 
     # A folder that is not there first, then the right one.
-    assert client.post(f"{url}/map", json={"root_map": "/srv/tv=/not/there"}).status_code == 202
-    assert _until(job, "failed").error["paths"] == ["/srv/tv"]
-    client.post(f"{url}/map", json={"root_map": f"/srv/tv={tmp_path / 'tv'}"})
+    wrong = client.post(f"{url}/map", json={"folders": [_place("/srv/tv", "/not/there")]})
+    assert wrong.status_code == 202
+    assert _until(job, "failed").error["folders"] == lost
+    client.post(f"{url}/map", json={"folders": [_place("/srv/tv", str(tmp_path / "tv"))]})
 
     assert _until(job, "done").summary["series"] == 2
     assert [r["path"] for r in conn.execute("SELECT path FROM engine_root_folders")] == [
@@ -1128,13 +1138,77 @@ def test_an_import_under_other_names_goes_into_the_library_s_own_folders_unasked
     assert conn.execute("SELECT COUNT(*) FROM engine_root_folders").fetchone()[0] == 3
 
 
+class _RenamedRadarr(FakeRadarr):
+    """A films app that calls its folder what the series app calls its own."""
+
+    def root_folders(self):
+        return [{"path": "/srv/tv"}]
+
+    def movies(self):
+        return [{**m, "path": f"/srv/tv/{m['title']}"} for m in super().movies()]
+
+
+def test_two_folders_of_one_name_that_are_both_lost_are_each_asked_for_and_each_taken(
+    client_for, conn, tmp_path, monkeypatch
+):
+    (tmp_path / "tv").mkdir()
+    (tmp_path / "films").mkdir()
+    _fake_readers(
+        monkeypatch, _RenamedSonarr(tmp_path / "tv", 2), _RenamedRadarr(tmp_path / "films", 2, 2)
+    )
+    client = client_for()
+    job = _job(_start_arr(client))
+
+    lost = _until(job, "failed").error["folders"]
+    places = [_place("/srv/tv", str(tmp_path / "tv"))]
+    places.append(_place("/srv/tv", str(tmp_path / "films"), "radarr"))
+    client.post(f"/api/setup/import/{job.id}/map", json={"folders": places})
+
+    assert [(f["path"], f["app"]) for f in lost] == [("/srv/tv", "sonarr"), ("/srv/tv", "radarr")]
+    assert _until(job, "done").summary["skipped_total"] == 0
+    assert dict(conn.execute("SELECT kind, path FROM engine_root_folders").fetchall()) == {
+        "tv": str(tmp_path / "tv"),
+        "movie": str(tmp_path / "films"),
+    }
+
+
+def test_a_folder_not_found_once_setup_has_finished_is_not_waited_for_and_plex_is_read(
+    client_for, conn, tmp_path, monkeypatch
+):
+    read, looking, finished = threading.Event(), threading.Event(), threading.Event()
+
+    def reading(job, *_args):
+        _ends_at_once(job)
+        read.set()
+
+    monkeypatch.setattr(setup_import, "_run_plex", reading)
+
+    def apply(*_args, **_kwargs):
+        looking.set()
+        finished.wait(10)
+        raise service.MissingRootsError([("/srv/tv", "sonarr")])
+
+    monkeypatch.setattr(service, "apply", apply)
+    client = client_for()
+    move = _job(_start_arr(client, {"apps": [SERIES_APP]}))
+    assert looking.wait(5)
+    _owed(conn, tmp_path, monkeypatch, tmdb_read_token="t")
+    finished.set()
+    _until_let_go(move)
+
+    assert read.wait(5)
+    assert (move.held, move.targets, move.error["code"]) == (False, None, "failed")
+    assert client.get("/api/setup/import").json()["job"]["kind"] == "plex"
+
+
 def test_a_map_for_a_move_that_no_longer_waits_is_expired(client_for, monkeypatch):
     client = client_for()
     job = _holding(client, monkeypatch)
     client.post(f"/api/setup/import/{job.id}/cancel")
     _until_let_go(job)
 
-    resp = client.post(f"/api/setup/import/{job.id}/map", json={"root_map": "/srv/tv=/media/tv"})
+    body = {"folders": [_place("/srv/tv", "/media/tv")]}
+    resp = client.post(f"/api/setup/import/{job.id}/map", json=body)
 
     assert (resp.status_code, resp.json()["error"]) == (404, "expired")
     assert job.targets is None
@@ -1390,7 +1464,7 @@ def _silent_disk() -> Exception:
     ("failure", "given_up"),
     [
         (service.FilesMissing(["one file is missing"]), "cancel"),
-        (service.MissingRootsError(["/media/tv"]), "finish"),
+        (service.MissingRootsError([("/media/tv", "sonarr")]), "finish"),
         (_silent_disk(), "wait"),
     ],
     ids=["missing files", "missing folders", "silent disk"],
@@ -1409,7 +1483,7 @@ def test_a_move_a_disk_stopped_keeps_its_keys_to_try_again_until_it_is_given_up(
     if given_up == "wait":
         # Only now: the wait before this one must outlast a slow machine.
         monkeypatch.setattr(setup_import, "_HELD_SECONDS", 0.5)
-    again = client.post(f"/api/setup/import/{job_id}/map", json={"root_map": ""})
+    again = client.post(f"/api/setup/import/{job_id}/map", json={"folders": []})
 
     assert again.status_code == 202, again.text
     assert _until(job, "failed").error is not None
@@ -1902,7 +1976,49 @@ def test_after_a_restart_the_titles_an_ended_import_left_behind_are_still_counte
 
     assert summary == (3, "match")
     last = client.get("/api/setup/import").json()["last"]
-    assert (last["cut_short"], last["left"]) == (False, 3)
+    assert last["cut_short"] is False
+    assert (last["moved"]["skipped_total"], last["moved"]["skipped_why"]) == (3, "match")
+
+
+def test_after_a_restart_titles_that_came_without_all_their_files_are_still_counted(
+    client_for, conn, monkeypatch, tmp_path
+):
+    (tmp_path / "tv").mkdir()
+    _fake_readers(monkeypatch, FakeSonarr(tmp_path / "tv", 12))
+    real = on_disk._size
+    lost = "Show 1/Season 01/E02.mkv"
+    monkeypatch.setattr(on_disk, "_size", lambda p: None if p.endswith(lost) else real(p))
+    client = client_for()
+    job = _until(_job(_start_arr(client, {"apps": [SERIES_APP]})), "done")
+    setup_import._jobs.clear()
+
+    assert job.summary["partial_total"] == 1
+    assert client.get("/api/setup/import").json()["last"]["moved"]["partial_total"] == 1
+
+
+def test_an_import_stopped_part_way_is_told_as_stopped_now_and_after_a_restart(
+    client_for, conn, monkeypatch, tmp_path
+):
+    (tmp_path / "tv").mkdir()
+    _fake_readers(monkeypatch, FakeSonarr(tmp_path / "tv", 4))
+    monkeypatch.setattr(service, "BATCH_TITLES", 1)
+    note = setup_import._Job.note
+
+    def stopped_at_the_third(job, phase, done, total):
+        if phase == service.ADDING_TITLES and done == 2:
+            job.ask_to_stop()
+        note(job, phase, done, total)
+
+    monkeypatch.setattr(setup_import._Job, "note", stopped_at_the_third)
+    client = client_for()
+    _until(_job(_start_arr(client, {"apps": [SERIES_APP]})), "failed")
+    now = client.get("/api/setup/import").json()
+    setup_import._jobs.clear()
+    later = client.get("/api/setup/import").json()
+
+    assert (now["job"]["error"]["code"], now["job"]["error"]["begun"]) == ("cancelled", True)
+    assert (later["last"]["stopped"], later["last"]["cut_short"]) == (True, False)
+    assert conn.execute("SELECT COUNT(*) FROM engine_series").fetchone()[0] == 2
 
 
 def test_after_a_restart_what_a_reading_of_plex_left_out_is_still_counted(

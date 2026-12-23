@@ -106,15 +106,19 @@
       if (going) return part('Your library', 'Bringing it over' + count(j), 'now', ok);
       /* One the person stopped is no fault: what is saved speaks for itself. */
       var code = j.error && j.error.code;
-      if (j.state === 'failed' && code === 'missing_roots') {
+      /* Nor is one that nobody can carry on, as setup has finished. */
+      var over = j.kind === 'arr' && !lib.open;
+      if (j.state === 'failed' && !over && code === 'missing_roots') {
         return faulty('Your library', 'A folder wasn’t found. Open it to carry on', ok, 'mediaman couldn’t find a folder of your other app. Open Your library to say where it is.');
       }
-      if (j.state === 'failed' && code !== 'cancelled') {
+      if (j.state === 'failed' && !over && code !== 'cancelled') {
         return faulty('Your library', 'It stopped. Open it to carry on', ok, 'Your library stopped partway. Open it to carry on.');
       }
     }
     if (lib.state === 'ask') {
-      if (lib.open && job && job.last && job.last.cut_short) return part('Your library', 'A restart cut it short. Bring it over again', '', false);
+      var last = (job && job.last) || {};
+      if (lib.open && last.cut_short) return part('Your library', 'A restart cut it short. Bring it over again', '', false);
+      if (lib.open && (last.stopped || (j && j.error && j.error.begun))) return part('Your library', 'It was stopped. Bring it over again', '', false);
       return lib.open ? part('Coming from another app?', 'Bring your library over', '', false)
         : part('Your library', 'Not brought over', '', false);
     }

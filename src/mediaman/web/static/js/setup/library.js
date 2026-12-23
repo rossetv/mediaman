@@ -29,7 +29,7 @@
   var typed = {};
   /* The row of the form each address sent was typed in. */
   var sentFrom = [];
-  /* Where a folder of theirs was said to be here, by its own path. */
+  /* Where a folder of theirs was said to be here, by its app and its own path. */
   var typedFolders = {};
   /* Those of them the server was asked with. */
   var triedFolders = {};
@@ -126,7 +126,8 @@
       body.after(0, function () {
         var moving = stage === 'moving';
         var bad = moving && next === 'failed' && refusal(ctx.job.job.error);
-        if (moving && next === 'moved' && brought(ctx.job.job.summary)) typed = {};
+        /* Kept where something stayed, as it may be brought over again. */
+        if (moving && next === 'moved' && brought(ctx.job.job.summary) && !stayed(ctx.job.job.summary)) typed = {};
         if (bad) move(body, 'form', { bad: bad });
         else if (moving && next === 'moved' && allCame(ctx)) body.done(broughtOver(ctx));
         /* The job is gone and brought in no whole library: mediaman was started again. */
@@ -152,6 +153,8 @@
   function whyNot(total, why, otherwise) {
     var one = total === 1;
     if (why === 'match') return 'mediaman couldn’t match ' + (one ? 'it' : 'them') + ' in TMDB';
+    if (why === 'no_tmdb') return 'TMDB isn’t connected, and mediaman needs it to know what ' + (one ? 'it is' : 'they are');
+    if (why === 'tmdb_away') return 'mediaman couldn’t look ' + (one ? 'it' : 'them') + ' up in TMDB this time';
     if (why === 'files') return 'mediaman couldn’t find or use ' + (one ? 'its' : 'their') + ' files';
     return 'mediaman couldn’t take ' + (one ? 'it' : 'them') + ' ' + otherwise;
   }
@@ -251,11 +254,12 @@
   /* Towards a move: the form for an app's address and key. */
   function bring(body) { move(body, 'form', {}, 1); }
 
-  /* An import that a restart of mediaman ended. */
+  /* An import that ended before all had come: by a restart of mediaman, or stopped. */
   function cutShort(body) {
-    var last = body.ctx.job && body.ctx.job.last;
-    if (!body.data.cut && !(last && last.cut_short)) return '';
-    return ui.msg('mediaman was restarted during the import', 'What came is kept. Bring it over again for the rest.', 'warn');
+    var now = body.ctx.job || {}, last = now.last || {}, error = now.job && now.job.error;
+    var cut = body.data.cut || last.cut_short;
+    if (!cut && !last.stopped && !(error && error.begun)) return '';
+    return ui.msg(cut ? 'mediaman was restarted during the import' : 'The import was stopped', 'What came is kept. Bring it over again for the rest.', 'warn');
   }
 
   /* Reads the Plex libraries in. `shut` closes the row, as the reading needs nobody. */
@@ -282,8 +286,9 @@
   }
 
   function wireBring(body, form) {
-    var btn = form.querySelector('[data-bring]');
-    if (btn) btn.addEventListener('click', function () { bring(body); });
+    form.querySelectorAll('[data-bring]').forEach(function (btn) {
+      btn.addEventListener('click', function () { bring(body); });
+    });
   }
 
   /* ── The offer, and the two apps ── */
@@ -386,9 +391,9 @@
   }
 
   /* Tries the move again on the keys the job still holds, with the folders typed. */
-  function again(body, el, btn, pairs) {
+  function again(body, el, btn, places) {
     send(body, el, btn, {
-      url: JOBS + '/' + encodeURIComponent(body.ctx.job.job.id) + '/map', body: { root_map: pairs.join('\n') }, words: 'Looking…', ask: BRING,
+      url: JOBS + '/' + encodeURIComponent(body.ctx.job.job.id) + '/map', body: { folders: places }, words: 'Looking…', ask: BRING,
       then: function () { move(body, 'moving'); },
       refused: function (err) {
         if (err.status !== 404) return false;
@@ -400,23 +405,28 @@
 
   /* Folders of theirs that fit none of mediaman's own. */
   function folders(body) {
-    var paths = body.ctx.job.job.error.paths, one = paths.length === 1;
-    function example(path) { return '/media/' + path.split('/').pop(); }
+    var lost = body.ctx.job.job.error.folders, one = lost.length === 1;
+    var apps = lost.some(function (f) { return f.app !== lost[0].app; }) ? 'apps' : 'app';
+    /* Two apps may give two folders one name. */
+    var keys = lost.map(function (f) { return f.app + ' ' + f.path; });
+    function example(f) { return f.app === 'radarr' ? '/media/films' : '/media/tv'; }
     return {
-      lead: 'mediaman can’t tell where ' + (one ? 'this folder of your other app is' : 'these folders of your other app are') +
+      lead: 'mediaman can’t tell where ' + (one ? 'this folder of your other app is' : 'these folders of your other ' + apps + ' are') +
         ' here. If the disk is away, connect it and look again. If not, type where ' + (one ? 'it is.' : 'each is.'),
-      html: '<div class="fs-list">' + paths.map(function (path, i) {
-        return '<div class="fs-line">' + ui.mark('bad') + '<span class="fs-line__t"><code>' + esc(path) + '</code></span></div>' +
+      html: '<div class="fs-list">' + lost.map(function (f, i) {
+        var said = typedFolders[keys[i]];
+        return '<div class="fs-line">' + ui.mark('bad') + '<span class="fs-line__t"><code>' + esc(f.path) + '</code>' +
+          (BRINGS[f.app] ? '<small>Your ' + BRINGS[f.app] + '</small>' : '') + '</span></div>' +
           '<div class="fs-line fs-line--f">' + ui.field({
-            name: 'map' + i, label: 'Where is it here?', value: typedFolders[path], placeholder: example(path), mono: true,
-            help: 'The same folder, as set where mediaman runs.', error: typedFolders[path] && typedFolders[path] === triedFolders[path] ? 'Its files aren’t there either.' : '',
+            name: 'map' + i, label: 'Where is it here?', value: said, placeholder: example(f), mono: true,
+            help: 'The same folder, as set where mediaman runs.', error: said && said === triedFolders[keys[i]] ? 'Its files aren’t there either.' : '',
           }) + '</div>';
       }).join('') + '</div>' + LINE,
       acts: main('Look again') + other('Not now', 'data-drop'),
       wire: function (el) {
         /* Kept as it is typed, so that opening another row does not lose it. */
-        paths.forEach(function (path, i) {
-          el.querySelector('[name="map' + i + '"]').addEventListener('input', function (e) { typedFolders[path] = e.target.value.trim(); });
+        keys.forEach(function (key, i) {
+          el.querySelector('[name="map' + i + '"]').addEventListener('input', function (e) { typedFolders[key] = e.target.value.trim(); });
         });
         var drop = el.querySelector('[data-drop]');
         drop.addEventListener('click', function () {
@@ -424,14 +434,18 @@
         });
       },
       submit: function (el, btn) {
-        var given = paths.filter(function (path) { return typedFolders[path]; });
-        var wrong = given.filter(function (path) { return typedFolders[path].charAt(0) !== '/'; })[0];
-        if (wrong) {
-          ui.refuse(el, 'map' + paths.indexOf(wrong), 'Start it with a slash, such as ' + example(wrong) + '.');
-          return;
+        var given = [];
+        for (var i = 0; i < lost.length; i++) {
+          var here = typedFolders[keys[i]];
+          if (!here) continue;
+          if (here.charAt(0) !== '/') {
+            ui.refuse(el, 'map' + i, 'Start it with a slash, such as ' + example(lost[i]) + '.');
+            return;
+          }
+          given.push({ path: lost[i].path, app: lost[i].app, here: here });
         }
-        given.forEach(function (path) { triedFolders[path] = typedFolders[path]; });
-        again(body, el, btn, given.map(function (path) { return path + '=' + typedFolders[path]; }));
+        keys.forEach(function (key) { triedFolders[key] = typedFolders[key]; });
+        again(body, el, btn, given);
       },
     };
   }
@@ -493,17 +507,18 @@
     var state = body.ctx.state, library = state.library, job = body.ctx.job && body.ctx.job.job;
     var sum = job && job.kind === 'arr' && job.state === 'done' && job.summary;
     var last = body.ctx.job && body.ctx.job.last, cut = library.open ? cutShort(body) : '', none = sum && !brought(sum);
+    var left = stayed(sum || (last && last.moved) || {});
+    var again = library.open && !none && (cut || left);
     var view = {
       acts: (unfound(library) ? main('Read it again') : library.unread ? main('Read it from Plex') : '') +
         (none && library.open ? other('Try another address', 'data-bring', unfound(library) || library.unread ? 'secondary' : 'primary') : '') +
-        (cut ? other('Bring it over again', 'data-bring', 'primary') : '') +
+        (again ? other('Bring it over again', 'data-bring', cut ? 'primary' : 'secondary') : '') +
         onward(body.ctx, unfound(library) || library.unread || none || cut) + theOtherApp(library),
       wire: function (el) { wireBring(body, el); wireOnward(body, el); },
       submit: function (el, btn) { read(body, el, btn); },
     };
     if (!sum) {
-      view.lead = 'mediaman has what your import brought.' +
-        (last && last.left ? ' ' + filmsOrSeries(last.left) + ' couldn’t be brought in.' : '');
+      view.lead = ('mediaman has what your import brought. ' + left).trim();
       view.html = cut + notRead(library) + LINE;
       return view;
     }
@@ -511,7 +526,6 @@
     var wanted = !sum.wanted ? '' : plural(sum.wanted, 'title is', 'titles are') + ' still wanted. ' +
       (state.mode === 'off' ? 'Downloading is switched off, so mediaman doesn’t look for them yet. '
         : 'mediaman looks for ' + (sum.wanted === 1 ? 'it' : 'them') + ' once downloads are ' + (connected ? 'running' : 'connected') + '. ');
-    var left = stayed(sum);
     view.title = none ? 'Nothing came over' : 'Brought in';
     view.lead = left ? (left + ' ' + wanted).trim()
       : none ? 'There was nothing to bring in.' : came(sum) + '. ' + wanted + switchOff(sum);

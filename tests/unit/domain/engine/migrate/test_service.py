@@ -548,11 +548,11 @@ def test_a_second_app_the_next_day_uses_the_folder_map_kept_and_may_add_to_it(
     sonarr = Renamed(ours_tv, 2)
     _apps(monkeypatch, sonarr, RenamedFilms(ours_movies, 2, with_files=2))
     db = _database(tmp_path)
-    _apply(db, SONARR, root_map=[("/srv/tv", str(ours_tv))])
+    _apply(db, SONARR, root_map=[("/srv/tv", str(ours_tv), "sonarr")])
 
     sonarr.count = 3
     again = _apply(db, SONARR)  # no map given
-    films = _apply(db, None, RADARR, root_map=[("/srv/films", str(ours_movies))])
+    films = _apply(db, None, RADARR, root_map=[("/srv/films", str(ours_movies), "radarr")])
 
     assert again["series"] == 3 and films["movies"] == 2
     assert _query(db, "SELECT path FROM engine_root_folders ORDER BY path") == [
@@ -561,7 +561,7 @@ def test_a_second_app_the_next_day_uses_the_folder_map_kept_and_may_add_to_it(
     ]
     # A place given for a folder that has one already, and that holds none of its files.
     with pytest.raises(service.MissingRootsError):
-        _apply(db, SONARR, root_map=[("/srv/tv", str(ours_movies))])
+        _apply(db, SONARR, root_map=[("/srv/tv", str(ours_movies), "sonarr")])
 
 
 def _locked(db: str) -> bool:
@@ -899,3 +899,122 @@ def test_a_file_radarr_gives_no_size_of_waits_for_the_download_and_can_be_brough
 
         assert waits == (None, "sending")
         assert store.get_movie(conn, film)["file_id"] is not None
+
+
+def _names_its_library(app, root: str, written: str | None = None):
+    """*app* calling its folder *root* and, in its titles' paths, *written*."""
+    films = isinstance(app, FakeRadarr)
+    slash = "\\" if "\\" in root else "/"
+    titles, files = ("movies", "movie_files") if films else ("series", "episode_files")
+    list_titles, list_files = getattr(app, titles), getattr(app, files)
+    app.root_folders = lambda: [{"path": root}]
+    setattr(app, titles, lambda: [
+        {**t, "path": f"{written or root}{slash}{t['title']}"} for t in list_titles()
+    ])  # fmt: skip
+    setattr(app, files, lambda ids: [
+        {**f, "relativePath": f["relativePath"].replace("/", slash)} for f in list_files(ids)
+    ])  # fmt: skip
+    return app
+
+
+def _with_folders(tmp_path) -> tuple[str, str, str]:
+    """A database that has a folder of series and one of films; it and the two."""
+    tv, movies = _roots(tmp_path, "tv", "movies")
+    db = _database(tmp_path)
+    with contextlib.closing(sqlite3.connect(db)) as conn:
+        store.add_root_folder(conn, "tv", str(tv), "2026")
+        store.add_root_folder(conn, "movie", str(movies), "2026")
+        conn.commit()
+    return db, str(tv), str(movies)
+
+
+def _held(db: str) -> list[tuple]:
+    """Each folder with how many titles and files it holds."""
+    return _query(
+        db,
+        "SELECT r.path, COUNT(DISTINCT t.id), COUNT(f.id) FROM engine_root_folders r"
+        " JOIN engine_series t ON t.root_folder_id = r.id"
+        " JOIN engine_episode_files f ON f.series_id = t.id GROUP BY 1 UNION ALL"
+        " SELECT r.path, COUNT(DISTINCT t.id), COUNT(f.id) FROM engine_root_folders r"
+        " JOIN engine_movies t ON t.root_folder_id = r.id"
+        " JOIN engine_movie_files f ON f.movie_id = t.id GROUP BY 1",
+    )
+
+
+@pytest.mark.parametrize(
+    "moves",
+    [[(SONARR, RADARR)], [(SONARR, None), (None, RADARR)], [(None, RADARR), (SONARR, None)]],
+    ids=["together", "series first", "films first"],
+)
+def test_two_apps_that_both_call_their_library_media_each_go_into_their_own_folder(
+    tmp_path, monkeypatch, moves
+):
+    db, tv, movies = _with_folders(tmp_path)
+    _apps(
+        monkeypatch,
+        _names_its_library(FakeSonarr(tv, 3), "/media"),
+        _names_its_library(FakeRadarr(movies, 2, with_files=2), "/media"),
+    )
+
+    for sonarr, radarr in moves:
+        _apply(db, sonarr, radarr)
+
+    assert _held(db) == [(tv, 3, 3 * FILES), (movies, 2, 2)]
+
+
+def _remembers(db: str, pairs: list[list[str]]) -> None:
+    with contextlib.closing(sqlite3.connect(db)) as conn:
+        conn.execute(
+            "INSERT INTO engine_meta (key, value) VALUES ('migrate_root_map', ?)",
+            (json.dumps(pairs),),
+        )
+        conn.commit()
+
+
+def test_a_folder_remembered_of_the_films_alone_does_not_keep_the_series_out(tmp_path, monkeypatch):
+    # As an earlier version kept it, saying of no app that it is its own.
+    db, tv, movies = _with_folders(tmp_path)
+    _remembers(db, [["/media", movies]])
+    _apps(monkeypatch, _names_its_library(FakeSonarr(tv, 3), "/media"))
+
+    _apply(db, SONARR)
+
+    assert _held(db) == [(tv, 3, 3 * FILES)]
+
+
+def test_folders_remembered_by_an_earlier_version_count_for_both_apps(tmp_path, monkeypatch):
+    tv, movies = _roots(tmp_path, "tv", "movies")
+    db = _database(tmp_path)
+    _remembers(db, [["/srv", str(tmp_path)]])
+    _apps(
+        monkeypatch,
+        _names_its_library(FakeSonarr(tv, 1), "/srv/tv"),
+        _names_its_library(FakeRadarr(movies, 1, with_files=1), "/srv/movies"),
+    )
+
+    _apply(db, SONARR, RADARR)
+
+    assert _held(db) == [(str(tv), 1, FILES), (str(movies), 1, 1)]
+
+
+@pytest.mark.parametrize(
+    ("root", "written"), [("D:\\TV", "d:\\tv"), ("\\\\box\\Shows", None)], ids=["drive", "share"]
+)
+def test_an_app_on_windows_is_brought_over_like_any_other(tmp_path, monkeypatch, root, written):
+    db, tv, _ = _with_folders(tmp_path)
+    _apps(monkeypatch, _names_its_library(FakeSonarr(tv, 3), root, written))
+
+    _apply(db, SONARR)
+
+    assert _held(db) == [(tv, 3, 3 * FILES)]
+
+
+def test_a_folder_on_windows_that_is_not_found_is_named_as_its_app_writes_it(tmp_path, monkeypatch):
+    db, _, _ = _with_folders(tmp_path)
+    away = _names_its_library(FakeSonarr(tmp_path / "away", 2), "D:\\TV")
+    _apps(monkeypatch, away)
+
+    with pytest.raises(service.MissingRootsError) as lost:
+        _apply(db, SONARR)
+
+    assert lost.value.paths == ["D:\\TV"]
