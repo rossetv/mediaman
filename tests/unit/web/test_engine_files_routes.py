@@ -10,8 +10,10 @@ import pytest
 
 from mediaman.domain.engine import config_store as cs
 from mediaman.domain.engine import quality_files
+from mediaman.domain.engine.api import TitleKey
 from mediaman.domain.engine.importing import run
 from mediaman.domain.engine.library import presence, store, wanted
+from mediaman.domain.engine.live import lost
 from mediaman.domain.engine.migrate import config as migrate_config
 from mediaman.platform.db.engine_schema import DEFAULT_PROFILE_NAMES
 from mediaman.platform.rate_limit.instances import SETTINGS_WRITE_LIMITER
@@ -475,7 +477,7 @@ def test_an_empty_folder_saved_is_used_at_once_with_a_sentence_and_no_question(a
 
     [root] = saved["roots"]
     assert (films / presence.MARKER).is_file() and presence.away(conn) == []
-    assert not (root["unmarked"] or root["away"])
+    assert not (root["asks"] or root["away"])
     assert len(saved["said"]) == 1 and str(films) in saved["said"][0]
 
 
@@ -492,6 +494,23 @@ def test_a_folder_emptied_by_hand_is_used_again_once_it_is_saved_again(api, conn
     again = {"plex_library_id": "1", "root_folder_id": root}
     saved = api.post(URL, json={"libraries": [again]}).json()
     assert not saved["roots"][0]["away"] and presence.away(conn) == []
+
+
+def test_a_folder_saved_is_used_though_the_engine_looks_at_it_before_it_is_marked(
+    api, conn, tmp_path, monkeypatch
+):
+    save = quality_files.save
+
+    def looked_at(*args, **kwargs):
+        added = save(*args, **kwargs)
+        presence.note_seen(args[0], run.mark_root)
+        return added
+
+    monkeypatch.setattr(quality_files, "save", looked_at)
+    films, saved = _empty_library(api, tmp_path)
+
+    assert not saved["roots"][0]["away"]
+    assert (films / presence.MARKER).is_file()
 
 
 def test_a_library_put_in_a_folder_whose_disk_is_away_leaves_it_away(api, conn, tmp_path):
@@ -513,7 +532,7 @@ def test_a_folder_that_takes_no_writing_is_told_so_and_tried_again(
     films, saved = _empty_library(api, tmp_path)
     [root] = saved["roots"]
     assert saved["said"] == [presence.UNMARKED.format(folder=films)]
-    assert root["unmarked"] and not root["away"]
+    assert root["asks"] and root["unmarked"] and not root["away"]
 
     url = f"/api/engine/roots/{root['id']}/connected"
     refused = api.post(url)
@@ -523,36 +542,56 @@ def test_a_folder_that_takes_no_writing_is_told_so_and_tried_again(
     assert presence.away(conn) == []
 
 
-@pytest.mark.parametrize("holds", [False, True], ids=["empty", "holding a film"])
-def test_a_chosen_folder_that_takes_no_writing_is_said_at_once(api, conn, tmp_path, holds):
-    films = tmp_path / "films"
-    films.mkdir()
-    if holds:
-        (films / "Film").mkdir()
-    films.chmod(0o555)
-    try:
-        look = api.get("/api/engine/folder", params={"path": str(films)}).json()
-        assert look["unwritable"]
-        saved = api.post(URL, json={"libraries": [_setup("1", "movie", films)]}).json()
-        [root] = saved["roots"]
-        assert root["unmarked"] and not root["away"]
-        assert saved["said"] == [presence.UNMARKED.format(folder=films)]
-
-        url = f"/api/engine/roots/{root['id']}/connected"
-        refused = api.post(url)
-        assert refused.status_code == 409 and "can’t write" in refused.json()["message"]
-    finally:
-        films.chmod(0o755)
-    assert api.post(url).status_code == 200
-    assert not api.get(URL).json()["roots"][0]["unmarked"]
-
-
-def test_an_away_folder_that_takes_no_writing_is_still_said_to_be_away(api, conn, tmp_path):
+def test_a_folder_emptied_by_hand_is_used_again_when_a_library_leaves_it_and_comes_back(
+    api, conn, tmp_path
+):
     films, _ = _empty_library(api, tmp_path)
     _emptied(conn, films)
-    films.chmod(0o555)  # as the mount point an unplugged disk leaves behind may be
+    other = tmp_path / "other"
+    other.mkdir()
+
+    for folder in (other, films):
+        api.post(URL, json={"libraries": [_setup("1", "movie", folder)]})
+
+    assert presence.away(conn) == []
+
+
+def test_a_press_left_over_on_an_old_page_takes_no_bare_mount_point_for_the_library(
+    api, conn, tmp_path
+):
+    films, saved = _empty_library(api, tmp_path)
+    root = saved["roots"][0]["id"]
+    movie = store.add_movie(conn, tmdb_id=7, title="Film", now=NOW, root_folder_id=root, path="F")
+    store.add_movie_file(conn, movie, "film.mkv", NOW, size_bytes=1)
+    conn.commit()
+    (films / "F").mkdir()
+    (films / "F" / "film.mkv").write_bytes(b"x")
+    presence.note_seen(conn, run.mark_root)
+    films.rename(tmp_path / "unplugged")
+    films.mkdir()
+
+    pressed = api.post(f"/api/engine/roots/{root}/connected")
+
+    assert pressed.status_code == 409
+    assert pressed.json()["message"] == presence.AWAY.format(folder=films)
+    assert list(films.iterdir()) == []
+    # So a film of it is neither let go of nor looked for again.
+    assert lost.let_go(conn, TitleKey("movie", 7)) is lost.Kept.AWAY
+    assert store.get_movie(conn, movie)["file_id"] is not None
+    assert not wanted.wanted_movies(conn, lambda *_: False)
+
+
+def test_a_library_that_takes_no_writing_is_marked_so_on_the_page_and_is_not_away(
+    api, conn, tmp_path
+):
+    films, saved = _empty_library(api, tmp_path)
+    assert not saved["roots"][0]["unwritable"]
+    (films / "Film").mkdir()
+    films.chmod(0o555)
+    if run.os.access(films, run.os.W_OK):
+        pytest.skip("root may write anywhere")
     try:
         [root] = api.get(URL).json()["roots"]
-        assert root["away"] and not root["unmarked"]
     finally:
         films.chmod(0o755)
+    assert (root["unwritable"], root["away"], root["asks"]) == (True, False, False)

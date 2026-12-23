@@ -266,7 +266,7 @@ class Part:
     stuck: Stuck | None = None
     why: str = ""
     told: str = ""
-    #: Set where its library's empty folder waits for a yes.
+    #: Set where mediaman could not write to its library's folder when it was chosen.
     asks: Asks | None = None
     another: bool = False
     #: It is to take the place of a file that is there, which plays meanwhile.

@@ -69,7 +69,7 @@ def test_a_library_that_turns_empty_is_away_until_its_files_are_back(conn, libra
     presence.note_seen(conn, mark_root)
     disk = _unplug(library, incoming=False)
     if left == "the marker":
-        (library / presence.MARKER).touch()
+        mark_root(str(library))
 
     presence.note_seen(conn, mark_root)
 
@@ -95,7 +95,7 @@ def test_a_library_emptied_by_hand_is_used_again_once_it_is_chosen_again(conn, l
     presence.note_seen(conn, mark_root)
     _unplug(library, incoming=False)
 
-    presence.choose(conn, mark_root, [str(library)])
+    presence.choose(conn, mark_root, [str(library)], [str(library)])
     presence.note_seen(conn, mark_root)
     assert presence.away(conn) == []
 
@@ -124,7 +124,7 @@ def test_an_empty_folder_plex_lists_titles_in_is_away_though_it_was_just_chosen(
     assert presence.away(conn) == [str(library)]
     assert _said(conn) == [presence.AWAY.format(folder=library)]
 
-    presence.choose(conn, mark_root, [str(library)])
+    presence.choose(conn, mark_root, [str(library)], [str(library)])
     assert presence.away(conn) == []
 
 
@@ -150,7 +150,7 @@ def test_a_folder_that_takes_no_writing_is_told_so_and_not_called_away(conn, lib
     said = presence.UNMARKED.format(folder=library)
     assert presence.why_away(conn, str(library)) == said
     assert _said(conn) == [said]
-    presence.choose(conn, mark_root)
+    presence.choose(conn, mark_root, [str(library)])
     assert (presence.unmarked(conn), presence.away(conn)) == ([], [])
 
 
@@ -176,6 +176,89 @@ def test_several_folders_chosen_together_get_one_line(conn, library, monkeypatch
 
     assert str(library) in line and str(films) in line
     assert ("same disk" in line, "empty" in line) == (ours, not ours)
+
+
+def test_a_disk_that_came_back_over_a_chosen_mount_point_is_there_once_its_last_title_is_removed(
+    conn, library
+):
+    presence.choose(conn, mark_root)  # on the bare mount point
+    mount_point = library.rename(library.with_name("mount-point"))
+    (library / "Film").mkdir(parents=True)  # the disk comes back over it
+    presence.note_seen(conn, mark_root)
+    (library / "Film").rmdir()
+    presence.note_seen(conn, mark_root)
+    assert presence.away(conn) == []
+
+    library.rename(library.with_name("disk"))
+    mount_point.rename(library)
+    assert presence.away(conn) == [str(library)]
+
+
+def _notes(conn, library, noted):
+    conn.execute(
+        "INSERT INTO engine_meta (key, value) VALUES (?, ?)", (f"library_seen:{library}", noted)
+    )
+
+
+@pytest.mark.parametrize("noted", ["empty", "said_unmarked"])
+def test_a_folder_never_used_before_is_taken_when_it_is_named_and_no_other_is(conn, library, noted):
+    _notes(conn, library, noted)
+    films = library.with_name("films")
+    films.mkdir()
+    store.add_root_folder(conn, "movie", str(films), ISO)
+    _notes(conn, films, noted)
+
+    presence.choose(conn, mark_root, [str(library)])
+
+    assert presence.away(conn) == [str(films)]
+    assert not (films / presence.MARKER).exists()
+
+
+def test_a_regular_look_between_the_save_and_the_choice_leaves_nothing_away(conn, library):
+    presence.note_seen(conn, mark_root)
+
+    presence.choose(conn, mark_root, [str(library)])
+
+    assert presence.away(conn) == []
+
+
+@pytest.mark.parametrize("silent", ["to a look", "to writing"])
+def test_a_folder_chosen_while_its_disk_is_silent_is_said_to_be_waking(
+    conn, library, monkeypatch, silent
+):
+    def no_answer(folder):
+        raise TimeoutError
+
+    if silent == "to a look":
+        monkeypatch.setattr(presence, "look", no_answer)
+    presence.choose(conn, no_answer, [str(library)])
+    presence.note_seen(conn, mark_root)
+    presence._looks.reset()
+
+    assert _said(conn) == [presence.WAKING.format(folder=library)]
+
+
+def test_a_library_that_cannot_be_written_to_is_told_so_and_stays_there(conn, library):
+    """A real folder without the right to write in it, through the choice and regular looks."""
+    _film(conn, library)
+    library.chmod(0o555)
+    if presence.os.access(library, presence.os.W_OK):
+        pytest.skip("root may write anywhere")
+    try:
+        presence.choose(conn, mark_root, [str(library)])
+        [line] = _said(conn)
+        assert "can’t write" in line and str(library) in line
+        for _ in range(2):
+            presence.note_seen(conn, mark_root)
+            presence._looks.reset()  # a start knows nothing of earlier looks
+            assert presence.unwritable(conn) == [str(library)]
+            assert presence.away(conn) == []
+    finally:
+        library.chmod(0o755)
+
+    presence.note_seen(conn, mark_root)
+    assert presence.unwritable(conn) == []
+    assert (library / presence.MARKER).is_file()
 
 
 def test_a_library_that_holds_something_is_marked(conn, library):
