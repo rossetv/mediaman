@@ -47,15 +47,16 @@ from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.library import catalog
 from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.domain.setup.progress import setup_note
-from mediaman.shared.arr_move import library_still_in_arr
 from mediaman.shared.time import now_utc, parse_iso_utc
 from mediaman.shared.title_path import title_path
 from mediaman.shared.title_states import most_telling
 
 #: How long what arrived stays in the list.
 READY_FOR = timedelta(hours=24)
-#: How long a try for another copy that is over keeps its row.
+#: How far back a try for another copy is read.
 _TRIED_FOR = timedelta(hours=24)
+#: How long what is in its place counts as arriving while Plex does not list it.
+_LISTED_WITHIN = timedelta(minutes=10)
 #: The downloads of a show are one go, whose progress is told, while no longer than this passes
 #: between one landing and the next.
 _ONE_GO = timedelta(hours=6)
@@ -78,11 +79,10 @@ State = Literal[
     "given_up",
     "coming",
     "ready",
-    "tried",
 ]
 #: What a button of a row does; a row's ``can`` names only what would work now.
 Press = Literal[
-    "stop", "another", "smaller", "resume", "look", "room", "clear", "forget",
+    "stop", "another", "look", "forget",
 ]  # fmt: skip
 Kind = Literal["film", "show"]
 Stuck = Literal["room", "disk", "paused", "other", "admin"]
@@ -139,16 +139,6 @@ _NOT_SENT = "client_busy"
 _HELD_UP = "news_server"
 # The same while so many copies were another show's that only one that says whose it is is taken.
 _ANOTHERS = "anothers"
-# The same as ``_TOLD`` of a try for another copy that is over.
-_TRIED = (
-    _TOLD
-    | dict.fromkeys(
-        ("none_found", "none_taken", "unnamed_packs", "nothing_wanted", "not_wanted"),
-        "none_better",
-    )
-    | {"error": "unavailable"}
-)
-
 # The fields every row has, and those a viewer's may have besides ``stuck``.
 _ALWAYS = (
     "key",
@@ -224,28 +214,41 @@ class Item(TypedDict):
     copy: NotRequired[Literal["better", "another"]]
     #: Titles are going now for the room it waits for.
     making: NotRequired[bool]
-    #: Stuck for an admin, who may have titles removed, but it goes on by itself: only a copy to
-    #: take the place of what plays waits for room, and a viewer is told just that.
-    by_itself: NotRequired[bool]
     day: NotRequired[str]
     arriving: NotRequired[bool]
     at: NotRequired[str]
     who: NotRequired[list[str]]
     size: NotRequired[Size]
-    #: Of the one row for the folders of past downloads: how many, and the largest by name.
-    folders: NotRequired[int]
-    holds: NotRequired[list[str]]
-    #: Why some of them could not be removed: each reason, with how many and the largest by name.
-    stays: NotRequired[list[dict[str, object]]]
     #: Of a show with several downloads: until all of them are in, None while a part of it stands
     #: still or is looked for, and how many episodes come by themselves. ``percent`` is then of all
     #: of it, and ``minutes`` of the first to land.
     left: NotRequired[int | None]
     coming: NotRequired[int]
-    #: How many downloads a leftover's row stands for, where more than one.
-    leftovers: NotRequired[int]
     seasons: NotRequired[list[dict[str, int]]]
     episodes: NotRequired[list[Episode]]
+
+
+class Arrival(TypedDict):
+    """A title as Downloads lists it: what of it comes in now, and nothing else of it."""
+
+    key: str
+    kind: Kind
+    title: str
+    href: str
+    poster_url: str
+    state: State
+    #: How far the title is, as every page gives it.
+    percent: int
+    #: Until all that comes in now is here; None where nothing tells.
+    minutes: int | None
+    #: The one season all of it is in, else None, and the episodes, as [season, number].
+    season: int | None
+    episodes: list[list[int]]
+    copy: Literal["", "better", "another"]
+    #: The others who asked for it, for an admin.
+    who: list[str]
+    #: The press that cancels it: of an admin the title, of a viewer their request; "" for none.
+    cancel: Literal["", "stop", "forget"]
 
 
 @dataclass(frozen=True)
@@ -468,19 +471,12 @@ def _why(part: Part) -> str:
     return f"{first}{why[1:]}{end}"
 
 
-def _can(state: State, parts: Sequence[Part], *, outage: str, makes_room: bool) -> list[Press]:
+def _can(state: State, parts: Sequence[Part]) -> list[Press]:
     """The presses that would work on a title of *parts* now."""
     downloads = [p for p in parts if p.download is not None]
     can: list[Press] = []
-    if makes_room and any(p.stuck == "room" and not p.costs_none for p in parts):
-        can.append("room")
-    # Only of a copy that is held is there a smaller one to ask for.
-    if any(p.stuck == "room" and p.download and not p.download.unfetched for p in downloads):
-        can.append("smaller")
     if any(p.stuck == "other" for p in downloads):
         can.append("another")
-    if outage != "paused" and any(p.state == "paused" for p in downloads):
-        can.append("resume")
     # A search that found no room is looked for again once there is some.
     searched = any(p.search and (state in _SEARCHED or p.stuck == "room") for p in parts)
     if searched and not any(p.looking for p in parts):
@@ -542,17 +538,14 @@ def _item(
     parts: Sequence[Part],
     *,
     better: bool = False,
-    outage: str = "",
-    makes_room: bool = False,
 ) -> Item:
     """The row of a title whose downloads, searches and awaited episodes are *parts*."""
     state = most_telling(p.state for p in parts)
-    can = _can(state, parts, outage=outage, makes_room=makes_room)
-    # What waits for room to take the place of what plays goes on by itself: nothing is wanted
-    # of anybody, unless titles can be removed for it at a press.
+    can = _can(state, parts)
+    # What waits for room to take the place of what plays goes on by itself.
     held_up = [p for p in parts if p.stuck]
     by_itself = bool(held_up) and all(p.stuck == "room" and p.replaces for p in held_up)
-    if by_itself and "room" not in can:
+    if by_itself:
         parts = [replace(p, state="waiting_for_space", stuck=None) if p.stuck else p for p in parts]
         state = most_telling(p.state for p in parts)
     lead = [p for p in parts if p.state == state]
@@ -605,8 +598,6 @@ def _item(
         item["asks"] = asdict(asks)
     if state == "waiting_for_space" and any(is_making(p.room or {}) for p in lead):
         item["making"] = True
-    if by_itself and stuck:
-        item["by_itself"] = True
     if state in _SEARCHED:
         item["looking"] = any(p.looking for p in parts)
         # Never searched for yet, and no search of it runs: it waits for its turn.
@@ -694,14 +685,13 @@ def _row(
     *,
     better: bool = False,
     outage: str = "",
-    makes_room: bool = False,
     landed: Sequence[Event] | None = None,
 ) -> Row:
     """The row of a title of *parts*. What has *landed* of it is given for the whole of a title: a
     season alone is told by what of it lands first."""
     key = f"{media.kind}-{media.tmdb_id}" + (":better" if better else "")
     kind: Kind = "film" if media.kind == "movie" else "show"
-    item = _item(key, kind, title, parts, better=better, outage=outage, makes_room=makes_room)
+    item = _item(key, kind, title, parts, better=better)
     if kind == "show" and landed is not None:
         _tell_all(item, parts, landed, outage)
     return Row(
@@ -725,15 +715,6 @@ def _arrival_row(media: TitleKey, title: str, events: Sequence[Event]) -> Row:
     _numbers(item, episodes, "arrived")
     item["percent"], item["at"] = 100, at.isoformat()
     return Row(item, media, arrived=episodes, arrived_at=at)
-
-
-def _tried_row(media: TitleKey, title: str, said: str) -> Row:
-    kind: Kind = "film" if media.kind == "movie" else "show"
-    item = _blank(f"{media.kind}-{media.tmdb_id}:tried", kind, title, "back", "tried")
-    item["can"] = ["clear"]
-    if told := _TRIED.get(said):
-        item["told"] = told
-    return Row(item, media)
 
 
 #: What is told of a title that is here, but whose files Plex has under another.
@@ -772,9 +753,7 @@ def gather(
     arrived: Sequence[Event] = (),
     room: Mapping[str, tuple[bool, dict[str, object]]] | None = None,
     outage: str = "",
-    makes_room: bool = False,
     costs_none: Collection[str] = (),
-    doubted: Collection[str] = (),
     replacing: Collection[str] = (),
     server_down: bool = False,
     there: Mapping[TitleKey, Collection[EpisodeRef]] | None = None,
@@ -787,8 +766,7 @@ def gather(
     replacements (title, name and how the try stands) and of what
     *arrived*, in the list's order. *room* says, by ref, of each download or search short of room
     whether room is on its way, and what it needs, and *costs_none* which of the searches no title
-    goes for though an admin asks. *doubted* are the downloads that no title goes for,
-    *replacing* the searches short of room for what is there already. *server_down*: NZBGet gets
+    goes for, *replacing* the searches short of room for what is there already. *server_down*: NZBGet gets
     nothing from its news server. *there* holds the episodes that are there of the shows that
     download, and *landed* what came of them, longer ago too: without it, what *arrived*. *betters*
     are the refs of those among these that were better copies nobody asked for. *wanted* says, by
@@ -829,7 +807,6 @@ def gather(
         episodes = (entry.episode,) if entry.episode else ()
         main[entry.key].append(Part(state="coming", episodes=episodes, day=entry.date))
         name(entry.key, card)
-    over: dict[TitleKey, str] = {}
     for media, title, said in tried:
         names.setdefault(media, title)
         if media in main or media in better:
@@ -838,8 +815,6 @@ def gather(
             main[media].append(Part(state="searching", another=True, told="another", looking=True))
         elif server_down and said == _NOT_SENT:
             main[media].append(Part(state="searching", another=True, told=_HELD_UP))
-        elif said:
-            over[media] = said
 
     came: defaultdict[TitleKey, list[Event]] = defaultdict(list)
     for event in arrived:
@@ -857,18 +832,11 @@ def gather(
             parts,
             came.get(media, ()),
             outage=outage,
-            makes_room=makes_room
-            and any(
-                p.stuck == "room"
-                and not (p.costs_none or (p.download and p.download.ref in doubted))
-                for p in parts
-            ),
             landed=of_go.get((media, False), ()),
         )
         for media, parts in main.items()
     ]
     rows += [
-        # No title goes for a better copy nobody asked for.
         _row(
             media,
             names[media],
@@ -884,7 +852,6 @@ def gather(
         for media, events in came.items()
         if media not in main
     ]
-    rows += [_tried_row(media, names[media], said) for media, said in over.items()]
     return _ordered(rows)
 
 
@@ -1328,12 +1295,8 @@ def _gathered(conn: sqlite3.Connection) -> Built:
             arrived=_still_there(engine, arrived),
             room=_room_of(conn, engine, response),
             outage=outage,
-            makes_room=not library_still_in_arr(conn),
             costs_none=_costs_none(engine, short),
             replacing=_replacing(engine, short),
-            doubted={
-                one.ref for each in engine.landing_by_disk().values() for one in each if one.unasked
-            },
             server_down=bool(news_server.problems(conn)),
             there=_there(engine, response),
             landed=landed,
@@ -1511,13 +1474,9 @@ def _tell(
         seen["group"] = "way"
     if "stuck" in item and "part" not in item:
         seen["stuck"] = item["stuck"] if item["stuck"] in ("room", "disk") else "admin"
-    # Only an admin can hurry it: a viewer is told what it waits for.
-    if item.get("by_itself"):
-        seen.pop("stuck", None)
-        seen.pop("part", None)
-        if item["state"] == "needs_attention":
-            seen["state"] = "waiting_for_space"
-    done = item["state"] in ("almost_ready", "ready") or "arriving" in item
+    # What an admin could no longer stop, nobody can.
+    late = item["state"] == "almost_ready" and "stop" not in item["can"]
+    done = late or item["state"] == "ready" or "arriving" in item
     seen["can"] = ["forget"] if mine and not done else []
     return cast(Item, seen)
 
@@ -1637,6 +1596,83 @@ def last_listed(
     return _listed_rows(conn, found, items(conn, found, username, admin=admin), of, admin=admin)
 
 
+# What comes in now, in the order Downloads lists it.
+_ARRIVES: tuple[State, ...] = ("almost_ready", "downloading", "queued")
+
+
+def _comes_in(part: Part) -> bool:
+    """Whether *part* arrives now: one held for a reason of its own does too, as it is tried again
+    and then another copy is taken. A copy that is downloaded and waits for the place of a file that
+    is there does not: what it is of plays meanwhile."""
+    if part.download is None or (part.state == "almost_ready" and part.replaces):
+        return False
+    return part.state in _ARRIVES or part.stuck == "other"
+
+
+def _arrival(row: Row, item: Item, now: datetime) -> Arrival | None:
+    """*row*, told to somebody as *item*, as Downloads lists it; None where nothing of it arrives
+    now."""
+    # One that is held is told as one that waits its turn, with no reason.
+    parts = [replace(p, state="queued") if p.stuck else p for p in row.parts if _comes_in(p)]
+    just_in = (
+        "arriving" in item
+        and item.get("told") != MISFILED
+        and row.arrived_at is not None
+        and now - row.arrived_at <= _LISTED_WITHIN
+    )
+    if not (parts or just_in):
+        return None
+    state = most_telling(p.state for p in parts) if parts else "almost_ready"
+    # One is put in its place while others wait for theirs: more of it is to come.
+    if state == "almost_ready" and any(p.state != "almost_ready" for p in parts):
+        state = "downloading"
+    percent = item["percent"] or 0
+    if all(p.stuck for p in parts):
+        percent = 0 if parts else 100
+    downloads = [
+        p.download
+        for p in parts
+        if p.download and not p.stuck and p.state in ("downloading", "queued")
+    ]
+    speed = sum(q.bytes_per_second for q in downloads)
+    left = sum(max(q.remaining_bytes, 0) for q in downloads)
+    episodes = sorted(
+        {(e.season, e.number) for p in parts for e in p.episodes}
+        or {(e.season, e.number) for e in row.arrived}
+    )
+    seasons = {season for season, _ in episodes}
+    can = item["can"]
+    return {
+        "key": item["key"],
+        "kind": item["kind"],
+        "title": item["title"],
+        "href": item["href"],
+        "poster_url": item["poster_url"],
+        "state": state,
+        "percent": percent,
+        "minutes": left // speed // 60 if state == "downloading" and speed > 0 else None,
+        "season": seasons.pop() if len(seasons) == 1 else None,
+        "episodes": [list(e) for e in episodes],
+        "copy": item.get("copy", ""),
+        "who": item.get("who", []),
+        "cancel": "stop" if "stop" in can else "forget" if "forget" in can else "",
+    }
+
+
+def arriving(found: Built, told: Sequence[Item]) -> list[Arrival]:
+    """What Downloads lists of *told*, the rows of *found* as a person is told them: what is in
+    its place first, then by the time left, then what waits its turn."""
+    now = now_utc()
+    rows = {row.item["key"]: row for row in found.rows}
+    listed = [a for i in told if (a := _arrival(rows[i["key"]], i, now)) is not None]
+
+    def place(a: Arrival) -> tuple[int, float, str]:
+        minutes = float("inf") if a["minutes"] is None else float(a["minutes"])
+        return _ARRIVES.index(a["state"]), minutes, a["title"].casefold()
+
+    return sorted(listed, key=place)
+
+
 def glance(
     conn: sqlite3.Connection,
     secret_key: str,
@@ -1646,10 +1682,10 @@ def glance(
     row: Sequence[str] = (),
     of: Collection[str] = (),
 ) -> dict[str, object]:
-    """What the header's chip, the home page's row and the search are told: the title that
-    lands first and how many need an admin, *username*'s own titles, at most twenty, and as
-    "listed" the rows of the list with the keys *of*, without their episodes. *row* is the keys
-    of the cards of their home page's row, in its order: those come first."""
+    """What the header's chip, Downloads, the home page's row and the search are told: what is
+    arriving now, *username*'s own titles, at most twenty, and as "listed" the rows of the list
+    with the keys *of*, without their episodes. *row* is the keys of the cards of their home
+    page's row, in its order: those come first."""
     place = {key: n for n, key in enumerate(row)}
     found = built(conn, secret_key)
     listed = items(conn, found, username, admin=admin)
@@ -1657,33 +1693,13 @@ def glance(
         (i for i in listed if i["mine"] and i["group"] != "back"),
         key=lambda i: place.get(i["key"], len(place)),
     )
-    way = [i for i in listed if i["group"] == "way"]
     outage, stops = stopped(found, admin=admin)
-    # A stuck part puts a title under Needs you while the rest of it still moves. A better copy
-    # is nothing anybody waits for.
-    moving = [
-        i for i in listed if i["group"] != "back" and i["state"] in ("downloading", "almost_ready")
-    ]
-    first = min(
-        moving,
-        key=lambda i: (_all_in(i) is None, _all_in(i) or 0, -(i["percent"] or 0)),
-        default=way[0] if way else None,
-    )
-    soon = min((i["minutes"] for i in moving if i["minutes"] is not None), default=None)
     return {
         "listed": _listed_rows(conn, found, listed, of, admin=admin),
+        "arriving": arriving(found, listed),
+        "rate": found.response.get("rate", 0) if admin else 0,
         "chip": {
-            # How far, and when, of the title that is all in first, with when the next one of any
-            # title lands. The time until all of a show is in only where several come of it.
-            "next": first
-            and {
-                **{k: first[k] for k in ("state", "percent", "minutes")},
-                "soon": soon,
-                **({"left": first.get("left")} if "coming" in first else {}),
-            },
-            # A better copy that needs a person keeps its place in the background.
-            "needs": sum(i["group"] == "needs" or "stuck" in i for i in listed) if admin else 0,
-            # The header's badge takes its colour from these, as the list's notes do.
+            # The header's badge takes its colour from these, as the notes over the list do.
             "outage": outage or None,
             "stops": stops,
         },
@@ -1693,6 +1709,7 @@ def glance(
                 # By these the card's words for a search are the list's.
                 "group": i["group"],
                 "told": i.get("told", ""),
+                "stuck": i.get("stuck"),
                 "state": i["state"],
                 "percent": i["percent"],
                 "minutes": _all_in(i),
@@ -1823,7 +1840,7 @@ def parts(
         ]
         if not mine:
             continue
-        item = _item(key, "show", row.item["title"], mine, outage=found.outage)
+        item = _item(key, "show", row.item["title"], mine)
         _tell_season(item, row, number, found.outage)
         whole = out.get(number, 0)
         said[number] = (

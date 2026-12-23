@@ -127,6 +127,18 @@ def test_nothing_found_shows_only_when_both_groups_are_empty() -> None:
     assert out["tmdbOnly"] == {"line": None, "heads": ["Available to download"]}
 
 
+def test_what_a_misspelt_title_may_have_meant_is_offered_as_a_guess_to_press() -> None:
+    assert _run("meant") == {
+        "atOnce": 0,
+        "asked": 1,
+        "line": "Did you mean",
+        "names": ["Orchard Road", "Orchard"],
+        "status": "No matches for “orchrd”. Did you mean Orchard Road, or Orchard?",
+        "typed": "Orchard Road",
+        "whenFound": 0,
+    }
+
+
 def test_without_tmdb_the_hint_links_for_admins_and_never_says_tmdb_to_viewers() -> None:
     out = _run("notConfigured")
     assert out["admin"]["keep"] == 0
@@ -662,8 +674,8 @@ def test_a_persons_page_lists_what_the_library_holds_first_under_its_own_heading
     assert [t.split("Movie")[0] for t in out["second"]] == [
         "T3",
         "Available to download2 titles",
-        "T4Up next",
-        "T5Up next",
+        "T4Getting it",
+        "T5Getting it",
     ]
 
 
@@ -832,7 +844,7 @@ def test_an_evicted_card_is_drawn_as_any_title_s_with_the_badge_of_its_download(
     assert (resting["sub"], resting["badges"], resting["imgs"]) == ("Movie · 2019", [], 1)
     assert all(b.startswith("card-tool ") for b in resting["buttons"])
     assert coming["badges"] == ["Downloading 40%"]
-    assert queued["badges"] == ["Up next"]
+    assert queued["badges"] == ["Getting it"]
 
 
 def test_a_search_before_the_categories_are_in_waits_for_them_and_lists_its_own() -> None:
@@ -1502,7 +1514,7 @@ def test_a_chip_narrows_the_answer_and_pressed_again_gives_all_of_it_back() -> N
 def test_a_film_of_an_answer_queued_from_its_page_says_so_on_its_card() -> None:
     out = _run("askDownload")
     assert out["before"] == [["Ready"], []]
-    assert out["queued"] == [["Ready"], ["Up next"]]
+    assert out["queued"] == [["Ready"], ["Getting it"]]
     # the card follows the page's word alone: nothing is read or posted for it
     assert out["calls"] == []
 
@@ -1720,7 +1732,7 @@ def test_where_no_title_has_the_words_return_is_still_said_to_ask() -> None:
 
 def test_a_card_of_an_answer_drawn_again_keeps_the_focus() -> None:
     out = _run("askFocus")
-    assert out == {"ref": "tmdb-movie-2", "there": True, "badge": "Up next"}
+    assert out == {"ref": "tmdb-movie-2", "there": True, "badge": "Getting it"}
 
 
 def test_clearing_forgets_the_answers_and_the_question_remembered() -> None:
@@ -1795,7 +1807,7 @@ def test_a_title_picked_from_half_its_name_is_kept_by_its_name() -> None:
 def test_what_is_downloading_leads_the_results_from_what_the_page_knows_already() -> None:
     out = _run("downloading")
     gate = ["The Órchard Gate", "42% · 14 min left", "tmdb-movie-9", "/#title=tmdb-movie-9"]
-    salt = ["Salt", "Up next", None, "/?dl=1"]
+    salt = ["Salt", "Getting it", None, "/?dl=1"]
     # Shown as it is typed, before anything is asked, and nothing is asked for it.
     assert out["typed"] == [gate]
     assert out["calls"] == [0, 4]
@@ -1816,8 +1828,6 @@ def test_only_a_title_coming_in_stands_under_downloading_and_the_rest_as_downloa
 ):
     out = _run("downloadingStands")
     assert out["shown"] == [
-        "Needs you",
-        ["Orchard Stopped", "The disk refused it."],
         "Ready to watch",
         ["Orchard Done", "Ready to watch"],
         "Downloading",
@@ -1826,6 +1836,7 @@ def test_only_a_title_coming_in_stands_under_downloading_and_the_rest_as_downloa
         ["Orchard Sought", "Looking for a copy"],
         ["Orchard Waiting", "Waiting for space"],
         ["Orchard Held", "Paused"],
+        ["Orchard Stopped", "Getting it"],
         # All in is coming in no more, and says what Downloads says of it.
         ["Orchard Nearly", "Nearly there"],
         ["Orchard Unfiled", "Can’t be filed yet"],
@@ -1841,7 +1852,7 @@ def test_only_a_title_coming_in_stands_under_downloading_and_the_rest_as_downloa
     ]
     # Read out under the same names, so a wanted title is never counted as downloading.
     assert out["status"].startswith(
-        "1 needs you, 1 ready to watch, 1 downloading, 9 on the way, 2 still looking, 1 coming up"
+        "1 ready to watch, 1 downloading, 10 on the way, 2 still looking, 1 coming up"
     )
     assert out["held"] == ["On the way", ["Orchard Coming In", "42% · On hold"]]
 

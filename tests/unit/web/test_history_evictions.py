@@ -106,17 +106,6 @@ def test_the_evictions_filter_holds_every_eviction_event_and_no_deletion(client,
     assert {i["title"] for i in _items(client, "action=deletions")} == {"Dune"}
 
 
-def test_the_filter_counts_evictions_apart_from_deletions(client, conn):
-    _evicted(conn, "Dockside", "for:Brightwater")
-    insert_audit_log(conn, media_item_id="m-gone", action="deleted", detail="Deleted: Dune")
-
-    options = client.get("/api/history/menu?menu=action").json()["options"]
-
-    counts = {o["value"]: o["count"] for o in options}
-    assert (counts["evictions"], counts["deletions"]) == (1, 1)
-    assert [o["label"] for o in options if o["value"] == "evictions"] == ["Evictions"]
-
-
 def test_a_stopped_disk_says_why_and_is_no_title(client, conn):
     insert_audit_log(
         conn, media_item_id="_disk:/media/tv", action="eviction_stopped", detail="no_rise"

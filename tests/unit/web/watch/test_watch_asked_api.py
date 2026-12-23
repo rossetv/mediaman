@@ -11,7 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mediaman.domain.auth.session_store import create_session
-from mediaman.domain.downloads import requested, titles
+from mediaman.domain.downloads import requested
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import TitleKey
 from mediaman.domain.library import catalog as catalog
@@ -27,7 +27,7 @@ from mediaman.web.repository import asked, ratings
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.watch_progress import MarkTarget, mark_watched
 from mediaman.web.routes import downloads, downloads_act, downloads_strip
-from mediaman.web.routes.watch import asked_api
+from mediaman.web.routes.watch import asked_api, manage_api
 from tests.helpers.factories import (
     insert_admin_user,
     insert_audit_log,
@@ -82,6 +82,7 @@ def client_of(app_factory, conn, engine):
         downloads_strip.router,
         downloads.router,
         downloads_act.router,
+        manage_api.router,
         conn=conn,
     )
 
@@ -894,16 +895,16 @@ class TestAnAskHeldOnlyAsAMailNotice:
     def _no_tmdb(self, monkeypatch):
         monkeypatch.setattr(TmdbClient, "from_db", classmethod(lambda *_a, **_k: None))
 
-    def test_the_panel_and_the_chip_show_it_to_its_own_account_alone(self, client_of, conn, engine):
+    def test_downloads_shows_it_to_its_own_account_alone(self, client_of, conn, engine):
         aoife = client_of("aoife", email=ADDRESS)
         bram = client_of("bram")
         engine.movie(12, "downloading", pct=40)
         _ask(conn, "Glass Onion", 12, notified=0)
 
         assert _listed(aoife) == [("movie-12", True)]
-        assert aoife.get("/api/downloads/strip").json()["chip"]["next"]["percent"] == 40
+        assert aoife.get("/api/downloads/strip").json()["arriving"][0]["percent"] == 40
         assert _listed(bram) == []
-        assert bram.get("/api/downloads/strip").json()["chip"]["next"] is None
+        assert bram.get("/api/downloads/strip").json()["arriving"] == []
 
     def test_cancelling_it_from_the_panel_takes_it_off_everywhere(self, aoife, conn, engine):
         engine.movie(12, "downloading", pct=40)
@@ -933,9 +934,9 @@ class TestAnAskHeldOnlyAsAMailNotice:
         assert boss.post(f"/api/downloads/{key}/stop", json=body).status_code == 200
 
         assert (_listed(boss), _titles(aoife)) == ([], [])
-        # Fetched again, it is back in both, and the mail that it is there is still owed.
-        engine.set_wanted(TitleKey(kind, 12 if kind == "movie" else 77), True)
-        titles.forget_built()
+        # Fetched again by an admin, it is back in both, and the mail that it is there is owed again.
+        said = boss.post(f"/api/watch/manage/tmdb-{key}/wanted", json={"wanted": True})
+        assert said.status_code == 200
         assert _listed(boss) == [(key, False)]
         assert [(i["key"], i["state"]) for i in _body(aoife)["items"]] == [(key, "queued")]
         assert conn.execute("SELECT notified FROM download_notifications").fetchone()[0] == 0

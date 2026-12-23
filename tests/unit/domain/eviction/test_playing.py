@@ -44,7 +44,7 @@ def _none() -> list[PlexSession]:
 
 
 def _session(**keys: str) -> PlexSession:
-    return PlexSession("theo", "TV", "tv", "t", False, True, 0.0, **keys)
+    return PlexSession(**keys)
 
 
 @pytest.fixture

@@ -68,7 +68,7 @@ def test_the_right_edge_says_how_each_title_stands_and_its_poster_is_dark_where_
         ["Film · 2024", "Nearly there", 0],
         ["Film · 2024", "Up next", 100],
         ["Film · 2024", "Waiting for space", 100],
-        ["Film · 2024", "!Delayed", 100],
+        ["Film · 2024", "!Getting it", 100],
         ["Film · 2024", "Looking for a copy", 100],
         ["Film · 2024", "Not found yet", 100],
         ["Film · 2024", "Coming 14 March 2026", 100],

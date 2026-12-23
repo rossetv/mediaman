@@ -243,6 +243,7 @@ def _base(
         imdb_id=title["imdb_id"],
         original_language=title["original_language"],
         runtime_minutes=title["runtime_minutes"],
+        refused=state.refused(conn, unit.kind, unit.title_id),
         chosen=frozenset(
             post
             for one in state.chosen_releases(conn, unit.kind, unit.title_id)

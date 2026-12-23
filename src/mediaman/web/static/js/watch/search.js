@@ -29,6 +29,7 @@
   var SKELETONS = 6;
   var SIDE_WAIT_MS = 300; // the longest the first results wait to know whether suggestions stand by them
   var LIB_WAIT_MS = 1000; // the longest they wait for the library, which heads them
+  var GUESS_MS = 500; // a pause in the typing after nothing was found, before a guess is asked for
   var TOGETHER_MS = 300; // the longest the library's answer, over results on the page, waits for TMDB's
   var NARROW = '(max-width: 899.98px)'; // the suggestions are a strip over the results, without titles: _watch_search.css
   // The categories the sheet opens on; the rest stand below what else it offers.
@@ -2136,6 +2137,31 @@
       return box;
     }
 
+    /* Under the line of *box* that says nothing matches *c*, the titles it may be a misspelling
+       of, once the person has stopped typing: each a search of its own. */
+    function meant(c, box) {
+      if (c.tmdb.state !== 'ok' || folded(c.q).replace(/\s/g, '').length < 4) return box;
+      if (!c.meant) {
+        c.meant = new Promise(function (go) { setTimeout(go, GUESS_MS); }).then(function () {
+          if (current !== c) return [];
+          return MM.api.get(TMDB_URL + encodeURIComponent(c.q) + '&guess=1', { signal: c.ctrl.signal }).then(function (d) { return d.guesses || []; });
+        }).catch(function () { return []; });
+      }
+      c.meant.then(function (names) {
+        if (!names.length || current !== c || !box.isConnected) return;
+        var hint = box.querySelector('.watch-results__hint');
+        var tries = box.querySelector('.watch-tries');
+        if (tries) tries.remove();
+        if (!hint) hint = box.insertBefore(el('p', 'watch-results__hint'), box.firstElementChild ? box.firstElementChild.nextSibling : null);
+        hint.textContent = 'Did you mean';
+        var row = el('div', 'watch-tries');
+        names.forEach(function (name) { row.appendChild(tryButton(name)); });
+        hint.after(row);
+        status.textContent = 'No matches for “' + c.q + '”. Did you mean ' + names.join(', or ') + '?';
+      });
+      return box;
+    }
+
     /* The results' place for one whole line of *said*: drawn once, after what it replaces has
        faded, so the two never show over each other. Answers how long that waits, or null where
        the same is on the page already. */
@@ -2166,13 +2192,14 @@
           live.node.appendChild(how);
         }
         if (notSetUp) live.node.appendChild(hint(data));
+        meant(c, live.node);
         quietWhileAsked();
         rise(live.node, wait);
         // While the AI looks or has answered, its own line is the one read out.
         if (!(asked && /^(thinking|answer)$/.test(asking.item.state))) status.textContent = ['No matches for “' + c.q + '”', askHint()].filter(Boolean).join('. ');
         return;
       }
-      var block = nothing(c.q, true);
+      var block = meant(c, nothing(c.q, true));
       live.node.appendChild(block);
       if (notSetUp) live.node.appendChild(hint(data));
       rise(live.node, wait);
@@ -2391,9 +2418,13 @@
         rows = rows.concat(headRow('tmdb', outTitle, all.out.length), cardRows(all.out));
       } else if (settled && !all.lib.length && lib.state === 'ok') {
         if (peopleFor(c.q, c).length) {
-          rows.push({ key: NO_TITLE, sig: c.q, make: function () { return el('p', 'results-none', 'No title matches “' + c.q + '”'); } });
+          rows.push({ key: NO_TITLE, sig: c.q, make: function () {
+            var box = el('div', 'results-none');
+            box.appendChild(el('p', '', 'No title matches “' + c.q + '”'));
+            return meant(c, box);
+          } });
         } else {
-          rows.push(plain(NOTHING + c.q, function () { return nothing(c.q, false); }));
+          rows.push(plain(NOTHING + c.q, function () { return meant(c, nothing(c.q, false)); }));
         }
       }
       // Said once there is a library result to put it under.

@@ -566,11 +566,10 @@ const scenarios = {
   },
   async notTracked() {
     const p = film();
-    Object.assign(p.page.f.engine, { files: 0, refused: 0, library_profile: 'Not set', profiles: [] });
+    Object.assign(p.page.f.engine, { files: 0, library_profile: 'Not set', profiles: [] });
     p.page.changed();
     const texts = p.host.querySelectorAll('.adm-card .adm-row').map((r) => r.tagName + ' ' + r.textContent);
-    await p.press(p.row('quality'));
-    return { texts, sum: p.host.querySelector('.adm-one').textContent, pick: p.row('pick-null', p.sheet()).textContent };
+    return { texts, sum: p.host.querySelector('.adm-one').textContent };
   },
   async changedUnderTheQuestion() {
     const out = {};
@@ -728,18 +727,6 @@ const scenarios = {
     p.page.changed();
     return { first, again: go(), asked: !!p.question() };
   },
-  async allow() {
-    const p = show();
-    const one = FIXTURES.refused.items[0];
-    p.replies['GET /api/watch/manage/show-1234/refused'] = [[200, { items: [one, { ...one, id: 18, season: null, episodes: [], release: 'Harbour.Lights.1080p-EXAMPLE' }, { ...one, id: 19, episodes: [], quality: '' }] }]];
-    await p.press(p.row('refused'));
-    const names = p.sheet().querySelectorAll('.rf__t b').map((b) => b.textContent);
-    const unknown = p.row('refused-19', p.sheet()).querySelector('small').textContent;
-    await p.press(p.row('allow-17', p.sheet()));
-    const left = p.sheet().querySelectorAll('.rf__t b').length;
-    await p.press(p.row('allow-all', p.sheet()));
-    return { names, unknown, left, focus: p.focus(), sent: p.writes().map((c) => c[1]), text: p.sheet().querySelector('.tl-view').textContent };
-  },
   async toCome() {
     const p = load('ttl_lost', filmToCome());
     return p.host.querySelectorAll('.adm-card [data-k]').map((b) => b.getAttribute('data-k'));
@@ -753,12 +740,11 @@ const scenarios = {
     const list = p.sheet().querySelector('.adm-row').textContent;
     await p.press(p.row('file-0', p.sheet()));
     const facts = p.sheet().querySelectorAll('dd').map((d) => d.textContent);
-    const raw = p.sheet().querySelector('code').textContent;
     const more = p.win.MM.title.manage;
     const one = more.file(3, 7);
     void one.sub;
     await settle();
-    return { seasons, list, facts, raw, none: [more.file(9, 1), more.file(3, 8).sub], sub: one.sub, asked: p.calls.length };
+    return { seasons, list, facts, none: [more.file(9, 1), more.file(3, 8).sub], sub: one.sub, asked: p.calls.length };
   },
   async sheet() {
     const p = show();
@@ -777,11 +763,11 @@ const scenarios = {
   },
   async redraw() {
     const p = show();
-    p.row('refused').focus();
-    p.page.f.engine.refused = 2;
+    p.row('files').focus();
+    p.page.f.size = '9.5 GB';
     p.page.changed();
     const kept = [p.focus(), p.doc.activeElement.textContent];
-    p.page.f.engine.refused = 0;
+    p.page.f.engine.files = 0;
     p.page.changed();
     return { kept, gone: p.focus() };
   },

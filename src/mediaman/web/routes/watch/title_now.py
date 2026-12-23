@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import sqlite3
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from typing import Any, Literal, cast
 
@@ -60,13 +60,11 @@ _FIND_LIMITER = RateLimiter(max_attempts=40, window_seconds=60, key="actor")
 _MOST_FOUND = 7
 _LOST = "Its file can’t be found, so it can’t be played just now."
 
-# What a viewer is told of a season on its way; an admin is told the rest of it too.
-_VIEWER_PART = (
+# What is told of a season on its way.
+_PART = (
     "state", "percent", "minutes", "left", "several", "looking", "told", "day", "stuck", "making",
     "replacing",
 )  # fmt: skip
-_ADMIN_PART = ("why", "room", "last_look", "next_look")
-_SEARCHED = ("searching", "stuck", "given_up")
 # A season's status where something brings it and none of it is there.
 _PART_STATUS = {
     "downloading": "downloading",
@@ -188,8 +186,6 @@ def build(
         seasons = _seasons(
             conn, view, found, username, title, tvdb_id=tvdb_id, name=name, held=held, admin=admin
         )
-    if admin and title.tracked is not None:
-        _last_look(conn, title, item, seasons)
     email = get_user_email(conn, username)
     # A season asked for by itself has a notice of its own.
     asked_seasons = {s["number"] for s in seasons if s["part"]}
@@ -262,11 +258,8 @@ def _plex(
         wrong = next((m for m in plex_match.mismatches(conn) if m.media_id == key), None)
         if wrong is None:
             return None
-        note = plex_match.told(wrong)
-        if wrong.ours == wrong.theirs:
-            note += " Two films have that name: pick the other one, not the one on this page."
         # It plays, so it has no badge: nothing of it is held up.
-        return {"note": note}
+        return {"note": f"Plex plays the file of {wrong.ours} here."}
     else:
         if title.tracked is None:
             return None
@@ -279,11 +272,9 @@ def _plex(
             return None
         wrong = next((m for m in plex_match.mismatches(conn) if (m.kind, m.tmdb_id) == ours), None)
     if wrong is not None and admin:
-        note = plex_match.told(wrong)
-        if wrong.ours == wrong.theirs:
-            noun = "film" if title.kind == "movie" else "show"
-            note += f" Two {noun}s have that name: pick the one on this page."
-        return {"note": note, "badge": "Needs you"}
+        theirs = "another title of that name" if wrong.theirs == wrong.ours else wrong.theirs
+        note = f"It’s here, but Plex has it filed as {theirs}, so it can’t be played."
+        return {"note": note, "badge": _said_of("misfiled", title.kind)}
     if wrong is None and arriving:
         return None
     why, note = _why_unplayable(conn, *ours, files)
@@ -291,7 +282,13 @@ def _plex(
         note = "It’s in place, and waits for Plex to list it."
     elif not note:
         note = "It’s here, and can be played as soon as the library has listed it."
-    return {"note": note, "badge": unplayed_words(why, title.kind)}
+    return {"note": note, "badge": _said_of(why, title.kind)}
+
+
+def _said_of(why: str, kind: str) -> str:
+    """Why a title does not play, in few words. That Plex files it under another is nothing a card
+    can do about."""
+    return unplayed_words("unknown" if why == "misfiled" else why, kind)
 
 
 def held_back(
@@ -307,7 +304,7 @@ def held_back(
     if not files:
         return None
     why, note = _why_unplayable(conn, key.kind, key.tmdb_id, files)
-    return {"note": note, "badge": unplayed_words(why, key.kind)} if note else None
+    return {"note": note, "badge": _said_of(why, key.kind)} if note else None
 
 
 def _why_unplayable(
@@ -321,10 +318,8 @@ def _why_unplayable(
     why = "misfiled"
     if not any((m.kind, m.tmdb_id) == (kind, tmdb_id) for m in plex_match.mismatches(conn)):
         why = catalog.why_title_unplayed(conn, kind, tmdb_id, files)
-    noun = "film" if kind == "movie" else "show"
     notes = {
-        "misfiled": f"It’s here, but filed as another {noun} by mistake, so it can’t be played"
-        " until an admin puts it right.",
+        "misfiled": "It’s here, but it can’t be played just now.",
         "unset": "It’s here, but Plex isn’t set up yet, so it can’t be played.",
         "away": "The disk this title is on isn’t connected, so it can’t be played.",
         "lost": _LOST,
@@ -516,7 +511,11 @@ def _seasons(
         standing, of = standings[number], engine.get(number)
         status = standing["status"]
         part = parts.get(number)
-        coming = cast("list[dict[str, object]]", part.pop("coming")) if part else []
+        coming = cast("list[dict[str, Any]]", part.pop("coming")) if part else []
+        if of is not None and len(coming) > of.episodes - of.with_file:
+            # What has landed since the list of downloads was read is here, and comes no more.
+            landed = _landed(title, number)
+            coming = [e for e in coming if e["n"] not in landed]
         if of is not None and of.with_file:
             status = "held" if status == "held" else "partly_held"
         # Also where Plex lists a season the engine has no file of and is fetching.
@@ -549,13 +548,21 @@ def _seasons(
     return seasons
 
 
+def _landed(title: _Title, number: int) -> set[int]:
+    if title.engine is None or title.tracked is None:
+        return set()
+    try:
+        listed = title.engine.episodes(title.tracked.key, number)
+    except (EngineError, ValueError, sqlite3.Error):
+        return set()
+    return {e.episode.number for e in listed if e.has_file}
+
+
 def _part(part: Mapping[str, Any], *, admin: bool) -> dict[str, Any]:
     """*part* as an admin, or a viewer, is told it."""
-    said = {k: part[k] for k in _VIEWER_PART}
+    said = {k: part[k] for k in _PART}
     said["looking"] = bool(said["looking"])
-    if admin:
-        said.update({k: part[k] for k in _ADMIN_PART if part[k]})
-    elif said["stuck"]:
+    if said["stuck"] and not admin:
         said["stuck"] = said["stuck"] if said["stuck"] in ("room", "disk") else "admin"
     if "asks" in part:
         said["asks"] = part["asks"] if admin else {**part["asks"], "page": ""}
@@ -586,37 +593,6 @@ def _follows(conn: sqlite3.Connection, title: _Title) -> bool:
     row = _engine_row(conn, title.kind, title.tracked.key.tmdb_id)
     # None is to come of a show that has ended.
     return row is not None and bool(row["follows"]) and (row["status"] or "").lower() not in ENDED
-
-
-def _last_look(
-    conn: sqlite3.Connection,
-    title: _Title,
-    item: dict[str, Any] | None,
-    seasons: Iterable[Mapping[str, Any]],
-) -> None:
-    """Give the item, and each season's part, when it was last looked for and why nothing seen
-    was taken, where it is being looked for. An admin's alone."""
-    searched: list[tuple[int | None, dict[str, Any]]] = [
-        (s["number"], s["part"]) for s in seasons if s["part"] and s["part"]["state"] in _SEARCHED
-    ]
-    if item is not None and item["state"] in _SEARCHED:
-        searched.append((item["season"], item))
-    if not searched or title.tracked is None:
-        return
-    row = _engine_row(conn, title.kind, title.tracked.key.tmdb_id)
-    if row is None:
-        return
-    # Imported here, so that a start with downloads off loads no engine.
-    from mediaman.domain.engine.search.last_look import last_looks
-
-    looks = last_looks(conn, title.kind, row["id"], now_utc())
-    for number, told in searched:
-        look = looks.get(number) or looks.get(None)
-        if look is None:
-            continue
-        told["last_look"] = look.at.isoformat()
-        if look.seen:
-            told["seen"] = {"n": look.seen.n, "why": look.seen.why}
 
 
 def _guide(
@@ -711,7 +687,7 @@ def missing(
             "state": state,
         }
         if n in unplayed:
-            entry["why"] = unplayed_words(state, title.kind)
+            entry["why"] = _said_of(state, title.kind)
         if n in again:
             entry["again"] = True
         if admin:

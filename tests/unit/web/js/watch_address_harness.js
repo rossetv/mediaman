@@ -85,7 +85,7 @@ function open(tab, opts = {}) {
   // Declared out of order on purpose: the depth decides.
   add('trailer', 60, [], false, (h) => (h.entry === 'trailer' && title(h) ? 'on' : null));
   add('title', 50, [], true, title);
-  add('storage', 40, [], true, (h) => { const m = /^storage(?:-(reclaimable|evicted|activity))?$/.exec(h.hash); return m ? m[1] || 'storage' : null; });
+  add('storage', 40, [], true, (h) => { const m = /^storage(?:-(reclaimable|evicted))?$/.exec(h.hash); return m ? m[1] || 'storage' : null; });
   add('search', 30, ['q'], false, (h) => (h.params.get('view') === 'list' ? null : h.params.get('q') || null));
   add('explore', 20, ['genre', 'person', 'type', 'decade'], false, keep(['genre', 'person', 'type', 'decade']));
   add('grid', 10, ['all', 'sort'], false, (h) => (['movies', 'tv'].includes(h.params.get('all')) ? keep(['all', 'sort'])(h) : null));

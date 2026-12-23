@@ -61,7 +61,7 @@ const FRAGMENTS = {
     view('profile/notifications', 'Notification settings', [['input', { id: 'weekly' }]]),
     view('profile/subtitles', 'Subtitles', [['button', { id: 'to-sublang', 'data-you-go': 'profile/subtitles/language' }]]),
     view('profile/subtitles/language', 'Subtitle language', [['button', { id: 'lang' }]])],
-  '/history': ['div', { 'data-you-group': 'history', 'data-styles': '', 'data-scripts': '/static/js/reauth.js?v=1 /static/js/history.js?v=1' }, view('history', 'History', [], 'wide')],
+  '/history': ['div', { 'data-you-group': 'history', 'data-styles': '', 'data-scripts': '/static/js/reauth.js?v=1 /static/js/activity.js?v=1' }, view('history', 'Activity', [], 'wide')],
   '/settings': ['div', { 'data-you-group': 'settings', 'data-styles': '/static/css/password.css?v=1', 'data-scripts': '/static/js/settings.js?v=1' }, view('settings', 'Settings', [['button', { id: 'field' }],
     ['section', { class: 'stx-sec', 'data-sec': 'integrations', 'data-title': 'Integrations' }],
     ['section', { class: 'stx-sec', 'data-sec': 'files', 'data-title': 'Quality & Files' }]], 'wider')],
@@ -486,15 +486,6 @@ const scenarios = {
     return { full: await ms(false), calm: await ms(true) };
   },
 
-  async historyAddress() {
-    const p = open('/');
-    p.you.go('history');
-    await p.settle();
-    p.ctx.MM.history.address.write({ q: 'dune 2', action: 'plays', user: '', bogus: 'x' }, 'push');
-    const pushed = [p.at(), p.tab.entries.length, p.ctx.MM.history.address.read().get('q')];
-    p.ctx.MM.history.address.write(new URLSearchParams('page=2'), 'replace');
-    return { pushed, replaced: [p.at(), p.tab.entries.length] };
-  },
 
   async submits() {
     const { p } = await dirtyEmail();

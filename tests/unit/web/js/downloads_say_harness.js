@@ -63,33 +63,23 @@ const scenarios = {
   },
   // One whose title plays, so that Play stands where the list says its state.
   playsAndWaits: () => [false, true].map((making) => D.say({ ...find('admin', 'movie-513'), making, copy: 'another', play: '/play', room: {} }).sub),
-  // What a yes to a copy in doubt ends.
-  yesEnds: () => [[[], false], [[1], false], [[], true], [[1], true]].map(([replaces, stopsPick]) => D.why(
-    { title: 'Example', group: 'needs', stuck: 'doubt', kept: { why: 'x', videos: 1, replaces, stops_pick: stopsPick } })),
   // A show of several seasons, many episodes of which come one after another.
   busy: () => {
     const show = { ...find('admin', 'tv-601'), season: null, episode: null, ready: 0, of: 0, play: null, episodes: undefined, size: undefined,
       seasons: [{ n: 1, missing: 5 }, { n: 2, missing: 8 }], percent: 45, minutes: 4, left: 180, coming: 84, who: undefined };
-    const kept = { download: 'a', file: 'a.mkv', videos: 1, bytes: 1, why: 'x', replaces: [], more: 99, found: false, evicts: false, pick: '' };
-    const asks = { ...show, group: 'needs', stuck: 'doubt', kept };
     const says = (item, outage) => { const s = D.say(item, outage); return [s.when, s.sub, s.pct]; };
     return {
-      way: says(show), plays: says({ ...show, play: '/p' }), asks: says(asks), facts: D.facts(asks), pill: D.pill(show, null, { percent: true }).text,
+      way: says(show), plays: says({ ...show, play: '/p' }), facts: D.facts(show), pill: D.pill(show, null, { percent: true }).text,
       // Where Play stands, the word it takes the place of is in the line.
       nearly: ['almost_ready', 'queued', 'paused'].map((state) => says({ ...show, state, play: '/p' })),
       held: says({ ...show, play: '/p' }, 'client'),
       still: { say: says({ ...show, left: null }), facts: D.facts({ ...show, left: null }), pill: D.pill({ ...show, left: null }).text },
       stuck: ['Season 1, episode 2: The copy is locked.', ''].map((why) => D.why({ ...show, group: 'needs', stuck: 'other', part: 'Episode 2', why })),
       replaced: says({ ...show, seasons: [{ n: 1, replacing: 2 }], season: 1, state: 'stuck', group: 'looking', copy: 'another', told: 'none_taken', looking: false }),
-      paused: D.why({ ...asks, title: 'Example', paused: 'Episode 2' }),
       apart: D.episodes({ ...show, season: 1, episodes: [1, 2].map((n) => ({ n, name: '', state: 'moving', play: null })) }).note,
       last: says({ ...show, season: 1, episode: 5, left: 4, coming: 1, seasons: undefined }),
     };
   },
-  leftovers: () => [{ total: 0 }, { total: 3 * 1073741824 }].map((size) => {
-    const item = { ...find('admin', 'kept:ab12'), size, leftovers: 7 };
-    return [D.say(item).when, D.say(item).sub, D.facts(item)];
-  }),
   filing: () => {
     const moving = { ...find('admin', 'movie-512'), minutes: null };
     return {
@@ -113,10 +103,16 @@ const scenarios = {
         .map((code) => [code, D.outage(code, true, NOW).tone])),
     };
   },
+  // The rows of Downloads: one time each.
+  arrivals: () => {
+    const row = (more) => ({ kind: 'film', state: 'downloading', percent: 40, minutes: 75, season: null, episodes: [], copy: '', who: [], ...more });
+    const show = { kind: 'show', season: 2, episodes: [[2, 4]] };
+    return [[row()], [row({ minutes: null })], [row(show)], [row({ ...show, season: null, episodes: [[1, 1], [2, 1]] })], [row({ copy: 'another' })],
+      [row(), 'client'], [row({ state: 'almost_ready', percent: 100 }), 'filing'], [row({ who: ['mia', 'sam', 'jo'] })]].map((a) => D.arrival(a[0], a[1] || ''));
+  },
   made: () => {
     const show = find('admin', 'tv-601');
     const searching = find('admin', 'movie-503');
-    const tried = find('admin', 'movie-507:tried');
     return {
       // A film or episode in place that Plex does not list yet is never "Ready".
       arriving: D.say({ ...find('admin', 'movie-510'), arriving: true, play: null }),
@@ -149,26 +145,8 @@ const scenarios = {
       })(),
       viewersDisk: D.say({ ...find('viewer', 'movie-502'), stuck: 'disk' }),
       viewerNoneTaken: D.facts({ ...find('viewer', 'movie-503'), told: 'none_taken' }),
-      maybeAnother: ['admin', 'viewer'].map((who) => D.facts({ ...find(who, 'movie-503'), told: 'maybe_another', next_look: null })),
       anothers: ['admin', 'viewer'].map((who) => D.facts({ ...find(who, 'movie-503'), told: 'anothers', next_look: null })),
       unsureRoom: D.facts({ ...searching, told: 'unsure_no_space', next_look: null }),
-      triedInDoubt: { ...D.say({ ...tried, told: 'maybe_another' }), facts: D.facts({ ...tried, told: 'maybe_another' }) },
-      plexSilent: D.why({ ...find('admin', 'movie-502'), room: { disk: 'Films', need: 1073741824, said: 'plex' } }),
-      room: (() => {
-        const stuck = (room) => D.why({ ...find('admin', 'movie-502'), room: { disk: 'Films', need: 1073741824, gone: [], ...room } });
-        const making = (room) => { const s = D.say({ ...find('admin', 'movie-513'), making: !room.waits, room: { need: 10, togo: 10, share: 0, ...room } }); return [s.when, s.sub]; };
-        const kept = { title: 'Hollow Summer', why: 'was kept meanwhile' };
-        return {
-          kept: stuck({ said: 'stayed', kept_back: [kept], rest: true }),
-          all: stuck({ said: 'stayed', kept_back: [kept, { title: 'Marble Parade', why: 'is playing' }], rest: false }),
-          grown: stuck({ said: 'stayed', kept_back: [], rest: true }),
-          client: stuck({ said: 'client' }), late: stuck({ said: 'late' }),
-          names: making({ titles: ['Hollow Summer', 'The Lantern Year', 'Marble Parade'] }),
-          many: making({ titles: ['A', 'B', 'C', 'D', 'E', 'F'] }),
-          plex: making({ titles: ['A'], waits: 'plex' }), disk: making({ titles: ['A'], waits: 'disk' }),
-          done: making({ titles: [], togo: null, share: 100 }),
-        };
-      })(),
       nothing: D.pill(null),
       held: (() => {
         const item = { ...find('admin', 'movie-501'), percent: 38, size: { done: 1610612736, total: 4294967296 } };

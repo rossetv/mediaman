@@ -1,6 +1,6 @@
 /* What an admin looks after on a title's page: a short list of how it stands, beside the text on a wide
  * screen and behind one Manage row on a narrow one, whose rows open the views of the page's sheet: its
- * keep, quality, files, refused copies, and what of it to delete. On MM.title.manage:
+ * keep, quality, files, and what of it to delete. On MM.title.manage:
  *
  *   draw(host)               draws the list in *host*, an <aside> of the page's, and again in place;
  *                            the page calls it, and MM.title.sheet.render(), as anything it shows changes
@@ -171,14 +171,14 @@
       out[0].setAttribute('data-opens', 'keep');
     }
     if (e) {
-      out.push(opens(row('quality', 'Quality', profileName(e), '', function (b) { open(qualityView(), b); }), 'quality'));
+      out.push(e.profiles.length ? opens(row('quality', 'Quality', profileName(e), '', function (b) { open(qualityView(), b); }), 'quality')
+        : el('div', 'yo-row adm-row', [label('Quality'), el('span', 'yo-row__value', profileName(e))]));
       if (e.files) {
         out.push(opens(row('files', 'On disk', f.size || many(e.files, 'file'), '', function (b) { open(show ? seasonsView() : filesView(null), b); }), 'files'));
       } else if (isHere()) {
         // The engine does not track it: only the library's size is known.
         out.push(el('div', 'yo-row adm-row', [label('On disk'), el('span', 'yo-row__value', f.size)]));
       }
-      if (e.refused) out.push(opens(row('refused', 'Refused copies', String(e.refused), '', function (b) { open(refusedView(), b); }), 'refused'));
     }
     if (isHere()) out.push(deleteRow(show, e, now));
     return out;
@@ -193,6 +193,13 @@
   function upper(text) { return text.charAt(0).toUpperCase() + text.slice(1); }
   function forever(text) { return /forever$/.test(text); }
   function cleanup(c) { return c ? c.label + (c.sub ? ': ' + c.sub : '') : ''; }
+
+  /* What may be chosen, the library's own first; that alone of a title not asked for yet. */
+  function choices(e) {
+    var others = e.profiles.filter(function (p) { return p.name !== e.library_profile || p.id === e.profile_id; });
+    return [e.library_profile === NOT_SET ? [null, 'What the library uses', NOT_SET] : [null, e.library_profile, 'What the library uses']]
+      .concat(others.map(function (p) { return [p.id, p.name]; }));
+  }
 
   function profileName(e) {
     var set = e.profiles.filter(function (p) { return p.id === e.profile_id; })[0];
@@ -220,16 +227,14 @@
 
   function summary() {
     var e = engine();
-    return [e && profileName(e) !== NOT_SET && profileName(e), isHere() && facts().keep.label, e && e.refused && many(e.refused, 'refused copy', 'refused copies')]
+    return [e && profileName(e) !== NOT_SET && profileName(e), isHere() && facts().keep.label]
       .filter(Boolean).join(' · ');
   }
 
   /* Whether the facts, once read, should have something to manage: till then their place is held. */
   function expected() {
     var d = T.page.data();
-    if (!d || d.draft) return /^(movie|show)-/.test(T.page.ref() || '');
-    var now = d.now || {};
-    return !!(d.in_library || now.tracked || now.item || now.evicted);
+    return !d || d.draft || !!d.in_library || !/^(off|starting)$/.test((T.page.now() || {}).outage || '');
   }
 
   /* The one row of a phone, and before the facts are read its place. */
@@ -352,9 +357,7 @@
       draw: function (node) {
         var e = engine();
         if (!e) return;
-        var others = e.profiles.filter(function (p) { return p.name !== e.library_profile || p.id === e.profile_id; });
-        node.appendChild(radios('Quality', [e.library_profile === NOT_SET ? [null, 'What the library uses', NOT_SET] : [null, e.library_profile, 'What the library uses']].concat(others.map(function (p) { return [p.id, p.name]; })),
-          e.profile_id, setProfile));
+        node.appendChild(radios('Quality', choices(e), e.profile_id, setProfile));
         var set = e.profiles.filter(function (p) { return p.name === profileName(e); })[0];
         node.appendChild(note(!e.files ? 'Used from the next search on.'
           : set && set.upgrades ? 'Used from the next search on. A better copy may then take the place of what is here.'
@@ -460,10 +463,8 @@
   function fileFacts(node, f) {
     node.appendChild(el('dl', 'tl-facts', [
       ['Quality', MM.dom.quality(f.quality)], ['Size', admin.sizeOf(f.bytes)],
-      ['Arrived', f.arrived && upper(MM.dom.lately(f.arrived))], ['Came from', f.from],
       ['Kept on', [f.disk, f.library].filter(Boolean).join(', in ')]
     ].filter(function (r) { return r[1]; }).map(function (r) { return el('div', '', [el('dt', '', r[0]), el('dd', '', r[1])]); })));
-    node.appendChild(el('div', 'tl-raw', [el('span', '', 'File name'), el('code', '', f.file)]));
   }
 
   /* The file of one episode, or of the film: what it is said to be is read once it is asked for. */
@@ -499,63 +500,6 @@
         open(view, opener);
       }
     };
-  }
-
-  /* ── Refused copies ── */
-
-  function refusedView() {
-    var openRow = {};
-    var view = {
-      id: 'refused', wide: 440, title: function () { return 'Refused copies'; },
-      draw: function (node) {
-        var list = view.got && view.got.items;
-        if (!list) { node.appendChild(unread(view, url('refused'))); return; }
-        if (!list.length) { node.appendChild(note('None left. They can be picked again the next time it looks.', true)); return; }
-        node.appendChild(note('These went wrong once, so they aren’t tried again unless you allow it.', true));
-        node.appendChild(group(list.map(function (r) { return refusedRow(view, r, openRow); })));
-        if (list.length > 1) {
-          node.appendChild(button('tl-more', 'Allow all ' + list.length, 'allow-all', function () { allow(view, list); }));
-        }
-      }
-    };
-    load(view, url('refused'));
-    return view;
-  }
-
-  function refusedName(r) {
-    if (isShow() ? r.season === null : !r.quality) return r.release;
-    if (!isShow()) return MM.dom.quality(r.quality);
-    var name = r.season === 0 ? 'Specials' : 'Season ' + r.season;
-    return r.episodes.length ? name + ', ' + episodes(r.episodes).replace(/^E/, 'e') : 'All of ' + name;
-  }
-
-  function refusedRow(view, r, openRow) {
-    var words = el('span', 'tl-fold', el('span', '', [el('code', '', r.release), r.from && el('small', '', 'From ' + r.from)]));
-    var on = !!openRow[r.id];
-    words.classList.toggle('is-open', on);
-    var b = button('rf__t', [
-      el('b', '', refusedName(r)),
-      el('small', '', [r.why, isShow() && r.quality && MM.dom.quality(r.quality).split(',')[0], MM.dom.day(r.at)].filter(Boolean).join(' · ')),
-      words
-    ], 'refused-' + r.id, function () {
-      on = openRow[r.id] = !openRow[r.id];
-      words.classList.toggle('is-open', on);
-      b.setAttribute('aria-expanded', String(on));
-    });
-    b.setAttribute('aria-expanded', String(on));
-    var go = button('yo-mini', 'Allow', 'allow-' + r.id, function () { allow(view, [r]); });
-    go.setAttribute('aria-label', 'Allow ' + refusedName(r));
-    return el('div', 'rf', [b, go]);
-  }
-
-  /* Those shown and named, not whatever has been refused since. */
-  function allow(view, list) {
-    if (mine().saving) return;
-    var ids = list.map(function (r) { return r.id; });
-    save(url('unblock'), { ids: ids }, function () {
-      view.got.items = view.got.items.filter(function (r) { return ids.indexOf(r.id) === -1; });
-      global.UIFeedback.success(list.length > 1 ? 'All of them may be used again' : 'That copy may be used again');
-    });
   }
 
   /* ── Delete ── */

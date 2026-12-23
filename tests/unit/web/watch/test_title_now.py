@@ -305,8 +305,8 @@ def test_a_chosen_copy_that_waits_for_room_is_the_films_copy(client, fake, conn)
 
     now = _now(client, "movie-100")
 
-    assert (now["item"], now["copy"]["state"], now["copy"]["stuck"], now["copy"]["looking"]) == (
-        None, "needs_attention", "room", False,
+    assert (now["item"], now["copy"]["state"], now["copy"]["looking"]) == (
+        None, "waiting_for_space", False,
     )  # fmt: skip
 
 
@@ -680,15 +680,6 @@ def test_a_viewer_is_told_only_what_a_viewer_may_be_in_every_state(client, fake,
         )
 
 
-def test_an_admin_is_told_why_a_season_is_stuck(client, fake):
-    fake.add_title(SHOW, frozenset({2}))
-    fake.hold(_grab(fake, SHOW, "s2", (2, 1), (2, 2)), "It would not unpack")
-
-    part = _seasons(client)[2]["part"]
-
-    assert (part["stuck"], part["why"]) == ("other", "Season 2: It would not unpack.")
-
-
 @pytest.mark.parametrize(("who", "page"), [("alex", "settings/files/library-7"), ("mia", "")])
 def test_a_season_of_an_empty_folder_gives_only_an_admin_the_page_that_asks(
     client, fake, monkeypatch, who, page
@@ -764,37 +755,19 @@ def test_a_show_is_headed_with_as_many_seasons_as_its_page_lists(client, fake, c
     assert pages.show_subtitle(show) == "TV · 2 seasons"
 
 
-def test_an_admin_alone_is_told_when_it_was_looked_for_and_why_nothing_was_taken(
-    client, fake, conn
+def test_an_episode_that_lands_as_the_page_is_read_is_here_and_not_still_coming(
+    client, fake, conn, monkeypatch
 ):
-    fake.add_title(SHOW, frozenset({2}))
-    fake.searched(SHOW, 2, times=1, outcome="none_taken")
-    _engine_rows(conn)
-    at = (datetime.now(UTC) - timedelta(minutes=20)).replace(microsecond=0)
-    conn.execute(
-        "INSERT INTO engine_search_jobs (id, kind, title_id, season_number, reason, priority,"
-        " created_at, started_at, finished_at, outcome) VALUES"
-        " (3, 'tv', 7, 2, 'press', 0, :at, :at, :at, 'none_taken')",
-        {"at": at.isoformat()},
-    )
-    conn.execute(
-        "INSERT INTO engine_release_candidates (search_job_id, guid, release_title, rejection,"
-        " expires_at) VALUES (3, 'g', 'Made.Up.Release', ?, ?)",
-        (
-            json.dumps([{"reason": "profile", "text": "x"}]),
-            (at + timedelta(hours=6)).isoformat(),
-        ),
-    )
-    conn.commit()
+    fake.add_title(SHOW, frozenset({1}))
+    refs = [_grab(fake, SHOW, f"s1e{n}", (1, n)) for n in (1, 2, 3, 4)]
+    before = titles.built(conn, "")
+    for ref in refs[:2]:
+        fake.finish(ref)
+    monkeypatch.setattr(title_now.titles, "built", lambda *_a: before)
 
-    now = _now(client, "tmdb-tv-601")
+    season = _seasons(client)[1]
 
-    for said in (now["item"], now["seasons"][1]["part"]):
-        assert (said["last_look"], said["seen"]) == (at.isoformat(), {"n": 1, "why": "rules"})
-    viewers = _now(client, "tmdb-tv-601", "mia")
-    assert not {"seen", "last_look", "next_look"} & (
-        set(viewers["item"]) | set(viewers["seasons"][1]["part"])
-    )
+    assert (season["have"], [e["n"] for e in season["coming"]]) == (2, [3, 4])
 
 
 def test_setup_not_done_is_said_at_every_read(client, fake, monkeypatch):
@@ -1104,13 +1077,14 @@ def test_a_film_plex_takes_for_another_says_so_until_plex_is_put_right(client, f
     admin, viewer = _film(client), _film(client, "mia")
 
     assert admin["library_ref"] is None
-    assert "Fix Match and pick Quarry (2024)" in admin["plex"]["note"]
-    assert "pick the one on this page" in admin["plex"]["note"]
-    assert admin["plex"]["badge"] == "Needs you"
+    assert admin["plex"] == {
+        "note": "It’s here, but Plex has it filed as another title of that name, so it can’t be"
+        " played.",
+        "badge": "Can’t play yet",
+    }
     assert viewer["plex"] == {
-        "note": "It’s here, but filed as another film by mistake, so it can’t be played until"
-        " an admin puts it right.",
-        "badge": "Filed as another film",
+        "note": "It’s here, but it can’t be played just now.",
+        "badge": "Can’t play yet",
     }
 
     _plex_lists_film(conn, FILM.tmdb_id)
@@ -1138,8 +1112,6 @@ def test_the_downloads_list_says_what_the_page_does_of_a_film_plex_takes_for_ano
         "needs", "needs_attention", "misfiled",
     )  # fmt: skip
     assert asked["percent"] is None
-    # The title's page adds which of two of one name to pick.
-    assert _film(client)["plex"]["note"].startswith(asked["why"])
     assert "why" not in seen and (seen["group"], seen["told"]) == ("way", "misfiled")
     # It is here: there is no request to take back, and its mail is still to come.
     assert seen["can"] == [] and seen["arriving"]
@@ -1163,8 +1135,7 @@ def test_the_page_that_plays_another_films_file_tells_an_admin_alone(client, fak
 
     note = _now(client, "movie-300")["plex"]["note"]
 
-    assert "Fix Match and pick Quarry (2024)" in note
-    assert "not the one on this page" in note
+    assert note == "Plex plays the file of Quarry (2024) here."
     # It plays, so nothing calls for anyone on its cards.
     assert "badge" not in _now(client, "movie-300")["plex"]
     assert _now(client, "movie-300", "mia")["plex"] is None
@@ -1291,8 +1262,8 @@ def test_a_show_plex_takes_for_another_says_so_on_its_own_page(client, fake, con
     ours = _now(client, "tmdb-tv-601")
     theirs = _now(client, "show-2000")
 
-    assert "Two shows have that name: pick the one on this page." in ours["plex"]["note"]
-    assert "filed as another show" in _now(client, "tmdb-tv-601", "mia")["plex"]["note"]
+    assert "Plex has it filed as another title of that name" in ours["plex"]["note"]
+    assert "Plex" not in _now(client, "tmdb-tv-601", "mia")["plex"]["note"]
     # The page it is filed on plays, so the one wrong episode is not said of the whole show.
     assert theirs["plex"] is None
 

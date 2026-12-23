@@ -472,6 +472,33 @@ const scenarios = {
     };
   },
 
+  // Nothing has the words as typed: what they may have meant is asked for after a pause, once.
+  async meant() {
+    const p = load(ADMIN);
+    const guesses = (q) => q.calls.filter((c) => c.url.includes('guess=1')).length;
+    await p.search('orchrd');
+    await p.answer('/api/watch/search?', { items: [] });
+    await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [] });
+    const atOnce = guesses(p);
+    p.wait();
+    await settle();
+    const asked = guesses(p);
+    await p.answer('guess=1', { guesses: ['Orchard Road', 'Orchard'] });
+    const line = p.doc.querySelector('.watch-results__hint').textContent;
+    const offered = p.results.querySelectorAll('.watch-try');
+    const names = offered.map((n) => n.textContent);
+    const status = p.status.textContent;
+    offered[0].listeners.click.forEach((fn) => fn({}));
+    await settle();
+    const found = load(ADMIN);
+    await found.search('orchard');
+    await found.answer('/api/watch/search?', { items: [LIB] });
+    await found.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [] });
+    found.wait();
+    await settle();
+    return { atOnce, asked, line, names, status, typed: p.input.value, whenFound: guesses(found) };
+  },
+
   // TMDB not set up: no request for it, a hint under the library, and the viewer never reads "TMDB".
   async notConfigured() {
     const out = {};

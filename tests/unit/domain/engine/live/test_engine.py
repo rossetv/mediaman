@@ -32,7 +32,6 @@ from mediaman.domain.engine.live import unwritten
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.engine.migrate import rekey
-from mediaman.domain.library.activity import needs
 from mediaman.domain.media_actions import swap
 from mediaman.shared.deleted_media import record_deleted_media
 from tests.helpers.factories import insert_media_item, insert_settings
@@ -853,16 +852,6 @@ def test_health_lists_a_grab_held_for_our_fault(conn):
     assert any("Show.S01E01-GRP" in p and "no room" in p for p in problems)
 
 
-def test_health_asks_for_a_person_where_a_file_may_be_another_shows(conn):
-    series = store.add_series(conn, tmdb_id=1, title="Harbour Lights", now=NOW.isoformat())
-    episode = store.add_episode(conn, series, 1, 1)
-    store.add_episode_file(conn, [episode], "a.mkv", NOW.isoformat())
-    conn.execute("UPDATE engine_episode_files SET other_show_state = 'unsure'")
-    conn.commit()
-    problems = _on(conn, _Client()).health().problems
-    assert any("Harbour Lights" in p and "another show" in p for p in problems)
-
-
 def test_health_says_whose_upgrades_wait_for_room_and_that_it_needs_nobody(conn):
     from mediaman.domain.engine.api import ROOM_GOES_ON
 
@@ -1012,6 +1001,7 @@ def test_a_season_that_takes_only_what_says_whose_it_is_says_so(conn):
     store.add_series(conn, tmdb_id=802, title="Example Show (2010)", now=_at(9), year=2010)
     namesakes.link(conn)
     conn.commit()
+    gave_up = []
     for n in range(8):
         grab = state.begin_grab(
             conn, tracking_id=f"t{n}", kind="tv", title_id=show, release_title=f"Show.S01E01-{n}",
@@ -1019,7 +1009,8 @@ def test_a_season_that_takes_only_what_says_whose_it_is_says_so(conn):
         )  # fmt: skip
         state.set_grab_state(conn, grab, "downloading", _at(5))
         why = f"{state.OTHER_SHOW}Example Show (2010), not Example Show"
-        assert failures.release_failed(conn, grab, why, now=_at(4), next_release=str) == []
+        gave_up.append(failures.release_failed(conn, grab, why, now=_at(4), next_release=str))
+    assert gave_up == [[]] * 7 + [[1]]
     engine = _on_engine(conn)
     waiting = {q.episodes[0].season: q.attention for q in engine.queue()}
     assert waiting == {1: ANOTHERS, 2: ""}
@@ -1178,7 +1169,7 @@ def test_a_held_download_the_client_no_longer_queues_had_finished(conn, reason, 
     assert item.progress == percent
 
 
-def test_a_season_of_which_only_packs_with_unnamed_videos_are_found_says_so(conn, monkeypatch):
+def test_a_season_of_which_only_packs_with_unnamed_videos_are_found_says_so(conn):
     show = store.add_series(conn, tmdb_id=77, title="Harbour Lights", now=NOW.isoformat())
     ends = ["none_taken", search_state.UNNAMED_PACKS, "none_found"]
     for season, outcome in enumerate(ends, 1):
@@ -1199,24 +1190,6 @@ def test_a_season_of_which_only_packs_with_unnamed_videos_are_found_says_so(conn
     assert len(told) == 1 and "Harbour Lights, season 2" in told[0]
     [card] = engine_queue(engine, NOW)[0]
     assert card["search_hint"].startswith(UNNAMED_PACKS)
-    # Activity asks an admin about it, and does not also say that the show is looked for.
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    monkeypatch.setattr(current, "_published", [engine])
-    config_store.add_indexer(
-        conn,
-        "k" * 64,
-        name="Indexer A",
-        base_url="https://indexer.example",
-        api_key="k",
-        now=_at(9),
-    )
-    titles.reset()
-    said = needs.say(conn, "k" * 64, sources={}, rate=None, watching=0)
-    titles.reset()
-    assert [e["title"] for e in said["needs"] if "Harbour Lights" in (e["title"] or "")] == [
-        told[0].partition(". mediaman")[0]
-    ]
-    assert not [e["title"] for e in said["now"] if "Harbour Lights" in (e["title"] or "")]
 
 
 @pytest.mark.parametrize(

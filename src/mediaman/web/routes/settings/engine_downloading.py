@@ -33,7 +33,6 @@ from starlette.responses import Response
 from mediaman.domain.auth.middleware import get_current_admin
 from mediaman.domain.downloads import titles
 from mediaman.domain.engine.gate import engine_mode
-from mediaman.domain.library import activity
 from mediaman.domain.library.scanner.repository import read_delete_allowed_roots_setting
 from mediaman.platform.db import get_db, write_transaction
 from mediaman.platform.db.engine_schema import DEFAULT_CATEGORIES
@@ -343,7 +342,6 @@ def _nzbget_changed(request: Request) -> None:
     engine = getattr(request.app.state, "engine", None)
     if engine is not None:
         engine.client_resumed()
-    activity.SAMPLER.ask_again("nzbget")
     titles.forget_built()
 
 

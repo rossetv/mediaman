@@ -59,7 +59,7 @@ def test_watch_after_signing_in_fades_in_and_lets_the_fade_go(browser, watch_app
     context.close()
 
 
-@pytest.mark.parametrize(("leave", "title"), [("/history", "History"), ("/settings", "Settings")])
+@pytest.mark.parametrize(("leave", "title"), [("/history", "Activity"), ("/settings", "Settings")])
 def test_leaving_watch_after_signing_in_for_a_page_not_opted_in_logs_no_error(
     browser, watch_app: WatchApp, leave, title
 ):
@@ -97,7 +97,7 @@ def test_leaving_watch_as_the_fade_into_it_ends_logs_no_error(browser, watch_app
 
     _sign_in_and_go(context, page, watch_app)
     page.wait_for_url(watch_app.url + "/history")
-    page.wait_for_function("() => document.title.startsWith('History')")
+    page.wait_for_function("() => document.title.startsWith('Activity')")
     arrival(page, "body")
 
     assert logged == []
@@ -121,7 +121,7 @@ def test_leaving_watch_while_it_still_fades_in_after_signing_in_logs_no_error(
 
     _sign_in_and_go(context, page, watch_app)
     page.wait_for_url(watch_app.url + "/history")
-    page.wait_for_function("() => document.title.startsWith('History')")
+    page.wait_for_function("() => document.title.startsWith('Activity')")
     arrival(page, "body")
 
     assert logged == []
@@ -181,7 +181,7 @@ def test_a_move_off_watch_begun_as_it_fades_in_keeps_the_opt_in_until_the_page_s
     page.wait_for_function(f"() => !({_OPTED_IN})()", timeout=10000)
     page.evaluate("() => { setTimeout(() => { location.href = '/history'; }); }")
     page.wait_for_url(watch_app.url + "/history")
-    page.wait_for_function("() => document.title.startsWith('History')")
+    page.wait_for_function("() => document.title.startsWith('Activity')")
     arrival(page, "body")
 
     assert fade_parts > 0

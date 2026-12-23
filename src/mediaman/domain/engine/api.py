@@ -814,15 +814,17 @@ class Engine(Protocol):
     def retry(self, ref: str, *, fetch_next: bool = True) -> str | None:
         """Stop this download, blocklist its release and fetch the next one the engine would
         take for the same episodes or movie, as a replacement where the download was one;
-        without *fetch_next* nothing is fetched in its place, and no search of the engine's
-        own takes the place of the files it was to replace until a person wants them again.
+        without *fetch_next* nothing is fetched in its place, its release is blocked only where
+        it proved bad, and no search of the engine's own takes the place of the files it was to
+        replace until a person wants them again.
         Not counted as a failed download. Returns the new download's ref, None when it is not
         taken yet (it is looked for in the background) or nothing else is offered. Raises
         ``UnknownDownload``, ``AlreadyImporting`` and ``EngineUnavailable``."""
         ...
 
     def resume(self, ref: str) -> bool:
-        """Go on with a download paused in the download client; False when it was not paused.
+        """Go on with a download paused in the download client; False when it was not paused. The
+        client is told soon after: one that does not take it has it listed as paused again.
         When the whole client is paused, items keep their own status (not ``PAUSED``),
         ``health`` names the client pause (``CLIENT_PAUSED``) and this raises
         ``EngineUnavailable``, so it never reports success while nothing moves. Raises

@@ -1,0 +1,205 @@
+"""A stop ends the asks it leaves nothing more to come for: no ready mail follows for what was in
+before. Whoever still waits, or asks again, is mailed once. By the presses of the pages."""
+
+# ruff: noqa: F811 - the fixtures shared from test_downloads_presses are taken as arguments
+
+from __future__ import annotations
+
+from unittest.mock import MagicMock
+
+import pytest
+
+from mediaman.domain.downloads import requested
+from mediaman.domain.downloads.notifications import check_download_notifications
+from mediaman.domain.downloads.titles import forget_built
+from mediaman.domain.engine.api import EpisodeRef
+from mediaman.shared.time import now_utc
+from tests.helpers.factories import insert_download_notification
+from tests.unit.web.test_downloads_presses import (  # noqa: F401 - fixtures
+    FILM,
+    SHOW,
+    _downloading,
+    _keys,
+    _press,
+    _release,
+    client,
+    fake,
+    page,
+)
+
+
+@pytest.fixture
+def mails(conn, monkeypatch):
+    """Runs the check of what is ready; gives whom it mailed, each with the subject."""
+    mailer = MagicMock()
+    monkeypatch.setattr("mediaman.domain.mail.provider.load_mailer", lambda *a, **k: mailer)
+    monkeypatch.setattr(
+        "mediaman.domain.downloads._notification_email._tmdb_meta", lambda *a, **k: None
+    )
+    # The pause between two looks at one title is not what is tested.
+    monkeypatch.setattr(
+        "mediaman.domain.downloads.notifications._is_backed_off", lambda *a, **k: False
+    )
+
+    def check() -> list[tuple[str, str]]:
+        mailer.reset_mock()
+        check_download_notifications(conn, "0" * 64)
+        said = [c.kwargs for c in mailer.send.call_args_list]
+        return [(s["to"].partition("@")[0], s["subject"]) for s in said]
+
+    return check
+
+
+def _ask(conn, name: str, season: int | None = 1, *, film: bool = False) -> int:
+    return insert_download_notification(
+        conn,
+        email=f"{name}@example.com",
+        username=name,
+        title="Ember Coast" if film else "Salt Road",
+        media_type="movie" if film else "tv",
+        service="radarr" if film else "sonarr",
+        tmdb_id=(FILM if film else SHOW).tmdb_id,
+        season_number=None if film else season,
+    )
+
+
+def _one_in_one_coming(fake, seasons=frozenset({1})) -> str:
+    """Season 1 with its first episode in and the second downloading; the ref of that one."""
+    fake.add_title(SHOW, seasons)
+    fake.finish(_downloading(fake, _release(SHOW, "one", EpisodeRef(1, 1))))
+    return _downloading(fake, _release(SHOW, "two", EpisodeRef(1, 2)))
+
+
+def _by_downloads(admin):
+    return _press(admin, "tv-601", "stop", seasons=[1])
+
+
+def _by_the_title_page(admin):
+    return admin.post("/api/watch/manage/tmdb-tv-601/wanted", json={"wanted": False, "season": 1})
+
+
+@pytest.mark.parametrize("stop", [_by_downloads, _by_the_title_page])
+@pytest.mark.parametrize("season", [1, None], ids=["season", "show"])
+def test_a_season_stopped_with_some_of_it_in_mails_nobody(fake, page, conn, mails, stop, season):
+    _one_in_one_coming(fake)
+    _ask(conn, "alex", season)
+    _ask(conn, "sam", season)
+
+    assert stop(page("alex")).status_code == 200
+
+    assert mails() == []
+
+
+def test_a_season_stopped_beside_one_that_is_all_in_mails_nobody(fake, page, conn, mails):
+    fake.add_title(SHOW)
+    fake.finish(_downloading(fake, _release(SHOW, "all", EpisodeRef(2, 1), EpisodeRef(2, 2))))
+    _ask(conn, "alex", None)
+
+    _keys(_press(page("alex"), "tv-601", "stop", seasons=[1]))
+
+    assert mails() == []
+
+
+def test_an_episode_that_lands_after_the_stop_is_not_mailed(fake, page, conn, mails):
+    fake.add_title(SHOW, frozenset({1}))
+    late = _downloading(fake, _release(SHOW, "one", EpisodeRef(1, 1)))
+    _downloading(fake, _release(SHOW, "two", EpisodeRef(1, 2)))
+    fake.downloaded(late)
+    _ask(conn, "sam")
+
+    _keys(_press(page("alex"), "tv-601", "stop", seasons=[1]))
+    fake.finish(late)
+
+    assert mails() == []
+
+
+def test_a_season_that_goes_on_without_one_episode_is_mailed_when_the_rest_is_in(
+    fake, page, conn, mails
+):
+    fake.add_title(SHOW, frozenset({1}))
+    rest = _downloading(fake, _release(SHOW, "one", EpisodeRef(1, 1)))
+    _ask(conn, "sam")
+
+    said = page("alex").post(
+        "/api/watch/manage/tmdb-tv-601/wanted",
+        json={"wanted": False, "season": 1, "episodes": [2]},
+    )
+    assert said.status_code == 200 and mails() == []
+    fake.finish(rest)
+
+    assert mails() == [("sam", "1 of 2 episodes ready: Salt Road, season 1")]
+    assert mails() == []
+
+
+def test_a_season_all_in_before_another_is_stopped_is_still_mailed(fake, page, conn, mails):
+    fake.add_title(SHOW)
+    fake.finish(_downloading(fake, _release(SHOW, "all", EpisodeRef(2, 1), EpisodeRef(2, 2))))
+    _ask(conn, "sam", 2)
+
+    _keys(_press(page("alex"), "tv-601", "stop", seasons=[1]))
+
+    assert mails() == [("sam", "Ready: Salt Road, season 2")]
+
+
+@pytest.mark.parametrize("film", [False, True])
+def test_a_stop_undone_mails_each_who_waited_once(fake, page, conn, mails, film):
+    if film:
+        fake.add_title(FILM)
+        _downloading(fake, _release(FILM, "one"))
+    else:
+        _one_in_one_coming(fake)
+    _ask(conn, "alex", film=film)
+    _ask(conn, "sam", film=film)
+    key = "movie-501" if film else "tv-601"
+    admin = page("alex")
+
+    said = _press(admin, key, "stop", **({} if film else {"seasons": [1]})).json()
+    assert mails() == []
+    for again in said["again"]:
+        body = {"wanted": True, **again}
+        assert admin.post(f"/api/watch/manage/tmdb-{key}/wanted", json=body).status_code == 200
+    assert mails() == []
+    for number, item in enumerate(fake.queue()):
+        wanted = _release(item.key, f"again{number}", *item.episodes)
+        fake.finish(_downloading(fake, wanted))
+
+    assert sorted(name for name, _ in mails()) == ["alex", "sam"]
+    assert mails() == []
+
+
+def test_an_undo_opens_neither_an_older_ask_nor_one_made_again(fake, page, conn, mails):
+    admin = page("alex")
+    _one_in_one_coming(fake)
+    _ask(conn, "maya")
+    _keys(_by_downloads(admin))
+    again = {"wanted": True, "season": 1}
+    fake.set_wanted(SHOW, True, frozenset({1}))
+    forget_built()
+    closed = _ask(conn, "sam")
+    _keys(_by_downloads(admin))
+    asked_again = _ask(conn, "sam")
+
+    assert admin.post("/api/watch/manage/tmdb-tv-601/wanted", json=again).status_code == 200
+
+    waiting = conn.execute("SELECT id FROM download_notifications WHERE notified = 0").fetchall()
+    assert [r[0] for r in waiting] == [asked_again] and closed != asked_again
+
+
+def test_one_who_takes_their_request_back_is_not_mailed_and_the_other_who_asked_is(
+    fake, page, conn, mails
+):
+    last = _one_in_one_coming(fake)
+    for name in ("sam", "maya"):
+        _ask(conn, name)
+        requested.record(
+            conn, name, "tv", SHOW.tmdb_id, now_utc(),
+            started=name == "sam", seasons=frozenset({1}), asked_for=frozenset({1}),
+        )  # fmt: skip
+
+    _keys(_press(page("sam"), "tv-601", "forget"))
+    assert mails() == []
+    fake.finish(last)
+
+    assert mails() == [("maya", "Ready: Salt Road, season 1")]
+    _ask(conn, "sam")
+    assert mails() == [("sam", "Ready: Salt Road, season 1")]

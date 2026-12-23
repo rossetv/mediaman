@@ -63,6 +63,7 @@ def register_security_middleware(app: FastAPI) -> None:
     from mediaman.web.middleware.known_device import KnownDeviceMiddleware
     from mediaman.web.middleware.legacy_session_cookie import LegacySessionCookieMiddleware
     from mediaman.web.middleware.obscure_405 import Obscure405Middleware
+    from mediaman.web.middleware.own_failure import OwnFailureMiddleware
     from mediaman.web.middleware.request_timing import RequestTimingMiddleware
     from mediaman.web.middleware.security_headers import SecurityHeadersMiddleware
     from mediaman.web.middleware.strict_session_cookie import StrictSessionCookieMiddleware
@@ -91,6 +92,9 @@ def register_security_middleware(app: FastAPI) -> None:
     #     pages ViewerGuard found a session for.
     #   ViewerGuard: keeps non-admins to the viewer allowlist; inside
     #     ForcePasswordChange so a flagged viewer is funnelled first.
+    #   OwnFailure: a press a route answers 502 or 504 is answered 500, so
+    #     that a proxy leaves the reason in it.
+    app.add_middleware(OwnFailureMiddleware)
     app.add_middleware(ViewerGuardMiddleware)
     app.add_middleware(StrictSessionCookieMiddleware)
     app.add_middleware(ForcePasswordChangeMiddleware)
@@ -106,7 +110,7 @@ def register_security_middleware(app: FastAPI) -> None:
     #     → Obscure405 → CSRF → TvBrowser
     #     → ForcePasswordChange
     #     → StrictSessionCookie
-    #     → ViewerGuard
+    #     → ViewerGuard → OwnFailure
     # SecurityHeaders wraps the send of everything inside it, so 413 responses
     # (emitted directly by BodySizeLimit's raw ASGI send) have the security
     # headers added before egress.

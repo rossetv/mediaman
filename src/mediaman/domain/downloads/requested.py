@@ -138,6 +138,18 @@ def _asked_for(stored: str | None) -> frozenset[int]:
     return _WHOLE if stored is None else frozenset(json.loads(stored))
 
 
+def seasons_of(conn: sqlite3.Connection, username: str, tmdb_id: int) -> frozenset[int] | None:
+    """The seasons of the show that *username*'s open requests name; empty where none does, None
+    where one is for the whole show."""
+    rows = conn.execute(
+        "SELECT r.asked_seasons FROM user_download_requests r JOIN admin_users u ON u.id = r.user_id"
+        " WHERE u.username = ? AND r.media_type = 'tv' AND r.tmdb_id = ? AND r.done_at IS NULL",
+        (username, tmdb_id),
+    )
+    named = frozenset().union(*(_asked_for(row[0]) for row in rows))
+    return None if TO_COME in named else named
+
+
 def seasons_asked_for(
     conn: sqlite3.Connection, tmdb_id: int, announced: frozenset[int], besides: str | None
 ) -> frozenset[int]:
@@ -204,8 +216,12 @@ def disclaim(
     seasons: frozenset[int] | None = None,
 ) -> None:
     """An admin wants the title, or these *seasons* of it, for themselves: no open request
-    stops that when it is taken back."""
+    stops that when it is taken back, and the asks a stop ended are open again."""
+    # Imported here: what that module reads imports this one.
+    from mediaman.domain.downloads.notifications import reopen_stopped
+
     with write_transaction(conn):
+        reopen_stopped(conn, media_type, tmdb_id, seasons)
         rows = conn.execute(
             "SELECT id, started, started_seasons FROM user_download_requests"
             " WHERE media_type = ? AND tmdb_id = ? AND done_at IS NULL AND started = 1",

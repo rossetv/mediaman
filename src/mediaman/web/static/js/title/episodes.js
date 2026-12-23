@@ -36,7 +36,7 @@
   /* What of the season's state would make its list another one. */
   function sigOf(s) {
     var now = s.now || {};
-    return [now.have, now.out, now.all, now.stopped].join();
+    return [now.have, now.out, now.all, now.stopped, now.asked].join();
   }
 
   function url(number, words) {
@@ -502,8 +502,7 @@
     return (engine && engine.seasons || []).filter(function (one) { return one.number === number; })[0] || null;
   }
 
-  /* Whether all of a season is fetched. Of one of which only some is, each episode's own switch
-     says which, and the season's turns the rest on. */
+  /* Whether all of a season is fetched. Of one of which only some is, each episode's switch says which. */
   function isOn(number) {
     var row = cardRow(number);
     var now = ((page().now() || {}).seasons || []).filter(function (one) { return one.number === number; })[0] || {};
@@ -566,6 +565,7 @@
     var press = fetching[key] = { on: on, sent: false };
     var ref = kit().ref();
     var was = page().now();
+    var name = episode === null ? s.name : 'Episode ' + episode;
     var mine = loaded;
     function post(what) { return MM.api.post('/api/watch/manage/' + encodeURIComponent(ref) + '/wanted', what); }
     function undo() {
@@ -575,13 +575,13 @@
       }
       send(s, episode, true, back);
       // The toast takes its Undo with it: the focus goes back to the switch, not to the title's top.
-      kit().focus(s.number, episode === null ? '.st__f .tog' : '[data-episode="' + episode + '"] .tog');
+      kit().focus(s.number, episode === null ? '.sl__row > .tl-get' : '[data-episode="' + episode + '"] .tog');
     }
     kit().fail(s.number, '');
     // One press of this switch at a time.
     press.request = before ? before.then(function () { return post(body); }, function () { return post(body); }) : post(body);
     press.request.then(function () {
-      if (!on) MM.title.go.cancelled(ref, was, undo);
+      if (!on) MM.title.go.since(ref, was).then(function (came) { MM.title.go.cancelled(name, came, undo); });
       if (mine !== loaded) return;
       press.sent = true;
       press.from = readFrom(s.number, episode);
@@ -596,36 +596,16 @@
     kit().redraw();
   }
 
-  /* The row over the episodes: fetch this season, keep, delete. */
+  /* The row over the episodes: keep, delete. */
   function tools(box, s) {
     var now = s.now || {};
     var row = cardRow(s.number);
-    var engine = (page().facts() || {}).engine;
     var here = kit().here(s);
-    var miss = now.all !== null && now.all !== undefined && now.have < now.all;
-    var on = !!row && wanted(null, s, isOn(s.number));
     var parts = [];
     var held = here && (at(s.number).data || {}).episodes || [];
-    // The row's place, held till an admin's facts say what it offers.
-    if (page().admin && page().facts() === undefined && here) {
-      parts.push(['wait-fetch', function () { return el('span', 'st__f is-wait', el('span', 'tog')); }, function () {}]);
-      // Its episodes' own press holds the line of buttons by itself.
-      if (!held.length) parts.push(['wait-acts', function () { return el('span', 'st__acts is-wait', el('span', 'yo-mini st-b', '\u00a0')); }, function () {}]);
-    }
-    if (engine && row && now.refusal !== 'not_listed' && !now.evicted && miss) {
-      parts.push(['fetch', function () {
-        // The words press the switch too.
-        var label = pressable(el('div', 'st__f', [toggle(), el('span')]));
-        label.firstChild.press = function () { label.press(); };
-        return label;
-      }, function (label) {
-        var tog = label.firstChild;
-        kit().text(label.lastChild, 'Fetch this season');
-        tog.classList.toggle('on', on);
-        kit().attr(tog, 'aria-checked', on ? 'true' : 'false');
-        kit().attr(tog, 'aria-label', 'Fetch ' + s.name);
-        label.press = function () { flip(s, null, !on); };
-      }]);
+    // The row's place, held till an admin's facts say what it offers: its episodes' own press does so.
+    if (page().facts() === undefined && here && !held.length) {
+      parts.push(['wait-acts', function () { return el('span', 'st__acts is-wait', el('span', 'yo-mini st-b', '\u00a0')); }, function () {}]);
     }
     var acts = [];
     var library = row && row.id;
@@ -670,7 +650,7 @@
         });
       }]);
     }
-    var said = MM.title.words.copyOf(now, page().admin, page().now() || {});
+    var said = MM.title.words.copyOf(now, page().now() || {});
     if (said) {
       parts.push(['said', function () { return el('p', 'st__said', null, { role: 'status' }); }, function (p) { kit().text(p, said); }]);
     }
@@ -719,5 +699,6 @@
       });
   }
 
-  MM.title.episodes = { draw: draw, reset: reset, kept: function () { return loaded; }, stale: stale, show: show, stands: stands };
+  MM.title.episodes = { draw: draw, reset: reset, kept: function () { return loaded; }, stale: stale, show: show, stands: stands,
+    fetch: function (s, on) { flip(s, null, on); }, sending: function (n) { return !!fetching[String(n)]; } };
 })();
