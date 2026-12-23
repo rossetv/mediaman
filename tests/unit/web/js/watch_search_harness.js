@@ -32,7 +32,7 @@ Node.prototype.getAnimations = function () { return []; };
 Node.prototype.click = function () { click(this.ownerDocument, this); };
 
 /* A page with the Watch search shell; every request waits until the scenario answers it. The categories are there at once, unless the scenario answers them too (null). */
-function load(data, opened = '', at = null, categories = { tmdb_configured: true, genres: GENRES, decades: DECADES }, { still = true, width = 1280, observed = [], every = () => 0, stored = {}, session = {}, assist = null, visualViewport, set = {}, downloading = null, gridWaits = false, assistWaits = false } = {}) {
+function load(data, opened = '', at = null, categories = { tmdb_configured: true, genres: GENRES, decades: DECADES }, { still = true, width = 1280, observed = [], every = () => 0, stored = {}, session = {}, assist = null, visualViewport, set = {}, downloading = null, gridWaits = false, assistWaits = false, mutated = [] } = {}) {
   const doc = makeDocument();
   const timers = [];
   const calls = [];
@@ -40,7 +40,6 @@ function load(data, opened = '', at = null, categories = { tmdb_configured: true
   const on = {};
   const urls = [];
   const grids = [];
-  const mutated = [];
   const gone = []; // where the page was sent
   const tab = { entries: [{ url: at || '/' + (opened ? '?q=' + opened : ''), state: null }], index: 0 };
   const here = () => new URL(tab.entries[tab.index].url, 'http://mm');
@@ -72,7 +71,7 @@ function load(data, opened = '', at = null, categories = { tmdb_configured: true
     innerWidth: width,
     visualViewport,
     requestAnimationFrame: (fn) => fn(),
-    MutationObserver: class { constructor(fn) { mutated.push(fn); } observe() {} disconnect() {} },
+    MutationObserver: class { constructor(fn) { mutated.push(fn); } observe(node) { (mutated.nodes = mutated.nodes || []).push(node); } disconnect() {} },
     ResizeObserver: class { constructor(fn) { this.fn = fn; } observe(node) { observed.push(this.fn); (observed.nodes = observed.nodes || []).push(node); } disconnect() {} },
     innerHeight: 800,
     categories,
@@ -128,7 +127,7 @@ function load(data, opened = '', at = null, categories = { tmdb_configured: true
     ['p', { id: 'watch-search-mode', class: 'sr-only', role: 'status' }],
     ['div', { class: 'nav-end', id: 'end' },
       ['button', { class: 'space-meter', id: 'meter' }],
-      ['span', { class: 'dl-chip-slot', id: 'chip-slot' }],
+      ['button', { class: 'dl-chip', id: 'chip' }],
       ['button', { class: 'profile-btn', id: 'profile' }]]]));
   doc.body.appendChild(build(doc, ['div', { id: 'watch-page' },
     ['div', { id: 'watch-veil' }],
@@ -3142,11 +3141,12 @@ scenarios.barPaddingWatched = async () => {
   const p = await ready(ADMIN, '', null, undefined, { width: 874, observed });
   return observed.nodes.includes(p.doc.querySelector('.wbar'));
 };
-// The meter, and the download chip coming in beside it, take its room from inside an island that may not change.
+// The meter's room changes inside an island that may not, and the Downloads control beside it says when it takes it.
 scenarios.meterRoomWatched = async () => {
   const observed = [];
-  const p = await ready(ADMIN, '', null, undefined, { width: 390, observed });
-  return ['meter', 'chip-slot'].map((id) => observed.nodes.includes(p.$(id)));
+  const mutated = [];
+  const p = await ready(ADMIN, '', null, undefined, { width: 390, observed, mutated });
+  return [observed.nodes.includes(p.$('meter')), (mutated.nodes || []).includes(p.$('chip'))];
 };
 // The field is drawn only once its room is measured, and from the first measuring on.
 scenarios.barFit = async () => {
