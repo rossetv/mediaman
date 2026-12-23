@@ -1,5 +1,5 @@
 """The row of what a person asked for, in a real browser, Chromium and WebKit: its line under each
-card says whole where a card is narrowest."""
+card says whole when its title came, at every width."""
 
 from __future__ import annotations
 
@@ -16,9 +16,11 @@ pytestmark = pytest.mark.e2e
 
 
 @pytest.mark.parametrize(
-    ("width", "touch"), [(599, False), (600, True)], ids=["mouse-599", "touch-600"]
+    ("width", "touch"),
+    [(360, True), (390, True), (599, False), (600, True), (820, False), (1440, False)],
+    ids=["touch-360", "touch-390", "mouse-599", "touch-600", "mouse-820", "mouse-1440"],
 )
-def test_arrived_13_days_ago_shows_whole_where_a_card_is_narrowest(
+def test_arrived_13_days_ago_shows_whole(
     browser: Any, watch_state: WatchApp, width: int, touch: bool
 ) -> None:
     context = browser.new_context(viewport={"width": width, "height": 900}, has_touch=touch)

@@ -4,14 +4,16 @@
 .asked-row .watch-row__scroll { padding-top: 20px; margin-top: -20px; }
 .asked-row .watch-row__arrow { margin-top: 14px; }
 
-/* When it can be watched, over the caption. */
+/* When it can be watched, over the caption. Its letters shrink with a narrow card, so that
+   "Arrived 13 days ago" is whole beside its dot, in the widest of the system fonts too. */
+.watch-card--asked .watch-card__link { container-type: inline-size; }
 .asked-state {
   display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
   margin-bottom: -3px;
-  font-size: 13px;
+  font-size: min(13px, calc((100cqi - 18px) / 10));
   font-weight: 600;
   line-height: 1.3;
   color: var(--t1);
@@ -125,15 +127,7 @@
 .asked-skel .watch-card--skel::after { content: ""; width: 78%; height: 10px; margin-block: 0 3px; border-radius: var(--r-xxs); background: var(--s2); }
 
 @media (max-width: 1279.98px) {
-  .asked-state { gap: 4px; font-size: 12px; letter-spacing: -.01em; }
-  .asked-state__dot { margin: 0 2px; }
-}
-/* Where a card is narrowest, 112 px with a mouse below 600 px and from 117 px on a touch screen just
-   past it, "Arrived 13 days ago" still fits whole. */
-@media (max-width: 599.98px) and (hover: hover) and (pointer: fine),
-  (min-width: 600px) and (max-width: 659.98px) and (hover: none),
-  (min-width: 600px) and (max-width: 659.98px) and (pointer: coarse) {
-  .asked-state { font-size: 10.5px; letter-spacing: -.02em; }
+  .asked-state { gap: 4px; font-size: min(12px, calc((100cqi - 10px) / 10)); letter-spacing: -.02em; }
   .asked-state__dot { margin: 0; }
 }
 @media (max-width: 599.98px) {
