@@ -99,6 +99,19 @@ const scenarios = {
     return out;
   },
 
+  // A season pack that would bring nothing.
+  async nothingNew() {
+    const p = page();
+    const reason = why3('nothing_new', 'it holds nothing that is missing, and is no better than what is here', 'Nothing new');
+    p.server.get = () => found([copy(1), not(2, [reason], { pack: true, can_choose: false })]);
+    await p.open();
+    const first = p.all('.cp').length;
+    await p.press(p.all('.cp-dead')[0]);
+    const pack = p.all('.cp').filter((li) => li.getAttribute('data-id') === 'c2')[0];
+    return { first, never: pack.classList.contains('is-never'), why: pack.querySelector('.cp__why').textContent,
+      button: !!pack.querySelector('.cp__get') };
+  },
+
   // Two codes the home tells apart, two it words alike, and a reason with no short word.
   async labels() {
     const p = page();

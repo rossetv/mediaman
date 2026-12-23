@@ -99,6 +99,15 @@ def test_only_a_copy_that_can_be_chosen_has_a_press_and_names_are_text() -> None
     assert told["tail"] == "1080p.WEB-DL-GROUP1"
 
 
+def test_a_pack_that_brings_nothing_new_stands_with_what_cannot_be_chosen() -> None:
+    assert _run("nothingNew") == {
+        "first": 1,
+        "never": True,
+        "why": "It holds nothing that is missing, and is no better than what is here",
+        "button": False,
+    }
+
+
 def test_a_copy_is_asked_for_at_the_second_press_and_only_once() -> None:
     told = _run("choose")
     assert told["opened"] == {"posted": 0, "expanded": "true"}
