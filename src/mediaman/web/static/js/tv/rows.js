@@ -18,6 +18,10 @@
  * its element, and so the focus, drawn anew only where what it shows has changed.
  * TV.rows.height(section) is the row's height in stage pixels, as tv-rows.css draws it;
  * TV.rows.shown(section) the place of its first card that shows whole.
+ * TV.rows.told(text) is js/downloads/say.js's word for something asked for as the app says it, in
+ * Find's list and on the title's page alike, and TV.rows.day(iso) a day, "14 March".
+ * TV.rows.veil(box, percent) darkens what has not come of the picture in `box`: its colour comes up
+ * from the foot.
  * TV.rows.pager(holder, track, measure, paged) gives the title and person screens' rows the same
  * pointer arrows and paging: {x, shift(x)}, the track moved by shift() alone.
  */
@@ -35,6 +39,12 @@
   // What a card on its way says it is doing where the server gives no words of its page, by its state.
   var COMING = { downloading: 'Downloading', importing: 'Nearly there', queued: 'Up next', needs_attention: 'Delayed', waiting_for_space: 'Waiting for space', searching: 'Looking for a copy', stuck: 'Looking for a copy', wanted: 'Wanted' };
 
+  var MONTHS = { Jan: 'January', Feb: 'February', Mar: 'March', Apr: 'April', Jun: 'June', Jul: 'July', Aug: 'August', Sep: 'September', Oct: 'October', Nov: 'November', Dec: 'December' };
+  var TOLD = { 'Not found yet': 'Still looking', Coming: 'Coming, no date yet', 'Not out yet': 'Coming, no date yet' };
+
+  function spelt(day) { return day.replace(/\u00a0([A-Z][a-z]{2})/, function (all, month) { return '\u00a0' + (MONTHS[month] || month); }); }
+  function told(text) { return TOLD[text] || (/^Out \d/.test(text) ? 'Coming ' + spelt(text.slice(4)) : text); }
+
   function coming(card) { return COMING[card.state] ? card.says || COMING[card.state] : ''; }
 
   function element(tag, className, text) {
@@ -44,6 +54,29 @@
     return node;
   }
   function move(node, how) { node.style.webkitTransform = node.style.transform = how; }
+
+  // The site's icons that the app draws (templates/_icons.html): a TV of 2016 draws no <use>
+  // without a namespace, and this page has no sprite.
+  var ICONS = {
+    'i-play': '<path d="M187 37C175 30 160 30 148 38C135 45 128 58 128 72V440C128 454 136 467 148 474C160 482 175 482 187 475L523 291C536 284 544 271 544 256C544 241 536 228 523 221L187 37Z"/>',
+    'i-download': '<path d="M352 32C352 14 338 0 320 0C302 0 288 14 288 32V243L247 201C234 189 214 189 201 201C189 214 189 234 201 247L297 343C310 355 330 355 343 343L439 247C451 234 451 214 439 201C426 189 406 189 393 201L352 243V32ZM160 320C125 320 96 349 96 384V416C96 451 125 480 160 480H480C515 480 544 451 544 416V384C544 349 515 320 480 320H433L377 377C345 408 295 408 263 377L207 320H160ZM464 376C477 376 488 387 488 400C488 413 477 424 464 424C451 424 440 413 440 400C440 387 451 376 464 376Z"/>',
+    'i-check': '<path d="M531 70C545 81 548 101 538 115L282 467C276 474 268 479 259 480C249 481 240 477 233 471L105 343C93 330 93 310 105 297C118 285 138 285 151 297L252 399L486 77C497 63 517 60 531 70Z"/>',
+    'i-clock': '<path d="M320 0C461 0 576 115 576 256C576 397 461 512 320 512C179 512 64 397 64 256C64 115 179 0 320 0ZM296 120V256C296 264 300 272 307 276L403 340C414 347 429 344 436 333C443 322 440 307 429 300L344 243V120C344 107 333 96 320 96C307 96 296 107 296 120Z"/>',
+    'i-hard-drive': '<path fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="48" d="M152 96H488L568 288V384C568 402 554 416 536 416H104C86 416 72 402 72 384V288ZM72 288H568"/><path d="M448 328C466 328 480 338 480 352C480 366 466 376 448 376C430 376 416 366 416 352C416 338 430 328 448 328Z"/>',
+    'i-circle-exclamation': '<path d="M320 512C179 512 64 397 64 256C64 115 179 0 320 0C461 0 576 115 576 256C576 397 461 512 320 512ZM320 320C302 320 288 334 288 352C288 370 302 384 320 384C338 384 352 370 352 352C352 334 338 320 320 320ZM320 128C302 128 287 144 289 162L296 266C297 278 307 288 320 288C333 288 343 278 344 266L351 162C353 144 338 128 320 128Z"/>',
+    'i-magnifying-glass': '<path d="M480 208C480 254 465 296 440 331L567 457C579 470 579 490 567 503C554 515 534 515 521 503L395 376C360 401 318 416 272 416C157 416 64 323 64 208C64 93 157 0 272 0C387 0 480 93 480 208ZM272 352C352 352 416 288 416 208C416 128 352 64 272 64C192 64 128 128 128 208C128 288 192 352 272 352Z"/>',
+    'i-circle-info': '<path d="M320 512C461 512 576 397 576 256C576 115 461 0 320 0C179 0 64 115 64 256C64 397 179 512 320 512ZM288 160C288 142 302 128 320 128C338 128 352 142 352 160C352 178 338 192 320 192C302 192 288 178 288 160ZM280 224H328C341 224 352 235 352 248V336H360C373 336 384 347 384 360C384 373 373 384 360 384H280C267 384 256 373 256 360C256 347 267 336 280 336H304V272H280C267 272 256 261 256 248C256 235 267 224 280 224Z"/>',
+    'i-rotate-right': '<path d="M552 192H408C398 192 390 186 386 177C382 168 384 158 391 151L438 104C362 46 253 51 184 120C109 195 109 317 184 392C259 467 381 467 456 392C464 384 471 375 478 366C488 351 508 348 522 358C537 368 540 388 530 402C522 415 512 426 501 437C401 537 239 537 139 437C39 337 39 175 139 75C233 -19 383 -25 483 59L535 7C542 0 552 -2 561 2C570 6 576 14 576 24V168C576 181 565 192 552 192Z"/>',
+    'i-sparkles': '<path d="M256 80C270 206 330 266 456 280C330 294 270 354 256 480C242 354 182 294 56 280C182 266 242 206 256 80Z"/><path d="M480 16C488 79 513 104 576 112C513 120 488 145 480 208C472 145 447 120 384 112C447 104 472 79 480 16ZM504 336C509 378 526 395 568 400C526 405 509 422 504 464C499 422 482 405 440 400C482 395 499 378 504 336Z"/>',
+    'i-phone': '<g transform="translate(64) scale(21.33)" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M11 18.5h2"/></g>'
+  };
+  /* The icon *name* of the site's, or null where it has none. */
+  function glyph(name) {
+    if (!ICONS[name]) return null;
+    var made = element('i', 'tv-ico');
+    made.innerHTML = '<svg viewBox="0 0 640 512" aria-hidden="true" focusable="false">' + ICONS[name] + '</svg>';
+    return made;
+  }
 
   /* Which of six tints a title's stand-in takes: the hash of its letters the site's own cards take
      (watch/core.js tint()), so a title keeps one tint wherever it is drawn. */
@@ -64,6 +97,14 @@
     box.setAttribute('data-tint', tint(title));
     if (show) box.setAttribute('data-tv', '');
     return box;
+  }
+
+  function veil(box, percent) {
+    if (!box.mmVeil) {
+      if (percent >= 100) return;
+      box.mmVeil = box.appendChild(element('span', 'tv-veil'));
+    }
+    move(box.mmVeil, 'translateY(' + -Math.max(0, Math.min(100, percent)) + '%)');
   }
 
   /* Whom the person watches a title with: the first one's face, where this TV has it, and the
@@ -248,6 +289,10 @@
 
   TV.rows = {
     standIn: standIn,
+    glyph: glyph,
+    told: told,
+    day: function (iso) { return spelt(window.MM.downloads.say({ state: 'coming', day: iso }).when); },
+    veil: veil,
     withMark: withMark,
     coming: coming,
     make: function (row, opts) {

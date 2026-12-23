@@ -143,18 +143,10 @@ def _selectors(sheet: str) -> list[str]:
     return [sel for _, sels, _ in rules(sheet) for sel in sels]
 
 
-def test_a_search_card_without_art_gets_the_glyph_and_its_name_at_the_foot() -> None:
-    """A search result with no picture stands in as a row's card does: the film or show glyph
-    above, the name at the foot of the box and not in its middle."""
+def test_a_title_without_art_in_finds_list_gets_the_film_or_show_glyph() -> None:
     app = _selectors("tv-app.css")
-    assert ".tv-sc-pic[data-tint].is-none:before" in app
-    assert ".tv-sc-pic[data-tv].is-none:before" in app
-    foot = [
-        d
-        for _, sels, d in rules("tv-app.css")
-        if ".tv-sc-pic[data-tint].is-none .tv-sc-alt" in sels
-    ]
-    assert foot and foot[0]["top"] == "auto" and foot[0]["bottom"] == "0"
+    assert ".tv-f-pic[data-tint].is-none:before" in app
+    assert ".tv-f-pic[data-tv].is-none:before" in app
 
 
 RING = 7  # the focus ring's reach outside a card's picture, as tv-app.css draws it

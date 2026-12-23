@@ -321,9 +321,9 @@
     var search = document.getElementById('tva-search');
     var can = Boolean(search && search.getAttribute('hidden') === null);
     var press = message(h, 'Nothing to watch yet', can
-      ? 'The library is empty. Search for a film or a show and ask for it: it shows here as it downloads.'
+      ? 'The library is empty. Find a film or a show and ask for it: it shows here as it downloads.'
       : 'The library is empty. Ask for a film or a show from your phone: it shows here as it downloads.',
-    can ? 'Search' : '', function () { TV.screen.push('search'); });
+    can ? 'Find' : '', function () { TV.screen.push('search'); });
     land(h, press);
   }
 
@@ -499,11 +499,15 @@
     return null;
   }
 
+  /* How many of what the person asked for are ready, on the Find tab. */
+  function counted(got) { if (TV.asked) TV.asked.count(got.ready); }
+
   /* `then()` once it is answered, whatever the answer. */
   function reread(h, then) {
     h.readAt = Date.now();
     TV.api.get('app/home', function (status, got) {
       if (!h.gone && status === 200 && got && Array.isArray(got.rows)) {
+        counted(got);
         h.fetched = {};
         if (h.sections.length) renewed(h, got);
         // An empty Home takes in what has come since; one that failed keeps its own way to try again.
@@ -520,7 +524,7 @@
     if (!again) skeleton(h);
     TV.api.get('app/home', function (status, got) {
       if (h.gone) return;
-      if (status === 200 && got && Array.isArray(got.rows)) drawn(h, got);
+      if (status === 200 && got && Array.isArray(got.rows)) { counted(got); drawn(h, got); }
       else if (got && got.error === 'timeout' && !again) load(h, true);
       else failed(h, status, got && got.error);
     });
@@ -552,6 +556,9 @@
       TV.toast(said(status, got.error));
     });
   }
+
+  /* For Find's list too: plays the title of *card* on this TV. */
+  TV.play = function (card) { play(card, false); };
 
   /* ── resting, against burn-in ── */
 
