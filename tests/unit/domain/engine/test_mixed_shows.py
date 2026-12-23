@@ -21,10 +21,10 @@ from mediaman.domain.engine.decide.whose import Show, Told
 from mediaman.domain.engine.importing import mover as mover_module
 from mediaman.domain.engine.importing.cleanup import MIN_TEMP_AGE
 from mediaman.domain.engine.importing.mover import Mover
-from mediaman.domain.engine.importing.run import Folder, Importer, Result
+from mediaman.domain.engine.importing.run import Folder, Importer, Result, mark_root
 from mediaman.domain.engine.importing.transfer import Failed, Failure
 from mediaman.domain.engine.importing.watching import COMING_BACK, IN_DOUBT
-from mediaman.domain.engine.library import mixed, moves, namesakes, store, wanted
+from mediaman.domain.engine.library import mixed, moves, namesakes, presence, store, wanted
 from mediaman.domain.eviction.playing import PlayingNow
 from mediaman.domain.library.activity.sources import PlexSession
 from mediaman.shared.time import now_utc
@@ -861,25 +861,26 @@ def test_a_library_mixed_in_every_way_is_told_apart_file_by_file(alike):
     alike.conn.commit()
     _look(alike)
 
-    movable = {*(third[n] for n in range(1, 18)), *(fourth[n] for n in range(1, 9))}
+    movable = {*(third[n] for n in range(1, 18) if n != 16), *(fourth[n] for n in range(1, 9))}
     asked = alike.question()
     assert set(asked.plan.goes) == movable and asked.plan.stays == {}
     expected = {
         **dict.fromkeys(movable, namesakes.LACKS),
-        **dict.fromkeys((third[19], fourth[17]), namesakes.BESIDE),
-        **dict.fromkeys((fifth[n] for n in range(1, 5)), namesakes.LENGTH),
+        # The finale runs as this show does, which its season alone speaks against.
+        **dict.fromkeys((third[16], third[19], fourth[17]), namesakes.BESIDE),
+        **dict.fromkeys((fifth[n] for n in range(1, 4)), namesakes.LENGTH),
     }
     assert _marks(alike) == expected
-    assert (len(movable), asked.signs) == (25, 25)
+    assert (len(movable), asked.signs) == (24, 24)
     assert {kind: asked.count(kind) for kind in (mixed.THEIRS, mixed.UNTOLD, mixed.OURS)} == {
-        mixed.THEIRS: 25,
+        mixed.THEIRS: 24,
         mixed.UNTOLD: 14,
-        mixed.OURS: 11,
+        mixed.OURS: 12,
     }
     # The last of these are said to be untold, and not asked about.
     assert sum((season.why for season in asked.seasons), Counter()) == {
-        namesakes.BESIDE: 2,
-        namesakes.LENGTH: 4,
+        namesakes.BESIDE: 3,
+        namesakes.LENGTH: 3,
         mixed.ALIKE: 8,
     }
 
@@ -889,7 +890,7 @@ def test_a_library_mixed_in_every_way_is_told_apart_file_by_file(alike):
     for _ in range(3):
         _look(alike)
         mover.run()
-    assert len(alike.on_record(alike.new)) == 25 and alike.shown().left == ()
+    assert len(alike.on_record(alike.new)) == 24 and alike.shown().left == ()
     _look(alike)
     assert _marks(alike) == {f: how for f, how in expected.items() if f not in movable}
 
@@ -1008,6 +1009,163 @@ def test_files_asked_about_for_their_group_do_not_vouch_for_one_beside_them(alik
 
 
 @pytest.mark.parametrize(
+    ("minutes", "how"),
+    [(23, None), (55, namesakes.LACKS), (42, namesakes.LACKS)],
+)
+def test_this_shows_own_pilot_and_finale_are_not_the_others_that_has_them_too(alike, minutes, how):
+    """Five files of the other show lie beside them. Its guide and this one are far apart, so that
+    a length tells: 42 minutes are nobody's."""
+    alike.lengths(23, 55)
+    copper = ["Pilot", *_called("Copper", 14)]
+    copper[9] = "Finale"
+    files = _season(
+        alike, 3, [f"Episode {n}" for n in range(1, 16)], copper,
+        {
+            1: ("Pilot", "OWNS"),
+            **dict.fromkeys(range(2, 10), ("", "OWNS")),
+            10: ("Finale", "OWNS"),
+            **{n: (copper[n - 1], "TIDE") for n in range(11, 16)},
+        },
+        minutes=23,
+    )  # fmt: skip
+    alike.conn.execute(
+        "UPDATE engine_episodes SET runtime_minutes = 55 WHERE series_id = ? AND season_number = 3",
+        (alike.new,),
+    )
+    alike.conn.commit()
+    foreign = {files[n] for n in range(11, 16)}
+    theirs = {str(alike.folder(alike.old) / _path_of(alike, f)) for f in foreign}
+    namesakes.look_over(
+        alike.conn, read=lambda path: (55 if str(path) in theirs else minutes) * 60.0
+    )
+    marks = _marks(alike)
+    assert (marks.get(files[1]), marks.get(files[10])) == (how, how)
+    assert set(alike.question().plan.goes) >= foreign
+
+
+def _path_of(home, file):
+    return store.get_episode_file(home.conn, file)["relative_path"]
+
+
+@pytest.mark.parametrize(("minutes", "taken"), [(23, True), (42, False)])
+def test_a_download_with_such_a_title_goes_in_only_where_its_length_is_this_shows(
+    alike, minutes, taken
+):
+    alike.lengths(23, 55)
+    _call(alike, alike.old, 1, "Episode 1")
+    _call(alike, alike.new, 1, "Pilot")
+    done, _ = alike.download(
+        "Harbour.Lights.S02E01.Pilot.1080p.WEB-GRP",
+        "a.mkv",
+        episodes=[_second(alike, 1)],
+        minutes=minutes,
+    )
+    assert done.result is (Result.IMPORTED if taken else Result.FAILED)
+    assert taken or done.folder is Folder.KEPT
+    assert _marks(alike) == {}
+
+
+@pytest.mark.parametrize(("both", "how"), [(False, namesakes.BESIDE), (True, None)])
+def test_a_release_group_speaks_louder_than_a_length_that_fits_this_show(alike, both, how):
+    """In a season with nothing else of the other show."""
+    copper = _called("Copper", 7)
+    _season(
+        alike, 3, [f"Episode {n}" for n in range(1, 8)], copper,
+        {
+            **{n: (copper[n - 1], "TIDE") for n in range(1, 6)},
+            6: ("2005", "TIDE" if both else "OWNS"),
+        },
+    )  # fmt: skip
+    files = _season(
+        alike, 4, ["Episode 1", "Episode 2", "Episode 3"], ["Grey Tide", "Grey Reef", None],
+        {1: ("", "TIDE"), 2: ("", "ELSE"), 3: ("pack", "")},
+    )  # fmt: skip
+    alike.lengths(23, 55)
+    alike.conn.execute("UPDATE engine_episodes SET runtime_minutes = NULL WHERE season_number = 4")
+    alike.conn.commit()
+    _look(alike, 23)
+    assert [alike.state_of(files[n]) for n in (1, 2, 3)] == [how, None, None]
+    assert files[1] not in alike.question().plan.goes
+
+
+def test_a_file_a_person_kept_is_no_support_for_the_others(alike):
+    copper = _called("Copper", 6)
+    files = _season(
+        alike, 3, [f"Episode {n}" for n in range(1, 7)], copper,
+        {n: (title, "") for n, title in enumerate(copper[:4], 1)},
+    )  # fmt: skip
+    alike.conn.commit()
+    _look(alike)
+    line = alike.question().line
+    namesakes.settle(alike.conn, line.file_id, replace=False, shown=line.shown)
+    # A fifth and a sixth come in, which would be enough with the four.
+    later = [
+        alike.video(
+            "x", n, season=3, release=f"Harbour.Lights.S03E{n:02d}.{copper[n - 1]}.1080p.WEB-GRP"
+            .replace(" ", "."),
+        )
+        for n in (5, 6)
+    ]  # fmt: skip
+    _look(alike)
+    marks = _marks(alike)
+    assert {marks[f] for f in files.values()} == {namesakes.KEPT}
+    assert [marks[f] for f in later] == [namesakes.LENGTH] * 2
+
+
+@pytest.mark.parametrize("back", [False, True])
+def test_a_moved_file_is_not_asked_about_again_in_its_new_show(alike, back):
+    """It runs as the first show's guide says, and its name is silent about that."""
+    copper = _called("Copper", 6)
+    files = _season(
+        alike, 3, [f"Episode {n}" for n in range(1, 7)], copper,
+        {n: (title, "") for n, title in enumerate(copper, 1)},
+        minutes=42,
+    )  # fmt: skip
+    # By its guide the other show runs far longer.
+    alike.conn.execute(
+        "UPDATE engine_episodes SET runtime_minutes = 90 WHERE series_id = ? AND season_number = 3",
+        (alike.new,),
+    )
+    alike.conn.commit()
+    _look(alike)
+    assert set(alike.question().plan.goes) == set(files.values())
+    move = alike.start()
+    mover = alike.mover()
+    mover.run()
+    assert len(alike.on_record(alike.new)) == 6
+    # Their names there say nothing any more: the guide lost those titles.
+    alike.conn.execute("UPDATE engine_episodes SET title = '' WHERE series_id = ?", (alike.new,))
+    alike.conn.commit()
+    _look(alike)
+    assert _marks(alike) == {} and moves.questions(alike.conn) == []
+    if back:
+        for n, title in enumerate(copper, 1):
+            alike.conn.execute(
+                "UPDATE engine_episodes SET title = ? WHERE series_id = ? AND season_number = 3"
+                " AND episode_number = ?",
+                (title, alike.new, n),
+            )
+        alike.conn.commit()
+        moves.press(alike.conn, move, moves.MOVE_BACK, ISO)
+        mover.run()
+        _look(alike)
+        assert set(alike.question().plan.goes) == set(files.values())
+        return
+    # What speaks for a third show is another matter, and so is another video in its place.
+    third, _ = alike.show("Harbour Lights (2015)", 903, 2015, 43, (), "2015-02-22")
+    store.add_episode(alike.conn, third, 3, 1, title="Low Pressure", air_date_utc="2016-02-01")
+    namesakes.link(alike.conn)
+    alike.conn.execute(
+        "UPDATE engine_episode_files SET release_title = ? WHERE id = ?",
+        ("Harbour.Lights.2015.S03E01.Low.Pressure.1080p.WEB-GRP", files[1]),
+    )
+    alike.conn.commit()
+    namesakes.read_again(alike.conn, files[2], alike.folder(alike.new) / _path_of(alike, files[2]))
+    _look(alike)
+    assert _marks(alike).keys() == {files[1], files[2]}
+
+
+@pytest.mark.parametrize(
     ("there", "said", "more", "how"),
     [
         ("Finale", "S02E01.Finale", "", namesakes.UNSURE),
@@ -1048,7 +1206,7 @@ def test_such_a_title_does_not_count_among_those_that_outweigh_a_length(alike):
     )  # fmt: skip
     alike.conn.commit()
     _look(alike)
-    assert _marks(alike) == dict.fromkeys(files.values(), namesakes.LENGTH)
+    assert _marks(alike) == {files[n]: namesakes.LENGTH for n in range(1, 5)}
 
 
 @pytest.mark.parametrize("title", ["Finale", "Auditions #1", "Up"])
@@ -2503,6 +2661,28 @@ def test_a_file_waits_for_room_on_a_full_disk_and_is_not_let_go_of(home, monkeyp
     assert set(home.on_record(home.new)) == {(1, 1), (1, 2)}
 
 
+def test_a_move_to_an_empty_folder_waits_for_the_answer_the_folder_asks_for(home):
+    home.add_newer()
+    home.video("new", 1)
+    home.look_over()
+    empty = home.root.with_name("tv2")
+    empty.mkdir()
+    root = store.add_root_folder(home.conn, "tv", str(empty), ISO)
+    store.set_title_path(home.conn, "series", home.new, root, "Harbour Lights (2024)")
+    home.start()
+    mover = home.mover()
+    mover.run()
+    assert home.shown().waiting == (
+        "asks",
+        "The TV folder is empty. Say whether its disk is connected. The move goes on after that.",
+    )
+    assert home.on_record(home.new) == {}
+    presence.say_connected(home.conn, str(empty), mark_root)
+    home.now += timedelta(minutes=30)
+    mover.run()
+    assert home.on_record(home.new) == {(1, 1): "new"}
+
+
 def test_files_of_a_season_whose_own_disk_is_away_are_not_taken_for_gone(home):
     home.add_newer()
     for n in (1, 2):
@@ -2767,7 +2947,7 @@ def test_a_disk_that_goes_as_its_folder_is_made_gets_nothing_made_in_its_place(h
         home.mover().run()
     assert list(second.iterdir()) == []
     home.mover().run()
-    assert _waiting(home) == "disk"
+    assert _waiting(home) == "asks"
     second.rmdir()
     (home.root.parent / "unplugged").rename(second)
     home.mover().run()

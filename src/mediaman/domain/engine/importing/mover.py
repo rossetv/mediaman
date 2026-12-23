@@ -47,7 +47,7 @@ from mediaman.domain.engine.importing.transfer import (
     transfer,
 )
 from mediaman.domain.engine.importing.watching import Old, Playing, Watching
-from mediaman.domain.engine.library import mixed, moves, namesakes, store
+from mediaman.domain.engine.library import asking, mixed, moves, namesakes, store
 from mediaman.domain.engine.library.moves import CLAIMED, DONE, LEFT, MOVED, PLANNED, RECORDED
 from mediaman.domain.engine.release.parsed import parse_release
 from mediaman.domain.engine.release.quality import Revision
@@ -436,6 +436,9 @@ class Mover:
     def _mounts(conn: sqlite3.Connection, way: _Way) -> None:
         for side, path in ((way.here, way.at), (way.there, way.to)):
             if not _mounted(conn, side.root) or _dropped(conn, side, path):
+                if asks := asking.pages(conn).get(side.root):
+                    said = f"{asking.words(asks)} The move goes on after that."
+                    raise _Wait("asks", said, whole=True)
                 raise _Wait(
                     "disk",
                     f"The disk of {side.label} isn’t connected. The move goes on once it is.",
@@ -630,7 +633,8 @@ class Mover:
             marks = json.loads(file["marks"])
         else:
             episodes = [(i, None) for i in json.loads(file["to_episodes"])]
-            marks = [None, None, None]
+            # A person's yes took the first show out of the question.
+            marks = [way.here.label, None, namesakes.MOVED]
         _free(conn, [i for i, _ in episodes])
         conn.execute(
             "UPDATE engine_episode_files SET series_id = ?, relative_path = ?, size_bytes = ?,"

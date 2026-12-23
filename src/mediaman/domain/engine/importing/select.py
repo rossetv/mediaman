@@ -637,7 +637,7 @@ class Videos:
             return None
         if said.says is Says.OTHER and (other := said.other):
             by_length = self._runs_as(file, ours, other, named=True)
-            if said.loose and by_length is Says.OURS:
+            if (said.loose or said.common) and by_length is Says.OURS:
                 return None
             if said.titled or (by_length is Says.OTHER and not said.sign):
                 return Left(file, Reason.OTHER_SHOW, f"{other.label}, not {ours.label}")

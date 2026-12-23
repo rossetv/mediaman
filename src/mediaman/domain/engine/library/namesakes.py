@@ -107,6 +107,9 @@ UNSURE = "unsure"
 TORN = "torn"
 #: Nothing tells whose it is, among files of its season that are mostly the other show's.
 BESIDE = "beside"
+#: No state but why a file has none (other_show_why): it was moved from the show it is noted with, so
+#: that one is out of the question.
+MOVED = "moved"
 #: It runs as long as two episodes of this show, and as one of the other.
 DOUBLE = "double"
 #: It was fetched for want of a file, and nothing showed whose it is; the only one a film's file
@@ -397,6 +400,21 @@ class File:
         return self.row["picked"] or self.row["other_show_state"] in (ASKED, AGAIN, KEPT)
 
     @property
+    def kept(self) -> bool:
+        """Whether a person has said that it is this show's."""
+        row = self.row
+        if row["other_show_state"] is None:
+            return row["other_show_why"] in (BESIDE, MOVED)
+        return bool(row["other_show_state"] == KEPT)
+
+    def is_settled(self, label: str | None) -> bool:
+        """Whether a person's answer took the show of that *label* out of the question."""
+        row = self.row
+        if row["other_show_state"] is not None or row["other_show_why"] != MOVED:
+            return False
+        return label is None or label == row["other_show"]
+
+    @property
     def length_tells(self) -> bool:
         """Whether how long it runs may show it to be another's, or must clear it of that."""
         if self.titled:
@@ -446,7 +464,7 @@ def look_over(
 
 def _is_foreign(file: File) -> bool:
     """Whether it is surely another show's."""
-    if file.sign:
+    if file.sign or file.kept:
         return False
     if file.row["other_show_state"] in SURE:
         return True
@@ -458,7 +476,7 @@ def _titles_carried(files: Iterable[File]) -> set[str]:
     return {
         (file.named.episodes[place].title or "").casefold()
         for file in files
-        if file.sign and not file.common and file.named is not None and not file.torn
+        if file.sign and not (file.common or file.torn or file.kept) and file.named is not None
         for place in file.theirs(file.named)
         if place in file.named.episodes
     }
@@ -475,7 +493,7 @@ def _mostly_foreign(files: Iterable[File], season: int) -> bool:
     """Whether most of the *files* of the season are another show's, surely or, where their names
     carry enough of its titles, by that sign."""
     there = [f for f in files if any(s == season for s, _ in f.places)]
-    signs = [f for f in there if f.sign and f.named is not None]
+    signs = [f for f in there if f.sign and not (f.common or f.kept) and f.named is not None]
     foreign = sum(map(_is_foreign, there))
     if len(_titles_carried(signs)) >= _TITLES_ENOUGH:
         foreign += len(signs)
@@ -494,10 +512,11 @@ def _groups(files: Iterable[File]) -> tuple[dict[str, str], set[str]]:
     for file in files:
         if not (group := _group(file)):
             continue
-        kept = file.row["other_show_state"] == KEPT or file.row["other_show_why"] == BESIDE
-        if kept or file.proved:
+        if file.kept or file.proved:
             ours.add(group)
-        elif file.named is not None and (file.titled or file.sign) and not file.torn:
+        elif (
+            file.named is not None and (file.titled or file.sign) and not (file.common or file.torn)
+        ):
             foreign[group][file.named.label] += 1
     most = {group: labels.most_common(1)[0] for group, labels in foreign.items()}
     theirs = {g: label for g, (label, n) in most.items() if n >= _TITLES_ENOUGH and g not in ours}
@@ -525,8 +544,8 @@ def _judge_beside(conn: sqlite3.Connection, series_id: int) -> int:
         state, season = file.row["other_show_state"], min(file.places)[0]
         if file.said or state not in (None, BESIDE):
             continue
-        if state is None and file.row["other_show_why"] == BESIDE:
-            continue  # a person said that it is this show's
+        if state is None and file.kept:
+            continue
         group = _group(file)
         label = file.row["other_show"] if state else by_group.get(group) or whose.get(season)
         if label is None or (state is None and group in own_groups):
@@ -536,7 +555,13 @@ def _judge_beside(conn: sqlite3.Connection, series_id: int) -> int:
         if other is not None and not ours:
             # What it has no episode for cannot be its.
             ours = not any(place in other.episodes for place in file.places)
-            if not ours and not state and file.length_tells and season not in supported:
+            if (
+                not ours
+                and not state
+                and file.length_tells
+                and season not in supported
+                and group not in by_group
+            ):
                 if length is None:
                     continue
                 there = file.theirs(other)
@@ -636,6 +661,8 @@ def _judge_all(
             if should_stop():
                 break  # perhaps before all was read that speaks
         label = None if other is None else other.label
+        if file.is_settled(label):
+            continue
         if was in (TAKEN, BESIDE) and now not in AGAINST:
             continue  # as little tells of it as when it came, or what is beside it is judged after
         if (now, label) != (was, file.row["other_show"]):
@@ -938,7 +965,7 @@ def _weigh(file: File, length: float) -> tuple[Show | None, str | None]:
         says = by_length(file.named, named=True)
         if file.torn:
             return (None, None) if says is Says.OURS else (file.named, TORN)
-        if file.loose and says is Says.OURS:
+        if (file.loose or file.common) and says is Says.OURS:
             return None, None
         if says is Says.OTHER or (file.sign and not file.common and says is Says.NOTHING):
             return file.named, LACKS

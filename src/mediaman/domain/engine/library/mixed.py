@@ -177,6 +177,8 @@ def _told(file: File, other: Show | None) -> tuple[str, str | None]:
         return KEPT, None
     if state in namesakes.NOT_THERE:
         return REPLACING, None
+    if file.is_settled(None if other is None else other.label):
+        return OURS, None
     if state is not None:
         return (THEIRS, None) if state in namesakes.SURE else (UNTOLD, state)
     may_be = {o.label for o in (*file.among, file.named) if o is not None}
