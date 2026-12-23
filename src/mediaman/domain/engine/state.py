@@ -95,8 +95,11 @@ _ANOTHERS_SQL = (
     # An upgrade is never counted, and one imported was no failure.
     " AND g.origin != 'upgrade' AND g.state != 'imported')"
 )
-#: Whether what such a row is of has given up: by as many failures of its own as the cap.
-GAVE_UP_SQL = f"(a.gave_up_at IS NOT NULL AND a.failures - {_ANOTHERS_SQL} >= {FAILURE_CAP})"
+#: Whether what such a row is of has given up, and not through those: without them its failures would
+#: not have come to the cap.
+GAVE_UP_SQL = (
+    f"(a.gave_up_at IS NOT NULL AND a.failures - {_ANOTHERS_SQL} >= MIN(a.failures, {FAILURE_CAP}))"
+)
 BLOCKLIST_TIME_SLACK = timedelta(minutes=2)
 _KINDS = frozenset({"movie", "tv"})
 _GRAB_COLUMNS = frozenset(

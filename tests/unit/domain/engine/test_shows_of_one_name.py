@@ -268,7 +268,14 @@ def test_a_release_that_proves_itself_goes_before_a_better_one_that_does_not(wor
 
 def test_an_episode_that_proves_itself_goes_before_a_season_that_does_not(world):
     world.add_newer()
-    assert world.search(SILENT_PACK, RIGHT) == [RIGHT]
+    runner, grabber = world.runner(SILENT_PACK, RIGHT)
+    search_state.enqueue(world.conn, world.unit, "backlog", ISO)
+    runner.run_next()
+    # The season is for the others alone, which nothing surer brings.
+    assert dict(zip(grabber.names, grabber.episodes, strict=True)) == {
+        RIGHT: (world.eps[0],),
+        SILENT_PACK: tuple(world.eps[1:]),
+    }
 
 
 @pytest.mark.parametrize(("quality", "taken"), [("1080p", "episode"), ("2160p", "season")])
