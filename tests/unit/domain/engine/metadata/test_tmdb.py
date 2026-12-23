@@ -621,6 +621,7 @@ def test_the_country_names_cost_no_call_in_the_namesake_lookup() -> None:
     [
         ("Die Möwenbrücke", "de", ["Die Moewenbruecke"]),
         ("Möwenbrücke", "sv", []),
+        ("M*A*S*H", "en", ["MASH"]),
         ("Harbour Lights", "de", []),
     ],
 )

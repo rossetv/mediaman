@@ -58,6 +58,8 @@ _IN_BRACKETS = re.compile(r"\s*[(\[](?:(?:19|20)\d{2}|[A-Z]{2,3})[)\]]\s*$")
 _YEAR = re.compile(r"(?:19|20)\d{2}")
 _ACRONYM = re.compile(r"\b(?:[^\W\d_]\.){2,}(?:[^\W\d_]\b)?")
 _WORD = re.compile(r"[^\W_]+")
+#: Letters parted only by asterisks or dots, which posts may write as one word.
+_PARTED = re.compile(r"(?<![^\W_])(?:[^\W\d_][*.])+[^\W\d_](?![^\W_])")
 _UMLAUTS = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "Ä": "Ae", "Ö": "Oe", "Ü": "Ue"})
 #: The number of its part at the end of an episode's title.
 _PART = re.compile(
@@ -312,11 +314,12 @@ def film_name_of(title: str) -> str:
 
 
 def as_posted(name: str, language: str | None) -> str:
-    """*name* with the umlauts of a title in German written out, as German posts write them."""
+    """*name* with its parted letters as one word and, of a title in German, its umlauts written
+    out, as German posts write them."""
     name = unicodedata.normalize("NFC", name)
     if language == "de":
         name = name.translate(_UMLAUTS)
-    return name
+    return _PARTED.sub(lambda parted: re.sub(r"[*.]", "", parted[0]), name)
 
 
 def forms_of(name: str, year: int | None, *, film: bool = False) -> frozenset[str]:

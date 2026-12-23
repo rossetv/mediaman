@@ -290,6 +290,29 @@ def test_a_german_title_is_asked_for_and_taken_with_its_umlauts_written_out(home
     assert not [q for q in queries if "Mowen" in q]
 
 
+def test_a_title_written_with_asterisks_is_one_word(home):
+    release = "MASH.S01E01.1080p.WEB-DL.H264-GRP"
+    queries = _literal(home, release)
+    show = home.show("M*A*S*H")
+    _told(home, "series", show, {"name": "M*A*S*H"})
+
+    home.press(Unit("tv", show))
+
+    assert home.client.sent == [release]
+    assert not [q for q in queries if "M A S H" in q]
+
+
+def test_an_asterisk_title_another_show_is_named_like_takes_no_post(home):
+    home.indexer(post("MASH.S01E01.1080p.WEB-DL.H264-GRP"))
+    show = home.show("M*A*S*H")
+    theirs = {"id": 2, "name": "MASH", "first_air_date": "1990-02-01"}
+    _told(home, "series", show, {"name": "M*A*S*H"}, theirs)
+
+    home.press(Unit("tv", show))
+
+    assert home.client.sent == []
+
+
 def test_a_post_with_the_word_us_and_the_american_mark_is_taken(home):
     release = "Between.Us.US.S01E01.1080p.WEB-DL.H264-GRP"
     home.indexer(post(release))
