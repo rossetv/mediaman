@@ -184,11 +184,15 @@ def said_yes(
 ) -> list[Wish]:
     """The releases a person said are their title's that are still to be fetched, by what was kept
     of each as they said so. One that a search looked for where it was, and did not see, waits for
-    nothing until another sees it again, nor does one that nothing was heard of for long."""
+    nothing until another sees it again, nor does one that nothing was heard of for long. Of two
+    that bring one episode the one that brings more waits, and the other may once that is gone."""
     found: list[Wish] = []
     there = {row[0] for row in conn.execute("SELECT id FROM engine_indexers")}
     for kind, title_id in state.titles_chosen_for(conn):
-        for one in state.chosen_releases(conn, kind, title_id):
+        # The last word first, of those that bring as much.
+        chosen = reversed(state.chosen_releases(conn, kind, title_id))
+        taken: set[int] = set()
+        for one in sorted(chosen, key=lambda one: -len(one["episodes"])):
             kept = one.get("wish")
             # A word on it does not have it take the place of a file that came since.
             seen = parse_iso_utc(one.get("seen"))
@@ -216,6 +220,9 @@ def said_yes(
             if title is None or not _is_taken(conn, row, now, may_fetch, posts):
                 continue
             wish = _wish(row, title, kept["ref"])
+            if not taken.isdisjoint(wish.slots):
+                continue
+            taken |= wish.slots
             found.append(
                 replace(
                     wish,

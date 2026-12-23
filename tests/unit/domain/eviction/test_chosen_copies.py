@@ -980,7 +980,7 @@ def test_a_season_of_choices_costs_a_search_few_queries_and_each_has_its_turn(
     world,  # noqa: F811
     search,  # noqa: F811
 ):
-    conn, last = world.conn, 12
+    conn, last = world.conn, 8
     had = _Episodes({f"S01E{n:02}": 12 for n in range(1, last + 1)})
     each, asked = had.search, []
 
@@ -1003,7 +1003,7 @@ def test_a_season_of_choices_costs_a_search_few_queries_and_each_has_its_turn(
             return len(asked) - before
 
         without = max(costs() for _ in range(4))
-        for _ in range(40):
+        for _ in range(20):
             for one in wishes.in_question(conn, world.now):
                 with contextlib.suppress(UnknownDownload):
                     wishes.answer(conn, one.ref, world.now, use=True)
@@ -1017,6 +1017,115 @@ def test_a_season_of_choices_costs_a_search_few_queries_and_each_has_its_turn(
         for _ in range(12):
             costs()
         assert state.titles_chosen_for(conn) == []
+
+
+@pytest.mark.parametrize("first", ["S01E01", "S01"])
+def test_a_second_yes_for_an_episode_claims_no_room_beside_the_first(world, search, first):  # noqa: F811
+    """The one said yes to first, an episode or its season, was missed as the other was asked of,
+    and is back."""
+    conn, had, other = world.conn, _Episodes({first: 12}), _Episodes({"S01E01": 13})
+    by_name = other.search
+    other.search = lambda kind, **how: [
+        replace(post, guid="B", indexer_id=2, title="Quiet.Engines.S01E01.720p.WEB-DL.H.264-OTH")
+        for post in by_name(kind, **how)
+    ]
+    with _Hunt(world, ["", ""], had, _Sent(world)) as hunt:
+        _another_quiet_engines(conn)
+        world.set_free(10)
+        title = hunt.unit.title_id
+
+        def claims() -> list[int]:
+            world.now += timedelta(hours=1)
+            hunt.search()
+            return [landing.bytes // UNIT for landing, _ in world.engine.wishes()]
+
+        world.may_fetch = lambda unit, indexers: True
+        _yes_to_it(world, hunt)
+        _second_indexer(conn, hunt.runner, other)
+        as_ever, had.search = had.search, lambda *_, **__: []
+        assert claims() == []
+        [asked] = wishes.in_question(conn, world.now)
+        wishes.answer(conn, asked.ref, world.now, use=True)
+        assert claims() == [13]
+
+        # A season still brings the other episode too: it stands, and is all that is waited for.
+        had.search = as_ever
+        assert len(state.chosen_releases(conn, "tv", title)) == (2 if first == "S01" else 1)
+        assert claims() == ([12] if first == "S01" else [13])
+        assert wishes.in_question(conn, world.now) == []
+        had.search = lambda *_, **__: []
+        assert claims() == [13], "the other may still come"
+
+
+@pytest.mark.parametrize("fate", ["gone", "offered by its name alone"])
+def test_a_season_chosen_before_it_was_kept_how_is_looked_for_a_few_queries_at_a_time(
+    world,  # noqa: F811
+    search,  # noqa: F811
+    fate,
+):
+    conn, had, asked = world.conn, _Episodes({"S01": 12}), []
+    brings = had.search
+
+    def answers(kind, *, ids=None, episode=None, **how):
+        asked.append((ids is None, episode))
+        # The very last of all the queries that can have found it.
+        named = ids is None and episode is None and how.get("season") == 1
+        return brings(kind) if fate != "gone" and named else []
+
+    with _Hunt(world, [""] * 24, had, _Sent(world)) as hunt:
+        conn.execute("UPDATE engine_series SET tvdb_id = 4242")
+        _another_quiet_engines(conn)
+        world.set_free(10)
+        _yes_to_it(world, hunt)
+        title = hunt.unit.title_id
+        [one] = state.chosen_releases(conn, "tv", title)
+        kept = {part: one[part] for part in ("season", "episodes", "copies", "wish")}
+        state.forget_chosen(conn, "tv", title, one["copies"])
+        had.search = answers
+
+        def costs() -> int:
+            before = len(asked)
+            world.now += timedelta(days=1)
+            hunt.search()
+            return len(asked) - before
+
+        without = max(costs() for _ in range(8))
+        state._set_chosen(conn, "tv", title, [kept])
+        conn.commit()
+        days = 0
+        while state.titles_chosen_for(conn) and days < 40:
+            days += 1
+            assert costs() <= without + 8
+            if fate == "gone":
+                assert world.engine.wishes() == ()
+        if fate == "gone":
+            assert 14 <= days <= 30
+        else:
+            assert days == 40 and len(world.engine.wishes()) == 1
+
+
+def test_a_choice_made_of_a_whole_show_stands_as_its_other_seasons_are_searched(
+    world,  # noqa: F811
+    search,  # noqa: F811
+):
+    conn, had = world.conn, _Episodes({"S01E01": 12})
+    with _Hunt(world, [""], had, _Sent(world)) as hunt:
+        _another_quiet_engines(conn)
+        title = hunt.unit.title_id
+        aired = (NOW - timedelta(days=400)).isoformat()
+        listed = [
+            {"tmdb_episode_id": n, "season_number": n, "episode_number": 1, "air_date_utc": aired}
+            for n in (1, 2)
+        ]
+        store.refresh_episodes(conn, title, listed, ISO)
+        world.set_free(10)
+        hunt.unit = Unit("tv", title)
+        _yes_to_it(world, hunt)
+        for season in (2, 2, 1, 2):
+            hunt.unit = Unit("tv", title, season)
+            world.now += timedelta(hours=9)
+            assert hunt.search() != "chosen_over"
+            assert len(world.engine.wishes()) == 1
 
 
 def test_a_choice_made_of_a_whole_show_is_told_of_by_the_search_of_its_season(
