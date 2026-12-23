@@ -1,28 +1,25 @@
 """Keeps the NZBGet in use set as mediaman needs it, by itself: a category for each library, and
 its renaming of what it unpacks switched off.
 
-``look`` asks NZBGet what it lacks and has ``nzbget_setup.set_right`` change just that. It is
-called when a connection is saved, by a page that shows downloading, and every few minutes; once
-NZBGet is found right it is not asked again until its login or a library changes. What has to wait
-is taken up by a later look. After a refused save the next is tried only after a pause that doubles
-each time, or when an admin has NZBGet checked.
+``look`` reads what NZBGet lacks and has ``nzbget_setup.set_right`` change just that. It is called
+when a connection is saved, by a page that shows downloading, and every few minutes; once NZBGet
+is found right it is not asked again until its login, a library or a folder's name changes. After
+a refused save the next is tried only after a pause that doubles each time, or when an admin has
+NZBGet checked; what NZBGet lacks is read at each look all the same.
 
-Nothing is sent to it while it is being changed, nor to one that has no category of ours at all,
-as what comes could not be filed; a home that downloads goes on otherwise (``holds``). What is
-known is kept in memory: after a start the first look finds it out anew. The folders written are
-kept in the database, to be put right when a person tells NZBGet's own names for them.
+Nothing is sent to it while it is being changed, nor to one that has none of the categories
+needed, as what comes could not be filed (``holds``). Each look works that out from what it reads.
 """
 
 from __future__ import annotations
 
-import json
 import logging
 import sqlite3
 import threading
 import time
 from collections.abc import Iterable
 from dataclasses import replace
-from typing import Any, Literal, NamedTuple
+from typing import Literal, NamedTuple
 
 import requests
 
@@ -30,11 +27,10 @@ from mediaman.domain.engine import config_store, news_server, read_cache
 from mediaman.domain.engine.clients import nzbget_setup
 from mediaman.domain.engine.clients.base import DownloadClientError
 from mediaman.domain.engine.clients.nzbget import NzbgetClient, NzbgetConfig
-from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide.search_state import enqueue
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.engine.problems import Problem
-from mediaman.platform.db import get_db, write_transaction
+from mediaman.platform.db import get_db
 from mediaman.platform.http import SSRFRefused
 from mediaman.shared.time import now_iso, now_utc
 
@@ -69,11 +65,11 @@ class _Stand(NamedTuple):
     #: The login, and the categories and folders wanted, that this is about.
     key: tuple[object, ...]
     state: Literal["setting", "waits", "refused", "right"]
+    holds: bool
     #: The kinds of library it has no category, or a wrong folder, for; with none, it only renames.
     kinds: tuple[str, ...] = ()
     code: str = ""
     text: str = _SETTING
-    holds: bool = True
 
 
 _lock = threading.Lock()
@@ -83,9 +79,6 @@ _asked = False
 _stand: _Stand | None = None
 #: When a refused save may be tried again, and how long the wait before that was.
 _wait: tuple[float, float] = (0.0, 0.0)
-#: The key in engine_meta, with the client's id: its address, and the folder mediaman wrote for
-#: each category.
-_WROTE_KEY = "nzbget_wrote:"
 #: What was last done, and when.
 _done: tuple[str, float] = ("", 0.0)
 
@@ -108,7 +101,7 @@ def look(secret_key: str, *, asked: bool = False) -> None:
 def holds() -> str | None:
     """Why nothing is to be sent to NZBGet now; None while it may be, or nothing is known."""
     stand = _stand
-    return stand.text if stand is not None and stand.state != "right" and stand.holds else None
+    return stand.text if stand is not None and stand.holds else None
 
 
 def done() -> str:
@@ -133,7 +126,7 @@ def told(problems: Iterable[Problem], mode: str, *, read: bool = True) -> list[P
         needs += [p for p in found if p.code in _RESTARTING]
     elif not needs and not (stand is not None and stand.state == "refused" and stand.kinds):
         return found
-    stand = stand or _Stand((), "setting")
+    stand = stand or _Stand((), "setting", True)
     others = [p for p in found if p not in needs]
     kinds = next((p.kinds for p in needs if p.kinds), stand.kinds)
     code, at, about = (
@@ -152,7 +145,8 @@ def told(problems: Iterable[Problem], mode: str, *, read: bool = True) -> list[P
 def _run(secret_key: str) -> None:
     global _stand
     try:
-        _look(get_db(), secret_key)
+        if _look(get_db(), secret_key):
+            _look(get_db(), secret_key)  # changed: what it lacks now is read anew
     except (DownloadClientError, SSRFRefused, requests.RequestException, ValueError) as exc:
         # Its kind only: what NZBGet replied can hold passwords.
         logger.info("could not look at NZBGet's settings: %s", type(exc).__name__)
@@ -163,7 +157,19 @@ def _run(secret_key: str) -> None:
             _stand = None  # broken off: nothing is being set any more
 
 
-def _look(conn: sqlite3.Connection, secret_key: str) -> None:
+def _tell(conn: sqlite3.Connection, stand: _Stand) -> None:
+    """Keep how NZBGet stands. What was found and could not be sent while it was held back, by an
+    earlier run of mediaman too, is searched for again once it is not."""
+    global _stand
+    held = _stand is None or _stand.holds
+    _stand = stand
+    if held and not stand.holds:
+        for unit, reason in news_server.unsent(conn):
+            enqueue(conn, unit, reason, now_iso())
+
+
+def _look(conn: sqlite3.Connection, secret_key: str) -> bool:
+    """Whether NZBGet was changed."""
     global _asked, _stand, _wait, _done
     from mediaman.domain.engine import health_check
 
@@ -176,151 +182,84 @@ def _look(conn: sqlite3.Connection, secret_key: str) -> None:
     row = found.client
     if row is None or not row["enabled"] or row.get("unreadable"):
         _stand = None
-        return
+        return False
+    folders: dict[str, str] = {}
+    for library in found.libraries:
+        if library.fact.folder is not None:
+            folders.setdefault(library.category, library.fact.folder)
     wanted = {
-        library.category: nzbget_setup.incoming_dest(
-            library.fact.folder, library.category, found.mappings
-        )
-        for library in found.libraries
-        if library.fact.folder is not None
+        category: nzbget_setup.incoming_dest(folder, category, found.mappings)
+        for category, folder in folders.items()
     }
     login = config_store.changed_at(conn, "client", row["id"], "login_changed")
-    key = (row["id"], row["url"], login, *sorted(wanted.items()))
-    before = _stand if _stand is not None and _stand.key == key else None
-    if before is None:
-        _stand = None
-    if asked or before is None:
-        _wait = (0.0, 0.0)
+    key = (row["id"], row["url"], login, *wanted.items())
     client = NzbgetClient(NzbgetConfig(row["url"], row["username"] or "", row["password"] or ""))
     whose = f"{row['id']} {row['url']}"
     nzbget_setup.pause_again(client, whose)
+    before = _stand if _stand is not None and _stand.key == key else None
     if before is not None and before.state == "right" and not asked:
-        return
+        return False
+    if before is None or asked:
+        _wait = (0.0, 0.0)
 
-    has = health_check.ask(row)
-    if has.answer != "ok":
-        return
-    there = {category.name.lower(): category.dest_dir for category in has.categories}
-    wrote = _wrote(conn, row)
-    ours = {name: wrote[name] for name in wanted if name in wrote}
-    lacking = [
-        library
-        for library in found.libraries
-        if (name := library.category) in wanted
-        and (
-            name.lower() not in there
-            or (name in ours and there[name.lower()] == ours[name] != wanted[name])
-        )
-    ]
-    # An NZBGet that has none of them is a new one. Any other has filed what came until now.
-    new = bool(wanted) and not any(name.lower() in there for name in wanted)
-    # Not known after a start: what was held before it is searched for as well.
-    held = before is None or holds() is not None
+    # With no name told NZBGet may have any for a folder that is there: it is left as it is.
+    move = bool(found.mappings)
+    runs, lacks = nzbget_setup.lacking(client, wanted, move)
+    # One that has none of them has filed nothing yet. Any other goes on as it did.
+    new = bool(wanted) and len(runs.missing) == len(wanted)
+    change = (*lacks.missing, *lacks.moved)
+    kinds = tuple(x.fact.kind for x in found.libraries if x.fact.folder and x.category in change)
 
-    def stands(state: Literal["setting", "waits", "refused"], code: str, text: str) -> None:
-        global _stand
-        kinds = tuple(library.fact.kind for library in lacking)
-        _stand = _Stand(
-            key, state, kinds, code, text.replace("'", "’"), holds=new or state == "setting"
-        )
+    def tell(
+        state: Literal["setting", "waits", "refused"],
+        code: str = "",
+        text: str = _SETTING,
+        holds: bool = new,
+    ) -> None:
+        _tell(conn, _Stand(key, state, holds, kinds, code, text.replace("'", "’")))
 
-    def right() -> None:
-        global _stand
-        _stand = _Stand(key, "right")
-        _send_unsent(conn, held)
-
-    if not lacking and not has.renames:
-        right()
-        return
-    if before is None and new:
-        stands("setting", "", _SETTING)
     # A folder is written only under the name NZBGet has for it: a guess would have NZBGet make it
     # where nobody finds what comes.
+    todo = {name: folder for name in change if (folder := wanted[name]) is not None}
     left = None
-    if lacking and any(p.code == _UNSEEN for p in find(probe=True).problems):
-        left, lacking = (_UNSEEN, "mediaman can’t see NZBGet’s folder."), []
-        wanted = {}
-    for library in tuple(lacking):
-        folder = library.fact.folder or ""
-        if not nzbget_setup.name_known(folder, found.mappings):
-            left = (
-                _UNKNOWN,
-                f"mediaman does not know what NZBGet calls {folder}. In NZBGet under Settings, "
-                f"Categories, add {library.category} with that folder.",
-            )
-            lacking.remove(library)
-            wanted.pop(library.category, None)
-    if left is not None and not has.renames and not lacking:
-        stands("refused", *left)
-        return
-    if time.monotonic() < _wait[0]:
-        return
-
-    def begin() -> None:
-        nonlocal held
-        held = True
-        stands("setting", "", _SETTING)
-        # Before NZBGet is touched: it may not come back in time to be told of afterwards.
-        _note_wrote(conn, row, wrote | {x.category: wanted[x.category] for x in lacking})
-        for library in lacking:
-            here = nzbget_setup.incoming_dest(library.fact.folder or "", library.category, [])
-            named = wanted[library.category]
-            if PathMapper(found.mappings).map(named) != here:
-                # It follows from the other names, so it need not be asked for.
-                config_store.add_path_mapping(conn, row["id"], named, here)
-
+    if lacks.missing and any(p.code == _UNSEEN for p in find(probe=True).problems):
+        todo, left = {}, (_UNSEEN, "mediaman can’t see NZBGet’s folder.")
+    elif unknown := [name for name in lacks.missing if name not in todo]:
+        left = (
+            _UNKNOWN,
+            f"mediaman does not know what NZBGet calls {folders[unknown[0]]}. In NZBGet under "
+            f"Settings, Categories, add {unknown[0]} with that folder.",
+        )
+    if not todo and not lacks.renaming:
+        if left is None:
+            _tell(conn, _Stand(key, "right", False))
+        else:
+            tell("refused", *left)
+        return False
+    if before is not None and time.monotonic() < _wait[0]:
+        _tell(conn, before._replace(holds=new, kinds=kinds))
+        return False
+    if before is None:
+        tell("setting")
     try:
-        added, renamed, moved = nzbget_setup.set_right(
-            client, wanted, begin, ours=ours, whose=whose
+        did = nzbget_setup.set_right(
+            client, todo, lambda: tell("setting", holds=True), move=move, whose=whose
         )
     except nzbget_setup.SetupNotDone as exc:
+        # The change is made: that NZBGet is paused is told as such.
+        if exc.code == "nzbget_left_paused":
+            return True
         if before is None or before.code != exc.code:
             logger.warning("NZBGet is not set right yet: %s", exc.code)
         if exc.code not in _NOT_TRIED:
             pause = min(max(_wait[1] * 2, _AGAIN_S), _LONGEST_S)
             _wait = (time.monotonic() + pause, pause)
-        # The change is made: that NZBGet is paused is told as such.
-        if exc.code != "nzbget_left_paused":
-            stands("waits" if exc.code in _PASSING else "refused", exc.code, str(exc))
-            if holds() is None:
-                _send_unsent(conn, held)
-            return
-        added, renamed, moved = [], False, []
+        tell("waits" if exc.code in _PASSING else "refused", exc.code, str(exc))
+        return False
     finally:
         read_cache.forget_all()  # it holds NZBGet's answers alone
-    did = ["Added mediaman’s categories to NZBGet."] if added else []
-    did += ["Told NZBGet its own names for your folders."] if moved else []
-    did += ["Switched off NZBGet’s renaming of unpacked files."] if renamed else []
-    if did:
-        _done = (" ".join(did), time.monotonic())
-    if left is not None:
-        new = new and not added
-        stands("refused", *left)
-        if holds() is None:
-            _send_unsent(conn, held)
-    else:
-        right()
-
-
-def _wrote(conn: sqlite3.Connection, row: dict[str, Any]) -> dict[str, str]:
-    """The folder mediaman wrote for each category of this NZBGet, as NZBGet was to name it."""
-    kept = conn.execute(
-        "SELECT value FROM engine_meta WHERE key = ?", (f"{_WROTE_KEY}{row['id']}",)
-    ).fetchone()
-    url, folders = json.loads(kept[0]) if kept else ("", {})
-    return folders if url == row["url"] else {}
-
-
-def _note_wrote(conn: sqlite3.Connection, row: dict[str, Any], folders: dict[str, str]) -> None:
-    with write_transaction(conn):
-        conn.execute(
-            "INSERT OR REPLACE INTO engine_meta (key, value) VALUES (?, ?)",
-            (f"{_WROTE_KEY}{row['id']}", json.dumps([row["url"], folders])),
-        )
-
-
-def _send_unsent(conn: sqlite3.Connection, held: bool) -> None:
-    """Search again for what was found and could not be sent while NZBGet was held back."""
-    if held:
-        for unit, reason in news_server.unsent(conn):
-            enqueue(conn, unit, reason, now_iso())
+    said = ["Added mediaman’s categories to NZBGet."] if did.missing else []
+    said += ["Told NZBGet its own names for your folders."] if did.moved else []
+    said += ["Switched off NZBGet’s renaming of unpacked files."] if did.renaming else []
+    _done = (" ".join(said), time.monotonic())
+    return any(did)

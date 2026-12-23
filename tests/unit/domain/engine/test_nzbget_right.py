@@ -81,6 +81,10 @@ def _changes(nzbget) -> list[str]:
     return [m for m in nzbget.methods if m in ("saveconfig", "reload")]
 
 
+def _stood() -> str:
+    return nzbget_right._stand.code
+
+
 def _busy(nzbget) -> None:
     nzbget.queue.append({"NZBID": 1, "Status": "DOWNLOADING"})
 
@@ -134,7 +138,7 @@ def test_a_folder_written_before_nzbgets_own_name_was_told_is_put_right(conn, nz
     assert b"DestDir=/data/tv/.mediaman-incoming/mm-tv\n" in nzbget.file
     assert _changes(nzbget) == ["saveconfig", "reload"] * 2
     # One a person has set since is theirs.
-    nzbget.file = nzbget.file.replace(b"=/data/tv/", b"=/theirs/")
+    nzbget.file = nzbget.file.replace(b"/data/tv/.mediaman-incoming", b"/theirs")
     nzbget._running = nzbget._start()
     config_store.add_path_mapping(conn, 1, "/shows", str(tmp_path / "tv"))
     _look()
@@ -181,6 +185,10 @@ def test_a_home_that_downloads_goes_on_while_its_nzbget_waits_or_refuses(
     nzbget.read_only = True
     _look()
     assert nzbget_right.holds() is None
+    # "stop" is only for an NZBGet with no category of ours, to which nothing is sent.
+    films = replace(MISSING, kinds=("movie",), level="stop")
+    [told] = nzbget_right.told([films], "on")
+    assert (told.level, told.what) == ("warn", "nzbget_refused")
 
 
 def test_what_is_asked_for_during_a_change_is_sent_after_it(conn, nzbget):
@@ -209,18 +217,71 @@ def test_what_is_asked_for_during_a_change_is_sent_after_it(conn, nzbget):
     assert waiting_units(conn) == {Unit("movie", film, None)}
 
 
-def test_what_follows_is_known_even_if_nzbget_does_not_come_back(conn, nzbget, tmp_path):
+def test_a_folder_told_later_is_written_once_nzbget_takes_it(conn, nzbget, clock, tmp_path):
+    _look()
+    config_store.add_path_mapping(conn, 1, "/data/tv", str(tmp_path / "tv"))
+    nzbget.read_only = True
+    _look()
+    assert _stood() == "nzbget_refused"
+
+    nzbget.read_only = False
+    clock.sleep(60)
+    nzbget.after("saveconfig", lambda: _busy(nzbget))  # so that the restart has to wait
+    _look()
+    assert _stood() == "nzbget_restart"
+    assert _changes(nzbget).count("reload") == 1
+
+    nzbget.queue.clear()
+    _look()
+
+    assert _stood() == ""
+    assert _changes(nzbget)[-2:] == ["saveconfig", "reload"]
+    assert dict(nzbget._running)[b"Category2.DestDir"] == b"/data/tv/.mediaman-incoming/mm-tv"
+
+
+@pytest.mark.parametrize("taken_back", [True, False])
+def test_a_name_mistyped_and_then_corrected_leaves_nothing_behind(
+    conn, nzbget, tmp_path, taken_back
+):
+    """Neither for the library it was told of, nor for the one beside it."""
     (tmp_path / "films").mkdir()
     folder = store.add_root_folder(conn, "movie", str(tmp_path / "films"), now=NOW)
     config_store.set_library_settings(conn, "2", kind="movie", root_folder_id=folder)
-    config_store.add_path_mapping(conn, 1, "/data/tv", str(tmp_path / "tv"))
-    nzbget.after("reload", lambda: setattr(nzbget, "_down", 10**6))
+    wrong = config_store.add_path_mapping(conn, 1, "/dat/tv", str(tmp_path / "tv"))
+    _look()
+    assert nzbget.file.count(b"DestDir=/dat/") == 2
 
+    if taken_back:
+        config_store.remove_path_mapping(conn, wrong)
+        _look()  # nothing says how NZBGet names them: left as they are
+        assert nzbget.file.count(b"DestDir=/dat/") == 2
+    config_store.add_path_mapping(conn, 1, "/data/tv", str(tmp_path / "tv"))
     _look()
 
-    assert (nzbget_right._stand or RENAMES).code == "nzbget_not_back"
-    known = {m["remote_prefix"] for m in config_store.list_path_mappings(conn, 1)}
-    assert "/data/films/.mediaman-incoming/mm-movies" in known
+    assert b"DestDir=/dat/" not in nzbget.file
+    assert nzbget.file.count(b"DestDir=/data/") == 2
+    # What NZBGet files there is found here as well.
+    mapper = SavedClient(lambda: conn, KEY).setup().mapper
+    assert mapper.map("/data/films/x.mkv") == f"{tmp_path}/films/x.mkv"
+    assert len(config_store.list_path_mappings(conn, 1)) == (1 if taken_back else 2)
+
+
+def test_categories_added_by_hand_end_the_hold_and_send_what_was_held(conn, nzbget):
+    nzbget.read_only = True
+    _look()
+    assert nzbget_right.holds()
+    film = store.add_movie(conn, tmdb_id=1, title="Harbour Lights", now=NOW)
+    job = enqueue(conn, Unit("movie", film, None), "press", NOW)
+    claim_next(conn, NOW)
+    state.finish_search_job(conn, job, "client_busy", NOW)
+
+    _renames(nzbget)  # which it goes on refusing
+    nzbget.file += b"\nCategory2.Name=mm-tv\nCategory2.DestDir=/srv/tv\n"
+    nzbget.restart()
+    _look()
+
+    assert nzbget_right.holds() is None
+    assert waiting_units(conn) == {Unit("movie", film, None)}
 
 
 def test_a_download_waits_until_nzbget_is_right_and_then_goes_on_with_no_press(conn, nzbget):
@@ -284,10 +345,8 @@ def test_only_a_library_whose_folder_nzbget_surely_names_so_gets_its_category(
     assert f"{disks[1]}/anime" in told.text
     assert nzbget_right.holds() is None  # the other libraries go on
     # What was written is known here too, and never asked for.
-    assert (
-        "/data/movie/.mediaman-incoming/mm-movies",
-        f"{disks[0]}/movie/.mediaman-incoming/mm-movies",
-    ) in [(m["remote_prefix"], m["local_prefix"]) for m in config_store.list_path_mappings(conn, 1)]
+    known = health_check.find(conn, KEY, [], mode="on", now=now_utc()).mappings
+    assert ("/data/movie", f"{disks[0]}/movie") in known
     _look()
     assert _changes(nzbget) == ["saveconfig", "reload"]
 
@@ -312,7 +371,7 @@ def test_an_nzbget_restarting_for_it_is_not_told_as_gone(conn, nzbget, monkeypat
     def restart(_client, _wanted, begin, **_more):
         begin()
         seen.append(nzbget_right.told([down], "on"))
-        return ["mm-tv"], False, []
+        return nzbget_setup.Needs()
 
     monkeypatch.setattr(nzbget_setup, "set_right", restart)
     _look()

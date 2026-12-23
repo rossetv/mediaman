@@ -15,15 +15,20 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
+import os
 import re
 import sqlite3
 import threading
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from typing import NamedTuple
 
+from mediaman.domain.engine import config_store
 from mediaman.domain.engine.importing.cleanup import INCOMING
+from mediaman.domain.engine.library.store import list_root_folders
 from mediaman.platform.db import get_db, write_transaction
 from mediaman.platform.http import SafeHTTPError
+from mediaman.platform.storage.disk_reads import DiskReads
 
 from .base import (
     DownloadClientError,
@@ -40,6 +45,8 @@ logger = logging.getLogger(__name__)
 Option = tuple[str, str]
 
 _LOCK = threading.Lock()
+#: Where a folder really is; a disk that does not say in time holds nobody.
+_real: DiskReads[str] = DiskReads(4)
 #: The settings before a save, and as sent, while that save may have left the file broken off.
 _unsettled: tuple[list[Option], list[Option]] | None = None
 #: Kept in ``engine_meta`` as long as ``_unsettled`` is, for a mediaman restarted meanwhile: the
@@ -128,37 +135,115 @@ def _changed(message: str) -> SetupNotDone:
     return SetupNotDone("nzbget_changed", message)
 
 
-def incoming_dest(folder: str, category: str, mappings: Iterable[tuple[str, str]]) -> str:
-    """The folder for *category* inside the library *folder*, as NZBGet names it. *mappings*
-    are the (NZBGet's, mediaman's) path prefixes."""
+def known_names(conn: sqlite3.Connection, client_id: int) -> list[tuple[str, str]]:
+    """How NZBGet names our folders, as (NZBGet's, mediaman's) path prefixes: what a person told,
+    the newest first, and what follows from it for a library in the very folder a told one is in.
+    Worked out at each read, so that a name corrected or taken back leaves nothing behind."""
+    told = [
+        (m["remote_prefix"].rstrip("/"), m["local_prefix"].rstrip("/"))
+        for m in reversed(config_store.list_path_mappings(conn, client_id))
+    ]
+    if not told:
+        return []
+    roots = [root["path"].rstrip("/") for root in list_root_folders(conn)]
+    folders = [folder for folder in roots if not _covered(folder, told)]
+    libraries = []
+    for theirs, ours in told:
+        # Told of the incoming folder in a library, it is as good as told of the library.
+        ours, incoming, rest = ours.partition(f"/{INCOMING}")
+        above, _, name = theirs.removesuffix(incoming + rest).rpartition("/")
+        if above and name == os.path.basename(ours) and theirs.endswith(incoming + rest):
+            libraries.append((above, ours))
+    # Without the links in them, which could lead to another disk.
+    real = _real.read_all([*folders, *(ours for _, ours in libraries)], os.path.realpath)
+    mapper = PathMapper(told)
+    follows = []
+    for folder in folders:
+        beside, name = os.path.split(real[folder] or folder)
+        for above, ours in libraries:
+            named = f"{above}/{name}"
+            # Not where NZBGet's folder of that name is told to be another one.
+            if beside == os.path.dirname(real[ours] or ours) and mapper.map(named) == named:
+                follows.append((named, folder))
+                break
+    return told + follows
+
+
+def _covered(path: str, names: Iterable[tuple[str, str]]) -> bool:
+    return any(f"{path}/".startswith(f"{ours}/") for _, ours in names)
+
+
+def incoming_dest(folder: str, category: str, names: Sequence[tuple[str, str]]) -> str | None:
+    """The folder for *category* inside the library *folder*, as NZBGet names it by *names*
+    (``known_names``). With none, NZBGet is taken to name every folder as mediaman does; with
+    some it is known not to, and a folder they say nothing of gives None."""
     local = f"{folder.rstrip('/')}/{INCOMING}/{category}"
-    return PathMapper(_names(mappings)).map(local)
+    if names and not _covered(local, names):
+        return None
+    return PathMapper((ours, theirs) for theirs, ours in names).map(local)
 
 
-def name_known(folder: str, mappings: Sequence[tuple[str, str]]) -> bool:
-    """Whether NZBGet's name for *folder* follows from *mappings*. With none, NZBGet is taken to
-    name every folder as mediaman does; with some it is known not to, so another disk may have
-    any name there."""
-    inside = [f"{ours.rstrip('/')}/" for ours, _ in _names(mappings)]
-    return not mappings or f"{folder.rstrip('/')}/".startswith(tuple(inside))
+class Needs(NamedTuple):
+    """What NZBGet's settings lack of what mediaman needs."""
+
+    #: The categories it does not have, and those whose folder, one of ours, is not the one wanted.
+    missing: tuple[str, ...] = ()
+    moved: tuple[str, ...] = ()
+    #: It renames what it unpacks.
+    renaming: bool = False
 
 
-def _names(mappings: Iterable[tuple[str, str]]) -> list[tuple[str, str]]:
-    """The (mediaman's, NZBGet's) path prefixes. A mapping of a library's folder, or of the
-    incoming folder in it, that ends alike on both sides names the folder it is in as well, and
-    so a library beside it; nothing further up."""
-    pairs = [(ours, theirs) for theirs, ours in mappings]
-    for ours, theirs in tuple(pairs):
-        library, incoming, _ = ours.partition(f"/{INCOMING}")
-        if incoming and theirs.endswith(ours[len(library) :]):
-            theirs = theirs[: len(library) - len(ours)]
-            pairs.append((library, theirs))
-            ours = library
-        above, _, name = ours.rpartition("/")
-        beside, _, called = theirs.rpartition("/")
-        if above and beside and name == called:
-            pairs.append((above, beside))
-    return pairs
+def _needs(
+    options: list[Option],
+    wanted: Mapping[str, str | None],
+    move: bool,
+    *,
+    by_itself: bool = False,
+) -> Needs:
+    """What *options* lack. With *move*, a category that has an incoming folder of mediaman's,
+    which nobody else would name so, is to have the one *wanted*. *by_itself*: NZBGet renames where
+    its settings do not say."""
+    there = _categories(options)[0]
+    values = {name.lower(): value for name, value in options}
+    moved = []
+    for name, folder in wanted.items():
+        if move and folder is not None and name.lower() in there:
+            now = values.get(f"category{there[name.lower()][1]}.destdir", "")
+            now = now.replace("${MainDir}", values.get("maindir", "")).rstrip("/\\")
+            if f"/{INCOMING}/" in now.replace("\\", "/") and now != folder.rstrip("/\\"):
+                moved.append(name)
+    said = values.get(RENAME_OPTION.lower())
+    return Needs(
+        tuple(name for name in wanted if name.lower() not in there),
+        tuple(moved),
+        by_itself if said is None else renames({RENAME_OPTION: said}),
+    )
+
+
+def _both(
+    file: list[Option], running: list[Option], wanted: Mapping[str, str | None], move: bool
+) -> tuple[Needs, Needs]:
+    """What the file lacks, and what the settings NZBGet runs with do."""
+    runs = _needs(running, wanted, move)
+    return _needs(file, wanted, move, by_itself=runs.renaming), runs
+
+
+def _joined(one: Needs, other: Needs) -> Needs:
+    return Needs(
+        tuple(dict.fromkeys(one.missing + other.missing)),
+        tuple(dict.fromkeys(one.moved + other.moved)),
+        one.renaming or other.renaming,
+    )
+
+
+def lacking(
+    client: NzbgetClient, wanted: Mapping[str, str | None], move: bool
+) -> tuple[Needs, Needs]:
+    """What NZBGet lacks as it runs, and that with what its settings file lacks. *wanted* gives
+    each category's folder as NZBGet names it, None where that is not known; for *move* see
+    ``_needs``."""
+    file, runs = _both(_load(client), _options(client, "config"), wanted, move)
+    return runs, _joined(runs, file)
 
 
 def set_right(
@@ -166,19 +251,17 @@ def set_right(
     wanted: Mapping[str, str],
     begin: Callable[[], object] = lambda: None,
     *,
-    ours: Mapping[str, str] | None = None,
+    move: bool = False,
     whose: str = "",
-) -> tuple[list[str], bool, list[str]]:
-    """Add each category of *wanted* (name to output folder as NZBGet names it) that NZBGet
-    lacks, and have it leave the names of what it unpacks alone (``RENAME_OPTION``, which may be
-    missing in the file, being on by itself). A category that still has the folder *ours* gives
-    for it, which mediaman wrote, gets the one of *wanted*. Then restart NZBGet and wait until it
-    runs so. *begin* is called once it is known that something is to change and can be. *whose*
-    names this NZBGet among others (``pause_again``).
+) -> Needs:
+    """Give NZBGet each category of *wanted* (name to output folder as NZBGet names it), for
+    *move* see ``_needs``, and have it leave the names of what it unpacks alone
+    (``RENAME_OPTION``). Then restart NZBGet and wait until it runs so. *begin* is called once it
+    is known that something is to change and can be. *whose* names this NZBGet among others
+    (``pause_again``).
 
-    Returns the categories NZBGet did not list before, whether it did rename, and the categories
-    given another folder. Writes and restarts nothing when there is none of it. Raises
-    SetupNotDone, whose code tells whether anything was written.
+    Returns what it lacked. Writes and restarts nothing when that is nothing. Raises SetupNotDone,
+    whose code tells whether anything was written.
     """
     for name, folder in wanted.items():
         _check_writable(name, folder)
@@ -190,16 +273,13 @@ def set_right(
             read = _load(client)
             before = [option for option in read if option[0].strip() not in _LEFTOVERS]
             running = _options(client, "config")
-            there = _listed(running)
-            added, lines = _new_lines(before, wanted)
-            new = [name for name in wanted if name in added or name.lower() not in there]
-            renamed = renames(dict(running))
-            kept, moved = _moved(before, wanted, ours or {})
-            if not new and not renamed and not moved:
-                return [], False, []
+            file, runs = _both(before, running, wanted, move)
+            lacked = _joined(runs, file)
+            if not any(lacked):
+                return lacked
             if any(value == "***" for _, value in read):
                 raise _login()
-            options = (_without_renaming(kept) if renamed else kept) + lines
+            options = _fixed(before, wanted, file)
             if options != read:
                 _check_goes_back_unchanged(client, before, running)
             begin()
@@ -211,49 +291,25 @@ def set_right(
             raise _refused(
                 "mediaman could not read NZBGet's settings, so nothing was changed."
             ) from None
-        _restart(
-            client,
-            lambda options: (
-                _listed(options).issuperset(name.lower() for name in new)
-                and not renames(dict(options))
-                and not _moved(options, wanted, ours or {})[1]
-            ),
-            whose,
-        )
-    logger.info("added %d categories to NZBGet, renaming switched off: %s", len(new), renamed)
-    return new, renamed, moved
+        _restart(client, lambda options: not any(_needs(options, wanted, move)), whose)
+    logger.info(
+        "NZBGet got %d categories and %d folders, renaming switched off: %s",
+        len(lacked.missing),
+        len(lacked.moved),
+        lacked.renaming,
+    )
+    return lacked
 
 
-def _listed(options: list[Option]) -> set[str]:
-    """The categories' names, in lower case: NZBGet takes them without their case."""
-    return set(_categories(options)[0])
-
-
-def _moved(
-    options: list[Option], wanted: Mapping[str, str], ours: Mapping[str, str]
-) -> tuple[list[Option], list[str]]:
-    """*options* with the folder of *wanted* for each category that has the one of *ours*, and
-    the names of these."""
+def _fixed(options: list[Option], wanted: Mapping[str, str], needs: Needs) -> list[Option]:
     there = _categories(options)[0]
-    at = {f"category{there[n.lower()][1]}.destdir": n for n in ours if n.lower() in there}
-    out, moved = [], []
-    for option, value in options:
-        name = at.get(option.lower())
-        if name is not None and value == ours[name] != wanted.get(name, value):
-            value = wanted[name]
-            moved.append(name)
-        out.append((option, value))
-    return out, moved
-
-
-def _without_renaming(options: list[Option]) -> list[Option]:
-    ours = RENAME_OPTION.lower()
-    if not any(name.lower() == ours for name, _ in options):
-        return [*options, (RENAME_OPTION, "no")]
-    return [
-        (name, "no" if name.lower() == ours and renames({RENAME_OPTION: value}) else value)
-        for name, value in options
-    ]
+    new = {f"category{there[n.lower()][1]}.destdir": wanted[n] for n in needs.moved}
+    if needs.renaming:
+        new[RENAME_OPTION.lower()] = "no"
+    fixed = [(name, new.pop(name.lower(), value)) for name, value in options]
+    if needs.renaming and RENAME_OPTION.lower() in new:
+        fixed.append((RENAME_OPTION, "no"))
+    return fixed + _new_lines(options, {name: wanted[name] for name in needs.missing})
 
 
 def _check_writable(name: str, folder: str) -> None:
@@ -392,31 +448,26 @@ def _categories(options: list[Option]) -> tuple[dict[str, tuple[str, int]], int]
     return found, n
 
 
-def _new_lines(options: list[Option], wanted: Mapping[str, str]) -> tuple[list[str], list[Option]]:
-    """The names of *wanted* that the file lacks, and the lines that add them."""
+def _new_lines(options: list[Option], wanted: Mapping[str, str]) -> list[Option]:
+    """The lines that add *wanted*, which the file lacks."""
     used = {int(m[1]) for name, _ in options if (m := _CATEGORY_LINE.match(name))}
-    there, gap = _categories(options)
+    _, gap = _categories(options)
     unread = any(m > gap for m in used)
 
-    added: list[str] = []
     lines: list[Option] = []
     n = gap
     for name, folder in wanted.items():
-        if name.lower() in there:
-            continue  # NZBGet takes the first category of a name whatever its case
         while n in used:
             n += 1
         used.add(n)
-        there[name.lower()] = (name, n)
-        added.append(name)
         lines += [(f"Category{n}.Name", name), (f"Category{n}.DestDir", folder)]
     # Filling the gap would have NZBGet read the categories after it, which it does not now.
-    if added and unread:
+    if lines and unread:
         raise _refused(
             f"NZBGet has no category number {gap} but has later ones, which it does not read. "
             "Number them without a gap in NZBGet, or do it by hand."
         )
-    return added, lines
+    return lines
 
 
 def _save(client: NzbgetClient, options: list[Option]) -> None:

@@ -41,6 +41,7 @@ from mediaman.domain.engine.clients.base import (
     DownloadSlowError,
 )
 from mediaman.domain.engine.clients.checks import CheckResult, Level
+from mediaman.domain.engine.clients.nzbget_setup import known_names
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.importing import run, watcher
 from mediaman.domain.engine.indexers.newznab import failure_code, plain_failure
@@ -327,14 +328,7 @@ def find(
     answered_at, worked = proven("changed")
     _, login_worked = proven("login_changed")
     indexers = _indexers(conn, secret_key, now, today)
-    mappings = (
-        [
-            (m["remote_prefix"], m["local_prefix"])
-            for m in config_store.list_path_mappings(conn, client["id"])
-        ]
-        if client
-        else []
-    )
+    mappings = known_names(conn, client["id"]) if client else []
     # Short of ``on`` nothing is downloaded, so no disk is missed.
     away = presence.disconnected(conn) if mode == "on" and probe else []
     libraries, may_not_delete = _libraries(
@@ -653,10 +647,7 @@ def client_check(
                 "Settings, under Quality & Files.",
             )
         )
-    mappings = [
-        (m["remote_prefix"], m["local_prefix"])
-        for m in config_store.list_path_mappings(conn, client_id)
-    ]
+    mappings = known_names(conn, client_id)
     config = nzbget.NzbgetConfig(row["url"], row["username"] or "", row["password"] or "")
 
     def check() -> list[CheckResult]:

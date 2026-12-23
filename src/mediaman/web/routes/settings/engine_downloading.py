@@ -461,7 +461,8 @@ def _library_json(library: Library, found: Found) -> dict[str, Any]:
         "own": library.own,
         "dest_dir": None
         if fact.folder is None
-        else incoming_dest(fact.folder, library.category, found.mappings),
+        else incoming_dest(fact.folder, library.category, found.mappings)
+        or incoming_dest(fact.folder, library.category, []),
         "state": state,
     }
 

@@ -7,15 +7,18 @@ import traceback
 import pytest
 import requests
 
+from mediaman.domain.engine import config_store
 from mediaman.domain.engine.clients import nzbget_setup
 from mediaman.domain.engine.clients.nzbget import NzbgetClient, NzbgetConfig
 from mediaman.domain.engine.clients.nzbget_setup import (
+    Needs,
     SetupNotDone,
     incoming_dest,
+    known_names,
     pause_again,
     set_right,
 )
-from mediaman.domain.engine.importing.cleanup import INCOMING
+from mediaman.domain.engine.library import store
 from mediaman.platform.db import init_db, set_connection
 
 SECRETS = ("news-stand-in", "control-stand-in", "token-stand-in", "start-stand-in")
@@ -320,11 +323,11 @@ VALUES = (*SECRETS, "news.example.invalid", "reader", "Films", "/srv/nzbget", "/
 
 
 def add_categories(client, wanted) -> list[str]:
-    return set_right(client, wanted)[0]
+    return list(set_right(client, wanted).missing)
 
 
 def stop_renaming(client) -> bool:
-    return set_right(client, {})[1]
+    return set_right(client, {}).renaming
 
 
 def _renames(nzbget) -> None:
@@ -471,16 +474,33 @@ def test_a_category_differing_only_in_capitals_is_the_same_one(client, nzbget):
     assert not {"saveconfig", "reload"} & set(nzbget.methods)
 
 
-def test_a_folder_of_ours_is_written_anew_and_one_of_a_persons_is_left(client, nzbget):
-    _holds(nzbget, CONFIG + b"\nCategory2.Name=mm-tv\nCategory2.DestDir=/media/tv\n")
-    wanted = {"mm-tv": "/data/tv", "Films": "/data/films"}
+OURS = b"DestDir=${MainDir}/tv/.mediaman-incoming/mm-tv\n"
 
-    done = set_right(client, wanted, ours={"mm-tv": "/media/tv", "Films": "/media/films"})
 
-    assert done == ([], False, ["mm-tv"])
-    assert b"Category2.DestDir=/data/tv\n" in nzbget.file
+@pytest.mark.parametrize("side", ["both", "file", "running"])
+def test_a_folder_of_ours_is_written_anew_and_one_of_a_persons_is_left(client, nzbget, side):
+    right = (
+        CONFIG + b"\nCategory2.Name=mm-tv\nCategory2.DestDir=/data/tv/.mediaman-incoming/mm-tv\n"
+    )
+    wrong = CONFIG + b"\nCategory2.Name=mm-tv\nCategory2." + OURS
+    _holds(nzbget, right if side == "file" else wrong)
+    nzbget.file = right if side == "running" else wrong
+    wanted = {"mm-tv": "/data/tv/.mediaman-incoming/mm-tv", "Films": "/data/films"}
+
+    assert set_right(client, wanted, move=True) == Needs((), ("mm-tv",), False)
+
+    assert nzbget.file.count(b"DestDir=/data/tv/.mediaman-incoming/mm-tv\n") == 1
     assert b"Category1.DestDir=/srv/filmy/films\n" in nzbget.file
+    assert nzbget.methods.count("saveconfig") == (side != "running")
     assert nzbget.methods.count("reload") == 1
+
+
+def test_a_folder_of_ours_is_the_same_with_nzbgets_own_word_for_its_main_folder(client, nzbget):
+    _holds(nzbget, data := CONFIG + b"\nCategory2.Name=mm-tv\nCategory2." + OURS)
+    wanted = {"mm-tv": "/srv/nzbget/tv/.mediaman-incoming/mm-tv/"}
+
+    assert not any(set_right(client, wanted, move=True))
+    assert nzbget.file == data
 
 
 @pytest.mark.parametrize(
@@ -896,7 +916,7 @@ def test_nzbget_not_back_within_thirty_seconds_is_said_with_the_file_saved(clien
 def test_both_are_set_in_one_save_and_one_restart(client, nzbget):
     _renames(nzbget)
 
-    assert set_right(client, WANTED) == (["mm-tv"], True, [])
+    assert set_right(client, WANTED) == Needs(("mm-tv",), (), True)
 
     assert (nzbget.methods.count("saveconfig"), nzbget.methods.count("reload")) == (1, 1)
     assert nzbget.file == CONFIG + ADDED.replace(
@@ -1021,36 +1041,74 @@ def test_no_value_of_a_setting_is_logged(client, nzbget, caplog):
     logged = "".join(
         record.getMessage() for record in caplog.records if record.name.startswith("mediaman")
     )
-    assert "added 1 categories" in logged
+    assert "got 1 categories" in logged
     assert not [value for value in (*VALUES, "mm-tv", "/srv/médias") if value in logged]
 
 
+DEEP = ".mediaman-incoming/mm-movies"
+
+
+@pytest.fixture
+def client_id(database):
+    """One saved NZBGet, no library yet and no name told."""
+    database.executescript(
+        "DELETE FROM engine_remote_path_mappings; DELETE FROM engine_root_folders;"
+        "DELETE FROM engine_download_clients;"
+    )
+    return config_store.add_client(
+        database, "k" * 64, kind="nzbget", name="NZBGet", url="http://nzbget.example.invalid"
+    )
+
+
 @pytest.mark.parametrize(
-    ("mappings", "expected"),
+    ("told", "named"),
     [
-        ([], "/media/tv/.mediaman-incoming/mm-tv"),
-        (
-            [("/downloads", "/media"), ("/shows", "/media/tv/")],
-            "/shows/.mediaman-incoming/mm-tv",
-        ),
-        ([("D:\\media", "/media")], "D:\\media\\tv\\.mediaman-incoming\\mm-tv"),
-        ([("/elsewhere", "/media/television")], "/media/tv/.mediaman-incoming/mm-tv"),
-        ([("/data/films", "/media/films")], "/data/tv/.mediaman-incoming/mm-tv"),
-        (
-            [(f"/data/films/{INCOMING}/mm-movies", f"/media/films/{INCOMING}/mm-movies")],
-            "/data/tv/.mediaman-incoming/mm-tv",
-        ),
-        ([("/data/a/films", "/media/a/films")], "/media/tv/.mediaman-incoming/mm-tv"),
-    ],
-    ids=[
-        "same paths",
-        "longest match",
-        "windows",
-        "no match",
-        "beside",
-        "beside, by its incoming",
-        "further up",
+        ([], "/media/tv"),
+        ([("/downloads", "/media"), ("/shows", "/media/tv/")], "/shows"),
+        ([("/elsewhere", "/media/television")], None),
+        ([("/data/films", "/media/films")], "/data/tv"),
+        ([(f"/data/films/{DEEP}", f"/media/films/{DEEP}")], "/data/tv"),
+        # Not the very folder it is in, and one whose NZBGet name was told to be something else.
+        ([("/data/usb/films", "/media/usb/films")], None),
+        ([("/data/films", "/media/films"), ("/data/tv", "/other")], None),
+        # The newest word counts, and takes the older one's place for what follows as well.
+        ([("/dat/tv", "/media/tv"), ("/data/tv", "/media/tv")], "/data/tv"),
+        ([("/dat/films", "/media/films"), ("/data/films", "/media/films")], "/data/tv"),
     ],
 )
-def test_a_category_folder_is_named_as_nzbget_sees_it(mappings, expected):
-    assert incoming_dest("/media/tv/", "mm-tv", mappings) == expected
+def test_a_category_folder_is_named_as_nzbget_sees_it_or_not_at_all(
+    database, client_id, told, named
+):
+    store.add_root_folder(database, "tv", "/media/tv", now="2026-01-01T12:00:00+00:00")
+    for remote, local in told:
+        config_store.add_path_mapping(database, client_id, remote, local)
+
+    names = known_names(database, client_id)
+
+    dest = incoming_dest("/media/tv", "mm-tv", names)
+    assert dest == (None if named is None else f"{named}/.mediaman-incoming/mm-tv")
+
+
+def test_a_library_further_down_is_not_named_after_a_told_one(database, client_id):
+    store.add_root_folder(database, "movie", "/x/usb/films", now="2026-01-01T12:00:00+00:00")
+    config_store.add_path_mapping(database, client_id, "/data/tv", "/x/tv")
+
+    names = known_names(database, client_id)
+
+    assert incoming_dest("/x/usb/films", "mm-movies", names) is None
+
+
+def test_a_library_that_is_a_link_to_another_disk_is_not_named_after_its_neighbour(
+    database, client_id, tmp_path
+):
+    (tmp_path / "disk2" / "tv").mkdir(parents=True)
+    (tmp_path / "media").mkdir()
+    (tmp_path / "media" / "tv").symlink_to(tmp_path / "disk2" / "tv")
+    store.add_root_folder(
+        database, "tv", str(tmp_path / "media/tv"), now="2026-01-01T12:00:00+00:00"
+    )
+    config_store.add_path_mapping(database, client_id, "/data/films", f"{tmp_path}/media/films")
+
+    names = known_names(database, client_id)
+
+    assert incoming_dest(f"{tmp_path}/media/tv", "mm-tv", names) is None

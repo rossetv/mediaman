@@ -24,6 +24,7 @@ from mediaman.domain.engine import config_store, news_server, nzbget_right
 from mediaman.domain.engine.api import EngineUnavailable
 from mediaman.domain.engine.clients.base import DownloadClientError
 from mediaman.domain.engine.clients.nzbget import NzbgetClient, NzbgetConfig
+from mediaman.domain.engine.clients.nzbget_setup import known_names
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.grab.grabber import WaitingFull
 from mediaman.domain.engine.indexers.newznab import NewznabClient, NewznabConfig
@@ -180,10 +181,7 @@ def build_download_setup(conn: sqlite3.Connection, secret_key: str) -> DownloadS
                 NzbgetConfig(row["url"], row["username"] or "", row["password"] or "")
             ),
             client_id=row["id"],
-            mapper=PathMapper(
-                (m["remote_prefix"], m["local_prefix"])
-                for m in config_store.list_path_mappings(conn, row["id"])
-            ),
+            mapper=PathMapper(known_names(conn, row["id"])),
             categories={
                 kind: row[f"category_{kind}"] or name for kind, name in DEFAULT_CATEGORIES.items()
             },
@@ -199,7 +197,7 @@ KEEPS_NO_HISTORY = (
 
 class SavedClient:
     """The download client as it is saved now: read at each use, and built again only when its
-    row or the path mappings have changed. Safe to call from any thread."""
+    row, the path mappings or the library folders have changed. Safe to call from any thread."""
 
     def __init__(
         self,
@@ -225,6 +223,7 @@ class SavedClient:
             for sql in (
                 "SELECT * FROM engine_download_clients WHERE enabled ORDER BY id LIMIT 1",
                 "SELECT * FROM engine_remote_path_mappings ORDER BY id",
+                "SELECT path FROM engine_root_folders ORDER BY id",
             )
             for row in conn.execute(sql)
         ]

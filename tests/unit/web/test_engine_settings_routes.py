@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from mediaman.domain.engine import config_store, health_check
+from mediaman.domain.engine import config_store, health_check, nzbget_right
 from mediaman.domain.engine.clients import checks as client_checks
 from mediaman.domain.engine.clients import nzbget
 from mediaman.domain.engine.clients.base import ClientCategory
@@ -26,6 +26,7 @@ NOW = "2026-01-01T12:00:00+00:00"
 
 @pytest.fixture(autouse=True)
 def _engine_on(monkeypatch):
+    monkeypatch.setattr(nzbget_right, "look", lambda *_args, **_how: None)
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
 
 
