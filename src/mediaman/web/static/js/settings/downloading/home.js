@@ -7,7 +7,7 @@
  * not pass by itself leads the card, and the rest are its lines. The card is changed part by
  * part, so what is typed into its field stays while the rest of the page moves on.
  *
- * Load after core.js and words.js; fix.js is used once a view is drawn, indexer.js once
+ * Load after core.js, words.js and order.js; fix.js is used once a view is drawn, indexer.js once
  * NZBGet's settings are changed.
  */
 (function () {
@@ -344,7 +344,8 @@
   function indexerRows(data) {
     var rank = { bad: 0, care: 1, ok: 2, off: 3 };
     var list = data.indexers.map(function (i) { return { row: i, line: W.indexerLine(i, data) }; });
-    list.sort(function (a, b) { return a.row.priority - b.row.priority || a.row.id - b.row.id; });
+    // By name: an order here would read as who is asked first, and all of them are asked.
+    list.sort(function (a, b) { return String(a.row.name).localeCompare(String(b.row.name)) || a.row.id - b.row.id; });
     var many = list.length > 8;
     // With many, those that need someone come first, so the fold cannot hide them.
     if (many) list.sort(function (a, b) { return rank[a.line[0]] - rank[b.line[0]]; });
@@ -357,12 +358,21 @@
       addRow(BASE + '/indexer-new', 'Add an indexer');
   }
 
+  /* With one indexer there is no order to have. */
+  function orderRow(data) {
+    if (data.indexers.length < 2) return '';
+    var tile = '<span class="yo-row__ico" aria-hidden="true">' + ico('i-list') + '</span>';
+    return '<div class="yo-group dlg-order" data-group="order"><button type="button" class="yo-row dlg-row" data-you-go="' + BASE + '/order">' +
+      tile + '<span class="yo-row__label">Who goes first<span class="yo-row__sub">' + esc(D.order.answer(data)) + '</span></span>' +
+      ico('i-chevron-right', 'yo-row__chev') + '</button></div>';
+  }
+
   function groupsHtml(data) {
     var client = data.nzbget;
     var glyph = '<span class="yo-row__ico glyph gy-nzbget" aria-hidden="true"><svg class="logo" focusable="false"><use href="#logo-nzbget"/></svg></span>';
     var order = ['movie', 'tv', 'anime'];
     var libraries = (data.libraries || []).slice().sort(function (a, b) { return order.indexOf(a.kind) - order.indexOf(b.kind); });
-    return group('Found on', 'find', indexerRows(data)) +
+    return group('Found on', 'find', indexerRows(data)) + orderRow(data) +
       group('Downloaded by', 'get', client ? row(BASE + '/nzbget', glyph, 'NZBGet', W.nzbgetLine(data), !client.enabled)
         : addRow(BASE + '/nzbget', 'Connect NZBGet')) +
       group('Filed into', 'file', libraries.map(function (library) {

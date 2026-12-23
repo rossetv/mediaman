@@ -9,7 +9,7 @@ const { Node, makeDocument, build, click, fire, settle } = require('./fake_dom.j
 
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
 const SCRIPTS = ['core/api.js', 'core/dom.js', 'settings/views.js'].concat(
-  ['words', 'core', 'fix', 'home', 'connect', 'indexer', 'nzbget', 'library'].map((n) => 'settings/downloading/' + n + '.js'),
+  ['words', 'core', 'fix', 'order', 'home', 'connect', 'indexer', 'nzbget', 'library'].map((n) => 'settings/downloading/' + n + '.js'),
 );
 
 /* Enough of innerHTML for what the views write: tags, attributes and text. */
@@ -149,7 +149,7 @@ async function page(view, first, answer = () => undefined) {
   const field = (f) => $('[data-f="' + f + '"]') || {};
   const bar = () => doc.getElementById('setg-downloading-bar');
   return {
-    D, W: ctx.MM.settings.downloadingWords, doc, seen, $, field, top,
+    D, W: ctx.MM.settings.downloadingWords, doc, seen, $, field, top, ctx,
     title: () => (own() ? own().querySelector('.dlg-now__t').textContent : null),
     own: () => (own() ? own().textContent : ''),
     text: () => top().textContent,
@@ -172,15 +172,127 @@ const ADD = 'settings/downloading/indexer-new';
 const NZBGET = 'settings/downloading/nzbget';
 const TV = 'settings/downloading/library-tv';
 
+const ORDER = 'settings/downloading/order';
+const three = (a = 1, b = 2, c = 3) => [['Harbor', a], ['Beacon', b], ['Copper', c]]
+  .map(([name, priority], i) => Object.assign({}, INDEXER, { id: i + 1, name, priority }));
+
+/* The order page over three indexers; `how(levels, n)` answers the nth save, else it is taken. */
+async function ordering(priorities, how = () => undefined) {
+  let saves = 0;
+  let rows = three(...priorities);
+  const p = await page(ORDER, body({ indexers: rows }), (method, url, sent) => {
+    if (method !== 'PUT') return url === '/api/engine/downloading' ? body({ indexers: rows }) : undefined;
+    saves += 1;
+    const got = how(sent.levels, saves);
+    if (got) return got;
+    rows = rows.map((r) => Object.assign({}, r, { priority: sent.levels.findIndex((l) => l.includes(r.id)) + 1 }));
+    return { ok: true, levels: sent.levels };
+  });
+  const places = () => p.top().querySelectorAll('[data-card]').map((card) =>
+    card.querySelectorAll('.dlgo-n').map((n) => n.textContent));
+  const caps = () => p.top().querySelectorAll('.dlgo-cap').map((n) => n.textContent);
+  const step = async (id, way) => {
+    if (!p.$('[data-act="step:' + way + ':' + id + '"]')) await p.press('[data-act="row:' + id + '"]');
+    await p.press('[data-act="step:' + way + ':' + id + '"]');
+  };
+  const said = () => p.$('[data-say]').textContent;
+  const levels = () => p.writes().map((w) => w[2].levels);
+  return { p, places, caps, step, said, levels, set: (r) => { rows = r; }, rows: () => rows };
+}
+
 const scenarios = {
+  async orderPlaces() {
+    const out = {};
+    for (const [name, priorities] of [['level', [25, 25, 25]], ['alone', [10, 25, 40]], ['mixed', [1, 2, 2]]]) {
+      const o = await ordering(priorities);
+      out[name] = {
+        places: o.places(), caps: o.caps(), hints: o.p.top().querySelectorAll('[data-place]').map((n) => n.textContent),
+        all: !!o.p.$('[data-act="all"]'),
+      };
+    }
+    const o = await ordering([10, 25, 40]);
+    await o.p.press('[data-act="row:2"]');
+    out.menu = o.p.top().querySelectorAll('.dlgo-step').map((n) => n.textContent);
+    return out;
+  },
+
+  async orderSteps() {
+    const o = await ordering([10, 25, 40]);
+    await o.step(2, 'up');
+    const joined = { places: o.places(), said: o.said() };
+    const atOnce = o.levels().length;
+    await o.step(2, 'down');
+    await o.step(2, 'last');
+    await o.p.tick();
+    const quick = o.levels();
+    await o.p.press('[data-act="all"]');
+    await o.p.tick();
+    const all = { places: o.places(), sent: o.levels().slice(-1)[0] };
+    const undone = [];
+    while (!o.p.$('[data-act="undo"]').hidden) {
+      await o.p.press('[data-act="undo"]');
+      undone.push(o.places());
+    }
+    await o.p.tick();
+    return { joined, atOnce, quick, all, undone, last: o.levels().slice(-1)[0] };
+  },
+
+  async orderFailed() {
+    const out = {};
+    for (const status of [500, 409]) {
+      const o = await ordering([10, 25, 40], () => ({ status, error: status === 409 ? 'indexers_changed' : 'x' }));
+      await o.step(3, 'first');
+      const before = o.places();
+      o.set(o.rows().slice(0, 2));
+      await o.p.tick();
+      out[status] = {
+        before, after: o.places(), toasts: o.p.seen.toasts, undo: !o.p.$('[data-act="undo"]').hidden,
+        reads: o.p.seen.requests.filter((r) => r[1] === '/api/engine/downloading').length,
+      };
+    }
+    return out;
+  },
+
+  // Left before the steps are sent, and read again while a row is held.
+  async orderLeftAndHeld() {
+    const left = await ordering([10, 25, 40]);
+    await left.step(3, 'first');
+    left.p.ctx.MM.you.up();
+    await settle();
+    const sent = left.levels();
+    const o = await ordering([10, 25, 40]);
+    const { p } = o;
+    p.ctx.requestAnimationFrame = () => 1;
+    p.ctx.cancelAnimationFrame = () => {};
+    p.ctx.getComputedStyle = () => ({ overflowY: 'visible' });
+    const row = p.$('[data-id="3"]');
+    const grip = row.querySelector('.dlgo-grip');
+    fire(p.doc, grip, 'pointerdown', { pointerType: 'touch', isPrimary: true, pointerId: 7, clientY: 100 });
+    o.set(o.rows().map((r) => Object.assign({}, r, r.id === 1 ? { name: 'Harbor Two' } : {})));
+    p.D.reload();
+    await settle();
+    const held = { same: p.$('[data-id="3"]') === row, places: o.places() };
+    fire(p.doc, p.doc.body, 'pointercancel', { pointerId: 7 });
+    await settle();
+    return { sent, held, after: o.places(), writes: o.levels().length };
+  },
+
   async limit() {
     const p = await page(INDEXER_PAGE, body(), (method) => (method === 'PUT' ? { ok: true, indexer: {} } : undefined));
     const shownKey = { value: p.field('key').value, saved: !!p.$('.inp-secret.is-saved') };
-    const lit = p.$('[data-seg="priority"] [aria-checked="true"]').getAttribute('data-v');
     await p.type('lq', '500');
     const unsaved = p.bar();
     await p.save();
-    return { shownKey, lit, unsaved, writes: p.writes(), asked: p.seen.asked };
+    return { shownKey, unsaved, writes: p.writes(), asked: p.seen.asked };
+  },
+
+  async everyField() {
+    const p = await page(INDEXER_PAGE, body(), (method) => (method === 'PUT' ? { ok: true, indexer: {} } : undefined));
+    for (const [f, value] of [['name', 'Renamed'], ['url', 'https://other.test'], ['key', 'new-key'], ['path', '/nab'],
+      ['cats', '2000, 5000'], ['lq', '10'], ['lg', '20'], ['exp', '2028-01-03']]) await p.type(f, value);
+    for (const key of ['search', 'rss', 'enabled']) await p.press('[data-tog="' + key + '"]');
+    await p.save();
+    return p.writes()[0];
   },
 
   // Saved from a view whose record another tab has removed: with the connection changed and not.

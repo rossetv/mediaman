@@ -83,6 +83,72 @@
 .dlg-more { min-height: 48px; padding-left: 56px; color: var(--t2); }
 .dlg-more .yo-row__label { font-size: calc(14rem / 17); }
 
+/* The row under the indexers that leads to their order */
+.dlg-order { margin-top: 12px; }
+
+/* Who goes first: a card for each place, those in one card taking turns */
+.dlgo { max-width: 560px; }
+.dlgo-bar { position: sticky; top: -4px; z-index: 6; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; }
+.dlgo-bar > .btn { margin-left: auto; }
+/* The list passes under the two buttons, which are solid; the bar itself lets presses through. */
+.dlgo-bar { pointer-events: none; }
+.setg-pg .dlgo-bar .btn { pointer-events: auto; background-color: var(--g-tip); }
+.dlgo-board { position: relative; }
+.dlgo-cap { display: flex; align-items: flex-end; min-height: 44px; margin: 0; padding: 0 4px 8px; font: 600 calc(13rem / 17)/1.3 var(--font-text); color: var(--t3); transition: translate var(--dur) var(--ease-out), opacity var(--dur-fast) var(--ease-out); }
+.dlgo-cap.is-under { opacity: 0; }
+.dlgo-card { position: relative; transition: translate var(--dur) var(--ease-out); }
+.dlgo-bg { position: absolute; inset: 0; border-radius: 14px; background: var(--s2); transition: translate var(--dur) var(--ease-out), background-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out); }
+.dlgo-card ul { position: relative; margin: 0; padding: 0; list-style: none; }
+.dlgo-row { position: relative; border-radius: 14px; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.dlgo-row + .dlgo-row::before { content: ""; position: absolute; top: 0; right: 0; left: 14px; border-top: 1px solid var(--hair); }
+.dlgo-top { display: flex; align-items: stretch; min-height: 56px; height: 100%; }
+.dlgo-main { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; padding: 8px 14px; border-radius: inherit; color: var(--t1); text-align: left; }
+.dlgo-main:focus-visible { outline-offset: -2px; }
+.dlgo-n { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: calc(15rem / 17); line-height: 1.3; overflow-wrap: anywhere; }
+.dlgo-s { margin-top: 2px; font-size: calc(13rem / 17); line-height: 1.35; color: var(--t3); }
+.dlgo-s[hidden] { display: none; }
+.dlgo-row.is-off .dlgo-n { color: var(--t3); }
+.dlgo-grip { flex: none; display: grid; place-items: center; width: 48px; color: var(--t3); touch-action: none; cursor: grab; }
+.dlgo-grip i { width: 18px; height: 2px; border-radius: 1px; background: currentcolor; box-shadow: 0 -6px currentcolor, 0 6px currentcolor; }
+@media (pointer: fine) { .dlgo-board .dlgo-main { cursor: grab; } }
+.dlgo-row { transition: background-color var(--dur) var(--ease-out), box-shadow var(--dur) var(--ease-out); }
+/* Solid: in the sheet the grey steps are thin veils, and what lies under would show through. */
+.dlgo-row.is-lifted, .dlgo-row.is-settling { z-index: 5; background: linear-gradient(var(--s4), var(--s4)) var(--g-tip); }
+.dlgo-row.is-lifted, .dlgo-row.is-settling { transition: none; }
+.dlgo-row.is-lifted { box-shadow: var(--shadow-card), 0 0 0 1px var(--hair-strong); }
+.dlgo-row.is-lifted::before, .dlgo-row.is-lifted + .dlgo-row::before { display: none; }
+.dlgo-row.is-lifted .dlgo-n { -webkit-line-clamp: 1; }
+.dlgo-row.is-lifted .dlgo-s { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--accent-text); font-weight: 600; }
+.dlgo-board.is-dragging, .dlgo-board.is-dragging .dlgo-main, .dlgo-board.is-dragging .dlgo-grip { cursor: grabbing; }
+.dlgo-board.is-dragging ~ .dlgo-foot { visibility: hidden; }
+/* Where the row held came from, and the new place it would get between two others. */
+.dlgo-hole { position: absolute; box-sizing: border-box; border: 1.5px dashed var(--hair-strong); border-radius: 12px; pointer-events: none; }
+.dlgo-gap { position: absolute; right: -4px; left: -4px; box-sizing: border-box; border: 2px dashed var(--accent); border-radius: 16px; background: color-mix(in srgb, var(--accent) 12%, transparent); opacity: 0; pointer-events: none; transition: opacity var(--dur-fast) var(--ease-out); }
+.dlgo-gap.is-on { opacity: 1; }
+/* The ring reaches past the row held, which lies on what it names. */
+.dlgo-card.is-lit > .dlgo-bg { background: color-mix(in srgb, var(--accent) 18%, var(--s2)); box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 35%, transparent), 0 0 0 7px var(--accent); }
+/* An empty place that shows what can be done with a row. */
+.dlgo-place { position: relative; display: grid; place-items: center; min-height: 48px; padding: 8px 12px; border: 1.5px dashed var(--hair-strong); border-radius: 12px; font-size: calc(14rem / 17); line-height: 1.35; color: var(--t3); text-align: center; transition: translate var(--dur) var(--ease-out), border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out); }
+.dlgo-board > .dlgo-place { margin-top: 4px; }
+.dlgo-board > [data-place="last"] { margin-top: 44px; }
+.dlgo-card > .dlgo-place { margin: 0 8px 8px; }
+.dlgo-place.is-void { visibility: hidden; }
+.dlgo-place.is-open-place { box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 35%, transparent), 0 0 0 7px var(--accent); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent-text); }
+.dlgo-menu { display: flex; flex-direction: column; padding: 4px 6px 6px; border-top: 1px solid var(--hair); }
+.dlgo-step { min-height: 44px; padding: 8px; border-radius: 8px; font-size: calc(15rem / 17); color: var(--accent-text); text-align: left; overflow-wrap: anywhere; }
+.dlgo-step:focus-visible { outline-offset: -2px; }
+@media (hover: hover) { .dlgo-step:hover { background: var(--s3); } }
+.dlgo-step:active { background: var(--s3); }
+.dlgo-foot { margin-top: 20px; }
+@media (prefers-reduced-motion: reduce) {
+  .dlgo-cap, .dlgo-card, .dlgo-bg, .dlgo-row, .dlgo-place, .dlgo-gap { transition: none; }
+}
+@media (forced-colors: active) {
+  .dlgo-bg, .dlgo-row.is-lifted { border: 1px solid CanvasText; }
+  .dlgo-card.is-lit > .dlgo-bg, .dlgo-place.is-open-place { border: 2px solid Highlight; }
+  .dlgo-grip i { forced-color-adjust: none; background: CanvasText; box-shadow: 0 -6px CanvasText, 0 6px CanvasText; }
+}
+
 /* Before the first read */
 .dlg-now .skel { background: var(--s4); }
 .dlg-sk-t { width: 210px; height: 21px; margin: 2px 0; }
