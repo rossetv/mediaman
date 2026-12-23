@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import logging
 import sqlite3
+import threading
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -17,7 +18,7 @@ from fastapi.responses import JSONResponse
 from mediaman.domain.auth.middleware import get_current_admin
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.eviction.config import read_eviction_config
-from mediaman.domain.eviction.line import eviction_day, scan_zone
+from mediaman.domain.eviction.line import Storage, eviction_day, scan_zone
 from mediaman.platform.db import get_db, open_thread_connection
 from mediaman.shared.format import format_bytes
 from mediaman.shared.time import now_utc
@@ -29,7 +30,13 @@ from mediaman.web.repository.dashboard import (
     storage_mark,
 )
 from mediaman.web.routes.dashboard import eviction
-from mediaman.web.routes.dashboard._data import DISKS_SILENT, read_storage, space_stats
+from mediaman.web.routes.dashboard._data import (
+    DISKS_SILENT,
+    Plays,
+    Reading,
+    space_reading,
+    what_plays,
+)
 from mediaman.web.routes.dashboard._lists import evicted_list, heaviest, reclaimable_lines
 from mediaman.web.routes.dashboard._one_read import KeptRead
 
@@ -39,36 +46,79 @@ router = APIRouter()
 router.include_router(eviction.router)
 
 
-@router.get("/api/dashboard/stats")
-def api_dashboard_stats(
-    request: Request, username: str = Depends(get_current_admin)
-) -> JSONResponse:
-    """The storage figures, the kept ones at once (``KeptRead``): every admin page asks for them.
+#: A kept reading's mark: that of what it was made from, and what played (None once let go).
+_Mark = tuple[StorageMark, Plays | None]
+_making = threading.Lock()
 
-    ``reading`` says that newer ones are on their way, ``outdated`` that these do not show what
-    the asker did last; only then, and with none kept, does the ask wait, for a moment.
+
+def _without_lines(mark: _Mark, found: Reading) -> tuple[_Mark, Reading]:
+    """What stays of a reading nobody asks after: the figures every page shows."""
+    return (mark[0], None), found._replace(lines=None)
+
+
+def _storage_mark(conn: sqlite3.Connection) -> StorageMark:
+    day = eviction_day(now_utc(), scan_zone(conn))
+    return storage_mark(conn, engine_mode(), read_eviction_config(conn), day)
+
+
+def _kept_reading(
+    request: Request, username: str, plays: Plays | None = None
+) -> tuple[Reading, bool, bool]:
+    """The one reading of the disks every storage route answers from (``KeptRead``). For show
+    only: whatever deletes, evicts or asks before a delete reads for itself.
+
+    With *plays*, what plays now, the answer is for a list: its lines show that, the titles that
+    arrived today and the asker's last press, or it was read since the ask.
     """
     conn, state = get_db(), request.app.state
     secret_key = state.config.secret_key
 
-    def mark(of: sqlite3.Connection) -> StorageMark:
-        day = eviction_day(now_utc(), scan_zone(of))
-        return storage_mark(of, engine_mode(), read_eviction_config(of), day)
-
-    def read() -> tuple[StorageMark, dict[str, object]]:
+    def read() -> tuple[_Mark, Reading]:
         with contextlib.closing(open_thread_connection(state.db_path)) as own:
-            return mark(own), space_stats(own, secret_key)
+            mark = _storage_mark(own)
+            found = space_reading(own, secret_key)
+            return (mark, found.plays), found
 
-    if getattr(state, "storage_answer", None) is None:
-        state.storage_answer = KeptRead()
-    now, pressed = mark(conn), last_press(conn, username)
+    with _making:
+        if getattr(state, "storage_answer", None) is None:
+            state.storage_answer = KeptRead(_without_lines)
+    kept_read: KeptRead[_Mark, Reading] = state.storage_answer
+    now, pressed = _storage_mark(conn), last_press(conn, username)
+
+    def current(kept: _Mark) -> bool:
+        return kept[0] == now and plays in (None, kept[1])
+
+    def shows(kept: _Mark) -> bool:
+        mark, had = kept
+        if mark.settings != now.settings or mark.last_line < pressed:
+            return False
+        return plays is None or (had == plays and mark.arrived == now.arrived)
+
     try:
-        answer, reading, outdated = state.storage_answer.get(
-            now, lambda kept: kept.settings == now.settings and kept.last_line >= pressed, read
-        )
+        return kept_read.get(current, shows, read, must=plays is not None)
     except TimeoutError as exc:
         raise HTTPException(503, DISKS_SILENT) from exc
-    return JSONResponse({**answer, "reading": reading, "outdated": outdated})
+
+
+@router.get("/api/dashboard/stats")
+def api_dashboard_stats(
+    request: Request, username: str = Depends(get_current_admin)
+) -> JSONResponse:
+    """The storage figures, the kept ones at once: every admin page asks for them.
+
+    ``reading`` says that newer ones are on their way, ``outdated`` that these do not show what
+    the asker did last; only then, and with none kept, does the ask wait, for a moment.
+    """
+    found, reading, outdated = _kept_reading(request, username)
+    return JSONResponse({**found.stats, "reading": reading, "outdated": outdated})
+
+
+def _lines(request: Request, username: str) -> tuple[Storage, bool]:
+    """The disks' lines for a list, and whether newer ones are on their way."""
+    plays = what_plays(get_db(), request.app.state.config.secret_key)
+    found, reading, _ = _kept_reading(request, username, plays)
+    assert found.lines is not None  # only a reading with its lines shows what plays
+    return found.lines, reading
 
 
 @router.get("/api/dashboard/reclaimable")
@@ -78,10 +128,11 @@ def api_dashboard_reclaimable(
     username: str = Depends(get_current_admin),
 ) -> JSONResponse:
     """The line on each disk in eviction order, *limit* titles of each, with the skipped titles."""
+    st, reading = _lines(request, username)
     conn = get_db()
     cfg = read_eviction_config(conn)
-    st = read_storage(conn, request.app.state.config.secret_key, cfg)
-    return JSONResponse(reclaimable_lines(conn, st, cfg, fetch_notices(conn), limit))
+    lines = reclaimable_lines(conn, st, cfg, fetch_notices(conn), limit)
+    return JSONResponse({**lines, "reading": reading})
 
 
 @router.get("/api/dashboard/heaviest")
@@ -96,9 +147,9 @@ def api_dashboard_heaviest(
     """The titles of a kind that take most room, each with whether it is kept or may go; *part*
     keeps only those with some of them reclaimable, or some of them staying, and *also* names
     ones to list though others take more."""
-    conn = get_db()
-    st = read_storage(conn, request.app.state.config.secret_key, read_eviction_config(conn))
-    return JSONResponse(heaviest(conn, st, kind, limit, part, also or ()))
+    st, reading = _lines(request, username)
+    titles = heaviest(get_db(), st, kind, limit, part, also or ())
+    return JSONResponse({**titles, "reading": reading})
 
 
 @router.get("/api/dashboard/evicted")
@@ -132,5 +183,4 @@ def api_dashboard_reclaimed_chart(username: str = Depends(get_current_admin)) ->
 
 __all__ = [
     "router",
-    "space_stats",
 ]

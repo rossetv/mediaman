@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import NamedTuple
 
+from mediaman.domain.eviction.line import ARRIVED_TODAY_FOR
 from mediaman.shared.time import now_utc, parse_iso_utc
 from mediaman.web.repository.watch_progress import set_aside_film_watches
 
@@ -256,6 +257,8 @@ class StorageMark(NamedTuple):
     #: Another once a title came, went or was kept, and once a notice of them changed.
     moved: tuple[object, ...]
     last_line: int  #: the newest line of the history
+    #: Titles too new to be evicted: fewer as each passes its day, which changes no row.
+    arrived: int
 
 
 def storage_mark(conn: sqlite3.Connection, *settings: object) -> StorageMark:
@@ -264,17 +267,20 @@ def storage_mark(conn: sqlite3.Connection, *settings: object) -> StorageMark:
         "SELECT key, value FROM settings WHERE key IN ('disk_thresholds', 'plex_libraries',"
         " 'plex_url', 'scan_timezone') ORDER BY key"
     )
-    *counts, last_line = conn.execute(
+    *counts, last_line, arrived = conn.execute(
         "SELECT (SELECT COUNT(*) FROM media_items), (SELECT SUM(file_size_bytes) FROM media_items),"
         " (SELECT SUM(unlisted) FROM media_items),"
         " (SELECT COUNT(*) FROM scheduled_actions), (SELECT MAX(id) FROM scheduled_actions),"
         " (SELECT COUNT(*) FROM kept_shows), (SELECT MAX(id) FROM kept_shows),"
-        " (SELECT MAX(audit_id) FROM eviction_facts), (SELECT MAX(id) FROM audit_log)"
+        " (SELECT MAX(audit_id) FROM eviction_facts), (SELECT MAX(id) FROM audit_log),"
+        " (SELECT COUNT(*) FROM media_items WHERE added_at > ?)",
+        ((now_utc() - ARRIVED_TODAY_FOR).isoformat(),),
     ).fetchone()
     return StorageMark(
         (*settings, *(tuple(row) for row in rows), read_meta(conn, "upgrade_notice")),
         (*counts, *fetch_notices(conn)),
         last_line or 0,
+        arrived,
     )
 
 

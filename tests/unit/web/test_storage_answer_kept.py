@@ -12,6 +12,7 @@ import pytest
 import mediaman
 from mediaman.web.routes import dashboard
 from mediaman.web.routes.dashboard import _one_read
+from mediaman.web.routes.dashboard._data import Reading
 from tests.helpers.factories import insert_audit_log, insert_media_item, insert_settings
 
 URL = "/api/dashboard/stats"
@@ -34,15 +35,15 @@ def disks(app_factory, authed_client, conn, db_path, monkeypatch):
     go.set()
     state = SimpleNamespace(reads=reads, go=go, fails=False)
 
-    def read(_conn, _key):
+    def read(_conn, _key) -> Reading:
         mine = len(reads) + 1
         reads.append(mine)
         assert go.wait(10)
         if state.fails:
             raise OSError("gone")
-        return {"n": mine}
+        return Reading({"n": mine}, None, (frozenset(), frozenset()))
 
-    monkeypatch.setattr(dashboard, "space_stats", read)
+    monkeypatch.setattr(dashboard, "space_reading", read)
     app = app_factory(dashboard.router, conn=conn, state_extras={"db_path": str(db_path)})
     client = authed_client(app, conn)
 
@@ -187,7 +188,7 @@ def test_more_allowed_by_another_admin_is_waited_for_by_all(disks, conn, monkeyp
     assert disks.answer() == (2, False, False)
 
 
-def test_only_the_meters_own_answer_reads_the_kept_figures():
+def test_nothing_but_what_is_shown_can_reach_the_kept_reading():
     src = Path(mediaman.__file__).parent
     names = ("storage_answer", "KeptRead", "kept-read")
     users = {
