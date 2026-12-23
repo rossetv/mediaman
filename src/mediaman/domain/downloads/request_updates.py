@@ -65,6 +65,8 @@ class Sought:
     season: int | None = None
     tvdb_id: int | None = None
     gave_up: bool = False
+    #: Whether a search of it has really ended with nothing.
+    sought: bool = True
     #: When the last search started, where all it found is of release groups that are left out.
     left_out_at: float | None = None
     #: Of a show, its wanted seasons, and those with a download under way.
@@ -100,7 +102,9 @@ def sought(engine: Engine, today: date) -> list[Sought]:
         searched = q.last_searched_at if q.all_left_out and not q.looking else None
         left_out_at = searched.timestamp() if searched else None
         if q.key.kind == "movie":
-            found.append(Sought(q.key, since, gave_up=q.gave_up, left_out_at=left_out_at))
+            found.append(
+                Sought(q.key, since, gave_up=q.gave_up, sought=q.sought, left_out_at=left_out_at)
+            )
             continue
         title, state = ids[q.key], states.get(q.key)
         found += [
@@ -110,6 +114,7 @@ def sought(engine: Engine, today: date) -> list[Sought]:
                 season,
                 title.tvdb_id if title else None,
                 q.gave_up,
+                q.sought,
                 left_out_at,
                 tuple(s for s in state.seasons if s.wanted) if state else (),
                 frozenset(coming[q.key]),
@@ -157,6 +162,9 @@ def _due(conn: sqlite3.Connection, searched: Sequence[Sought], now: float) -> li
             or now - max(one.since, waited) >= STILL_LOOKING_AFTER_SECONDS
             for one in mine
         ):
+            continue
+        # "No copy found yet" is only true once a search has ended with nothing.
+        if not any(one.sought or one.gave_up or one.left_out_at for one in mine):
             continue
         asked = [
             s

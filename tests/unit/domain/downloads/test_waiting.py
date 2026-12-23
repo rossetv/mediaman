@@ -367,6 +367,14 @@ def test_an_open_panel_gets_the_numbers_of_a_season_that_has_landed(conn, people
     assert "episodes" not in listed(panel=False)
 
 
+def test_what_waits_its_turn_says_more_than_what_was_only_just_asked_for(conn, people, fake):
+    just_asked = _queued("searching", 1, 2, looking=True)
+
+    (row,) = _waited(conn, _queued("queued", 1, 1), just_asked).rows
+
+    assert row["state"] == "waiting"
+
+
 def test_what_is_not_out_yet_is_listed_only_where_somebody_asked(conn, people, fake):
     fake.know_movie(
         FILM.tmdb_id, "Ember Coast", year=2027, release_date=NOW.date() + timedelta(days=30)

@@ -8,7 +8,7 @@ import pytest
 
 from mediaman.domain.downloads import titles
 from mediaman.domain.engine.api import EpisodeRef, QueueStatus
-from mediaman.domain.engine.fake import FakeEngine
+from tests.helpers.fake_engine import FakeEngine
 from tests.unit.web.test_downloads_presses import (
     FILM,
     SHOW,

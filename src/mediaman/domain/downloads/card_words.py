@@ -22,6 +22,8 @@ class Says(TypedDict):
     arriving: bool
 
 
+# What stands still while downloading is stopped, as the list has it (``say.js``, ``MOVES``).
+_MOVES: Final = frozenset({"finding", "waiting", "getting", "room"})
 _ELEVEN_MONTHS: Final = timedelta(days=334)
 _SEARCHED: Final = frozenset({"searching", "stuck", "given_up"})
 _STANDS_STILL: Final = frozenset({"downloading", "almost_ready", "queued", "waiting_for_space"})
@@ -78,6 +80,20 @@ def date_words(kind: str, day: str | date | None, *, at_home: bool, short: bool 
     return f"{'At home from' if at_home else 'In cinemas from'} {said}"
 
 
+def _by_wait(item: titles.Item, outage: str) -> tuple[str, str] | None:
+    """The words for where *item* stands, as the list's row of it has them; None where how far
+    it is, or its day, says more."""
+    wait = item.get("wait", "")
+    if wait == "hold" or (wait in _MOVES and outage not in ("", "filing")):
+        return _WORDS["paused"]
+    if wait == "room":
+        return label(bool(item.get("making"))), "i-hard-drive"
+    icons = {"finding": "i-magnifying-glass", "waiting": "i-clock", "getting": "i-download"}
+    if wait in icons:
+        return _WAIT[wait], icons[wait]
+    return (_WAIT[wait], "i-magnifying-glass") if wait == "looking" else None
+
+
 def _said(row: titles.Row, outage: str, setup: str, home: set[int]) -> Says | None:
     item, state = row.item, row.item["state"]
     if row.is_arrival and row.arrived_at and now_utc() - row.arrived_at <= titles.LISTED_WITHIN:
@@ -89,6 +105,7 @@ def _said(row: titles.Row, outage: str, setup: str, home: set[int]) -> Says | No
             text, icon = _WORDS["waiting_for_space"]
         elif item.get("stuck") == "disk":
             text, icon = _WORDS["paused"]
+        text, icon = _by_wait(item, outage) or (text, icon)
         return {"text": text, "icon": icon, "arriving": False}
     if state == "coming":
         at_home = row.media is not None and row.media.tmdb_id in home
@@ -99,18 +116,16 @@ def _said(row: titles.Row, outage: str, setup: str, home: set[int]) -> Says | No
             return None  # it is here, and only no other copy of it has been found
         text, icon = _search_words(item), "i-magnifying-glass"
         if setup:
-            text, icon = "Not looking yet", "i-clock"
+            return {"text": "Not looking yet", "icon": "i-clock", "arriving": False}
     elif state in _WORDS:
         text, icon = _WORDS[state]
-        # A download paused by itself is queued, and is being got all the same.
-        if state == "queued" and item.get("wait") == "getting":
-            text, icon = _WAIT["getting"], "i-download"
         if item.get("making"):
             text = label(True)
         if (outage and state in _STANDS_STILL) or (state == "downloading" and item.get("told")):
             text = "On hold"
     else:
         return None
+    text, icon = _by_wait(item, outage) or (text, icon)
     return {"text": text, "icon": icon, "arriving": False}
 
 
