@@ -223,6 +223,9 @@ class _Client:
     def spare_room(self) -> int | None:
         return None
 
+    def paused_for_room(self, since: float) -> bool:
+        return False
+
     def keep_history_days(self) -> int:
         return 7
 

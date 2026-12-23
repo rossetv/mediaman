@@ -902,6 +902,10 @@ def test_a_retry_does_not_take_a_pack_that_also_covers_a_season_that_gave_up(wor
     grabber = _Grabber()
     runner = world.runner(world.slots(_Indexer(PACK)), grabber, **FAST)
     unit = Unit("tv", world.series, 1)
+    # A first search, so that there is something found for the retry to go by.
+    world.queue()
+    assert runner.run_next() == "grabbed"
+    grabber.calls.clear()
     for _ in range(state.FAILURE_CAP):
         state.record_failure(world.conn, "tv", world.series, ISO, season_number=2)
 
