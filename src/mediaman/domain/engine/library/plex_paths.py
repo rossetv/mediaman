@@ -121,8 +121,11 @@ def lost(conn: sqlite3.Connection) -> Callable[[str, str], bool]:
 
 
 def is_in_library(conn: sqlite3.Connection, library: str) -> Callable[[str], bool]:
-    """Tells whether a stored path is in a folder the library is in now, as either names it."""
+    """Tells whether a stored path is in a folder the library is in now, as either names it; it
+    is taken to be while Plex's folders of the library are not known."""
     folders = posix(locations(conn).get(library, []))
+    if not folders:
+        return lambda path: True
     if library in (now := decided(conn)):
         folders += [mine for _, mine in now[library].rules]
     return lambda path: _under(os.path.normpath(path), folders)

@@ -1,8 +1,9 @@
 """Which folder of Plex's is which of mediaman's, library by library.
 
-A path that is mapped wrongly is another title's file. So a folder of Plex's is mapped onto a
-library's root folder only once files Plex lists in it were found there, and stays so while Plex
-keeps the library in it. What nothing was found for is asked again at the next scan.
+A library whose files are at the paths Plex gives is never touched. For one whose files are not,
+a folder of Plex's is mapped onto the root folder only once files Plex lists in it were found
+there, as a path that is mapped wrongly is another title's file. It stays so while Plex keeps the
+library in it. What nothing was found for is asked again at the next scan.
 """
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ from __future__ import annotations
 import posixpath
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import asdict, dataclass, replace
+from typing import NamedTuple
 
 #: Plex's folder, and the one of mediaman's it is.
 type Rule = tuple[str, str]
@@ -61,9 +63,14 @@ class Decision:
 type Decisions = dict[str, Decision]
 
 
-#: For each of Plex's folders files are listed in, which folders of mediaman's hold them, of that
-#: path itself, the library's root folder and those it is mapped onto.
-type Found = Mapping[str, Collection[str]]
+class Found(NamedTuple):
+    """Where files Plex lists in a library are."""
+
+    #: Whether any is at the very path Plex gives.
+    there: bool
+    #: For each of Plex's folders files are listed in, the folders of mediaman's that hold them:
+    #: the root folder, and those it is mapped onto.
+    held: Mapping[str, Collection[str]]
 
 
 def posix(folders: Iterable[str]) -> list[str]:
@@ -117,31 +124,30 @@ def in_force(libraries: Mapping[str, Library], before: Decisions) -> Decisions:
 def decide(
     libraries: Mapping[str, Library],
     before: Decisions,
-    look: Callable[[str, Decision], Found | None],
+    look: Callable[[Decisions], Mapping[str, Found]],
 ) -> Decisions:
-    """How each library's folders are mapped now. *look* tells where files Plex lists in a library
-    are, None where Plex or a disk does not answer. Only a library with something to find out is
-    asked of: one not settled, or mapped from other folders than it has now."""
+    """How each library's folders are mapped now. *look* tells where files Plex lists in each
+    library given are, leaving out one Plex or a disk does not answer for. Only those with
+    something to find out are asked of: not settled, or mapped from other folders than now."""
     now = in_force(libraries, before)
+    asked = {
+        key: was
+        for key, was in now.items()
+        if not was.settled
+        or (was.rules and not (key in before and before[key].library == was.library))
+    }
     new: dict[str, Rule] = {}
-    for key, was in now.items():
-        lib = was.library
-        same = key in before and before[key].library == lib
-        if was.settled and (same or not was.rules):
-            continue
-        found = look(key, was)
-        if not found:
-            continue
-        others = [f for k, o in libraries.items() if k != key for f in (o.root, o.typed) if f]
-        # A path of Plex's that is another library's folder here is not this library's.
-        there = any(f in held and not under(f, others) for f, held in found.items())
-        in_root = [f for f, held in found.items() if lib.root in held]
-        if there and not was.rules:
+    for key, found in look(asked).items() if asked else ():
+        was, lib = asked[key], asked[key].library
+        in_root = [f for f, held in found.held.items() if lib.root in held]
+        if found.there and not was.rules:
             now[key] = Decision(lib, alike=True)
-        elif not there and len(in_root) == 1 and lib.root and not lib.overlaps:
+        elif not found.held:
+            continue
+        elif not found.there and len(in_root) == 1 and lib.root and not lib.overlaps:
             new[key] = in_root[0], lib.root
         else:
-            holds = any(mine in found.get(theirs, ()) for theirs, mine in was.rules)
+            holds = any(mine in found.held.get(theirs, ()) for theirs, mine in was.rules)
             now[key] = replace(was, lost=not holds, found_in=lib.root if in_root else None)
     for key, rule in new.items():
         rivals = [r for k, r in new.items() if k != key]

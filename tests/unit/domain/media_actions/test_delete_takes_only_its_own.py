@@ -256,6 +256,23 @@ def _restart(world: World) -> None:
 
 
 @both_doors
+@pytest.mark.parametrize("library", ["1", "3", None], ids=["its own", "another's", "not known"])
+def test_a_file_of_another_size_goes_only_by_the_engines_record_of_the_library(
+    world, delete, library
+):
+    """As after an upgrade Plex has not read yet: the engine has the new file on record."""
+    path = world.film("alpha", 1, "Alpha", "Alpha.mkv")
+    world.write(Path(path), 300)
+    world.conn.execute("UPDATE engine_movie_files SET size_bytes = 300")
+    world.conn.execute("UPDATE engine_movies SET plex_library_id = ?", (library,))
+    world.conn.commit()
+
+    said = delete(world.conn, "alpha")
+
+    assert os.path.exists(path) == (library != "1"), said
+
+
+@both_doors
 @pytest.mark.parametrize("listed", [True, False], ids=["in the library", "not yet"])
 def test_of_two_films_in_one_folder_only_the_deleted_one_goes(world, delete, listed):
     other = world.film("alpha", 1, "Pair", "Alpha.mkv", listed=listed)

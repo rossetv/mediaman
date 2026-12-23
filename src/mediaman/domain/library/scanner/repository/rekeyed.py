@@ -668,37 +668,11 @@ def is_kept_under_another_key(conn: sqlite3.Connection, media_id: str) -> bool:
     return (
         any(is_protected(conn, other["id"]) for other in other_keys(conn, media_id, ()))
         or any(not _keep_removed_since(conn, keep, media_id) for keep in _copy_keeps(conn, title))
-        or any(not _keep_removed_since(conn, keep, media_id) for keep in _stray_keeps(conn, title))
         or any(
             not _show_keep_removed_since(conn, keep, title["show_rating_key"])
             for keep in _other_show_keeps(conn, title)
         )
     )
-
-
-def _stray_keeps(conn: sqlite3.Connection, title: sqlite3.Row) -> list[sqlite3.Row]:
-    """Return the live keeps set aside that may be *title*'s own, where nobody can tell.
-
-    Such a one has its name and folder, in a place its library is not in any more, and no id
-    that says otherwise.
-    """
-    if not title["file_path"]:
-        return []
-    rows = conn.execute(
-        "SELECT * FROM pruned_keeps WHERE (action = 'protected_forever' OR "
-        "  (action = 'snoozed' AND execute_at >= ?)) "
-        "AND file_path NOT IN ('', ?) AND season_number IS ? "
-        "AND (plex_library_id IS NULL OR plex_library_id = ?)",
-        (now_iso(), title["file_path"], title["season_number"], title["plex_library_id"]),
-    ).fetchall()
-    tail = title["file_path"].split("/")[-2:]
-    alike = [keep for keep in rows if keep["file_path"].split("/")[-2:] == tail]
-    if not alike:
-        return []
-    from mediaman.domain.engine.library import plex_paths
-
-    has = plex_paths.is_in_library(conn, str(title["plex_library_id"]))
-    return [keep for keep in alike if not has(keep["file_path"]) and not ids_conflict(keep, title)]
 
 
 def _copy_keeps(conn: sqlite3.Connection, title: sqlite3.Row) -> list[sqlite3.Row]:
@@ -976,6 +950,39 @@ def carry_stranded_keeps(conn: sqlite3.Connection) -> None:
             _give_keep(conn, keep, row["id"])
     if keeps:
         _set_carried_up_to(conn)
+
+
+def carry_stray_keeps(conn: sqlite3.Connection) -> None:
+    """Give each keep set aside in a place its library is not in any more to the titles of the
+    library it may be of: of the same name and folder, with no id that says otherwise.
+
+    Whether it is theirs nobody can tell. Given, it is seen, and a person can remove it.
+    """
+    keeps = conn.execute(
+        "SELECT * FROM pruned_keeps WHERE file_path != '' AND plex_library_id IS NOT NULL "
+        "AND (action = 'protected_forever' OR (action = 'snoozed' AND execute_at >= ?))",
+        (now_iso(),),
+    ).fetchall()
+    if not keeps:
+        return
+    from mediaman.domain.engine.library import plex_paths
+
+    for keep in keeps:
+        library, tail = keep["plex_library_id"], "/".join(keep["file_path"].split("/")[-2:])
+        if plex_paths.is_in_library(conn, str(library))(keep["file_path"]):
+            continue
+        given = [
+            title["id"]
+            for title in conn.execute(
+                "SELECT id, tmdb_id, tvdb_id FROM media_items WHERE plex_library_id = ? "
+                "AND season_number IS ? AND unlisted = 0 AND file_path != ? AND substr(file_path, -length(?)) = ?",
+                (library, keep["season_number"], keep["file_path"], f"/{tail}", f"/{tail}"),
+            ).fetchall()
+            if not ids_conflict(keep, title) and _give_keep(conn, keep, title["id"])
+        ]
+        if given:
+            follow_taken_keep(conn, keep["media_item_id"], given)
+            conn.execute("DELETE FROM pruned_keeps WHERE id = ?", (keep["id"],))
 
 
 def _carried_up_to(conn: sqlite3.Connection) -> int:

@@ -12,9 +12,7 @@ import json
 import logging
 import os
 import sqlite3
-from collections.abc import Callable, Iterator, Mapping
-from functools import partial
-from itertools import islice
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
 from xml.etree.ElementTree import ParseError
 
@@ -23,7 +21,7 @@ from plexapi.exceptions import PlexApiException
 
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.library import on_disk, plex_folders, plex_paths
-from mediaman.domain.engine.library.plex_folders import Decision, Decisions
+from mediaman.domain.engine.library.plex_folders import Decisions
 from mediaman.domain.library.metadata._plex_types import PlexMovieItem, PlexSeasonItem
 from mediaman.domain.library.scanner.repository.media_items import HISTORY_UNREAD_KEY
 from mediaman.platform.http import SafeHTTPError
@@ -34,9 +32,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-#: How many files of a folder of Plex's are looked for, and how many are listed to find them.
+#: How many files of a folder of Plex's are looked for.
 _SAMPLE = 20
-_LISTED_AT_MOST = 1000
 #: What asking Plex may raise.
 _UNANSWERED = (
     PlexApiException,
@@ -45,6 +42,9 @@ _UNANSWERED = (
     ParseError,
     ValueError,
 )
+
+#: By folder of Plex's: files in it, by their path in it, with their sizes.
+type _Sample = dict[str, dict[str, int]]
 
 # Every column that holds the paths of library files, as one path or in JSON.
 _PATH_COLUMNS = {
@@ -139,48 +139,84 @@ def _moves(conn: sqlite3.Connection, before: Decisions, now: Decisions) -> dict[
         there = plex_paths.placed(gone_to if done else forth, path)
         if there != path:
             moves[path] = there
-    for source in [*(theirs for theirs, _ in rules), *mapped]:
-        inside = [path for path in moves if plex_folders.under(os.path.normpath(path), [source])]
-        if not inside:
-            continue
-        stay: dict[str, bool] = {}
-        going = {path: moves[path] for path in inside}
-        on_disk.look(source, partial(_note_those_that_stay, going, stay), stay.__len__)
-        for path in inside:
-            if stay.get(path):
-                del moves[path]
-    return moves
+    looked = on_disk.look_at_all(
+        [*(theirs for theirs, _ in rules), *mapped], lambda folder: _left_in(folder, moves)
+    )
+    if silent := {*(theirs for theirs, _ in rules), *mapped} - looked.keys():
+        raise on_disk.DiskSilent(min(silent))
+    stay = {path for left in looked.values() for path in left or ()}
+    return {path: there for path, there in moves.items() if path not in stay}
 
 
-def _note_those_that_stay(going: Mapping[str, str], stay: dict[str, bool], folder: str) -> None:
-    """Note of each path in *folder* whether its file is there and not where it is going."""
-    if os.path.isdir(folder):
-        for path, there in going.items():
-            stay[path] = os.path.lexists(path) and not os.path.lexists(there)
-
-
-def _found(plex: PlexClient, key: str, shows: bool, asked: Decision) -> plex_folders.Found:
-    """Where the files Plex lists in the library are. Raises what Plex and a silent disk do."""
-    samples: dict[str, dict[str, int]] = {folder: {} for folder in asked.library.plex}
-    for file in islice(plex.some_files(key, shows=shows), _LISTED_AT_MOST):
-        path = os.path.normpath(file["path"])
-        folder = max((f for f in samples if plex_folders.under(path, [f])), key=len, default=None)
-        if folder is not None and file["size"] and len(samples[folder]) < _SAMPLE:
-            samples[folder][os.path.relpath(path, folder)] = file["size"]
-        if all(len(sample) == _SAMPLE for sample in samples.values()):
-            break
-    mine = {asked.library.root, *(folder for _, folder in asked.rules)} - {None}
+def _left_in(folder: str, moves: Mapping[str, str]) -> set[str]:
+    """Which of the paths in *folder* have their file there, and none where they are to go."""
+    if not os.path.isdir(folder):
+        return set()
     return {
-        folder: {f for f in (folder, *mine) if f and _holds(f, sample)}
-        for folder, sample in samples.items()
-        if sample
+        path
+        for path, there in moves.items()
+        if plex_folders.under(os.path.normpath(path), [folder])
+        and os.path.lexists(path)
+        and not os.path.lexists(there)
     }
 
 
-def _holds(folder: str, sample: Mapping[str, int]) -> bool:
-    """Whether *folder* has at least half of the files, each of its own size."""
-    sizes = {os.path.join(folder, path): size for path, size in sample.items()}
-    return 2 * (len(sizes) - len(on_disk.unusable(folder, sizes))) >= len(sizes)
+def _listed(plex: PlexClient, key: str, shows: bool, folders: Iterable[str]) -> _Sample:
+    """Some files Plex lists in each of its *folders* of the library, by their path in it, with
+    their sizes. Raises what Plex does."""
+    sample: _Sample = {folder: {} for folder in folders}
+    for file in plex.some_files(key, shows=shows):
+        path = os.path.normpath(file["path"])
+        folder = max((f for f in sample if plex_folders.under(path, [f])), key=len, default=None)
+        if folder is not None and file["size"] and len(sample[folder]) < _SAMPLE:
+            sample[folder][os.path.relpath(path, folder)] = file["size"]
+            if all(len(files) == _SAMPLE for files in sample.values()):
+                break
+    return {folder: files for folder, files in sample.items() if files}
+
+
+def _look(
+    plex: PlexClient, types: Mapping[str, str], asked: Decisions
+) -> dict[str, plex_folders.Found]:
+    """Where the files Plex lists in each of the libraries *asked* of are, all disks looked at
+    together. A library Plex or a disk does not answer for is left out."""
+    samples: dict[str, _Sample] = {}
+    for key, was in asked.items():
+        if types.get(key) not in ("movie", "show"):
+            continue
+        try:
+            samples[key] = _listed(plex, key, types[key] == "show", was.library.plex)
+        except _UNANSWERED as exc:
+            logger.warning("scanner.placing.no_answer library=%s: %s", key, type(exc).__name__)
+    mine = {
+        key: {f for f in (asked[key].library.root, *(m for _, m in asked[key].rules)) if f}
+        for key in samples
+    }
+    wanted: dict[str, set[str]] = {}
+    for key, sample in samples.items():
+        for theirs, files in sample.items():
+            for folder in (theirs, *mine[key]):
+                wanted.setdefault(folder, set()).update(os.path.join(folder, p) for p in files)
+    there = on_disk.look_at_all(wanted, lambda folder: on_disk.sizes_of(wanted[folder]))
+    found = {}
+    for key, sample in samples.items():
+        if not all(folder in there for folder in (*sample, *(mine[key] if sample else ()))):
+            logger.warning("scanner.placing.disk_silent library=%s", key)
+            continue
+
+        def share(folder: str, files: Mapping[str, int]) -> float:
+            sizes = there[folder] or {}
+            held = [size == sizes.get(os.path.join(folder, p)) for p, size in files.items()]
+            return sum(held) / len(held)
+
+        found[key] = plex_folders.Found(
+            any(share(theirs, files) > 0 for theirs, files in sample.items()),
+            {
+                theirs: {folder for folder in mine[key] if share(folder, files) >= 0.5}
+                for theirs, files in sample.items()
+            },
+        )
+    return found
 
 
 class Settled(NamedTuple):
@@ -201,17 +237,10 @@ def settle(
     write lock, once the disks were read. No commit.
     """
 
-    def look(key: str, asked: Decision) -> plex_folders.Found | None:
-        if types.get(key) not in ("movie", "show"):
-            return None
-        try:
-            return _found(plex, key, types[key] == "show", asked)
-        except (*_UNANSWERED, on_disk.DiskSilent) as exc:
-            logger.warning("scanner.placing.no_answer library=%s: %s", key, type(exc).__name__)
-            return None
-
     before = plex_paths.decided(conn)
-    now = plex_folders.decide(plex_paths.libraries(conn), before, look)
+    now = plex_folders.decide(
+        plex_paths.libraries(conn), before, lambda asked: _look(plex, types, asked)
+    )
     if now == before:
         rules = plex_folders.rules(now)
         return Settled(PathMapper(rules) if rules else None, False)

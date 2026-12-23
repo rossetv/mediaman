@@ -157,6 +157,11 @@ def unusable(root: str, sizes: Mapping[str, int]) -> dict[str, str]:
     return wrong
 
 
+def sizes_of(paths: Iterable[str]) -> dict[str, int | None]:
+    """The size of each file, None for one that is not there. Looks on the caller's own thread."""
+    return {path: _size(path) for path in paths}
+
+
 def _note_sizes(paths: Iterable[str], there: dict[str, int | None], _root: str) -> None:
     for path in paths:
         there[path] = _size(path)

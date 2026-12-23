@@ -34,6 +34,7 @@ A download waiting for space has **Make room** on its row in Downloads, for admi
 ## Good to know
 
 - Only admins can keep a title, for 7, 30 or 90 days or for good, or delete one.
+- A file that changed since Plex last read it stays until Plex has scanned it again.
 - An automatic upgrade never evicts anything. It waits for spare room.
 - If a disk gives no space back after an eviction (a snapshot can hold it), nothing more goes from it until it does.
 - On ZFS and btrfs, keep about a tenth of the pool free.

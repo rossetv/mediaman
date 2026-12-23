@@ -327,6 +327,7 @@ class ScanEngine:
         """Let every key of a kept title have what its keep means, now that all are stored."""
         begin_write(self._conn)
         repository.carry_film_keeps(self._conn)
+        repository.carry_stray_keeps(self._conn)
         repository.cancel_deletions_kept_under_another_key(self._conn)
         self._conn.commit()
 
