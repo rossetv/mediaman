@@ -334,6 +334,47 @@ const scenarios = {
     out.after = p.seen();
     return out;
   },
+  // A name with its year: what is drawn first, and what is asked of the AI.
+  async named() {
+    const film = (n, title, year, owned) => ({ ...card(n, owned), title, year });
+    const sequel = film(1, 'Glass Orchard: Part Two', 2024, true);
+    const run = async (q, outside, { enter = false, press = false } = {}) => {
+      const p = load();
+      await settle();
+      if (enter) await p.ask(q);
+      else {
+        p.input.value = q;
+        p.input.listeners.input.forEach((fn) => fn({}));
+      }
+      await p.until(400);
+      const asks = () => p.calls.filter((c) => c.method === 'POST' && c.url.endsWith('/ask')).length;
+      const early = asks();
+      await p.reply('GET', '/search?q=', { items: [sequel], total: 1 });
+      await p.reply('GET', '/search/tmdb?q=', { tmdb_configured: true, items: outside, held: [], people: [] });
+      await p.reply('GET', '/similar', { title: null, items: [] });
+      await p.until(3000);
+      const own = asks();
+      if (press) {
+        click(p.doc, p.doc.querySelector('#watch-search-ai'));
+        await settle();
+      }
+      return { early, own, asked: asks(), titles: p.doc.querySelectorAll('.results-grid .watch-card__title').map((n) => n.textContent) };
+    };
+    const whole = [film(2, 'Glass Orchard: Part Three', 2027, false), film(3, 'Glass Orchard', 2021, false)];
+    const subtitled = [film(4, 'Glass Orchard: The Long Frost', 2021, false)];
+    return {
+      whole: await run('glass orchard 2021', whole),
+      subtitled: await run('Glass Orchard (2021)', subtitled),
+      entered: await run('glass orchard 2021', whole, { enter: true }),
+      pressed: await run('glass orchard 2021', whole, { press: true }),
+      wish: await run('best films of 1999', [], { enter: true }),
+      like: await run('something like glass orchard but from the 80s', whole),
+      otherYear: await run('glass orchard films 1999', whole),
+      numbered: await run('harbor 2049', [film(5, 'Harbor 2049', 2017, false)]),
+      // With asking on its own switched off, only the Return pressed can ask.
+      enteredWish: await (ASSIST.auto = false, run('glass orchard films 1999', whole, { enter: true })),
+    };
+  },
 };
 
 const name = process.argv[2];
