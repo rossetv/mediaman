@@ -89,6 +89,8 @@ _asked = False
 #: What NZBGet was found right in has been changed there since.
 _stale = False
 _stand: _Stand | None = None
+#: What the last look was about (``_Stand.key``): what follows is of it.
+_key: tuple[object, ...] = ()
 #: When a refused save may be tried again, and how long the wait before that was.
 _wait: tuple[float, float] = (0.0, 0.0)
 #: What NZBGet lacked when it was last restarted for it, and how often that has not helped.
@@ -211,7 +213,7 @@ def _asks(
 
 def _look(conn: sqlite3.Connection, secret_key: str) -> bool:
     """Whether NZBGet was changed."""
-    global _asked, _stale, _stand, _wait, _vain, _done
+    global _asked, _stale, _stand, _key, _wait, _vain, _done
     from mediaman.domain.engine import health_check
 
     asked, _asked = _asked, False
@@ -246,8 +248,8 @@ def _look(conn: sqlite3.Connection, secret_key: str) -> bool:
     before = _stand if _stand is not None and _stand.key == key else None
     if before is not None and before.state == "right" and not (asked or stale):
         return False
-    if before is None or asked:
-        _wait, _vain = (0.0, 0.0), (None, 0)
+    if key != _key or asked:
+        _key, _wait, _vain = key, (0.0, 0.0), (None, 0)
         _seen.clear()
 
     # With no name told NZBGet may have any for a folder that is there: it is left as it is.
@@ -282,6 +284,11 @@ def _look(conn: sqlite3.Connection, secret_key: str) -> bool:
             _UNKNOWN,
             f"mediaman does not know what NZBGet calls {folders[unknown[0].lower()][1]}. In NZBGet under "
             f"Settings, Categories, add {unknown[0]} with that folder.",
+        )
+    for name in [n for n in todo if not nzbget_setup.writable(n, todo[n])]:
+        left = (
+            "nzbget_refused",
+            f"mediaman cannot write {todo.pop(name)} into NZBGet's settings. Add {name} by hand.",
         )
     blind = None
     try:

@@ -357,11 +357,12 @@ class NzbgetClient:
         body = b"".join(
             (
                 b'{"method": "append", "params": [',
-                json.dumps(filename).encode(),
+                # As UTF-8: NZBGet keeps one byte of a "\u00e9".
+                json.dumps(filename, ensure_ascii=False).encode(),
                 b', "',
                 base64.b64encode(content),
                 b'", ',
-                json.dumps(rest)[1:].encode(),
+                json.dumps(rest, ensure_ascii=False)[1:].encode(),
                 b"}",
             )
         )

@@ -147,14 +147,20 @@ class Names(NamedTuple):
 
 
 def known_names(conn: sqlite3.Connection, client_id: int) -> Names:
-    """What a person told, the newest first and in the place of any older word on the very same
-    path, and what follows from it for a library in the very folder a told one is in. Worked out at
-    each read, so that a name corrected or taken back leaves nothing behind."""
+    """What a person told, the newest word on a folder of ours first, and what follows from it for
+    a library in the very folder a told one is in. Worked out at each read, so that a name corrected
+    or taken back leaves nothing behind."""
+    # Of two words on one path of NZBGet's the first told counts.
+    each: dict[str, str] = {}
+    for m in config_store.list_path_mappings(conn, client_id):
+        each.setdefault(m["remote_prefix"].rstrip("/"), m["local_prefix"].rstrip("/"))
     told: list[tuple[str, str]] = []
+    # Another name of a folder: what NZBGet has there is still found by it.
+    older: list[tuple[str, str]] = []
     libraries: list[tuple[str, str]] = []
-    for m in reversed(config_store.list_path_mappings(conn, client_id)):
-        theirs, ours = m["remote_prefix"].rstrip("/"), m["local_prefix"].rstrip("/")
-        if any(theirs == t or ours == o for t, o in told):
+    for theirs, ours in reversed(each.items()):
+        if any(ours == o for _, o in told):
+            older.append((theirs, ours))
             continue
         told.append((theirs, ours))
         # Told of the incoming folder in a library, it is as good as told of the library.
@@ -185,7 +191,7 @@ def known_names(conn: sqlite3.Connection, client_id: int) -> Names:
             if os.path.dirname(at) == os.path.dirname(beside) and mapper.map(mine) == mine:
                 follows.append((mine, folder))
                 break
-    return Names(told + follows, None not in real.values())
+    return Names(told + follows + older, None not in real.values())
 
 
 def _covered(path: str, names: Iterable[tuple[str, str]]) -> bool:
@@ -232,7 +238,10 @@ def make_incoming(conn: sqlite3.Connection, path: str) -> tuple[bool | None, boo
         return False, False
     try:
         for folder in missing:
-            folder.mkdir(exist_ok=True)
+            try:
+                folder.mkdir()
+            except FileExistsError:
+                continue  # made by another meanwhile, and as that one wants it
             parent = folder.parent.stat()
             try:
                 os.chown(folder, -1, parent.st_gid)
@@ -343,8 +352,11 @@ def set_right(
     Returns what it lacked. Writes and restarts nothing when that is nothing. Raises SetupNotDone,
     whose code tells whether anything was written.
     """
-    for name, folder in wanted.items():
-        _check_writable(name, folder)
+    if not all(writable(name, folder) for name, folder in wanted.items()):
+        raise _refused(
+            "mediaman cannot write that category name or folder into NZBGet's settings. Do it by "
+            "hand."
+        )
     with _LOCK:
         try:
             check_version(client)
@@ -392,18 +404,14 @@ def _fixed(options: list[Option], wanted: Mapping[str, str], needs: Needs) -> li
     return fixed + _new_lines(options, {name: wanted[name] for name in needs.missing})
 
 
-def _check_writable(name: str, folder: str) -> None:
+def writable(name: str, folder: str) -> bool:
+    """Whether NZBGet's settings file can hold the category and its folder."""
     for text in (name, folder):
         # NZBGet trims the end of a line as it reads it back.
         if not text or text != text.strip() or _UNWRITABLE.search(text):
-            break
-    else:
-        # The name is a folder's too, inside the library's hidden incoming folder.
-        if not name.startswith(".") and "/" not in name and "\\" not in name:
-            return
-    raise _refused(
-        "mediaman cannot write that category name or folder into NZBGet's settings. Do it by hand."
-    )
+            return False
+    # The name is a folder's too, inside the library's hidden incoming folder.
+    return not name.startswith(".") and "/" not in name and "\\" not in name
 
 
 def check_version(client: NzbgetClient) -> None:

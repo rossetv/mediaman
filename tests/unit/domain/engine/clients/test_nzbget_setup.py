@@ -136,6 +136,8 @@ class StandInNzbget:
         self.started = nzbget_setup.time.monotonic() - 3600
         self.queue: list[dict] = []
         self.resumes_in = 0
+        #: The name and the category of each job it was given.
+        self.appended: list[tuple[str, str]] = []
         #: The folders tested, and why NZBGet cannot make a file in one.
         self.tested: list[str] = []
         self.why_not = lambda _folder: ""
@@ -198,6 +200,15 @@ class StandInNzbget:
         if method == "resumedownload":
             self.status["DownloadPaused"] = False
             return self._reply(b"true")
+        if method == "append":
+            texts = re.findall(rb'"((?:\\.|[^"\\])*)"', body.split(b'"params"', 1)[1])
+            self.appended.append(
+                (
+                    _decode(texts[0]).decode(errors="replace"),
+                    _decode(texts[2]).decode(errors="replace"),
+                )
+            )
+            return self._reply(b"7")
         if method == "testdiskspeed":
             path = re.search(rb'"params": *\[ *"((?:\\.|[^"\\])*)"', body)[1]
             self.tested.append(_decode(path).decode(errors="replace"))
@@ -1091,7 +1102,8 @@ def client_id(database):
             [(f"/dat/films/{DEEP}", f"/media/films/{DEEP}"), ("/data/films", "/media/films")],
             "/data/tv",
         ),
-        ([("/data/tv", "/old/tv"), ("/data/tv", "/media/tv")], "/data/tv"),
+        # Of two words on one path of NZBGet's the first counts.
+        ([("/data/tv", "/media/tv"), ("/data/tv", "/old/tv")], "/data/tv"),
     ],
 )
 def test_a_category_folder_is_named_as_nzbget_sees_it_or_not_at_all(
@@ -1117,6 +1129,40 @@ def test_two_incoming_folders_in_one_library_each_keep_their_name(database, clie
 
     for name in ("mm-tv", "mm-anime"):
         assert mapper.map(f"/dl/{name}/x") == f"/media/tv/.mediaman-incoming/{name}/x"
+
+
+def test_two_names_of_one_folder_both_find_what_nzbget_has_there(database, client_id):
+    config_store.add_path_mapping(database, client_id, "/downloads", "/media/dl")
+    config_store.add_path_mapping(database, client_id, "/data/dl", "/media/dl")
+
+    names = known_names(database, client_id).pairs
+
+    for theirs in ("/downloads", "/data/dl"):
+        assert PathMapper(names).map(f"{theirs}/x") == "/media/dl/x"
+    dest = incoming_dest("/media/dl", "mm-tv", names)
+    assert dest == "/data/dl/.mediaman-incoming/mm-tv"  # and the newest is the one written
+
+
+def test_a_job_keeps_the_accents_of_its_name_and_its_category(client, nzbget):
+    client.add_nzb(b"<nzb/>", "Un.Été.2019.1080p-GRP", "Séries", 0, "t1")
+
+    assert nzbget.appended == [("Un.Été.2019.1080p-GRP.nzb", "Séries")]
+
+
+def test_a_folder_that_is_there_already_keeps_its_group_and_mode(database, tmp_path, monkeypatch):
+    here = tmp_path / ".mediaman-incoming" / "mm-tv"
+    made = nzbget_setup.Path.mkdir
+
+    def by_another(folder, *args, **how):
+        made(folder, exist_ok=True)
+        folder.chmod(0o711)
+        return made(folder, *args, **how)
+
+    monkeypatch.setattr(nzbget_setup.Path, "mkdir", by_another)
+
+    assert make_incoming(database, str(here)) == (True, True)
+
+    assert here.stat().st_mode & 0o777 == 0o711
 
 
 def test_a_folder_that_cannot_have_the_group_above_it_is_left_for_nzbget_to_make(

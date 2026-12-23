@@ -90,15 +90,15 @@ class TestAdd:
         assert p[8] == "force"
         assert p[9] == [["drone", "abc123"]]
 
-    def test_the_body_sent_is_the_json_requests_would_have_built(self, client, rpc):
+    def test_the_body_sent_is_the_whole_call_as_json_in_utf_8(self, client, rpc):
         rpc.results["append"] = 42
         nzb = b"<nzb>" + bytes(range(256)) * 40 + b"</nzb>"
         client.add_nzb(nzb, 'Show "Ü" \\ Part', "tv", 50, "abc123")
         _, params, sent = rpc.calls[-1]
-        expected = requests.Request(
-            "POST", "http://nzbget.example.invalid", json={"method": "append", "params": params}
-        ).prepare()
-        assert sent["data"] == expected.body
+        assert (
+            sent["data"]
+            == json.dumps({"method": "append", "params": params}, ensure_ascii=False).encode()
+        )
         assert sent["headers"]["Content-Type"] == "application/json"
 
     @pytest.mark.parametrize("result", [0, -1, True, "7", None])

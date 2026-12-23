@@ -63,6 +63,7 @@ def conn(tmp_path, monkeypatch, clock):
     ):  # fmt: skip
         monkeypatch.setattr(nzbget_right, name, value)
     nzbget_right._seen.clear()
+    monkeypatch.setattr(nzbget_right, "_key", ())
     _room(monkeypatch, 10**12)
     read_cache.forget_all()
     connection = init_db(str(tmp_path / "mediaman.db"))
@@ -521,6 +522,36 @@ def test_a_folder_nzbget_cannot_use_is_asked_about_again_ever_more_seldom(conn, 
     _look()
 
     assert b"mm-tv" in nzbget.file
+
+
+def test_a_silent_disk_has_no_other_library_tested_again_and_again(
+    conn, nzbget, tmp_path, monkeypatch
+):
+    _library(conn, tmp_path, "movie", "films")
+    make = nzbget_setup.make_incoming
+    monkeypatch.setattr(
+        nzbget_setup,
+        "make_incoming",
+        lambda conn, path: (None, False) if "/tv/" in path else make(conn, path),
+    )
+
+    for _ in range(4):
+        _look()
+
+    assert len(nzbget.tested) == 1
+    assert _changes(nzbget) == []
+
+
+def test_a_folder_the_settings_file_cannot_hold_keeps_out_that_library_alone(
+    conn, nzbget, tmp_path
+):
+    _library(conn, tmp_path, "movie", "films \U0001f3ac")
+
+    _look()
+
+    assert b"mm-tv" in nzbget.file and b"mm-movies" not in nzbget.file
+    assert _stood() == "nzbget_refused"
+    assert "films \U0001f3ac" in nzbget_right._stand.text
 
 
 def test_a_library_nzbget_does_not_see_stops_no_other(conn, nzbget, tmp_path):
