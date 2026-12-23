@@ -383,6 +383,26 @@ class TestNamedCredentials:
         ScrubFilter(secrets=[]).filter(record)
         assert (record.msg, record.args) == (line, ("title", 2))
 
+    @pytest.mark.parametrize(
+        "said",
+        [
+            "Invalid character(s) in header value: 'Zq7 madeup'",
+            "Illegal header value b'Zq7madeup\\'s'",
+        ],
+    )
+    def test_a_value_quoted_from_a_header_is_hidden(self, said: str) -> None:
+        try:
+            raise ValueError(said)
+        except ValueError:
+            failed = sys.exc_info()
+        for msg, args in ((said, None), ("failed: %s", (ValueError(said),))):
+            record = _make_record(msg, args)
+            record.exc_info = failed
+            ScrubFilter(secrets=[]).filter(record)
+            written = logging.Formatter().format(record)
+            assert "Zq7" not in written
+            assert written.count("***REDACTED***") == 2  # The line and its traceback.
+
     def test_a_librarys_traceback_is_scrubbed(self, server_logs, capsys) -> None:
         try:
             raise ValueError("no answer from http://host.invalid/a?apikey=Zq7madeup")

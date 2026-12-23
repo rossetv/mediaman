@@ -131,7 +131,7 @@ class ScrubFilter(logging.Filter):
         lowered = text.lower()
         if not any(hint in lowered for hint in _NAMED_HINTS):
             return text
-        for pattern in (_USERINFO_RE, _AUTHORIZATION_RE, _NAMED_VALUE_RE):
+        for pattern in (_USERINFO_RE, _AUTHORIZATION_RE, _NAMED_VALUE_RE, _HEADER_VALUE_RE):
             text = pattern.sub(lambda m: m["name"] + self._replacement, text)
         return text
 
@@ -261,6 +261,7 @@ _NAMED_HINTS = (
     "passw",
     "pwd",
     "authorization",
+    "header value",
     "@",
     "sig=",
     "k=",
@@ -280,6 +281,11 @@ _NAMED_VALUE_RE = re.compile(
 _AUTHORIZATION_RE = re.compile(
     rf"""(?P<name>authorization(?:\\{{0,8}}["'])?\s{{0,4}}[:=]\s{{0,4}}{_QUOTE}"""
     rf"""(?:(?:bearer|basic|digest|token|apikey)[ \t]+)?){_VALUE}""",
+    re.IGNORECASE,
+)
+# A header's value quoted by an error, with no name beside it.
+_HEADER_VALUE_RE = re.compile(
+    r"""(?P<name>header value:?\s{1,4}b?\\{0,8}(?P<q>["']))(?:\\.|(?!(?P=q))[^\\\n])+""",
     re.IGNORECASE,
 )
 # The user and password of an address.
