@@ -304,6 +304,29 @@ const scenarios = {
     return out;
   },
 
+  // A saved folder that took no writing when chosen, mended since: the server, with files recorded
+  // in it, tries nothing and goes on saying it asks.
+  async folderMended() {
+    let asks = true;
+    const read = () => ({ ok: true, profiles: [], mappings: [], client: null, found: [], said: [],
+      libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 7, root_folder_id: 5 }],
+      roots: [{ id: 5, kind: 'movie', path: '/media/shut', exists: true, away: false, asks, unwritable: asks, deletable: 'yes',
+        free_bytes: 9e10, total_bytes: 1e11, libraries: ['1'], titles: 2 }] });
+    const p = await page('settings/files', {}, {
+      'GET /api/engine/quality-files': read,
+      'POST /api/engine/roots/5/connected': () => new APIError('cannot_use', 'no', 409, null, { message: 'Choose it in Settings.' }),
+      'POST /api/engine/quality-files': () => { asks = false; return read(); },
+    });
+    folderView(p);
+    await p.go('settings/files/library-1');
+    const posts = () => p.calls.filter((c) => c[0] === 'POST');
+    await p.press(p.top().querySelector('[data-retry]'));
+    const tried = { urls: posts().map((c) => c[1]), errors: p.errors.splice(0), choose: p.count('[data-choose]') };
+    await p.press(p.top().querySelector('[data-choose]'));
+    return { tried, sent: posts().pop()[2].libraries, told: p.toasts.map((t) => t.message),
+      state: p.top().querySelector('[data-state]').textContent };
+  },
+
   /* ── The rules card ── */
 
   // A size that is no size: what becomes of the limit there was.

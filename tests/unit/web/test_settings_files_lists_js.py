@@ -153,8 +153,28 @@ def test_a_folder_that_takes_no_writing_is_called_used_only_once_the_read_has_it
     got = _run("folderUnwritable")
 
     assert got["refused"] == ["mediaman still can’t write to /media/shut."]
-    assert got["still"] == {"errors": ["mediaman still can’t write to /media/shut."], "told": 0}
+    assert got["still"] == {
+        "errors": [
+            "mediaman still doesn’t use /media/shut. If it can be written now, choose it again."
+        ],
+        "told": 0,
+    }
     assert got["tried"]["state"] == "" and len(got["tried"]["told"]) == 1
+
+
+def test_a_saved_folder_that_takes_no_writing_is_confirmed_only_by_choosing_it_again() -> None:
+    got = _run("folderMended")
+
+    # Trying again confirms nothing, and does not claim to know it still can't be written to.
+    assert got["tried"] == {
+        "urls": ["/api/engine/roots/5/connected"],
+        "errors": [
+            "mediaman still doesn’t use /media/shut. If it can be written now, choose it again."
+        ],
+        "choose": 1,
+    }
+    assert got["sent"] == [{"plex_library_id": "1", "root_folder_id": 5}]
+    assert got["told"] == ["mediaman uses /media/shut again."] and got["state"] == ""
 
 
 def test_a_note_a_save_brings_has_no_button_to_press_in_vain_and_comes_into_sight() -> None:

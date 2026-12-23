@@ -56,6 +56,11 @@
     return '<div class="stxf-note is-' + tone + '" role="status"><p>' + text + '</p>' + (acts || '') + '</div>';
   }
 
+  function againOrChoose(retry, saved) {
+    // Only a saved folder can be named once more, in a save of its own.
+    return saved ? '<div class="dlgf-two">' + retry + act('data-choose', 'Choose it again') + '</div>' : retry;
+  }
+
   /* What is wrong with the folder in use, or ''; *saved* where the library is saved with it. */
   function state(root, saved) {
     if (!root) return '';
@@ -64,13 +69,14 @@
     }
     if (root.exists === null) return note('warn', '<b>This folder’s disk didn’t answer.</b> mediaman can’t tell how it is.', CHECK);
     if (root.asks) {
-      return note('warn', '<b>mediaman can’t write to this folder.</b> Check its permissions, then try again.',
-        act('data-retry="' + root.id + '"', 'Try again'));
+      // With files recorded in it, trying again writes nothing, as it may be a bare mount point.
+      return note('warn', '<b>mediaman can’t write to this folder.</b> Check its permissions, then try again.' +
+        (saved ? ' If it can be written now and you emptied it yourself, choose it again.' : ''),
+        againOrChoose(act('data-retry="' + root.id + '"', 'Try again'), saved));
     }
     if (root.away) {
-      // Only a saved folder can be named once more, in a save of its own.
       return note('warn', '<b>This folder isn’t connected.</b> Downloads for it wait until its disk is back. Nothing is lost. If you emptied it yourself, choose it again.',
-        saved ? '<div class="dlgf-two">' + CHECK + act('data-choose', 'Choose it again') + '</div>' : CHECK);
+        againOrChoose(CHECK, saved));
     }
     if (root.unwritable) return note('warn', '<b>mediaman can’t write to this folder.</b> Nothing new can be added to it. What is in it still plays.');
     var full = root.free_bytes !== null && root.free_bytes < F.libs.FULL;
@@ -312,6 +318,7 @@
     /* Has the server try to write to the folder once more. */
     function retry(rootId) {
       var path = F.libs.folder(F.library(id)).path;
+      var saved = !!about.querySelector('[data-choose]');
       var failed = null;
       MM.api.post('/api/engine/roots/' + rootId + '/connected').catch(function (err) {
         failed = err;
@@ -321,6 +328,7 @@
         var root = at && at.root;
         // A refusal is worded for a person elsewhere; here the note's words say it.
         if (failed && failed.status !== 409) window.UIFeedback.error(MM.api.messageOf(failed, 'mediaman didn’t answer. Try again.'));
+        else if (saved && root && root.asks) window.UIFeedback.error('mediaman still doesn’t use ' + path + '. If it can be written now, choose it again.');
         else if (root && (root.asks || root.unwritable)) window.UIFeedback.error('mediaman still can’t write to ' + path + '.');
         else if (root && root.away) window.UIFeedback.error(path + ' still isn’t connected');
         else if (failed) window.UIFeedback.error(MM.api.messageOf(failed, 'mediaman didn’t answer. Try again.'));
