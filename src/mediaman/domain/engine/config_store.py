@@ -418,6 +418,22 @@ def _shape_indexer(
     return _open(conn, secret_key, "engine_indexers", "api_key", row, with_secret)
 
 
+def set_indexer_order(conn: sqlite3.Connection, levels: list[list[int]]) -> bool:
+    """Give the indexers the priorities of *levels*, best first; False, writing nothing, when
+    those are not exactly the saved indexers."""
+    ids = [i for level in levels for i in level]
+    with write_transaction(conn):
+        saved = {row[0] for row in conn.execute("SELECT id FROM engine_indexers")}
+        if set(ids) != saved:
+            return False
+        for place, level in enumerate(levels, 1):
+            # A sole level takes the column's default, so one added later stands level with it.
+            priority = place if len(levels) > 1 else 25
+            for indexer_id in level:
+                _update(conn, "engine_indexers", indexer_id, {"priority": priority})
+    return True
+
+
 def delete_indexer(conn: sqlite3.Connection, indexer_id: int) -> None:
     with write_transaction(conn):
         conn.execute("DELETE FROM engine_indexers WHERE id = ?", (indexer_id,))
