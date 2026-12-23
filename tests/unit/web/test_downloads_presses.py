@@ -474,7 +474,7 @@ def test_remove_drops_a_kept_download_with_its_folder(fake, admin):
     assert fake.kept_downloads() == ()
 
 
-def test_remove_drops_every_leftover_the_row_counts_and_none_that_came_since(fake, admin):
+def test_remove_drops_every_leftover_the_row_counts_and_none_that_came_since(fake, admin, conn):
     fake.add_title(FILM)
 
     def leave(name: str) -> str:
@@ -484,16 +484,44 @@ def test_remove_drops_every_leftover_the_row_counts_and_none_that_came_since(fak
         return ref
 
     leave("one")
-    # As the page has it: the newest, and how many more there are.
-    shown = f"kept:{leave('two')}+1"
-    third = leave("three")
+    leave("two")
+    shown = _leftovers(conn)
+    leave("three")
     gone = _press(admin, shown, "remove")
     assert gone.json()["error"] == "gone"
     assert len(fake.kept_downloads()) == 3
 
-    _press(admin, f"kept:{third}+2", "remove")
+    _press(admin, _leftovers(conn), "remove")
 
     assert fake.kept_downloads() == ()
+
+
+def test_a_leftover_gone_meanwhile_keeps_none_of_the_others(fake, admin, conn, monkeypatch):
+    fake.add_title(FILM)
+    refs = []
+    for name in ("one", "two", "three"):
+        refs.append(_downloading(fake, _release(FILM, name)))
+        fake.fail_unplaced(refs[-1])
+    remove = fake.remove_kept
+
+    def removes(ref: str) -> bool:
+        if ref == refs[0]:
+            remove(refs[1])  # by itself, between the look at the list and its turn
+        return remove(ref)
+
+    monkeypatch.setattr(fake, "remove_kept", removes)
+
+    assert _press(admin, _leftovers(conn), "remove").status_code == 200
+
+    assert fake.kept_downloads() == ()
+
+
+def _leftovers(conn) -> str:
+    """The key of the one row of leftovers, as an admin's list has it."""
+    forget_built()
+    rows = titles.built(conn, "0" * 64).rows
+    (key,) = [row.item["key"] for row in rows if row.item["state"] == "kept"]
+    return key
 
 
 def _in_doubt(fake, *, key=FILM, name="one", episodes=(), videos=1) -> str:

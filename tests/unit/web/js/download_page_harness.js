@@ -317,6 +317,9 @@ const SCENARIOS = {
     out.coming = state();
     await p.poll({ ...show, episodes: [ep(1, 'ready'), ep(2, 'moving'), ep(3, 'waits')] });
     out.oneThere = state();
+    // Several come one after another: how far all of them are is not how far one is.
+    await p.poll({ ...show, coming: 2, episodes: [ep(1, 'moving'), ep(2, 'moving')] });
+    out.several = { ...state(), done: p.act().querySelectorAll('.share-ep').map((e) => e.style['--done'] || '') };
     return out;
   },
   // Answers that come after a newer one, or once the title is ready.

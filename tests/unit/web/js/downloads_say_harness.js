@@ -78,8 +78,9 @@ const scenarios = {
       // Where Play stands, the word it takes the place of is in the line.
       nearly: ['almost_ready', 'queued', 'paused'].map((state) => says({ ...show, state, play: '/p' })),
       held: says({ ...show, play: '/p' }, 'client'),
+      still: { say: says({ ...show, left: null }), facts: D.facts({ ...show, left: null }), pill: D.pill({ ...show, left: null }).text },
       apart: D.episodes({ ...show, season: 1, episodes: [1, 2].map((n) => ({ n, name: '', state: 'moving', play: null })) }).note,
-      last: says({ ...show, season: 1, episode: 5, left: undefined, coming: 1, seasons: undefined }),
+      last: says({ ...show, season: 1, episode: 5, left: 4, coming: 1, seasons: undefined }),
     };
   },
   leftovers: () => [{ total: 0 }, { total: 3 * 1073741824 }].map((size) => {

@@ -95,7 +95,8 @@
   var words = say.firstElementChild;
   var was = '';
 
-  /* *state*: downloading.js's, whose chip is the strip's {next: {state, percent, minutes}, needs}. */
+  /* *state*: downloading.js's, whose chip is the strip's {next: {state, percent, minutes, left}, needs}:
+   * `left` only where several downloads of a show come, until all are in, or null where none can say. */
   function drawChip(state, fresh) {
     var off = !!(state.lost || state.outage);
     // With nothing moving, the server names one that only waits: that is no arrival to show.
@@ -110,12 +111,16 @@
     // What stops all downloading needs an admin too.
     var needs = titles + (admin && c.stops && c.stops.length ? 1 : 0);
     var there = !!next && next.state === 'almost_ready';
-    var time = there ? 'Nearly there' : next && typeof next.minutes === 'number' ? D.time(next.minutes) : '';
-    var word = off ? '' : fresh ? 'Ready' : next ? time : needs ? 'Needs you' : '';
+    var timeOf = function (minutes) { return typeof minutes === 'number' ? D.time(minutes) : ''; };
+    var soon = there ? 'nearly there' : next && timeOf(next.minutes);
+    var all = !next || there || next.left === undefined ? '' : timeOf(next.left);
+    var time = there ? 'Nearly there' : next && next.left !== undefined ? all : next ? timeOf(next.minutes) : '';
+    var word = off ? '' : fresh ? 'Ready' : time || (needs && (!next || next.left === null) ? 'Needs you' : '');
     var label = ['Downloads',
       off && 'not available',
       fresh && fresh + ' ready to watch',
-      time && 'next one ' + (there ? 'nearly there' : 'in ' + time),
+      soon && 'next one ' + (there ? soon : 'in ' + soon),
+      all && all !== soon && 'all of it in ' + all,
       needs && needs + (needs > 1 ? ' need you' : ' needs you')
     ].filter(Boolean).join(', ');
     chip.setAttribute('aria-label', label);

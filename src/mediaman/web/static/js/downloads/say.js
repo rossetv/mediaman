@@ -222,8 +222,9 @@
 
   function share(item) { return known(item.percent) ? item.percent : null; }
 
-  // Until all that downloads of it is in: `minutes` is of the first of several to land.
-  function ends(item) { return known(item.left) ? item.left : item.minutes; }
+  // Until all that downloads of it is in: `minutes` is of the first of several to land, and a part
+  // that stands still leaves all of it with no time.
+  function ends(item) { return known(item.coming) ? item.left : item.minutes; }
 
   // Beside a question of a copy, what of the title comes by itself.
   function others(item) { return item.kept && known(item.coming) ? item.coming + ' on the way' : ''; }
@@ -269,10 +270,10 @@
         if (item.told === 'news_server') held = true;
         var timed = !held && !unfiled && known(ends(item));
         var time = timed ? duration(ends(item)) : '';
-        var next = timed && known(item.minutes) ? 'next in ' + duration(item.minutes) : '';
+        var next = !held && !unfiled && known(item.minutes) ? 'next in ' + duration(item.minutes) : '';
         word = held ? onHold : time || (unfiled ? UNFILED : 'Downloading');
         var sub = copy ? line(copy, percent)
-          : line(kind, some(item) || percent, others(item) || (known(item.left) ? next : ''), who);
+          : line(kind, some(item) || percent, others(item) || (known(item.coming) ? next : ''), who);
         // With a Play button where the time stands, the time moves into the line.
         if (item.play && item.kind === 'show') {
           sub = line(known(item.season) && item.season ? 'S' + item.season : kind, some(item) || (known(item.coming) ? percent : ''), next || word.toLowerCase());
@@ -437,10 +438,11 @@
         if (item.copy === 'better') return ['You can watch this one now. The better copy takes its place when it’s here.'];
         var out = [];
         var oneTime = !(item.episodes || []).some(function (e) { return e.state !== 'moving'; });
-        if (!outage && known(ends(item)) && (oneTime || known(item.left))) {
-          out.push((known(item.left) ? 'All downloaded' : 'Downloaded') + ' at about ' + clock(Date.now() + ends(item) * 60000) + '.');
+        var several = item.coming > 1;
+        if (!outage && known(ends(item)) && (oneTime || known(item.coming))) {
+          out.push((several ? 'All downloaded' : 'Downloaded') + ' at about ' + clock(Date.now() + ends(item) * 60000) + '.');
         }
-        if (item.coming > 1) out.push(item.coming + ' episodes are on their way.');
+        if (several) out.push(item.coming + ' episodes are on their way.');
         out.push(sizeOf(item));
         return out;
       }

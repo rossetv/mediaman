@@ -147,8 +147,10 @@
   function titleOf(data) {
     return {
       kind: data.kind === 'show' || (!data.kind && _service === 'sonarr') ? 'show' : 'film',
-      state: data.space ? 'waiting_for_space' : data.state, making: data.space === 'making_room', percent: data.progress, minutes: data.minutes_left, season: data.season,
+      state: data.space ? 'waiting_for_space' : data.state, making: data.space === 'making_room', percent: data.progress, season: data.season,
       episode: data.episode, ready: data.ready, of: data.of, episodes: data.episodes || [],
+      // Of several downloads the time is until all are in: when the next one lands is not told.
+      coming: data.coming, left: data.minutes_left, minutes: data.coming === undefined ? data.minutes_left : null,
       day: data.day, arriving: data.arriving, setup: data.setup, stuck: data.stuck, told: data.told, asks: data.asks, can: [],
       looking: (data.state === 'searching' || data.state === 'stuck') && data.looking !== false
     };
@@ -184,7 +186,7 @@
           el('span', 'sr-only', e.name + ', ' + SAID[e.state]),
           el('span', '', String(e.n), { 'aria-hidden': 'true' })
         ], { title: e.name });
-        if (e.state === 'moving' && typeof title.percent === 'number') node.style.setProperty('--done', Math.round(title.percent / 4) * 4 + '%');
+        if (e.state === 'moving' && typeof title.percent === 'number' && title.coming === undefined) node.style.setProperty('--done', Math.round(title.percent / 4) * 4 + '%');
         return node;
       }), { role: 'group', 'aria-label': 'Episodes' });
       episodes.appendChild(list);

@@ -954,7 +954,14 @@ def remove_row(row: Row, download: str = "") -> None:
     else:
         refs = [download]
     try:
-        gone = [remove_kept(ref) for ref in refs]
+        gone = []
+        for ref in refs:
+            try:
+                gone.append(remove_kept(ref))
+            except JobError as exc:
+                # One of several that went by itself meanwhile keeps none of the others.
+                if exc.code != "gone" or len(refs) == 1:
+                    raise
     finally:
         forget_built()
     if not all(gone):
