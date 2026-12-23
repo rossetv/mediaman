@@ -584,13 +584,15 @@ def gather(
     outage: str = "",
     makes_room: bool = False,
     costs_none: Collection[str] = (),
+    doubted: Collection[str] = (),
     server_down: bool = False,
 ) -> list[Row]:
     """A row a title of *response*, the queue's cards, of the *kept* downloads, of the *tried*
     replacements (title, name, and how the try stands) and of what *arrived*, in the list's
     order. *room* says, by ref, of each download or search short of room whether room is on its
     way, and what it needs, and *costs_none* which of the searches no title goes for though an
-    admin asks. *server_down*: NZBGet gets nothing from its news server."""
+    admin asks. *doubted* are the downloads that no title goes for. *server_down*: NZBGet gets
+    nothing from its news server."""
     room = room or {}
     main: defaultdict[TitleKey, list[Part]] = defaultdict(list)
     better: defaultdict[TitleKey, list[Part]] = defaultdict(list)
@@ -640,7 +642,12 @@ def gather(
             parts,
             came.get(media, ()),
             outage=outage,
-            makes_room=makes_room,
+            makes_room=makes_room
+            and any(
+                p.stuck == "room"
+                and not (p.costs_none or (p.download and p.download.ref in doubted))
+                for p in parts
+            ),
         )
         for media, parts in main.items()
     ]
@@ -949,6 +956,9 @@ def _build(conn: sqlite3.Connection, secret_key: str) -> Built:
             outage=outage,
             makes_room=not library_still_in_arr(conn),
             costs_none=_costs_none(engine, response),
+            doubted={
+                one.ref for each in engine.landing_by_disk().values() for one in each if one.unasked
+            },
             server_down=bool(news_server.problems(conn)),
         )
         rows = _dress(conn, secret_key, engine, rows, now.date())

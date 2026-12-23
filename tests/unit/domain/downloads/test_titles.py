@@ -427,6 +427,24 @@ def test_a_chosen_copy_that_waits_for_room_can_be_stopped_and_has_no_smaller_one
     assert row.item["can"] == ["room", "stop"]
 
 
+@pytest.mark.parametrize("doubted", [True, False])
+@pytest.mark.parametrize("marked", [True, False])
+def test_make_room_is_offered_where_a_title_may_go_for_any_part(doubted, marked):
+    """Of a download that may be another title's, and of what is to replace a file, none may."""
+    held = _queued("needs_attention", 1, attention=NO_ROOM)
+    found = _queued("searching", 2, attention=NO_ROOM)
+    (row,) = _gathered(
+        held,
+        found,
+        makes_room=True,
+        doubted={held.ref} if doubted else (),
+        costs_none={found.ref} if marked else (),
+    )
+
+    assert row.item["stuck"] == "room"
+    assert ("room" in row.item["can"]) is not (doubted and marked)
+
+
 def test_no_title_is_offered_to_go_for_a_better_copy_nobody_asked_for():
     held = _queued("needs_attention", 1, attention=NO_ROOM, replaces_existing=True)
     (row,) = _gathered(held, room={held.ref: (False, {"need": 5})}, makes_room=True)

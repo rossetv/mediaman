@@ -69,23 +69,24 @@ from mediaman.shared.time import now_utc
 
 logger = logging.getLogger(__name__)
 
-_REMOVED = "it was removed meanwhile"
-_CHANGED = "it changed meanwhile"
-_WATCHED = "it was watched meanwhile"
-_LATER_STAYS = "a later season of it stays"
-_NO_COPY = "no copy of it can be found to download again"
-_CANNOT_GO = "it can’t be removed now"
-_NOT_BACK = "the space of what went before it hasn’t come back"
-#: Why a title that was shown stays, by its status in the line, or the reason of that status.
+# Why a title that was shown stays, as words after its name.
+_REMOVED = "was removed meanwhile"
+_CHANGED = "changed meanwhile"
+_WATCHED = "was watched meanwhile"
+_LATER_STAYS = "stays, as a later season does"
+_NO_COPY = "can’t be found to download again"
+_CANNOT_GO = "can’t be deleted now"
+_NOT_BACK = "stays, as the space of what went before hasn’t come back"
+#: The same by its status in the line, or the reason of that status.
 _STAYS = {
-    "kept": "it was kept meanwhile",
-    "playing": "it’s playing",
-    "downloading": "another copy of it is on its way",
-    "arrived_today": "something of it has just come",
-    "unreadable": "its files or dates can’t be read",
-    "outside_folders": "mediaman may not delete it there",
-    "hardlinked": "its files are linked elsewhere",
-    "shared_file": "another title uses its files",
+    "kept": "was kept meanwhile",
+    "playing": "is playing",
+    "downloading": "has another copy on its way",
+    "arrived_today": "has something new",
+    "unreadable": "can’t be read",
+    "outside_folders": "is where mediaman may not delete",
+    "hardlinked": "has files linked elsewhere",
+    "shared_file": "shares its files with another title",
     "later_season_stays": _LATER_STAYS,
     "none_found": _NO_COPY,
 }
@@ -93,7 +94,7 @@ _STAYS = {
 
 class Refused(Exception):
     """No room can be made at a press. *code* is one of: not_enough, room_now, busy, disk_stopped,
-    disk_unknown, not_moved_in, plex_unread. *need* and *frees* are told of not_enough."""
+    disk_unknown, not_moved_in, not_sure, plex_unread. *need* and *frees* are told of not_enough."""
 
     def __init__(self, code: str, message: str, *, need: int = 0, frees: int = 0) -> None:
         super().__init__(message)
@@ -112,6 +113,8 @@ class Share:
     #: What must be free there for the downloads to be written.
     room: int
     titles: tuple[tuple[Candidate, Ordered], ...]
+    #: The titles of the better copies nobody asked for that are stopped first.
+    stops: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -130,8 +133,14 @@ class Shown:
             [
                 self.key,
                 [[s.disk.disk_key, [_told(one) for _, one in s.titles]] for s in self.shares],
+                self.stops,
             ]
         )
+
+    @property
+    def stops(self) -> list[str]:
+        """The titles of the better copies that are stopped for it."""
+        return sorted({title for share in self.shares for title in share.stops})
 
     @property
     def need(self) -> int:
@@ -275,10 +284,16 @@ def work_out(
         )
     key = notice_key(media)
     found = _foresee(conn, engine, disks, keep=False).by_disk
-    wanted = [ref for ref in sorted(refs) if ref]
+    doubted = {one.ref for each in engine.landing_by_disk().values() for one in each if one.unasked}
+    wanted = [ref for ref in sorted(refs) if ref not in doubted]
     if searched:
         wishes = [one for each in found.values() for one in each.landings if one.wish]
         wanted += dict.fromkeys(one.download_id for one in wishes if one.key == key)
+    if not wanted and doubted.intersection(refs):
+        raise Refused(
+            "not_sure",
+            "What was downloaded may be another title’s, so nothing is removed to make room for it.",
+        )
     on = [
         disk
         for disk in disks
@@ -420,12 +435,14 @@ def _share(
                 )
             ours = [one for one in look.incoming.landings if one.download_id in refs]
             room_for = sum(max(one.at_once, one.bytes) for one in ours)
-            return Share(disk, need, room_for, tuple(whole))
+            stays = {one.id for one in would_be.incoming.landings}
+            stops = {one.title for one in look.incoming.landings if one.id not in stays}
+            return Share(disk, need, room_for, tuple(whole), tuple(sorted(stops)))
     frees = room.reclaimable()
-    may = f"only {_size(frees)} there may go" if frees else "nothing there may go"
+    may = f"only {_size(frees)} there" if frees else "nothing there"
     raise Refused(
         "not_enough",
-        f"It needs {_size(need)} more on {disk.name}, and {may}.",
+        f"It needs {_size(need)} more on {disk.name}, and {may} can be removed.",
         need=need,
         frees=frees,
     )
@@ -475,7 +492,9 @@ def place(conn: sqlite3.Connection, shown: Shown, *, by: str, now: datetime) -> 
 def carry_out(run: _Pass, orders: Iterable[Order]) -> None:
     """Remove what the *orders* name, as far as it is still needed and may go."""
     for each in by_press(orders):
+        run.by = each[0].by
         _carry_out(run, each)
+        run.by = None
         # What went for it is, to the rest of the pass, space on its way like any other.
         run.own.clear()
 
@@ -573,7 +592,7 @@ def _carry_out(run: _Pass, orders: list[Order]) -> None:
         # Whether that title went is not known, and looking for its files could hang.
         hold(conn, orders, "disk", run.now)
         return
-    orders = _after_a_crash(conn, orders)
+    orders = _after_a_crash(conn, orders, run.time())
     held = _short_of_room(run.queue())
     # Releases that wait for room are of the queue only as long as they do.
     waiting = held | {one.ref for one, _ in run.engine.wishes()}
@@ -602,11 +621,13 @@ def _carry_out(run: _Pass, orders: list[Order]) -> None:
     except _Waits as waits:
         now = {work.order.disk: work.order for work in works}
         if not waits.why:
-            save_orders(conn, [replace(work.order, need=work.left, held=None) for work in works])
+            save_orders(
+                conn, [replace(work.order, need=work.left, held=None, waits="") for work in works]
+            )
         else:
             hold(conn, [now.get(order.disk, order) for order in orders], waits.why, run.now)
         return
-    done = [replace(work.order, need=work.left, held=None) for work in works]
+    done = [replace(work.order, need=work.left, held=None, waits="") for work in works]
     if any(order.need for order in done):
         save_orders(conn, done)
         return
@@ -700,13 +721,16 @@ def _remove(run: _Pass, works: Sequence[_Work]) -> bool:
             # now, be it from another disk, goes for nothing.
             raise _Waits("")
         _remove_next(run, short[0])
+        for work in works:
+            # The time for the rest of them begins anew, on the other disk too.
+            work.order = replace(work.order, moved=short[0].order.moved)
 
 
 def _remove_next(run: _Pass, work: _Work) -> None:
     """Remove the next title of *work* there is still need of."""
     conn, need, room = run.conn, work.need, work.room
     candidate = _fewest(room, work.ready or (), need)[0]
-    work.order = replace(work.order, going=candidate.media_item_id, need=need, held=None)
+    work.order = replace(work.order, going=candidate.media_item_id, need=need, held=None, waits="")
     save_orders(conn, [work.order])
     short = work.plan.short(work.start)
     try:
@@ -722,7 +746,7 @@ def _remove_next(run: _Pass, work: _Work) -> None:
         work.order = replace(work.order, going="")
     else:
         work.back += freed
-        work.order = _went(work.order, freed)
+        work.order = _went(work.order, freed, run.time())
         if _part_of(conn, candidate.media_item_id) is not None:
             work.order = replace(work.order, rest=(*work.order.rest, candidate.media_item_id))
     work.order = replace(work.order, need=work.need)
@@ -730,19 +754,20 @@ def _remove_next(run: _Pass, work: _Work) -> None:
     work.see(after)
 
 
-def _went(order: Order, freed: int) -> Order:
-    return replace(order, going="", gone=(*order.gone, order.going), freed=order.freed + freed)
+def _went(order: Order, freed: int, now: datetime) -> Order:
+    gone = (*order.gone, order.going)
+    return replace(order, going="", gone=gone, freed=order.freed + freed, moved=now)
 
 
-def _after_a_crash(conn: sqlite3.Connection, orders: Iterable[Order]) -> list[Order]:
+def _after_a_crash(conn: sqlite3.Connection, orders: Iterable[Order], now: datetime) -> list[Order]:
     """*orders* with the title a crash came upon as it was being removed told as gone, where it
     is."""
-    found = [_settled(conn, order) if order.going else order for order in orders]
+    found = [_settled(conn, order, now) if order.going else order for order in orders]
     save_orders(conn, found)
     return found
 
 
-def _settled(conn: sqlite3.Connection, order: Order) -> Order:
+def _settled(conn: sqlite3.Connection, order: Order, now: datetime) -> Order:
     # rationale: the condition is fixed SQL; the id is bound
     there = conn.execute(
         f"SELECT 1 FROM media_items WHERE id = ? AND {not_evicted()}",  # nosec B608
@@ -752,8 +777,9 @@ def _settled(conn: sqlite3.Connection, order: Order) -> Order:
         gone = _part_of(conn, order.going)
         if not gone:
             return replace(order, going="")
-        return replace(_went(order, gone), rest=(*order.rest, order.going))
-    return _went(order, sum(one.bytes for one in order.titles if one.id == order.going))
+        return replace(_went(order, gone, now), rest=(*order.rest, order.going))
+    frees = sum(one.bytes for one in order.titles if one.id == order.going)
+    return _went(order, frees, now)
 
 
 def _part_of(conn: sqlite3.Connection, media_id: str) -> int | None:

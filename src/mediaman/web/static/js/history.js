@@ -57,7 +57,7 @@
     eviction_limit: ['reached today’s limit on', 'wait', 'i-clock'],
     eviction_allowed: ['allowed', 'keep', 'i-check', function (item) { return 'to be evicted today on ' + item.media_item_id.slice(DISK.length); }],
     eviction_resumed: ['asked mediaman to check', 'keep', 'i-check', 'again'],
-    room_asked: ['asked to make room on', 'del', 'i-trash-can'],
+    room_asked: ['asked to make room for', 'keep', 'i-check'],
     deletions_called_off: ['called off', 'keep', 'i-clock-rotate-left'],
     delete_failed: ['couldn’t delete', 'bad', 'i-triangle-exclamation'],
     delete_failed_permanent: ['couldn’t delete', 'bad', 'i-triangle-exclamation'],
@@ -410,6 +410,8 @@
         if (item.space_impact && out.sub === item.space_impact) out.sub = out.sub.replace(' ', '\u00a0') + ' freed';
         out.icon = act[2];
         out.after = typeof act[3] === 'function' ? act[3](item) : act[3];
+        // What went because a person pressed for it is their doing.
+        if (item.action === 'evicted' && item.who.kind !== 'system') { out.verb = 'removed'; out.icon = 'i-trash-can'; }
         if (item.action.indexOf('delete_root') === 0) out.object = 'delete folder';
         if (item.action === 'eviction_resumed' && item.detail === 'trusted') out.verb = 'can evict from';
         if (item.action === 'eviction_waiting') {

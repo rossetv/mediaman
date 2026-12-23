@@ -126,6 +126,8 @@ html.has-you .dlp { z-index: calc(var(--z-modal) + 1); }
 .dlp-seasons li:first-child { border-top: 0; }
 .dlp-seasons b { font-weight: 500; }
 .dlp-seasons span { color: var(--t3); }
+/* The room around it is for the ring it takes with the keyboard. */
+.dlp-ask { display: flex; flex-direction: column; gap: 12px; margin: -8px; padding: 8px; border-radius: var(--r-sm); }
 .dlp-plan ul { list-style: none; margin-top: 10px; }
 .dlp-plan li { display: flex; align-items: center; gap: 12px; padding: 6px 0; font-size: 14px; }
 .dlp-plan__poster { flex: none; display: block; width: 28px; height: 42px; overflow: hidden; border-radius: var(--r-xxs); }

@@ -21,7 +21,8 @@ from mediaman.domain.library.scanner.repository.scheduled_actions import fetch_e
 from mediaman.shared.time import now_utc, parse_iso_utc
 
 _KEY = "ordered:"
-#: How long after the press titles may go for it: what was agreed to then is not agreed to for ever.
+#: How long after the press, or after the last title that went, titles may go for it: what was
+#: agreed to then is not agreed to for ever.
 LASTS = timedelta(hours=1)
 #: How long it waits for a Plex, a disk or a download client that does not answer.
 _WAITS = timedelta(minutes=10)
@@ -68,10 +69,14 @@ class Order:
     going: str = ""
     #: The titles of this order, or of one before it on the disk, a removal of which took a part.
     rest: tuple[str, ...] = ()
-    #: Since when what it needs to know has not answered.
+    #: Since when what it needs to know has not answered, and which that is: plex, disk or client.
     held: datetime | None = None
-    #: When it ended, and why it fell short: plex or disk where nothing could be removed as that
-    #: did not answer, stayed where titles did not go, "" where the room was made.
+    waits: str = ""
+    #: When a title went last.
+    moved: datetime | None = None
+    #: When it ended, and why it fell short: plex, disk or client where nothing could be removed
+    #: as that did not answer, late where nothing went in time, stayed where titles did not go, ""
+    #: where the room was made.
     ended: datetime | None = None
     said: str = ""
     #: The titles that stayed, each with why.
@@ -86,6 +91,10 @@ class Order:
         """The titles that have not gone."""
         return [one for one in self.titles if one.id not in self.gone]
 
+    def is_over(self, now: datetime) -> bool:
+        """Whether nothing more may go for it: too long after the press, or after a title went."""
+        return abs(now - (self.moved or self.at)) >= LASTS
+
     def goes_on(self, now: datetime) -> bool:
         """Whether its room is there, and its download only has yet to notice."""
         return self.ended is not None and not self.said and abs(now - self.ended) < _GOES_ON
@@ -94,7 +103,7 @@ class Order:
 def _read(disk: str, value: str) -> Order | None:
     try:
         kept = json.loads(value)
-        for name in ("at", "held", "ended"):
+        for name in ("at", "held", "moved", "ended"):
             kept[name] = parse_iso_utc(kept[name])
         for name in ("refs", "gone", "rest"):
             kept[name] = tuple(map(str, kept[name]))
@@ -149,7 +158,9 @@ def end_orders(
     became of them. Commits."""
     if said and any(order.gone for order in orders):
         said = "stayed"  # the other words say that nothing went
-    save_orders(conn, [replace(order, ended=now, held=None, said=said) for order in orders])
+    save_orders(
+        conn, [replace(order, ended=now, held=None, waits="", said=said) for order in orders]
+    )
 
 
 def by_press(orders: Iterable[Order]) -> list[list[Order]]:
@@ -195,7 +206,7 @@ def reserves(conn: sqlite3.Connection, now: datetime | None = None) -> list[Rese
     now = now or now_utc()
     found = []
     for order in read_orders(conn):
-        takes = order.is_open and abs(now - order.at) < LASTS
+        takes = order.is_open and not order.is_over(now)
         if not (takes or order.goes_on(now)):
             continue
         marks = ",".join("?" * len(order.refs))
@@ -245,9 +256,9 @@ def hold(conn: sqlite3.Connection, orders: Iterable[Order], why: str, now: datet
     for each in by_press(orders):
         since = min((order.held for order in each if order.held), default=now)
         if abs(now - since) >= _WAITS:
-            end_orders(conn, each, now, why if why in ("plex", "disk") else "stayed")
+            end_orders(conn, each, now, why)
         else:
-            save_orders(conn, [replace(order, held=since) for order in each])
+            save_orders(conn, [replace(order, held=since, waits=why) for order in each])
 
 
 def open_orders(conn: sqlite3.Connection, now: datetime) -> list[Order]:
@@ -264,8 +275,8 @@ def open_orders(conn: sqlite3.Connection, now: datetime) -> list[Order]:
         ]
         if old:
             forget_orders(conn, old)
-        if any(abs(now - order.at) >= LASTS for order in going):
-            end_orders(conn, going, now, "stayed")
+        if going and all(order.is_over(now) for order in going):
+            end_orders(conn, going, now, "late")
         else:
             found += going
     return found
