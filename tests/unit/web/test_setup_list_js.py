@@ -96,7 +96,8 @@ def test_a_folder_that_waits_for_a_yes_is_shown_on_return_and_named_before_finis
     seen = _out("state")["asks"]
     assert seen["row"] == ["bad", "An empty folder waits for your yes"]
     assert seen["heading"] == ["One thing to fix", "Is the disk of /media/films connected?"]
-    assert seen["next"] == "plex"
+    assert seen["first"] == "plex"  # as the page opens
+    assert seen["next"] not in ("plex", None)  # after a later step
     assert any("/media/films" in line for line in seen["losses"])
 
 

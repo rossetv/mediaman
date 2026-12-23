@@ -12,6 +12,7 @@
  *     nzbget and indexer are null with downloading switched off.
  *   MM.setup.heading(parts, state, first) → [title, lead]; first: {phase, title} of the first title.
  *   MM.setup.next(parts, state) → the part to open next, or null.
+ *   MM.setup.first(parts, state) → the part to open as the page opens: a question still open, else next.
  *   MM.setup.losses(parts, state, job) → what finishing now would really lose, a sentence each.
  */
 (function () {
@@ -206,13 +207,13 @@
 
   setup.next = function (parts, s) {
     return ORDER.filter(function (name) {
-      /* A question still open is where to start. */
-      if (name === 'plex' && (s.asks || []).length) return true;
       if (name !== 'library') return parts.missing.indexOf(name) > -1;
       var lib = parts.library;
       return lib.state !== 'now' && parts.tmdb.ok && (lib.state === 'bad' || (s.library.state === 'ask' && s.library.open));
     })[0] || null;
   };
+
+  setup.first = function (parts, s) { return (s.asks || []).length ? 'plex' : setup.next(parts, s); };
 
   setup.losses = function (parts, s, job) {
     var lines = [], m = parts.missing;

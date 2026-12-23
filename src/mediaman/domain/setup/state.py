@@ -211,7 +211,7 @@ def asks(conn: sqlite3.Connection) -> list[dict[str, Any]]:
         return []
     from mediaman.domain.engine.library import presence, store
 
-    waiting = set(presence.noted_waiting(conn))
+    waiting = set(presence.waiting(conn))
     return [
         {"id": r["id"], "path": r["path"]}
         for r in store.list_root_folders(conn)

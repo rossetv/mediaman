@@ -57,7 +57,9 @@ function state() {
   const askingParts = of(asking, null);
   out.asks = {
     row: [askingParts.plex.state, askingParts.plex.line], heading: MM.setup.heading(askingParts, asking),
-    next: MM.setup.next(askingParts, asking), losses: MM.setup.losses(askingParts, asking, null),
+    first: MM.setup.first(askingParts, asking), losses: MM.setup.losses(askingParts, asking, null),
+    // After a "No", a later step goes on to what is still missing.
+    next: MM.setup.next(of({ ...STATE.tmdb_connected, asks: asking.asks }, null), { ...STATE.tmdb_connected, asks: asking.asks }),
   };
   // A reading that found none of the files is still owed.
   const lost = { ...ready, library: { ...ready.library, state: 'reading', apps: [], came: 0, unfound: 12 } };

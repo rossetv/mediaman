@@ -154,6 +154,20 @@ def test_an_empty_library_folder_is_named_until_someone_says_its_disk_is_connect
     assert _read(conn)["asks"] == []
 
 
+def test_a_library_that_was_used_and_is_now_empty_and_unmarked_is_asked_about_too(
+    conn, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    show = tmp_path / "films" / "Film"
+    show.mkdir(parents=True)
+    _library(conn, "1", "movie", str(tmp_path / "films"))
+    presence.note_seen(conn, mark_root)
+    show.rmdir()
+    (tmp_path / "films" / presence.MARKER).unlink()
+
+    assert [a["path"] for a in _read(conn)["asks"]] == [str(tmp_path / "films")]
+
+
 def test_neither_plex_nor_a_disk_is_asked(conn, monkeypatch):
     _moved(conn)
     _arr_saved(conn, "sonarr")
@@ -163,8 +177,6 @@ def test_neither_plex_nor_a_disk_is_asked(conn, monkeypatch):
 
     monkeypatch.setattr(PlexClient, "__init__", asked)
     monkeypatch.setattr(os.path, "isdir", asked)
-    monkeypatch.setattr(os, "scandir", asked)
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
 
     assert _read(conn, "arr")["plex"]["state"] == "ok"
 

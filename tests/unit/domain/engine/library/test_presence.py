@@ -182,12 +182,24 @@ def test_a_library_the_engine_has_files_in_is_not_marked_as_new_when_it_is_found
 
 def test_an_empty_folder_with_titles_recorded_in_it_waits_for_its_disk_not_a_yes(conn, library):
     insert_media_item(conn, id="t", file_path=f"{library}/Show/s01e01.mkv")
+    presence.note_seen(conn, mark_root)
 
     assert presence.waiting(conn) == []
 
 
+def test_a_question_once_open_stays_though_plex_records_titles_there(conn, library):
+    presence.note_seen(conn, mark_root)
+    insert_media_item(conn, id="t", file_path=f"{library}/Show/s01e01.mkv")
+    presence.note_seen(conn, mark_root)
+
+    assert presence.waiting(conn) == [str(library)]
+    assert not (library / presence.MARKER).exists()
+
+
 @pytest.mark.parametrize("noted", ["before", "by a yes"])
-def test_a_library_that_cannot_be_marked_is_told_of_until_it_can(conn, library, noted):
+def test_a_folder_that_could_not_be_marked_still_waits_for_a_yes(conn, library, monkeypatch, noted):
+    writable = [False]
+    monkeypatch.setattr(presence.os, "access", lambda *_: writable[0])
     if noted == "before":  # what an earlier version noted where its own marking failed
         conn.execute(
             "INSERT INTO engine_meta (key, value) VALUES (?, 'unmarked')",
@@ -197,14 +209,18 @@ def test_a_library_that_cannot_be_marked_is_told_of_until_it_can(conn, library, 
     else:
         assert presence.say_connected(conn, str(library), lambda _: False) is False
         said = presence.SAID_UNMARKED
-    presence.note_seen(conn, lambda _: False)
-    assert (presence.unmarked(conn), presence.away(conn)) == ([str(library)], [str(library)])
+
+    presence.note_seen(conn, mark_root)  # it may be a bare mount point by now
+
+    assert not (library / presence.MARKER).exists()
+    assert (
+        presence.waiting(conn) == presence.away(conn) == presence.unmarked(conn) == [str(library)]
+    )
     assert presence.why_away(conn, str(library)) == said.format(folder=library)
-
-    presence.note_seen(conn, mark_root)
-
-    # Only the earlier version's recovers by itself: a disk may have gone since a yes.
-    assert (library / presence.MARKER).exists() is (noted == "before")
+    writable[0] = True
+    if noted == "before":  # nobody was refused, so only the question is left
+        assert presence.unmarked(conn) == []
+        assert presence.why_away(conn, str(library)) == presence.EMPTY.format(folder=library)
     presence.say_connected(conn, str(library), mark_root)
     assert (presence.unmarked(conn), presence.away(conn)) == ([], [])
 
