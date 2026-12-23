@@ -307,7 +307,8 @@
     if (downloadsOff) return 'Downloads are off, so nothing is evicted.';
     if (!f.configured) return 'Give each library a folder under Libraries & Paths to see what is reclaimable.';
     var short = disks.filter(function (d) { return isShort(data, d, on); });
-    if (!short.length) return 'All disks have room.';
+    // With eviction off a waiting download is not told of, so room is not claimed.
+    if (!short.length) return on ? 'All disks have room.' : 'Eviction is off.';
     var who = short.length === 1 ? short[0].path + ' is' : short.length + ' disks are';
     return who + ' short of room' + (on ? '. See why in Storage.' : ', and eviction is off.');
   }
