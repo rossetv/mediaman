@@ -439,7 +439,7 @@
     var lead = problems(known).filter(function (p) { return p.level !== 'wait'; })[0];
     /* What NZBGet was last heard to fail at may have passed: its words hold their room unseen. */
     if (client && lead && lead.about === 'nzbget' && lead.level === 'stop') {
-      head = '<div class="dlg-hold"><div aria-hidden="true">' + card.head + '</div><div>' +
+      head = '<div class="dlg-hold dlg-hold--head"><div aria-hidden="true">' + card.head + '</div><div>' +
         headHtml(null, 'Checking…', ['Asking NZBGet.']) + '</div></div>';
     }
     var form = card.fix && D.fix(card.fix);

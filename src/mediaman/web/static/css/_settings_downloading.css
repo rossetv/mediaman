@@ -19,6 +19,8 @@
 .setg-pg .dlg-now .fld-sub { font-size: 13px; overflow-wrap: anywhere; }
 /* While NZBGet is asked: the words to come hold their room, unseen, under what is said meanwhile. */
 .dlg-hold { display: grid; margin-top: 7px; }
+/* A whole head held, which stands where a head does. */
+.dlg-hold--head { margin-top: 0; }
 .dlg-now .dlg-hold > p:nth-child(n), .dlg-hold > div { grid-area: 1 / 1; margin: 0; }
 .dlg-hold > [aria-hidden] { visibility: hidden; }
 .dlg-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
