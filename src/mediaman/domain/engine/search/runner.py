@@ -1060,8 +1060,6 @@ class SearchRunner:
             )  # fmt: skip
             if outcome == "grabbed":
                 return outcome
-        if not asked and planner.spent_until(conn, unit, now):
-            return outcome
         job_id = self._queue_retry(unit, now, replacing, asked=asked)
         if asked:
             self._start_now(job_id)

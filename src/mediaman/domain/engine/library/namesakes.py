@@ -132,7 +132,7 @@ AT_ONCE = 5
 TRIES = 3
 #: How long a file nobody offers the right copy for is left before it is looked for again.
 REST = timedelta(days=7)
-#: The most searches of a season in a day that nobody asked for (``planner.spent_until``).
+#: The most searches of a season in a day for a file whose turn has come: later ones wait.
 SEARCHES_A_DAY = 3
 #: The key in engine_meta of the episodes of a show whose files were, or are, replaced as wrong.
 _REPLACED = "replaced_files:"
@@ -1133,7 +1133,6 @@ def _give_turns(
     conn: sqlite3.Connection, series_id: int, files: dict[int, list[sqlite3.Row]], now: str
 ) -> int:
     # Imported here: it leads back to this module.
-    from mediaman.domain.engine.decide.planner import spent_until
     from mediaman.domain.engine.decide.search_state import enqueue
 
     going: list[int] = []
@@ -1195,10 +1194,16 @@ def _give_turns(
             if not _last_try(conn, files[file], its.since)[0]
             and not _was_searched(conn, series_id, row["season"], files[file], its.since)
         }
+    day = (datetime.fromisoformat(now) - timedelta(days=1)).isoformat()
     for season in sorted(idle):
-        unit = Unit("tv", series_id, season)
-        if spent_until(conn, unit, datetime.fromisoformat(now)) is None:
-            enqueue(conn, unit, "backlog", now)
+        [(lately,)] = conn.execute(
+            "SELECT COUNT(*) FROM engine_search_jobs WHERE kind = 'tv' AND title_id = ?"
+            " AND season_number = ? AND started_at > ?",
+            (series_id, season, day),
+        ).fetchall()
+        if lately >= SEARCHES_A_DAY:
+            continue
+        enqueue(conn, Unit("tv", series_id, season), "backlog", now)
     if going:
         logger.info("files of show %s are replaced as they are wrong: %d", series_id, len(going))
     return len(going)
