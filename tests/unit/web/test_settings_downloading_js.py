@@ -96,6 +96,11 @@ def test_what_needs_no_answer_from_nzbget_is_drawn_while_it_is_still_asked(seen)
     indexer, client, library = got["rows"]
     assert "Example Indexer" in indexer and "Working" not in client
     assert "Checking" in client and "/media/films" in library
+    # the buttons to come are in their places, and take no press yet
+    assert "Asking NZBGet." in got["card"]
+    assert got["held"] == [["Try a real download", "true"], ["Check now", "true"]]
+    # what is known to stand in the way is told, and a client switched off is not asked
+    assert got["off"]["title"] != "Checking…" and "Asking" not in got["off"]["card"]
     # no mark of the way is ticked before anything has answered
     assert got["marks"] == [True, True, True]
 

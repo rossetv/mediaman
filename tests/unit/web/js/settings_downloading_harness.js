@@ -179,9 +179,14 @@ const scenarios = {
   // What needs no outside call is drawn while NZBGet is still being asked.
   async knownFirst() {
     const known = body([], { checking: true, libraries: [{ kind: 'movie', folder: '/media/films', more: 0, state: 'unknown' }] });
-    const p = await page(body([]), (method, url) => (url === '/api/engine/downloading' ? 'never' : url.endsWith('?known=true') ? known : undefined));
+    const asked = (what) => page(body([]), (method, url) => (url === '/api/engine/downloading' ? 'never' : url.endsWith('?known=true') ? what : undefined));
+    const p = await asked(known);
     const marks = Array.from(p.all('.dlg-mk > i')).map((i) => i.hasAttribute('hidden'));
-    return { groups: p.texts('.yo-group__head'), title: p.texts('.dlg-now__t')[0], rows: p.texts('.dlg-row'), marks };
+    const held = Array.from(p.all('[data-act]')).map((b) => [b.textContent, b.getAttribute('aria-disabled')]);
+    const off = await asked(Object.assign({}, known, { state: 'setup', nzbget: Object.assign({}, known.nzbget, { enabled: false }),
+      problems: [problem('nzbget_off', { level: 'setup' })] }));
+    return { groups: p.texts('.yo-group__head'), title: p.texts('.dlg-now__t')[0], rows: p.texts('.dlg-row'), marks,
+      card: p.$('.dlg-now').textContent, held, off: { title: off.texts('.dlg-now__t')[0], card: off.$('.dlg-now').textContent } };
   },
 
   // What each place of the first view draws in which colour: the card's lead, the marks and the rows.

@@ -135,20 +135,21 @@
       (error ? '<p class="fld-sub is-err" role="alert">' + esc(error) + '</p>' : '');
   }
 
-  function actHtml(act) {
+  /* *held*: nothing answers a press yet. */
+  function actHtml(act, held) {
     var verb = act[0].split(':')[0];
     var cls = 'btn btn--' + act[2];
     if (verb === 'go') {
       return '<button type="button" class="' + cls + '" data-you-go="' + esc(act[0].slice(3)) + '">' + esc(act[1]) + '</button>';
     }
     if (verb === 'visit') {
-      var url = D.data.nzbget && D.data.nzbget.url;
+      var url = ((D.data || D.known).nzbget || {}).url;
       return /^https?:\/\//i.test(url || '') ? '<a class="' + cls + '" href="' + esc(url) +
         '" target="_blank" rel="noopener noreferrer">' + esc(act[1]) + '</a>' : '';
     }
     var mine = busy && busy.label && busy.act === act[0];
     return '<button type="button" class="' + cls + '" data-act="' + esc(act[0]) + '"' +
-      (busy ? ' aria-disabled="true"' : '') + '>' +
+      (busy || held ? ' aria-disabled="true"' : '') + '>' +
       (mine ? '<span class="btn-spinner" aria-hidden="true"></span>' + busy.label : esc(act[1])) + '</button>';
   }
 
@@ -190,9 +191,11 @@
       text.push((heard ? 'Everything answers. ' : '') + 'One real download proves the whole way works.');
     }
     if (failed) text.push('The last real download, on ' + W.dayOf(last.at) + ', didn’t work.');
+    text = text.filter(Boolean).join(' ');
     return {
       key: 'ready',
-      head: headHtml(null, 'Ready to download', [text.filter(Boolean).join(' ')]),
+      text: text,
+      head: headHtml(null, 'Ready to download', [text]),
       acts: [['test', 'Try a real download', proven ? 'secondary' : 'primary'], ['check:all', 'Check now', 'ghost']]
     };
   }
@@ -277,6 +280,16 @@
     return card;
   }
 
+  function cardHtml(fade, route, head, fix, acts, rows) {
+    return '<div class="dlg-now__in' + (fade ? ' fade-in' : '') + '"><div class="dlg-now__top">' + route +
+      '<div class="dlg-now__txt"><div data-head>' + head + '</div><div data-fix>' + fix + '</div></div></div>' +
+      '<div data-more></div><div data-acts>' + acts + '</div><div data-rows>' + rows + '</div></div>';
+  }
+
+  function actsHtml(acts, held) {
+    return acts && acts.length ? '<div class="dlg-acts">' + acts.map(function (act) { return actHtml(act, held); }).join('') + '</div>' : '';
+  }
+
   function paintCard(card, take) {
     var now = part('now');
     var was = now.offsetHeight;
@@ -285,15 +298,13 @@
     var fresh = before !== card.key;
     if (fresh) {
       now.setAttribute('data-key', card.key);
-      now.innerHTML = '<div class="dlg-now__in' + (before ? ' fade-in' : '') + '"><div class="dlg-now__top">' +
-        routeHtml() + '<div class="dlg-now__txt"><div data-head></div><div data-fix></div></div></div>' +
-        '<div data-more></div><div data-acts></div><div data-rows></div></div>';
+      now.innerHTML = cardHtml(!!before, routeHtml(), '', '', '', '');
       if (card.fix) part('fix').appendChild(D.fix(card.fix));
     }
     set(part('head'), card.head);
     setMarks(now.querySelector('.dlg-route'), card.marks || marks(D.data));
     if (card.more) card.more(part('more'), fresh);
-    set(part('acts'), card.acts && card.acts.length ? '<div class="dlg-acts">' + card.acts.map(actHtml).join('') + '</div>' : '');
+    set(part('acts'), actsHtml(card.acts));
     set(part('rows'), card.rows || '');
     if (before) grow(now, was);
     var title = now.querySelector('.dlg-now__t');
@@ -402,13 +413,26 @@
     return block(v, '<div class="dlg-now" data-now></div><div data-groups></div><p class="sr-only" role="status" data-say></p>');
   }
 
-  /* Until the first read: the card alone, or, once what is set up is known, the card saying it
-     is checking over the groups. Groups drawn by guess would jump as the answer came. */
+  /* The card that is to follow, drawn from what is known, so that nothing under it moves as the
+     answer comes. What stands in the way is told as it is. Where nothing does, the ready card
+     is laid out unseen under "Checking…": NZBGet has yet to answer for it. */
+  function knownCard(known) {
+    var client = known.nzbget && known.nzbget.enabled ? known.nzbget : null;
+    // As it will read once NZBGet has answered.
+    var card = cardOf(client ? Object.assign({}, known, {
+      nzbget: Object.assign({}, client, { answered_at: client.answered_at || known.now })
+    }) : known);
+    var head = card.key !== 'ready' ? card.head : headHtml(null, 'Checking…', []) +
+      '<div class="dlg-hold"><p aria-hidden="true">' + esc(card.text) + '</p>' + (client ? '<p>Asking NZBGet.</p>' : '') + '</div>';
+    return cardHtml(false, routeHtml('wait'), head, card.fix ? D.fix(card.fix).outerHTML : '',
+      actsHtml(card.acts, true), card.rows || '');
+  }
+
+  /* Until the first read: the card alone, or, once what is set up is known, the card over the
+     groups. Groups drawn by guess would jump as the answer came. */
   function waiting(v) {
     if (D.known) {
-      var head = headHtml(null, 'Checking…', [D.known.nzbget ? 'Asking NZBGet.' : '']);
-      return block(v, '<div class="dlg-now" aria-busy="true"><div class="dlg-now__in"><div class="dlg-now__top">' +
-        routeHtml('wait') + '<div class="dlg-now__txt"><div data-head>' + head + '</div></div></div></div></div>' +
+      return block(v, '<div class="dlg-now" aria-busy="true">' + knownCard(D.known) + '</div>' +
         '<div data-groups>' + groupsHtml(D.known) + '</div>');
     }
     var mark = '<span class="skel dlg-mk"></span>';
