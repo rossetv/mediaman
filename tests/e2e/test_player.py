@@ -452,8 +452,20 @@ def test_back_pressed_twice_closes_what_is_over_the_film_and_then_leaves_it(
 def test_the_back_arrow_leaves_the_player_at_one_press_with_a_menu_open(browser, mediaman, width):
     context, page = _open_player_from_home(browser, mediaman, width)
     try:
+        player = page.url
+        films_page = page.locator("a.player-back").evaluate("a => a.href")
+        page.goto(films_page)
+        # Led there by the film's page, the arrow steps back through the history.
+        page.evaluate("url => window.location.assign(url)", player)
+        page.locator("[data-av-btn]:visible").first.wait_for()
+
         _open_over(page, "quality")
         page.locator("a.player-back").click()
+        page.wait_for_url(films_page)
+        # One player's entry was left behind, not two: Back from here is the player before it.
+        page.go_back()
+        page.wait_for_url(player)
+        page.go_back()
         page.wait_for_url(f"{mediaman.url}/")
     finally:
         context.close()
