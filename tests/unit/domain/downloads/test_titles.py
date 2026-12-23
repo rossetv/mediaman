@@ -4,6 +4,7 @@ one read of it costs."""
 from __future__ import annotations
 
 import json
+import sys
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 
@@ -41,8 +42,9 @@ AIRED = date(2024, 1, 1)
 
 @pytest.fixture
 def fake(monkeypatch):
-    # Read as each test starts: what lands counts as just landed only for some minutes.
-    engine = FakeEngine(now=datetime.now(UTC) - timedelta(minutes=5))
+    # What landed counts as just landed for some minutes only, and a long run is longer.
+    monkeypatch.setattr(sys.modules[__name__], "NOW", datetime.now(UTC).replace(microsecond=0))
+    engine = FakeEngine(now=NOW - timedelta(minutes=5))
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
     monkeypatch.setattr(current, "_published", [engine])
     clear_library_index()

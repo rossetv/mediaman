@@ -5,6 +5,7 @@ that are not there, and the search for one by its name."""
 from __future__ import annotations
 
 import json
+import sys
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -100,6 +101,8 @@ VIEWER = {
 
 @pytest.fixture
 def fake(monkeypatch):
+    # What landed counts as just landed for some minutes only, and a long run is longer.
+    monkeypatch.setattr(sys.modules[__name__], "NOW", datetime.now(UTC).replace(microsecond=0))
     engine = FakeEngine(now=NOW - timedelta(minutes=5))
     engine.know_movie(FILM.tmdb_id, "Quarry", year=2024)
     engine.know_show(
