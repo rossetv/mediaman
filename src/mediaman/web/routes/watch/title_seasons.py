@@ -52,6 +52,13 @@ def missing_seasons(
     ]
 
 
+def seasons_shown(title: Mapping[str, Any], now: Mapping[str, Any]) -> int | None:
+    """How many seasons the page of *title* lists beside its specials, with those only *now*
+    knows; what was said of it where it lists none."""
+    listed = (*title["seasons"], *title["more_seasons"], *now["seasons"])
+    return len({s["number"] for s in listed if s["number"]}) or title["season_count"]
+
+
 def season_standings(
     conn: sqlite3.Connection,
     view: catalog.DownloadView,

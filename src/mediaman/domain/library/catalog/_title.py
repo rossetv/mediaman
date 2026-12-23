@@ -96,7 +96,8 @@ def tmdb_fields(details: Mapping[str, Any], kind: str) -> dict[str, Any]:
         "release_date": released if year else None,
         "year_end": year_end if year_end != year else None,
         "runtime_min": _runtime(details, kind),
-        "season_count": (count if isinstance(count, int) else len(seasons))
+        # TMDB's own count may leave out some of those it lists.
+        "season_count": (len(seasons) or (count if isinstance(count, int) else 0))
         if kind == "tv"
         else None,
         "genres": [

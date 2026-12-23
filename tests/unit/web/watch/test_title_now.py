@@ -600,6 +600,31 @@ def test_no_season_is_said_to_come_of_a_show_that_has_ended(client, fake, conn, 
     assert _now(client, "tmdb-tv-601")["follows"] is False
 
 
+def test_a_show_is_headed_with_as_many_seasons_as_its_page_lists(client, fake, conn):
+    insert_media_item(
+        conn, id="501", plex_rating_key="501", title="Season 1", show_title="Harbour Lights",
+        media_type="tv_season", season_number=1, show_rating_key="500",
+    )  # fmt: skip
+    conn.execute("UPDATE media_items SET tmdb_id = 601 WHERE id = '501'")
+    fake.add_title(SHOW, frozenset({1}))
+    _engine_rows(conn)
+    # An evicted season has no file and is listed all the same.
+    conn.executemany(
+        "INSERT INTO engine_seasons (series_id, season_number, evicted_at) VALUES (7, ?, ?)",
+        [(0, None), (1, None), (2, NOW.isoformat()), (3, None), (4, None), (5, None)],
+    )
+    conn.commit()
+
+    told = client("mia").get("/api/watch/title/show-500").json()
+    preview = client("mia").get("/api/watch/preview/show-500").json()
+    listed = {s["number"] for s in told["seasons"] + told["more_seasons"] + told["now"]["seasons"]}
+    [show] = pages.lib.library_shows(conn, ["1"])
+
+    assert listed - {0} == {1, 2, 3, 4, 5}
+    assert (told["season_count"], preview["season_count"]) == (5, 5)
+    assert pages.show_subtitle(show) == "TV · 5 seasons"
+
+
 def test_an_admin_alone_is_told_when_it_was_looked_for_and_why_nothing_was_taken(
     client, fake, conn
 ):

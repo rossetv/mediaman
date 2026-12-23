@@ -385,8 +385,8 @@ def movie_card(
 
 def show_subtitle(show: lib.LibraryShow, seen: lib.ShowSeen | None = None) -> str:
     parts = ["Anime" if show.anime else "TV"]
-    if show.season_count:
-        parts.append("1 season" if show.season_count == 1 else f"{show.season_count} seasons")
+    if show.seasons_known:
+        parts.append("1 season" if show.seasons_known == 1 else f"{show.seasons_known} seasons")
     if seen is not None and seen.left:
         parts.append(f"{seen.left} left")
     return " · ".join(parts)

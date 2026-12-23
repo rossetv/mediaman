@@ -556,7 +556,7 @@ def _evicted_cards(
             ref = None
         kind = _KINDS.get(g["kind"], "TV" if show else "Movie")
         if show:
-            count = held.season_count if held is not None else len(g["seasons"])
+            count = held.seasons_known if held is not None else len(g["seasons"])
             subtitle = f"{kind} · {count} season{'' if count == 1 else 's'}" if count else kind
         else:
             year = years.get(g["media_key"])
