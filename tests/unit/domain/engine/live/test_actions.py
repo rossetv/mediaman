@@ -28,7 +28,7 @@ from mediaman.domain.engine.decide.types import Reason, Unit
 from mediaman.domain.engine.failures import NO_VIDEO
 from mediaman.domain.engine.importing.run import DISK_AWAY, NOT_AT
 from mediaman.domain.engine.indexers.newznab import NewznabItem
-from mediaman.domain.engine.library import store, wanted
+from mediaman.domain.engine.library import presence, store, wanted
 from mediaman.domain.engine.live import actions, reads
 from mediaman.domain.engine.metadata.tmdb import TmdbError, TmdbNotFoundError
 from mediaman.domain.engine.metadata.types import MovieInfo, SeriesInfo
@@ -1052,7 +1052,7 @@ def test_no_search_fetches_another_copy_after_a_stop_until_a_person_asks_again(
     assert _swept(conn) and not _better_copy(conn)
 
     _stop_copy(conn, film)
-    assert not _swept(conn) and _better_copy(conn) == {Reason.NOT_AN_UPGRADE}
+    assert not _swept(conn) and _better_copy(conn) == {Reason.COPY_STOPPED}
 
     if by == "a new ask":
         _add(conn, FILM, press=press)
@@ -1173,7 +1173,7 @@ def test_no_better_copy_is_looked_for_of_a_file_a_person_keeps(conn, film):
     _upgradable(conn, film)
     conn.execute("UPDATE engine_movie_files SET other_show_state = 'kept'")
     conn.commit()
-    assert not _swept(conn) and _better_copy(conn) == {Reason.NOT_AN_UPGRADE}
+    assert not _swept(conn) and _better_copy(conn) == {Reason.FILE_KEPT}
 
 
 @pytest.mark.parametrize("copies", [True, False], ids=["an admin", "a viewer"])
@@ -1254,7 +1254,7 @@ def test_stopping_to_follow_a_show_leaves_new_seasons_unwanted_and_the_rest_as_i
     assert _seasons(conn, SHOW) == before | {3: (False, False)}
 
 
-def test_a_press_on_a_download_held_for_an_empty_folder_says_to_answer_for_its_disk(
+def test_a_press_on_a_download_held_for_a_folder_that_takes_no_writing_says_so(
     conn, film, tmp_path
 ):
     folder = tmp_path / "films"
@@ -1264,8 +1264,9 @@ def test_a_press_on_a_download_held_for_an_empty_folder_says_to_answer_for_its_d
     conn.commit()
     why = f"the root folder {folder} is not mounted"
     _held(conn, film, why)
+    presence.choose(conn, lambda _: False, [str(folder)])
 
-    with pytest.raises(EngineUnavailable, match="folder is empty. Say whether its disk is"):
+    with pytest.raises(EngineUnavailable, match="can’t write to the films folder"):
         actions.retry(
             conn, "on", "t1", now=NOW, client=None, mapper=MAPPER,
             next_release=lambda *a: None, disk_missing=lambda _ref: why,

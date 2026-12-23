@@ -566,7 +566,8 @@
 /* The toast of one of this person's own that is ready: its poster, the title, when they asked for
    it, Play, and a way to close it. */
 .ui-toast.ui-toast--ready { gap: 12px; padding: 10px 8px 10px 10px; border-left: 1px solid var(--g-edge); background-image: none; }
-.ui-toast__poster { flex: none; width: 32px; height: 48px; border-radius: 5px; object-fit: cover; background: var(--s3); }
+.ui-toast__poster { flex: none; width: 32px; height: 48px; overflow: hidden; border-radius: 5px; background: var(--s3); }
+.ui-toast__poster img { width: 100%; height: 100%; object-fit: cover; }
 .ui-toast--ready .ui-toast__msg { font-weight: 600; line-height: 1.35; }
 .ui-toast__sub { display: block; margin-top: 2px; font-size: calc(13rem / 17); font-weight: 400; color: var(--t2); }
 /* Play as the chip's: a white pill, drawn inside a target as tall as the toast's other button. */

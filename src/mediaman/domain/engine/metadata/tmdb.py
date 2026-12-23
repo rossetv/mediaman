@@ -14,13 +14,20 @@ a caller names.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Mapping
+import logging
+import re
+import unicodedata
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
+from functools import partial
 from typing import Any
 
 import requests
 
+from mediaman.domain.engine.decide.specs import year_fits
+from mediaman.domain.engine.decide.whose import as_posted, film_name_of, name_of
+from mediaman.domain.engine.library.store import normalise_alias
 from mediaman.domain.engine.metadata.types import (
     AltTitle,
     EpisodeInfo,
@@ -34,8 +41,12 @@ from mediaman.platform.http.client import SafeHTTPRateLimited, no_answer
 
 _BASE = "https://api.themoviedb.org/3"
 _SOURCE = "tmdb"
+logger = logging.getLogger(__name__)
+
 #: The types of series whose episodes are posted by the day they aired.
 _BY_DATE = ("Talk Show", "News")
+#: The marks a post of a show from each of these countries may carry after its name.
+_MARKS = {"US": ("US",), "GB": ("UK",), "AU": ("AU", "Australia"), "NZ": ("NZ",), "CA": ("CA",)}
 #: Most appended requests TMDB accepts on one call.
 _APPEND_LIMIT = 20
 #: A series with hundreds of episodes answers a season batch with several MiB.
@@ -169,6 +180,39 @@ def _alt_titles(entries: Iterable[Mapping[str, Any]]) -> tuple[AltTitle, ...]:
     return tuple(found)
 
 
+def _original(title: object, original: object) -> tuple[AltTitle, ...]:
+    """The original title as another name, where it is in Latin letters and is not *title*."""
+    name = _text(original)
+    if name is None or normalise_alias(name) in ("", normalise_alias(_text(title) or "")):
+        return ()
+    latin = all(not c.isalpha() or unicodedata.name(c, "").startswith("LATIN") for c in name)
+    return (AltTitle(name, "original"),) if latin else ()
+
+
+def _written(language: object, *names: object) -> Iterator[AltTitle]:
+    """Each of *names* as posts write it, where that is spelled otherwise."""
+    for name in filter(None, map(_text, names)):
+        spelt = as_posted(name, _text(language))
+        if spelt != unicodedata.normalize("NFC", name):
+            yield AltTitle(spelt, _SOURCE)
+
+
+def _marked(title: object, origins: object) -> tuple[AltTitle, ...]:
+    """The show's title with its country's mark, so that a post so marked is known as the show's."""
+    name = _text(title)
+    if name is None or not isinstance(origins, list):
+        return ()
+    last = re.findall(r"\w+", name)[-1:]
+    # In brackets, so that the namesake lookup takes it for the title and asks TMDB nothing by it.
+    return tuple(
+        AltTitle(f"{name} ({mark})", "country")
+        for country, marks in _MARKS.items()
+        if country in origins
+        for mark in marks
+        if last != [mark]
+    )
+
+
 def _dates(entries: Iterable[Mapping[str, Any]], types: frozenset[int]) -> Iterator[datetime]:
     """The release dates of *entries* of *types* that can be read."""
     for entry in entries:
@@ -264,6 +308,19 @@ class TmdbMetadataClient:
         seasons = self._seasons(tmdb_id, _season_numbers(show))
         ids = show.get("external_ids")
         ids = ids if isinstance(ids, Mapping) else {}
+        original = self._unshared(
+            _original(show.get("name"), show.get("original_name")),
+            tmdb_id,
+            self.named,
+            name_of,
+        )
+        written = tuple(
+            spelt
+            for one in _written(
+                show.get("original_language"), show.get("name"), *(a.title for a in original)
+            )
+            for spelt in self._unshared((one,), tmdb_id, self.named, name_of)
+        )
         try:
             return SeriesInfo(
                 tmdb_id=tmdb_id,
@@ -275,7 +332,10 @@ class TmdbMetadataClient:
                 status=_text(show.get("status")),
                 runtime_minutes=_series_runtime(show, seasons),
                 seasons=seasons,
-                alt_titles=_alt_titles(dicts_in(show.get("alternative_titles"), "results")),
+                alt_titles=written
+                + _alt_titles(dicts_in(show.get("alternative_titles"), "results"))
+                + original
+                + _marked(show.get("name"), show.get("origin_country")),
                 by_date=show.get("type") in _BY_DATE,
                 anime=_is_anime(show),
                 whole=_is_whole(show, seasons),
@@ -335,6 +395,33 @@ class TmdbMetadataClient:
             if (tmdb_id := _positive(r.get("id"))) is not None
         )
 
+    def _unshared(
+        self,
+        original: tuple[AltTitle, ...],
+        tmdb_id: int,
+        search: Callable[[str], Iterable[NamedTitle]],
+        fold: Callable[[str], str],
+        same_time: Callable[[int], bool] = lambda _year: True,
+    ) -> tuple[AltTitle, ...]:
+        """*original*, unless *search* finds another title of exactly that name, of a year a
+        post of this one may carry. Left out too where the search fails: it cannot be told."""
+        if not original:
+            return ()
+        name = fold(original[0].title)
+        try:
+            others = search(original[0].title)
+        except TmdbError as exc:
+            logger.warning("the titles named as %d could not be read: %s", tmdb_id, exc)
+            return ()
+        shared = any(
+            o.tmdb_id != tmdb_id
+            and o.year is not None
+            and same_time(o.year)
+            and name in map(fold, o.names)
+            for o in others
+        )
+        return () if shared else original
+
     def some_seasons(self, tmdb_id: int, seasons: Iterable[int]) -> SeriesInfo:
         """The series with those of *seasons* it has, up to what one call gives, its ids and no
         other names: one call."""
@@ -380,19 +467,42 @@ class TmdbMetadataClient:
             for country in dicts_in(payload.get("release_dates"), "results")
             for release in dicts_in(country, "release_dates")
         ]
+        year = year_of(payload.get("release_date"))
+        release_years = tuple(sorted({d.year for d in _dates(releases, _YEAR_TYPES)}))
+        unshared = partial(
+            self._unshared,
+            tmdb_id=tmdb_id,
+            search=lambda name: self.named_films(name, year) if year else (),
+            fold=film_name_of,
+            same_time=lambda other: year_fits(
+                other, year or other, frozenset(release_years), frozenset()
+            ),
+        )
+        original = unshared(_original(payload.get("title"), payload.get("original_title")))
+        written = tuple(
+            spelt
+            for one in _written(
+                payload.get("original_language"),
+                payload.get("title"),
+                *(a.title for a in original),
+            )
+            for spelt in unshared((one,))
+        )
         try:
             return MovieInfo(
                 tmdb_id=tmdb_id,
                 title=_text(payload.get("title")) or "",
                 imdb_id=_text(payload.get("imdb_id")),
-                year=year_of(payload.get("release_date")),
+                year=year,
                 original_language=_text(payload.get("original_language")),
                 cinema_date=_release_date(releases, _CINEMA_TYPES),
                 digital_date=_release_date(releases, _DIGITAL_TYPES),
                 physical_date=_release_date(releases, _PHYSICAL_TYPES),
-                release_years=tuple(sorted({d.year for d in _dates(releases, _YEAR_TYPES)})),
+                release_years=release_years,
                 runtime_minutes=_positive(payload.get("runtime")),
-                alt_titles=_alt_titles(dicts_in(payload.get("alternative_titles"), "titles")),
+                alt_titles=written
+                + _alt_titles(dicts_in(payload.get("alternative_titles"), "titles"))
+                + original,
             )
         except (ValueError, TypeError) as exc:
             raise TmdbResponseError(f"TMDB's movie {tmdb_id} was unusable: {exc}") from None

@@ -320,7 +320,7 @@ def test_an_eviction_the_context_has_not_seen_still_refuses(world, kind):
 
 
 _EXISTING = Refusal(RejectionKind.EXISTING_FILE, "no better", Reason.NOT_AN_UPGRADE)
-_PROFILE = Refusal(RejectionKind.PROFILE, "wrong quality", Reason.PROFILE)
+_PROFILE = Refusal(RejectionKind.PROFILE, "wrong quality", Reason.PICTURE)
 
 
 @pytest.mark.parametrize(
@@ -377,6 +377,19 @@ def test_a_twin_on_another_indexer_is_fetched_when_the_first_is_gone(world):
     world.grabber().grab(Verdict(release), ctx, origin="press")
     assert len(world.client.adds) == 1
     assert (world.status.get(alpha).grab_count, world.status.get(beta).grab_count) == (0, 1)
+
+
+def test_two_episodes_of_one_batch_are_fetched_from_two_indexers_on_one_level(world):
+    ctx = world.tv()
+    grabber = world.grabber()
+    served = []
+    for number in (1, 2):
+        name = f"Example.Show.S01E0{number}.1080p.WEB-DL-GRP"
+        twin = world.release(ctx, name=name, on=1)
+        post = replace(world.release(ctx, name=name), fallbacks=(twin,))
+        ref = grabber.grab(Verdict(post), ctx, origin="press")
+        served.append(world.grab_row(ref)["indexer_id"])
+    assert served == world.indexer_ids
 
 
 def test_an_indexer_over_its_daily_grab_limit_is_passed_over_for_a_twin(world):
@@ -1263,12 +1276,12 @@ def test_a_release_a_person_picked_is_asked_for_however_many_of_the_title_are_go
     assert len(source.links) == 6 and len(world.client.adds) == 1
 
 
-def test_nothing_is_taken_for_an_empty_folder_and_the_refusal_says_it_waits_for_a_yes(
+def test_nothing_is_taken_for_a_folder_that_takes_no_writing_and_the_refusal_says_so(
     world, library
 ):
     world.conn.execute("DELETE FROM media_items")
     world.conn.commit()
-    presence.note_seen(world.conn, lambda _: True)
+    presence.choose(world.conn, lambda _: False, [str(library)])
     ctx = world.tv()
 
     with pytest.raises(LibraryAsks) as refused:

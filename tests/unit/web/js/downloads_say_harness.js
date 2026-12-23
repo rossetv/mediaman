@@ -71,6 +71,12 @@ const scenarios = {
     };
   },
   // node's own copy of acorn reads it as ES5.
+  // Sizes under a gigabyte, of a film coming in and of room wanted.
+  small: () => {
+    const film = (done, total) => D.facts({ ...find('admin', 'movie-512'), size: { done, total } });
+    const mb = 1048576;
+    return [film(100 * mb, 400 * mb), film(500 * mb, 4096 * mb), film(1536 * mb, 4096 * mb), D.gb(1023.9 * mb)];
+  },
   es5: () => {
     const acorn = require('internal/deps/acorn/acorn/dist/acorn');
     try { acorn.parse(SOURCE, { ecmaVersion: 5 }); return 'ES5'; } catch (e) { return e.message; }

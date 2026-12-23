@@ -21,7 +21,7 @@ from tests.helpers.factories import insert_settings
 from tests.helpers.templates import with_app_globals
 
 _TEMPLATES = with_app_globals(Jinja2Templates(directory=str(_TEMPLATE_DIR)))
-_TEMPLATES.env.globals["static_v"] = "v1"
+_TEMPLATES.env.globals["asset_v"] = lambda path: "v1"
 _ENGINE = ("downloading", "files")
 # The addresses of the sections the two replaced.
 _OLD = ("indexers", "clients", "engine", "profiles", "media")
@@ -249,6 +249,25 @@ def test_an_engine_section_s_address_is_there_only_while_the_engine_is_awake(
 
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
     assert admin.get(f"/settings/{sec}").status_code == 200
+
+
+def test_every_view_of_downloading_s_scripts_has_an_address(admin, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    scripts = (_TEMPLATE_DIR.parent / "static/js/settings/downloading").glob("*.js")
+    views = {
+        name for js in scripts for name in re.findall(r"D\.register\('([a-z]+)'", js.read_text())
+    }
+    # A library's address names its kind; an indexer's has its number, which stays a query.
+    paths = {
+        "home": [""],
+        "indexer": ["/indexer-new"],
+        "library": [f"/library-{kind}" for kind in ("movie", "tv", "anime")],
+    }
+
+    assert "order" in views
+    for name in views:
+        for path in paths.get(name, [f"/{name}"]):
+            assert admin.get(f"/settings/downloading{path}").status_code == 200, path
 
 
 def test_each_view_without_a_number_has_a_path_and_no_other_address_does(admin, monkeypatch):

@@ -285,7 +285,7 @@ class TestWithoutTheSiteAddress:
 
         assert free.status_code == taken.status_code == 409
         assert free.json() == taken.json()
-        assert "site address" in free.json()["message"]
+        assert "web address" in free.json()["message"]
         assert get_user_email(conn, "amy") == "amy@example.com"
         assert get_user_email(conn, "cat") == "cat@example.com"
         assert mailer.sent == []

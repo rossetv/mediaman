@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from urllib.parse import unquote
 
+from mediaman.domain.engine.api import CHOICE_TAG
 from mediaman.shared.format import title_from_audit_detail
 
 #: What stands where a credential or an address was.
@@ -102,7 +103,12 @@ def shown_detail(action: str, detail: str | None) -> str | None:
     """An event's stored text as History shows it."""
     if detail and action in ("delete_replaced", "downloaded"):
         detail = _TMDB_ID_RE.sub("", _REPLACED_IDS_RE.sub("", detail))
-    return nameless(detail) if detail else detail
+    elif detail and action == "copy_chosen":
+        detail = CHOICE_TAG.sub("", detail)
+    if detail:
+        # Older rows hold these words.
+        detail = nameless(detail.replace("Kept for forever", "Kept forever", 1))
+    return detail
 
 
 def event_title(action: str, media_item_id: str, detail: str | None) -> str:

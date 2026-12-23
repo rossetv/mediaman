@@ -285,14 +285,17 @@ def test_an_anime_is_never_asked_for_by_date(conn):
     assert not any(_asked_days(conn, _aired_every(conn, 1, series_type="anime")))
 
 
-def test_a_weekly_show_is_asked_for_by_date_once_a_post_named_by_date_was_taken(conn):
+@pytest.mark.parametrize(
+    "day", ["2025.08.20", "20th.August.2025"], ids=["in numbers", "with the month's name"]
+)
+def test_a_weekly_show_is_asked_for_by_date_once_a_post_named_by_date_was_taken(conn, day):
     sid = _aired_every(conn, 7)
     [first, second, *_] = store.list_episodes(conn, sid)
     numbered = "Made.Up.Tonight.S01E01.2025.08.13.1080p.WEB-GRP"
     store.add_episode_file(conn, first["id"], "one.mkv", ISO, release_title=numbered)
     assert not any(_asked_days(conn, sid))
 
-    dated = "Made.Up.Tonight.2025.08.20.1080p.WEB-GRP"
+    dated = f"Made.Up.Tonight.{day}.1080p.WEB-GRP"
     store.add_episode_file(conn, second["id"], "two.mkv", ISO, release_title=dated)
     assert all(_asked_days(conn, sid))
     assert not load_context(conn, Unit("tv", sid, 1), NOW).daily
@@ -392,3 +395,19 @@ def test_a_name_is_shared_with_a_title_that_only_adds_its_year_or_country(
 
     assert ctx.known_as == (() if shared else ("Former Title",))
     assert set(ctx.shared) == ({"Former Title"} if shared else set())
+
+
+def test_the_original_name_is_asked_by_after_the_folders_and_a_country_mark_never(conn):
+    root = store.add_root_folder(conn, "tv", "/library", ISO)
+    title = store.add_series(
+        conn, tmdb_id=801, title="Example Title", now=ISO, year=2019, root_folder_id=root,
+        path="Example Title (UK)", profile_id=_profile(conn),
+    )  # fmt: skip
+    for alias, source in (
+        ("Titre Exemple", "original"),
+        ("Example Title (UK)", "country"),
+        ("Foreign", "tmdb"),
+    ):
+        store.add_alias(conn, "series", title, alias, source)
+
+    assert load_context(conn, Unit("tv", title), NOW).known_as == ("Titre Exemple",)

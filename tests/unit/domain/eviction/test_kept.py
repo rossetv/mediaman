@@ -181,6 +181,28 @@ def test_with_no_live_keep_no_title_is_asked(conn, monkeypatch):
     assert kept_under_another_key(conn, ["one", "two"]) == set()
 
 
+def test_a_scan_in_the_middle_of_the_reading_hides_no_copy(conn):
+    _title(conn, "kept", tmdb_id=1)
+    _title(conn, "copy", tmdb_id=1)
+    _keep(conn, "kept")
+    conn.commit()
+    scan = sqlite3.connect(conn.execute("PRAGMA database_list").fetchone()[2])
+
+    def between(statement):
+        if statement.endswith("FROM media_items"):
+            with scan:
+                scan.execute("UPDATE media_items SET tmdb_id = 2")
+
+    conn.set_trace_callback(between)
+    try:
+        reached = kept_module.a_keep_could_reach(conn)
+    finally:
+        conn.set_trace_callback(None)
+        scan.close()
+
+    assert reached == {"kept", "copy"}
+
+
 class _CountedRow(sqlite3.Row):
     reads = 0
 

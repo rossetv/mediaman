@@ -328,3 +328,20 @@ def test_the_page_holds_facts_alone(app_factory, authed_client, conn):
 
     assert "<b>&lt;b&gt;Old&lt;/b&gt; Tide</b>" in page
     assert not re.search(r"<(a|button|input|form)\b", page)
+
+
+def test_a_choice_mediaman_stopped_waiting_for_is_shown_with_why(app_factory, authed_client, conn):
+    _deed(
+        conn,
+        "copy_given_up",
+        "Stopped waiting for room for a copy of 'Old Tide': Old.Tide.2019.1080p.WEB-DL-GRP."
+        " It could no longer be had.",
+        media_item_id="Old Tide",
+        hours=-24 * 365,
+    )
+    app = app_factory(router, conn=conn, state_extras={"templates": _TEMPLATES})
+
+    page = authed_client(app, conn).get("/history?pane=1").text
+
+    assert "Stopped waiting for a copy of <b>Old Tide</b>" in page
+    assert '<span class="ac-more">It could no longer be had</span>' in page

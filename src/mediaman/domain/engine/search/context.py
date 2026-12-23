@@ -5,16 +5,27 @@ from __future__ import annotations
 import posixpath
 import re
 import sqlite3
+from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import replace
 from datetime import datetime, timedelta
+from functools import lru_cache
 from typing import cast
 
 from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.api import Kind, TitleKey, UnknownTitle
 from mediaman.domain.engine.decide.planner import aired_at, may_air_at
 from mediaman.domain.engine.decide.profiles import base_and_merged, file_standing
-from mediaman.domain.engine.decide.types import Candidate, Episode, KnownName, TitleContext, Unit
+from mediaman.domain.engine.decide.rank import name_key
+from mediaman.domain.engine.decide.types import (
+    TRY_AGAIN,
+    Candidate,
+    Episode,
+    GroupRecord,
+    KnownName,
+    TitleContext,
+    Unit,
+)
 from mediaman.domain.engine.decide.whose import bare_name
 from mediaman.domain.engine.library import namesakes
 from mediaman.domain.engine.library.dated import airs_daily, asked_days, posted_by_date
@@ -22,8 +33,10 @@ from mediaman.domain.engine.library.store import normalise_alias
 from mediaman.domain.engine.metadata.refresh import awaits_xem
 from mediaman.domain.engine.release.parse_movie import normalise_title
 from mediaman.domain.engine.release.parse_tv import normalize_title
+from mediaman.domain.engine.release.parsed import parse_release
 from mediaman.domain.engine.release.series_type import SeriesType
 from mediaman.domain.engine.release.upgrade import Standing
+from mediaman.shared.time import parse_iso_utc
 
 #: A season pack is taken once every episode in it has aired, or airs within this. Only the
 #: pack rule has this allowance: a search asks for and grabs only what ``aired_ids`` gives.
@@ -61,17 +74,34 @@ def unit_for(conn: sqlite3.Connection, key: TitleKey, season: int | None = None)
 
 
 def load_context(
-    conn: sqlite3.Connection, unit: Unit, now: datetime, library: _Known | None = None
+    conn: sqlite3.Connection,
+    unit: Unit,
+    now: datetime,
+    library: _Known | None = None,
+    *,
+    holds_waiting: bool = True,
 ) -> TitleContext:
     """The context of *unit*'s title as the store has it at *now*. *library* is what
-    ``titles_known_by`` gives for its aliases, where several titles' are read at once.
+    ``titles_known_by`` gives for its aliases, where several titles' are read at once. What a
+    chosen copy waits for room for is ``active``, as if on its way, unless *holds_waiting* is off:
+    a person's own choice may take its place.
 
     Raises ``UnknownTitle`` when the title is gone, ``NoProfile`` when it has no profile, and
     ``ValueError`` when its profile or overrides cannot be read.
     """
-    if unit.kind == "movie":
-        return _movie(conn, unit, library)
-    return _series(conn, unit, now, library)
+    ctx = (
+        _movie(conn, unit, now, library)
+        if unit.kind == "movie"
+        else _series(conn, unit, now, library)
+    )
+    if not holds_waiting:
+        return ctx
+    held = (
+        one.slots
+        for one in state.waiting_choices(conn, now).values()
+        if one.picked and (one.kind, one.title_id) == (unit.kind, unit.title_id)
+    )
+    return replace(ctx, active=ctx.active.union(*held))
 
 
 def still_wanted(
@@ -194,6 +224,88 @@ def _group_is_of(conn: sqlite3.Connection, series_id: int) -> Callable[[str], st
     return group_is_of
 
 
+def _record_of(
+    conn: sqlite3.Connection, ctx: TitleContext, series_type: SeriesType, now: datetime
+) -> Callable[[str, int | None], GroupRecord | None]:
+    """Tells how the downloads of a release group have gone where a slot is, read at the first
+    question."""
+    found: tuple[dict[tuple[str, int | None], GroupRecord], dict[int, int]] | None = None
+
+    def record_of(group: str, slot: int | None) -> GroupRecord | None:
+        nonlocal found
+        if found is None:
+            found = _group_records(conn, ctx, series_type, now)
+        records, seasons = found
+        return records.get((group, seasons.get(slot or 0)))
+
+    return record_of
+
+
+@lru_cache(maxsize=4096)  # a long show's downloads are read at every search
+def _group_of(name: str, kind: Kind, series_type: SeriesType) -> str:
+    return (parse_release(name, kind, series_type).release_group or "").casefold()
+
+
+def _group_records(
+    conn: sqlite3.Connection, ctx: TitleContext, series_type: SeriesType, now: datetime
+) -> tuple[dict[tuple[str, int | None], GroupRecord], dict[int, int]]:
+    """``GroupRecord`` by group and season, None for a film's, of every group with a download for
+    the title; and the season of each of a show's episodes."""
+    unit = ctx.unit
+    seasons: dict[int, int] = {}
+    asked: dict[int | None, str] = {}
+    if unit.kind == "movie":
+        row = conn.execute(
+            "SELECT reset_at FROM engine_wanted_attempts WHERE kind = 'movie' AND title_id = ?",
+            (unit.title_id,),
+        ).fetchone()
+        asked[None] = (row and row["reset_at"]) or ""
+    else:
+        asked.update(state.asked_anew(conn, unit.title_id).items())
+        seasons = dict(
+            conn.execute(
+                "SELECT id, season_number FROM engine_episodes WHERE series_id = ?",
+                (unit.title_id,),
+            ).fetchall()
+        )
+    rows = conn.execute(
+        "SELECT g.id, g.release_title, g.state, g.our_fault, g.last_error, g.state_since,"
+        " COALESCE(i.episode_id, i.movie_id) AS slot"
+        " FROM engine_grabs g JOIN engine_grab_items i ON i.grab_id = g.id"
+        " WHERE g.kind = ? AND g.title_id = ?",
+        (unit.kind, unit.title_id),
+    )
+    failed: dict[tuple[str, int | None], set[int]] = {}
+    dead: dict[tuple[str, int | None], dict[int, str]] = {}
+    came: dict[tuple[str, int | None], set[int]] = {}
+    for row in rows:
+        group = _group_of(row["release_title"], unit.kind, series_type)
+        if not group:  # releases that name no group have nothing in common
+            continue
+        season = seasons.get(row["slot"])
+        key = group, season
+        slots = failed.setdefault(key, set())
+        its_fault = row["state"] == "failed" and not row["our_fault"]
+        if its_fault or name_key(row["release_title"]) in ctx.refused:
+            slots.add(row["slot"])
+        if row["state_since"] <= asked.get(season, ""):
+            continue
+        # A failed repair or unpack can also be a whole but broken post, so only this is sure.
+        if its_fault and "deleted HEALTH" in (row["last_error"] or "").split("; "):
+            dead.setdefault(key, {})[row["id"]] = row["state_since"]
+        elif row["state"] in ("completed", "importing", "imported"):
+            came.setdefault(key, set()).add(row["id"])
+    records = {}
+    for key, slots in failed.items():
+        died = max(dead.get(key, {}).values(), default=None)
+        if died and now - datetime.fromisoformat(died) >= TRY_AGAIN:
+            died = None
+        records[key] = GroupRecord(
+            frozenset(slots), len(dead.get(key, ())), len(came.get(key, ())), died
+        )
+    return records, seasons
+
+
 def _source(file: sqlite3.Row) -> tuple[str, int]:
     return file["release_title"] or "", file["size_bytes"]
 
@@ -220,16 +332,21 @@ def _base(
         for a, ks in keys.items()
     }
     shared = {a: names for a, names in others.items() if names}
-    # Releases go by the scene's own names, and by the one the title had when its folder was made.
+    # Releases go by the scene's own names, the one the title had when its folder was made, and its
+    # original one.
     folder = normalise_alias(_ID_TAG.sub("", posixpath.basename(title["path"] or "")))
 
     def place(row: sqlite3.Row) -> int:
         name = normalise_alias(row["alias"])
         if row["source"] == "xem":
             return 0
-        return 1 if folder in (name, f"{name}{title['year']}") else 2
+        if row["source"] == "country":
+            return 3  # only to know a post by: never asked for
+        if folder in (name, f"{name}{title['year']}"):
+            return 1
+        return 2 if row["source"] == "original" else 3
 
-    likely = sorted((a for a in aliases if a["alias"] not in shared and place(a) < 2), key=place)
+    likely = sorted((a for a in aliases if a["alias"] not in shared and place(a) < 3), key=place)
     return TitleContext(
         unit=unit,
         names=(title["title"],),
@@ -253,10 +370,19 @@ def _base(
     )
 
 
-def _standing(file: sqlite3.Row, base: TitleContext) -> Standing:
+def _chosen_grabs(conn: sqlite3.Connection, unit: Unit) -> dict[int, datetime]:
+    """When each grab of the title that a person chose was made, by its id."""
+    rows = conn.execute(
+        "SELECT id, created_at FROM engine_grabs WHERE kind = ? AND title_id = ? AND picked = 1",
+        (unit.kind, unit.title_id),
+    )
+    return {r["id"]: at for r in rows if (at := parse_iso_utc(r["created_at"])) is not None}
+
+
+def _standing(file: sqlite3.Row, base: TitleContext, *, titled: bool = False) -> Standing:
     mark = file["other_show_state"]
     return replace(
-        file_standing(file, base.merged, base.original_language),
+        file_standing(file, base.merged, base.original_language, titled=titled),
         left_alone=mark == namesakes.KEPT,
         length=file["length_seconds"] if base.unit.kind == "tv" else None,
     )
@@ -276,7 +402,9 @@ def release_years(stored: str | None) -> frozenset[int]:
     return frozenset(int(year) for year in (stored or "").split(",") if year)
 
 
-def _movie(conn: sqlite3.Connection, unit: Unit, library: _Known | None) -> TitleContext:
+def _movie(
+    conn: sqlite3.Connection, unit: Unit, now: datetime, library: _Known | None
+) -> TitleContext:
     movie = _title(conn, "engine_movies", unit)
     base = _base(conn, unit, movie, library)
     slot = movie["id"]
@@ -285,6 +413,7 @@ def _movie(conn: sqlite3.Connection, unit: Unit, library: _Known | None) -> Titl
     stopped: set[int] = set()
     mistaken: frozenset[int] = frozenset()
     sources: dict[int, tuple[str, int]] = {}
+    chosen_at: dict[int, datetime] = {}
     if movie["file_id"] is not None:
         file = conn.execute(
             "SELECT * FROM engine_movie_files WHERE id = ?", (movie["file_id"],)
@@ -297,6 +426,8 @@ def _movie(conn: sqlite3.Connection, unit: Unit, library: _Known | None) -> Titl
             standings[slot] = _standing(file, base)
             if file["upgrades_stopped"]:
                 stopped.add(slot)
+            if at := _chosen_grabs(conn, unit).get(file["imported_from_grab_id"]):
+                chosen_at[slot] = at
     active = conn.execute(
         "SELECT 1 FROM engine_grab_items WHERE active = 1 AND movie_id = ? LIMIT 1", (slot,)
     ).fetchone()
@@ -304,6 +435,8 @@ def _movie(conn: sqlite3.Connection, unit: Unit, library: _Known | None) -> Titl
     years = {movie["year"], *(o.year for o in others)}
     return replace(
         base,
+        record_of=_record_of(conn, base, base.series_type, now),
+        read_at=now,
         show=film,
         namesakes=tuple(others),
         # A release a year off can be another film of the name that the library does not
@@ -320,6 +453,7 @@ def _movie(conn: sqlite3.Connection, unit: Unit, library: _Known | None) -> Titl
         sources=sources,
         active=frozenset({slot}) if active else frozenset(),
         stopped=frozenset(stopped),
+        chosen_at=chosen_at,
     )
 
 
@@ -355,6 +489,10 @@ def _series(
     ).fetchall()
     daily = airs_daily(conn, series, rows)
     by_date = posted_by_date(conn, series, daily=daily)
+    show = namesakes.show_of(series, rows, base.aliases)
+    places: defaultdict[int, list[tuple[int, int]]] = defaultdict(list)
+    for r in rows:
+        places[r["file_id"]].append((r["season_number"], r["episode_number"]))
     episodes: list[Episode] = []
     wanted: set[int] = set()
     evicted: set[int] = set()
@@ -363,6 +501,8 @@ def _series(
     mistaken: set[int] = set()
     dubbed: set[int] = set()
     sources: dict[int, tuple[str, int]] = {}
+    chosen_grabs = _chosen_grabs(conn, unit)
+    chosen_at: dict[int, datetime] = {}
     listed = {
         (r["season_number"], r["episode_number"]) for r in rows if r["gone_from_source_at"] is None
     }
@@ -413,16 +553,21 @@ def _series(
             if file["other_show_why"] == namesakes.DUBBED:
                 dubbed.add(row["id"])
         elif file is not None:
-            standings[row["id"]] = _standing(file, base)
+            titled = show.names_a_language(places[row["file_id"]])
+            standings[row["id"]] = _standing(file, base, titled=titled)
             if file["upgrades_stopped"]:
                 stopped.add(row["id"])
+            if at := chosen_grabs.get(file["imported_from_grab_id"]):
+                chosen_at[row["id"]] = at
     return replace(
         base,
         tvdb_id=series["tvdb_id"],
-        show=namesakes.show_of(series, rows, base.aliases),
+        show=show,
         daily=daily,
         namesakes=namesakes.namesakes(conn, unit.title_id),
         series_type=cast(SeriesType, series["series_type"]),
+        record_of=_record_of(conn, base, series["series_type"], now),
+        read_at=now,
         # The first season is numbered alike by the sources and by releases. A frozen series
         # takes no new episode while XEM is silent, and its stored numbers need no XEM.
         awaiting_xem=frozenset(e.id for e in episodes if e.scene_season is None and e.season != 1)
@@ -439,4 +584,5 @@ def _series(
         wary=frozenset(s for _, s in failures.seasons_with_wrong_copies(conn, unit.title_id)),
         active=frozenset(active),
         stopped=frozenset(stopped),
+        chosen_at=chosen_at,
     )

@@ -436,6 +436,7 @@
     var thumb = t.appendChild(el('span', 'rec-spot__thumb'));
     var wide = safePath(item.backdrop_url);
     var tall = safePath(item.poster_url);
+    core.standIn(thumb, item, wide || tall);
     if (wide || tall) {
       var frame = thumb.appendChild(el('picture'));
       var phone = null;

@@ -13,6 +13,7 @@ from mediaman.domain.downloads import space, titles
 from mediaman.domain.engine import current, news_server
 from mediaman.domain.engine.api import (
     Asks,
+    ChoiceWaits,
     DailyLimitUsed,
     EngineError,
     EngineUnavailable,
@@ -722,6 +723,18 @@ def test_a_copy_the_engine_does_not_take_is_not_kept(alice, engine, monkeypatch,
         assert _ask(alice).status_code == 200
 
 
+def test_a_pick_while_a_chosen_copy_waits_says_that_one_waits(alice, engine, monkeypatch):
+    def refuse(*args, **kwargs):
+        raise ChoiceWaits("no")
+
+    _search(alice)
+    monkeypatch.setattr(engine, "grab", refuse)
+
+    said = _ask(alice)
+
+    assert said.status_code == 409 and "has been chosen" in said.json()["message"]
+
+
 def test_the_copy_a_person_takes_from_the_list_is_their_own_pick(alice, engine, monkeypatch):
     how: list[dict] = []
     grab = engine.grab
@@ -1000,9 +1013,9 @@ def test_a_copy_a_person_picked_is_taken_as_picked_by_hand(alice, engine, monkey
 
 @pytest.mark.parametrize(
     ("role", "said"),
-    [("admin", "Say whether its disk is connected."), ("viewer", "It waits for an admin.")],
+    [("admin", "Check its permissions."), ("viewer", "An admin has to look at it.")],
 )
-def test_a_copy_asked_while_the_titles_folder_waits_for_a_yes_says_that(
+def test_a_copy_asked_while_the_titles_folder_takes_no_writing_says_that(
     alice, engine, conn, monkeypatch, role, said
 ):
     def refuse(*args, **kwargs):
@@ -1015,4 +1028,4 @@ def test_a_copy_asked_while_the_titles_folder_waits_for_a_yes_says_that(
 
     message = _ask(alice).json()["message"]
 
-    assert message == f"The films folder is empty. {said} Nothing was asked for."
+    assert message == (f"mediaman can’t write to the films folder. {said} Nothing was asked for.")

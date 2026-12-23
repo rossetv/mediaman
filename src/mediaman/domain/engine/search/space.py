@@ -180,6 +180,14 @@ class Rooms:
         spare = self._spare(self._disk(way.folder), title)
         return 0 if spare is None else (spare - way.margin) // way.times
 
+    def most_apart(self, ways: tuple[Way, ...]) -> int | None:
+        """The largest release the disks no library is on have room for; None where there are
+        none of them."""
+        rooms = [self._left(way) for way in ways if way.apart]
+        if self._temp is not None:
+            rooms.append(self._temp)
+        return min(rooms) - MIN_FREE_AFTER_BYTES if rooms else None
+
     def fits_apart(self, ways: tuple[Way, ...], size: int) -> bool:
         """Whether the disks no library is on have room for a release of *size*."""
         apart = [self._left(way) for way in ways if way.apart]

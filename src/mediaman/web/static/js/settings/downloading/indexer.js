@@ -23,7 +23,6 @@
   var NO_ANSWER = 'mediaman didn’t answer. Nothing was changed.';
   var WHY = 'Your password makes sure nobody else can change where your downloads go.';
   var DOTS = { ok: 'ok', care: 'warn', bad: 'err', off: 'off' };
-  var PRIORITIES = [['10', 'First'], ['25', 'Normal'], ['40', 'Last']];
   var SLIDE_MS = 270; // a view's slide has ended
 
   var esc = D.esc;
@@ -634,7 +633,6 @@
 
   function cardsHtml(row) {
     var id = 'dlgf-idx-' + row.id;
-    var near = row.priority < 18 ? '10' : row.priority < 33 ? '25' : '40';
     var used = row.used || { searches: 0, downloads: 0 };
     return S.card('Membership', '', S.row('Paid until', reminder(row), '<div class="dlgf-date">' + dateInput(id + '-exp', row.expires_on) +
         '<button type="button" class="btn btn--ghost btn--sm" data-act="clear-date" aria-label="Clear paid until"' +
@@ -643,8 +641,7 @@
         useRow('lq', 'Searches', used.searches, row.daily_query_limit) + useRow('lg', 'Downloads', used.downloads, row.daily_grab_limit)) +
       S.card('', '', S.row('Use this indexer', '', D.tog('enabled', row.enabled, 'Use this indexer')) +
         D.foldHtml(S.row('Search it for what people ask for', '', D.tog('search', row.search_enabled, 'Search it for what people ask for')) +
-          S.row('Pick up its new releases', '', D.tog('rss', row.rss_enabled, 'Pick up its new releases')) +
-          S.row('Priority', 'When several have what you want.', D.seg('priority', PRIORITIES, near, 'Priority'), 'dlgf-turn'),
+          S.row('Pick up its new releases', '', D.tog('rss', row.rss_enabled, 'Pick up its new releases')),
         row.enabled, 'data-use')) +
       S.card('Connection', '', flds(true,
         S.field(id + '-url', 'Address', S.input(id + '-url', 'url', row.base_url, ' inputmode="url"')) +
@@ -665,7 +662,7 @@
 
   /* What of the record the cards show: they are drawn again only when this changes. */
   function shownOf(row) {
-    return JSON.stringify([row.name, row.base_url, row.api_path, row.categories, row.priority, row.enabled, row.search_enabled,
+    return JSON.stringify([row.name, row.base_url, row.api_path, row.categories, row.enabled, row.search_enabled,
       row.rss_enabled, row.has_key, row.expires_on, row.expires_in, row.daily_query_limit, row.daily_grab_limit, row.used, D.data.email]);
   }
 
@@ -679,7 +676,6 @@
     values.enabled = on(v, 'enabled');
     values.search = on(v, 'search');
     values.rss = on(v, 'rss');
-    values.priority = v.body.querySelector('[data-seg="priority"]').querySelector('[aria-checked="true"]').getAttribute('data-v');
     return values;
   }
 
@@ -745,7 +741,6 @@
     if (changed('enabled')) more.enabled = values.enabled;
     if (changed('search')) more.search_enabled = values.search;
     if (changed('rss')) more.rss_enabled = values.rss;
-    if (changed('priority')) more.priority = Number(values.priority);
 
     var typed = { id: id, more: more };
     if (changed('url')) typed.address = values.url;
@@ -879,7 +874,6 @@
         v.changed();
       });
     });
-    D.wireSeg(box.querySelector('[data-seg="priority"]'), function () { v.changed(); });
     var date = field(v, 'exp');
     var clear = box.querySelector('[data-act="clear-date"]');
     date.addEventListener('input', function () { clear.hidden = !date.value; });

@@ -33,10 +33,10 @@ from mediaman.domain.engine.release.language import (
     names_a_language,
     reads_as_title_word,
 )
-from mediaman.domain.engine.release.parse_movie import GROUP_NOISE_RE
+from mediaman.domain.engine.release.parse_movie import GROUP_NOISE_RE, LATIN_SPELT
 from mediaman.domain.engine.release.quality_parse import is_release_tag, join_tags
 
-__all__ = ["BESIDE", "ParsedSeries", "normalize_title", "parse_series"]
+__all__ = ["BESIDE", "ParsedSeries", "holds_a_written_date", "normalize_title", "parse_series"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -256,12 +256,25 @@ _PACKS = (
 )
 
 # ---- named by the day it aired ----------------------------------------------
+# A day, the month's name and the year: nothing else is written so.
+_MONTH_NAME = (
+    r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?"
+    r"|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
+)
+_WRITTEN_DATE = (
+    r"(?<![a-z\d])(?P<day>0?[1-9]|[12]\d|3[01])(?:st|nd|rd|th)?[-_. ]+(?:of[-_. ]+)?"
+    r"(?P<month>" + _MONTH_NAME + r")[-_. ]+(?P<written_year>19[5-9]\d|20\d\d)(?![a-z\d])"
+)
+_ANY_WRITTEN_DATE = _rx(_WRITTEN_DATE)
 _AIRED = (
     _Pattern(
         _rx(  # Title 2026.12.01, Title (2026-12-01)
             r"^" + _TITLE + r"[-_. ]+[\[(]?(?P<date>" + AIR_DATE + r")"
         ),
         False,
+    ),
+    _Pattern(  # Title 1st December 2026, Title.1.Dec.2026
+        _rx(r"^" + _TITLE + r"[-_. ]+[\[(]?(?P<date>" + _WRITTEN_DATE + r")"), False
     ),
 )
 
@@ -602,7 +615,7 @@ def normalize_title(title: str) -> str:
         return title.strip()
     cleaned = _NORMALIZE.sub("", _PERCENT.sub("percent", title)).lower()
     decomposed = unicodedata.normalize("NFKD", cleaned)
-    return "".join(c for c in decomposed if not unicodedata.combining(c))
+    return "".join(c for c in decomposed if not unicodedata.combining(c)).translate(LATIN_SPELT)
 
 
 def _numbers(chain: str) -> tuple[list[int], bool]:
@@ -757,7 +770,12 @@ def _aired(name: str, simple: str, m: re.Match[str]) -> date | None:
     """The air date *m* found in *simple*; None for one that is not sure to be the episode's: the
     name holds another, a part's number stands before it, or it comes after the tags, which *name*
     still has, as the day of the post does."""
-    day = read_air_date(m["date"])
+    if m.groupdict().get("month") is None:
+        day = read_air_date(m["date"])
+    elif _ANY_WRITTEN_DATE.search(simple, m.end("date")):
+        return None  # a second one: several days
+    else:
+        day = _written_day(m)
     if day is None or holds_a_date(m["title"]) or is_a_range(day, simple[m.end("date") :]):
         return None
     if any(p.regex.match(m["title"]) for p in _PARTS):
@@ -765,6 +783,18 @@ def _aired(name: str, simple: str, m: re.Match[str]) -> date | None:
     before = name[: max(name.find(m["date"], m.end("title")), 0)]
     tagged = any(re.search(r"\d", tag[0]) for tag in _SIMPLE_TITLE.finditer(before))
     return None if tagged or not before else day
+
+
+def holds_a_written_date(name: str) -> bool:
+    return _ANY_WRITTEN_DATE.search(name) is not None
+
+
+def _written_day(m: re.Match[str]) -> date | None:
+    month = "janfebmaraprmayjunjulaugsepoctnovdec".index(m["month"][:3].lower()) // 3 + 1
+    try:
+        return date(int(m["written_year"]), month, int(m["day"]))
+    except ValueError:
+        return None
 
 
 def _unparsed() -> ParsedSeries:

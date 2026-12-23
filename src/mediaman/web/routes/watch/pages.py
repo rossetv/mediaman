@@ -1453,6 +1453,7 @@ def watch_shell(
             "is_admin": is_admin,
             "q": q,
             "tmdb_configured": tmdb_configured,
+            "libraries_picked": bool(libraries),
             "picks_on": picks_on,
             "asked_waiting": set_up and asked_waiting,
             "dl_open": dl_open,
@@ -1514,7 +1515,14 @@ _ENGINE_SETTINGS_SUBS = frozenset(
     [("files", sub) for sub in ("new", "doubts", "turned", "paths")]
     + [
         ("downloading", sub)
-        for sub in ("nzbget", "indexer-new", "library-movie", "library-tv", "library-anime")
+        for sub in (
+            "nzbget",
+            "order",
+            "indexer-new",
+            "library-movie",
+            "library-tv",
+            "library-anime",
+        )
     ]
 )
 #: The rows of Overview that have an address of their own.

@@ -10,6 +10,8 @@ from unittest.mock import MagicMock
 import pytest
 import requests
 
+from mediaman.domain.engine.decide.whose import name_of
+from mediaman.domain.engine.metadata.refresh import _of_one_name
 from mediaman.domain.engine.metadata.tmdb import (
     EpisodeGroupSummary,
     FoundEpisode,
@@ -556,3 +558,103 @@ def test_some_seasons_of_a_series_are_one_call_and_those_it_lacks_are_empty():
     assert (info.tvdb_id, info.runtime_minutes) == (44, 60)
     assert [len(s.episodes) for s in info.seasons] == [1, 0]
     assert http.get.call_count == 1
+
+
+@pytest.mark.parametrize(
+    ("original", "kept"),
+    [
+        ("Les Lumières du Port", True),
+        ("The Quiet Pier", False),
+        ("the quiet pier!", False),
+        ("静かな桟橋", False),
+    ],
+)
+def test_an_original_title_in_latin_letters_that_differs_is_another_name(original, kept) -> None:
+    film, _ = _client(lambda path, params: {**_movie([]), "original_title": original})
+    route = _series_route({1: 1})
+    record = {"name": "The Quiet Pier", "original_name": original}
+    show, _ = _client(
+        lambda path, params: {} if path == "/search/tv" else {**route(path, params), **record}
+    )
+
+    for info in (film.movie(77), show.series(42)):
+        assert [a.title for a in info.alt_titles if a.source == "original"] == (
+            [original] if kept else []
+        )
+
+
+@pytest.mark.parametrize(
+    ("name", "origins", "marked"),
+    [
+        ("Harbour Lights", ["GB"], ["Harbour Lights (UK)"]),
+        ("Harbour Lights", ["US"], ["Harbour Lights (US)"]),
+        ("Harbour Lights", ["AU"], ["Harbour Lights (AU)", "Harbour Lights (Australia)"]),
+        ("Harbour Lights", ["NZ", "CA"], ["Harbour Lights (NZ)", "Harbour Lights (CA)"]),
+        ("Harbour Lights", ["FR", "JP"], []),
+        ("Harbour Lights", None, []),
+        ("Harbour Lights (UK)", ["GB"], []),
+        ("Harbour Lights US", ["US"], []),
+        ("Between Us", ["US"], ["Between Us (US)"]),
+    ],
+)
+def test_a_show_is_also_known_with_the_mark_of_its_country(name, origins, marked) -> None:
+    route = _series_route({1: 1})
+    record = {"name": name, "origin_country": origins}
+    client, _ = _client(lambda path, params: {**route(path, params), **record})
+
+    assert [a.title for a in client.series(42).alt_titles if a.source == "country"] == marked
+
+
+def test_the_country_names_cost_no_call_in_the_namesake_lookup() -> None:
+    route = _series_route({1: 1})
+    record = {"origin_country": ["US", "GB", "AU", "NZ", "CA"], "alternative_titles": {}}
+    client, _ = _client(lambda path, params: {**route(path, params), **record})
+    asked: list[str] = []
+
+    _of_one_name(client.series(42), lambda name: asked.append(name) or (), name_of)
+
+    assert asked == ["Harbour Lights"]
+
+
+@pytest.mark.parametrize(
+    ("name", "language", "spelt"),
+    [
+        ("Die Möwenbrücke", "de", ["Die Moewenbruecke"]),
+        ("Möwenbrücke", "sv", []),
+        ("M*A*S*H", "en", ["MASH"]),
+        ("Harbour Lights", "de", []),
+    ],
+)
+def test_a_show_is_also_known_as_posts_write_its_name(name, language, spelt) -> None:
+    route = _series_route({1: 1})
+    record = {"name": name, "original_name": name, "original_language": language}
+    record["alternative_titles"] = {}
+    client, _ = _client(
+        lambda path, params: {} if path == "/search/tv" else {**route(path, params), **record}
+    )
+
+    assert [a.title for a in client.series(42).alt_titles if a.source == "tmdb"] == spelt
+
+
+def test_a_german_original_title_is_also_known_with_its_umlauts_written_out() -> None:
+    record = {"title": "Gull Bridge", "original_title": "Möwenbrücke", "original_language": "de"}
+    client, _ = _client(
+        lambda path, params: {} if path == "/search/movie" else {**_movie([]), **record}
+    )
+
+    assert "Moewenbruecke" in [a.title for a in client.movie(77).alt_titles]
+
+
+@pytest.mark.parametrize(
+    ("others", "spelt"),
+    [([], ["Die Moewenbruecke"]), ([{"id": 2, "title": "Die Moewenbruecke"}], [])],
+)
+def test_a_films_written_out_spelling_is_left_to_another_film_that_is_named_so(others, spelt):
+    record = {"title": "Die Möwenbrücke", "original_language": "de", "release_date": "2019-05-01"}
+    record["alternative_titles"] = {}
+    found = {"results": [{**o, "release_date": "2019-03-01"} for o in others]}
+    client, _ = _client(
+        lambda path, params: found if path == "/search/movie" else {**_movie([]), **record}
+    )
+
+    assert [a.title for a in client.movie(77).alt_titles if a.source == "tmdb"] == spelt

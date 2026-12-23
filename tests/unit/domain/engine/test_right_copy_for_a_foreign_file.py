@@ -41,12 +41,21 @@ MINUTE = timedelta(minutes=1)
 REFUSED = f"{state.MAYBE_OTHER_SHOW}nothing tells it from Harbour Lights (2024), and the episode has a file"
 
 
+#: Where a name says it holds the season: "S01", or its first and last episode.
+_PACK = re.compile(r"\.S01(E01-E\d+)?\.")
+
+
+def _size(name) -> int:
+    # A season pack at one episode's size is passed over as too small for how long it runs.
+    return (4 if _PACK.search(name) else 1) * 2 * 1024**3
+
+
 class _Indexer:
     def __init__(self, indexer_id, posts) -> None:
         self.items = [
             NewznabItem(
                 title=name, guid=f"post-{n}", link="https://dl.example.invalid/get",
-                size=2 * 1024**3 + n * 1024**2, pubdate=NOW - timedelta(hours=3 + n),
+                size=_size(name) + n * 1024**2, pubdate=NOW - timedelta(hours=3 + n),
                 indexer_id=indexer_id, categories=(5040,), grabs=None, tvdbid=None, imdbid=None,
                 tmdbid=None, tvmazeid=None,
             )
@@ -108,8 +117,8 @@ class _Whole(_Dubs):
         for old in self.job.iterdir():
             old.unlink()
         inside = [name]
-        if ".S01." in name:  # a pack
-            inside = [name.replace(".S01.", f".S01E{n:02d}.") for n in range(1, len(self.eps) + 1)]
+        if pack := _PACK.search(name):
+            inside = [name.replace(pack[0], f".S01E{n:02d}.") for n in range(1, len(self.eps) + 1)]
         for file in inside:
             (self.job / f"{file}.mkv").write_bytes(f"new video|{name}|".encode().ljust(150, b"x"))
         [(grab,)] = self.conn.execute(
@@ -695,6 +704,49 @@ def test_three_wrong_packs_of_a_season_are_fetched_a_week_and_the_right_one_behi
     show.play(16, comes=show.came)
     assert all(show.came(n) for n in range(1, 13))
     assert len(show.client.added) == 8
+
+
+def test_wrong_upgrades_of_long_ago_open_a_season_to_no_more_packs(show):
+    """They were for an episode with a good file, and the wrong packs since for the others alone."""
+    _season(show, 4)
+    since = (NOW - timedelta(days=90)).isoformat()
+    show.set(show.video("old", 1), quality_name="HDTV-720p", added_at=since)
+    for n in range(2, 5):
+        show.set(show.dub(n), added_at=since)
+    why = f"{state.MAYBE_OTHER_SHOW}it runs 55 minutes, as Harbour Lights (2024) does"
+    day = 24 * 60
+    for k in range(namesakes.TRIES):
+        show.refused_before(f"{PLAIN}{k}", post=k - 50 * day, reason=why, origin="upgrade")
+        show.refused_before(f"{PACK}{k}", post=k + 8 * day, reason=why, episode_ids=show.eps[1:])
+    show.offer(PACK, minutes=55)
+    [item] = show.slot.client.items
+    ctx = load_context(show.conn, show.unit, NOW)
+    bad = failures.bad_uploads(show.conn, "tv", show.old)
+
+    def refused(posted) -> bool:
+        pack = build_candidate(replace(item, pubdate=posted), ctx)
+        return failures.is_blocked(show.conn, ctx, pack, bad)
+
+    assert refused(NOW - timedelta(days=2)) and not refused(NOW)
+
+
+def test_a_season_named_by_its_first_and_last_episode_counts_as_a_pack(show):
+    _season(show, 12)
+    for n in range(1, 13):
+        show.dub(n)
+    offered = _wrong(PACK.replace("S01", "S01E01-E12"), 10)
+    show.offer(*offered, minutes=offered)
+    show.play(4)
+    assert len(show.client.added) == namesakes.TRIES
+
+
+def test_the_right_copy_of_a_season_named_by_its_first_and_last_episode_comes(show):
+    _season(show, 12)
+    for n in range(1, 13):
+        show.dub(n)
+    right = PACK.replace("S01", "S01E01-E12")
+    assert show.fetch(right, minutes=23) == [right]
+    assert all(show.came(n) for n in range(1, 13))
 
 
 def test_an_episode_whose_file_went_is_not_shut_by_the_wrong_copies_it_had(show):

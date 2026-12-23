@@ -22,6 +22,7 @@ from mediaman.domain.engine import state as engine_state
 from mediaman.domain.engine.api import (
     ANOTHER_COPY,
     NO_ROOM_CAME,
+    NOT_FETCHED,
     Asks,
     DailyLimitUsed,
     EngineError,
@@ -415,15 +416,20 @@ def test_the_daily_look_takes_no_copy_for_a_file_another_has_replaced_since(
     assert coming(fake) == [] and file_of(fake, FILM) == now
 
 
-def test_a_swap_no_room_came_for_ends_and_can_be_pressed_again(monkeypatch, conn, plex):
+@pytest.mark.parametrize(
+    ("why", "says"), [(NO_ROOM_CAME, "no room"), (NOT_FETCHED, "could not be fetched")]
+)
+def test_a_swap_whose_copy_waited_in_vain_ends_and_can_be_pressed_again(
+    monkeypatch, conn, plex, why, says
+):
     fake = _waiting_for_room(monkeypatch, conn, plex)
-    fake.drop_unfetched(NO_ROOM_CAME)
+    fake.drop_unfetched(why)
 
     for _ in range(2):
         after = run(conn)
     told = swap.state(after)
 
-    assert told["step"] is None and told["gave_up"] is True and "no room" in told["reason"]
+    assert told["step"] is None and told["gave_up"] is True and says in told["reason"]
     assert coming(fake) == []
 
 
@@ -1327,8 +1333,8 @@ def test_a_press_is_not_stopped_by_an_indexer_that_is_resting(monkeypatch, conn,
         (LibraryAway("/media/films is not there"), "The disk this title is on isn’t connected."),
         (LibraryWaking("/media/films is slow"), "The disk this title is on isn’t answering yet."),
         (
-            LibraryAsks("/media/anime is empty", Asks("anime", "settings")),
-            "The anime folder is empty. It waits",
+            LibraryAsks("/media/anime takes no writing", Asks("anime", "settings")),
+            "mediaman can’t write to the anime folder.",
         ),
         # A viewer may read it, so it names no indexer.
         (

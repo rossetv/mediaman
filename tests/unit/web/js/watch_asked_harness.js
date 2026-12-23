@@ -50,6 +50,7 @@ function load(answer, opts = {}) {
   const win = {};
   doc.body.appendChild(build(doc, ['div', { class: 'watch-rows' }, ['div', { id: 'watch-asked', hidden: '' }],
     ...(opts.skeleton ? [['div', { class: 'asked-skel' }]] : []), ['section', { class: 'watch-row', id: 'next' }]]));
+  if (opts.behind) doc.body.firstElementChild.classList.add('is-behind');
   doc.dispatchEvent = (e) => (doc.listeners[e.type] || []).slice().forEach((fn) => fn(e));
   const ctx = {
     document: doc, console, JSON, Array, Object, String, Number, Math, Promise, isNaN,
@@ -142,6 +143,16 @@ const KINDS = [
 ];
 
 const scenarios = {
+  async behind() {
+    const t = load({ items: [ready(1, 0)] }, { behind: true });
+    await settle();
+    t.fire('mm:title-changed');
+    await t.pass(6000);
+    const before = t.api.gets;
+    t.doc.dispatchEvent({ type: 'mm:home-shown' });
+    await settle();
+    return { before, after: t.api.gets, keys: t.keys() };
+  },
   async drawn() {
     const t = load({ items: KINDS }, { skeleton: true });
     await settle();

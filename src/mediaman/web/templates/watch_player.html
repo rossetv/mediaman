@@ -9,18 +9,18 @@
 {% block html_class %} class="has-player"{% endblock %}
 
 {% block head %}
-  <link rel="stylesheet" href="/static/css/_ratings.css?v={{ static_v }}">
-  <link rel="stylesheet" href="/static/css/_watch_downloading.css?v={{ static_v }}">
-  <script src="/static/vendor/hls/hls.min.js?v={{ static_v }}" defer></script>
-  <script src="/static/js/ratings.js?v={{ static_v }}" defer></script>
-  <script src="/static/js/watch/languages.js?v={{ static_v }}" defer></script>
-  <script src="/static/js/watch/airplay.js?v={{ static_v }}" defer></script>
-  {% if request is defined and request.state.google_cast %}<script src="/static/js/watch/cast-sender.js?v={{ static_v }}" defer></script>{% endif %}
-  <script src="/static/js/player.js?v={{ static_v }}" defer></script>
+  <link rel="stylesheet" href="/static/css/_ratings.css?v={{ asset_v('css/_ratings.css') }}">
+  <link rel="stylesheet" href="/static/css/_watch_downloading.css?v={{ asset_v('css/_watch_downloading.css') }}">
+  <script src="/static/vendor/hls/hls.min.js?v={{ asset_v('vendor/hls/hls.min.js') }}" defer></script>
+  <script src="/static/js/ratings.js?v={{ asset_v('js/ratings.js') }}" defer></script>
+  <script src="/static/js/watch/languages.js?v={{ asset_v('js/watch/languages.js') }}" defer></script>
+  <script src="/static/js/watch/airplay.js?v={{ asset_v('js/watch/airplay.js') }}" defer></script>
+  {% if request is defined and request.state.google_cast %}<script src="/static/js/watch/cast-sender.js?v={{ asset_v('js/watch/cast-sender.js') }}" defer></script>{% endif %}
+  <script src="/static/js/player.js?v={{ asset_v('js/player.js') }}" defer></script>
 {% endblock %}
 
 {# The Cast sender is among the scripts above: the player needs it before its own. #}
-{% block app_js %}<script src="/static/bundle/app.js?v={{ static_v }}" defer></script>{% endblock %}
+{% block app_js %}<script src="/static/bundle/app.js?v={{ asset_v('bundle/app.js') }}" defer></script>{% endblock %}
 
 {% block content %}
 <div class="player" id="player"
@@ -35,7 +35,7 @@
      data-missing="{{ missing or '' }}"
      {%- if unsure %} data-unsure{% endif %}
      data-show-href="{{ show_href or '' }}"
-     data-hls-worker="/static/vendor/hls/hls.worker.js?v={{ static_v }}">
+     data-hls-worker="/static/vendor/hls/hls.worker.js?v={{ asset_v('vendor/hls/hls.worker.js') }}">
 
   <video class="player-video" playsinline webkit-playsinline preload="auto"></video>
   {# The last frame, held over the video while a new stream takes its place. #}

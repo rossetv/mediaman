@@ -98,6 +98,9 @@ REMUX_2160P = _q("Remux-2160p", Source.BLURAY, 2160, Modifier.REMUX)
 BRDISK = _q("BR-DISK", Source.BLURAY, 1080, Modifier.BRDISK)
 RAWHD = _q("Raw-HD", Source.TV, 1080, Modifier.RAWHD)
 
+#: Filmed or copied in a cinema, or a cut from before the film was finished.
+CINEMA_SOURCES = frozenset({Source.CAM, Source.TELESYNC, Source.TELECINE, Source.WORKPRINT})
+
 Ladder = tuple[tuple[Quality, ...], ...]
 
 # Sonarr's default weights.

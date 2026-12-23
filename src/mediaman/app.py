@@ -92,32 +92,40 @@ _KEPT = "public, max-age=31536000, immutable"
 
 
 class _StaticVersion(NamedTuple):
-    """The digest of the static files, and what it was read from."""
+    """The digests of the static files, and what they were read from."""
 
     digest: str
+    """Of them all together."""
     read_at: float
     files: dict[str, tuple[int, int]]
     """Each file's real path, with its size and mtime in nanoseconds."""
+    assets: dict[str, str]
+    """Each file's and bundle's own, by its path under /static."""
 
 
 def _static_version(static_dir: Path, bundles: dict[str, bytes] | None = None) -> _StaticVersion:
-    """A short digest of the files under *static_dir* and the bundles, so a changed asset gets a new URL.
+    """A short digest of each file under *static_dir* and each bundle, so a changed asset gets a new URL.
 
     A bundle is hashed as it was joined, so a change to which files it holds, or their order,
-    gets a new URL too.
+    gets it a new URL too.
     """
     read_at = time.time()
     digest = hashlib.sha256()
     files = {}
+    assets = {}
+
+    def add(name: str, body: bytes) -> None:
+        digest.update(name.encode())
+        digest.update(body)
+        assets[name] = hashlib.sha256(body).hexdigest()[:12]
+
     for path in sorted(p for p in static_dir.rglob("*") if p.is_file()):
         stat_result = path.stat()
         files[os.path.realpath(path)] = (stat_result.st_size, stat_result.st_mtime_ns)
-        digest.update(path.relative_to(static_dir).as_posix().encode())
-        digest.update(path.read_bytes())
+        add(path.relative_to(static_dir).as_posix(), path.read_bytes())
     for name, body in sorted((bundles or {}).items()):
-        digest.update(name.encode())
-        digest.update(body)
-    return _StaticVersion(digest.hexdigest()[:12], read_at, files)
+        add(name, body)
+    return _StaticVersion(digest.hexdigest()[:12], read_at, files, assets)
 
 
 @functools.cache
@@ -159,9 +167,9 @@ def _streamed_text(directory: str | os.PathLike[str] | None) -> dict[str, tuple[
 
 
 class _RevalidatedStaticFiles(StaticFiles):
-    """Serve /static with ``no-cache``, or kept for good at ``?v=<version>``, on the 200 and the 304.
+    """Serve /static with ``no-cache``, or kept for good at its own ``?v=``, on the 200 and the 304.
 
-    A link from before an update carries an old version; for it a browser must
+    A link from before an update can carry an old digest; for it a browser must
     check the ETag on every load, which costs a 304 for an unchanged file. Without
     a *version* every request is checked. *bundles* are served from memory at
     their path, such as ``bundle/site.css``, and so is a large script or sheet,
@@ -191,11 +199,8 @@ class _RevalidatedStaticFiles(StaticFiles):
             raise HTTPException(status_code=405)
         coding = best_coding(Headers(scope=scope).get("accept-encoding", ""))
         body, etag = bundle[coding]
-        # Joined at startup, as the version was read, so the version names it for good.
-        current = (
-            self._version is not None
-            and scope.get("query_string", b"") == f"v={self._version.digest}".encode()
-        )
+        # Joined at startup, as its digest was read, so the digest names it for good.
+        current = self._asks_for(path, scope)
         headers = {
             "ETag": etag,
             "Cache-Control": _KEPT if current else "no-cache",
@@ -208,6 +213,11 @@ class _RevalidatedStaticFiles(StaticFiles):
         media_type = "text/css" if path.endswith(".css") else "text/javascript"
         return Response(body, media_type=f"{media_type}; charset=utf-8", headers=headers)
 
+    def _asks_for(self, path: str, scope: Scope) -> bool:
+        """Whether *scope* asks for *path* at the digest it had at startup."""
+        digest = self._version.assets.get(path) if self._version else None
+        return digest is not None and scope.get("query_string", b"") == f"v={digest}".encode()
+
     def file_response(
         self,
         full_path: str | os.PathLike[str],
@@ -219,11 +229,11 @@ class _RevalidatedStaticFiles(StaticFiles):
         if response is None:
             response = super().file_response(full_path, stat_result, scope, status_code)
         version = self._version
-        # The version was read at startup; a file changed on disk since is not what it names.
+        # The digest was read at startup; a file changed on disk since is not what it names.
         # The time tells a change made in the same tick of the file's clock as the read.
         current = (
             version is not None
-            and scope.get("query_string", b"") == f"v={version.digest}".encode()
+            and self._asks_for(self.get_path(scope).replace(os.sep, "/"), scope)
             and stat_result.st_mtime <= version.read_at
             and version.files.get(os.fspath(full_path))
             == (stat_result.st_size, stat_result.st_mtime_ns)
@@ -723,6 +733,7 @@ def _register_routers(app: FastAPI) -> None:
     from mediaman.web.routes.download import router as download_router
     from mediaman.web.routes.downloads import router as downloads_router
     from mediaman.web.routes.downloads_act import router as downloads_act_router
+    from mediaman.web.routes.downloads_copies import router as downloads_copies_router
     from mediaman.web.routes.downloads_strip import router as downloads_strip_router
     from mediaman.web.routes.force_password_change import router as force_pw_router
     from mediaman.web.routes.history import router as history_router
@@ -780,6 +791,7 @@ def _register_routers(app: FastAPI) -> None:
     app.include_router(download_router)
     app.include_router(downloads_router)
     app.include_router(downloads_act_router)
+    app.include_router(downloads_copies_router)
     app.include_router(downloads_strip_router)
     app.include_router(history_router)
     app.include_router(keep_router)
@@ -944,7 +956,10 @@ def create_app() -> FastAPI:
     app.state.templates = _Templates(
         directory=str(_TEMPLATE_DIR), context_processors=[signed_in_avatar]
     )
-    # Templates link assets as ``?v={{ static_v }}``; computed once, not per request.
+    # Templates link assets as ``?v={{ asset_v(path) }}``; computed once, not per request.
+    assets = version.assets if version else {}
+    app.state.templates.env.globals["asset_v"] = lambda path: assets.get(path, "")
+    # A TV's page loads itself anew when any of them changes.
     app.state.templates.env.globals["static_v"] = version.digest if version else ""
     # The models each AI provider offers, for every page that lists them.
     app.state.templates.env.globals["ai_models"] = catalogue()

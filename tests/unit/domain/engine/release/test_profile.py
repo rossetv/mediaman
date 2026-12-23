@@ -26,7 +26,8 @@ def _reject(
     **kw: object,
 ) -> str | None:
     args: dict[str, object] = {"languages": ["unknown"], "dolby_vision": False} | kw
-    return p.rejection(name, quality, **args)  # type: ignore[arg-type]
+    refused = p.refusal(name, quality, **args)  # type: ignore[arg-type]
+    return None if refused is None else refused[1]
 
 
 def test_range_is_inclusive_and_webrip_shares_webdl_tier() -> None:
@@ -37,8 +38,8 @@ def test_range_is_inclusive_and_webrip_shares_webdl_tier() -> None:
 
 def test_always_rejected_and_out_of_range() -> None:
     p = _tv()
-    assert "never taken" in (_reject(p, quality=q.RAWHD) or "")
-    assert "never taken" in (_reject(p, quality=q.BRDISK) or "")
+    assert "raw" in (_reject(p, quality=q.RAWHD) or "")
+    assert "raw" in (_reject(p, quality=q.BRDISK) or "")
     assert _reject(p, quality=q.REMUX_2160P) is not None
     assert _reject(p, quality=q.WEBDL_1080P) is None
 
@@ -86,7 +87,7 @@ def test_the_refused_word_remux_refuses_a_remux_however_it_is_joined(tag: str) -
     name = f"Some.Show.S01E01.1080p.{tag}.x264-GRP"
     quality = parse_release(name, "tv").quality
     refusal = _reject(_tv(refused_terms=("Remux",)), name, quality)
-    assert refusal == "contains the refused term 'Remux'"
+    assert refusal == "it has the refused word “Remux”"
     assert _reject(_tv(), name, quality) is None
 
 
@@ -122,14 +123,6 @@ def test_language_score_and_refusal() -> None:
 
 def test_no_preferred_language_never_refuses() -> None:
     assert _reject(_tv(refuse_without_preferred_language=True), languages=["fr"]) is None
-
-
-def test_dolby_vision_adds_a_tie_break_only_when_allowed() -> None:
-    assert _tv().ranking_score(["unknown"], True) == 1
-    assert _tv(dolby_vision_allowed=False).ranking_score(["unknown"], True) == 0
-    assert _tv(preferred_language="en").ranking_score(["en"], True) > _tv(
-        preferred_language="en"
-    ).ranking_score(["fr"], True)
 
 
 def test_size_limits_need_both_size_and_runtime() -> None:
@@ -198,13 +191,6 @@ def test_validate_override_accepts_a_good_one_and_refuses_a_bad_one() -> None:
         validate_override(_tv(), {"max_quality": q.SDTV})
     with pytest.raises(ValueError):
         validate_override(_tv(), {"nope": 1})
-
-
-def test_dolby_vision_never_changes_the_language_score() -> None:
-    p = _tv(preferred_language="en")
-    assert p.language_score(["en"]) == 100
-    assert p.ranking_score(["en"], True) == 101 and p.ranking_score(["en"], True) == 101
-    assert p.ranking_score(["en"], False) == p.language_score(["en"])
 
 
 def test_original_language_bonus_only_when_asked_for() -> None:

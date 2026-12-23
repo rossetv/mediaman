@@ -1117,6 +1117,50 @@ def unblock_reason(conn: sqlite3.Connection, kind: str, title_id: int, reason: s
         )
 
 
+# === Copies a person chose that wait for room ===
+
+#: What such a copy is kept under in place of the reason of a search.
+CHOSEN_COPY = "chosen"
+
+
+class WaitingChoice(NamedTuple):
+    kind: str
+    title_id: int
+    #: The episodes, or the film.
+    slots: frozenset[int]
+    #: A person chose that very release, and not only that another be fetched.
+    picked: bool
+    #: They chose it from the list of every copy, over the home's own rules.
+    by_hand: bool
+
+
+def waiting_choices(conn: sqlite3.Connection, now: datetime) -> dict[int, WaitingChoice]:
+    """The copies people chose that still wait for room, by the search job each is kept under. One
+    waits until the end kept with it, or until it is a download."""
+    rows = conn.execute(
+        "SELECT j.id, j.kind, j.title_id, c.parsed FROM engine_search_jobs j"
+        " JOIN engine_release_candidates c ON c.id ="
+        " (SELECT MIN(p.id) FROM engine_release_candidates p WHERE p.search_job_id = j.id)"
+        " WHERE j.reason = ?",
+        (CHOSEN_COPY,),
+    ).fetchall()
+    found = {}
+    for row in rows:
+        kept = json.loads(row["parsed"])
+        sent = "SELECT 1 FROM engine_grabs WHERE tracking_id = ?"
+        if kept["until"] <= now.isoformat() or _one(conn, sent, kept["ref"]):
+            continue
+        slots = [row["title_id"]] if row["kind"] == "movie" else kept["episode_ids"]
+        found[row["id"]] = WaitingChoice(
+            row["kind"],
+            row["title_id"],
+            frozenset(slots),
+            kept["picked"],
+            bool(kept.get("by_hand")),
+        )
+    return found
+
+
 # === Releases a person chose before they were downloaded ===
 
 #: What the ``engine_meta`` keys of a title's choices start with. One stands until its release goes
@@ -1420,6 +1464,8 @@ _WRONG_COPIES_SQL = (
     f" AND b.reason NOT LIKE '{MAYBE_OTHER_SHOW}{FILE_STAYS}%' AND NOT {_UNLIKE_THE_FILE_SQL}"
     # Not one a person said is the show's.
     " AND g.picked = 0 AND g.state != 'imported' AND b.created_at > COALESCE(m.value, '')"
+    # Nor one of a day yet to come, as a clock that was wrong left it.
+    " AND b.created_at <= strftime('%Y-%m-%dT%H:%M:%f', 'now')"
 )
 
 

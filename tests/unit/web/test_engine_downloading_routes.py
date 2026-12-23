@@ -388,6 +388,18 @@ def test_a_library_folder_that_is_gone_or_may_not_be_deleted_from_is_told(
     assert refused["kinds"] == ["movie", "tv"]
 
 
+def test_a_library_on_a_full_disk_is_said_full(api, working, folders, monkeypatch):
+    usage = health_check.shutil.disk_usage
+
+    def filled(path):
+        found = usage(path)
+        return found._replace(free=0) if str(path).endswith("/films") else found
+
+    monkeypatch.setattr(health_check.shutil, "disk_usage", filled)
+    libraries = _libraries(_read(api))
+    assert (libraries["movie"]["full"], libraries["tv"]["full"]) == (True, False)
+
+
 def test_an_indexer_row_says_what_it_used_and_what_stops_it(api, working, conn, secret_key):
     full = _indexer(conn, secret_key, "two.example", daily_query_limit=1, priority=1)
     IndexerStatusService(DbStatusStore(lambda: conn)).record_query(full)
@@ -961,23 +973,22 @@ def test_an_emptied_library_is_told_once_though_its_folder_is_still_there(
 
     (told,) = [p for p in _read(api)["problems"] if p.get("path") == str(films)]
 
-    assert (told["code"], told["asks"]["folder"]) == ("library_away", "films")
+    assert (told["code"], told["asks"]) == ("library_away", None)
     assert told["kinds"] == ["movie"]
     assert told["text"] == presence.why_away(conn, str(films))
 
 
-def test_an_empty_folder_waiting_for_a_yes_is_told_with_the_page_that_asks(
-    api, working, conn, folders
-):
-    presence.note_seen(conn, lambda _: True)
+def test_a_folder_that_takes_no_writing_is_told_with_its_librarys_page(api, working, conn, folders):
     shows = str(folders / "tv")
+    presence.choose(conn, lambda _: False, [shows])
+
     body = _read(api)
 
     # Once, though the folder is both missing from the disks and the library's own trouble.
     [told] = [p for p in body["problems"] if p.get("path") == shows]
     assert (told["code"], told["asks"]) == (
         "library_away",
-        {"folder": "TV", "page": "settings/files/library-tv", "unwritable": False},
+        {"folder": "TV", "page": "settings/files/library-tv", "unwritable": True},
     )
 
 

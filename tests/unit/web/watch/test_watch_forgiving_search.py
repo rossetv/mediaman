@@ -50,6 +50,7 @@ def _titles(client, q: str) -> list[str]:
         ("the offices", "The Office"),
         ("greys anatomy", "Grey's Anatomy"),
         ("mission impossibel", "Mission: Impossible"),
+        ("slat and ember", "Salt and Ember"),
     ],
 )
 def test_a_title_is_found_through_a_plural_a_typo_or_an_accent(client, conn, typed, title):
@@ -57,6 +58,23 @@ def test_a_title_is_found_through_a_plural_a_typo_or_an_accent(client, conn, typ
     _show(conn, "2", "Something Else")
 
     assert _titles(client, typed) == [title]
+
+
+# A year typed last is looked for with and without it, and neither may bring the swapped word.
+@pytest.mark.parametrize("typed", ["form", "form 2022"])
+def test_two_letters_are_not_swapped_while_a_title_holds_the_words_as_typed(client, conn, typed):
+    _show(conn, "1", "A Form of Hope")
+    _show(conn, "2", "From Here On")
+    conn.execute("UPDATE media_items SET year = 2022 WHERE id = '2'")
+    conn.commit()
+
+    assert _titles(client, typed) == ["A Form of Hope"]
+
+
+def test_two_letters_swapped_are_forgiven_where_no_title_holds_the_words(client, conn):
+    _show(conn, "1", "Letters From Home")
+
+    assert _titles(client, "form") == ["Letters From Home"]
 
 
 def test_the_spin_offs_are_found_too(client, conn):
@@ -77,10 +95,13 @@ def test_a_title_holding_what_was_typed_ranks_before_a_forgiven_one(client, conn
     assert _titles(client, "bad hair days") == ["Bad Hair Days", "Bad Hair Day"]
 
 
-@pytest.mark.parametrize("typed", ["dune", "cars"])
+# Another letter, a swap of letters apart, and a swap in a word of three.
+@pytest.mark.parametrize("typed", ["dune", "cars", "tlas", "cta"])
 def test_a_short_word_is_not_stretched_to_another(client, conn, typed):
     _show(conn, "1", "June")
     _show(conn, "2", "Bars")
+    _show(conn, "3", "Salt")
+    _show(conn, "4", "Cat")
 
     assert _titles(client, typed) == []
 
@@ -152,3 +173,28 @@ def test_a_search_ending_in_a_year_lists_the_films_of_that_year_first(
     conn.commit()
 
     assert _titles(person, typed) == titles
+
+
+@pytest.mark.parametrize(
+    "held",
+    [[("1", "Harbour Run", 2049)], [("1", "Harbour Run", 2049), ("2", "Harbour Run 2049", 2017)]],
+    ids=["typed year", "year in the title"],
+)
+def test_the_exact_title_in_the_library_stands_above_one_that_cannot_be_opened(
+    app_factory, conn, held
+):
+    insert_settings(conn, plex_libraries='["1"]')
+    insert_admin_user(conn, username="root", role="admin")
+    admin = TestClient(app_factory(browse_api.router, conn=conn))
+    admin.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "root"))
+    for key, title, year in held:
+        insert_media_item(conn, id=key, plex_rating_key=key, title=title, plex_library_id=1)
+        conn.execute("UPDATE media_items SET year = ? WHERE id = ?", (year, key))
+    insert_media_item(
+        conn, id="9", plex_rating_key="9", title="Harbour Run 2049 Diaries", plex_library_id=2
+    )
+    conn.commit()
+
+    found = _titles(admin, "harbour run 2049")
+
+    assert found[-1] == "Harbour Run 2049 Diaries" and len(found) == len(held) + 1

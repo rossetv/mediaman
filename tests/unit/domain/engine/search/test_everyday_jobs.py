@@ -202,18 +202,17 @@ JOBS = [
     ), [E1, BRAVO], ends=("Unpack failed: wrong password",))),
     _job("missing articles: another group", Job(_show(), ((
         post(E1, gb=2), post(E1, gb=1.9, hours=5), post(BRAVO, hours=8),
-    ),), [E1, BRAVO], ends=("Health check failed",)),
-        _xfail("a repost by the group that just failed goes before another group's copy")),
+    ),), [E1, BRAVO], ends=("Health check failed",))),
     _job("fake post: block it, also under another name", Job(_show(year=2024), ((
         post(E1, gb=2), post("Example.Show.2024.S01E01.1080p.WEB-DL.x264-ALPHA", gb=2, hours=40),
         post(BRAVO),
     ),), [E1, BRAVO], ends=(failures.NO_VIDEO,))),
     _job("a dub nobody asked for: the original", Job(_film(original_language="en"), ((
         post(_fm("GERMAN.1080p.BluRay.x264-BRAVO"), gb=12), post(FILM, gb=8),
-    ),), [FILM]), _xfail("the default profile prefers no language, so a bigger dub is taken")),
+    ),), [FILM])),
     _job("only a dub nobody asked for: nothing", Job(_film(original_language="en"), ((
         post(_fm("GERMAN.1080p.BluRay.x264-BRAVO"), gb=12),
-    ),), []), _xfail("a dub named in another language alone is taken where nothing else is")),
+    ),), [])),
     _job("no language in the name: taken", Job(_film(original_language="en"), ((
         post(FILM, gb=8),
     ),), [FILM])),
@@ -302,11 +301,10 @@ JOBS = [
         (post(E1, gb=2), post(BRAVO)),
         *((post(E1, gb=2),),) * 4,
     ), [E1, BRAVO], ends=("Health check failed",))),
-    _job("the same dead post posted again: another group after two", Job(_show(), ((
+    _job("the same dead post posted again: another group goes first", Job(_show(), ((
         post(E1, gb=2), post(E1, gb=1.9, hours=27), post(E1, gb=1.8, hours=51),
         post(BRAVO, hours=80),
-    ),), [E1, E1, BRAVO], ends=("Health check failed",) * 2),
-        _xfail("every repost of the dead group is tried before another group's copy")),
+    ),), [E1, BRAVO], ends=("Health check failed",))),
 ]  # fmt: skip
 
 
@@ -514,3 +512,85 @@ def test_a_copy_that_will_not_play_never_comes_back(home, monkeypatch):
     wont_play()
 
     assert home.client.sent == [second, third]
+
+
+@pytest.mark.parametrize("tags", ["VOSTFR.", ""], ids=["french subtitles", "plain"])
+def test_another_copy_asked_for_is_had_even_where_only_a_poor_one_is_left(home, tags):
+    film = home.film(have=_fm("720p.WEB-DL.x264-ALPHA"), original_language="en")
+    home.indexer(post(_fm(f"{tags}1080p.WEB-DL.x264-BRAVO"), gb=8))
+    home.parts[0].retry_later(film, frozenset({film.title_id}))
+    home.run_waiting()
+    assert len(home.client.sent) == 1
+
+
+@pytest.mark.parametrize(
+    ("original", "asked", "stored", "file", "sent"),
+    [
+        ("ja", None, '["en"]', "", False),
+        ("ja", None, "[]", "", False),
+        ("fr", None, '["en"]', "English.Dubbed.", False),
+        ("fr", None, '["unknown"]', "DUBBED.", False),
+        ("en", None, '["de"]', "GERMAN.", True),
+        (None, "en", '["de"]', "GERMAN.", True),
+    ],
+    ids=[
+        "english kept",
+        "nothing stored",
+        "french film, english file",
+        "french film, bare dub",
+        "german replaced",
+        "no original",
+    ],
+)
+def test_a_file_at_the_installed_cutoff_goes_for_its_language_only_where_that_is_foreign(
+    home, original, asked, stored, file, sent
+):
+    rules = home.profile("movie", "Bluray-1080p", preferred_language=asked)
+    home.film(
+        have=_fm(f"{file}1080p.WEB-DL.x264-ALPHA"), original_language=original, profile_id=rules
+    )
+    home.conn.execute("UPDATE engine_movie_files SET languages = ?", (stored,))
+    home.conn.commit()
+    untagged = _fm("1080p.WEB-DL.x265-BRAVO")
+    home.indexer(post(untagged, gb=1.5))
+
+    home.poll()
+
+    assert home.client.sent == ([untagged] if sent else [])
+
+
+@pytest.mark.parametrize(
+    ("title", "file", "stored", "offered", "sent"),
+    [
+        ("Learning German", "Learning.German.1080p", "[]", "1080p", False),
+        ("Learning German", "Learning.German.1080p", '["de"]', "1080p", False),
+        ("Pilot", "1080p", '["de"]', "1080p", False),
+        ("Learning German", "Learning.German.720p", "[]", "Learning.German.1080p", True),
+        ("Pilot", "FRENCH.1080p", "[]", "1080p", True),
+    ],
+    ids=[
+        "title read as a language",
+        "title stored as a language",
+        "stored language the name does not say",
+        "title, better picture",
+        "truly foreign",
+    ],
+)
+def test_an_episode_goes_for_its_language_only_where_its_name_and_not_its_title_says_so(
+    home, title, file, stored, offered, sent
+):
+    home.show(
+        have={1: f"Example.Show.S01E01.{file}.WEB-DL.x264-ALPHA"},
+        episode={"title": title},
+        original_language="en",
+        # The file is below the cutoff: at it, none is replaced for its language.
+        profile_id=home.profile("tv", "Bluray-1080p"),
+    )
+    home.conn.execute("UPDATE engine_episode_files SET languages = ?", (stored,))
+    home.conn.commit()
+    copy = f"Example.Show.S01E01.{offered}.WEB-DL.x265-BRAVO"
+    home.indexer(post(copy, gb=0.7))
+
+    home.poll()
+
+    assert home.client.sent == ([copy] if sent else [])

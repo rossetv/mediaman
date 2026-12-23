@@ -2,11 +2,13 @@
 {% import "_components.html" as c %}
 {% set icons = {
   "came_in": "i-arrow-down", "replaced": "i-rotate-right", "not_got": "i-xmark", "asked": "i-plus",
-  "another": "i-plus", "cancelled": "i-xmark", "cancelled_copy": "i-xmark", "cancelled_yours": "i-xmark", "removed": "i-trash-can", "kept": "i-lock",
+  "another": "i-plus", "cancelled": "i-xmark", "cancelled_copy": "i-xmark", "cancelled_yours": "i-xmark",
+  "given_up": "i-xmark", "chose": "i-plus", "chosen_bad": "i-xmark", "chosen_failed": "i-xmark",
+  "removed": "i-trash-can", "kept": "i-lock",
   "watched": "i-play", "started": "i-play",
 } %}
 
-<div data-you-group="history" data-styles="" data-scripts="/static/js/activity.js?v={{ static_v }}">
+<div data-you-group="history" data-styles="" data-scripts="/static/js/activity.js?v={{ asset_v('js/activity.js') }}">
 <div class="you-view" data-view="history" data-title="Activity" data-wide>
   <div class="ac" data-activity>
     {% for day in days %}

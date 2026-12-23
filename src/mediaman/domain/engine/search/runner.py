@@ -57,35 +57,43 @@ from datetime import UTC, datetime, timedelta
 from functools import partial
 from itertools import zip_longest
 from operator import itemgetter
-from typing import Any
+from typing import Any, NamedTuple
 
 from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.api import (
+    HOME_RULES,
     STOPPED,
     DailyLimitUsed,
     EngineUnavailable,
     EpisodeRef,
     Evicted,
     GrabRefused,
+    Offers,
     Rejection,
     RejectionKind,
     Release,
     ReleaseGone,
+    SearchAgain,
     TitleKey,
+    Unheard,
     UnknownTitle,
+    copy_id,
 )
 from mediaman.domain.engine.daemon_pool import DaemonPool
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.candidate import build_candidate, iso_utc
 from mediaman.domain.engine.decide.rank import (
     are_one_upload,
+    behind,
     best_set,
     merge_twins,
     name_key,
     rank,
 )
+from mediaman.domain.engine.decide.reading import scene_season
 from mediaman.domain.engine.decide.specs import (
     a_surer_may_come,
+    bettered,
     chosen,
     doubt_of,
     evaluate,
@@ -123,9 +131,10 @@ from mediaman.domain.engine.indexers.search import (
     search_calls,
 )
 from mediaman.domain.engine.indexers.status import IndexerStatusService
+from mediaman.domain.engine.release.parsed import parse_release
 from mediaman.domain.engine.release.quality import UNKNOWN
 from mediaman.domain.engine.release.upgrade import gives_up_language
-from mediaman.domain.engine.search import turned_down, wishes
+from mediaman.domain.engine.search import few, turned_down, wishes
 from mediaman.domain.engine.search.context import (
     NoProfile,
     aired_ids,
@@ -185,8 +194,10 @@ _NOT_THIS_TITLE = frozenset(
 _NOT_AIRED = Refusal(
     RejectionKind.PROFILE, "an episode it holds has not aired yet", Reason.NOT_AIRED
 )
+#: Refusals for what was downloaded before, which no file there bears on.
+_SHUNNED = frozenset({Reason.BLOCKLISTED, Reason.REPOST, Reason.GROUP_DOUBT, Reason.SEASON_DOUBT})
 #: How a search ends that looked and found nothing it would take.
-_NOTHING = ("none_found", "none_taken", search_state.UNNAMED_PACKS)
+_NOTHING = ("none_found", "none_taken", search_state.UNNAMED_PACKS, search_state.ALL_LEFT_OUT)
 #: Why one a person chose is not taken now and may be later.
 #: One chosen in a search of the whole show is also seen in those of its other seasons.
 _PASSES = frozenset(
@@ -252,6 +263,98 @@ def searches_wait(conn: sqlite3.Connection) -> bool:
     return any(gap.startswith(("indexer", "client")) for gap in download_gaps(conn))
 
 
+#: What is said against a copy that is of one file, which ``bettered`` weighs episode by episode, or
+#: of the room. Any other reason is against the whole copy.
+_OF_ONE_FILE = frozenset(
+    {
+        Reason.NOT_AN_UPGRADE,
+        Reason.SAME_RELEASE,
+        Reason.COPY_STOPPED,
+        Reason.FILE_KEPT,
+        Reason.PASSED_OVER,
+        Reason.NO_SPACE,
+        Reason.NO_SPARE_ROOM,
+    }
+)
+
+
+def _taking(
+    verdict: Verdict,
+    ctx: TitleContext,
+    live: TitleContext,
+    season: int | None,
+    episode: int | None,
+) -> tuple[Candidate, list[int], list[int]]:
+    """What choosing the judged copy for a season or episode, or the film, takes: the copy, holding
+    only those episodes, what was asked for, and those of it no download is under way for. *ctx*
+    is what the copy is judged in, where all is wanted; *live* has what is wanted and coming."""
+    candidate = verdict.candidate
+    if ctx.unit.kind == "movie":
+        asked = [ctx.unit.title_id]
+        held: tuple[int, ...] = (ctx.unit.title_id,)
+    else:
+        asked = [
+            e.id
+            for e in ctx.episodes
+            if (season is None or e.season == season)
+            and (e.id in candidate.episode_ids if episode is None else e.number == episode)
+        ]
+        held = candidate.episode_ids
+    coming = live.active
+    free = [i for i in asked if i not in coming]
+    if candidate.season_pack and ctx.unit.kind == "tv":
+        seasons = {e.season for e in ctx.episodes if e.id in asked}
+        missing = {
+            e.id
+            for e in ctx.episodes
+            if e.season in seasons and e.id in live.wanted and e.id not in ctx.standings
+        }
+        taken = (set(free) | missing) - coming
+        if episode is None and any(i not in ctx.standings for i in asked):
+            # While one is missing, a file goes only for a copy with nothing against it.
+            barred = any(r.reason not in _OF_ONE_FILE for r in verdict.rejections)
+            better = set() if barred else bettered(candidate, ctx)
+            taken &= {i for i in asked if i not in ctx.standings} | better
+            if not taken:
+                free = []  # all that is missing is on its way
+        kept = tuple(i for i in candidate.episode_ids if i in (taken or asked))
+        candidate = replace(candidate, episode_ids=kept)
+    else:
+        # One post is taken whole: what else it holds is asked for with it.
+        asked = [*dict.fromkeys([*asked, *held])]
+        free = [] if coming.intersection(held) else free
+    return candidate, asked, free
+
+
+def _with_takes(
+    release: Release, candidate: Candidate, ctx: TitleContext, free: list[int]
+) -> Release:
+    """*release* with what choosing it fetches and which files go for it; nothing where all of it
+    that was asked for is on its way already."""
+    if ctx.unit.kind == "movie":
+        return replace(release, replaces_film=bool(free) and ctx.unit.title_id in ctx.sources)
+    numbers = {e.id: EpisodeRef(e.season, e.number) for e in ctx.episodes}
+    takes = [i for i in candidate.episode_ids if i in numbers] if free else []
+    return replace(
+        release,
+        takes=tuple(numbers[i] for i in takes),
+        replaces=tuple(numbers[i] for i in takes if i in ctx.sources),
+    )
+
+
+class ToTake(NamedTuple):
+    """A copy chosen by hand, as it is to be taken."""
+
+    #: Holding only the episodes choosing it takes.
+    release: Release
+    unit: Unit
+    #: The episodes, or the film, asked for, and those of them no download is under way for.
+    asked: list[int]
+    free: list[int]
+    #: It takes the place of a file.
+    replaces: bool
+
+
 class SearchRunner:
     def __init__(
         self,
@@ -286,8 +389,12 @@ class SearchRunner:
         #: Those that are the rest of a press, which follow no failed download.
         self._rest_jobs: set[int] = set()
         self._kept_first: set[int] = set()
+        #: Those for the next copy of one that failed, or another a person asked for.
+        self._next_jobs: set[int] = set()
         self._first: dict[int, Callable[[sqlite3.Connection], object]] = {}
         self._replacing_jobs: dict[int, frozenset[int]] = {}
+        #: When a retry was first asked of each: a waiting search it joined keeps its own time.
+        self._retried: dict[int, str] = {}
         #: The episodes a press is to send ahead of the rest of its season.
         self._sooner: dict[int, frozenset[EpisodeRef]] = {}
         #: Of each search running, the indexers that answered and those a daily limit kept out.
@@ -343,12 +450,18 @@ class SearchRunner:
         of *first* is sent ahead of the rest."""
         if anew:
             self._count_anew(unit)
+            if unit.kind == "tv" and unit.season is not None:
+                # Its failures count from here, so that a season which gave up can do so again.
+                state.reset_attempts(
+                    self._connect(), "tv", unit.title_id, self._clock().isoformat(),
+                    season_number=unit.season,
+                )  # fmt: skip
         self._pressed.add(unit)
-        conn = self._connect()
+        # Read after the reset: searches are counted from later than it.
+        conn, now = self._connect(), self._clock().isoformat()
+        search_state.note_press(conn, unit, now)
         with self._asked_lock:
-            job_id = search_state.enqueue(
-                conn, unit, "press", self._clock().isoformat(), requested_by=requested_by
-            )
+            job_id = search_state.enqueue(conn, unit, "press", now, requested_by=requested_by)
             if first:
                 self._sooner[job_id] = first | self._sooner.get(job_id, frozenset())
         self._start_now(job_id)
@@ -415,7 +528,12 @@ class SearchRunner:
                 missing = {w.unit for w in planner.wanted_lists(conn, now).missing}
                 first = search_state.queue_owed(conn, spare, missing)
             tried = bool(spare) or not self._searching()
-            job = search_state.claim_next(conn, now.isoformat(), backlog=tried, first=first)
+            with self._asked_lock:
+                unpaced = frozenset(self._kept_first)  # they try what was found before
+            job = search_state.claim_next(
+                conn, now.isoformat(), backlog=tried, first=first,
+                ahead=self._ahead(), unpaced=unpaced,
+            )  # fmt: skip
             if first and job and first == Unit(job["kind"], job["title_id"], job["season_number"]):
                 # Before it runs: however it ends, it is not to come first again.
                 search_state.note_turns(conn, first, now.isoformat(), asked=spare, missed=())
@@ -424,31 +542,46 @@ class SearchRunner:
     def run_job(self, job_id: int) -> str | None:
         """Run the search *job_id* and return how it ended; None when it no longer waits,
         because another thread took it or it was closed, or while its library's disk is away:
-        it then goes on waiting."""
+        it then goes on waiting. So it does while enough of its title is on its way."""
         conn = self._connect()
-        if job_id in search_state.held_for_library(conn):
-            return None
         now = self._clock()
+        if job_id in search_state.held(conn, now.isoformat(), self._ahead()):
+            return None
         job = _claim(conn, job_id, now.isoformat())
         return None if job is None else self._execute(conn, job, now)
 
+    def _ahead(self) -> frozenset[int]:
+        """The jobs that wait for no other of their title: those with an episode a person pressed
+        for, and those for a next or another copy."""
+        with self._asked_lock:
+            return frozenset(self._sooner) | self._next_jobs
+
     def _claim_asked(self, conn: sqlite3.Connection, now: datetime) -> sqlite3.Row | None:
-        """Start the first waiting search that a person waits for, if there is one; not one for a
-        library whose disk is away."""
-        held = search_state.held_for_library(conn)
+        """Start the first waiting search that a person waits for, or that can be run from what
+        was found, if there is one; not one for a library whose disk is away."""
+        held = search_state.held(conn, now.isoformat(), self._ahead())
+        with self._asked_lock:
+            lined = frozenset(self._kept_first)
         for job in conn.execute(
             "SELECT * FROM engine_search_jobs WHERE started_at IS NULL AND finished_at IS NULL"
-            " AND reason IN ('press', 'retry') ORDER BY priority DESC, created_at, id"
+            " AND (reason IN ('press', 'retry') OR id IN (SELECT value FROM json_each(?)))"
+            " ORDER BY priority DESC, created_at, id",
+            (json.dumps(list(lined)),),
         ).fetchall():
             if job["id"] in held:
                 continue
+            unit = Unit(job["kind"], job["title_id"], job["season_number"])
             with self._asked_lock:
                 asked = job["reason"] == "press" or job["id"] in self._asked_jobs
                 rest = job["id"] in self._rest_jobs
-            if asked or (
-                not rest
-                and state.asked_items(
-                    conn, job["kind"], job["title_id"], job["season_number"], job["created_at"]
+            if (
+                (job["id"] in lined and self._kept_hits(unit, now))
+                or asked
+                or (
+                    not rest
+                    and state.asked_items(
+                        conn, job["kind"], job["title_id"], job["season_number"], job["created_at"]
+                    )
                 )
             ):
                 return _claim(conn, job["id"], now.isoformat())
@@ -496,24 +629,28 @@ class SearchRunner:
             asked = job["id"] in self._asked_jobs or job["reason"] == "press"
             replacing = self._replacing_jobs.pop(job["id"], frozenset())
             kept_first = job["id"] in self._kept_first
+            next_copy = job["id"] in self._next_jobs
+            self._next_jobs.discard(job["id"])
             self._asked_jobs.discard(job["id"])
             rest = job["id"] in self._rest_jobs
             self._rest_jobs.discard(job["id"])
             self._kept_first.discard(job["id"])
             first = self._first.pop(job["id"], None)
             sooner = self._sooner.pop(job["id"], frozenset())
+            since = max(job["created_at"], self._retried.pop(job["id"], ""))
+        # What a retry leaves in line is queued as of the last asking: its own time would lift a stop.
+        line_at = None if job["reason"] == "retry" else job["created_at"]
         if replacing:
-            replacing -= state.imported_since(conn, unit.kind, unit.title_id, job["created_at"])
+            replacing -= state.imported_since(conn, unit.kind, unit.title_id, since)
         chosen = replacing
-        if job["reason"] == "retry" and not rest:
+        next_copy = (next_copy or job["reason"] == "retry") and not rest
+        if next_copy:
             # A restart forgets what went with a queued job; the download it follows does not.
-            theirs = state.asked_items(
-                conn, unit.kind, unit.title_id, unit.season, job["created_at"]
-            )
+            theirs = state.asked_items(conn, unit.kind, unit.title_id, unit.season, since)
             asked, chosen = asked or bool(theirs), chosen | theirs
         if chosen:
             # Another copy they stopped since is asked for no more.
-            stopped = _stopped_since(conn, unit, job["created_at"])
+            stopped = _stopped_since(conn, unit, since)
             replacing, chosen = replacing - stopped, chosen - stopped
         if first is not None:
             try:
@@ -525,8 +662,10 @@ class SearchRunner:
             outcome = self._retry(
                 conn, unit, hits, now,
                 replacing=replacing, asked=asked, chosen=chosen, sooner=sooner,
+                reason=job["reason"], requested_by=job["requested_by"], since=line_at,
+                next_copy=next_copy,
             )  # fmt: skip
-            if outcome == "grabbed":
+            if outcome in ("grabbed", search_state.IN_LINE):
                 return outcome
         try:
             ctx = load_context(conn, unit, now)
@@ -590,6 +729,7 @@ class SearchRunner:
             outcome = self._take(
                 conn, job, found, ctx, aired, now,
                 replacing=replacing, asked=asked, chosen=chosen, follows=not rest, sooner=sooner,
+                next_copy=next_copy, since=line_at,
             )  # fmt: skip
         finally:
             self._settle(found.rests)
@@ -620,6 +760,8 @@ class SearchRunner:
         chosen: frozenset[int],
         follows: bool,
         sooner: frozenset[EpisodeRef],
+        next_copy: bool,
+        since: str | None,
     ) -> str:
         """Judge what a search found, keep it and grab the best of it; how the search ended.
         *follows* says a retry is for a download that failed."""
@@ -634,6 +776,7 @@ class SearchRunner:
         enough = allowance.failed_enough(conn, unit) if follows else frozenset()
         verdicts = _for_what_is_missing(self._judge(conn, hits, ctx, aired, fills=True), ctx)
         tried = _still_tried(verdicts, ctx, stopped, enough)
+        tried = self._past_stopped(conn, tried, ctx, aired, replacing, chosen)
         ranked = rank(
             (v.candidate for v in tried if self._may_take(conn, v, ctx, aired, replacing)),
             ctx,
@@ -668,7 +811,8 @@ class SearchRunner:
             return ended
         ended = self._grab(
             ranked, ctx, job["reason"], job["requested_by"],
-            asked=asked, chosen=chosen, sooner=sooner,
+            asked=asked, chosen=chosen, sooner=sooner, since=since,
+            next_copy=next_copy,
         )  # fmt: skip
         if ended == search_state.NO_SPACE:
             wishes.keep_found(conn, job["id"], now)
@@ -720,10 +864,19 @@ class SearchRunner:
         asked: bool,
         chosen: frozenset[int],
         sooner: frozenset[EpisodeRef] = frozenset(),
+        since: str | None = None,
+        next_copy: bool = False,
+        kept: bool = False,
     ) -> str:
         """Grab the best set; a pick that is gone, refused or cannot be fetched now gives way to
         the next best for what it held. A press stops starting grabs after ``GRAB_BUDGET_S``.
         A pick takes the place of any file there is for what it holds.
+
+        While enough of the title is on its way, only what a person asked for goes: a pressed
+        episode, another copy, or the *next_copy* of one that failed. The rest is queued to
+        wait its turn, in the place of the search made at *since*. Where none of those asked for
+        can be sent though something is sent or waits, a search for them follows: the outcome says
+        so for picks *kept* from an earlier one.
 
         When *asked*, a pick is the person's only if it brings something missing or something of
         *chosen*, what they want another copy of: not the upgrades found beside those."""
@@ -733,7 +886,20 @@ class SearchRunner:
         unavailable = no_room = False
         free = free_bytes_for(self._connect(), ctx.unit)
         covered: set[int] = set()
-        soon = {e.id for e in ctx.episodes if EpisodeRef(e.season, e.number) in sooner}
+        soon = {e.id for e in ctx.episodes if EpisodeRef(e.season, e.number) in sooner} | chosen
+        if next_copy:
+            soon |= search_state.failed_items(self._connect(), ctx.unit)
+        # Those of them this search is for that are not on their way already.
+        owed = {
+            s
+            for s in soon - ctx.active
+            if s in chosen or (s in ctx.wanted and s not in ctx.standings)
+        }
+        if ctx.unit.kind == "tv":
+            owed &= {e.id for e in ctx.episodes if ctx.unit.season in (None, e.season)}
+        else:
+            owed &= {ctx.unit.title_id}
+        full = queued = False
         # The right copy of another show's file only takes what room is left.
         others = allowance.with_another_shows_file(
             self._connect(), {i for c in ranked for i in c.episode_ids}
@@ -746,7 +912,17 @@ class SearchRunner:
         waiting: list[Candidate] = []
         only_way = False
         while True:
-            picks = best_set([c for c in left if not covered & set(_slots(c, ctx))], ctx)
+            picks = best_set(
+                [
+                    c
+                    for c in left
+                    if not covered & set(_slots(c, ctx))
+                    and (not queued or _goes_ahead(c, ctx, soon))
+                ],
+                ctx,
+            )
+            # What was asked for goes first, to its last copy, before any of the rest.
+            picks = [c for c in picks if not soon.isdisjoint(_slots(c, ctx))] or picks
             if not picks:
                 if not held:
                     break
@@ -756,10 +932,9 @@ class SearchRunner:
                 continue
             tried = {_key(p) for p in picks}
             left = [c for c in left if _key(c) not in tried]
-            for pick in sorted(
-                picks,
-                key=lambda c: (others.issuperset(_slots(c, ctx)), soon.isdisjoint(_slots(c, ctx))),
-            ):
+            for pick in sorted(picks, key=lambda c: others.issuperset(_slots(c, ctx))):
+                if queued and not _goes_ahead(pick, ctx, soon):
+                    continue
                 if ends is not None and self._clock() >= ends:
                     logger.info("the press ran out of time before %s; queued a retry", pick.name)
                     job_id = self._queue_retry(
@@ -798,7 +973,11 @@ class SearchRunner:
                         asked=theirs,
                         only_way=only_way and missing,
                         spared=any(_key(c) in spared for c in (pick, *pick.fallbacks)),
-                        still_wanted=partial(still_wanted, ctx=ctx, slots=slots, now=self._clock()),
+                        still_wanted=few.gate(
+                            ctx.unit,
+                            partial(still_wanted, ctx=ctx, slots=slots, now=self._clock()),
+                            ahead=_goes_ahead(pick, ctx, soon),
+                        ),
                     )
                 except HeldBack as exc:
                     logger.info("%s was not taken: %s", pick.name, exc)
@@ -817,14 +996,24 @@ class SearchRunner:
                     logger.info("%s was not taken: %s", pick.name, exc)
                     if not grabbed:
                         return "library_away"
-                    self._queue_rest(ctx.unit, reason, requested_by, asked=asked)
+                    self._queue_rest(ctx.unit, reason, requested_by, asked=asked, since=since)
                     return "grabbed"
+                except few.FewFirst:
+                    if reason == "cutoff":  # a better copy never stands in line
+                        return "grabbed" if grabbed else search_state.HELD_BACK
+                    full = True
+                    # Only what is missing is waited for: a better copy, by the sweep's turn.
+                    if missing and self._queue_in_line(
+                        ctx.unit, reason, requested_by, asked=person, since=since
+                    ):
+                        queued = True
+                    continue
                 except WaitingFull as exc:
                     logger.warning("grabbing %s: %s", pick.name, exc)
                     if not grabbed:
                         return "client_busy"
                     # Ending as this one could not, the search for the rest says what it waits for.
-                    self._queue_rest(ctx.unit, reason, requested_by, asked=asked)
+                    self._queue_rest(ctx.unit, reason, requested_by, asked=asked, since=since)
                     return "grabbed"
                 except EngineUnavailable as exc:
                     logger.warning("grabbing %s: %s", pick.name, exc)
@@ -834,11 +1023,17 @@ class SearchRunner:
                 covered.update(slots)
                 if free is not None:
                     free -= pick.size_bytes
+        unsent = bool(owed) and owed.isdisjoint(covered)
         if grabbed:
-            return "grabbed"
+            return "none_taken" if kept and unsent else "grabbed"
         if unavailable:
             return "not_fetched"
-        return search_state.NO_SPACE if no_room else "grab_failed"
+        if no_room:
+            return search_state.NO_SPACE
+        if queued:
+            # With something asked for among it and none of that sent, a search for it follows.
+            return "none_taken" if unsent else search_state.IN_LINE
+        return search_state.HELD_BACK if full else "grab_failed"
 
     def retry_next(
         self, unit: Unit, replacing: frozenset[int] = frozenset(), *, asked: bool = True
@@ -860,8 +1055,9 @@ class SearchRunner:
         outcome = "none_kept"
         if hits:
             outcome = self._retry(
-                conn, unit, hits, now, replacing=replacing, asked=asked, chosen=chosen
-            )
+                conn, unit, hits, now,
+                replacing=replacing, asked=asked, chosen=chosen, next_copy=True,
+            )  # fmt: skip
             if outcome == "grabbed":
                 return outcome
         job_id = self._queue_retry(unit, now, replacing, asked=asked)
@@ -901,12 +1097,15 @@ class SearchRunner:
         # Held over the queueing too, so whoever claims the job finds what goes with it.
         with self._asked_lock:
             job_id = search_state.enqueue(conn, unit, "retry", now.isoformat())
+            self._retried.setdefault(job_id, now.isoformat())
             if asked:
                 self._asked_jobs.add(job_id)
             if kept_first:
                 self._kept_first.add(job_id)
             if rest:
                 self._rest_jobs.add(job_id)
+            else:
+                self._next_jobs.add(job_id)
             if first is not None:
                 self._first[job_id] = first
             if replacing:
@@ -916,15 +1115,51 @@ class SearchRunner:
         return job_id
 
     def _queue_rest(
-        self, unit: Unit, reason: str, requested_by: int | None, *, asked: bool
+        self,
+        unit: Unit,
+        reason: str,
+        requested_by: int | None,
+        *,
+        asked: bool,
+        since: str | None,
     ) -> None:
-        """Queue again, for the same reason, a search that could send only some of its picks."""
+        """Queue again, for the same reason and as of *since*, a search that could send only some
+        of its picks."""
+        at = since or self._clock().isoformat()
         with self._asked_lock:
             job_id = search_state.enqueue(
-                self._connect(), unit, reason, self._clock().isoformat(), requested_by=requested_by
+                self._connect(), unit, reason, at, requested_by=requested_by
             )
             if asked:
                 self._asked_jobs.add(job_id)
+
+    def _queue_in_line(
+        self,
+        unit: Unit,
+        reason: str,
+        requested_by: int | None,
+        *,
+        asked: bool,
+        since: str | None,
+    ) -> bool:
+        """Queue what a title's downloads under way keep waiting, to be tried from what was
+        found before the indexers are asked again; False for a season that gave up, of which
+        nothing waits in line."""
+        conn = self._connect()
+        if search_state.gave_up_at(conn, unit) is not None:
+            return False
+        # A person's is stored as a press, so that a restart leaves it theirs. In the place of the
+        # search that found it, so that the first season comes whole before the next.
+        if asked:
+            reason = "press"
+        elif reason != "new_episode":
+            reason = "backlog"
+        at = since or search_state.asked_at(conn, unit)
+        with self._asked_lock:
+            job_id = search_state.enqueue(conn, unit, reason, at, requested_by=requested_by)
+            self._kept_first.add(job_id)
+        search_state.mark_in_line(conn, [job_id])
+        return True
 
     def _retry(
         self,
@@ -937,6 +1172,10 @@ class SearchRunner:
         asked: bool,
         chosen: frozenset[int],
         sooner: frozenset[EpisodeRef] = frozenset(),
+        reason: str = "retry",
+        requested_by: int | None = None,
+        since: str | None = None,
+        next_copy: bool = False,
     ) -> str:
         try:
             ctx = load_context(conn, unit, now)
@@ -950,10 +1189,12 @@ class SearchRunner:
             there = _file_sources(conn, unit)
             hits = [h for h in hits if _hit_key(h) not in there]
         aired = aired_ids(conn, unit, now)
+        hits = _of_its_season(hits, ctx)
         verdicts = _for_what_is_missing(self._judge(conn, hits, ctx, aired, fills=True), ctx)
         stopped = state.given_up_items(conn, unit.kind, unit.title_id)
         enough = allowance.failed_enough(conn, unit) if asked else frozenset()
         tried = _still_tried(verdicts, ctx, stopped, enough)
+        tried = self._past_stopped(conn, tried, ctx, aired, replacing, chosen)
         ranked = rank(
             (v.candidate for v in tried if self._may_take(conn, v, ctx, aired, replacing)),
             ctx,
@@ -961,10 +1202,40 @@ class SearchRunner:
         )
         if not ranked:
             return _none_taken(conn, ctx, verdicts, tried)
-        ended = self._grab(ranked, ctx, "retry", None, asked=asked, chosen=chosen, sooner=sooner)
+        ended = self._grab(
+            ranked, ctx, reason, requested_by,
+            asked=asked, chosen=chosen, sooner=sooner, since=since, next_copy=next_copy, kept=True,
+        )  # fmt: skip
         if ended == "grabbed":  # else a search follows, which may find one that fits
             self._keep_another(conn, tried, ctx, aired, replacing, now)
         return ended
+
+    def _past_stopped(
+        self,
+        conn: sqlite3.Connection,
+        tried: list[Verdict],
+        ctx: TitleContext,
+        aired: frozenset[int],
+        replacing: frozenset[int],
+        chosen: frozenset[int],
+    ) -> list[Verdict]:
+        """Those of *tried* without what holds an episode, or the film, a person stopped and has
+        not asked for since; but a release, a pack say, that brings something missing no other
+        would stays."""
+        stopped = search_state.stopped_items(conn, ctx.unit) - chosen
+        if not stopped:
+            return tried
+        brought = stopped.union(ctx.standings)
+        for v in tried:
+            slots = _slots(v.candidate, ctx)
+            if stopped.isdisjoint(slots) and self._may_take(conn, v, ctx, aired, replacing):
+                brought = brought.union(slots)
+        return [
+            v
+            for v in tried
+            if stopped.isdisjoint(_slots(v.candidate, ctx))
+            or not brought.issuperset(_slots(v.candidate, ctx))
+        ]
 
     def _may_take(
         self,
@@ -978,7 +1249,7 @@ class SearchRunner:
     ) -> bool:
         """Whether the engine grabs the verdict's release: by the normal rules, where the
         files of *replacing* count as absent unless the release is a step down from them:
-        a lower quality, the same with a lower revision or language score, or one that gives up
+        a lower quality, the same with a lower revision or a language that suits less, or one that gives up
         the preferred language. A file whose quality cannot be ranked stays, and so does any a
         release in doubt would replace: a person who wants another copy has not said that this one
         is the title's. With *any_size* none is refused for want of room."""
@@ -990,11 +1261,16 @@ class SearchRunner:
         # Only a file the release would take the place of can change the verdict, and only
         # what the files refuse, so the blocklist is not asked again.
         if not replacing & set(_slots(candidate, ctx)) or any(
-            r.reason is Reason.BLOCKLISTED for r in verdict.rejections
+            r.reason in _SHUNNED for r in verdict.rejections
         ):
             return False
         offered = ctx.merged.rank(candidate.quality)
-        score = ctx.merged.language_score(list(candidate.languages), ctx.original_language)
+        languages = list(candidate.languages)
+        score = ctx.merged.language_score(languages, ctx.original_language)
+        heard = (
+            ctx.merged.sound(languages, ctx.original_language),
+            ctx.merged.is_third(languages, ctx.original_language),
+        )
         kept = {}
         for slot, file in ctx.standings.items():
             there = None if file.quality == UNKNOWN else ctx.merged.rank(file.quality)
@@ -1004,7 +1280,7 @@ class SearchRunner:
                 or there is None
                 or offered < there
                 or gives_up_language(file, score)
-                or (offered == there and (candidate.revision < file.revision or score < file.score))
+                or (offered == there and (candidate.revision < file.revision or heard > file.heard))
             ):
                 kept[slot] = file
         if len(kept) == len(ctx.standings):
@@ -1060,6 +1336,7 @@ class SearchRunner:
         *,
         replace_existing: bool = False,
         posts: Collection[tuple[int, str]] = (),
+        by_hand: bool = False,
     ) -> tuple[Verdict, TitleContext]:
         """*release* judged now for its title, and the context it was judged in, as a grab of
         it takes them. It is found among what searches kept, else looked for again, in every way
@@ -1067,6 +1344,8 @@ class SearchRunner:
         *replace_existing* it holds only the episodes with no file, when it has any of them:
         the grab fills those and leaves the files there alone. Its other posts follow it, for when
         one is gone: *posts* are those known of it, as (indexer id, guid), any of which will do.
+        What a copy chosen by hand waits for counts as on its way, unless this one is chosen
+        *by_hand* too; a pack so chosen holds only the episodes *release* names.
 
         Raises ``UnknownTitle`` when the title is not tracked, ``ReleaseGone`` when no indexer
         offers the release, and ``EngineUnavailable`` when none answered, or not its own.
@@ -1078,7 +1357,7 @@ class SearchRunner:
         seasons = sorted({e.season for e in release.episodes})
         unit = unit_for(conn, release.key, seasons[0] if len(seasons) == 1 else None)
         try:
-            ctx = load_context(conn, unit, now)
+            ctx = load_context(conn, unit, now, holds_waiting=False)
         except NoProfile as exc:
             raise EngineUnavailable(str(exc)) from exc
         wanted = frozenset(posts or [(release.indexer_id, release.guid)])
@@ -1096,14 +1375,37 @@ class SearchRunner:
         # still count.
         slots = [e.id for e in ctx.episodes] if unit.kind == "tv" else [unit.title_id]
         picked = replace(ctx, wanted=frozenset(slots), awaiting_xem=frozenset())
+        waiting: frozenset[int] = frozenset()
+        if not by_hand:
+            theirs = (
+                one.slots
+                for one in state.waiting_choices(conn, now).values()
+                if one.by_hand and (one.kind, one.title_id) == (unit.kind, unit.title_id)
+            )
+            waiting = frozenset().union(*theirs) - ctx.active
+            picked = replace(picked, active=picked.active | waiting)
         candidate = self._with_twins(conn, picked, wanted, now)
+        if by_hand and candidate.season_pack and release.episodes:
+            numbered = {EpisodeRef(e.season, e.number): e.id for e in ctx.episodes}
+            named = {numbered.get(e) for e in release.episodes}
+            its_own = tuple(i for i in candidate.episode_ids if i in named)
+            candidate = replace(candidate, episode_ids=its_own)
         empty = tuple(i for i in candidate.episode_ids if i not in ctx.standings)
         if unit.kind == "tv" and not replace_existing and empty:
             candidate = replace(candidate, episode_ids=empty)
         aired = aired_ids(conn, unit, now)
         bad = failures.bad_uploads(conn, unit.kind, unit.title_id)
         free = free_bytes_for(conn, unit)
-        return self._verdict(conn, candidate, picked, aired, free, bad), ctx
+        verdict = self._verdict(conn, candidate, picked, aired, free, bad, every=True)
+        its = set(_slots(candidate, picked))
+        if its & waiting and not its & ctx.active:
+            why = "another copy was chosen for it and waits for room"
+            said = tuple(
+                replace(r, reason=Reason.CHOICE_WAITS, text=why) if r.reason is Reason.QUEUED else r
+                for r in verdict.rejections
+            )
+            verdict = replace(verdict, rejections=said)
+        return verdict, ctx
 
     def _with_twins(
         self,
@@ -1169,11 +1471,12 @@ class SearchRunner:
         assert chosen is not None  # only such a one is taken by itself
         try:
             verdict, ctx = self.verdict_for(
-                chosen.release, replace_existing=True, posts=chosen.posts
-            )
+                chosen.release, replace_existing=chosen.replaces, posts=chosen.posts,
+                by_hand=chosen.by_hand,
+            )  # fmt: skip
             self._grabber.grab(
-                verdict, ctx, origin="press", replace_existing=True, pressed=True,
-                picked=chosen.picked, spared=wish.spared, ref=wish.ref,
+                verdict, ctx, origin="press", replace_existing=chosen.replaces, pressed=True,
+                picked=chosen.picked, spared=wish.spared, by_hand=chosen.by_hand, ref=wish.ref,
             )  # fmt: skip
         except (LacksRoom, HeldBack):
             return  # another took the room meanwhile
@@ -1196,9 +1499,76 @@ class SearchRunner:
     def search_releases(
         self, key: TitleKey, season: int | None = None, episode: int | None = None
     ) -> tuple[Release, ...]:
+        """What the indexers offer, as ``offers`` finds it, each with what the engine says of
+        it now, want of room among it."""
+        return self._offered(key, season, episode)[2].releases
+
+    def offers(
+        self, key: TitleKey, season: int | None = None, episode: int | None = None
+    ) -> Offers:
+        """What ``Engine.offers`` answers."""
+        conn, ctx, offers = self._offered(key, season, episode)
+        lacking = [
+            r for r in offers.releases if any(x.reason is Reason.NO_SPACE for x in r.rejections)
+        ]
+        if not lacking:
+            return offers
+        free = free_bytes_for(conn, ctx.unit)
+        most = allowance.room_after_removals(conn, ctx.unit, key)
+        told: dict[Release, Release] = {}
+        for release in lacking:
+            said = tuple(r for r in release.rejections if r.reason is not Reason.NO_SPACE)
+            waits = False
+            if not has_room(free, release.size_bytes):
+                its = [
+                    e.id for e in ctx.episodes if EpisodeRef(e.season, e.number) in release.takes
+                ]
+                if release.size_bytes > most(its if ctx.unit.kind == "tv" else [ctx.unit.title_id]):
+                    why = "no room can be made for it"
+                    said = (*said, Rejection(RejectionKind.ROOM, why, Reason.NO_ROOM))
+                else:
+                    waits = all(r.reason in HOME_RULES for r in said)
+            told[release] = replace(release, rejections=said, waits_for_room=waits)
+        return replace(offers, releases=tuple(told.get(r, r) for r in offers.releases))
+
+    def chosen_copy(
+        self, key: TitleKey, wanted: str, season: int | None, episode: int | None
+    ) -> ToTake:
+        """The copy whose ``Release.id`` is *wanted* among what searches kept, for what was asked
+        of the title. Raises ``SearchAgain``."""
+        if episode is not None and season is None:
+            raise ValueError("an episode needs its season")
+        conn, now, ctx = self._looking(key, season)
+        kept = self._kept_hits(ctx.unit, now)
+        hit = next((h for h in kept if copy_id(*_hit_key(h)) == wanted), None)
+        if hit is None:
+            raise SearchAgain
+        candidate = build_candidate(hit.item, ctx, indexer_priority=hit.priority)
+        numbers = {e.id: e for e in ctx.episodes}
+        its = [e for e in ctx.episodes if season is None or e.season == season]
+        if episode is not None and not any(e.number == episode for e in its):
+            raise ValueError(f"{key} has no episode {episode} in season {season}")
+        live = load_context(conn, ctx.unit, now, holds_waiting=False)
+        aired = aired_ids(conn, ctx.unit, now)
+        bad = failures.bad_uploads(conn, ctx.unit.kind, ctx.unit.title_id)
+        verdict = self._verdict(conn, candidate, ctx, aired, None, bad, every=True)
+        if ctx.unit.kind == "tv" and not any(
+            e.id in candidate.episode_ids and episode in (None, e.number) for e in its
+        ):
+            raise SearchAgain
+        candidate, asked, free = _taking(verdict, ctx, live, season, episode)
+        release = self._release(key, candidate, (), numbers, now)
+        release = _with_takes(release, candidate, ctx, free)
+        replaces = any(slot in ctx.standings for slot in _slots(candidate, ctx))
+        return ToTake(release, ctx.unit, asked, free, replaces)
+
+    def _offered(
+        self, key: TitleKey, season: int | None = None, episode: int | None = None
+    ) -> tuple[sqlite3.Connection, TitleContext, Offers]:
         """What the indexers offer for the title, or one season or episode of it: what the
-        engine would take first, best first, then the rest with their rejections. Eviction,
-        wanting and downloads under way are left to ``grab``, as the contract has it."""
+        engine would take first, best first, then the rest with every rejection, and which
+        indexers have not been heard in full. Eviction, wanting and downloads under way are left
+        to ``grab``, as the contract has it."""
         if episode is not None and season is None:
             raise ValueError("an episode needs its season")
         conn, now, ctx = self._looking(key, season)
@@ -1215,31 +1585,48 @@ class SearchRunner:
         else:
             requests = season_queries(ctx, episodes)
         if not requests:
-            return ()
+            return conn, ctx, Offers()
         found = self._answered(requests)
         found, _ = self._look_further(
             conn, found, ctx, aired, [e for e in episodes if e.id in aired], asked=True
         )
         self._settle(found.rests)
-        hits = found.hits
+        hits, heard = found.hits, found.heard
         if again := self._beside_its_year(conn, hits, ctx, aired):
-            hits = [*hits, *self._answered([again]).hits]
+            second = self._answered([again])
+            hits, heard = [*hits, *second.hits], heard & second.heard
         self._keep(ctx.unit, hits, now)
         verdicts = [
             v
-            for v in self._judge(conn, hits, ctx, aired)
+            for v in self._judge(conn, hits, ctx, aired, every=True)
             if not any(r.reason in _NOT_THIS_TITLE for r in v.rejections)
             and (episode is None or episodes[0].id in v.candidate.episode_ids)
         ]
+        missing = {e.id for e in episodes if e.id in aired and e.id not in ctx.standings}
+        verdicts = [_filling(v, missing) for v in verdicts]
         by_key = {_key(v.candidate): v for v in verdicts}
         listed = [
             *rank((v.candidate for v in verdicts if v.accepted), ctx, now=now),
             *rank((v.candidate for v in verdicts if not v.accepted), ctx, now=now),
         ]
         numbers = {e.id: e for e in ctx.episodes}
-        return tuple(
-            self._release(key, c, by_key[_key(c)].rejections, numbers, now) for c in listed
+        # Once for all the copies: there may be hundreds.
+        live = load_context(conn, ctx.unit, now, holds_waiting=False)
+        releases = []
+        for c in listed:
+            verdict = by_key[_key(c)]
+            taken, _, free = _taking(verdict, ctx, live, season, episode)
+            release = self._release(key, c, verdict.rejections, numbers, now)
+            releases.append(_with_takes(release, taken, ctx, free))
+        unheard = tuple(
+            Unheard(
+                slot.name,
+                "day_used" if slot.id in found.limited or self._used_up(slot) else "no_answer",
+            )
+            for slot in self._searching()
+            if slot.id not in heard
         )
+        return conn, ctx, Offers(tuple(releases), unheard)
 
     def _beside_its_year(
         self,
@@ -1344,7 +1731,8 @@ class SearchRunner:
             languages=c.languages,
             dolby_vision=c.dolby_vision,
             season_pack=c.season_pack,
-            rejections=tuple(Rejection(r.kind, r.text) for r in rejections),
+            rejections=tuple(Rejection(r.kind, r.text, r.reason, r.own_short) for r in rejections),
+            age_unknown=posted is None,
         )
 
     # --- Asking the indexers ------------------------------------------------
@@ -1461,7 +1849,9 @@ class SearchRunner:
                     and self._may_take(conn, v, ctx, aired, replacing)
                     and (parts or not self._deleted(conn, v.candidate, ctx))
                 ):
-                    found_for = doubtful if a_surer_may_come(v.candidate, ctx) else takes
+                    # One of a failing group is taken only for want of another's.
+                    ask_on = a_surer_may_come(v.candidate, ctx) or behind(v.candidate, ctx)
+                    found_for = doubtful if ask_on else takes
                     found_for.update(_slots(v.candidate, ctx))
             needed -= takes
             calls = more() if needed else []
@@ -1591,7 +1981,7 @@ class SearchRunner:
         of the day. A long backlog comes back to a title so seldom that its searches are
         forgotten before they count up to a turn: then it has one ``NAME_AGAIN`` after its last."""
         due = turn == 2
-        if not backlog or not other_name_queries(ctx, episodes):
+        if not backlog:
             return due, False
         last = search_state.last_by_name(conn, ctx.unit)
         now = self._clock()
@@ -1599,7 +1989,7 @@ class SearchRunner:
             return False, False
         # A first search only starts the count, after which the title's own name comes first.
         asks = due or last is not None
-        other = last is not None and not last[1]
+        other = last is not None and not last[1] and bool(other_name_queries(ctx, episodes))
         search_state.note_by_name(conn, ctx.unit, now.isoformat(), other=other or not asks)
         return asks and not other, other
 
@@ -1722,6 +2112,7 @@ class SearchRunner:
         *,
         any_size: bool = False,
         fills: bool = False,
+        every: bool = False,
     ) -> list[Verdict]:
         """A verdict on each release, once however many queries found it. One with no guid is
         left out: it could be told apart from no other, nor blocklisted. A release that is not a
@@ -1745,7 +2136,10 @@ class SearchRunner:
                     judged = ctx
                     if fills and empty and candidate.season_pack and chosen(candidate, ctx):
                         judged = replace(ctx, standings={})
-                    verdict = self._verdict(conn, candidate, judged, aired, room(candidate), bad)
+                    free_left = room(candidate)
+                    verdict = self._verdict(
+                        conn, candidate, judged, aired, free_left, bad, every=every
+                    )
                     if judged is not ctx:
                         # Only now, as its size is that of the whole season.
                         filling = replace(candidate, episode_ids=empty)
@@ -1780,10 +2174,24 @@ class SearchRunner:
         aired: frozenset[int],
         free: int | None,
         bad: failures.BadUploads,
+        *,
+        every: bool = False,
     ) -> Verdict:
         blocklisted = failures.is_blocked(conn, ctx, candidate, bad)
-        verdict = evaluate(candidate, ctx, blocklisted=blocklisted, free_bytes=free)
-        if holds_unaired(ctx.unit, candidate, aired):
+        verdict = evaluate(candidate, ctx, blocklisted=blocklisted, free_bytes=free, every=every)
+        if blocklisted:
+            why = failures.why_blocked(conn, ctx, candidate)
+            theirs = replace(ctx, chosen=ctx.chosen | {_key(candidate)})
+            reason = Reason.BLOCKLISTED
+            if not failures.is_blocked(conn, theirs, candidate, bad):
+                reason = Reason.REPOST  # a guess, which a person's choice overrules
+            said = tuple(
+                replace(r, text=why, reason=reason) if r.reason is Reason.BLOCKLISTED else r
+                for r in verdict.rejections
+            )
+            verdict = replace(verdict, rejections=said)
+        told = any(r.reason is Reason.NOT_AIRED for r in verdict.rejections)
+        if not told and holds_unaired(ctx.unit, candidate, aired):
             verdict = replace(verdict, rejections=(*verdict.rejections, _NOT_AIRED))
         return verdict
 
@@ -1985,6 +2393,22 @@ def _end_choices(
     return ended
 
 
+def _of_its_season(hits: list[SearchHit], ctx: TitleContext) -> list[SearchHit]:
+    """*hits* but those whose names give seasons that can hold no episode of the season searched
+    for: judging a long show's every release again takes seconds."""
+    season = ctx.unit.season
+    # Anime names are read through the whole show, so their season says little.
+    if season is None or ctx.series_type == "anime":
+        return hits
+    theirs = {season, *(scene_season(e) for e in ctx.episodes if e.season == season)}
+
+    def may(hit: SearchHit) -> bool:
+        series = parse_release(hit.item.title, "tv", ctx.series_type).series
+        return series is None or not series.seasons or not theirs.isdisjoint(series.seasons)
+
+    return [h for h in hits if may(h)]
+
+
 def _for_what_is_missing(verdicts: list[Verdict], ctx: TitleContext) -> list[Verdict]:
     """*verdicts*, but one that may be another show's, and that only files there keep out, is taken
     for the episodes without one: nothing surer may ever bring those."""
@@ -2025,7 +2449,7 @@ def _none_taken(
 ) -> str:
     """How a search that took none of *verdicts* ended: ``NO_SPACE`` when only want of room kept
     one out of those still *tried*, ``UNSURE_NO_SPACE`` when it may be another title's, as any such,
-    ``UNNAMED_PACKS`` when there was nothing else."""
+    ``ALL_LEFT_OUT`` when only its group did, ``UNNAMED_PACKS`` when there was nothing else."""
     full = [
         v.candidate
         for v in tried
@@ -2038,6 +2462,8 @@ def _none_taken(
         v.rejections and {r.reason for r in v.rejections} == {Reason.NO_SPARE_ROOM} for v in tried
     ):
         return search_state.NO_SPACE
+    if any(v.rejections and {r.reason for r in v.rejections} == {Reason.DEAD_GROUP} for v in tried):
+        return search_state.ALL_LEFT_OUT
     only = _only_unnamed_packs(conn, ctx, verdicts)
     return search_state.UNNAMED_PACKS if only else "none_taken"
 
@@ -2111,8 +2537,22 @@ def _takeable(verdict: Verdict, *, replace_existing: bool) -> bool:
     )
 
 
+def _goes_ahead(c: Candidate, ctx: TitleContext, soon: Collection[int]) -> bool:
+    """Whether *c* waits for no other of its title: it holds some of *soon*, which a person
+    asked for, or they picked it."""
+    return chosen(c, ctx) or any(slot in soon for slot in _slots(c, ctx))
+
+
 def _slots(c: Candidate, ctx: TitleContext) -> tuple[int, ...]:
     return c.episode_ids if ctx.unit.kind == "tv" else (ctx.unit.title_id,)
+
+
+def _filling(verdict: Verdict, missing: set[int]) -> Verdict:
+    """A pack that brings an episode there is no file of is not refused for the files of others."""
+    if not verdict.candidate.season_pack or missing.isdisjoint(verdict.candidate.episode_ids):
+        return verdict
+    said = tuple(r for r in verdict.rejections if r.reason is not Reason.NOT_AN_UPGRADE)
+    return replace(verdict, rejections=said)
 
 
 def _replaces(c: Candidate, ctx: TitleContext, slots: frozenset[int]) -> bool:

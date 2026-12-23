@@ -21,10 +21,16 @@ from dataclasses import replace
 from mediaman.domain.engine.decide.profiles import is_below_cutoff
 from mediaman.domain.engine.decide.specs import year_fits
 from mediaman.domain.engine.decide.types import Episode, TitleContext
+from mediaman.domain.engine.decide.whose import as_posted
 from mediaman.domain.engine.indexers.newznab import SearchKind
 from mediaman.domain.engine.indexers.search import SearchRequest
+from mediaman.domain.engine.release.parse_movie import LATIN_SPELT
 
 EPISODE_QUERY_CAP = 4
+
+_APOSTROPHES = str.maketrans("", "", "'’‘`´ʼ")
+#: A number written in groups of three, which posts write as one.
+_GROUPED = re.compile(r"(?<![\d.,])\d{1,3}(?:[,.]\d{3})+(?!\d)")
 
 
 def searched_episodes(ctx: TitleContext, aired: Collection[int]) -> list[Episode]:
@@ -157,23 +163,61 @@ def name_queries(ctx: TitleContext, episodes: Iterable[Episode]) -> list[SearchR
 
 def other_name_queries(ctx: TitleContext, episodes: Iterable[Episode]) -> list[SearchRequest]:
     """The movie, or the season of *episodes*, asked for by the first of the other names it is
-    ``known_as``, for posts that do not carry its own; none where no such name could find more. An
-    anime is asked for by the bare name, and one episode of it by its absolute number too."""
+    ``known_as``, for posts that do not carry its own, and by one plain spelling where an umlaut
+    was written out or asterisks closed up: of its own name, else of that other one; none where
+    neither could find more. An anime is asked for by the bare name, and one episode of it by the
+    other name's absolute number too."""
     own = _words(_name(ctx))
     # Releases are named in Latin letters, and a name that holds every word of the title's own
     # finds nothing that one does not.
-    other = next((a for a in ctx.known_as if _is_latin(a) and not own <= _words(a)), None)
-    if other is None:
-        return []
-    ctx = replace(ctx, names=(other,))
-    if ctx.series_type == "anime":
-        held = list(episodes)
-        return _anime(ctx, held if len(held) == 1 else [])
-    return name_queries(ctx, episodes)
+    language = ctx.original_language
+    # A dotted name's joined spelling is only for reading posts.
+    joined = _words(_sent(as_posted(ctx.names[0], language), language)) if ctx.names else set()
+    other = next(
+        (
+            a
+            for a in ctx.known_as
+            if _is_latin(a) and not own <= (words := _words(_sent(a, language))) and words != joined
+        ),
+        None,
+    )
+    names = [] if other is None else [other]
+    # Many posts only drop an umlaut, or part the letters as the title does.
+    for name in (*ctx.names[:1], *names):
+        plain = _sent(name.replace("*", " "))
+        if plain != _sent(name, language):
+            names.append(plain)
+            break
+    held = list(episodes)
+    found: list[SearchRequest] = []
+    for name in names:
+        named = replace(ctx, names=(name,))
+        if ctx.series_type == "anime":
+            found += _anime(named, held if name == other and len(held) == 1 else [])
+        else:
+            found += name_queries(named, held)
+    return _unique(found)
 
 
 def _plain(name: str) -> str:
     return "".join(c for c in unicodedata.normalize("NFKD", name) if not unicodedata.combining(c))
+
+
+def _sent(name: str, language: str | None = None) -> str:
+    """*name* as an indexer is asked for it: indexers match words as written, and post names
+    carry no accents or punctuation."""
+    # Most posts write a dotted name dotted, which its letters joined would not find.
+    text = as_posted(name.translate(_APOSTROPHES), language, dotted=False).replace("&", " and ")
+    text = _GROUPED.sub(lambda n: re.sub(r"[,.]", "", n[0]), text)
+    # Letter by letter: decomposing the whole name would split Hangul and unvoice kana.
+    spelt = (
+        c if not (b := _plain(c).translate(LATIN_SPELT)) or not b.isascii() else b for c in text
+    )
+    kept = "".join(
+        c if unicodedata.category(c)[0] in "LMN" or c in "\u200c\u200d" else " "
+        for c in "".join(spelt)
+    )
+    return " ".join(kept.split()) or name.strip()
 
 
 def _words(name: str) -> set[str]:
@@ -181,11 +225,11 @@ def _words(name: str) -> set[str]:
 
 
 def _is_latin(name: str) -> bool:
-    return not any(c.isalpha() and not c.isascii() for c in _plain(name))
+    return not any(c.isalpha() and not c.isascii() for c in _sent(name))
 
 
 def _name(ctx: TitleContext) -> str:
-    return ctx.names[0].strip() if ctx.names else ""
+    return _sent(ctx.names[0], ctx.original_language) if ctx.names else ""
 
 
 def _ids(ctx: TitleContext, kinds: tuple[str, ...]) -> dict[str, int | str]:

@@ -14,7 +14,15 @@ import pytest
 from mediaman.domain.engine.api import RejectionKind
 from mediaman.domain.engine.decide.candidate import build_candidate
 from mediaman.domain.engine.decide.specs import evaluate
-from mediaman.domain.engine.decide.types import Candidate, Episode, TitleContext, Unit, Verdict
+from mediaman.domain.engine.decide.types import (
+    PROFILE_RULES,
+    Candidate,
+    Episode,
+    Reason,
+    TitleContext,
+    Unit,
+    Verdict,
+)
 from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.release import quality as q
 from mediaman.domain.engine.release.profile import QualityProfile
@@ -124,7 +132,24 @@ def _read(candidate: Candidate) -> str:
 
 
 def _outcome(verdict: Verdict) -> str:
-    return ",".join(sorted({r.reason.value for r in verdict.rejections})) or "ok"
+    """The reasons, those of the profile and those of an unfit post each under one word."""
+    return ",".join(sorted({_group(r.reason) for r in verdict.rejections})) or "ok"
+
+
+_UNFIT = {
+    Reason.SUBTITLE_PACK,
+    Reason.HARDCODED_SUBTITLES,
+    Reason.THREE_D,
+    Reason.UPSCALED,
+    Reason.PASSWORD,
+    Reason.PROGRAM,
+    Reason.EXTRAS,
+    Reason.PART_SEASON,
+}
+
+
+def _group(reason: Reason) -> str:
+    return "profile" if reason in PROFILE_RULES else "unfit" if reason in _UNFIT else reason.value
 
 
 def _check(name: str, ctx: TitleContext, read: str, outcome: str) -> None:
@@ -813,25 +838,29 @@ def test_a_season_that_says_it_includes_its_extras_is_taken():
 def _with_file(languages: list[str], original: str = "en") -> TitleContext:
     ctx = _movie(refuse_without_preferred_language=False)
     score = ctx.merged.language_score(languages, original)
+    sound = ctx.merged.sound(languages, original)
     return replace(
-        ctx, original_language=original, standings={7: Standing(q.WEBDL_720P, score=score)}
+        ctx,
+        original_language=original,
+        standings={7: Standing(q.WEBDL_720P, score=score, sound=sound)},
     )
 
 
 @pytest.mark.parametrize(
     ("there", "original", "tags", "outcome"),
     [
-        (["en"], "en", "FRENCH.1080p.BluRay", "not_an_upgrade"),
-        (["unknown"], "en", "GERMAN.1080p.BluRay", "not_an_upgrade"),
+        (["en"], "en", "FRENCH.1080p.BluRay", "not_an_upgrade,profile"),
+        (["unknown"], "en", "GERMAN.1080p.BluRay", "not_an_upgrade,profile"),
         (["en"], "fr", "1080p.BluRay", "not_an_upgrade"),
         (["en"], "en", "1080p.BluRay", "ok"),
         (["en"], "en", "MULTi.1080p.BluRay", "ok"),
         (["en"], "fr", "ENG.1080p.BluRay", "ok"),
-        (["de"], "en", "FRENCH.1080p.BluRay", "ok"),
+        (["de"], "en", "FRENCH.1080p.BluRay", "profile"),
     ],
 )
 def test_a_better_picture_never_costs_the_preferred_language(there, original, tags, outcome):
     verdict = _verdict(f"Quiet.Orchard.2021.{tags}-GRP", _with_file(there, original))
     assert _outcome(verdict) == outcome
     # a person who picks it may still have it
-    assert all(r.kind is RejectionKind.EXISTING_FILE for r in verdict.rejections)
+    picks = {RejectionKind.EXISTING_FILE, RejectionKind.GROUP}
+    assert all(r.kind in picks for r in verdict.rejections)

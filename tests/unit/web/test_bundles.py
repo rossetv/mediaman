@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -59,8 +60,8 @@ def client() -> TestClient:
 
 
 @pytest.fixture(scope="module")
-def version(client: TestClient) -> str:
-    return client.app.state.templates.env.globals["static_v"]
+def asset_v(client: TestClient) -> Callable[[str], str]:
+    return client.app.state.templates.env.globals["asset_v"]
 
 
 @pytest.fixture
@@ -97,7 +98,8 @@ def test_a_bundle_holds_its_files_whole_and_in_order(joined, name):
 
 
 @pytest.mark.parametrize(("name", "kind"), [("tv.css", "text/css"), ("tv.js", "text/javascript")])
-def test_a_bundle_is_kept_at_the_running_version_and_checked_otherwise(client, version, name, kind):
+def test_a_bundle_is_kept_at_its_own_digest_and_checked_otherwise(client, asset_v, name, kind):
+    version = asset_v(f"bundle/{name}")
     fresh = client.get(f"/static/bundle/{name}?v={version}")
     again = client.get(
         f"/static/bundle/{name}?v={version}", headers={"If-None-Match": fresh.headers["ETag"]}
@@ -109,15 +111,16 @@ def test_a_bundle_is_kept_at_the_running_version_and_checked_otherwise(client, v
     assert [r.headers["Cache-Control"] for r in (fresh, again, old)] == [_KEPT, _KEPT, "no-cache"]
 
 
-def test_no_other_bundle_is_served(client, version):
+def test_no_other_bundle_is_served(client, asset_v):
+    version = asset_v("bundle/tv.js")
     assert client.get(f"/static/bundle/none.js?v={version}").status_code == 404
     assert client.post(f"/static/bundle/tv.js?v={version}").status_code == 405
 
 
 @pytest.mark.parametrize("name", [n for n in BUNDLES if n.endswith(".js")])
-def test_a_script_bundle_parses_as_one_script(client, version, name, tmp_path):
+def test_a_script_bundle_parses_as_one_script(client, asset_v, name, tmp_path):
     joined = tmp_path / name
-    joined.write_bytes(client.get(f"/static/bundle/{name}?v={version}").content)
+    joined.write_bytes(client.get(f"/static/bundle/{name}?v={asset_v(f'bundle/{name}')}").content)
     result = subprocess.run(["node", "--check", str(joined)], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
 
@@ -125,10 +128,10 @@ def test_a_script_bundle_parses_as_one_script(client, version, name, tmp_path):
 _SAME_AST = Path(__file__).parent / "js" / "same_ast.js"
 
 
-def test_a_script_bundle_is_served_smaller_as_the_same_program(client, version, joined, tmp_path):
+def test_a_script_bundle_is_served_smaller_as_the_same_program(client, joined, tmp_path):
     pairs = []
     for name in (n for n in BUNDLES if n.endswith(".js")):
-        served = client.get(f"/static/bundle/{name}?v={version}").content
+        served = client.get(f"/static/bundle/{name}").content
         assert len(served) < 0.8 * len(joined[f"bundle/{name}"]), name
         (tmp_path / name).write_bytes(served)
         (tmp_path / f"joined-{name}").write_bytes(joined[f"bundle/{name}"])
@@ -162,9 +165,9 @@ def _css_tokens(sheet: str) -> str:
 
 @pytest.mark.parametrize("name", [n for n in BUNDLES if n.endswith(".css")])
 def test_a_style_bundle_is_served_smaller_with_only_comments_and_spaces_taken_out(
-    client, version, joined, name
+    client, joined, name
 ):
-    served = client.get(f"/static/bundle/{name}?v={version}").content
+    served = client.get(f"/static/bundle/{name}").content
     assert len(served) < 0.8 * len(joined[f"bundle/{name}"])
     assert _css_tokens(served.decode()) == _css_tokens(joined[f"bundle/{name}"].decode())
 
@@ -197,9 +200,11 @@ def test_a_page_preloads_the_first_stylesheet_and_script_it_names(page, path, si
     assert resp.headers["Link"] == f"<{css}>; rel=preload; as=style, <{js}>; rel=preload; as=script"
 
 
-def test_a_bundle_given_other_files_is_served_at_a_new_version(version, monkeypatch):
+def test_a_bundle_given_other_files_is_the_only_one_at_a_new_digest(asset_v, monkeypatch):
     monkeypatch.setitem(BUNDLES, "tv.css", BUNDLES["tv.css"][:-1])
-    assert create_app().state.templates.env.globals["static_v"] != version
+    now = create_app().state.templates.env.globals["asset_v"]
+    assert now("bundle/tv.css") != asset_v("bundle/tv.css")
+    assert now("bundle/tv.js") == asset_v("bundle/tv.js")
 
 
 def test_setup_loads_the_words_of_downloads_before_the_parts_that_speak_them():
