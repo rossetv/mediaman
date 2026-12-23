@@ -29,6 +29,15 @@ def test_the_line_over_overview_says_the_first_thing_that_is_wrong_or_that_all_i
     assert said["lost"][0] == "warn" and "2 files" in said["lost"][1]
 
 
+def test_the_cards_that_came_with_the_page_are_drawn_before_any_read_answers():
+    seen = _out()["sentWithThePage"]
+
+    assert seen["shown"] == ["on", "more"]
+    assert seen["on"] == ["plex", "tmdb", "library", "nzbget", "indexer"]
+    assert seen["more"] == ["email", "address"]
+    assert seen["answer"] == "Ready. Ask for anything."
+
+
 def test_each_row_stands_in_the_card_of_how_it_stands_and_an_empty_card_is_left_out():
     seen = _out()["cards"]
     assert seen["full"] == {

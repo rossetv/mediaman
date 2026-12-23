@@ -79,6 +79,30 @@ def test_the_pane_still_opens_when_downloading_cannot_be_read(admin, monkeypatch
     assert _known(response.text) is None
 
 
+def _state(html: str) -> dict | None:
+    sent = re.search(r"data-state='([^']*)'", html)
+    return json.loads(sent.group(1)) if sent else None
+
+
+def test_the_pane_carries_the_state_of_setup_for_overviews_first_draw(admin):
+    sent = _state(admin.get("/settings?pane=1").text)
+
+    assert sent is not None and sent["admin"] is True
+    assert sent["plex"]["state"] == "none" and sent["tmdb"] is False
+
+
+def test_the_pane_still_opens_when_the_state_of_setup_cannot_be_read(admin, monkeypatch):
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("no such table")
+
+    monkeypatch.setattr("mediaman.domain.setup.state.read_state", broken)
+
+    response = admin.get("/settings?pane=1")
+
+    assert response.status_code == 200
+    assert _state(response.text) is None
+
+
 @pytest.mark.parametrize("mode", ["shadow", "on"])
 def test_with_the_engine_awake_an_admin_gets_each_engine_section_with_its_link_and_script(
     admin, monkeypatch, mode

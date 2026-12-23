@@ -69,6 +69,7 @@ function page(answer, answered) {
   row.hidden = true;
   return {
     gets,
+    ctx,
     card: (p, data) => ctx.MM.settings.downloadingWords.problem(p, data).lead[0],
     open: async (view) => { doc.dispatchEvent({ type: 'mm:you-shown', detail: { group: 'settings', view } }); await settle(); },
     entry: () => {
@@ -145,6 +146,14 @@ const scenarios = {
       counts.push(p.gets.length);
     }
     return counts;
+  },
+
+  // What came with the page, before any read has answered.
+  async sent() {
+    const p = page(() => null, 'ok');
+    p.ctx.MM.settings.downloading.known = VERDICTS.stopped;
+    p.ctx.MM.settings.downloadingSummary.paint();
+    return { gets: p.gets, entry: p.entry(), line: p.line() };
   },
 
   async unread() {

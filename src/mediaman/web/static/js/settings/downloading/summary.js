@@ -77,7 +77,7 @@
   /* ── When ── */
 
   function paint() {
-    var data = D.data;
+    var data = D.data || D.known;
     if (!data) return;
     var all = needs(data);
     entry(data, all);

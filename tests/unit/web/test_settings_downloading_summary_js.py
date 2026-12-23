@@ -69,6 +69,14 @@ def test_it_reads_as_the_list_or_overview_is_shown_and_once_from_elsewhere() -> 
     assert _run("reads") == [0, 1, 1, 2, 3]
 
 
+def test_what_came_with_the_page_is_said_before_any_read_answers() -> None:
+    got = _run("sent")
+
+    assert got["gets"] == []
+    assert got["entry"][1:] == [True, "2 to look at"]
+    assert got["line"] is not None and got["line"][2] == "is-stop"
+
+
 def test_with_no_answer_the_entry_stays_as_it_was_and_overview_has_no_line() -> None:
     got = _run("unread")
 

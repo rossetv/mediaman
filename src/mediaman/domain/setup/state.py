@@ -20,7 +20,7 @@ from mediaman.domain.library import catalog
 from mediaman.domain.library.scanner.repository import read_delete_allowed_roots_setting
 from mediaman.domain.mail.provider import REQUIRED_SETTINGS, chosen_provider
 from mediaman.domain.setup import plex_server
-from mediaman.domain.setup.progress import read_progress
+from mediaman.domain.setup.progress import SOURCE_KEY, read_progress
 from mediaman.platform.storage import _FORBIDDEN_ROOTS
 from mediaman.shared import arr_move
 from mediaman.shared.settings_reader import get_setting, get_string_setting
@@ -217,6 +217,14 @@ def asks(conn: sqlite3.Connection) -> list[dict[str, Any]]:
         for r in store.list_root_folders(conn)
         if r["path"] in waiting
     ]
+
+
+def admin_state(conn: sqlite3.Connection, username: str) -> dict[str, Any]:
+    """What an admin is told of the parts of setup; ``source`` is how the library question was
+    answered (``arr``, ``plex``, ``plex_pending``, ``empty`` or None).
+    """
+    source = get_string_setting(conn, SOURCE_KEY) or None
+    return {**read_state(conn, username, source), "admin": True, "source": source}
 
 
 def read_state(conn: sqlite3.Connection, username: str, source: str | None) -> dict[str, Any]:

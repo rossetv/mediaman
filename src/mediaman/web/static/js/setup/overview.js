@@ -267,6 +267,13 @@
       read();
     };
     ctx.on(draw);
+    /* Drawn at once from what came with the page, so that the reads below push nothing down. */
+    var sent = box.getAttribute('data-state');
+    if (sent) {
+      ctx.state = JSON.parse(sent);
+      ctx.downloading = (MM.settings && MM.settings.downloading && MM.settings.downloading.known) || null;
+      draw();
+    }
 
     document.addEventListener('mm:you-shown', function (e) {
       var d = e.detail || {};

@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-from functools import cache
+from collections.abc import Callable
+from functools import cache, partial
 from typing import Any, cast
 from zoneinfo import available_timezones
 
@@ -33,7 +34,7 @@ from mediaman.domain.ai.usage import month_usage
 from mediaman.domain.auth.middleware import resolve_admin_page_session
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.library.activity.last_active import active_people
-from mediaman.domain.setup import plex_server
+from mediaman.domain.setup import plex_server, state
 from mediaman.domain.setup.progress import setup_under_way
 from mediaman.shared.arr_move import MOVE_IN_PATH, arr_is_configured, library_still_in_arr
 from mediaman.shared.settings_reader import ConfigDecryptError
@@ -101,14 +102,12 @@ def _swaps_held_by_arr(conn: sqlite3.Connection) -> bool:
     return rekey.blocked(conn)
 
 
-def _downloading_known(request: Request) -> dict[str, Any] | None:
-    """What Downloading is drawn from as the pane opens, sent with it; None without its section."""
-    if not engine_settings_shown():
-        return None
+def _sent_with_pane(what: str, read: Callable[[], dict[str, Any]]) -> dict[str, Any] | None:
+    """What the pane's first draw is made from, so that it need not wait; None when unreadable."""
     try:
-        return known_body(request)
+        return read()
     except Exception:  # rationale: only a head start, asked again by the page; Settings, where a fault is put right, must open
-        logger.warning("settings.pane.downloading_unread", exc_info=True)
+        logger.warning("settings.pane.%s_unread", what, exc_info=True)
         return None
 
 
@@ -209,7 +208,10 @@ def settings_page(request: Request) -> Response:
             "engine_settings": engine_settings_shown(),
             "engine_on": engine_mode() == "on",
             "files_to_check": _to_check(conn),
-            "downloading_known": _downloading_known(request),
+            "setup_state": _sent_with_pane("setup", partial(state.admin_state, conn, username)),
+            "downloading_known": _sent_with_pane("downloading", partial(known_body, request))
+            if engine_settings_shown()
+            else None,
             "move_in_path": MOVE_IN_PATH if library_still_in_arr(conn) else None,
             "arr_saved": arr_is_configured(conn),
             "arr_held": _swaps_held_by_arr(conn),

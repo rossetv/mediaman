@@ -27,8 +27,9 @@ function words() {
   };
 }
 
-/* The Overview on a page, against made-up answers. */
-async function open(over = {}, d = nzbget([])) {
+/* The Overview on a page, against made-up answers. With *sent*, the page came with the state and
+   no read of it has answered yet. */
+async function open(over = {}, d = nzbget([]), sent = false) {
   const server = { state: made(over) };
   const bodies = {}, toasts = [];
   const page = load([
@@ -50,7 +51,7 @@ async function open(over = {}, d = nzbget([])) {
     },
     'setup/overview.js',
   ], {
-    'GET /api/setup/state': () => ({ ...server.state }),
+    'GET /api/setup/state': () => (sent ? new Promise(() => {}) : { ...server.state }),
     'GET /api/engine/downloading': () => d,
     'GET /api/setup/import': { job: null, elsewhere: null },
     'GET /api/setup/libraries': { libraries: [], server: 'Attic Box' },
@@ -64,6 +65,7 @@ async function open(over = {}, d = nzbget([])) {
   const { doc, MM, click, fire, settle } = page;
   const root = doc.createElement('div');
   root.setAttribute('data-ov-setup', '');
+  if (sent) root.setAttribute('data-state', JSON.stringify(server.state));
   doc.body.appendChild(root);
   MM.setup.overview.mount(root);
   await settle();
@@ -154,7 +156,12 @@ async function addressed() {
   return { first, link, then: t.openRows() };
 }
 
-const scenarios = { words: async () => words(), cards, putOff, done, webAddress, unfinished, addressed };
+async function sentWithThePage() {
+  const t = await open({}, nzbget([]), true);
+  return { shown: t.shown(), on: t.card('on'), more: t.card('more'), answer: t.q('[data-answer]').textContent };
+}
+
+const scenarios = { sentWithThePage, words: async () => words(), cards, putOff, done, webAddress, unfinished, addressed };
 (async () => {
   const out = {};
   /* One that breaks says so under its own name and leaves the others to run. */
