@@ -26,7 +26,7 @@ from itertools import islice
 
 from mediaman.domain.engine.api import Kind, RejectionKind
 from mediaman.domain.engine.decide.candidate import ids_agree, imdb_number
-from mediaman.domain.engine.decide.rank import left_out, name_key, picture
+from mediaman.domain.engine.decide.rank import behind, left_out, name_key, picture
 from mediaman.domain.engine.decide.reading import season_aside
 from mediaman.domain.engine.decide.types import (
     Candidate,
@@ -266,6 +266,25 @@ def a_surer_may_come(candidate: Candidate, ctx: TitleContext) -> bool:
     if candidate.quality == UNKNOWN and not chosen(candidate, ctx):
         return True  # one that states its quality
     return says_not(candidate, ctx) and not (film and film.year)
+
+
+def hardly_bettered(candidate: Candidate, ctx: TitleContext) -> bool:
+    """Whether no other release could be much better for the title: it is surely the title's, in
+    the language asked for, and a web or disc copy of the largest picture the home takes."""
+    merged, quality = ctx.merged, candidate.quality
+    rank = merged.rank(quality)
+    return (
+        rank is not None
+        and quality.source in (Source.WEBDL, Source.BLURAY)
+        and quality.resolution >= merged.max_quality.resolution
+        # A home that aims for a remux is not done with less.
+        and (merged.cutoff.modifier is not Modifier.REMUX or rank >= merged.cutoff_rank)
+        and not (unsure(candidate, ctx) or says_not(candidate, ctx) or behind(candidate, ctx))
+        and not awkward(candidate, ctx)
+        # Where the picture is that large, one with HDR is still to be had.
+        and picture(candidate, ctx) >= int(quality.resolution >= 2160)
+        and not merged.sound(list(candidate.languages), ctx.original_language)
+    )
 
 
 def doubt_of(candidate: Candidate, ctx: TitleContext) -> str:

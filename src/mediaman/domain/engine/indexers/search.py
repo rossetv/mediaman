@@ -4,7 +4,7 @@ Each search gives every call a thread of its own, made as the call is sent and g
 ends, and at most ``MAX_CALLS`` calls of all searches run at once. A call's own time starts
 when it is sent. A call still running when the search ends is left to finish on its thread and
 its late answer is dropped; the search never waits for it. One still waiting for its turn then
-is not sent at all.
+is not sent at all. A search told what is enough may end before every call has had its time.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ import logging
 import threading
 import time
 from collections.abc import Callable, Sequence
-from concurrent.futures import Future, wait
+from concurrent.futures import FIRST_COMPLETED, Future, wait
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -42,6 +42,10 @@ _calls = threading.BoundedSemaphore(MAX_CALLS)
 UNSENT = "not sent before the deadline"
 #: The reason of a call skipped because ``may_send`` refused it.
 REFUSED = "backing off or over a daily limit"
+#: The reason of a call still unanswered when what was heard was enough: no fault of the indexer's.
+NOT_WAITED = "not waited for"
+#: How long a search told what is enough waits for every answer before it asks that.
+SOON_S = 1.5
 
 
 class Searchable(Protocol):
@@ -237,6 +241,8 @@ def search_calls(
     status: IndexerStatusService | None = None,
     deadline_s: float,
     per_indexer_s: float,
+    enough: Callable[[list[SearchHit], list[IndexerSlot]], bool] | None = None,
+    late_answer: Callable[[list[SearchHit]], None] | None = None,
 ) -> SearchResult:
     """Run every call on an enabled indexer, all sent at once while ``MAX_CALLS`` allows.
 
@@ -246,6 +252,10 @@ def search_calls(
     still hold its thread. The search returns once every call has answered or had its time,
     and by ``deadline_s`` at the latest; a call not sent by then is skipped. With ``status``
     given, each outcome is recorded against it. Outcomes come in the order of *calls*.
+
+    With ``enough`` given it is asked, after ``SOON_S`` and then at each later answer, whether
+    what was heard will do, with the indexers still silent; where it says so the rest are skipped,
+    and ``late_answer`` is given what each of them brings after all, on its own thread.
     """
     started = time.monotonic()
     ends = started + deadline_s
@@ -281,7 +291,15 @@ def search_calls(
             futures[future] = (n, sent, late)
         last_sent = max((sent for _, sent, _ in futures.values()), default=started)
         cut = min(ends, last_sent + per_indexer_s)
-        done, _ = wait(futures, timeout=max(0.0, cut - time.monotonic()))
+        first = cut if enough is None else min(cut, started + SOON_S)
+        done, pending = wait(futures, timeout=max(0.0, first - time.monotonic()))
+        cut_short = False
+        while enough is not None and pending and (left := cut - time.monotonic()) > 0:
+            silent = [calls[futures[f][0]][1] for f in pending]
+            if cut_short := enough(_heard(calls, futures, done), silent):
+                break
+            answered, pending = wait(pending, timeout=left, return_when=FIRST_COMPLETED)
+            done |= answered
     finally:
         pool.shutdown(wait=False, cancel_futures=True)
     stopped = time.monotonic()
@@ -289,6 +307,10 @@ def search_calls(
         slot = calls[n][1]
         if future in done:
             outcomes[n] = _settle(slot, future, hits, n, calls[n][0], status)
+        elif cut_short:
+            outcomes[n] = IndexerOutcome(slot.id, slot.name, "skipped", error=NOT_WAITED)
+            if late_answer is not None:
+                future.add_done_callback(lambda f: late_answer(_heard(calls, futures, {f})))
         elif late and cut - sent < per_indexer_s:
             # Sent late, after waiting its turn, and cut off before its own time was up.
             outcomes[n] = IndexerOutcome(
@@ -303,6 +325,21 @@ def search_calls(
         hits=[h for n in range(len(calls)) for h in hits.get(n, [])],
         outcomes=[outcomes[n] for n in range(len(calls))],
     )
+
+
+def _heard(
+    calls: Sequence[SearchCall],
+    futures: dict[Future[tuple[list[NewznabItem], float]], tuple[int, float, bool]],
+    done: set[Future[tuple[list[NewznabItem], float]]],
+) -> list[SearchHit]:
+    """What the calls of *done* that did not fail brought, in the order of *calls*."""
+    return [
+        SearchHit(item, slot.id, slot.priority, request.way)
+        for future in sorted(done, key=lambda f: futures[f][0])
+        if future.exception() is None
+        for request, slot in [calls[futures[future][0]]]
+        for item in future.result()[0]
+    ]
 
 
 def _timed(
