@@ -271,6 +271,16 @@ def test_no_title_goes_for_another_copy_of_an_episode_whose_file_is_marked_for_r
         assert search_state.other_copy(conn, "tv", 900) == "no_space"
 
 
+def test_no_title_goes_for_the_copy_of_a_marked_film_whose_search_a_person_starts(chosen):
+    world = chosen.world  # noqa: F811
+    world.conn.execute("UPDATE engine_movie_files SET other_show_state = 'again'")
+    world.conn.commit()
+    # Its 14 fit on the disk, but only in what is to stay free.
+    world.set_free(16)
+    chosen.hunt.search("press")
+    assert world.evicts() == 0 and chosen.indexer.fetched == []
+
+
 @pytest.mark.parametrize("marked", ["asked", "again"])
 def test_no_title_goes_for_another_copy_of_a_film_whose_file_is_marked_for_replacement(
     chosen, monkeypatch, marked

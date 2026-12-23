@@ -365,14 +365,16 @@ class Grabber:
         asked = asked or picked or origin == "press"
         priority = _priority(origin, replace_existing=replace_existing, asked=asked)
         # The right copy of what is there as another show's file is no more urgent than a better
-        # one, unless a person asked for it.
+        # one, unless a person picked it: that they started its search is no word on it.
         upgrades = replace_existing and any(s in ctx.standings for s in slots)
         others = allowance.with_another_shows_file(conn, candidate.episode_ids)
         if unit.kind == "movie":
             # Another film's file is none of this one's, whoever said so.
             others |= ctx.mistaken
         fills = any(s not in ctx.standings and s not in others for s in slots)
-        limited = not asked and (upgrades or bool(others))
+        still_there = bool(others) if unit.kind == "movie" else allowance.is_spared(conn, slots)
+        still_there = still_there and not picked
+        limited = still_there or (not asked and (upgrades or bool(others)))
         doubted = spared or (not picked and unsure(candidate, ctx))
         if refused:
             # No title goes for one in doubt, so it does not wait for that.
@@ -390,8 +392,8 @@ class Grabber:
             with self._record_lock if limited or doubted else contextlib.nullcontext():
                 if limited:
                     size = candidate.size_bytes
-                    alone = only_way and fills
-                    if upgrades:
+                    alone = only_way and fills and not still_there
+                    if upgrades and not asked:
                         why = allowance.held_back(
                             conn, unit, slots, size, self._clock(), only_way=alone
                         )

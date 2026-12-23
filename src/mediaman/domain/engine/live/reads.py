@@ -526,7 +526,8 @@ def unasked_upgrades(conn: sqlite3.Connection) -> list[tuple[int, str]]:
     """The id and ref of each download on its way that no title goes for, the latest first: one
     nobody asked for that only takes the place of files, another show's among them, and one that
     may itself be another title's. A file that a person has replaced is there until then, so none
-    goes for its copy either."""
+    goes for its copy either, whoever started its search, but where they picked that very release:
+    with others it is as ``allowance.is_spared`` says."""
     return [
         (row[0], row[1])
         for row in conn.execute(
@@ -535,7 +536,13 @@ def unasked_upgrades(conn: sqlite3.Connection) -> list[tuple[int, str]]:
             "  SELECT 1 FROM engine_grab_items i LEFT JOIN engine_episodes e ON e.id = i.episode_id"
             "  LEFT JOIN engine_movies m ON m.id = i.movie_id WHERE i.grab_id = g.id"
             "  AND i.active = 1 AND COALESCE(e.file_id, m.file_id) IS NULL)"
-            "  )"
+            "  OR g.picked = 0 AND (SELECT"
+            f"  SUM(e.file_id IN ({namesakes.NOT_THERE_SQL})"
+            f"   OR m.file_id IN ({namesakes.FILMS_NOT_THERE_SQL})) > 0"
+            "  AND 2 * SUM(COALESCE(e.file_id, m.file_id) IS NULL) < COUNT(*)"
+            "  FROM engine_grab_items i LEFT JOIN engine_episodes e ON e.id = i.episode_id"
+            "  LEFT JOIN engine_movies m ON m.id = i.movie_id"
+            "  WHERE i.grab_id = g.id AND i.active = 1))"
             " ORDER BY g.id DESC",
             _ACTIVE,
         )

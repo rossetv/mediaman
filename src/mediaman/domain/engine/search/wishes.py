@@ -173,6 +173,8 @@ def waiting(
         if title is None or not row["size"] or not _is_taken(conn, row, now, may_fetch):
             continue
         wish = _wish(row, title, f"wish-{row['id']}-{row['rank']}")
+        if wish.unit.kind == "tv" and allowance.is_spared(conn, wish.slots):
+            wish = replace(wish, spared=True)
         if held.isdisjoint((wish.unit.kind, wish.unit.title_id, slot) for slot in wish.slots):
             found.append(wish)
     return found + [

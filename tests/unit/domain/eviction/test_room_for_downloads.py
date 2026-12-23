@@ -2131,12 +2131,12 @@ def test_a_missing_episode_gets_its_room_beside_a_right_copy_held_for_room(world
 def test_a_pack_that_also_brings_right_copies_is_taken_only_where_no_single_does(
     world, search, single
 ):
-    indexer = _Episodes({"S01": 12} | ({"S01E03": 4} if single else {}))
-    with _Hunt(world, ["again", "again", ""], indexer, _Sent(world)) as hunt:
+    indexer = _Episodes({"S01": 12} | ({"S01E02": 4} if single else {}))
+    with _Hunt(world, ["again", ""], indexer, _Sent(world)) as hunt:
         world.set_free(14)
         assert hunt.search() == "grabbed"
 
-    assert indexer.fetched == ["S01E03" if single else "S01"]
+    assert indexer.fetched == ["S01E02" if single else "S01"]
     assert (world.evicts() == 0) is single
 
 
@@ -2149,6 +2149,58 @@ def test_a_pack_that_brings_nothing_but_right_copies_waits_and_no_title_goes_for
         world.set_free(60)
         assert hunt.search() == "grabbed"
     assert world.evicts() == 0
+
+
+@pytest.mark.parametrize("marked", ["asked", "again"])
+def test_no_title_goes_for_the_copy_of_a_marked_file_whoever_starts_its_search(
+    world, search, marked
+):
+    indexer = _Episodes({"S01E01": 12})
+    with _Hunt(world, [marked], indexer, _Sent(world)) as hunt:
+        # It fits on the disk, but only in what is to stay free.
+        world.set_free(14)
+        assert hunt.search("press") == "no_space"
+        assert world.evicts() == 0 and indexer.fetched == []
+
+        world.set_free(22)
+        assert hunt.search("press") == "grabbed"
+        # Nor for the rest of it, once something else has filled the disk.
+        world.set_free(14)
+        assert world.evicts() == 0
+
+
+@pytest.mark.parametrize("marked", ["asked", "again"])
+def test_room_is_made_for_the_very_release_a_person_picks_in_place_of_a_marked_file(
+    world, search, marked
+):
+    with _Hunt(world, [marked], _Episodes({"S01E01": 12}), _Sent(world)) as hunt:
+        world.set_free(14)
+        [release] = hunt.runner.search_releases(TitleKey("tv", 900), 1)
+        verdict, ctx = hunt.runner.verdict_for(release, replace_existing=True)
+        hunt.runner._grabber.grab(verdict, ctx, origin="press", replace_existing=True, picked=True)
+        assert world.evicts() > 0
+
+
+@pytest.mark.parametrize("reason", ["press", "backlog"])
+@pytest.mark.parametrize(
+    ("files", "makes_room"),
+    [(["asked", "again", ""], False), (["asked", ""], True), (["again", "", ""], True)],
+    ids=["one of three missing", "one of two", "two of three"],
+)
+@pytest.mark.parametrize("size", [12, 15], ids=["fits in what stays free", "does not fit"])
+def test_a_pack_with_a_marked_file_makes_room_only_while_half_of_it_is_missing(
+    world, search, files, makes_room, size, reason
+):
+    with _Hunt(world, files, _Episodes({"S01": size}), _Sent(world)) as hunt:
+        world.set_free(14)
+        fits = size == 12
+        assert hunt.search(reason) == ("grabbed" if fits and makes_room else "no_space")
+        assert (world.evicts() > 0) is makes_room
+
+        # With room to spare it is taken either way.
+        world.set_free(40)
+        if not (fits and makes_room):
+            assert hunt.search(reason) == "grabbed"
 
 
 class _Hidden(_Episodes):
@@ -2232,8 +2284,8 @@ def test_without_room_a_title_is_asked_for_no_more_than_ever(world, search):
 def test_room_is_made_for_a_pack_that_also_brings_right_copies_only_where_no_single_does(
     world, search, single, last
 ):
-    indexer = _Episodes({"S01": 9} | ({"S01E03": 4} if single else {}))
-    with _Hunt(world, ["again", "again", last], indexer, _Sent(world), keep=1) as hunt:
+    indexer = _Episodes({"S01": 9} | ({"S01E02": 4} if single else {}))
+    with _Hunt(world, ["again", last], indexer, _Sent(world), keep=1) as hunt:
         # Neither fits.
         world.set_free(3)
         assert hunt.search() == "no_space"

@@ -120,6 +120,23 @@ def with_another_shows_file(conn: sqlite3.Connection, episodes: Iterable[int]) -
     return frozenset(row[0] for row in rows)
 
 
+def is_spared(conn: sqlite3.Connection, episodes: Collection[int]) -> bool:
+    """Whether no title goes for a release of these *episodes*, whoever started its search, but where
+    a person picked that very one: it takes the place of a file marked for replacement, and fewer
+    than half of the episodes have no file. ``reads.unasked_upgrades`` asks the same of one on its
+    way."""
+    if not with_another_shows_file(conn, episodes):
+        return False
+    held = tuple(episodes)
+    (lacking,) = conn.execute(
+        # rationale: only "?" placeholders are interpolated; every value is bound
+        "SELECT COUNT(*) FROM engine_episodes WHERE file_id IS NULL"  # nosec B608
+        f" AND id IN ({', '.join('?' * len(held))})",
+        held,
+    ).fetchone()
+    return bool(2 * lacking < len(held))
+
+
 def sweep_passes_over(conn: sqlite3.Connection, now: datetime) -> Callable[[Unit], bool]:
     """Tells whether the sweep is to leave a unit be, since no upgrade would be sent for it now:
     a disk it would go through is away or has no space to spare, or too many of its copies have
