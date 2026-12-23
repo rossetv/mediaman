@@ -50,7 +50,7 @@ def test_a_tv_script_change_runs_the_tv_tests_only():
 
 def test_a_changed_browser_test_runs_itself_alone():
     assert select_e2e.select([f"{E2E}test_tv_long_row.py"]) == [f"{E2E}test_tv_long_row.py"]
-    got = select_e2e.select([f"{E2E}watch/test_search.py", f"{W}templates/setup.html"])
+    got = select_e2e.select([f"{E2E}watch/test_search.py", f"{W}templates/setup_list.html"])
     assert got == [SETUP, f"{E2E}watch/test_search.py"]
 
 
@@ -66,7 +66,7 @@ def test_a_route_no_row_names_runs_the_watch_tests_only():
 
 
 def test_two_areas_run_both_and_nothing_else():
-    got = select_e2e.select([f"{W}static/css/tv-rows.css", f"{W}templates/setup.html"])
+    got = select_e2e.select([f"{W}static/css/tv-rows.css", f"{W}templates/setup_list.html"])
     assert got == sorted([*TV, SETUP])
 
 

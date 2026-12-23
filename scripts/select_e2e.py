@@ -93,10 +93,9 @@ AREAS: tuple[tuple[tuple[str, ...], str | tuple[str, ...]], ...] = (
     ((f"{W}templates/_tv_remote.html",), (f"{E2E}watch/test_remote_card.py",)),
     (
         (
-            f"{W}templates/setup.html",
-            f"{W}templates/setup/*",
-            f"{W}static/js/setup.js",
-            f"{W}static/css/_setup.css",
+            f"{W}templates/setup_list.html",
+            f"{W}static/js/setup/*",
+            f"{W}static/css/_setup*.css",
             f"{W}routes/setup*.py",
             "src/mediaman/domain/setup/*",
         ),

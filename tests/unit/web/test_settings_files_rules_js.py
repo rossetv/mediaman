@@ -179,3 +179,10 @@ def test_what_the_server_would_refuse_or_cannot_be_right_is_not_sent() -> None:
 
     assert [got[key]["at"] for key in ("unnamed", "taken", "sizes")] == [{"profile": "new-1"}] * 3
     assert got["noFolder"]["at"] == {"library": "2"}
+
+
+def test_a_library_nobody_chose_for_shows_what_saving_it_will_set() -> None:
+    assert _run("unchosen") == {
+        "before": ["all", "all", "all"],
+        "after": ["future", "none", "all"],
+    }

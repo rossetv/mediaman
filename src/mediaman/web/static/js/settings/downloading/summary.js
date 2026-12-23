@@ -4,7 +4,7 @@
  * the page's words (words.js), and reads again as the list or Overview is shown.
  *
  * Exposes:
- *   MM.settings.downloadingSummary.paint()   setup-checklist.js calls it as its card changes
+ *   MM.settings.downloadingSummary.paint()   setup/overview.js calls it as its rows change
  */
 (function () {
   'use strict';
@@ -18,8 +18,6 @@
   // words of its own.
   var SOFT = ['indexer_used_up', 'indexer_limited', 'folder_slow'];
   var EXPIRY = ['indexer_expiring', 'indexer_expired'];
-  // What the setup card has a row for is not said a second time above it.
-  var ON_THE_CARD = ['no_nzbget', 'nzbget_off', 'no_indexer', 'indexers_off', 'no_tmdb'];
   var TONES = { ok: 'ok', care: 'warn', bad: 'err', off: 'off' };
 
   var read = false; // whether this has asked for a read yet
@@ -60,9 +58,13 @@
   function line(data, all) {
     var row = document.querySelector('[data-ov-downloading]');
     if (!row) return;
+    // What may not be deleted from has a row of its own, "Permission to delete".
+    all = all.filter(function (x) { return x.code !== 'may_not_delete'; });
     var p = all[0];
-    var card = document.querySelector('[data-setup-checklist]');
-    row.hidden = !p || (!!card && !card.hidden && ON_THE_CARD.indexOf(p.code) !== -1);
+    // Where the answer over Overview's rows already says something is wrong, or is still to
+    // come, a second line would say it twice.
+    var dot = document.querySelector('[data-ov-setup] .conn-dot');
+    row.hidden = !p || (!!dot && !dot.classList.contains('ok'));
     if (!p) return;
     var words = W.problem(p, data);
     var how = p.level === 'setup' ? 'Downloading isn’t ready yet'

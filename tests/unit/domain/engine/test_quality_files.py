@@ -9,11 +9,12 @@ from datetime import timedelta
 
 import pytest
 
+from mediaman.domain.auth.password_hash import create_user
 from mediaman.domain.engine import config_store, quality_files
 from mediaman.domain.engine.library import store, wanted
 from mediaman.domain.engine.release import quality as q
 from mediaman.domain.engine.search import turned_down
-from mediaman.platform.storage import disk_reads
+from mediaman.platform.storage import disk_reads, mounts
 from mediaman.shared.time import now_utc
 
 NOW = "2026-01-01T12:00:00+00:00"
@@ -196,6 +197,71 @@ def test_the_turned_down_count_is_what_the_list_shows(conn):
     assert counted_and_listed() == (0, 0)
 
 
+def test_a_dead_disk_stops_no_other_disk_being_seen(conn, tmp_path, monkeypatch):
+    dead = [str(tmp_path / "dead" / str(n)) for n in range(4)]
+    alive = tmp_path / "alive"
+    alive.mkdir()
+    mounted = [mounts._Mount(point, "0:1", "disk", "/") for point in ("/", str(tmp_path / "dead"))]
+    monkeypatch.setattr(mounts, "_mounts", lambda: mounted)
+    monkeypatch.setattr(disk_reads, "_DEADLINE_SECONDS", 0.1)
+    release = threading.Event()
+    real = os.path.isdir
+
+    def isdir(path):
+        if str(path) in dead:
+            release.wait(5)
+        return real(path)
+
+    monkeypatch.setattr(os.path, "isdir", isdir)
+    for path in dead:
+        assert quality_files.is_folder(conn, path) is None  # no answer, not "no such folder"
+
+    seen = quality_files.is_folder(conn, str(alive))
+
+    release.set()
+    assert seen is True
+
+
+def test_a_save_says_a_silent_disk_does_not_answer(conn, tmp_path, monkeypatch):
+    monkeypatch.setattr(quality_files, "is_folder", lambda *_: None)
+    entry = {"plex_library_id": "1", "kind": "movie", "new_folder": str(tmp_path)}
+
+    with pytest.raises(quality_files.Refused) as refused:
+        quality_files.save(conn, [], [entry], names={}, now=NOW)
+
+    assert refused.value.code == "disk_silent"
+
+
+def test_links_to_a_dead_disk_take_none_of_the_slots_of_the_disk_they_are_on(
+    conn, tmp_path, monkeypatch
+):
+    real_root = tmp_path.resolve()
+    dead, alive = real_root / "dead", real_root / "alive"
+    alive.mkdir()
+    links = [real_root / f"link{n}" for n in range(4)]
+    for n, link in enumerate(links):
+        link.symlink_to(dead / str(n))
+    mounted = [mounts._Mount(point, "0:1", "disk", "/") for point in ("/", str(dead))]
+    monkeypatch.setattr(mounts, "_mounts", lambda: mounted)
+    monkeypatch.setattr(disk_reads, "_DEADLINE_SECONDS", 0.1)
+    release = threading.Event()
+    real = os.path.isdir
+
+    def isdir(path):
+        if str(path) in {str(link) for link in links}:
+            release.wait(5)
+        return real(path)
+
+    monkeypatch.setattr(os.path, "isdir", isdir)
+    for link in links:
+        quality_files.is_folder(conn, str(link))
+
+    seen = quality_files.is_folder(conn, str(alive))
+
+    release.set()
+    assert seen is True
+
+
 def test_the_episodes_counted_to_check_are_those_the_review_lists(conn):
     show = store.add_series(conn, tmdb_id=1, title="Harbour Lights", now=NOW)
     ids = [store.add_episode(conn, show, 1, number) for number in (1, 2, 3)]
@@ -233,3 +299,33 @@ def test_the_titles_with_files_of_another_are_counted_and_those_a_person_decides
 
     # Two questions of one show are one title to look at.
     assert (doubts["other_files"], doubts["files_to_check"]) == (1, 1)
+
+
+@pytest.mark.parametrize(
+    ("saved", "sent", "follows"),
+    [
+        # An install that finished setup before Plex was ever read keeps what it did.
+        ({"setup_finished": "true"}, None, "all"),
+        ({"setup_finished": "true", "setup_read_libraries": "[]"}, None, "future"),
+        ({"setup_finished": "true", "setup_source": "plex_pending"}, None, "future"),
+        ({}, None, "future"),
+        ({"setup_finished": "true", "setup_read_libraries": "[]"}, "all", "all"),
+    ],
+)
+def test_a_new_library_nobody_chose_for_follows_only_new_episodes_once_setup_reads_plex(
+    conn, tmp_path, saved, sent, follows
+):
+    create_user(conn, "amy", "x", enforce_policy=False)
+    for key, value in saved.items():
+        conn.execute(
+            "INSERT INTO settings (key, value, encrypted, updated_at) VALUES (?, ?, 0, ?)",
+            (key, value, NOW),
+        )
+    entry = {"plex_library_id": "1", "kind": "tv", "new_folder": str(tmp_path)}
+    if sent:
+        entry["monitor_new"] = sent
+
+    quality_files.save(conn, [], [entry], names={}, now=NOW)
+
+    assert config_store.get_library_settings(conn, "1")["monitor_new"] == follows
+    assert quality_files.read(conn)["follow_new"] is (follows == "future" or sent == "all")

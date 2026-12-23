@@ -23,7 +23,7 @@ from typing import Protocol
 
 import pytest
 
-from mediaman.domain.engine import config_store, failures, state
+from mediaman.domain.engine import config_store, failures, read_cache, state
 from mediaman.domain.engine.api import (
     CLIENT_PAUSED,
     EVENTS_KEPT,
@@ -307,6 +307,11 @@ class LiveWorld:
             " VALUES (1, 'Indexer A', 'https://indexer.example.invalid', 'x', ?)",
             (stamp,),
         )
+        # Only says that a client is set up: of no kind that anything connects to.
+        self.conn.execute(
+            "INSERT INTO engine_download_clients (kind, name, url)"
+            " VALUES ('stand-in', 'client', 'http://client.example.invalid')"
+        )
         self.conn.commit()
         config_store.update_indexer(self.conn, "a" * 64, 1, api_key="k")
         for kind, profile_id in (("movie", 1), ("tv", 2)):
@@ -465,6 +470,9 @@ def _live(request) -> tuple[Engine, Driver]:
     folder = request.getfixturevalue("tmp_path")
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
     monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(folder))
+    # The health check asks the client that is set up for its settings, and remembers them.
+    monkeypatch.setattr(NzbgetClient, "settings", lambda self: NzbgetSettings(30, (), False))
+    request.addfinalizer(read_cache.forget_all)
     live = LiveWorld(folder)
     request.addfinalizer(live.close)
     return live.engine, live

@@ -18,7 +18,7 @@ from mediaman.domain.engine.clients.base import (
     DownloadRefusedError,
     JobStatus,
 )
-from mediaman.domain.engine.clients.nzbget import NzbgetClient, NzbgetConfig
+from mediaman.domain.engine.clients.nzbget import NzbgetClient, NzbgetConfig, has_news_server
 from mediaman.platform.http import SafeHTTPError
 from mediaman.platform.http.client import _core as http_core
 
@@ -697,3 +697,19 @@ def test_a_group_nzbget_still_works_on_after_downloading_says_so(client, rpc, st
     rpc.results["listgroups"] = [TestQueue().group(Status=status, RemainingSizeHi=0)]
 
     assert client.queue()[0].finishing is finishing
+
+
+@pytest.mark.parametrize(
+    ("lines", "has_one"),
+    [
+        ({}, True),
+        ({"Server1.Host": ""}, False),
+        # The sample a new NZBGet comes with downloads nothing.
+        ({"Server1.Host": "my.newsserver.com"}, False),
+        ({"Server1.Host": "news.example.invalid", "Server1.Active": "no"}, False),
+        ({"Server1.Host": "my.newsserver.com", "Server2.Host": "news.example.invalid"}, True),
+        ({"Server1.Host": "news.example.invalid", "Server1.Active": "yes"}, True),
+    ],
+)
+def test_only_a_news_server_that_is_on_and_is_not_the_sample_counts(lines, has_one):
+    assert has_news_server(lines) is has_one

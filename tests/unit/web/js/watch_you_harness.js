@@ -407,7 +407,8 @@ const scenarios = {
   async downloadingAddresses() {
     const out = {};
     for (const u of ['/settings/indexers', '/settings/clients', '/?you=settings/engine', '/settings#setg-clients',
-      '/settings/downloading/indexer-new', '/?you=settings/downloading/indexer-3', '/?you=settings/downloading/nothing']) {
+      '/settings/downloading/indexer-new', '/?you=settings/downloading/indexer-3', '/?you=settings/downloading/nothing',
+      '/settings/overview/plex', '/?you=settings/overview/email']) {
       const p = open(u);
       await p.settle();
       out[u] = decodeURIComponent(p.at());

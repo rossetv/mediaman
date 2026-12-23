@@ -398,6 +398,7 @@
     nzbget_password_unreadable: [MOVING, 'The download program’s password is needed again.'],
     nzbget_no_history: [FILE, 'The download program keeps no history, so nothing can be filed.'],
     nzbget_paused: [MOVING, 'The download program is paused.'],
+    nzbget_no_news: [MOVING, 'NZBGet has no news server yet.'],
     nzbget_news_server: [MOVING, 'NZBGet gets nothing from its news server.'],
     no_indexer: [FIND, 'No indexer is added.'],
     indexers_off: [FIND, 'No indexer is switched on.'],

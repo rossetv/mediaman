@@ -9,6 +9,7 @@ import pytest
 from mediaman.domain.engine import config_store
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.migrate import config
+from mediaman.platform.db.engine_schema import DEFAULT_PROFILE_NAMES
 
 NOW = "2026-01-01T12:00:00+00:00"
 
@@ -333,6 +334,8 @@ def test_a_library_is_linked_to_the_root_and_profile_its_titles_use(conn, report
         ("anime", "/anime", "tv"),
     ]
     assert settings["3"]["series_type_default"] == "anime"
+    # Reading Plex later for what the apps lack fetches nothing old.
+    assert [s["monitor_new"] for s in settings.values()] == ["none", "future", "future"]
     assert not [line for line in report.lines if line.startswith("library settings")]
 
 
@@ -405,6 +408,104 @@ def test_a_library_already_set_up_is_left_as_the_admin_has_it(conn, report):
     _run(conn, report, **_arr_data())
     (settings,) = config_store.list_library_settings(conn)
     assert (settings["profile_id"], settings["monitor_new"]) == (None, "none")
+
+
+def _set_up(conn, library, kind, folder, **more):
+    """A library as setup leaves it before any title is in: its folder and the profile new
+    libraries of its kind start with."""
+    name = DEFAULT_PROFILE_NAMES["movie" if kind == "movie" else "tv"]
+    fields = {"min_quality": "WEBDL-1080p", "cutoff_quality": "Bluray-1080p"}
+    held = [p["id"] for p in config_store.list_profiles(conn) if p["name"] == name]
+    profile = held or [
+        config_store.add_profile(
+            conn, name=name, kind="movie" if kind == "movie" else "tv", rank=lambda _: 1,
+            max_quality="Bluray-1080p", **fields,
+        )
+    ]  # fmt: skip
+    root = store.add_root_folder(conn, kind, folder, NOW)
+    config_store.set_library_settings(
+        conn,
+        str(library),
+        kind=kind,
+        profile_id=profile[0],
+        root_folder_id=root,
+        series_type_default="anime" if kind == "anime" else "standard",
+        **more,
+    )
+    conn.commit()
+
+
+def _linked(conn, library):
+    s = config_store.get_library_settings(conn, str(library))
+    root = conn.execute(
+        "SELECT path FROM engine_root_folders WHERE id = ?", (s["root_folder_id"],)
+    ).fetchone()
+    profile = config_store.get_profile(conn, s["profile_id"])
+    return s["kind"], profile["name"], root and root[0], s["monitor_new"], s["series_type_default"]
+
+
+def test_a_library_set_up_before_the_move_takes_the_apps_profile_and_keeps_its_own_choices(
+    conn, report
+):
+    _library(conn, 1, [("movie", 100, None), ("movie", 101, None)])
+    _library(conn, 2, [("season", None, 200)])
+    _set_up(conn, 1, "movie", "/movies", monitor_new="none")
+    # The person says anime where Sonarr does not, and gave a folder Sonarr keeps nothing in.
+    _set_up(conn, 2, "anime", "/cartoons", monitor_new="future")
+
+    _run(conn, report, **_arr_data())
+
+    assert _linked(conn, 1) == ("movie", "Any (movies)", "/movies", "none", "standard")
+    assert _linked(conn, 2) == ("anime", "Any", "/tv", "future", "anime")
+
+
+def test_a_library_whose_folder_lies_in_the_apps_own_keeps_it_and_takes_the_profile(conn, report):
+    data = _arr_data()
+    data["radarr_rootfolders"] = [{"path": "/media"}]
+    data["radarr_movies"][0]["path"] = "/media/films/Film A"
+    _library(conn, 1, [("movie", 100, None)])
+    _set_up(conn, 1, "movie", "/media/films")
+
+    _run(conn, report, **data)
+
+    assert _linked(conn, 1)[1:3] == ("Any (movies)", "/media/films")
+
+
+@pytest.mark.parametrize("held", ["a file", "a title of the app", "a profile of its own"])
+def test_a_library_with_something_in_it_or_a_profile_chosen_for_it_is_left_as_it_is(
+    conn, report, held
+):
+    _library(conn, 1, [("movie", 100, None)])
+    _set_up(conn, 1, "movie", "/films")
+    if held == "a profile of its own":
+        own = config_store.add_profile(
+            conn, name="Mine", kind="movie", rank=lambda _: 1, min_quality="WEBDL-1080p",
+            cutoff_quality="Bluray-1080p", max_quality="Bluray-1080p",
+        )  # fmt: skip
+        conn.execute("UPDATE engine_library_settings SET profile_id = ?", (own,))
+    else:
+        film = store.add_movie(conn, tmdb_id=900, title="Film Z", now=NOW, plex_library_id="1")
+        if held == "a file":
+            store.add_movie_file(conn, film, "z.mkv", NOW, size_bytes=1)
+        else:
+            conn.execute("INSERT INTO arr_id_map VALUES ('radarr', 'movie', 77, ?)", (film,))
+    conn.commit()
+    before = _linked(conn, 1)
+
+    _run(conn, report, **_arr_data())
+
+    assert _linked(conn, 1) == before
+
+
+def test_a_title_only_asked_for_does_not_keep_the_library_from_the_apps_profile(conn, report):
+    _library(conn, 1, [("movie", 100, None)])
+    _set_up(conn, 1, "movie", "/movies")
+    store.add_movie(conn, tmdb_id=900, title="Film Z", now=NOW, plex_library_id="1")
+    conn.commit()
+
+    _run(conn, report, **_arr_data())
+
+    assert _linked(conn, 1)[1] == "Any (movies)"
 
 
 # --- blocklist ---

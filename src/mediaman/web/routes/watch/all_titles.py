@@ -681,7 +681,7 @@ def _empty(conn: sqlite3.Connection, type_: str, admin: bool) -> dict[str, str]:
             "title": "Connect Plex to get started",
             "text": "Connect it to start watching.",
             "link": "Set up Plex",
-            "href": "/setup/plex?single=1&back=watch",
+            "href": "/setup/plex",
         }
     return {
         "title": "Your library is empty",

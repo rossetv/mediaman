@@ -14,6 +14,7 @@ from mediaman.domain.auth.session_store import create_session, validate_session
 from mediaman.web.cookies import HOST_SESSION_COOKIE, PLAIN_SESSION_COOKIE
 from mediaman.web.routes.auth import _limiter
 from mediaman.web.routes.auth import router as auth_router
+from tests.helpers.factories import insert_settings
 
 
 @pytest.fixture
@@ -32,6 +33,7 @@ class TestLoginSubmit:
 
     def test_valid_login_redirects_to_root_with_a_session_cookie(self, _app, conn):
         _create_admin(conn)
+        insert_settings(conn, setup_finished="true")
         client = TestClient(_app, raise_server_exceptions=True)
 
         resp = client.post(
@@ -43,6 +45,20 @@ class TestLoginSubmit:
         assert resp.status_code == 302
         assert resp.headers["location"] == "/"
         assert HOST_SESSION_COOKIE in resp.cookies
+
+    @pytest.mark.parametrize(
+        ("role", "query", "lands"),
+        [("admin", "", "/setup"), ("admin", "?next=%2Fhistory", "/history"), ("viewer", "", "/")],
+    )
+    def test_only_an_admin_with_nowhere_to_go_lands_on_an_unfinished_setup(
+        self, _app, conn, role, query, lands
+    ):
+        create_user(conn, "amy", "password1234", enforce_policy=False, role=role)
+        client = TestClient(_app, follow_redirects=False)
+
+        resp = client.post(f"/login{query}", data={"username": "amy", "password": "password1234"})
+
+        assert resp.headers["location"] == lands
 
     def test_no_session_cookie_on_failed_login(self, _app, conn):
         _create_admin(conn)
