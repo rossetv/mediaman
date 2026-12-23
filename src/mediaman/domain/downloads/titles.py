@@ -629,6 +629,8 @@ def _tried_row(media: TitleKey, title: str, said: str) -> Row:
     return Row(item, media)
 
 
+#: What is told of a title that is here, but whose files Plex has under another.
+MISFILED = "misfiled"
 # What of a title still moves by itself while a copy of it waits for a person.
 _MOVES: frozenset[State] = frozenset(
     {"downloading", "almost_ready", "waiting_for_space", "queued", "paused"}
@@ -951,7 +953,8 @@ def _dress(
     ask_posters: bool,
 ) -> list[Row]:
     """*rows* with the address and poster of each title, the episodes of a show and what of it
-    plays; a title that arrived and that Plex does not list yet is almost ready, not ready.
+    plays; a title that arrived and that Plex does not list yet is almost ready, not ready, and one
+    whose files Plex has under another title waits for an admin to put that right.
     Without *ask_posters* a poster not held is left out, and TMDB is not waited for."""
     from mediaman.web.routes.downloads_strip import (
         SMALL_DRAWN_WIDTH,
@@ -980,6 +983,13 @@ def _dress(
         conn,
         [ref.partition("-")[2] for m, ref in refs.items() if ref and m.kind == "tv"],
     )
+
+    misfiled: dict[tuple[str, int], str] = {}
+    if any(row.is_arrival for row, _ in titled):
+        # Imported where used: an app that starts with downloads off loads no engine code.
+        from mediaman.domain.engine.library import plex_match
+
+        misfiled = {(m.kind, m.tmdb_id): plex_match.told(m) for m in plex_match.mismatches(conn)}
 
     def dressed(row: Row) -> Row:
         media = row.media
@@ -1012,6 +1022,9 @@ def _dress(
                 item["episodes"] = listed
         if row.is_arrival and not plays:
             item["state"], item["group"], item["arriving"] = "almost_ready", "way", True
+            if wrong := misfiled.get((media.kind, media.tmdb_id)):
+                item["state"], item["group"], item["stuck"] = "needs_attention", "needs", "other"
+                item["told"], item["why"], item["percent"] = MISFILED, wrong, None
         return replace(row, item=item, plays=tuple(plays))
 
     return [dressed(row) for row in rows]
@@ -1372,7 +1385,7 @@ def _tell(
         seen.pop("part", None)
         if item["state"] == "needs_attention":
             seen["state"] = "waiting_for_space"
-    done = item["state"] in ("almost_ready", "ready")
+    done = item["state"] in ("almost_ready", "ready") or "arriving" in item
     seen["can"] = ["forget"] if mine and not done else []
     return cast(Item, seen)
 

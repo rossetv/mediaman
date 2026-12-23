@@ -184,6 +184,8 @@ def build(
         asked_seasons |= {
             e.season for row in found.rows if row.item["key"] == title.key for e in row.arrived
         }
+    if item is not None and item.get("told") == titles.MISFILED:
+        item = None  # ``plex`` says it
     outage = titles.told_outage(found.outage, admin=admin)
     evicted = airs = None
     if title.kind == "movie" and library_ref is None:

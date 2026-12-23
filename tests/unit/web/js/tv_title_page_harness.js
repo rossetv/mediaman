@@ -98,6 +98,18 @@ async function titled(f, { old = false } = {}) {
 const SCENARIOS = {
   // The button and the line, and what the shared words make of the same answer for the web.
   // An admin's OK on the button of a title that needs them, stuck as *stuck* says.
+  // OK on the tile of a season that a copy in doubt, or another trouble, holds up.
+  async needsSeason(stuck, admin) {
+    const f = fixture('ttl_coming_show');
+    f.d.admin = admin === 'admin';
+    f.now.item = null;
+    const season = f.now.seasons.find((n) => n.number === 1);
+    Object.assign(season, { status: 'asked', have: 0, part: { state: 'needs_attention', stuck, why: 'It is locked.', kept: { why: '', replaces: [], videos: 1 }, title: 'X' } });
+    const t = await titled(f);
+    await t.press(DOWN, 100);
+    await t.press(OK, 100);
+    return { at: t.at(), tiles: t.tiles(), toast: t.toast(), errors: t.errors };
+  },
   async needs(name, stuck) {
     const f = fixture(name);
     f.d.admin = true;

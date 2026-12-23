@@ -967,7 +967,7 @@ def cancel_request(conn: sqlite3.Connection, row: Row, user: str) -> None:
         raise JobError("gone", _NOT_LISTED)
     if row.item["state"] == "ready":
         raise JobError("changed", "It’s already here.")
-    if row.item["state"] == "almost_ready":
+    if row.item["state"] == "almost_ready" or "arriving" in row.item:
         raise JobError("changed", "It’s almost ready, so it can no longer be cancelled.")
     engine = _engine()
     try:

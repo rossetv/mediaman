@@ -78,6 +78,12 @@
     return 'The ' + asks.folder + ' folder is empty. ' + (asks.page ? 'Say whether its disk is connected.' : 'It waits for an admin.');
   }
 
+  /* Said to a viewer of a title that is here, but that Plex has under another; as on the title's page. */
+  function misfiled(item) {
+    return item.told !== 'misfiled' ? '' : 'It’s here, but filed as another ' + (item.kind === 'show' ? 'show' : 'film') +
+      ' by mistake, so it can’t be played until an admin puts it right.';
+  }
+
   function known(n) { return typeof n === 'number' && isFinite(n); }
   function line() { return Array.prototype.filter.call(arguments, Boolean).join(' · '); }
 
@@ -218,6 +224,7 @@
     var got = some(item) || percent;
     if (isStuck(item)) {
       if (D.holds(item)) return said('', line(copy || kind, got, who), { pct: share(item) });
+      if (misfiled(item)) return said('Can’t play yet', misfiled(item), { pct: null });
       return said('Delayed', item.stuck === 'room' ? NO_ROOM : item.stuck === 'disk' ? waitsFor(item) || DISK_AWAY
         : item.stuck === 'doubt' ? VIEWERS.maybe_another : 'An admin has to sort this one out.', { pct: share(item) });
     }
@@ -471,7 +478,7 @@
       : !!item.play || (item.episodes || []).some(function (e) { return e.state === 'ready'; });
     if (there && outage !== 'unreached') return { state: 'ready', text: 'Play', pct: null, live: false, play: item.play || null };
     var text = s.when || 'Downloading';
-    if (isStuck(item)) text = D.holds(item) ? 'Needs you' : 'Delayed';
+    if (isStuck(item)) text = D.holds(item) ? 'Needs you' : misfiled(item) ? 'Can’t play yet' : 'Delayed';
     else if (item.state === 'downloading' && !outage && known(item.minutes)) text = s.when + ' left';
     else if (item.state === 'coming' && dayOf(item.day)) text = 'Out ' + s.when;
     else if (s.when === 'Looking') text = 'Looking for a copy';

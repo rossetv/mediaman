@@ -36,6 +36,7 @@ from mediaman.platform.rate_limit import RateLimiter
 from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.web.cookies import HOST_SESSION_COOKIE
+from mediaman.web.routes.download.status._engine import engine_status
 from mediaman.web.routes.watch import catalog_api, pages, title_now, title_preview_api
 from tests.helpers.factories import (
     insert_admin_user,
@@ -49,6 +50,7 @@ PAST = date(2024, 1, 1)
 # Within the year the calendar looks ahead.
 SOON = NOW.date() + timedelta(days=30)
 FILM, SHOW = TitleKey("movie", 501), TitleKey("tv", 601)
+KEY = "0" * 64
 
 #: What TMDB was last heard to say of each title.
 HELD = {
@@ -978,6 +980,41 @@ def test_a_film_plex_takes_for_another_says_so_until_plex_is_put_right(client, f
     put_right = _film(client)
     assert put_right["library_ref"] == "movie-300"
     assert put_right["plex"] is None
+
+
+def test_the_downloads_list_says_what_the_page_does_of_a_film_plex_takes_for_another(
+    client, fake, conn
+):
+    _engine_film(conn, fake)
+    _ask(conn, "mia", FILM)
+    before = (NOW - timedelta(days=1)).isoformat()
+    conn.execute("UPDATE user_download_requests SET requested_at = ?", (before,))
+    _plex_lists_film(conn, 999)
+
+    [asked] = titles.answer(conn, KEY, "alex", admin=True)["items"]
+    [seen] = titles.answer(conn, KEY, "mia", admin=False)["items"]
+
+    assert (asked["group"], asked["state"], asked["told"]) == (
+        "needs", "needs_attention", "misfiled",
+    )  # fmt: skip
+    assert asked["percent"] is None
+    # The title's page adds which of two of one name to pick.
+    assert _film(client)["plex"]["note"].startswith(asked["why"])
+    assert "why" not in seen and (seen["group"], seen["told"]) == ("way", "misfiled")
+    # It is here: there is no request to take back, and its mail is still to come.
+    assert seen["can"] == [] and seen["arriving"]
+    for person in ("alex", "mia"):
+        assert _film(client, person)["item"] is None, "the page says it once"
+    linked = engine_status(conn, fake, FILM, None, secret_key=KEY)
+    assert (linked["state"], linked["told"], linked["attention"]) == (
+        "needs_attention", "misfiled", "",
+    )  # fmt: skip
+
+    _plex_lists_film(conn, FILM.tmdb_id)
+    catalog.clear_library_index()
+    titles.forget_built()
+    [put_right] = titles.answer(conn, KEY, "alex", admin=True)["items"]
+    assert put_right["state"] == "ready"
 
 
 def test_the_page_that_plays_another_films_file_tells_an_admin_alone(client, fake, conn):
