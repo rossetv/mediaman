@@ -15,6 +15,7 @@ FileNotFoundError.
 
 from __future__ import annotations
 
+import re
 import subprocess
 from pathlib import Path
 
@@ -36,5 +37,15 @@ def test_static_js_files_found() -> None:
 def test_static_js_file_parses(js_file: Path) -> None:
     result = subprocess.run(
         ["node", "--check", str(js_file)], capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("js_file", _js_files(), ids=lambda p: str(p.relative_to(JS_DIR)))
+def test_static_js_file_declares_no_var_twice_in_one_block(js_file: Path) -> None:
+    # node takes a second `var` in silence, and the two then share one value; as `let` it refuses.
+    code = re.sub(r"\bvar(?=\s)", "let", js_file.read_text())
+    result = subprocess.run(
+        ["node", "--check", "-"], input=code, capture_output=True, text=True, check=False
     )
     assert result.returncode == 0, result.stderr

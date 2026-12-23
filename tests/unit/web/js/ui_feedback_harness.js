@@ -631,5 +631,50 @@ function read() {
   picked = '';
   return { stays, kept, gone: gone() };
 }
-const scenarios = { read, numbered, countdown, same, sameAgain, sameThrice, slides, slidesReduced, pushedOut, leavingStill, leavingStillReduced: () => leavingStill({ reduced: true }), waits, heldTimers, confirmFullscreen, leaving, pressed, shortcutPassesOn, shortcuts, named, bar, held, stray, fullscreen, onPhone, kept, back, stacked: () => Promise.all([stacked(1), stacked(0), stacked(null)]) };
+/* A sheet Back closes, opened under a toast the page holds hidden and shows again: where Back and
+   the sheet's own button then leave the history, and whether the sheet closed. */
+function sheetUnderToast() {
+  const doc = makeDocument();
+  const entries = [null];
+  const popstate = [];
+  let at = 0;
+  let soon = [];
+  const move = (by) => { at += by; popstate.forEach((fn) => fn({ stopImmediatePropagation() {} })); };
+  const history = {
+    get state() { return entries[at]; },
+    pushState(state) { entries.splice(++at, entries.length, state); },
+    replaceState(state) { entries[at] = state; },
+    go(by) { soon.push(() => move(by)); },
+  };
+  const ctx = {
+    document: doc, navigator: { platform: 'Linux' }, setTimeout(fn, ms) { if (!ms) soon.push(fn); }, requestAnimationFrame() {}, Array, Math, Date, performance, WeakMap, parseFloat, Promise,
+    history, location: { href: '/film', pathname: '/film', search: '', hash: '' },
+    addEventListener: (type, fn) => { if (type === 'popstate') popstate.push(fn); },
+    matchMedia: () => ({ matches: false }),
+    getComputedStyle: () => ({ transitionDuration: '0s', transitionDelay: '0s' }),
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  load(ctx);
+  const ui = ctx.UIFeedback;
+  const run = () => { while (soon.length) soon.shift()(); };
+  const sheet = () => {
+    const it = { closed: false };
+    it.giveUp = ui.onBack(() => { it.closed = true; });
+    ui.hold(true);
+    ui.hold(false);
+    return it;
+  };
+  ui.toast('Saved');
+  const first = sheet();
+  move(-1);
+  run();
+  const byBack = { closed: first.closed, at };
+  const second = sheet();
+  second.giveUp();
+  run();
+  return { byBack, byButton: { at } };
+}
+
+const scenarios = { sheetUnderToast, read, numbered, countdown, same, sameAgain, sameThrice, slides, slidesReduced, pushedOut, leavingStill, leavingStillReduced: () => leavingStill({ reduced: true }), waits, heldTimers, confirmFullscreen, leaving, pressed, shortcutPassesOn, shortcuts, named, bar, held, stray, fullscreen, onPhone, kept, back, stacked: () => Promise.all([stacked(1), stacked(0), stacked(null)]) };
 Promise.resolve(scenarios[process.argv[2]]()).then((out) => console.log(JSON.stringify(out)));

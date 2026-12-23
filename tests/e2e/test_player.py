@@ -417,6 +417,8 @@ def test_back_closes_what_lies_over_the_film_and_only_that(browser, mediaman, wh
     context, page = _open_player_from_home(browser, mediaman, width)
     try:
         player = page.url
+        # A toast on screen is held hidden and shown again as things open over the film.
+        page.evaluate("window.UIFeedback.toast('Saved', { duration: 60000 })")
 
         _open_over(page, what)
         page.evaluate("history.back()")
