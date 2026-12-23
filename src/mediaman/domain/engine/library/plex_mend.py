@@ -31,6 +31,8 @@ logger = logging.getLogger(__name__)
 #: How long after the first, the second and every later try that failed the next one comes.
 _WAITS = (timedelta(days=1), timedelta(days=7), timedelta(days=30))
 _AT_ONCE = 3
+#: How often one match is put back whose ids did not come, before it is given up.
+_PUT_BACKS = 2
 #: How long one run may take, with its waits for the ids of a new match: Plex has the match at
 #: once, and those a second or so later.
 _SECONDS = 60.0
@@ -53,9 +55,12 @@ class _Note:
     state: str = "waits"
     tries: int = 0
     due: str = ""
-    #: The match Plex had: guid, name and year; and the guid it is to have.
+    #: The match Plex had: guid, name and year; its ids; and the guid it is to have.
     was: list[str] | None = None
+    had: list[str] | None = None
     right: str | None = None
+    #: How often that one was put back; at once ``_PUT_BACKS`` where its ids contradict ours.
+    put_back: int = 0
 
 
 def mend(
@@ -177,10 +182,12 @@ class _Mend:
             elif self._plex.read_match(note.item) != live:
                 self._keep("waits")
             else:
-                note.right, note.due = right[0], ""
+                if note.right != right[0]:
+                    note.right, note.put_back = right[0], 0
+                note.had, note.due = sorted(live.ids), ""
                 self._keep("trying")
                 self._plex.set_match(note.item, *right)
-                self._settle(self._plex.read_match(note.item), live.ids)
+                self._settle(self._plex.read_match(note.item), just_told=True)
 
     def wait(self, state: str = "waits") -> None:
         note = self._note
@@ -191,11 +198,11 @@ class _Mend:
     def _is_ours(self, live: PlexMatched) -> bool:
         return any(self._ids.get(source) in live.ids for source in ("tmdb", "tvdb"))
 
-    def _confirms(self, live: PlexMatched, before: frozenset[str] | None) -> bool | None:
+    def _confirms(self, live: PlexMatched) -> bool | None:
         """Whether the ids of a new match name the title, with none that says otherwise; None
-        while they are those of *before*, or no TMDB id is among them."""
+        while they are those of the old one, or no TMDB id is among them."""
         known = {i.split("://", 1)[0] for i in live.ids}
-        if live.ids == before or "tmdb" not in known:
+        if sorted(live.ids) == self._note.had or "tmdb" not in known:
             return None
         return all(own in live.ids for source, own in self._ids.items() if source in known)
 
@@ -250,13 +257,12 @@ class _Mend:
     def _is_anothers(self, guid: str) -> bool:
         return self._plex.has_match(self._note.library, guid, but=self._note.item)
 
-    def _settle(self, live: PlexMatched | None, before: frozenset[str] | None = None) -> None:
-        """See what came of the match Plex was told of; put the old one back if it is not ours.
-        *before* are the ids of the old one, where Plex was told only just now."""
+    def _settle(self, live: PlexMatched | None, *, just_told: bool = False) -> None:
+        """See what came of the match Plex was told of; put the old one back if it is not ours."""
         note = self._note
         assert note.was is not None
         while live is not None and live.guid == note.right:
-            confirmed = self._confirms(live, before)
+            confirmed = self._confirms(live)
             if confirmed:
                 self._done(live)
                 return
@@ -264,17 +270,22 @@ class _Mend:
                 self._sleep(1)
                 live = self._plex.read_match(note.item)
                 continue
-            if confirmed is None and before is not None:
+            if confirmed is None and just_told:
                 return  # the next run judges it by the ids it has by then
             if self._is_anothers(note.was[0]):
                 logger.warning("Plex item %s stays: another item has its old match", note.item)
                 self._keep("left")
                 return
+            note.put_back = _PUT_BACKS if confirmed is False else note.put_back + 1
+            self._keep("trying")
             self._plex.set_match(note.item, *note.was)
             live = self._plex.read_match(note.item)
             break
         if live is None:
             self._forget()
+        elif live.guid == note.was[0] and note.put_back >= _PUT_BACKS:
+            logger.warning("Plex item %s has its old match back; not tried again", note.item)
+            self._keep("left")
         elif live.guid == note.was[0]:
             self.wait()
         elif live.guid == note.right:

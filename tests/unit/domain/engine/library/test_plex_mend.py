@@ -745,3 +745,40 @@ def test_what_the_wrong_match_was_is_not_kept_as_an_id_it_once_had(conn, film, r
 
     row = conn.execute("SELECT tmdb_id, last_tmdb_id, last_tvdb_id FROM media_items").fetchone()
     assert tuple(row) == (31, 31, None)
+
+
+def _over_a_year(run):
+    for day in range(0, 400, 5):
+        run(after=timedelta(days=day))
+
+
+@pytest.mark.parametrize("cut", [False, True], ids=["answered", "Plex slow to put it back"])
+def test_a_match_that_contradicts_our_ids_is_written_and_put_back_once(
+    conn, show, run, monkeypatch, caplog, cut
+):
+    monkeypatch.setitem(CATALOGUE, SHOW, ("Harbour Lights", "2001", ["tmdb://7001", "tvdb://9009"]))
+    known = show._match
+
+    def match(key, guid):
+        known(key, guid)
+        if cut and guid == OTHER_SHOW:
+            raise requests.ReadTimeout("slow")
+
+    show._match = match
+
+    _over_a_year(run)
+
+    assert (show.matched, _said(conn)) == ([SHOW, OTHER_SHOW], [])
+    assert caplog.text.count("not tried again") == 1
+
+
+@pytest.mark.parametrize("ids", ["never come", "hold no TMDB id"])
+def test_a_match_whose_ids_do_not_come_is_put_back_twice_at_most(conn, show, run, monkeypatch, ids):
+    if ids == "never come":
+        show.ids_take = 1e12
+    else:
+        monkeypatch.setitem(CATALOGUE, SHOW, ("Harbour Lights", "2001", ["tvdb://9001"]))
+
+    _over_a_year(run)
+
+    assert (show.matched, _said(conn)) == ([SHOW, OTHER_SHOW] * 2, [])
