@@ -113,6 +113,17 @@ def test_a_question_says_beside_it_which_part_is_paused() -> None:
     assert _run("busy")["paused"].endswith("isn’t sure: x. Episode 2: Paused in NZBGet.")
 
 
+def test_a_copy_that_is_downloaded_but_not_unpacked_is_not_told_as_part_done_or_paused() -> None:
+    asked, alone = _run("busy")["fetched"]
+    assert asked["sub"] == "Another copy · downloaded"
+    for told in (asked, alone):
+        assert "NZBGet hasn’t unpacked it" in told["why"] and "Paused" not in told["why"]
+
+
+def test_beside_a_question_the_copy_on_its_way_is_told_apart_from_the_one_asked_about() -> None:
+    assert _run("busy")["beside"] == "Another copy on its way · 45%"
+
+
 def test_a_row_with_play_still_says_how_it_stands() -> None:
     busy = _run("busy")
     assert [sub.split(" · ")[-1] for _, sub, _ in busy["nearly"]] == [

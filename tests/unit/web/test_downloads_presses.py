@@ -4,6 +4,7 @@ whoever may."""
 from __future__ import annotations
 
 import json
+import threading
 from datetime import date, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,25 +20,25 @@ from mediaman.domain.engine import current, state
 from mediaman.domain.engine.api import (
     NO_ROOM,
     AddOutcome,
-    AlreadyImporting,
     EngineError,
     EpisodeRef,
     QueueStatus,
     Release,
     TitleKey,
     TitleStatus,
-    UnknownDownload,
+)
+from mediaman.domain.engine.clients.base import (
+    ClientCategory,
+    DownloadJob,
+    JobStatus,
 )
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.fake import FakeEngine
-from mediaman.domain.engine.importing.run import not_placed_reason
 from mediaman.domain.engine.library import store
-from mediaman.domain.engine.library.namesakes import files_of_others
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
-from mediaman.domain.eviction import removed
 from mediaman.domain.library.catalog import clear_library_index
 from mediaman.domain.media_actions import jobs
 from mediaman.domain.media_actions import requests as media_requests
@@ -49,7 +50,7 @@ from mediaman.web.repository import asked
 from mediaman.web.routes import downloads_act
 from mediaman.web.routes.download import reset_used_tokens, submit
 from mediaman.web.routes.watch import manage_api
-from tests.helpers.factories import insert_download_notification, insert_settings
+from tests.helpers.factories import insert_download_notification
 from tests.helpers.node_batch import run_node
 
 LIST_PAGE = Path(__file__).parent / "js" / "downloads_list_harness.js"
@@ -68,6 +69,7 @@ def fake(monkeypatch):
         reset()
         reset_used_tokens()
         submit._DOWNLOAD_LIMITER_POST.reset()
+        downloads_act._done.clear()
         for limiter in (downloads_act._ITEM_ACTION_LIMITER, downloads_act._FORGET_LIMITER):
             limiter.reset()
 
@@ -144,13 +146,13 @@ def _seasons_still_to_come(engine: FakeEngine) -> set[int]:
 # --- Stop -----------------------------------------------------------------------------------
 
 
-def test_stop_stops_wanting_a_film_and_a_second_press_finds_it_gone(fake, admin):
+def test_stop_stops_wanting_a_film_and_a_second_press_is_done_already(fake, admin):
     fake.add_title(FILM)
 
     assert "movie-501" not in _keys(_press(admin, "movie-501", "stop"))
 
     assert fake.states([FILM])[FILM].status is TitleStatus.NOT_WANTED
-    assert _refused(_press(admin, "movie-501", "stop")) == (404, "gone")
+    assert _press(admin, "movie-501", "stop").status_code == 200
 
 
 def test_stop_of_one_season_leaves_the_others_wanted(fake, admin):
@@ -278,7 +280,7 @@ def test_stop_of_a_copy_of_what_a_show_has_drops_it_and_keeps_those_wanted(fake,
 
     assert fake.queue() == ()
     assert [(e.has_file, e.wanted) for e in fake.episodes(SHOW, 1)] == [(True, True)] * 2
-    assert [b.release_name for b in fake.blocklist(SHOW)] == ["again"]
+    assert fake.blocklist(SHOW) == ()
 
 
 def test_stop_of_a_show_with_a_copy_on_its_way_stops_only_what_is_not_here(fake, admin):
@@ -308,22 +310,6 @@ def test_stop_of_a_pack_that_also_brings_what_is_missing_refuses_no_release(fake
     assert fake.blocklist(SHOW) == ()
 
 
-def test_a_copy_of_a_film_stopped_is_offered_again_once_the_film_is_wanted_again(
-    fake, admin, conn, app_factory
-):
-    fake.add_title(FILM)
-    fake.finish(_downloading(fake, _release(FILM, "one")))
-    release = _release(FILM, "two")
-    fake.offer(release)
-    fake.grab(release, replace_existing=True)
-    _keys(_press(admin, "movie-501", "stop"))
-    assert [b.release_name for b in fake.blocklist(FILM)] == ["two"]
-
-    _want(app_factory, conn, "movie")
-
-    assert fake.blocklist(FILM) == ()
-
-
 def test_stop_of_another_copy_of_a_film_keeps_the_film_wanted(fake, admin):
     fake.add_title(FILM)
     fake.finish(_downloading(fake, _release(FILM, "one")))
@@ -335,6 +321,7 @@ def test_stop_of_another_copy_of_a_film_keeps_the_film_wanted(fake, admin):
 
     assert fake.queue() == ()
     assert _still_wanted(fake)
+    assert fake.blocklist(FILM) == ()
 
 
 def _still_wanted(engine: FakeEngine) -> bool:
@@ -375,7 +362,7 @@ def test_resume_goes_on_with_a_paused_download_once(fake, admin):
     _keys(_press(admin, "movie-501", "resume"))
 
     assert _queued(fake)[0][1] is not QueueStatus.PAUSED
-    assert _refused(_press(admin, "movie-501", "resume")) == (409, "changed")
+    _keys(_press(admin, "movie-501", "resume"))
 
 
 def test_resume_is_refused_while_the_whole_download_program_is_paused(fake, admin):
@@ -412,7 +399,8 @@ def test_another_copy_takes_the_place_of_a_stuck_download_once(fake, admin):
     _keys(_press(admin, "movie-501", "another"))
 
     assert [name for name, _ in _queued(fake)] == ["two"]
-    assert _refused(_press(admin, "movie-501", "another")) == (409, "not_stuck")
+    _keys(_press(admin, "movie-501", "another"))
+    assert [name for name, _ in _queued(fake)] == ["two"]
 
 
 @pytest.mark.parametrize(("size", "left"), [(9000, "held"), (2000, "small")])
@@ -444,353 +432,14 @@ def test_a_smaller_copy_is_not_looked_for_in_place_of_one_a_person_chose(fake, a
     assert {name for name, _ in _queued(fake)} == {"chosen", "small"}
 
 
-def test_one_row_tells_of_all_the_folders_of_past_downloads_and_clears_them(fake, admin, conn):
-    names = [f"Old.Show.S0{n}" for n in range(1, 8)]
-    fake.leave_folders(*names, size=700, stays={names[0]: "it is lent", names[1]: "it is lent"})
-    key = "past:past-7"
-
-    row = next(
-        i for i in titles.answer(conn, "x" * 32, "alex", admin=True)["items"] if i["key"] == key
-    )
-    assert (row["title"], row["folders"], row["holds"]) == ("7 old downloads", 7, names[:5])
-    assert row["stays"] == [{"why": "it is lent", "names": names[:2], "count": 2}]
-    assert (row["group"], row["can"], row["size"]["total"]) == ("back", ["remove"], 700)
-
-    reply = _press(admin, "past:past-6", "remove")
-    assert _refused(reply) == (409, "changed") and "changed since you looked" in reply.text
-    assert fake.past_folders() is not None
-    assert key not in _keys(_press(admin, key, "remove"))
-    assert fake.past_folders() is None
-    assert _refused(_press(admin, key, "remove")) == (404, "gone")
-
-
-def test_remove_drops_a_kept_download_with_its_folder(fake, admin):
-    fake.add_title(FILM)
-    ref = _downloading(fake, _release(FILM, "one"))
-    fake.fail_unplaced(ref)
-
-    assert f"kept:{ref}" not in _keys(_press(admin, f"kept:{ref}", "remove"))
-
-    assert fake.kept_downloads() == ()
-
-
-def test_remove_drops_every_leftover_the_row_counts_and_none_that_came_since(fake, admin, conn):
-    fake.add_title(FILM)
-
-    def leave(name: str) -> str:
-        ref = _downloading(fake, _release(FILM, name))
-        fake.fail_unplaced(ref)
-        titles.forget_built()
-        return ref
-
-    leave("one")
-    leave("two")
-    shown = _leftovers(conn)
-    leave("three")
-    gone = _press(admin, shown, "remove")
-    assert gone.json()["error"] == "gone"
-    assert len(fake.kept_downloads()) == 3
-
-    _press(admin, _leftovers(conn), "remove")
-
-    assert fake.kept_downloads() == ()
-
-
-def test_a_leftover_gone_meanwhile_keeps_none_of_the_others(fake, admin, conn, monkeypatch):
-    fake.add_title(FILM)
-    refs = []
-    for name in ("one", "two", "three"):
-        refs.append(_downloading(fake, _release(FILM, name)))
-        fake.fail_unplaced(refs[-1])
-    remove = fake.remove_kept
-
-    def removes(ref: str) -> bool:
-        if ref == refs[0]:
-            remove(refs[1])  # by itself, between the look at the list and its turn
-        return remove(ref)
-
-    monkeypatch.setattr(fake, "remove_kept", removes)
-
-    assert _press(admin, _leftovers(conn), "remove").status_code == 200
-
-    assert fake.kept_downloads() == ()
-
-
-def _leftovers(conn) -> str:
-    """The key of the one row of leftovers, as an admin's list has it."""
-    forget_built()
-    rows = titles.built(conn, "0" * 64).rows
-    (key,) = [row.item["key"] for row in rows if row.item["state"] == "kept"]
-    return key
-
-
-def _in_doubt(fake, *, key=FILM, name="one", episodes=(), videos=1, **more) -> str:
-    ref = _downloading(fake, _release(key, name, *episodes))
-    fake.fail_in_doubt(
-        ref, f"{name}.mkv", "its name says Ember Coast (1998)", videos=videos, **more
-    )
-    return ref
-
-
 def _row(reply, key: str) -> dict:
     assert reply.status_code == 200, reply.text
     return next(i for i in reply.json()["items"] if i["key"] == key)
 
 
-def test_use_it_takes_the_kept_copy_shown_once(fake, admin):
-    fake.add_title(FILM)
-    ref = _in_doubt(fake)
-
-    row = _row(_press(admin, "movie-501", "use", download=ref), "movie-501")
-
-    assert (row["state"], row["can"]) == ("almost_ready", [])
-    assert _refused(_press(admin, "movie-501", "use", download=ref)) == (409, "changed")
-
-
-def test_use_it_replaces_a_copy_only_where_the_page_said_so(fake, admin):
-    fake.add_title(FILM)
-    fake.finish(_downloading(fake, _release(FILM, "here")))
-    fake.offer(_release(FILM, "two"))
-    ref = fake.grab(_release(FILM, "two"), replace_existing=True)
-    fake.fail_in_doubt(ref, "two.mkv", "")
-
-    assert _refused(_press(admin, "movie-501", "use", download=ref)) == (409, "changed")
-    assert len(fake.kept_downloads()) == 1
-
-    (kept,) = fake.kept_downloads()
-    told = list(kept.kept.replaces)
-    reply = _press(admin, "movie-501", "use", download=ref, replaces=[*told, 7])
-    assert reply.status_code == 200 and fake.kept_downloads() == ()
-
-
-def test_an_answer_is_for_the_copy_the_page_showed_and_the_next_is_asked_about_then(fake, admin):
-    fake.add_title(FILM)
-    first, second = _in_doubt(fake), _in_doubt(fake, name="two")
-
-    for press in ("use", "remove"):
-        assert _refused(_press(admin, "movie-501", press, download=second)) == (409, "changed")
-    assert _refused(_press(admin, "movie-501", "remove")) == (409, "changed")
-
-    row = _row(_press(admin, "movie-501", "remove", download=first), "movie-501")
-    assert (row["kept"]["download"], row["kept"]["more"]) == (second, 0)
-    # The title is wanted and looked for as before.
-    assert (FILM, QueueStatus.SEARCHING) in [(q.key, q.status) for q in fake.queue()]
-
-
-def test_no_other_copy_is_asked_about_while_the_one_just_chosen_is_put_in_its_place(fake, admin):
-    fake.add_title(FILM)
-    first, second = _in_doubt(fake), _in_doubt(fake, name="two")
-
-    row = _row(_press(admin, "movie-501", "use", download=first), "movie-501")
-
-    assert row["state"] == "almost_ready" and "kept" not in row and "use" not in row["can"]
-    assert _refused(_press(admin, "movie-501", "use", download=second)) == (409, "changed")
-    # The page's list may be older than the press: the engine keeps to the first as well.
-    with pytest.raises(AlreadyImporting):
-        fake.use_kept(second)
-
-
 def _listed(conn, key: str) -> dict:
     items = titles.answer(conn, "0" * 64, "alex", admin=True)["items"]
     return next(i for i in items if i["key"] == key)
-
-
-def _others(fake, *has, show="Ember Coast (1998)") -> list[str]:
-    """Kept copies of the show's episodes that are of *show*, which has those marked so."""
-    return [
-        _in_doubt(
-            fake, key=SHOW, name=f"{show}-{n}", episodes=(EpisodeRef(1, n),), other=show, has=there
-        )
-        for n, there in enumerate(has, 1)
-    ]
-
-
-def test_the_copies_another_show_has_already_are_cleared_in_one_press_and_no_other(
-    fake, admin, conn
-):
-    fake.add_title(SHOW)
-    one, lacked, two = _others(fake, True, False, True)
-    row = _listed(conn, "tv-601")
-    assert row["kept"]["others"] == {
-        "show": "Ember Coast (1998)", "downloads": [one, two], "bytes": 2 * row["kept"]["bytes"],
-    }  # fmt: skip
-    assert "clear_others" in row["can"] and row["kept"]["more"] == 2
-
-    # What was not shown as one of them stays, whatever is sent.
-    reply = _press(admin, "tv-601", "clear-others", downloads=[one, two, lacked])
-    assert (reply.json()["removed"], reply.json()["stay"]) == (2, 1)
-    row = _row(reply, "tv-601")
-    assert row["kept"]["download"] == lacked and "others" not in row["kept"]
-    assert _refused(_press(admin, "tv-601", "clear-others", downloads=[one, two])) == (
-        409, "changed",
-    )  # fmt: skip
-
-
-def test_a_copy_someone_else_removed_already_is_not_said_to_stay(fake, admin):
-    fake.add_title(SHOW)
-    refs = _others(fake, True, True, True)
-    fake.remove_kept(refs[0])
-    reply = _press(admin, "tv-601", "clear-others", downloads=refs)
-    assert (reply.json()["removed"], reply.json()["stay"]) == (2, 0)
-
-
-@pytest.mark.parametrize("press", ["clear-others", "give"])
-def test_only_an_admin_answers_for_the_copies_of_another_show(fake, client, press):
-    fake.add_title(SHOW)
-    refs = _others(fake, True, True)
-    body = {"downloads": refs} if press == "clear-others" else {"download": refs[0]}
-    assert _press(client("sam"), "tv-601", press, **body).status_code == 403
-    assert len(fake.kept_downloads()) == 2
-
-
-def test_a_copy_that_came_after_the_page_was_drawn_is_not_cleared_with_the_rest(fake, admin):
-    fake.add_title(SHOW)
-    first, second, later = _others(fake, True, True, True)
-    reply = _press(admin, "tv-601", "clear-others", downloads=[first, second])
-    assert reply.json()["removed"] == 2
-    assert [q.ref for q in fake.kept_downloads()] == [later]
-
-
-def test_where_none_can_be_cleared_that_is_said_and_all_stay(fake, admin, monkeypatch):
-    fake.add_title(SHOW)
-    refs = _others(fake, True, True)
-    monkeypatch.setattr(fake, "remove_others", lambda _refs: 0)
-    reply = _press(admin, "tv-601", "clear-others", downloads=refs)
-    assert _refused(reply) == (409, "changed") and "Nothing was removed" in reply.text
-
-
-def test_copies_of_two_other_shows_are_cleared_a_show_at_a_time_and_one_alone_by_itself(
-    fake, admin, conn
-):
-    fake.add_title(SHOW)
-    refs = [
-        _in_doubt(fake, key=SHOW, name=str(n), episodes=(EpisodeRef(1, n),), other=show, has=True)
-        for n, show in enumerate(("Ember", "Coast", "Coast"), 1)
-    ]
-    row = _listed(conn, "tv-601")
-    assert (row["kept"]["others"]["show"], row["kept"]["others"]["downloads"]) == (
-        "Coast",
-        refs[1:],
-    )
-    row = _row(_press(admin, "tv-601", "clear-others", downloads=refs), "tv-601")
-    assert row["kept"]["download"] == refs[0]
-    assert "others" not in row["kept"] and "clear_others" not in row["can"]
-    assert _press(admin, "tv-601", "remove", download=refs[0]).status_code == 200
-
-
-def test_a_copy_the_other_show_lacks_is_offered_to_it_alone(fake, admin, conn):
-    fake.add_title(SHOW)
-    [ref] = _others(fake, False)
-    row = _listed(conn, "tv-601")
-    assert row["kept"]["give"] == {"show": "Ember Coast (1998)", "evicts": False}
-    assert {"give", "use", "remove"} <= set(row["can"])
-
-    # Whoever was not told that titles may go for it is asked again.
-    fake.make_room(1)
-    insert_settings(conn, eviction_mode="on")
-    assert _refused(_press(admin, "tv-601", "give", download=ref)) == (409, "changed")
-    reply = _press(admin, "tv-601", "give", download=ref, evicts=True)
-    assert (reply.status_code, reply.json()["waits"]) == (200, True)
-    assert _refused(_press(admin, "tv-601", "give", download=ref, evicts=True)) == (409, "changed")
-
-
-@pytest.mark.parametrize("asks", ["found", "kept", "kept in place of a file"])
-def test_a_title_stopped_asks_about_no_copy_any_more(fake, admin, asks):
-    fake.add_title(FILM)
-    if asks == "kept in place of a file":
-        fake.finish(_downloading(fake, _release(FILM, "here")))
-        for name in ("one", "two"):
-            fake.offer(_release(FILM, name))
-            ref = fake.grab(_release(FILM, name), replace_existing=True)
-            if name == "one":
-                fake.fail_in_doubt(ref, "one.mkv", "")
-    elif asks == "found":
-        fake.find_in_doubt(FILM, "one", "")
-    else:
-        _in_doubt(fake)
-
-    rows = _press(admin, "movie-501", "stop").json()["items"]
-
-    assert not any("kept" in row or row["state"] == "kept" for row in rows)
-    assert fake.kept_downloads() == ()
-
-
-def test_a_season_stopped_leaves_the_question_about_another(fake, admin):
-    fake.add_title(SHOW, frozenset({1, 2}))
-    _in_doubt(fake, key=SHOW, episodes=(EpisodeRef(1, 1),))
-    ref = _in_doubt(fake, key=SHOW, name="two", episodes=(EpisodeRef(2, 1),))
-    reply = _press(admin, "tv-601", "stop", seasons=[1])
-    assert reply.status_code == 200, reply.text
-    assert [kept.ref for kept in fake.kept_downloads()] == [ref]
-
-
-@pytest.mark.parametrize("found", [True, False], ids=["found", "downloaded"])
-def test_a_yes_is_asked_again_where_titles_may_go_for_it_by_now(fake, admin, conn, found):
-    """Eviction was off as the page was loaded, and is on by the time of the press."""
-    fake.add_title(FILM)
-    ref = fake.find_in_doubt(FILM, "one", "") if found else _in_doubt(fake)
-    fake.make_room(1)
-    insert_settings(conn, eviction_mode="on")
-
-    assert _refused(_press(admin, "movie-501", "use", download=ref, evicts=False)) == (
-        409,
-        "changed",
-    )
-    # A page left open over the update can only be loaded again.
-    old = _press(admin, "movie-501", "use", download=ref)
-    assert _refused(old) == (409, "changed") and old.json()["evicts"] is True
-    assert "Reload this page" in old.json()["message"]
-    asked = next(q.kept for q in (*fake.queue(), *fake.kept_downloads()) if q.kept is not None)
-    assert asked.ref == ref, "nothing was done"
-
-    assert _press(admin, "movie-501", "use", download=ref, evicts=True).status_code == 200
-
-
-@pytest.mark.parametrize("room", [None, 1])
-def test_a_yes_answers_whether_the_copy_waits_for_room(fake, admin, room):
-    fake.add_title(FILM)
-    ref = _in_doubt(fake)
-    fake.make_room(room)
-    reply = _press(admin, "movie-501", "use", download=ref)
-    assert (reply.status_code, reply.json()["waits"]) == (200, room is not None)
-    row = _row(reply, "movie-501")
-    assert (row["state"], row.get("stuck")) == (
-        ("almost_ready", None) if room is None else ("needs_attention", "room")
-    )
-
-
-def test_a_copy_nothing_of_which_could_be_placed_can_only_be_removed(fake, admin):
-    fake.add_title(FILM)
-    ref = _in_doubt(fake, videos=0)
-    assert _refused(_press(admin, "movie-501", "use", download=ref)) == (409, "changed")
-    assert _press(admin, "movie-501", "remove", download=ref).status_code == 200
-
-
-def test_use_it_of_a_release_only_found_picks_it_and_remove_refuses_it(fake, admin):
-    fake.add_title(FILM)
-    ref = fake.find_in_doubt(FILM, "one", "its name could also mean another")
-    row = _row(_press(admin, "movie-501", "use", download=ref), "movie-501")
-    assert (row["state"], row["stuck"]) == ("needs_attention", "room") and "kept" not in row
-    assert _refused(_press(admin, "movie-501", "use", download=ref)) == (409, "changed")
-
-    ref = fake.find_in_doubt(FILM, "two", "")
-    row = _row(_press(admin, "movie-501", "remove", download=ref), "movie-501")
-    assert row["looking"] and [b.release_name for b in fake.blocklist(FILM)] == ["two"]
-    assert _refused(_press(admin, "movie-501", "remove", download=ref)) == (409, "changed")
-
-
-@pytest.mark.parametrize("press", ["use", "remove"])
-def test_a_release_gone_as_its_admin_answers_is_said_to_be(fake, admin, monkeypatch, press):
-    fake.add_title(FILM)
-    ref = fake.find_in_doubt(FILM, "one", "")
-
-    def gone(ref, *, use):
-        raise UnknownDownload(ref)
-
-    monkeypatch.setattr(fake, "answer_found", gone)
-    reply = _press(admin, "movie-501", press, download=ref)
-    assert _refused(reply) == (409, "changed")
-    assert "mediaman goes on looking" in reply.text
 
 
 def test_clear_takes_away_the_row_of_a_finished_try_for_another_copy(fake, admin, conn):
@@ -811,7 +460,7 @@ def test_clear_takes_away_the_row_of_a_finished_try_for_another_copy(fake, admin
 
     assert "movie-501:tried" not in _keys(_press(admin, "movie-501:tried", "clear"))
 
-    assert _refused(_press(admin, "movie-501:tried", "clear")) == (404, "gone")
+    _keys(_press(admin, "movie-501:tried", "clear"))
 
 
 @pytest.mark.parametrize("media", [SHOW, FILM], ids=["show", "film"])
@@ -871,7 +520,7 @@ def test_presses_sent_too_often_are_refused_with_how_long_to_wait(fake, admin):
     assert _refused(reply) == (429, "too_many_requests") and reply.json()["retry_after"] > 0
 
 
-@pytest.mark.parametrize("press", ["stop", "another", "resume", "look", "clear", "remove", "use"])
+@pytest.mark.parametrize("press", ["stop", "another", "resume", "look", "clear"])
 def test_only_an_admin_may_press_what_acts_on_the_downloads(fake, client, press):
     fake.add_title(FILM)
 
@@ -880,59 +529,6 @@ def test_only_an_admin_may_press_what_acts_on_the_downloads(fake, client, press)
 
 
 # --- What a stopped download still has on the disks ------------------------------------------
-
-
-@pytest.mark.parametrize(
-    ("press", "by"),
-    [
-        ("stop", "alex"),
-        ("stop of a better copy", "alex"),
-        ("another", "alex"),
-        ("remove", "alex"),
-        ("forget", "sam"),
-    ],
-)
-def test_the_room_of_what_a_press_stops_is_waited_for_at_once(
-    fake, client, conn, monkeypatch, tmp_path, press, by
-):
-    """No pass of the evictor and no restart may come between."""
-    stamp = now_utc().isoformat()
-    film = store.add_movie(conn, tmdb_id=FILM.tmdb_id, title="Ember Coast", now=stamp)
-    root = store.add_root_folder(conn, "movie", str(tmp_path), stamp)
-    store.set_title_path(conn, "movie", film, root, "Ember Coast (2025)")
-    if "better" in press:
-        store.record_movie_file(conn, film, "old.mkv", stamp, size_bytes=1)
-    grab = state.begin_grab(
-        conn, tracking_id="ref-1", kind="movie", title_id=film, movie_id=film,
-        release_title="Ember.Coast.2025", now=stamp, size_bytes=4096, asked=1,
-        origin="upgrade" if "better" in press else "press",
-    )  # fmt: skip
-    state.set_grab_state(conn, grab, "downloading", stamp)
-    if press in ("another", "remove"):
-        reason = not_placed_reason(9) if press == "remove" else "NZBGet said no"
-        state.set_grab_state(conn, grab, "held", stamp, error=reason, our_fault=True)
-    if by != "alex":
-        _asked(conn, by, started=True)
-    removed.save_there(conn, {"ref-1": {"/media/films": (3, 2)}, "ref-2": {"/media/films": (1, 0)}})
-    conn.commit()
-    runner = SimpleNamespace(
-        problems=list,
-        press=lambda *a, **k: 1,
-        retry_later=lambda *a, **k: None,
-        waited_for=frozenset,
-    )
-    parts = RuntimeParts(
-        mode="on", connect=lambda: downloads_act.get_db(), runner=runner, grabber=None,  # type: ignore[arg-type]
-        watcher=None, workers=None, client_for=lambda: None, mapper=PathMapper([]), slots={},
-    )  # fmt: skip
-    monkeypatch.setattr(current, "_published", [LiveEngine(parts, clock=now_utc)])
-
-    _press(client(by), "kept:ref-1" if press == "remove" else "movie-501", press.split()[0])
-
-    assert state.get_grab(conn, grab)["state"] == "cancelled"
-    [waited] = removed.removals(conn)
-    assert (waited.held_for, waited.bytes) == ("ref-1", 5)
-    assert removed.read_there(conn) == {"ref-2": {"/media/films": (1, 0)}}
 
 
 @pytest.fixture
@@ -964,6 +560,110 @@ def others_file(fake, conn, tmp_path, monkeypatch) -> int:
     return show
 
 
+class _Client:
+    """A download client with folders of its own under *root*, and what was asked of it."""
+
+    def __init__(self, root: Path):
+        self.root, self.jobs, self.told, self.wakes = root, [], [], 0
+        #: Until it is set, whoever asks waits.
+        self.answers = threading.Event()
+
+    def _asked(self, what: str) -> None:
+        self.told.append(what)
+        self.answers.wait(3)
+
+    def queue(self):
+        self._asked("queue")
+        return [j for j in self.jobs if not j.in_history]
+
+    def history(self):
+        self._asked("history")
+        return [j for j in self.jobs if j.in_history]
+
+    def categories(self):
+        self._asked("categories")
+        return [ClientCategory("tv", "/downloads/tv")]
+
+    def inter_dir(self):
+        self._asked("inter_dir")
+        return "/unfinished"
+
+    def downloads_paused(self):
+        return False  # the list asks this, for no longer than a moment
+
+    def remove(self, job):
+        self._asked("remove")
+
+    def resume(self, job):
+        self._asked("resume")
+
+    def finished(self, ref: str, name: str) -> Path:
+        """A finished job, with a video in the folder the client names after it."""
+        video = self.root / name / f"{ref}.mkv"
+        video.parent.mkdir(parents=True, exist_ok=True)
+        video.write_bytes(b"x")
+        self.jobs.append(
+            DownloadJob(
+                client_id=f"c-{ref}", tracking_id=ref, name=name, category="tv", in_history=True,
+                status=JobStatus.COMPLETED, total_bytes=9, remaining_bytes=0,
+                output_path=f"/downloads/tv/{name}",
+            )
+        )  # fmt: skip
+        return video.parent
+
+
+class _Rounds:
+    """The watcher, as far as a press needs it: it read the queue just now, and can be woken."""
+
+    def __init__(self, client: _Client):
+        self.client = client
+
+    def last_read(self):
+        return [j for j in self.client.jobs if not j.in_history], now_utc().timestamp()
+
+    def last_failed_read(self):
+        return None
+
+    def speeds(self):
+        return {}
+
+    def refused(self):
+        return []
+
+    def disk_missing(self, _conn, _ref):
+        return None
+
+    def wake(self):
+        self.client.wakes += 1
+
+
+def _states(conn) -> dict[str, str]:
+    return dict(conn.execute("SELECT tracking_id, state FROM engine_grabs").fetchall())
+
+
+_LOST = ["nothing", "no job", "no job and no folder", "paused"]
+
+
+def test_a_press_the_engine_refused_says_so_past_a_proxy_and_the_log_says_why(
+    fake, admin, monkeypatch, caplog
+):
+    fake.add_title(FILM)
+    fake.hold(_downloading(fake, _release(FILM, "one")), "The download is password protected")
+
+    def refuses(*_a, **_k):
+        raise EngineError("the shelf is wet")
+
+    monkeypatch.setattr(fake, "retry", refuses)
+
+    reply = _press(admin, "movie-501", "another")
+
+    # A proxy puts a page of its own in place of a 502 or a 504, and the reason is lost.
+    assert _refused(reply) == (503, "failed")
+    assert "the shelf is wet" in reply.json()["message"]
+    [line] = [r.getMessage() for r in caplog.records if "press_failed" in r.getMessage()]
+    assert "the shelf is wet" in line and "another" in line
+
+
 def _grabbed(conn, show: int, number: int, origin: str) -> int:
     stamp = now_utc().isoformat()
     grab = state.begin_grab(
@@ -977,20 +677,6 @@ def _grabbed(conn, show: int, number: int, origin: str) -> int:
 
 def _wants(conn) -> list[int]:
     return [r[0] for r in conn.execute("SELECT id FROM engine_episodes WHERE monitored = 1")]
-
-
-@pytest.mark.parametrize("coming", [False, True], ids=["looked for", "downloading"])
-def test_stop_of_what_is_to_replace_another_shows_file_wants_it_no_more(
-    others_file, admin, conn, coming
-):
-    grab = _grabbed(conn, others_file, 1, "backlog") if coming else None
-
-    _keys(_press(admin, "tv-601", "stop", seasons=[1]))
-
-    assert _wants(conn) == [2]
-    [said] = files_of_others(conn)
-    assert not said["wanted"]
-    assert grab is None or state.get_grab(conn, grab)["state"] == "cancelled"
 
 
 # --- Cancel request -------------------------------------------------------------------------
@@ -1253,19 +939,6 @@ def test_a_cancelled_request_stops_what_is_to_replace_another_shows_file_but_no_
 
     assert state.get_grab(conn, right)["state"] == "cancelled"
     assert state.get_grab(conn, copy)["state"] == "downloading"
-
-
-def test_a_cancelled_request_ends_the_following_though_a_video_of_the_show_is_kept(
-    fake, client, conn
-):
-    _add(conn, "sam", show=True)
-    fake.fail_unplaced(_downloading(fake, _release(SHOW, "e1", EpisodeRef(1, 1))))
-
-    _keys(_press(client("sam"), "tv-601", "forget"))
-
-    # What is kept is of season 1, which stays wanted for it.
-    assert len(fake.kept_downloads()) == 1
-    assert _still_looked_for(fake) == {1} and not _followed(fake)
 
 
 def test_a_title_no_request_started_is_never_stopped(fake, client, conn):

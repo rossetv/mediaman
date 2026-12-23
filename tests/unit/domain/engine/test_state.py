@@ -325,14 +325,11 @@ _WRITES = {
     "fail_sending_grab": lambda c: state.fail_sending_grab(c, 1, NOW, error="x", our_fault=True),
     "fail_release": lambda c: state.fail_release(c, 1, NOW, error="x"),
     "take_back_grab": lambda c: state.take_back_grab(c, 1, NOW, client_job_id="7"),
-    "hold_failed_grab": lambda c: state.hold_failed_grab(c, 1, NOW, error="x"),
-    "name_kept_file": lambda c: state.name_kept_file(c, 1, "{}"),
-    "drop_in_doubt": lambda c: state.drop_in_doubt(c, 1, NOW),
-    "use_kept": lambda c: state.use_kept(c, 1, NOW, why="used", replace=[]),
-    "hand_over": lambda c: state.hand_over(c, 1, 2, [1], NOW, why="x"),
-    "ask_again": lambda c: state.ask_again(c, 1, NOW),
+    "keep_lengths": lambda c: state.keep_lengths(c, 1, []),
+    "free_lengths": lambda c: state.free_lengths(c, [1]),
+    "fail_kept": lambda c: state.fail_kept(c, NOW),
+    "refuse_file": lambda c: state.refuse_file(c, "tv", 1, "r", NOW),
     "cancel_grab": lambda c: state.cancel_grab(c, 1, NOW, error="x"),
-    "release_kept": lambda c: state.release_kept(c, 1, NOW),
     "mark_retrying": lambda c: state.mark_retrying(c, 1),
     "begin_import_step": lambda c: state.begin_import_step(c, 1, "/dl/a", NOW),
     "advance_import_step": lambda c: state.advance_import_step(c, 1, "transferring", NOW),
@@ -340,8 +337,6 @@ _WRITES = {
     "cancel_waiting_import": lambda c: state.cancel_waiting_import(c, 1, NOW, error="x"),
     "doubt_since": lambda c: state.doubt_since(c, 1, NOW),
     "add_blocklist": lambda c: state.add_blocklist(c, "tv", 1, "r", NOW),
-    "choose_release": lambda c: state.choose_release(c, 1, 0, outcome="no_space"),
-    "refuse_release": lambda c: state.refuse_release(c, 1, 0, NOW, reason="x"),
     "narrow_chosen": lambda c: state.narrow_chosen(c, "tv", 1, [(1, "g")], [2]),
     "forget_chosen": lambda c: state.forget_chosen(c, "tv", 1, [(1, "g")]),
     "look_for_chosen": lambda c: state.look_for_chosen(
@@ -366,7 +361,6 @@ _WRITES = {
 #: Writes that land with the change their caller makes, and so are only made inside its
 #: transaction.
 _JOINING = {
-    "end_asks": lambda c: state.end_asks(c, "movie_id = ?", (1,)),
     "count_anew": lambda c: state.count_anew(c, 1, 1, NOW),
 }
 
@@ -375,12 +369,12 @@ def test_every_write_of_the_state_store_is_guarded():
     readers = {"get_grab", "grab_units", "is_blocklisted", "blocklist_of", "own_transaction"}
     readers |= {"replacements_asked_again", "asked_items", "asked_of", "parts_since"}
     readers |= {
-        "kept_in_doubt",
-        "in_doubt_by_slot",
         "chosen_releases",
         "titles_chosen_for",
         "silent_key",
         "grab_slots",
+        "refused",
+        "kept_lengths",
         "another_copy_of",
         "imported_since",
         "replaced_by",

@@ -13,11 +13,10 @@ from dataclasses import dataclass
 from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.decide.rank import name_key
 from mediaman.domain.engine.decide.types import Candidate, TitleContext
-from mediaman.domain.engine.search import wishes
 
 #: The blocklist's reason, as the title's page says it.
 TURNED_DOWN = "Someone turned this copy down"
-_BY_A_PERSON = (TURNED_DOWN, state.TRIED_ANOTHER, wishes.REFUSED)
+_BY_A_PERSON = (TURNED_DOWN, state.TRIED_ANOTHER, state.REFUSED)
 
 
 @dataclass(frozen=True)

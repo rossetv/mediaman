@@ -128,7 +128,7 @@ def wanted_lists(conn: sqlite3.Connection, now: datetime) -> WantedLists:
             continue
         unit = Unit("tv", row["series_id"], row["season_number"])
         if row["file_id"] is not None and marked.get(row["file_id"]) not in namesakes.NOT_THERE:
-            if marked.get(row["file_id"]) is None:
+            if marked.get(row["file_id"]) != namesakes.KEPT:
                 cutoff.setdefault(unit, []).append(row["id"])
             continue
         air = may_air_at(row["air_date_utc"])
@@ -145,7 +145,7 @@ def wanted_lists(conn: sqlite3.Connection, now: datetime) -> WantedLists:
         mark = marked.get(row["file_id"])
         if row["file_id"] is None or mark in namesakes.NOT_THERE:
             missing.setdefault(unit, []).append(row["id"])
-        elif mark is None:
+        elif mark != namesakes.KEPT:
             cutoff.setdefault(unit, []).append(row["id"])
     return WantedLists(
         missing=tuple(

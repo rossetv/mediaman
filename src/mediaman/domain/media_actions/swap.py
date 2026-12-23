@@ -1029,6 +1029,11 @@ def _look_engine(
         )
         return _save(conn, swap, step="not_in_arr", reason=_not_the_engines_file(key.kind))
     if file is not None:
+        if file.scene_name:
+            from mediaman.domain.engine.state import refuse_file
+
+            now = now_utc().isoformat()
+            refuse_file(conn, key.kind, ids.title, file.scene_name, now)
         swap = _save(
             conn,
             swap,

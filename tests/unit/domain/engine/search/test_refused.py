@@ -1,5 +1,4 @@
-"""What a person refused is not fetched again by itself, and what they stopped is not fetched at
-all until somebody asks again."""
+"""What a person stopped is not fetched at all until somebody asks again."""
 
 from __future__ import annotations
 
@@ -11,12 +10,11 @@ from mediaman.domain.engine import state
 from mediaman.domain.engine.api import TitleKey
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide.types import Unit
-from mediaman.domain.engine.importing.run import not_placed_reason
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
 
-from .test_runner import E01, FAST, ISO, NOW, _Grabber, _Indexer, world  # noqa: F401
+from .test_runner import FAST, ISO, NOW, _Grabber, _Indexer, world  # noqa: F401
 
 SHOW = TitleKey("tv", 901)
 OTHER = "Example.Show.S01.720p.HDTV.x264-OTHER"
@@ -39,22 +37,6 @@ def _sent(world, name: str, episodes, **fields) -> int:  # noqa: F811
 
 def _names(grabber) -> list[str]:
     return [c.name for c, _, _ in grabber.calls]
-
-
-def test_a_copy_removed_from_the_held_ones_is_not_fetched_from_any_indexer(world):  # noqa: F811
-    grabber = _Grabber()
-    runner = world.runner(world.slots(_Indexer(E01), _Indexer(E01)), grabber, **FAST)
-    grab = _sent(world, E01, world.episodes[:1], origin="backlog")
-    for to in ("queued", "downloading"):
-        state.set_grab_state(world.conn, grab, to, ISO)
-    state.set_grab_state(world.conn, grab, "held", ISO, error=not_placed_reason(10))
-
-    _live(world, runner).remove_kept("ref-1")
-    for reason in ("backlog", "retry", "press"):
-        world.queue(reason)
-        runner.run_next()
-
-    assert _names(grabber) == []
 
 
 @pytest.mark.parametrize("here", [False, True], ids=["nothing is here", "a file is here"])

@@ -616,7 +616,7 @@ class SearchRunner:
             hits = [h for h in hits if _hit_key(h) not in there]
             stopped = state.given_up_items(conn, unit.kind, unit.title_id)
         follows = follows and asked and job["reason"] == "retry"
-        enough = allowance.kept_enough(conn, unit) if follows else frozenset()
+        enough = allowance.failed_enough(conn, unit) if follows else frozenset()
         verdicts = _for_what_is_missing(self._judge(conn, hits, ctx, aired, fills=True), ctx)
         tried = _still_tried(verdicts, ctx, stopped, enough)
         ranked = rank(
@@ -935,7 +935,7 @@ class SearchRunner:
         aired = aired_ids(conn, unit, now)
         verdicts = _for_what_is_missing(self._judge(conn, hits, ctx, aired, fills=True), ctx)
         stopped = state.given_up_items(conn, unit.kind, unit.title_id)
-        enough = allowance.kept_enough(conn, unit) if asked else frozenset()
+        enough = allowance.failed_enough(conn, unit) if asked else frozenset()
         tried = _still_tried(verdicts, ctx, stopped, enough)
         ranked = rank(
             (v.candidate for v in tried if self._may_take(conn, v, ctx, aired, replacing)),
@@ -2059,7 +2059,7 @@ def _only_unnamed_packs(
     for candidate in found:
         if failures.blocked_for_its_names(conn, ctx, candidate):
             untold |= candidate.name not in held
-        elif not failures.enough_kept(conn, candidate):
+        elif not failures.too_many_untold(conn, candidate):
             return False
     return untold
 
