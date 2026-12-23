@@ -25,6 +25,7 @@ from mediaman.domain.engine.api import (
     NO_ROOM,
     NO_ROOM_CAME,
     NOT_FETCHED,
+    NOTHING_NEW,
     STOPPED,
     UNWANTED,
     Added,
@@ -621,6 +622,7 @@ class FakeEngine:
         if release.key.kind == "movie":
             return replace(release, replaces_film=None in files)
         takes = release.episodes
+        said = release.rejections
         if release.season_pack:
             of = [e for e in self._slots(release.key) if e is not None]
             its = [e for e in of if season in (None, e.season) and episode in (None, e.number)]
@@ -632,7 +634,11 @@ class FakeEngine:
                 if e is not None and season in (None, e.season)
             ]
             takes = tuple(e for e in takes if e in its or e in missing)
-        return replace(release, takes=takes, replaces=tuple(e for e in takes if e in files))
+            if not takes and not self._covered(release.key) & set(release.episodes):
+                nothing = Rejection(RejectionKind.PROFILE, NOTHING_NEW, Reason.NOTHING_NEW)
+                said = (*said, nothing)
+        there = tuple(e for e in takes if e in files)
+        return replace(release, rejections=said, takes=takes, replaces=there)
 
     def offers(
         self, key: TitleKey, season: int | None = None, episode: int | None = None
@@ -704,6 +710,8 @@ class FakeEngine:
             raise AlreadyComing(coming.release.name, coming.ref)
         if any(_unit(s) in tracked.evicted for s in slots):
             raise Evicted(f"{tracked.title.name} was evicted")
+        if any(r.reason is Reason.NOTHING_NEW for r in offered.rejections):
+            raise GrabRefused(NOTHING_NEW)
         judged = self._judged(offered)
         if refused := [
             r

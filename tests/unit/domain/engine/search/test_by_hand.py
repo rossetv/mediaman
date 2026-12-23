@@ -57,7 +57,7 @@ NEVER = {
     "unparsed", "wrong_title", "no_episode", "wrong_season", "raw_disc", "subtitle_pack",
     "hardcoded_subtitles", "three_d", "password", "program", "extras", "part_season", "sample",
     "multi_season", "not_aired", "evicted", "queued", "choice_waits", "failed_before",
-    "no_spare_room", "no_room",
+    "no_spare_room", "no_room", "nothing_new",
 }  # fmt: skip
 #: Want of room is neither: the choice waits for it.
 ROOM = {"no_space"}
@@ -543,3 +543,54 @@ def test_a_pack_brings_nothing_unfollowed_that_was_not_asked_for(home, unfollowe
     (coming,) = [q for q in live.queue() if q.release_name == PACK]
     for said in (listed.takes, choice.takes, coming.episodes):
         assert [e.number for e in said] == taken
+
+
+def _split_season(home, first: str) -> TitleKey:
+    """A season of three, the last posted with the next one: E01 (*first*) and E02 are here."""
+    have = {1: f"Example.Show.S01E01.{first}.H.264-GRP", 2: E02_HERE}
+    series = home.show(episodes=((1, 1), (1, 2), (1, 3)), have=have)
+    home.conn.execute(
+        "UPDATE engine_episodes SET scene_season = 2, scene_episode = 1 WHERE episode_number = 3"
+    )
+    home.conn.commit()
+    home.indexer(post("Example.Show.S01.720p.WEB-DL.H.264-GRP", gb=3))
+    return _key(home, "tv", series)
+
+
+E02_HERE = "Example.Show.S01E02.1080p.WEB-DL.H.264-GRP"
+
+
+def test_a_pack_that_would_bring_nothing_cannot_be_chosen(home):
+    key = _split_season(home, "1080p.WEB-DL")
+    live = _live(home)
+
+    (listed,) = live.offers(key, 1).releases
+
+    assert (listed.can_choose, listed.takes, listed.replaces) == (False, (), ())
+    assert [r.short for r in listed.rejections if r.reason == "nothing_new"] == ["Nothing new"]
+    with pytest.raises(GrabRefused, match="nothing that is missing"):
+        live.choose(key, listed.id, 1)
+    assert home.client.sent == []
+
+
+def test_a_pack_without_the_missing_episode_takes_only_the_files_it_betters(home):
+    key = _split_season(home, "720p.HDTV")
+    live = _live(home)
+
+    (listed,) = live.offers(key, 1).releases
+    choice = live.choose(key, listed.id, 1)
+
+    assert [e.number for e in listed.takes] == [e.number for e in choice.takes] == [1]
+
+
+def test_the_stand_in_refuses_a_pack_that_would_bring_nothing():
+    fake: FakeEngine = show_engine()
+    key = TitleKey("tv", 700)
+    both = (EpisodeRef(1, 7), EpisodeRef(1, 8))
+    fake.offer(release(key, "Show.S01.1080p", episodes=both, season_pack=True))
+
+    (listed,) = [r for r in fake.offers(key, 1).releases if r.name == "Show.S01.1080p"]
+
+    assert (listed.can_choose, listed.takes) == (False, ())
+    with pytest.raises(GrabRefused):
+        fake.choose(key, listed.id, 1)
