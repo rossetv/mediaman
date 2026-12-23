@@ -235,3 +235,21 @@ def test_the_rest_of_health_is_not_told_here(conn):
     )
 
     assert _after(conn, found, 5) is None
+
+
+def _no_category(level: str, what: str | None) -> Problem:
+    return Problem("category_missing", level, "file", "library", "x", ("tv",), what=what)  # type: ignore[arg-type]
+
+
+def test_an_nzbget_that_refuses_to_be_set_up_is_told_at_once(conn):
+    told = on_fire.call(conn, [_no_category("stop", "refused")], NOW)
+
+    assert told is not None and told.href == "/settings/downloading"
+    assert told.text.startswith("NZBGet doesn’t let mediaman set it up")
+
+
+@pytest.mark.parametrize(
+    ("level", "what"), [("stop", None), ("wait", "setting"), ("warn", "refused"), ("wait", None)]
+)
+def test_a_missing_category_that_needs_nobody_is_not_told(conn, level, what):
+    assert on_fire.call(conn, [_no_category(level, what)], NOW) is None

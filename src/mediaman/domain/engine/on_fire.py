@@ -22,7 +22,7 @@ from mediaman.shared.time import parse_iso_utc
 AFTER = timedelta(hours=3)
 _PLEX_TIMEOUT = (1.5, 2.5)
 #: The key in engine_meta: since when plex, nzbget, the indexers and a folder have been away.
-_KEY = "silent_since"
+SILENT_KEY = "silent_since"
 
 _LOGIN = {
     "wrong": "NZBGet refuses mediaman’s login, so nothing downloads. Enter its user name and"
@@ -102,6 +102,13 @@ def worst(found: Iterable[Problem], silent: set[str]) -> Call | None:
         return Call(
             "NZBGet has not answered for hours, so nothing downloads. Check that it is running.",
             _NZBGET_AT,
+        )
+    # With `what` it is NZBGet refusing to be set up, not the health check's own, older finding.
+    if any(p.code == "category_missing" and p.level == "stop" and p.what for p in found):
+        return Call(
+            "NZBGet doesn’t let mediaman set it up, so nothing downloads. Settings says how to"
+            " mend it.",
+            _DOWNLOADING_AT,
         )
     if "nzbget_news_server" in first:
         return Call(
@@ -192,12 +199,16 @@ def _keep(conn: sqlite3.Connection, silent: dict[str, bool], now: datetime) -> d
     """Since when each has said nothing, with what is seen of those in *silent* now. It is kept in
     the database, so a restart does not start the hours again."""
     since = {
-        what: at for what, when in kept_json(conn, _KEY).items() if (at := parse_iso_utc(when))
+        what: at
+        for what, when in kept_json(conn, SILENT_KEY).items()
+        if (at := parse_iso_utc(when))
     }
     for what, is_silent in silent.items():
         if is_silent:
             since.setdefault(what, now)
         else:
             since.pop(what, None)
-    note_in_passing(conn, _KEY, json.dumps({k: at.isoformat() for k, at in sorted(since.items())}))
+    note_in_passing(
+        conn, SILENT_KEY, json.dumps({k: at.isoformat() for k, at in sorted(since.items())})
+    )
     return since
