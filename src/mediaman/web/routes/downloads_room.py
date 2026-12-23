@@ -93,6 +93,7 @@ def _told(conn: sqlite3.Connection, shown: press.Shown) -> dict[str, object]:
         "disk": " and ".join(share.disk.name for share in shown.shares),
         "need": shown.need,
         "frees": shown.frees,
+        "stops": shown.stops,
         "titles": [
             {
                 "id": one.id,

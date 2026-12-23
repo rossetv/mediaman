@@ -75,10 +75,35 @@ def test_a_stuck_title_gives_an_admin_the_reason_with_the_disk_and_what_stayed()
         "It goes on by itself once there is room.",
         "tv-602": "Paused in the download program.",
         "tv-603": "Episode 2: The copy is locked with a password",
-        "movie-506": "Two went, 13 GB. Hollow Summer stays: it was kept meanwhile. "
-        "11 GB more is needed.",
+        "movie-506": "Two went, 13 GB. Hollow Summer was kept meanwhile. 11 GB more is needed.",
     }
     assert _run("made")["plexSilent"] == "Nothing was removed: Plex didn’t answer."
+
+
+def test_room_that_is_made_names_what_goes_and_what_it_waits_for() -> None:
+    room = _run("made")["room"]
+    assert room["names"] == [
+        "Making room",
+        "Removing Hollow Summer, The Lantern Year and Marble Parade.",
+    ]
+    assert room["many"][1] == "Removing A, B, C and 3 more."
+    assert room["plex"][0] == room["disk"][0] == "Waiting"
+    assert "Plex" in room["plex"][1] and "watched" in room["plex"][1]
+    assert "disk" in room["disk"][1]
+    assert room["done"][1].endswith("It carries on by itself")
+
+
+def test_room_that_was_not_made_says_first_that_nothing_went() -> None:
+    room = _run("made")["room"]
+    assert room["kept"] == (
+        "Nothing was removed. Hollow Summer was kept meanwhile, and the rest is not enough."
+    )
+    # With none of them left there is no rest.
+    assert room["all"] == (
+        "Nothing was removed. Hollow Summer was kept meanwhile and Marble Parade is playing."
+    )
+    for word in ("grown", "client", "late"):
+        assert room[word].startswith("Nothing was removed")
 
 
 def test_a_viewer_is_told_nothing_of_an_admin_s() -> None:

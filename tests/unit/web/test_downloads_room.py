@@ -122,6 +122,7 @@ def test_an_admin_sees_what_would_go_has_it_removed_and_the_row_tells_how_it_sta
     (row,) = reply.json()["items"]
     assert (row["state"], row["group"], row["can"]) == ("waiting_for_space", "way", ["stop"])
     assert (row["room"]["togo"], row["room"]["share"]) == (8 * UNIT, 0)
+    assert (row["room"]["titles"], row["room"]["waits"]) == (["Old 1", "Old 2"], "")
     assert gone(site) == set(), "the press itself removes nothing"
 
     site.run_pass()
@@ -182,7 +183,33 @@ def test_a_title_kept_after_the_press_is_told_on_the_row_with_what_is_missing(si
     assert (row["state"], row["stuck"], "room" in row["can"]) == ("needs_attention", "room", True)
     said = row["room"]
     assert (said["said"], said["gone"], said["need"]) == ("stayed", [], 8 * UNIT)
-    assert said["kept_back"] == [{"title": "Old 2", "why": "it was kept meanwhile"}]
+    assert said["rest"] is True
+    assert said["kept_back"] == [{"title": "Old 2", "why": "was kept meanwhile"}]
+
+
+def test_the_row_says_that_it_waits_for_plex_and_then_that_nothing_went(site, admin, monkeypatch):
+    _press(admin, _room(admin).json()["plan"])
+    silent = PlayingNow(frozenset(), frozenset(), False)
+    monkeypatch.setattr(run, "playing_now", lambda conn, read: silent)
+    site.run_pass()
+    row = _row(site)
+    assert (row["state"], row["room"]["waits"]) == ("waiting_for_space", "plex")
+    site.now += timedelta(minutes=10)
+    site.run_pass()
+    row = _row(site)
+    assert (row["state"], row["room"]["said"], row["room"]["gone"]) == (
+        "needs_attention",
+        "plex",
+        [],
+    )
+
+
+def test_what_is_not_enough_is_told_with_what_could_be_removed(site, admin):
+    for n in range(1, 6):
+        keep_forever(site.conn, f"old{n}")
+    reply = _room(admin)
+    assert (reply.status_code, reply.json()["error"]) == (409, "not_enough")
+    assert reply.json()["message"].endswith("there can be removed.")
 
 
 def test_more_titles_than_the_days_deletes_ask_for_the_password(site, admin, monkeypatch):

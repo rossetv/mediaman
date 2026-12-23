@@ -67,6 +67,23 @@
   }
   D.gb = function (bytes) { return gbs(bytes) + ' GB'; };
 
+  /* "A", "A and B", "A, B and C". */
+  D.names = function (all) {
+    return all.length > 1 ? all.slice(0, -1).join(', ') + ' and ' + all[all.length - 1] : all[0] || '';
+  };
+
+  function removing(titles) {
+    var few = titles.length > 4 ? titles.slice(0, 3).concat((titles.length - 3) + ' more') : titles;
+    return 'Removing ' + D.names(few) + '.';
+  }
+
+  // What room that is made for a title waits for, and why.
+  var WAITS = {
+    plex: 'Waiting for Plex to answer: nothing goes while it can’t say what is being watched.',
+    disk: 'Waiting for the disk to answer: nothing goes until it can be read.',
+    client: 'Waiting for NZBGet to answer: nothing goes until it says what it still has to write.'
+  };
+
   function duration(minutes) {
     if (minutes < 1) return '<1 min';
     if (minutes >= 600) return Math.round(minutes / 60) + ' h';
@@ -195,6 +212,10 @@
           { pct: 100, live: !held, soft: held });
       case 'waiting_for_space': {
         var room = item.room || {};
+        var waits = WAITS[room.waits] || '';
+        if (!held && (waits || (room.titles || []).length)) {
+          return said(waits ? 'Waiting' : 'Making room', waits || removing(room.titles), { pct: known(room.share) ? room.share : null });
+        }
         return said(held ? onHold : 'Making room',
           line(kind, got, known(room.togo) ? D.gb(room.togo) + ' to go' : 'It carries on by itself', who),
           { pct: known(room.share) ? room.share : share(item) });
@@ -231,15 +252,23 @@
     }
   };
 
+  // What kept a press from being carried out at all.
+  var UNDONE = {
+    plex: 'Plex didn’t answer', disk: 'the disk couldn’t be read', client: 'NZBGet didn’t answer',
+    late: 'it could not be done in time'
+  };
+
   /* Why Make room did not do all of what was asked of it. */
   function shortfall(room) {
-    if (room.said === 'plex') return 'Nothing was removed: Plex didn’t answer.';
-    if (room.said === 'disk') return 'Nothing was removed: the disk couldn’t be read.';
-    var parts = [];
     var gone = (room.gone || []).length;
-    if (gone) parts.push((COUNTS[gone] || gone) + ' went, ' + D.gb(room.freed) + '.');
-    var kept = room.kept_back || [];
-    for (var i = 0; i < kept.length; i++) parts.push(kept[i].title + ' stays: ' + kept[i].why + '.');
+    var kept = D.names((room.kept_back || []).map(function (one) { return one.title + ' ' + one.why; }));
+    if (!gone) {
+      if (UNDONE[room.said]) return 'Nothing was removed: ' + UNDONE[room.said] + '.';
+      if (!kept) return 'Nothing was removed. What would have gone is no longer enough.';
+      return 'Nothing was removed. ' + kept + (room.rest ? ', and the rest is not enough.' : '.');
+    }
+    var parts = [(COUNTS[gone] || gone) + ' went, ' + D.gb(room.freed) + '.'];
+    if (kept) parts.push(kept + '.');
     if (room.need > 0) parts.push(D.gb(room.need) + ' more is needed.');
     return parts.join(' ');
   }

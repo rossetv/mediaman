@@ -498,7 +498,7 @@ def test_a_title_kept_while_another_goes_stays_and_the_row_says_what_is_missing(
         4 * UNIT,
         4 * UNIT,
     )
-    assert found.kept_back == (("Old 2", "it was kept meanwhile"),)
+    assert found.kept_back == (("Old 2", "was kept meanwhile"),)
 
 
 def test_none_goes_beside_one_that_can_no_longer_be_deleted(home):
@@ -512,7 +512,7 @@ def test_none_goes_beside_one_that_can_no_longer_be_deleted(home):
     finally:
         other.parent.chmod(0o755)
     assert gone(home) == set()
-    assert told(home).kept_back == (("Old 2", "it can’t be removed now"),)
+    assert told(home).kept_back == (("Old 2", "can’t be deleted now"),)
 
 
 def test_fewer_go_when_less_is_needed_by_then(home):
@@ -580,7 +580,7 @@ def test_a_title_kept_while_a_copy_of_it_is_looked_for_stays(home, monkeypatch):
     monkeypatch.setattr(press, "check_now", keeping)
     home.run_pass()
     assert gone(home) == set()
-    assert told(home).kept_back == (("Old 1", "it was kept meanwhile"),)
+    assert told(home).kept_back == (("Old 1", "was kept meanwhile"),)
 
 
 def test_two_seasons_of_a_show_both_go_as_shown(home):
@@ -745,7 +745,61 @@ def test_nothing_goes_while_the_engine_is_off_nor_long_after_the_press(home, mon
     home.now += timedelta(hours=1)
     home.run_pass()
     assert gone(home) == set()
-    assert (told(home).is_open, told(home).said, told(home).need) == (False, "stayed", 8 * UNIT)
+    assert (told(home).is_open, told(home).said, told(home).need) == (False, "late", 8 * UNIT)
+
+
+def test_the_hour_of_an_order_counts_from_the_last_title_that_went(home, monkeypatch):
+    for _ in range(3):
+        home.title(4)
+    home.set_free(1)
+    order(home, held(home), "Amber")
+    home.now += timedelta(minutes=50)
+    execute = run._Pass.execute
+
+    def dies(self, only):
+        execute(self, only)
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(run._Pass, "execute", dies)
+        with pytest.raises(KeyboardInterrupt):
+            home.run_pass()
+    # The next pass finds that it went, and waits for its space.
+    home.run_pass()
+    assert gone(home) == {"old1"}
+    home.now += timedelta(minutes=30)
+    home.run_pass()
+    assert gone(home) == {"old1", "old2"}
+    assert told(home).said == ""
+
+
+def test_what_goes_at_a_press_is_told_as_that_admins_doing(home, monkeypatch):
+    for _ in range(3):
+        home.title(9)
+    home.set_free(1)
+    order(home, held(home), "Amber")
+    home.run_pass()
+    settings(home, eviction_mode="on")
+    home.capacity[home.library] -= 9 * UNIT
+    home.conn.execute("DELETE FROM eviction_meta WHERE key LIKE 'removed:%'")
+    home.conn.commit()
+    home.run_pass()
+    rows = home.conn.execute(
+        "SELECT media_item_id, actor FROM audit_log WHERE action = 'evicted' ORDER BY id"
+    ).fetchall()
+    # What the evictor takes by its own rules is nobody's.
+    assert [tuple(row) for row in rows][:2] == [("old1", "sam"), ("old2", None)]
+
+
+def test_a_better_copy_that_would_stop_is_named_with_what_would_go(home):
+    home.title(9)
+    home.title(9)
+    key = held(home)
+    home.set_free(1)
+    assert show(home, key, "Amber").stops == []
+    _better(home, "Better", 10)
+    home.set_free(1)
+    assert show(home, key, "Amber").stops == ["Better"]
 
 
 def test_an_order_that_cannot_be_read_removes_nothing(home):
@@ -787,7 +841,7 @@ def test_a_title_begun_but_whole_at_a_restart_stays_when_it_was_watched_since(ho
 
     home.run_pass()
     assert gone(home) == set()
-    assert told(home).kept_back == (("Old 1", "it was watched meanwhile"),)
+    assert told(home).kept_back == (("Old 1", "was watched meanwhile"),)
 
 
 def test_nothing_goes_from_a_disk_eviction_has_stopped_on_since(home):
@@ -953,7 +1007,7 @@ def test_nothing_goes_from_either_disk_once_one_of_them_falls_short(both, last):
     found = read_orders(both.conn)
     assert [one.said for one in found] == ["stayed", "stayed"]
     kept_back = [each for one in found for each in one.kept_back]
-    assert kept_back == [(f"Old {last[-1]}", "it was kept meanwhile")]
+    assert kept_back == [(f"Old {last[-1]}", "was kept meanwhile")]
 
 
 @pytest.mark.parametrize("full", ["library", "second"])
@@ -1447,7 +1501,7 @@ def test_nothing_goes_while_nothing_tells_what_the_download_still_writes(home, m
     assert told(home).is_open
     home.now += timedelta(minutes=10)
     home.run_pass()
-    assert (gone(home), told(home).said) == (set(), "stayed")
+    assert (gone(home), told(home).said) == (set(), "client")
 
 
 # --- whatever happens ----------------------------------------------------------------------------

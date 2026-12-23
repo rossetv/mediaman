@@ -477,6 +477,8 @@ class _Pass:
     left_waiting: list[Landing] = field(default_factory=list)
     #: Why each file a download replaces is not counted on to go, by its path.
     uncounted: dict[str, str] = field(default_factory=dict)
+    #: The admin for whose press titles go now, None while they go by the evictor's own rules.
+    by: str | None = None
     #: Whether it only works out what would go, and so keeps nothing of what it reads.
     looks_only: bool = False
 
@@ -708,7 +710,7 @@ class _Pass:
         if self.guards is None:
             return None
         noted = set(removals(conn))
-        action_id = schedule_eviction(conn, candidate.media_item_id, detail, now_iso())
+        action_id = schedule_eviction(conn, candidate.media_item_id, detail, now_iso(), by=self.by)
         conn.commit()
         result = self.execute({action_id})
         drop_unstarted_eviction(conn, action_id)

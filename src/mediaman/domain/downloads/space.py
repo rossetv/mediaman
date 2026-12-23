@@ -269,9 +269,12 @@ class Space:
                 "togo": togo if going else None,
                 "share": round(100 * max(start - togo, 0) / start) if start else 100,
                 "said": None,
+                "titles": [one.name for order in going for one in order.left],
+                "waits": next((order.waits for order in going if order.waits), ""),
             }
         if not short:
             return None
+        left = sum(len(order.left) - len(order.kept_back) for order in short)
         return {
             "disk": " and ".join(disk_name(order.disk, self._disks) for order in short),
             "need": sum(order.need for order in short),
@@ -280,6 +283,7 @@ class Space:
             "said": short[0].said,
             "gone": [one for order in short for one in order.gone],
             "freed": sum(order.freed for order in short),
+            "rest": left > 0,
             "kept_back": [
                 {"title": title, "why": why} for order in short for title, why in order.kept_back
             ],

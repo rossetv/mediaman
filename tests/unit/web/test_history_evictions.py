@@ -411,7 +411,7 @@ def test_an_admin_having_a_disk_checked_again_is_an_eviction_event_of_that_disk(
     assert not {"Title", "Details"} & set(fields)
 
 
-def test_an_admin_having_room_made_names_the_admin_the_disk_and_what_it_was_for(client, conn):
+def test_an_admin_having_room_made_names_the_admin_and_what_it_was_for(client, conn):
     insert_audit_log(
         conn,
         media_item_id="_disk:/media/tv",
@@ -422,11 +422,35 @@ def test_an_admin_having_room_made_names_the_admin_the_disk_and_what_it_was_for(
 
     [item] = _items(client, "action=evictions")
 
-    assert (item["line_title"], item["who"]["name"]) == ("/media/tv", "admin")
-    assert item["summary"] == "To make room for Brightwater"
+    assert (item["line_title"], item["who"]["name"]) == ("Brightwater", "admin")
     fields = _fields(item)
-    assert (fields["Disk"], fields["Room for"]) == ("/media/tv", "Brightwater")
-    assert not {"Title", "Details"} & set(fields)
+    assert fields["Room for"] == "Brightwater"
+    assert not {"Title", "Details", "Disk"} & set(fields)
+    assert "/media" not in item["summary"]
+
+
+def test_a_title_removed_at_an_admins_press_is_told_as_their_doing_with_no_folder(client, conn):
+    insert_audit_log(
+        conn,
+        media_item_id="gone1",
+        action="evicted",
+        detail="for:Brightwater",
+        actor="admin",
+        space_reclaimed_bytes=9 * GB,
+    )
+    conn.execute(
+        "INSERT INTO eviction_facts (audit_id, disk_key, need_bytes, for_title, keep_free_bytes)"
+        " SELECT id, '/media/tv', ?, 'Brightwater', 0 FROM audit_log WHERE action = 'evicted'",
+        (8 * GB,),
+    )
+    conn.commit()
+
+    [item] = _items(client, "action=evictions")
+
+    assert item["who"]["name"] == "admin"
+    assert item["summary"].startswith("To make room for Brightwater")
+    assert _fields(item)["Event"] == "Removed to make room"
+    assert "/media" not in str([item["summary"], item["fields"]])
 
 
 def test_a_disk_mediaman_can_read_again_says_eviction_goes_on_there(client, conn):

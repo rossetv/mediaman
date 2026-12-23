@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Collection, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta, tzinfo
 
 from mediaman.domain.eviction.line import GB
@@ -287,7 +287,7 @@ def eviction_object(action: str, media_item_id: str, detail: str) -> str:
     if action == "eviction_allowed":
         size = detail.partition(":")[2]
         return f"{format_bytes(int(size))} more" if size.isdecimal() else "more"
-    if action == "eviction_waiting" and detail.startswith("for:"):
+    if action in ("eviction_waiting", "room_asked") and detail.startswith("for:"):
         return _clean_text(detail[4:])
     return disk
 
@@ -325,7 +325,7 @@ def _eviction_summary(
             "untrusted": "The disk could not be trusted, so nothing more is evicted from it",
         }.get(detail, "")
     if action == "room_asked":
-        return why
+        return ""
     waits = "waits until tomorrow, or until an admin allows more"
     for_title = detail.startswith("for:")
     room = f"{keep_free_gb} GB" if keep_free_gb else "space"
@@ -381,7 +381,7 @@ def _eviction_fields(
 ) -> list[dict[str, object]]:
     """The details an eviction event says in words, in place of its stored text."""
     fields: list[dict[str, object]] = []
-    if disk := _disk_of(media_item_id):
+    if (disk := _disk_of(media_item_id)) and action != "room_asked":
         fields.append(_field("disk", "Disk", disk))
     if action in EVICTED_ACTIONS or action in ("eviction_waiting", "eviction_limit", "room_asked"):
         _, value = _room_for(detail, keep_free_gb)
@@ -610,13 +610,19 @@ def describe(
     unsigned = action in UNSIGNED_ACTIONS or (action, actor) == CLI_UNLOCK
     of_disk = not is_security and is_disk_level(media_item_id)
     evicting = not is_security and action in EVICTION_ACTIONS
+    pressed = action == "evicted" and who is not None
+    if pressed and facts:
+        # A person had it removed for a title, wherever that was.
+        facts = replace(facts, disk="")
     fields = [
         _who_field(event, who, unsigned),
         _time_field(created_at),
         _field(
             "event",
             "Event",
-            _event_words(action, stored, action_label)
+            "Removed to make room"
+            if pressed
+            else _event_words(action, stored, action_label)
             if evicting
             else action_label[:1].upper() + action_label[1:],
         ),
