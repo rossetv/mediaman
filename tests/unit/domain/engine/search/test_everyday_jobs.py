@@ -16,7 +16,7 @@ from mediaman.domain.engine.api import EpisodeRef, TitleKey
 from mediaman.domain.engine.clients import nzbget
 from mediaman.domain.engine.clients.base import DownloadClientError
 from mediaman.domain.engine.clients.path_mapping import PathMapper
-from mediaman.domain.engine.decide import search_state
+from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.indexers.newznab import (
     NewznabCredentialsError,
@@ -399,6 +399,29 @@ def test_presses_never_take_what_the_feed_has_of_the_day(home, limit):
 
     assert read and searched + len(read) <= limit
     assert searched >= limit / 2
+
+
+@pytest.mark.parametrize("unlimited_too", [False, True])
+@pytest.mark.parametrize(("limit", "presses"), [(100, 80), (25, 14)])
+def test_with_presses_past_their_half_the_waiting_searches_come_to_an_end(
+    home, limit, presses, unlimited_too
+):
+    limited = home.indexer(daily_query_limit=limit, rss_enabled=True)
+    for n in range(presses):
+        home.press(home.film(f"Pressed Film {n}"))
+    unlimited = home.indexer() if unlimited_too else None
+    for n in range(3):
+        home.film(f"Missing Film {n}")
+    for due in planner.due_searches(home.conn, home.now):
+        search_state.enqueue(home.conn, due.unit, due.reason, home.now.isoformat())
+    before = limited.searched
+
+    ran = list(itertools.islice(iter(home.parts[0].run_next, None), 50))
+
+    assert len(ran) < 50
+    assert limited.searched - before < limit - presses
+    # Without a limit, each search asks a few times at most.
+    assert unlimited is None or unlimited.searched < 20
 
 
 @pytest.mark.parametrize(("limit", "unasked"), [(1, 0), (2, 1), (5, 2), (8, 4)])

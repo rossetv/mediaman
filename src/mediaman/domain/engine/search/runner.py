@@ -1851,7 +1851,10 @@ class SearchRunner:
                 for s in searching
                 if not self._share_gone(s, paced=paced)
                 and not self._status.is_blocked(
-                    s.id, query_limit=s.daily_query_limit, grab_limit=s.daily_grab_limit
+                    s.id,
+                    # What the next query is refused at: less than the day's limit.
+                    query_limit=_day_allows(self._connect(), self._status, s, pressed=False)[0],
+                    grab_limit=s.daily_grab_limit,
                 )
             }
         except Exception:
@@ -1892,10 +1895,7 @@ class SearchRunner:
             return frozenset(
                 s.id
                 for s in self._searching()
-                if self._share_gone(s, paced=True)
-                or self._status.used_up(
-                    s.id, query_limit=s.daily_query_limit, grab_limit=s.daily_grab_limit
-                )
+                if self._share_gone(s, paced=True) or self._used_up(s, pressed=False)
             )
         except Exception:
             logger.warning("indexer status store failed", exc_info=True)
