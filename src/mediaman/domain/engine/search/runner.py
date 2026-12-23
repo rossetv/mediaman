@@ -2198,7 +2198,7 @@ class SearchRunner:
                     reason = Reason.REPOST
                 else:
                     reason = Reason.LIKE_A_WRONG_ONE
-                    why = "a wrong copy came under its name, or it was posted before wrong ones did"
+                    why = "it is named like a wrong copy that came, or is older than the wrong ones"
             said = tuple(
                 replace(r, text=why, reason=reason) if r.reason is Reason.BLOCKLISTED else r
                 for r in verdict.rejections
