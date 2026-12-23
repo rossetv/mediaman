@@ -25,6 +25,7 @@ from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.api import (
     ANOTHER_COPY,
     NO_ROOM_CAME,
+    NOT_FETCHED,
     ChoiceWaits,
     DiskUse,
     EpisodeRef,
@@ -124,6 +125,8 @@ class Chosen:
     by_hand: bool = False
     #: It is to take the place of a file: none was there of a title chosen with nothing to play.
     replaces: bool = True
+    #: There was room for it once and it still could not be had.
+    late: bool = False
 
 
 @dataclass(frozen=True)
@@ -326,7 +329,7 @@ def _chosen(conn: sqlite3.Connection, now: datetime) -> list[tuple[Wish, sqlite3
         about = Chosen(
             release, titles, kept["picked"], row["created_at"], kept["tries"], kept["after"],
             tuple(p for p, why in _posts(conn, row) if p[0] is not None and not why),
-            bool(kept.get("by_hand")), bool(kept["files"]),
+            bool(kept.get("by_hand")), bool(kept["files"]), bool(kept.get("late")),
         )  # fmt: skip
         marked = _is_marked(conn, row["kind"], kept["episode_ids"] or [row["title_id"]])
         wish = _wish(row, title, kept["ref"], about, spared=marked and not kept["picked"])
@@ -403,7 +406,9 @@ def _is_over(conn: sqlite3.Connection, row: sqlite3.Row, now: datetime) -> str:
         return ANOTHER_COPY
     if not files.keys() <= there.keys():
         return "the file it was to replace is gone"
-    return "" if row["id"] in state.waiting_choices(conn, now) else NO_ROOM_CAME
+    if row["id"] in state.waiting_choices(conn, now):
+        return ""
+    return NOT_FETCHED if kept.get("late") else NO_ROOM_CAME
 
 
 def _files_there(
@@ -654,6 +659,10 @@ def put_off(conn: sqlite3.Connection, ref: str, now: datetime) -> None:
     kept = json.loads(row["parsed"])
     kept["tries"] += 1
     kept["after"] = (now + planner.backoff(kept["tries"])).isoformat()
+    if not kept.get("late"):
+        # There was room and it was not had: the fetch gets a day from here, this once.
+        kept["late"] = True
+        kept["until"] = max(kept["until"], (now + CHOSEN_KEPT_SHORT).isoformat())
     with state.own_transaction(conn):
         if _is_fetched(conn, ref):
             kept["ref"] = uuid.uuid4().hex
@@ -682,9 +691,12 @@ def _is_bad(conn: sqlite3.Connection, row: sqlite3.Row) -> bool:
 
 def _said(why: str, kept: Mapping[str, Any], slots: Collection[int]) -> str:
     """What History says of why nothing waits for a copy any more."""
-    if why == NO_ROOM_CAME:
+    if why in (NO_ROOM_CAME, NOT_FETCHED):
         days = _kept_for(kept["files"], slots, bool(kept.get("by_hand"))).days
-        return f"There was no room for it in {'a day' if days == 1 else f'{days} days'}"
+        span = "a day" if days == 1 else f"{days} days"
+        if why == NOT_FETCHED:
+            return f"There was room for it, but it could not be fetched in {span}"
+        return f"There was no room for it in {span}"
     return "Another copy came first" if why == ANOTHER_COPY else ""
 
 
@@ -700,7 +712,7 @@ def tidy(conn: sqlite3.Connection, now: datetime) -> None:
         elif why := _is_over(conn, row, now):
             slots = [row["title_id"]] if row["kind"] == "movie" else kept["episode_ids"]
             said = _said(why, kept, slots)
-            end(conn, ref, now, why, stopped=why != NO_ROOM_CAME, said=said)
+            end(conn, ref, now, why, stopped=why not in (NO_ROOM_CAME, NOT_FETCHED), said=said)
         elif not _chosen_title(conn, row, kept):
             end(conn, ref, now, "what it was to replace is gone")
         elif _is_bad(conn, row):
@@ -858,7 +870,12 @@ def claims(
     """``Engine.wishes``, of the releases the grabber *may_fetch*. One that a disk outside the
     library has no room for is left out, as room made in the library would not get it fetched, and
     so is one that no title goes for."""
-    found = [w for w in waiting(conn, now, may_fetch) if not (w.unsure or w.spared)]
+    # Titles go for a copy chosen by hand until it was first to be had, not again after.
+    found = [
+        w
+        for w in waiting(conn, now, may_fetch)
+        if not (w.unsure or w.spared or (w.chosen and w.chosen.by_hand and w.chosen.late))
+    ]
     rooms = Rooms(conn) if found else None
     out = []
     for wish in found:

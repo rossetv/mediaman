@@ -24,6 +24,7 @@ from mediaman.domain.engine.api import (
     INDEXER_DOWN,
     NO_ROOM,
     NO_ROOM_CAME,
+    NOT_FETCHED,
     STOPPED,
     UNWANTED,
     Added,
@@ -717,7 +718,7 @@ class FakeEngine:
 
     def drop_unfetched(self, reason: str) -> None:
         """What waited for room waits no more, for *reason*."""
-        kind = EventKind.FAILED if reason == NO_ROOM_CAME else EventKind.CANCELLED
+        kind = EventKind.FAILED if reason in (NO_ROOM_CAME, NOT_FETCHED) else EventKind.CANCELLED
         for ref, grab in list(self._grabs.items()):
             if grab.unfetched:
                 del self._grabs[ref]

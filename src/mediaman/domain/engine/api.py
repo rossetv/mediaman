@@ -84,6 +84,8 @@ STOPPED = "stopped by request"
 ANOTHER_COPY = "another copy took its place"
 #: The reason of a ``FAILED`` event of a copy that waited for room as long as one does.
 NO_ROOM_CAME = "no room for it came in time"
+#: The same of one there was room for, that could still not be fetched in that time.
+NOT_FETCHED = "it could not be fetched in time"
 #: The same of a download deleted by hand in the download client.
 DELETED_BY_HAND = "the download was deleted in the download client"
 #: The problem ``health`` names while the whole download client is paused.

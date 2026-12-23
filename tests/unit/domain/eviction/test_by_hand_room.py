@@ -3,10 +3,16 @@ Real searches and passes, over real files."""
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 import pytest
 
 from mediaman.domain.engine.api import NoRoom, Reason
-from tests.unit.domain.eviction.test_chosen_copies import FILM, chosen  # noqa: F401 - fixture
+from tests.unit.domain.eviction.test_chosen_copies import (  # noqa: F401 - fixture
+    FILM,
+    _history,
+    chosen,
+)
 from tests.unit.domain.eviction.test_press import home, settings  # noqa: F401 - fixtures
 from tests.unit.domain.eviction.test_room_for_downloads import (  # noqa: F401 - fixtures
     search,
@@ -37,3 +43,27 @@ def test_no_title_goes_for_a_choice_that_no_room_can_be_made_for(chosen, home, w
         chosen.engine().choose(FILM, listed.id)
     assert chosen.engine().queue() == ()
     assert chosen.world.evicts() == 0
+
+
+def test_a_choice_that_could_not_be_fetched_gets_a_day_from_then_and_costs_no_more_titles(
+    chosen,  # noqa: F811
+):
+    world = chosen.world  # noqa: F811
+    (listed,) = chosen.engine().offers(FILM).releases
+    ref = chosen.engine().choose(FILM, listed.id).ref
+    waiting = lambda: [q.ref for q in chosen.engine().queue() if q.unfetched]  # noqa: E731
+    assert world.evicts() == 10
+    chosen.indexer.down = True
+    world.now += timedelta(hours=23)
+    chosen.look()
+    world.set_free(11)  # another took the room
+    assert world.evicts() == 0
+
+    world.now += timedelta(hours=20)
+    chosen.look()
+    assert waiting() == [ref]
+    world.now += timedelta(hours=5)
+    chosen.look()
+    assert waiting() == []
+    [line] = [entry for entry in _history(world) if "Glass.Harbour" in entry["detail"]]
+    assert "could not be fetched" in line["detail"]
