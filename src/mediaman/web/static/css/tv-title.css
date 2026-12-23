@@ -76,7 +76,7 @@
 /* What Plex has wrong takes several lines, and a show's head has room for them only without its story. */
 .tvt-top.is-told:not(.is-film) .tvt-ov { display: none; }
 .tvt-top .tvt-bone { margin-bottom: 22px; }
-.tvt-top .tvt-btns { position: absolute; left: 96px; bottom: 0; height: 76px; margin: 0; -webkit-flex-wrap: nowrap; flex-wrap: nowrap; }
+.tvt-top > .tvt-btns { position: absolute; left: 96px; bottom: 0; height: 76px; margin: 0; -webkit-flex-wrap: nowrap; flex-wrap: nowrap; }
 .tva .tvt-top .tvt-btn { height: 76px; min-width: 330px; margin: 0 24px 0 0; padding: 0 38px; font-size: 30px; font-weight: 700;
   -webkit-box-sizing: border-box; box-sizing: border-box; background: #37373d; color: #fff; }
 .tva .tvt-top .tvt-btn.is-f { background: #fff; color: #000; }

@@ -130,6 +130,18 @@ def test_a_film_request_is_sent_at_once_and_its_outcome_told(
     assert out["after"] == ["Get this film"] and out["focused"] == "Get this film"
 
 
+def test_only_the_heads_own_buttons_are_pinned_to_its_foot() -> None:
+    # An unread title's Try again sits in the head too, under its words: a rule that reached it
+    # there would draw it over them.
+    pinned = [
+        selector
+        for _where, selectors, decls in rules("tv-title.css")
+        for selector in selectors
+        if selector.endswith(".tvt-btns") and decls.get("position") == "absolute"
+    ]
+    assert pinned == [".tvt-top > .tvt-btns"]
+
+
 def test_a_focused_season_tile_is_always_whole_on_the_screen() -> None:
     edge = 1728  # a row's width inside the screen's margins
     for left, right in _run("titleTabs").values():
