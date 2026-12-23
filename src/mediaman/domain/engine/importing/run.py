@@ -211,6 +211,8 @@ _UNREAD = _WORTHLESS | {
     Reason.PART,
     Reason.DISC,
 }
+# The most a readable file beside a bad main file ten times its size may be, to be an extra.
+_EXTRA_BYTES = 500 * 1024 * 1024
 _OPEN = ("planned", "transferring", "verified", "recorded", "old_removed")
 _RECORDED = frozenset({"recorded", "old_removed", "done"})
 
@@ -241,7 +243,7 @@ class Folder(StrEnum):
 
     #: Nobody has looked yet.
     UNSEEN = "unseen"
-    #: It cannot be told now, as the library is not mounted.
+    #: It cannot be told now, as a disk is away.
     UNJUDGED = "unjudged"
     #: What was not taken of it is fetched again.
     MAY_GO = "may_go"
@@ -266,6 +268,17 @@ class ImportResult:
     def folder_removable(self) -> bool:
         """Whether the job's folder and history entry may go."""
         return self.folder is Folder.MAY_GO
+
+
+def _worthless(flagged: Sequence[Left]) -> bool:
+    """Whether what a selection left says the release holds no video of its title."""
+    bad = [f.file.size for f in flagged if f.reason is Reason.NOT_A_VIDEO]
+    small = min(max(bad, default=0) / 10, _EXTRA_BYTES)
+    return all(
+        f.reason in _WORTHLESS
+        or (f.reason in (Reason.NOT_MAIN, Reason.PART) and f.file.size < small)
+        for f in flagged
+    )
 
 
 class _Stop(Exception):
@@ -635,8 +648,15 @@ class Importer:
             # Handed over without its job (Path("") would read the working folder).
             return done
         title = _title(conn, grab)
-        if title is not None and not _mounted(conn, title.root):
-            logger.info("the folder of %s stays until its library is mounted", grab.release_title)
+        away = title is not None and not _mounted(conn, title.root)
+        try:
+            os.scandir(local_path).close()
+        except FileNotFoundError:
+            pass
+        except OSError:
+            away = True
+        if away:
+            logger.info("the folder of %s stays until its disk is back", grab.release_title)
             return dataclasses.replace(done, folder=Folder.UNJUDGED)
         self._keep_lengths(conn, grab, local_path)
         return dataclasses.replace(done, folder=Folder.MAY_GO)
@@ -978,7 +998,7 @@ class Importer:
                 raise _NothingToImport(f"{state.OTHER_SHOW}{first[Reason.OTHER_SHOW]}", flagged)
             if whose := first.get(Reason.WHOSE) or first.get(Reason.TWICE):
                 raise _NothingToImport(f"{state.MAYBE_OTHER_SHOW}{whose}", flagged)
-            if reasons <= _WORTHLESS:
+            if _worthless(flagged):
                 bad = [f.file.path for f in flagged if f.reason is Reason.NOT_A_VIDEO]
                 if any(map(is_cut_short, bad)):
                     raise _NothingToImport(CUT_SHORT, flagged)
@@ -1081,7 +1101,7 @@ class Importer:
         chose the very release, this was sent for in its place, or this is better by the title's
         rules."""
         # Imported here: the search leads back to this module.
-        from mediaman.domain.engine.search.context import load_context
+        from mediaman.domain.engine.search.context import NoProfile, load_context
 
         row, fetched = _file_row(conn, grab.kind, file_id), state.get_grab(conn, grab.grab_id)
         if row is None or fetched is None or _other_show_state(row) in namesakes.NOT_THERE:
@@ -1095,7 +1115,11 @@ class Importer:
         ):
             return True
         kind: Kind = "movie" if grab.kind == "movie" else "tv"
-        ctx = load_context(conn, Unit(kind, grab.title_id), datetime.fromisoformat(self._clock()))
+        now = datetime.fromisoformat(self._clock())
+        try:
+            ctx = load_context(conn, Unit(kind, grab.title_id), now)
+        except NoProfile:
+            return True  # no rules to weigh the two by
         parsed, fields = _parsed(grab), _file_fields(conn, grab, 0)
         offered = Standing(
             quality=file_quality(fields),
