@@ -32,27 +32,33 @@
 
       check = function (asked) {
         var token = input.value.trim();
-        if (busy) { again = true; return; }
+        if (busy) { if (asked) again = true; return; }
         if (!token) {
           if (asked) ui.refuse(form, 'tok', 'Paste the token first.');
           return;
         }
         if (!asked && token === tried) return;
         tried = token;
-        if (SHORT_KEY.test(token)) { ui.refuse(form, 'tok', 'That’s the short API key. The one you need is called API Read Access Token.'); return; }
+        if (SHORT_KEY.test(token)) { select(); ui.refuse(form, 'tok', 'That’s the short API key. The one you need is called API Read Access Token.'); return; }
         if (token.length < 40) { ui.refuse(form, 'tok', 'That’s too short. The token is long and starts with eyJ.'); return; }
         send(token);
       };
+
+      /* So that the next paste takes this one's place. Not from elsewhere: that would take the focus. */
+      function select() { if (document.activeElement === input) input.select(); }
 
       function send(token) {
         var live = body.live(), typed = { tmdb_read_token: token };
         busy = true;
         again = false;
+        select();
         box.classList.add('is-busy');
         input.removeAttribute('aria-invalid');
         help.classList.remove('is-bad');
         help.textContent = 'Checking with TMDB…';
-        function replaced() { return input.value.trim() !== token; }
+        var saving = false;
+        /* A key that slipped replaces the selected token too: only a paste or Enter counts as another. */
+        function replaced() { return again && input.value.trim() !== token; }
         function over() {
           busy = false;
           box.classList.remove('is-busy');
@@ -61,12 +67,21 @@
         function drop() {
           over();
           help.textContent = unasked;
-          if (again) check(true);
+          check(true);
         }
         MM.reauth.run(function () { return MM.api.post('/api/settings/test/tmdb', typed); })
-          .then(function () { if (!replaced()) return MM.reauth.run(function () { return MM.api.put('/api/settings', typed); }); })
           .then(function () {
-            if (replaced()) { drop(); return; }
+            if (replaced()) return;
+            saving = true;
+            return MM.reauth.run(function () { return MM.api.put('/api/settings', typed); });
+          })
+          .then(function () {
+            if (replaced()) {
+              /* This one is saved all the same: the page reads what is. */
+              if (saving) body.ctx.reload().catch(function () {});
+              drop();
+              return;
+            }
             forget();
             input.value = '';
             input.readOnly = true;
@@ -91,6 +106,7 @@
         var pasted = e.inputType ? /^insert(From|Replacement)/.test(e.inputType) || String(e.data || '').length >= PASTED
           : Math.abs(grew) !== 1;
         if (!pasted) return;
+        if (busy) again = true;
         tried = '';
         /* After the page has cleared the field's last refusal, which this same event does. */
         body.after(0, check);
