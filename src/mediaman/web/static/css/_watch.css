@@ -89,7 +89,7 @@
   -webkit-appearance: none;
   appearance: none;
 }
-.watch-search__input::-webkit-search-cancel-button { -webkit-appearance: none; }
+.watch-search__input::-webkit-search-cancel-button { display: none; }
 .watch-search__clear {
   display: grid;
   place-items: center;

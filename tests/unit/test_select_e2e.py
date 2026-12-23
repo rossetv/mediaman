@@ -27,6 +27,7 @@ SETTINGS = [
     SETUP,
     f"{E2E}watch/test_settings_ai.py",
     f"{E2E}watch/test_settings_secrets.py",
+    f"{E2E}watch/test_settings_users.py",
     f"{E2E}watch/test_storage_panel.py",
 ]
 SIGN_IN = [SETUP, f"{E2E}watch/test_sign_in.py", f"{E2E}watch/test_smoke.py"]
