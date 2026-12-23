@@ -139,6 +139,8 @@ def test_a_press_outside_the_panel_shuts_it_and_leaves_no_step_behind(
     page = _open(browser, watch_state, "1280")
     try:
         _show(page)
+        # A press within a moment of the pane appearing is dropped (core/dom.js).
+        page.wait_for_timeout(400)
         # Left of the pane, which stands at the right of a wide screen.
         page.mouse.click(60, 450)
         page.wait_for_function(_PANEL_SHUT)
