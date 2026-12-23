@@ -1061,6 +1061,13 @@ class Players:
             at = self._tv(token_hash).phone_at
             return at is not None and self._clock() - at <= PHONE_SECONDS
 
+    def heard(self, token_hash: str) -> None:
+        """The TV itself asked for something, so it answers, whenever it last polled."""
+        with self._lock:
+            # A play its silence has already lost is closed first.
+            tv = self._tv(token_hash)
+            tv.seen = self._clock()
+
     def is_on(self, token_hash: str) -> bool:
         with self._lock:
             return self._answers(self._tv(token_hash))

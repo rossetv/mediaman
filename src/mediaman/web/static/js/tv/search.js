@@ -164,12 +164,12 @@
 
   /* ── what the list holds, top to bottom ── */
 
-  /* Under a list or a search that did not come: the TV is offline only where nothing answered. */
-  function trouble(status) { return status ? 'Something went wrong. Try again in a moment.' : 'Check that this TV is online, then try again.'; }
+  /* Under a list or a search that did not come. */
+  function trouble(status) { return (status ? 'Something went wrong.' : TV.api.SILENT) + ' Try again in a moment.'; }
 
   /* What stops things coming, for the list of what was asked for. */
   function noteOf() {
-    if (missed > 1) return 'Can’t reach mediaman. As it was a moment ago.';
+    if (missed > 1) return (missedAt ? 'Something went wrong.' : TV.api.SILENT) + ' As it was a moment ago.';
     if (asked.setup) return 'An admin has to finish setting up downloads.';
     var notes = window.MM.downloads.notes(asked.outage, asked.stops, false);
     if (notes.length) return notes[0].title + '. ' + notes[0].line;
@@ -227,7 +227,7 @@
     // Beyond the library may still answer: only then is it known that nothing can.
     var lost = s.near === 'failed' && s.far !== 'wait';
     if (s.library.length) { head('Here'); titles(s.library, 'library', s.from, MOST); }
-    else if (s.near === 'wait' && s.slow && s.far === 'short') quiet('near', 'Looking in the library…');
+    else if (s.near === 'wait' && s.slow) quiet('near', 'Looking in the library…');
     if (lost) {
       say(s.status === 429 ? 'Too many searches' : 'Can’t search right now', s.status === 429 ? 'Wait a moment, then try again.' : trouble(s.status), function () { again(s); });
     } else if (s.far === 'short') {
@@ -236,7 +236,8 @@
       head('Beyond the library');
       say('Only the library was searched', 'What lies beyond it can’t be reached right now.', function () { again(s); });
     } else if (s.more.length || s.far === 'wait') {
-      head(s.from.outage === 'unavailable' ? 'Not here' : 'Not here yet');
+      // While the library has not answered, nothing is known not to be here.
+      if (s.near !== 'wait' || !s.slow) head(s.from.outage === 'unavailable' ? 'Not here' : 'Not here yet');
       titles(s.more, 'more', s.from, MOST);
       if (s.far === 'wait') bones(s.more.length, WAITING);
     } else if (!s.library.length && !s.ideas) {
@@ -581,6 +582,8 @@
         s.status = status;
         if (near) { s.near = 'failed'; s.library = []; }
         else s.far = 'failed';
+        // The library's own search was dropped for this one.
+        if (s.alone === seq && s.near === 'wait') s.near = 'failed';
       } else {
         s.near = 'done';
         s.from = { outage: got.outage || null, setup: got.setup || '' };
@@ -593,6 +596,11 @@
       }
       paint(s);
       if (s.far !== 'wait') TV.screen.ready(s.el);
+    }, function () {
+      if (seq !== s.seq || now !== s) return false;
+      // The whole search asks the library too.
+      if (near && (s.far === 'wait' || s.whole === seq)) s.alone = seq;
+      return !near || s.alone !== seq;
     });
   }
 
@@ -613,7 +621,7 @@
       askedSoon(s);
       paint(s);
       if (!s.q) TV.screen.ready(s.el);
-    });
+    }, function () { return now === s && mine === turn; });
   }
   /* Of an answer that lacks shows that are ready, those it lacks stay as they stood. */
   function keptReady(was, got) {
@@ -682,7 +690,7 @@
   /* What a failed ask says: by the server's own reason where it gave one. */
   function askFailed(status, got) {
     var why = got && got.error;
-    if (!status) return 'Can’t reach mediaman. Try again.';
+    if (!status) return TV.api.SILENT + ' Try again.';
     if (why === 'unavailable') return 'Ask isn’t available right now.';
     if (why === 'paused') return 'AI answers are paused until ' + ((got && got.resumes) || 'next month') + '. Search still works.';
     if (why === 'limit') return 'You’ve used all of today’s questions.';
@@ -746,7 +754,7 @@
     TV.api.post('search-ask', on ? { on: true, text: text } : { on: false }, function (status) {
       if (!on) s.stopping = false;
       if (now !== s) return;
-      if (status !== 200) { TV.toast(status === 429 ? 'Too many tries. Wait a moment.' : 'Can’t reach mediaman. Try again.'); return; }
+      if (status !== 200) { TV.toast(status === 429 ? 'Too many tries. Wait a moment.' : trouble(status)); return; }
       // The phones start from the TV's own words, which stay till a phone types.
       if (on) {
         s.typed = text;

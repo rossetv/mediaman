@@ -169,8 +169,8 @@ const scenarios = {
   },
   // Beyond the library cannot be reached: Try again keeps the focus while it asks, then gives it to what came.
   async failed(how) {
-    const down = how === 'lost' ? [502, null] : { library: [held('Abc')], elsewhere: [], elsewhere_failed: true };
-    const t = await onFind(found('abc', how === 'lost' ? [502, null] : { library: [held('Abc')], elsewhere: [] }, down));
+    const down = how === 'lost' ? [502, { ok: false }] : { library: [held('Abc')], elsewhere: [], elsewhere_failed: true };
+    const t = await onFind(found('abc', how === 'lost' ? down : { library: [held('Abc')], elsewhere: [] }, down));
     await t.input('abc');
     await t.step(800);
     const said = t.seen();
@@ -186,8 +186,8 @@ const scenarios = {
   },
   // What the list, then a search, say where neither is answered with `status`.
   async sorry(status) {
-    // mediaman says what failed, or in bare words where it broke; a proxy's own page reads as nothing.
-    const body = { 0: null, 500: 'Internal Server Error', 502: { ok: false, error: 'internal' } };
+    // mediaman says what failed, or in bare words where it broke.
+    const body = { 500: 'Internal Server Error', 502: { ok: false, error: 'internal' } };
     const down = [Number(status), body[status]];
     const t = await onFind({ ...found('abc', down, down), 'app/asked': down });
     const said = () => [...t.appDoc.querySelectorAll('.is-say')].map((n) => n.textContent).join();
@@ -214,7 +214,7 @@ const scenarios = {
   // OK twice, `gap` ms apart, as the list moves the focus or turns what the row does: the second
   // plays nothing; one a while later does.
   async doubled(how, gap) {
-    const t = await onFind({ play: { ok: true }, ...(how === 'again' ? { 'app/asked': [502, null] } : {}) });
+    const t = await onFind({ play: { ok: true }, ...(how === 'again' ? { 'app/asked': [502, { ok: false }] } : {}) });
     if (how !== 'again') {
       t.s.asked = how === 'turns' ? list({ way: [asked('Kites', HALF)] }) : list({ ready: [come('Foxes'), come('Kites')] });
       await t.step(31000);
@@ -387,15 +387,52 @@ const scenarios = {
   // mediaman stops answering, or cannot name what is on its way: what it said last stands, with a word on it.
   async away(how) {
     const t = await onFind({}, { asked: { way: [asked('Kites', HALF)] } });
-    if (how === 'lost') t.answers['app/asked'] = [502, null];
+    if (how === 'lost') t.answers['app/asked'] = [502, { ok: false }];
     else if (how === 'full' || how === 'some') t.s.asked = list({ way: [asked('Post', { state: 'waiting_for_space' })].concat(how === 'some' ? [asked('Kites', HALF)] : []) });
     else t.s.asked = list({ ready: [come('Lanterns')], outage: 'unavailable', complete: false });
     await t.step(25000);
     return t.seen();
   },
+  // Nothing at all answers for 45 s, as the list and then a search are asked for; then all does.
+  async silent() {
+    const t = await onHome();
+    t.s.asked = list({ way: [asked('Kites', HALF)] });
+    const was = { ...t.answers };
+    Object.assign(t.answers, found('abc', null));
+    Object.keys(t.answers).forEach((path) => { t.answers[path] = [502, null]; });
+    await t.open();
+    await t.step(20000);
+    const out = { list: t.seen() };
+    await t.input('abc');
+    await t.step(25000);
+    out.search = t.seen();
+    Object.assign(t.answers, was, found('abc', { library: [held('Abc')], elsewhere: [] }));
+    await t.step(5000);
+    out.back = t.seen();
+    await t.input('');
+    await t.step(500);
+    return { ...out, then: t.seen() };
+  },
+  // Six letters typed one by one while nothing at all answers: what is asked for as all does again,
+  // and (`film`) with a film a phone started playing by then, until it ends.
+  async silentTyping(film_) {
+    const t = await onFind({});
+    const was = { ...t.answers }, word = 'abcdef';
+    const typed = [...word].map((c, i) => word.slice(0, i + 1));
+    typed.forEach((q) => { was['app/search?q=' + q] = was['app/search?q=' + q + '&only=library'] = { library: [held('Abc')], elsewhere: [] }; });
+    Object.keys(was).forEach((path) => { t.answers[path] = [502, null]; });
+    for (const q of typed) { await t.input(q); await t.step(1500); }
+    if (film_) t.s.play = film({ state: 'playing' });
+    const from = t.sent.length, asked = () => t.sent.slice(from).filter((c) => c.path.indexOf('app/') === 0).map((c) => c.path);
+    Object.assign(t.answers, was);
+    await t.step(8000);
+    const out = { searches: asked().filter((p) => /search/.test(p)), asked: asked().length, seen: t.seen() };
+    if (film_) { t.s.play = null; await t.step(8000); out.after = t.seen(); }
+    return out;
+  },
   // It never came at all.
   async never() {
-    const t = await onFind({ 'app/asked': [502, null] });
+    const t = await onFind({ 'app/asked': [502, { ok: false }] });
     const seen = t.seen();
     t.answers['app/asked'] = list({ way: [asked('Kites', HALF)] });
     await t.go(LEFT, OK);

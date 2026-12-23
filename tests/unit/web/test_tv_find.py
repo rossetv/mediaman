@@ -169,7 +169,7 @@ def test_a_note_takes_only_the_lines_it_is_laid_out_on(height, top) -> None:
 
 def test_what_was_asked_for_still_stands_with_a_word_on_it_while_it_cannot_be_read() -> None:
     assert _run("away", "lost") == [
-        "Can’t reach mediaman. As it was a moment ago.",
+        "Something went wrong. As it was a moment ago.",
         "# On the way",
         "Kites [12 min left]",
     ]
@@ -259,17 +259,31 @@ def test_the_library_alone_searched_says_so_and_trying_again_keeps_the_focus() -
 @pytest.mark.parametrize(
     ("status", "said"),
     [
-        (0, "Check that this TV is online, then try again."),
         (500, "Something went wrong. Try again in a moment."),
         (502, "Something went wrong. Try again in a moment."),
     ],
 )
-def test_the_tv_is_called_offline_only_where_nothing_answered(status, said) -> None:
+def test_an_answer_that_mediaman_broke_is_said_to_be_one(status, said) -> None:
     out = _run("sorry", str(status))
     assert said in out["list"] and said in out["search"]
 
 
-def test_a_server_out_of_reach_is_not_nothing_found_and_can_be_tried_again() -> None:
+def test_a_silence_is_waited_out_with_no_word_and_what_was_asked_then_comes() -> None:
+    out = _run("silent")
+    assert set(out["list"]) == {"…"}
+    # What the library has is not known, so nothing is said not to be here.
+    assert out["search"] == ["Looking in the library…", "…", "…", "…", "…"]
+    assert "Abc" in out["back"] and out["then"] == ["# On the way", "Kites [12 min left]"]
+
+
+def test_letters_typed_in_a_silence_are_asked_for_once_as_it_ends_and_under_no_film() -> None:
+    out = _run("silentTyping")
+    assert out["searches"] == ["app/search?q=abcdef"] and "Abc" in out["seen"]
+    film = _run("silentTyping", "film")
+    assert film["asked"] == 0 and "Abc" in film["after"]
+
+
+def test_a_failed_search_is_not_nothing_found_and_can_be_tried_again() -> None:
     out = _run("failed", "lost")
     assert out["said"] == ["Can’t search right now [Try again]"]
     assert out["seen"][:2] == ["# Here", "Abc"] and out["focused"] == "Abc"
@@ -420,7 +434,7 @@ def test_a_film_that_cannot_play_is_left_to_the_dialog_that_says_so(error) -> No
         (409, "running", "Still answering your last question. Try again in a moment.", True),
         (400, "too_short", "Add a few more words to ask.", False),
         (409, "paused", "AI answers are paused until 1 January. Search still works.", False),
-        (0, "", "Can’t reach mediaman. Try again.", True),
+        (0, "", "mediaman didn’t answer. Try again.", True),
         (500, "boom", "Ask isn’t working right now. Try again.", True),
     ],
 )
