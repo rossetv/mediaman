@@ -18,6 +18,10 @@ def _out():
     return json.loads(result.stdout)
 
 
+def test_the_keyboard_parked_on_a_row_while_it_reads_goes_on_to_what_was_read():
+    assert _out()["onward"] == ["Use these", "elsewhere"]
+
+
 def test_a_part_opens_at_its_start_stage_and_a_button_takes_it_to_another():
     assert (_out()["first"], _out()["second"]) == ("ask", "done")
 

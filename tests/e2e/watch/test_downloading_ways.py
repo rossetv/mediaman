@@ -111,14 +111,24 @@ def test_overviews_line_leads_to_downloading(browser, watch_state: WatchApp, siz
         [{"name": "session_token", "value": watch_state.token("amy"), "url": watch_state.url}]
     )
     page = context.new_page()
+
+    def connected(route) -> None:
+        state = route.fetch().json()
+        # The stand-in's Plex lists no folders, which would be said over the rows.
+        state["plex"]["state"] = "ok"
+        route.fulfill(json=state)
+
     try:
-        stand_in(page, "login")
+        # The line shows only where nothing over the rows speaks: a fault that stops nothing.
+        stand_in(page, "renames")
+        page.route("**/api/setup/state", connected)
         page.goto(f"{watch_state.url}/?you=settings/overview")
         expect(page.locator("[data-ov-downloading]")).to_contain_text("NZBGet")
         capture.settle(page)
         assert page.evaluate(_SIDEWAYS) == []
         page.click("[data-ov-downloading]")
         _arrived(page)
+        page.unroute_all(behavior="ignoreErrors")
     finally:
         capture.close(page)
 

@@ -1510,8 +1510,6 @@ def test_a_move_a_disk_stopped_keeps_its_keys_to_try_again_until_it_is_given_up(
     client_for, monkeypatch, caplog, failure, given_up
 ):
     caplog.set_level(logging.DEBUG)
-    if given_up == "wait":
-        monkeypatch.setattr(setup_import, "_READY_SECONDS", 0.5)
     client = client_for()
     job_id, job = _stopped_move(client, monkeypatch, failure)
 
@@ -1524,6 +1522,9 @@ def test_a_move_a_disk_stopped_keeps_its_keys_to_try_again_until_it_is_given_up(
     assert again.status_code == 202, again.text
     _until(job, "ready")
     assert job.targets is not None
+    if given_up == "wait":
+        # Only now: the waits before this one must outlast a slow machine.
+        monkeypatch.setattr(setup_import, "_READY_SECONDS", 0.5)
     client.post(f"/api/setup/import/{job_id}/apply")
     _until(job, "failed")
     if given_up == "cancel":

@@ -141,3 +141,11 @@ def test_a_news_server_fault_stands_at_its_own_check_and_a_folder_fault_asks_for
 
 def test_a_folder_put_right_in_nzbget_can_be_checked_without_typing_one():
     assert _out()["otherNames"]["acts"] == ["Save and check", "Check again"]
+
+
+def test_the_keyboard_goes_to_the_field_that_is_at_fault_not_to_the_first_empty_one():
+    assert _out()["silentIndexer"] == "address"
+
+
+def test_the_keyboard_waits_with_the_checks_while_nzbget_restarts():
+    assert _out()["restarting"] == {"working": "fs-checks", "cancelled": "button"}

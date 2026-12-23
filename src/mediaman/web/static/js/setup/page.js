@@ -77,7 +77,9 @@
     if (ui.fine()) setTimeout(function () { if (open === name) rows[name].body.focus(); }, 260);
   }
 
-  function connected(name) {
+  function connected(name, note) {
+    /* A move says what came over; the other parts say enough by their tick. */
+    if (name === 'library' && note) window.UIFeedback.toast(note, { variant: 'success' });
     if (open === name) shutRow();
     ctx.reload().then(function () {
       /* Another row opened meanwhile is where the person is. */

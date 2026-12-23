@@ -184,6 +184,7 @@
       box.querySelector('.ov-answer').hidden = unfinished;
       box.querySelector('.conn-dot').className = 'conn-dot ' + (unfinished ? 'off' : said[0]);
       ui.text(box.querySelector('[data-answer]'), said[1]);
+      var at = document.activeElement, held = box.contains(at);
       var lists = { left: s.mode === 'off' ? [off] : [], on: [], more: [] };
       ORDER.forEach(function (name) {
         var where = place(name, parts, s);
@@ -211,6 +212,8 @@
         });
         card.hidden = !lists[c[0]].length;
       });
+      /* A row moved to another card lets go of the keyboard, and one that went takes it along. */
+      if (held) (box.contains(at) ? at : box.querySelector('[data-card]:not([hidden]) button.fs-item__hd')).focus({ preventScroll: true });
       /* The line on downloading leaves out what a row left to connect now says. */
       if (MM.settings && MM.settings.downloadingSummary) MM.settings.downloadingSummary.paint();
       if (wanted && rows[wanted] && rows[wanted].el.parentNode) {
@@ -253,7 +256,13 @@
       rows[name].hd.focus({ preventScroll: true });
     };
     ctx.done = function (name, note) {
-      if (open === name) shut();
+      if (open === name) {
+        shut();
+        /* A button held off meanwhile leaves the keyboard on nothing, and one that Safari gave no
+           focus when clicked leaves it on the pane: it goes to the row that was open. */
+        var at = document.activeElement;
+        if (!at || at.contains(box)) rows[name].hd.focus({ preventScroll: true });
+      }
       if (note) window.UIFeedback.toast(note, { variant: 'success' });
       read();
     };

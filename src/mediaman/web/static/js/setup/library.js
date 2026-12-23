@@ -163,7 +163,7 @@
       body.after(0, function () {
         var bad = stage === 'checking' && next === 'failed' && !usedSaved && refusal(ctx.job.job.error);
         if (bad) move(body, 'form', { bad: bad, dropped: true });
-        else if (stage === 'moving' && next === 'moved' && allCame(ctx)) body.done('Your library is here. You can stop ' + (appNames(ctx.state.library).join(' and ') || 'Sonarr and Radarr') + ' now.');
+        else if (stage === 'moving' && next === 'moved' && allCame(ctx)) body.done(broughtOver(ctx));
         else move(body, next);
       });
     });
@@ -176,6 +176,14 @@
     var oneLeft = library.open && appNames(library).length === 1;
     return !!sum && !sum.skipped_total && !sum.partial_total && !(sum.notes || []).length &&
       !more(library) && !unfound(library) && !library.unread && !oneLeft;
+  }
+
+  /* What a move is told with where it goes on by itself. */
+  function broughtOver(ctx) {
+    var library = ctx.state.library, sum = ctx.job.job.summary;
+    return plural(library.came || sum.movies + sum.series, 'title', 'titles') + ' came over' +
+      (sum.wanted ? ' and ' + plural(sum.wanted, 'is', 'are') + ' still wanted' : '') +
+      '. You can stop ' + (appNames(library).join(' and ') || 'Sonarr and Radarr') + ' now.';
   }
 
   /* The way on from what the library came to, on the setup page: it opens the next part. */

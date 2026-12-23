@@ -402,7 +402,7 @@
       unrefuse(form);
       if (view.submit) view.submit(form, form.querySelector('[type="submit"]'));
     });
-    var held = this.box.contains(document.activeElement);
+    var held = this.box.contains(document.activeElement) || (!!this.parked && document.activeElement === this.parked);
     swap(this.box, form, dir, first);
     if (view.wire) view.wire(form);
     form.querySelectorAll('[data-go]').forEach(function (b) {
@@ -453,12 +453,15 @@
     form = form || this.box.lastElementChild;
     if (!form) return;
     var fields = fine() ? Array.prototype.slice.call(form.querySelectorAll('.inp')) : [];
-    var first = [fields.filter(function (i) { return !i.value; })[0], fields[0], form.querySelector('[data-first]'),
+    var first = [form.querySelector('[aria-invalid="true"]'), fields.filter(function (i) { return !i.value; })[0], fields[0], form.querySelector('[data-first]'),
       form.querySelector('.btn--primary')].concat(Array.prototype.slice.call(form.querySelectorAll('button:not([data-all])')),
       form.querySelector('a'));
-    /* A button that is off takes no focus; with nothing to take it, the row's own words do. */
+    /* A button that is off takes no focus; with nothing to take it, the row's own words do, and
+       the next stage takes it from them. */
     var row = this.box.closest('.fs-item');
-    var to = first.filter(function (x) { return x && !x.disabled; })[0] || (row && row.querySelector('.fs-item__hd'));
+    var to = first.filter(function (x) { return x && !x.disabled; })[0];
+    this.parked = to ? null : row && row.querySelector('.fs-item__hd');
+    to = to || this.parked;
     if (to) to.focus({ preventScroll: true });
   };
 

@@ -12,7 +12,7 @@ const problem = (code, level, about, text) => ({ code, level, about, text: text 
 const downloading = (problems, more) => ({ nzbget: { id: 1 }, indexers: [{ id: 1, name: 'Example Indexer' }], problems, ...more });
 
 function state() {
-  const { MM } = load(['setup/state.js']);
+  const { MM } = load(['settings/downloading/words.js', 'setup/state.js']);
   const of = (s, d, job, more) => MM.setup.partsOf(s, d, job || null, more);
   const out = { fixtures: {}, problems: [] };
   for (const [name, s] of Object.entries(STATE)) {
@@ -42,6 +42,9 @@ function state() {
   });
   out.tmdb = [{ ok: false, error: 'auth_failed: refused', message: 'Refused.' }, { ok: false, error: 'timeout', message: 'Slow.' }]
     .map((check) => { const p = of(waiting, null, null, { tmdb: check }).tmdb; return [p.state, p.ok]; });
+  const keyed = { ...problem('indexer_key', 'stop', 'indexer', 'It is tried again later.'), id: 1, name: 'Example Indexer' };
+  out.refusedKey = of(ready, downloading([keyed])).indexer.line;
+  out.plexUnasked = of(waiting, null).plex.line;
   const plex = of(waiting, null, null, { libraries: FIXTURES.libraries.folder_not_seen }).plex;
   out.plex = [plex.title, plex.line];
   out.losses = {
@@ -117,7 +120,7 @@ async function door() {
 
 async function list(hash) {
   const server = { state: STATE.nothing_connected };
-  const asked = [], went = [], bodies = {}, history = [{ state: null, hash }];
+  const asked = [], told = [], went = [], bodies = {}, history = [{ state: null, hash }];
   let sure = false, at = 0;
   const location = { pathname: '/setup', get hash() { return history[at].hash; }, assign: (url) => went.push(url), replace: (url) => went.push(url) };
   const page = load([
@@ -132,7 +135,7 @@ async function list(hash) {
         back: () => { at -= 1; win.emit('popstate'); },
       };
       // The question takes the keyboard, and a button that was held off cannot be given it back.
-      win.UIFeedback = { confirm: (o) => { asked.push(o.body); win.document.activeElement = win.document.body; return Promise.resolve(sure); }, error: () => {} };
+      win.UIFeedback = { toast: (words) => told.push(words), confirm: (o) => { asked.push(o.body); win.document.activeElement = win.document.body; return Promise.resolve(sure); }, error: () => {} };
       for (const name of ['plex', 'tmdb', 'library', 'nzbget', 'indexer', 'title']) {
         win.MM.setup.part(name, { start: () => 'ask', stages: { ask: (body) => { bodies[name] = body; return { html: '<input class="inp" name="x">' }; } } });
       }
@@ -154,7 +157,7 @@ async function list(hash) {
   const rows = () => Array.from(doc.querySelectorAll('.fs-item.is-open .fs-item__hd')).map((b) => b.getAttribute('aria-controls').slice(7));
   const row = (name) => doc.querySelector('[aria-controls="fs-row-' + name + '"]');
   const where = () => ({ open: rows(), hash: location.hash, entries: history.length, at });
-  return { page, doc, server, asked, went, bodies, row, where, click: (node) => click(doc, node), yes: () => { sure = true; } };
+  return { page, doc, server, asked, told, went, bodies, row, where, click: (node) => click(doc, node), yes: () => { sure = true; } };
 }
 
 async function page() {
@@ -193,6 +196,12 @@ async function page() {
   shown.bodies.plex.ctx.show('indexer');
   await shown.page.settle();
   out.shown = { ...shown.where(), focus: shown.doc.activeElement.getAttribute('aria-controls') };
+
+  const moved = await list('');
+  moved.bodies.plex.done('Plex is connected');
+  moved.bodies.plex.ctx.done('library', '3 titles came over.');
+  await moved.page.settle();
+  out.told = moved.told;
 
   const linked = await list('#indexer');
   out.linked = linked.where();

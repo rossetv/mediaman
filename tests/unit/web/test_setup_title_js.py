@@ -109,7 +109,17 @@ def test_a_search_that_is_not_answered_takes_the_last_searchs_words_away():
 
 
 def test_a_library_never_read_is_read_again_so_that_the_first_title_can_be_chosen():
-    assert _out()["scanLost"] == {"moving": [0, 0], "started": 1, "button": "Read my library"}
+    seen = _out()["scanLost"]
+    assert (seen["moving"], seen["started"], seen["button"]) == ([0, 0], 1, "Read my library")
+
+
+def test_reading_the_library_again_by_hand_says_what_the_password_is_for_and_what_failed():
+    press = _out()["scanLost"]["press"]
+    assert press["words"]["confirmLabel"] == "Confirm & read"
+    assert "read your Plex library" in press["words"]["descText"]
+    assert (press["said"], press["cleared"]) == ("Plex didn’t answer.", "")
+    # The keyboard stays with the reading the button started, and one library is not counted.
+    assert (press["kept"], press["shown"]) == (True, "Reading your library")
 
 
 def test_a_waiting_title_names_what_is_saved_and_does_not_work_too():

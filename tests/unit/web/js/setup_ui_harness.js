@@ -70,6 +70,26 @@ const { load } = require('./setup_dom');
   held.body.focus();
   out.offButton = doc.activeElement === held.hd;
 
+  // A stage with nothing to press leaves the keyboard on the row's words, and the next takes it.
+  MM.setup.part('tmdb', {
+    start: () => 'reading',
+    stages: {
+      reading: () => ({ html: '<p>Reading</p>' }),
+      read: () => ({ acts: '<button type="submit" class="btn btn--primary">Use these</button>' }),
+    },
+  });
+  const wait = new MM.setup.Row({ name: 'tmdb', onPress() {} });
+  const other = doc.createElement('button');
+  doc.body.append(wait.el, other);
+  const through = (meanwhile) => {
+    wait.open(ctx, {});
+    wait.body.focus();
+    if (meanwhile) meanwhile.focus();
+    wait.body.go('read');
+    return doc.activeElement === other ? 'elsewhere' : doc.activeElement === wait.hd ? 'row' : doc.activeElement.textContent;
+  };
+  out.onward = [through(), through(other)];
+
   // Held off, a button loses the keyboard, and the question asked meanwhile cannot give it back.
   const back = (moveTo) => {
     const button = doc.createElement('button');

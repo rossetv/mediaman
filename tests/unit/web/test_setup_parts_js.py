@@ -321,6 +321,7 @@ def test_a_move_that_brought_everything_goes_on_to_the_next_part_by_itself():
     seen = _out()["moveEnded"]["clean"]
     assert seen["done"] and seen["done"][0][0] == "library"
     assert "Sonarr" in seen["done"][0][1]
+    assert "1,326 titles came over and 2 are still wanted" in seen["done"][0][1]
 
 
 def test_a_move_that_left_titles_behind_is_read_first_and_has_the_way_on_in_hand():

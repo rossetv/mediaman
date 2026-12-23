@@ -183,7 +183,30 @@ async function scanLost() {
     await w.reload();
     moving.push(w.calls.filter((c) => c[1] === '/api/setup/import/plex/scan').length);
   }
-  return { moving, started, button: refused.q('[data-scan]') && refused.q('[data-scan]').textContent };
+  // The press that asks again: the password box says what it is for, a failure is said, one
+  // library is not counted and the keyboard stays with what the button started.
+  let answer = { fail: { error: 'reauth_required', status: 403 } };
+  let job = null;
+  const asked = [];
+  const pressed = await open({ library: { read: false }, plex: { state: 'ok' } }, {
+    'POST /api/setup/import/plex/scan': () => answer,
+    'GET /api/setup/import': () => ({ job }),
+  });
+  pressed.win.MM.reauth.run = (fn, words) => { asked.push(words || null); return fn(); };
+  await pressed.reload();
+  answer = { fail: { error: 'boom', message: 'Plex didn’t answer.', status: 502 } };
+  await pressed.press('[data-scan]');
+  const said = pressed.q('[data-bad]') && pressed.q('[data-bad]').textContent;
+  answer = { id: 'j1' };
+  job = { kind: 'scan', state: 'running', done: 0, total: 1 };
+  pressed.q('[data-scan]').focus();
+  await pressed.press('[data-scan]');
+  const slot = pressed.q('[data-bar]');
+  const press = {
+    words: asked[0], said, cleared: pressed.q('[data-bad]') && pressed.q('[data-bad]').textContent,
+    kept: slot.contains(pressed.doc.activeElement), shown: slot.textContent,
+  };
+  return { press, moving, started, button: refused.q('[data-scan]') && refused.q('[data-scan]').textContent };
 }
 
 async function notYet() {

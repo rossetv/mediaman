@@ -46,8 +46,9 @@
     if (read && read.error === 'plex_unread') return part(title, 'Not answering at ' + host(s.plex.url), 'bad', true);
     var on = ((read && read.libraries) || []).filter(function (l) { return l.on; });
     var lost = on.filter(function (l) { return !l.seen; })[0];
+    /* Until the libraries are named, a blank line: an address would only be swapped for them. */
     var line = lost ? lost.name + ' has no folder yet'
-      : on.map(function (l) { return l.name; }).join(', ') || host(s.plex.url);
+      : on.map(function (l) { return l.name; }).join(', ') || (read ? host(s.plex.url) : '\u00a0');
     return part(title, line, 'ok', true);
   }
 
@@ -155,7 +156,8 @@
     var list = downloading.indexers || [];
     if (!list.length) return part('Somewhere to search', 'An indexer finds the files', '', false);
     var stop = problems(downloading, ['indexer'], ['setup', 'stop'])[0];
-    if (stop) return part('Somewhere to search', stop.text, 'bad', false);
+    /* Named as Downloading names it: the sentence of a problem only says it is tried again. */
+    if (stop) return part('Somewhere to search', MM.settings.downloadingWords.problem(stop, downloading).title, 'bad', false);
     var waits = problems(downloading, ['indexer'], ['wait'])[0];
     var names = list.length > 2 ? many(list.length, 'indexer', 'indexers') : list.map(function (x) { return x.name; }).join(' and ');
     return part('Somewhere to search', waits ? waits.text : names, 'ok', true);

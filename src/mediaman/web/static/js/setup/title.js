@@ -12,6 +12,7 @@
 
   var setup = MM.setup, ui = setup.ui, esc = ui.esc;
   var NO_ANSWER = 'mediaman didn’t answer. Try again.';
+  var SCAN = { descText: 'Enter your password to read your Plex library. Your files stay as they are.', confirmLabel: 'Confirm & read' };
   var HEAD = 'What would you like to watch first?';
   var NEEDED = { nzbget: 'NZBGet', indexer: 'an indexer' };
   var POINTS = [['search', 'Found'], ['download', 'Downloaded'], ['file', 'Filed'], ['ready', 'In Plex']];
@@ -69,17 +70,20 @@
     return {
       title: HEAD,
       lead: why(body.ctx.state),
-      html: '<div data-bar></div>',
+      html: '<div data-bar tabindex="-1"></div><p class="fs-bad" role="alert" data-bad></p>',
       wire: function (form) {
-        var slot = form.querySelector('[data-bar]'), lead = form.querySelector('.fs-lead');
-        var live = body.live(), asked = false, refused = false;
+        var slot = form.querySelector('[data-bar]'), lead = form.querySelector('.fs-lead'), bad = form.querySelector('[data-bad]');
+        var live = body.live(), asked = false, refused = false, drawn = '';
         function scan() { return MM.api.post('/api/setup/import/plex/scan'); }
         slot.addEventListener('click', function (e) {
           if (!e.target.closest('[data-scan]')) return;
-          MM.reauth.run(scan).then(function () {
+          bad.textContent = '';
+          MM.reauth.run(scan, SCAN).then(function () {
             refused = false;
             return body.ctx.reload();
-          }).catch(function () {});
+          }).catch(function (err) {
+            if (live() && (!err || err.error !== 'reauth_cancelled')) bad.textContent = MM.api.messageOf(err, NO_ANSWER);
+          });
         });
         body.watch(function (ctx) {
           if (start(ctx) !== 'wait') { body.go(start(ctx)); return; }
@@ -98,11 +102,17 @@
               ctx.emit();
             }).catch(function () {});
           }
-          slot.innerHTML = going
+          var counted = going && job.total > 1;
+          var shown = going
             ? '<div class="fs-prog"><div class="fs-prog__t"><b>Reading your library</b><span>' +
-              (job.total ? ui.num(job.done) + ' of ' + ui.num(job.total) : '') + '</span></div>' +
-              '<progress class="fs-bar" aria-label="Reading your library"' + (job.total ? ' max="' + job.total + '" value="' + job.done + '"' : '') + '></progress></div>'
+              (counted ? ui.num(job.done) + ' of ' + ui.num(job.total) : '') + '</span></div>' +
+              '<progress class="fs-bar" aria-label="Reading your library"' + (counted ? ' max="' + job.total + '" value="' + job.done + '"' : '') + '></progress></div>'
             : refused ? '<button type="button" class="btn btn--secondary btn--lg" data-scan>Read my library</button>' : '';
+          /* Drawn again unchanged, the button would take the keyboard with it. */
+          if (shown === drawn) return;
+          var held = slot.contains(document.activeElement);
+          slot.innerHTML = drawn = shown;
+          if (held) slot.focus({ preventScroll: true });
         });
       },
     };

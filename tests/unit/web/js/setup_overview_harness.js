@@ -123,6 +123,23 @@ async function webAddress() {
   return { refused, sent: t.puts(), more: t.card('more'), open: t.openRows() };
 }
 
+async function done() {
+  const t = await open();
+  await t.press(t.row('nzbget'));
+  /* The pressed button was held off, and lost the keyboard. */
+  t.doc.body.focus();
+  t.bodies.nzbget.done('NZBGet is connected');
+  await t.settle();
+  const onRow = t.doc.activeElement === t.row('nzbget');
+  /* A row that goes once it is done leaves the keyboard on one that stays. */
+  await t.press(t.row('address'));
+  t.q('#fs-row-address [name="url"]').value = 'http://mediaman.example';
+  t.q('#fs-row-address [name="url"]').focus();
+  await t.submit('address');
+  const at = t.doc.activeElement;
+  return { onRow, gone: !t.row('address'), kept: t.root.contains(at) && at.className === 'fs-item__hd' };
+}
+
 async function unfinished() {
   const t = await open({ finished: false });
   return { answer: t.q('.ov-answer').hidden, dot: t.q('.conn-dot').className };
@@ -137,7 +154,7 @@ async function addressed() {
   return { first, link, then: t.openRows() };
 }
 
-const scenarios = { words: async () => words(), cards, putOff, webAddress, unfinished, addressed };
+const scenarios = { words: async () => words(), cards, putOff, done, webAddress, unfinished, addressed };
 (async () => {
   const out = {};
   /* One that breaks says so under its own name and leaves the others to run. */

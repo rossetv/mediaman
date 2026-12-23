@@ -288,7 +288,13 @@
             return MM.api.post('/api/engine/path-mappings', { client_id: client.id, remote_prefix: unseen.path, local_prefix: value });
           };
         }
-        var held = form.contains(document.activeElement), live = body.live(), undo = ui.busy(btn, label);
+        var at = document.activeElement, held = form.contains(at), live = body.live(), undo = ui.busy(btn, label);
+        /* NZBGet may take long to restart, and a button held off keeps no keyboard: the checks do. */
+        var checks = form.querySelector('.fs-checks');
+        if (held) {
+          checks.setAttribute('tabindex', '-1');
+          checks.focus({ preventScroll: true });
+        }
         say(form, '');
         MM.reauth.run(request, confirm).then(function () {
           if (!press) forget();
@@ -297,7 +303,9 @@
           if (held) body.focus();
         }).catch(function (err) {
           if (!live()) return;
+          var waited = document.activeElement === checks;
           undo();
+          if (waited) at.focus({ preventScroll: true });
           if (err && err.error === 'reauth_cancelled') return;
           if (err && err.error === 'not_a_folder') ui.refuse(form, 'path', 'mediaman can’t find that folder. Check the path, and that mediaman can open it.');
           else say(form, MM.api.messageOf(err, NO_ANSWER));

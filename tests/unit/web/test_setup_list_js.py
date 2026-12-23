@@ -65,6 +65,18 @@ def test_a_move_the_person_stopped_reads_as_what_is_saved_and_only_a_failed_one_
     ]
 
 
+def test_an_indexer_that_refuses_its_key_is_said_to_on_its_row():
+    assert _out("state")["refusedKey"] == "Example Indexer refuses your key"
+
+
+def test_the_plex_row_shows_no_address_while_its_libraries_are_still_to_be_named():
+    assert _out("state")["plexUnasked"].strip() == ""
+
+
+def test_what_a_move_came_to_is_told_and_a_part_that_only_connected_is_not():
+    assert _out("page")["told"] == ["3 titles came over."]
+
+
 def test_a_refused_tmdb_token_is_not_connected_and_a_silent_tmdb_is():
     assert _out("state")["tmdb"] == [["bad", False], ["bad", True]]
 

@@ -171,6 +171,36 @@ async function refusedKey() {
   return { ...out, reopened: again.stage(), reopenedUnder: again.help('key'), posts: t.sent('POST') };
 }
 
+async function silentIndexer() {
+  const row = saved({ line: ['bad', 'Nothing answers'] });
+  const after = downloading([problem('indexer_never', { about: 'indexer', id: 3 })], { indexers: [row] });
+  const t = await open('indexer', downloading([]), {}, {
+    indexer: () => Promise.resolve({ data: after, id: 3, field: 'address', text: 'Nothing answers there.', checked: true }),
+  });
+  t.world.data = after;
+  t.field('address').value = 'https://indexer.example';
+  t.field('key').value = 'k';
+  t.field('key').focus();
+  await t.submit();
+  return t.doc.activeElement.getAttribute('name');
+}
+
+async function restarting() {
+  const pending = () => new Promise(() => {});
+  const press = async (answer) => {
+    const t = await open('nzbget', downloading([CATEGORY]), { 'POST /api/engine/downloading/categories': answer });
+    const button = t.q('[type="submit"]');
+    button.focus();
+    await t.submit();
+    const at = t.doc.activeElement;
+    return at === button ? 'button' : at.className;
+  };
+  return {
+    working: await press(pending),
+    cancelled: await press(() => ({ fail: { error: 'reauth_cancelled' } })),
+  };
+}
+
 async function removal() {
   const data = downloading([], { indexers: [saved(), saved({ id: 4, name: 'Second' })] });
   const t = await open('indexer', data, { 'DELETE /api/engine/indexers/3': () => { t.world.data = downloading([], { indexers: [saved({ id: 4, name: 'Second' })] }); return {}; } });
@@ -284,7 +314,7 @@ async function checking() {
 
 (async () => {
   const out = {};
-  for (const run of [fourChecks, setItUp, refusedLogin, saveThatFails, otherNames, pasted, refusedKey, removal, typedAndLeft, typedFolder, noFolders, newsFaults, checking]) {
+  for (const run of [fourChecks, setItUp, refusedLogin, saveThatFails, otherNames, pasted, refusedKey, silentIndexer, restarting, removal, typedAndLeft, typedFolder, noFolders, newsFaults, checking]) {
     out[run.name] = await run();
   }
   process.stdout.write(JSON.stringify(out));

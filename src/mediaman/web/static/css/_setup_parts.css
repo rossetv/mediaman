@@ -24,6 +24,9 @@
 .fs-in { display: flex; flex-direction: column; }
 .fs-in > .fs-fld + .fs-fld, .fs-in > .fs-fld + .fs-two, .fs-in > .fs-two + .fs-fld { margin-top: 16px; }
 .fs-lead + :is(.fs-fld, .fs-list, .fs-how, .fs-apps, .fs-msg, .fs-prog, .fs-two, .fs-count, .fs-checks, .fs-where, .fs-find) { margin-top: 18px; }
+.fs-lead + [data-bar]:not(:empty) { margin-top: 18px; }
+/* It takes the keyboard from the button it held, and its ring keeps clear of the words. */
+[data-bar] { outline-offset: 6px; border-radius: var(--r-sm); }
 .setg-pg .fs-fld .inp { min-height: 44px; }
 .setg-pg .fs-fld .pwd-inp { padding-right: 46px; }
 .setg-pg .fs-fld .inp:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -1px; border-radius: var(--r-sm); }

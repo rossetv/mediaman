@@ -127,6 +127,16 @@ def test_signing_in_with_plex_saves_the_server_and_keeps_the_token_on_it(fresh) 
     assert PLEX_TOKEN not in page.request.get(f"{app.url}/api/settings").text()
 
 
+def test_the_keyboard_goes_on_from_the_plex_row_to_the_libraries_it_read(fresh) -> None:
+    app, page = fresh
+    _create_account(page, app)
+
+    page.press("#fs-row-plex button[type=submit]", "Enter")
+
+    # The stand-in's Plex lists no folders, so the first one is asked for.
+    page.wait_for_selector('#fs-row-plex [name^="at"]:focus', timeout=20000)
+
+
 def test_an_open_row_stays_open_over_a_reload_and_back_shuts_it(fresh) -> None:
     app, page = fresh
     _create_account(page, app)
@@ -184,7 +194,33 @@ def test_an_indexer_added_on_the_overview_is_told_as_working(browser, tmp_path) 
         page.click("#fs-row-indexer button[type=submit]")
 
         page.wait_for_selector(".ui-toast:has-text('works')", timeout=20000)
-        page.wait_for_selector('[aria-controls="fs-row-indexer"][aria-expanded="false"]')
+        page.wait_for_selector('[aria-controls="fs-row-indexer"][aria-expanded="false"]:focus')
+
+
+def test_a_row_mended_on_the_overview_moves_down_and_keeps_the_keyboard(browser, tmp_path) -> None:
+    down = {"code": "nzbget_down", "level": "stop", "about": "nzbget", "text": "Away."}
+    for app, page, _ in _overview(browser, tmp_path):
+        mended: list[bool] = []
+
+        def answer(route, app=app, page=page, mended=mended) -> None:
+            data = page.request.get(f"{app.url}/api/engine/downloading").json()
+            data["problems"] = [] if mended else [{**down, "kinds": [], "path": None, "id": None}]
+            route.fulfill(json=data)
+
+        def check(route, _, mended=mended, answer=answer) -> None:
+            mended.append(True)
+            answer(route)
+
+        page.route("**/api/engine/downloading", lambda route, _, answer=answer: answer(route))
+        page.route("**/api/engine/downloading/check", check)
+        page.goto(f"{app.url}/settings/overview/nzbget")
+
+        page.click('[data-card="left"] #fs-row-nzbget [data-go="checking"]')
+
+        page.wait_for_selector(
+            '[data-card="on"] [aria-controls="fs-row-nzbget"]:focus', timeout=20000
+        )
+        page.unroute_all(behavior="ignoreErrors")
 
 
 def test_a_folder_fault_of_downloads_leads_to_the_plex_row(browser, tmp_path) -> None:
