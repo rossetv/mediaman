@@ -65,7 +65,7 @@ def api_downloads_strip(
     add_listed(payload, cast("dict[str, object]", glance.pop("listed")))
     if admin:
         health = titles.built(conn, secret_key).response.get("health")
-        fire = on_fire.call(conn, secret_key, health.found if health else None, now_utc())
+        fire = on_fire.call(conn, health.found if health else None, now_utc())
         cast("dict[str, object]", glance["chip"])["fire"] = fire and asdict(fire)
     return respond_ok({**payload, **glance})
 

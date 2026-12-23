@@ -92,7 +92,7 @@ function open(tab, opts = {}) {
   add('list', 5, ['view'], false, (h) => (h.params.get('view') === 'list' ? h.params.toString() : null));
   // A pane over the page, as the shell's: a deep link to it gets an entry under it, and it may hold a step back.
   if (opts.pane) {
-    address.layer({ name: 'pane', depth: 45, params: ['you', 'h'], under: true,
+    address.layer({ name: 'pane', depth: 45, params: ['you'], under: true,
       read: (h) => h.params.get('you'),
       open: (v, how) => { log.push('open pane ' + v + ' ' + how); },
       close: (how) => { log.push('close pane ' + how); },
@@ -995,7 +995,7 @@ const scenarios = {
 
   async paneAndPagePaths() {
     const p = open(makeTab('/'));
-    return ['/downloads', '/library', '/history?user=4&page=2', '/settings/integrations/plex', '/account', '/profile?h=x']
+    return ['/downloads', '/library', '/history?user=4&page=2', '/settings/integrations/plex', '/account']
       .map((at) => [at, p.address.plain(at), p.address.path(p.address.plain(at))]);
   },
 
@@ -1007,7 +1007,7 @@ const scenarios = {
 
   // An old ?/# link opens as before, then the bar shows its path, with no entry of its own.
   async oldLinks() {
-    return ['/?all=movies#title=movie-1', '/#storage-reclaimable', '/?q=heat', '/?genre=action&type=movie', '/?you=history&h=user%3D4'].map((at) => {
+    return ['/?all=movies#title=movie-1', '/#storage-reclaimable', '/?q=heat', '/?genre=action&type=movie', '/?you=history'].map((at) => {
       const p = open(makeTab(at), { pane: {} });
       return [p.took(), p.at(), p.tab.entries.length];
     });
