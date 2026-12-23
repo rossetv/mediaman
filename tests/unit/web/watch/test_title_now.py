@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -931,7 +932,30 @@ def test_the_page_that_plays_another_films_file_tells_an_admin_alone(client, fak
 
     assert "Fix Match and pick Quarry (2024)" in note
     assert "not the one on this page" in note
+    # It plays, so nothing calls for anyone on its cards.
+    assert "badge" not in _now(client, "movie-300")["plex"]
     assert _now(client, "movie-300", "mia")["plex"] is None
+
+
+def test_a_show_that_plays_says_nothing_of_one_episode_that_is_another_shows(client, fake, conn):
+    _engine_show(conn, fake)
+    episode = "/tv/Harbour Lights/Season 1/one.mkv"
+    upsert_media_item(
+        conn,
+        item={
+            "plex_rating_key": "901", "show_rating_key": "900", "title": "Season 1",
+            "show_title": "Other Lights", "season_number": 1, "year": 2019, "tmdb_id": 999,
+            "file_path": episode, "tracked_files": [{"path": episode, "size": 1}],
+        },
+        library_id="2", media_type="tv_season", import_date=NOW.isoformat(),
+    )  # fmt: skip
+    conn.execute("UPDATE settings SET value = '[\"1\", \"2\"]' WHERE key = 'plex_libraries'")
+    conn.commit()
+
+    now = _now(client, "show-900")
+
+    assert now["library_ref"] == "show-900"
+    assert now["plex"] is None
 
 
 def test_a_film_that_has_just_arrived_is_not_warned_about(client, fake, conn):
@@ -943,9 +967,20 @@ def test_a_film_that_has_just_arrived_is_not_warned_about(client, fake, conn):
     assert now["plex"] is None
 
 
-def test_a_file_plex_has_still_not_listed_a_day_on_is_waited_for(client, fake, conn):
+def _on_disk(conn, fake, tmp_path) -> Path:
+    """The engine's film with its file really there, a day and more after it came."""
+    fake._roots["movie"] = str(tmp_path / "films")
     fake.advance(timedelta(days=-2))
     _engine_film(conn, fake)
+    file = Path(fake.files_of(FILM)[0].path)
+    file.parent.mkdir(parents=True)
+    file.write_bytes(b"film")
+    return file
+
+
+def test_a_file_plex_has_still_not_listed_a_day_on_is_waited_for(client, fake, conn, tmp_path):
+    _on_disk(conn, fake, tmp_path)
+    insert_settings(conn, plex_url="http://plex.example:32400", plex_token="token")
 
     admin, viewer = _film(client), _film(client, "mia")
 
@@ -955,13 +990,25 @@ def test_a_file_plex_has_still_not_listed_a_day_on_is_waited_for(client, fake, c
     assert "Plex" not in viewer["plex"]["note"]
 
 
+@pytest.mark.parametrize("missing", ["plex", "file"])
+def test_nothing_is_awaited_of_plex_where_it_is_not_set_up_or_the_file_is_not_there(
+    client, fake, conn, tmp_path, missing
+):
+    file = _on_disk(conn, fake, tmp_path)
+    if missing == "file":
+        file.unlink()
+        insert_settings(conn, plex_url="http://plex.example:32400", plex_token="token")
+
+    assert _film(client)["plex"] is None
+
+
 def test_a_film_with_no_file_has_nothing_to_say_of_plex(client, fake):
     fake.add_title(FILM)
 
     assert _film(client)["plex"] is None
 
 
-def test_a_show_plex_takes_for_another_says_so_on_both_pages(client, fake, conn):
+def test_a_show_plex_takes_for_another_says_so_on_its_own_page(client, fake, conn):
     _engine_show(conn, fake)
     upsert_media_item(
         conn,
@@ -980,5 +1027,5 @@ def test_a_show_plex_takes_for_another_says_so_on_both_pages(client, fake, conn)
 
     assert "Two shows have that name: pick the one on this page." in ours["plex"]["note"]
     assert "filed as another show" in _now(client, "tmdb-tv-601", "mia")["plex"]["note"]
-    assert "Fix Match and pick Harbour Lights (2024)" in theirs["plex"]["note"]
-    assert _now(client, "show-2000", "mia")["plex"] is None
+    # The page it is filed on plays, so the one wrong episode is not said of the whole show.
+    assert theirs["plex"] is None

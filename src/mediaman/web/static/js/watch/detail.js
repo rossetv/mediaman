@@ -2291,7 +2291,7 @@
     var stand = window.MM.title.words.stand(d, d.now, isAdmin);
     var says = state && (state !== 'downloading' || pct === 100) ? { text: stand.text, icon: stand.icon } : null;
     // Its files are here and do not play: no card of it may say Ready, or offer to get it.
-    if (d.now.plex) {
+    if (d.now.plex && d.now.plex.badge) {
       state = 'in_library';
       pct = null;
       says = { text: d.now.plex.badge, icon: 'i-circle-exclamation' };
