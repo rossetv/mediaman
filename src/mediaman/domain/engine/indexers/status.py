@@ -29,6 +29,8 @@ _STARTUP_MAX_BACKOFF = timedelta(seconds=BACKOFF_PERIODS[2])
 _MAX_RATE_LIMIT_HOLD = timedelta(seconds=BACKOFF_PERIODS[-1])
 #: The hold for a rate limit that gave no usable time.
 _DEFAULT_RATE_LIMIT_HOLD = timedelta(hours=1)
+#: The downloads a day an indexer with no limit set is taken to give, only to share them out.
+_UNKNOWN_GRAB_LIMIT = 100
 
 
 @dataclass(frozen=True)
@@ -120,6 +122,15 @@ class IndexerStatusService:
         if st.disabled_until is not None and st.disabled_until > now:
             return True
         return self.used_up(indexer_id, query_limit=query_limit, grab_limit=grab_limit) is not None
+
+    def today(self) -> date:
+        """The day the counts are of."""
+        return self._clock().date()
+
+    def share_taken(self, indexer_id: int, grab_limit: int | None) -> float:
+        """The part of today's downloads that would be taken after one more."""
+        st = self._today(indexer_id, self._clock())
+        return (st.grab_count + 1) / (grab_limit or _UNKNOWN_GRAB_LIMIT)
 
     def used_up(
         self, indexer_id: int, *, query_limit: int | None, grab_limit: int | None

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
@@ -201,3 +202,71 @@ def test_a_picked_release_keeps_to_the_daily_limit_of_downloads_set_for_the_inde
         fetch_first(_candidate(1), slots, status, _Pacer(), pressed=True)
 
     assert source.links == []
+
+
+class _Home:
+    """Indexers 1 to n, each with a copy of every post, fetched as the days go."""
+
+    def __init__(self, *limits: int | None, levels: tuple[int, ...] = ()) -> None:
+        self.now = NOW
+        self.status = IndexerStatusService(InMemoryStatusStore(), clock=lambda: self.now)
+        self.slots = {
+            i: IndexerSlot(
+                id=i,
+                name=str(i),
+                client=_Source(*[NZB] * 1000),  # type: ignore[arg-type]
+                priority=levels[i - 1] if levels else 25,
+                daily_grab_limit=limit,
+            )
+            for i, limit in enumerate(limits, 1)
+        }
+
+    def fetch(self) -> int:
+        first, *rest = (_candidate(i) for i in self.slots)
+        release = replace(first, fallbacks=tuple(rest))
+        return fetch_first(release, self.slots, self.status, _Pacer()).candidate.indexer_id
+
+
+def test_indexers_on_one_level_share_a_days_downloads_evenly() -> None:
+    home = _Home(None, None, None, None, None)
+    assert Counter(home.fetch() for _ in range(20)) == dict.fromkeys(range(1, 6), 4)
+
+
+def test_one_download_a_day_moves_on_to_the_next_indexer_each_day() -> None:
+    home = _Home(None, None, None)
+    served = []
+    for day in range(4):
+        home.now = NOW + timedelta(days=day)
+        served.append(home.fetch())
+    assert sorted(served[:3]) == [1, 2, 3]
+    assert served[3] == served[0]
+
+
+@pytest.mark.parametrize(
+    ("limits", "fetches", "served"),
+    [
+        ((5, 500), 50, {2: 50}),
+        # One with no limit set is shared with as if it gave 100 a day.
+        ((5, None), 63, {1: 3, 2: 60}),
+    ],
+)
+def test_a_small_daily_limit_is_spared_beside_a_large_one(
+    limits: tuple[int | None, ...], fetches: int, served: dict[int, int]
+) -> None:
+    home = _Home(*limits)
+    assert Counter(home.fetch() for _ in range(fetches)) == served
+
+
+def test_an_indexer_on_a_higher_level_hands_over_every_time() -> None:
+    home = _Home(None, None, levels=(2, 1))
+    assert [home.fetch() for _ in range(3)] == [2, 2, 2]
+
+
+def test_an_indexer_at_its_limit_or_resting_is_asked_after_every_other() -> None:
+    home = _Home(1, None, None, levels=(1, 1, 2))
+    home.status.record_grab(1)
+    home.status.record_rate_limited(2, 600.0)
+    release = replace(_candidate(1), fallbacks=(_candidate(2), _candidate(3)))
+    fetched = fetch_first(release, home.slots, home.status, _Pacer(), pressed=True)
+    assert fetched.candidate.indexer_id == 3
+    assert not home.slots[2].client.links  # type: ignore[attr-defined]
