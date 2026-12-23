@@ -61,6 +61,7 @@ function load(state, facts) {
   const win = {
     document: doc, innerWidth: 1440, innerHeight: 900, listeners: {},
     addEventListener(t, fn) { (this.listeners[t] = this.listeners[t] || []).push(fn); }, removeEventListener() {},
+    history: { state: null, pushState() {}, replaceState() {}, back() {} },
     matchMedia: () => ({ matches: false }), getComputedStyle: () => ({ visibility: 'visible', transitionDuration: '0s', transitionDelay: '0s', getPropertyValue: () => '' }),
     location: { pathname: '/show/harbour-lights-1234', origin: 'http://t', href: 'http://t/' },
     performance: { now: () => at }, requestAnimationFrame: (fn) => ctx.setTimeout(fn, 16),
