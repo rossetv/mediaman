@@ -42,8 +42,11 @@ from mediaman.domain.auth.middleware import get_current_user
 from mediaman.domain.auth.password_hash import get_user_email, get_user_role
 from mediaman.domain.downloads.notifications import has_unsent_notification
 from mediaman.domain.downloads.titles import built_generation
+from mediaman.domain.engine import current as current_engine
+from mediaman.domain.engine.api import EngineError
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.library import catalog
+from mediaman.domain.library.following import show_title
 from mediaman.domain.library.metadata.item_enrichment import tidy_summary
 from mediaman.domain.library.metadata.omdb import get_omdb_key, is_key_refused, lookup_ratings
 from mediaman.domain.library.metadata.plex_watch import (
@@ -58,11 +61,13 @@ from mediaman.domain.library.metadata.plex_watch import (
 )
 from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.domain.mail.choices import user_choices
+from mediaman.domain.mail.links import site_of
 from mediaman.domain.mail.provider import load_mailer
 from mediaman.platform.db import get_db
 from mediaman.platform.idle_pool import IdlePool
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.platform.storage import disk_cache
+from mediaman.shared.settings_reader import get_string_setting
 from mediaman.shared.time import now_iso, now_utc
 from mediaman.shared.title_path import title_path
 from mediaman.shared.title_states import ACTION_IN_LIBRARY, ACTION_PARTIAL
@@ -1129,10 +1134,21 @@ def _show_title(
     fill_seasons_request(
         out,
         catalog.download_view(),
-        tmdb_id=tmdb_id,
+        tmdb_id=tmdb_id or _engine_tmdb_id(conn, listed.key),
         tvdb_id=listed.tvdb_id,
     )
     return out
+
+
+def _engine_tmdb_id(conn: sqlite3.Connection, show_key: str) -> int | None:
+    """The engine's id of a show it knows by its folder, where Plex gave it none."""
+    if engine_mode() != "on":
+        return None
+    try:
+        title = show_title(conn, current_engine.engine(), show_key)
+    except (EngineError, sqlite3.Error):
+        return None
+    return title.key.tmdb_id if title else None
 
 
 def _tmdb_title(
@@ -1158,11 +1174,13 @@ def mail_of(
     conn: sqlite3.Connection, secret_key: str, username: str, email: str | None
 ) -> str | None:
     """Whether a ready email will reach this person: "on" or "off" by their choice, "none"
-    with no address; None where the server sends no mail."""
+    with no address; None where the server sends no mail, or could not mail the link that
+    would confirm an address."""
     if load_mailer(conn, secret_key) is None:
         return None
     if email is None:
-        return "none"
+        site = site_of(get_string_setting(conn, "base_url", secret_key=secret_key))
+        return "none" if site else None
     choices = user_choices(conn, username)
     return "on" if choices and choices["ready"] else "off"
 

@@ -5,7 +5,7 @@
 ## Connect
 
 1. Open mediaman to the internet over [https](https.md). Claude connects from Anthropic's servers, so a home-network address does not work.
-2. In mediaman, set **Base URL** under Settings → General & Schedule to that address, such as `https://mediaman.example.com`, with nothing after it.
+2. In mediaman, set **Web address** under Settings → General & Schedule to that address, such as `https://mediaman.example.com`, with nothing after it.
 3. On [claude.ai](https://claude.ai), open Settings → Connectors → Add custom connector and paste `https://mediaman.example.com/mcp`.
 4. Sign in to mediaman and press **Allow**.
 
@@ -32,6 +32,6 @@ Profile → Connected apps → **Revoke**. Changing your password ends every con
 
 | You see | Do this |
 |---|---|
-| 404 | Set Base URL: https, with no path |
-| 421 | The proxy changes the `Host` header, or Base URL is another name |
+| 404 | Set Web address: https, with no path |
+| 421 | The proxy changes the `Host` header, or Web address is another name |
 | Sign-in fails | The proxy must pass `/mcp`, `/oauth/*` and `/.well-known/oauth-*`, with the `Authorization` header |

@@ -287,7 +287,7 @@ def _event_words(entry: AuditRow, seasons: dict[int, int | None]) -> dict[str, o
         shown["season"] = seasons[entry.id]
     shown |= _via(entry)
     if action in _KEEP_ACTIONS:
-        how = str(item["summary"]).replace("for forever", "forever")
+        how = str(item["summary"])
         return {"what": _lowered(how) or "kept"} | shown
     words = _EVENT_WORDS.get(action) or _lowered(str(item["action_label"]).replace("_", " "))
     return {"what": words} | shown

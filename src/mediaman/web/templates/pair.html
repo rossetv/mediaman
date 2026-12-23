@@ -6,8 +6,8 @@
 {% block nav %}{% include "_nav.html" %}{% endblock %}
 
 {% block head %}
-<link rel="stylesheet" href="/static/css/_pair.css?v={{ static_v }}">
-<script src="/static/js/pair.js?v={{ static_v }}" defer></script>
+<link rel="stylesheet" href="/static/css/_pair.css?v={{ asset_v('css/_pair.css') }}">
+<script src="/static/js/pair.js?v={{ asset_v('js/pair.js') }}" defer></script>
 {% endblock %}
 
 {% block content %}

@@ -204,7 +204,7 @@
     var saved = document.getElementById('account-notify-saved');
     var sub = document.getElementById('account-email-sub');
     var input = document.getElementById('account-email');
-    if (!group || !why || !saved || !input) return { addressChanged: function () {} };
+    if (!group || !why || !saved || !input) return { addressChanged: function () {}, shownAgain: function () {} };
     var switches = [].slice.call(group.querySelectorAll('[data-notify]'));
     var hasEmail = Boolean(input.defaultValue);
     var timer = 0;
@@ -217,14 +217,15 @@
       button.setAttribute('aria-checked', String(wanted));
     }
     function summary() {
-      if (!hasEmail) return 'Add an email';
+      if (!hasEmail) return why.hasAttribute('data-no-address') ? 'No email' : 'Add an email';
       var n = switches.filter(on).length;
       return n === switches.length ? 'All on' : n === 0 ? 'All off' : n + ' of ' + switches.length + ' on';
     }
     function tell() {
       if (row) rowSays(row, summary());
       group.classList.toggle('is-off', !hasEmail);
-      why.textContent = hasEmail ? 'Each one saves as you switch it.' : 'Add an email to get these.';
+      why.textContent = hasEmail ? 'Each one saves as you switch it.' :
+        why.hasAttribute('data-no-address') ? 'These go to your email.' : 'Add an email to get these.';
       if (sub && sub.hasAttribute('data-live')) {
         sub.textContent = hasEmail ? 'Where your emails go.' : 'Add the address you want these sent to.';
       }
@@ -285,6 +286,23 @@
 
     return {
       // The address was saved: the switches come on for a person who had none, with what the server holds.
+      // A web address saved in Settings since lifts what this pane says of there being none.
+      shownAgain: function () {
+        if (!sub || !why.hasAttribute('data-no-address')) return;
+        window.fetch('/account?pane=1', { credentials: 'same-origin' }).then(function (res) {
+          return res.ok && !res.redirected ? res.text() : '';
+        }).then(function (html) {
+          var now = new DOMParser().parseFromString(html, 'text/html');
+          var note = now.getElementById('account-email-sub');
+          var still = now.getElementById('account-notify-why');
+          if (!note || !still || still.hasAttribute('data-no-address')) return;
+          sub.textContent = '';
+          Array.prototype.slice.call(note.childNodes).forEach(function (n) { sub.appendChild(n); });
+          sub.toggleAttribute('data-live', note.hasAttribute('data-live'));
+          why.removeAttribute('data-no-address');
+          tell();
+        }).catch(function () { /* The note stays as the page had it. */ });
+      },
       addressChanged: function (email) {
         var had = hasEmail;
         hasEmail = Boolean(email);
@@ -1144,7 +1162,8 @@
         tvs.load();
       },
     });
-    var email = initEmail(initNotify(document.getElementById('account-row-email')));
+    var notify = initNotify(document.getElementById('account-row-email'));
+    var email = initEmail(notify);
     var tiles = initTiles();
     initAi();
     initLogout();
@@ -1155,6 +1174,7 @@
       if (!e.detail || e.detail.group !== 'profile') return;
       var justRead = fresh;
       fresh = false;
+      if (!justRead) notify.shownAgain();
       if (e.detail.view === 'profile') {
         tiles();
         if (!justRead) apps.load();

@@ -200,7 +200,7 @@
      nothing if the answer does not come. */
   function toastQueuedAgainAsking(name) {
     window.MM.api.get('/api/users/me/notifications').then(function (n) {
-      toastQueuedAgain(name, !n.mail_ready ? null : !n.email ? 'none' : n.ready ? 'on' : 'off');
+      toastQueuedAgain(name, n.mail);
     }, function () { toastQueuedAgain(name, null); });
   }
 

@@ -10,7 +10,7 @@
   var API_PAGE = 'https://www.themoviedb.org/settings/api';
   /* TMDB's other key, which is not the one mediaman uses. */
   var SHORT_KEY = /^[0-9a-f]{32}$/i;
-  /* This much arriving at once was pasted, not typed. */
+  /* This much arriving in one keystroke was pasted: a keyboard's clipboard key says it typed it. */
   var PASTED = 20;
 
   function why(err) {
@@ -28,7 +28,6 @@
       var box = form.querySelector('[data-field="tok"]');
       var help = box.querySelector('.fs-help');
       var forget = ui.draft(form, 'tmdb');
-      /* What was typed before is back in the field, and is no new paste. */
       var length = input.value.length, tried = '', busy = false;
 
       check = function (asked) {
@@ -73,11 +72,16 @@
           });
       }
 
-      input.addEventListener('input', function () {
+      input.addEventListener('input', function (e) {
         var grew = input.value.length - length;
         length = input.value.length;
+        /* Where the browser does not say what was done, one character more or less was typed. */
+        var pasted = e.inputType ? /^insert(From|Replacement)/.test(e.inputType) || String(e.data || '').length >= PASTED
+          : Math.abs(grew) !== 1;
+        if (!pasted) return;
+        tried = '';
         /* After the page has cleared the field's last refusal, which this same event does. */
-        if (grew >= PASTED) body.after(0, check);
+        body.after(0, check);
       });
       input.addEventListener('change', function () { check(); });
     }

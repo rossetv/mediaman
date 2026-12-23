@@ -11,27 +11,27 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#000">
   <title>{% block title %}mediaman{% endblock %}</title>
-  <link rel="icon" type="image/png" sizes="48x48" href="/static/icons/favicon.png?v={{ static_v }}">
-  <link rel="icon" type="image/svg+xml" sizes="16x16" href="/static/icons/favicon-16.svg?v={{ static_v }}">
-  <link rel="icon" type="image/svg+xml" href="/static/icons/favicon.svg?v={{ static_v }}">
-  <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png?v={{ static_v }}">
+  <link rel="icon" type="image/png" sizes="48x48" href="/static/icons/favicon.png?v={{ asset_v('icons/favicon.png') }}">
+  <link rel="icon" type="image/svg+xml" sizes="16x16" href="/static/icons/favicon-16.svg?v={{ asset_v('icons/favicon-16.svg') }}">
+  <link rel="icon" type="image/svg+xml" href="/static/icons/favicon.svg?v={{ asset_v('icons/favicon.svg') }}">
+  <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png?v={{ asset_v('icons/apple-touch-icon.png') }}">
   {# Each bundle is files of static/ joined at startup in the order they ran as tags apart
      (mediaman/web/bundles.py): the cascade and the scripts' order are as they were. Signed out,
      a page has no remote or Play on, so it loads neither, nor the player's styles they borrow. #}
   {# A page that sets signed_out_page is drawn as for nobody, whoever opens it. #}
   {% set in_session = not signed_out_page|default(false) and request is defined and request.state and request.state.username is defined %}
   {% if in_session %}
-  <link rel="stylesheet" href="/static/bundle/app.css?v={{ static_v }}">
-  {% block app_js %}<script src="/static/bundle/{{ 'app-cast' if request.state.google_cast else 'app' }}.js?v={{ static_v }}" defer></script>{% endblock %}
+  <link rel="stylesheet" href="/static/bundle/app.css?v={{ asset_v('bundle/app.css') }}">
+  {% block app_js %}{% set app_js = 'bundle/app-cast.js' if request.state.google_cast else 'bundle/app.js' %}<script src="/static/{{ app_js }}?v={{ asset_v(app_js) }}" defer></script>{% endblock %}
   {% else %}
-  <link rel="stylesheet" href="/static/bundle/site.css?v={{ static_v }}">
-  <script src="/static/bundle/site.js?v={{ static_v }}" defer></script>
+  <link rel="stylesheet" href="/static/bundle/site.css?v={{ asset_v('bundle/site.css') }}">
+  <script src="/static/bundle/site.js?v={{ asset_v('bundle/site.js') }}" defer></script>
   {% endif %}
   {# The add-your-email prompt (template_context.py says where it is drawn): its own files, loaded by no other page. #}
   {% set email_prompt = email_prompt|default(none) if in_session else none %}
   {% if email_prompt %}
-  <link rel="stylesheet" href="/static/css/_email_prompt.css?v={{ static_v }}">
-  <script src="/static/bundle/email-prompt.js?v={{ static_v }}" defer></script>
+  <link rel="stylesheet" href="/static/css/_email_prompt.css?v={{ asset_v('css/_email_prompt.css') }}">
+  <script src="/static/bundle/email-prompt.js?v={{ asset_v('bundle/email-prompt.js') }}" defer></script>
   {% endif %}
   {% block head %}{% endblock %}
 </head>

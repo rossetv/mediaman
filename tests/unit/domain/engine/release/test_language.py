@@ -307,7 +307,7 @@ def test_a_short_code_and_a_dub_word_written_as_one_are_audio(tag: str, code: st
         ("Show.S02E05.Find.A.CATALAN.1080p", ["ca"]),
         ("Show.2x05.What.Is.The.FRENCH.1080p", ["fr"]),
         ("Show.S02E05.Part.A.German.1080p", ["de"]),
-        ("[Grp] Show - 05 GERMAN Uncensored [1080p]", ["de"]),
+        ("Show - 05 GERMAN Uncensored [1080p]", ["de"]),
     ],
 )
 def test_a_dub_tag_standing_where_an_episode_title_stands_is_audio(
@@ -324,11 +324,11 @@ def test_capitals_say_dub_when_only_the_series_title_shows_the_name_is_mixed_cas
 @pytest.mark.parametrize(
     ("name", "expected"),
     [
-        ("[Grp] Moon Tide - 05 [German][Judas][1080p]", ["de"]),
-        ("[Grp] Moon Tide - 05 [RUS(ext), JAP+Sub] [720p]", ["ru"]),
-        ("[Grp] Moon Tide - 05 [ITA][Funsub][1080p]", ["it"]),
-        ("[Grp] Moon Tide - 05 (French) [Judas] [1080p]", ["fr"]),
-        ("[Grp] Moon Tide - 05 GERMAN Version [1080p]", ["de"]),
+        ("Moon Tide - 05 [German][Judas][1080p]", ["de"]),
+        ("Moon Tide - 05 [RUS(ext), JAP+Sub] [720p]", ["ru"]),
+        ("Moon Tide - 05 [ITA][Funsub][1080p]", ["it"]),
+        ("Moon Tide - 05 (French) [Judas] [1080p]", ["fr"]),
+        ("Moon Tide - 05 GERMAN Version [1080p]", ["de"]),
         ("Moon Tide - 01-12 [German][Batch][1080p]", ["de"]),
         ("Show 2x05 [Spanish][Newpct][720p]", ["es"]),
         ("Show.2024.05.06.GERMAN.DOKU.1080p.WEB-GRP", ["de"]),
@@ -339,4 +339,109 @@ def test_capitals_say_dub_when_only_the_series_title_shows_the_name_is_mixed_cas
 def test_a_dub_tag_followed_by_a_word_after_a_loose_episode_marker_is_audio(
     name: str, expected: list[str]
 ) -> None:
+    assert parse_languages(name) == expected
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        (
+            "[Grp] Moon Tide - 05 [1080p][Multiple Subtitle][ENG][POR-BR][SPA-LA][SPA][ARA][FRE]",
+            [UNKNOWN],
+        ),
+        ("[Grp] Moon Tide - 05 [1080p][Multi-Subs][ENG][IND][MAY][THA][VIE][GER]", [UNKNOWN]),
+        ("[Grp] Moon Tide - 05 (Multiple Subtitles: ENG, SPA-LA, FRE)", [UNKNOWN]),
+        ("[Grp] Moon Tide - 05 [MultiSub ENG FRE]", [UNKNOWN]),
+        ("[Grp] Moon Tide - 05 [ENG][POR-BR][SPA-LA][Subs]", [UNKNOWN]),
+        ("Fake.Movie.2020.1080p.HardSub.FRE-GRP", [UNKNOWN]),
+        # Sound named beside a list of subtitles stays sound.
+        ("[Grp] Moon Tide - 05 [Dual Audio][ENG][JPN]", [MULTI, "en", "ja"]),
+        ("[Grp] Moon Tide - 05 [Dual Audio][Multi-Subs]", [MULTI, "en"]),
+        ("Fake.Movie.2020.MULTi.AAC.1080p-GRP", [MULTI]),
+        ("Fake.Movie.2020.iTA.ENG.AAC.1080p.Sub.iTA.ENG-GRP", ["it", "en"]),
+        ("Fake.Movie.2020.Dub.GER.Sub.ENG.FRE-GRP", ["de"]),
+        ("[Grp] Moon Tide - 05 [Multi-Subs][ENG DUB]", ["en"]),
+        ("Fake.Movie.2020.GERMAN.No.Subs.1080p-GRP", ["de"]),
+    ],
+)
+def test_a_list_of_subtitle_languages_is_not_sound(name: str, expected: list[str]) -> None:
+    assert parse_languages(name) == expected
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("Fake.Movie.2020.iTALiAN.MULTiSUB.1080p-GRP", ["it"]),
+        ("Fake.Movie.2020.GERMAN.MULTiSUBS.1080p-GRP", ["de"]),
+        ("Fake.Movie.2020.German.Multi.Subs.1080p-GRP", ["de"]),
+        ("Fake.Movie.2020.GERMAN.1080p.Multi-Subs-GRP", ["de"]),
+        ("Fake.Movie.2020.KOR.MultiSub.1080p-GRP", ["ko"]),
+        ("Fake.Movie.2020.iTA.ENG.MULTiSUB.1080p-GRP", ["it", "en"]),
+        ("Fake.Movie.2020.SPANiSH.SOFTSUBS.1080p-GRP", [UNKNOWN]),
+        ("Fake.Movie.2020.1080p.FRE.SoftSubs-GRP", [UNKNOWN]),
+        ("Fake.Movie.2020.ENG.SoftSubs.1080p-GRP", [UNKNOWN]),
+        ("[Grp] Moon Tide - 05 [JPN+ENG][Multi-Subs]", ["ja", "en"]),
+        ("[Grp] Moon Tide - 05 [ENG.JPN][MultiSub]", ["en", "ja"]),
+        ("Fake.Movie.2020.MULTiSUBS.FRENCH.1080p-GRP", ["fr"]),
+        # A list behind the word is one of subtitles when it is bracketed or holds several.
+        ("[Grp] Moon Tide - 05 [Multiple Subtitle] [ENG][POR-BR]", [UNKNOWN]),
+        ("[Grp] Moon Tide - 05 [Multi-Subs][FRE]", [UNKNOWN]),
+        ("Fake.Movie.2020.MULTiSUBS.FRENCH.GERMAN.1080p-GRP", [UNKNOWN]),
+        ("Fake.Movie.2020.ENG.SUBS.1080p-GRP", [UNKNOWN]),
+        ("Fake.Movie.2020.iTA.SUB.1080p-GRP", [UNKNOWN]),
+    ],
+)
+def test_a_language_before_a_word_for_many_subtitles_is_sound(
+    name: str, expected: list[str]
+) -> None:
+    assert parse_languages(name) == expected
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("[Grp] Moon Tide - 05 [ENG] [1080p]", [UNKNOWN]),
+        ("[Grp] Moon Tide - 05 [ENG][FRE][GER]", [UNKNOWN]),
+        ("[Grp] Moon Tide - 05 [CHS]", [UNKNOWN]),
+        ("[Grp] Moon Tide - 05 [1080p][CHT]", [UNKNOWN]),
+        ("[Grp][Moon Tide][05][CHS]", [UNKNOWN]),
+        # Japanese in the list, or a word for the sound, says what is heard.
+        ("[Grp] Moon Tide - 05 [JPN+ENG]", ["ja", "en"]),
+        ("[Grp] Moon Tide - 05 [ENG.JPN]", ["en", "ja"]),
+        ("[Grp] Moon Tide - 05 [ENG DUB]", ["en"]),
+        ("[Grp] Moon Tide - 05 ITA DUB SUB ITA", ["it"]),
+        ("[Grp] Moon Tide - 05 [Dual Audio][ENG][GER]", [MULTI, "en", "de"]),
+        ("[Grp] Moon Tide - 05 [MULTi][FRE]", [MULTI, "fr"]),
+        ("[Grp] Moon Tide - 05 TRUEFRENCH", ["fr"]),
+        ("Moon.Tide.S01E05.GERMAN.1080p-GRP", ["de"]),
+        # A title that is itself in brackets is not a group.
+        ("[Moon].2020.GERMAN.1080p-GRP", ["de"]),
+    ],
+)
+def test_a_bare_tag_on_an_anime_style_name_says_nothing_of_the_sound(
+    name: str, expected: list[str]
+) -> None:
+    assert parse_languages(name) == expected
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("Fake.Movie.2020.DUBBED.1080p-GRP", ["en"]),
+        ("Fake.Movie.2020.1080p.WEB-DL.DUBBED-GRP", ["en"]),
+        ("[Grp] Moon Tide - 05 (Dub) [1080p]", ["en"]),
+        ("[Grp] Moon Tide - 05 [Dub]", ["en"]),
+        ("[Grp] Moon Tide - 05 [Eng-Subs] DUBBED", ["en"]),
+        ("Moon.Tide.S01E02.DUBBED.1080p-GRP", ["en"]),
+        # A language, or several, says more than the word.
+        ("Fake.Movie.2020.GERMAN.DUBBED-GRP", ["de"]),
+        ("Fake.Movie.2020.MULTi.DUBBED-GRP", [MULTI]),
+        ("[Grp] Moon Tide - 05 [Dual Audio][Dub]", [MULTI, "en"]),
+        ("Fake.Movie.2020.NORDiC.DUBBED-GRP", [UNKNOWN]),
+        # A word of an episode's title, and a group.
+        ("Moon.Tide.S01E02.Rub.a.Dub.1080p-GRP", [UNKNOWN]),
+        ("Fake.Movie.2020.1080p.x264-DUB", [UNKNOWN]),
+    ],
+)
+def test_a_dub_with_no_language_named_is_an_english_one(name: str, expected: list[str]) -> None:
     assert parse_languages(name) == expected

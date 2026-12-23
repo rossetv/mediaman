@@ -1583,7 +1583,7 @@
     if (away && subtitle !== null) body.subtitle = subtitle;
     if (away && audio !== null) body.audio = audio;
     if (here) body.decodes = decodes();
-    if (!away && signsOffFor === item.rating_key && asked() === 'original') body.subtitle = 'off';
+    if (here && signsOffFor === item.rating_key && asked() === 'original') body.subtitle = 'off';
     /* An AirPlay TV is given the address alone, and shows nothing drawn here: it is burned in. */
     if (here && DRAWS_TEXT && !local.webkitCurrentPlaybackTargetIsWireless) body.text_subtitles = true;
     return body;
@@ -3505,11 +3505,40 @@
 
   /* ---- menus ---------------------------------------------------------- */
 
+  /* Back closes what lies over the film, a view of the chooser at a time, and plays it on. */
+  function onBack(close) {
+    var feedback = window.UIFeedback;
+    return feedback && feedback.onBack ? feedback.onBack(close) : function (done) { if (done) done(); };
+  }
+
+  var menuHeld = null;       // gives up the open menu's history entry
+  var keysHeld = null;
+  var sheetHeld = null;      // the Play on sheet's
+  var viewsHeld = [];        // the chooser's, one a view
+
+  function holdViews(views) {
+    while (viewsHeld.length < views) viewsHeld.push(onBack(function () { chooser.back(); }));
+    while (viewsHeld.length > views) viewsHeld.pop()();
+  }
+
+  /* A way out of the page from what lies over it waits for the history to be in line: Back from
+     where it leads would else come to the player twice. */
+  function leaveOver(go) {
+    var after = onBack(function () {});
+    closeMenus();
+    if (keysHeld) hideKeys();
+    if (playOn && playOn.isOpen()) playOn.close();
+    if (sheetHeld) { sheetHeld(); sheetHeld = null; }
+    after(go);
+  }
+
   /* Close every menu; with `refocus`, put focus back on the trigger of the one that was open. */
   function closeMenus(refocus) {
     if (chooser && chooser.isOpen()) chooser.close(refocus);
     var opened = openTrigger();
     if (!opened) return;
+    if (menuHeld) menuHeld();
+    menuHeld = null;
     opened.setAttribute('aria-expanded', 'false');
     if (refocus) opened.focus();
     leave(opened.parentNode.querySelector('.player-menu'));
@@ -3566,6 +3595,7 @@
     closeMenus();
     if (open) return;
     trigger.setAttribute('aria-expanded', 'true');
+    menuHeld = onBack(function () { closeMenus(true); });
     var menu = trigger.parentNode.querySelector('.player-menu');
     show(menu);
     keepInside(menu);
@@ -3982,11 +4012,14 @@
   function showKeys() {
     keysFrom = document.activeElement;
     show(els.keys);
+    if (!keysHeld) keysHeld = onBack(hideKeys);
     q('[data-keys-close]').focus();
   }
 
   function hideKeys() {
     var hadFocus = els.keys.contains(document.activeElement);
+    if (keysHeld) keysHeld();
+    keysHeld = null;
     leave(els.keys);
     if (hadFocus) (keysFrom && keysFrom !== document.body && root.contains(keysFrom) ? keysFrom : els.play).focus();
   }
@@ -4953,6 +4986,12 @@
 
   /* What the Back arrow does: *e* is its click, or false where a key asks for the same. */
   function stepBack(e) {
+    // What lies over the film gives up its entry first, or the step back would only take that.
+    if (menuOpen() || keysHeld || sheetHeld) {
+      if (e) e.preventDefault();
+      leaveOver(function () { stepBack(false); });
+      return;
+    }
     dropRating();
     if (stopsOnLeaving()) {
       if (e) e.preventDefault();
@@ -5178,6 +5217,10 @@
     var plays = !video.paused && video.readyState >= 3;
     playAsWanted();
     if (plays) onPlaying();
+    /* As after a start here: a change this video never started again for ends with what the TV was
+       given, and what was picked behind it follows. */
+    switched(data);
+    pickQueued();
   }
 
   var awayBefore = null; // the episode before, as the Chromecast's stream answer named it
@@ -5726,6 +5769,7 @@
     },
     closed: function () { sayPress(); },
     placed: keepInside,
+    depth: holdViews,
     pick: pickTracks,
     loud: pickLoud,
   }) : null;
@@ -6209,7 +6253,7 @@
     }
   });
   els.stopAway.addEventListener('click', stopAway);
-  els.openRemote.addEventListener('click', function () { MM.tvRemote.open(away.tv); });
+  els.openRemote.addEventListener('click', function () { leaveOver(function () { MM.tvRemote.open(away.tv); }); });
 
   q('[data-leave-stay]').addEventListener('click', function () { els.leaveCard.close(); });
   q('[data-leave-stop]').addEventListener('click', function () {
@@ -6256,7 +6300,8 @@
       attempt = null;
       dropHold();
       followTv(tv);
-      if (MM.tvRemote) MM.tvRemote.open(tv);
+      // The remote adds its own entry: the sheet's goes first, or the step back would take the remote's.
+      if (MM.tvRemote) leaveOver(function () { MM.tvRemote.open(tv); });
     },
     startWay: startWay,
     here: bringHere,
@@ -6272,7 +6317,14 @@
     function open(b) {
       showControls();
       playOn.open(b, playHost);
+      if (playOn.isOpen() && !sheetHeld) sheetHeld = onBack(function () { sheetHeld = null; playOn.close(); });
     }
+    // However else it closes: a dialog's close does not bubble.
+    document.addEventListener('close', function () {
+      if (!sheetHeld || playOn.isOpen()) return;
+      sheetHeld();
+      sheetHeld = null;
+    }, true);
     buttons.forEach(function (b) {
       b.addEventListener('click', function () { open(b); });
     });

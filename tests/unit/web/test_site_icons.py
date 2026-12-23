@@ -27,10 +27,12 @@ def client(conn):
 def test_a_page_links_an_icon_that_is_there(client, rel, kind):
     page = client.get("/login").text
     links = re.findall(rf'<link rel="{rel}"[^>]* href="([^"]+)"', page)
-    version = client.app.state.templates.env.globals["static_v"]
+    asset_v = client.app.state.templates.env.globals["asset_v"]
 
     assert links
-    assert all(link.endswith(f"?v={version}") for link in links)
+    for link in links:
+        path, _, version = link.removeprefix("/static/").partition("?v=")
+        assert version and version == asset_v(path)
     answers = [client.get(link) for link in links]
     assert {a.status_code for a in answers} == {200}
     assert kind in {a.headers["content-type"] for a in answers}

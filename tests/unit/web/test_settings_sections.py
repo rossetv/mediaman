@@ -247,7 +247,7 @@ def test_a_refused_address_is_named_as_the_page_names_it(client, monkeypatch, ke
 def test_a_refused_base_url_is_named_as_the_page_names_it(client) -> None:
     body = client.put("/api/settings", json={"base_url": "http://me:secret@192.168.1.5/"}).json()
     assert body["error"] == "invalid_url"
-    assert body["message"].startswith("Base URL ")
+    assert body["message"].startswith("Web address ")
     assert "base_url" not in body["message"]
 
 
@@ -408,3 +408,11 @@ def test_a_page_left_open_that_still_sends_the_docker_address_saves_the_rest(cli
     rows = dict(conn.execute("SELECT key, value FROM settings"))
     assert rows["base_url"] == body["base_url"]
     assert "docker_proxy_url" not in rows
+
+
+@pytest.mark.parametrize(
+    ("key", "label"),
+    [("keep_free_gb", "Keep free on each disk"), ("daily_limit_gb", "Most to evict in a day")],
+)
+def test_a_cleanup_number_is_named_as_its_row_is(key: str, label: str) -> None:
+    assert f'aria-label="{label}, in GB"' in _tag(_cleanup(), "input", id=key)

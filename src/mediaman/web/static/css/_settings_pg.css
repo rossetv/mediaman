@@ -183,7 +183,8 @@
   border-bottom: 0;
 }
 .setg-pg .setg-card-bd > .setg-row:first-child { border-top: 0; }
-.setg-pg .setg-row > :first-child { flex: 1 1 0; min-width: 0; }
+/* Words left too little room at large text: the control goes under them. */
+.setg-pg .setg-row > :first-child { flex: 1 1 5em; min-width: 0; }
 .setg-pg .setg-row > :nth-child(2) { flex: none; display: flex; align-items: center; max-width: 100%; }
 /* A field that wants the width, such as an address, goes under its words. */
 .setg-pg .setg-row:has(> div > .inp--fluid) { flex-direction: column; align-items: stretch; gap: 8px; }
@@ -248,7 +249,7 @@
 .setg-pg .inp--md   { max-width: 260px; }
 .setg-pg .inp--lg   { max-width: 420px; }
 .setg-pg .inp--fluid { width: 100%; max-width: none; }
-.setg-pg .inp--num  { max-width: 88px; width: 88px; min-width: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.setg-pg .inp--num  { max-width: calc(88rem / 17); width: calc(88rem / 17); min-width: 0; text-align: right; font-variant-numeric: tabular-nums; }
 /* A path: its mono is a smaller size, so the line height keeps its box as tall as the others. */
 .setg-pg .inp--mono { font-family: 'SF Mono', Menlo, Consolas, monospace; font-size: calc(13rem / 17); line-height: calc(20rem / 17); }
 @media (max-width: 639.98px), (pointer: coarse) {

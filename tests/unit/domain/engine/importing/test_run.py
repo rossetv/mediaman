@@ -1150,7 +1150,7 @@ def test_a_missing_root_is_never_marked(tmp_path):
     assert not root.exists()
 
 
-def test_a_root_seen_with_content_is_marked_and_counts_as_mounted_once_emptied(conn, lib, show):
+def test_a_root_whose_last_title_was_removed_still_takes_a_download(conn, lib, show):
     root, job = lib
     _, eps = show
     _video(job / f"{RELEASE}.mkv")
@@ -1159,6 +1159,8 @@ def test_a_root_seen_with_content_is_marked_and_counts_as_mounted_once_emptied(c
     assert (root / ROOT_MARKER).is_file()
     shutil.rmtree(root / "Example Show")
     (root / "Other Show").rmdir()
+    conn.execute("UPDATE engine_episodes SET file_id = NULL")
+    conn.commit()
     second = RELEASE.replace("E01", "E02")
     _video(job / f"{second}.mkv")
     _grab(conn, [eps[1]], release=second, tracking="trk-1")

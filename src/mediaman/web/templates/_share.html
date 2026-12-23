@@ -20,7 +20,7 @@
 {% if wide %}<img class="watch-banner__bg watch-banner__bg--art" src="{{ wide }}" alt="" fetchpriority="high" referrerpolicy="no-referrer" data-wide-art data-broken-on-error>{% endif %}
 {% if poster %}<img class="watch-banner__bg watch-banner__bg--fill" src="{{ poster }}" alt="" referrerpolicy="no-referrer" data-broken-on-error>
 <img class="watch-banner__poster" src="{{ poster }}" alt="" referrerpolicy="no-referrer" data-broken-on-error>
-<script src="/static/js/share-pictures.js?v={{ static_v }}" defer></script>{% endif %}
+<script src="/static/js/share-pictures.js?v={{ asset_v('js/share-pictures.js') }}" defer></script>{% endif %}
 {%- endmacro %}
 
 

@@ -241,7 +241,7 @@ def test_only_a_film_that_may_be_posted_a_year_off_has_a_query_without_its_year(
         # What these find, the show's own name finds.
         (("Example Show (2019)", "EXAMPLE: Show!", "Former Show"), ["Former Show"]),
         # Posts are named in Latin letters.
-        (("例の番組", "Fórmer Show"), ["Fórmer Show"]),
+        (("例の番組", "Fórmer Show"), ["Former Show"]),
         (("Example Show US", "例の番組"), []),
     ],
 )
@@ -261,4 +261,49 @@ def test_one_anime_episode_is_asked_for_by_the_other_name_and_its_absolute_numbe
     assert [r.query for r in other_name_queries(ctx, ctx.episodes)] == [
         "Former Show",
         "Former Show 13",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("name", "sent"),
+    [
+        ("The Keeper's Lamp", "The Keepers Lamp"),
+        ("The Keeper’s Lamp", "The Keepers Lamp"),
+        ("Harbour: Nightfall", "Harbour Nightfall"),
+        ("Salt & Vinegar Road", "Salt and Vinegar Road"),
+        ("Q.U.I.L.L.", "Q U I L L"),
+        ("12,000 Lamps", "12000 Lamps"),
+        ("The 1.000.000 Lamp", "The 1000000 Lamp"),
+        ("Lamps 3,14 and 5,2000", "Lamps 3 14 and 5 2000"),
+        ("Crème Brûlée – Søren's Straße", "Creme Brulee Sorens Strasse"),
+        ("바다의 노래", "바다의 노래"),
+        ("がっこうの庭", "がっこうの庭"),
+        ("Тихий дом", "Тихий дом"),
+        ("!!!", "!!!"),
+    ],
+)
+def test_a_name_is_sent_as_posts_spell_it(name, sent):
+    ctx = replace(
+        _show(Episode(1, 1, 1, absolute=13), series_type="anime"), names=(name,), year=2019
+    )
+
+    assert movie_query(ctx).query == f"{sent} 2019"
+    assert [r.query for r in episode_queries(ctx, ctx.episodes)] == [sent, f"{sent} 13", sent]
+
+
+def test_an_other_name_that_differs_only_by_punctuation_is_not_asked_for_again():
+    ctx = replace(
+        _show(Episode(1, 1, 1)),
+        names=("Salt & Vinegar's Road",),
+        known_as=("Salt and Vinegars: Road", "Vinegar Lane: Return"),
+    )
+
+    assert [r.query for r in other_name_queries(ctx, ctx.episodes)] == ["Vinegar Lane Return"]
+
+
+def test_an_other_name_with_letters_posts_spell_in_ascii_is_asked_for():
+    ctx = replace(_show(Episode(1, 1, 1)), known_as=("Тихий дом", "Łódź Straße Ærø þing œuf đað"))
+
+    assert [r.query for r in other_name_queries(ctx, ctx.episodes)] == [
+        "Lodz Strasse AEro thing oeuf dad"
     ]

@@ -210,10 +210,10 @@ JOBS = [
     ),), [E1, BRAVO], ends=(failures.NO_VIDEO,))),
     _job("a dub nobody asked for: the original", Job(_film(original_language="en"), ((
         post(_fm("GERMAN.1080p.BluRay.x264-BRAVO"), gb=12), post(FILM, gb=8),
-    ),), [FILM]), _xfail("the default profile prefers no language, so a bigger dub is taken")),
+    ),), [FILM])),
     _job("only a dub nobody asked for: nothing", Job(_film(original_language="en"), ((
         post(_fm("GERMAN.1080p.BluRay.x264-BRAVO"), gb=12),
-    ),), []), _xfail("a dub named in another language alone is taken where nothing else is")),
+    ),), [])),
     _job("no language in the name: taken", Job(_film(original_language="en"), ((
         post(FILM, gb=8),
     ),), [FILM])),
@@ -514,3 +514,48 @@ def test_a_copy_that_will_not_play_never_comes_back(home, monkeypatch):
     wont_play()
 
     assert home.client.sent == [second, third]
+
+
+@pytest.mark.parametrize("tags", ["VOSTFR.", ""], ids=["french subtitles", "plain"])
+def test_another_copy_asked_for_is_had_even_where_only_a_poor_one_is_left(home, tags):
+    film = home.film(have=_fm("720p.WEB-DL.x264-ALPHA"), original_language="en")
+    home.indexer(post(_fm(f"{tags}1080p.WEB-DL.x264-BRAVO"), gb=8))
+    home.parts[0].retry_later(film, frozenset({film.title_id}))
+    home.run_waiting()
+    assert len(home.client.sent) == 1
+
+
+@pytest.mark.parametrize(
+    ("original", "asked", "stored", "file", "sent"),
+    [
+        ("ja", None, '["en"]', "", False),
+        ("ja", None, "[]", "", False),
+        ("fr", None, '["en"]', "English.Dubbed.", False),
+        ("fr", None, '["unknown"]', "DUBBED.", False),
+        ("en", None, '["de"]', "GERMAN.", True),
+        (None, "en", '["de"]', "GERMAN.", True),
+    ],
+    ids=[
+        "english kept",
+        "nothing stored",
+        "french film, english file",
+        "french film, bare dub",
+        "german replaced",
+        "no original",
+    ],
+)
+def test_a_file_at_the_installed_cutoff_goes_for_its_language_only_where_that_is_foreign(
+    home, original, asked, stored, file, sent
+):
+    rules = home.profile("movie", "Bluray-1080p", preferred_language=asked)
+    home.film(
+        have=_fm(f"{file}1080p.WEB-DL.x264-ALPHA"), original_language=original, profile_id=rules
+    )
+    home.conn.execute("UPDATE engine_movie_files SET languages = ?", (stored,))
+    home.conn.commit()
+    untagged = _fm("1080p.WEB-DL.x265-BRAVO")
+    home.indexer(post(untagged, gb=1.5))
+
+    home.poll()
+
+    assert home.client.sent == ([untagged] if sent else [])
