@@ -347,13 +347,13 @@ def remove_others(
     each looked at just before; how many. The watcher removes their folders, and one not come to
     when mediaman stops is still kept, and asked about."""
     _require_on(mode)
-    gone = 0
+    rows, gone = [], 0
     for ref in refs:
-        try:
-            row = _download(conn, ref, kept=True)
-        except (UnknownDownload, AlreadyImporting):
-            continue
-        other = of_others.of_others(conn, [row]).get(row["id"])
+        with contextlib.suppress(UnknownDownload, AlreadyImporting):
+            rows.append(_download(conn, ref, kept=True))
+    others = of_others.of_others(conn, rows)
+    for row in rows:
+        other = others.get(row["id"])
         file = json.loads(row["kept_file"] or "{}").get("file") or ""
         if other is None or not of_others.still_has(conn, other, file):
             continue

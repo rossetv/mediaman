@@ -127,6 +127,28 @@ def test_a_copy_a_person_said_is_the_shows_meanwhile_is_not_cleared(world):
     assert world.state_of_grab("held-1") == "held"
 
 
+@pytest.mark.parametrize("changes", ["said", "file"])
+def test_each_copy_is_looked_at_again_just_before_it_goes(world, monkeypatch, changes):
+    world.theirs(1, 2)
+    world.hold(1)
+    world.hold(2)
+    real = of_others.still_has
+
+    def then_changes(conn, other, file):
+        held = real(conn, other, file)
+        if "S01E01" in file and changes == "file":
+            (world.folder(world.new) / "n2.mkv").unlink()
+        elif "S01E02" in file and changes == "said":
+            actions.use_kept(
+                conn, "on", "held-2", replace=(), now=NOW, client=None, mapper=PathMapper([])
+            )
+        return held
+
+    monkeypatch.setattr(of_others, "still_has", then_changes)
+    assert world.clear("held-1", "held-2") == 1
+    assert world.state_of_grab("held-2") == "held"
+
+
 def test_a_download_held_for_another_reason_since_it_was_looked_at_is_not_let_go(world):
     world.hold(1)
     [grab] = world.conn.execute("SELECT id FROM engine_grabs").fetchone()

@@ -862,6 +862,18 @@ def test_files_kept_in_their_language_are_gone_from_the_page(api, conn):
     assert api.get(REVIEW).json()["others"] == []
 
 
+def test_a_question_says_how_many_of_the_files_no_replace_is_of(api, conn):
+    files = _dubs(conn, "da", "da", "de")
+    conn.execute("UPDATE engine_episodes SET monitored = 0 WHERE file_id = ?", files[:1])
+    conn.commit()
+    [row] = api.get(REVIEW).json()["others"]
+    assert row["dubbed"] == {"files": 3, "downloads": 2, "bytes": 5 * 10**9}
+    assert "1 of them isn’t wanted, and can only be kept." in row["reason"]
+    # The one nobody wants is asked about still.
+    left = _answer(api, files[1], replace=True).json()["others"]
+    assert [(r["asks"], r["episodes"]) for r in left] == [(True, 1), (False, 2)]
+
+
 def test_dubs_of_episodes_nobody_wants_can_only_be_kept(api, conn):
     files = _dubs(conn, "da", wanted=False)
     [row] = api.get(REVIEW).json()["others"]

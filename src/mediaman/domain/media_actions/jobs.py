@@ -943,7 +943,8 @@ def clear_others(row: Row, downloads: Collection[str]) -> tuple[int, int]:
     others = row.item["kept"].get("others") if "kept" in row.item else None
     _check_offered(row, "clear_others")
     # What came since the page was drawn was not said, so it stays for the next question.
-    still = [ref for ref in others["downloads"] if ref in set(downloads)] if others else []
+    shown = set(downloads)
+    still = [ref for ref in others["downloads"] if ref in shown] if others else []
     if not still:
         raise JobError("changed", _CHANGED)
     try:
@@ -954,7 +955,7 @@ def clear_others(row: Row, downloads: Collection[str]) -> tuple[int, int]:
         forget_built()
     if not gone:
         raise JobError("changed", _NONE_CLEARED)
-    return gone, len(set(downloads)) - gone
+    return gone, len(shown) - gone
 
 
 def _answer_found(download: str, *, use: bool) -> None:

@@ -230,6 +230,10 @@ def dubbed(conn: sqlite3.Connection, line: Line, put_right: str) -> str:
         return (
             f"{text} {'It isn’t' if one else 'They aren’t'} wanted, so no other copy is looked for."
         )
+    if rest := len(line.files) - dubbed_files(line)["downloads"]:
+        text += (
+            f" {rest} of them {'isn’t' if rest == 1 else 'aren’t'} wanted, and can only be kept."
+        )
     return f"{text} {'Replace it, or keep it?' if one else 'Replace them, or keep them?'}"
 
 
