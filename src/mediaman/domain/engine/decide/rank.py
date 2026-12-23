@@ -27,6 +27,7 @@ from dataclasses import replace
 from datetime import datetime
 from math import log10
 
+from mediaman.domain.engine.decide.reading import scene_season
 from mediaman.domain.engine.decide.types import Candidate, GroupRecord, TitleContext
 from mediaman.domain.engine.decide.whose import Says
 from mediaman.domain.engine.release.quality import UNKNOWN, Source
@@ -70,6 +71,30 @@ def merge_twins(candidates: Iterable[Candidate]) -> list[Candidate]:
     return [_merge(group) for group in groups]
 
 
+def fills_gaps(c: Candidate, ctx: TitleContext) -> bool:
+    """Whether *c* is a pack of which only part is brought in. Never one a person chose."""
+    # Imported here: specs leads back to this module.
+    from mediaman.domain.engine.decide.specs import chosen
+
+    series = c.parsed.series
+    if series is None or not c.season_pack or chosen(c, ctx):
+        return False
+    held = set(c.episode_ids)
+    return any(scene_season(e) in series.seasons and e.id not in held for e in ctx.episodes)
+
+
+def uncovered(c: Candidate, covered: set[int], ctx: TitleContext) -> Candidate | None:
+    """*c* for what those taken, which hold *covered*, leave to it; None where it cannot go
+    with them. Only a pack that fills gaps is cut down."""
+    slots = c.episode_ids if ctx.unit.kind == "tv" else (ctx.unit.title_id,)
+    if covered.isdisjoint(slots):
+        return c
+    if not fills_gaps(c, ctx):
+        return None
+    rest = tuple(e for e in c.episode_ids if e not in covered)
+    return replace(c, episode_ids=rest) if rest else None
+
+
 def best_set(ranked: Iterable[Candidate], ctx: TitleContext) -> list[Candidate]:
     """The candidates to grab for ``ctx``, taken from ``ranked`` (best first).
 
@@ -78,11 +103,17 @@ def best_set(ranked: Iterable[Candidate], ctx: TitleContext) -> list[Candidate]:
     when it holds a wanted episode and shares no episode at all with one already taken.
     What brings an episode with no file is taken first, so that a better copy of one that is
     there does not shut out the only release of one that is missing. One that may be another
-    show's brings what is left of it where a surer one is taken for a part.
+    show's brings what is left of it where a surer one is taken for a part. A pack that fills
+    gaps takes only what all others leave.
     """
     ordered = list(ranked)
     if ctx.unit.kind == "movie":
         return ordered[:1]
+    first: list[Candidate] = []
+    last: list[Candidate] = []
+    for c in ordered:
+        (last if fills_gaps(c, ctx) else first).append(c)
+    ordered = first
     taken: list[Candidate] = []
     covered: set[int] = set()
     missing = ctx.wanted - ctx.standings.keys()
@@ -96,6 +127,11 @@ def best_set(ranked: Iterable[Candidate], ctx: TitleContext) -> list[Candidate]:
             continue
         taken.append(candidate)
         covered |= held
+    for candidate in last:
+        left = uncovered(candidate, covered, ctx)
+        if left is not None and not ctx.wanted.isdisjoint(left.episode_ids):
+            taken.append(left)
+            covered.update(left.episode_ids)
     return taken
 
 

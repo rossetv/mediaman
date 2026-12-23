@@ -30,8 +30,9 @@ MISSES = {
     case: why
     for why, cases in {
         "a German title with no language word is taken as the original": "L24",
-        "a pack that holds an episode already here is refused": "S5 S6",
-        "a pack that holds an episode not asked for is refused": "S4 S14 S15",
+        "only four of a title are fetched at a time, so the fifth episode waits": "S5",
+        "the single episodes go first and a pack fills what they leave": "S6",
+        "a double episode that holds one not asked for is refused": "S14 S15",
         "the name Complete Series is not read": "S11",
         "a pack of several seasons is refused": "S12",
         "a release marked with the show's country is refused as another title": "N3 N4 N5 N5+alias",

@@ -86,9 +86,11 @@ from mediaman.domain.engine.decide.rank import (
     are_one_upload,
     behind,
     best_set,
+    fills_gaps,
     merge_twins,
     name_key,
     rank,
+    uncovered,
 )
 from mediaman.domain.engine.decide.reading import scene_season
 from mediaman.domain.engine.decide.specs import (
@@ -782,7 +784,8 @@ class SearchRunner:
             stopped = state.given_up_items(conn, unit.kind, unit.title_id)
         follows = follows and asked and job["reason"] == "retry"
         enough = allowance.failed_enough(conn, unit) if follows else frozenset()
-        verdicts = _for_what_is_missing(self._judge(conn, hits, ctx, aired, fills=True), ctx)
+        judged = self._judge(conn, hits, ctx, aired, fills=True, replacing=replacing)
+        verdicts = _for_what_is_missing(judged, ctx)
         tried = _still_tried(verdicts, ctx, stopped, enough)
         tried = self._past_stopped(conn, tried, ctx, aired, replacing, chosen)
         ranked = rank(
@@ -920,17 +923,14 @@ class SearchRunner:
         waiting: list[Candidate] = []
         only_way = False
         while True:
+            free_of = (uncovered(c, covered, ctx) for c in left)
             picks = best_set(
-                [
-                    c
-                    for c in left
-                    if not covered & set(_slots(c, ctx))
-                    and (not queued or _goes_ahead(c, ctx, soon))
-                ],
-                ctx,
+                [c for c in free_of if c and (not queued or _goes_ahead(c, ctx, soon))], ctx
             )
             # What was asked for goes first, to its last copy, before any of the rest.
             picks = [c for c in picks if not soon.isdisjoint(_slots(c, ctx))] or picks
+            # What a pack has to fill is known only once the other picks are sent, or are not.
+            picks = [c for c in picks if not fills_gaps(c, ctx)] or picks
             if not picks:
                 if not held:
                     break
@@ -1198,7 +1198,8 @@ class SearchRunner:
             hits = [h for h in hits if _hit_key(h) not in there]
         aired = aired_ids(conn, unit, now)
         hits = _of_its_season(hits, ctx)
-        verdicts = _for_what_is_missing(self._judge(conn, hits, ctx, aired, fills=True), ctx)
+        judged = self._judge(conn, hits, ctx, aired, fills=True, replacing=replacing)
+        verdicts = _for_what_is_missing(judged, ctx)
         stopped = state.given_up_items(conn, unit.kind, unit.title_id)
         enough = allowance.failed_enough(conn, unit) if asked else frozenset()
         tried = _still_tried(verdicts, ctx, stopped, enough)
@@ -2121,13 +2122,15 @@ class SearchRunner:
         any_size: bool = False,
         fills: bool = False,
         every: bool = False,
+        replacing: frozenset[int] = frozenset(),
     ) -> list[Verdict]:
         """A verdict on each release, once however many queries found it. One with no guid is
         left out: it could be told apart from no other, nor blocklisted. A release that is not a
         season pack is refused while an episode it holds has not aired. With *any_size* none is
         refused for want of room. With *fills* a season a person chose holds only the episodes with
         no file, as their word has it take no file's place, and one that no title goes for any
-        more lacks room only beside the others."""
+        more lacks room only beside the others; any other season pack may fill gaps
+        (``_for_the_gaps``), but where one of its episodes is in *replacing*."""
         free = None if any_size else free_bytes_for(conn, ctx.unit)
         spared = wishes.spared(conn, ctx.unit.kind, ctx.unit.title_id) if fills else frozenset()
         room = allowance.room_for(conn, ctx, free, spared)
@@ -2152,6 +2155,12 @@ class SearchRunner:
                         # Only now, as its size is that of the whole season.
                         filling = replace(candidate, episode_ids=empty)
                         verdict = replace(verdict, candidate=filling)
+                    elif (
+                        fills
+                        and candidate.season_pack
+                        and replacing.isdisjoint(candidate.episode_ids)
+                    ):
+                        verdict = self._for_the_gaps(conn, verdict, ctx, aired, free_left, bad)
                     if _key(candidate) in spared:
                         verdict = replace(
                             verdict,
@@ -2173,6 +2182,40 @@ class SearchRunner:
                     type(exc).__name__,
                 )
         return list(verdicts.values())
+
+    def _for_the_gaps(
+        self,
+        conn: sqlite3.Connection,
+        verdict: Verdict,
+        ctx: TitleContext,
+        aired: frozenset[int],
+        free: int | None,
+        bad: failures.BadUploads,
+    ) -> Verdict:
+        """*verdict* on a season pack, or, where only episodes it need not bring refuse it, one on
+        the pack for those that are missing alone, which leaves every file where it is."""
+        pack = verdict.candidate
+        series = pack.parsed.series
+        if chosen(pack, ctx) or series is None or series.is_multi_season:
+            return verdict
+        if all(r.kind is RejectionKind.ROOM for r in verdict.rejections):
+            return verdict
+        out = ctx.standings.keys() | ctx.active | search_state.stopped_items(conn, ctx.unit)
+        gaps = tuple(i for i in pack.episode_ids if i in ctx.wanted and i not in out)
+        others = frozenset(pack.episode_ids) - set(gaps)
+        if not gaps or not others:
+            return verdict
+        as_if = replace(
+            ctx,
+            standings={},
+            wanted=ctx.wanted | others,
+            active=ctx.active - others,
+            evicted=ctx.evicted - others,
+        )
+        found = self._verdict(conn, pack, as_if, aired, free, bad)
+        if any(r.kind is not RejectionKind.ROOM for r in found.rejections):
+            return verdict
+        return replace(found, candidate=replace(pack, episode_ids=gaps))
 
     def _verdict(
         self,
