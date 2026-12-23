@@ -409,7 +409,7 @@ def test_down_from_a_films_one_button_lands_on_the_first_face_of_its_cast() -> N
 
 @pytest.mark.parametrize(
     ("how", "said"),
-    [("refused", "Only an admin can bring this back."), ("offline", "Can’t reach mediaman")],
+    [("refused", "Only an admin can bring this back."), ("offline", "mediaman didn’t answer")],
 )
 def test_a_re_download_turned_down_says_why_and_leaves_its_button(how: str, said: str) -> None:
     out = _run("againRefused", how)

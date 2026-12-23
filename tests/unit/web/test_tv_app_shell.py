@@ -52,13 +52,18 @@ def test_tv_html_loads_every_app_file_after_tv_js_with_no_inline_script_or_style
     html = TEMPLATE.read_text()
     loaded = _run("files")
     assert sorted(loaded) == sorted([*SHARED_JS, *(f"js/tv/{f.name}" for f in APP_JS)])
-    assert loaded[:3] == ["js/tv/api.js", "js/tv/focus.js", "js/tv/shell.js"]
+    assert loaded[:4] == [
+        "js/core/reach.js",
+        "js/tv/api.js",
+        "js/tv/focus.js",
+        "js/tv/shell.js",
+    ]
     # The words are there before the screen that says them.
     assert [loaded.index(js) for js in [*SHARED_JS, "js/tv/title.js"]] == sorted(
         loaded.index(js) for js in [*SHARED_JS, "js/tv/title.js"]
     )
     files = loaded_files(html)
-    assert [f for f in files if f.endswith(".js")] == ["js/tv.js", *loaded]
+    assert [f for f in files if f.endswith(".js")] == [loaded[0], "js/tv.js", *loaded[1:]]
     sheets = ("tv", "tv-app", "tv-rows", "tv-title", "tv-search", "tv-people")
     assert [f for f in files if f.endswith(".css")] == [f"css/{css}.css" for css in sheets]
     assert "style=" not in html and not re.search(r"<script(?![^>]*\ssrc=)[^>]*>", html)

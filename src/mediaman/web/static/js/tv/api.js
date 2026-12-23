@@ -3,8 +3,9 @@
  *
  * TV.api.get(path, done) and TV.api.post(path, body, done, waitMs): `path` is under /api/tv/device/,
  * and `done(status, answer)` is given 0 where nothing came back, or where a proxy's own page did (a
- * 500 stays one: mediaman's own crash says nothing more); the
- * answer is {error: 'timeout'} where mediaman took longer than WAIT_MS, or `waitMs` where given, so
+ * 500 stays one: mediaman's own crash says nothing more). A get waits in silence while mediaman does
+ * not answer (core/reach.js), and is asked again once it does, TRIES times at most; a post is sent
+ * once. The answer is {error: 'timeout'} where mediaman took longer than WAIT_MS, or `waitMs` where given, so
  * as to say it is slow rather than out of reach; a 429's answer has its Retry-After as retry_after.
  * Each ask says the screen's width (X-TV-Width), which the pictures mediaman gives are sized to;
  * TV.api.width() is that width.
@@ -25,6 +26,7 @@
   var WAIT_MS = 15000;
   var NO_VIEWER = { viewer_gone: 1, no_viewer: 1 };
   var EARLY_MS = 30000;
+  var TRIES = 4;
   var early = {};            // path: {at, status, got, waiting}, asked for ahead of its get
 
   function token() {
@@ -41,6 +43,7 @@
       if (over) return;
       over = true;
       try { xhr.abort(); } catch (e) { /* Gone already. */ }
+      // Slow is not silent: that the poll tells.
       answer(0, { error: 'timeout' });
     }, waitMs || WAIT_MS);
     function answer(status, got) {
@@ -53,6 +56,7 @@
       clearTimeout(late);
       var got = null;
       try { got = JSON.parse(xhr.responseText); } catch (e) { got = null; }
+      if (window.MM.reach.none(xhr.status, got)) window.MM.reach.failed(); else window.MM.reach.answered();
       // mediaman's own crash is bare words, and still an answer from it.
       if (!got || typeof got !== 'object') answer(xhr.status === 500 ? 500 : 0, {});
       else {
@@ -83,18 +87,27 @@
     }, null, true);
   }
 
+  function ask(path, done, tries) {
+    send('GET', path, null, function (status, got) {
+      if (status || tries >= TRIES || !window.MM.reach.gap()) { if (done) done(status, got); return; }
+      window.MM.reach.when(function () { ask(path, done, tries + 1); }, true);
+    });
+  }
+
   function get(path, done) {
     var entry = early[path];
-    if (!entry) { send('GET', path, null, done); return; }
+    if (!entry) { ask(path, done, 1); return; }
     delete early[path];
     var take = function () {
       if (entry.status === 200 && Date.now() - entry.at < EARLY_MS) { if (done) TV.safe(done)(200, entry.got); }
-      else send('GET', path, null, done);
+      else ask(path, done, 1);
     };
     if (entry.waiting) entry.waiting.push(take); else take();
   }
 
   TV.api = {
+    // What a press or a screen that got no answer says; "Can't reach mediaman" is tv.js's page to say.
+    SILENT: 'mediaman didn’t answer.',
     get: get,
     width: width,
     ahead: ahead,

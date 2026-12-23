@@ -156,7 +156,7 @@
       if (!at || String(list[i].id) === want) at = pick;
       if (String(list[i].id) === want) want = null;
     }
-    if (!list.length) el.appendChild(element('p', 'tvp-note', 'Can’t reach mediaman. Trying again by itself.'));
+    if (!list.length) el.appendChild(element('p', 'tvp-note', TV.api.SILENT + ' Trying again by itself.'));
     if (at) TV.focus.to(at);
   }
   function picked(person) {
