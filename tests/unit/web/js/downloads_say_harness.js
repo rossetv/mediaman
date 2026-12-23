@@ -38,6 +38,10 @@ const scenarios = {
   client: () => all('admin', 'client'),
   unreached: () => all('admin', 'unreached'),
   setup: () => all('admin', null, 'Add an indexer in Settings and it starts looking.'),
+  notesOf: () => {
+    const [outage, stops, admin] = JSON.parse(process.argv[3]);
+    return D.notes(outage, stops, admin, NOW).map((n) => ({ title: n.title, line: n.line, href: n.link && n.link.href }));
+  },
   notes: () => {
     const notes = (outage, stops, admin) => D.notes(outage, stops, admin, NOW).map((n) => [n.title, n.line, n.link && n.link.href]);
     return {

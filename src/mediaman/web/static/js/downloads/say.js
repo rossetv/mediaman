@@ -496,7 +496,8 @@
     library_away: [FILE, 'A library folder can’t be reached.'],
     library_empty: [FILE, 'A library folder is empty. Say whether its disk is connected.'],
     library_unwritable: [FILE, 'mediaman can’t write to a library folder. Check its permissions.'],
-    folder_slow: [FILE, 'The disks of your libraries are slow to answer.']
+    folder_slow: [FILE, 'The disks of your libraries are slow to answer.'],
+    cannot_file: ['Nothing can be put in the library', 'Settings says why.']
   };
   // Not set up yet: nothing is wrong.
   var UNSET = { no_nzbget: true, no_indexer: true, no_folders: true };
@@ -556,7 +557,7 @@
     }
     if (code === 'signedout') return out('You’re signed out', 'Sign in to see downloads.', false, { href: '/login', text: 'Sign in' }, 'care');
     if (code === 'filing') {
-      return out('Downloads can’t be finished', 'They still download, and are added to your library once this is put right.');
+      return out('Nothing new gets into the library right now', 'It goes on once that is mended.');
     }
     if (code === 'waiting') return out('Nothing is moving right now', 'You can still ask for things. They come once downloads go on.');
     if (!admin || code === 'unavailable') {
