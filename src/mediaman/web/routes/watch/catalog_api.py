@@ -1006,16 +1006,17 @@ def _show_title(
         )
     except PlexError as exc:
         out["plex_error"] = _plex_error(exc)
-    # What waits for nothing of Plex goes on while it is read: how the title stands, and TMDB.
-    # Imported here: that module imports this one.
-    from mediaman.web.routes.watch import title_now
-
-    out["now"] = title_now.build(conn, request.app.state.config.secret_key, username, ref)
+    # What waits for nothing of Plex goes on while it is read: TMDB, and then how the title stands,
+    # which tells of the seasons TMDB has just named.
     tmdb_id = _show_tmdb_id(conn, client, listed) if client is not None else None
     fields: dict[str, Any] | None = None
     if client is not None and tmdb_id is not None:
         with contextlib.suppress(catalog.TmdbUnavailable):
             fields = catalog.details(client, "tv", tmdb_id)
+    # Imported here: that module imports this one.
+    from mediaman.web.routes.watch import title_now
+
+    out["now"] = title_now.build(conn, request.app.state.config.secret_key, username, ref)
     if reading is not None:
         try:
             show, primary, selected, episodes, episodes_cache = reading.result()
@@ -1686,6 +1687,7 @@ def api_watch_title_season(
         if lately is not None and lately[0] is not None and lately[0].index == number:
             season, episodes = lately
         else:
+            lately = None
             season, episodes = season_in_plex(open_plex(request, conn), libraries, key, number)
     except PlexItemNotFound:
         return not_found()
@@ -1708,7 +1710,7 @@ def api_watch_title_season(
                 found = _tmdb_season(client, tmdb_id, number, episodes, wait=words)
             except disk_cache.Refused:
                 pending = not words
-    if pending:
+    if pending and lately is None:
         _note_read(key, generation, season, episodes)  # asked for again, for the words
     # What was seen or marked during the wait counts.
     progress = seen_titles.with_covered(
