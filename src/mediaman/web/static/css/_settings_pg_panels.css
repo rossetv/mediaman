@@ -245,11 +245,7 @@
 .setg-pg .intg-card-hd .hd-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; }
 .setg-pg .intg-card-hd .h-info { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .setg-pg .intg-card-hd .h-info h3 { font-size: 15px; font-weight: 400; letter-spacing: -.01em; font-family: var(--font-text); }
-.setg-pg .intg-card-hd .h-info .sub { font-size: 12.5px; color: var(--t3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* A phone has no hover to read the rest of it by, so it wraps in full. */
-@media (max-width: 699.98px) {
-  .setg-pg .intg-card-hd .h-info .sub { white-space: normal; overflow: visible; text-overflow: clip; }
-}
+.setg-pg .intg-card-hd .h-info .sub { font-size: 12.5px; color: var(--t3); }
 .setg-pg .intg-card-hd .hd-actions { flex: none; display: flex; gap: 10px; align-items: center; max-width: 48%; }
 .setg-pg .intg-card-hd .hd-btns { display: flex; gap: 10px; align-items: center; margin-left: auto; }
 /* The answer: a dot alone while all is well, and a pill with the dot and its word for a problem. */
@@ -816,3 +812,10 @@
 .setg-pg .ov-alert__i.is-warn { background: var(--warning); color: var(--color-on-warning); }
 .setg-pg .ov-alert__i.is-setup { background: var(--success); }
 .setg-pg .ov-alert__i:not(.is-setup) .ico, .setg-pg .ov-alert__i.is-setup b { display: none; }
+
+/* Text that is big for the screen, as at a large text size on a phone. */
+@media (max-width: 19.9em) {
+  .setg-pg .usr-sub { flex-wrap: wrap; }
+  .setg-pg .usr-addr { white-space: normal; overflow-wrap: anywhere; }
+  .setg-pg .intg-card-hd .conn { white-space: normal; }
+}

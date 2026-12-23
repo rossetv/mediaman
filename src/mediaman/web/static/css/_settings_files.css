@@ -85,8 +85,8 @@
 .stxf-share b { font-weight: 600; color: var(--t1); }
 .stxf-share .btn-test { flex: none; }
 .setg-pg [data-files] .setg-row select.inp { width: 186px; text-overflow: ellipsis; }
-.setg-pg [data-files] .setg-row .stx-seg { width: 186px; }
-@media (min-width: 1000px) { .setg-pg [data-files] .setg-row select.inp, .setg-pg [data-files] .setg-row .stx-seg { width: 200px; } }
+.setg-pg [data-files] .setg-row .stx-seg { width: calc(186rem / 17); max-width: 100%; }
+@media (min-width: 1000px) { .setg-pg [data-files] .setg-row select.inp, .setg-pg [data-files] .setg-row .stx-seg { width: calc(200rem / 17); } }
 .stxf-more { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 56px; padding: 10px 0; border-top: 1px solid var(--hair); font-size: 15px; text-align: left; border-radius: 0; }
 .stxf-more small { display: block; margin-top: 2px; font-size: 12.5px; line-height: 1.4; color: var(--t3); }
 .stxf-more > span { min-width: 0; }
@@ -175,7 +175,7 @@
   .stxf-names { padding-left: 16px; }
 }
 @media (max-width: 379.98px) {
-  .setg-pg [data-files] .setg-row select.inp, .setg-pg [data-files] .setg-row .stx-seg { width: 152px; }
+  .setg-pg [data-files] .setg-row select.inp, .setg-pg [data-files] .setg-row .stx-seg { width: calc(152rem / 17); }
   .stxf-mini { display: none; }
   .stxf-end__v { font-size: 13.5px; }
 }
@@ -187,4 +187,9 @@
   .stxf-bars .in b, .stxf-mini i.in { background: CanvasText; }
   .stxf-bars .ok b, .stxf-mini i.ok, .stxf-rail, .stxf-grip, .stxf-flag { background: Highlight; }
   .stxf-bars .out b, .stxf-mini i.out { background: Canvas; }
+}
+
+/* Text that is big for the screen, as at a large text size on a phone. */
+@media (max-width: 19.9em) {
+  .stxf-name { -webkit-line-clamp: 5; }
 }

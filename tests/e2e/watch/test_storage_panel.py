@@ -1649,3 +1649,42 @@ def test_storage_a_download_s_button_keeps_one_width_through_every_step_so_the_t
         assert page.errors == []  # type: ignore[attr-defined]
     finally:
         capture.close(page)
+
+
+# Every tab is whole, in the panel, clear of the close button and pressable, and the pill sits
+# under the one on show.
+_TABS_AMISS = """() => {
+  const q = s => document.querySelector(s);
+  const box = e => e.getBoundingClientRect();
+  const panel = box(q('.space__panel')), shut = box(q('.space__close')), amiss = [];
+  for (const tab of document.querySelectorAll('.space-tab')) {
+    const r = box(tab);
+    const over = r.right > shut.left && r.bottom > shut.top && r.top < shut.bottom;
+    const out = r.left < panel.left || r.right > panel.right;
+    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    if (over || out || !tab.contains(hit)) amiss.push(`${tab.id} at ${Math.round(r.left)}..${Math.round(r.right)}, close at ${Math.round(shut.left)}`);
+  }
+  const on = box(q('.space-tab[aria-selected="true"]')), ink = box(q('.space__ink'));
+  if (Math.abs(ink.left - on.left) > 1 || Math.abs(ink.right - on.right) > 1 || ink.top < on.top - 1 || ink.bottom > on.bottom + 1)
+    amiss.push(`pill at ${[ink.left, ink.top]}, tab at ${[on.left, on.top]}`);
+  return amiss;
+}"""
+
+
+@pytest.mark.parametrize("viewport", ["390", "1280"])
+def test_storage_tabs_at_twice_the_text_size_stay_clear_of_the_close_button(
+    browser: Any, watch_state: WatchApp, viewport: str
+) -> None:
+    page = _open(browser, watch_state, viewport, reduced=True)
+    try:
+        _panel(page)
+        # 28px is what the tabs' own 14px comes to when a person's text size is doubled.
+        page.evaluate(
+            "() => document.querySelectorAll('.space-tab').forEach(t => t.style.fontSize = '28px')"
+        )
+        for name in ("storage", "activity"):
+            _tab(page, name)
+            assert page.evaluate(_TABS_AMISS) == [], name
+        assert page.errors == []  # type: ignore[attr-defined]
+    finally:
+        capture.close(page)

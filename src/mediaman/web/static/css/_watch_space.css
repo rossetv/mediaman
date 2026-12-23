@@ -162,7 +162,7 @@ html.has-space.has-you .watch-keep-menu { z-index: calc(var(--z-modal) + 3); }
   top: calc(var(--nav-h) + 4px);
   right: var(--pad);
   bottom: max(12px, env(safe-area-inset-bottom, 0px));
-  width: min(520px, calc(100vw - var(--pad) - 12px));
+  width: min(calc(520rem / 17), calc(100vw - var(--pad) - 12px));
   display: flex;
   flex-direction: column;
   background: var(--g-regular);
@@ -184,19 +184,21 @@ html.has-space.has-you .watch-keep-menu { z-index: calc(var(--z-modal) + 3); }
 .space__panel :focus-visible { outline-color: var(--g-focus); }
 .space__grab { display: none; }
 .space__head { flex: none; display: flex; align-items: center; gap: 8px; padding: 14px 14px 10px 20px; }
-.space__tabs { position: relative; isolation: isolate; flex: 1; min-width: 0; display: flex; gap: 2px; margin-left: -12px; }
+/* Words too big for one line of tabs, as at a large text size, take a second line. */
+.space__tabs { position: relative; isolation: isolate; flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 2px; margin-left: -12px; }
 .space__ink {
   position: absolute;
   z-index: -1;
-  inset: 4px auto 4px 0;
+  inset: 4px auto auto 0;
   width: 100px;
+  height: 36px;
   border-radius: var(--r-pill);
   background: var(--s3);
   transform-origin: 0 50%;
 }
 .space-tab {
   min-height: 44px;
-  padding: 0 12px;
+  padding: 0 calc(12rem / 17);
   border-radius: var(--r-pill);
   font-size: 14px;
   font-weight: 500;
@@ -885,7 +887,7 @@ button.space-stat:focus-visible { outline: 2px solid var(--g-focus); outline-off
    has gone. */
 @media (min-width: 700px) and (max-width: 1099.98px) and (max-height: 500px) {
   html.has-space body .ui-toast-host {
-    left: calc(100vw - var(--pad) - min(520px, calc(100vw - var(--pad) - 12px)) + 8px);
+    left: calc(100vw - var(--pad) - min(calc(520rem / 17), calc(100vw - var(--pad) - 12px)) + 8px);
     right: calc(var(--pad) + 8px);
     bottom: calc(max(12px, env(safe-area-inset-bottom, 0px)) + 6px);
     max-width: none;
@@ -963,4 +965,20 @@ button.space-stat:focus-visible { outline: 2px solid var(--g-focus); outline-off
     mask-image: linear-gradient(to top, transparent, #000 32px);
     padding-bottom: 40px;
   }
+}
+
+/* Text that is big for the screen, as at a large text size on a phone. */
+@media (max-width: 19.9em) {
+  .space-cat > span:nth-child(2) { white-space: normal; overflow-wrap: anywhere; }
+  .space-cat__size { min-width: 0; }
+  .space__tabs .space-tab { padding: 0 10px; }
+  /* Beside its word, not over it. */
+  .space__tabs .space-tab > .space-tab__count { position: static; margin-left: 4px; }
+  .space-stats { grid-template-columns: minmax(0, 1fr); }
+  .space-stat + .space-stat::before { content: none; }
+  .space-stat small { white-space: normal; }
+  .space__foot { flex-wrap: wrap; }
+  .space__rule { flex-basis: 100%; }
+  .space__settings { margin-left: auto; }
+  .space-disk__line { flex-wrap: wrap; }
 }

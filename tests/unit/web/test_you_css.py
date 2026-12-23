@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 
 from tests.helpers.assets import loaded_files
-from tests.unit.web._css import CSS_DIR, _top_level, rules, style, text, token
+from tests.unit.web._css import CSS_DIR, _top_level, px, rules, style, text, token
 
 WEB = CSS_DIR.parents[1]
 WATCH = (WEB / "templates/watch.html").read_text()
@@ -79,8 +79,8 @@ def test_watch_loads_the_pane_s_script_before_the_one_that_starts_the_address() 
 
 def test_settings_opens_wider_than_history_and_profile_keeps_the_narrow_panel() -> None:
     sizes = ("--you-narrow", "--you-wide", "--you-wider")
-    px = {k: int(v[:-2]) for k, v in style(".you", "_you.css").items() if k in sizes}
-    assert px["--you-narrow"] < px["--you-wide"] < px["--you-wider"] <= 1100
+    at = {k: px(v) for k, v in style(".you", "_you.css").items() if k in sizes}
+    assert at["--you-narrow"] < at["--you-wide"] < at["--you-wider"] <= 1100
     panes = WEB / "templates/panes"
     widths = {}
     for name in ("profile", "history", "settings"):

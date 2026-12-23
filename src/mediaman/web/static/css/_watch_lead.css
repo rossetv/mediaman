@@ -146,3 +146,8 @@
   .watch-door { min-height: 92px; padding: 14px 16px; }
   .watch-door__pics > span { width: 46px; }
 }
+
+/* Text that is big for the screen, as at a large text size on a phone. */
+@media (max-width: 19.9em) {
+  .watch-lead__why > span:not(.watch-banner__with) { white-space: normal; }
+}

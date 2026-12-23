@@ -264,3 +264,13 @@
 @media (forced-colors: active) {
   .yo-pic__badge, .dev-ico, .dev-here, .yo-row__ico { border: 1px solid CanvasText; }
 }
+
+/* Text that is big for the screen, as at a large text size on a phone. */
+@media (max-width: 19.9em) {
+  .yo-row { flex-wrap: wrap; }
+  .yo-row__label { min-width: min-content; overflow-wrap: break-word; }
+  .yo-row__value { max-width: 100%; margin-left: auto; white-space: normal; }
+  .yo-row__sub--one { white-space: normal; }
+  .yo-tiles { grid-template-columns: minmax(0, 1fr); }
+  .yo-tile__sub { -webkit-line-clamp: 4; }
+}

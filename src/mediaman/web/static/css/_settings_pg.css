@@ -66,19 +66,16 @@
 .stx-tone--yellow { --tone: var(--brand-plex); } .stx-tone--purple { --tone: var(--purple); }
 .stx-link__text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .stx-link__name { font-size: 15px; }
-.stx-link__sub { font-size: 12.5px; color: var(--t3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* What is wrong is read whole: it takes a second line where it needs one. */
-.stx-link__sub.is-bad { color: var(--danger-text); white-space: normal; }
+.stx-link__sub { font-size: 12.5px; color: var(--t3); overflow-wrap: anywhere; }
+.stx-link__sub.is-bad { color: var(--danger-text); }
 .stx-link__sub.is-warn { color: var(--g-warning-text); }
 .stx-link__chev { flex: none; font-size: 11px; color: var(--t4); }
 .stx-link > .ai-dot { margin-left: 0; }
 .stx-badge {
   flex: none; display: grid; place-items: center;
-  min-width: 20px; height: 20px; padding: 0 6px; border-radius: var(--r-pill);
+  min-width: calc(20rem / 17); height: calc(20rem / 17); padding: 0 6px; border-radius: var(--r-pill);
   font-size: 12px; font-weight: 600; color: #fff; background: var(--danger-solid);
 }
-/* The badge takes the row's room: its line wraps rather than being cut. */
-.stx-link:has(.stx-badge) .stx-link__sub { white-space: normal; }
 
 /* A section's own heading names it beside the list; on a narrow screen the pane's bar does. */
 .setg-pg .setg-block-hd { display: flex; flex-direction: column; gap: 4px; margin-bottom: 14px; }
@@ -86,8 +83,8 @@
 .setg-pg .setg-block-hd .sub { color: var(--t3); font-size: 14px; line-height: 1.45; }
 
 @media (min-width: 1000px) {
-  .stx__nav { right: auto; width: 340px; padding: 4px 14px 24px 20px; border-right: 1px solid var(--hair); }
-  .stx__body, .stx.is-in > .stx__body { left: 340px; padding: 8px 28px 28px; opacity: 1; visibility: visible; transform: none; }
+  .stx__nav { right: auto; width: clamp(340px, 36%, calc(340rem / 17)); padding: 4px 14px 24px 20px; border-right: 1px solid var(--hair); }
+  .stx__body, .stx.is-in > .stx__body { left: clamp(340px, 36%, calc(340rem / 17)); padding: 8px 28px 28px; opacity: 1; visibility: visible; transform: none; }
   .stx.is-in > .stx__nav { opacity: 1; visibility: visible; transform: none; }
   .stx-link[aria-current] { background: var(--s2); }
   .stx-link[aria-current] .stx-link__chev { opacity: 0; }
@@ -164,7 +161,7 @@
   font-family: var(--font-text);
 }
 .setg-pg .setg-card-hd .sub { color: var(--t3); font-size: 13px; line-height: 1.45; margin-top: 2px; max-width: 60ch; }
-.setg-pg .setg-card-hd .head-info { flex: 1 1 130px; min-width: 0; }
+.setg-pg .setg-card-hd .head-info { flex: 1 1 calc(130rem / 17); min-width: 0; }
 .setg-pg .setg-card-hd .head-actions { display: flex; gap: 10px; align-items: center; }
 .setg-pg .setg-card-hd .btn { font-size: 12px; padding: 0 14px; }
 .setg-pg .setg-card-bd { padding: 0; }

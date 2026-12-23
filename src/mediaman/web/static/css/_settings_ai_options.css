@@ -106,3 +106,9 @@
   .setg-pg .aio-fold, .setg-pg .aio-step-b, .setg-pg .aio-seg-thumb { transition: none; }
   .setg-pg .aio-step-v.is-tick, .setg-pg .aio-reset { animation: none; }
 }
+
+/* Text that is big for the screen, as at a large text size on a phone. */
+@media (max-width: 19.9em) {
+  .setg-pg .aio-seg { height: auto; min-height: 38px; }
+  .setg-pg .aio-seg.stx-seg .aio-seg-b, .setg-pg .aio-seg .aio-seg-b { padding: 4px; line-height: 1.15; white-space: normal; overflow-wrap: anywhere; }
+}
