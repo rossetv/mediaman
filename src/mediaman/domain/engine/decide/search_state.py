@@ -21,6 +21,7 @@ from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.library import presence, wanted
 from mediaman.domain.engine.state import (
+    GAVE_UP_SQL,
     SEARCH_REASONS,
     TRIED_ANOTHER,
     own_transaction,
@@ -195,6 +196,42 @@ def asked_at(conn: sqlite3.Connection, unit: Unit) -> str:
     return str(row[0] or "")
 
 
+def gave_up_at(conn: sqlite3.Connection, unit: Unit) -> str | None:
+    """When the season, or film, gave up; None where it has not, or was pressed for since."""
+    row = conn.execute(
+        "SELECT a.gave_up_at FROM engine_wanted_attempts a WHERE a.kind = ? AND a.title_id = ?"  # nosec B608
+        f" AND a.season_number = ? AND {GAVE_UP_SQL} AND a.gave_up_at >"
+        " COALESCE((SELECT value FROM engine_meta WHERE key = ?), '')",
+        (
+            unit.kind,
+            unit.title_id,
+            -1 if unit.kind == "movie" else unit.season,
+            _pressed_key(unit),
+        ),
+    ).fetchone()
+    return None if row is None else str(row[0])
+
+
+def _end_given_up(conn: sqlite3.Connection, now: str) -> None:
+    """Close each search that stood in line when its season gave up: nothing more of it is
+    fetched from the line. The planner's weekly look for it is asked later, and runs."""
+    lined = conn.execute(
+        "SELECT id, kind, title_id, season_number, created_at FROM engine_search_jobs"
+        " WHERE outcome = ? AND started_at IS NULL AND finished_at IS NULL",
+        (IN_LINE,),
+    ).fetchall()
+    over = [
+        (now, HELD_BACK, job["id"])
+        for job in lined
+        if job["created_at"] <= (gave_up_at(conn, _unit(job)) or "")
+    ]
+    if over:
+        with own_transaction(conn):
+            conn.executemany(
+                "UPDATE engine_search_jobs SET finished_at = ?, outcome = ? WHERE id = ?", over
+            )
+
+
 def mark_in_line(conn: sqlite3.Connection, job_ids: Collection[int]) -> None:
     """Keep that the waiting searches *job_ids* wait their turn."""
     with own_transaction(conn):
@@ -301,10 +338,12 @@ def full_titles(conn: sqlite3.Connection) -> set[tuple[str, int]]:
     }
 
 
-def held(conn: sqlite3.Connection, ahead: Collection[int] = ()) -> list[int]:
+def held(conn: sqlite3.Connection, now: str, ahead: Collection[int] = ()) -> list[int]:
     """The waiting searches not to run yet: ``held_for_library``, and those of titles enough of
     which is on its way, which are marked as in line. Not those for a next or another copy, nor
-    those of *ahead*. The sweep's is closed unrun by ``claim_next``."""
+    those of *ahead*. The sweep's is closed unrun by ``claim_next``, and one in line for a season
+    that gave up is closed here."""
+    _end_given_up(conn, now)
     full = full_titles(conn)
     in_line = []
     if full:
@@ -346,7 +385,7 @@ def claim_next(
     at = datetime.fromisoformat(now)
     # Before the transaction: they read disks.
     passed_over = _passed_over(conn, at)
-    waits = held(conn, ahead)
+    waits = held(conn, now, ahead)
     full = full_titles(conn)
     with own_transaction(conn):
         while True:

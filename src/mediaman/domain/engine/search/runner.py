@@ -437,9 +437,9 @@ class SearchRunner:
         because another thread took it or it was closed, or while its library's disk is away:
         it then goes on waiting. So it does while enough of its title is on its way."""
         conn = self._connect()
-        if job_id in search_state.held(conn, self._ahead()):
-            return None
         now = self._clock()
+        if job_id in search_state.held(conn, now.isoformat(), self._ahead()):
+            return None
         job = _claim(conn, job_id, now.isoformat())
         return None if job is None else self._execute(conn, job, now)
 
@@ -452,7 +452,7 @@ class SearchRunner:
     def _claim_asked(self, conn: sqlite3.Connection, now: datetime) -> sqlite3.Row | None:
         """Start the first waiting search that a person waits for, or that can be run from what
         was found, if there is one; not one for a library whose disk is away."""
-        held = search_state.held(conn, self._ahead())
+        held = search_state.held(conn, now.isoformat(), self._ahead())
         with self._asked_lock:
             lined = frozenset(self._kept_first)
         for job in conn.execute(
@@ -896,10 +896,9 @@ class SearchRunner:
                         return "grabbed" if grabbed else search_state.HELD_BACK
                     full = True
                     # Only what is missing is waited for: a better copy, by the sweep's turn.
-                    if missing:
-                        self._queue_in_line(
-                            ctx.unit, reason, requested_by, asked=person, since=since
-                        )
+                    if missing and self._queue_in_line(
+                        ctx.unit, reason, requested_by, asked=person, since=since
+                    ):
                         queued = True
                     continue
                 except WaitingFull as exc:
@@ -1035,21 +1034,25 @@ class SearchRunner:
         *,
         asked: bool,
         since: str | None,
-    ) -> None:
+    ) -> bool:
         """Queue what a title's downloads under way keep waiting, to be tried from what was
-        found before the indexers are asked again."""
+        found before the indexers are asked again; False for a season that gave up, of which
+        nothing waits in line."""
+        conn = self._connect()
+        if search_state.gave_up_at(conn, unit) is not None:
+            return False
         # A person's is stored as a press, so that a restart leaves it theirs. In the place of the
         # search that found it, so that the first season comes whole before the next.
         if asked:
             reason = "press"
         elif reason != "new_episode":
             reason = "backlog"
-        conn = self._connect()
         at = since or search_state.asked_at(conn, unit)
         with self._asked_lock:
             job_id = search_state.enqueue(conn, unit, reason, at, requested_by=requested_by)
             self._kept_first.add(job_id)
         search_state.mark_in_line(conn, [job_id])
+        return True
 
     def _retry(
         self,
@@ -1082,6 +1085,9 @@ class SearchRunner:
         hits = _of_its_season(hits, ctx)
         verdicts = _for_what_is_missing(self._judge(conn, hits, ctx, aired, fills=True), ctx)
         stopped = state.given_up_items(conn, unit.kind, unit.title_id)
+        if not replacing and search_state.gave_up_at(conn, unit) is None:
+            # Pressed for since it gave up, a season is worked through again from what was found.
+            stopped -= {e.id for e in ctx.episodes if e.season == unit.season}
         enough = allowance.failed_enough(conn, unit) if asked else frozenset()
         tried = _still_tried(verdicts, ctx, stopped, enough)
         tried = self._past_stopped(conn, tried, ctx, aired, replacing, chosen)

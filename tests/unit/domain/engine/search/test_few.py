@@ -340,6 +340,55 @@ def test_an_import_that_waits_for_a_viewer_holds_no_place(home, steps, freed):
     assert len(home.client.sent) == 4 + freed
 
 
+def _all_fail(home) -> None:
+    for _ in range(100):
+        if not _under_way(home):
+            return
+        _failed(home, _under_way(home)[0])
+    raise AssertionError("still fetching after 100 failures")
+
+
+@pytest.mark.parametrize("pressed", [True, False], ids=["pressed", "by itself"])
+def test_a_season_that_gave_up_has_nothing_more_sent_from_the_line(home, pressed):
+    indexer = home.indexer(*_season(1, 30))
+    show = home.show(episodes=_episodes((1, 30)))
+    unit = Unit("tv", show, 1)
+    _hold(home)
+    if pressed:
+        home.parts[0].run_job(home.parts[0].press(unit))
+    else:
+        home.search_due()
+
+    _all_fail(home)
+    # A search for each failed episode that had no other copy, until the season gave up: the
+    # place of the failure that made it give up is not filled.
+    assert len(home.client.sent) == 11
+    assert indexer.searched <= state.FAILURE_CAP
+
+    searched = indexer.searched
+    home.now += timedelta(days=8)
+    assert home.search_due() == 1  # the weekly look still comes
+    _all_fail(home)
+    assert (len(home.client.sent), indexer.searched - searched) == (15, 1)
+
+    home.now += timedelta(minutes=1)
+    home.parts[0].run_job(home.parts[0].press(unit))
+    _all_fail(home)
+    assert (len(home.client.sent), indexer.searched - searched) == (30, 2)
+
+
+def test_a_season_with_two_copies_of_each_stops_once_it_gave_up(home):
+    indexer = home.indexer(*_season(1, 20, gb=2.0), *_season(1, 20, "BRAVO", gb=1.8))
+    show = home.show(episodes=_episodes((1, 20)))
+    _hold(home)
+    home.parts[0].run_job(home.parts[0].press(Unit("tv", show, 1)))
+
+    _all_fail(home)
+
+    assert len(home.client.sent) <= 4 + state.FAILURE_CAP
+    assert indexer.searched <= state.FAILURE_CAP
+
+
 # --- What a person asked for is not held --------------------------------------
 
 
