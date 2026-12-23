@@ -14,6 +14,7 @@ a caller names.
 
 from __future__ import annotations
 
+import re
 import unicodedata
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
@@ -38,6 +39,8 @@ _BASE = "https://api.themoviedb.org/3"
 _SOURCE = "tmdb"
 #: The types of series whose episodes are posted by the day they aired.
 _BY_DATE = ("Talk Show", "News")
+#: The mark a post of a show from each of these countries may carry after its name.
+_MARKS = {"US": "US", "GB": "UK", "AU": "AU", "NZ": "NZ", "CA": "CA"}
 #: Most appended requests TMDB accepts on one call.
 _APPEND_LIMIT = 20
 #: A series with hundreds of episodes answers a season batch with several MiB.
@@ -180,6 +183,20 @@ def _original(title: object, original: object) -> tuple[AltTitle, ...]:
     return (AltTitle(name, "original"),) if latin else ()
 
 
+def _marked(title: object, origins: object) -> tuple[AltTitle, ...]:
+    """The show's title with its country's mark, so that a post so marked is known as the show's."""
+    name = _text(title)
+    if name is None or not isinstance(origins, list):
+        return ()
+    last = re.findall(r"\w+", name)[-1:]
+    # In brackets, so that the namesake lookup takes it for the title and asks TMDB nothing by it.
+    return tuple(
+        AltTitle(f"{name} ({mark})", "country")
+        for country, mark in _MARKS.items()
+        if country in origins and last != [mark]
+    )
+
+
 def _dates(entries: Iterable[Mapping[str, Any]], types: frozenset[int]) -> Iterator[datetime]:
     """The release dates of *entries* of *types* that can be read."""
     for entry in entries:
@@ -287,7 +304,8 @@ class TmdbMetadataClient:
                 runtime_minutes=_series_runtime(show, seasons),
                 seasons=seasons,
                 alt_titles=_alt_titles(dicts_in(show.get("alternative_titles"), "results"))
-                + _original(show.get("name"), show.get("original_name")),
+                + _original(show.get("name"), show.get("original_name"))
+                + _marked(show.get("name"), show.get("origin_country")),
                 by_date=show.get("type") in _BY_DATE,
                 anime=_is_anime(show),
                 whole=_is_whole(show, seasons),

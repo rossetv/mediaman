@@ -228,6 +228,8 @@ def _base(
         name = normalise_alias(row["alias"])
         if row["source"] == "xem":
             return 0
+        if row["source"] == "country":
+            return 3  # only to know a post by: never asked for
         if folder in (name, f"{name}{title['year']}"):
             return 1
         return 2 if row["source"] == "original" else 3

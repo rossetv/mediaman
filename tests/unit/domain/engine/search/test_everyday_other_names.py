@@ -1,4 +1,4 @@
-"""Titles posted under their original name."""
+"""Titles posted under their original name, or marked with the country they come from."""
 
 from __future__ import annotations
 
@@ -8,8 +8,10 @@ from unittest.mock import MagicMock
 import pytest
 
 from mediaman.domain.engine.decide.types import Unit
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine.decide.whose import whose_name
+from mediaman.domain.engine.library import namesakes, store
 from mediaman.domain.engine.metadata.tmdb import TmdbMetadataClient
+from mediaman.domain.engine.release.parse_tv import parse_series
 
 from .everyday_home import Home, Indexer, post
 
@@ -75,3 +77,60 @@ def test_the_original_title_is_not_asked_for_where_the_own_title_has_a_copy(home
 
     assert home.client.sent == [release]
     assert queries == ["The Silent Orchard 2019"]
+
+
+def _show(home: Home, country: str) -> int:
+    show = home.show()
+    _told(home, "series", show, {"name": "Example Show", "origin_country": [country]})
+    return show
+
+
+def _episode(mark: str) -> str:
+    return f"Example.Show{mark}.S01E01.1080p.WEB-DL.H264-GRP"
+
+
+def test_a_british_show_takes_a_post_marked_uk(home):
+    home.indexer(post(_episode(".UK")))
+
+    home.press(Unit("tv", _show(home, "GB")))
+
+    assert home.client.sent == [_episode(".UK")]
+
+
+def test_a_british_show_refuses_a_post_marked_us(home):
+    home.indexer(post(_episode(".US")))
+
+    home.press(Unit("tv", _show(home, "GB")))
+
+    assert home.client.sent == []
+
+
+def test_the_mark_is_never_asked_for(home):
+    queries = _literal(home)
+
+    home.press(Unit("tv", _show(home, "GB")))
+
+    assert queries
+    assert not [q for q in queries if "uk" in q.casefold().split()]
+
+
+def test_an_unmarked_post_stays_as_good_beside_an_american_show_of_the_name(home):
+    home.indexer(post(_episode("")))
+    ours, theirs = home.show(), home.show()
+    namesakes.link(home.conn)
+
+    def judged():
+        show = namesakes.load_show(home.conn, ours)
+        other = namesakes.load_show(home.conn, theirs)
+        name = parse_series(_episode("").replace(".WEB-DL", ""), "standard")
+        found = whose_name(name, show, [(1, 1)], (other,))
+        return found.says, found.titled, found.sign, len(found.among)
+
+    before = judged()
+    for show, country in ((ours, "GB"), (theirs, "US")):
+        _told(home, "series", show, {"name": "Example Show", "origin_country": [country]})
+    namesakes.link(home.conn)
+
+    assert judged() == before
+    home.press(Unit("tv", ours))
+    assert home.client.sent == [_episode("")]

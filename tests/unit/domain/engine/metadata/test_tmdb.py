@@ -10,6 +10,8 @@ from unittest.mock import MagicMock
 import pytest
 import requests
 
+from mediaman.domain.engine.decide.whose import name_of
+from mediaman.domain.engine.metadata.refresh import _of_one_name
 from mediaman.domain.engine.metadata.tmdb import (
     EpisodeGroupSummary,
     FoundEpisode,
@@ -577,3 +579,36 @@ def test_an_original_title_in_latin_letters_that_differs_is_another_name(origina
         assert [a.title for a in info.alt_titles if a.source == "original"] == (
             [original] if kept else []
         )
+
+
+@pytest.mark.parametrize(
+    ("name", "origins", "marked"),
+    [
+        ("Harbour Lights", ["GB"], ["Harbour Lights (UK)"]),
+        ("Harbour Lights", ["US"], ["Harbour Lights (US)"]),
+        ("Harbour Lights", ["AU"], ["Harbour Lights (AU)"]),
+        ("Harbour Lights", ["NZ", "CA"], ["Harbour Lights (NZ)", "Harbour Lights (CA)"]),
+        ("Harbour Lights", ["FR", "JP"], []),
+        ("Harbour Lights", None, []),
+        ("Harbour Lights (UK)", ["GB"], []),
+        ("Harbour Lights US", ["US"], []),
+        ("Between Us", ["US"], ["Between Us (US)"]),
+    ],
+)
+def test_a_show_is_also_known_with_the_mark_of_its_country(name, origins, marked) -> None:
+    route = _series_route({1: 1})
+    record = {"name": name, "origin_country": origins}
+    client, _ = _client(lambda path, params: {**route(path, params), **record})
+
+    assert [a.title for a in client.series(42).alt_titles if a.source == "country"] == marked
+
+
+def test_the_country_names_cost_no_call_in_the_namesake_lookup() -> None:
+    route = _series_route({1: 1})
+    record = {"origin_country": ["US", "GB", "AU", "NZ", "CA"], "alternative_titles": {}}
+    client, _ = _client(lambda path, params: {**route(path, params), **record})
+    asked: list[str] = []
+
+    _of_one_name(client.series(42), lambda name: asked.append(name) or (), name_of)
+
+    assert asked == ["Harbour Lights"]

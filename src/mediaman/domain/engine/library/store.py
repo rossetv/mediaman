@@ -27,7 +27,7 @@ ROOT_KINDS = frozenset({"movie", "tv", "anime"})
 SERIES_TYPES = frozenset({"standard", "anime"})
 MONITOR_NEW = frozenset({"all", "future", "none"})
 
-ALIAS_SOURCES = frozenset({"tmdb", "xem", "migrated", "user", "original"})
+ALIAS_SOURCES = frozenset({"tmdb", "xem", "migrated", "user", "original", "country"})
 # The kinds of root folder a title of each kind may live under.
 _ROOT_KINDS_FOR = {"series": frozenset({"tv", "anime"}), "movie": frozenset({"movie"})}
 
