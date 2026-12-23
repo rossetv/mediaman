@@ -67,6 +67,16 @@ def test_ok_on_a_held_title_or_season_sends_nobody_off_to_answer_for_it() -> Non
     assert "phone" not in title["toast"] + season["toast"]
 
 
+def test_a_film_that_is_here_can_be_swapped_for_another_copy_from_the_title_page() -> None:
+    out = _run("wrong")
+    assert out["errors"] == []
+    assert out["buttons"][-1] == "Wrong film or language" and out["at"][0] == "main"
+    assert out["dialog"]["buttons"] == ["Get another copy", "Back"]
+    assert out["sent"] == [{}] and out["said"].startswith("Looking for another copy")
+    # One on its way is not asked for twice.
+    assert "Wrong film or language" not in out["after"][0] and out["after"][1] == "main"
+
+
 @pytest.mark.parametrize("name", ["ttl_none", "ttl_coming", "ttl_here", "ttl_lost", "ttl_room"])
 def test_the_button_has_the_icon_the_web_s_has(name: str) -> None:
     out = _run("words", name)
@@ -270,7 +280,7 @@ def test_an_evicted_film_comes_back_by_re_download() -> None:
 @pytest.mark.parametrize("how", ["arrived", "opened"])
 def test_a_film_that_is_back_resumes_where_it_was_left_and_offers_to_start_over(how: str) -> None:
     out = _run("kept", how)
-    assert out["buttons"] == ["Play", "Start over"]
+    assert out["buttons"] == ["Play", "Start over", "Wrong film or language"]
     assert out["line"] == "Your place is kept, 41\xa0min\xa0in."
     assert out["plays"] == [2460, 0]
     assert out["errors"] == []
@@ -278,7 +288,7 @@ def test_a_film_that_is_back_resumes_where_it_was_left_and_offers_to_start_over(
 
 def test_a_film_watched_to_its_end_elsewhere_keeps_no_place() -> None:
     out = _run("kept", "finished")
-    assert out["buttons"] == ["Play"] and out["plays"] == [None]
+    assert out["buttons"] == ["Play", "Wrong film or language"] and out["plays"] == [None]
     assert out["errors"] == []
 
 

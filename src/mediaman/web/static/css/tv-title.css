@@ -80,6 +80,7 @@
 .tva .tvt-top .tvt-btn { height: 76px; min-width: 330px; margin: 0 24px 0 0; padding: 0 38px; font-size: 30px; font-weight: 700;
   -webkit-box-sizing: border-box; box-sizing: border-box; background: #37373d; color: #fff; }
 .tva .tvt-top .tvt-btn.is-f { background: #fff; color: #000; }
+.tva .tvt-top .tvt-btn.is-quiet:not(.is-f) { background: transparent; color: rgba(255, 255, 255, .72); font-weight: 500; }
 .tva .tvt-top .tvt-btn.is-busy { opacity: .7; }
 .tva .tvt-top .tvt-btn.is-off { opacity: .55; }
 /* The one button: how far a download is fills it, in place. */

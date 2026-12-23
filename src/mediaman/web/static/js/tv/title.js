@@ -676,6 +676,11 @@
     if (stand.mode !== 'play' && s.main.mode !== 'retry' && d.in_library && d.plex_error === 'unreachable') {
       extra('again', 'Try again', function () { retry(s); });
     }
+    // Films only: an episode's file has no button of its own here.
+    if (d.kind === 'movie' && s.playGo && !s.now.copy) {
+      extra('wrong', 'Wrong film or language', function () { askCopy(s); });
+      p.extras.wrong.classList.add('is-quiet');
+    }
     var row = p.btns, i;
     for (i = row.children.length - 1; i > 0; i--) {
       var old = row.children[i];
@@ -684,7 +689,7 @@
       row.removeChild(old);
       if (had) {
         TV.focus.to(p.main);
-        if (old === p.extras.stop) deafen(s);
+        if (old === p.extras.stop || old === p.extras.wrong) deafen(s);
       }
     }
     for (i = 1; i < want.length; i++) if (row.children[i] !== want[i]) row.insertBefore(want[i], row.children[i] || null);
@@ -1043,7 +1048,7 @@
     if (here(season)) TV.focus.into(s.parts.eps.track, 'down');
     else if (byNumber(seasonsAsked(s), number)) request(s, [number]);
     else if (season.now) {
-      TV.toast(season.name + ': ' + W.season(plain(season.now), !!s.data.admin, s.now).text );
+      TV.toast(season.name + ': ' + W.season(plain(season.now), !!s.data.admin, s.now).text);
     }
   }
 
@@ -1443,6 +1448,23 @@
       if (status === 200 && got.ok !== false) return { words: got.outcome === 'shared' ? SHARED : '', ok: true };
       if (status === 409 && NO_VIEWER[got.error]) return null;
       return { words: status === 0 ? OFFLINE : got.message || 'Couldn’t stop it. Try again.' };
+    });
+  }
+
+  /* Another copy of the film's file, asked for on the route a failed play uses. */
+  function askCopy(s) {
+    var key = s.playGo.key;
+    TV.dialog({
+      title: 'Wrong film or language?',
+      text: 'The file you have stays until the new one is checked.',
+      buttons: [{ label: 'Get another copy', go: function () {
+        send(s, 'app/another-copy/' + encodeURIComponent(key), {}, function (status, got) {
+          if (status === 409 && NO_VIEWER[got.error]) return null;
+          if (status !== 200) return { words: status === 0 ? OFFLINE : got.message || 'Couldn’t start it. Nothing changed. Try again in a moment.' };
+          var under = got.step === 'looking' || got.step === 'downloading' || got.step === 'replacing';
+          return { words: under ? 'Looking for another copy.' : got.reason || 'No other copy is available yet. Nothing was removed.', ok: true };
+        });
+      } }, { label: 'Back' }],
     });
   }
 

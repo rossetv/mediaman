@@ -119,6 +119,28 @@ const SCENARIOS = {
     return { button: t.look().button, toast: t.toast(), errors: t.errors };
   },
 
+  // A film that is here, said from the sofa to be the wrong one.
+  async wrong() {
+    const f = fixture('ttl_here');
+    const t = await titled(f);
+    const out = { buttons: t.look().buttons, at: t.at() };
+    await t.press(RIGHT);
+    while (t.at()[1] !== out.buttons[out.buttons.length - 1]) await t.press(RIGHT);
+    await t.press(OK, 100);
+    out.dialog = t.dialog();
+    t.answers['app/another-copy/501'] = () => {
+      f.now = { ...f.now, copy: { ...fixture('ttl_coming').now.item, copy: 'another' } };
+      return [200, { ok: true, step: 'looking', reason: null, tried: true }];
+    };
+    await t.press(LEFT);
+    await t.press(OK, 1000);
+    out.sent = t.sentTo('app/another-copy/501');
+    out.said = t.toast();
+    out.after = [t.look().buttons, t.at()[0]];
+    out.errors = t.errors;
+    return out;
+  },
+
   async words(name, who, outage) {
     const f = fixture(name);
     if (outage) f.now.outage = outage;
