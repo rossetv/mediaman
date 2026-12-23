@@ -426,10 +426,10 @@ def _cards(
     held: repo.Tv,
     raws: Any,
     strip_held: Held | None = None,
-    extra: Callable[[Mapping[str, Any]], dict[str, Any]] | None = None,
+    found_fields: Callable[[Mapping[str, Any]], dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """*raws* as cards, said as the strip says them: as read once by the caller, or read now.
-    *extra* gives each card what else its raw says of it."""
+    *found_fields* gives each card what else a found title says, from its raw."""
     if strip_held is None:
         strip_held = _strip_held(request)
     # Read once for all the cards, and only where one is of a title watched together.
@@ -438,8 +438,8 @@ def _cards(
     cards = []
     for raw in raws:
         if isinstance(raw, dict) and (card := _card(request, held, raw, strip_held, here, says)):
-            if extra is not None:
-                card |= extra(raw)
+            if found_fields is not None:
+                card |= found_fields(raw)
             cards.append(card)
     return cards
 
@@ -848,7 +848,8 @@ def _asked(request: Request, viewer: Viewer, answer: Response) -> Response:
     if groups:
         _built, said = _found(request, viewer.username, [r for g in groups.values() for r in g])
         found = {
-            name: _cards(request, viewer.tv, raws, extra=said) for name, raws in groups.items()
+            name: _cards(request, viewer.tv, raws, found_fields=said)
+            for name, raws in groups.items()
         }
     return _relay(request, viewer, answer, **found)
 
