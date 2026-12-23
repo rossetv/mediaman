@@ -952,8 +952,8 @@
       // What was to come paused does not.
       if (status !== 200) pauseNext = false;
       if (stop && status !== 200) stopSent = false;
-      // Lost in a restart, it is no play of mediaman's to stop: told of the Stop, it never starts it again.
-      if (stop && same && onOld && playRun !== boot && status >= 400 && status < 500) { forgetResume(); playing(null); }
+      // Of the run before a restart: once mediaman answers the Stop, no poll will end it, and it is not picked up again.
+      if (stop && same && onOld && playRun !== boot && (status === 200 || status >= 400 && status < 500)) { forgetResume(); playing(null); }
       // The countdown is held here whether or not mediaman heard of it.
       if (same && what !== 'hold' && status !== 200 && got.error !== 'stale') {
         askNote = status ? WHY[got.error] || WHY.refused : WHY.silent;

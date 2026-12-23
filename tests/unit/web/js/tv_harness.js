@@ -7196,14 +7196,14 @@ Object.assign(ADAPTING, {
   // mediaman restarts with 20 s of the film still held by the TV, and its first answers have no play. `how`:
   // 'later', the film is started again 5 s on; 'late', only once what is held has run out; 'never'; 'paused', it
   // stood paused, and is started again 5 s on; 'refused', mediaman says it is not to go on; 'other', another title is
-  // started from a phone; 'stop', the TV's own Stop; 'unpaired', the TV is no longer paired; 'stopped', mediaman did
+  // started from a phone; 'stop', the TV's own Stop; 'stopafter', the same once mediaman answered that the film goes on; 'unpaired', the TV is no longer paired; 'stopped', mediaman did
   // not restart: the film was stopped.
   async restartUnsure(how) {
     let boot = 'a';
     const t = tv({ kept: 'old' });
     const poll = () => ready({ play: t.now, boot, resume: t.now ? 'ticket-' + t.now.play_id : null });
     t.answers.poll = poll;
-    t.answers.ask = (call) => (call.body.what === 'stop' || how === 'refused' ? [409, { ok: false, error: 'not_playing' }] : [503, { ok: false }]);
+    t.answers.ask = (call) => (how === 'stopafter' ? { ok: true } : call.body.what === 'stop' || how === 'refused' ? [409, { ok: false, error: 'not_playing' }] : [503, { ok: false }]);
     t.now = film({ rating_key: '101' });
     t.run();
     await t.step(50);
@@ -7222,7 +7222,7 @@ Object.assign(ADAPTING, {
     const again = { later: 50, paused: 50, late: 300 }[how];
     for (let i = 0; i < 600 && took === null && ended === null; i += 1) {
       if (i === 30 && how === 'other') t.now = next = film({ play_id: 'p9', rating_key: '202', url: '/api/cast/t9/index.m3u8', start_s: 0 });
-      if (i === 30 && how === 'stop') t.win.MMTv && t.key(413);
+      if (i === 30 && (how === 'stop' || how === 'stopafter')) t.key(413);
       if (i === 30 && how === 'unpaired') t.answers.poll = GONE;
       if (i === again) t.now = next = film({ play_id: 'p2', rating_key: '101', url: '/api/cast/t2/index.m3u8', start_s: 105, paused: how === 'paused' });
       await t.step(100);

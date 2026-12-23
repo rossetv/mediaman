@@ -76,7 +76,7 @@ def test_a_paused_film_stays_paused_where_it_is_until_it_is_started_again() -> N
 
 @pytest.mark.parametrize(
     ("how", "within"),
-    [("refused", 2), ("stopped", 2), ("stop", 4), ("unpaired", 5)],
+    [("refused", 2), ("stopped", 2), ("stop", 4), ("stopafter", 4), ("unpaired", 5)],
 )
 def test_a_film_that_was_stopped_or_is_not_to_go_on_ends_at_once(how: str, within: int) -> None:
     out = _run(how, "restartUnsure")
