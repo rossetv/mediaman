@@ -1,11 +1,13 @@
-"""Admin JSON routes of the Quality & Files page: one read, one save, and a person's word
-that the disk of an empty library folder is connected.
+"""Admin JSON routes of the Quality & Files page: one read, one save, and a library
+folder chosen once more.
 
 Every route is absent (404) while the engine gate is off.
 """
 
 from __future__ import annotations
 
+import sqlite3
+from collections.abc import Sequence
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -73,18 +75,20 @@ class _Save(BaseModel):
     libraries: Annotated[list[_Library], Field(max_length=100)] = []
 
 
-def _page() -> JSONResponse:
+def _page(said: Sequence[str] = ()) -> JSONResponse:
     from mediaman.domain.engine import quality_files
     from mediaman.domain.engine.library import presence
 
     conn = get_db()
     page = quality_files.read(conn)
-    asks = set(presence.waiting(conn)) if engine_mode() == "on" else set()
+    on = engine_mode() == "on"
+    away = set(presence.disconnected(conn)) if on else set()
     for root in page["roots"]:
-        root["asks"] = root["path"] in asks
-        root["unmarked"] = root["asks"] and presence.is_unmarked(conn, root["path"])
-        root["warning"] = presence.warning(conn, root["path"]) if root["asks"] else ""
-    return respond_ok({"trial": engine_mode() == "shadow", **page})
+        # mediaman could not write there as it was chosen: the page's button tries once more.
+        root["asks"] = root["unmarked"] = on and presence.is_unmarked(conn, root["path"])
+        # There or not, it is not the library: its disk is away.
+        root["away"] = root["path"] in away and not root["asks"]
+    return respond_ok({"trial": engine_mode() == "shadow", "said": said, **page})
 
 
 @router.get("/quality-files")
@@ -115,24 +119,43 @@ def save_quality_files(
     libraries = [lib.model_dump(exclude_unset=True) for lib in body.libraries]
     # Plex is asked before the save's transaction, and only when a name is needed.
     names = library_names(request) if quality_files.needs_names(conn, profiles, libraries) else {}
+    before = _folders(conn)
     try:
-        added = quality_files.save(conn, profiles, libraries, names=names, now=now_iso())
+        quality_files.save(conn, profiles, libraries, names=names, now=now_iso())
     except quality_files.Refused as exc:
         return respond_err(exc.code, status=exc.status, message=exc.message, **exc.extra)
-    if added:
-        # Here, as setup's routes import the settings ones.
-        from mediaman.web.routes import setup_import
+    # Only where a folder is named: any other change says nothing of its disk.
+    named = {
+        lib["plex_library_id"]
+        for lib in libraries
+        if lib.get("new_folder") is not None or lib.get("root_folder_id") is not None
+    }
+    chosen = {lib: path for lib, path in _folders(conn).items() if lib in named}
+    if not chosen:
+        return _page()
+    # Here, as setup's routes import the settings ones.
+    from mediaman.web.routes import setup_import
 
-        setup_import.mark_roots(conn)
-    return _page()
+    # The library's own folder, named once more, is a person's word that it is right as it is.
+    setup_import.mark_roots(conn, [p for lib, p in chosen.items() if before.get(lib) == p])
+    return _page(setup_import.said_of_folders(conn, chosen.values()))
+
+
+def _folders(conn: sqlite3.Connection) -> dict[str, str]:
+    """Each library's folder, by the library's id."""
+    return dict(
+        conn.execute(
+            "SELECT l.plex_library_id, r.path FROM engine_library_settings l"
+            " JOIN engine_root_folders r ON r.id = l.root_folder_id"
+        ).fetchall()
+    )
 
 
 @router.post("/roots/{root_id}/connected")
 def say_connected(root_id: int, admin: str = Depends(get_current_admin)) -> JSONResponse:
-    """A person's yes to "This folder is empty. Is its disk connected?"."""
-    from mediaman.domain.engine import quality_files
-    from mediaman.domain.engine.importing.run import mark_root
+    """Take a library folder that is away as it is now: chosen once more."""
     from mediaman.domain.engine.library import presence, store
+    from mediaman.web.routes import setup_import
 
     refused = throttled(SETTINGS_WRITE_LIMITER, admin, "Too many settings changes.")
     if refused is not None:
@@ -143,19 +166,8 @@ def say_connected(root_id: int, admin: str = Depends(get_current_admin)) -> JSON
     path = next((r["path"] for r in store.list_root_folders(conn) if r["id"] == root_id), None)
     if path is None:
         return respond_err("not_found", status=404, message="This folder is gone.")
-    if path in presence.waiting(conn):
-        try:
-            marked = presence.say_connected(conn, path, mark_root)
-        except presence.SaidElsewhere:
-            message = presence.ELSEWHERE.format(folder=path)
-            return respond_err("said_elsewhere", status=409, message=message)
-        if marked is None:
-            message = f"{quality_files.SILENT_DISK} Try again in a moment."
-            return respond_err("disk_silent", status=409, message=message)
-        if not marked:
-            message = presence.SAID_UNMARKED.format(folder=path)
-            return respond_err("cannot_write", status=409, message=message)
-    elif path in presence.away(conn):  # gone, or silent, since the page asked
-        message = presence.why_away(conn, path)
-        return respond_err("not_found_on_disk", status=409, message=message)
+    if path in presence.away(conn):
+        setup_import.mark_roots(conn, [path])
+        if path in presence.away(conn):
+            return respond_err("cannot_use", status=409, message=presence.why_away(conn, path))
     return respond_ok()

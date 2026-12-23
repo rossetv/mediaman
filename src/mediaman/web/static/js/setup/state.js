@@ -12,7 +12,6 @@
  *     nzbget and indexer are null with downloading switched off.
  *   MM.setup.heading(parts, state, first) → [title, lead]; first: {phase, title} of the first title.
  *   MM.setup.next(parts, state) → the part to open next, or null.
- *   MM.setup.first(parts, state) → the part to open as the page opens: a question still open, else next.
  *   MM.setup.losses(parts, state, job) → what finishing now would really lose, a sentence each.
  */
 (function () {
@@ -45,8 +44,6 @@
     if (saved === 'no_libraries') return part(title, 'Choose its libraries', '', false);
     if (saved === 'no_folders') return part(title, 'Check its libraries', '', false);
     if (read && read.error === 'plex_unread') return part(title, 'Not answering at ' + host(s.plex.url), 'bad', true);
-    var ask = (s.asks || [])[0];
-    if (ask) return faulty(title, 'An empty folder waits for your yes', true, 'Is the disk of ' + ask.path + ' connected?');
     var on = ((read && read.libraries) || []).filter(function (l) { return l.on; });
     var lost = on.filter(function (l) { return !l.seen; })[0];
     /* Until the libraries are named, a blank line: an address would only be swapped for them. */
@@ -232,8 +229,6 @@
     })[0] || null;
   };
 
-  setup.first = function (parts, s) { return (s.asks || []).length ? 'plex' : setup.next(parts, s); };
-
   setup.losses = function (parts, s, job) {
     var lines = [], m = parts.missing;
     var downloads = [['nzbget', 'NZBGet'], ['indexer', 'an indexer']].filter(function (x) { return m.indexOf(x[0]) > -1; });
@@ -251,10 +246,6 @@
       lines.push('Bringing your library over from Sonarr and Radarr is only possible before you finish.');
     }
     if (job && job.job && job.job.state === 'ready') lines.push('What you looked at to bring over is dropped.');
-    var asks = (s.asks || []).map(function (a) { return a.path; });
-    if (asks.length) {
-      lines.push('Nothing is downloaded into ' + asks.join(' or ') + ' until you say the disk is connected. Settings keeps the question, under Quality & Files.');
-    }
     return lines;
   };
 })();

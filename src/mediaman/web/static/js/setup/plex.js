@@ -318,30 +318,6 @@
       (l.seen && !l.typed ? '' : '<div class="fs-lib__lost"' + (l.on ? '' : ' hidden') + '>' + folderField(l, !l.seen, l.typed || '') + '</div>') + '</div>';
   }
 
-  /* Asks of each empty folder in turn; only a yes marks it, and nothing goes into it without. */
-  function askEmpty(empty) {
-    return empty.reduce(function (before, at) {
-      return before.then(function () {
-        return window.UIFeedback.confirm({
-          title: 'This folder is empty. Is its disk connected?',
-          body: [at.path + ' gets no downloads without a yes.', at.warning, 'You can also say it later, in Settings, under Quality & Files.'].filter(Boolean).join(' '),
-          confirmLabel: 'Yes, it is', cancelLabel: 'No',
-        }).then(function (yes) {
-          if (!yes) return null;
-          return MM.api.post('/api/engine/roots/' + at.id + '/connected').then(null, function (err) {
-            window.UIFeedback.error(why(err, 'mediaman couldn’t use this folder.'));
-          });
-        });
-      });
-    }, Promise.resolve());
-  }
-
-  /* The question of a folder still empty, kept here until a yes. */
-  function asked(at) {
-    return '<div class="fs-ask">' + ui.msg('This folder is empty. Is its disk connected?', esc(at.path) + ' gets no downloads without a yes.' + (at.warning ? ' ' + esc(at.warning) : ''), 'warn') +
-      '<div class="fs-acts">' + button('Yes, it is', 'secondary', ' data-yes="' + at.id + '" data-first') + '</div></div>';
-  }
-
   function libs(body, d) {
     var other = button('Use another server', 'ghost', ' data-go="ask" data-dir="-1"');
     var again = button('Look again', 'primary', ' data-go="libs"');
@@ -414,12 +390,9 @@
       reauth(function () { return MM.api.post('/api/setup/libraries', chosen); }, KEEP).then(function (got) {
         folders = {};
         /* The page reads its state again as the part is done. */
-        function finish() {
-          if (live()) body.done((got.server || 'Plex') + ' is connected');
-          else reread(body.ctx);
-        }
-        if (got.empty && got.empty.length) askEmpty(got.empty).then(finish);
-        else finish();
+        if (live()) body.done((got.server || 'Plex') + ' is connected');
+        else reread(body.ctx);
+        (got.said || []).forEach(function (words) { window.UIFeedback.toast(words); });
       }, function (err) {
         if (!live()) return;
         undo();
@@ -441,23 +414,10 @@
     return {
       lead: '<span data-takes>' + esc(takes(list)) + '</span>',
       html: (d.got.other_server ? ui.msg('This is another Plex server', 'Saving forgets the old one’s ticks, folders and cleanup limits.', 'warn') : '') +
-        (body.ctx.state.asks || []).map(asked).join('') + '<div class="fs-list">' + list.map(libRow).join('') + '</div><p class="fs-bad" role="alert" data-bad>' + esc(d.said) + '</p>',
+        '<div class="fs-list">' + list.map(libRow).join('') + '</div><p class="fs-bad" role="alert" data-bad>' + esc(d.said) + '</p>',
       acts: button(body.ctx.state.plex.state === 'ok' ? 'Save' : 'Use these', 'primary') + other,
       wire: function (form) {
         var bad = form.querySelector('[data-bad]'), lead = form.querySelector('[data-takes]');
-        form.querySelectorAll('[data-yes]').forEach(function (yes) {
-          yes.addEventListener('click', function () {
-            var live = body.live(), undo = ui.busy(yes, 'Saving…');
-            MM.api.post('/api/engine/roots/' + yes.getAttribute('data-yes') + '/connected').then(function () {
-              window.UIFeedback.success('mediaman uses that folder now.');
-              return reread(body.ctx).then(function () { if (live()) move(body, 'libs', { got: d.got, was: list }); });
-            }, function (err) {
-              if (!live()) return;
-              undo();
-              bad.textContent = why(err, 'mediaman couldn’t use this folder.');
-            });
-          });
-        });
         form.addEventListener('input', function (e) {
           var name = e.target.getAttribute('name') || '';
           if (name.indexOf('at') === 0) folders[d.got.server + '/' + name.slice(2)] = e.target.value.trim();

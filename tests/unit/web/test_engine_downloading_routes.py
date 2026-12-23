@@ -1043,16 +1043,14 @@ def test_an_emptied_library_is_told_once_though_its_folder_is_still_there(
 
     (told,) = [p for p in _read(api)["problems"] if p.get("path") == str(films)]
 
-    assert (told["code"], told["asks"]["folder"]) == ("library_away", "films")
+    assert (told["code"], told["asks"]) == ("library_away", None)
     assert told["kinds"] == ["movie"]
     assert told["text"] == presence.why_away(conn, str(films))
 
 
-def test_an_empty_folder_waiting_for_a_yes_is_told_with_the_page_that_asks(
-    api, working, conn, folders
-):
-    presence.note_seen(conn, lambda _: True)
+def test_a_folder_that_takes_no_writing_is_told_with_its_librarys_page(api, working, conn, folders):
     shows = str(folders / "tv")
+    presence.choose(conn, lambda _: False, [shows])
     _grab(conn, working["client"], held=f"the root folder {shows} is not mounted")
     root = conn.execute("SELECT id FROM engine_root_folders WHERE path = ?", (shows,)).fetchone()
     conn.execute("UPDATE engine_series SET root_folder_id = ?", (root["id"],))
@@ -1064,10 +1062,10 @@ def test_an_empty_folder_waiting_for_a_yes_is_told_with_the_page_that_asks(
     [told] = [p for p in body["problems"] if p.get("path") == shows]
     assert (told["code"], told["asks"]) == (
         "library_away",
-        {"folder": "TV", "page": "settings/files/library-tv", "unwritable": False},
+        {"folder": "TV", "page": "settings/files/library-tv", "unwritable": True},
     )
     assert [h["reason"] for h in body["held"]] == [
-        "The TV folder is empty. Say whether its disk is connected."
+        "mediaman can’t write to the TV folder. Check its permissions."
     ]
 
 

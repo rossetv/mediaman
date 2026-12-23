@@ -179,41 +179,19 @@ const scenarios = {
     return { lead, changed, off: cartoons.getAttribute('aria-checked'), refused, sent: t.sent('POST', '/api/setup/libraries'), done: t.done };
   },
 
-  // A folder still waiting when the row is opened again.
-  async waitingFolder() {
-    let asks = [{ id: 5, path: '/media/films', warning: 'Plex still lists 3 titles in this folder.' }];
-    const t = await open('plex', {
-      answers: {
-        'GET /api/setup/state': () => copy({ ...fixtures.state.plex_connected, asks }),
-        'GET /api/setup/libraries?counts=1': libraries('found'),
-        'POST /api/engine/roots/5/connected': () => { asks = []; return { ok: true }; },
-      },
-    });
-    t.page.win.UIFeedback = { success() {}, error() {} };
-    const before = t.words();
-    await t.press('[data-yes]');
-    return { before, yes: t.sent('POST', '/api/engine/roots/5/connected').length, still: !!t.q('[data-yes]') };
-  },
-
-  // Each empty folder is asked about; the first is said yes to, the second no.
-  async emptyFolders() {
-    const saved = { ...libraries('saved_reading'), empty: [{ id: 5, path: '/media/films', warning: 'Plex still lists 3 titles in this folder.' }, { id: 6, path: '/media/telly', warning: '' }] };
+  // What there is to know of the folders chosen is said as they are saved, and nothing is asked.
+  async saidOfFolders() {
     const t = await open('plex', {
       state: 'plex_no_folders',
       answers: {
         'GET /api/setup/libraries?counts=1': libraries('found'),
-        'POST /api/setup/libraries': saved,
-        'POST /api/engine/roots/5/connected': { ok: true },
+        'POST /api/setup/libraries': { ...libraries('saved_reading'), said: ['/media/films is empty now.'] },
       },
     });
-    const asked = [];
-    t.page.win.UIFeedback = {
-      confirm(o) { asked.push([o.title, o.body.split(' ')[0], o.body.includes('Plex still lists')]); return Promise.resolve(asked.length === 1); },
-      error() {},
-    };
+    const told = [];
+    t.page.win.UIFeedback = { toast: (words) => told.push(words) };
     await t.submit();
-    const yes = t.page.calls.filter((c) => c[1].startsWith('/api/engine/roots/')).map((c) => c[1]);
-    return { asked, yes, done: t.done.length };
+    return { told, done: t.done.length };
   },
 
   async overlap() {

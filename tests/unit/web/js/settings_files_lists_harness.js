@@ -165,14 +165,13 @@ const scenarios = {
     return { groups: p.text('h3'), nav: p.nav() };
   },
 
-  /* What is said of a library whose empty folder waits for a yes, and in the list of sections. */
-  async emptyFolder() {
-    const root = { id: 4, kind: 'movie', path: '/media/films', exists: true, asks: true, deletable: 'no', free_bytes: null, libraries: ['1'] };
-    const libraries = [{ plex_library_id: '1', kind: 'movie', profile_id: 7, root_folder_id: 4 }, { plex_library_id: '3', kind: 'anime', profile_id: 7, root_folder_id: 5 }];
-    const p = await page('settings/files', { libraries, roots: [root, { ...root, id: 5, kind: 'tv', path: '/media/anime', libraries: ['3'] }] });
-    const out = { row: p.F.libs.trouble('1'), anime: p.F.libs.trouble('3'), nav: p.nav() };
-    p.F.data.roots[0].unmarked = true;
-    out.unmarked = p.F.libs.trouble('1');
+  /* What is said of a library whose folder takes no writing, or whose disk is away. */
+  async folderShut() {
+    const root = { id: 4, kind: 'movie', path: '/media/films', exists: true, asks: true, unmarked: true, deletable: 'no', free_bytes: null, libraries: ['1'] };
+    const p = await page('settings/files', { libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 7, root_folder_id: 4 }], roots: [root] });
+    const out = { shut: p.F.libs.trouble('1'), nav: p.nav() };
+    Object.assign(p.F.data.roots[0], { asks: false, unmarked: false, away: true });
+    out.away = p.F.libs.trouble('1');
     return out;
   },
 

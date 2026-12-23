@@ -388,12 +388,11 @@ const scenarios = {
     return out;
   },
 
-  async emptyFolder() {
-    const away = problem('library_away', { kinds: ['movie'], path: '/media/films', id: null, asks: { folder: 'films', page: 'settings/files/library-1' },
-      text: 'The library folder /media/films is empty.' });
+  async shutFolder() {
+    const away = problem('library_away', { kinds: ['movie'], path: '/media/films', id: null, asks: { folder: 'films', page: 'settings/files/library-1', unwritable: true },
+      text: 'The folder takes no writing.' });
     const p = await page(body([away], { libraries: [{ kind: 'movie', folder: '/media/films', more: 0, state: 'library_away' }] }));
-    const locked = await page(body([Object.assign({}, away, { asks: { ...away.asks, unwritable: true } })]));
-    return { locked: locked.card().textContent, card: p.card().textContent, file: Array.from(p.all('[data-group="file"] .yo-row__sub')).map((n) => n.textContent),
+    return { card: p.card().textContent, file: Array.from(p.all('[data-group="file"] .yo-row__sub')).map((n) => n.textContent),
       to: Array.from(p.card().querySelectorAll('[data-you-go]')).map((n) => n.getAttribute('data-you-go')) };
   },
 

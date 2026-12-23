@@ -27,7 +27,7 @@ NZBGet sees another path? Give both under Settings → Quality & Files → Finis
 
 ![The Downloads panel: Marrow at 40 percent, Tallow Hill at 72 percent, and Windward up next.](images/downloads.webp)
 
-"This folder is empty. Is its disk connected?" means nothing downloads there until you say yes. Check first: an unplugged disk leaves an empty folder behind.
+"Isn’t connected" means a library folder is empty or gone where it held titles before. Its disk is taken to be away: nothing downloads there, nothing counts as deleted, and it goes on by itself once the disk is back. If you emptied it yourself, choose the folder again in Settings, Quality & Files.
 
 A download that says it waits for space is explained in [Storage](storage.md#make-room-by-hand).
 

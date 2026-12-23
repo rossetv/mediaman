@@ -25,6 +25,7 @@ import logging
 import secrets
 import threading
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
@@ -540,15 +541,25 @@ def _left_late(job: _Job) -> bool:
     return bool(job.summary and job.summary.get("late_total"))
 
 
-def mark_roots(conn: sqlite3.Connection) -> None:
-    """Take the engine's look at the library folders at once, after one is added: those that
-    hold something are marked, and an empty one is noted to wait for a person's yes."""
+def mark_roots(conn: sqlite3.Connection, again: Iterable[str] = ()) -> None:
+    """Take the library folders just chosen as right, empty or not, and the engine's look at all
+    of them at once; *again* are those chosen though they were a library's already."""
     if engine_mode() != "on":
         return
     from mediaman.domain.engine.importing.run import mark_root
     from mediaman.domain.engine.library import presence
 
+    presence.choose(conn, mark_root, again)
     presence.note_seen(conn, mark_root)
+
+
+def said_of_folders(conn: sqlite3.Connection, folders: Iterable[str]) -> list[str]:
+    """What there is to tell a person of the library *folders* they have just chosen."""
+    if engine_mode() != "on":
+        return []
+    from mediaman.domain.engine.library import presence
+
+    return presence.said_of_choice(conn, folders)
 
 
 def _start(work: Any, *args: Any) -> None:

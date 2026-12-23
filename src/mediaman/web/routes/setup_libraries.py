@@ -144,10 +144,10 @@ def save_libraries(
     saving forgets; the next does it.
 
     Until setup ends, Plex is then read so that titles it holds are known; ``scan`` is that
-    job's id for the page to poll, or null where none was started. ``empty`` is each library
-    folder that is empty, for the page to ask whether its disk is connected.
+    job's id for the page to poll, or null where none was started. ``said`` is what there is to
+    know of the folders chosen, in sentences.
     """
-    from mediaman.domain.setup import adopt_run, state
+    from mediaman.domain.setup import adopt_run
 
     conn = get_db()
     if not has_recent_reauth(conn, session_token, admin):
@@ -192,6 +192,13 @@ def save_libraries(
     # Where Plex has each library, so that what it lists is known in the folders just chosen.
     adopt_run.remember_locations(conn, sections)
     setup_import.mark_roots(conn)
+    folders = [
+        path
+        for (path,) in conn.execute(
+            "SELECT r.path FROM engine_library_settings l"
+            " JOIN engine_root_folders r ON r.id = l.root_folder_id ORDER BY l.plex_library_id"
+        )
+    ]
     scan = None
     if first and adopt_run.needs_scan(conn):
         scan, _ = setup_import.start_scan(request.app, admin, session_token)
@@ -200,13 +207,6 @@ def save_libraries(
             "server": server,
             "libraries": adopt_run.library_choices(conn, sections),
             "scan": scan,
-            "empty": state.asks(
-                conn,
-                [
-                    (s.get("folders", []), s.get("count", 0))
-                    for s in sections
-                    if s["type"] in _SUITS
-                ],
-            ),
+            "said": setup_import.said_of_folders(conn, folders),
         }
     )

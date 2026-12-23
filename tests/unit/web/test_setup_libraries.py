@@ -16,7 +16,7 @@ from mediaman.domain.auth.password_hash import create_user
 from mediaman.domain.auth.reauth import grant_recent_reauth
 from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.engine import config_store, quality_files
-from mediaman.domain.engine.library import on_disk, store
+from mediaman.domain.engine.library import on_disk, presence, store
 from mediaman.domain.setup import adopt_run
 from mediaman.platform.storage import disk_reads
 from mediaman.web.cookies import HOST_SESSION_COOKIE
@@ -450,29 +450,15 @@ def test_a_plex_that_never_answers_holds_the_page_for_one_deadline(client, conn,
     assert took < 3
 
 
-def test_saving_names_the_empty_folders_to_ask_about_and_leaves_them_unmarked(
+def test_empty_folders_saved_are_used_at_once_and_told_of_in_one_line(
     client, conn, scans, folders, monkeypatch
 ):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    (Path(folders["films"]) / "A Film").mkdir()
 
     answer = _save(client, ("1", "movie", folders["films"]), ("2", "tv", folders["telly"]))
 
-    telly = next(r for r in store.list_root_folders(conn) if r["path"] == folders["telly"])
-    [asked] = answer.json()["empty"]
-    assert (asked["id"], asked["path"]) == (telly["id"], folders["telly"])
-    # Plex names it /data/telly: the same folder, as chosen here.
-    assert asked["warning"].startswith("Plex still lists 12 titles in this folder")
+    [line] = answer.json()["said"]
+    assert folders["films"] in line and folders["telly"] in line
     assert (Path(folders["films"]) / ".mediaman-root").is_file()
-    assert not (Path(folders["telly"]) / ".mediaman-root").exists()
-
-
-def test_the_question_says_what_plex_lists_in_the_folder_before_it_is_read(
-    client, scans, folders, monkeypatch
-):
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    _serves(monkeypatch, _Plex(folders | {"plex_telly": folders["telly"]}))
-
-    answer = _save(client, ("2", "tv", folders["telly"]))
-
-    assert answer.json()["empty"][0]["warning"].startswith("Plex still lists 12 titles in this")
+    assert (Path(folders["telly"]) / ".mediaman-root").is_file()
+    assert presence.away(conn) == []
