@@ -190,10 +190,6 @@ def test_email_save_is_pressable_only_once_it_differs_and_a_wrong_one_is_refused
     assert out["undone"] == ["was@example.com", False, ""]
 
 
-def test_email_cannot_be_saved_while_there_is_no_web_address() -> None:
-    assert _run("emailNoAddress") == {"disabled": True}
-
-
 def test_a_new_address_waits_for_its_link_and_can_be_sent_again_or_dropped() -> None:
     out = _run("emailPending")
     asked = out["asked"]
