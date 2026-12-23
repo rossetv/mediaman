@@ -52,10 +52,13 @@ from mediaman.web.routes.watch.catalog_api import (
 )
 from mediaman.web.routes.watch.pages import (
     _primary_episode,
+    held_show_tmdb_id,
     open_plex,
     play_href,
     progress_fields,
+    removed_seasons,
     resumable,
+    without_seasons,
 )
 from mediaman.web.routes.watch.title_seasons import seasons_shown
 
@@ -274,6 +277,11 @@ def _show_from_plex(
             out["year_end"] = show.year_last
         if out["play"] is not None:
             return
+        gone: set[int] = set()
+        if listed := lib.find_show(conn, libraries, key):
+            tmdb_id = held_show_tmdb_id(conn, listed)
+            gone = removed_seasons(conn, key, tmdb_id, listed.tvdb_id, listed.title)
+        show = without_seasons(show, gone)
         episodes: dict[str, list[PlexEpisode]] = {}
         if show.seasons and show.last_episodes is not None:
             episodes[show.seasons[-1].rating_key] = show.last_episodes
@@ -288,7 +296,9 @@ def _show_from_plex(
         progress = seen_titles.with_covered(
             conn, username, libraries, key, show_progress(conn, username, key)
         )
-        primary, _season = _primary_episode(plex, show, progress, episodes_of, origin, counted)
+        primary, _season = _primary_episode(
+            plex, show, progress, episodes_of, origin, counted, gone=gone
+        )
     except PlexError:
         return
     out["play"] = {**primary, "progress_pct": None, "minutes_left": None} if primary else None

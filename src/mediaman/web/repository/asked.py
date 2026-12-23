@@ -15,6 +15,7 @@ from datetime import datetime, timedelta
 from typing import Literal
 
 from mediaman.domain.library import catalog
+from mediaman.shared.evicted import not_evicted
 from mediaman.shared.time import now_utc, parse_iso_utc
 from mediaman.web.repository import watch_library as lib
 
@@ -677,6 +678,7 @@ def listed_episodes(
         " FROM media_items mi, json_each(mi.episode_keys) e"
         " WHERE mi.show_rating_key IN (SELECT value FROM json_each(?))"
         " AND mi.season_number IS NOT NULL AND number IS NOT NULL AND key IS NOT NULL"
+        f" AND {not_evicted('mi')}"
         " ORDER BY season, number",
         (json.dumps(list(show_keys)),),
     )

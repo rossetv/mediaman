@@ -116,7 +116,9 @@ from mediaman.web.routes.watch.pages import (
     plex_error_code,
     poster_url,
     progress_fields,
+    removed_seasons,
     resumable,
+    without_seasons,
 )
 from mediaman.web.routes.watch.title_seasons import (
     fill_seasons_request,
@@ -963,6 +965,7 @@ def _read_show(
     origin: str,
     counted: lib.ShowSeen | None,
     kept: Mapping[tuple[int, int], KeptProgress],
+    gone: Collection[int],
 ) -> tuple[
     PlexShow,
     dict[str, str] | None,
@@ -991,6 +994,7 @@ def _read_show(
     show = plex.get_show(show_key, answered=answered, last=False)
     if not is_in_libraries(show, libraries):
         raise _OutsideLibraries(show_key)
+    show = without_seasons(show, gone)
     whole = beside(partial(plex.with_last_season, show))
     last_key = show.seasons[-1].rating_key if show.seasons else None
     episodes_cache: dict[str, list[PlexEpisode]] = {}
@@ -1008,7 +1012,7 @@ def _read_show(
         if any(n == s.index for n, _ in kept):
             _with_kept(progress, kept, episodes_of(s.rating_key), s.index, show_key)
     primary, primary_season = _primary_episode(
-        plex, show, progress, episodes_of, origin, counted, item_of=item_of
+        plex, show, progress, episodes_of, origin, counted, item_of=item_of, gone=gone
     )
     selected = next((s for s in show.every_season if s.index == primary_season), None)
     if selected is None and show.seasons:
@@ -1047,13 +1051,15 @@ def _show_title(
     progress = seen_titles.with_covered(
         conn, username, libraries, listed.key, show_progress(conn, username, listed.key)
     )
-    kept = kept_show_places(conn, username, listed.tvdb_id, held_show_tmdb_id(conn, listed))
+    held_id = held_show_tmdb_id(conn, listed)
+    kept = kept_show_places(conn, username, listed.tvdb_id, held_id)
+    gone = removed_seasons(conn, listed.key, held_id, listed.tvdb_id, listed.title)
     reading: Future[Any] | None = None
     show: PlexShow | None = None
     try:
         plex = open_plex(request, conn)
         reading = _SHOW_READS.submit(
-            _read_show, plex, listed.key, libraries, progress, origin, counted, kept
+            _read_show, plex, listed.key, libraries, progress, origin, counted, kept, gone
         )
     except PlexError as exc:
         out["plex_error"] = _plex_error(exc)
@@ -1747,8 +1753,12 @@ def api_watch_title_season(
     if listed is None:
         return not_found()
     generation, lately = built_generation(), _read_lately(key)
+    held_id = held_show_tmdb_id(conn, listed)
+    removed = number in removed_seasons(conn, key, held_id, listed.tvdb_id, listed.title)
     try:
-        if lately is not None and lately[0] is not None and lately[0].index == number:
+        if removed:
+            season, episodes, lately = None, list[PlexEpisode](), None
+        elif lately is not None and lately[0] is not None and lately[0].index == number:
             season, episodes = lately
         else:
             lately = None

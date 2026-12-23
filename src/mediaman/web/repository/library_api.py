@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from mediaman.domain.downloads.notifications import record_download_notification
+from mediaman.domain.engine.importing.plex_scan import plan_removed
 from mediaman.domain.library import catalog as watch_catalog
 from mediaman.domain.library.scanner.repository import (
     audit_lost_removals,
@@ -372,6 +373,12 @@ def finalise_delete_in_tx(
             tvdb_id=snapshot.tvdb_id,
             season_number=snapshot.season_number,
             title=snapshot.title,
+        )
+        plan_removed(
+            conn,
+            snapshot.media_type,
+            snapshot.file_path,
+            [f.get("path") for f in snapshot.tracked_files or ()],
         )
         audit_lost_removals(conn, "media_item_id = ?", (media_id,), booked=True)
         conn.execute("DELETE FROM scheduled_actions WHERE media_item_id = ?", (media_id,))
