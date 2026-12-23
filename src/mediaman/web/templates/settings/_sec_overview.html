@@ -92,7 +92,7 @@
          figures and the two lines below hold their room unseen, with words of about their length. #}
       <div class="support ov-key" id="ov-storage-key"{% if bare %} hidden{% endif %}>
         <span><i class="ov-sw"></i>Stays <b id="ov-key-stays">000 GB</b></span>
-        <span><i class="ov-sw ov-sw--hatch"></i><span id="ov-key-reclaimable-word">Reclaimable</span> <b id="ov-key-reclaimable">0.00 TB</b></span>
+        <span><i class="ov-sw ov-sw--hatch"></i><span id="ov-key-reclaimable-word">{% if eviction_mode != 'on' and storage_shape != 'whole' %}Would be reclaimable{% else %}Reclaimable{% endif %}</span> <b id="ov-key-reclaimable">0.00 TB</b></span>
         <span><i class="ov-sw ov-sw--free"></i>Free <b id="ov-key-free">000 GB</b></span>
       </div>
       <div class="support" id="ov-storage-sum">{% if storage_shape not in ('bare', 'whole') %}{% if eviction_mode == 'on' %}Available: 0.00 TB reclaimable and 000 GB free, less the 000 GB the disks keep free.{% else %}Available: only what is free, with eviction off.{% endif %}{% endif %}</div>

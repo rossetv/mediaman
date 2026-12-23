@@ -487,6 +487,26 @@ const scenarios = {
     return { one, all };
   },
 
+  /* A press for a lost file refused, as it was stopped since: the page reads itself again. */
+  async lostRefused() {
+    const t = setUp('ttl_mixed');
+    const gone = (n) => ({ ...miss(n, 'lost'), again: true });
+    await t.open(3, answer([held(1)], [gone(2), gone(3)]));
+    const row = () => t.row(3).querySelector('[data-episode="2"]');
+    const button = row().querySelector('.tl-get');
+    button.focus();
+    t.click(button);
+    t.calls.post[0].reject({ status: 409, message: 'It isn’t looked for any more.' });
+    await t.settle();
+    const refreshed = t.calls.refreshed;
+    // What the page and the season then read.
+    t.season(3).stopped = 1;
+    t.draw();
+    t.calls.get[t.calls.get.length - 1].resolve(answer([held(1)], [miss(2, 'stopped', false), gone(3)]));
+    await t.settle();
+    return { refreshed, said: t.said(3), button: !!row().querySelector('.tl-get'), focused: t.document.activeElement === row() };
+  },
+
   /* Of episodes switched off, one that is here still says why it does not play. */
   async heldOff() {
     const t = setUp('ttl_mixed', { admin: true, facts: FACTS });

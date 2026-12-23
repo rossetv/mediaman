@@ -313,7 +313,12 @@
     });
     // A press that opens the title or another layer closes the preview under it.
     peek.node.addEventListener('click', function (e) {
-      if (e.target.closest('a[href], .rec-spot__get')) setTimeout(hide);
+      if (!e.target.closest('a[href], .rec-spot__get')) return;
+      setTimeout(function () {
+        // Closed, it would drop the focus to the page: the card it is of takes it, and stays shut.
+        if (peek.node.contains(document.activeElement)) back();
+        hide();
+      });
     });
     function scrolled() {
       if (!peek.for) return;

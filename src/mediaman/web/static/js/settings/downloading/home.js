@@ -36,6 +36,7 @@
   var allIndexers = false;
   var allHeld = false;
   var typed = null; // {key, value}: typed into the early card's field, until that field is drawn again
+  var heldWidth = 0; // the window's width as the card's height was held
 
   /* ── Small parts ── */
 
@@ -291,6 +292,13 @@
     return acts && acts.length ? '<div class="dlg-acts">' + acts.map(function (act) { return actHtml(act, held); }).join('') + '</div>' : '';
   }
 
+  /* The height held so that nothing moves as the answer comes is let go where nothing under the
+     card is being read: the view come to again, another card in its place, another width. */
+  function release() {
+    var now = view && part('now');
+    if (now) now.style.minHeight = '';
+  }
+
   /* What the early card's field takes back when it is drawn again as *key*. */
   function typedFor(key) { return typed && typed.key === key ? typed.value : ''; }
 
@@ -301,6 +309,7 @@
     var had = now.contains(document.activeElement);
     var fresh = before !== card.key;
     if (fresh) {
+      if (before) release();
       now.setAttribute('data-key', card.key);
       now.innerHTML = cardHtml(!!before, routeHtml(), '', '', '', '');
       if (card.fix) {
@@ -425,10 +434,9 @@
     return block(v, '<div class="dlg-now" data-now></div><div data-groups></div><p class="sr-only" role="status" data-say></p>');
   }
 
-  /* The card that is to follow, drawn from what is known, so that nothing under it moves as the
-     answer comes. What stands in the way is told as it is. Where nothing does, the ready card
-     is laid out unseen under "Checking…": NZBGet has yet to answer for it. */
-  function knownCard(known) {
+  /* A card as the read that did not ask NZBGet has it, its buttons held. Where nothing stands in
+     the way, the ready card is laid out unseen under "Checking…". */
+  function earlyCard(known, fixId) {
     var client = known.nzbget && known.nzbget.enabled ? known.nzbget : null;
     // As it will read once NZBGet has answered.
     var card = cardOf(client ? Object.assign({}, known, {
@@ -436,6 +444,7 @@
     }) : known);
     var head = card.key !== 'ready' ? card.head : headHtml(null, 'Checking…', []) +
       '<div class="dlg-hold"><p aria-hidden="true">' + esc(card.text) + '</p>' + (client ? '<p>Asking NZBGet.</p>' : '') + '</div>';
+    if (card.fix && fixId) card.fix.id = fixId;
     var form = card.fix && D.fix(card.fix);
     if (form) {
       form.setAttribute('data-key', card.key);
@@ -447,6 +456,23 @@
     }
     return cardHtml(false, routeHtml('wait'), head, form ? form.outerHTML : '',
       actsHtml(card.acts, true), card.rows || '');
+  }
+
+  /* The card that is to follow, drawn from what is known, so that nothing under it moves as the
+     answer comes. What NZBGet was last heard to fail at may have passed: none of it is shown
+     until it answers. */
+  function knownCard(known) {
+    var client = known.nzbget && known.nzbget.enabled;
+    var all = problems(known);
+    var sure = client ? all.filter(function (p) { return !(p.about === 'nzbget' && p.level === 'stop'); }) : all;
+    if (sure.length === all.length) return earlyCard(known);
+    var stands = sure.some(function (p) { return p.level !== 'wait'; });
+    var shown = earlyCard(Object.assign({}, known, {
+      problems: sure, state: stands || known.state === 'trial' ? known.state : 'ready'
+    }));
+    // The card the old fault makes lies unseen in the same place, so that either answer has its room.
+    return '<div class="dlg-stack"><div>' + shown + '</div><div class="dlg-stack__room" aria-hidden="true" inert>' +
+      earlyCard(known, 'dlg-fix-room') + '</div></div>';
   }
 
   /* Until the first read: the card alone, or, once what is set up is known, the card over the
@@ -729,6 +755,11 @@
         if (el && el.getAttribute('aria-disabled') !== 'true') press(el);
       });
       paint(!!on);
+      // A card drawn from what was known is never made shorter by the answer: nothing under it moves.
+      if (waited && D.known) {
+        part('now').style.minHeight = held + 'px';
+        heldWidth = window.innerWidth;
+      }
       if (held) grow(part('now'), held);
       if (on && part('now').getAttribute('data-key') === early.getAttribute('data-key')) {
         var again = part('now').querySelector('.dlg-fix .' + on.getAttribute('class').split(' ')[0]);
@@ -760,9 +791,14 @@
     if (d.group !== 'settings') return;
     // Seen to on another page, a refusal here would be out of date.
     if (d.view !== BASE) change.refused = null;
+    else release();
     D.run.show(d.view === BASE, d.view !== BASE && d.view.indexOf(BASE + '/') !== 0);
   });
   document.addEventListener('mm:you-hidden', function (e) {
     if (e.detail && e.detail.group === 'settings') D.run.show(false, true);
+  });
+  // A phone's address bar changes the height alone, as the page under the thumb is scrolled.
+  window.addEventListener('resize', function () {
+    if (window.innerWidth !== heldWidth) release();
   });
 })();

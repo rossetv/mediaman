@@ -25,6 +25,7 @@ const unconnected = problem('no_nzbget', 'setup', 'nzbget');
 const flaky = problem('indexer_down', 'wait', 'indexer', { at: 'find', id: 2, name: 'Indexer 2' });
 
 const dark = problem('indexers_off', 'stop', 'indexer', { at: 'find' });
+const renames = problem('nzbget_renames', 'warn', 'nzbget');
 
 const VERDICTS = {
   ready: read('ready', [flaky], { indexers: [indexer(1, 'ok'), indexer(2, 'indexer_down')] }),
@@ -72,6 +73,8 @@ function page(answer, answered) {
     ctx,
     dot: (tone) => { doc.querySelector('.conn-dot').className = 'conn-dot ' + tone; },
     reopen: () => row.removeAttribute('data-placed'),
+    // Whether the line still takes its room, and whether it is seen.
+    kept: () => [row.hidden, row.style.visibility || ''],
     card: (p, data) => ctx.MM.settings.downloadingWords.problem(p, data).lead[0],
     open: async (view) => { doc.dispatchEvent({ type: 'mm:you-shown', detail: { group: 'settings', view } }); await settle(); },
     entry: () => {
@@ -192,6 +195,24 @@ const scenarios = {
     p.dot('warn lost');
     p.ctx.MM.settings.downloadingSummary.paint();
     return { asking, lost: p.line() };
+  },
+
+  // What NZBGet was last heard to fail at, and a warning of it that has passed since.
+  async remembered() {
+    const p = page(() => null, 'checking');
+    const D = p.ctx.MM.settings.downloading;
+    D.known = read('stop', [down], { nzbget: client('nzbget_down'), checking: true });
+    p.ctx.MM.settings.downloadingSummary.paint();
+    const stale = { entry: p.entry(), line: p.line() };
+    const q = page(() => null, 'checking');
+    const E = q.ctx.MM.settings.downloading;
+    E.known = read('care', [renames], { checking: true });
+    q.ctx.MM.settings.downloadingSummary.paint();
+    const warned = q.line();
+    q.dot('ok');
+    E.data = read('ready', []);
+    q.ctx.MM.settings.downloadingSummary.paint();
+    return { stale, warned, kept: q.kept() };
   },
 
   async unread() {
