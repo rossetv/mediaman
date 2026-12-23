@@ -180,28 +180,43 @@
   function send() {
     if (sending || !pending) return;
     var out = pending;
+    var from = view;
+    var steps = from && from.history.slice();
     sending = true;
     D.act(function () { return MM.api.put(URL_ORDER, { levels: out }); }, { title: 'Save the order?', descText: WHY }).then(function () {
       sending = false;
       stored(out);
+      // The steps Undo goes back to should a later save fail.
+      if (from) from.kept = steps;
       if (pending === out) pending = null;
       else if (!timer) send();
       repaint();
-    }, function (err) {
+    }, function (err) { failed(err, out, from, steps); });
+  }
+
+  function unqueue() {
+    pending = null;
+    clearTimeout(timer);
+    timer = null;
+  }
+
+  /* Not known to be saved: what is stored is read before anything is said of it. */
+  function failed(err, out, from, steps) {
+    var stale = err && err.status === 409;
+    var refused = err && (err.error === 'reauth_cancelled' || (err.status && err.status < 500));
+    unqueue();
+    D.reload().then(function () {
       sending = false;
-      pending = null;
-      clearTimeout(timer);
-      timer = null;
-      var stale = err && err.status === 409;
-      window.UIFeedback.error(stale ? 'Your indexers have changed, so the list was read again. The order was not saved.'
-        : 'Could not save. The order is as it was.');
-      if (view) {
-        // Back to the newest step that is what is saved: nothing after it took place.
-        var saved = levelsOf(D.data.indexers);
-        var at = view.history.map(function (h) { return same(h.levels, saved); }).lastIndexOf(true);
-        view.history = stale || at < 0 ? [] : view.history.slice(0, at);
+      // Where what is stored is what was sent, only the answer was lost.
+      if (!stale && same(levelsOf(D.data.indexers), out)) {
+        if (from) from.kept = steps;
+        if (!timer) send();
+      } else {
+        unqueue();
+        window.UIFeedback.error(stale ? 'Your indexers have changed, so the list was read again. The order was not saved.'
+          : refused ? D.why(err) : 'Could not save. The order is as it was.');
+        if (view) view.history = stale ? [] : view.kept.slice();
       }
-      if (stale) D.reload();
       repaint();
     });
   }
@@ -652,6 +667,7 @@
       view = v;
       v.open = null;
       v.history = [];
+      v.kept = [];
       v.keys = {};
       v.made = 0;
       v.drag = null;

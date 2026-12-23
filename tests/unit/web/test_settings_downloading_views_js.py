@@ -379,7 +379,32 @@ def test_a_save_that_fails_puts_the_order_back_and_a_changed_list_is_read_again(
     assert failed["undo"] is False
     assert changed["after"] == [["Harbor"], ["Beacon"]]
     assert "read again" in changed["toasts"][0]
-    assert changed["reads"] > failed["reads"]
+    assert failed["reads"] > 1 and changed["reads"] > 1
+
+
+def test_a_save_whose_answer_was_lost_shows_what_is_stored_and_says_nothing(seen) -> None:
+    lost = seen["orderUnsure"]["lost"]
+    assert lost == {"places": [["Copper"], ["Harbor"], ["Beacon"]], "toasts": [], "undo": True}
+
+
+def test_an_undo_that_fails_keeps_every_step_to_try_again(seen) -> None:
+    failed, undone = seen["orderUnsure"]["undoFailed"], seen["orderUnsure"]["undone"]
+    assert failed["places"] == [["Beacon"], ["Copper"], ["Harbor"]]
+    assert failed["undo"] is True
+    assert undone["places"] == [["Harbor"], ["Beacon"], ["Copper"]]
+    assert undone["undo"] is False
+
+
+def test_a_save_refused_for_too_many_changes_says_to_wait(seen) -> None:
+    assert "Wait a minute" in seen["orderUnsure"]["busy"]["toasts"][0]
+
+
+def test_the_keyboard_stays_in_the_page_when_the_button_pressed_goes(seen) -> None:
+    assert seen["orderFocus"] == {"all": "undo", "undone": "row:1"}
+
+
+def test_where_all_take_turns_the_line_says_who_hands_it_over(seen) -> None:
+    assert "most of its day left" in seen["orderPlaces"]["level"]["line"]
 
 
 def test_leaving_sends_what_waits_and_a_read_under_a_held_row_waits(seen) -> None:
@@ -388,13 +413,3 @@ def test_leaving_sends_what_waits_and_a_read_under_a_held_row_waits(seen) -> Non
     assert got["held"] == {"same": True, "places": [["Harbor"], ["Beacon"], ["Copper"]]}
     assert got["after"] == [["Harbor Two"], ["Beacon"], ["Copper"]]
     assert got["writes"] == 0
-
-
-
-def test_the_keyboard_stays_in_the_page_when_the_button_pressed_goes(seen) -> None:
-    assert seen["orderFocus"] == {"all": "undo", "undone": "row:1"}
-
-
-
-def test_where_all_take_turns_the_line_says_who_hands_it_over(seen) -> None:
-    assert "most of its day left" in seen["orderPlaces"]["level"]["line"]

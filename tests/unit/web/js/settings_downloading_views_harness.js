@@ -243,13 +243,47 @@ const scenarios = {
       const o = await ordering([10, 25, 40], () => ({ status, error: status === 409 ? 'indexers_changed' : 'x' }));
       await o.step(3, 'first');
       const before = o.places();
-      o.set(o.rows().slice(0, 2));
+      if (status === 409) o.set(o.rows().slice(0, 2));
       await o.p.tick();
       out[status] = {
         before, after: o.places(), toasts: o.p.seen.toasts, undo: !o.p.$('[data-act="undo"]').hidden,
         reads: o.p.seen.requests.filter((r) => r[1] === '/api/engine/downloading').length,
       };
     }
+    return out;
+  },
+
+  // The save took place and its answer was lost; an Undo fails; the server asks to wait.
+  async orderUnsure() {
+    const out = {};
+    let fail;
+    const o = await ordering([10, 25, 40], (levels) => {
+      if (fail === 'lost') o.set(o.rows().map((r) => Object.assign({}, r, { priority: levels.findIndex((l) => l.includes(r.id)) + 1 })));
+      return fail && { status: fail === 'busy' ? 429 : 500 };
+    });
+    const undo = () => !o.p.$('[data-act="undo"]').hidden;
+    const after = () => ({ places: o.places(), toasts: o.p.seen.toasts.splice(0), undo: undo() });
+    fail = 'lost';
+    await o.step(3, 'first');
+    await o.p.tick();
+    out.lost = after();
+    fail = null;
+    await o.step(2, 'first');
+    await o.p.tick();
+    fail = 'down';
+    await o.p.press('[data-act="undo"]');
+    await o.p.tick();
+    out.undoFailed = after();
+    fail = null;
+    await o.p.press('[data-act="undo"]');
+    await o.p.tick();
+    await o.p.press('[data-act="undo"]');
+    await o.p.tick();
+    out.undone = after();
+    fail = 'busy';
+    await o.step(3, 'first');
+    await o.p.tick();
+    out.busy = after();
     return out;
   },
 
