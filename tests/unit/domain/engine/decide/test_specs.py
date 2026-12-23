@@ -862,7 +862,6 @@ def test_no_reason_is_without_a_case() -> None:
     # choice, the room of a search and what may be removed for it.
     elsewhere = {
         Reason.GROUP_DOUBT,
-        Reason.SEASON_DOUBT,
         Reason.CHOICE_WAITS,
         Reason.REPOST,  # the runner's, from what the blocklist says
         Reason.NO_SPARE_ROOM,
@@ -872,11 +871,11 @@ def test_no_reason_is_without_a_case() -> None:
 
 
 def test_too_many_others_of_the_group_is_a_reason_of_its_own() -> None:
-    ctx = _tv(group_is_of=lambda _group: "Another Show", wary=frozenset({1}))
+    ctx = _tv(group_is_of=lambda _group: "Another Show")
     candidate = _judge(EPISODE, ctx).candidate
     doubted = replace(candidate, whose=Whose(among=(Show("Example Show", 2001),)))
     verdict = evaluate(doubted, ctx, blocklisted=False, free_bytes=None, every=True)
-    assert {Reason.GROUP_DOUBT, Reason.SEASON_DOUBT} <= _reasons(verdict)
+    assert Reason.GROUP_DOUBT in _reasons(verdict)
 
 
 _MANY = {

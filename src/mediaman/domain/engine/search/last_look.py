@@ -28,7 +28,6 @@ _NO_LOOK = (
 _WHY = {
     **dict.fromkeys(PROFILE_RULES, "rules"),
     Reason.GROUP_DOUBT: "refused",
-    Reason.SEASON_DOUBT: "refused",
     Reason.BLOCKLISTED: "refused",
     Reason.REPOST: "refused",
     Reason.DEAD_GROUP: "refused",

@@ -135,9 +135,6 @@ class TitleContext:
     #: The title that so many downloads by a release group turned out to be of that no more of the
     #: group's are taken for this one; None for any other group.
     group_is_of: Callable[[str], str | None] = lambda _group: None
-    #: The seasons for which so many downloads were another show's that only a release that says
-    #: whose it is is taken.
-    wary: frozenset[int] = frozenset()
     #: The record of a release group's downloads, by its name in small letters and a slot, whose
     #: season it is of; None for a group that has had none there, and for releases naming none.
     record_of: Callable[[str, int | None], GroupRecord | None] = lambda _group, _slot: None

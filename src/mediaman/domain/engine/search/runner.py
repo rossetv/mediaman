@@ -195,7 +195,7 @@ _NOT_AIRED = Refusal(
     RejectionKind.PROFILE, "an episode it holds has not aired yet", Reason.NOT_AIRED
 )
 #: Refusals for what was downloaded before, which no file there bears on.
-_SHUNNED = frozenset({Reason.BLOCKLISTED, Reason.REPOST, Reason.GROUP_DOUBT, Reason.SEASON_DOUBT})
+_SHUNNED = frozenset({Reason.BLOCKLISTED, Reason.REPOST, Reason.GROUP_DOUBT})
 #: How a search ends that looked and found nothing it would take.
 _NOTHING = ("none_found", "none_taken", search_state.UNNAMED_PACKS, search_state.ALL_LEFT_OUT)
 #: Why one a person chose is not taken now and may be later.
