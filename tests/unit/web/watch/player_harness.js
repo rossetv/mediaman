@@ -6959,6 +6959,24 @@ const scenarios = {
     return p.elsewhere.sent.filter((s) => /cast\/stream$/.test(s.post)).map((s) => s.body);
   },
 
+  /* Original picked over burned signs and songs, then a TV of the browser's own chosen. */
+  async away_signs_ask(p) {
+    p.replies[0] = answer('1080p-8000', FORCED_BURNED);
+    await streamPlays(p, 600);
+    p.replies.push(answer('original', Object.assign({}, TRACKS, { subtitle: null })));
+    click(p.q('[data-quality="original"]'));
+    p.tick(400);
+    await settle();
+    await streamPlays(p, 600);
+    await settle();
+    if (p.win.serverPlays === 'air') await airPlays(p);
+    else await castPlays(p);
+    return {
+      here: startCalls(p).pop().body.subtitle || null,
+      tv: p.elsewhere.sent.filter((s) => /cast\/stream$/.test(s.post)).map((s) => s.body.subtitle || null),
+    };
+  },
+
   async away_sheet(p) {
     await streamPlays(p, 30);
     if (p.win.WebKitPlaybackTargetAvailabilityEvent) p.elsewhere.nearby();

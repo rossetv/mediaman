@@ -4546,6 +4546,12 @@ def test_back_on_the_swap_card_leaves_the_player(markup):
     assert run(markup, "another_copy_back", saved=_SAVED)["href"] == "/watch/show/77"
 
 
+@pytest.mark.parametrize("way", ["cast", "air"])
+def test_a_tv_of_the_browsers_own_keeps_the_signs_and_songs_original_turned_off_here(markup, way):
+    out = run(markup, "away_signs_ask", saved={"mediaman.watch.quality": None}, plays=way)
+    assert out == {"here": "off", "tv": [None]}
+
+
 def test_original_picked_turns_off_burned_signs_and_songs_for_this_play_and_says_how_to_have_them(
     markup,
 ):

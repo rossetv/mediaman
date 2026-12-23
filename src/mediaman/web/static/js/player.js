@@ -1583,7 +1583,7 @@
     if (away && subtitle !== null) body.subtitle = subtitle;
     if (away && audio !== null) body.audio = audio;
     if (here) body.decodes = decodes();
-    if (!away && signsOffFor === item.rating_key && asked() === 'original') body.subtitle = 'off';
+    if (here && signsOffFor === item.rating_key && asked() === 'original') body.subtitle = 'off';
     /* An AirPlay TV is given the address alone, and shows nothing drawn here: it is burned in. */
     if (here && DRAWS_TEXT && !local.webkitCurrentPlaybackTargetIsWireless) body.text_subtitles = true;
     return body;
