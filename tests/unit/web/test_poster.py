@@ -979,7 +979,7 @@ class TestOversizedPlexPoster:
         return TestClient(app)
 
     @staticmethod
-    def _plex(*, transcode_ok: bool, original_ok: bool = False):
+    def _plex(*, transcode_ok: bool, original_ok: bool = False, refusal: int = 500):
         """Stub client: the original is over the cap; the transcoder answers as told."""
         from unittest.mock import MagicMock
 
@@ -991,7 +991,7 @@ class TestOversizedPlexPoster:
             calls.append((url, kwargs))
             if "/photo/:/transcode" in url:
                 if not transcode_ok:
-                    raise SafeHTTPError(500, "transcoder busy", url)
+                    raise SafeHTTPError(refusal, "transcoder busy", url)
                 body = b"small-card"
             elif original_ok:
                 body = b"original"
@@ -1044,7 +1044,7 @@ class TestOversizedPlexPoster:
         with caplog.at_level("WARNING", logger="mediaman.web.routes.poster.fetch"):
             r = self._fetch(self._app(tmp_path), stub)
 
-        assert r.status_code == 404
+        assert r.status_code == 503
         assert "too large" in caplog.text
 
     def test_a_plex_404_is_logged_once_at_info_without_the_body(self, tmp_path, caplog):
@@ -1066,7 +1066,7 @@ class TestOversizedPlexPoster:
         from unittest.mock import patch
 
         client = self._app(tmp_path)
-        stub, calls = self._plex(transcode_ok=False)
+        stub, calls = self._plex(transcode_ok=False, refusal=400)
         with patch("mediaman.web.routes.poster.fetch.monotonic", return_value=1000.0):
             assert self._fetch(client, stub).status_code == 404
             first = len(calls)

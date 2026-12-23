@@ -69,6 +69,11 @@ class _Plex:
         self.type = "image/jpeg"
         self.fails = False
         self.down = False
+        # What Plex's resizer alone does: an HTTP status to refuse with, or a type to answer.
+        self.resizer_refuses = 0
+        self.resizer_type = ""
+        # Why Plex will not give an original, when it will not.
+        self.original_refuses = 0
         self.hangs = threading.Event()
         self.hangs.set()
         self.stub = MagicMock()
@@ -85,6 +90,17 @@ class _Plex:
         resp = MagicMock()
         resp.content = self.body
         resp.headers = {"Content-Type": self.type}
+        if plex and "/photo/:/transcode" in url:
+            if self.resizer_refuses:
+                raise SafeHTTPError(self.resizer_refuses, "refused", url)
+            if self.resizer_type:
+                resp.content = b"oops"
+                resp.headers = {"Content-Type": self.resizer_type}
+        elif plex:
+            if self.original_refuses:
+                raise SafeHTTPError(self.original_refuses, "refused", url)
+            if self.resizer_refuses or self.resizer_type:
+                resp.content = b"full-size"
         return resp
 
     def asked(self, index: int = -1) -> dict[str, str]:
@@ -300,6 +316,95 @@ class TestBareOriginal:
 
         assert _get(client).content == b"original"
         assert bare.exists()
+
+
+_NOT_RESIZED = [
+    pytest.param("resizer_refuses", 500, id="500"),
+    pytest.param("resizer_refuses", 400, id="400"),
+    pytest.param("resizer_type", "text/html", id="text"),
+]
+
+
+class TestNoPicture:
+    def test_a_picture_declared_as_plain_bytes_is_served(self, client, plex):
+        plex.type = "application/octet-stream"
+
+        answer = _get(client)
+
+        assert answer.content == b"picture"
+        assert answer.headers["content-type"] == "image/jpeg"
+
+    @pytest.mark.parametrize(
+        "declared", ["text/html", "application/json; charset=utf-8", "application/xml"]
+    )
+    def test_text_from_plex_is_answered_as_plex_being_away(self, client, plex, declared):
+        plex.type = declared
+
+        assert _get(client).status_code == 503
+
+    @pytest.mark.parametrize(
+        ("how", "what"),
+        [
+            pytest.param("resizer_refuses", 500, id="500"),
+            pytest.param("resizer_type", "text/html", id="text"),
+        ],
+    )
+    def test_tmdb_does_not_replace_a_held_poster_when_the_resizer_fails(
+        self, client, plex, fallback_poster, tmp_path, how, what
+    ):
+        plex.fails = False
+        _get(client)
+        _age(_cache_file(tmp_path, "12345:w600"), 31)
+        setattr(plex, how, what)
+        plex.original_refuses = 200
+        plex.body = b"tmdb"
+
+        _get(client)
+        _refreshed()
+
+        assert _get(client).content == b"picture"
+
+    @pytest.mark.parametrize(("how", "what"), _NOT_RESIZED)
+    def test_an_original_got_for_want_of_a_resized_copy_is_kept_only_for_minutes(
+        self, client, plex, tmp_path, how, what
+    ):
+        setattr(plex, how, what)
+
+        answer = _get(client)
+
+        assert answer.content == b"full-size"
+        assert answer.headers["cache-control"] == "public, max-age=300"
+        assert not _cache_file(tmp_path, "12345:w600").exists()
+        setattr(plex, how, type(what)())
+        _later(_cache_file(tmp_path, "12345:original"), 301)
+        _get(client)
+        _refreshed()
+        assert _get(client).content == b"picture"
+        assert not _cache_file(tmp_path, "12345:original").exists()
+
+    @pytest.mark.parametrize("query", ["", "&kind=art"])
+    @pytest.mark.parametrize(("how", "what"), _NOT_RESIZED)
+    def test_an_original_does_not_replace_a_held_resized_copy(
+        self, client, plex, tmp_path, query, how, what
+    ):
+        _get(client, query)
+        _age(_cache_file(tmp_path, "12345:art" if query else "12345:w600"), 31)
+        setattr(plex, how, what)
+
+        _get(client, query)
+        _refreshed()
+
+        assert _get(client, query).content == b"picture"
+
+    def test_an_original_backdrop_got_for_want_of_a_resized_one_is_kept_for_minutes(
+        self, client, plex
+    ):
+        plex.resizer_refuses = 500
+
+        answer = _get(client, "&kind=art")
+
+        assert answer.content == b"full-size"
+        assert answer.headers["cache-control"] == "public, max-age=300"
 
 
 class TestPlexOutage:
