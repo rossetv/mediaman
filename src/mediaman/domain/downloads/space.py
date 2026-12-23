@@ -72,6 +72,12 @@ class DiskLine(NamedTuple):
     to: str = ""
     #: The words of the way to the titles the line only counts, or "".
     see_all: str = ""
+    #: "making_room", "waiting", "limit", "stopped", "cannot_tell" or "held_back".
+    kind: str = ""
+    #: The title it is about, or the disk where eviction has stopped; "" where it names none.
+    name: str = ""
+    #: The keys of the titles it says all there is to say of, by name or as a count.
+    titles: tuple[str, ...] = ()
 
 
 class _Notice(NamedTuple):
@@ -388,7 +394,9 @@ class Space:
             if detail in WAITS_FOR:
                 noticed.add(disk_key)
                 why = "It goes on by itself then"
-                said.append(DiskLine(key, WAITS_FOR[detail].rstrip("."), why, False))
+                said.append(
+                    DiskLine(key, WAITS_FOR[detail].rstrip("."), why, False, kind="held_back")
+                )
                 continue
             if key in self._pressed:
                 noticed.add(disk_key)
@@ -414,14 +422,16 @@ class Space:
     def _disk_line(self, notice: _Notice) -> DiskLine:
         """The line of the disk in the state *notice* carries as its kind."""
         key, title = notice.key, notice.title
+        told = (key,) if key and title else ()
         if notice.kind == MAKING_ROOM:
             line = f"Making room for {title}" if title else "Making room on a disk"
             why = "Removing titles as an admin asked" if key in self._pressed else ""
-            return DiskLine(key, line, why or "Evicting titles to free space", False)
+            why = why or "Evicting titles to free space"
+            return DiskLine(key, line, why, False, kind=MAKING_ROOM, name=title, titles=told)
         if notice.kind == WAITING:
             line = f"{title} is waiting for space" if title else "A disk is short of space"
-            why = "Undo a keep under Kept, or delete a title in your library"
-            return DiskLine(key, line, why, True, _KEPT)
+            why = "Undo a keep in Kept, or delete a title"
+            return DiskLine(key, line, why, True, _KEPT, kind=WAITING, name=title, titles=told)
         if notice.kind == "limit":
             line = (
                 f"{title} is held by today’s eviction limit"
@@ -429,26 +439,32 @@ class Space:
                 else "Today’s eviction limit is reached"
             )
             if self._coming(notice):
-                return DiskLine(key, line, "It goes on by itself tomorrow", False)
-            return DiskLine(key, line, "Allow more on the Storage tab", True, _STORAGE)
+                why, needs, to = "It goes on by itself tomorrow", False, ""
+            else:
+                why, needs, to = "Allow more on the Storage tab", True, _STORAGE
+            return DiskLine(key, line, why, needs, to, kind="limit", name=title, titles=told)
         why = (
             "Check the disk again on the Storage tab"
             if notice.kind == "stopped"
-            else "mediaman can’t trust a disk: see the Storage tab"
+            else "Can’t trust a disk: see the Storage tab"
         )
-        line = f"Eviction has stopped on {disk_name(notice.disk, self._disks)}"
-        return DiskLine(None, line, why, True, _STORAGE)
+        disk = disk_name(notice.disk, self._disks)
+        line = f"Eviction has stopped on {disk}"
+        return DiskLine(None, line, why, True, _STORAGE, kind="stopped", name=disk)
 
     def _cannot_tell(self, held: str | None) -> list[DiskLine]:
         """Downloads that cannot be told for one reason share a line. Each goes ahead all the
         same, and one that runs out of room says so itself."""
-        alike: dict[tuple[str, bool], list[str]] = {}
+        alike: dict[tuple[str, bool], list[tuple[str, str | None]]] = {}
         for one in json.loads(held or "[]"):
-            alike.setdefault((one["reason"], one["admin_fixes"]), []).append(one["title"])
+            alike.setdefault((one["reason"], one["admin_fixes"]), []).append(
+                (one["title"], one.get("key"))
+            )
         said = []
         for (why, fixes), titles in alike.items():
             more = len(titles) - 1
-            what = f"{titles[0]} and {more} more fit" if more else f"{titles[0]} fits"
+            first = titles[0][0]
+            what = f"{first} and {more} more fit" if more else f"{first} fits"
             said.append(
                 DiskLine(
                     None,
@@ -457,6 +473,8 @@ class Space:
                     fixes,
                     _LIBRARIES if fixes else "",
                     f"See all {len(titles)}" if more else "",
+                    kind="cannot_tell",
+                    titles=tuple(key for _, key in titles if key),
                 )
             )
         return said

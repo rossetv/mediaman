@@ -31,6 +31,8 @@ import threading
 import time
 from pathlib import Path
 
+from mediaman.domain.library.pictures import IMAGE_MIMES
+
 logger = logging.getLogger(__name__)
 
 # Cache posters for 7 days (response header) — browser won't re-request
@@ -235,9 +237,7 @@ def write_poster_cache(
 # else is normalised down to ``image/jpeg`` so a malicious upstream CDN
 # cannot serve ``Content-Type: text/html`` through the proxy and land a
 # stored-XSS-via-poster primitive.
-ALLOWED_IMAGE_MIMES: frozenset[str] = frozenset(
-    {"image/jpeg", "image/png", "image/webp", "image/gif"}
-)
+ALLOWED_IMAGE_MIMES: frozenset[str] = IMAGE_MIMES
 
 
 def read_sidecar_mime(cache_path: Path) -> str:

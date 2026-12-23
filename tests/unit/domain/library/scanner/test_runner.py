@@ -268,3 +268,36 @@ def test_neither_sync_nor_scan_reads_a_server_that_is_not_the_noted_one(conn, sa
     engine.assert_not_called()
     assert synced["skipped_reason"] == scanned["skipped_reason"]
     assert "Plex" in scanned["skipped_reason"]
+
+
+def test_a_scan_goes_by_the_folders_plex_keeps_its_libraries_in_now(conn):
+    """The ones setup read may be old; a library Plex names no folder of keeps those it had."""
+    _seed_plex_settings(conn, ["1", "2"])
+    _set_setting(conn, "setup_plex_locations", {"1": ["/old/films"], "2": ["/data/tv"]})
+    plex = _make_plex_mock(
+        [
+            {"id": "1", "type": "movie", "title": "Films", "folders": ["/new/films"]},
+            {"id": "2", "type": "show", "title": "TV"},
+            {"id": "3", "type": "movie", "title": "Home", "folders": ["/home"]},
+        ]
+    )
+    seen = []
+
+    def built(**_kwargs):
+        [stored] = conn.execute(
+            "SELECT value FROM settings WHERE key = 'setup_plex_locations'"
+        ).fetchone()
+        seen.append(json.loads(stored))
+        return _make_engine_mock()
+
+    with (
+        patch("mediaman.domain.library.metadata.plex.PlexClient", return_value=plex),
+        patch("mediaman.domain.library.scanner.engine.ScanEngine", side_effect=built),
+        patch.object(runner, "_not_the_known_server", return_value=None),
+        patch("mediaman.domain.downloads.notifications.check_download_notifications"),
+    ):
+        runner.run_scan_from_db(conn, "k" * 64)
+        _set_setting(conn, "setup_plex_locations", {"1": ["/old/films"], "2": ["/data/tv"]})
+        runner.run_library_sync(conn, "k" * 64)
+
+    assert seen == [{"1": ["/new/films"], "2": ["/data/tv"]}] * 2

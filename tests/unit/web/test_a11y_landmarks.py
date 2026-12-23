@@ -77,13 +77,6 @@ def test_login_page_has_h1():
     assert '<h1 class="sr-only">Sign in to mediaman</h1>' in login
 
 
-def test_keep_page_active_state_has_h1():
-    keep = _tpl("keep.html")
-    # The states with a title share one heading.
-    assert "{{ share.heading(item.heading) }}" in keep
-    assert "<h1 " in _tpl("_share.html").split("macro heading")[1].split("endmacro")[0]
-
-
 def test_download_page_has_h1():
     """The title is an h1 in every state that has one, and the pages
     with only something to say have their own."""
@@ -93,13 +86,13 @@ def test_download_page_has_h1():
     assert "<h1>{{ title }}</h1>" in _tpl("_share.html")
 
 
-def test_keep_page_posters_use_empty_alt():
+def test_shared_page_posters_use_empty_alt():
     """The visible title is rendered immediately below the
     poster, so the poster's alt text must be empty (decorative) — not
     ``alt={{ item.title }}`` which would double-announce."""
-    assert "<img" not in _tpl("keep.html")
-    poster_imgs = [line for line in _tpl("_share.html").splitlines() if "<img" in line]
-    assert len(poster_imgs) >= 3
+    parts = _tpl("_share.html") + _tpl("_link.html")
+    poster_imgs = [line for line in parts.splitlines() if "<img" in line]
+    assert len(poster_imgs) >= 5
     for line in poster_imgs:
         assert 'alt=""' in line, f"poster <img> must have empty alt: {line}"
 
@@ -130,13 +123,6 @@ def test_a_refused_password_announces_its_reason_and_each_item_of_it():
     assert 'aria-describedby="{{ id }}-why' in parts
     assert '<ul role="list">' in parts
     assert "{% if bad %}, not met{% endif %}" in parts
-
-
-def test_keep_page_offers_nothing_to_press():
-    """An old keep link keeps nothing, so its page offers no keep, forever or other."""
-    keep = _tpl("keep.html")
-    assert "<form" not in keep and "<button" not in keep
-    assert 'value="forever"' not in keep
 
 
 def test_settings_save_status_is_a_live_region():

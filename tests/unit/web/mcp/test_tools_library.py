@@ -115,7 +115,7 @@ def _films(conn, count: int) -> None:
         name = f"Film {number} (2020)"
         film = Path(os.environ["MEDIAMAN_DELETE_ROOTS"]) / name / f"{name}.mkv"
         film.parent.mkdir()
-        film.write_bytes(b"x")
+        film.write_bytes(b"x" * (1000 + number))
         tracked = [{"path": str(film), "size": 1000 + number}]
         insert_media_item(
             conn,

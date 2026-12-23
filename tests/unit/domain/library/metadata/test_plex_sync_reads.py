@@ -147,3 +147,21 @@ def test_the_episodes_of_a_library_are_listed_page_by_page_each_with_its_season(
 
     assert listed == [("101", "12"), ("102", "12"), ("201", "13")]
     assert "type=4" in asked[0]
+
+
+def test_the_files_of_a_library_are_read_from_its_listing_no_further_than_asked(monkeypatch):
+    monkeypatch.setattr(plex_module, "_LISTING_PAGE_SIZE", 2)
+    films = [
+        f'<Video ratingKey="{n}"><Media><Part file="/data/films/{n}.mkv" size="{n}00"/></Media></Video>'
+        for n in range(1, 5)
+    ]
+    server = MagicMock()
+    server.query.side_effect = _paged(lambda _key: films, asked := [])
+
+    files = _client(server).some_files("1", shows=False)
+
+    assert [next(files), next(files)] == [
+        {"path": "/data/films/1.mkv", "size": 100},
+        {"path": "/data/films/2.mkv", "size": 200},
+    ]
+    assert len(asked) == 1 and "type=1" in asked[0]

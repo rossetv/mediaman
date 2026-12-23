@@ -498,9 +498,12 @@ def _with_plex_plays(
     return seen
 
 
-def is_over(conn: sqlite3.Connection, username: str, requests: Iterable[Request]) -> set[Request]:
+def is_over(
+    conn: sqlite3.Connection, username: str, requests: Iterable[Request], *, plays: bool = True
+) -> set[Request]:
     """Those of *requests* whose title was deleted, or played by the person, since: for one the
-    library does not hold, over and done with unless it was asked for again."""
+    library does not hold, over and done with unless it was asked for again. With *plays* False,
+    those deleted alone."""
     requests = list(requests)
     # Where each has a TMDB id, a deletion or a play with another one is of none of them.
     ids = {r.tmdb_id for r in requests}
@@ -514,12 +517,16 @@ def is_over(conn: sqlite3.Connection, username: str, requests: Iterable[Request]
         f" FROM deleted_media d JOIN audit_log a ON a.id = d.audit_id WHERE{theirs} 1",
         values,
     ).fetchall()
-    played = conn.execute(
-        "SELECT media_type, tmdb_id, NULL AS tvdb_id, NULL AS season_number, title,"  # nosec B608
-        f" played_at AS created_at FROM played_titles WHERE{theirs} username = ?"
-        " AND media_type = 'movie'",
-        (*values, username),
-    ).fetchall()
+    played = (
+        []
+        if not plays
+        else conn.execute(
+            "SELECT media_type, tmdb_id, NULL AS tvdb_id, NULL AS season_number, title,"  # nosec B608
+            f" played_at AS created_at FROM played_titles WHERE{theirs} username = ?"
+            " AND media_type = 'movie'",
+            (*values, username),
+        ).fetchall()
+    )
     ends: dict[tuple[Kind, str, object], list[tuple[sqlite3.Row, datetime]]] = {}
     for row in (*deleted, *played):
         at = parse_iso_utc(row["created_at"])

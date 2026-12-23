@@ -654,15 +654,19 @@
   /* The seasons held, to tick: a kept one cannot be. */
   function deleteView() {
     var busy = false;
-    var deleting = false; // not while a question over the sheet is open
+    var deleting = false; // 'asking' the server, then true as it is sent; not while the question is open
+    var drop = null;      // gives up the question still being asked about
     return {
       id: 'delete', wide: 420, title: function () { return 'Delete'; },
+      closed: function () { if (drop) drop(); },
       draw: function (node) {
         var picks = mine().picks;
         var held = heldSeasons();
-        // "All of it" only where the server says nothing of the show would stay.
+        // "All of it" only where the server says nothing of the show would stay, and "all that is
+        // here" only where none of what stays is here.
         var stays = (engine() || {}).stays;
-        var allOfIt = stays && !stays.length ? 'all of it' : 'all that is here';
+        var counted = ((engine() || {}).here || []).length ? many(held.length, 'season') : '';
+        var allOfIt = stays && !stays.length ? 'all of it' : counted || 'all that is here';
         var can = isKept() ? [] : held.filter(function (s) { return !s.keep; });
         var on = can.filter(function (s) { return picks[s.id]; });
         var all = on.length > 0 && on.length === can.length;
@@ -679,20 +683,22 @@
             function (checked) { picks[s.id] = checked; });
         });
         if (can.length > 1) {
-          var every = tick('all', can.length === held.length ? upper(allOfIt) : 'All that isn’t kept', '', bytes(can), all, false, function (checked) {
+          var every = tick('all', can.length === held.length ? (counted ? 'All ' + counted : upper(allOfIt)) : 'All that isn’t kept', '', bytes(can), all, false, function (checked) {
             can.forEach(function (s) { picks[s.id] = checked; });
           });
           every.classList.add('tk--all');
           list.unshift(every);
         }
         node.appendChild(group(list));
-        var go = button('btn tl-solid-danger tl-wide', deleting ? 'Deleting…' : !on.length ? 'Choose what to delete'
+        var go = button('btn tl-solid-danger tl-wide', deleting === 'asking' ? [el('span', 'btn-spinner', null, { 'aria-hidden': 'true' }), 'Asking…']
+          : deleting ? 'Deleting…' : !on.length ? 'Choose what to delete'
           : 'Delete ' + (on.length === held.length ? allOfIt : many(on.length, 'season')) + (bytes(on) ? ' · ' + admin.sizeOf(bytes(on)) : ''),
         'go', function (b) {
           busy = true;
           forgetWhy();
-          admin.deleteSeasons(wrapper().show_rk, T.page.data().title, on.map(function (s) { return { id: s.id, number: s.number }; }), b, on.length === held.length, function (on) {
-            deleting = on;
+          admin.deleteSeasons(wrapper().show_rk, T.page.data().title, on.map(function (s) { return { id: s.id, number: s.number }; }), b, on.length === held.length, function (state, giveUp) {
+            deleting = state;
+            drop = giveUp || null;
             sheet.render();
           }, sayWhy()).then(function (out) {
             busy = deleting = false;
@@ -703,6 +709,7 @@
           });
         });
         if (busy || !on.length) go.setAttribute('aria-disabled', 'true');
+        if (deleting) go.setAttribute('aria-busy', 'true');
         var why = whyLine();
         if (why) node.appendChild(why);
         node.appendChild(el('div', 'tl-foot', go));

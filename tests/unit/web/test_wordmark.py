@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from html.parser import HTMLParser
 from pathlib import Path
+from types import SimpleNamespace
 from xml.etree import ElementTree
 
 import pytest
@@ -86,12 +87,14 @@ def test_a_page_of_the_app_shows_the_name_once_as_a_link(client, path, link):
         ("_nav.html", ("/", "mediaman, home")),
         ("keep.html", ("/", "mediaman")),
         ("download.html", ("/", "mediaman")),
-        ("subscribers/unsubscribe_confirm.html", ("/", "mediaman")),
-        ("subscribers/unsubscribe_result.html", ("/", "mediaman")),
+        ("email_confirm.html", ("/", "mediaman")),
+        ("subscribers/unsubscribe.html", ("/", "mediaman")),
     ],
 )
 def test_a_template_shows_the_name_once_as_a_link(name, link):
-    assert _links(_TEMPLATES.get_template(name).render(state="limited")) == [link]
+    request = SimpleNamespace(method="GET", state=None, url=SimpleNamespace(path="/"))
+    html = _TEMPLATES.get_template(name).render(state="limited", request=request)
+    assert _links(html) == [link]
 
 
 def test_the_name_is_drawn_and_never_spelt_out_in_two_colours():

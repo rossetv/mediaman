@@ -11,7 +11,7 @@ from urllib.parse import quote, unquote, urlsplit
 import pytest
 from playwright.sync_api import expect
 
-from mediaman.domain.mail.indexer_expiry import _indexer_page
+from mediaman.domain.mail.indexer_expiry import _settings_page
 from tests.e2e.watch import capture
 from tests.e2e.watch.app import WatchApp, running
 from tests.e2e.watch.downloading_scenes import stand_in
@@ -63,8 +63,10 @@ def test_an_old_link_leads_to_downloading(browser, watch_state: WatchApp) -> Non
 @pytest.mark.parametrize(
     ("link", "view", "title"),
     [
-        (_indexer_page(1), f"{HOME}/indexer-1", "Example Indexer"),
-        (_indexer_page(2), f"{HOME}/indexer-2", "Northwind NZB"),
+        (_settings_page("/indexer-1"), f"{HOME}/indexer-1", "Example Indexer"),
+        (_settings_page("/indexer-2"), f"{HOME}/indexer-2", "Northwind NZB"),
+        # One mail about several leads to them all.
+        (_settings_page(), HOME, None),
         # As mails already sent have it.
         ("/login?next=" + quote("/?you=settings/indexers", safe=""), HOME, None),
     ],

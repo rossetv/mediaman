@@ -646,6 +646,8 @@ class Health:
     problems: tuple[str, ...] = ()
     #: Those of ``problems.judge``, each with its code; no other line has one.
     found: tuple[Problem, ...] = ()
+    #: The titles still looked for that a line of ``problems`` asks about.
+    asks_of: frozenset[TitleKey] = frozenset()
 
     @property
     def ok(self) -> bool:

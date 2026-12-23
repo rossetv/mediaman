@@ -254,6 +254,7 @@ _ADDED_COLUMNS = (
     # The night the episode aired where it was shown, an ISO date and as its releases are named;
     # air_date_utc may be on the day after. NULL when that night is unsure.
     ("engine_episodes", "aired_on", "TEXT"),
+    ("download_notifications", "ready_sent_at", "TEXT"),
 )
 
 # Not in SCHEMA, which runs before an older table has these columns.
@@ -291,6 +292,20 @@ def _add_missing_columns(conn: sqlite3.Connection) -> None:
             if (table, column) == ("engine_grabs", "asked"):
                 # Only a person's press was stored at this priority.
                 conn.execute("UPDATE engine_grabs SET asked = 1 WHERE priority = 100")
+            if (table, column) == ("download_notifications", "ready_sent_at"):
+                # The older version gave a row a stamp of its own just before its mail went: such a
+                # row may have been mailed as it ended, so it counts as mailed. Rows that share a
+                # stamp were claimed by one check and not mailed yet: they wait again.
+                conn.execute(
+                    "UPDATE download_notifications SET ready_sent_at = claimed_at"
+                    " WHERE notified IN (1, 2) AND gave_up_at IS NULL AND claimed_at IN ("
+                    "SELECT claimed_at FROM download_notifications WHERE claimed_at IS NOT NULL"
+                    " GROUP BY claimed_at HAVING COUNT(*) = 1)"
+                )
+                conn.execute(
+                    "UPDATE download_notifications SET notified = 0, claimed_at = NULL"
+                    " WHERE notified = 2 AND ready_sent_at IS NULL"
+                )
 
 
 def _fill_first_listed(conn: sqlite3.Connection) -> None:

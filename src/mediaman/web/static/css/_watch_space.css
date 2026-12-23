@@ -79,6 +79,23 @@
   .space-meter .ico { flex: none; }
   .space-meter .space-meter__bar { flex-shrink: 99; width: 36px; min-width: 18px; } /* it gives way before the words */
 }
+.space-meter::after {
+  content: "";
+  position: absolute;
+  top: 8px;
+  right: -1px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--warning);
+  box-shadow: 0 0 0 2px var(--g-opaque);
+  opacity: 0;
+  transform: scale(.3);
+  pointer-events: none;
+  transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur-slow) var(--ease-out);
+}
+/* Something other than a download needs an admin. It takes no room, so nothing in the header moves. */
+.space-meter.has-need::after { opacity: 1; transform: none; }
 /* Without room the little bar goes first, so "1.17 TB available" still reads whole; only with
    less room again is it the bar alone. Never a figure cut short. */
 .wbar.is-snug .space-meter .space-meter__bar { display: none; }
@@ -199,6 +216,8 @@ html.has-space.has-you .watch-keep-menu { z-index: calc(var(--z-modal) + 3); }
 .space-tab__count.is-pop { animation: space-pop .36s var(--ease-out); }
 @keyframes space-pop { 40% { transform: scale(1.35); color: var(--t1); } }
 .space-tab__count:empty { display: none; }
+/* How many things need an admin. */
+#space-tab-activity > .space-tab__count { top: 3px; right: 0; font-size: 12px; font-weight: 600; color: var(--g-warning-text); }
 /* A narrow phone: the four tabs stop short of the close button. */
 @media (max-width: 379.98px) { .space__tabs .space-tab { padding: 0 7px; } }
 /* The narrowest: the header's meter and the tabs both give. */
@@ -900,7 +919,7 @@ button.space-stat:focus-visible { outline: 2px solid var(--g-focus); outline-off
   .space__panel,
   .space-pane,
   .space-pane.is-on { transform: none; transition: none; }
-  .space-meter__held, .space-meter__fill, .space-disk__part, .space-seg, .space-seg::before, .space-seg > .space-seg__room,
+  .space-meter__held, .space-meter__fill, .space-meter::after, .space-disk__part, .space-seg, .space-seg::before, .space-seg > .space-seg__room,
   .space-prog > i, .space-line__fill, .space-art.is-settling, .space-art > img:not(.space-art__fill), .space-item .space-mini > img,
   .space-go, .space-go > .space-go__fill, .space-stat, .space-stat > .ico, .space-cat, .space__rule-dot, .space-pane::after,
   .space-heavy__row, .space-heavy__del, .space-heavy { transition: none; }
@@ -927,6 +946,7 @@ button.space-stat:focus-visible { outline: 2px solid var(--g-focus); outline-off
   .space-disk__bar, .space-disk__part, .space-line, .space-line__fill { forced-color-adjust: none; }
   .space-meter__bar, .space-disk__bar, .space-line { outline: 1px solid CanvasText; }
   .space-meter__fill, .space-disk__part--stays { background: Highlight; }
+  .space-meter.has-need::after { border: 1px solid CanvasText; }
   .space-seg::before { outline: 1px solid CanvasText; }
   .space-seg--free::before { background: Canvas; }
   .space-tab[aria-selected="true"] { text-decoration: underline; text-underline-offset: 4px; }

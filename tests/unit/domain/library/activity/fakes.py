@@ -20,7 +20,8 @@ RESOURCES = """<MediaContainer size="2">
 </MediaContainer>"""
 
 SESSIONS = """<MediaContainer size="2">
-<Video type="episode" title="The Long Night" grandparentTitle="Brass Sparrow" parentIndex="1" index="3">
+<Video type="episode" title="The Long Night" grandparentTitle="Brass Sparrow" parentIndex="1" index="3"
+  ratingKey="801" grandparentRatingKey="800">
   <User title="theo"/><Player title="iPhone" platform="iOS" product="Plex for iOS" local="0"/>
   <Session bandwidth="4000" location="wan"/><TranscodeSession videoDecision="transcode"/>
 </Video>

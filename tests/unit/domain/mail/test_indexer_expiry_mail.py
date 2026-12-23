@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
+import requests
 
 from mediaman.domain.engine import config_store
 from mediaman.domain.mail import indexer_expiry
@@ -92,7 +93,7 @@ def test_each_mark_is_mailed_once_and_not_again_after_a_restart(conn, db_path, m
         restarted.close()
 
     for mark, mail in zip((30, 14, 7), mailer.sent, strict=True):
-        assert f"{mark} days left" in mail["html"]
+        assert f"ends in {mark} days" in mail["subject"]
     assert _check(conn, _before(0)) == 0
 
 
@@ -109,21 +110,21 @@ def test_the_mail_names_the_indexer_the_date_and_links_to_its_page(conn, mailer)
     (mail,) = mailer.sent
     assert mail["to"] == "amy@example.test"
     assert "Tom&#39;s &lt;Index&gt;" in mail["html"] and "<Index>" not in mail["html"]
-    assert "3 January 2028" in mail["html"] and "14 days left" in mail["html"]
-    assert mail["subject"] == "Tom's <Index> runs out in 14 days"
-    assert mail["html"].count("I’ve renewed it") == 1
+    assert "3 January 2028" in mail["html"]
+    assert mail["subject"] == "Tom's <Index> ends in 14 days"
     assert _link(indexer_id) in mail["html"]
 
 
-def test_each_indexer_of_one_mail_has_a_button_to_its_own_page(conn, mailer):
+def test_a_mail_about_two_leads_to_the_page_that_lists_them(conn, mailer):
     ids = [_indexer(conn, "First"), _indexer(conn, "Second", expires=EXPIRES + timedelta(days=7))]
 
     _check(conn, _before(7))
 
     (mail,) = mailer.sent
-    assert mail["subject"] == "Two indexers run out soon"
-    assert mail["html"].count("I’ve renewed it") == 2
-    assert [_link(i) in mail["html"] for i in ids] == [True, True]
+    assert mail["subject"] == "2 indexers are ending soon"
+    page = "https://media.example.test/login?next=%2F%3Fyou%3Dsettings%2Fdownloading"
+    assert mail["html"].count(f'href="{page}"') == 1
+    assert [_link(i) in mail["html"] for i in ids] == [False, False]
 
 
 @pytest.mark.parametrize(("days", "when"), [(0, "today"), (1, "tomorrow")])
@@ -133,8 +134,7 @@ def test_the_last_two_days_are_named(conn, mailer, days, when):
     _check(conn, _before(days))
 
     (mail,) = mailer.sent
-    assert f"Runs out {when}" in mail["html"]
-    assert mail["subject"] == f"Example runs out {when}"
+    assert mail["subject"] == f"Example ends {when}"
 
 
 def test_with_no_address_set_the_mail_says_where_to_go_and_has_no_button(conn, mailer):
@@ -146,14 +146,14 @@ def test_with_no_address_set_the_mail_says_where_to_go_and_has_no_button(conn, m
 
     (mail,) = mailer.sent
     assert "Settings, Downloading" in mail["html"]
-    assert "I’ve renewed it" not in mail["html"] and "/login" not in mail["html"]
+    assert "<a " not in mail["html"]
 
 
 def test_marks_missed_while_off_are_one_mail_with_the_true_days_left(conn, mailer):
     _indexer(conn)
 
     assert _check(conn, _before(10)) == 1
-    assert "10 days left" in mailer.sent[0]["html"]
+    assert mailer.sent[0]["subject"] == "Example ends in 10 days"
     assert _check(conn, _before(9)) == 0
     assert _check(conn, _before(7)) == 1
 
@@ -224,6 +224,78 @@ def test_a_mail_that_could_not_be_sent_is_tried_at_the_next_check(conn, mailer):
     mailer.down = False
     assert _check(conn, _before(13)) == 1
     assert _check(conn, _before(12)) == 0
+
+
+def test_a_mail_that_got_no_answer_may_be_out_and_is_not_sent_again(conn, mailer, monkeypatch):
+    _indexer(conn)
+    tries = []
+
+    def silence(**mail):
+        tries.append(mail["to"])
+        raise requests.exceptions.ReadTimeout("no answer")
+
+    monkeypatch.setattr(mailer, "send", silence)
+
+    _check(conn, _before(14))
+    _check(conn, _before(13))
+
+    assert tries == ["amy@example.test"]
+
+
+class _Killed(BaseException):
+    """The process ended here."""
+
+
+def _second_admin(conn) -> None:
+    with conn:
+        conn.execute("UPDATE admin_users SET email = 'dan@example.test' WHERE username = 'dan'")
+
+
+def test_a_kill_while_a_mail_goes_out_sends_nobody_a_second_one(conn, mailer, monkeypatch):
+    _indexer(conn)
+    _second_admin(conn)
+    out = []
+
+    def killed(**mail):
+        out.append(mail["to"])
+        raise _Killed
+
+    monkeypatch.setattr(mailer, "send", killed)
+    with pytest.raises(_Killed):
+        _check(conn, _before(14))
+    monkeypatch.setattr(mailer, "send", lambda **mail: out.append(mail["to"]))
+    _check(conn, _before(14))
+    _check(conn, _before(13))
+
+    assert out == ["amy@example.test", "dan@example.test"]
+
+
+def test_a_mail_that_cannot_be_written_down_does_not_go_and_the_others_do(conn, mailer):
+    _indexer(conn)
+    _second_admin(conn)
+    conn.execute(
+        "CREATE TRIGGER busy BEFORE INSERT ON engine_meta WHEN NEW.key LIKE '%amy@%'"
+        " BEGIN SELECT RAISE(ABORT, 'database is locked'); END"
+    )
+
+    assert _check(conn, _before(14)) == 1
+    assert [m["to"] for m in mailer.sent] == ["dan@example.test"]
+
+    conn.execute("DROP TRIGGER busy")
+    assert _check(conn, _before(14)) == 1
+    assert mailer.sent[1]["to"] == "amy@example.test"
+
+
+def test_a_refused_mail_leaves_the_record_of_the_mark_mailed_before_it(conn, mailer):
+    _indexer(conn)
+    _check(conn, _before(14))
+    recorded = "SELECT key, value FROM engine_meta ORDER BY key"
+    before = [tuple(r) for r in conn.execute(recorded)]
+    mailer.down = True
+
+    _check(conn, _before(7))
+
+    assert [tuple(r) for r in conn.execute(recorded)] == before
 
 
 def test_one_admins_failed_mail_is_tried_again_without_mailing_the_others_twice(conn, mailer):
@@ -322,7 +394,7 @@ def test_indexers_due_the_same_day_share_one_mail(conn, mailer):
 
     html = mailer.sent[0]["html"]
     assert "First" in html and "Second" in html
-    assert "7 days left" in html and "14 days left" in html
+    assert "in 7 days" in html and "in 14 days" in html
 
 
 def test_days_are_counted_in_the_time_zone_of_the_daily_jobs(conn):

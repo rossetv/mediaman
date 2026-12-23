@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Literal
 
@@ -136,8 +137,8 @@ def dismiss_notice(conn: sqlite3.Connection, username: str, at: Level, now: date
         )
 
 
-#: How many times a month's mail is tried while no admin's provider takes it, and how long
-#: apart: a send that fails after the provider took it must not repeat every few minutes.
+#: How many times a month's mail is tried while the provider refuses it for every admin, and how
+#: long apart.
 MAIL_TRIES = 3
 MAIL_RETRY_AFTER = timedelta(hours=1)
 
@@ -168,17 +169,43 @@ def claim_mail(conn: sqlite3.Connection, at: Level, now: datetime) -> bool:
     return claimed == 1
 
 
-def mail_taken(conn: sqlite3.Connection, at: Level, now: datetime) -> None:
-    """Settle the month's mail of level *at*: some admin has it, so it is never sent again."""
-    stamp = now.astimezone(UTC).isoformat()
+@dataclass(frozen=True, slots=True)
+class Settled:
+    """How the month's mail stood before settle_mail, for unsettle_mail to put back."""
+
+    tries: int
+    warned: bool  # whether settling the cap's mail settled the warning too
+
+
+def settle_mail(conn: sqlite3.Connection, at: Level, now: datetime) -> Settled:
+    """Write down that admins have the month's claimed mail of level *at*, just before it goes:
+    a restart in the middle then never sends it twice."""
+    month, stamp = month_of(now), now.astimezone(UTC).isoformat()
     with write_transaction(conn):
+        tries = conn.execute(
+            "SELECT tries FROM ai_budget_mails WHERE month = ? AND level = ?", (month, at)
+        ).fetchone()[0]
         conn.execute(
-            "UPDATE ai_budget_mails SET tries = 0 WHERE month = ? AND level = ?",
-            (month_of(now), at),
+            "UPDATE ai_budget_mails SET tries = 0 WHERE month = ? AND level = ?", (month, at)
         )
         # The cap's mail says all the warning would: a warning is never sent after it.
-        if at == "cap":
+        warned = at == "cap" and bool(
             conn.execute(
-                "INSERT OR IGNORE INTO ai_budget_mails (month, level, sent_at) VALUES (?, 'warn', ?)",
-                (month_of(now), stamp),
-            )
+                "INSERT OR IGNORE INTO ai_budget_mails (month, level, sent_at)"
+                " VALUES (?, 'warn', ?)",
+                (month, stamp),
+            ).rowcount
+        )
+    return Settled(tries, warned)
+
+
+def unsettle_mail(conn: sqlite3.Connection, at: Level, now: datetime, was: Settled) -> None:
+    """Undo settle_mail: every admin's mail was surely refused, so it is claimed again later."""
+    month = month_of(now)
+    with write_transaction(conn):
+        conn.execute(
+            "UPDATE ai_budget_mails SET tries = ? WHERE month = ? AND level = ?",
+            (was.tries, month, at),
+        )
+        if was.warned:
+            conn.execute("DELETE FROM ai_budget_mails WHERE month = ? AND level = 'warn'", (month,))

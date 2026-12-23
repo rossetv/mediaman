@@ -8,9 +8,10 @@ engine recorded for the title with its ids. A folder alone makes no file a title
 
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
@@ -29,12 +30,14 @@ from mediaman.platform.storage import (
 
 class RemovalRefused(Exception):
     """Nothing may be removed, for *media_id*; the message says why, to follow "Not deleted: ".
-    ``plain`` says it to a person, with no path."""
+    ``plain`` says it to a person, with no path; ``changed``, that a file is not of the size on
+    record for it."""
 
-    def __init__(self, media_id: str, why: str, plain: str = "") -> None:
+    def __init__(self, media_id: str, why: str, plain: str = "", *, changed: bool = False) -> None:
         super().__init__(why)
         self.media_id = media_id
         self.plain = plain or why
+        self.changed = changed
 
 
 class RemovalItem(NamedTuple):
@@ -177,14 +180,14 @@ def _has_one_of(item: RemovalItem, recorded: Iterable[MediaFile]) -> bool:
 
 def _engine_files(
     engine: Engine, items: Sequence[RemovalItem]
-) -> tuple[dict[str, tuple[TitleKey, tuple[MediaFile, ...]]], set[_File], set[str]]:
+) -> tuple[dict[str, tuple[Title, tuple[MediaFile, ...]]], set[_File], set[str]]:
     """What the engine holds of each item, by its id; which of those files also hold an episode
     of a season not among *items*; and the items whose file it has for a title of other ids.
 
     A title is an item's only when its folder holds a file Plex lists: one found by its id
     alone is another copy, elsewhere, which stays as it is.
     """
-    found: dict[str, tuple[TitleKey, tuple[MediaFile, ...]]] = {}
+    found: dict[str, tuple[Title, tuple[MediaFile, ...]]] = {}
     seasons: dict[TitleKey, set[int | None]] = {}
     whole: dict[TitleKey, tuple[MediaFile, ...]] = {}
     contradicts: set[str] = set()
@@ -209,7 +212,7 @@ def _engine_files(
         except ValueError:
             # A season the engine does not have: there is nothing of it to forget.
             continue
-        found[item.media_id] = title.key, files
+        found[item.media_id] = title, files
         seasons.setdefault(title.key, set()).add(item.season)
     shared = {
         _file(f.path)
@@ -249,6 +252,72 @@ def _planned(media_id: str, path: str) -> PlannedFile | None:
         raise RemovalRefused(
             media_id, f"{path} could not be read ({exc})", "one of its files could not be read"
         ) from exc
+
+
+def _held_as_plex_names(conn: sqlite3.Connection, items: Sequence[RemovalItem]) -> set[_File]:
+    """The files of *items*, at a path mediaman worked out, that an item of another library has
+    at the path Plex gives, as its library is not mapped."""
+    # Imported where used: an app that starts with downloads off loads no engine code.
+    from mediaman.domain.engine.library import plex_paths
+
+    own = {item.media_id for item in items}
+    held: set[_File] = set()
+    for item in items:
+        to_plex = plex_paths.found_back(conn, item.media_id)
+        names = {there: path for path in item.paths if (there := to_plex(path)) != path}
+        if not names:
+            continue
+        for other, name in conn.execute(
+            "SELECT DISTINCT mi.id, json_extract(j.value, '$.path') AS name FROM media_items mi, "
+            "json_each(CASE WHEN json_valid(mi.tracked_files) THEN mi.tracked_files ELSE '[]' END)"
+            " j WHERE j.type = 'object' AND name IN (SELECT value FROM json_each(?))",
+            (json.dumps(list(names)),),
+        ).fetchall():
+            if other not in own and plex_paths.found_back(conn, other)(name) == name:
+                held.add(_file(names[name]))
+    return held
+
+
+def _other_than_plexs(
+    conn: sqlite3.Connection,
+    item: RemovalItem,
+    held: tuple[Title, tuple[MediaFile, ...]] | None,
+) -> Callable[[PlannedFile], bool]:
+    """Tells of a file that goes with the item whether it may be another than the one Plex lists:
+    of another size than Plex gives, or, where mediaman worked out the path, of none it gives.
+    One the engine put there for the title, in this library, since Plex read it is known by the
+    engine's own record, as is one Plex does not list. A delete that was cut short tells its
+    files by their stamps instead."""
+    if item.recorded:
+        return lambda file: False
+    # Imported where used: an app that starts with downloads off loads no engine code.
+    from mediaman.domain.engine.library import plex_paths
+
+    row = conn.execute(
+        "SELECT CAST(plex_library_id AS TEXT), tracked_files FROM media_items WHERE id = ?",
+        (item.media_id,),
+    ).fetchone()
+    if row is None:
+        return lambda file: False
+    sizes = {
+        _plain(file["path"]): file.get("size")
+        for file in json.loads(row[1] or "[]")
+        if isinstance(file, dict) and isinstance(file.get("path"), str)
+    }
+    is_plexs_word = plex_paths.is_plexs_word(conn, row[0])
+    title, files = held or (None, ())
+    recorded = {_file(f.path): f.size_bytes for f in files}
+    newer = recorded if title and title.library_id == row[0] else {}
+
+    def is_another(file: PlannedFile) -> bool:
+        if file.path not in sizes:
+            return recorded.get(_file(file.path)) not in (None, 0, file.size_bytes)
+        size = sizes[file.path]
+        if size == file.size_bytes or newer.get(_file(file.path)) == file.size_bytes:
+            return False
+        return bool(size) or not is_plexs_word(file.path)
+
+    return is_another
 
 
 def plan_removal(
@@ -293,6 +362,7 @@ def plan_removal(
     elsewhere = {_file(path) for path in own}.intersection(
         _file(path) for path in of_other_items if folded(os.path.basename(path)) in names
     )
+    elsewhere |= _held_as_plex_names(conn, items)
     protected = of_other_titles | of_other_items | {p for p in own if _file(p) in shared}
 
     planned: dict[_File, PlannedFile] = {}
@@ -318,6 +388,7 @@ def plan_removal(
                 f"the download engine has {os.path.basename(theirs[0])} on record for another "
                 "title, or is replacing it just now",
             )
+        is_another = _other_than_plexs(conn, item, held.get(item.media_id))
         lost: dict[_File, str] = {}
         extra = False
         for real, path in {**engines, **mine}.items():
@@ -327,6 +398,14 @@ def plan_removal(
                 raise RemovalRefused(item.media_id, *refusal)
             file = _planned(item.media_id, path)
             if file is not None:
+                if is_another(file):
+                    raise RemovalRefused(
+                        item.media_id,
+                        f"{path} is not of the size on record, so it may be another file",
+                        "one of its files is not of the size on record, so it may be another; "
+                        "have Plex scan the library, and it can be deleted after the next sync",
+                        changed=True,
+                    )
                 planned[real] = file
                 extra = extra or real not in mine
             elif real in gone:
@@ -348,7 +427,9 @@ def plan_removal(
         if item.media_id in held:
             on_record = planned.keys() | lost.keys() | shared | elsewhere
             absent = tuple(path for real, path in engines.items() if real not in on_record)
-            targets.append(EngineTarget(item.media_id, held[item.media_id][0], item.season, absent))
+            targets.append(
+                EngineTarget(item.media_id, held[item.media_id][0].key, item.season, absent)
+            )
     return RemovalPlan(
         files=tuple(planned.values()),
         missing=missing,
@@ -365,7 +446,7 @@ def engine_targets(engine: Engine, items: Sequence[RemovalItem]) -> tuple[Engine
     """What the engine holds of *items*, their files gone already."""
     held, _, _ = _engine_files(engine, items)
     return tuple(
-        EngineTarget(item.media_id, held[item.media_id][0], item.season, ())
+        EngineTarget(item.media_id, held[item.media_id][0].key, item.season, ())
         for item in items
         if item.media_id in held
     )

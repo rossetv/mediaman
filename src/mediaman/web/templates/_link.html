@@ -1,0 +1,58 @@
+{# The page a link in a mail opens with one thing to do or to be told: big words, a line under them
+   and one pill that changes in place (link-page.js draws the server's next page into this one).
+   Opening it changes nothing: mail programs open links by themselves. #}
+{% from "_components.html" import icon %}
+
+{# The styles and the script, for the page's head. #}
+{% macro head(static_v) -%}
+<link rel="stylesheet" href="/static/css/_share.css?v={{ static_v }}">
+<link rel="stylesheet" href="/static/css/_link.css?v={{ static_v }}">
+<script src="/static/js/link-page.js?v={{ static_v }}" defer></script>
+{%- endmacro %}
+
+{# *text* may hold the bold of an address. The caller draws the pill; *under* is a quiet press
+   below it. *poster* is a title's own, and stands beside the words. #}
+{% macro page(title, text, poster="", under="") -%}
+<div class="link-page{% if poster %} has-poster{% endif %}" data-link-page>
+  {% if poster %}<div class="link-page__bg" aria-hidden="true"><img src="{{ poster }}" alt="" referrerpolicy="no-referrer" data-broken-on-error></div>
+  <img class="link-page__poster" src="{{ poster }}" alt="" width="260" height="390" referrerpolicy="no-referrer" data-broken-on-error>{% endif %}
+  <div class="link-page__body">
+    <div role="status"><h1 class="link-page__title" data-part>{{ title }}</h1>
+    <p class="link-page__text" data-part>{{ text }}</p></div>
+    <div class="link-page__act" data-part>{{ caller() }}</div>
+    <div class="link-page__under" data-part>{{ under }}</div>
+  </div>
+</div>
+{%- endmacro %}
+
+{% macro _form(action, fields) -%}
+<form method="POST" action="{{ action }}" data-link-form>
+  {% for name, value in fields.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+  {{ caller() }}
+</form>
+{%- endmacro %}
+
+{# The press that does it: *busy* is what the pill says meanwhile. #}
+{% macro press(label, busy, action, fields) -%}
+{% call _form(action, fields) %}<button type="submit" class="share-pill is-get" data-busy="{{ busy }}"><span class="share-pill__in">{{ label }}</span></button>{% endcall %}
+{%- endmacro %}
+
+{% macro quiet(label, busy, action, fields) -%}
+{% call _form(action, fields) %}<button type="submit" class="link-page__quiet" data-busy="{{ busy }}">{{ label }}</button>{% endcall %}
+{%- endmacro %}
+
+{# It is done: the pill says so and is no button. #}
+{% macro done(label) -%}
+<div class="share-pill" tabindex="-1"><span class="share-pill__in">{{ icon("i-check-draw") }}{{ label }}</span></div>
+{%- endmacro %}
+
+{# The bar's own way into the app would say it twice. #}
+{% macro open(label="Open mediaman", href="/") -%}
+<a class="share-pill is-get" href="{{ href }}" data-opens><span class="share-pill__in">{{ label }}</span></a>
+{%- endmacro %}
+
+{# The press opens the same page again, so only a page that was *opened* has it: the answer to a
+   form has another address, and link-page.js shows it there once it is drawn into the first. #}
+{% macro many(opened) -%}
+{% call page("Too many tries", "Wait a minute, then try again.") %}<a class="share-pill is-get" href=""{% if not opened %} hidden data-again{% endif %}><span class="share-pill__in">Try again</span></a>{% endcall %}
+{%- endmacro %}

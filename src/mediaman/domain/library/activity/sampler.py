@@ -32,7 +32,6 @@ from mediaman.domain.library.activity.sources import (
     DockerUnavailable,
     HostSize,
     NzbgetError,
-    NzbReading,
     PlexActivity,
     PlexResources,
     PlexSession,
@@ -58,6 +57,9 @@ RETRY_AFTER = 10.0
 PLEX_MAX_BYTES = 2 * 1024 * 1024
 # Containers whose figures are asked for at once.
 DOCKER_AT_ONCE = 4
+# Seconds the last answer of Plex or NZBGet may stand in for one it then misses; a little over
+# the minute between readings while nobody looks.
+STANDS = 75.0
 # Seconds before the reading's end that Docker stops waiting for its containers.
 DOCKER_EARLY = 0.1
 # Seconds the server's size, as Docker tells it, is kept before Docker is asked again.
@@ -100,11 +102,11 @@ Point = dict[str, object]
 class Reading:
     at: float
     point: Point
-    sources: dict[str, str]  # plex, nzbget, docker: "ok", "down", "off" or "wait" (not asked)
+    sources: dict[str, str]  # plex, nzbget, docker: "ok", "down" or "off"
     sessions: list[PlexSession] = field(default_factory=list)
-    # Titles playing on mediaman's own web player and TVs that Plex does not list.
-    own: list[str] = field(default_factory=list)
-    nzb: NzbReading | None = None
+    # Titles playing on mediaman's own web player and TVs that Plex does not list, each with the
+    # library key of its picture, "" where the library has none.
+    own: list[tuple[str, str]] = field(default_factory=list)
     cores: int | None = None  # the server's, as Docker tells it
     mem_total: float | None = None  # bytes, as Docker tells it
 
@@ -136,23 +138,27 @@ def own_playing() -> frozenset[tuple[str, str]]:
     return frozenset(own_plays())
 
 
-def _own_titles(conn: sqlite3.Connection, plays: frozenset[tuple[str, str]]) -> list[str]:
+def _own_titles(
+    conn: sqlite3.Connection, plays: frozenset[tuple[str, str]]
+) -> list[tuple[str, str]]:
     """One title for each person and name: a show by its name, not each season or episode, so
     one person on two episodes is one. A key no library row has is still somebody watching."""
-    names: set[tuple[str, str]] = set()
+    names: dict[tuple[str, str], str] = {}  # (user, name) -> the key of its picture
     unknown = 0
     for user, key in sorted(plays):
         row = conn.execute(
-            "SELECT COALESCE(show_title, title) AS name FROM media_items WHERE id = ?"
+            "SELECT COALESCE(show_title, title) AS name, COALESCE(show_rating_key, id) AS art"
+            " FROM media_items WHERE id = ?"
             " OR EXISTS (SELECT 1 FROM json_each(media_items.episode_keys) e"
             " WHERE CAST(json_extract(e.value, '$.key') AS TEXT) = ?) LIMIT 1",
             (key, key),
         ).fetchone()
         if row is not None and row["name"]:
-            names.add((user, str(row["name"])))
+            names[user, str(row["name"])] = str(row["art"])
         else:
             unknown += 1
-    return sorted(name for _, name in names) + ["A title"] * unknown
+    titled = sorted((name, art) for (_, name), art in names.items())
+    return titled + [("A title", "")] * unknown
 
 
 def _read_plex(
@@ -221,9 +227,8 @@ class Sampler:
         playing: Callable[[], frozenset[tuple[str, str]]] = own_playing,
     ) -> None:
         self._playing = playing
-        self._titled: tuple[frozenset[tuple[str, str]], list[str]] | None = (
-            None  # the plays, and names
-        )
+        # The plays, and their titles.
+        self._titled: tuple[frozenset[tuple[str, str]], list[tuple[str, str]]] | None = None
         self._lock = threading.Lock()  # held while a reading is taken
         self._state = threading.Lock()  # held only to hand over a reading
         self._read_own = read_own
@@ -236,6 +241,9 @@ class Sampler:
         self._info_at = float("-inf")  # when /info was last answered or refused
         self._size: tuple[float, HostSize] | None = None  # when it was last known, and it
         self._resting: dict[str, float] = {}  # source -> when it may be asked again
+        # By source, its last answer and when it came; and those that have missed one since.
+        self._answers: dict[str, tuple[float, object]] = {}
+        self._missed: set[str] = set()
         self.live: deque[Point] = deque(maxlen=LIVE_SECONDS // LIVE_EVERY + 2)
 
     def read(
@@ -268,29 +276,16 @@ class Sampler:
         finally:
             self._lock.release()
 
-    def known(self, conn: sqlite3.Connection, secret_key: str, *, now: float) -> Reading:
-        """What there is to show before a source has answered: a reading taken moments ago,
-        else one that asks nothing, each source that is set up marked "wait"."""
-        last = self._last
-        if last is not None and 0 <= now - last.at < RETRY_AFTER:
-            return last
-        from mediaman.domain.downloads.build import build_nzbget_from_db
+    def ask_again(self, source: str) -> None:
+        """Ask *source* at the next reading, and take no reading from before this for it."""
+        self._resting.pop(source, None)
+        self._answers.pop(source, None)
+        self._last = None
 
-        try:
-            nzbget = build_nzbget_from_db(conn, secret_key) is not None
-        except ConfigDecryptError:
-            nzbget = False
-        set_up = {
-            "plex": bool(get_string_setting(conn, "plex_url")),
-            "nzbget": nzbget,
-            "docker": bool(get_string_setting(conn, "docker_proxy_url")),
-        }
-        figures = ("down", "up", "dl", "watch", "mm", "cpu", "mem_pct", "plex_mem_pct")
-        return Reading(
-            at=now,
-            point={"at": round(now, 1), **dict.fromkeys(figures), "apps": {}},
-            sources={source: "wait" if there else "off" for source, there in set_up.items()},
-        )
+    @property
+    def mem_total(self) -> float | None:
+        """The server's memory in bytes, as last told by Docker; None while it is not known."""
+        return self._size[1].mem if self._size else None
 
     def recent(self) -> list[Point]:
         """The last minute of readings, oldest first."""
@@ -363,12 +358,14 @@ class Sampler:
             )
 
         got = self._gather(jobs, cut, deadline, sources, at)
+        for source in ("plex", "nzbget"):
+            if source in jobs:
+                self._second_chance(source, got, sources, at)
 
         resources: PlexResources | None = None
         sessions: list[PlexSession] = []
         if "plex" in got:
             resources, sessions = got["plex"]  # type: ignore[misc]
-        nzb: NzbReading | None = got.get("nzbget")  # type: ignore[assignment]
 
         stats: list[ContainerStats] | None = None
         if "docker" in got:
@@ -445,7 +442,7 @@ class Sampler:
             # With a viewer on mediaman's own player, Plex listed or not, what went out is
             # the stream: the rest is what mediaman took in beyond it.
             mm = max(0.0, rx - tx) if playing and tx is not None else rx + (tx or 0)
-        downloading = nzb.rate if nzb is not None else None
+        downloading: float | None = got.get("nzbget")  # type: ignore[assignment]
         parts_down = [v for v in (downloading, rx) if v is not None]
         parts_up = [v for v in (plex_rate, tx) if v is not None]
         point: Point = {
@@ -466,10 +463,25 @@ class Sampler:
             sources=sources,
             sessions=sessions,
             own=own_titles,
-            nzb=nzb,
             cores=server.cores if server else None,
             mem_total=server.mem if server else None,
         )
+
+    def _second_chance(
+        self, source: str, got: dict[str, object], sources: dict[str, str], at: float
+    ) -> None:
+        """Pass over one slow answer of *source*: its last stands in, and it is asked again at the
+        next reading. Only a second miss in a row says that it is away."""
+        if source in got:
+            self._answers[source] = (at, got[source])
+            self._missed.discard(source)
+        elif sources[source] == "down":
+            last = self._answers.get(source)
+            if source not in self._missed and last and at - last[0] <= STANDS:
+                got[source] = last[1]
+                sources[source] = "ok"
+                del self._resting[source]
+            self._missed.add(source)
 
     def _gather(
         self,

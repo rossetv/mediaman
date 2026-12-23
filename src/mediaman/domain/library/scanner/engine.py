@@ -52,9 +52,13 @@ from mediaman.domain.ai.picks.personal import (
 from mediaman.domain.ai.picks.taste_portrait import (
     refresh_portraits as _refresh_portraits,
 )
+from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.library.plex_folders import Decisions
 from mediaman.domain.library import catalog as watch_catalog
+from mediaman.domain.library.metadata._plex_types import PlexMovieItem, PlexSeasonItem
 from mediaman.domain.library.plex_link.sync import read_plays as _read_plays
 from mediaman.domain.library.scanner import repository
+from mediaman.domain.library.scanner._placing import placed_item, settle
 from mediaman.domain.library.scanner._scan_library import (
     begin_write,
     item_savepoint,
@@ -173,6 +177,9 @@ class ScanEngine:
         # The path and season of each title whose watch history the current run could not read.
         self._unread_places: set[tuple[object, object]] = set()
 
+        # How the paths Plex gives in each library are mapped in the current run.
+        self._decisions: Decisions = {}
+
         self._fetcher = PlexFetcher(
             plex_client=plex_client,
             library_types=library_types,
@@ -221,6 +228,27 @@ class ScanEngine:
         )
         return summary
 
+    def _place_paths(self) -> None:
+        """Learn how the paths Plex gives are mapped, and move the stored ones along.
+
+        Once that changed, the next sync reads every library whole: a title that could not be
+        placed before may be now, and the other way round.
+        """
+        types = {key: self._library_types.get(key, "") for key in self._library_ids}
+        settled = settle(self._conn, begin_write, self._plex, types)
+        self._decisions = settled.decisions
+        if settled.changed:
+            begin_write(self._conn)
+            write_marks(self._conn, {})
+        self._conn.commit()
+
+    def placed[Item: (PlexMovieItem, PlexSeasonItem)](self, library_id: str, item: Item) -> Item:
+        """*item*, as Plex lists it in the library, with its paths where mediaman has the files."""
+        decision = self._decisions.get(library_id)
+        if decision is None or not decision.rules:
+            return item
+        return placed_item(PathMapper(decision.rules), item)
+
     def _roll_back_failed_run(self) -> None:
         """Drop the half-written library a failed sync phase leaves open on the connection.
 
@@ -244,6 +272,7 @@ class ScanEngine:
         the others still sync. A library's mark moves on only once it is stored
         and Plex gave its watch history.
         """
+        self._place_paths()
         marks = read_marks(self._conn)
         reads: dict[str, LibraryRead] = {}
         for lib_id in self._library_ids:
@@ -302,6 +331,7 @@ class ScanEngine:
         """Let every key of a kept title have what its keep means, now that all are stored."""
         begin_write(self._conn)
         repository.carry_film_keeps(self._conn)
+        repository.carry_stray_keeps(self._conn)
         repository.cancel_deletions_kept_under_another_key(self._conn)
         self._conn.commit()
 
@@ -382,6 +412,7 @@ class ScanEngine:
         is of a type the scanner does not support, or that Plex fails to
         answer for is left out: nothing of it is pruned in this run.
         """
+        self._place_paths()
         begin_write(self._conn)
         repository.carry_stranded_keeps(self._conn)
         self._conn.commit()

@@ -8,6 +8,12 @@
  * *view*: {items, admin, outage, stops, setup, asOf, loading, open, pressed, plans, busy, errors, answered, all}, the
  * items as GET /api/downloads gives them, in its order; open and pressed an item key, plans, busy,
  * errors and answered by item key, all by group. The open and the pressed row show however long their group.
+ *
+ *   MM.downloads.flow(box, wants, make, fill, quiet)
+ *
+ * The moving alone, for another list: *wants* are {k: its key, …} in order, make(want) builds a
+ * row and fill(row, want) writes it over. *box* is positioned, and holds no other child.
+ *   MM.downloads.poster(title, 'show' | 'film', url, className) is a title's small picture, or its tint.
  * Needs core/dom.js and downloads/say.js.
  */
 (function () {
@@ -21,6 +27,7 @@
   // [group, its heading, the rows shown before "Show n more"]; "back" has a fold of its own.
   var GROUPS = [['needs', 'Needs you', 8], ['ready', 'Ready to watch', 4], ['way', 'On the way', 6],
     ['looking', 'Still looking', 4], ['coming', 'Coming up', 4]];
+  D.GROUPS = GROUPS; // the search heads its titles with these too
   var BUTTONS = {
     another: ['Try another copy', 'Asking…'], smaller: ['Smaller copy', 'Asking…'],
     make: ['', 'Deleting…'], resume: ['Resume', 'Resuming…'], look: ['Look now', 'Looking…'], room: ['Make room', 'Asking…'],
@@ -384,7 +391,7 @@
 
   /* ── Rows that move ── */
 
-  function flow(box, wants, view, quiet) {
+  function flow(box, wants, make, fill, quiet) {
     var have = {};
     var before = [];
     Array.prototype.slice.call(box.children).forEach(function (n) {
@@ -394,7 +401,7 @@
     });
     var keys = wants.map(function (w) { return w.k; });
     if (keys.join('\n') === before.join('\n')) {
-      wants.forEach(function (w) { fill(have[w.k], w, view); });
+      wants.forEach(function (w) { fill(have[w.k], w); });
       return;
     }
     var move = !quiet && !window.matchMedia('(prefers-reduced-motion: reduce)').matches && box.getClientRects().length > 0;
@@ -416,7 +423,7 @@
         node.setAttribute('data-k', w.k);
         node._new = true;
       }
-      fill(node, w, view);
+      fill(node, w);
       var next = at ? at.nextSibling : box.firstChild;
       if (node !== next) box.insertBefore(node, next);
       at = node;
@@ -463,6 +470,8 @@
     if (Math.abs(box.offsetHeight - height) > 1) box.animate({ height: [height + 'px', box.offsetHeight + 'px'] }, { duration: 300, easing: push });
   }
 
+  D.flow = flow;
+  D.poster = poster;
   D.list = function (box, home) {
     return {
       /* Which rows there are, which are open and what each is told under it: what else changes moves no other row. */
@@ -475,7 +484,7 @@
       draw: function (view, quiet) {
         var active = document.activeElement;
         var had = active && box.contains(active) ? { node: active, row: active.closest('[data-k]'), act: active.getAttribute('data-act') } : null;
-        flow(box, wantsOf(view), view, quiet);
+        flow(box, wantsOf(view), make, function (node, want) { fill(node, want, view); }, quiet);
         // A question just asked, or asked anew, takes the keyboard from the button that asked it.
         var help = had && had.row && had.row.querySelector('.dlp-row__help');
         if (help && help._ask && !had.row._gone) {

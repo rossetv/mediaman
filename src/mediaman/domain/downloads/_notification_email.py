@@ -1,35 +1,30 @@
-"""Email rendering helpers for download-ready notifications.
+"""What the mails about a request hold: the titles each is about, their words, pictures and
+links, and its subject.
 
-Owns the "build the Jinja template, gather TMDB metadata,
-and render the email payload" concern, kept apart from
-mediaman.domain.downloads.notifications so the orchestration
-file stays scannable; the orchestrator drives DB claims, engine lookups,
-and the mail provider's dispatch only.
-
-Threat model
-------------
-Every TMDB-sourced field is autoescaped via Jinja's ``autoescape=True``
-so a hostile free-text value (e.g. a crafted director string) cannot
-inject HTML/JS into the rendered email.  The Python helpers in this
-module never build raw HTML strings — all interpolation goes through
-the template.
+One mail holds every title of its kind a person hears of in one check. The templates draw what
+is made here and decide nothing; every text goes through Jinja's autoescape, so a hostile value
+from TMDB cannot put HTML in a mail.
 """
 
 from __future__ import annotations
 
 import logging
+import re
 import sqlite3
 import threading
-from collections.abc import Sequence
-from dataclasses import dataclass
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 from urllib.parse import quote
 
 from mediaman.domain.downloads._notification_claims import ClaimedNotificationRow
-from mediaman.domain.library.metadata.item_enrichment import safe_backdrop
+from mediaman.domain.library.pictures import PLAIN_BAND, tmdb_band
+from mediaman.domain.mail.choices import user_choices
+from mediaman.domain.mail.links import settings_url, site_of, stop_url
 from mediaman.domain.mail.sending import one_line
 from mediaman.platform.crypto import mail_tmdb_image_url
+from mediaman.shared.format import length_text
 from mediaman.shared.title_path import title_path
 
 if TYPE_CHECKING:
@@ -37,69 +32,89 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+MailKind = Literal["ready", "looking", "not_found"]
+
+#: The most titles one mail draws; the rest are counted. Gmail cuts a mail at 102 KB.
+TITLES_MOST = 24
+#: A longer name is not said twice, nor are the smaller facts beside it.
+LONG_TITLE = 34
+_DESCRIPTION_MOST = 320
+_SUBJECT_TITLE_MOST = 200
+# The size a mail's poster is fetched at: the band's colour is worked out from the same copy.
+_POSTER_SIZE = "w500"
+
 
 @dataclass(frozen=True, slots=True)
 class SuggestionsMeta:
     """Metadata from the suggestions table for one TMDB entry, so callers do not depend on
-    its column order.
-
-    Numeric columns (year, runtime) are pre-converted to str for the template.
-    """
+    its column order. Numbers are text already."""
 
     tmdb_id: int
     year: str
     runtime: str
-    director: str
     description: str
     rating: str
     imdb_rating: str
     rt_rating: str
     poster_url: str
-    backdrop_url: str = ""
 
 
-# Module-cached Jinja templates.
-#
-# ``check_download_notifications`` is called once per library sync. Building
-# a fresh ``Environment`` (filesystem walk + template compilation) every tick
-# was wasted work, so we cache each template per process and reuse it for every
-# call. The templates live adjacent to this module under
-# ``mediaman/domain/downloads/templates/`` and never change at runtime.
-#
-# rationale: _NOTIFICATION_LOCK guards lazy initialisation of _NOTIFICATION_TEMPLATES.
-# The notification path runs inside the APScheduler thread pool; without
-# a lock two concurrent ticks can both find a template missing and race to
-# construct the Jinja environment (TOCTOU).
+@dataclass(frozen=True, slots=True)
+class News:
+    """What one request row has to say: the row, and of a show which seasons."""
+
+    row: ClaimedNotificationRow
+    #: The seasons it is about; none for a film or a whole show.
+    seasons: tuple[int, ...] = ()
+    #: Of a ready title some of which was stopped or waits: what is there.
+    note: str = ""
+    #: How many episodes of the season are there; 0 when that is not said.
+    episodes: int = 0
+    #: Of one given up: whether other seasons of the request are still looked for.
+    others_carry_on: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class MailTitle:
+    """One title as a mail draws it. An address is "" where there is none."""
+
+    title: str
+    kind: str  # "movie" or "tv"
+    season_label: str
+    note: str  # of a part that is ready: how much of it; "" where that is all of it
+    waits: str  # what is still missing beside it, ""
+    facts: str
+    score: str
+    description: str
+    poster_url: str
+    grey_url: str
+    band: str
+    play_url: str
+    title_url: str
+    others_carry_on: bool
+
+
+# Module-cached Jinja templates: a tick with many mails walks the folder and compiles once.
+# The lock keeps two ticks of the scheduler's thread pool from building the environment at once.
 _NOTIFICATION_TEMPLATES: dict[str, Template] = {}
 _NOTIFICATION_LOCK = threading.Lock()
 
 
 def get_notification_template(name: str = "download_ready.html") -> Template:
-    """Return the cached template *name* of the downloads mails, built lazily so tests that
-    never reach this path skip the Jinja import cost. _NOTIFICATION_LOCK prevents a race in
-    the scheduler thread pool.
-    """
-    cached = _NOTIFICATION_TEMPLATES.get(name)
-    if cached is not None:
-        return cached
+    """The cached template *name* of the downloads mails, built on the first call."""
     with _NOTIFICATION_LOCK:
-        # Double-checked: another thread may have initialised while we waited.
-        cached = _NOTIFICATION_TEMPLATES.get(name)
-        if cached is not None:
-            return cached
-        from jinja2 import Environment, FileSystemLoader
+        if name not in _NOTIFICATION_TEMPLATES:
+            from jinja2 import Environment, FileSystemLoader
 
-        downloads = Path(__file__).parent
-        domain = downloads.parent
-        # The second folder holds what the mails share.
-        folders = [
-            downloads / "templates",
-            domain / "mail" / "newsletter" / "templates",
-        ]
-        env = Environment(loader=FileSystemLoader(folders), autoescape=True)
-        template = env.get_template(name)
-        _NOTIFICATION_TEMPLATES[name] = template
-    return template
+            downloads = Path(__file__).parent
+            # The second folder holds what the mails share.
+            folders = [
+                downloads / "templates",
+                downloads.parent / "mail" / "newsletter" / "templates",
+            ]
+            env = Environment(loader=FileSystemLoader(folders), autoescape=True)
+            _NOTIFICATION_TEMPLATES[name] = env.get_template(name)
+        return _NOTIFICATION_TEMPLATES[name]
 
 
 #: A mail waits this long for TMDB at most; a slow answer leaves its blocks out.
@@ -119,97 +134,42 @@ def _tmdb_image(proxied: object) -> str:
 
 def _tmdb_meta(
     conn: sqlite3.Connection, secret_key: str, kind: str, tmdb_id: int
-) -> dict[str, str]:
+) -> SuggestionsMeta | None:
     """The title's details as Watch shows them, from its TMDB cache or TMDB, with the ratings
-    held; {} when TMDB is not set up or gives no answer."""
+    held; None when TMDB is not set up or gives no answer."""
     from mediaman.domain.library import catalog
     from mediaman.domain.library.metadata.tmdb import TmdbClient
 
     try:
         client = TmdbClient.from_db(conn, secret_key, timeout=_TMDB_TIMEOUT_S, retry=False)
         if client is None:
-            return {}
+            return None
         fields = catalog.details(client, kind, tmdb_id, brief=True)
         held = conn.execute(
             "SELECT imdb_rating, rt_rating FROM ratings_cache WHERE tmdb_id = ? AND media_type = ?",
             (tmdb_id, kind),
         ).fetchone()
+        runtime = fields.get("runtime_min")
+        return SuggestionsMeta(
+            tmdb_id=tmdb_id,
+            year=str(fields.get("year") or ""),
+            runtime=str(runtime) if isinstance(runtime, int) and runtime > 0 else "",
+            description=str(fields.get("overview") or ""),
+            rating=str(fields.get("tmdb_rating") or ""),
+            imdb_rating=str(held[0] or "") if held else "",
+            rt_rating=str(held[1] or "") if held else "",
+            poster_url=_tmdb_image(fields.get("poster_url")),
+        )
     # rationale: the details only dress the mail; whatever TMDB or its cache fails with, the
     # mail still goes out with the blocks it has.
     except Exception:
-        logger.warning("TMDB details for a ready mail failed (tmdb=%s)", tmdb_id, exc_info=True)
-        return {}
-    runtime = fields.get("runtime_min")
-    return {
-        "year": str(fields.get("year") or ""),
-        "runtime": str(runtime) if isinstance(runtime, int) and runtime > 0 else "",
-        "director": str(fields.get("director") or ""),
-        "description": str(fields.get("overview") or ""),
-        "rating": str(fields.get("tmdb_rating") or ""),
-        "imdb_rating": str(held[0] or "") if held else "",
-        "rt_rating": str(held[1] or "") if held else "",
-        "poster_url": _tmdb_image(fields.get("poster_url")),
-        "backdrop_url": _tmdb_image(fields.get("backdrop_url")),
-    }
+        logger.warning("TMDB details for a request mail failed (tmdb=%s)", tmdb_id, exc_info=True)
+        return None
 
 
-def gather_email_meta(
-    row: ClaimedNotificationRow,
-    suggestions_by_tmdb: dict[int, SuggestionsMeta],
-    *,
-    conn: sqlite3.Connection | None = None,
-    secret_key: str = "",
-) -> dict[str, str]:
-    """A flat dict of strings for the template: the batch-fetched suggestions row, else the
-    title's TMDB details (asked once, with *conn*).
-    """
-    tmdb_id = row.tmdb_id
-
-    # Gather rich metadata for the email
-    meta: dict[str, str] = {
-        "year": "",
-        "runtime": "",
-        "director": "",
-        "description": "",
-        "rating": "",
-        "imdb_rating": "",
-        "rt_rating": "",
-        "poster_url": "",
-        "backdrop_url": "",
-    }
-
-    # Recommendations cache lookup — pulled from the batch fetch
-    # above so we don't do per-row queries.
-    rec = suggestions_by_tmdb.get(int(tmdb_id)) if tmdb_id else None
-    if rec:
-        for k in meta:
-            val = getattr(rec, k, "")
-            if val:
-                meta[k] = val
-    elif tmdb_id and conn is not None:
-        kind = "movie" if row.media_type == "movie" else "tv"
-        meta.update(_tmdb_meta(conn, secret_key, kind, int(tmdb_id)))
-
-    return meta
-
-
-def _site(base_url: str) -> str:
-    """The site's address with no trailing slash, or "" when it is not a web address."""
-    site = base_url.strip().rstrip("/")
-    return site if site.lower().startswith(("http://", "https://")) else ""
-
-
-def _account_site(row: ClaimedNotificationRow, base_url: str) -> str:
-    """The site address a mail's foot links the asker's notification settings on; "" (no link)
-    for a row that names no user."""
-    return _site(base_url) if row.username else ""
-
-
-def _watch_url(row: ClaimedNotificationRow, base_url: str, year: str = "") -> str:
-    """The address that opens the title on Watch, or "" (no button) with no usable site
-    address. A title with no TMDB id is searched for by name.
-    """
-    site = _site(base_url)
+def _watch_url(row: ClaimedNotificationRow, site: str, year: str = "") -> str:
+    """The address of the title's page, or "" with no *site*. A title with no TMDB id is
+    searched for by name."""
     if not site:
         return ""
     if not row.tmdb_id:
@@ -223,71 +183,37 @@ def _watch_url(row: ClaimedNotificationRow, base_url: str, year: str = "") -> st
     return site + path
 
 
-def build_email_payload(
-    row: ClaimedNotificationRow,
-    suggestions_by_tmdb: dict[int, SuggestionsMeta],
-    template: Template,
-    base_url: str = "",
-    secret_key: str = "",
-    conn: sqlite3.Connection | None = None,
-    *,
-    ready_note: str = "",
-) -> tuple[str, str]:
-    """The subject and HTML of *row*'s ready mail; *ready_note* says how many episodes are ready
-    where some were stopped. Its pictures are TMDB's; the mail is text only when TMDB tells
-    nothing of the title."""
-    title = row.title
-    media_type = row.media_type
-
-    meta = gather_email_meta(row, suggestions_by_tmdb, conn=conn, secret_key=secret_key)
-    media_label = "Movie" if media_type == "movie" else "TV"
-
-    # Pass structured data to the template so Jinja's autoescape can
-    # safely escape every user/TMDB-sourced field. Building raw HTML
-    # strings in Python and rendering them with |safe risks XSS when
-    # any TMDB field (e.g. director free-text) contains markup.
-    meta_ctx = {
-        "year": str(meta["year"]) if meta["year"] else "",
-        "media_label": media_label,
-        "runtime": meta["runtime"],
-        "director": meta["director"],
-    }
-    ratings_ctx = {
-        "rating": meta["rating"],
-        "imdb_rating": meta["imdb_rating"],
-        "rt_rating": meta["rt_rating"],
-    }
-
-    # The wide backdrop heads the email; a title with none shows its poster as a poster.
-    # Upgrade small TMDB posters to w500 for better-looking emails. TMDB's pictures are shown
-    # from this site where its address is known.
-    backdrop = safe_backdrop(meta["backdrop_url"]) or meta["backdrop_url"]
-    backdrop_src = mail_tmdb_image_url(backdrop, "w1280", secret_key, base_url) or ""
-    poster = meta["poster_url"].replace("/w300", "/w500").replace("/w200", "/w500")
-    poster_src = mail_tmdb_image_url(poster, "w500", secret_key, base_url) or ""
-
-    # A season row names its season so two seasons of one show do not send the same text.
-    season_label = f"Season {row.season_number}" if row.season_number is not None else ""
-    if row.season_number == 0:
-        season_label = "Specials"
-    subject_title = one_line(title)
-    what = f"'{subject_title}' {season_label.lower()}" if season_label else f"'{subject_title}'"
-    verb = "are" if row.season_number == 0 else "is"
-    subject = f"{what}: {ready_note}" if ready_note else f"{what} {verb} now available to watch"
-    html = template.render(
-        title=title,
-        season_label=season_label,
-        ready_note=ready_note,
-        poster_src=poster_src,
-        backdrop_src=backdrop_src,
-        meta=meta_ctx,
-        ratings=ratings_ctx,
-        description=meta["description"],
-        watch_url=_watch_url(row, base_url, str(meta["year"] or "")),
-        site=_site(base_url),
-        account_site=_account_site(row, base_url),
-    )
-    return subject, html
+def play_key(conn: sqlite3.Connection, news: News, username: str | None) -> str | None:
+    """The Plex key that plays the title: the film's, or that of the first episode *username*
+    has not seen in the seasons *news* is about, Specials only where it is about them. None
+    when the library does not list it yet, or they have seen it all."""
+    row = news.row
+    if row.media_type == "movie":
+        found = conn.execute(
+            "SELECT plex_rating_key FROM media_items WHERE unlisted = 0 AND media_type = 'movie'"
+            " AND tmdb_id = ? ORDER BY added_at DESC LIMIT 1",
+            (row.tmdb_id,),
+        ).fetchone()
+        return str(found[0]) if found else None
+    found = conn.execute(
+        "SELECT json_extract(e.value, '$.key') FROM media_items m, json_each(m.episode_keys) e"
+        " WHERE m.unlisted = 0 AND m.show_rating_key IS NOT NULL"
+        " AND (m.tmdb_id = :tmdb OR m.tvdb_id = :tvdb)"
+        " AND CASE WHEN :seasons = '[]' THEN m.season_number > 0"
+        " ELSE m.season_number IN (SELECT value FROM json_each(:seasons)) END"
+        " AND NOT EXISTS (SELECT 1 FROM watch_progress w WHERE w.username = :name"
+        " AND w.rating_key = json_extract(e.value, '$.key') AND (w.watched = 1 OR w.seen_at IS NOT NULL))"
+        " AND NOT EXISTS (SELECT 1 FROM plex_plays p WHERE p.username = :name"
+        " AND p.rating_key = json_extract(e.value, '$.key'))"
+        " ORDER BY m.season_number, json_extract(e.value, '$.number') LIMIT 1",
+        {
+            "tmdb": row.tmdb_id,
+            "tvdb": row.tvdb_id,
+            "seasons": str(list(news.seasons)),
+            "name": username,
+        },
+    ).fetchone()
+    return str(found[0]) if found and found[0] else None
 
 
 def season_label(season_number: int | None) -> str:
@@ -297,43 +223,205 @@ def season_label(season_number: int | None) -> str:
     return "Specials" if season_number == 0 else f"Season {season_number}"
 
 
-def seasons_label(seasons: Sequence[int]) -> str:
-    """How a mail names several seasons: "Season 1", "Seasons 1 and 2", "Seasons 1, 2 and 3"."""
-    numbers = [str(n) for n in sorted(seasons)]
-    if len(numbers) < 2:
-        return season_label(int(numbers[0])) if numbers else ""
-    return f"Seasons {', '.join(numbers[:-1])} and {numbers[-1]}"
+def seasons_label(seasons: Iterable[int]) -> str:
+    """How a mail names several seasons: "Season 1", "Seasons 1 and 2", "Seasons 1, 2 and 3",
+    "Season 1 and Specials"."""
+    numbers = sorted(set(seasons))
+    regular = [str(n) for n in numbers if n != 0]
+    specials = ["Specials"] if 0 in numbers else []
+    if not regular:
+        return "".join(specials)
+    said = [f"Season{'s' if len(regular) > 1 else ''} {regular[0]}", *regular[1:], *specials]
+    return said[0] if len(said) == 1 else f"{', '.join(said[:-1])} and {said[-1]}"
 
 
-#: The subject of each notice sent before a title is there, by its template.
-_UPDATE_SUBJECTS = {
-    "still_looking.html": "Still looking for {what}",
-    "not_found.html": "Couldn't find {what}",
-}
+def cut_text(text: str, most: int) -> str:
+    return text if len(text) <= most else text[: most - 1].rstrip() + "…"
 
 
-def build_update_payload(
-    row: ClaimedNotificationRow,
-    template_name: str,
-    label: str,
-    suggestions_by_tmdb: dict[int, SuggestionsMeta],
-    *,
-    base_url: str = "",
-    secret_key: str = "",
-    conn: sqlite3.Connection | None = None,
-) -> tuple[str, str]:
-    """The subject and HTML of *row*'s "still looking" or "couldn't find it" mail, as
-    *template_name* says; *label* names the seasons it is about, "" for a film or a whole show.
-    """
-    meta = gather_email_meta(row, suggestions_by_tmdb, conn=conn, secret_key=secret_key)
-    poster = meta["poster_url"].replace("/w300", "/w500").replace("/w200", "/w500")
-    subject_title = one_line(row.title)
-    what = f"{subject_title} {label.lower()}" if label else subject_title
-    html = get_notification_template(template_name).render(
-        title=row.title,
-        season_label=label,
-        poster_src=mail_tmdb_image_url(poster, "w500", secret_key, base_url) or "",
-        site=_site(base_url),
-        account_site=_account_site(row, base_url),
+def _score(meta: SuggestionsMeta) -> str:
+    star = f"IMDb {meta.imdb_rating}" if meta.imdb_rating else ""
+    if not star and meta.rating:
+        star = f"TMDB {meta.rating}"
+    tomatoes = meta.rt_rating.strip().removesuffix("%")
+    return " · ".join(filter(None, (star, f"Rotten Tomatoes {tomatoes}%" if tomatoes else "")))
+
+
+def _same_title(a: ClaimedNotificationRow, b: ClaimedNotificationRow) -> bool:
+    return a.service == b.service and (
+        (a.tmdb_id is not None and a.tmdb_id == b.tmdb_id)
+        or (a.tvdb_id is not None and a.tvdb_id == b.tvdb_id)
     )
-    return _UPDATE_SUBJECTS[template_name].format(what=what), html
+
+
+def by_title(news: Iterable[News]) -> list[News]:
+    """*news* with each title once, in the order asked: a person may wait on two seasons of a
+    show, or on one twice. One with a note is joined only by its like, as the note is of its
+    seasons alone."""
+    found: list[News] = []
+    for one in news:
+        at = next(
+            (
+                i
+                for i, other in enumerate(found)
+                if _same_title(one.row, other.row)
+                and one.note == other.note
+                and (not one.note or one.seasons == other.seasons)
+            ),
+            None,
+        )
+        if at is None:
+            found.append(one)
+            continue
+        other = found[at]
+        whole = not (one.seasons and other.seasons)
+        episodes = 0 if whole else one.episodes + other.episodes
+        if one.seasons == other.seasons:
+            episodes = other.episodes
+        found[at] = replace(
+            other,
+            # A row with no season is of the whole title, which covers any season beside it.
+            seasons=() if whole else tuple(sorted({*one.seasons, *other.seasons})),
+            episodes=episodes,
+            others_carry_on=one.others_carry_on or other.others_carry_on,
+        )
+    return found
+
+
+@dataclass(frozen=True, slots=True)
+class Desk:
+    """What every mail of one pass is made with."""
+
+    conn: sqlite3.Connection
+    base_url: str
+    secret_key: str
+    suggestions: Mapping[int, SuggestionsMeta] = field(default_factory=dict)
+
+
+def _mail_title(
+    news: News, mail: MailKind, desk: Desk, username: str | None, alone: bool
+) -> MailTitle:
+    """*news* as its mail draws it; *alone* when the mail is about it only."""
+    row, site = news.row, site_of(desk.base_url)
+    movie = row.media_type == "movie"
+    meta = desk.suggestions.get(row.tmdb_id) if row.tmdb_id else None
+    if meta is None and row.tmdb_id:
+        meta = _tmdb_meta(desk.conn, desk.secret_key, "movie" if movie else "tv", row.tmdb_id)
+    if meta is None:
+        meta = SuggestionsMeta(row.tmdb_id or 0, "", "", "", "", "", "", "")
+    label = seasons_label(news.seasons)
+    part, waits = _parted(news.note)
+    brief = bool(part) or len(row.title) > LONG_TITLE
+    facts = (
+        label or ("" if brief else "Film" if movie else "Show"),
+        f"{news.episodes} episode{'' if news.episodes == 1 else 's'}"
+        if news.episodes and label and not brief
+        else "",
+        "" if brief else meta.year,
+        # A show's is of one episode, which says little of what is ready.
+        length_text(int(meta.runtime)) if movie and meta.runtime.isdigit() else "",
+    )
+    # With no site it is TMDB's own address, which names its size.
+    at_size = re.sub(rf"^({_TMDB_IMAGE_BASE})/[^/]+/", rf"\1/{_POSTER_SIZE}/", meta.poster_url)
+    poster_url = mail_tmdb_image_url(at_size, _POSTER_SIZE, desk.secret_key, desk.base_url)
+    # Only this site makes grey copies, for the address it signed.
+    ours = bool(poster_url and site and poster_url.startswith(site))
+    key = play_key(desk.conn, news, username) if mail == "ready" and site else None
+    return MailTitle(
+        title=row.title,
+        kind="movie" if movie else "tv",
+        season_label=label,
+        note=part,
+        waits=waits,
+        facts=" · ".join(filter(None, facts)),
+        score=_score(meta),
+        description=cut_text(meta.description, _DESCRIPTION_MOST),
+        poster_url=poster_url or "",
+        grey_url=f"{poster_url}&grey=1" if ours else "",
+        band=tmdb_band(_POSTER_SIZE, meta.poster_url.rpartition("/")[2])
+        if mail == "ready" and alone and poster_url
+        else PLAIN_BAND,
+        play_url=f"{site}/watch/play/{key}" if key else "",
+        title_url=_watch_url(row, site, meta.year),
+        others_carry_on=news.others_carry_on,
+    )
+
+
+_TEMPLATES: dict[MailKind, str] = {
+    "ready": "download_ready.html",
+    "looking": "still_looking.html",
+    "not_found": "not_found.html",
+}
+_NEWS: dict[MailKind, str] = {
+    "ready": "Ready",
+    "looking": "Still looking",
+    "not_found": "Couldn’t find",
+}
+_IS_READY = re.compile(r"^(\d+ of \d+ episodes) (?:is|are) ready")
+
+
+def _parted(note: str) -> tuple[str, str]:
+    """*note* as the headline, which is only how much is ready, and what waits beside it."""
+    part, _, waits = note.partition("; ")
+    return (part, waits) if _IS_READY.match(part) else ("", note)
+
+
+def subject_of(mail: MailKind, titles: Sequence[News]) -> str:
+    """The news, then what it is about: "Ready: Salt Road, season 2", "Still looking: Salt Road
+    and 4 more"."""
+    first = titles[0]
+    # A line break or other control character in a title would make the header unsendable.
+    name = one_line(cut_text(first.row.title, _SUBJECT_TITLE_MOST))
+    if len(titles) > 1:
+        return f"{_NEWS[mail]}: {name} and {len(titles) - 1} more"
+    label = seasons_label(first.seasons)
+    what = f"{name}, {label[0].lower()}{label[1:]}" if label else name
+    part = _IS_READY.match(first.note)
+    return f"{part.group(1)} ready: {what}" if part else f"{_NEWS[mail]}: {what}"
+
+
+_COUNTS = ("three", "four", "five", "six", "seven", "eight", "nine", "ten")
+
+
+def _preview(mail: MailKind, count: int, facts: str) -> str:
+    if mail == "ready":
+        if count == 1:
+            return ". ".join(filter(None, (facts, "Play it any time.")))
+        said = "Both" if count == 2 else f"All {_COUNTS[count - 3] if count <= 10 else count}"
+        return f"{said} you asked for can be played."
+    many = count > 1
+    if mail == "looking":
+        copies = "No copies are" if many else "No copy is"
+        return f"{copies} out there yet. mediaman keeps looking by itself."
+    copies = "No good copies" if many else "No good copy"
+    return f"{copies} turned up. mediaman has stopped looking."
+
+
+def build_request_mail(
+    mail: MailKind, news: Sequence[News], desk: Desk, *, email: str, username: str | None
+) -> tuple[str, str, str]:
+    """The subject, the HTML and the stop address of one person's mail about *news*, at least
+    one. *username* is None for an address that is no account's, which has no settings and
+    nothing to stop."""
+    titles = by_title(news)
+    count = len(titles)
+    drawn = [
+        _mail_title(one, mail, desk, username, alone=count == 1) for one in titles[:TITLES_MOST]
+    ]
+    subject = subject_of(mail, titles)
+    site = site_of(desk.base_url)
+    choices = user_choices(desk.conn, username) if username else None
+    stop = stop_url(email, "asked", desk.base_url, desk.secret_key) if username else ""
+    html = get_notification_template(_TEMPLATES[mail]).render(
+        subject=subject,
+        preview=_preview(mail, count, drawn[0].facts),
+        site=site,
+        titles=drawn,
+        count=count,
+        more=count - len(drawn),
+        ready_mail=choices is None or choices["ready"],
+        home_url=f"{site}/" if site else "",
+        settings_url=settings_url(desk.base_url) if username else "",
+        stop_url=stop,
+    )
+    return subject, html, stop

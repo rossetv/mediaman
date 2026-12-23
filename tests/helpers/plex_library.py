@@ -53,6 +53,10 @@ class PlexLibraryReads:
     def list_movie_keys(self, library_id: str) -> list[str]:
         return [item["plex_rating_key"] for item in self.get_movie_items(library_id)]
 
+    def some_files(self, library_id: str, *, shows: bool) -> list:
+        listed = self.get_show_seasons if shows else self.get_movie_items
+        return [file for item in listed(library_id) for file in item.get("tracked_files") or ()]
+
     def list_seasons(self, library_id: str) -> list[PlexListedSeason]:
         return [
             PlexListedSeason(
