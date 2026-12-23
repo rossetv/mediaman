@@ -144,9 +144,10 @@ def save_libraries(
     saving forgets; the next does it.
 
     Until setup ends, Plex is then read so that titles it holds are known; ``scan`` is that
-    job's id for the page to poll, or null where none was started.
+    job's id for the page to poll, or null where none was started. ``empty`` is each library
+    folder that is empty, for the page to ask whether its disk is connected.
     """
-    from mediaman.domain.setup import adopt_run
+    from mediaman.domain.setup import adopt_run, state
 
     conn = get_db()
     if not has_recent_reauth(conn, session_token, admin):
@@ -195,5 +196,6 @@ def save_libraries(
             "server": server,
             "libraries": adopt_run.library_choices(conn, sections),
             "scan": scan,
+            "empty": state.asks(conn),
         }
     )

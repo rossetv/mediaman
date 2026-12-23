@@ -154,6 +154,13 @@
     return el('div', 'dlp-plan', [el('p', 'dlp-fact', words, { role: 'alert' }), el('ul', '', rows)]);
   }
 
+  /* The way to where an admin says whether the empty folder's disk is connected. */
+  function answerOf(item) {
+    var page = item.asks && item.asks.page;
+    if (!page) return null;
+    var link = el('a', 'btn btn--sm btn--primary', 'Open the library', { href: '/?you=' + page, 'data-act': 'open' });
+    return el('div', 'dlp-acts', [link]);
+  }
   // What would go to make its room, until something else is asked of the title.
   function planFor(item, view) { return item.kept ? null : view.plans[item.key]; }
 
@@ -207,13 +214,15 @@
   function seasonsOf(item) {
     if (!item.seasons || item.seasons.length < 2) return null;
     return el('ul', 'dlp-seasons', item.seasons.map(function (s) {
-      var missing = s.missing === 1 ? '1 episode missing' : s.missing + ' episodes missing';
-      return el('li', '', [el('b', '', s.n === 0 ? 'Specials' : 'Season ' + s.n), el('span', '', missing)]);
+      var name = s.n === 0 ? 'Specials' : 'Season ' + s.n;
+      return el('li', '', [el('b', '', name), el('span', '', D.seasonCount(item, s))]);
     }));
   }
 
   function insideOf(item, view) {
-    return [seasonsOf(item)].concat(episodesOf(item), [fact(D.facts(item, view.outage, view.setup)), actions(item, view)]);
+    // That a folder waits for a yes is on the row's own line already.
+    var facts = item.asks && !D.holds(item) ? '' : D.facts(item, view.outage, view.setup);
+    return [seasonsOf(item)].concat(episodesOf(item), [fact(facts), actions(item, view)]);
   }
 
   function makeRow() {
@@ -279,14 +288,15 @@
     });
     // Why a press failed is told under the row, open or shut.
     var help = part('help');
-    help.hidden = !needs && !error;
+    var answer = answerOf(item);
+    help.hidden = !needs && !error && !answer;
     var asked = needs && planFor(item, view) ? planFor(item, view).plan : '';
     // The second tap of a double tap on Make room must not answer what it asked.
     if (asked && asked !== help._asked) window.MM.dom.placed(help);
     help._ask = !!asked && asked !== help._asked;
     help._asked = asked;
-    var holds = [needs && item.can, needs && item.kept, needs && planFor(item, view), needs && view.busy[item.key], error];
-    put(help, holds, function () { return needs ? helpOf(item, view) : [alertLine(error)]; });
+    var holds = [needs && item.can, needs && item.kept, needs && planFor(item, view), needs && view.busy[item.key], error, item.asks];
+    put(help, holds, function () { return (needs ? helpOf(item, view) : [alertLine(error)]).concat(answer); });
     // A row that shuts keeps what it held, to fold it away.
     if (open) {
       var held = [item, view.outage, view.busy[item.key], D.facts(item, view.outage, view.setup)];

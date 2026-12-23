@@ -6,8 +6,9 @@
  *                        the focus back on the way out
  *   pop()                a step back, from the first one out
  *   close()
- *   holdBack(shut)       Back calls shut() in place of leaving the page: for what the sheet is, or
- *                        opens in its own place. letBack() once it has closed by any other way
+ *   deep(views, back)    what is over the page, the sheet or what it opens in its own place, is
+ *                        that many views deep, 0 once closed; back() steps one out. Called from
+ *                        the press that goes deeper
  *   render()             draws the view on show again, as below
  *   top()                the view on show, or null
  *   redraw(node, draw)   draws *node* again, by draw(fresh node): only what differs is replaced, and
@@ -39,40 +40,57 @@
   var stack = [];
   var opener = null;
 
-  /* Back closes what is over the page: an entry of the history, the page's own over again, so
-     that everything else the address says stays as it is. */
-  var shutter = null;    // closes what the entry stands for
-  var stepping = false;  // the step back off it is asked for and not yet made
+  /* Back steps out of what is over the page, a view at a time: each view has an entry of the
+     history, the page's own over again. An entry is added only as a person presses into a view,
+     never as Back is taken: Chromium's Back button passes over one added with no press. */
+  var want = 0;          // the views over the page
+  var held = 0;          // the entries added for them
+  var base = 0;          // the depth of the page's own entry under them
+  var out = null;        // steps one view out
+  var stepping = false;  // a step through the history is asked for and not yet made
+  var popping = false;   // Back is being taken
 
-  function held() { return !!(global.history.state && global.history.state.mmSheet); }
-  function mark(on) { return Object.assign({}, global.history.state, { mmSheet: on }); }
+  function here() { return (global.history.state && global.history.state.mmSheet) || 0; }
+  function step(by) { stepping = true; global.history.go(by); }
 
-  function holdBack(shut) {
-    shutter = shut;
-    if (!stepping && !held()) global.history.pushState(mark(true), '');
+  function deep(views, back) {
+    want = views;
+    if (views) out = back;
+    // Once what takes another's place has said how deep it is.
+    if (views < held) setTimeout(trim, 0);
+    if (views <= held || stepping || popping) return;
+    if (!held) base = here();
+    while (held < views) {
+      global.history.pushState(Object.assign({}, global.history.state, { mmSheet: base + ++held }), '');
+    }
   }
 
-  function letBack() {
-    shutter = null;
-    if (stepping || !held()) return;
-    stepping = true;
-    global.history.back();
+  /* What closed by another way than Back gives back the entries it has left. */
+  function trim() {
+    if (stepping || want >= held) return;
+    var over = here() - base - want;
+    held = want;
+    // None where the page has since gone on to an entry of its own.
+    if (over > 0) step(-over);
   }
 
   global.addEventListener('popstate', function () {
-    // Its own step: what opened since it was asked for takes an entry now.
-    if (stepping) {
-      stepping = false;
-      if (shutter) holdBack(shutter);
+    if (stepping) { stepping = false; return; }
+    var left = Math.max(0, here() - base);
+    if (!held || left >= held) return;
+    // Back with a question open takes the question away, and only that: forward to the entry again.
+    if (global.UIFeedback && global.UIFeedback.dismissConfirm && global.UIFeedback.dismissConfirm()) {
+      step(held - left);
       return;
     }
-    if (!shutter || held()) return;
-    // Back with a question open takes the question away, and only that.
-    if (global.UIFeedback && global.UIFeedback.dismissConfirm && global.UIFeedback.dismissConfirm()) holdBack(shutter);
-    else shutter();
+    held = left;
+    popping = true;
+    for (var was = -1; want > held && want !== was;) {
+      was = want;
+      out();
+    }
+    popping = false;
   });
-  // Left over from before a reload: nothing is open.
-  if (held()) global.history.replaceState(mark(false), '');
 
   function phone() { return global.matchMedia('(max-width: 699.98px)').matches; }
   function calm() { return global.MMWatch.core.reduceMotion(); }
@@ -135,6 +153,8 @@
   }
 
   function show(view, from) {
+    // A press in the instant the history steps back would get no entry of its own.
+    if (stepping) return;
     if (root) close(true);
     global.MMWatch.core.clearErrors();
     opener = from || document.activeElement;
@@ -156,9 +176,9 @@
     drag(parts.box);
     render();
     place();
-    global.ModalA11y.register(ID, function () { close(); });
+    global.ModalA11y.register(ID, pop); // Escape
     global.ModalA11y.onOpened(ID);
-    holdBack(function () { close(); });
+    deep(1, pop);
   }
 
   /* Under what opened it, or over it where there is more room; it grows away from it. */
@@ -219,6 +239,7 @@
   function push(view) {
     if (!root) return;
     stack.push(view);
+    deep(stack.length, pop);
     turn(1);
     focusIn();
   }
@@ -227,6 +248,7 @@
     if (!root) return;
     if (stack.length < 2) { close(); return; }
     var gone = stack.pop();
+    deep(stack.length, pop);
     left(gone);
     turn(-1);
     var back = MM.dom.findByAttr(parts.pane, 'data-opens', gone.id);
@@ -249,7 +271,7 @@
     gone.inert = true;
     gone.classList.add('is-leaving');
     views.forEach(left);
-    if (now !== true) letBack();
+    deep(0);
     setTimeout(function () { gone.remove(); }, now === true || calm() ? 0 : phone() ? 200 : 150);
   }
 
@@ -286,7 +308,7 @@
   T.sheet = {
     show: show, push: push, pop: pop, render: render, redraw: redraw,
     close: function () { close(); },
-    holdBack: holdBack, letBack: letBack,
+    deep: deep,
     top: function () { return top() || null; }
   };
 })(window);

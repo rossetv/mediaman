@@ -292,6 +292,14 @@ def test_it_does_not_promise_a_stuck_download_carries_on_by_itself(states: dict)
     assert "no room for it yet" in states["noRoom"]["line"]
 
 
+@pytest.mark.parametrize(("name", "pill"), [("waits", "On hold"), ("waitsHeld", "Delayed")])
+def test_a_folder_that_waits_is_said_as_the_other_places_say_it(
+    states: dict, name: str, pill: str
+) -> None:
+    assert states[name]["pill"] == pill
+    assert "The films folder is empty. It waits for an admin." in states[name]["line"]
+
+
 def test_a_title_that_is_not_coming_soon_says_when_it_might(states: dict) -> None:
     assert states["coming"]["pill"].replace("\xa0", " ").startswith("Out 12 Jan")
     assert "Expected on Tuesday 12 January" in states["coming"]["line"]
@@ -572,3 +580,25 @@ def test_a_title_waiting_its_turn_says_it_is_looked_for_when_that_comes() -> Non
 
     assert turn["pill"] == "Not looked for yet"
     assert turn["line"].startswith("It’s looked for by itself when its turn comes.")
+
+
+def test_a_title_that_is_here_and_cannot_play_says_so_and_is_still_asked_after() -> None:
+    out = _run("unplayable")
+
+    held = out["held"]
+    assert (held["pill"], held["line"]) == (
+        "Can’t play yet",
+        "It’s here, but Plex isn’t set up yet.",
+    )
+    assert held["polling"]
+    assert out["then"] == "Play"
+
+
+def test_get_pressed_for_a_title_that_cannot_play_offers_no_play() -> None:
+    pressed = _run("unplayable")["pressed"]
+
+    assert (pressed["pill"], pressed["line"]) == (
+        "Can’t play yet",
+        "It’s here, but Plex isn’t set up yet.",
+    )
+    assert "Play" not in pressed["buttons"] and not pressed["alert"]

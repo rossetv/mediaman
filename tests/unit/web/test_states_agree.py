@@ -22,6 +22,7 @@ from mediaman.domain.downloads import card_words, strip, titles
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
     NO_ROOM,
+    Asks,
     EpisodeRef,
     KeptCopy,
     QueueItem,
@@ -496,6 +497,49 @@ def test_a_kept_download_is_an_admins_alone_with_one_way_to_remove_it(conn, fake
 
     assert [r["can"] for r in admins if r["state"] == "kept"] == [["remove"]]
     assert [r for r in viewers if r["state"] == "kept"] == []
+
+
+def test_a_card_of_a_title_that_waits_for_a_yes_is_on_hold_as_its_page_is(
+    conn, fake, pages, monkeypatch
+):
+    monkeypatch.setattr(card_words, "setup_note", lambda *_a, **_k: None)
+    monkeypatch.setattr(title_now, "setup_note", lambda *_a, **_k: None)
+    _searching(World(conn, fake, FILM))
+    fake.searched(FILM, times=3, outcome="none_taken")
+    queue = fake.queue
+    asks = Asks("films", "settings/files/library-7")
+    monkeypatch.setattr(fake, "queue", lambda: tuple(replace(q, asks=asks) for q in queue()))
+    conn.commit()
+    d = pages("amy").get(f"/api/watch/title/tmdb-movie-{FILM.tmdb_id}").json()
+    harness = Path(__file__).parent / "js" / "title_words_harness.js"
+    ran = run_node(harness, json.dumps([["stand", d, d["now"], False]]))
+    assert ran.returncode == 0, ran.stderr
+
+    says = catalog.download_view().says(FILM.kind, FILM.tmdb_id)
+
+    assert says is not None
+    assert (says["text"], json.loads(ran.stdout)[0]["text"]) == ("On hold", "On hold")
+
+
+@pytest.mark.parametrize("how", ["searched for", "held"])
+def test_an_emailed_link_says_of_a_folder_that_waits_what_a_viewer_is_told_elsewhere(
+    conn, fake, monkeypatch, how
+):
+    world = World(conn, fake, FILM)
+    if how == "held":
+        fake.hold(world.grab(), "the root folder /media/films is not mounted")
+    else:
+        fake.searched(FILM, times=3, outcome="library_away")
+    queue = fake.queue
+    asks = Asks("films", "settings/files/library-7")
+    monkeypatch.setattr(fake, "queue", lambda: tuple(replace(q, asks=asks) for q in queue()))
+    conn.commit()
+
+    linked = engine_status(conn, fake, FILM, None)
+
+    assert linked["asks"] == {"folder": "films", "page": "", "unwritable": False}
+    if how == "held":
+        assert linked["stuck"] == "disk"  # what the page words the folder by
 
 
 def _chosen(w: World) -> str:

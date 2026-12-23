@@ -244,14 +244,35 @@
     return b;
   }
 
-  /* Whether *text* is cut off, and how high it is in full, for it to ease open. Measured once drawn. */
+  /* Whether *text* is cut off, and how high it is in full, for it to ease open. Measured once drawn,
+     and again as its width changes; one that is not on show waits until it is. */
   function clamp(holder, text) {
-    if (text.clamped === text.textContent || typeof window.requestAnimationFrame !== 'function') return;
+    if (text.clamped === text.textContent || !sizes) return;
     text.clamped = text.textContent;
-    window.requestAnimationFrame(function () {
-      var line = parseFloat(window.getComputedStyle(text).lineHeight);
-      text.style.setProperty('--full', text.scrollHeight + 'px');
-      holder.classList.toggle('is-long', text.scrollHeight > 2 * line + 2);
+    text.holder = holder;
+    text.wide = 0;
+    // Observed anew, it is told its width again.
+    sizes.unobserve(text);
+    sizes.observe(text);
+  }
+
+  var sizes = window.ResizeObserver ? new window.ResizeObserver(function (entries) {
+    var due = entries.filter(function (entry) {
+      var width = entry.contentRect.width;
+      if (!width || width === entry.target.wide) return false;
+      entry.target.wide = width;
+      return true;
+    }).map(function (entry) { return entry.target; });
+    if (due.length) window.requestAnimationFrame(function () { measure(due); });
+  }) : null;
+
+  /* All are read before any is written, so that a long season is laid out once. */
+  function measure(texts) {
+    texts.map(function (text) {
+      return { text: text, full: text.scrollHeight, line: parseFloat(window.getComputedStyle(text).lineHeight) };
+    }).forEach(function (m) {
+      m.text.style.setProperty('--full', m.full + 'px');
+      m.text.holder.classList.toggle('is-long', m.full > 2 * m.line + 2);
     });
   }
 
@@ -385,7 +406,9 @@
     kit().text(title, m.title || 'No name yet');
     title.classList.toggle('is-un', !m.title);
     // Just switched off, by itself or with its season, it says so before the server does.
-    var state = on === false || (stopping(s) && /^(looking|moving)$/.test(m.state)) ? 'stopped' : m.state;
+    // One that is here still says why it does not play.
+    var off = on === false || (stopping(s) && /^(looking|moving)$/.test(m.state));
+    var state = off && !MM.title.words.unplayed[m.state] ? 'stopped' : m.state;
     kit().text(li.querySelector('small'), MM.title.words.episode({ number: m.number, title: m.title, day: m.day, state: state }, s.now || {}, page().now()));
     var tog = li.querySelector('.tog');
     // Of a season that is not fetched there is nothing to switch.

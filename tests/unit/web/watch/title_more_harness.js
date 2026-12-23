@@ -67,7 +67,7 @@ function page({ gets, noTracks = false }) {
       push: (v) => { stack.push(v); render(); ctx.MM.dom.placed(pane); },
       render,
       close,
-      holdBack() {}, letBack() {},
+      deep() {},
     },
   };
   ['watch/another-copy.js', 'watch/languages.js', 'title/more.js']

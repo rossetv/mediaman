@@ -171,6 +171,16 @@ const without = (answer, key) => ({ ...answer, items: answer.items.filter((i) =>
 const changed = (answer, key, more) => ({ ...answer, items: answer.items.map((i) => (i.key === key ? { ...i, ...more } : i)) });
 
 const scenarios = {
+  async emptyFolder() {
+    const p = page({ answer: changed(answers.admin, 'movie-503', { asks: { folder: 'films', page: 'settings/files/library-1' } }) });
+    await p.open();
+    const link = p.row('movie-503').querySelector('.dlp-row__help a');
+    const shown = !p.row('movie-503').querySelector('.dlp-row__help').hidden;
+    await p.act('movie-503', 'fold');
+    const said = p.row('movie-503').textContent.split('folder is empty').length - 1;
+    return { shown, link: link && link.getAttribute('href'), said };
+  },
+
   /* What is pressed here is told to the page, and what the page was pressed for is read here. */
   async oneMoment() {
     const p = page();
@@ -806,6 +816,26 @@ const scenarios = {
       await settle();
     }
     return p.sent.later[0].what.body;
+  },
+
+  // What Stop's dialog says beside each season of one row, given as an argument.
+  async stopLines() {
+    const item = JSON.parse(process.argv[3]);
+    const p = page({ answer: { ok: true, admin: true, outage: null, setup: '', rate: 0, items: [item] } });
+    await p.open();
+    if (!p.row(item.key)) await p.press(p.q('[data-g="back"]'));
+    await p.act(item.key, 'fold');
+    await p.act(item.key, 'stop');
+    return p.sent.confirms[0].card.querySelectorAll('.keep-all-note').map((n) => n.textContent);
+  },
+
+  // What an opened row, given as an argument, says of each of its seasons.
+  async seasonLines() {
+    const item = JSON.parse(process.argv[3]);
+    const p = page({ answer: { ok: true, admin: true, outage: null, setup: '', rate: 0, items: [item] } });
+    await p.open();
+    await p.act(item.key, 'fold');
+    return p.row(item.key).querySelectorAll('.dlp-seasons li').map((li) => li.textContent);
   },
 
   async first() {

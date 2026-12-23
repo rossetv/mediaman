@@ -77,3 +77,5 @@ class DownloadItem(TypedDict):
     space: NotRequired[str]
     # Of one the engine holds for want of room: another copy of it may be asked for, or it stopped.
     held_for_room: NotRequired[bool]
+    # Of one that is here and nobody can play: the ``note`` and ``badge`` its title's page gives.
+    unplayable: NotRequired[dict[str, str]]

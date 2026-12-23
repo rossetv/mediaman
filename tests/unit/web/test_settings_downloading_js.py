@@ -105,6 +105,39 @@ def test_what_needs_no_answer_from_nzbget_is_drawn_while_it_is_still_asked(seen)
     assert got["marks"] == [True, True, True]
 
 
+def test_what_is_typed_before_the_full_answer_stays_in_the_field_with_its_caret(seen) -> None:
+    got = seen["typedEarly"]
+    assert got["landed"] == {"value": "half-a-ke", "focused": True, "caret": [2, 4]}
+    # and through leaving the section and coming back to it, still unanswered
+    assert got["back"] == "half-a-ke"
+
+
+def test_the_early_field_sends_nothing_where_the_browser_would_load_the_page_anew(seen) -> None:
+    assert (seen["typedEarly"]["held"], seen["typedEarly"]["writes"]) == (True, [])
+
+
+def test_what_was_typed_goes_only_to_the_field_that_asks_for_the_same(seen) -> None:
+    got = seen["typedEarly"]
+    assert got["elsewhere"] == {"value": "", "focused": "dlg-now__t"}
+    assert got["returned"] == "half-a-ke"
+
+
+def test_an_address_field_clicked_early_keeps_its_address_and_its_caret(seen) -> None:
+    got = seen["clickedAddress"]["known"]
+    address = "https://indexer.example"
+    assert got == {"early": address, "value": address, "caret": [3, 3]}
+
+
+def test_an_address_that_comes_after_the_click_has_the_caret_at_its_end(seen) -> None:
+    got = seen["clickedAddress"]["unknown"]
+    end = len("https://indexer.example")
+    assert (got["early"], got["caret"]) == ("", [end, end])
+
+
+def test_an_address_typed_early_is_saved_with_the_usual_scheme(seen) -> None:
+    assert seen["typedAddress"] == [{"base_url": "https://other.example"}]
+
+
 def test_what_passes_by_itself_leaves_the_card_ready_with_its_line(seen) -> None:
     waiting = seen["verdicts"]["waiting"]
     assert waiting["title"] == "Ready to download"
@@ -404,3 +437,14 @@ def test_with_no_folder_chosen_the_button_leads_to_the_step_that_is_next(plex, p
     act, to, title = json.loads(result.stdout)
     assert (act, to) == ("go:" + place, place)
     assert ("Plex" in title) is not plex
+
+
+def test_an_empty_folder_that_waits_for_a_yes_leads_to_its_library_and_is_not_called_away(
+    seen,
+) -> None:
+    empty = seen["emptyFolder"]
+    assert "The films folder is empty. Say whether its disk is connected." in empty["card"]
+    assert "can’t reach" not in empty["card"]
+    assert "can’t write to the films folder. Check its permissions." in empty["locked"]
+    assert empty["to"] == ["settings/files/library-1"]
+    assert empty["file"] == ["Empty. Say whether its disk is connected."]

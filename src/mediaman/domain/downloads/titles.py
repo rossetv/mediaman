@@ -13,7 +13,7 @@ import threading
 import time
 from collections import defaultdict
 from collections.abc import Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime, timedelta
 from typing import Any, Literal, NotRequired, TypedDict, cast, get_args
 
@@ -29,6 +29,7 @@ from mediaman.domain.engine.api import (
     CLIENT_PAUSED,
     MAYBE_ANOTHER,
     NO_ROOM,
+    Asks,
     Engine,
     EngineError,
     EpisodeRef,
@@ -224,6 +225,8 @@ class Item(TypedDict):
     can: list[Press]
     stuck: NotRequired[Stuck]
     why: NotRequired[str]
+    #: ``Asks`` of its library's empty folder; a viewer's has "" for the page.
+    asks: NotRequired[dict[str, str]]
     part: NotRequired[str]
     room: NotRequired[dict[str, object]]
     kept: NotRequired[Kept]
@@ -260,6 +263,8 @@ class Part:
     stuck: Stuck | None = None
     why: str = ""
     told: str = ""
+    #: Set where its library's empty folder waits for a yes.
+    asks: Asks | None = None
     another: bool = False
     #: It is to take the place of a file that is there, which plays meanwhile.
     replaces: bool = False
@@ -364,6 +369,7 @@ def _download_part(
         added=_epoch(q.added_at),
         stuck=stuck,
         why=why,
+        asks=q.asks,
         told=_HELD_UP if server_down and state == "downloading" else "",
         another=q.replaces_existing and q.asked,
         replaces=q.replaces_existing,
@@ -392,6 +398,7 @@ def _search_part(
         episodes=q.episodes,
         added=_epoch(q.searching_since),
         told=told,
+        asks=q.asks,
         looking=q.looking,
         searched=q.searches > 0 or told not in ("", "another"),
         since=q.searching_since,
@@ -468,14 +475,25 @@ def _blank(key: str, kind: Kind, title: str, group: Group, state: State) -> Item
     }
 
 
-def _numbers(item: Item, episodes: Iterable[EpisodeRef]) -> None:
-    """Say which season all of *episodes* are in, or how many of each, and the one episode."""
-    wanted = set(episodes)
+def _numbers(
+    item: Item,
+    episodes: Iterable[EpisodeRef],
+    counted: Literal["missing", "arrived"] = "missing",
+    replacing: Iterable[EpisodeRef] = (),
+) -> None:
+    """Say which season all of *episodes* are in, or how many of each are *counted* so, and the
+    one episode. A season with none but those a copy is *replacing* says how many of these."""
+    wanted, there = set(episodes), set(replacing)
     seasons = sorted({e.season for e in wanted})
     if len(seasons) == 1:
         item["season"] = seasons[0]
     elif seasons:
-        item["seasons"] = [{"n": n, "missing": sum(e.season == n for e in wanted)} for n in seasons]
+        item["seasons"] = []
+        for n in seasons:
+            of = {e for e in wanted if e.season == n}
+            lacked = len(of - there)
+            count: dict[str, int] = {counted: lacked} if lacked else {"replacing": len(of)}
+            item["seasons"].append({"n": n, **count})
     if len(wanted) == 1:
         item["episode"] = next(iter(wanted)).number
 
@@ -526,7 +544,11 @@ def _item(
         group = "looking" if any(p.searched for p in parts) else "way"
     item = _blank(key, kind, title, group, state)
     item["percent"], item["minutes"] = first.percent, first.minutes
-    _numbers(item, (e for p in parts for e in p.episodes))
+    _numbers(
+        item,
+        (e for p in parts for e in p.episodes),
+        replacing=(e for p in parts if p.replaces for e in p.episodes),
+    )
     item["can"] = can
     if first.size:
         item["size"] = first.size
@@ -540,6 +562,10 @@ def _item(
             item["part"] = _part_name(worst)
     elif state == "waiting_for_space" and first.room:
         item["room"] = first.room
+    # Where something is stuck, the row speaks for that.
+    spoken = stuck[:1] or lead
+    if asks := next((p.asks for p in spoken if p.asks), None):
+        item["asks"] = asdict(asks)
     if state == "waiting_for_space" and any(is_making(p.room or {}) for p in lead):
         item["making"] = True
     if by_itself and stuck:
@@ -596,7 +622,7 @@ def _arrival_row(media: TitleKey, title: str, events: Sequence[Event]) -> Row:
     item = _blank(f"{media.kind}-{media.tmdb_id}", kind, title, "ready", "ready")
     episodes = frozenset(e for event in events for e in event.episodes)
     at = max(event.at for event in events)
-    _numbers(item, episodes)
+    _numbers(item, episodes, "arrived")
     item["percent"], item["at"] = 100, at.isoformat()
     return Row(item, media, arrived=episodes, arrived_at=at)
 
@@ -809,7 +835,8 @@ def gather(
                 f"{media.kind}-{media.tmdb_id}", "film" if media.kind == "movie" else "show",
                 waits[0].title, "needs", "needs_attention",
             )  # fmt: skip
-            _numbers(item, waits[0].episodes)
+            replaced = waits[0].episodes if waits[0].replaces_existing else ()
+            _numbers(item, waits[0].episodes, replacing=replaced)
             rows.append(Row(item, media))
     rows += [_tried_row(media, names[media], said) for media, said in over.items()]
     rows += [
@@ -1312,6 +1339,8 @@ def _tell(
     seen: dict[str, object] = {k: item[k] for k in _ALWAYS}  # type: ignore[literal-required]
     seen.update({k: item[k] for k in _VIEWER_MAY if k in item})  # type: ignore[literal-required]
     seen.update(mine=mine, play=play)
+    if "asks" in item:
+        seen["asks"] = {**item["asks"], "page": ""}
     # What only an admin can put right stands among what is on its way.
     if item["group"] == "needs":
         seen["group"] = "way"
@@ -1583,32 +1612,36 @@ def parts(
         item = _item(key, "show", row.item["title"], mine, outage=found.outage)
         item = _season_asked(row, number, item, admin=admin)
         whole = out.get(number, 0)
-        said[number] = {
-            k: item.get(k)
-            for k in (
-                "state",
-                "percent",
-                "minutes",
-                "looking",
-                "told",
-                "day",
-                "stuck",
-                "why",
-                "room",
-                "making",
-                "last_look",
-                "next_look",
-                "title",
-                "kept",
-            )
-        } | {
-            "coming": [
-                {"n": e.number, "percent": p.percent}
-                for p in mine
-                if p.download is not None and not (whole and len(p.episodes) >= max(whole, 2))
-                for e in p.episodes
-            ]
-        }
+        said[number] = (
+            {
+                k: item.get(k)
+                for k in (
+                    "state",
+                    "percent",
+                    "minutes",
+                    "looking",
+                    "told",
+                    "day",
+                    "stuck",
+                    "why",
+                    "room",
+                    "making",
+                    "last_look",
+                    "next_look",
+                    "title",
+                    "kept",
+                )
+            }
+            | ({"asks": item["asks"]} if "asks" in item else {})
+            | {
+                "coming": [
+                    {"n": e.number, "percent": p.percent}
+                    for p in mine
+                    if p.download is not None and not (whole and len(p.episodes) >= max(whole, 2))
+                    for e in p.episodes
+                ]
+            }
+        )
     return said
 
 

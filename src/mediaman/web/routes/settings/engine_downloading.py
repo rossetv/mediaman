@@ -36,6 +36,7 @@ from mediaman.domain.library.scanner.repository import read_delete_allowed_roots
 from mediaman.platform.db import get_db, write_transaction
 from mediaman.platform.db.engine_schema import DEFAULT_CATEGORIES
 from mediaman.platform.http import SSRFRefused
+from mediaman.platform.rate_limit import RateLimiter
 from mediaman.platform.rate_limit.instances import SETTINGS_TEST_LIMITER, SETTINGS_WRITE_LIMITER
 from mediaman.shared.settings_reader import ConfigDecryptError
 from mediaman.shared.time import now_iso, now_utc
@@ -68,6 +69,8 @@ _KINDS = ("movie", "tv", "anime")
 #: How long one indexer is waited for by a check, and how long the whole check takes at most.
 _INDEXER_S = 10.0
 _CHECK_S = 25.0
+# Asked by itself at each return to the page, so far above what going between tabs makes.
+_REREAD_LIMITER = RateLimiter(max_attempts=60, window_seconds=60, key="actor")
 #: Held while NZBGet's settings are being changed.
 _changing = threading.Lock()
 #: The reasons of ``SetupNotDone`` under which NZBGet's settings are as they were.
@@ -183,6 +186,19 @@ def check(request: Request, body: _Check, admin: str = Depends(get_current_admin
     body_now, found = _read(request)
     failed = [_problem_json(p) for p in _failed(found, wanted, nzbget_wanted, asked)]
     return respond_ok({**body_now, "checked": checked, "unchecked": unchecked, "failed": failed})
+
+
+@router.post("/downloading/reread")
+def reread(admin: str = Depends(get_current_admin)) -> Response:
+    """Forget what NZBGet last said of itself, for someone back from changing its settings
+    there; the next read asks it anew."""
+    refused = throttled(_REREAD_LIMITER, admin, "Asked too often.")
+    if refused is not None:
+        return refused
+    from mediaman.domain.engine import read_cache
+
+    read_cache.forget_all()  # it holds NZBGet's answers alone
+    return respond_ok()
 
 
 @router.post("/downloading/put-away")
@@ -484,13 +500,16 @@ def _iso(value: datetime | None) -> str | None:
 def _with_disks_away(conn: sqlite3.Connection, found: Sequence[Problem]) -> list[Problem]:
     """*found*, with each library folder whose disk is away told as that: more than that it is
     missing, and said even where the empty mount point is still there."""
-    from mediaman.domain.engine.library import presence, store
+    from mediaman.domain.engine.library import asking, presence, store
     from mediaman.domain.engine.problems import Problem
 
     away = presence.disconnected(conn)
     if not away:
         return list(found)
     roots = store.list_root_folders(conn)
+    pages = asking.pages(conn)
+    # A folder that waits is told once, as the library that cannot be filed into.
+    told = {p.path for p in found if p.code == "library_away" and p.asks}
     return [p for p in found if not (p.code == "folder_missing" and p.path in away)] + [
         Problem(
             "folder_missing",
@@ -501,8 +520,10 @@ def _with_disks_away(conn: sqlite3.Connection, found: Sequence[Problem]) -> list
             kinds=tuple(r["kind"] for r in roots if r["path"] == folder),
             what="away",
             path=folder,
+            asks=pages.get(folder),
         )
         for folder in away
+        if folder not in told
     ]
 
 
@@ -664,7 +685,7 @@ def _can_mail(conn: sqlite3.Connection, secret_key: str) -> bool:
 
 def _held(conn: sqlite3.Connection) -> list[dict[str, object]]:
     """The downloads held for a fault of ours, by title and reason, the longest held first."""
-    from mediaman.domain.engine.reasons import plain_reason
+    from mediaman.domain.engine.library import asking
 
     rows = conn.execute(
         "SELECT g.kind, g.title_id, COALESCE(s.title, m.title) AS title, g.last_error,"
@@ -675,10 +696,12 @@ def _held(conn: sqlite3.Connection) -> list[dict[str, object]]:
         " LEFT JOIN engine_episodes e ON e.id = i.episode_id"
         " WHERE g.state = 'held' AND g.our_fault = 1 ORDER BY g.state_since, g.id"
     ).fetchall()
+    waiting = asking.titles(conn) if rows else {}
     held: dict[tuple[str, int, str], tuple[str, set[tuple[int, int]]]] = {}
     for row in rows:
         # Grouped by the words read, so two faults that read alike are said once.
-        reason = plain_reason(row["last_error"] or "") or "no reason given"
+        unit = (row["kind"], row["title_id"])
+        reason = asking.held_reason(waiting, *unit, row["last_error"] or "") or "no reason given"
         _, episodes = held.setdefault(
             (row["kind"], row["title_id"], reason), (row["title"] or "A title", set())
         )

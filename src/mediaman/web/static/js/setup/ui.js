@@ -30,6 +30,7 @@
  *                   'waits', 'search', 'download', 'file', 'ready', 'none' or 'failed') and calls
  *                   emit(); the heading follows it
  *     reload()      → a Promise: reads all of it again, then watchers hear of it
+ *     back()        → the same for a person who has been away, NZBGet read anew
  *     emit()        tells the watchers that ctx changed
  *     checking(name, work) → work; the part's row says it is being checked until the Promise
  *                   ends, however it ends. busy holds what is
@@ -318,6 +319,12 @@
         count(1);
         work.then(ended, ended);
         return work;
+      },
+      /* The person is back from elsewhere, NZBGet's own settings perhaps: nothing remembered
+         here or by the server is taken. */
+      back: function () {
+        function read() { return ctx.reload(true); }
+        return MM.api.post('/api/engine/downloading/reread').then(read, read);
       },
       /* *fresh*: not an answer already in, as when something ended that no write tells of. */
       reload: function (fresh) {

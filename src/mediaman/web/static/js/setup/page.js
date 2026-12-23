@@ -197,7 +197,7 @@
       onward(asked, true);
       rows[asked].look();
     } else {
-      var next = setup.next(parts, ctx.state);
+      var next = setup.first(parts, ctx.state);
       if (next) onward(next, true);
       if (asked === 'title' && title) want.scrollIntoView({ block: 'nearest' });
     }
@@ -206,7 +206,7 @@
 
     window.addEventListener('popstate', fromAddress);
     /* What was connected in another tab or from another screen shows on coming back. */
-    function again() { if (!document.hidden) ctx.reload().catch(function () {}); }
+    function again() { if (!document.hidden) ctx.back().catch(function () {}); }
     document.addEventListener('visibilitychange', again);
     window.addEventListener('pageshow', function (e) { if (e.persisted) again(); });
   }

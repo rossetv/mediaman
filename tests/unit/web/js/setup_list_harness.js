@@ -52,6 +52,15 @@ function state() {
     saved: MM.setup.losses(of(STATE.library_old_apps_saved, null), STATE.library_old_apps_saved, null),
     moved: MM.setup.losses(of(STATE.ready_for_a_title, null), STATE.ready_for_a_title, null),
   };
+  // An empty folder that waits for a yes, after a reload.
+  const asking = { ...ready, asks: [{ id: 5, path: '/media/films' }] };
+  const askingParts = of(asking, null);
+  out.asks = {
+    row: [askingParts.plex.state, askingParts.plex.line], heading: MM.setup.heading(askingParts, asking),
+    first: MM.setup.first(askingParts, asking), losses: MM.setup.losses(askingParts, asking, null),
+    // After a "No", a later step goes on to what is still missing.
+    next: MM.setup.next(of({ ...STATE.tmdb_connected, asks: asking.asks }, null), { ...STATE.tmdb_connected, asks: asking.asks }),
+  };
   // A reading that found none of the files is still owed.
   const lost = { ...ready, library: { ...ready.library, state: 'reading', apps: [], came: 0, unfound: 12 } };
   const lostParts = of(lost, null);
@@ -118,12 +127,28 @@ async function door() {
   return out;
 }
 
-async function list(hash) {
+/* The real MM.api over a fetch that answers from *server*, which remembers what it said of
+   downloading until told to read it anew: for what each memory of reads changes. */
+const realApi = (server) => [
+  (win) => {
+    win.fetch = (url, opts) => {
+      let body = url === '/api/setup/state' ? server.state : {};
+      if (url === '/api/engine/downloading') body = server.kept = server.kept || server.downloading;
+      if (url === '/api/engine/downloading/reread') { server.kept = null; server.reread += 1; }
+      return Promise.resolve({ ok: true, status: 200, redirected: false, json: () => Promise.resolve(body) });
+    };
+  },
+  'core/api.js',
+];
+
+async function list(hash, real) {
   const server = { state: STATE.nothing_connected };
+  if (real) Object.assign(server, real);
   const asked = [], told = [], went = [], bodies = {}, history = [{ state: null, hash }];
   let sure = false, at = 0;
   const location = { pathname: '/setup', get hash() { return history[at].hash; }, assign: (url) => went.push(url), replace: (url) => went.push(url) };
   const page = load([
+    ...(real ? realApi(server) : []),
     'setup/state.js', 'setup/ui.js',
     (win) => {
       const hashOf = (url) => (url.includes('#') ? url.slice(url.indexOf('#')) : '');
@@ -158,6 +183,19 @@ async function list(hash) {
   const row = (name) => doc.querySelector('[aria-controls="fs-row-' + name + '"]');
   const where = () => ({ open: rows(), hash: location.hash, entries: history.length, at });
   return { page, doc, server, asked, told, went, bodies, row, where, click: (node) => click(doc, node), yes: () => { sure = true; } };
+}
+
+// Back from NZBGet's own tab a moment after the list last asked about it.
+async function back() {
+  const p = await list('', { state: STATE.ready_for_a_title, reread: 0, downloading: downloading([problem('nzbget_down', 'stop', 'nzbget')]) });
+  const line = () => p.row('nzbget').textContent;
+  const before = line();
+  const onOpening = p.server.reread;
+  p.server.downloading = downloading([]);
+  p.click(p.row('tmdb'));
+  p.doc.listeners.visibilitychange.forEach((fn) => fn({}));
+  await p.page.settle();
+  return { before, after: line(), reread: [onOpening, p.server.reread] };
 }
 
 async function page() {
@@ -210,7 +248,7 @@ async function page() {
   return out;
 }
 
-const scenarios = { state, door, page };
+const scenarios = { state, door, page, back };
 (async () => {
   const name = process.argv[2];
   const out = await scenarios[name]();

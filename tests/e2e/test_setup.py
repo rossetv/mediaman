@@ -69,11 +69,18 @@ def test_a_fresh_install_goes_from_the_code_to_the_list_and_on_to_the_app(fresh)
     page.click("#fs-row-plex button[type=submit]")
     page.wait_for_selector("#fs-row-plex .fs-lib", timeout=20000)
     # The stand-in's Plex lists no folders, so each library is given one that is there.
+    folders = []
     for i, field in enumerate(page.locator('#fs-row-plex [name^="at"]').all()):
-        folder = app.data / f"media-{i}"
-        folder.mkdir()
-        field.fill(str(folder))
+        folders.append(app.data / f"media-{i}")
+        folders[i].mkdir()
+        field.fill(str(folders[i]))
     page.click("#fs-row-plex button[type=submit]")
+    # Each folder is new and empty, so each is asked about before the row is done.
+    for folder in folders:
+        asked = page.locator(".ui-confirm-overlay.is-visible")
+        asked.filter(has_text=folder.name).wait_for()
+        page.wait_for_timeout(400)
+        asked.locator(".btn--accent-soft").click()
     page.click(".fs-end button")
     page.wait_for_selector(".ui-confirm-overlay.is-visible")
     # The question ignores a press made before it could be read.
@@ -81,6 +88,8 @@ def test_a_fresh_install_goes_from_the_code_to_the_list_and_on_to_the_app(fresh)
     with page.expect_navigation(url=f"{app.url}/"):
         page.click(".ui-confirm-card .btn--accent-soft")
     assert page.request.get(f"{app.url}/api/setup/state").json()["finished"] is True
+    # Each yes marked its folder.
+    assert all((folder / ".mediaman-root").is_file() for folder in folders)
     page.goto(f"{app.url}/setup")
     assert urlsplit(page.url).path == "/"
 

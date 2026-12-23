@@ -3,7 +3,8 @@
  * room and what is wrong with it, the others to choose from and a path typed by hand. A typed
  * folder is looked for before it is taken; the save adds it.
  *
- *   F.folderBlock(libraryId, open) → {el, sync(), refused(message)}
+ *   F.folderBlock(libraryId, open) → {el, ask, sync(), refused(message)}; *ask* holds the
+ *   question of an empty folder, for the top of the page, and is shut while there is none.
  */
 (function () {
   'use strict';
@@ -60,6 +61,7 @@
       return note('bad', '<b>This folder can’t be found.</b> Finished downloads wait until its disk is back. Nothing is lost.', true);
     }
     if (root.exists === null) return note('warn', '<b>This folder’s disk didn’t answer.</b> mediaman can’t tell how it is.', true);
+    if (root.asks) return ''; // asked at the top of the page
     var full = root.free_bytes !== null && root.free_bytes < F.libs.FULL;
     var why = {
       no: 'mediaman may not delete in this folder, so better copies can’t replace what you have. To allow it, add the folder to <code>MEDIAMAN_DELETE_ROOTS</code> where mediaman is set up on your server.',
@@ -68,6 +70,16 @@
     }[root.deletable];
     if (why) return note('warn', '<b>' + (full ? 'The disk is full, and old copies can’t be deleted.' : 'Old copies can’t be deleted.') + '</b> ' + why);
     return full ? note('warn', '<b>The disk is full.</b> Downloads wait until there is room.') : '';
+  }
+
+  /* Either way the button is the same yes: it marks the folder. */
+  function question(root) {
+    var also = root.warning ? ' ' + F.esc(root.warning) : '';
+    var words = root.unmarked
+      ? ['<b>mediaman can’t write to this folder.</b> Check its permissions, then try again.' + also, 'Try again']
+      : ['<b>This folder is empty. Is its disk connected?</b> Nothing is downloaded for it until you say so.' + also, 'Yes, it is'];
+    return '<div class="stxf-note is-warn" role="status"><p>' + words[0] + '</p>' +
+      '<button type="button" class="btn-test" data-yes="' + root.id + '">' + words[1] + '</button></div>';
   }
 
   function space(root) {
@@ -147,6 +159,13 @@
         '<form class="stxf-addf" novalidate><input class="inp inp--mono" type="text" aria-label="Another folder" placeholder="/media/another-folder" autocapitalize="off" autocomplete="off" spellcheck="false">' +
         '<button type="submit" class="btn btn--secondary">Add</button></form><p class="stxf-err" role="alert" hidden></p>', false) +
       '<div data-state></div>';
+    // Its own element: it stays in the page, and keeps the focus, once folded away.
+    var ask = document.createElement('div');
+    ask.className = 'stxf-ask';
+    ask.tabIndex = -1;
+    ask.innerHTML = F.foldHtml('', false);
+    var askFold = ask.querySelector('.setg-fold');
+    var waits; // whether the folder is asked about; unknown until first drawn
     var button = el.querySelector('.stxf-pick');
     var fold = el.querySelector('.setg-fold');
     var list = el.querySelector('.stxf-folders');
@@ -186,6 +205,11 @@
       paint('space', el.querySelector('[data-space]'), space(at && at.root));
       paint('rows', list, rows(id, kind));
       paint('state', el.querySelector('[data-state]'), state(at && at.root));
+      var first = waits === undefined;
+      waits = !!(at && at.root && at.root.asks);
+      // The words stay while it folds away, so that what is below moves up and does not jump.
+      if (waits) paint('ask', askFold.querySelector('.setg-fold-inner'), question(at.root));
+      F.fold(askFold, waits, first);
     }
 
     /* Puts the library's titles in *choice*: {root} or {path}. */
@@ -271,6 +295,26 @@
       else look(read.path);
     });
     input.addEventListener('input', function () { say(''); });
+    function connected(yes) {
+      var path = F.libs.folder(F.library(id)).path;
+      yes.disabled = true;
+      MM.api.post('/api/engine/roots/' + yes.getAttribute('data-yes') + '/connected').then(function () {
+        window.UIFeedback.success('mediaman uses ' + path + ' now.');
+      }, function (err) {
+        window.UIFeedback.error(MM.api.messageOf(err, 'mediaman didn’t answer. Try again.'));
+      }).then(F.reload).then(function () {
+        drawn.state = null;
+        drawn.ask = null;
+        sync();
+        // Still asked: the button, drawn anew. Answered: where the question was.
+        (waits ? ask.querySelector('[data-yes]') : ask).focus({ preventScroll: true });
+      });
+    }
+    ask.addEventListener('click', function (e) {
+      var yes = e.target.closest('[data-yes]');
+      if (yes && waits) connected(yes);
+    });
+
     el.querySelector('[data-state]').addEventListener('click', function (e) {
       var again = e.target.closest('[data-again]');
       if (!again) return;
@@ -291,6 +335,7 @@
     if (open) set(true, true);
     return {
       el: el,
+      ask: ask,
       sync: sync,
       refused: function (message) {
         set(true, true); // whole at once, so that the message has its place

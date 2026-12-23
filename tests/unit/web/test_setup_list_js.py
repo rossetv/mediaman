@@ -92,6 +92,15 @@ def test_finishing_names_only_what_would_be_lost():
     assert losses["moved"] == []
 
 
+def test_a_folder_that_waits_for_a_yes_is_shown_on_return_and_named_before_finishing():
+    seen = _out("state")["asks"]
+    assert seen["row"] == ["bad", "An empty folder waits for your yes"]
+    assert seen["heading"] == ["One thing to fix", "Is the disk of /media/films connected?"]
+    assert seen["first"] == "plex"  # as the page opens
+    assert seen["next"] not in ("plex", None)  # after a later step
+    assert any("/media/films" in line for line in seen["losses"])
+
+
 def test_the_code_is_sent_at_its_eighth_letter_once_read_as_the_server_reads_it():
     door = _out("door")
     assert door["early"] == 0
@@ -194,3 +203,11 @@ def test_a_reading_that_brought_in_nothing_is_not_ticked():
     assert missed == ["bad", "No films or shows found", "One thing to fix"]
     # A Plex with nothing in it yet is no fault for the page's heading.
     assert empty == ["bad", "No films or shows found", "Everything is connected"]
+
+
+def test_coming_back_to_the_list_shows_what_nzbget_says_now_not_a_moment_ago():
+    out = _out("back")
+    assert "isn’t answering" in out["before"]
+    assert "isn’t answering" not in out["after"]
+    # NZBGet's settings are asked anew on the return alone
+    assert out["reread"] == [0, 1]

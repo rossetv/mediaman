@@ -1162,20 +1162,41 @@
   }
 
   /* What a delete is asked about with: *bytes* is what the library last saw, so it is said as about so
-     much; *stays*: the numbers of the seasons still to come, which it leaves. */
-  function goesBody(bytes, many, stays) {
+     much; *stays*: the numbers of the seasons still to come, which it leaves; *ends*: what is fetched no
+     more, as fetchedNoMore gives it. */
+  function goesBody(bytes, many, stays, ends) {
     return (many ? 'They go' : 'It goes') + ' for everyone' + (bytes ? ', and about ' + sizeOf(bytes, true) + ' comes free' : '') + '. ' +
-      (stays && stays.length ? seasonNames(stays) + (stays.length > 1 ? ' are still on their way and stay. ' : ' is still on its way and stays. ') : '') + 'This can’t be undone.';
+      (stays && stays.length ? seasonNames(stays) + (stays.length > 1 ? ' are still on their way and stay. ' : ' is still on its way and stays. ') : '') +
+      (ends === true ? 'New episodes are no longer fetched. ' : ends && ends.length ? 'New episodes of ' + seasonNames(ends) + ' are no longer fetched. ' : '') +
+      'This can’t be undone.';
+  }
+
+  /* What the server says the engine holds of the title, read as a delete is asked about: nothing
+     where it cannot say, and the question then makes no claim. */
+  function engineNow() {
+    var page = MM.title && MM.title.page;
+    if (!page) return Promise.resolve({});
+    return MM.api.get('/api/watch/admin/title/' + encodeURIComponent(page.ref()))
+      .then(function (facts) { return facts.engine || {}; }, function () { return {}; });
+  }
+
+  /* What deleting *seasons* ends the fetching of, by what *engine* says: true for the new episodes of
+     a show that goes, else the numbers of those among them with more to come. */
+  function fetchedNoMore(engine, seasons, all) {
+    var page = MM.title && MM.title.page;
+    var now = (page && page.now()) || {};
+    var more = (engine.seasons || []).filter(function (s) { return s.more; }).map(function (s) { return s.number; });
+    if (all && engine.stays && !engine.stays.length && (now.follows || more.length)) return true;
+    return seasons.map(function (s) { return s.number; }).filter(function (n) { return more.indexOf(n) !== -1; });
   }
 
   /* Deletes *seasons* ({id, number}) of the show *showRk*, after one question that names them all, by one
      request: the password and "it is playing" are asked for the whole. What is sent are the ids the
      question was asked for, and nothing where the page has read since that one of them is kept or is
-     no longer the season named. *all* is given where they are all there is of the show here: the
-     numbers of its seasons still on their way, which stay. With none, the show is meant, not its seasons,
-     and none that comes later is fetched. */
+     no longer the season named. *all* says they are all there is of the show here: the show is then
+     meant, not its seasons, and the server works out what of it stays. */
   function deleteSeasons(showRk, title, seasons, opener, all, working, say) {
-    var whole = !!all && !all.length;
+    var whole = !!all;
     var ids = seasons.map(function (s) { return String(s.id); });
     var names = seasonNames(seasons.map(function (s) { return s.number; }));
     if (!ids.length) return Promise.resolve(CANCELLED);
@@ -1207,11 +1228,14 @@
     /* *items*: the seasons as they are shown in this question. */
     function ask(items, again) {
       core.clearErrors();
-      return window.UIFeedback.confirm({
-        title: 'Delete ' + names + ' of ' + title + '?',
-        body: (again ? CHANGED_SINCE + ' ' : '') + goesBody(items.reduce(function (sum, i) { return sum + i.bytes; }, 0), items.length > 1, all),
-        confirmLabel: 'Delete',
-        confirmVariant: 'danger'
+      return engineNow().then(function (engine) {
+        return window.UIFeedback.confirm({
+          title: 'Delete ' + names + ' of ' + title + '?',
+          body: (again ? CHANGED_SINCE + ' ' : '') + goesBody(items.reduce(function (sum, i) { return sum + i.bytes; }, 0), items.length > 1,
+            whole && engine.stays, fetchedNoMore(engine, seasons, whole)),
+          confirmLabel: 'Delete',
+          confirmVariant: 'danger'
+        });
       }).then(function (ok) {
         if (!ok) return done(CANCELLED);
         if (!stillAsNamed(seasons)) return changed(title + ' changed while this was open, so nothing was deleted.');

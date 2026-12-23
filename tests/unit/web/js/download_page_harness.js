@@ -247,6 +247,24 @@ const SCENARIOS = {
     out.ready = { ...seen(p), polling: !!p.tick };
     return out;
   },
+  // A title that is here and cannot be played, and the same once the library lists it.
+  async unplayable() {
+    const p = page();
+    p.start();
+    p.payload = { state: 'searching', looking: true };
+    await press(p);
+    const unplayable = { note: 'It’s here, but Plex isn’t set up yet.', badge: 'Can’t play yet' };
+    await p.poll({ state: 'almost_ready', progress: 100, arriving: true, unplayable });
+    const held = { ...seen(p), polling: !!p.tick };
+    await p.poll(READY);
+    // Get pressed on a page that was opened before the title came.
+    const late = page();
+    late.start();
+    late.refuse(409, { poll_token: 'p', download_state: 'in_library', unplayable });
+    late.payload = { state: 'almost_ready', progress: 100, arriving: true, unplayable };
+    await press(late);
+    return { held, then: seen(p).pill, pressed: seen(late) };
+  },
   // How a title stands where the download cannot simply carry on, or has some of it here.
   async states() {
     const out = {};
@@ -262,6 +280,8 @@ const SCENARIOS = {
       coming: { state: 'coming', progress: 0, day: '2027-01-12' },
       setup: { state: 'searching', progress: 0, setup: 'An admin has to finish setting up downloads.' },
       partly: { ...READY, ready_note: '9 of 10 episodes are ready' },
+      waits: { state: 'searching', progress: 0, looking: false, told: 'library_away', asks: { folder: 'films', page: '', unwritable: false } },
+      waitsHeld: { state: 'needs_attention', progress: 100, stuck: 'disk', asks: { folder: 'films', page: '', unwritable: false } },
     };
     for (const name of Object.keys(STATES)) {
       const p = page();

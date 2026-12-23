@@ -651,14 +651,6 @@
     admin.confirmDelete(d.id, d.title, { kind: 'movie', body: admin.goesBody(facts().size_bytes), bytes: facts().size_bytes, started: sheet.close, say: sayWhy() });
   }
 
-  /* The seasons that are not here, and on their way or looked for: a delete of all that is here leaves them. */
-  function stillComing() {
-    var held = heldSeasons().map(function (s) { return s.number; });
-    return ((T.page.now() || {}).seasons || []).filter(function (s) {
-      return held.indexOf(s.number) === -1 && ((s.part && s.part.state !== 'coming') || (s.asked && s.have < s.out));
-    }).map(function (s) { return s.number; });
-  }
-
   /* The seasons held, to tick: a kept one cannot be. */
   function deleteView() {
     var busy = false;
@@ -668,8 +660,9 @@
       draw: function (node) {
         var picks = mine().picks;
         var held = heldSeasons();
-        var coming = stillComing();
-        var allOfIt = coming.length ? 'all that is here' : 'all of it';
+        // "All of it" only where the server says nothing of the show would stay.
+        var stays = (engine() || {}).stays;
+        var allOfIt = stays && !stays.length ? 'all of it' : 'all that is here';
         var can = isKept() ? [] : held.filter(function (s) { return !s.keep; });
         var on = can.filter(function (s) { return picks[s.id]; });
         var all = on.length > 0 && on.length === can.length;
@@ -698,7 +691,7 @@
         'go', function (b) {
           busy = true;
           forgetWhy();
-          admin.deleteSeasons(wrapper().show_rk, T.page.data().title, on.map(function (s) { return { id: s.id, number: s.number }; }), b, on.length === held.length ? coming : null, function (on) {
+          admin.deleteSeasons(wrapper().show_rk, T.page.data().title, on.map(function (s) { return { id: s.id, number: s.number }; }), b, on.length === held.length, function (on) {
             deleting = on;
             sheet.render();
           }, sayWhy()).then(function (out) {

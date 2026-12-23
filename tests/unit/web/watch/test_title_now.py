@@ -18,6 +18,7 @@ from mediaman.domain.downloads.notifications import has_unsent_notification
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
     NO_ROOM,
+    Asks,
     EpisodeRef,
     EpisodeState,
     QueueItem,
@@ -615,6 +616,23 @@ def test_an_admin_is_told_why_a_season_is_stuck(client, fake):
     assert (part["stuck"], part["why"]) == ("other", "It would not unpack")
 
 
+@pytest.mark.parametrize(("who", "page"), [("alex", "settings/files/library-7"), ("mia", "")])
+def test_a_season_of_an_empty_folder_gives_only_an_admin_the_page_that_asks(
+    client, fake, monkeypatch, who, page
+):
+    fake.add_title(SHOW, frozenset({2}))
+    fake.searched(SHOW, 2, outcome="", times=0)
+    queue = fake.queue
+    asks = Asks("anime", "settings/files/library-7")
+    monkeypatch.setattr(fake, "queue", lambda: tuple(replace(q, asks=asks) for q in queue()))
+
+    assert _seasons(client, who)[2]["part"]["asks"] == {
+        "folder": "anime",
+        "page": page,
+        "unwritable": False,
+    }
+
+
 def _engine_rows(conn, *, follows: str = "all") -> None:
     conn.execute(
         "INSERT INTO engine_series (id, tmdb_id, tvdb_id, title, year, monitored, monitor_new,"
@@ -852,6 +870,54 @@ def test_a_season_names_the_episodes_that_are_not_there_and_where_each_stands(cl
     assert (first["state"], first["wanted"]) == ("stopped", False)
 
 
+def _episode_states(client) -> list[str]:
+    resp = client("mia").get("/api/watch/title/tmdb-tv-601/season/1")
+    return [e["state"] for e in resp.json()["missing"]]
+
+
+@pytest.mark.parametrize(
+    ("why", "state"),
+    [
+        ("plex", "unset"),
+        ("disk", "away"),
+        ("file", "lost"),
+        ("listing", "unlisted"),
+        ("new", "moving"),
+    ],
+)
+def test_a_held_episode_is_on_its_way_only_where_it_has_just_arrived(
+    client, fake, conn, tmp_path, why, state
+):
+    fake._roots["tv"] = str(tmp_path / "shows")
+    if why != "new":
+        fake.advance(timedelta(days=-2))
+    _engine_show(conn, fake)
+    if why in ("disk", "file", "listing"):
+        insert_settings(conn, plex_url="http://plex.example:32400", plex_token="token")
+    if why == "listing":
+        for file in fake.files_of(SHOW, 1):
+            Path(file.path).parent.mkdir(parents=True, exist_ok=True)
+            Path(file.path).write_bytes(b"episode")
+    if why == "file":
+        (tmp_path / "shows" / "other").mkdir(parents=True)
+        conn.execute("UPDATE engine_root_folders SET path = ?", (str(tmp_path / "shows"),))
+        conn.commit()
+
+    assert _episode_states(client) == [state] * 4
+
+
+def test_a_held_episode_plex_files_under_another_show_says_so(client, fake, conn):
+    fake.advance(timedelta(days=-2))
+    _engine_show(conn, fake)
+    _plex_takes_the_episode_for_another(conn)
+    # The fake's path of the first episode is made the one the rows record.
+    files = fake._tracked(SHOW).files
+    slot = next(s for s, f in files.items() if EpisodeRef(1, 1) in f.episodes)
+    files[slot] = replace(files[slot], path=EPISODE_FILE)
+
+    assert _episode_states(client) == ["misfiled", "unset", "unset", "unset"]
+
+
 def test_an_episode_that_waits_for_a_check_is_not_said_to_be_looked_for(client, fake, monkeypatch):
     _mixed(fake)
     states, episodes = fake.states, fake.episodes
@@ -1028,16 +1094,42 @@ def test_a_file_plex_has_still_not_listed_a_day_on_is_waited_for(client, fake, c
     assert "Plex" not in viewer["plex"]["note"]
 
 
-@pytest.mark.parametrize("missing", ["plex", "file"])
-def test_nothing_is_awaited_of_plex_where_it_is_not_set_up_or_the_file_is_not_there(
-    client, fake, conn, tmp_path, missing
-):
+@pytest.mark.parametrize(
+    ("why", "said"),
+    [
+        ("plex", "Plex isn’t set up"),
+        ("disk", "disk this title is on isn’t connected"),
+        ("file", "file can’t be found"),
+    ],
+)
+def test_a_held_film_that_cannot_play_says_why(client, fake, conn, tmp_path, why, said):
     file = _on_disk(conn, fake, tmp_path)
-    if missing == "file":
+    if why != "plex":
         file.unlink()
         insert_settings(conn, plex_url="http://plex.example:32400", plex_token="token")
+    if why == "file":
+        conn.execute("UPDATE engine_root_folders SET path = ?", (str(tmp_path / "films"),))
+        conn.commit()
 
-    assert _film(client)["plex"] is None
+    viewer = _film(client, "mia")
+
+    assert said in viewer["plex"]["note"]
+    assert viewer["plex"]["badge"] == "Can’t play yet"
+
+
+def test_a_held_show_that_cannot_play_says_why_and_offers_only_the_seasons_it_lacks(
+    client, fake, conn
+):
+    # A day and more after it came, so that it is no longer on its way.
+    fake.advance(timedelta(days=-2))
+    _engine_show(conn, fake)
+
+    now = _now(client, "tmdb-tv-601")
+
+    assert "Plex isn’t set up" in now["plex"]["note"]
+    askable = {s["number"] for s in now["seasons"] if s["askable"]}
+    assert 1 not in askable
+    assert 2 in askable
 
 
 def test_a_film_with_no_file_has_nothing_to_say_of_plex(client, fake):
@@ -1046,8 +1138,7 @@ def test_a_film_with_no_file_has_nothing_to_say_of_plex(client, fake):
     assert _film(client)["plex"] is None
 
 
-def test_a_show_plex_takes_for_another_says_so_on_its_own_page(client, fake, conn):
-    _engine_show(conn, fake)
+def _plex_takes_the_episode_for_another(conn) -> None:
     upsert_media_item(
         conn,
         item={
@@ -1059,6 +1150,11 @@ def test_a_show_plex_takes_for_another_says_so_on_its_own_page(client, fake, con
         library_id="1", media_type="tv", import_date=NOW.isoformat(),
     )  # fmt: skip
     conn.commit()
+
+
+def test_a_show_plex_takes_for_another_says_so_on_its_own_page(client, fake, conn):
+    _engine_show(conn, fake)
+    _plex_takes_the_episode_for_another(conn)
 
     ours = _now(client, "tmdb-tv-601")
     theirs = _now(client, "show-2000")

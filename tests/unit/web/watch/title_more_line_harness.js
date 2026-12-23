@@ -43,7 +43,7 @@ function page() {
   const render = () => { if (!sheet.view) return; pane.textContent = ''; sheet.view.draw(pane); };
   ctx.MM.title.sheet = {
     show: (view) => { sheet.view = view; render(); },
-    push() {}, holdBack() {}, letBack() {}, render,
+    push() {}, deep() {}, render,
     close: () => { sheet.closed++; sheet.view = null; },
   };
   const press = async (b) => { b.focus(); b.listeners.click.forEach((fn) => fn({ stopPropagation() {}, detail: 1 })); await settle(); };
