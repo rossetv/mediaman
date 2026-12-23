@@ -93,17 +93,17 @@
     return it;
   }
 
-  function isStuck(x) { return x.state === 'needs_attention' || (x.state === 'paused' && !!x.stuck); }
-
   /* What *x* waits for that is neither looked for nor coming just now: room, disk, news, paused, or
-   * none, where there is no copy to be had yet; '' where it moves. */
+   * none, where a search of it has ended with no copy to be had (`sought`); '' where it moves. */
   function held(x) {
     if (waitsForRoom(x) || x.state === 'waiting_for_space') return 'room';
-    if (x.stuck === 'disk' || x.asks || (x.told === 'library_away' && !isLooking(x))) return 'disk';
+    if (x.stuck === 'disk' || x.asks || x.told === 'library_away') return 'disk';
     if (x.state === 'paused') return 'paused';
     if (x.state === 'downloading') return x.told ? 'news' : '';
-    if (!SEARCHED[x.state] || isLooking(x) || !x.told && x.group === 'way' || x.told === 'turn') return '';
-    return x.told === 'news_server' ? 'news' : x.told === 'no_space' || x.told === 'unsure_no_space' ? 'room' : 'none';
+    if (!SEARCHED[x.state]) return '';
+    if (x.told === 'news_server') return 'news';
+    if (x.told === 'no_space' || x.told === 'unsure_no_space') return 'room';
+    return !isLooking(x) && x.sought ? 'none' : '';
   }
 
   function heldText(x, why) { return why === 'room' ? D().space(x) : why === 'none' ? NOT_YET : 'On hold'; }
@@ -111,8 +111,17 @@
   /* "We'll keep looking", with the mail only where one is to come. */
   function keepLooking(now, mine) { return now.mail === 'on' && now.mailed && mine ? 'We’ll keep looking and tell you.' : 'We’ll keep looking.'; }
 
+  /* "Looks again at 00:00.", of one that waits for its next search; '' where nothing says when, or
+   * that time has passed. */
+  function looksAgain(x) {
+    var at = SEARCHED[x.state] && !isLooking(x) && x.next_look ? new Date(x.next_look) : null;
+    if (!at || !(at.getTime() > Date.now())) return '';
+    if (at.getTime() - Date.now() >= 864e5) return 'Looks again on ' + at.getDate() + ' ' + MONTHS[at.getMonth()] + '.';
+    return 'Looks again at ' + ('0' + at.getHours()).slice(-2) + ':' + ('0' + at.getMinutes()).slice(-2) + '.';
+  }
+
   /* Whether *x* only waits for room: it goes on by itself, and no title is going for it now. */
-  function waitsForRoom(x) { return x.state === 'waiting_for_space' ? !x.making : isStuck(x) && x.stuck === 'room'; }
+  function waitsForRoom(x) { return x.state === 'waiting_for_space' ? !x.making : x.stuck === 'room'; }
 
   /* The part of season *s*, all of which is here: a copy to take the place of a file. */
   function asCopy(s) {
@@ -167,7 +176,7 @@
     if (now.setup && SEARCHED[x.state]) return shown('way', p.text, 'i-clock');
     var why = held(x);
     if (why && !stalled(x.state, now.outage)) return shown('way', heldText(x, why), why === 'room' ? 'i-hard-drive' : why === 'none' ? 'i-magnifying-glass' : 'i-clock', { pct: x.state === 'downloading' ? p.pct : null });
-    return shown('way', wayText(x, now, p), ICONS[x.state], { pct: p.pct, live: p.live || SEARCHED[x.state] === true });
+    return shown('way', wayText(x, now, p), ICONS[x.state], { pct: p.pct, live: p.live || isLooking(x) });
   }
 
   /* One that waits for its turn, or is tried again after a hitch, is on its way like any other. */
@@ -337,7 +346,7 @@
       var got = item.size || {};
       return withMail(known(got.done) && known(got.total) ? D().gb(got.done).replace(' GB', '') + ' of ' + D().gb(got.total) + '.' : '', mail);
     }
-    return withMail('', mail);
+    return withMail(looksAgain(item), mail);
   }
 
   /* What is out of order, after what it holds up. */
@@ -387,9 +396,9 @@
       }
       if (!have) {
         var more = seasons.some(function (s) { return s !== job && !!s.part; });
-        return withMail(job.number && more ? name + ' comes first.' : '', mailOf(now, true, !now.item || now.item.mine));
+        return withMail(looksAgain(job.part) || (job.number && more ? name + ' comes first.' : ''), mailOf(now, true, !now.item || now.item.mine));
       }
-      if (SEARCHED[job.part.state]) return say(is + ' being looked for.' + outageNote(now, admin));
+      if (SEARCHED[job.part.state]) return say(is + ' being looked for.' + (outageNote(now, admin) || (looksAgain(job.part) && ' ' + looksAgain(job.part))));
       if (stalled(job.part.state, now.outage)) return say(is + ' on hold.' + outageNote(now, admin));
       var one = lone(job);
       var far = job.part.state !== 'downloading' ? ''

@@ -84,9 +84,10 @@ def test_a_season_all_here_says_beside_that_what_waits_for_space():
 @pytest.mark.parametrize(
     "item",
     [
-        {"state": "searching", "looking": False, "told": "none_taken", "group": "looking"},
-        {"state": "searching", "looking": False, "told": "unheard", "group": "looking"},
-        {"state": "given_up", "looking": False, "told": None, "group": "looking"},
+        {"state": "searching", "looking": False, "told": "none_taken", "sought": True},
+        # Searched before, it only waits for tomorrow's searches.
+        {"state": "stuck", "looking": False, "told": "daily_limit", "sought": True},
+        {"state": "given_up", "looking": False, "told": None, "sought": True},
     ],
 )
 def test_what_is_not_to_be_had_yet_is_said_so_with_the_mail_only_where_one_comes(item, admin):
@@ -203,11 +204,28 @@ def test_email_is_promised_before_asking_only_when_on_and_after_only_when_one_wa
     assert _line("ttl_coming", item=item) == ""
 
 
-def test_looking_is_said_only_until_the_first_search_has_ended() -> None:
-    item = TITLES["ttl_lost"]["now"]["item"]
-    fresh = {**item, "told": None, "group": "way", "next_look": None}
-    assert _stand("ttl_lost", item=fresh)["text"] == "Looking for a copy"
-    assert _stand("ttl_lost")["text"] == "Not available yet"
+@pytest.mark.parametrize(
+    ("told", "next_look", "again"),
+    [
+        ("turn", None, ""),
+        ("daily_limit", "2026-12-23T00:00:00+00:00", "Looks again at 00:00. "),
+        ("unavailable", "2026-12-25T06:00:00+00:00", "Looks again on 25 December. "),
+        # A time that has passed says nothing.
+        ("daily_limit", "2026-12-22T14:00:00+00:00", ""),
+    ],
+)
+def test_what_no_search_has_ended_for_is_still_looked_for_and_says_when(
+    told, next_look, again
+) -> None:
+    waits = {"state": "searching", "looking": False, "told": told, "sought": False}
+    item = {**TITLES["ttl_lost"]["now"]["item"], **waits, "next_look": next_look}
+    for admin in (True, False):
+        assert _stand("ttl_lost", admin, item=item)["text"] == "Looking for a copy"
+        assert _line("ttl_lost", admin, item=item) == f"{again}You’ll get an email when it’s ready."
+    d, now = _one_coming({**waits, "next_look": next_look})
+    line, row = _ask(["line", d, now, True], ["season", now["seasons"][1], False, now])
+    assert line["text"] == f"Season 3 is being looked for. {again}".strip()
+    assert row["text"] == "Looking for a copy"
 
 
 def test_a_title_others_asked_for_is_not_said_to_be_in_ones_downloads_and_can_be_told_of_by_mail():
@@ -421,7 +439,7 @@ def _replaced(numbers: list[int], **part) -> tuple[dict, dict]:
         **now["seasons"][0], "status": "held", "have": 30, "out": 30, "all": 30, "coming": [],
         "airs": None, "part": {
             "state": "stuck", "percent": None, "minutes": None, "looking": False,
-            "told": "none_taken", "day": None, "stuck": None, "replacing": numbers, **part,
+            "told": "none_taken", "sought": True, "day": None, "stuck": None, "replacing": numbers, **part,
         },
     }]  # fmt: skip
     return d, now
