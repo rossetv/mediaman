@@ -19,6 +19,7 @@ function world() {
   const clock = { at: START, timers: [], next: 1 };
   const reads = [];
   const window = {
+    performance,
     MMWatch: { core: { safePath: (p) => p, settingsUrl: '/settings#notifications' } },
     MM: {
       api: {
@@ -275,6 +276,37 @@ const SCENARIOS = {
     const p = paged('ttl_none');
     fire(p.document, p.go.button, 'keydown', { key: 'Enter' });
     return { asked: p.state.asked, tab: p.go.button.getAttribute('tabindex') };
+  },
+  /* A tap as the button comes under the finger, a key held down on it, and a tap a moment later. */
+  async justDrawn() {
+    const p = paged('ttl_none');
+    const drawn = performance.now();
+    click(p.document, p.go.button, { detail: 1 });
+    fire(p.document, p.go.button, 'keydown', { key: 'Enter', repeat: true });
+    const early = p.state.asked.length;
+    p.window.performance = { now: () => drawn + 1000 };
+    click(p.document, p.go.button, { detail: 1 });
+    return { early, asked: p.state.asked.length };
+  },
+  /* The line's Get and Try again, each tapped as it comes under the finger and a moment later. */
+  async underDrawn() {
+    const p = paged('ttl_mixed');
+    let at = performance.now() + 1000;
+    p.window.performance = { now: () => at };
+    p.state.now.item = null;
+    p.state.now.seasons = [p.state.now.seasons[2], Object.assign(p.state.now.seasons[15], { askable: true })];
+    p.go.draw();
+    const taps = [];
+    const tap = (sel) => { click(p.document, p.go.under.querySelector(sel), { detail: 1 }); taps.push(p.state.asked.length); };
+    tap('.ttl-link');
+    at += 500;
+    tap('.ttl-link');
+    p.state.reject({ text: 'No indexer answered.' });
+    await settle();
+    tap('.ttl__retry');
+    at += 500;
+    tap('.ttl__retry');
+    return taps;
   },
   /* A show that plays with nothing to say, a season of it asked for, and back. */
   async roomKept() {

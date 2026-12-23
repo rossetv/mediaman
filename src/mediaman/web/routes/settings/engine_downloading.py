@@ -36,6 +36,7 @@ from mediaman.domain.library.scanner.repository import read_delete_allowed_roots
 from mediaman.platform.db import get_db, write_transaction
 from mediaman.platform.db.engine_schema import DEFAULT_CATEGORIES
 from mediaman.platform.http import SSRFRefused
+from mediaman.platform.rate_limit import RateLimiter
 from mediaman.platform.rate_limit.instances import SETTINGS_TEST_LIMITER, SETTINGS_WRITE_LIMITER
 from mediaman.shared.settings_reader import ConfigDecryptError
 from mediaman.shared.time import now_iso, now_utc
@@ -68,6 +69,8 @@ _KINDS = ("movie", "tv", "anime")
 #: How long one indexer is waited for by a check, and how long the whole check takes at most.
 _INDEXER_S = 10.0
 _CHECK_S = 25.0
+# Asked by itself at each return to the page, so far above what going between tabs makes.
+_REREAD_LIMITER = RateLimiter(max_attempts=60, window_seconds=60, key="actor")
 #: Held while NZBGet's settings are being changed.
 _changing = threading.Lock()
 #: The reasons of ``SetupNotDone`` under which NZBGet's settings are as they were.
@@ -186,9 +189,12 @@ def check(request: Request, body: _Check, admin: str = Depends(get_current_admin
 
 
 @router.post("/downloading/reread")
-def reread() -> Response:
+def reread(admin: str = Depends(get_current_admin)) -> Response:
     """Forget what NZBGet last said of itself, for someone back from changing its settings
     there; the next read asks it anew."""
+    refused = throttled(_REREAD_LIMITER, admin, "Asked too often.")
+    if refused is not None:
+        return refused
     from mediaman.domain.engine import read_cache
 
     read_cache.forget_all()  # it holds NZBGet's answers alone

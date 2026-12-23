@@ -93,6 +93,7 @@ def _confirm_save(page: Any, app: WatchApp) -> None:
     page.click("#btn-save")
     page.wait_for_selector(".ui-confirm-overlay.is-visible")
     capture.settle(page)
+    page.wait_for_timeout(450)  # it takes no answer in its first moments
     with page.expect_response(_is_put) as first:
         page.locator(".ui-confirm-overlay").get_by_role("button", name="Remove and save").click()
     if first.value.status == 403:

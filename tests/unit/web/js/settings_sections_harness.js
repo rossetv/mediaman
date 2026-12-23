@@ -28,7 +28,7 @@ function page(markup, files) {
   const doc = makeDocument();
   doc.body.appendChild(build(doc, ['div', { class: 'setg-pg' }, ...markup]));
   const ctx = {
-    document: doc, console, Promise, setTimeout: () => 0, clearTimeout: () => {},
+    document: doc, console, performance, Promise, setTimeout: () => 0, clearTimeout: () => {},
     addEventListener: () => {}, matchMedia: () => ({ matches: true }), getComputedStyle: () => ({}),
     MM: { dom: { focusStillIn: (el) => el.contains(doc.activeElement), inView: () => true } },
     UIFeedback: { confirm: () => Promise.resolve(true), success() {}, error() {}, toast() {} },

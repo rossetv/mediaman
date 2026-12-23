@@ -697,6 +697,7 @@
           o.addEventListener('click', function (e) { e.stopPropagation(); adding(o, r, i); });
           list.appendChild(o);
         });
+        MM.dom.placed(list);
         arrows(list);
         requestAnimationFrame(function () { MM.tracks.fadeEnds(list); });
         if (ctx.byKeys() && document.activeElement && document.activeElement.classList && document.activeElement.classList.contains('player-av')) list.querySelector('[data-first]').focus({ preventScroll: true });
@@ -1611,7 +1612,6 @@
         body.textContent = '';
         if (!found.length) { nothing(); return; }
         var at = 0;
-        var shown = Date.now();
         var card = el('div', 'lp-offer');
         var line = el('p', 'lp-offer-top');
         var quality = span('');
@@ -1649,8 +1649,7 @@
 
         yes.addEventListener('click', function (e) {
           e.stopPropagation();
-          /* A press meant for what stood here before the answer came is not a yes. */
-          if (yes.disabled || Date.now() - shown < 300) return;
+          if (yes.disabled) return;
           yes.disabled = true;
           yes.textContent = 'Asking…';
           note.hidden = true;
@@ -1671,6 +1670,7 @@
         body.appendChild(card);
         body.appendChild(effect);
         body.appendChild(yes);
+        MM.dom.placed(yes);
         body.appendChild(note);
         show();
         said.textContent = 'Found ' + quality.textContent + ', ' + size.textContent + '. ' + effect.textContent;

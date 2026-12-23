@@ -8,7 +8,7 @@ const vm = require('vm');
 const { Node, makeDocument, build, click, fire, settle } = require('./fake_dom.js');
 
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
-const SCRIPTS = ['core/api.js', 'settings/views.js'].concat(
+const SCRIPTS = ['core/api.js', 'core/dom.js', 'settings/views.js'].concat(
   ['words', 'core', 'fix', 'run', 'home', 'connect', 'indexer'].map((n) => 'settings/downloading/' + n + '.js'),
 );
 
@@ -116,6 +116,7 @@ async function page(first, answer = () => undefined) {
     },
   };
   ctx.window = ctx;
+  ctx.performance = ctx.performance || performance;
   doc.dispatchEvent = () => {};
   ctx.UIFeedback = {
     error: (m) => seen.toasts.push(m),
@@ -238,6 +239,29 @@ const scenarios = {
     other.p.D.run.changed();
 
     return { held: sent.defaultPrevented, back, landed: look(same.p), writes: same.p.writes(), elsewhere, returned: other.p.$('.dlg-fix .inp').value };
+  },
+
+  // The early card's address field, clicked and not typed into, as the full answer comes: with
+  // the address known from the start, and with it known only then.
+  async clickedAddress() {
+    const data = body([problem('indexer_address', { level: 'warn' })]);
+    const run = async (known) => {
+      let land;
+      const later = new Promise((resolve) => { land = resolve; });
+      const p = await page(data, (method, url) => (url === '/api/engine/downloading' ? later
+        : url.endsWith('?known=true') ? Object.assign({}, known, { checking: true }) : undefined));
+      const field = p.$('.dlg-fix .inp');
+      field.focus();
+      const early = field.value;
+      // Where a click in the field leaves the caret.
+      field.setSelectionRange(early.length ? 3 : 0, early.length ? 3 : 0);
+      land(data);
+      await settle();
+      const drawn = p.$('.dlg-fix .inp');
+      return { early, value: drawn.value, caret: [drawn.selectionStart, drawn.selectionEnd] };
+    };
+    const unaddressed = Object.assign({}, data, { indexers: [Object.assign({}, INDEXER, { base_url: '' })] });
+    return { known: await run(data), unknown: await run(unaddressed) };
   },
 
   // An address typed into the early card, and saved on the full one with no blur between.

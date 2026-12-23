@@ -751,7 +751,11 @@
   }
 
   function redraw() {
-    if (host && title === page().ref()) draw(host);
+    if (!host || title !== page().ref()) return;
+    // A season asked for may leave its run, and another's Get come where its own was.
+    var still = MM.dom.moving();
+    draw(host);
+    still();
   }
 
   /* The focus to *sel* in season *n*'s row, else to the row's head, or to that of the run it has

@@ -1190,7 +1190,8 @@
   /* An episode that is not here: where it stands, in its picture's place. */
   function missing(s, track, season, ep) {
     var made = card(track, 'wide', null, '', ep.title || episodeName(ep.number), '', function () {
-      TV.toast('That one isn’t here yet.');
+      // One that is held and does not play is here already: why is said, as on its card.
+      TV.toast(W.unplayed[ep.state] ? W.unplayed[ep.state] + '.' : 'That one isn’t here yet.');
     });
     made.className += ' is-miss';
     made.mmKey = 'episode ' + ep.number;

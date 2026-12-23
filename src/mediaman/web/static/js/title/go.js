@@ -77,6 +77,7 @@
       var fresh = mode === 'play' && !!drawn.mode && drawn.mode !== 'play';
       var was = button.classList.contains('is-fresh');
       button.className = 'btn btn--lg ttl-go is-' + mode + ' ' + LOOKS[mode] + (fresh || (was && mode === 'play') ? ' is-fresh' : '');
+      if (mode !== drawn.mode) dom.placed(button);
       drawn.mode = mode;
       attr(button, 'href', mode === 'play' ? safePath(stand.href) || '#' : downloads ? DOWNLOADS : null);
       attr(button, 'data-dl-open', downloads ? '' : null);
@@ -127,6 +128,9 @@
         return el('a', 'ttl-link', link.text, { href: href, 'data-dl-open': link.act === 'downloads' ? '' : null });
       }
       var b = el('button', 'ttl-link', link.text, { type: 'button' });
+      // One made again as its line's words change is no news under the finger.
+      var had = under.querySelector('.ttl-link');
+      if (!had || had.textContent !== link.text) dom.placed(b);
       b.addEventListener('click', function () {
         if (link.act === 'get') ask(link.seasons, 'main');
         else page.refresh();
@@ -148,6 +152,7 @@
       var again = null;
       if (!why.final) {
         again = el('button', 'ttl__retry', 'Try again', { type: 'button', 'data-ttl-act': 'retry' });
+        dom.placed(again);
         again.addEventListener('click', function () { ask(why.seasons, 'main'); });
       }
       return el('p', 'ttl__error', [dom.icon('i-circle-exclamation'), el('span', '', why.text), again], { role: 'alert' });

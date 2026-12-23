@@ -440,7 +440,10 @@
     if (form) {
       form.setAttribute('data-key', card.key);
       form.querySelector('.btn').setAttribute('aria-disabled', 'true');
-      if (typedFor(card.key)) form.querySelector('.inp').setAttribute('value', typed.value);
+      var field = form.querySelector('.inp');
+      // The markup carries the attribute alone, not what was set on the field.
+      var value = typedFor(card.key) ? typed.value : field.value;
+      if (value) field.setAttribute('value', value);
     }
     return cardHtml(false, routeHtml('wait'), head, form ? form.outerHTML : '',
       actsHtml(card.acts, true), card.rows || '');
@@ -730,7 +733,11 @@
       if (on && part('now').getAttribute('data-key') === early.getAttribute('data-key')) {
         var again = part('now').querySelector('.dlg-fix .' + on.getAttribute('class').split(' ')[0]);
         again.focus({ preventScroll: true });
-        if (typeof on.selectionStart === 'number') again.setSelectionRange(on.selectionStart, on.selectionEnd);
+        if (typeof on.selectionStart === 'number') {
+          // A caret in an empty field would stand before what has filled it since.
+          var end = again.value.length;
+          again.setSelectionRange(on.value ? on.selectionStart : end, on.value ? on.selectionEnd : end);
+        }
       }
     },
     redraw: function () { paint(); }

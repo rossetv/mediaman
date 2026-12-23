@@ -294,6 +294,21 @@ def test_an_episode_is_played_from_where_the_server_says_it_was_left() -> None:
     assert _run("keptEpisode") == {"plays": [900, 900], "errors": []}
 
 
+def test_an_episode_that_does_not_play_says_why_on_its_card_and_on_ok() -> None:
+    out = _run("unplayed")
+    said = [
+        "Not listed yet",
+        "Plex isn’t set up",
+        "Disk isn’t connected",
+        "File can’t be found",
+        "Filed as another show",
+    ]
+    assert out["out"][:5] == [[words, words + "."] for words in said]
+    # one that is still looked for is not here
+    assert out["out"][5][1] == "That one isn’t here yet."
+    assert (out["buttons"], out["errors"]) == ([], [])
+
+
 def test_down_from_a_films_one_button_lands_on_the_first_face_of_its_cast() -> None:
     assert _run("lone") == {"at": ["cast", "Ana Lund"], "errors": []}
 

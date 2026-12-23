@@ -83,6 +83,30 @@
  *     For a dialog that stops the page scrolling behind it. Returns the function
  *     that lets go.
  *
+ *   MM.dom.placed(el, how)
+ *     el was drawn just now, maybe under a finger that is still tapping. *how*
+ *     is 'mine' where the press itself brought it, as the page under what it
+ *     closed, and not an answer that came when it came; and 'question' where a
+ *     yes in it does harm.
+ *
+ *   MM.dom.moving(how, box)
+ *     The page's buttons begin to slide, or a list is drawn again, as when a
+ *     row goes from it. Returns the function to call once they are still.
+ *     *how* as above; *box* where only what is in it moves.
+ *
+ * What is told to these two takes no press that was not meant for it, anywhere
+ * on the page and with no more to do: neither within a moment of being drawn,
+ * or of coming to a stop, unless it is 'mine', nor by the second tap of a
+ * double tap that began before it came. The wait is over for good after that,
+ * however quick the taps go on. A question takes no click of a double click that
+ * began before it, however slow. Only the buttons that did move wait, not those
+ * beside them, and none that only opens what is folded.
+ *
+ * One press of Enter or Space acts once: held down, it does nothing more until
+ * it is let go, wherever the focus has gone. What repeats on purpose is typing,
+ * scrolling with Space, and a button marked data-repeats: a stepper, or a skip
+ * in a player.
+ *
  * No external dependencies. Safe to load in any order relative to other
  * core modules — no cross-module calls.
  */
@@ -95,6 +119,103 @@
 
   var holders = 0;     // dialogs holding the page
   var barHeld = false; // whether the page had a scrollbar to keep the width of
+
+  // The second press of a double tap begins within this of the first.
+  var DOUBLE_TAP_MS = 400;
+  // Nobody has read, by then, what was drawn or came to a stop just now.
+  var UNREAD_MS = 300;
+  // A click this long after the last press seen had none of its own, as some screen readers send it.
+  var PRESS_MS = 1000;
+  var PRESSED = 'button, a, [role="switch"]';
+  // What Space presses where it would scroll elsewhere.
+  var CONTROLS = 'input, select, ' + ['button', 'switch', 'checkbox', 'radio', 'option', 'menuitem', 'menuitemradio', 'tab', 'link']
+    .map(function (role) { return '[role="' + role + '"]'; }).join(', ');
+  var drawnAt = new WeakMap(); // each: { at, how }
+  var movedAt = new WeakMap(); // the same
+  var sliding = []; // where all stood as each slide under way began, and its how
+  var NEVER = { at: -Infinity };
+  // The last press: when it began, the one before it, a key or not, and what the key went down on.
+  var press = { at: -Infinity, before: NEVER, key: false, on: null };
+  var clicksFrom = -Infinity; // when the first click of a double click began
+
+  document.addEventListener('pointerdown', function () {
+    press = { at: global.performance.now(), before: press.key ? NEVER : { at: press.at }, key: false, on: null };
+  }, true);
+  // A repeat stopped here makes no click, so nothing is kept of it that a release never heard would leave behind.
+  document.addEventListener('keydown', function (e) {
+    if (!e.repeat) {
+      press = { at: global.performance.now(), before: NEVER, key: true, on: e.target };
+    } else if ((e.key === 'Enter' || e.key === ' ') && !repeats(e)) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }, true);
+  document.addEventListener('click', function (e) {
+    if (!tooSoon(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+  }, true);
+
+  /* Whether Enter or Space held down is meant to go on: only on what it went down on. */
+  function repeats(e) {
+    var on = e.target;
+    if (on !== press.on || !on.closest) return false;
+    if (on.closest('[data-repeats]') || on.isContentEditable || on.tagName === 'TEXTAREA') return true;
+    if (e.key !== ' ' || on.closest('button, a, summary')) return false;
+    return !on.matches(CONTROLS) || (on.tagName === 'INPUT' && !/^(button|checkbox|radio|submit|reset|file|color|range)$/.test(on.type));
+  }
+
+  function nameOf(button) { return button.getAttribute('aria-label') || button.textContent; }
+
+  function places(box) {
+    var at = new WeakMap();
+    var named = Object.create(null);
+    global.MM.dom.qa(PRESSED, box).forEach(function (b) {
+      var place = b.getBoundingClientRect();
+      at.set(b, place);
+      var name = nameOf(b);
+      (named[name] = named[name] || []).push(place);
+    });
+    return { at: at, named: named, box: box };
+  }
+
+  /* Whether *button* stands elsewhere than it did in *was*. One drawn anew where the same one was has not moved. */
+  function moved(button, was) {
+    if (was.box && !was.box.contains(button)) return false;
+    var now = button.getBoundingClientRect();
+    function here(place) { return Math.abs(now.top - place.top) <= 1 && Math.abs(now.left - place.left) <= 1; }
+    var own = was.at.get(button);
+    return own ? !here(own) : !(was.named[nameOf(button)] || []).some(here);
+  }
+
+  /* Whether the click *e* is not meant for what it landed on. */
+  function tooSoon(e) {
+    // A key's, a screen reader's or a script's own.
+    if (!e.detail) return false;
+    var now = global.performance.now();
+    var own = !press.key && now - press.at <= PRESS_MS;
+    var began = own ? press.at : now;
+    var before = own ? press.before : press.key ? NEVER : press;
+    if (e.detail === 1) clicksFrom = began;
+    var came = -Infinity;
+    var unread = -Infinity;
+    function brought(at, how) {
+      came = Math.max(came, at);
+      if (how !== 'mine') unread = Math.max(unread, at);
+    }
+    for (var node = e.target; node; node = node.parentNode) {
+      var its = drawnAt.get(node);
+      if (its) brought(its.at, its.how);
+      if (its && its.how === 'question' && e.detail > 1 && its.at >= clicksFrom) return true;
+    }
+    var button = e.target.closest ? e.target.closest(PRESSED) : null;
+    // What only opens what is folded does no harm.
+    if (button && button.getAttribute('aria-expanded') === null) {
+      if (movedAt.has(button)) brought(movedAt.get(button).at, movedAt.get(button).how);
+      sliding.forEach(function (was) { if (moved(button, was)) brought(now, was.how); });
+    }
+    return began < unread + UNREAD_MS || (began - before.at < DOUBLE_TAP_MS && came >= before.at);
+  }
 
   function clock(date) { return new Date(date).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }); }
 
@@ -327,6 +448,22 @@
         if (all[i].getAttribute(attr) === value) return all[i];
       }
       return null;
+    },
+
+    placed: function (el, how) {
+      drawnAt.set(el, { at: global.performance.now(), how: how });
+    },
+
+    moving: function (how, box) {
+      var was = places(box);
+      was.how = how;
+      sliding.push(was);
+      return function () {
+        sliding.splice(sliding.indexOf(was), 1);
+        global.MM.dom.qa(PRESSED, box).forEach(function (b) {
+          if (moved(b, was)) movedAt.set(b, { at: global.performance.now(), how: how });
+        });
+      };
     },
 
   };

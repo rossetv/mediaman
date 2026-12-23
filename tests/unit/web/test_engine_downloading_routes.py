@@ -22,6 +22,7 @@ from mediaman.domain.engine.indexers.search import IndexerOutcome
 from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.domain.engine.library import presence, store
 from mediaman.domain.engine.live.config import DbStatusStore
+from mediaman.platform.rate_limit.instances import SETTINGS_WRITE_LIMITER
 from mediaman.platform.storage import disk_reads
 from mediaman.web.routes.settings import engine_downloading
 from mediaman.web.routes.settings import router as settings_router
@@ -280,6 +281,15 @@ def test_a_person_back_from_nzbget_has_its_settings_read_afresh(api, working, ne
     assert _codes(_read(api)) == []  # still remembered
     assert api.post("/api/engine/downloading/reread").status_code == 200
     assert _codes(_read(api)) == ["nzbget_renames"]
+
+
+def test_reading_afresh_has_a_limit_of_its_own_that_going_between_tabs_never_meets(api, working):
+    while SETTINGS_WRITE_LIMITER.check("admin"):
+        pass
+
+    answers = [api.post("/api/engine/downloading/reread").status_code for _ in range(61)]
+
+    assert answers == [200] * 60 + [429]
 
 
 def test_nothing_is_said_fine_while_there_is_no_nzbget(api, conn, secret_key):

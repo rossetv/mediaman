@@ -46,6 +46,7 @@ from mediaman.web.repository.delete_intents import (
     reconcile_pending_delete_intents,
 )
 from mediaman.web.routes import library_api
+from mediaman.web.routes.watch import title_admin
 from tests.helpers.factories import (
     insert_admin_user,
     insert_media_item,
@@ -968,9 +969,9 @@ def test_a_season_is_deleted_only_as_it_was_shown_and_asked_for_again_its_new_fi
     assert os.path.getsize(path) == 300 and world.held() == [path]
 
 
-def _delete_all_here(world, app_factory, authed_client) -> str:
+def _delete_all_here(world, app_factory, authed_client, client=None) -> str:
     """An admin deletes season 1, all that is here of the show, from its page."""
-    client = authed_client(app_factory(library_api.router, conn=world.conn), world.conn)
+    client = client or authed_client(app_factory(library_api.router, conn=world.conn), world.conn)
     parts = world.engine._parts
     # The route runs on a thread of its own, and the engine on that thread's connection.
     world.engine._parts = replace(parts, connect=get_db)
@@ -1042,6 +1043,84 @@ def test_a_season_somebody_asked_for_and_an_admin_switched_off_is_not_on_its_way
 
     assert "still on its way" not in said
     assert not any(s.wanted for s in world.engine.states([SHOW])[SHOW].seasons)
+
+
+def _admin(world, app_factory, authed_client):
+    """An admin signed in where a title's page is read and deleted from."""
+    routers = (library_api.router, title_admin.router)
+    return authed_client(app_factory(*routers, conn=world.conn), world.conn)
+
+
+def _told(world, client) -> dict:
+    """What the show's page tells an admin of what the engine holds of it."""
+    # A page names its show by a numbered key.
+    world.conn.execute(
+        "UPDATE media_items SET show_rating_key = '500' WHERE media_type = 'tv_season'"
+    )
+    world.conn.commit()
+    parts = world.engine._parts
+    world.engine._parts = replace(parts, connect=get_db)
+    answer = client.get("/api/watch/admin/title/show-500")
+    world.engine._parts = parts
+    assert answer.status_code == 200, answer.text
+    return answer.json()["engine"]
+
+
+@pytest.mark.parametrize(
+    ("third", "stays"), [("asked-for", [3]), ("files-not-listed", [3]), ("announced", [])]
+)
+def test_the_page_is_told_which_seasons_a_delete_of_all_here_would_leave(
+    world, app_factory, authed_client, third, stays
+):
+    show = world.show(11, "Salt Road")
+    world.item("s1", [world.episode(show, 1, 1)], tmdb=11, season=1)
+    if third == "files-not-listed":
+        world.episode(show, 3, 1)
+    else:
+        store.add_episode(world.conn, show, 3, 1, monitored=1, air_date_utc="2027-01-01T00:00:00Z")
+    world.conn.commit()
+    if third == "asked-for":
+        insert_admin_user(world.conn, username="bea", role="viewer")
+        requested.record_ask(world.conn, "bea", "tv", 11, NOW, asked_for=None)
+
+    client = _admin(world, app_factory, authed_client)
+    told = _told(world, client)
+    said = _delete_all_here(world, app_factory, authed_client, client)
+
+    assert told["stays"] == stays
+    assert ("Season 3 is still on its way and stays" in said) is bool(stays)
+
+
+def test_the_page_is_told_which_seasons_have_more_to_come(world, app_factory, authed_client):
+    show = world.show(11, "Salt Road")
+    world.item("s1", [world.episode(show, 1, 1)], tmdb=11, season=1)  # all here
+    world.item("s2", [world.episode(show, 2, 1)], tmdb=11, season=2)  # still airing
+    store.add_episode(world.conn, show, 2, 2, monitored=1, air_date_utc="2027-01-01T00:00:00Z")
+    store.add_season(world.conn, show, 3)  # announced, no episode listed yet
+    store.add_episode(world.conn, show, 4, 1, monitored=1, air_date_utc="2025-01-01T00:00:00Z")
+    store.add_episode(world.conn, show, 5, 1, monitored=0, air_date_utc="2025-01-01T00:00:00Z")
+    store.add_season(world.conn, show, 6, False)  # switched off
+    world.conn.commit()
+
+    told = _told(world, _admin(world, app_factory, authed_client))
+
+    more = {s["number"]: s["more"] for s in told["seasons"]}
+    assert more == {1: False, 2: True, 3: True, 4: True, 5: False, 6: False}
+
+
+def test_the_page_is_told_nothing_of_what_stays_where_the_engine_cannot_say(
+    world, app_factory, authed_client, monkeypatch
+):
+    show = world.show(11, "Salt Road")
+    world.item("s1", [world.episode(show, 1, 1)], tmdb=11, season=1)
+    world.conn.commit()
+
+    def broken():
+        raise EngineError("no queue")
+
+    monkeypatch.setattr(world.engine, "queue", broken)
+
+    assert "stays" not in _told(world, _admin(world, app_factory, authed_client))
 
 
 def test_a_show_of_one_season_deleted_as_a_whole_is_followed_no_more(world):

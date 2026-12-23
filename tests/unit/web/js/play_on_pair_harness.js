@@ -39,6 +39,7 @@ async function loaded(extra, answer) {
     return { tv };
   }
   const win = {
+    performance,
     location: { host: 'mediaman.test', pathname: '/watch', search: '', hash: '' },
     innerWidth: 1000, innerHeight: 800,
     addEventListener() {}, removeEventListener() {},

@@ -622,6 +622,7 @@
       view.el.inert = false;
       if (view.el.style) view.el.style.top = '';
       view.el.classList.add('lp-view');
+      MM.dom.placed(view.el);
       if (!old || dir === 'none' || !moving()) {
         if (old) old.remove();
         box.appendChild(view.el);

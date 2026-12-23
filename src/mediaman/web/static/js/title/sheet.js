@@ -168,6 +168,7 @@
     parts.box.appendChild(parts.views);
     root.appendChild(parts.box);
     document.body.appendChild(root);
+    MM.dom.placed(root);
     document.documentElement.classList.add('has-lang-sheet'); // the toasts of a phone stand clear of it
     var outside = false; // a press that began in the sheet and slid out does not close it
     root.addEventListener('pointerdown', function (e) { outside = e.target === e.currentTarget; });
@@ -215,6 +216,7 @@
     var cur = mine.pane = pane();
     mine.views.appendChild(cur);
     old.inert = true;
+    MM.dom.placed(mine.box);
     render();
     place();
     if (calm()) { old.remove(); return; }
