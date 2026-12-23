@@ -2083,6 +2083,27 @@ const scenarios = {
     return { unreachable: await count(() => Promise.reject({})), none: await count(libs()), oneGone: await count(libs(1, 2, 3)) };
   },
 
+  // A ticked library Plex does not list is a pill that can be unticked; Plex unreachable, none is.
+  async goneLibrary() {
+    const open = async (answer) => {
+      const h = build();
+      h.load('settings/rows.js'); h.load('settings/disk_thresholds.js');
+      const pills = h.add('div', { id: 'plex-library-pills' });
+      h.add('div', { id: 'disk-threshold-rows' });
+      h.ctx.MM.api = { poll: (fn) => fn, get: answer };
+      const libs = h.ctx.MM.settings.diskThresholds;
+      libs.init({ selectedLibs: ['1', '9'] });
+      await h.flush();
+      return { pills, libs };
+    };
+    const read = (pills) => pills.querySelectorAll('.lib-pill').map((p) => [p.textContent, p.getAttribute('aria-pressed')]);
+    const down = await open(() => Promise.reject({}));
+    const up = await open(() => Promise.resolve({ libraries: [{ id: 1, title: 'Films' }] }));
+    const out = { down: read(down.pills), kept: down.libs.getSelectedLibs(), up: read(up.pills) };
+    up.pills.querySelector('[data-lib-id="9"]').fire('click');
+    return Object.assign(out, { unticked: read(up.pills), sent: up.libs.getSelectedLibs() });
+  },
+
   // A test reads the saved settings, which its button says while its card holds other values.
   async testWhileUnsaved() {
     const h = build();
