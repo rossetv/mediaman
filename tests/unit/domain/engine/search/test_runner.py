@@ -740,11 +740,16 @@ def test_every_release_seen_is_kept_for_six_hours_with_its_rejections_and_withou
     assert not any(KEY in str(tuple(r)) for r in rows.values())
 
 
-def test_a_search_nobody_pressed_for_leaves_a_fifth_of_the_daily_queries_for_presses(world):
+def _spend_automatic(world, slots, count):
+    """*count* queries of the day that nobody pressed for."""
+    for _ in range(count):
+        assert runner_module.take_query(world.conn, world.status, slots[0], pressed=False)
+
+
+def test_a_search_nobody_pressed_for_leaves_half_of_the_daily_queries_for_presses(world):
     indexer = _Indexer(PACK)
     slots = world.slots(indexer, daily_query_limit=10)
-    for _ in range(8):
-        world.status.record_query(indexer.id)
+    _spend_automatic(world, slots, 5)
     runner = world.runner(slots, _Grabber(), **FAST)
 
     world.queue("backlog")
@@ -1014,9 +1019,8 @@ def test_a_failed_press_with_nothing_kept_is_searched_again_at_once_and_once(wor
 
 def test_a_search_a_person_waits_for_may_use_what_is_left_for_presses(world):
     grabber = _Grabber()
-    runner, indexer, _ = _clocked(world, grabber, PACK)
-    for _ in range(80):
-        world.status.record_query(indexer.id)
+    runner, _, _ = _clocked(world, grabber, PACK)
+    _spend_automatic(world, runner._indexers, 50)
 
     runner.retry_next(Unit("tv", world.series, 1))
 
@@ -1627,11 +1631,10 @@ def test_an_upgrade_waits_for_a_held_pack_that_may_be_the_only_way(
     assert sorted(_sent(client)) == sorted(sent)
 
 
-def test_a_copy_check_leaves_the_last_fifth_of_the_daily_queries_for_presses(world):
+def test_a_copy_check_leaves_half_of_the_daily_queries_for_presses(world):
     indexer = _Indexer(PACK)
     slots = world.slots(indexer, daily_query_limit=10)
-    for _ in range(8):
-        world.status.record_query(indexer.id)
+    _spend_automatic(world, slots, 5)
     runner = world.runner(slots, _Grabber(), **FAST)
 
     with pytest.raises(EngineUnavailable):
@@ -1650,8 +1653,7 @@ def test_a_copy_check_may_use_the_whole_limit_while_a_person_waits_for_a_downloa
 ):
     indexer = _Indexer(PACK)
     slots = world.slots(indexer, daily_query_limit=10)
-    for _ in range(8):
-        world.status.record_query(indexer.id)
+    _spend_automatic(world, slots, 5)
     state.begin_grab(
         world.conn, tracking_id="track-1", kind="tv", title_id=world.series,
         release_title=E01, origin=origin, now=ISO, episode_ids=world.episodes[:1], asked=stored,

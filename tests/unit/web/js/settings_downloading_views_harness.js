@@ -593,9 +593,9 @@ const scenarios = {
   },
 
   async share() {
-    const said = async (limit) => (await page(INDEXER_PAGE,
-      body({ indexers: [Object.assign({}, INDEXER, { daily_query_limit: limit })] }))).text().indexOf('is kept for what people ask for') !== -1;
-    return [await said(1000), await said(null)];
+    const said = async (searches, downloads) => (await page(INDEXER_PAGE,
+      body({ indexers: [Object.assign({}, INDEXER, { daily_query_limit: searches, daily_grab_limit: downloads })] }))).text().indexOf('Half of each limit is kept for what people ask for') !== -1;
+    return [await said(1000, null), await said(null, 50), await said(null, null)];
   },
 
   async removing() {

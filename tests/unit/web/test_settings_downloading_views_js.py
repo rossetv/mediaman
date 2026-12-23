@@ -125,7 +125,7 @@ def test_a_name_emptied_is_saved_as_the_one_from_the_address(seen) -> None:
 
 
 def test_the_share_kept_for_presses_is_said_only_where_there_is_a_limit(seen) -> None:
-    assert seen["share"] == [True, False]
+    assert seen["share"] == [True, True, False]
 
 
 def test_removing_an_indexer_asks_first_and_goes_back(seen) -> None:

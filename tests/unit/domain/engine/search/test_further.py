@@ -27,7 +27,7 @@ from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemor
 from mediaman.domain.engine.library import namesakes, store
 from mediaman.domain.engine.live import engine, ticker
 from mediaman.domain.engine.live.engine import LiveEngine
-from mediaman.domain.engine.search.runner import SearchRunner
+from mediaman.domain.engine.search.runner import SearchRunner, take_query
 from mediaman.platform.db import get_db
 
 from .test_runner import _Client
@@ -150,6 +150,11 @@ class _World:
         self.conn.commit()
         self._slots = slots
         self.restart()
+
+    def spend_automatic(self, count: int) -> None:
+        """*count* of the first indexer's queries of the day that nobody pressed for."""
+        for _ in range(count):
+            assert take_query(self.conn, self.status, self._slots[0], pressed=False)
 
     def restart(self) -> None:
         if self.runner is not None:
@@ -620,7 +625,7 @@ def test_a_title_nobody_has_costs_a_query_more_a_press_for_each_name_and_few_a_w
     assert how["name"] <= how["id"] // 4 + 1
 
 
-@pytest.mark.parametrize("a_day", [10, 6], ids=["a search a week", "a search in two or three"])
+@pytest.mark.parametrize("a_day", [10, 8], ids=["a search a week", "a search in two or three"])
 def test_a_backlog_too_long_for_its_days_gets_to_each_titles_other_name(world, a_day):
     for film in world.films(50):
         _known_as(world, film, f"Former Film {film.title_id}")
@@ -634,7 +639,7 @@ def test_a_backlog_too_long_for_its_days_gets_to_each_titles_other_name(world, a
     named: set[str] = set()
     world.start(_Known(), limits=(a_day,))
 
-    # At six a day a title's turn comes every three weeks or so, its other name after some 100 days.
+    # At eight a day a title's turn comes every three weeks or so, its other name after some 100 days.
     world.run(days=110, step=timedelta(hours=3))
 
     assert sum(q.startswith("Former") for q in named) == 50
@@ -700,7 +705,7 @@ class _ById(_Indexer):
 def test_every_film_is_asked_for_within_days_however_few_queries_a_day_there_are(world):
     world.films(100)
     indexer = _ById()
-    world.start(indexer, limits=(60,))
+    world.start(indexer, limits=(96,))
 
     world.run(days=3)
 
@@ -726,7 +731,7 @@ def test_an_indexer_with_a_limit_is_asked_for_every_film_beside_one_with_none_an
 def test_of_two_indexers_the_one_with_the_smaller_limit_is_asked_for_every_film_too(world):
     world.films(60)
     more, less = _ById(), _ById()
-    world.start(more, less, limits=(50, 25))
+    world.start(more, less, limits=(80, 40))
 
     world.run(days=6)
 
@@ -742,8 +747,7 @@ def test_an_indexer_that_cannot_answer_for_a_film_it_owes_does_not_have_the_othe
 
     unable, free = _Unable(), _ById()
     world.start(unable, free, limits=(10, None))
-    for _ in range(8):
-        world.status.record_query(unable.id)
+    world.spend_automatic(5)
 
     world.run(days=2)
 
@@ -755,8 +759,7 @@ def test_a_film_that_came_meanwhile_is_not_searched_for_at_the_indexer_that_owed
     [film] = world.films(1)
     limited, free = _Indexer(), _Indexer()
     world.start(limited, free, limits=(10, None))
-    for _ in range(8):
-        world.status.record_query(limited.id)
+    world.spend_automatic(5)
     world.run(days=0.1)
     now = world.now.isoformat()
     store.add_movie_file(world.conn, film.title_id, "a.mkv", now, quality_name="WEBDL-1080p")
@@ -812,7 +815,7 @@ def test_an_evening_of_new_episodes_is_served_within_the_hour_beside_a_backlog(w
         )  # fmt: skip
         store.add_episode(world.conn, series, 1, 1, air_date_utc=airs.isoformat())
         _known_as(world, Unit("tv", series, 1), f"Former Show {n}")
-    world.start(_Evening(), limits=(100,))
+    world.start(_Evening(), limits=(160,))
     world.now = airs - timedelta(hours=20)
 
     world.run(days=21.25 / 24, step=timedelta(minutes=15))
@@ -830,8 +833,7 @@ def test_a_new_episode_waits_for_no_indexer_at_its_limit_that_its_season_was_owe
     world.season(2, last_airs=airs)  # the first episode is nowhere
     limited, free = _Indexer(), _Later(EPISODE.format(n=2, g=1))
     world.start(limited, free, limits=(10, None))
-    for _ in range(8):
-        world.status.record_query(limited.id)
+    world.spend_automatic(5)
 
     world.run(days=5 / 24, step=timedelta(minutes=15))
 
@@ -843,7 +845,7 @@ def test_searches_a_limit_stopped_wait_and_go_first_the_next_day(world):
     world.now = START.replace(hour=23)
     films = world.films(3)
     indexer = _ById()
-    world.start(indexer, limits=(3,))
+    world.start(indexer, limits=(5,))
     for film in films:
         search_state.enqueue(world.conn, film, "backlog", world.now.isoformat())
 
@@ -863,8 +865,7 @@ def test_a_press_still_runs_while_only_the_share_kept_for_presses_is_left(world)
     films = world.films(2)
     indexer = _Indexer(FILM.format(n=1, g=0))
     world.start(indexer, limits=(10,))
-    for _ in range(8):
-        world.status.record_query(indexer.id)
+    world.spend_automatic(5)
     search_state.enqueue(world.conn, films[0], "backlog", world.now.isoformat())
     # Left waiting by a restart, so the tick is what runs it.
     search_state.enqueue(world.conn, films[1], "press", world.now.isoformat())

@@ -14,11 +14,13 @@ counts against an indexer's daily budget only once it is sent; one not sent by t
 logged and not counted.
 
 An indexer's health is settled once per search from all its answers, so one slow indexer is
-counted as failing once, not once per query. Searches nobody pressed for leave
-``1 - AUTOMATIC_SHARE`` of each indexer's daily queries for the ones a person asks for, as
-does a copy check, unless a download a person asked for is under way. The backlog and the sweep
-ask an indexer only while the day's queries are behind an even spread over the day of
-``BACKLOG_PACE`` of that share, so the feed and the new episodes find some at any hour. A search
+counted as failing once, not once per query. All that nobody pressed for, the feed and a copy
+check among it (unless a download a person asked for is under way), shares ``AUTOMATIC_SHARE`` of
+each indexer's daily queries and downloads, counted apart from what a person presses for, so the
+rest is kept for them. A press may take more where it is free, but never what the feed has yet to
+use of its ``RSS_SHARE``. The backlog and the sweep ask an indexer only while those queries are
+behind an even spread over the day of ``BACKLOG_PACE`` of that share, so the feed and the new
+episodes find some at any hour. A search
 of the backlog made without an indexer that had none left is owed to it, and is brought forward
 once it has. A search a person asked for that the daily limits stopped says so; one nobody waits
 for keeps its place until an indexer may be asked. A search that finds nothing is no failure.
@@ -37,7 +39,7 @@ grabbed by ``retry_next``, and a release a person picked is judged by ``verdict_
 asking the indexers again. After a restart nothing is kept, and a retry search is queued
 instead. When a person waits for that search (they asked for another copy, or for the
 download that failed, or it is the rest of their press), it starts at once as a press does, and
-may use the whole daily budget.
+may use what a press may.
 Who waits is remembered in memory only, so after a restart it waits for its turn.
 """
 
@@ -53,7 +55,7 @@ import time
 from collections import OrderedDict, deque
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from functools import partial
 from itertools import zip_longest
 from operator import itemgetter
@@ -158,8 +160,11 @@ logger = logging.getLogger(__name__)
 PER_INDEXER_S = 8.0
 DEADLINE_S = 10.0
 CANDIDATES_KEPT = timedelta(hours=6)
-#: The share of an indexer's daily query limit searches nobody pressed for may use.
-AUTOMATIC_SHARE = 0.8
+#: The share of each of an indexer's daily limits all that nobody pressed for may use together.
+AUTOMATIC_SHARE = 0.5
+#: The feed's part of the daily queries, out of that share: the other searches have as much.
+RSS_SHARE = 0.25
+_COUNTING = threading.Lock()
 #: The part of that share the backlog and the sweep are spread over the day. The rest is there
 #: for an evening's new episodes, which would else wait for the next day.
 BACKLOG_PACE = 0.85
@@ -423,7 +428,7 @@ class SearchRunner:
         if self._nobody_to_ask():
             job = self._claim_asked(conn, now)
         else:
-            spare, first = self._to_ask(self._pace), None
+            spare, first = self._to_ask(paced=True), None
             if spare & search_state.owes_turns(conn):
                 missing = {w.unit for w in planner.wanted_lists(conn, now).missing}
                 first = search_state.queue_owed(conn, spare, missing)
@@ -863,9 +868,18 @@ class SearchRunner:
                     held.append(pick)
                     continue
                 theirs = person and (missing or not chosen.isdisjoint(slots))
+                offered: Candidate | None = pick
+                if not theirs:
+                    indexers = {s.id: s for s in self._indexers}
+                    conn, today = self._connect(), self._status.today()
+                    offered = within_share(conn, pick, ctx, indexers, today)
+                if offered is None:
+                    logger.info("%s waits: every indexer offering it is at its share", pick.name)
+                    unavailable = True
+                    continue
                 try:
                     self._grabber.grab(
-                        Verdict(pick),
+                        Verdict(offered),
                         ctx,
                         origin="backlog" if origin == "press" and not theirs else origin,
                         replace_existing=any(s in ctx.standings for s in slots),
@@ -1787,9 +1801,10 @@ class SearchRunner:
         unit = ctx.unit
         return failures.deleted_by_hand(conn, unit.kind, unit.title_id, candidate.name)
 
-    def _used_up(self, slot: IndexerSlot, *, pressed: bool = True) -> str | None:
-        return self._status.used_up(
-            slot.id, query_limit=_queries(slot, pressed=pressed), grab_limit=slot.daily_grab_limit
+    def _used_up(self, slot: IndexerSlot, *, pressed: bool = True) -> bool:
+        most, spent = _day_allows(self._connect(), self._status, slot, pressed=pressed)
+        return spent or bool(
+            self._status.used_up(slot.id, query_limit=most, grab_limit=slot.daily_grab_limit)
         )
 
     def _limited(
@@ -1799,54 +1814,62 @@ class SearchRunner:
         refused = {
             slot.id: slot
             for (_, slot), outcome in zip(calls, outcomes, strict=True)
-            if outcome.error == REFUSED and _queries(slot, pressed=pressed) != 0
+            if outcome.error == REFUSED
+            and (
+                pressed or slot.daily_query_limit is None or _automatic_part(slot.daily_query_limit)
+            )
         }
         return frozenset(i for i, s in refused.items() if self._used_up(s, pressed=pressed))
 
     def _nobody_to_ask(self) -> bool:
         """Whether every indexer that searches is at the daily limit of the searches nobody
         waits for, or resting after a failure."""
-        return bool(self._searching()) and not self._to_ask(lambda s: _queries(s, pressed=False))
+        return bool(self._searching()) and not self._to_ask()
 
     def _searching(self) -> list[IndexerSlot]:
         return [s for s in self._indexers if s.enabled and s.search_enabled]
 
-    def _to_ask(self, limit: Callable[[IndexerSlot], int | None]) -> set[int]:
-        """The indexers that search and are not resting nor at their *limit* of queries a day."""
+    def _to_ask(self, *, paced: bool = False) -> set[int]:
+        """The indexers that search and are not resting nor at what searches nobody waits for
+        may use of the day; with *paced*, nor ahead of its even spread."""
         searching = self._searching()
         try:
             return {
                 s.id
                 for s in searching
-                if not self._status.is_blocked(
-                    s.id, query_limit=limit(s), grab_limit=s.daily_grab_limit
+                if not self._share_gone(s, paced=paced)
+                and not self._status.is_blocked(
+                    s.id, query_limit=s.daily_query_limit, grab_limit=s.daily_grab_limit
                 )
             }
         except Exception:
             logger.warning("indexer status store failed", exc_info=True)
             return {s.id for s in searching}
 
-    def _pace(self, slot: IndexerSlot) -> int | None:
-        """The queries an even spread of the backlog's part has come to by this time of the
-        (UTC) day."""
-        limit = _queries(slot, pressed=False)
-        now = self._clock().astimezone(UTC)
-        day = now.replace(hour=0, minute=0, second=0, microsecond=0)
-        if limit is None:
-            return None
-        return math.ceil(limit * BACKLOG_PACE * ((now - day) / timedelta(days=1)))
+    def _share_gone(self, slot: IndexerSlot, *, paced: bool) -> bool:
+        """Whether what nobody pressed for has had its queries of the day, or with *paced* those
+        an even spread of the backlog's part has come to by this time of the (UTC) day."""
+        if slot.daily_query_limit is None:
+            return False
+        most: float = _automatic_part(slot.daily_query_limit)
+        if paced:
+            now = self._clock().astimezone(UTC)
+            day = now.replace(hour=0, minute=0, second=0, microsecond=0)
+            most = math.ceil(most * BACKLOG_PACE * ((now - day) / timedelta(days=1)))
+        return _unasked_today(self._connect(), slot.id, self._status.today())[0] >= most
 
     def _out_of_turn(self) -> frozenset[int]:
         """The indexers a search of the backlog leaves be now, as they are ahead of the day's
         spread; none where all are, as it then runs in a turn of its own."""
         try:
-            if not self._to_ask(self._pace):
+            if not self._to_ask(paced=True):
                 return frozenset()
             return frozenset(
                 s.id
                 for s in self._searching()
-                if self._status.used_up(
-                    s.id, query_limit=self._pace(s), grab_limit=s.daily_grab_limit
+                if self._share_gone(s, paced=True)
+                or self._status.used_up(
+                    s.id, query_limit=s.daily_query_limit, grab_limit=s.daily_grab_limit
                 )
             )
         except Exception:
@@ -1861,11 +1884,7 @@ class SearchRunner:
     def _may_ask(self, slot: IndexerSlot, *, pressed: bool) -> bool:
         """Whether the indexer may be asked one more query, counting it if so."""
         try:
-            return self._status.begin_query(
-                slot.id,
-                query_limit=_queries(slot, pressed=pressed),
-                grab_limit=slot.daily_grab_limit,
-            )
+            return take_query(self._connect(), self._status, slot, pressed=pressed)
         except Exception:
             # With the store unreadable, ask rather than skip every indexer.
             logger.warning("indexer status store failed", exc_info=True)
@@ -2033,10 +2052,112 @@ def _claim(conn: sqlite3.Connection, job_id: int, now: str) -> sqlite3.Row | Non
     return row
 
 
-def _queries(slot: IndexerSlot, *, pressed: bool) -> int | None:
-    """The indexer's daily query limit, or the part of it searches nobody pressed for may use."""
+def _automatic_part(limit: int) -> int:
+    return int(limit * AUTOMATIC_SHARE)
+
+
+def feed_part(limit: int) -> int:
+    """The queries of a daily *limit* the feed may read with: one at least, where the automatic
+    share holds any."""
+    return max(1, int(limit * RSS_SHARE)) if _automatic_part(limit) else 0
+
+
+def _unasked_key(indexer_id: int) -> str:
+    return f"unasked_queries:{indexer_id}"
+
+
+def _unasked_today(conn: sqlite3.Connection, indexer_id: int, day: date) -> tuple[int, int]:
+    """The queries of *day* nobody pressed for, and those of them that read the feed."""
+    row = conn.execute(
+        "SELECT value FROM engine_meta WHERE key = ?", (_unasked_key(indexer_id),)
+    ).fetchone()
+    try:
+        of, asked, fed = json.loads(row[0]) if row else (None, 0, 0)
+        return (int(asked), int(fed)) if of == day.isoformat() else (0, 0)
+    except (ValueError, TypeError):
+        return 0, 0
+
+
+def _day_allows(
+    conn: sqlite3.Connection, status: IndexerStatusService, slot: IndexerSlot, *, pressed: bool
+) -> tuple[int | None, bool]:
+    """What the day's whole count of queries may come to with one more, and whether the share of
+    what nobody pressed for is gone."""
     limit = slot.daily_query_limit
-    return limit if limit is None or pressed else int(limit * AUTOMATIC_SHARE)
+    if limit is None:
+        return None, False
+    unasked, fed = _unasked_today(conn, slot.id, status.today())
+    if not pressed:
+        return limit, unasked >= _automatic_part(limit)
+    kept = 0
+    if slot.rss_enabled:
+        # No more than the share still holds, so a press always has its half.
+        kept = min(feed_part(limit) - fed, _automatic_part(limit) - unasked)
+    return limit - max(kept, 0), False
+
+
+def take_query(
+    conn: sqlite3.Connection,
+    status: IndexerStatusService,
+    slot: IndexerSlot,
+    *,
+    pressed: bool,
+    feed: bool = False,
+) -> bool:
+    """Count one more query against the indexer's day, unless it may not be asked."""
+    limit = slot.daily_query_limit
+    with _COUNTING:
+        most, spent = _day_allows(conn, status, slot, pressed=pressed)
+        if spent:
+            return False
+        day = status.today()
+        unasked, fed = _unasked_today(conn, slot.id, day)
+        if feed and limit is not None and fed >= feed_part(limit):
+            return False
+        if not status.begin_query(slot.id, query_limit=most, grab_limit=slot.daily_grab_limit):
+            return False
+        if limit is not None and not pressed:
+            value = json.dumps([day.isoformat(), unasked + 1, fed + feed])
+            with state.own_transaction(conn):
+                conn.execute(
+                    "INSERT INTO engine_meta (key, value) VALUES (?, ?)"
+                    " ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                    (_unasked_key(slot.id), value),
+                )
+        return True
+
+
+def within_share(
+    conn: sqlite3.Connection,
+    candidate: Candidate,
+    ctx: TitleContext,
+    indexers: Mapping[int, IndexerSlot],
+    day: date,
+) -> Candidate | None:
+    """*candidate*, to be fetched though nobody asked, with only the copies whose indexer has a
+    download to spare for that, or None when none has. One a person chose is theirs."""
+    if chosen(candidate, ctx):
+        return candidate
+    copies = [
+        c
+        for c in (candidate, *candidate.fallbacks)
+        if _spares_a_download(conn, indexers.get(c.indexer_id), day)
+    ]
+    return replace(copies[0], fallbacks=tuple(copies[1:])) if copies else None
+
+
+def _spares_a_download(conn: sqlite3.Connection, slot: IndexerSlot | None, day: date) -> bool:
+    if slot is None or not slot.enabled:
+        return False
+    if slot.daily_grab_limit is None:
+        return True
+    # Not the shared count, which holds what people pressed for too.
+    (taken,) = conn.execute(
+        "SELECT COUNT(*) FROM engine_grabs WHERE indexer_id = ? AND asked = 0"
+        " AND origin != 'press' AND created_at >= ?",
+        (slot.id, day.isoformat()),
+    ).fetchone()
+    return bool(taken < int(slot.daily_grab_limit * AUTOMATIC_SHARE))
 
 
 def _key(c: Candidate) -> tuple[int, str]:

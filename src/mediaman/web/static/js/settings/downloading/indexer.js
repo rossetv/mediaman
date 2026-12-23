@@ -637,7 +637,7 @@
     return S.card('Membership', '', S.row('Paid until', reminder(row), '<div class="dlgf-date">' + dateInput(id + '-exp', row.expires_on) +
         '<button type="button" class="btn btn--ghost btn--sm" data-act="clear-date" aria-label="Clear paid until"' +
         (row.expires_on ? '' : ' hidden') + '>Clear</button></div>', 'dlgf-paid')) +
-      S.card('What it allows', 'As their site puts it.' + (row.daily_query_limit ? ' Part of the searches is kept for what people ask for.' : ''),
+      S.card('What it allows', 'As their site puts it.' + (row.daily_query_limit || row.daily_grab_limit ? ' Half of each limit is kept for what people ask for.' : ''),
         useRow('lq', 'Searches', used.searches, row.daily_query_limit) + useRow('lg', 'Downloads', used.downloads, row.daily_grab_limit)) +
       S.card('', '', S.row('Use this indexer', '', D.tog('enabled', row.enabled, 'Use this indexer')) +
         D.foldHtml(S.row('Search it for what people ask for', '', D.tog('search', row.search_enabled, 'Search it for what people ask for')) +

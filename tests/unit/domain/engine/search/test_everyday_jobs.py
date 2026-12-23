@@ -341,19 +341,63 @@ def test_a_slow_indexer_holds_nothing_up(home):
     assert home.client.sent == [BRAVO]
 
 
-@_xfail("automatic searches may use four fifths of a daily limit, not half")
-def test_half_of_an_indexers_daily_limit_is_kept_for_presses(home):
-    unit = _show()(home)
-    limited = home.indexer(post(E1), daily_query_limit=10)
-    # Late in the day, when even the evenly spread backlog may use all its share.
+def _limited_home(home, limit):
+    """An indexer with a daily limit late in the day, when the backlog may use all its part."""
+    for n in range(12):
+        home.film(f"Missing Film {n}")
     home.now = NOW.replace(hour=23)
-    for _ in range(5):
-        home.status.begin_query(limited.id, query_limit=10, grab_limit=None)
+    return home.indexer(post(E1), daily_query_limit=limit)
+
+
+@pytest.mark.parametrize("limit", [2, 5, 25])
+def test_half_of_an_indexers_daily_limit_is_kept_for_presses(home, limit):
+    limited = _limited_home(home, limit)
+    home.search_due()
+    automatic = limited.searched
+    home.press(_show()(home))
+
+    assert 0 < automatic <= limit // 2
+    assert home.client.sent == [E1]
+
+
+def test_presses_past_their_half_leave_the_automatic_searches_their_own(home):
+    limited = _limited_home(home, 100)
+    for _ in range(60):
+        home.status.begin_query(limited.id, query_limit=100, grab_limit=None)
 
     home.search_due()
-    assert (limited.searched, home.client.sent) == (0, [])
-    home.press(unit)
-    assert home.client.sent == [E1]
+
+    assert limited.searched > 0
+
+
+@pytest.mark.parametrize("limit", [2, 3, 5, 100])
+def test_presses_never_take_what_the_feed_has_of_the_day(home, limit):
+    indexer = home.indexer(daily_query_limit=limit, rss_enabled=True)
+    for n in range(limit):
+        home.press(home.film(f"Pressed Film {n}"))
+    searched, read = indexer.searched, []
+    indexer.rss = lambda *_args, **_kwargs: read.append(1) or []
+
+    home.poll()
+
+    assert read and searched + len(read) <= limit
+    assert searched >= limit / 2
+
+
+@pytest.mark.parametrize(("limit", "unasked"), [(1, 0), (2, 1), (5, 2), (8, 4)])
+def test_half_of_the_daily_downloads_is_kept_for_presses(home, limit, unasked):
+    home.indexer(
+        *(post(f"Missing.Film.{n}.2019.1080p.WEB-DL.x264-ALPHA", gb=8) for n in range(10)),
+        daily_grab_limit=limit,
+    )
+    for n in range(10):
+        home.film(f"Missing Film {n}")
+    home.search_due()
+    by_itself = len(home.client.sent)
+    home.press(home.film("Missing Film 9"))
+
+    assert by_itself == unasked
+    assert len(home.client.sent) == unasked + 1
 
 
 def test_an_expired_account_is_left_alone_while_the_others_go_on(home):
