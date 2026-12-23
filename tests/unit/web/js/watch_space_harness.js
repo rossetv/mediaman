@@ -630,15 +630,32 @@ const scenarios = {
     return { held: await refused(true), free: await refused(false) };
   },
 
-  // The panel is open while newer figures are read.
-  async figuresAlone() {
-    const p = await page((s) => { s.stats.reading = true; });
+  // What the open panel asks for while nobody touches it, and while its tab is out of sight.
+  async quietPanel() {
+    const p = await page();
     await p.open();
-    const during = async (go) => { const n = p.server.calls.length; await go(); return [...new Set(p.server.calls.slice(n).map((c) => c[1].split('?')[0]))].sort(); };
-    const soon = await during(() => p.later(2000));
-    let last;
-    for (let i = 0; i < 8; i++) last = (await during(() => p.later(2000))).length > 1 || last;
-    return { soon, listsLater: last };
+    const during = async (go) => { const n = p.server.calls.length; await go(); return [...new Set(p.server.calls.slice(n).map((c) => c[1].split('?')[0].replace('/api/dashboard/', '')))].sort(); };
+    const out = { idle: await during(async () => { await p.later(15000); await p.later(15000); }) };
+    p.server.stats.reading = true;
+    out.reading = await during(async () => { await p.later(15000); await p.later(2000); });
+    Object.assign(p.server.stats, { reading: false, lines: 7 });
+    out.changed = await during(() => p.later(2000));
+    p.doc.visibilityState = 'hidden';
+    p.server.stats.lines = 8;
+    out.hidden = await during(async () => { await p.later(60000); await p.later(60000); });
+    out.seen = await during(async () => {
+      p.doc.visibilityState = 'visible';
+      p.doc.dispatchEvent({ type: 'visibilitychange' });
+      await settle();
+    });
+    // A list from before the reading that was on its way, which the figures already show.
+    p.server.recl.reading = true;
+    p.server.stats.lines = 9;
+    await p.later(15000);
+    delete p.server.recl.reading;
+    out.behind = await during(() => p.later(15000));
+    out.caughtUp = await during(() => p.later(15000));
+    return out;
   },
 
   async keep() {

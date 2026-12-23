@@ -190,9 +190,23 @@ def test_a_refused_allow_shows_how_the_limit_stands_now():
     assert free["sent"] == [0]
 
 
-def test_while_newer_figures_are_read_the_open_panel_asks_for_them_alone():
-    out = _run("figuresAlone")
-    assert out == {"soon": ["/api/dashboard/stats"], "listsLater": True}
+_ALL = ["evicted", "heaviest", "reclaimable", "stats"]
+
+
+def test_an_untouched_panel_asks_for_its_lists_only_when_the_figures_changed():
+    out = _run("quietPanel")
+    assert out["idle"] == out["reading"] == ["stats"]
+    assert out["changed"] == _ALL
+
+
+def test_a_hidden_tab_asks_nothing_and_asks_at_once_when_seen_again():
+    out = _run("quietPanel")
+    assert (out["hidden"], out["seen"]) == ([], _ALL)
+
+
+def test_a_list_given_while_newer_ones_were_read_is_asked_for_again():
+    out = _run("quietPanel")
+    assert (out["behind"], out["caughtUp"]) == (_ALL, ["stats"])
 
 
 def test_keep_takes_a_title_off_the_line_by_the_admin_route_and_undo_puts_it_back():

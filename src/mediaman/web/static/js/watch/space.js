@@ -387,15 +387,24 @@
   var keepGen = 0;
   var refreshSeq = 0;
   var refreshWaiting = false;
-  var listsAsked = 0; // when the open panel's lists were last asked for
+  var listsFrom = ''; // the figures the lists on show were asked for with
+  var listsStale = false; // a list did not come, or newer ones were on their way
 
   function get(url) {
     return MM.api.get(url).then(function (data) { return { data: data }; }, function (err) { return { error: true, silent: err.status === 503 }; });
   }
 
+  /* What the figures say, apart from whether newer ones are coming: the lists are made from the
+     same reading of the disks, so while this stands, so do they. */
+  function figuresSay() {
+    return JSON.stringify(stats, function (k, v) { return k === 'reading' || k === 'outdated' ? undefined : v; });
+  }
+
+  function listCame(data) { if (!data || data.reading) listsStale = true; }
+
   /* Ask again for everything that is, or will be, on show. Resolves true when the page shows the
      server's latest, false when a newer refresh does; rejects when it could not be had.
-     *figures*: for the figures alone, the lists left as they are. */
+     *figures*: the figures, and the lists only if those say they may have changed. */
   function refresh(figures) {
     if (keepsInFlight > 0) { refreshWaiting = true; return Promise.resolve(false); }
     refreshWaiting = false;
@@ -403,7 +412,6 @@
     var gen = keepGen;
     var lists = isOpen && !figures;
     clearTimeout(pollTimer); // or it would cut this one short
-    if (lists) listsAsked = Date.now();
     return Promise.all([
       get('/api/dashboard/stats'),
       lists ? get('/api/dashboard/reclaimable?limit=' + (SHOW + 1)) : null,
@@ -422,10 +430,17 @@
         failed.evicted = got[2].error && !evicted;
         if (got[2].data) evicted = got[2].data;
       }
+      if (lists) {
+        listsFrom = figuresSay();
+        listsStale = false;
+        listCame(got[1].data);
+        if (got[2].error) listsStale = true;
+      }
       render();
       if (lists) loadHeavy();
       schedule();
       if (got.some(function (g) { return g && g.error; })) throw new Error('refresh failed');
+      if (figures && isOpen && (figuresSay() !== listsFrom || (listsStale && !stats.reading))) return refresh();
       return true;
     });
   }
@@ -434,12 +449,13 @@
 
   function behind() { return !stats || failed.stats || stats.reading; }
 
-  /* The meter's figures that did not come, or are not the newest, asked for again once somebody
-     can see them. */
-  function askWhenSeen() {
-    if (document.visibilityState !== 'hidden') { refreshQuietly(); return; }
-    document.addEventListener('visibilitychange', function () { if (behind()) refreshQuietly(); }, { once: true });
-  }
+  /* A tab nobody sees asks nothing; seen again, it asks at once for what it has open or what the
+     meter still lacks. */
+  function seen() { return document.visibilityState !== 'hidden'; }
+
+  document.addEventListener('visibilitychange', function () {
+    if (seen() && (isOpen || behind())) refreshQuietly(true);
+  });
 
   /* While open, the panel follows the server: often while room is made or a title comes back.
      Closed, it asks only until the meter has the newest figures. */
@@ -447,20 +463,18 @@
     clearTimeout(pollTimer);
     if (!behind()) asks = 0;
     if (!isOpen) {
-      if (behind()) pollTimer = setTimeout(MM.api.poll(askWhenSeen), AGAIN_MS[Math.min(asks++, AGAIN_MS.length - 1)]);
+      if (behind()) pollTimer = setTimeout(MM.api.poll(function () { if (seen()) refreshQuietly(); }), AGAIN_MS[Math.min(asks++, AGAIN_MS.length - 1)]);
       return;
     }
     var now = Date.now();
     var coming = Object.keys(again).filter(function (id) { return !again[id].done; });
     var busy = stats && stats.notices.some(function (n) { return n.kind === 'making_room'; }) ||
       coming.some(function (id) { return now - again[id].since < AGAIN_FAST_MS; });
-    // Newer figures on their way are asked for alone: each list reads the disks anew.
-    var reading = !!stats && stats.reading;
-    var figures = !busy && reading && now - listsAsked < IDLE_MS;
     pollTimer = setTimeout(MM.api.poll(function () {
+      if (!seen()) return;
       if (coming.length) followDownloads();
-      refreshQuietly(figures);
-    }), busy || reading ? LIVE_MS : IDLE_MS);
+      refreshQuietly(true);
+    }), busy || (stats && stats.reading) ? LIVE_MS : IDLE_MS);
   }
 
   function heavyUrl(k) {
@@ -481,11 +495,14 @@
       if (!heavy[k] || heavy[k].state !== 'ok') heavy[k] = { state: 'loading' };
       MM.api.get(heavyUrl(k)).then(whenLanded).then(function (data) {
         if (gen !== heavyGen) return;
+        listCame(data);
         var before = JSON.stringify(heavy[k].items);
         heavy[k] = { state: 'ok', items: data.items, titles: data.titles };
         if (JSON.stringify(data.items) !== before) heavyCame(k);
       }, function () {
-        if (gen !== heavyGen || heavy[k].state === 'ok') return;
+        if (gen !== heavyGen) return;
+        listCame();
+        if (heavy[k].state === 'ok') return;
         heavy[k] = { state: 'failed' };
         heavyCame(k);
       });
@@ -502,11 +519,14 @@
       if (!mine[part] || mine[part].state !== 'ok') mine[part] = { state: 'loading' };
       MM.api.get(heavyUrl(k) + '&part=' + part).then(whenLanded).then(function (data) {
         if (gen !== partGen) return;
+        listCame(data);
         var before = JSON.stringify(mine[part].items);
         mine[part] = { state: 'ok', items: data.items, titles: data.titles };
         if (pinned === part && drill === k && JSON.stringify(data.items) !== before) heavyCame(k);
       }, function () {
-        if (gen !== partGen || mine[part].state === 'ok') return;
+        if (gen !== partGen) return;
+        listCame();
+        if (mine[part].state === 'ok') return;
         mine[part] = { state: 'failed' };
         if (pinned === part && drill === k) heavyCame(k);
       });
