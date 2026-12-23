@@ -156,6 +156,14 @@
     return el('div', 'dlp-plan', [el('p', 'dlp-fact', words, { role: 'alert' }), el('ul', '', rows)]);
   }
 
+  /* The way to where an admin says whether the empty folder's disk is connected. */
+  function answerOf(item) {
+    var page = item.asks && item.asks.page;
+    if (!page) return null;
+    var link = el('a', 'btn btn--sm btn--primary', 'Open the library', { href: '/?you=' + page, 'data-act': 'open' });
+    return el('div', 'dlp-acts', [link]);
+  }
+
   // What would go to make its room. A question about a copy takes its place where no room can be made.
   function planFor(item, view) { return item.kept && item.can.indexOf('room') < 0 ? null : view.plans[item.key]; }
 
@@ -215,7 +223,9 @@
   }
 
   function insideOf(item, view) {
-    return [seasonsOf(item)].concat(episodesOf(item), [fact(D.facts(item, view.outage, view.setup)), actions(item, view)]);
+    // That a folder waits for a yes is on the row's own line already.
+    var facts = item.asks && !D.holds(item) ? '' : D.facts(item, view.outage, view.setup);
+    return [seasonsOf(item)].concat(episodesOf(item), [fact(facts), actions(item, view)]);
   }
 
   function makeRow() {
@@ -282,7 +292,8 @@
     });
     // Why a press failed is told under the row, open or shut.
     var help = part('help');
-    help.hidden = !needs && !error;
+    var answer = answerOf(item);
+    help.hidden = !needs && !error && !answer;
     var asked = needs && planFor(item, view) ? planFor(item, view).plan : '';
     // From when a question stands there, or another list in it (panel.js).
     if (asked && asked !== help._asked) help._askedAt = Date.now();
@@ -290,8 +301,8 @@
     // Where a plan stood, the buttons of a question come back under the same finger.
     if (help._asked && !asked && needs && item.kept) row._moved = Date.now();
     help._asked = asked;
-    var holds = [needs && item.can, needs && item.kept, needs && planFor(item, view), needs && view.busy[item.key], error];
-    put(help, holds, function () { return needs ? helpOf(item, view) : [alertLine(error)]; });
+    var holds = [needs && item.can, needs && item.kept, needs && planFor(item, view), needs && view.busy[item.key], error, item.asks];
+    put(help, holds, function () { return (needs ? helpOf(item, view) : [alertLine(error)]).concat(answer); });
     // A row that shuts keeps what it held, to fold it away.
     if (open) {
       var held = [item, view.outage, view.busy[item.key], D.facts(item, view.outage, view.setup)];

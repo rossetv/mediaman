@@ -369,3 +369,13 @@ def test_stuck_files_say_why_once_and_what_was_left_behind_is_said() -> None:
         "Season 1: 11",
     ):
         assert said in got["words"]
+
+
+def test_an_empty_folder_that_waits_for_a_yes_is_said_in_the_list_and_not_as_undeletable() -> None:
+    got = _run("emptyFolder")
+    assert got["row"] == {"warn": "The films folder is empty. Say whether its disk is connected."}
+    assert got["anime"] == {"warn": "The anime folder is empty. Say whether its disk is connected."}
+    assert got["nav"] == "/media/films is empty"
+    assert got["unmarked"] == {
+        "warn": "mediaman can’t write to the films folder. Check its permissions."
+    }

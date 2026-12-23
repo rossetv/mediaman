@@ -196,6 +196,50 @@ def test_c_opens_audio_and_subtitles_and_pressed_again_closes_it(browser, mediam
         context.close()
 
 
+def test_a_phone_held_sideways_gives_a_long_quality_menu_the_room_down_to_its_button(
+    browser, mediaman
+):
+    ten = [{"id": "original", "kind": "original", "label": "Original (2160p)", "detail": "62 Mbps"}]
+    ten += [
+        {"id": f"q{n}", "kind": "convert", "label": "1080p", "detail": f"{n} Mbps", "height": 1080}
+        for n in range(9, 0, -1)
+    ]
+
+    def of_a_4k_film(route):
+        answer = route.fetch()
+        route.fulfill(response=answer, json={**answer.json(), "qualities": ten})
+
+    context = browser.new_context(viewport={"width": 844, "height": 390})
+    try:
+        amy = json.loads((mediaman.data / "people.json").read_text())["amy"]
+        context.add_cookies([{"name": PLAIN_SESSION_COOKIE, "value": amy, "url": mediaman.url}])
+        page = context.new_page()
+        page.add_init_script("HTMLMediaElement.prototype.play = () => new Promise(() => {});")
+        page.route("**/api/watch/stream", of_a_4k_film)
+        page.goto(f"{mediaman.url}/watch/play/{test_tv.FILM}")
+        page.click("[data-quality-btn]")
+        # All ten rows, and the menu at rest.
+        page.wait_for_function(
+            "() => document.querySelectorAll('[data-quality-menu] [data-quality]').length === 10 &&"
+            " document.querySelector('[data-quality-menu]').getAnimations().length === 0"
+        )
+
+        gap, whole = page.evaluate(
+            """() => {
+              const box = (s) => document.querySelector(s).getBoundingClientRect();
+              const menu = box('[data-quality-menu]'), list = box('[data-quality-menu] .player-menu-list');
+              const rows = [...document.querySelectorAll('[data-quality-menu] [data-quality]')];
+              return [box('[data-quality-btn]').top - menu.bottom, rows.filter((row) => {
+                const at = row.getBoundingClientRect();
+                return at.top >= list.top - 1 && at.bottom <= list.bottom + 1;
+              }).length];
+            }"""
+        )
+        assert 0 <= gap <= 12 and whole >= 5, (gap, whole)
+    finally:
+        context.close()
+
+
 def test_a_phone_held_sideways_shows_every_quality_at_once(browser, mediaman):
     context = browser.new_context(viewport={"width": 844, "height": 390})
     try:

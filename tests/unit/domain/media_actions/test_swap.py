@@ -21,6 +21,7 @@ from mediaman.domain.engine import state as engine_state
 from mediaman.domain.engine.api import (
     ANOTHER_COPY,
     NO_ROOM_CAME,
+    Asks,
     DailyLimitUsed,
     EngineError,
     EngineUnavailable,
@@ -34,7 +35,7 @@ from mediaman.domain.engine.api import (
 from mediaman.domain.engine.decide.types import Verdict
 from mediaman.domain.engine.failures import NOTHING_TO_IMPORT
 from mediaman.domain.engine.fake import FakeEngine
-from mediaman.domain.engine.grab.grabber import LibraryAway, LibraryWaking
+from mediaman.domain.engine.grab.grabber import LibraryAsks, LibraryAway, LibraryWaking
 from mediaman.domain.engine.importing.run import not_placed_reason
 from mediaman.domain.engine.importing.select import SHORTER_THAN_LIBRARY
 from mediaman.domain.engine.indexers.newznab import NewznabIndexerError
@@ -1351,6 +1352,10 @@ def test_a_press_is_not_stopped_by_an_indexer_that_is_resting(monkeypatch, conn,
         # A viewer may read it, so it names no folder.
         (LibraryAway("/media/films is not there"), "The disk this title is on isn’t connected."),
         (LibraryWaking("/media/films is slow"), "The disk this title is on isn’t answering yet."),
+        (
+            LibraryAsks("/media/anime is empty", Asks("anime", "settings")),
+            "The anime folder is empty. It waits",
+        ),
         # A viewer may read it, so it names no indexer.
         (
             PickNotServed("Alpha did not hand over that copy."),

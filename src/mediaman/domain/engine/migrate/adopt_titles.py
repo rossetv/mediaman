@@ -28,6 +28,7 @@ from functools import partial
 from typing import Any, Protocol
 
 from mediaman.domain.engine.adopt_plex import (
+    TRIES,
     Stopped,
     air_day,
     being_imported,
@@ -66,6 +67,10 @@ class Report(Protocol):
 
 class _Unresolved(Exception):
     """A title that cannot be adopted as the arr holds it; the text says why."""
+
+
+class _Late(Exception):
+    """A download of a title started since those under way were stopped."""
 
 
 class _LeftOut(_Unresolved):
@@ -312,12 +317,24 @@ def _fill_waiting(
     """Stop the downloads of titles whose files are here after all, then give them those."""
     if not waiting:
         return
-    with idle():
-        stopped = [each.stop(engine_id=each.engine_id) for each in waiting]
-    for each, downloads in zip(waiting, stopped, strict=True):
-        _whole(conn, report, each.kind, each.name, partial(each.fill, engine_id=each.engine_id))
-        if worse := worse_than_stopped(conn, downloads):
-            report.unresolved("worse copies", f"{each.name}: {worse}")
+    left: list[tuple[_Fill, Stopped]] = [(each, {}) for each in waiting]
+    for _ in range(TRIES):
+        with idle():
+            for each, stopped in left:
+                stopped |= each.stop(engine_id=each.engine_id)
+        late = []
+        for each, stopped in left:
+            write = partial(each.fill, engine_id=each.engine_id)
+            if not _whole(conn, report, each.kind, each.name, write):
+                late.append((each, stopped))
+            elif worse := worse_than_stopped(conn, stopped):
+                report.unresolved("worse copies", f"{each.name}: {worse}")
+        left = late
+        if not left:
+            return
+    for each, _stopped in left:
+        why = "a download of it kept starting, so its files were left; bring the apps over again"
+        report.unresolved(each.kind, f"{each.name}: {why}")
 
 
 def _downloading(conn: sqlite3.Connection, kind: str, engine_id: int) -> bool:
@@ -388,12 +405,15 @@ def _adopt_one(
 
 def _whole(
     conn: sqlite3.Connection, report: Report, kind: str, name: str, write: Callable[..., None]
-) -> None:
-    """Run *write* for one title, keeping all it writes and reports or none of it."""
+) -> bool:
+    """Run *write* for one title, keeping all it writes and reports or none of it. False where
+    a download started since they were stopped, so nothing is kept and it is to be run again."""
     held = _Held()
     try:
         with _atomic(conn):
             write(held)
+    except _Late:
+        return False
     except _Unresolved as exc:
         report.unresolved(kind, f"{name}: {exc}", left_out=isinstance(exc, _LeftOut))
     except (ValueError, LookupError, sqlite3.IntegrityError) as exc:
@@ -401,6 +421,7 @@ def _whole(
         report.unresolved(kind, f"{name}: mediaman could not save it")
     else:
         held.pass_on(report)
+    return True
 
 
 def _still_adopted(
@@ -583,7 +604,7 @@ def _stop_episodes(
     *,
     engine_id: int,
 ) -> Stopped:
-    fits, _, _ = _episodes_to_fill(conn, engine_id, series, episodes, files, looked)
+    fits, _, _, _ = _episodes_to_fill(conn, engine_id, series, episodes, files, looked)
     sure = [e for f, held, _ in fits if _positive(f.get("size")) for e in held]
     return stop_downloads(conn, now, episode_ids=sure)
 
@@ -604,10 +625,13 @@ def _fill_movie(
         return
     if missing != "":
         raise _Unresolved(f"its file {missing or 'was not looked for on disk'}")
-    if not movie_lacks_file(conn, engine_id) or being_imported(conn, "movie", engine_id):
+    importing = being_imported(conn, "movie", engine_id)
+    if not movie_lacks_file(conn, engine_id) or importing:
         if not _positive(movie_file.get("size")):
             why = _PUT_OFF.format("Radarr")
             report.unresolved("radarr files put off", f"{_name(movie)}: its file was {why}")
+        elif not importing:
+            raise _Late
         return
     _relocate(conn, "movie", movie, engine_id)
     if not movie.get("monitored"):
@@ -633,10 +657,11 @@ def _episodes_to_fill(
     looked: _Looked,
     *,
     idle: bool = False,
-) -> tuple[list[tuple[dict[str, Any], list[int], list[int]]], dict[int, str], set[int]]:
+) -> tuple[list[tuple[dict[str, Any], list[int], list[int]]], dict[int, str], set[int], bool]:
     """Each file Sonarr has on disk for episodes the engine has with no file, with those, and
     which of them Sonarr does not want; each such episode whose file cannot be used, with why;
-    and those being downloaded whose file Sonarr gives no size of.
+    and those being downloaded whose file Sonarr gives no size of. Last, whether *idle* left
+    out an episode whose file has a size, so that its download is one to stop.
 
     An episode is told by the id map, else by its number where the air dates agree, as the
     engine may number the series otherwise. A series with files keeps its folder, so only what
@@ -644,13 +669,13 @@ def _episodes_to_fill(
     try:
         root_id, folder = _location(conn, "series", series)
     except _Unresolved:
-        return [], {}, set()
+        return [], {}, set(), False
     row = conn.execute("SELECT * FROM engine_series WHERE id = ?", (engine_id,)).fetchone()
     rows = store.list_episodes(conn, engine_id)
     if any(e["file_id"] is not None for e in rows) and (
         (row["root_folder_id"], row["path"]) != (root_id, store.clean_relative_path(folder))
     ):
-        return [], {}, set()
+        return [], {}, set(), False
     numbered = {(e["season_number"], e["episode_number"]): e["id"] for e in rows}
     dated = {e["id"]: d for e in rows if (d := air_day(e["air_date_utc"])) is not None}
     lacking = episodes_lacking_files(conn, engine_id, idle=False)
@@ -675,6 +700,7 @@ def _episodes_to_fill(
     fits: list[tuple[dict[str, Any], list[int], list[int]]] = []
     lost: dict[int, str] = {}
     put_off: set[int] = set()
+    late = False
     for f in files:
         held = by_file.get(f.get("id") or 0, [])
         if why := looked.get(id(f)):
@@ -683,10 +709,11 @@ def _episodes_to_fill(
             if not _positive(f.get("size")):
                 put_off.update(e for e in held if e in downloading)
             if idle:
+                late = late or bool(_positive(f.get("size")) and downloading.intersection(held))
                 held = [e for e in held if e not in downloading]
             if held:
                 fits.append((f, held, [e for e in held if e in unwanted]))
-    return fits, lost, put_off
+    return fits, lost, put_off, late
 
 
 def _fill_series(
@@ -703,9 +730,11 @@ def _fill_series(
     """Give the episodes of a series the engine has with no file the ones Sonarr has. They are
     improved from then on only where Sonarr would. One the move stopped wanting, as its file was
     not there before, is wanted again as it was."""
-    fits, lost, put_off = _episodes_to_fill(
+    fits, lost, put_off, late = _episodes_to_fill(
         conn, engine_id, series, episodes, files, looked, idle=True
     )
+    if late and not being_imported(conn, "tv", engine_id):
+        raise _Late
     noted = _left_out(conn, engine_id)
     if lost or put_off:
         noted = {**dict.fromkeys([*lost, *put_off], False), **noted}

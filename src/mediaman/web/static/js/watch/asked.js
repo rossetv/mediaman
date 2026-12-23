@@ -89,12 +89,18 @@
 
   function isThere(v) { return v.state === 'ready' && !v.arriving; }
 
-  /* [what it says, whether with the dot of one just arrived] */
+  /* The server's note of what is there is a sentence, and a card has room for its count alone. */
+  function short(note) {
+    var here = /^(\d+ of \d+) episodes? (?:is|are) ready/.exec(note);
+    return here ? here[1] + ' ready' : note.replace(/^(\d+) episodes? (?:is|are) still missing.*/, '$1 still missing');
+  }
+
+  /* [what it says, whether with the dot of one just arrived, what is read out where that is more] */
   function says(item, v) {
     if (isThere(v)) {
       if (item.state !== 'ready') return ['Ready to watch'];
       // Only some episodes are coming: how many are here says more than when they came.
-      if (item.ready_note) return [item.ready_note];
+      if (item.ready_note) return [short(item.ready_note), false, item.ready_note];
       var days = daysHere(item);
       if (days !== null) return ['Arrived ' + (days === 0 ? 'today' : days === 1 ? 'yesterday' : days + ' days ago'), true];
       return [item.started ? 'Started' : 'Ready to watch'];
@@ -178,10 +184,15 @@
     });
     card.classList.toggle('is-soft', !isThere(v) && !v.play && v.state !== 'downloading' && v.state !== 'almost_ready');
     var dot = !!said[1];
-    if (line.textContent !== said[0] || !!line.querySelector('.asked-state__dot') !== dot) {
+    var whole = said[2] || '';
+    if (line.textContent !== said[0] + whole || !!line.querySelector('.asked-state__dot') !== dot) {
       line.textContent = '';
       if (dot) line.appendChild(el('span', 'asked-state__dot'));
-      line.appendChild(el('span', 'asked-state__text', said[0]));
+      var text = line.appendChild(el('span', 'asked-state__text', said[0]));
+      if (whole) {
+        text.setAttribute('aria-hidden', 'true');
+        line.appendChild(el('span', 'sr-only', whole));
+      }
     }
     var href = !v.arriving && v.play && v.play.indexOf('/watch/play/') === 0 ? v.play : null;
     card.classList.toggle('is-playable', !!href);

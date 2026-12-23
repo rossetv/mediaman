@@ -126,6 +126,11 @@
 .pv__text { font-size: 13.5px; -webkit-line-clamp: 3; line-clamp: 3; min-height: 60px; color: var(--t2); }
 /* Of a card in the search panel, which stands over the page. */
 .pv--over { z-index: calc(var(--z-nav) + 1); }
+/* An error stays long at the foot of the screen, over the cards: a card's preview, there only while
+   it is pointed at, comes over it, or the message would lie over its buttons. */
+@media (min-width: 700px) {
+  html:not(.has-ttl, .has-space, .has-you, .has-dlp):has(.pv.is-open) body .ui-toast-host:has(.ui-toast--error) { z-index: calc(var(--z-dropdown) - 11); }
+}
 /* Of a card in the title's detail: over its sheet, under what it opens (its menus and dialogs). */
 .pv--ttl { z-index: calc(var(--z-modal-backdrop) + 3); }
 .pv--reason .pv__text { -webkit-line-clamp: 2; line-clamp: 2; min-height: 40px; }

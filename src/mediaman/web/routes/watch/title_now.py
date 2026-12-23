@@ -7,6 +7,7 @@ rows. It asks neither Plex nor TMDB.
 
 from __future__ import annotations
 
+import os
 import sqlite3
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
@@ -26,6 +27,7 @@ from mediaman.domain.library.seasons import is_still_to_air
 from mediaman.domain.setup.progress import setup_note
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import RateLimiter
+from mediaman.shared.settings_reader import plex_is_configured
 from mediaman.shared.time import now_utc
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.season_requests import library_seasons, show_ids
@@ -45,6 +47,7 @@ _NOW_LIMITER = RateLimiter(max_attempts=60, window_seconds=60, key="actor")
 _FIND_LIMITER = RateLimiter(max_attempts=40, window_seconds=60, key="actor")
 _MOST_COMING = 10
 _MOST_FOUND = 7
+_CANT_PLAY = "Can’t play yet"
 
 # What a viewer is told of a season on its way; an admin is told the rest of it too.
 _VIEWER_PART = ("state", "percent", "minutes", "looking", "told", "day", "stuck", "making")
@@ -136,7 +139,7 @@ def _title(conn: sqlite3.Connection, username: str, ref: str) -> _Title | str | 
 NOTHING: dict[str, Any] = {
     "ok": True, "library_ref": None, "tracked": False, "follows": False, "setup": "",
     "outage": None, "mail": None, "mailed": False, "item": None, "copy": None, "evicted": None,
-    "airs": None, "seasons": [],
+    "airs": None, "seasons": [], "plex": None,
 }  # fmt: skip
 
 
@@ -209,7 +212,78 @@ def build(
         "evicted": evicted,
         "airs": airs,
         "seasons": seasons,
+        "plex": _plex(conn, title, library_ref, arriving=item is not None, admin=admin),
     }
+
+
+def _plex(
+    conn: sqlite3.Connection,
+    title: _Title,
+    library_ref: str | None,
+    *,
+    arriving: bool,
+    admin: bool,
+) -> dict[str, str] | None:
+    """Why Plex keeps a file the engine holds from playing as this title, and what its cards
+    say then; for an admin also that a film's page plays a file of another. None where neither
+    is so. *arriving*: something of it is on its way, or has only just landed."""
+    # A show that plays says nothing of one wrong episode among its right ones.
+    if title.engine is None or (library_ref is not None and not (admin and title.kind == "movie")):
+        return None
+    # Imported where used: an app that starts with downloads off loads no engine code.
+    from mediaman.domain.engine.library import plex_match
+
+    if library_ref is not None:
+        key = library_ref.partition("-")[2]
+        wrong = next((m for m in plex_match.mismatches(conn) if m.media_id == key), None)
+        if wrong is None:
+            return None
+        note = plex_match.told(wrong)
+        if wrong.ours == wrong.theirs:
+            note += " Two films have that name: pick the other one, not the one on this page."
+        # It plays, so it has no badge: nothing of it is held up.
+        return {"note": note}
+    else:
+        if title.tracked is None:
+            return None
+        ours = (title.kind, title.tracked.key.tmdb_id)
+        try:
+            files = [f.path for f in title.engine.files_of(title.tracked.key)]
+        except (EngineError, sqlite3.Error):
+            return None
+        if not files:
+            return None
+        wrong = next((m for m in plex_match.mismatches(conn) if (m.kind, m.tmdb_id) == ours), None)
+    noun = "film" if title.kind == "movie" else "show"
+    if wrong is not None and admin:
+        note = plex_match.told(wrong)
+        if wrong.ours == wrong.theirs:
+            note += f" Two {noun}s have that name: pick the one on this page."
+        return {"note": note, "badge": "Needs you"}
+    if wrong is not None:
+        note = (
+            f"It’s here, but filed as another {noun} by mistake, so it can’t be played until"
+            " an admin puts it right."
+        )
+    elif arriving or not _awaits_listing(conn, files):
+        return None
+    elif admin:
+        note = "It’s in place, and waits for Plex to list it."
+    else:
+        note = "It’s here, and can be played as soon as the library has listed it."
+    return {"note": note, "badge": _CANT_PLAY}
+
+
+def _awaits_listing(conn: sqlite3.Connection, files: list[str]) -> bool:
+    """Whether Plex is set up and one of *files* is here to be listed. A disk that gives no
+    answer soon has none of them: its files are waited for by nobody."""
+    from mediaman.domain.engine.library import on_disk
+
+    if not plex_is_configured(conn):
+        return False
+    folder = os.path.dirname(files[0])
+    seen = on_disk.look_at_all([folder], lambda _: any(map(os.path.isfile, files)), seconds=2.0)
+    return bool(seen.get(folder))
 
 
 def _rows(
@@ -396,6 +470,8 @@ def _part(part: Mapping[str, Any], *, admin: bool) -> dict[str, Any]:
             said.update(title=part["title"], kept=part["kept"])
     elif said["stuck"]:
         said["stuck"] = said["stuck"] if said["stuck"] in ("room", "disk", "doubt") else "admin"
+    if "asks" in part:
+        said["asks"] = part["asks"] if admin else {**part["asks"], "page": ""}
     return said
 
 

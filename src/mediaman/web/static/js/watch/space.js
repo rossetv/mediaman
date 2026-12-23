@@ -625,23 +625,22 @@
   function closePanel() { watch.address.close('storage'); }
 
   var hideTimer = null;
+  var letPageGo = null;
   var left = null; // what had the focus as the panel went under something, and the key it is drawn again by
 
   /* The page is out of reach under the panel; its menus and toasts are not, so the
      panel is no aria-modal, which would hide them from a screen reader. */
   function holdPage() {
     MM.inertPage.hold(root);
-    var html = document.documentElement;
-    // The scrollbar goes with the page's scroll; its width is held so nothing shifts.
-    var bar = window.innerWidth - html.clientWidth || parseFloat(html.style.paddingRight) || 0;
-    if (bar > 0) document.body.style.paddingRight = bar + 'px';
-    html.classList.add('has-space');
+    letPageGo = MM.dom.holdPage();
+    document.documentElement.classList.add('has-space');
   }
 
   function releasePage() {
     MM.inertPage.release(root);
     document.documentElement.classList.remove('has-space');
-    document.body.style.paddingRight = '';
+    if (letPageGo) letPageGo();
+    letPageGo = null;
   }
 
   function expanded(on) {
@@ -688,7 +687,7 @@
   }
 
   /* A toast over the foot of the pane takes room there while it shows: the pane ends above it, so
-     nothing is hidden behind it and nothing is scrolled. The room is made at once, before the toast
+     nothing is hidden behind it and nothing is scrolled but for a list at its end. The room is made at once, before the toast
      has begun to show; it is given back, easing, only once the toast has gone from that place. */
   var toastBox = null;
   var toastRoomNow = 0;
@@ -698,6 +697,7 @@
     var host = byId('ui-toast-host');
     var pane = panes[tab];
     var room = 0;
+    var wrong = false; // the room is an error's
     var covered = false;
     if (isOpen && host) {
       var p = pane.parentNode.getBoundingClientRect();
@@ -706,7 +706,11 @@
       toArray(host.children).forEach(function (t) {
         var h = t.getBoundingClientRect();
         if (!h.height || h.left >= p.right || h.right <= p.left) return;
-        if (h.top < p.bottom && h.bottom > p.top + p.height / 2) room = Math.max(room, Math.ceil(p.bottom - h.top + 8));
+        var need = h.top < p.bottom && h.bottom > p.top + p.height / 2 ? Math.ceil(p.bottom - h.top + 8) : 0;
+        if (need > room) {
+          room = need;
+          wrong = t.classList.contains('ui-toast--error');
+        }
         if (h.bottom > f.top && h.top < f.bottom) covered = true;
       });
     }
@@ -717,7 +721,8 @@
     toastRoomNow = room;
     var box = pane.parentNode;
     // Read before the room is made: a list scrolled to its end stays there, its last row whole.
-    var atEnd = more && pane.scrollTop > 0 && pane.scrollHeight - pane.clientHeight - pane.scrollTop <= 1;
+    // Not for an error, which can be tall: the list would jump by all its height.
+    var atEnd = more && !wrong && pane.scrollTop > 0 && pane.scrollHeight - pane.clientHeight - pane.scrollTop <= 1;
     if (more) box.classList.add('is-room');
     box.style.setProperty('--space-toast', room + 'px');
     if (more) { void pane.offsetHeight; box.classList.remove('is-room'); }

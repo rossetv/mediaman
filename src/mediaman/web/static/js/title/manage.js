@@ -33,7 +33,7 @@
   var own = { ref: null };
   function mine() {
     var ref = T.page.ref();
-    if (own.ref !== ref) own = { ref: ref, looking: false, looked: '', stopping: false, saving: false, picks: {}, files: {} };
+    if (own.ref !== ref) own = { ref: ref, looking: false, looked: '', stopping: false, saving: false, picks: {}, files: {}, why: '' };
     return own;
   }
 
@@ -67,6 +67,33 @@
 
   function group(kids, attrs) { return el('div', 'tl-group', kids, attrs); }
   function note(text, top) { return el('p', 'tl-note' + (top ? ' tl-note--top' : ''), text); }
+
+  /* Why a delete was refused, under what it was pressed in. */
+  function whyLine() { return mine().why ? el('p', 'tl-note adm-why', mine().why, { role: 'alert' }) : null; }
+
+  function forgetWhy() {
+    if (!mine().why) return;
+    mine().why = '';
+    changed();
+  }
+
+  /* A delete's *say* (watch/admin.js): the reason is written under Keep and Delete, where a message
+     would lie over Play. False where the title has been left, for a message to say it after all. */
+  function sayWhy() {
+    var me = mine();
+    return function (words) {
+      if (own !== me) return false;
+      me.why = words;
+      changed();
+      var shown = MM.dom.qa('.adm-why').filter(function (n) { return n.getClientRects().length; });
+      if (!shown.length) {
+        me.why = '';
+        return false;
+      }
+      shown[shown.length - 1].scrollIntoView({ block: 'nearest' });
+      return true;
+    };
+  }
 
   function button(cls, kids, key, press) {
     var b = el('button', cls, kids, { type: 'button', 'data-k': key });
@@ -265,6 +292,7 @@
         if (isKept()) keep(null, b);
         else if (isShow()) {
           mine().picks = {};
+          forgetWhy();
           open(deleteView(), b);
         } else deleteFilm(b);
       }, show ? null : el('span'));
@@ -299,6 +327,11 @@
   }
 
   function draw(host) {
+    // Drawn anew on a title opened again, where an old reason has no place.
+    if (mine().host !== host) {
+      mine().host = host;
+      mine().why = '';
+    }
     var f = T.page.facts();
     var list = f && rows();
     // Nothing to look after yet, as while the engine starts and all there is of the title is a wish.
@@ -311,12 +344,16 @@
         : [0, 1, 2, 3].map(function () { return el('span', 'yo-row adm-row', el('span', 'skel skel--line')); }));
       node.appendChild(el('div', 'adm-card', [el('h2', 'yo-group__head', 'Only admins see this'), group(shown, { 'aria-busy': f === undefined ? 'true' : null })]));
       node.appendChild(oneRow(f));
+      var why = whyLine();
+      if (why) node.appendChild(why);
     });
   }
 
   var manageView = { id: 'manage', wide: 400, title: function () { return 'Manage'; }, draw: function (node) {
     var list = rows();
     node.appendChild(list.length ? group(list) : note('Nothing to manage right now.', true));
+    var why = whyLine();
+    if (why) node.appendChild(why);
   } };
 
   /* Keeps, deletes and their Undos say here that they are done, wherever they were pressed. */
@@ -610,7 +647,8 @@
     var d = facts().actions.delete;
     if (!d) return;
     opener.focus({ preventScroll: true });
-    admin.confirmDelete(d.id, d.title, { kind: 'movie', body: admin.goesBody(facts().size_bytes), bytes: facts().size_bytes, started: sheet.close });
+    forgetWhy();
+    admin.confirmDelete(d.id, d.title, { kind: 'movie', body: admin.goesBody(facts().size_bytes), bytes: facts().size_bytes, started: sheet.close, say: sayWhy() });
   }
 
   /* The seasons that are not here, and on their way or looked for: a delete of all that is here leaves them. */
@@ -659,10 +697,11 @@
           : 'Delete ' + (on.length === held.length ? allOfIt : many(on.length, 'season')) + (bytes(on) ? ' · ' + admin.sizeOf(bytes(on)) : ''),
         'go', function (b) {
           busy = true;
+          forgetWhy();
           admin.deleteSeasons(wrapper().show_rk, T.page.data().title, on.map(function (s) { return { id: s.id, number: s.number }; }), b, on.length === held.length ? coming : null, function (on) {
             deleting = on;
             sheet.render();
-          }).then(function (out) {
+          }, sayWhy()).then(function (out) {
             busy = deleting = false;
             if (out.ok) {
               mine().picks = {};
@@ -671,6 +710,8 @@
           });
         });
         if (busy || !on.length) go.setAttribute('aria-disabled', 'true');
+        var why = whyLine();
+        if (why) node.appendChild(why);
         node.appendChild(el('div', 'tl-foot', go));
       }
     };

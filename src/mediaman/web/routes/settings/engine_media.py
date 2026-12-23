@@ -21,7 +21,6 @@ from plexapi.exceptions import PlexApiException
 from pydantic import BaseModel, StringConstraints
 
 from mediaman.domain.auth.middleware import get_current_admin
-from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.library.metadata.build import build_plex_from_db
 from mediaman.platform.db import get_db
 from mediaman.platform.http import SafeHTTPError, SSRFRefused
@@ -112,10 +111,9 @@ def add_root(body: _RootNew, admin: str = Depends(get_current_admin)) -> JSONRes
         root_id = store.add_root_folder(conn, body.kind, body.path, now_iso())
     except ValueError as exc:
         return respond_err("invalid_root", message=str(exc))
-    if engine_mode() == "on":
-        from mediaman.domain.engine.importing.run import mark_root
+    from mediaman.web.routes import setup_import
 
-        mark_root(body.path)
+    setup_import.mark_roots(conn)  # an empty folder waits for a person's yes
     root = next(r for r in store.list_root_folders(conn) if r["id"] == root_id)
     return respond_ok({"root": _root_out(root)}, status=201)
 

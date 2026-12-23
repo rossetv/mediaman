@@ -194,16 +194,16 @@
   /* How each service last answered, by service: its tone and its word. */
   var standing = {};
 
+  /* Overview's tiles that another script paints (downloading/summary.js): counted with the
+     checked services. */
+  var others = [];
+
   /* How the services stand, in one line, for the overview and the section list alike:
      "All 6 services connected", "4 connected · 2 not set up", or a problem first, by name when it is
      the only one: "TMDB not answering · 5 of 6 connected". A needed service left unset is a
      problem; an optional one is only not set up. */
-  /* Overview's tiles that another script paints (downloading/summary.js): counted in Overview's
-     line with the checked services, not in the Integrations entry's. */
-  var others = [];
-
-  function summary(checkedOnly) {
-    var counted = checkedOnly ? AUTO_CHECKS : AUTO_CHECKS.concat(others);
+  function summary() {
+    var counted = AUTO_CHECKS.concat(others);
     var total = counted.length;
     var ok = 0, spare = 0, unset = 0, problems = [];
     var checking = counted.some(function (c) {
@@ -430,7 +430,7 @@
     if (!line) return;
     if (line.getAttribute('data-idle') === null) line.setAttribute('data-idle', line.textContent);
     var failed = f.down + f.refused;
-    var said = summary(true);
+    var said = summary();
     line.textContent = said.checking ? (failed ? failureWords(f) : line.getAttribute('data-idle')) : said.text;
     line.classList.toggle('is-bad', !!(failed || said.problems));
   }
@@ -448,6 +448,7 @@
       if (tone) others.push({ service: service, name: name });
       standing[service] = { tone: tone, word: word };
       if (MM.settings.overview) MM.settings.overview.paintService(service, tone || 'untested', word, false);
+      MM.settings.integrations.paintListCount();
     },
 
     setConnStatus: function (service, tone, label, typed) {

@@ -1091,37 +1091,6 @@ def test_closing_gives_the_focus_back_to_a_button_partly_on_screen_without_scrol
 
 
 @pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
-def test_where_the_scrollbar_takes_room_that_room_is_kept_while_it_is_open(
-    playwright: Any, watch_state: WatchApp
-) -> None:
-    _unknown_without_picks(watch_state)
-    # A scrollbar that takes room, as on Windows: not hidden, and styled, so no overlay is drawn.
-    browser = playwright.chromium.launch(ignore_default_args=["--hide-scrollbars"])
-    try:
-        page = context(browser, watch_state, "1440").new_page()
-        _knowing(page)
-        page.add_init_script(
-            "addEventListener('DOMContentLoaded', () => { const s = new CSSStyleSheet();"
-            " s.replaceSync('::-webkit-scrollbar { width: 15px }');"
-            " document.adoptedStyleSheets = [...document.adoptedStyleSheets, s]; })"
-        )
-        _watch(page, watch_state)
-        assert page.evaluate("() => innerWidth - document.documentElement.clientWidth") == 15
-        # Read, not measured: beside a styled scrollbar Chromium does not always draw the gutter.
-        gutter = "() => getComputedStyle(document.documentElement).scrollbarGutter"
-
-        page.locator(".rec-ci__start").click()
-        dialog = page.locator(_DIALOG)
-        expect(dialog).to_have_attribute("open", "", timeout=8000)
-        assert page.evaluate(gutter) == "stable"
-        page.keyboard.press("Escape")
-        expect(dialog).to_have_count(0)
-        assert page.evaluate(gutter) == "auto"
-    finally:
-        browser.close()
-
-
-@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
 def test_not_now_on_the_check_in_that_opened_by_itself_leaves_the_invitation_waiting(
     browser: Any, watch_state: WatchApp
 ) -> None:

@@ -88,6 +88,17 @@ def test_what_is_not_searched_yet_says_it_is_being_looked_for_as_the_list_does()
     assert _run("just_asked") == {"lines": ["Looking", "Not found yet", "On hold"]}
 
 
+def test_a_show_partly_there_shows_its_count_and_reads_out_the_whole_sentence() -> None:
+    out = _run("part_there")
+    assert out["lines"] == ["3 of 10 ready", "1 of 3 ready", "1 still missing"]
+    assert out["shown"] == ["true", "true", "true"]
+    assert out["read"] == [
+        "3 of 10 episodes are ready; 2 episodes are still missing and wait for a check",
+        "1 of 3 episodes is ready",
+        "1 episode is still missing and waits for a check",
+    ]
+
+
 def test_a_show_with_several_seasons_coming_counts_no_one_of_them_as_the_whole() -> None:
     assert _run("several_seasons") == {"words": ["Some ready", "Some ready"]}
 

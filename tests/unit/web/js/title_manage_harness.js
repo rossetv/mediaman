@@ -7,6 +7,7 @@ const path = require('path');
 const { Node, makeDocument, click, fire, settle } = require('./fake_dom.js');
 
 Node.prototype.removeChild = function (c) { c.remove(); return c; };
+Node.prototype.scrollIntoView = function () {};
 Node.prototype.replaceChildren = function (...cs) { this.textContent = ''; this.append(...cs); };
 
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
@@ -51,7 +52,9 @@ function load(state, facts) {
   const timers = [];
   const calls = [];
   const replies = {}; // "POST /url": a list of [status, body], the last one kept, or a function giving one
-  const toasts = () => doc.querySelectorAll('.ui-toast').filter((t) => !t.classList.contains('is-leaving')).map((t) => (t.querySelector('.ui-toast__msg') || t).textContent);
+  // What is said: the messages, then why a delete was refused, written under where it was pressed.
+  const toasts = () => doc.querySelectorAll('.ui-toast').filter((t) => !t.classList.contains('is-leaving')).map((t) => (t.querySelector('.ui-toast__msg') || t).textContent)
+    .concat([...new Set(doc.querySelectorAll('.adm-why').map((n) => n.textContent))]);
   const page = {
     refreshed: 0, d: copy(FIXTURES.titles[state].d), n: copy(FIXTURES.titles[state].now), f: facts,
     ref() { return this.d.ref; }, data() { return this.d; }, now() { return this.n; }, facts() { return this.f; },
@@ -61,7 +64,7 @@ function load(state, facts) {
   const win = {
     document: doc, innerWidth: 1440, innerHeight: 900, listeners: {},
     addEventListener(t, fn) { (this.listeners[t] = this.listeners[t] || []).push(fn); }, removeEventListener() {},
-    history: { state: null, pushState() {}, replaceState() {}, back() {} },
+    history: { state: null, pushState() {}, go() {} },
     matchMedia: () => ({ matches: false }), getComputedStyle: () => ({ visibility: 'visible', transitionDuration: '0s', transitionDelay: '0s', getPropertyValue: () => '' }),
     location: { pathname: '/show/harbour-lights-1234', origin: 'http://t', href: 'http://t/' },
     performance: { now: () => at }, requestAnimationFrame: (fn) => ctx.setTimeout(fn, 16),

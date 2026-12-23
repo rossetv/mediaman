@@ -1266,3 +1266,21 @@ def test_stopping_to_follow_a_show_leaves_new_seasons_unwanted_and_the_rest_as_i
     store.add_episode(conn, show, 3, 1)
 
     assert _seasons(conn, SHOW) == before | {3: (False, False)}
+
+
+def test_a_press_on_a_download_held_for_an_empty_folder_says_to_answer_for_its_disk(
+    conn, film, tmp_path
+):
+    folder = tmp_path / "films"
+    folder.mkdir()
+    root = store.add_root_folder(conn, "movie", str(folder), STAMP)
+    conn.execute("UPDATE engine_movies SET root_folder_id = ?", (root,))
+    conn.commit()
+    why = f"the root folder {folder} is not mounted"
+    _held(conn, film, why)
+
+    with pytest.raises(EngineUnavailable, match="folder is empty. Say whether its disk is"):
+        actions.retry(
+            conn, "on", "t1", now=NOW, client=None, mapper=MAPPER,
+            next_release=lambda *a: None, disk_missing=lambda _ref: why,
+        )  # fmt: skip
