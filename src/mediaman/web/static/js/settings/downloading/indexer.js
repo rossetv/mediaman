@@ -631,13 +631,25 @@
       'Newznab numbers, with commas between. Empty means the usual film, TV and anime ones.');
   }
 
+  /* What the limits leave mediaman to do: under four searches a day, next to nothing by itself. */
+  function limitNote(row) {
+    var searches = row.daily_query_limit;
+    if (searches === 1) return ' With one search a day, mediaman searches here only when you ask.';
+    if (searches && searches < 4) {
+      return row.rss_enabled
+        ? ' With so few searches, mediaman picks up new releases here once a day and searches only when you ask.'
+        : ' With so few searches, mediaman searches here once a day by itself, and otherwise only when you ask.';
+    }
+    return searches || row.daily_grab_limit ? ' Half of each limit is kept for what people ask for.' : '';
+  }
+
   function cardsHtml(row) {
     var id = 'dlgf-idx-' + row.id;
     var used = row.used || { searches: 0, downloads: 0 };
     return S.card('Membership', '', S.row('Paid until', reminder(row), '<div class="dlgf-date">' + dateInput(id + '-exp', row.expires_on) +
         '<button type="button" class="btn btn--ghost btn--sm" data-act="clear-date" aria-label="Clear paid until"' +
         (row.expires_on ? '' : ' hidden') + '>Clear</button></div>', 'dlgf-paid')) +
-      S.card('What it allows', 'As their site puts it.' + (row.daily_query_limit ? ' Part of the searches is kept for what people ask for.' : ''),
+      S.card('What it allows', 'As their site puts it.' + limitNote(row),
         useRow('lq', 'Searches', used.searches, row.daily_query_limit) + useRow('lg', 'Downloads', used.downloads, row.daily_grab_limit)) +
       S.card('', '', S.row('Use this indexer', '', D.tog('enabled', row.enabled, 'Use this indexer')) +
         D.foldHtml(S.row('Search it for what people ask for', '', D.tog('search', row.search_enabled, 'Search it for what people ask for')) +

@@ -124,8 +124,17 @@ def test_a_name_emptied_is_saved_as_the_one_from_the_address(seen) -> None:
     assert seen["unnamed"] == [["PUT", "/api/engine/indexers/1", {"name": "Example"}]]
 
 
-def test_the_share_kept_for_presses_is_said_only_where_there_is_a_limit(seen) -> None:
-    assert seen["share"] == [True, False]
+def test_the_card_says_what_a_daily_limit_leaves_mediaman_to_do_by_itself(seen) -> None:
+    half = " Half of each limit is kept for what people ask for."
+    assert seen["share"] == [
+        half,
+        half,
+        "",
+        " With one search a day, mediaman searches here only when you ask.",
+        " With so few searches, mediaman picks up new releases here once a day and searches only when you ask.",
+        " With so few searches, mediaman searches here once a day by itself, and otherwise only when you ask.",
+        half,
+    ]
 
 
 def test_removing_an_indexer_asks_first_and_goes_back(seen) -> None:

@@ -16,9 +16,13 @@ from mediaman.domain.engine.api import EpisodeRef, TitleKey
 from mediaman.domain.engine.clients import nzbget
 from mediaman.domain.engine.clients.base import DownloadClientError
 from mediaman.domain.engine.clients.path_mapping import PathMapper
-from mediaman.domain.engine.decide import search_state
+from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.types import Unit
-from mediaman.domain.engine.indexers.newznab import NewznabCredentialsError, NewznabIndexerError
+from mediaman.domain.engine.indexers.newznab import (
+    NewznabCredentialsError,
+    NewznabIndexerError,
+    NewznabNotNzbError,
+)
 from mediaman.domain.engine.library import namesakes, store
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
@@ -340,19 +344,185 @@ def test_a_slow_indexer_holds_nothing_up(home):
     assert home.client.sent == [BRAVO]
 
 
-@_xfail("automatic searches may use four fifths of a daily limit, not half")
-def test_half_of_an_indexers_daily_limit_is_kept_for_presses(home):
-    unit = _show()(home)
-    limited = home.indexer(post(E1), daily_query_limit=10)
-    # Late in the day, when even the evenly spread backlog may use all its share.
+def _limited_home(home, limit):
+    """An indexer with a daily limit late in the day, when the backlog may use all its part."""
+    for n in range(12):
+        home.film(f"Missing Film {n}")
     home.now = NOW.replace(hour=23)
-    for _ in range(5):
-        home.status.begin_query(limited.id, query_limit=10, grab_limit=None)
+    return home.indexer(post(E1), daily_query_limit=limit)
+
+
+def _reads(indexer):
+    """The reads of *indexer*'s feed, as they are made."""
+    read = []
+    indexer.rss = lambda *_args, **_kwargs: read.append(1) or []
+    return read
+
+
+@pytest.mark.parametrize("limit", [2, 5, 25])
+def test_half_of_an_indexers_daily_limit_is_kept_for_presses(home, limit):
+    limited = _limited_home(home, limit)
+    read = _reads(limited)
+    home.search_due()
+    home.poll()
+    unasked = limited.searched + len(read)
+    home.press(_show()(home))
+
+    assert 0 < unasked <= limit // 2
+    assert home.client.sent == [E1]
+
+
+@pytest.mark.parametrize("limit", [2, 5, 10, 100])
+def test_the_searches_of_what_is_missing_never_leave_the_feed_unread(home, limit):
+    limited = _limited_home(home, limit)
+    read = _reads(limited)
 
     home.search_due()
-    assert (limited.searched, home.client.sent) == (0, [])
+    home.poll()
+
+    assert read
+    assert limited.searched + len(read) <= limit // 2
+    # From four a day there is some for both.
+    assert bool(limited.searched) == (limit >= 4)
+
+
+@pytest.mark.parametrize("limit", [2, 3, 5, 100])
+def test_presses_never_take_what_the_feed_has_of_the_day(home, limit):
+    indexer = home.indexer(daily_query_limit=limit, rss_enabled=True)
+    for n in range(limit):
+        home.press(home.film(f"Pressed Film {n}"))
+    searched, read = indexer.searched, []
+    indexer.rss = lambda *_args, **_kwargs: read.append(1) or []
+
+    home.poll()
+
+    assert read and searched + len(read) <= limit
+    assert searched >= limit / 2
+
+
+@pytest.mark.parametrize("unlimited_too", [False, True])
+@pytest.mark.parametrize(("limit", "presses"), [(100, 80), (25, 14)])
+def test_with_presses_past_their_half_the_waiting_searches_come_to_an_end(
+    home, limit, presses, unlimited_too
+):
+    limited = home.indexer(daily_query_limit=limit, rss_enabled=True)
+    for n in range(presses):
+        home.press(home.film(f"Pressed Film {n}"))
+    unlimited = home.indexer() if unlimited_too else None
+    for n in range(3):
+        home.film(f"Missing Film {n}")
+    for due in planner.due_searches(home.conn, home.now):
+        search_state.enqueue(home.conn, due.unit, due.reason, home.now.isoformat())
+    before = limited.searched
+
+    ran = list(itertools.islice(iter(home.parts[0].run_next, None), 50))
+
+    assert len(ran) < 50
+    assert limited.searched - before < limit - presses
+    # Without a limit, each search asks a few times at most.
+    assert unlimited is None or unlimited.searched < 20
+
+
+@pytest.mark.parametrize("limit", [4, 5, 7])
+def test_a_limit_of_a_few_searches_still_finds_what_is_missing(home, limit):
+    films = [f"Old.Film.{n}.2019.1080p.WEB-DL.x264-ALPHA" for n in range(6)]
+    indexer = home.indexer(
+        *(post(name, gb=8, hours=24 * 300) for name in films),
+        daily_query_limit=limit,
+        rss_enabled=True,
+    )
+    indexer.rss = lambda *_args, **_kwargs: []
+    for n in range(6):
+        home.film(f"Old Film {n}")
+    home.now = NOW.replace(hour=0)
+
+    for _ in range(6 * 24):
+        home.search_due()
+        home.poll()
+        home.now += timedelta(hours=1)
+
+    assert sorted(home.client.sent) == films
+
+
+@pytest.mark.parametrize(("limit", "unasked"), [(1, 0), (2, 1), (5, 2), (8, 4)])
+def test_half_of_the_daily_downloads_is_kept_for_presses(home, limit, unasked):
+    home.indexer(
+        *(post(f"Missing.Film.{n}.2019.1080p.WEB-DL.x264-ALPHA", gb=8) for n in range(10)),
+        daily_grab_limit=limit,
+    )
+    for n in range(10):
+        home.film(f"Missing Film {n}")
+    home.search_due()
+    by_itself = len(home.client.sent)
+    home.press(home.film("Missing Film 9"))
+
+    assert by_itself == unasked
+    assert len(home.client.sent) == unasked + 1
+
+
+def test_with_the_days_downloads_spent_what_is_missing_waits_for_the_next_day(home):
+    indexer = home.indexer(
+        *(post(f"Missing.Film.{n}.2019.1080p.WEB-DL.x264-ALPHA", gb=8) for n in range(10)),
+        daily_grab_limit=4,
+    )
+    for n in range(10):
+        home.film(f"Missing Film {n}")
+
+    home.pass_time(timedelta(hours=11))
+
+    assert (len(home.client.sent), indexer.searched) == (2, 2)
+    ended = {r[0] for r in home.conn.execute("SELECT outcome FROM engine_search_jobs")}
+    assert "not_fetched" not in ended
+
+    home.pass_time(timedelta(hours=3))
+    assert len(home.client.sent) == 4
+
+
+def test_a_copy_held_back_for_presses_is_not_told_as_one_that_could_not_be_fetched(home):
+    post_ = post("Missing.Film.0.2019.1080p.WEB-DL.x264-ALPHA", gb=8)
+    spent = home.indexer(post_, daily_grab_limit=1)
+    home.indexer()
+    unit = home.film("Missing Film 0")
+
+    home.search_due()
+
+    assert spent.searched == 0 and home.client.sent == []
+    ended = {r[0] for r in home.conn.execute("SELECT outcome FROM engine_search_jobs")}
+    assert "not_fetched" not in ended
     home.press(unit)
-    assert home.client.sent == [E1]
+    assert home.client.sent == [post_.name]
+
+
+def test_a_fetch_the_indexer_never_served_is_no_download_of_its_day(home):
+    indexer = home.indexer(
+        *(post(f"Missing.Film.{n}.2019.1080p.WEB-DL.x264-ALPHA", gb=8) for n in range(6)),
+        daily_grab_limit=4,
+    )
+    for n in range(6):
+        home.film(f"Missing Film {n}")
+    indexer.nzb_error = NewznabNotNzbError("not an NZB")
+    home.search_due()
+    assert home.client.sent == []
+
+    indexer.nzb_error = None
+    home.status.clear(indexer.id)
+    home.now += timedelta(hours=6)
+    home.search_due()
+
+    assert len(home.client.sent) == 2
+
+
+def test_a_pressed_download_on_a_full_disk_gets_its_room_however_much_was_pressed(home):
+    home.indexer(post(E1), daily_query_limit=25)
+    home.press(_show()(home))  # its download stays under way, so a check may draw on presses
+    for n in range(7):
+        home.press(home.film(f"Pressed Film {n}"))
+    old = home.film("Old Film")
+    (tmdb,) = home.conn.execute(
+        "SELECT tmdb_id FROM engine_movies WHERE id = ?", (old.title_id,)
+    ).fetchone()
+
+    home.parts[0].can_redownload(TitleKey("movie", tmdb))  # raises when it may not ask
 
 
 def test_an_expired_account_is_left_alone_while_the_others_go_on(home):

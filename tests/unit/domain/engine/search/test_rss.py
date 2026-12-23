@@ -9,6 +9,7 @@ import json
 import threading
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
+from email.utils import format_datetime
 
 import pytest
 
@@ -19,12 +20,18 @@ from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab.grabber import Grabber, WaitingFull
 from mediaman.domain.engine.grab.nzb_fetch import HostPacer
-from mediaman.domain.engine.indexers.newznab import NewznabIndexerError, NewznabItem
+from mediaman.domain.engine.indexers.newznab import (
+    NewznabClient,
+    NewznabConfig,
+    NewznabIndexerError,
+    NewznabItem,
+)
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
 from mediaman.domain.engine.library import store, wanted
 from mediaman.domain.engine.search import rss
 from mediaman.domain.engine.search.rss import PAGE_SIZE, RssLoop, clamp_interval
+from mediaman.domain.engine.search.runner import take_query
 
 NOW = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
 ISO = NOW.isoformat()
@@ -399,30 +406,40 @@ def test_a_feed_that_fails_is_counted_against_it_and_the_others_are_still_read(w
     assert world.status.get(good.id).failure_count == 0
 
 
-def test_an_indexer_is_not_read_past_eighty_percent_of_its_daily_queries(world):
+def _spend(world, slot, count, *, fed=0):
+    """*count* queries of the day that nobody pressed for, the first *fed* of them feed reads."""
+    for n in range(count):
+        assert take_query(world.conn, world.status, slot, pressed=False, feed=n < fed)
+
+
+def test_an_indexer_is_not_read_past_half_of_its_daily_queries(world):
     feed = _Indexer(_item(E01, 0))
     slots = world.indexers(feed, daily_query_limit=10)
-    for _ in range(8):
-        world.status.record_query(feed.id)
+    _spend(world, slots[feed.id], 5, fed=2)
     assert world.loop(slots).poll() == 0
     assert feed.asked == []
 
 
-def test_an_indexer_just_under_eighty_percent_is_read_once_more(world):
+def test_an_indexer_just_under_half_is_read_once_more(world):
     feed = _Indexer(_item(E01, 0))
     slots = world.indexers(feed, daily_query_limit=10)
-    for _ in range(7):
-        world.status.record_query(feed.id)
+    _spend(world, slots[feed.id], 4, fed=1)
     assert world.loop(slots).poll() == 1
 
 
-def test_a_release_is_not_grabbed_from_an_indexer_past_eighty_percent_of_its_grabs(world):
+def test_a_release_is_not_grabbed_from_an_indexer_past_half_of_its_grabs_by_itself(world):
     slots = world.indexers(_Indexer(_item(E01, 0)), _Indexer(_item(E01, 0)), daily_grab_limit=10)
     busy = next(iter(slots))
-    for _ in range(8):
-        world.status.record_grab(busy)
+    for n in range(5):
+        grab = state.begin_grab(
+            world.conn, tracking_id=f"track-{n}", kind="movie", title_id=world.movie,
+            release_title=f"{FILM}-{n}", origin="rss", now=ISO, movie_id=world.movie,
+            indexer_id=busy,
+        )  # fmt: skip
+        state.set_grab_state(world.conn, grab, "failed", ISO)
+        world.conn.commit()
     assert world.loop(slots).poll() == 1
-    assert world.grabs()[0]["indexer_id"] != busy
+    assert world.grabs()[-1]["indexer_id"] != busy
 
 
 def _filler(indexer_id, count=PAGE_SIZE, *, at=NOW):
@@ -518,12 +535,12 @@ def test_each_page_counts_against_the_daily_share_and_stopping_short_is_a_gap(wo
     clock = [NOW]
     world.status = IndexerStatusService(InMemoryStatusStore(), clock=lambda: clock[0])
     feed = _Indexer(_old_post())
-    slots = world.indexers(feed, daily_query_limit=10)
+    slots = world.indexers(feed, daily_query_limit=100)
     loop = world.loop(slots, clock=lambda: clock[0])
     loop.poll()
     clock[0] = NOW + timedelta(hours=5)
-    for _ in range(6):
-        world.status.record_query(feed.id)
+    # All but one of the feed's quarter.
+    _spend(world, slots[feed.id], 23, fed=23)
     feed.items = _filler(feed.id, rss.PAGE_SIZE * 2)
 
     loop.poll()
@@ -569,6 +586,128 @@ def test_a_page_that_reaches_the_cursor_loses_nothing(world):
 
     loop.poll()
     assert world.jobs() == []
+
+
+def _limited_loop(world, feed, limit):
+    clock = [NOW]
+    world.status = IndexerStatusService(InMemoryStatusStore(), clock=lambda: clock[0])
+    loop = world.loop(world.indexers(feed, daily_query_limit=limit), clock=lambda: clock[0])
+    return loop, clock
+
+
+def test_after_a_day_away_a_limited_feed_is_read_on_until_it_meets_what_it_knew(
+    world, small_pages, monkeypatch
+):
+    monkeypatch.setattr(rss, "MAX_PAGES", 10)
+    feed = _Indexer(_old_post())
+    loop, clock = _limited_loop(world, feed, 100)
+    loop.poll()
+    clock[0] = NOW + timedelta(days=1)
+    missed = [_item(E01, feed.id, ago=timedelta(hours=3))]
+    feed.items = [*_filler(feed.id, rss.PAGE_SIZE * 4, at=clock[0]), *missed, *feed.items]
+
+    assert loop.poll() == 1
+    assert world.jobs() == []
+
+
+@pytest.mark.parametrize("hour", [12.5, 23])
+def test_after_a_day_away_a_limited_feed_reads_an_eighth_of_its_part_at_any_hour(
+    world, small_pages, monkeypatch, hour
+):
+    monkeypatch.setattr(rss, "MAX_PAGES", 10)
+    feed = _Indexer(_old_post())
+    loop, clock = _limited_loop(world, feed, 100)
+    loop.poll()
+    # From 12:00, half an hour or so into the next day and late in it.
+    clock[0] = NOW + timedelta(hours=hour)
+    feed.items = _filler(feed.id, rss.PAGE_SIZE * 20, at=clock[0])
+    feed.asked.clear()
+
+    loop.poll()
+
+    # A quarter of a hundred is the feed's: an eighth of that is three pages, and late in the
+    # day the even spread has room for more.
+    assert len(feed.asked) == (3 if hour < 13 else 10)
+
+
+class _RealClient(NewznabClient):
+    """The real client, which orders each page by date, over a made-up HTTP answer."""
+
+    def __init__(self, *listed, ignores_offset=False) -> None:
+        super().__init__(NewznabConfig("https://x.example.invalid", "key", "x", 1))
+        #: Titles and dates (None for none), as the indexer lists them.
+        self.listed = list(listed)
+        #: What ``World.indexers`` stamps with the indexer's id.
+        self.items: list[NewznabItem] = []
+        self.ignores_offset = ignores_offset
+        self.asked: list[int] = []
+
+    def _get_answer(self, params, timeout, **_):
+        offset, limit = int(params["offset"]), int(params["limit"])
+        self.asked.append(offset)
+        start = 0 if self.ignores_offset else offset
+        items = "".join(
+            f"<item><title>{title}</title><guid>{title}</guid>"
+            f"<link>https://x.example.invalid/get</link>"
+            + (f"<pubDate>{format_datetime(when)}</pubDate>" if when else "")
+            + '<enclosure url="https://x.example.invalid/get" length="2147483648"'
+            ' type="application/x-nzb"/></item>'
+            for title, when in self.listed[start : start + limit]
+        )
+        return f"<rss><channel>{items}</channel></rss>".encode()
+
+    def fetch_nzb(self, url: str) -> bytes:
+        return NZB
+
+
+def _read_again(world, *listed, then, **how):
+    """A first read of *listed*, then one of *then* a quarter of an hour later; the grabs of that
+    one and the pages it asked for."""
+    client = _RealClient(*listed, **how)
+    clock = [NOW]
+    loop = world.loop(world.indexers(client), clock=lambda: clock[0])
+    loop.poll()
+    client.listed, client.asked = list(then), []
+    clock[0] = NOW + timedelta(minutes=15)
+    return loop.poll(), len(client.asked)
+
+
+def _ago(name, **ago):
+    return name, NOW - timedelta(**ago)
+
+
+def test_an_old_post_among_new_ones_does_not_end_the_reading(world, small_pages, monkeypatch):
+    monkeypatch.setattr(rss, "MAX_PAGES", 3)
+    known = _ago("Unrelated.Known", hours=6)
+    new = [_ago(f"Unrelated.New.{n}", minutes=n) for n in range(4)]
+    then = [_ago("Unrelated.Old.Upload", days=30), *new, _ago(E01, minutes=10), known]
+
+    grabs, _ = _read_again(world, known, then=then)
+
+    assert grabs == 1
+
+
+@pytest.mark.parametrize(
+    "then",
+    [
+        [("Unrelated.Undated", None), _ago("Unrelated.Known", hours=6)],
+        [("Unrelated.Undated", None)],
+    ],
+    ids=["beside what is known", "alone"],
+)
+def test_a_post_without_a_date_never_makes_the_reading_go_on(world, small_pages, then):
+    known = _ago("Unrelated.Known", hours=6)
+    _, pages = _read_again(world, known, then=then, ignores_offset=True)
+
+    assert pages == 1
+
+
+def test_an_indexer_that_gives_the_same_page_again_is_not_asked_on(world, small_pages, monkeypatch):
+    monkeypatch.setattr(rss, "MAX_PAGES", 10)
+    new = [_ago(f"Unrelated.New.{n}", minutes=n) for n in range(rss.PAGE_SIZE)]
+    _, pages = _read_again(world, _ago("Unrelated.Known", hours=6), then=new, ignores_offset=True)
+
+    assert pages == 2
 
 
 def test_the_cursor_is_kept_per_indexer_in_the_engine_meta(world):
@@ -754,7 +893,7 @@ def test_a_season_pack_is_taken_when_its_last_episode_airs_within_the_day(world)
     assert world.loop(world.indexers(feed)).poll() == 1
 
 
-def test_a_feed_with_a_daily_limit_is_polled_only_as_often_as_half_the_limit_lasts(world):
+def test_a_feed_with_a_daily_limit_is_polled_only_as_often_as_a_quarter_of_the_limit_lasts(world):
     clock = [NOW]
     world.status = IndexerStatusService(InMemoryStatusStore(), clock=lambda: clock[0])
     feed = _Indexer(_old_post())
@@ -762,10 +901,10 @@ def test_a_feed_with_a_daily_limit_is_polled_only_as_often_as_half_the_limit_las
     for n in range(96):
         clock[0] = NOW + n * timedelta(minutes=15)
         loop.poll()
-    assert 40 <= len(feed.asked) <= 50
+    assert 20 <= len(feed.asked) <= 25
 
 
-def test_a_busy_feed_read_in_several_pages_still_takes_no_more_than_half_the_limit(
+def test_a_busy_feed_read_in_several_pages_still_takes_no_more_than_a_quarter_of_the_limit(
     world, monkeypatch
 ):
     monkeypatch.setattr(rss, "PAGE_SIZE", 5)
@@ -785,7 +924,7 @@ def test_a_busy_feed_read_in_several_pages_still_takes_no_more_than_half_the_lim
     for n in range(96):
         clock[0] = NOW + n * timedelta(minutes=15)
         loop.poll()
-    assert 60 <= len(feed.asked) <= 103
+    assert 30 <= len(feed.asked) <= 51
 
 
 def test_a_limited_feed_reads_no_longer_at_a_time_than_lets_it_keep_up(world, monkeypatch):
@@ -810,7 +949,7 @@ def test_a_limited_feed_reads_no_longer_at_a_time_than_lets_it_keep_up(world, mo
     reads, given = [], set()
     feed = _Timed(_old_post())
     feed.posted = NOW
-    loop = world.loop(world.indexers(feed, daily_query_limit=100), clock=lambda: clock[0])
+    loop = world.loop(world.indexers(feed, daily_query_limit=200), clock=lambda: clock[0])
 
     def run(start, hours):
         for n in range(hours * 4):
@@ -827,29 +966,23 @@ def test_a_limited_feed_reads_no_longer_at_a_time_than_lets_it_keep_up(world, mo
     # Everything posted once it was back was read.
     posted = [i for i in feed.items if back < i.pubdate < clock[0] - timedelta(hours=1)]
     assert posted and {i.guid for i in posted} <= given
-    # The thirty hours since took no more than their share of half the daily limit.
+    # The thirty hours since took no more than their share, a quarter of the daily limit.
     assert len(feed.asked) - before <= 50 * 30 / 24 + 2
 
 
-def test_a_feed_with_a_daily_limit_rests_twice_as_long_while_a_backlog_waits_for_its_queries(world):
+def test_a_backlog_that_waits_does_not_slow_the_feed(world):
     clock = [NOW]
     world.status = IndexerStatusService(InMemoryStatusStore(), clock=lambda: clock[0])
     feed = _Indexer(_old_post())
-    # Half of the limit is a read every half hour.
-    loop = world.loop(world.indexers(feed, daily_query_limit=96), clock=lambda: clock[0])
-    unit = Unit("movie", world.movie)
+    # A quarter of the limit is a read every half hour.
+    loop = world.loop(world.indexers(feed, daily_query_limit=192), clock=lambda: clock[0])
+    search_state.enqueue(world.conn, Unit("movie", world.movie), "backlog", ISO)
 
-    read_at = []
-    for quarter in range(20):
+    for quarter in range(8):
         clock[0] = NOW + quarter * timedelta(minutes=15)
-        if quarter == 5:
-            search_state.enqueue(world.conn, unit, "backlog", ISO)
-        before = len(feed.asked)
         loop.poll()
-        if len(feed.asked) > before:
-            read_at.append(quarter / 4)
 
-    assert read_at == [0, 0.5, 1, 2, 3, 4]
+    assert len(feed.asked) == 4
 
 
 def test_a_film_posted_under_another_year_it_was_released_in_is_grabbed(world):

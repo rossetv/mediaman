@@ -10,33 +10,34 @@ of the title, which weighs it against all there are: what is missing is searched
 as far as the indexers' limits let it be, and weekly once it gave up. A better copy of a file there
 waits for the sweep.
 
+A read goes on until a page holds a post already known or nothing newer, as one old post says
+nothing.
 A feed read to ``MAX_PAGES`` pages, or stopped by its share of the day, without reaching the
 cursor may have missed posts: that is a gap. It is logged, and the missing units it could affect
 are queued for a search, bar those still waiting out the backoff of their last search.
 
-Like the other automatic searches, a poll leaves ``1 - AUTOMATIC_SHARE`` of an indexer's daily
-queries and grabs to the ones a person presses for; every page read is a query. A feed with a
-daily query limit is also read no oftener than ``RSS_SHARE`` of that limit lasts a day, so the
-polls never use it up and leave the feed unread until midnight: a read that took several pages,
-each of them a query, rests it that many times as long. Such a read also takes no more pages
-than an hour's share covers, so the rest is never over an hour (longer only where that share of
-the limit is under one query an hour) and a long one cannot bring a backlog that keeps it long.
-While searches of the backlog wait for the indexer's queries, its feed rests twice as long after
-a read of one page; a busier one needs its share to keep up. The thread is built with the loop and
-started only by ``start``.
+Like the other automatic searches, a poll leaves the rest of an indexer's daily queries and
+downloads to the ones a person presses for; every page read is a query. A feed with a
+daily query limit reads with its own part of it (see ``runner.feed_part``) and no oftener than
+that part lasts a day, so the polls never use it up and leave the feed unread until midnight: a read that took several pages,
+each of them a query, rests it that many times as long, though never for more pages than an
+hour's part covers, so the rest is never over an hour (longer only where that part is under one
+query an hour) and a long one cannot bring a backlog that keeps it long. A read takes as many
+pages as the hour's part covers, or what the time since the last one has saved up: an eighth of
+the part at any hour, and more as far as the day's even spread has room.
+The thread is built with the loop and started only by ``start``.
 """
 
 from __future__ import annotations
 
 import json
 import logging
-import math
 import re
 import sqlite3
 import threading
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import Protocol, cast
 
@@ -87,7 +88,12 @@ from mediaman.domain.engine.search.context import (
     still_wanted,
     titles_known_by,
 )
-from mediaman.domain.engine.search.runner import AUTOMATIC_SHARE
+from mediaman.domain.engine.search.runner import (
+    fed_today,
+    feed_part,
+    take_query,
+    within_share,
+)
 from mediaman.domain.engine.search.space import free_bytes_for, has_room
 from mediaman.domain.setup.progress import setup_under_way
 from mediaman.platform.db import get_db
@@ -102,8 +108,6 @@ MAX_INTERVAL_MINUTES = 60.0
 #: Items asked of a feed in one page, and the most pages one poll reads of it.
 PAGE_SIZE = 100
 MAX_PAGES = 10
-#: The share of an indexer's daily query limit its polls may take.
-RSS_SHARE = 0.5
 #: A gap longer than this is the feed away, not only busy.
 _OUTAGE = timedelta(days=1)
 #: Movie (2000s) and TV (5000s, anime 5070 too) categories: the client's own default is TV only.
@@ -148,6 +152,14 @@ class _Cursor:
             return False
         # A post dated after the cursor is one that was dated in the future when it was read.
         return item.pubdate < self.at or item.guid in self.posts
+
+    def reached_by(self, page: list[NewznabItem]) -> bool:
+        """Whether *page*, in any order, goes back to what was read: it holds a post kept here,
+        or every post with a date is covered. One dated ahead tops every page, so says nothing."""
+        dated = [i for i in page if i.pubdate is not None]
+        return any(
+            i.guid in self.posts and i.pubdate is not None and i.pubdate <= self.at for i in dated
+        ) or all(self.covers(i) for i in dated)
 
 
 def _advance(cursor: _Cursor | None, items: list[NewznabItem], now: datetime) -> _Cursor | None:
@@ -437,42 +449,48 @@ class RssLoop:
         return [s for s in tuple(self._indexers.values()) if s.enabled and s.rss_enabled]
 
     def _most_pages(self, slot: IndexerSlot) -> int:
-        """The most pages one read of the feed takes: with a daily query limit, what an hour's
-        share of it covers."""
+        """The most pages a read is charged for when it rests: with a daily query limit, what an
+        hour of the feed's part of it covers."""
         if not slot.daily_query_limit:
             return MAX_PAGES
-        return min(MAX_PAGES, max(1, int(slot.daily_query_limit * RSS_SHARE / 24)))
+        return min(MAX_PAGES, max(1, feed_part(slot.daily_query_limit) // 24))
 
     def _rested(self, conn: sqlite3.Connection, slot: IndexerSlot, now: datetime) -> bool:
         """Whether the feed was last read long enough ago for its daily query limit: over
-        time the polls take no more than ``RSS_SHARE`` of it, and leave more of it while a backlog
-        waits."""
+        time the polls take no more than the feed's part of it."""
         if not slot.daily_query_limit:
             return True
+        part = feed_part(slot.daily_query_limit)
+        if not part:
+            return False
         last = self._status.get(slot.id).last_rss_at
         if last is None:
             return True
         cursor = _load_cursor(conn, slot.id)
         pages = 1 if cursor is None else min(cursor.pages, self._most_pages(slot))
-        rest = timedelta(days=1) * pages / (slot.daily_query_limit * RSS_SHARE)
-        if pages == 1 and search_state.backlog_waits(conn, slot.id):
-            rest *= 2
+        rest = timedelta(days=1) * pages / part
         return now - last >= rest
 
     def _fetch(self, conn: sqlite3.Connection, slot: IndexerSlot, now: datetime) -> _Fetched | None:
         """The feed read page by page back to the cursor; a feed with no cursor yet is read one
         page deep. None when not even its first page could be read."""
-        limit = slot.daily_query_limit
-        query_limit = None if limit is None else math.floor(limit * AUTOMATIC_SHARE)
+        most = self._most_pages(slot)
+        last = self._status.get(slot.id).last_rss_at
+        if slot.daily_query_limit and last is not None:
+            part = feed_part(slot.daily_query_limit)
+            day = now.astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+            saved = (now - last) / timedelta(days=1) * part
+            # Little ahead of the day's even spread, or catching up stops the feed before
+            # midnight.
+            spare = (now - day) / timedelta(days=1) * part - fed_today(conn, slot, self._status)
+            most = max(most, min(MAX_PAGES, int(min(saved, max(spare, part // 8)))))
         cursor = _load_cursor(conn, slot.id)
         # Posts shift down the feed while it is paged, so one can come twice.
         items: dict[str, NewznabItem] = {}
         reached = failed = False
         offset = queries = 0
-        for page in range(self._most_pages(slot)):
-            if not self._status.begin_query(
-                slot.id, query_limit=query_limit, grab_limit=slot.daily_grab_limit
-            ):
+        for page in range(most):
+            if not take_query(conn, self._status, slot, pressed=False, feed=True):
                 logger.info("RSS: %s is backing off or at its share of the daily limit", slot.name)
                 if page == 0:
                     return None
@@ -488,11 +506,14 @@ class RssLoop:
                 break
             # Some indexers give fewer posts a page than asked: only an empty page ends the feed.
             offset += len(got)
+            seen = len(items)
             for item in got:
                 if item.guid:
                     items.setdefault(item.guid, item)
-            if cursor is None or not got or any(cursor.covers(i) for i in got):
+            if cursor is None or not got or cursor.reached_by(got):
                 reached = True
+                break
+            if len(items) == seen:  # the offset is ignored: more pages hold nothing more
                 break
         if not failed:
             self._status.record_success(slot.id)
@@ -643,7 +664,7 @@ class RssLoop:
         grabs = 0
         ranked = rank(accepted, ctx, now=now)
         for candidate in best_set(ranked, ctx):
-            offered = self._within_budget(candidate)
+            offered = within_share(conn, candidate, ctx, self._indexers, self._status.today())
             if offered is None:
                 logger.info(
                     "RSS: %s waits: every indexer offering it is at its share", candidate.name
@@ -688,20 +709,3 @@ class RssLoop:
             if free is not None:
                 free -= offered.size_bytes
         return grabs
-
-    def _within_budget(self, candidate: Candidate) -> Candidate | None:
-        """The candidate with only the copies whose indexer has grabs to spare, best first."""
-        copies = [c for c in (candidate, *candidate.fallbacks) if self._grabs_left(c.indexer_id)]
-        if not copies:
-            return None
-        return replace(copies[0], fallbacks=tuple(copies[1:]))
-
-    def _grabs_left(self, indexer_id: int) -> bool:
-        slot = self._indexers.get(indexer_id)
-        if slot is None or not slot.enabled:
-            return False
-        if slot.daily_grab_limit is None:
-            return True
-        status = self._status.get(slot.id)
-        used = status.grab_count if status.count_day == self._clock().date() else 0
-        return used < math.floor(slot.daily_grab_limit * AUTOMATIC_SHARE)

@@ -593,9 +593,13 @@ const scenarios = {
   },
 
   async share() {
-    const said = async (limit) => (await page(INDEXER_PAGE,
-      body({ indexers: [Object.assign({}, INDEXER, { daily_query_limit: limit })] }))).text().indexOf('is kept for what people ask for') !== -1;
-    return [await said(1000), await said(null)];
+    const card = async (searches, downloads, rss) => {
+      const text = (await page(INDEXER_PAGE, body({ indexers: [Object.assign({}, INDEXER,
+        { daily_query_limit: searches, daily_grab_limit: downloads, rss_enabled: rss !== false })] }))).text();
+      return (/As their site puts it\.((?: Half| With)[^.]*\.)?/.exec(text) || [])[1] || '';
+    };
+    return [await card(1000, null), await card(null, 50), await card(null, null),
+      await card(1, null), await card(3, null), await card(3, null, false), await card(4, null)];
   },
 
   async removing() {
