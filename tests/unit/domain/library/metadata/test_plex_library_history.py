@@ -83,6 +83,7 @@ def _client(monkeypatch=None):
     section = MagicMock()
     section.all.side_effect = lambda: movies if section.type == "movie" else [show]
     server.library.sectionByID.return_value = section
+    server.fetchItems.return_value = [show]
     server.fetchItem.side_effect = lambda key: next(s for s in seasons if s.ratingKey == key)
     with patch("mediaman.domain.library.metadata.plex.PlexServer", return_value=server):
         client = PlexClient("http://plex:32400", "test-token")
