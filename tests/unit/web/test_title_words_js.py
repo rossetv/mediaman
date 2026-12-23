@@ -431,6 +431,12 @@ def test_how_far_the_next_of_several_episodes_is_is_not_said_of_the_season() -> 
     line, row = _ask(["line", d, now, True], ["season", now["seasons"][1], True, now])
     assert line["text"] == "Season 3 is on its way: the next episode, 41%, 12 min left."
     assert row["text"] == "Next episode · 41% · 12 min left"
+    # Those that only wait their turn have come no way at all.
+    waits = [{"n": 1, "percent": 41}, {"n": 2, "percent": None}, {"n": 3, "percent": None}]
+    d, now = _one_coming(part, waits)
+    line, row = _ask(["line", d, now, True], ["season", now["seasons"][1], True, now])
+    assert line["text"] == "Season 3 is on its way: the next episode, 41%, 12 min left."
+    assert row["text"] == "Next episode · 41% · 12 min left"
     pack = [{"n": n, "percent": 41} for n in (1, 2, 3)]
     d, now = _one_coming(part, pack)
     (row,) = _ask(["season", now["seasons"][1], True, now])

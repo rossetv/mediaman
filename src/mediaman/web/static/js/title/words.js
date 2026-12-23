@@ -509,7 +509,7 @@
 
   /* Whether several of its episodes come each by itself: how far the first is, is the next one's. */
   function severalWays(s) {
-    var coming = (s.coming || []).filter(function (e) { return known(e.percent); });
+    var coming = s.coming || [];
     return coming.some(function (e) { return e.percent !== coming[0].percent; });
   }
 
