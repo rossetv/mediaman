@@ -19,7 +19,12 @@ from mediaman.domain.eviction import removed, run
 from mediaman.domain.eviction.config import EvictionConfig
 from mediaman.domain.eviction.copies import CopyResult
 from mediaman.domain.eviction.disks import NO_ANSWER, LibraryDisk, known_disks
-from mediaman.domain.eviction.incoming import Incoming, IncomingReport, Landing
+from mediaman.domain.eviction.incoming import (
+    Incoming,
+    IncomingReport,
+    Landing,
+    foresee_engine,
+)
 from mediaman.domain.eviction.line import GB
 from mediaman.domain.library.activity.sources import PlexSession
 from mediaman.shared.arr_move import applying_an_import
@@ -1754,3 +1759,153 @@ def test_an_untrusted_disk_is_told_though_plex_names_its_titles_elsewhere(conn, 
     _pass(conn)
 
     assert _notice(conn, str(disk.root))["kind"] == "untrusted"
+
+
+def _everything(conn, disk: FakeDisk) -> dict[str, list]:
+    """All that passes removed and wrote down, the library's folder written ``D``."""
+
+    def rows(sql):
+        return [
+            tuple(v.replace(str(disk.root), "D") if isinstance(v, str) else v for v in row)
+            for row in conn.execute(sql)
+        ]
+
+    return {
+        "gone": sorted(os.path.basename(p)[:-4] for p in disk.files if not os.path.exists(p)),
+        "audit": rows("SELECT media_item_id, action, detail, actor FROM audit_log ORDER BY id"),
+        "facts": rows(
+            "SELECT a.media_item_id, f.need_bytes / 1073741824, f.free_before_bytes / 1073741824,"
+            " f.free_after_bytes / 1073741824, f.for_title FROM eviction_facts f"
+            " JOIN audit_log a ON a.id = f.audit_id ORDER BY a.id"
+        ),
+        "deleted": rows("SELECT title FROM deleted_media ORDER BY audit_id"),
+        "days": rows("SELECT evicted_bytes / 1073741824, allowed_bytes FROM eviction_days"),
+        "notices": rows(
+            "SELECT kind, detail, for_title, need_bytes / 1073741824 FROM eviction_notices"
+        ),
+        "lined_up": rows(
+            "SELECT media_item_id, action, delete_status FROM scheduled_actions ORDER BY id"
+        ),
+    }
+
+
+def _library(conn, disk: FakeDisk) -> None:
+    """Five films of 10 GB: the longest untouched plays now, the next is kept for good."""
+    for key, days in (("playing", 400), ("kept", 350), ("oldest", 300), ("older", 200)):
+        _movie(conn, disk, key, days_untouched=days)
+    _movie(conn, disk, "newer", days_untouched=100)
+    conn.execute(
+        "INSERT INTO scheduled_actions (media_item_id, action, scheduled_at, token_used)"
+        " VALUES ('kept', 'protected_forever', 'x', 1)"
+    )
+    conn.commit()
+
+
+def _on_its_way(disk: FakeDisk, monkeypatch, *, wish: bool) -> None:
+    """A 15 GB download for the library, or a release that waits for the room to be fetched."""
+    folder = str(disk.root / "Brightwater")
+    landing = engine_api.Landing("ref", TitleKey("movie", 99), "Brightwater", folder, 15 * GB)
+    uses = (engine_api.DiskUse(folder, 15 * GB, at_once=15 * GB),)
+    monkeypatch.setattr(run, "foresee_engine", foresee_engine)
+    if wish:
+        monkeypatch.setattr(disk.engine, "wishes", lambda: ((landing, uses),))
+    else:
+        by_root = {str(disk.root): (landing,)}
+        monkeypatch.setattr(disk.engine, "landing_by_disk", lambda: by_root)
+        monkeypatch.setattr(disk.engine, "still_to_write", lambda: {"ref": uses})
+
+
+_KEPT = ("kept", "protected_forever", "pending")
+
+
+def _went(*titles: str, detail: str = "keep_free:D") -> list[tuple]:
+    return [(title, "evicted", detail, None) for title in titles]
+
+
+_ROOM_FOR_BRIGHTWATER = {
+    "gone": ["oldest"],
+    "audit": _went("oldest", detail="for:Brightwater"),
+    "facts": [("oldest", 10, 25, 35, "Brightwater")],
+    "deleted": [("oldest",)],
+    "days": [(10, 0)],
+    "notices": [],
+    "lined_up": [_KEPT],
+}
+_NOTHING = {
+    "gone": [],
+    "audit": [],
+    "facts": [],
+    "deleted": [],
+    "days": [],
+    "notices": [],
+    "lined_up": [_KEPT],
+}
+
+
+@pytest.mark.parametrize(
+    ("case", "expected"),
+    [
+        (
+            "short",
+            {
+                "gone": ["older", "oldest"],
+                "audit": _went("oldest", "older"),
+                "facts": [("oldest", 15, 5, 15, None), ("older", 15, 15, 25, None)],
+                "deleted": [("oldest",), ("older",)],
+                "days": [(20, 0)],
+                "notices": [],
+                "lined_up": [_KEPT],
+            },
+        ),
+        ("download", _ROOM_FOR_BRIGHTWATER),
+        ("wish", _ROOM_FOR_BRIGHTWATER),
+        (
+            "limit",
+            {
+                "gone": ["oldest"],
+                "audit": [*_went("oldest"), ("_disk:D", "eviction_limit", "keep_free:D", None)],
+                "facts": [("oldest", 20, 0, 10, None), ("_disk:D", 10, None, None, None)],
+                "deleted": [("oldest",)],
+                "days": [(10, 0)],
+                "notices": [("limit", "keep_free:D", None, 10)],
+                "lined_up": [_KEPT],
+            },
+        ),
+        (
+            "away",
+            _NOTHING
+            | {
+                "audit": [("_disk:D", "eviction_stopped", "untrusted", None)],
+                "notices": [("untrusted", None, None, None)],
+            },
+        ),
+        ("off", _NOTHING | {"lined_up": [_KEPT, ("older", "scheduled_deletion", "pending")]}),
+    ],
+)
+def test_a_pass_removes_and_records_exactly_this(conn, disk, monkeypatch, case, expected):
+    disk.base = {"download": 25, "wish": 25, "limit": 0}.get(case, 5) * GB
+    _library(conn, disk)
+    if case in ("download", "wish"):
+        _on_its_way(disk, monkeypatch, wish=case == "wish")
+    if case == "limit":
+        insert_settings(conn, daily_limit_gb="10")
+    if case == "away":
+        disk.trusted = False
+    if case == "off":
+        _mode(conn, "off")
+        _line_up_half_done(conn)
+
+    _pass(conn, sessions=lambda: [_playing("playing")])
+    _pass(conn, sessions=lambda: [_playing("playing")], now=AFTER)
+
+    assert _everything(conn, disk) == expected
+
+
+def _line_up_half_done(conn) -> None:
+    """A removal of ``older`` that took a part of it before it was cut off."""
+    conn.execute(
+        "INSERT INTO scheduled_actions (media_item_id, action, scheduled_at, execute_at,"
+        " delete_status, removed_files) VALUES ('older', 'scheduled_deletion', ?, ?, 'pending', ?)",
+        (NOW.isoformat(), NOW.isoformat(), json.dumps({"paths": [], "bytes": GB})),
+    )
+    conn.commit()
