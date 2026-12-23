@@ -455,6 +455,40 @@ def test_a_video_of_no_name_is_not_the_episode_while_parts_of_it_are_there_by_na
     assert _taken({"a8f3k2.mkv": (1000, 45), "Show.S01E01.nfo.mkv": (20, 12)}, grab)[0]
 
 
+def test_a_long_video_in_a_folder_of_extras_is_not_taken_for_a_film_that_runs_shorter():
+    extra, name = "Featurettes/a8f3k2.mkv", "Featurettes/Example.Film.2020.mkv"
+    # Though the stored runtime is wrong, and what is beside it is no film either.
+    assert not _taken({extra: (300, 76), "x81hd.mkv": (2300, 6)}, _film(minutes=46))[0]
+    assert _taken({name: (300, 76), "x81hd.mkv": (2300, 6)}, _film(minutes=46))[0] == {name}
+    assert _taken({extra: (300, 46), "x81hd.mkv": (2300, 6)}, _film(minutes=46))[0] == {extra}
+    # A sample beside it is no other video, and a folder "Other" says little of a longer cut.
+    lone = {"Other/x81hd.mkv": (2300, 120), "x81hd-sample.mkv": (30, 1)}
+    assert _taken(lone, _film(minutes=100))[0] == {"Other/x81hd.mkv"}
+
+
+@pytest.mark.parametrize(
+    ("name", "title", "taken"),
+    [
+        ("Making.Of", "The Storm", False),
+        ("Making.Of.1080p.WEB-DL-GRP", None, False),
+        ("Behind.The.Scenes", "TBA", False),
+        ("Deleted.Scenes", "Episode 2", False),
+        ("Making.Of.The.Storm", "The Storm", False),
+        ("The.Making.Of", "The Making Of", True),
+        ("The.Making.Of.Harbour.Lights", "The Making of Harbour Lights", True),
+        ("The.Making.Of.Harbour.Lights", None, True),
+        ("The.Interview", "The Storm", True),
+        ("1080p.Incl.Extras", "The Storm", True),
+    ],
+)
+def test_an_extra_that_numbers_its_episode_is_not_the_episode(name, title, taken):
+    file = f"Show.S01E02.{name}.mkv"
+    grab = _tv("Show.S01E02-GRP", _eps((1, 2), minutes=44, e0={"title": title}))
+    found, selection = _taken({file: (3000, 35), "a8f3k2.mkv": (20, 0.9)}, grab)
+    assert found == ({file} if taken else set())
+    assert taken or "extra" in {f.file.relative: f.detail for f in selection.flagged}[file]
+
+
 def test_what_names_a_wanted_episode_is_no_extra_beside_a_larger_other_one():
     files = {
         "Show.S01E01.mkv": (2000, 90),
@@ -465,6 +499,18 @@ def test_what_names_a_wanted_episode_is_no_extra_beside_a_larger_other_one():
     taken, selection = _taken(files, _tv("Show.S01-GRP", _eps((1, 1), (1, 2), (1, 3))))
     assert taken == set(files) - {"Show.S01E01-sample.mkv"}
     assert _summary(selection)[2] == {"Show.S01E01-sample.mkv": Reason.SAMPLE}
+
+
+def test_an_episode_said_to_be_a_part_is_whole_where_it_runs_most_of_its_runtime():
+    grab = _tv("Show.S01E01-GRP", _eps((1, 1), minutes=45))
+    assert _taken({"Show.S01E01.Part.1.mkv": (900, 35)}, grab)[0]
+    halves = {"Show.S01E01.Part.1.mkv": (900, 35), "Show.S01E01.Part.2.mkv": (300, 12)}
+    assert not _taken(halves, grab)[0]
+    # Nor does it take the place of a file that runs longer.
+    there = select.Elsewhere(library=lambda _ids: 44 * 60.0)
+    [half] = files = [_file("Show.S01E01.Part.1.mkv")]
+    read = {half.path.name: 35 * 60.0}
+    assert not select_files(files, grab, read=_reader(read), elsewhere=there).chosen
 
 
 # --- by name, where no length can tell ---
@@ -501,8 +547,26 @@ def test_a_part_number_of_the_release_keeps_a_film_whose_length_says_nothing():
 @pytest.mark.parametrize("title", ["The Storm: Part 1", "The Storm (1)"])
 def test_an_episodes_title_may_number_a_part(title):
     episodes = _eps((1, 1), (1, 2), e0={"title": title})
-    files = {"Show.S01E01.The.Storm.Part.1.mkv": (900, 44), "Show.S01E02.Part.1.mkv": (900, 44)}
+    files = {"Show.S01E01.The.Storm.Part.1.mkv": (900, 44), "Show.S01E02.CD1.mkv": (900, 44)}
     assert _taken(files, _tv("Show.S01-GRP", episodes))[0] == {"Show.S01E01.The.Storm.Part.1.mkv"}
+
+
+@pytest.mark.parametrize(
+    ("files", "whole"),
+    [
+        ({"Show.S01E01.Part.1.mkv": (900, 44)}, True),
+        ({"Show.S01E01.Part.1.mkv": (900, 44), "Show.S01E01.Part.2.mkv": (300, 40)}, False),
+        ({"Show.Part.1.mkv": (900, 44)}, False),
+        ({"Show.S01E01.Pt1.mkv": (900, 44)}, True),
+        ({"Show.S01E01.1of2.mkv": (900, 44)}, True),
+        ({"Show.S01E01.CD1.mkv": (900, 44)}, False),
+    ],
+    ids=["alone", "beside its other half", "with no episode named", "pt", "of", "a disc"],
+)
+def test_a_part_number_alone_does_not_refuse_the_episode_a_name_gives(files, whole):
+    assert _taken(files, _tv("Show.S01E01-GRP", _eps((1, 1))))[0] == (
+        set(files) if whole else set()
+    )
 
 
 @pytest.mark.parametrize(
@@ -618,10 +682,12 @@ def test_a_grab_carries_every_name_of_its_title_and_how_long_each_part_of_it_run
 # === A season said beside a number ===
 
 
-def _anime_pack(conn, grabbed, names):
+def _anime_pack(conn, grabbed, names, series_type="anime"):
     """What is imported of the files *names*, and why the rest are left, for a grab of the
     places *grabbed* of a show whose numbers run through seasons of 12, 13, 12 and 12."""
-    series = store.add_series(conn, tmdb_id=2, title="Example Show", now=NOW, series_type="anime")
+    series = store.add_series(
+        conn, tmdb_id=2, title="Example Show", now=NOW, series_type=series_type
+    )
     places = [(s, n) for s, size in enumerate((12, 13, 12, 12), 1) for n in range(1, size + 1)]
     ids = {
         place: store.add_episode(conn, series, *place, absolute_number=count, runtime_minutes=45)
@@ -694,6 +760,19 @@ def test_one_episode_with_a_short_season_before_more_words_is_no_seasons_pack() 
     grab = _tv("[Grp] Example Show S2 Part 2 - 17", _eps((2, 5)), "anime")
     selection = select_files(files, grab, read=_reader({}))
     assert _summary(selection)[0] == {"abc.mkv": (100,)}
+
+
+@pytest.mark.parametrize("series_type", ["anime", "standard"])
+def test_a_number_beside_a_season_is_that_seasons_whatever_else_the_batch_holds(conn, series_type):
+    # The 13th of the season, and the 13th of the show is the season's first.
+    names = ["Example Show S2 - 13", "Example Show S2 - 01"]
+    chosen, _ = _anime_pack(conn, [(2, 1), (2, 13)], names, series_type)
+    assert chosen == {names[0]: [(2, 13)], names[1]: [(2, 1)]}
+
+
+def test_a_number_the_season_does_not_have_counts_through_the_show(conn):
+    name = "Example Show S2 - 14"
+    assert _anime_pack(conn, [(2, 2)], [name], "standard") == ({name: [(2, 2)]}, {})
 
 
 def test_a_special_beside_a_seasons_pack_takes_no_episode_from_it(conn) -> None:

@@ -98,7 +98,8 @@ def evaluate(
             Refusal(RejectionKind.BLOCKLISTED, "a download of it failed before", Reason.BLOCKLISTED)
         )
     if free_bytes is not None and free_bytes - candidate.size_bytes < MIN_FREE_AFTER_BYTES:
-        found.append(Refusal(_PROFILE, "not enough free space to import it", Reason.NO_SPACE))
+        text = "not enough free space to import it"
+        found.append(Refusal(RejectionKind.ROOM, text, Reason.NO_SPACE))
     return Verdict(candidate, tuple(found))
 
 
@@ -159,9 +160,27 @@ def by_id_alone(candidate: Candidate, ctx: TitleContext) -> bool:
     )
 
 
+def chosen(candidate: Candidate, ctx: TitleContext) -> bool:
+    """Whether a person said that this very release is the title's."""
+    if not ctx.chosen:
+        return False
+    return any((c.indexer_id, c.guid) in ctx.chosen for c in (candidate, *candidate.fallbacks))
+
+
 def unsure(candidate: Candidate, ctx: TitleContext) -> bool:
-    """Whether the release's name leaves open that it is another title's."""
-    return bool(candidate.whose.among) or by_id_alone(candidate, ctx)
+    """Whether the release's name leaves open that it is another title's, and no person said that it
+    is not."""
+    return bool(doubt_of(candidate, ctx)) and not chosen(candidate, ctx)
+
+
+def doubt_of(candidate: Candidate, ctx: TitleContext) -> str:
+    """Why the release's name leaves open that it is another title's, as a person is told after
+    being asked whether it is this one; empty where it does not."""
+    if among := candidate.whose.among:
+        labels = list(dict.fromkeys(show.label for show in among))
+        told = labels[:2] + (["another of the name"] if len(labels) > 2 else [])
+        return f"its name could also mean {' or '.join(told)}"
+    return "only the download site says so" if by_id_alone(candidate, ctx) else ""
 
 
 def _is_an_episode(candidate: Candidate, ctx: TitleContext) -> bool:

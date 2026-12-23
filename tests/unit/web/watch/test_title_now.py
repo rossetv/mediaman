@@ -15,7 +15,16 @@ from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.downloads import titles
 from mediaman.domain.downloads.notifications import has_unsent_notification
 from mediaman.domain.engine import current
-from mediaman.domain.engine.api import Asks, EpisodeRef, EpisodeState, Release, TitleKey
+from mediaman.domain.engine.api import (
+    NO_ROOM,
+    Asks,
+    EpisodeRef,
+    EpisodeState,
+    QueueItem,
+    QueueStatus,
+    Release,
+    TitleKey,
+)
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library import catalog
 from mediaman.domain.library.metadata.tmdb import TmdbClient
@@ -66,12 +75,13 @@ VIEWER = {
         "ok", "library_ref", "tracked", "follows", "setup", "outage", "mail", "mailed", "item",
         "copy", "evicted", "airs", "seasons",
     },
-    "item": ITEM | {"since", "day", "arriving", "at", "copy", "episodes", "stuck"},
+    # "making" only picks between "Making room" and "Waiting for space", as a viewer's cards say.
+    "item": ITEM | {"since", "day", "arriving", "at", "copy", "episodes", "stuck", "making"},
     "season": {
         "number", "status", "asked", "askable", "refusal", "have", "out", "all", "stopped", "checks",
-        "airs", "evicted", "part", "coming",
+        "unlisted", "sought", "airs", "evicted", "part", "coming",
     },
-    "part": {"state", "percent", "minutes", "looking", "told", "day", "stuck"},
+    "part": {"state", "percent", "minutes", "looking", "told", "day", "stuck", "making"},
 }  # fmt: skip
 
 
@@ -271,6 +281,39 @@ def test_another_copy_of_a_film_that_is_there_is_its_copy_for_whoever_downloads_
         assert (now["item"], now["copy"]["copy"], now["copy"]["percent"]) == (None, "another", 50)
     jos = _now(client, "movie-100", "jo")
     assert (jos["item"], jos["copy"]) == (None, None)
+
+
+def test_a_chosen_copy_that_waits_for_room_is_the_films_copy(client, fake, conn):
+    _library_film(conn)
+    _in_the_engine_alone(fake)
+    fake.make_room(100)
+    chosen = _release(FILM, "b")
+    fake.offer(chosen)
+    fake.grab(chosen, replace_existing=True, picked=True, waits=True)
+
+    now = _now(client, "movie-100")
+
+    assert (now["item"], now["copy"]["state"], now["copy"]["stuck"], now["copy"]["looking"]) == (
+        None, "needs_attention", "room", False,
+    )  # fmt: skip
+
+
+def test_what_is_to_replace_a_marked_film_waits_for_room_as_its_copy(
+    client, fake, conn, monkeypatch
+):
+    _library_film(conn)
+    _in_the_engine_alone(fake)
+    found = QueueItem(
+        "search-movie-501", FILM, "Quarry", QueueStatus.SEARCHING, size_bytes=8000,
+        searches=1, attention=NO_ROOM, outcome="no_space",
+    )  # fmt: skip
+    monkeypatch.setattr(fake, "queue", lambda: (found,))
+
+    now = _now(client, "movie-100")
+
+    assert (now["item"], now["copy"]["state"]) == (None, "waiting_for_space")
+    # No title can be removed for it, so there is nothing anybody need do.
+    assert "stuck" not in now["copy"] and "room" not in now["copy"]["can"]
 
 
 def test_a_better_copy_nobody_asked_for_is_an_admins_alone(client, fake, conn):
@@ -605,6 +648,44 @@ def test_a_show_says_whether_later_seasons_come_by_themselves(
 
     assert _film(client)["follows"] is False
     assert _now(client, "tmdb-tv-601", "mia")["follows"] is follows
+
+
+@pytest.mark.parametrize("status", ["Ended", "Canceled"])
+def test_no_season_is_said_to_come_of_a_show_that_has_ended(client, fake, conn, status):
+    fake.add_title(SHOW, frozenset({1}))
+    _engine_rows(conn)
+    conn.execute("UPDATE engine_series SET status = ?", (status,))
+    conn.commit()
+
+    assert _now(client, "tmdb-tv-601")["follows"] is False
+
+
+def test_a_show_is_headed_with_as_many_seasons_as_its_page_lists(client, fake, conn, monkeypatch):
+    insert_media_item(
+        conn, id="501", plex_rating_key="501", title="Season 1", show_title="Harbour Lights",
+        media_type="tv_season", season_number=1, show_rating_key="500",
+    )  # fmt: skip
+    conn.execute("UPDATE media_items SET tmdb_id = 601 WHERE id = '501'")
+    fake.add_title(SHOW, frozenset({1}))
+    _engine_rows(conn)
+    # An evicted season has no file and is listed all the same.
+    conn.executemany(
+        "INSERT INTO engine_seasons (series_id, season_number, evicted_at) VALUES (7, ?, ?)",
+        [(0, None), (1, None), (2, NOW.isoformat())],
+    )
+    conn.commit()
+
+    told = client("mia").get("/api/watch/title/show-500").json()
+    preview = client("mia").get("/api/watch/preview/show-500").json()
+    listed = {s["number"] for s in told["seasons"] + told["more_seasons"] + told["now"]["seasons"]}
+    [show] = pages.lib.library_shows(conn, ["1"])
+
+    assert listed - {0} == {1, 2, 3, 4, 5}
+    assert (told["season_count"], preview["season_count"]) == (5, 5)
+    # The downloader has two of them, and TMDB was last heard to list five.
+    assert pages.show_subtitle(show) == "TV · 5 seasons"
+    monkeypatch.setattr(catalog, "held_details", lambda *_a: None)
+    assert pages.show_subtitle(show) == "TV · 2 seasons"
 
 
 def test_an_admin_alone_is_told_when_it_was_looked_for_and_why_nothing_was_taken(

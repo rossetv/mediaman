@@ -42,10 +42,13 @@
     unnamed_packs: 'Only packs whose videos’ names don’t say their episodes were found.',
     no_space: NO_ROOM,
     unsure_no_space: 'A copy was found that may be another title’s, so nothing is removed to make room for it. It goes on once there is room.',
+    chosen_gone: 'The copy that was chosen isn’t offered any more. mediaman keeps looking by itself.',
+    chosen_over: 'The copy that was chosen can’t be used any more. mediaman keeps looking by itself.',
     daily_limit: 'The indexers are at their daily limit. It goes on after midnight UTC.',
     unavailable: 'No indexer answered.',
     client_busy: 'The download program was busy. It tries again by itself.',
     library_away: DISK_AWAY,
+    unheard: 'The place that had a copy didn’t answer. mediaman asks it again by itself.',
     not_fetched: 'A copy was found but couldn’t be fetched. It tries again by itself.',
     failed: 'The last copy failed. Another is looked for when its turn comes.',
     none_better: 'The copy you have is the best there is right now.',
@@ -196,6 +199,9 @@
     return out;
   }
 
+  /* What a wait for room is called: "Making room" only while titles are going for it. */
+  D.space = function (x) { return x.making ? 'Making room' : 'Waiting for space'; };
+
   D.say = function (item, outage, setup) {
     var state = item.state;
     var who = askers(item);
@@ -212,7 +218,8 @@
     var got = some(item) || percent;
     if (isStuck(item)) {
       if (D.holds(item)) return said('', line(copy || kind, got, who), { pct: share(item) });
-      return said('Delayed', item.stuck === 'room' ? NO_ROOM : item.stuck === 'disk' ? waitsFor(item) || DISK_AWAY : 'An admin has to sort this one out.', { pct: share(item) });
+      return said('Delayed', item.stuck === 'room' ? NO_ROOM : item.stuck === 'disk' ? waitsFor(item) || DISK_AWAY
+        : item.stuck === 'doubt' ? VIEWERS.maybe_another : 'An admin has to sort this one out.', { pct: share(item) });
     }
     switch (state) {
       case 'downloading': {
@@ -235,10 +242,12 @@
         var room = item.room || {};
         var waits = WAITS[room.waits] || '';
         if (!held && (waits || (room.titles || []).length)) {
-          return said(waits ? 'Waiting' : 'Making room', waits || removing(room.titles), { pct: known(room.share) ? room.share : null });
+          return said(D.space(item), waits || removing(room.titles), { pct: known(room.share) ? room.share : null });
         }
-        return said(held ? onHold : 'Making room',
-          line(kind, got, known(room.togo) ? D.gb(room.togo) + ' to go' : 'It carries on by itself', who),
+        // With a Play button where the word stands, the word goes into the line.
+        var more = item.play ? D.space(item).toLowerCase()
+          : known(room.togo) ? D.gb(room.togo) + ' to go' : 'It carries on by itself';
+        return said(held ? onHold : D.space(item), line(copy || kind, got, more, who),
           { pct: known(room.share) ? room.share : share(item) });
       }
       case 'queued':
@@ -297,20 +306,52 @@
     return parts.join(' ');
   }
 
+  /* Why one waits for room, how much of which disk where that is told, and that it goes on. */
+  D.waitsWhy = function (item) {
+    var room = item.room || {};
+    // A press has made its room or is at it: the disk's bytes then tell nothing.
+    if (known(room.share)) return 'It carries on by itself.';
+    if (!known(room.need)) return NO_ROOM;
+    var disk = room.disk || 'the disk';
+    var text = item.told === 'no_space' ? 'The copy found needs ' + D.gb(room.need) + ' more on ' + disk + '.'
+      : (room.disk || 'The disk') + ' is full. This one needs ' + D.gb(room.need) + ' more.';
+    return text + ' It goes on by itself once there is room.';
+  };
+
+  /* What is asked of a copy that may be another title's, and what using it would do. */
+  function doubtOf(item) {
+    var kept = item.kept;
+    var text = 'Is this ' + item.title + '? mediaman isn’t sure: ' + (kept.why || 'it may be another title’s') + '.';
+    if (kept.found) return text + ' There’s no room for it, so using it may remove titles.';
+    if (!kept.videos) return text + ' Nothing in it can be put in its place, so it can only be removed.';
+    var ends = [kept.replaces.length ? 'replaces the copy you have' : '', kept.stops_pick ? 'stops the copy someone picked' : ''].filter(Boolean);
+    return text + (ends.length ? ' Using it ' + ends.join(' and ') + '.' : '');
+  }
+
+  /* The very copy a row asks about; *answered* is how many of the title's were just answered for. */
+  D.copyOf = function (item, answered) {
+    var kept = item.kept;
+    if (!kept) return '';
+    var of = answered + 1 + kept.more;
+    return line(of > 1 ? 'Copy ' + (answered + 1) + ' of ' + of : '', kept.file, kept.videos > 1 ? kept.videos + ' videos' : '');
+  };
+
+  /* Whether a Stop only ends a search. */
+  D.searched = function (item) {
+    return item.group === 'looking' || item.group === 'coming' || item.state === 'searching' || !!(item.kept && item.kept.found);
+  };
+
   D.why = function (item) {
     if (!D.holds(item)) return '';
+    if (item.stuck === 'doubt') return doubtOf(item);
     var room = item.room || {};
     var disk = room.disk || 'the disk';
     var text;
     if (item.stuck === 'paused') text = 'Paused in the download program.';
     else if (item.stuck !== 'room') text = item.why || 'It stopped and can’t go on by itself.';
     else if (room.said) text = shortfall(room);
-    else {
-      if (!known(room.need)) text = 'There’s no room for it on ' + disk + '.';
-      else if (item.told === 'no_space') text = 'The copy found needs ' + D.gb(room.need) + ' more on ' + disk + '.';
-      else text = (room.disk || 'The disk') + ' is full. This one needs ' + D.gb(room.need) + ' more.';
-      text += ' It goes on by itself once there is room.';
-    }
+    else if (known(room.need)) text = D.waitsWhy(item);
+    else text = 'There’s no room for it on ' + disk + '. It goes on by itself once there is room.';
     return item.part ? item.part + ': ' + text : text;
   };
 
@@ -323,6 +364,10 @@
     var admin = isAdmins(item);
     if (isStuck(item)) {
       if (!D.holds(item)) return ['You don’t need to do anything.'];
+      if (item.stuck === 'doubt') {
+        return [item.kept.found ? 'It isn’t downloaded yet. If it’s not the one, mediaman looks for another copy.'
+          : 'Remove deletes this download and nothing else.'];
+      }
       var next = item.stuck === 'paused' ? 'It stays where it stopped until someone resumes it.'
         : item.stuck === 'other' && item.can.indexOf('another') >= 0 ? 'This copy won’t be tried again. You can allow it on the title’s page.' : '';
       return [next, sizeOf(item)];
@@ -343,7 +388,9 @@
       case 'queued':
         return outage ? [] : ['It starts when there’s a free place.'];
       case 'waiting_for_space':
-        return [(item.room || {}).waits ? '' : 'Older titles are being cleared. It carries on by itself.'];
+        // While what was pressed waits for something, the line under the name says what.
+        if ((item.room || {}).waits) return [''];
+        return [item.making ? 'Older titles are being cleared. It carries on by itself.' : D.waitsWhy(item)];
       case 'paused':
         return [sizeOf(item)];
       case 'searching':

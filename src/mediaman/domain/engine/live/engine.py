@@ -28,9 +28,12 @@ from mediaman.domain.engine.api import (
     EVENTS_KEPT,
     MAYBE_ANOTHER,
     NO_ROOM,
+    STOPPED,
     UNNAMED_PACKS,
+    UNWANTED,
     EngineUnavailable,
     EpisodeRef,
+    GrabRefused,
     QueueItem,
     QueueStatus,
     TitleKey,
@@ -40,7 +43,8 @@ from mediaman.domain.engine.clients.base import DownloadClientError, DownloadJob
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab import allowance
-from mediaman.domain.engine.importing.run import KEPT_SQL, disk_is_away
+from mediaman.domain.engine.grab.grabber import LacksRoom
+from mediaman.domain.engine.importing.run import KEPT_SQL, USED, disk_is_away, is_not_placed
 from mediaman.domain.engine.importing.watcher import MISSING, REMOVED_BEFORE_IMPORT
 from mediaman.domain.engine.library import asking, presence, store
 from mediaman.domain.engine.library.namesakes import FILMS_NOT_THERE_SQL, NOT_THERE_SQL
@@ -54,7 +58,13 @@ from mediaman.domain.engine.live import actions, events, reads, unwritten
 from mediaman.domain.engine.metadata.refresh import RefreshSources, refresh_title
 from mediaman.domain.engine.search import wishes
 from mediaman.domain.engine.search.context import unit_for
-from mediaman.domain.engine.state import GRAB_STATES, LET_GO_SQL, TRIED_ANOTHER, own_transaction
+from mediaman.domain.engine.state import (
+    GRAB_STATES,
+    IMPORT_WAITS_SQL,
+    LET_GO_SQL,
+    TRIED_ANOTHER,
+    own_transaction,
+)
 from mediaman.shared.time import now_utc, parse_iso_utc
 
 if TYPE_CHECKING:
@@ -75,7 +85,13 @@ FOLDERS_KEPT_S = 300.0
 NO_FOLDERS_KEPT_S = 60.0
 #: The outcomes of a search that looked and took nothing. One that could not look is made
 #: again at the next press, as is one whose download is gone: cancelled, say.
-_LOOKED = ("none_found", "grab_failed", search_state.UNNAMED_PACKS)
+_LOOKED = (
+    "none_found",
+    "grab_failed",
+    search_state.UNNAMED_PACKS,
+    search_state.CHOSEN_GONE,
+    search_state.CHOSEN_OVER,
+)
 
 _ACTIVE = tuple(sorted(GRAB_STATES - {"imported", "failed", "cancelled"}))
 _TITLES = {"movie": "engine_movies", "tv": "engine_series"}
@@ -184,7 +200,16 @@ class LiveEngine:
         )
         if not wanted:
             # Else asking for it again would take up the old search, counted from before.
-            _close_waiting(conn, unit_for(conn, key), seasons, now)
+            unit = unit_for(conn, key)
+            _close_waiting(conn, unit, seasons, now)
+
+            def of_seasons(wish: wishes.Wish) -> bool:
+                assert wish.chosen is not None
+                return (
+                    seasons is None or {e.season for e in wish.chosen.release.episodes} <= seasons
+                )
+
+            wishes.end_for(conn, unit, now, UNWANTED, of_seasons)
 
     def unfollow(self, key: TitleKey) -> None:
         actions.unfollow(self._conn(), self._parts.mode, key)
@@ -235,6 +260,14 @@ class LiveEngine:
             copies=copies,
             for_season=for_season,
         )
+        if not wanted:
+
+            def of_these(wish: wishes.Wish) -> bool:
+                assert wish.chosen is not None
+                return episodes.issuperset(wish.chosen.release.episodes)
+
+            conn = self._conn()
+            wishes.end_for(conn, unit_for(conn, key), self._clock(), UNWANTED, of_these)
 
     def ids_of(self, key: TitleKey) -> api.TitleIds:
         return reads.ids_of(self._conn(), key)
@@ -252,7 +285,38 @@ class LiveEngine:
         rows = conn.execute(
             f"SELECT g.* FROM engine_grabs g WHERE {reads.LIVE_SQL} ORDER BY g.id", _ACTIVE
         ).fetchall()
-        return (*self._downloads(conn, rows, jobs, speeds), *self._searching(conn))
+        return (
+            *self._downloads(conn, rows, jobs, speeds),
+            *self._unfetched(conn),
+            *self._searching(conn),
+        )
+
+    def _unfetched(self, conn: sqlite3.Connection) -> list[QueueItem]:
+        """The copies people chose that wait for room, each held for that as a download is."""
+        items = []
+        for wish in wishes.chosen(conn, self._clock()):
+            assert wish.chosen is not None
+            release = wish.chosen.release
+            items.append(
+                QueueItem(
+                    ref=wish.ref,
+                    key=wish.key,
+                    title=wish.title,
+                    status=QueueStatus.NEEDS_ATTENTION,
+                    episodes=release.episodes,
+                    episode_titles=wish.chosen.episode_titles,
+                    release_name=release.name,
+                    quality=release.quality,
+                    size_bytes=wish.size,
+                    remaining_bytes=wish.size,
+                    added_at=parse_iso_utc(wish.chosen.since),
+                    replaces_existing=True,
+                    asked=True,
+                    attention=NO_ROOM,
+                    unfetched=True,
+                )
+            )
+        return items
 
     def kept_downloads(self) -> tuple[QueueItem, ...]:
         conn = self._conn()
@@ -424,16 +488,26 @@ class LiveEngine:
         replace_existing: bool = False,
         pressed: bool = False,
         picked: bool = False,
+        waits: bool = False,
     ) -> str:
         _require_on(self._parts.mode)
         grabber = self._parts.grabber
         if grabber is None:
             raise EngineUnavailable("no download client is set up")
         verdict, ctx = self._parts.runner.verdict_for(release, replace_existing=replace_existing)
-        return grabber.grab(
-            verdict, ctx, origin="press", replace_existing=replace_existing, pressed=pressed,
-            picked=picked,
-        )  # fmt: skip
+        conn, now = self._conn(), self._clock()
+        try:
+            ref = grabber.grab(
+                verdict, ctx, origin="press", replace_existing=replace_existing, pressed=pressed,
+                picked=picked,
+            )  # fmt: skip
+        except LacksRoom:
+            if not waits:
+                raise
+            return wishes.keep(conn, ctx.unit, verdict.candidate, now, picked=picked)
+        # Another copy that waits for room to take the place of the same file does so no more.
+        wishes.tidy(conn, now)
+        return ref
 
     # --- Downloads ----------------------------------------------------------------
 
@@ -464,6 +538,9 @@ class LiveEngine:
         )
 
     def cancel(self, ref: str) -> None:
+        _require_on(self._parts.mode)
+        if wishes.end(self._conn(), ref, self._clock(), "cancelled by request"):
+            return
         actions.cancel(
             self._conn(),
             self._parts.mode,
@@ -472,6 +549,25 @@ class LiveEngine:
             client=self._client(),
             mapper=self._parts.mapper,
         )
+
+    def use_kept(self, ref: str, *, replace: Collection[int] = ()) -> None:
+        actions.use_kept(
+            self._conn(),
+            self._parts.mode,
+            ref,
+            replace=replace,
+            now=self._clock(),
+            client=self._client(),
+            mapper=self._parts.mapper,
+        )
+        if self._parts.watcher is not None:
+            self._parts.watcher.wake()  # its next round imports it
+
+    def answer_found(self, ref: str, *, use: bool) -> None:
+        _require_on(self._parts.mode)
+        wish = wishes.answer(self._conn(), ref, self._clock(), use=use)
+        if not use:
+            self._parts.runner.press(wish.unit)
 
     def remove_kept(self, ref: str) -> bool:
         return actions.remove_kept(
@@ -484,6 +580,13 @@ class LiveEngine:
         )
 
     def retry(self, ref: str, *, fetch_next: bool = True) -> str | None:
+        _require_on(self._parts.mode)
+        conn, now = self._conn(), self._clock()
+        if any(wish.ref == ref for wish in wishes.chosen(conn, now)):
+            if fetch_next:
+                raise GrabRefused("nothing of it is fetched yet: it waits for room")
+            wishes.end(conn, ref, now, STOPPED)
+            return None
         # The download client may be slow, so the old job is removed by the search that fetches
         # the next one, before it does. Were this process to stop first, the watcher removes it.
         removals: list[actions.Removal] = []
@@ -641,6 +744,9 @@ class LiveEngine:
         # Only what is held tells of its folder, and telling reads the disks.
         held_any = any(g["state"] == "held" for g in grabs)
         waiting = asking.titles(conn) if held_any and self._parts.mode == "on" else {}
+        waits = {
+            r[0] for r in conn.execute(f"SELECT g.id FROM engine_grabs g WHERE {IMPORT_WAITS_SQL}")
+        }
         items = []
         for g in grabs:
             found = titles.get((g["kind"], g["title_id"]))
@@ -663,6 +769,7 @@ class LiveEngine:
                     title=name,
                     status=status,
                     finishing=status is QueueStatus.IMPORTING and bool(job and job.finishing),
+                    waits=g["id"] in waits,
                     episodes=tuple(e for e, _ in held),
                     episode_titles=tuple(t for _, t in held),
                     release_name=g["release_title"],
@@ -676,11 +783,16 @@ class LiveEngine:
                     attention=attention,
                     disk_away=away,
                     asks=waiting.get(unit) if away else None,
+                    kept=reads.kept_copy(conn, g)
+                    if is_not_placed(g["state"], g["last_error"])
+                    else None,
                 )
             )
         return items
 
     def _status(self, grab: sqlite3.Row, job: DownloadJob | None) -> QueueStatus:
+        if grab["state"] == "held" and grab["last_error"] == USED:
+            return QueueStatus.IMPORTING
         shown = _SHOWN[grab["state"]]
         if job is None or shown not in (QueueStatus.QUEUED, QueueStatus.DOWNLOADING):
             return shown
@@ -698,12 +810,13 @@ class LiveEngine:
         """One item per wanted movie or season with something missing and nothing on its way."""
         now = self._clock()
         dates: dict[Unit, datetime] = {}
-        missing = _missing(conn, now, dates=dates)
+        missing = _missing(conn, now, dates=dates, counted=True)
         if not missing:
             return []
         titles = _titles(conn, {(u.kind, u.title_id) for u in missing})
         progresses = _progress(conn, list(missing), self._parts.runner.waited_for())
         doubted = _in_doubt(conn)
+        found_only = _in_question(conn, now)
         records = planner.attempts(conn)
         another = _turned_down(conn, [u for u in missing if progresses[u].retrying])
         waiting = asking.titles(conn) if self._parts.mode == "on" else {}
@@ -715,6 +828,9 @@ class LiveEngine:
             key, name = found
             held.sort()
             progress = progresses[unit]
+            slots = [None] if unit.kind == "movie" else [e for e, _ in held]
+            asked = [(unit.kind, unit.title_id, slot) for slot in slots]
+            kept = next(filter(None, map(doubted.get, asked)), None)
             record = records.get(unit)
             gave_up_at = parse_iso_utc(record["gave_up_at"]) if record else None
             failed = record is not None and bool(record["failures"] or gave_up_at)
@@ -733,11 +849,11 @@ class LiveEngine:
                     attention=NO_ROOM
                     if progress.no_space
                     else MAYBE_ANOTHER
-                    if not doubted.isdisjoint((unit.kind, unit.title_id, e) for e, _ in held)
-                    or (unit.kind, unit.title_id, None) in doubted
+                    if kept is not None
                     else UNNAMED_PACKS
                     if progress.unnamed_packs
                     else "",
+                    size_bytes=wishes.size_found(conn, unit) if progress.no_space else 0,
                     # That a person waits for another copy outlasts a restart in the grab.
                     looking=(progress.looking or unit in another) and asks is None,
                     asks=asks,
@@ -754,28 +870,53 @@ class LiveEngine:
                         out_at=dates.get(unit) if unit.kind == "movie" else None,
                     ),
                     gave_up=gave_up_at is not None,
+                    kept=kept or next(filter(None, map(found_only.get, asked)), None),
                 )
             )
         items.sort(key=lambda i: (i.title, i.key.tmdb_id, i.episodes[:1]))
         return items
 
 
-def _in_doubt(conn: sqlite3.Connection) -> set[tuple[str, int, EpisodeRef | None]]:
-    """The films, and the episodes of shows, that a download kept in doubt is for."""
+def _in_doubt(
+    conn: sqlite3.Connection,
+) -> dict[tuple[str, int, EpisodeRef | None], api.KeptCopy]:
+    """The films, and the episodes of shows, that a download kept in doubt is for, with the first
+    such download."""
     rows = conn.execute(
-        "SELECT g.kind, g.title_id, e.season_number AS season, e.episode_number AS number"
+        "SELECT g.*, e.season_number AS season, e.episode_number AS number"
         " FROM engine_grabs g JOIN engine_grab_items i ON i.grab_id = g.id"
         " LEFT JOIN engine_episodes e ON e.id = i.episode_id"
-        " WHERE g.state = 'held' AND g.in_doubt = 1"
-    )
-    return {
-        (
-            r["kind"],
-            r["title_id"],
-            None if r["season"] is None else EpisodeRef(r["season"], r["number"]),
-        )
-        for r in rows
-    }
+        f" WHERE {KEPT_SQL} AND g.in_doubt = 1 ORDER BY g.id"
+    ).fetchall()
+    found: dict[tuple[str, int, EpisodeRef | None], api.KeptCopy] = {}
+    for r in rows:
+        episode = None if r["season"] is None else EpisodeRef(r["season"], r["number"])
+        kept = reads.kept_copy(conn, r)
+        if kept is not None:
+            found.setdefault((r["kind"], r["title_id"], episode), kept)
+    return found
+
+
+def _in_question(
+    conn: sqlite3.Connection, now: datetime
+) -> dict[tuple[str, int, EpisodeRef | None], api.KeptCopy]:
+    """The same with the first release found that waits for a person's word before room is made."""
+    found: dict[tuple[str, int, EpisodeRef | None], api.KeptCopy] = {}
+    for wish in wishes.in_question(conn, now):
+        kept = api.KeptCopy(wish.ref, wish.name, 1, wish.size, wish.doubt, found=True)
+        slots: list[EpisodeRef | None] = [None]
+        if wish.unit.kind == "tv":
+            slots = [
+                EpisodeRef(*r)
+                for r in conn.execute(
+                    "SELECT season_number, episode_number FROM engine_episodes"
+                    f" WHERE id IN ({_marks(wish.slots)})",
+                    tuple(wish.slots),
+                )
+            ]
+        for slot in slots:
+            found.setdefault((wish.unit.kind, wish.unit.title_id, slot), kept)
+    return found
 
 
 def _turned_down(conn: sqlite3.Connection, units: Sequence[Unit]) -> set[Unit]:
@@ -817,7 +958,7 @@ def _search_stands(conn: sqlite3.Connection, unit: Unit, now: datetime) -> bool:
         "SELECT 1 FROM engine_search_jobs WHERE kind = ? AND title_id = ?"
         " AND (season_number IS ? OR season_number IS NULL)"
         " AND reason = 'press' AND (finished_at IS NULL"
-        " OR (finished_at > ? AND outcome IN (?, ?, ?)))",
+        f" OR (finished_at > ? AND outcome IN ({_marks(_LOOKED)})))",
         (
             unit.kind,
             unit.title_id,
@@ -835,12 +976,13 @@ def _missing(
     title: Unit | None = None,
     *,
     dates: dict[Unit, datetime] | None = None,
+    counted: bool = False,
 ) -> dict[Unit, list[tuple[EpisodeRef, str]]]:
     """Each movie, or season of a show, with something missing, as ``planner.wanted_lists``
     lists it, with its missing episodes and their titles; of *title* alone when given. Only
     what has no file, or another show's, is read, so the cost follows what is missing, not the
     library. *dates* is given each season's newest air date and each film's release day, as the
-    planner reads them."""
+    planner reads them. *counted* leaves out what a season does not count (``reads.COUNTED``)."""
     found: dict[Unit, list[tuple[EpisodeRef, str]]] = {}
     one = () if title is None else (title.title_id,)
     if title is None or title.kind == "movie":
@@ -865,8 +1007,9 @@ def _missing(
             + ("" if title is None else " AND e.series_id = ?")
             + f" AND (e.file_id IS NULL OR e.file_id IN ({NOT_THERE_SQL}))"
             " AND NOT EXISTS (SELECT 1 FROM engine_grab_items i"
-            " WHERE i.active = 1 AND i.episode_id = e.id)",
-            one,
+            " WHERE i.active = 1 AND i.episode_id = e.id)"
+            + (f" AND {reads.COUNTED}" if counted else ""),
+            (*one, reads.sql_time(now)) if counted else one,
         ):
             aired = planner.aired_at(r["air_date_utc"])
             if aired is None or aired > now:

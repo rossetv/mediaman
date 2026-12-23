@@ -212,6 +212,7 @@ const stray = async () => ({
   doubleClick: [await clicked('main', 150, 2), await clicked('backdrop', 150, 2), await clicked('cancel', 150, 2)],
   // a slow second click, before the dialog could be read
   early: [await clicked('main', 250, 1), await clicked('backdrop', 250, 1), await clicked('cancel', 250, 1)],
+  cancelKey: await clicked('cancel', 100, 0),
   meant: [await clicked('main', 400, 1), await clicked('backdrop', 400, 1), await clicked('cancel', 400, 1)],
   // quick clicks of which the first came too soon, or was on the words, and only the last could be meant
   run: [await clicks([['main', 200, 1], ['main', 350, 2]]), await clicks([['main', 150, 1], ['main', 250, 2], ['main', 400, 3]]), await clicks([['title', 100, 1], ['backdrop', 350, 2]])],

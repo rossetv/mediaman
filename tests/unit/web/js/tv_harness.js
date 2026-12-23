@@ -1511,6 +1511,21 @@ const PLAYER = {
     await t.step(3500);
     return { says: t.says().replace(/^mediaman /, ''), buttons: t.buttons() };
   },
+  // The copy found waits for room, then downloads.
+  async anotherCopyWaits() {
+    const t = await inApp();
+    let waits = true;
+    t.answers['app/another-copy/101'] = () => ({ ok: true, step: 'downloading', reason: null, tried: true, waits });
+    await cannotPlay(t, 'unplayable_dolby_vision_5');
+    await t.step(3500);
+    const waiting = t.says();
+    waits = false;
+    // Said with the answer that tells it, and not with whatever draws the page next.
+    const asked = () => t.paths('app/another-copy/101').length;
+    const before = asked();
+    for (let ms = 0; ms < 31000 && asked() === before; ms += 20) await t.step(20);
+    return { waiting, then: t.says() };
+  },
   // Back with the swap under way stops this play and asks the server no more; the swap goes on there.
   async anotherCopyLeave() {
     const t = await inApp();

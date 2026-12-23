@@ -76,6 +76,7 @@ from mediaman.domain.eviction.line import (
     is_replacing,
     left_today,
     line_for,
+    paths_on,
     scan_zone,
 )
 from mediaman.domain.eviction.orders import hold, open_orders, unfinished
@@ -96,9 +97,19 @@ from mediaman.domain.eviction.removed import (
     save_there,
     save_watch,
 )
+from mediaman.domain.eviction.removing import (
+    DiskHangs,
+    busy_folders,
+    hanging_folders,
+    look_apart,
+)
 from mediaman.domain.library.activity.sources import PlexSession
 from mediaman.domain.library.metadata.build import build_plex_from_db
-from mediaman.domain.library.scanner.deletions import DeletionExecutor, DeletionResult
+from mediaman.domain.library.scanner.deletions import (
+    DeletionExecutor,
+    DeletionResult,
+    recover_stuck_deletions,
+)
 from mediaman.domain.library.scanner.import_dates import ImportDates
 from mediaman.domain.library.scanner.repository.scheduled_actions import (
     DeletionRow,
@@ -129,6 +140,8 @@ logger = logging.getLogger(__name__)
 PASS_LOCK = threading.Lock()
 #: The notice row of the downloads whose disk cannot be told.
 CANNOT_TELL_KEY = "*"
+#: Why a disk is left alone for a pass, which needs no telling.
+_BUSY = "files are being deleted there"
 #: The notice row of an evictor that takes nothing until the download client first answers.
 CLIENT_KEY = "client"
 _DISK_AUDIT_ID = "_disk:"
@@ -146,6 +159,9 @@ _last_in_full: datetime | None = None
 #: The downloads and releases the last full pass could make no room for, and the notices it left:
 #: until either changes they need no full pass, which would search for copies of titles again.
 _turned_down: tuple[frozenset[str], list[tuple[object, ...]], tuple[CannotTell, ...]] | None = None
+#: By disk, what a look at its titles' files that took too long found, for the next pass to go on
+#: from, with the folders they were judged by.
+_looks_begun: dict[str, tuple[list[str], dict[str, bool]]] = {}
 # One for the process: a disk that hangs keeps one thread, and is waited for once.
 _free_reads: DiskReads[int] = DiskReads(16, keeps=False)
 
@@ -493,6 +509,10 @@ class _Pass:
     left_waiting: list[Landing] = field(default_factory=list)
     #: Why each file a download replaces is not counted on to go, by its path.
     uncounted: dict[str, str] = field(default_factory=dict)
+    #: The disks a removal of its own hung on, left alone until the next pass though they answer.
+    hung: set[str] = field(default_factory=set)
+    #: Whether mediaman may delete each file of the titles, as looked at once for the pass.
+    may: dict[str, bool] = field(default_factory=dict)
     #: The admin for whose press titles go now, None while they go by the evictor's own rules.
     by: str | None = None
     #: Whether it only works out what would go, and so keeps nothing of what it reads.
@@ -541,6 +561,8 @@ class _Pass:
         """What is free on *disk* now, and what the downloads still do to it; None when it
         cannot be read. What goes by itself, or is replaced, is read before the free space too,
         and the most of it taken, so that none that went in between counts as neither."""
+        if self.hangs(disk):
+            return None
         before = self._incoming(disk)
         free = _free_now(disk.disk_key)
         if free is None:
@@ -615,13 +637,50 @@ class _Pass:
             dates,
         )
 
-    def execute(self, only: set[int]) -> DeletionResult | None:
-        """Run the deletion pass on the actions *only*; None when what it must know cannot be read."""
+    def execute(self, only: set[int], disk: LibraryDisk | None) -> DeletionResult | None:
+        """Run the deletion pass on the actions *only*, of titles on *disk*; None when what it must
+        know cannot be read. Raises ``DiskHangs`` when the disk stops answering part-way."""
         guards = self.guards
         if guards is None:
             return None
-        executor = DeletionExecutor(conn=self.conn, roots=self.roots)
-        return executor.execute(only=only, **guards._asdict())
+        noted = set(removals(self.conn))
+        executor = DeletionExecutor(
+            conn=self.conn, roots=self.roots, folders=disk.folders if disk else ()
+        )
+        try:
+            return executor.execute(only=only, **guards._asdict())
+        except DiskHangs:
+            if disk is not None:
+                self.hung.add(disk.disk_key)
+                # For the pass that finds the disk answering again.
+                watch = read_watch(self.conn, disk.disk_key) or begin_watch()
+                going = [one.path for one in set(removals(self.conn)) - noted]
+                watch = watch._replace(going=going, hung=True, counted=False)
+                save_watch(self.conn, disk.disk_key, watch if going or watch.gone else None)
+            # Any folder that hangs would hold up the removals on every disk.
+            del self.roots
+            raise
+
+    def hangs(self, disk: LibraryDisk) -> bool:
+        """Whether a removal hangs on *disk*, or one of this pass did."""
+        return disk.disk_key in self.hung or not hanging_folders().isdisjoint(disk.folders)
+
+    def count_cut_off(self) -> None:
+        """Count what went in a removal that was cut off against today's limit; where its disk
+        hung, once that answers, and as space that may be on its way from now on."""
+        conn = self.conn
+        for disk in self.disks:
+            watch = read_watch(conn, disk.disk_key) if disk.trusted else None
+            if watch is None or not watch.going or watch.counted:
+                continue
+            went = watch.went(removals(conn))
+            if watch.hung:
+                for one in went:
+                    note_removal(conn, one.path, one.bytes, at=self.time())
+                watch = watch._replace(since=self.time(), hung=False)
+            if went:
+                _count_evicted(conn, disk.disk_key, sum(one.bytes for one in went), self.now)
+            save_watch(conn, disk.disk_key, watch._replace(counted=True))
 
     def would_go(self, candidates: Iterable[Candidate]) -> dict[str, set[str]]:
         """The files the deletion pass would remove now of each of *candidates*, by its id; one
@@ -651,7 +710,7 @@ class _Pass:
         held = set(guards.unread_libraries)
         return all(lib in held for lib in disk.library_ids)
 
-    def finish_left_over(self, playing: PlayingNow, ordered: Collection[str] = ()) -> None:
+    def finish_left_over(self, ordered: Collection[str] = ()) -> None:
         """Drop the evictions a crash left lined up but never begun, and finish those that
         removed part of their title, counting what they free against today's limit.
 
@@ -678,10 +737,14 @@ class _Pass:
             if row is None or (self.cfg.mode == "off" and row[1] not in ordered):
                 continue
             disk = disk_of_path(row[0] or "", list(self.disks))
-            if disk is not None and not disk.trusted:
-                continue  # one that hangs would hold this up for every disk
+            # One that hangs would hold this up for every disk, and any may be it if none is told.
+            if hanging_folders() if disk is None else not disk.trusted or self.hangs(disk):
+                continue
             deletion = fetch_deletion(conn, action_id)
-            plays = _plays(playing, row[1], row[2]) is not False
+            # What the removal has to know is read first, as someone may start the title meanwhile:
+            # what plays is asked last, and for each title.
+            _ = self.guards
+            plays = _plays(self.playing(), row[1], row[2]) is not False
             if deletion is not None and _untouched(deletion):
                 if row[1] in ordered or plays or not self._needs_room(disk):
                     drop_eviction(conn, action_id)
@@ -697,13 +760,42 @@ class _Pass:
                     note_removal(
                         conn, gone, deletion.removed_bytes, at=parse_iso_utc(row[3]) or self.now
                     )
-            result = self.execute({action_id})
+            going = None
+            if disk is not None:
+                if (look := self.look(disk)) is None:
+                    continue
+                watched = read_watch(conn, disk.disk_key) is not None
+                files = (tracked_paths(deletion) or []) if deletion is not None else []
+                title = None if watched or deletion is None else deletion.title
+                going = self.begin_removal(disk, look, files, title)._replace(counted=True)
+            try:
+                result = self.execute({action_id}, disk)
+            except DiskHangs:
+                continue
             if result is None:
                 return
             freed = result["reclaimed_bytes"]
-            if freed and disk is not None:
+            if freed and disk is not None and going is not None:
                 _count_evicted(conn, disk.disk_key, freed, self.now)
-                conn.commit()
+                save_watch(conn, disk.disk_key, going if watched else None)
+
+    def begin_removal(
+        self, disk: LibraryDisk, look: _Look, paths: Iterable[str], title: str | None = None
+    ) -> Watch:
+        """The disk's watch, kept for a crash before the files at *paths* of *title* go, or of the
+        title that went last: those still there, as one that went before is counted."""
+        earlier = read_watch(self.conn, disk.disk_key)
+        if earlier is not None and earlier.going:
+            earlier = earlier.after_a_crash(removals(self.conn))
+        watch = look.by(earlier or begin_watch())
+        going = watch._replace(
+            back=watch.back if earlier else 0,
+            title=watch.title if title is None else title,
+            going=[path for path in paths if os.path.lexists(path)],
+            counted=False,
+        )
+        save_watch(self.conn, disk.disk_key, going)
+        return going
 
     def _needs_room(self, disk: LibraryDisk | None) -> bool:
         """Whether *disk* can be told to have less free than it needs, were every download
@@ -720,15 +812,16 @@ class _Pass:
         """What plays now."""
         return playing_now(self.conn, self.read_sessions)
 
-    def evict(self, candidate: Candidate, detail: str) -> int | None:
-        """Remove the title through the deletion pass; bytes freed, or None if it stayed."""
+    def evict(self, candidate: Candidate, detail: str, disk: LibraryDisk) -> int | None:
+        """Remove the title from *disk* through the deletion pass; bytes freed, or None if it
+        stayed. Raises ``DiskHangs`` when the disk stops answering part-way."""
         conn = self.conn
         if self.guards is None:
             return None
         noted = set(removals(conn))
         action_id = schedule_eviction(conn, candidate.media_item_id, detail, now_iso(), by=self.by)
         conn.commit()
-        result = self.execute({action_id})
+        result = self.execute({action_id}, disk)
         drop_unstarted_eviction(conn, action_id)
         conn.commit()
         self.own |= {one.path for one in set(removals(conn)) - noted}
@@ -966,15 +1059,13 @@ def _go(
 ) -> tuple[int | None, _Look | None]:
     """Remove *candidate* from *disk*, last looked at as *look* and *short* of so many bytes, for
     what *plan* covers: the bytes freed, None where it stayed, and the disk after it, None where
-    it cannot be read."""
+    it cannot be read. Raises ``DiskHangs`` when the disk stops answering part-way."""
     conn, key = run.conn, disk.disk_key
     earlier = read_watch(conn, key)
-    watch = look.by(earlier or begin_watch())
-    watch = watch._replace(back=watch.back if earlier else 0, title=_named(candidate))
-    # Kept before it goes, for a crash.
-    save_watch(conn, key, watch._replace(going=candidate.paths))
+    going = run.begin_removal(disk, look, candidate.paths, _named(candidate))
+    watch = going._replace(going=())
     last_audit = conn.execute("SELECT COALESCE(MAX(id), 0) FROM audit_log").fetchone()[0]
-    freed = run.evict(candidate, plan.detail)
+    freed = run.evict(candidate, plan.detail, disk)
     after = run.look(disk)
     if freed is not None:
         _count_evicted(conn, key, freed, run.now)
@@ -993,7 +1084,8 @@ def _go(
                 look.free,
                 after.free if after is not None and after.free > look.free else None,
             )
-        conn.commit()
+        # With what it counts, so that a crash has neither counted twice nor not at all.
+        save_watch(conn, key, going._replace(counted=True))
     if after is not None:
         watch = after.by(watch)._replace(gone=watch.gone + (freed or 0))
         # Space that is there at once needs no watching.
@@ -1085,7 +1177,11 @@ def _make_room(
         if min(plan.short(start) - back, plan.short(now)) <= 0:
             continue
         candidate = chosen[0]
-        freed, after = _go(run, disk, now, candidate, plan, short_at_start)
+        try:
+            freed, after = _go(run, disk, now, candidate, plan, short_at_start)
+        except DiskHangs:
+            _unread(conn, key, before, missed_before)
+            return True
         room.stay(candidate) if freed is None else room.done.add(candidate.media_item_id)
         if freed is not None:
             back += freed
@@ -1316,6 +1412,31 @@ def _nothing_to_do(
     )
 
 
+def _left_alone(disk: LibraryDisk, reason: str) -> LibraryDisk:
+    return replace(disk, trusted=False, total_bytes=0, free_bytes=0, reason=reason)
+
+
+def _looked_at(run: _Pass, disk: LibraryDisk) -> LibraryDisk:
+    """*disk*, once each file of its titles is looked at for *run*; untrusted for this pass while
+    files are deleted there, or when it does not tell of them all in time."""
+    if not disk.trusted:
+        return disk
+    if not busy_folders().isdisjoint(disk.folders):
+        return _left_alone(disk, _BUSY)
+    paths, roots = paths_on(run.conn, disk), run.roots
+    judged_by, known = _looks_begun.pop(disk.disk_key, (roots, {}))
+    if judged_by != roots:
+        known = {}
+    found = look_apart(
+        lambda got_on: paths_deletable(paths, roots, known=known, got_on=got_on), disk.folders
+    )
+    if found is None:
+        _looks_begun[disk.disk_key] = roots, known
+        return _left_alone(disk, NO_ANSWER)
+    run.may |= found
+    return disk
+
+
 def _one_pass(
     conn: sqlite3.Connection,
     now: datetime,
@@ -1336,8 +1457,15 @@ def _one_pass(
         _clear_notices_but_stopped(conn)
         with conn:
             save_there(conn, None)  # not followed meanwhile
+        recover_stuck_deletions(conn, book=False)
         return
-    disks = remember_disks(conn, library_disks(conn), now)
+    disks = library_disks(conn)
+    silent: list[str] = []
+    # After the disks: one whose removal ended since is left alone until the next pass.
+    recover_stuck_deletions(conn, book=False, silent=silent)
+    lost = [disk_of_path(path, disks) for path in silent]
+    disks = [_left_alone(disk, NO_ANSWER) if disk in lost else disk for disk in disks]
+    disks = remember_disks(conn, disks, now)
     try:
         engine = current.engine()
         run = _Pass(conn, engine, disks, cfg, now, read_sessions, read_libraries)
@@ -1364,15 +1492,19 @@ def _one_pass(
         _unanswered.clear()
         return
     _last_in_full, _turned_down = now, None
+    # Before what plays is read: it can take minutes.
+    disks = run.disks = [_looked_at(run, disk) for disk in disks]
     if not _plex_is_known(conn):
+        hold(conn, orders, "plex", now)
         return
     playing = playing_now(conn, read_sessions)
     if not playing.readable:
         logger.warning("eviction: Plex's sessions could not be read; evicting nothing this pass")
         hold(conn, orders, "plex", now)
         return
+    run.count_cut_off()
     ordered = {each.id for order in orders for each in order.titles}
-    run.finish_left_over(playing, ordered | rest)
+    run.finish_left_over(ordered | rest)
     if orders:
         # Imported here: it is built from what this module holds.
         from mediaman.domain.eviction.press import carry_out
@@ -1386,7 +1518,9 @@ def _one_pass(
 
     def lines() -> dict[str, list[Candidate]]:
         return {
-            d.disk_key: line_for(conn, d, playing=playing, queue=queue, cfg=cfg, now=now)
+            d.disk_key: line_for(
+                conn, d, playing=playing, queue=queue, cfg=cfg, now=now, may=run.may
+            )
             for d in disks
             if d.trusted
         }
@@ -1411,7 +1545,7 @@ def _one_pass(
             else:
                 for each in told:
                     _go_on(conn, each, "untrusted", "trusted")
-        elif _hold(conn, disk, _unanswered):
+        elif disk.reason != _BUSY and _hold(conn, disk, _unanswered):
             missed.add(disk.disk_key)
     _unanswered.clear()
     _unanswered.update(missed)

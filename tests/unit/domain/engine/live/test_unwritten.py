@@ -133,6 +133,19 @@ def test_an_old_file_of_the_same_size_at_the_place_is_not_taken_for_the_new_one(
     assert film.left("importing") == 0
 
 
+def test_a_replaced_file_that_waits_to_be_deleted_is_counted_as_on_its_way_out(film):
+    old = store.add_movie_file(film.conn, 1, "old.mkv", NOW)
+    _write(film.target.parent / "old.mkv", 5)
+    _write(film.target, 8)
+    film.step(step="recorded")
+    film.conn.execute("UPDATE engine_import_steps SET old_file_id = ?", (old,))
+    store.add_movie_file(film.conn, 1, "film.mkv", NOW, imported_from_grab_id=film.grab)
+
+    [use] = film.uses("importing", None)
+
+    assert [(Path(f.path).name, f.bytes) for f in use.replaces] == [("old.mkv", 5 * K)]
+
+
 def test_an_import_on_one_mount_moves_its_file_and_writes_nothing(film):
     _write(film.inside / NAME / "film.mkv", 8)
     film.step(step="planned")

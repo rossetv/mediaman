@@ -422,7 +422,10 @@ def _files_in_question(conn: sqlite3.Connection, series_id: int) -> list[_File]:
     held: dict[int, tuple[sqlite3.Row, set[Place]]] = {}
     for row in conn.execute(
         "SELECT f.*, e.season_number, e.episode_number FROM engine_episodes e"
-        " JOIN engine_episode_files f ON f.id = e.file_id WHERE e.series_id = ?",
+        " JOIN engine_episode_files f ON f.id = e.file_id"
+        # A person who chose the release has said whose it is.
+        " LEFT JOIN engine_grabs g ON g.id = f.imported_from_grab_id"
+        " WHERE e.series_id = ? AND COALESCE(g.picked, 0) = 0",
         (series_id,),
     ):
         held.setdefault(row["id"], (row, set()))[1].add(
@@ -668,6 +671,12 @@ def _note(conn: sqlite3.Connection, file_id: int, show: str | None, how: str | N
             "UPDATE engine_episode_files SET other_show = ?, other_show_state = ? WHERE id = ?",
             (show, how, file_id),
         )
+
+
+def given_up(conn: sqlite3.Connection, *, films: bool) -> set[int]:
+    """The files of episodes, or of films, that a person has had replaced: they go for any right
+    copy."""
+    return {f for f, how in marked(conn, films=films).items() if how in (ASKED, AGAIN)}
 
 
 def marked(conn: sqlite3.Connection, *, films: bool = False) -> dict[int, str]:

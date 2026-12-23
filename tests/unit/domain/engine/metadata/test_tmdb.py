@@ -100,6 +100,17 @@ def _series_route(episode_counts: dict[int, int]) -> Route:
     return route
 
 
+def test_a_series_that_came_with_fewer_episodes_than_its_seasons_count_is_not_whole() -> None:
+    def route(path: str, params: dict[str, Any]) -> Any:
+        show = _series_route({1: 3, 2: 2})(path, params)
+        if "season/2" in show:
+            show["season/2"]["episodes"].pop()
+        return show
+
+    assert _client(route)[0].series(42).whole is False
+    assert _client(_series_route({1: 3, 2: 2}))[0].series(42).whole is True
+
+
 def test_a_series_comes_back_with_every_season_and_episode() -> None:
     client, http = _client(_series_route({0: 1, 1: 3, 2: 2}))
     series = client.series(42)

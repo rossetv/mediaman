@@ -101,6 +101,16 @@ class PlexSession:
     rating_key: str = ""
     season_key: str = ""
     show_key: str = ""
+    # What it is, "movie", "episode" or another of Plex's types, and what tells it from others:
+    # its name, or its show's, the year it came out, where the episode is, and the path of the
+    # file as Plex has it; empty or None where not given.
+    media: str = ""
+    name: str = ""
+    year: int | None = None
+    season: int | None = None
+    number: int | None = None
+    path: str = ""
+    paused: bool = False
 
 
 def _device_kind(player: Element | None) -> str:
@@ -122,6 +132,19 @@ def _device_kind(player: Element | None) -> str:
     if any(w in said for w in ("mac", "windows", "linux")):
         return "computer"
     return "tv"
+
+
+def _whole(node: Element, name: str) -> int | None:
+    value = node.get(name) or ""
+    return int(value) if value.isdecimal() else None
+
+
+def _file_of(node: Element) -> str:
+    """The path of the file a session plays: of several copies the one Plex marks."""
+    copies = node.findall("Media")
+    media = next((m for m in copies if m.get("selected") == "1"), copies[0] if copies else None)
+    part = media.find("Part") if media is not None else None
+    return (part.get("file") or "") if part is not None else ""
 
 
 def _session_title(node: Element) -> str:
@@ -187,6 +210,13 @@ class PlexActivity(PlexWatch):
                     rating_key=_text(node.get("ratingKey")),
                     season_key=_text(node.get("parentRatingKey")),
                     show_key=_text(node.get("grandparentRatingKey")),
+                    media=_text(node.get("type")),
+                    name=_text(node.get("grandparentTitle") or node.get("title")),
+                    year=_whole(node, "year"),
+                    season=_whole(node, "parentIndex"),
+                    number=_whole(node, "index"),
+                    path=_file_of(node),
+                    paused=player is not None and player.get("state") == "paused",
                 )
             )
         return out

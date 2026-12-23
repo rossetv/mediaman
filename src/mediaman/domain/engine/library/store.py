@@ -14,7 +14,7 @@ import json
 import posixpath
 import re
 import sqlite3
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from datetime import date, timedelta
 from typing import Any
 
@@ -981,6 +981,8 @@ def refresh_episodes(
     series_id: int,
     episodes: Iterable[Mapping[str, Any]],
     now: str,
+    *,
+    untied: Collection[tuple[int, int]] | None = (),
 ) -> None:
     """Bring the series' episodes in line with the source's list.
 
@@ -1011,16 +1013,18 @@ def refresh_episodes(
     person settled (see accept_source_numbering) is not flagged again until its number,
     or the number the source gives it, changes; that holds for rows sharing an id too.
 
-    An episode the source no longer lists is deleted only when it is monitored, has no
-    file and no active grab, outside an evicted season of a series that is not frozen.
-    A kept one has gone_from_source_at set, which holds nothing back: it keeps its number
-    and is wanted as before. It is flagged only when another episode has its number (see
-    _flag_conflicts). An item marked ``unplaced`` (an episode the picked episode group
-    leaves out) is not added, and the row it matches is never deleted. An episode a
-    person kept while unlisted is not deleted. A filed episode reissued under other ids
-    at its number, with its title and air date, takes those ids and keeps its file. A new
-    episode with the title and air date of an unlisted episode of an evicted season is
-    that episode reissued, and starts unmonitored, as does a new special (season 0).
+    An episode the source no longer lists has gone_from_source_at set, which holds nothing
+    back: it keeps its number and is wanted as before. One the source has at a number of
+    *untied*, where it could be tied to no stored one, is listed; None says the source's
+    answer may not be whole, and then none is found gone. Where a series that is not frozen
+    adds an episode at the number of a wanted one with no file, or has the same one there,
+    that takes the wish and the downloads over (see _take_over). An unlisted one is flagged only when
+    another episode has its number (see _flag_conflicts). An item marked ``unplaced`` (an
+    episode the picked episode group leaves out) is not added, and the row it matches is left
+    alone. A filed episode reissued under other ids at its number, with its title and air
+    date, takes those ids and keeps its file. A new episode with the title and air date of an
+    unlisted episode of an evicted season is that episode reissued, and starts unmonitored, as
+    does a new special (season 0).
 
     An empty list changes nothing: it is more likely a failed lookup than a series
     with no episodes left. A missing series raises LookupError.
@@ -1050,7 +1054,7 @@ def refresh_episodes(
         held = held_episodes(conn, series_id)
         replaced = _pair_reissued(rows, pairs, new, ambiguous, held)
         for blank, filed in replaced:
-            conn.execute("DELETE FROM engine_episodes WHERE id = ?", (blank["id"],))
+            _take_over(conn, blank["id"], filed["id"])
             season = blank["season_number"]
             # On such a show only a person leaves one unwanted: that stop goes with it.
             wants_all = series["monitor_new"] == "all" and season != 0 and season not in evicted
@@ -1087,6 +1091,7 @@ def refresh_episodes(
                 (series_id,),
             )
         }
+        unwanted = {r["season_number"] for r in rows if not r["monitored"]}
         for row, item in pairs:
             ep = item
             if ep.get("renumbers") and not renumbers:
@@ -1117,6 +1122,17 @@ def refresh_episodes(
                     renumbered = moved
                 else:
                     kept = moved
+            if (
+                renumbered
+                and row["monitored"]
+                and row["season_number"] not in switched_off | evicted
+            ):
+                was = row["season_number"]
+                alone = f"{ALONE}{series_id}:{was}"
+                whole = was not in unwanted and not _one(
+                    conn, "SELECT 1 FROM engine_meta WHERE key = ?", alone
+                )
+                _want_in(conn, row, season, whole=whole)
             # A row no refresh has seen yet holds the number the source gave it.
             last = row["source_season"], row["source_episode"]
             changed = renumbered or (_place(row) if last[0] is None else last) != (season, number)
@@ -1194,21 +1210,16 @@ def refresh_episodes(
             if row["id"] in ambiguous:
                 _flag_shared(conn, row, items)
         reissued: set[tuple[str, str]] = set()
-        for row in rows:
-            if row["id"] in seen:
-                continue
-            first_gone = row["gone_from_source_at"] is None
-            kept_by_person = not first_gone and row["numbering_settled"]
-            unplaced = any((c, row[c]) in left_out for c in _ID_COLUMNS)
-            if (
-                not (frozen or unplaced or kept_by_person or row["season_number"] in evicted)
-                and row["file_id"] is None
-                and row["monitored"]
-                and row["id"] not in held
-            ):
-                conn.execute("DELETE FROM engine_episodes WHERE id = ?", (row["id"],))
-                continue
-            if first_gone:
+        unlisted = [row for row in rows if row["id"] not in seen]
+        old = {row["id"] for row in unlisted}
+        stored = {row["id"] for row in rows}
+        for row in unlisted:
+            if _place(row) in (untied or ()):
+                conn.execute(
+                    "UPDATE engine_episodes SET gone_from_source_at = NULL WHERE id = ?",
+                    (row["id"],),
+                )
+            elif row["gone_from_source_at"] is None and untied is not None:
                 # An earlier settling was of something else.
                 conn.execute(
                     "UPDATE engine_episodes SET gone_from_source_at = ?, numbering_settled = 0"
@@ -1225,7 +1236,6 @@ def refresh_episodes(
         )
         # Of a show whose later seasons nobody wants, a season wanted to its last episode still is
         # as it grows, but where only some episodes of it were asked for.
-        unwanted = {r["season_number"] for r in rows if not r["monitored"]}
         wanted_whole = {
             s["season_number"]
             for s in get_seasons(conn, series_id)
@@ -1268,6 +1278,32 @@ def refresh_episodes(
                 )
             if ep.get("disputed"):
                 _flag_by_refresh(conn, ep.get("dispute") or _DISPUTED, "id = ?", episode_id)
+        for row in unlisted:
+            if (
+                frozen
+                or untied is None
+                or row["file_id"] is not None
+                or not row["monitored"]
+                or row["season_number"] in evicted
+                or any((c, row[c]) in left_out for c in _ID_COLUMNS)
+                or (row["gone_from_source_at"] is not None and row["numbering_settled"])
+            ):
+                continue
+            at_number = conn.execute(f"SELECT * {_AT_NUMBER}", (series_id, *_place(row)))
+            there = next((r for r in at_number.fetchall() if r["id"] not in old), None)
+            if there is None:
+                continue
+            same = _reissues(row, dict(there))
+            # Another episode with a choice of its own keeps it, and a download under way for one
+            # that is not the same is left alone: a person is asked about the number.
+            if (same or there["monitored"] or there["id"] not in stored) and (
+                row["id"] not in held or (same and there["id"] not in held)
+            ):
+                conn.execute(
+                    "UPDATE engine_episodes SET monitored = 1 WHERE id = ? AND file_id IS NULL",
+                    (there["id"],),
+                )
+                _take_over(conn, row["id"], there["id"])
         # Only now does every other episode hold the number this refresh leaves it with.
         for row, ep in unnumbered:
             _fill_numbers(conn, row, ep)
@@ -1353,6 +1389,40 @@ def _pair_reissued(
                 taken.add(row["id"])
                 break
     return replaced
+
+
+def _take_over(conn: sqlite3.Connection, old: int, new: int) -> None:
+    """Delete the episode *old*, which *new* is now, with the grabs for it, held ones too, *new*'s."""
+    conn.execute(
+        "UPDATE engine_grab_items SET episode_id = ?1 WHERE episode_id = ?2"
+        " AND grab_id NOT IN (SELECT grab_id FROM engine_grab_items WHERE episode_id = ?1)",
+        (new, old),
+    )
+    conn.execute("DELETE FROM engine_episodes WHERE id = ?", (old,))
+
+
+def _want_in(conn: sqlite3.Connection, row: sqlite3.Row, season: int, *, whole: bool) -> None:
+    """Want *season* for the wanted episode *row* that moves there, where nobody wanted it yet:
+    nothing else of it, as if a person had asked for that episode alone, unless the whole of the
+    season it was in is wanted."""
+    place = (row["series_id"], season)
+    turned_on = conn.execute(
+        "UPDATE engine_seasons SET monitored = 1 WHERE series_id = ? AND season_number = ?"
+        " AND monitored = 0 AND evicted_at IS NULL",
+        place,
+    )
+    if not turned_on.rowcount:
+        return
+    others = conn.execute(
+        "UPDATE engine_episodes SET monitored = 0 WHERE series_id = ? AND season_number = ?"
+        " AND id != ?",
+        (*place, row["id"]),
+    )
+    if others.rowcount or not whole:
+        conn.execute(
+            "INSERT OR REPLACE INTO engine_meta (key, value) VALUES (?, '1')",
+            (f"{ALONE}{row['series_id']}:{season}",),
+        )
 
 
 def _flag_conflicts(conn: sqlite3.Connection, series_id: int | None = None) -> None:

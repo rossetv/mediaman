@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 import defusedxml.ElementTree as ET
 import pytest
 
-from mediaman.domain.downloads import titles
+from mediaman.domain.downloads import space, titles
 from mediaman.domain.engine import current, news_server
 from mediaman.domain.engine.api import (
     Asks,
@@ -26,6 +26,7 @@ from mediaman.domain.engine.api import (
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.grab.grabber import LibraryAsks, LibraryAway, LibraryWaking
 from mediaman.domain.engine.library import store
+from mediaman.domain.eviction.disks import LibraryDisk
 from mediaman.domain.library.metadata.plex_watch import (
     PlexItem,
     PlexItemNotFound,
@@ -213,6 +214,54 @@ def test_copies_offered_have_the_language_and_would_be_taken_best_first(alice, s
     assert [c["languages"] for c in found] == [["en", "ja"], ["en"]]
     assert [c["loses"] for c in found] == [["de"], ["ja", "de"]]
     assert searched == [(SHOW, 1, 7)]
+
+
+def test_a_copy_there_is_no_room_for_is_offered_and_waits_for_room(alice, engine):
+    engine.make_room(3_999)
+    assert [c["waits"] for c in _search(alice).json()["found"]] == [True, True]
+
+    assert _ask(alice).status_code == 200
+    ref = _going(engine)
+    (copy,) = _copies(alice)
+    assert copy["status"] == "waiting_for_space"
+
+    engine.make_room(None)
+    (copy,) = _copies(alice)
+    assert copy["status"] == "downloading" and _going(engine) == ref
+
+    engine.cancel(ref)
+    (copy,) = _copies(alice)
+    assert copy["status"] == "failed", "called back, another can be asked for"
+
+
+@pytest.mark.parametrize("mode", ["on", "off"])
+def test_an_offer_says_titles_may_go_only_where_eviction_is_on(
+    alice, engine, conn, monkeypatch, mode
+):
+    conn.execute(
+        "INSERT INTO settings (key, value, encrypted, updated_at)"
+        " VALUES ('eviction_mode', ?, 0, datetime('now'))",
+        (mode,),
+    )
+    conn.commit()
+    folder = engine.title_for("tv", tmdb_id=SHOW.tmdb_id).folder.rpartition("/")[0]
+    disk = LibraryDisk("disk", ("1",), (folder,), 100 << 30, 1 << 30, True)
+    monkeypatch.setattr(space, "library_disks", lambda conn: [disk])
+    engine.make_room(3_999)
+
+    found = _search(alice).json()["found"]
+
+    assert [(c["waits"], c["evicts"]) for c in found] == [(True, mode == "on")] * 2
+
+
+@pytest.mark.parametrize("role", ["admin", "viewer"])
+def test_only_an_admin_is_told_the_indexer_of_a_copy(alice, conn, role):
+    conn.execute("UPDATE admin_users SET role = ?", (role,))
+    conn.commit()
+
+    named = [c["indexer"] for c in _search(alice).json()["found"]]
+
+    assert [name is not None for name in named] == [role == "admin"] * 2
 
 
 def test_a_search_the_daily_limits_stopped_says_so(alice, engine, monkeypatch):
@@ -657,7 +706,7 @@ def test_the_copy_a_person_takes_from_the_list_is_their_own_pick(alice, engine, 
     monkeypatch.setattr(engine, "grab", lambda found, **kw: how.append(kw) or grab(found, **kw))
     _search(alice)
     assert _ask(alice).status_code == 200
-    assert how == [{"replace_existing": True, "picked": True}]
+    assert how == [{"replace_existing": True, "picked": True, "waits": True}]
 
 
 @pytest.mark.parametrize(

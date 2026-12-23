@@ -522,6 +522,7 @@
     p.tiles = strip(s.page, p.low, '', 'is-tiles', { still: true, onFocus: function (item, at, how) { onTile(s, item, how); } });
     p.tiles.track.mmRow.entry = function () { return tileOf(s, s.season); };
     p.eps = strip(s.page, p.low, '', 'is-eps', { still: true });
+    p.old = p.eps.section.appendChild(node('p', 'tvt-old'));
     p.none = p.low.appendChild(node('section', 'tvt-sec tvt-none'));
     p.noneName = p.none.appendChild(node('h2'));
     p.noneSaid = p.none.appendChild(node('p'));
@@ -716,7 +717,12 @@
   /* OK on a state: when it can be watched. */
   function whenSaid(s) {
     if (s.now.setup) TV.toast(s.now.setup);
-    else if (s.main.mode === 'stuck') TV.toast((W.line(s.data, s.now, !!s.data.admin) || {}).text || 'An admin has to sort this one out.');
+    else if (s.main.mode === 'stuck') {
+      var said = (W.line(s.data, s.now, !!s.data.admin) || {}).text || 'An admin has to sort this one out.';
+      // The TV puts the question, and has no way to answer it.
+      var asks = s.data.admin && s.now.item && s.now.item.stuck === 'doubt';
+      TV.toast(asks ? said + ' Answer it in Downloads on your phone.' : said);
+    }
     else if (s.now.airs) TV.toast(ONCE_OUT);
     else TV.toast(s.data.title + ': ' + s.main.text + '. You can watch it here as soon as it’s ready.');
   }
@@ -1033,8 +1039,10 @@
     var away = Boolean(season) && !here(season);
     hide(p.none, !away);
     hide(p.eps.section, !season || away);
+    var old = season ? W.unlisted(season.now, s.now) : '';
+    if (p.old.textContent !== old) p.old.textContent = old;
     if (away) {
-      var name = season.own || season.name, said = seasonSaid(s, season);
+      var name = season.own || season.name, said = seasonSaid(s, season) + (old ? ' ' + old : '');
       if (p.noneName.textContent !== name) p.noneName.textContent = name;
       if (p.noneSaid.textContent !== said) p.noneSaid.textContent = said;
     }
