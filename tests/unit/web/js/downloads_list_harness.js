@@ -60,6 +60,7 @@ function page({ phone = false, answer = answers.admin } = {}) {
   const server = { answer, refuse: null, post: null, room: null };
   const copy = (x) => JSON.parse(JSON.stringify(x));
   const win = {
+    performance,
     matchMedia: (q) => ({ matches: phone && q.includes('max-width'), addEventListener() {} }),
     setTimeout: (fn, ms) => { timers.push({ fn, at: clock + ms, ms }); return timers.length; },
     clearTimeout: (id) => { if (id) timers[id - 1] = null; },

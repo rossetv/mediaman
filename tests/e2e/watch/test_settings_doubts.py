@@ -79,6 +79,8 @@ def test_the_titles_open_in_view_and_no_message_covers_the_next_question(
         # Sooner than the message goes by itself.
         page.wait_for_function(REACHED, arg=f"other-films/{n + 1}", timeout=2000)
         assert page.locator(".ui-toast.is-visible").count() > 0
+        # A person's next press, not the second of a double tap.
+        page.wait_for_timeout(450)
     page.context.close()
 
 

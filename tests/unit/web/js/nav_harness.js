@@ -13,7 +13,7 @@ Node.prototype.click = function () { click(this.ownerDocument, this); };
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
 // The rule of downloading.js the page shares, which a stand-in for its feed keeps.
 const realDownloading = (() => {
-  const c = { document: { getElementById: () => null }, window: {} };
+  const c = { document: { getElementById: () => null, addEventListener() {} }, window: {} };
   vm.runInNewContext(fs.readFileSync(path.join(JS, 'core/dom.js'), 'utf8'), c);
   vm.runInNewContext(fs.readFileSync(path.join(JS, 'downloading.js'), 'utf8'), c);
   return c.window.MM.downloading;
@@ -59,7 +59,7 @@ function page(isPhone, downloading, reduced, pane, stored, who = 'robin', storag
   const store = { ...stored };
   const localStorage = storage || { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } };
   const replaced = [];
-  const win = { listeners: {}, scrollY: extra.scrollY || 0, location: { hash: '', pathname: extra.pathname || '/', search: extra.search || '' }, history: { state: null, replaceState: (st, t, url) => replaced.push(url) }, localStorage, setTimeout: (fn) => fn(), clearTimeout: () => {}, matchMedia: (q) => (/reduced-motion/.test(q) ? { matches: !!reduced } : /forced-colors/.test(q) ? { matches: !!extra.forced } : media), added: {}, addEventListener(t, fn) { (win.added[t] = win.added[t] || []).push(fn); win.listeners[t] = (e) => win.added[t].slice().forEach((f) => f(e)); }, removeEventListener(t, fn) { const at = (win.added[t] || []).indexOf(fn); if (at !== -1) win.added[t].splice(at, 1); }, frames: [], requestAnimationFrame: (fn) => win.frames.push(fn), getComputedStyle: () => ({ borderTopLeftRadius: '999px' }) };
+  const win = { performance, listeners: {}, scrollY: extra.scrollY || 0, location: { hash: '', pathname: extra.pathname || '/', search: extra.search || '' }, history: { state: null, replaceState: (st, t, url) => replaced.push(url) }, localStorage, setTimeout: (fn) => fn(), clearTimeout: () => {}, matchMedia: (q) => (/reduced-motion/.test(q) ? { matches: !!reduced } : /forced-colors/.test(q) ? { matches: !!extra.forced } : media), added: {}, addEventListener(t, fn) { (win.added[t] = win.added[t] || []).push(fn); win.listeners[t] = (e) => win.added[t].slice().forEach((f) => f(e)); }, removeEventListener(t, fn) { const at = (win.added[t] || []).indexOf(fn); if (at !== -1) win.added[t].splice(at, 1); }, frames: [], requestAnimationFrame: (fn) => win.frames.push(fn), getComputedStyle: () => ({ borderTopLeftRadius: '999px' }) };
   win.MM = { dom: { icon: () => doc.createElement('svg') } };
   // The observers stand in by name: a test calls what they were handed, as the browser would.
   const observed = [];

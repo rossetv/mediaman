@@ -18,20 +18,29 @@ def _out():
     return json.loads(result.stdout)
 
 
-def test_the_second_tap_of_a_double_tap_is_too_soon_on_a_button_just_drawn_and_a_later_one_is_not():
-    assert _out()["drawn"] == {
-        "second": [True, True, True],
-        "meant": False,
-        "notPlaced": False,
-        "elsewhere": False,
-    }
+def test_a_double_tap_does_not_press_what_its_first_tap_drew_and_the_next_press_does():
+    out = _out()["drawn"]
+    assert (out["second"], out["next"]) == ([True] * 3, [False] * 2)
 
 
-def test_a_button_that_slid_under_the_finger_waits_and_one_that_stayed_where_it_was_does_not():
-    out = _out()["slides"]
-    assert out["midway"] == [False, True]
-    assert out["after"] == [False, True]
-    assert (out["later"], out["added"]) == (False, False)
+def test_what_is_drawn_by_itself_is_not_pressed_before_it_could_be_read():
+    assert _out()["drawn"]["itself"] == [True, True, False]
+
+
+def test_a_button_that_only_begins_to_slide_waits_and_not_one_that_stays_or_has_all_but_come():
+    assert _out()["slides"]["midway"] == [False, True, False]
+
+
+def test_a_list_is_worked_down_at_a_quick_pace_and_a_double_tap_takes_one_row():
+    double, quick, slower = _out()["slides"]["down"]
+    assert double[:2] == [False, True]
+    assert quick == slower == [False, False, False]
+
+
+def test_a_list_drawn_again_meanwhile_starts_no_new_wait_and_ends_none():
+    double, quick = _out()["slides"]["redrawn"]
+    assert double[:2] == [False, True]
+    assert quick == [False, False, False]
 
 
 def test_a_key_pressed_afresh_acts_at_once_and_one_held_down_never_until_it_is_let_go():

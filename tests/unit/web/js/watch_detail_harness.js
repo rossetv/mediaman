@@ -11,7 +11,7 @@ const { Node, makeDocument, build, click, fire, settle } = require('./fake_dom')
 
 // The words the page shares for a download in each state.
 const SHARED = (() => {
-  const c = { document: { getElementById: () => null }, window: {} };
+  const c = { document: { getElementById: () => null, addEventListener() {} }, window: {} };
   vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, '../../../../src/mediaman/web/static/js/core/dom.js'), 'utf8'), c);
   vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, '../../../../src/mediaman/web/static/js/downloading.js'), 'utf8'), c);
   return c.window.MM.downloading;

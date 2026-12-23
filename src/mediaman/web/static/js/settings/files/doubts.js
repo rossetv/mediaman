@@ -608,9 +608,10 @@
       window.UIFeedback.success(replace && !got.looked_for ? got.reason : file.episodes > 1
         ? F.plural(file.episodes, 'episode') + ' of ' + fileName(file) + (replace ? ' will be replaced, each once its right one is in.' : ' are kept.')
         : fileName(file) + (replace ? ' will be replaced once the right one is in.' : ' is kept.'));
+      var still = MM.dom.moving();
       if (others.length) paintFiles();
       else paint();
-      if (view) MM.dom.placed(view.body);
+      still();
       if (held && view) focusOn(next ? keyOf(next) : '');
     }, function (err) {
       settling.delete(key);

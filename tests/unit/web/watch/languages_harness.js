@@ -111,7 +111,7 @@ function titlePage({ info = HOUSE, found = {}, asked = {}, season = null } = {})
     state: () => ({ series: !!season, wholeSeason: season, audio_tracks: [{ language: 'en' }, { language: 'fr' }], subtitle_tracks: [{ language: 'en', id: '1' }] }),
     push: (v) => { stack.push(v); show(); },
     back: () => { stack.pop(); const v = stack[stack.length - 1]; stack[stack.length - 1] = v.remake ? v.remake() : v; show(); },
-    settle: (fn) => { fn(); ctx.MM.dom.placed(host); }, fit() {}, isOpen: () => true, busy: () => false, home() {}, close() {},
+    settle: (fn) => fn(), fit() {}, isOpen: () => true, busy: () => false, home() {}, close() {},
     changed: () => { changed++; },
   });
   const p = {

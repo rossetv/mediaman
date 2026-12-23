@@ -48,6 +48,7 @@ function load(opts = {}) {
   const posts = [];
   const told = [];
   const ctx = {
+    performance,
     document: Object.assign(doc, { dispatchEvent: (e) => { told.push(e.detail); (doc.listeners[e.type] || []).forEach((fn) => fn(e)); } }),
     CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail; } }, console, JSON, Array, Object, String, Promise,
     WeakMap, WeakSet, Date, Error, Map, Set, parseInt, parseFloat, encodeURIComponent,

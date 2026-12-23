@@ -11,7 +11,7 @@ const { Node, makeDocument, build, settle } = require('./fake_dom');
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
 // The rule of downloading.js the page shares.
 const realDownloading = (() => {
-  const c = { document: { getElementById: () => null }, window: {} };
+  const c = { document: { getElementById: () => null, addEventListener() {} }, window: {} };
   vm.runInNewContext(fs.readFileSync(path.join(JS, 'core/dom.js'), 'utf8'), c);
   vm.runInNewContext(fs.readFileSync(path.join(JS, 'downloading.js'), 'utf8'), c);
   return c.window.MM.downloading;

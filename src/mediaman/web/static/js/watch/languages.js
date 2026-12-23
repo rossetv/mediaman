@@ -696,6 +696,7 @@
           o.addEventListener('click', function (e) { e.stopPropagation(); if (!MM.dom.tooSoon(e)) adding(o, r, i); });
           list.appendChild(o);
         });
+        MM.dom.placed(list);
         arrows(list);
         requestAnimationFrame(function () { MM.tracks.fadeEnds(list); });
         if (ctx.byKeys() && document.activeElement && document.activeElement.classList && document.activeElement.classList.contains('player-av')) list.querySelector('[data-first]').focus({ preventScroll: true });
@@ -1664,6 +1665,7 @@
         body.appendChild(card);
         body.appendChild(effect);
         body.appendChild(yes);
+        MM.dom.placed(yes);
         body.appendChild(note);
         show();
         said.textContent = 'Found ' + quality.textContent + ', ' + size.textContent + '. ' + effect.textContent;

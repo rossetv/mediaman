@@ -213,8 +213,9 @@
       var bin = e.target.closest('[data-forget]');
       if (bin) {
         if (MM.dom.tooSoon(e)) return;
+        var still = MM.dom.moving();
         forget(+bin.getAttribute('data-forget'), sync);
-        MM.dom.placed(list);
+        still();
         input.focus({ preventScroll: true });
         return;
       }

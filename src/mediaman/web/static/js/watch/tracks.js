@@ -661,7 +661,6 @@
 
     /* What changes inside a view, such as a search's answer, grows the glass by the same clip. */
     function settle(change) {
-      if (box) MM.dom.placed(box);
       if (!box || !moving()) { change(); return; }
       var h0 = box.offsetHeight;
       change();

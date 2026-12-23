@@ -31,24 +31,46 @@ function page() {
   };
 }
 
+/* What a press opens is drawn 60 ms after that press began: the next, *ms* after the first. */
 function drawn() {
-  const at = (ms) => { const p = page(); const b = p.button(0); p.dom.placed(b.parentNode); return p.tap(b, ms); };
+  const second = (ms) => { const p = page(); const b = p.button(0); p.tap(b, 0); p.dom.placed(b.parentNode); return p.tap(b, ms - 60); };
+  const itself = (ms) => { const p = page(); const b = p.button(0); p.clock.now += 5000; p.dom.placed(b); return p.tap(b, ms); };
+  return { second: [100, 250, 390].map(second), next: [450, 600].map(second), itself: [150, 290, 310].map(itself) };
+}
+
+/* A list worked down: a row goes at a press, 100 ms for the server and 200 to close, and the next is pressed *gap* ms
+   after the last, wherever it now is. *redraws* come between, and move nothing. */
+function list(gap, redraws) {
   const p = page();
-  const b = p.button(0);
-  const before = p.tap(b, 0);
-  p.dom.placed(b);
-  return { second: [0, 150, 390].map(at), meant: at(400), notPlaced: before, elsewhere: p.tap(p.button(0), 10) };
+  const buttons = [0, 70, 140].map(p.button);
+  const out = [p.tap(buttons[0], 0)];
+  for (const n of [1, 2]) {
+    p.clock.now += 40;
+    const done = p.dom.moving();
+    p.clock.now += 200;
+    buttons.forEach((b) => { b.top -= 70; });
+    done();
+    for (let i = 0; redraws && i < 3; i += 1) p.dom.moving()();
+    out.push(p.tap(buttons[n], gap - 300));
+  }
+  return out;
 }
 
 function slides() {
   const p = page();
   const [stays, comes] = [p.button(0), p.button(70)];
+  p.clock.now += 5000;
   const still = p.dom.moving();
-  comes.top = 30;
-  const midway = [p.tap(stays, 50), p.tap(comes, 50)];
+  comes.top = 60;
+  const midway = [p.tap(stays, 10)];
+  p.key(stays, false); // so that the next tap is no double one
+  midway.push(p.tap(comes, 0));
+  p.key(stays, false);
+  comes.top = 5;
+  midway.push(p.tap(comes, 40));
   comes.top = 0;
   still();
-  return { midway, after: [p.tap(stays, 100), p.tap(comes, 100)], later: p.tap(comes, 200), added: p.tap(p.button(0), 0) };
+  return { midway, down: [350, 450, 600].map((gap) => list(gap, false)), redrawn: [350, 450].map((gap) => list(gap, true)) };
 }
 
 function keys() {
