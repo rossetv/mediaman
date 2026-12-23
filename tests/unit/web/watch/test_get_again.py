@@ -344,27 +344,106 @@ def test_of_two_presses_at_once_both_are_noted_and_one_searches(
     assert len(pressed) == 1
 
 
-def test_a_film_nobody_holds_or_wants_any_more_is_asked_for_as_any_other(client, home, pressed):
+def _stop(home, conn) -> None:
+    wanted.unmonitor(conn, "movie", home.film_id, None, STAMP)
+    wanted.set_episodes_wanted(conn, home.show, [(1, 2)], False)
+
+
+def _other_press(conn, url: str) -> None:
+    """Another person's press lets the file go and asks."""
+    kind, tmdb_id = ("movie", 501) if url == FILM else ("tv", 601)
+    engine = current.engine()
+    done = asks.get_again(
+        conn, engine, engine.title_for(kind, tmdb_id=tmdb_id), name="It",
+        season=None if url == FILM else 1, episodes=[2], played=set, user="alex",
+        secret_key="k" * 64, client_ip=None,
+    )  # fmt: skip
+    assert done.ok
+
+
+def _body(url: str) -> dict:
+    return {} if url == FILM else {"season": 1, "episodes": [2]}
+
+
+@pytest.mark.parametrize("name", ["mia", "alex"])
+@pytest.mark.parametrize("url", [FILM, SHOW], ids=["film", "episode"])
+def test_a_stop_after_another_press_let_the_file_go_holds(
+    client, home, pressed, monkeypatch, url, name
+):
     home.film.unlink()
-    _again(client)
-    wanted.unmonitor(home.conn, "movie", home.film_id, None, STAMP)
+    home.episode(2).unlink()
+    real, others = on_disk.look_at_all, []
 
-    answer = _again(client)
+    def slow(paths, read, seconds=None):
+        found = real(paths, read, seconds)
+        if seconds == on_disk.SAVE_SECONDS and not others:
+            others.append(url)
+            _other_press(title_now.get_db(), url)
+            _stop(home, title_now.get_db())
+        return found
 
-    assert answer.json()["ok"] is True
-    assert home.film_stands() == (False, True)
-    assert len(pressed) == 2
+    monkeypatch.setattr(on_disk, "look_at_all", slow)
+
+    answer = _again(client, url, name, **_body(url))
+
+    assert others and answer.status_code == 409
+    assert "isn’t looked for any more" in answer.json()["message"]
+    assert answer.json()["retry"] is False
+    assert home.film_stands()[1] is False
+    assert home.sought() == []
+    assert len(pressed) == 1  # the other's
+
+
+@pytest.mark.parametrize("url", [FILM, SHOW], ids=["film", "episode"])
+def test_a_page_left_open_never_has_a_stopped_title_wanted_again(client, home, pressed, url):
+    home.film.unlink()
+    home.episode(2).unlink()
+    _again(client, url, "alex", **_body(url))
+    _stop(home, home.conn)
+
+    answer = _again(client, url, "mia", **_body(url))
+
+    assert answer.status_code == 409
+    assert "isn’t looked for any more" in answer.json()["message"]
+    assert home.film_stands()[1] is False
+    assert home.sought() == []
+    assert len(pressed) == 1
+
+
+def test_a_season_an_admin_deletes_while_the_disk_is_read_says_so(
+    client, home, pressed, monkeypatch
+):
+    home.episode(2).unlink()
+    real = on_disk.look_at_all
+
+    def slow(paths, read, seconds=None):
+        found = real(paths, read, seconds)
+        if seconds == on_disk.SAVE_SECONDS:
+            conn = title_now.get_db()
+            wanted.mark_evicted(conn, "series", home.show, 1, STAMP)
+            _delete_by_hand(home, season=1, conn=conn)
+        return found
+
+    monkeypatch.setattr(on_disk, "look_at_all", slow)
+
+    answer = _again(client, SHOW, season=1, episodes=[2])
+
+    assert answer.status_code == 403
+    assert "deleted by an admin" in answer.json()["message"]
+    assert home.sought() == []
+    assert pressed == []
 
 
 # --- What refuses a press ------------------------------------------------
 
 
-def _delete_by_hand(home, *, season: int | None = None) -> None:
+def _delete_by_hand(home, *, season: int | None = None, conn=None) -> None:
     """An admin deleted it before, and it came back without anybody asking."""
-    with home.conn:
-        audit = insert_audit_log(home.conn, action="deleted", actor="alex")
+    conn = conn or home.conn
+    with conn:
+        audit = insert_audit_log(conn, action="deleted", actor="alex")
         record_deleted_media(
-            home.conn, audit_id=audit, title="Quarry" if season is None else "Harbour Lights",
+            conn, audit_id=audit, title="Quarry" if season is None else "Harbour Lights",
             media_type="movie" if season is None else "tv_season", season_number=season,
             tmdb_id=501 if season is None else 601, tvdb_id=None if season is None else 9601,
         )  # fmt: skip
@@ -440,6 +519,46 @@ def test_what_a_viewer_may_not_get_again_is_offered_to_admins_alone(client, home
     assert home.sought() == [2]
 
 
+@pytest.mark.parametrize("url", [FILM, SHOW], ids=["film", "episode"])
+def test_a_stop_an_admin_makes_while_the_disk_is_read_holds(
+    client, home, pressed, monkeypatch, url
+):
+    home.film.unlink()
+    home.episode(2).unlink()
+    real = on_disk.look_at_all
+
+    def slow(paths, read, seconds=None):
+        found = real(paths, read, seconds)
+        # The press's own look, and not the page's before it.
+        if seconds == on_disk.SAVE_SECONDS:
+            wanted.unmonitor(title_now.get_db(), "movie", home.film_id, None, STAMP)
+            wanted.set_episodes_wanted(title_now.get_db(), home.show, [(1, 2)], False)
+        return found
+
+    monkeypatch.setattr(on_disk, "look_at_all", slow)
+    body = {} if url == FILM else {"season": 1, "episodes": [2]}
+
+    answer = _again(client, url, "mia", **body)
+
+    assert answer.status_code == 403
+    assert "only an admin" in answer.json()["message"]
+    assert home.film_stands() == (True, False)
+    assert home.held() == [1, 2, 3, 4, 5]
+    assert pressed == []
+
+
+@pytest.mark.parametrize(("season", "episodes"), [(77, [1]), (1, [99])])
+def test_a_made_up_season_or_episode_is_refused_and_nobody_is_noted_as_asking(
+    client, home, pressed, season, episodes
+):
+    answer = _again(client, SHOW, season=season, episodes=episodes)
+
+    assert answer.status_code == 404
+    assert "no such" in answer.json()["message"]
+    assert _asked_by(home) == set()
+    assert _nothing_changed(home, pressed)
+
+
 def test_an_episode_of_an_evicted_season_says_to_get_the_season(client, home, pressed):
     home.episode(2).unlink()
     wanted.mark_evicted(home.conn, "series", home.show, 1, STAMP, files=())
@@ -470,6 +589,20 @@ def test_a_renamed_file_plex_has_not_seen_yet_is_not_fetched(
     assert answer.status_code == 409
     assert "file that may be it" in answer.json()["message"]
     assert said in answer.json()["message"]
+    assert _nothing_changed(home, pressed)
+
+
+@pytest.mark.parametrize("url", [FILM, SHOW], ids=["film", "episode"])
+def test_a_file_converted_to_another_container_is_not_fetched_again(client, home, pressed, url):
+    for path in (home.film, home.episode(2)):
+        home._write(path.with_suffix(".mp4"), 3)
+        path.unlink()
+    body = {} if url == FILM else {"season": 1, "episodes": [2]}
+
+    answer = _again(client, url, **body)
+
+    assert answer.status_code == 409
+    assert "file that may be it" in answer.json()["message"]
     assert _nothing_changed(home, pressed)
 
 
@@ -551,12 +684,13 @@ def plex(client, home, monkeypatch):
         plex_library_id=1, file_path=str(home.episode(1).parent),
     )  # fmt: skip
     catalog.clear_library_index()
-    said = SimpleNamespace(episodes=[1, 2, 3, 4, 5], dropped=False)
+    said = SimpleNamespace(episodes=[1, 2, 3, 4, 5], dropped=False, meanwhile=lambda: None)
     season = PlexSeason("701", 1, "Season 1")
 
     def show(_key, **_how):
         if said.episodes is None:
             raise PlexUnavailable("no answer")
+        said.meanwhile()
         if said.dropped:
             raise PlexItemNotFound("700")
         return PlexShow("700", "Harbour Lights", "", 2024, None, None, "1", None, [season])
@@ -590,6 +724,21 @@ def test_an_episode_plex_plays_under_another_name_is_not_fetched(client, home, p
 
     assert answer.json()["message"] == "It can be played already, so nothing was fetched."
     assert answer.json()["back"] is True
+    assert _nothing_changed(home, pressed)
+
+
+def test_a_stop_an_admin_makes_while_plex_is_asked_holds(client, home, pressed, plex):
+    home.episode(2).unlink()
+    plex.episodes = [1, 3, 4, 5]
+
+    def meanwhile():
+        wanted.set_episodes_wanted(title_now.get_db(), home.show, [(1, 2)], False)
+
+    plex.meanwhile = meanwhile
+
+    answer = _again(client, LISTED, season=1, episodes=[2])
+
+    assert answer.status_code == 403
     assert _nothing_changed(home, pressed)
 
 
@@ -725,6 +874,36 @@ def test_an_empty_mount_point_inside_the_library_is_no_deletion(
 
     assert answer.status_code == 409
     assert "can’t be read just now" in answer.json()["message"]
+    assert _nothing_changed(home, pressed)
+
+
+@pytest.mark.parametrize("left", ["nothing", "a hidden file"])
+def test_a_bare_mount_point_younger_than_its_titles_is_no_deletion(client, home, pressed, left):
+    """Titles taken over keep dates years old, and a file manager may write in it meanwhile."""
+    young = now_utc().timestamp()
+    for table, library, name in (
+        ("engine_movies", home.films, "Quarry"),
+        ("engine_series", home.tv, "Harbour Lights"),
+    ):
+        point = library / "second"
+        point.mkdir()
+        if left == "a hidden file":
+            (point / ".DS_Store").write_bytes(b"x")
+        os.utime(point, (young, young))
+        home.conn.execute(f"UPDATE {table} SET path = ? WHERE title = ?", (f"second/{name}", name))
+    home.conn.commit()
+
+    film = client("alex").get(f"{FILM}/now").json()["plex"]
+    missing = client("alex").get(f"{SHOW}/season/1").json()["missing"]
+    answers = [
+        _again(client, FILM, "alex"),
+        _again(client, SHOW, "alex", season=1, episodes=[2]),
+    ]
+
+    assert "request" not in film and not any(e.get("again") for e in missing)
+    for answer in answers:
+        assert answer.status_code == 409
+        assert "can’t be read just now" in answer.json()["message"]
     assert _nothing_changed(home, pressed)
 
 

@@ -14,7 +14,7 @@ from mediaman.domain.engine.api import Kind
 from mediaman.domain.engine.decide.dated import aired_then
 from mediaman.domain.engine.decide.reading import read_series
 from mediaman.domain.engine.decide.types import Candidate, TitleContext
-from mediaman.domain.engine.decide.whose import Says, Whose, whose_film, whose_name
+from mediaman.domain.engine.decide.whose import Says, Whose, partly_titled, whose_film, whose_name
 from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.release.parse_tv import ParsedSeries
 from mediaman.domain.engine.release.parsed import ParsedRelease, parse_release
@@ -72,11 +72,17 @@ def _whose(
     elif parsed.series is not None:
         places = [(e.season, e.number) for e in ctx.episodes if e.id in episode_ids]
         named = whose_name(parsed.series, ctx.show, places, ctx.namesakes, posted=posted)
+        open_ = named.loose or (named.says is not Says.OURS and named.other is None)
+        if open_ and named.torn is None:
+            theirs = partly_titled(parsed.series, ctx.show, places, named.among)
+            named = Whose(Says.OTHER, theirs, sign=True) if theirs else named
     else:
         return Whose()
-    # Indexers often tag a post by its name alone: an id settles what the name leaves open, but not
-    # so surely that a file would be given up for it.
-    return Whose(among=named.among) if tagged and named.other is None else named
+    # Indexers often tag a post by its name alone: what the name leaves open, an id only makes more
+    # likely (``says_not``).
+    if tagged and named.other is None:
+        return Whose(among=named.among, sign=named.sign)
+    return named
 
 
 def ids_agree(

@@ -11,8 +11,9 @@
   waits as after one that took nothing. A job that is merely gone from the client is no proof
   of a deletion, and its grab is held instead (importing.watcher).
 
-After ``FAILURE_CAP`` counted failures a season or movie gives up: nothing is grabbed in the
-failed one's place, the planner searches it only weekly, and its requesters are owed the
+A download that was another show's, or may be, is no failure of the season it was for
+(``state.GAVE_UP_SQL``). After ``FAILURE_CAP`` others a season or movie gives up: nothing is grabbed
+in the failed one's place, the planner searches it only weekly, and its requesters are owed the
 "couldn't find it" mail. A successful import, or a person asking for it again, resets the
 count. Each decision is written in one transaction before anything follows from it, so a
 crash never counts a failure twice or loses one; the mail and the next grab come after.
@@ -31,12 +32,14 @@ import logging
 import re
 import sqlite3
 from collections.abc import Callable
+from datetime import datetime
 
 from mediaman.domain.engine import state
 from mediaman.domain.engine.api import DELETED_BY_HAND as DELETED_BY_HAND
 from mediaman.domain.engine.decide.rank import merge_twins, name_key
 from mediaman.domain.engine.decide.search_state import enqueue
 from mediaman.domain.engine.decide.types import Candidate, TitleContext, Unit
+from mediaman.domain.engine.decide.whose import Show
 from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.release.parsed import parse_release
 
@@ -77,6 +80,12 @@ CANNOT_TELL = (f"{UNNAMED}%", f"{UNNAMED_ONE}%", f"{_ONE_NAME}%")
 #: for it, as each fills the disk with videos nobody can place. Single episodes still are.
 PACKS_KEPT = 2
 
+#: Once so many of a release group's downloads for a show were another's, or say so inside, no more
+#: of the group's are taken for it, but for one whose own name says it is the show's.
+OTHERS_BY_A_GROUP = 3
+#: How the reasons of those start.
+_ANOTHERS = (state.OTHER_SHOW, state.MAYBE_OTHER_SHOW)
+
 #: The sizes of a title's unplayable releases, by the words of their names (``_upload_key``).
 BadUploads = dict[tuple[str, ...], list[int]]
 
@@ -109,7 +118,16 @@ def release_failed(
     logger.info("the download of %s %s: %s", grab["release_title"], done, reason)
     if gave_up:
         _mail_given_up(conn, grab["kind"], grab["title_id"], gave_up)
+    stopped: list[Unit] = []
+    try:
+        stopped = _stop_those_like(conn, grab, reason, now)
+    except Exception:
+        # rationale: what is under way is judged as it comes in too, and the next must follow.
+        logger.exception("stopping the others like %s failed", grab["release_title"])
     grab_next(conn, grab_id, now=now, next_release=next_release)
+    for unit in stopped:
+        if not _given_up(conn, unit.kind, unit.title_id, unit.season or 0):
+            _next(conn, unit, now, next_release)
     try:
         state.mark_retrying(conn, grab_id)
     except sqlite3.Error:
@@ -265,6 +283,87 @@ def bad_uploads(conn: sqlite3.Connection, kind: str, title_id: int) -> BadUpload
     return found
 
 
+def groups_of_others(conn: sqlite3.Connection, series_id: int) -> dict[str, str]:
+    """The release groups, in lower case, ``OTHERS_BY_A_GROUP`` of whose downloads for the show were
+    another's, or may be by a reason that names it, with that show; not counting one a person said
+    is the show's, nor any group a file of the show is by which its name proves to be the
+    show's, or a person said is."""
+    rows = conn.execute(
+        "SELECT release_title, reason FROM engine_blocklist WHERE kind = 'tv' AND title_id = ?"
+        " AND (reason LIKE ? OR reason LIKE ?)",
+        (series_id, *(f"{start}%" for start in _ANOTHERS)),
+    ).fetchall()
+    if len(rows) < OTHERS_BY_A_GROUP:
+        return {}
+    # Imported here: it leads back to this module.
+    from mediaman.domain.engine.library import namesakes
+
+    ours = conn.execute(
+        "SELECT title, year FROM engine_series WHERE id = ?", (series_id,)
+    ).fetchone()
+    if ours is None:
+        return {}
+    others = {show.label for show in namesakes.namesakes(conn, series_id)}
+    label = Show(*ours).label
+    others.discard(label)
+    longest = sorted(others, key=len, reverse=True)
+    said = {
+        name_key(name)
+        for (name,) in conn.execute(
+            "SELECT release_title FROM engine_grabs WHERE kind = 'tv' AND title_id = ?"
+            " AND picked = 1",
+            (series_id,),
+        )
+    }
+    held: dict[str, dict[str, str]] = {}
+    for release, reason in rows:
+        named = (o for o in longest if o in reason.replace(label, ""))
+        other = None if name_key(release) in said else next(named, None)
+        group = parse_release(release, "tv").release_group
+        if other and group:
+            # The same release is blocked once for each indexer that has it.
+            held.setdefault(group.casefold(), {})[name_key(release)] = other
+    found = {g: next(iter(by.values())) for g, by in held.items() if len(by) >= OTHERS_BY_A_GROUP}
+    for file in namesakes.files_of(conn, series_id) if found else ():
+        own = file.kept or file.proved or file.row["picked"]
+        if own and file.row["other_show_state"] not in namesakes.NOT_THERE:
+            found.pop((file.row["release_group"] or "").casefold(), None)
+    return found
+
+
+def _stop_those_like(
+    conn: sqlite3.Connection, grab: sqlite3.Row, reason: str, now: str
+) -> list[Unit]:
+    """Stop the show's downloads that would be refused now for others like them, as *grab*, over for
+    *reason*, may have been the one too many: none a person picked. The watcher takes their
+    jobs out of the client. Returns the other seasons they were for."""
+    if not reason.startswith(_ANOTHERS):
+        return []
+    # Imported here: these lead back to this module.
+    from mediaman.domain.engine.decide.candidate import build_candidate
+    from mediaman.domain.engine.decide.specs import only_picked
+    from mediaman.domain.engine.search.context import load_context
+
+    under_way = conn.execute(
+        "SELECT * FROM engine_grabs WHERE kind = 'tv' AND title_id = ?"
+        " AND state IN ('sending', 'queued', 'downloading') AND picked = 0",
+        (grab["title_id"],),
+    ).fetchall()
+    if not under_way:
+        return []
+    ctx = load_context(conn, Unit("tv", grab["title_id"]), datetime.fromisoformat(now))
+    units = []
+    for other in under_way:
+        entry = {**dict(other), "indexer_id": other["indexer_id"] or 0}
+        if only_picked(build_candidate(_candidate(entry, "tv").item, ctx), ctx) and (
+            state.cancel_grab(conn, other["id"], now, error=state.LIKE_ANOTHERS)
+        ):
+            logger.info("%s is stopped: %s", other["release_title"], state.LIKE_ANOTHERS)
+            units += state.grab_units(conn, other["id"])
+    own = state.grab_units(conn, grab["id"])
+    return [Unit("tv", title, season) for _, title, season in sorted(set(units) - set(own))]
+
+
 def is_blocked(
     conn: sqlite3.Connection, ctx: TitleContext, candidate: Candidate, bad: BadUploads
 ) -> bool:
@@ -342,8 +441,8 @@ def _upload_key(name: str) -> tuple[str, ...]:
 
 def _given_up(conn: sqlite3.Connection, kind: str, title_id: int, season: int) -> bool:
     row = conn.execute(
-        "SELECT 1 FROM engine_wanted_attempts WHERE kind = ? AND title_id = ?"
-        " AND season_number = ? AND gave_up_at IS NOT NULL",
+        "SELECT 1 FROM engine_wanted_attempts a WHERE a.kind = ? AND a.title_id = ?"
+        f" AND a.season_number = ? AND {state.GAVE_UP_SQL}",
         (kind, title_id, season),
     ).fetchone()
     return row is not None

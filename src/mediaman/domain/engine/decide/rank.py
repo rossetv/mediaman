@@ -7,8 +7,9 @@ Order, first difference wins: quality, revision, language (Dolby Vision breaks a
 count (a season pack outranks any other release, then a standard show prefers fewer episodes and
 an anime more), lowest episode, indexer priority, age (under an hour, up to a day, up to a week,
 then logarithmic buckets, newer first) and size (in 200 MB steps per episode, larger first).
-A release that may be another show's of the same name comes after all that are not; one that only
-the indexer's id says is the title's comes after those as good that say so themselves, a pack too.
+A release that may be another show's of the same name comes after all that are not, and of those
+one tagged with the title's id first; one known by that id alone, where no other title has the name,
+comes after those as good that say so themselves, a pack too.
 Deliberate differences: torrent comparisons are gone, and one post that several indexers carry
 is merged first, so it is one candidate with the others as fallbacks.
 """
@@ -28,7 +29,7 @@ from mediaman.domain.engine.decide.whose import Says
 TWIN_SIZE_TOLERANCE = 0.001
 TWIN_WINDOW_SECONDS = 120
 _SIZE_STEP = 200 * 1024 * 1024
-_DOUBT = {Says.NOTHING: 1, Says.OTHER: 2, Says.WRONG_YEAR: 2}
+_DOUBT = {Says.NOTHING: 2, Says.OTHER: 3, Says.WRONG_YEAR: 3}
 _NOT_ALNUM = re.compile(r"[^a-z0-9]+")
 
 
@@ -66,7 +67,8 @@ def best_set(ranked: Iterable[Candidate], ctx: TitleContext) -> list[Candidate]:
     ahead of the singles it holds only when the ranking puts it there); a candidate is taken
     when it holds a wanted episode and shares no episode at all with one already taken.
     What brings an episode with no file is taken first, so that a better copy of one that is
-    there does not shut out the only release of one that is missing.
+    there does not shut out the only release of one that is missing. One that may be another
+    show's brings what is left of it where a surer one is taken for a part.
     """
     ordered = list(ranked)
     if ctx.unit.kind == "movie":
@@ -77,6 +79,7 @@ def best_set(ranked: Iterable[Candidate], ctx: TitleContext) -> list[Candidate]:
     while pick := _first_for_missing(ordered, missing - covered, covered, ctx):
         taken.append(pick)
         covered.update(pick.episode_ids)
+        ordered = [_beside(c, pick, ctx) for c in ordered]
     for candidate in ordered:
         held = set(candidate.episode_ids)
         if held & covered or not held & ctx.wanted:
@@ -84,6 +87,18 @@ def best_set(ranked: Iterable[Candidate], ctx: TitleContext) -> list[Candidate]:
         taken.append(candidate)
         covered |= held
     return taken
+
+
+def _beside(c: Candidate, taken: Candidate, ctx: TitleContext) -> Candidate:
+    """*c* for what *taken*, a surer release than it, does not bring; as it is where *taken* is no
+    surer, or brings none of it or all."""
+    # Imported here: specs leads back to this module.
+    from mediaman.domain.engine.decide.specs import a_surer_may_come
+
+    rest = tuple(e for e in c.episode_ids if e not in taken.episode_ids)
+    if not rest or len(rest) == len(c.episode_ids) or not a_surer_may_come(c, ctx):
+        return c
+    return replace(c, episode_ids=rest) if _doubt(taken, ctx) < _doubt(c, ctx) else c
 
 
 def _first_for_missing(
@@ -97,7 +112,8 @@ def _first_for_missing(
     doubts: dict[frozenset[int], tuple[int, bool]] = {}
     for c in free:
         held = frozenset(c.episode_ids)
-        doubts[held] = min(_doubt(c, ctx), doubts.get(held, (3, True)))
+        doubt = _doubt(c, ctx)
+        doubts[held] = min(doubt, doubts.get(held, doubt))
     for held in doubts:
         for episode in held & missing:
             holders[episode].append(held)
@@ -146,9 +162,10 @@ def _doubt(c: Candidate, ctx: TitleContext) -> tuple[int, bool]:
     """How far the release may be another title's of the name, less than any for one a person
     chose, and whether only the indexer's id says that it is not."""
     # Imported here: specs leads back to this module.
-    from mediaman.domain.engine.decide.specs import chosen, unsure
+    from mediaman.domain.engine.decide.specs import chosen, says_not, unsure
 
-    return -1 if chosen(c, ctx) else _DOUBT.get(c.whose.says, 0), unsure(c, ctx)
+    tagged = int(says_not(c, ctx))
+    return -1 if chosen(c, ctx) else _DOUBT.get(c.whose.says, tagged), unsure(c, ctx)
 
 
 def _key(

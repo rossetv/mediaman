@@ -361,6 +361,7 @@ _WRITES = {
 #: transaction.
 _JOINING = {
     "end_asks": lambda c: state.end_asks(c, "movie_id = ?", (1,)),
+    "count_anew": lambda c: state.count_anew(c, 1, 1, NOW),
 }
 
 
@@ -380,6 +381,7 @@ def test_every_write_of_the_state_store_is_guarded():
         "given_up_items",
         "import_waits",
         "doubted_since",
+        "seasons_with_wrong_copies",
     }
     public = {
         name

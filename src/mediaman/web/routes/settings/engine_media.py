@@ -369,7 +369,9 @@ def _line_shown(conn: sqlite3.Connection, line: Line) -> dict[str, object]:
         "which": ""
         if line.film or one
         else engine_mixed.which((r["season_number"], r["episode_number"]) for r in line.rows),
-        "reason": _whose(line, line.year, 0 if line.film else _signs(conn, line)),
+        "reason": _whose(
+            line, line.year, 0 if line.film else _signs(conn, line), _is_here(conn, line)
+        ),
         "asks": line.asks,
     }
 
@@ -385,11 +387,20 @@ def _signs(conn: sqlite3.Connection, line: Line) -> int:
     return sum(f.sign for f in namesakes.files_of(conn, line.title_id) if f.row["id"] in of)
 
 
-def _whose(line: Line, year: int | None, signs: int) -> str:
+def _is_here(conn: sqlite3.Connection, line: Line) -> bool:
+    """Whether the other show of a show's *line* is in the library by now: a mark made while it
+    was not may outlive that."""
+    from mediaman.domain.engine.library import namesakes
+
+    others = () if line.film else namesakes.namesakes(conn, line.title_id)
+    return any(o.label == line.other and o.series_id for o in others)
+
+
+def _whose(line: Line, year: int | None, signs: int, here: bool) -> str:
     """What is known of the files of *line*, and what is asked or being done about them. *signs* of
     them are only by a sign the other show's."""
     then = "Replace it, or keep it?" if line.asks else _put_right(line)
-    known = _known(line, year)
+    known = _known(line, year, here)
     if signs:
         one, why = len(line.files) == 1, engine_mixed.by_signs(len(line.files), signs)
         those = "This seems" if one else f"These {len(line.rows)} episodes seem"
@@ -397,7 +408,7 @@ def _whose(line: Line, year: int | None, signs: int) -> str:
     return f"{known} {then}".strip()
 
 
-def _known(line: Line, year: int | None) -> str:
+def _known(line: Line, year: int | None, here: bool) -> str:
     """What is known of the files of *line*; "" where that was not kept. The title is told from the
     other of its name by its *year*."""
     from mediaman.domain.engine.decide.whose import plain_name
@@ -407,7 +418,7 @@ def _known(line: Line, year: int | None) -> str:
     show = plain_name(line.title)
     ours = f"{show} ({year})" if year else show
     if count == 1:
-        return _one_file(line.rows[0], "film" if line.film else "show", ours)
+        return _one_file(line.rows[0], "film" if line.film else "show", ours, here)
     if line.against is None:
         if other is None:
             return (
@@ -418,7 +429,8 @@ def _known(line: Line, year: int | None) -> str:
     return {
         namesakes.HAS_OWN: f"These are {other}, not {ours}.",
         namesakes.LENGTH: f"The names of {count} episodes say {other}, but they run as long as this show’s do.",
-        namesakes.OUTSIDE: f"{count} episodes seem to be {other}, which isn’t in the library.",
+        namesakes.OUTSIDE: f"{count} episodes seem to be {other}, "
+        + (f"not {ours}." if here else "which isn’t in the library."),
         namesakes.RUNS: f"The names of {count} episodes say {show}, but they run as long as those of {other} do.",
         namesakes.UNSURE: f"The names of {count} episodes say {other}, and their lengths don’t tell.",
         namesakes.TORN: f"The names of {count} episodes have signs of {show} and of {other}.",
@@ -440,7 +452,7 @@ def _put_right(line: Line) -> str:
     return "Looking for the right ones. Each replaces its file once it is in."
 
 
-def _one_file(row: sqlite3.Row, kind: str, ours: str) -> str:
+def _one_file(row: sqlite3.Row, kind: str, ours: str, here: bool) -> str:
     """What is known of a file; "" where that was not kept. *ours* is its title, with its year."""
     from mediaman.domain.engine.decide.whose import plain_name
     from mediaman.domain.engine.library import namesakes
@@ -456,7 +468,8 @@ def _one_file(row: sqlite3.Row, kind: str, ours: str) -> str:
     return {
         namesakes.HAS_OWN: f"This is {other}, not {ours}.",
         namesakes.LENGTH: f"Its name says {other}, but it runs as long as this episode does.",
-        namesakes.OUTSIDE: f"This seems to be {other}, which isn’t in the library.",
+        namesakes.OUTSIDE: f"This seems to be {other}, "
+        + (f"not {ours}." if here else "which isn’t in the library."),
         namesakes.RUNS: f"Its name says {show}, but it runs as long as {other} does.",
         namesakes.UNSURE: f"Its name says {other}, and its length doesn’t tell.",
         namesakes.TORN: f"Its name has signs of {show} and of {other}.",

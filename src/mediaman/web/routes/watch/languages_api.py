@@ -571,7 +571,9 @@ def _release_shown(
         "loses": list(loses),
         "loses_in": dict(loses),
         # Downloaded only once there is room for it.
-        "waits": not release.takeable(replace_existing=True),
+        "waits": not release.takeable(replace_existing=True, picked=True),
+        # Why only a person's pick takes it.
+        "why": next((r.text for r in release.rejections if r.kind == "group"), None),
         "evicts": evicts,
     }
 

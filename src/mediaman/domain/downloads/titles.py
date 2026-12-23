@@ -27,6 +27,7 @@ from mediaman.domain.downloads.space import Space, is_making
 from mediaman.domain.downloads.strip import HOLD_S, STUCK_AFTER_SEARCHES
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
+    ANOTHERS,
     CLIENT_PAUSED,
     MAYBE_ANOTHER,
     NO_ROOM,
@@ -143,6 +144,8 @@ _NOT_SENT = "client_busy"
 _HELD_UP = "news_server"
 # What is told while a copy that was found waits for a person to say whether it is the title's.
 _IN_DOUBT = "maybe_another"
+# The same while so many copies were another show's that only one that says whose it is is taken.
+_ANOTHERS = "anothers"
 # The same as ``_TOLD`` of a try for another copy that is over.
 _TRIED = (
     _TOLD
@@ -425,6 +428,8 @@ def _search_part(
         "given_up" if q.gave_up else "stuck" if q.searches >= STUCK_AFTER_SEARCHES else "searching"
     )
     told = _HELD_UP if server_down and q.outcome == _NOT_SENT else _TOLD.get(q.outcome, "")
+    if q.attention == ANOTHERS and told in ("", "none_found", "none_taken", "failed"):
+        told = _ANOTHERS
     if q.attention == MAYBE_ANOTHER and told not in (_HELD_UP, "another", "library_away"):
         told = _IN_DOUBT
     part = Part(

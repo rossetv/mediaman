@@ -135,6 +135,50 @@ def test_with_no_storage_set_up_the_pane_comes_with_the_small_card(admin, monkey
     assert "chip-dot--loading" not in card
 
 
+def test_a_media_folder_read_before_a_restart_still_gets_the_whole_card(
+    admin, monkeypatch, conn, secret_key
+):
+    disk = {"total_bytes": 100, "used_bytes": 40, "free_bytes": 60}
+    monkeypatch.setattr(dashboard_data, "get_aggregate_disk_usage", lambda _path: disk)
+    monkeypatch.setattr(dashboard_data, "_disk_usage_cache", {})
+    dashboard_data.space_stats(conn, secret_key)
+    monkeypatch.setattr(dashboard_data, "_disk_usage_cache", {})  # a restart
+
+    card = _storage_card(admin.get("/settings?pane=1").text)
+
+    assert "chip-dot--loading" in card and "Whole media folder" in card
+
+
+@pytest.mark.parametrize(("eviction", "would_be"), [("on", False), ("off", True), ("trial", True)])
+def test_the_storage_key_holds_the_room_of_the_word_it_will_show(admin, conn, eviction, would_be):
+    folders = json.dumps({"1": {"path": "/media/films"}})
+    insert_settings(
+        conn,
+        plex_libraries=json.dumps(["1"]),
+        disk_thresholds=folders,
+        eviction_mode=eviction,
+    )
+
+    card = _storage_card(admin.get("/settings?pane=1").text)
+
+    assert ("Would be reclaimable" in card) is would_be
+
+
+def test_the_storage_figures_are_answered_where_the_note_of_them_cannot_be_written(
+    monkeypatch, conn, secret_key
+):
+    disk = {"total_bytes": 100, "used_bytes": 40, "free_bytes": 60}
+    monkeypatch.setattr(dashboard_data, "get_aggregate_disk_usage", lambda _path: disk)
+    monkeypatch.setattr(dashboard_data, "_disk_usage_cache", {})
+    conn.execute("PRAGMA query_only = ON")
+    try:
+        stats = dashboard_data.space_stats(conn, secret_key)
+    finally:
+        conn.execute("PRAGMA query_only = OFF")
+
+    assert stats["storage"]["readable"] is True
+
+
 def test_library_folders_or_a_media_folder_once_read_get_the_whole_card(admin, monkeypatch, conn):
     read = {dashboard_data._get_media_path(): (0.0, {"total_bytes": 1})}
     monkeypatch.setattr(dashboard_data, "_disk_usage_cache", read)

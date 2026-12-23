@@ -233,8 +233,10 @@ class FakeEngine:
             self._ask(key)
 
     def offer(self, release: Release) -> None:
-        """An indexer now lists *release*, ranked below those offered before it."""
-        self._offers.append(replace(release, rejections=()))
+        """An indexer now lists *release*, ranked below those offered before it. Of its rejections
+        only what its release group posted before is kept: the fake tells the others itself."""
+        kept = tuple(r for r in release.rejections if r.kind is RejectionKind.GROUP)
+        self._offers.append(replace(release, rejections=kept))
 
     def run_searches(self) -> None:
         """Run the searches asked for since the last call."""
@@ -721,12 +723,12 @@ class FakeEngine:
         if any(_unit(s) in tracked.evicted for s in slots):
             raise Evicted(f"{tracked.title.name} was evicted")
         judged = self._judged(offered)
-        if not judged.takeable(replace_existing=replace_existing, waits=waits):
+        if not judged.takeable(replace_existing=replace_existing, waits=waits, picked=picked):
             raise GrabRefused("; ".join(r.text for r in judged.rejections))
         if any(s in self._covered(release.key) for s in slots):
             raise GrabRefused("a download already covers it")
         ref = self._start(offered, replace_existing=replace_existing, asked=True)
-        if not judged.takeable(replace_existing=replace_existing):
+        if not judged.takeable(replace_existing=replace_existing, picked=picked):
             grab = self._grabs[ref]
             grab.status, grab.attention = QueueStatus.NEEDS_ATTENTION, NO_ROOM
             grab.unfetched = True
@@ -1130,7 +1132,7 @@ class FakeEngine:
         return [r for r in self._offers if r.key == key]
 
     def _rejections(self, release: Release) -> tuple[Rejection, ...]:
-        found = []
+        found = [*release.rejections]
         if self._blocked(release):
             found.append(Rejection(RejectionKind.BLOCKLISTED, "a download of it failed before"))
         tracked = self._titles[release.key]

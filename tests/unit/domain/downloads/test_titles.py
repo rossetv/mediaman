@@ -15,6 +15,7 @@ from mediaman.domain.downloads.queue.from_engine import engine_queue
 from mediaman.domain.downloads.strip import STUCK_AFTER_SEARCHES
 from mediaman.domain.engine import current, news_server
 from mediaman.domain.engine.api import (
+    ANOTHERS,
     MAYBE_ANOTHER,
     NO_ROOM,
     EpisodeRef,
@@ -614,6 +615,16 @@ def test_a_search_whose_find_may_be_another_titles_says_so(outcome, server_down,
     q = _queued("searching", 1, attention=MAYBE_ANOTHER, outcome=outcome, looking=True)
 
     (row,) = _gathered(q, server_down=server_down)
+
+    assert row.item["told"] == told
+
+
+@pytest.mark.parametrize(
+    ("outcome", "told"),
+    [("none_taken", "anothers"), ("", "anothers"), ("daily_limit", "daily_limit")],
+)
+def test_a_search_that_takes_only_what_says_whose_it_is_says_so(outcome, told):
+    (row,) = _gathered(_queued("searching", 1, attention=ANOTHERS, outcome=outcome, searches=1))
 
     assert row.item["told"] == told
 

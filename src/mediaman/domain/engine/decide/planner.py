@@ -35,6 +35,7 @@ from mediaman.domain.engine.decide.profiles import below_cutoff
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.library import namesakes, wanted
+from mediaman.domain.engine.state import GAVE_UP_SQL
 from mediaman.shared.time import parse_iso_utc
 
 # Past the first day too: an evening show airs after its date has ended in UTC.
@@ -204,7 +205,10 @@ def next_search_at(
 
 
 def attempts(conn: sqlite3.Connection) -> dict[Unit, sqlite3.Row]:
-    rows = conn.execute("SELECT * FROM engine_wanted_attempts").fetchall()
+    rows = conn.execute(
+        "SELECT kind, title_id, season_number, failures, next_search_at,"
+        f" CASE WHEN {GAVE_UP_SQL} THEN gave_up_at END AS gave_up_at FROM engine_wanted_attempts a"
+    ).fetchall()
     return {
         Unit(r["kind"], r["title_id"], None if r["kind"] == "movie" else r["season_number"]): r
         for r in rows

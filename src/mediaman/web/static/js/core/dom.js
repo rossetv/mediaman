@@ -97,10 +97,16 @@
  * What is told to these two takes no press that was not meant for it, anywhere
  * on the page and with no more to do: neither within a moment of being drawn,
  * or of coming to a stop, unless it is 'mine', nor by the second tap of a
- * double tap that began before it came. The wait is over for good after that,
- * however quick the taps go on. A question takes no click of a double click that
- * began before it, however slow. Only the buttons that did move wait, not those
- * beside them, and none that only opens what is folded.
+ * double tap that began before it came. A tap refused so starts no wait of its
+ * own: a third quick tap is timed from the one before it that was heard, and
+ * the wait is over for good after that, however quick the taps go on. A question
+ * takes no click of a double click that began before it, however slow. Only the
+ * buttons that did move wait, not those beside them, and none that only opens
+ * what is folded.
+ *
+ * A button marked data-final settles something for good. Where it came under
+ * the finger while taps followed one another, it takes none until 700 ms have
+ * passed since the last of them or since it came, whichever is later.
  *
  * One press of Enter or Space acts once: held down, it does nothing more until
  * it is let go, wherever the focus has gone. What repeats on purpose is typing,
@@ -124,6 +130,8 @@
   var DOUBLE_TAP_MS = 400;
   // Nobody has read, by then, what was drawn or came to a stop just now.
   var UNREAD_MS = 300;
+  // Taps closer than this are one run, which a button marked data-final that came during it waits out.
+  var FINAL_MS = 700;
   // A click this long after the last press seen had none of its own, as some screen readers send it.
   var PRESS_MS = 1000;
   var PRESSED = 'button, a, [role="switch"]';
@@ -137,9 +145,13 @@
   // The last press: when it began, the one before it, a key or not, and what the key went down on.
   var press = { at: -Infinity, before: NEVER, key: false, on: null };
   var clicksFrom = -Infinity; // when the first click of a double click began
+  // When the last pointer went down, the one before it, and the first of their run.
+  var taps = { last: -Infinity, before: -Infinity, run: -Infinity };
 
   document.addEventListener('pointerdown', function () {
-    press = { at: global.performance.now(), before: press.key ? NEVER : { at: press.at }, key: false, on: null };
+    var now = global.performance.now();
+    taps = { last: now, before: taps.last, run: now - taps.last < FINAL_MS ? taps.run : now };
+    press = { at: now, before: press.key ? NEVER : { at: press.at }, key: false, on: null };
   }, true);
   // A repeat stopped here makes no click, so nothing is kept of it that a release never heard would leave behind.
   document.addEventListener('keydown', function (e) {
@@ -210,7 +222,9 @@
     var now = button.getBoundingClientRect();
     function here(place) { return Math.abs(now.top - place.top) <= 1 && Math.abs(now.left - place.left) <= 1; }
     var own = was.at.get(button);
-    return own ? !here(own) : !(was.named[nameOf(button)] || []).some(here);
+    if (own) return !here(own);
+    // What settles for good may be another's under the same name: drawn anew, it has come.
+    return button.hasAttribute('data-final') || !(was.named[nameOf(button)] || []).some(here);
   }
 
   /* Whether the click *e* is not meant for what it landed on. */
@@ -243,7 +257,11 @@
         brought(was.last.get(button), was.how);
       });
     }
-    return began < unread + UNREAD_MS || (began - before.at < DOUBLE_TAP_MS && came >= before.at);
+    var soon = began < unread + UNREAD_MS || (began - before.at < DOUBLE_TAP_MS && came >= before.at) ||
+      (own && !!button && button.hasAttribute('data-final') && came >= taps.run && began - Math.max(came, taps.before) < FINAL_MS);
+    // The next tap is timed from the one heard: else a third would answer what the second could not.
+    if (soon && own) press.at = before.at;
+    return soon;
   }
 
   function clock(date) { return new Date(date).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }); }

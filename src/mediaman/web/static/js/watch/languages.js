@@ -797,6 +797,8 @@
     }
 
     var WAITS = 'Waits for room on the disk first';
+    /* Said of a copy that is only taken as a person picks it. */
+    function onlyPicked(ver) { return 'mediaman doesn’t take it by itself: ' + ver.why; }
 
     function copyCard(ver, want, i, found, still) {
       var have = found.have || {};
@@ -810,7 +812,7 @@
       }
       var top = span('lp-ver-top');
       top.appendChild(chips(ver.languages, want));
-      if (i === 0 && !still) top.appendChild(span('player-av-tag lp-best', 'Best match'));
+      if (i === 0 && !still && !ver.why) top.appendChild(span('player-av-tag lp-best', 'Best match'));
       c.appendChild(top);
       var meta = [ver.season_pack ? seasonName() : '', qualityOf(ver), sizeText(ver.size_bytes), ageText(ver.age_days), ver.indexer].filter(Boolean).join(' · ');
       c.appendChild(span('lp-ver-meta', meta));
@@ -825,6 +827,7 @@
       }
       c.appendChild(line);
       if (ver.waits && !still) c.appendChild(span('lp-ver-line', WAITS));
+      if (ver.why && !still) c.appendChild(span('lp-ver-line', onlyPicked(ver)));
       if (!still) c.appendChild(icon('i-chevron-right', 'lp-ver-go'));
       return c;
     }
@@ -1023,6 +1026,7 @@
       function li(ic, text, cls) { var x = el('li', cls || ''); x.appendChild(icon(ic)); x.appendChild(span('', text)); ul.appendChild(x); }
       li('i-download', 'Downloads ' + (sizeText(ver.size_bytes) || 'it') + (ver.indexer ? ' from ' + ver.indexer : '') + '. That takes minutes to hours.');
       if (ver.waits) li('i-clock', 'There’s no room for it yet. It downloads by itself once there is' + (ver.evicts ? ', and older titles may be removed to make room.' : '.'));
+      if (ver.why) li('i-triangle-exclamation', onlyPicked(ver) + '.', 'lp-warn');
       li('i-play', 'What you have keeps playing until the new copy is in. Then it takes its place, for everyone here.');
       var gone = loss(ver, found, ' audio goes');
       if (gone) li('i-triangle-exclamation', gone + ' with the old copy. mediaman keeps one copy of each ' + thing() + '.', 'lp-warn');
@@ -1640,7 +1644,7 @@
           var ago = agoText(ver.age_days);
           facts.textContent = 'Audio in ' + spokenLanguages(ver) + '.' + (ago ? ' Added ' + ago + '.' : '') +
             (ver.season_pack ? ' It holds all of ' + seasonName() + '.' : '');
-          takes.textContent = (ver.waits ? WAITS + (ver.evicts ? ', and older titles may be removed to make it. ' : '. ') : '') + 'It takes the place of ' + (scope === 'season' ? 'the season’s episodes' : 'the one here') + ', for everyone, once it’s in. ';
+          takes.textContent = (ver.why ? onlyPicked(ver) + '. ' : '') + (ver.waits ? WAITS + (ver.evicts ? ', and older titles may be removed to make it. ' : '. ') : '') + 'It takes the place of ' + (scope === 'season' ? 'the season’s episodes' : 'the one here') + ', for everyone, once it’s in. ';
           var gone = loss(ver, data, ' audio will be lost');
           lost.textContent = gone && gone + '.';
           lost.hidden = !gone;
@@ -1695,6 +1699,7 @@
               words.appendChild(span('player-av-main', [qualityOf(ver), sizeText(ver.size_bytes)].filter(Boolean).join(' · ')));
               words.appendChild(span('player-av-sub', ['Audio in ' + spokenLanguages(ver), agoText(ver.age_days)].filter(Boolean).join(' · ')));
               if (ver.waits) words.appendChild(span('player-av-sub', WAITS));
+              if (ver.why) words.appendChild(span('player-av-sub', onlyPicked(ver)));
               o.appendChild(words);
               o.appendChild(icon('i-check', 'player-menu-tick'));
               o.addEventListener('click', function (ev) {

@@ -88,7 +88,7 @@ def _reading(conn: sqlite3.Connection, line: Line, title: str) -> dict[str, Any]
         "reading": {"read": read, "of": of},
         "reason": f"Some files here {may}. {then}",
         "files": len(line.files),
-        **dict.fromkeys(("ours", "theirs", "untold", "kept", "replacing"), 0),
+        **dict.fromkeys(("ours", "theirs", "untold", "kept", "replacing", "elsewhere"), 0),
         "seasons": [],
         "move": None,
         "replace": None,
@@ -100,7 +100,7 @@ def _question(asked: Mixed, title: str) -> dict[str, Any]:
     from mediaman.domain.engine.library import mixed, namesakes
 
     line = asked.line
-    kinds = (mixed.OURS, mixed.THEIRS, mixed.UNTOLD, mixed.KEPT, mixed.REPLACING)
+    kinds = (mixed.OURS, mixed.THEIRS, mixed.UNTOLD, mixed.KEPT, mixed.REPLACING, mixed.ELSEWHERE)
     counts = {kind: asked.count(kind) for kind in kinds}
     sure = {row["file_id"] for row in line.rows if row["why"] in namesakes.SURE}
     rest = set(line.files) - sure
@@ -245,7 +245,7 @@ def _stays(why: str, other: str) -> str:
         " has to.",
         mover.RENUMBERED: f"It would be another episode of {other} than you were told. mediaman"
         " asks again.",
-        mover.CLEARED: f"It turned out not to be sure that it is {other}.",
+        mixed.CLEARED: f"mediaman couldn’t tell for sure that it is {other}.",
         mixed.HAS_FILE: f"{other} has a file of this episode already.",
         mixed.NO_EPISODE: f"{other} has no such episode.",
         mixed.TWO_FILES: f"Two files here would be the same episode of {other}.",

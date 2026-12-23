@@ -95,7 +95,8 @@
   function mark(state) {
     var inner = state === 'ok' ? icon('i-check-draw', 'fs-mark__tick') + '<span class="sr-only">Done</span>'
       : state === 'now' ? '<span class="btn-spinner" aria-hidden="true"></span><span class="sr-only">Checking</span>'
-        : state === 'bad' ? '<span aria-hidden="true">!</span><span class="sr-only">Needs you</span>' : '';
+        : state === 'bad' ? '<span aria-hidden="true">!</span><span class="sr-only">Needs you</span>'
+          : state === 'wait' ? '<span class="sr-only">Not checked</span>' : '';
     return '<span class="fs-mark is-' + state + '">' + inner + '</span>';
   }
 

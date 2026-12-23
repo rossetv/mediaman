@@ -24,6 +24,8 @@ from mediaman.domain.engine.release.parse_tv import ParsedSeries, parse_series
 from mediaman.platform.storage.mounts import disk_key
 
 OURS, THEIRS, UNTOLD, KEPT, REPLACING = "ours", "theirs", "untold", "kept", "replacing"
+#: A question or a replacement about a third show of the name covers it.
+ELSEWHERE = "elsewhere"
 
 # Why a file cannot be told, besides the states of namesakes.
 #: Both shows' episodes run about as long, and no name says whose it is.
@@ -34,6 +36,8 @@ NEITHER = "neither"
 
 # Why a file that is the other show's stays where it is.
 HAS_FILE, NO_EPISODE, TWO_FILES = "has_file", "no_episode", "two_files"
+#: Its mark is older than what its names and length say now, so no move takes it.
+CLEARED = "cleared"
 #: Its names leave open which episode it is, or its length is not that episode's.
 UNCLEAR, LENGTH = "unclear", "length"
 
@@ -102,18 +106,14 @@ def look(conn: sqlite3.Connection, line: Line) -> Mixed:
     other = next((o for o in others if o.label == line.other), None)
     seasons: dict[int, Season] = {}
     sure = [f for f in files if _is_sure(f, line.other)]
-    #: Files asked about as another show's have a question of their own.
-    apart = {
-        f.row["id"]
-        for f in files
-        if f.row["other_show_state"] in namesakes.IN_DOUBT and f.row["other_show"] != line.other
-    }
+    #: The shows the other questions about this one are about.
+    asked = {
+        f.row["other_show"] for f in files if f.row["other_show_state"] in namesakes.IN_DOUBT
+    } - {line.other}
+    rivals = [o for o in others if o.label in asked]
+    # Every file is on every card, so that each adds up to the show's files.
     for file in files or _bare(line):
-        kind, why = _told(file, other)
-        if file.row["id"] in apart or (
-            apart and not sure and kind == UNTOLD and file.row["other_show_state"] is None
-        ):
-            continue
+        kind, why = _told_beside(file, other, line.other, rivals)
         for number in sorted({season for season, _ in file.places}):
             season = seasons.setdefault(number, Season(number))
             season.episodes[kind] += [n for s, n in file.places if s == number]
@@ -122,7 +122,21 @@ def look(conn: sqlite3.Connection, line: Line) -> Mixed:
         first.files[kind] += 1
         if why is not None:
             first.why[why] += 1
-    plan = None if other is None or not sure else plan_of(conn, sure, other)
+    plan = None
+    if other is not None and sure:
+        # Only what the mover would take is offered.
+        still = [f for f in sure if namesakes.still_anothers(f, line.other)]
+        plan = plan_of(conn, still, other)
+        refused = plan_of(conn, [f for f in sure if f not in still], other)
+        # One that could not go anyway keeps that reason.
+        stays = {**plan.stays, **dict.fromkeys(refused.goes, CLEARED), **refused.stays}
+        plan = Plan(plan.goes, stays)
+        if other.series_id is not None:
+            from mediaman.domain.engine.importing import mover  # it imports this module
+
+            in_way = mover.would_refuse(conn, other.series_id, plan.goes)
+            goes = {i: at for i, at in plan.goes.items() if i not in in_way}
+            plan = Plan(goes, {**plan.stays, **in_way})
     going = [f for f in sure if plan is not None and f.row["id"] in plan.goes]
     wanted = {row["file_id"] for row in line.rows if row["wanted"]}
     return Mixed(
@@ -190,6 +204,20 @@ def _told(file: File, other: Show | None) -> tuple[str, str | None]:
     if not file.length_tells:
         return UNTOLD, ALIKE
     return UNTOLD, NEITHER if length else NOT_READ
+
+
+def _told_beside(
+    file: File, other: Show | None, label: str | None, rivals: Iterable[Show]
+) -> tuple[str, str | None]:
+    """``_told`` for the card about *other*, known as *label*, of a show which has questions about
+    *rivals* too. A file of this show on one card is that on all of them."""
+    state = file.row["other_show_state"]
+    if state in (*namesakes.IN_DOUBT, *namesakes.NOT_THERE) and file.row["other_show"] != label:
+        return ELSEWHERE, None
+    kind, why = _told(file, other)
+    if state is None and kind == UNTOLD and any(_told(file, r)[0] == OURS for r in rivals):
+        return OURS, None
+    return kind, why
 
 
 def _apart(conn: sqlite3.Connection, series_id: int, other: Show) -> bool:
