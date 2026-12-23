@@ -81,7 +81,7 @@ ITEM = {
 VIEWER = {
     "now": {
         "ok", "library_ref", "tracked", "follows", "setup", "outage", "mail", "mailed", "item",
-        "copy", "evicted", "airs", "comes", "at_home", "seasons", "plex",
+        "copy", "evicted", "airs", "comes", "comes_short", "at_home", "seasons", "plex",
     },
     # "making" only picks between "Making room" and "Waiting for space", as a viewer's cards say.
     "item": ITEM

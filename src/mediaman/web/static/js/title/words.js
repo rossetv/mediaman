@@ -79,8 +79,6 @@
     return Number(m[3]) + (short ? '\u00a0' + month.slice(0, 3) : ' ' + month) + year;
   }
 
-  // A film's day to come, on a poster, which has room for few words; the date never breaks.
-  function comesShort(now) { return (now.at_home ? 'Home ' : 'Cinema ') + day(now.airs, true).replace(/ /g, '\u00a0'); }
 
   function nameOf(d, number) {
     var all = (d.seasons || []).concat(d.more_seasons || []);
@@ -247,7 +245,7 @@
       return now.plex.request && W.takes(now) ? shown('get', AGAIN, 'i-download') : shown('none', '', null);
     }
     if (now.item) {
-      if (d.kind === 'movie' && now.airs && AWAITED[now.item.state]) return shown('way', now.comes, 'i-clock', { badge: comesShort(now) });
+      if (d.kind === 'movie' && now.airs && AWAITED[now.item.state]) return shown('way', now.comes, 'i-clock', { badge: now.comes_short });
       return onItsWay(now.item, now);
     }
     var lead = leading(now.seasons);

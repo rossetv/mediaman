@@ -152,7 +152,7 @@ def _title(conn: sqlite3.Connection, username: str, ref: str) -> _Title | str | 
 NOTHING: dict[str, Any] = {
     "ok": True, "library_ref": None, "tracked": False, "follows": False, "setup": "",
     "outage": None, "mail": None, "mailed": False, "item": None, "copy": None, "evicted": None,
-    "airs": None, "comes": None, "at_home": False, "seasons": [], "plex": None,
+    "airs": None, "comes": None, "comes_short": None, "at_home": False, "seasons": [], "plex": None,
 }  # fmt: skip
 
 
@@ -234,6 +234,7 @@ def build(
         "evicted": evicted,
         "airs": airs,
         "comes": date_words("movie", airs, at_home=at_home) if airs else None,
+        "comes_short": date_words("movie", airs, at_home=at_home, short=True) if airs else None,
         "at_home": at_home,
         "seasons": seasons,
         "plex": plex,

@@ -46,11 +46,12 @@ def _search_words(item: titles.Item) -> str:
     return "Not available yet" if item.get("sought") else "Looking for a copy"
 
 
-def date_words(kind: str, day: str | date | None, *, at_home: bool) -> str:
+def date_words(kind: str, day: str | date | None, *, at_home: bool, short: bool = False) -> str:
     """When a title comes out, the same wherever it is said: "At home from 14 Dec" of a film
     (*kind* "movie" or "film") where *day* is its home date, "In cinemas from 14 Dec" where only
-    its cinema date is known, "Out 14 Dec" of a show. The year only where the day is not in the
-    coming eleven months, as without it the date would read as another one."""
+    its cinema date is known, "Out 14 Dec" of a show. *short*, for the narrow poster of a card,
+    says "Home 14 Dec" and "Cinema 14 Dec". The year only where the day is not in the coming
+    eleven months, as without it the date would read as another one."""
     if day is None:
         return "Not out yet"
     on = date.fromisoformat(day) if isinstance(day, str) else day
@@ -62,10 +63,12 @@ def date_words(kind: str, day: str | date | None, *, at_home: bool) -> str:
         said += f"\xa0{year}"
     if kind not in ("movie", "film"):
         return f"Out {said}"
+    if short:
+        return f"{'Home' if at_home else 'Cinema'} {said}"
     return f"{'At home from' if at_home else 'In cinemas from'} {said}"
 
 
-def _said(row: titles.Row, outage: str, setup: str) -> Says | None:
+def _said(row: titles.Row, outage: str, setup: str, home: set[int]) -> Says | None:
     item, state = row.item, row.item["state"]
     if row.is_arrival and row.arrived_at and now_utc() - row.arrived_at <= titles.LISTED_WITHIN:
         return {"text": "Nearly there", "icon": "i-check", "arriving": True}
@@ -78,7 +81,8 @@ def _said(row: titles.Row, outage: str, setup: str) -> Says | None:
             text, icon = _WORDS["paused"]
         return {"text": text, "icon": icon, "arriving": False}
     if state == "coming":
-        text = item.get("comes") or date_words(item["kind"], None, at_home=False)
+        at_home = row.media is not None and row.media.tmdb_id in home
+        text = date_words(item["kind"], item.get("day"), at_home=at_home, short=True)
         return {"text": text, "icon": "i-clock", "arriving": False}
     if state in _SEARCHED:
         if item.get("copy") and not (item.get("looking") or item.get("told") == "another"):
@@ -106,7 +110,13 @@ def as_told(says: Says, *, admin: bool) -> str:
 
 def of_titles(conn: sqlite3.Connection) -> dict[str, Says]:
     """What is said of each title of the list of downloads, by "movie-<TMDB id>" or "tv-..."."""
+    # Imported where used: an app that starts with downloads off loads no engine code.
+    from mediaman.domain.engine.metadata.refresh import home_dated_films
+
     found = titles.standing(conn)
+    home = home_dated_films(conn)
     setup = setup_note(conn, "viewer") or ""
-    said = {row.item["key"]: _said(row, found.outage, setup) for row in found.rows if row.media}
+    said = {
+        row.item["key"]: _said(row, found.outage, setup, home) for row in found.rows if row.media
+    }
     return {key: words for key, words in said.items() if words is not None}

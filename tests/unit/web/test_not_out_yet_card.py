@@ -40,10 +40,10 @@ PAGE = Path(__file__).parent / "js" / "title_words_harness.js"
 
 @pytest.mark.parametrize(
     ("key", "home", "named"),
-    [(FILM, False, "In cinemas from "), (FILM, True, "At home from "), (SHOW, False, "Out ")],
+    [(FILM, False, "Cinema "), (FILM, True, "Home "), (SHOW, False, "Out ")],
     ids=["film", "film-at-home", "show"],
 )
-def test_the_card_of_a_title_not_out_yet_says_when_in_the_words_of_its_page(
+def test_the_card_of_a_title_not_out_yet_says_when_in_the_short_words_of_its_page(
     conn, fake, tmdb, pages, monkeypatch, key, home, named
 ):
     # Until setup is finished every page says that nothing is looked for yet.
@@ -68,8 +68,10 @@ def test_the_card_of_a_title_not_out_yet_says_when_in_the_words_of_its_page(
     says = catalog.download_view().says(key.kind, key.tmdb_id)
 
     stand = json.loads(ran.stdout)[0]
-    assert says is not None and says["text"] == stand["text"]
+    assert says is not None and says["text"] == stand.get("badge", stand["text"])
     assert says["text"].startswith(f"{named}{day.day}\xa0")
+    long = {"Cinema ": "In cinemas from ", "Home ": "At home from ", "Out ": "Out "}[named]
+    assert stand["text"] == says["text"].replace(named, long)
     search = catalog.tmdb_card(
         {"id": key.tmdb_id, "media_type": key.kind, "release_date": day.isoformat()}
         if key.kind == "movie"
@@ -79,7 +81,8 @@ def test_the_card_of_a_title_not_out_yet_says_when_in_the_words_of_its_page(
     )
     # The cached details of a title with a home date are what tell the search of it.
     assert search is not None
-    assert search["comes"] == says["text"].replace("At home from", "In cinemas from")
+    cinema = "In cinemas from " if key.kind == "movie" else "Out "
+    assert search["comes"] == says["text"].replace(named, cinema)
 
 
 @pytest.mark.parametrize(

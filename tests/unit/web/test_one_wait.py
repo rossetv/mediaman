@@ -126,9 +126,11 @@ def test_a_film_not_out_at_home_is_later_everywhere_until_its_day(
         None,
         day.isoformat(),
     )
-    assert says["text"].startswith(f"In cinemas from {day.day}\xa0")
+    # Short on the card, long where there is room, of one day.
+    assert says["text"].startswith(f"Cinema {day.day}\xa0")
     assert says["text"].endswith(str(day.year))
-    assert [row["comes"], own["comes"], now["comes"]] == [says["text"]] * 3
+    long = says["text"].replace("Cinema ", "In cinemas from ")
+    assert [row["comes"], own["comes"], now["comes"]] == [long] * 3
     # No mail says it was not found.
     assert request_updates.sought(fake, now_utc().date()) == []
 
