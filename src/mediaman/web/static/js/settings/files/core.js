@@ -309,6 +309,32 @@
     });
   }
 
+  /* Names the folder a library is saved with once more, in a save of its own: the server takes that
+     as the word that it is right as it is. What else is unsaved stays so. */
+  function chooseAgain(id) {
+    if (saving) return;
+    var was = libraryIn(F.saved.libraries, id);
+    var body = { profiles: [], libraries: [{ plex_library_id: was.plex_library_id, root_folder_id: was.root_folder_id }] };
+    saving = true;
+    underWay = MM.reauth.run(function () { return MM.api.post(API, body); }, { title: 'Confirm it’s you' }).then(function (answer) {
+      saving = false;
+      take(answer);
+      frame.renderAll('data');
+      nav();
+      changed();
+      var root = answer.roots.filter(function (r) { return r.id === was.root_folder_id; })[0];
+      if (answer.said && answer.said.length) window.UIFeedback.toast(answer.said.join(' '));
+      else if (root && root.away) window.UIFeedback.error(root.path + ' still isn’t connected');
+      else if (root) window.UIFeedback.success('mediaman uses ' + root.path + ' now.');
+      return false; // nothing of the draft was stored
+    }, function (err) {
+      saving = false;
+      changed();
+      window.UIFeedback.error(MM.api.messageOf(err, 'mediaman didn’t answer. Try again.'));
+      return false;
+    });
+  }
+
   function discard() {
     if (saving || !F.saved) return;
     F.draft = clone(F.saved);
@@ -331,6 +357,14 @@
     return draft;
   }
 
+  /* What the server holds now, under what is unsaved. */
+  function take(data) {
+    var next = picked(data);
+    F.draft = F.saved ? stillThere(rebase(F.saved, F.draft, next), next, data.roots) : clone(next);
+    F.saved = next;
+    F.data = data;
+  }
+
   /* Settles once the views have redrawn, or the read has failed; the one under way serves them all. */
   function load() {
     if (loading) return loading;
@@ -343,10 +377,7 @@
       MM.api.get('/api/engine/libraries').catch(function () { return { libraries: [], plex_available: false }; })
     ]).then(function (got) {
       loading = null;
-      var next = picked(got[0]);
-      F.draft = F.saved ? stillThere(rebase(F.saved, F.draft, next), next, got[0].roots) : clone(next);
-      F.saved = next;
-      F.data = got[0];
+      take(got[0]);
       F.plex = got[1];
       frame.renderAll('data');
       nav();
@@ -381,6 +412,7 @@
     discard: discard,
     reload: load,
     save: save,
+    chooseAgain: chooseAgain,
     pending: function () { return changedNames(changes(F.saved, F.draft)); },
     addProfile: addProfile,
     profile: function (id) { return profileIn(F.draft.profiles, id); },

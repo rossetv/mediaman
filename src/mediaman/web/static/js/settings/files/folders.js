@@ -258,11 +258,12 @@
       var row = e.target.closest('.yo-pick-row');
       if (!row) return;
       var at = F.libs.folder(F.library(id));
-      // Picking the folder in use once more, while it is away, is the word that it is right as it is.
-      if (at && at.root && at.root.away && +row.getAttribute('data-root') === at.root.id) {
+      var saved = F.saved.libraries.filter(function (l) { return String(l.plex_library_id) === id; })[0];
+      // The saved folder picked once more, while it is away, is the word that it is right as it is.
+      if (at && at.root && at.root.away && saved && saved.root_folder_id === at.root.id && +row.getAttribute('data-root') === at.root.id) {
         set(false);
         button.focus({ preventScroll: true });
-        connected(at.root.id, button);
+        F.chooseAgain(id);
         return;
       }
       choose(row.hasAttribute('data-root') ? { root: +row.getAttribute('data-root') } : { path: row.getAttribute('data-path') });
@@ -316,8 +317,7 @@
       else look(read.path);
     });
     input.addEventListener('input', function () { say(''); });
-    /* Has the server take the folder as it is now; *back* gets the focus once it has. */
-    function connected(rootId, back) {
+    function connected(rootId) {
       var path = F.libs.folder(F.library(id)).path;
       MM.api.post('/api/engine/roots/' + rootId + '/connected').then(function () {
         window.UIFeedback.success('mediaman uses ' + path + ' now.');
@@ -327,15 +327,15 @@
         drawn.state = null;
         drawn.ask = null;
         sync();
-        // Still warned: the button, drawn anew. Not: where the press was.
-        (warns ? ask.querySelector('[data-retry]') : back).focus({ preventScroll: true });
+        // Still warned: the button, drawn anew. Not: where the warning was.
+        (warns ? ask.querySelector('[data-retry]') : ask).focus({ preventScroll: true });
       });
     }
     ask.addEventListener('click', function (e) {
       var retry = e.target.closest('[data-retry]');
       if (!retry || !warns) return;
       retry.disabled = true;
-      connected(retry.getAttribute('data-retry'), ask);
+      connected(retry.getAttribute('data-retry'));
     });
 
     el.querySelector('[data-state]').addEventListener('click', function (e) {

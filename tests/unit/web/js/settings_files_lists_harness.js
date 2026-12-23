@@ -105,7 +105,7 @@ async function page(view, data, answers, realHome) {
     UIFeedback: {
       toast: (message, how) => {
         const node = doc.createElement('div');
-        toasts.push({ message, node, action: how.action });
+        toasts.push({ message, node, action: how && how.action });
         return node;
       },
       success: (message) => { toasts.push({ message }); },
@@ -191,38 +191,46 @@ const scenarios = {
   // A folder whose disk is away: said, checked again, and chosen again by pressing its row.
   async folderAway() {
     let away = true;
-    let refuses = true;
+    let answers = 0;
     const films = () => ({ ok: true, profiles: [], mappings: [], client: null, found: [],
-      libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 7, root_folder_id: 4 }],
+      libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 7, root_folder_id: 4, monitor_new: 'all' }],
       roots: [{ id: 4, kind: 'movie', path: '/media/films', exists: true, away, unmarked: false, deletable: 'yes',
         free_bytes: 9e10, total_bytes: 1e11, libraries: ['1'], titles: 0 }] });
     const p = await page('settings/files', {}, {
       'GET /api/engine/quality-files': films,
-      'POST /api/engine/roots/4/connected': () => {
-        if (refuses) return new APIError('cannot_use', 'no', 409, null, { message: 'Still not there.' });
-        away = false;
-        return { ok: true };
+      // Refused, then stored with the folder still away, then stored and back.
+      'POST /api/engine/quality-files': () => {
+        answers += 1;
+        if (answers === 1) return new APIError('cannot_use', 'no', 409, null, { message: 'Refused.' });
+        away = answers === 2;
+        return Object.assign(films(), { said: away ? ['Still away.'] : [] });
       },
     });
     const block = folderView(p);
     await p.go('settings/files/library-1');
     const state = () => p.top().querySelector('[data-state]').textContent;
     const row = () => p.press(p.top().querySelector('.yo-pick-row'));
-    const posts = () => p.calls.filter((c) => c[0] === 'POST').map((c) => c[1]);
+    const posts = () => p.calls.filter((c) => c[0] === 'POST');
+    const bar = () => p.doc.getElementById('setg-files-bar').classList.contains('on');
     const out = { said: state(), room: p.text('[data-space]')[0] };
     await p.press(p.top().querySelector('[data-again]'));
     out.checked = p.errors.splice(0);
     await row();
     out.refused = p.errors.splice(0);
-    refuses = false;
     await row();
-    out.posts = posts();
-    out.told = p.toasts.map((t) => t.message);
-    out.saveBar = p.doc.getElementById('setg-files-bar').classList.contains('on') || p.F.isDirty();
-    out.after = state();
+    out.still = { told: p.toasts.splice(0).map((t) => t.message), state: state() };
+    out.saveBar = bar();
+    // Something else changed and not saved.
+    p.F.library('1').monitor_new = 'future';
+    p.F.changed();
+    await row();
+    out.sent = posts().pop();
+    out.back = { told: p.toasts.splice(0).map((t) => t.message), state: state() };
+    out.kept = { monitor: p.F.library('1').monitor_new, dirty: p.F.isDirty(), bar: bar() };
     out.focused = p.doc.activeElement === block().el.querySelector('.stxf-pick');
+    const before = posts().length;
     await row();
-    out.postsAfter = posts().length - out.posts.length;
+    out.postsAfter = posts().length - before;
     return out;
   },
 
