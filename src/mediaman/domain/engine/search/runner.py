@@ -70,7 +70,7 @@ from mediaman.domain.engine.daemon_pool import DaemonPool
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.candidate import build_candidate
 from mediaman.domain.engine.decide.rank import best_set, rank
-from mediaman.domain.engine.decide.specs import evaluate, in_doubt, unsure
+from mediaman.domain.engine.decide.specs import chosen, doubt_of, evaluate, in_doubt, unsure
 from mediaman.domain.engine.decide.types import (
     Candidate,
     Episode,
@@ -82,7 +82,13 @@ from mediaman.domain.engine.decide.types import (
 )
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.engine.grab import allowance
-from mediaman.domain.engine.grab.grabber import Grabber, HeldBack, LibraryAway, WaitingFull
+from mediaman.domain.engine.grab.grabber import (
+    Grabber,
+    HeldBack,
+    LibraryAway,
+    WaitingFull,
+    found_gone,
+)
 from mediaman.domain.engine.indexers.search import (
     REFUSED,
     UNSENT,
@@ -154,6 +160,8 @@ _NOT_THIS_TITLE = frozenset(
 _NOT_AIRED = Refusal(
     RejectionKind.PROFILE, "an episode it holds has not aired yet", Reason.NOT_AIRED
 )
+#: How a search ends that looked and found nothing it would take.
+_NOTHING_TAKEN = ("none_found", "none_taken", search_state.UNNAMED_PACKS)
 #: The searches that keep to an even spread over the day.
 _SPREAD = frozenset({"backlog", "cutoff"})
 #: The grab origin of a search's reason; one replacing a file is stored as an upgrade.
@@ -364,7 +372,7 @@ class SearchRunner:
         no indexer left to ask. Else it was, and the indexers the limit kept out owe it a
         turn."""
         asked, missed = self._turns.get(job["id"], (frozenset[int](), frozenset[int]()))
-        nothing = ("none_found", "none_taken", search_state.UNNAMED_PACKS, "unavailable")
+        nothing = (*_NOTHING_TAKEN, search_state.CHOSEN_GONE, "unavailable")
         if outcome not in nothing:
             missed = frozenset()
         unit = Unit(job["kind"], job["title_id"], job["season_number"])
@@ -463,6 +471,10 @@ class SearchRunner:
             )  # fmt: skip
         finally:
             self._settle(found.rests)
+        if outcome in (*_NOTHING_TAKEN, "grab_failed") and _chosen_gone(
+            conn, unit, found, answered - found.limited
+        ):
+            return search_state.CHOSEN_GONE
         if left_out and outcome == "grabbed":
             self._start_now(self._queue_retry(unit, now, frozenset(), asked=asked, rest=True))
         return outcome
@@ -493,11 +505,13 @@ class SearchRunner:
         follows = follows and asked and job["reason"] == "retry"
         enough = allowance.kept_enough(conn, unit) if follows else frozenset()
         verdicts = self._judge(conn, hits, ctx, aired)
+        kept_for = _kept_for_chosen(verdicts, ctx)
         ranked = rank(
             (
                 v.candidate
                 for v in verdicts
                 if self._may_take(conn, v, ctx, aired, replacing)
+                and not (unsure(v.candidate, ctx) and kept_for & set(_slots(v.candidate, ctx)))
                 and not stopped & set(_slots(v.candidate, ctx))
                 and not _replaces(v.candidate, ctx, enough)
             ),
@@ -755,11 +769,13 @@ class SearchRunner:
         verdicts = self._judge(conn, hits, ctx, aired)
         stopped = _given_up_slots(conn, ctx)
         enough = allowance.kept_enough(conn, unit) if asked else frozenset()
+        kept_for = _kept_for_chosen(verdicts, ctx)
         ranked = rank(
             (
                 v.candidate
                 for v in verdicts
                 if self._may_take(conn, v, ctx, aired, replacing)
+                and not (unsure(v.candidate, ctx) and kept_for & set(_slots(v.candidate, ctx)))
                 and not stopped & set(_slots(v.candidate, ctx))
                 and not _replaces(v.candidate, ctx, enough)
             ),
@@ -1393,7 +1409,11 @@ class SearchRunner:
                     "release_title": v.candidate.name,
                     "size_bytes": v.candidate.size_bytes or None,
                     "published_at": v.candidate.published_at,
-                    "parsed": _parsed(v.candidate) | {"unsure": _key(v.candidate) in doubted},
+                    "parsed": _parsed(v.candidate)
+                    | {
+                        "unsure": _key(v.candidate) in doubted,
+                        "doubt": doubt_of(v.candidate, ctx),
+                    },
                     "rank": places.get(_key(v.candidate)),
                     "rejection": json.dumps(
                         [
@@ -1438,6 +1458,40 @@ def _key(c: Candidate) -> tuple[int, str]:
 
 def _hit_key(hit: SearchHit) -> tuple[int, str]:
     return hit.indexer_id, hit.item.guid
+
+
+def _kept_for_chosen(verdicts: Iterable[Verdict], ctx: TitleContext) -> frozenset[int]:
+    """What waits for room for a release a person chose: none that is in doubt comes before it."""
+    return frozenset(
+        slot
+        for v in verdicts
+        if chosen(v.candidate, ctx)
+        and v.rejections
+        and all(r.reason is Reason.NO_SPACE for r in v.rejections)
+        for slot in _slots(v.candidate, ctx)
+    )
+
+
+def _chosen_gone(
+    conn: sqlite3.Connection, unit: Unit, found: _Found, asked: frozenset[int]
+) -> bool:
+    """Whether a release a person chose for *unit* is offered no more, by what the indexers *asked*
+    answered: their choice then stands no longer."""
+    offered = {_hit_key(h) for h in found.hits}
+    gone = [
+        post
+        for one in state.chosen_releases(conn, unit.kind, unit.title_id)
+        if one["season"] == unit.season
+        and all(
+            found_gone(conn, unit.kind, guid)
+            or (indexer in asked and (indexer, guid) not in offered)
+            for indexer, guid in one["copies"]
+        )
+        for post in one["copies"]
+    ]
+    if gone:
+        state.forget_chosen(conn, unit.kind, unit.title_id, gone)
+    return bool(gone)
 
 
 def _none_taken(conn: sqlite3.Connection, ctx: TitleContext, verdicts: list[Verdict]) -> str:

@@ -106,6 +106,8 @@ class _Search:
     looking: bool = False
     outcome: str = ""
     due: datetime | None = None
+    #: A release found that waits for a person's word before room is made for it.
+    asks: KeptCopy | None = None
 
 
 @dataclass
@@ -328,6 +330,16 @@ class FakeEngine:
             any(s in there for s in grab.slots),
         )
 
+    def find_in_doubt(
+        self, key: TitleKey, name: str, why: str, season: int | None = None, *, size: int = 4000
+    ) -> str:
+        """A search found a release there is no room for that may be another title's; its ref."""
+        self.searched(key, season, outcome="unsure_no_space")
+        ref = f"wish-{next(self._ids)}"
+        search = self._titles[key].searches[season]
+        search.asks = KeptCopy(ref, name, 1, size, why, False, found=True)
+        return ref
+
     def block(self, key: TitleKey, release_name: str, reason: str = "") -> int:
         """A release refused for the title, as if a download of it had failed; its id."""
         return self._add_block(key, release_name, -1, release_name, "", reason)
@@ -472,7 +484,7 @@ class FakeEngine:
                         next_search_at=search.due if search else None,
                         gave_up=self._failures.get((key, unit), 0) >= FAILURE_CAP,
                         attention="" if kept is None else MAYBE_ANOTHER,
-                        kept=kept,
+                        kept=kept or (search.asks if search else None),
                     )
                 )
         return tuple(items)
@@ -493,6 +505,19 @@ class FakeEngine:
             grab, status=QueueStatus.IMPORTING, attention="", doubt=None,
             replace_existing=True, asked=True,
         )  # fmt: skip
+
+    def answer_found(self, ref: str, *, use: bool) -> None:
+        for key, tracked in self._titles.items():
+            for search in tracked.searches.values():
+                if search.asks is not None and search.asks.ref == ref:
+                    if use:
+                        search.outcome = "no_space"
+                    else:
+                        self.block(key, search.asks.file, "refused")
+                        search.outcome, search.looking = "", True
+                    search.asks = None
+                    return
+        raise UnknownDownload(f"no release waits as {ref}")
 
     def remove_kept(self, ref: str) -> bool:
         if self._kept.pop(ref, None) is None:

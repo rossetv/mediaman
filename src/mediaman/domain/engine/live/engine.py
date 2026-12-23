@@ -76,7 +76,7 @@ FOLDERS_KEPT_S = 300.0
 NO_FOLDERS_KEPT_S = 60.0
 #: The outcomes of a search that looked and took nothing. One that could not look is made
 #: again at the next press, as is one whose download is gone: cancelled, say.
-_LOOKED = ("none_found", "grab_failed", search_state.UNNAMED_PACKS)
+_LOOKED = ("none_found", "grab_failed", search_state.UNNAMED_PACKS, search_state.CHOSEN_GONE)
 
 _ACTIVE = tuple(sorted(GRAB_STATES - {"imported", "failed", "cancelled"}))
 _TITLES = {"movie": "engine_movies", "tv": "engine_series"}
@@ -481,6 +481,12 @@ class LiveEngine:
         if self._parts.watcher is not None:
             self._parts.watcher.use(ref)
 
+    def answer_found(self, ref: str, *, use: bool) -> None:
+        _require_on(self._parts.mode)
+        wish = wishes.answer(self._conn(), ref, self._clock(), use=use)
+        if not use:
+            self._parts.runner.press(wish.unit)
+
     def remove_kept(self, ref: str) -> bool:
         return actions.remove_kept(
             self._conn(),
@@ -708,6 +714,7 @@ class LiveEngine:
         titles = _titles(conn, {(u.kind, u.title_id) for u in missing})
         progresses = _progress(conn, list(missing))
         doubted = _in_doubt(conn)
+        found_only = _in_question(conn, now)
         records = planner.attempts(conn)
         another = _turned_down(conn, [u for u in missing if progresses[u].retrying])
         items = []
@@ -719,8 +726,8 @@ class LiveEngine:
             held.sort()
             progress = progresses[unit]
             slots = [None] if unit.kind == "movie" else [e for e, _ in held]
-            asked = (doubted.get((unit.kind, unit.title_id, slot)) for slot in slots)
-            kept = next(filter(None, asked), None)
+            asked = [(unit.kind, unit.title_id, slot) for slot in slots]
+            kept = next(filter(None, map(doubted.get, asked)), None)
             record = records.get(unit)
             gave_up_at = parse_iso_utc(record["gave_up_at"]) if record else None
             failed = record is not None and bool(record["failures"] or gave_up_at)
@@ -756,7 +763,7 @@ class LiveEngine:
                         out_at=dates.get(unit) if unit.kind == "movie" else None,
                     ),
                     gave_up=gave_up_at is not None,
-                    kept=kept,
+                    kept=kept or next(filter(None, map(found_only.get, asked)), None),
                 )
             )
         items.sort(key=lambda i: (i.title, i.key.tmdb_id, i.episodes[:1]))
@@ -780,6 +787,28 @@ def _in_doubt(
         kept = reads.kept_copy(conn, r)
         if kept is not None:
             found.setdefault((r["kind"], r["title_id"], episode), kept)
+    return found
+
+
+def _in_question(
+    conn: sqlite3.Connection, now: datetime
+) -> dict[tuple[str, int, EpisodeRef | None], api.KeptCopy]:
+    """The same with the first release found that waits for a person's word before room is made."""
+    found: dict[tuple[str, int, EpisodeRef | None], api.KeptCopy] = {}
+    for wish in wishes.in_question(conn, now):
+        kept = api.KeptCopy(wish.ref, wish.name, 1, wish.size, wish.doubt, False, found=True)
+        slots: list[EpisodeRef | None] = [None]
+        if wish.unit.kind == "tv":
+            slots = [
+                EpisodeRef(*r)
+                for r in conn.execute(
+                    "SELECT season_number, episode_number FROM engine_episodes"
+                    f" WHERE id IN ({_marks(wish.episode_ids)})",
+                    wish.episode_ids,
+                )
+            ]
+        for slot in slots:
+            found.setdefault((wish.unit.kind, wish.unit.title_id, slot), kept)
     return found
 
 
@@ -822,7 +851,7 @@ def _search_stands(conn: sqlite3.Connection, unit: Unit, now: datetime) -> bool:
         "SELECT 1 FROM engine_search_jobs WHERE kind = ? AND title_id = ?"
         " AND (season_number IS ? OR season_number IS NULL)"
         " AND reason = 'press' AND (finished_at IS NULL"
-        " OR (finished_at > ? AND outcome IN (?, ?, ?)))",
+        f" OR (finished_at > ? AND outcome IN ({_marks(_LOOKED)})))",
         (
             unit.kind,
             unit.title_id,

@@ -212,6 +212,8 @@
         }).then(function (yes) { if (yes && !state.busy[key]) use(item, host); });
         return;
       case 'remove':
+        // Nothing is deleted with a release that was only found.
+        if (item.kept && item.kept.found) { send(act, item, '/remove', { download: item.kept.download }, host); return; }
         var bytes = item.kept ? item.kept.bytes : item.size && item.size.total;
         window.UIFeedback.confirm({
           title: 'Remove this download?',

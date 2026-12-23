@@ -281,8 +281,8 @@ class QueueStatus(StrEnum):
 
 @dataclass(frozen=True)
 class KeptCopy:
-    """A finished download kept as it may be another title's, for a person to say whether it is
-    this one."""
+    """A finished download kept as it may be another title's, or such a release found, for a person
+    to say whether it is this one's."""
 
     ref: str
     #: The name of its video, or of the release where several would be used.
@@ -294,6 +294,9 @@ class KeptCopy:
     why: str
     #: Using it takes the place of a file the title has.
     replaces: bool
+    #: It is a release that was only found, and not downloaded for want of room: titles go to make
+    #: room for it once a person says that it is this one's.
+    found: bool = False
 
 
 @dataclass(frozen=True)
@@ -682,6 +685,13 @@ class Engine(Protocol):
         Raises ``TakesAFilesPlace`` when it would and they do not, ``Evicted``, ``AlreadyImporting``
         while another copy is being put there, and ``UnknownDownload`` when it is no longer kept, or
         nothing in it could be placed."""
+        ...
+
+    def answer_found(self, ref: str, *, use: bool) -> None:
+        """A person says whether the release found that ``QueueItem.kept`` asks of as *ref* is its
+        title's. With *use* that very release is taken as one they picked, and room made for it by
+        the usual rules; else it is refused, and the title searched for at once. Raises
+        ``UnknownDownload`` when it is no longer asked."""
         ...
 
     def remove_kept(self, ref: str) -> bool:

@@ -140,12 +140,12 @@ def _merge(group: list[Candidate]) -> Candidate:
 
 
 def _doubt(c: Candidate, ctx: TitleContext) -> tuple[int, bool]:
-    """How far the release may be another title's of the name, and whether only the indexer's id
-    says that it is not."""
+    """How far the release may be another title's of the name, less than any for one a person
+    chose, and whether only the indexer's id says that it is not."""
     # Imported here: specs leads back to this module.
-    from mediaman.domain.engine.decide.specs import unsure
+    from mediaman.domain.engine.decide.specs import chosen, unsure
 
-    return _DOUBT.get(c.whose.says, 0), unsure(c, ctx)
+    return -1 if chosen(c, ctx) else _DOUBT.get(c.whose.says, 0), unsure(c, ctx)
 
 
 def _key(

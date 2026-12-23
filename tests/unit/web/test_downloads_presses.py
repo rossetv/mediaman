@@ -25,6 +25,7 @@ from mediaman.domain.engine.api import (
     Release,
     TitleKey,
     TitleStatus,
+    UnknownDownload,
 )
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide import search_state
@@ -489,6 +490,33 @@ def test_a_copy_nothing_of_which_could_be_placed_can_only_be_removed(fake, admin
     ref = _in_doubt(fake, videos=0)
     assert _refused(_press(admin, "movie-501", "use", download=ref)) == (409, "changed")
     assert _press(admin, "movie-501", "remove", download=ref).status_code == 200
+
+
+def test_use_it_of_a_release_only_found_picks_it_and_remove_refuses_it(fake, admin):
+    fake.add_title(FILM)
+    ref = fake.find_in_doubt(FILM, "one", "its name could also mean another")
+    row = _row(_press(admin, "movie-501", "use", download=ref), "movie-501")
+    assert row["told"] == "no_space" and "kept" not in row
+    assert _refused(_press(admin, "movie-501", "use", download=ref)) == (409, "changed")
+
+    ref = fake.find_in_doubt(FILM, "two", "")
+    row = _row(_press(admin, "movie-501", "remove", download=ref), "movie-501")
+    assert row["looking"] and [b.release_name for b in fake.blocklist(FILM)] == ["two"]
+    assert _refused(_press(admin, "movie-501", "remove", download=ref)) == (409, "changed")
+
+
+@pytest.mark.parametrize("press", ["use", "remove"])
+def test_a_release_gone_as_its_admin_answers_is_said_to_be(fake, admin, monkeypatch, press):
+    fake.add_title(FILM)
+    ref = fake.find_in_doubt(FILM, "one", "")
+
+    def gone(ref, *, use):
+        raise UnknownDownload(ref)
+
+    monkeypatch.setattr(fake, "answer_found", gone)
+    reply = _press(admin, "movie-501", press, download=ref)
+    assert _refused(reply) == (409, "changed")
+    assert "mediaman goes on looking" in reply.text
 
 
 def test_clear_takes_away_the_row_of_a_finished_try_for_another_copy(fake, admin, conn):

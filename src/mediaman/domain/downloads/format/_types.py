@@ -65,6 +65,9 @@ class DownloadItem(TypedDict):
     # Of one searched for whose find waits for an admin to say whether it is the title's: which
     # it is, and why.
     asks: NotRequired[str]
+    # The same of a release found that room is made for only once an admin says that it is the
+    # title's.
+    offers: NotRequired[str]
     # What an admin can do about one that needs attention.
     stopped: NotRequired[str]
     # Of one that waits for room on its disk, or has room made for it: "waiting" or "making_room".

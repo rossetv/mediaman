@@ -53,6 +53,8 @@ DAILY_LIMIT = "daily_limit"
 NO_SPACE = "no_space"
 #: The same of one that may be another title's, which no title goes to make room for.
 UNSURE_NO_SPACE = "unsure_no_space"
+#: How a search ends that brought nothing and showed that the release a person chose is gone.
+CHOSEN_GONE = "chosen_gone"
 #: The ``engine_meta`` key of the turns the indexers owe, as [indexer id, unit, since when].
 _OWED_KEY = "owed_searches"
 #: What the ``engine_meta`` keys of the backlog's last ask by a name start with, one a unit.

@@ -113,6 +113,7 @@ _TOLD = {
         "unnamed_packs",
         "no_space",
         "unsure_no_space",
+        "chosen_gone",
         "daily_limit",
         "unavailable",
         "client_busy",
@@ -175,7 +176,8 @@ class Episode(TypedDict):
 
 
 class Kept(TypedDict):
-    """A finished download that may be another title's: an admin says whether it is this one."""
+    """A finished download, or a release found, that may be another title's: an admin says whether
+    it is this one's."""
 
     download: str
     file: str
@@ -187,6 +189,8 @@ class Kept(TypedDict):
     replaces: bool
     #: How many more of the title wait after this one.
     more: int
+    #: Only found, and not downloaded: titles may go to make room for it.
+    found: bool
 
 
 class Item(TypedDict):
@@ -273,6 +277,9 @@ class Row:
     arrived_at: datetime | None = None
     #: What plays, by rating key: a film's (as episode 0), or each ready episode of a show's.
     plays: tuple[tuple[int, str], ...] = ()
+    #: What anyone but an admin is told of, where that is another thing: a title is still looked for
+    #: while an admin has to say of a release found.
+    for_viewers: Item | None = None
 
     @property
     def is_arrival(self) -> bool:
@@ -559,8 +566,10 @@ def _doubted(kept: Sequence[Mapping[str, object]]) -> dict[TitleKey, list[QueueI
 
 
 def _asking(row: Row, waits: Sequence[QueueItem]) -> Row:
-    """*row* with the first of *waits* put to an admin, unless something else of it is stuck: that
-    comes first."""
+    """*row* with the first of *waits*, or else of the releases found for it, put to an admin, unless
+    something else of it is stuck: that comes first."""
+    if not waits:
+        waits = [q for q in row.searches if q.kept is not None and q.kept.found]
     if not waits or "stuck" in row.item:
         return row
     first = waits[0].kept
@@ -568,7 +577,7 @@ def _asking(row: Row, waits: Sequence[QueueItem]) -> Row:
     item = cast(Item, dict(row.item))
     item["group"], item["stuck"] = "needs", "doubt"
     if item["state"] not in _MOVES:
-        item["state"] = "needs_attention"
+        item["state"], item["percent"] = "needs_attention", None
     item["can"] = [*item["can"], *(["use"] if first.videos else []), "remove"]  # type: ignore[list-item]
     item["kept"] = {
         "download": first.ref,
@@ -578,8 +587,9 @@ def _asking(row: Row, waits: Sequence[QueueItem]) -> Row:
         "why": first.why,
         "replaces": first.replaces,
         "more": len(waits) - 1,
+        "found": first.found,
     }
-    return replace(row, item=item)
+    return replace(row, item=item, for_viewers=row.item if first.found else None)
 
 
 def _kept_row(card: Mapping[str, object]) -> Row:
@@ -1122,6 +1132,8 @@ def _tell(
         if others := [n for n in names if n != username]:
             told["who"] = others
         return told
+    if row.for_viewers is not None:
+        item = cast(Item, {**row.for_viewers, "title": item["title"]})
     seen: dict[str, object] = {k: item[k] for k in _ALWAYS}  # type: ignore[literal-required]
     seen.update({k: item[k] for k in _VIEWER_MAY if k in item})  # type: ignore[literal-required]
     seen.update(mine=mine, play=play)

@@ -41,6 +41,7 @@
     unnamed_packs: 'Only packs whose videos’ names don’t say their episodes were found.',
     no_space: NO_ROOM,
     unsure_no_space: 'A copy was found that may be another title’s, so nothing is removed to make room for it. It goes on once there is room.',
+    chosen_gone: 'The copy that was chosen isn’t offered any more. mediaman keeps looking by itself.',
     daily_limit: 'The indexers are at their daily limit. It goes on after midnight UTC.',
     unavailable: 'No indexer answered.',
     client_busy: 'The download program was busy. It tries again by itself.',
@@ -252,6 +253,7 @@
   function doubtOf(kept) {
     var text = kept.file + (kept.videos > 1 ? ', ' + kept.videos + ' videos' : '') + ': ' +
       (kept.why || 'it may be another title’s') + '.';
+    if (kept.found) return text + ' There’s no room for it: Use it may remove titles to make some.';
     if (!kept.videos) return text + ' mediaman can’t tell where it goes, so it can only be removed.';
     return text + (kept.replaces ? ' Using it replaces the copy you have.' : '');
   }
@@ -279,16 +281,18 @@
     return (item.can || []).some(function (c) { return c !== 'forget'; });
   }
 
-  function waiting(more) {
+  function waiting(kept) {
+    var more = kept.more;
     var next = more ? (more === 1 ? ' Another copy waits after this one.' : ' ' + more + ' more copies wait after this one.') : '';
-    return 'Remove deletes this download and nothing else.' + next;
+    return (kept.found ? 'It isn’t downloaded yet. Remove refuses this copy, and mediaman looks for another.'
+      : 'Remove deletes this download and nothing else.') + next;
   }
 
   function factsOf(item, outage) {
     var admin = isAdmins(item);
     if (isStuck(item)) {
       if (!D.holds(item)) return ['You don’t need to do anything.'];
-      if (item.stuck === 'doubt') return [waiting(item.kept.more)];
+      if (item.stuck === 'doubt') return [waiting(item.kept)];
       var next = item.stuck === 'paused' ? 'It stays where it stopped until someone resumes it.'
         : item.stuck === 'other' && item.can.indexOf('another') >= 0 ? 'This copy won’t be tried again. You can allow it on the title’s page.' : '';
       return [next, sizeOf(item)];

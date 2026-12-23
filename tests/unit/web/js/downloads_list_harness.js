@@ -488,6 +488,14 @@ const scenarios = {
     r.server.answer.items.find((i) => i.key === 'movie-502').can = ['stop', 'remove'];
     await r.open();
     out.unplaced = r.told('movie-502');
+
+    const f = page({ answer: asks({ found: true, more: 0 }) });
+    await f.open();
+    await f.act('movie-502', 'fold');
+    out.found = f.told('movie-502').why;
+    out.facts = f.row('movie-502').querySelector('.dlp-row__in').textContent;
+    await f.act('movie-502', 'remove');
+    out.refused = { posted: f.sent.posted, asked: f.sent.confirms.length };
     return out;
   },
 

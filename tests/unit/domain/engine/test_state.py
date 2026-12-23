@@ -334,6 +334,9 @@ _WRITES = {
     "begin_import_step": lambda c: state.begin_import_step(c, 1, "/dl/a", NOW),
     "advance_import_step": lambda c: state.advance_import_step(c, 1, "transferring", NOW),
     "add_blocklist": lambda c: state.add_blocklist(c, "tv", 1, "r", NOW),
+    "choose_release": lambda c: state.choose_release(c, 1, 0, outcome="no_space"),
+    "refuse_release": lambda c: state.refuse_release(c, 1, 0, NOW, reason="x"),
+    "forget_chosen": lambda c: state.forget_chosen(c, "tv", 1, [(1, "g")]),
     "remove_blocklist": lambda c: state.remove_blocklist(c, "tv", 1),
     "unblock_reason": lambda c: state.unblock_reason(c, "tv", 1, "r"),
     "record_failure": lambda c: state.record_failure(c, "tv", 1, NOW),
@@ -351,6 +354,7 @@ def test_every_write_of_the_state_store_is_guarded():
     readers |= {
         "kept_in_doubt",
         "in_doubt_by_slot",
+        "chosen_releases",
         "grab_slots",
         "another_copy_of",
         "imported_since",

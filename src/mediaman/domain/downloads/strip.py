@@ -92,6 +92,9 @@ class StripItem:
     attention_hint: str = ""
     #: What it needs is an admin's word on whether a copy is of this title.
     asks: bool = False
+    #: A release found that waits for an admin's word before room is made for it, and why; for
+    #: anyone else the title is only still looked for.
+    offers: str = ""
     #: Of one that waits for room on its disk, or has room made for it: which; else "".
     space: str = ""
     #: Of one that is done: when, in epoch seconds, and how many bytes its file holds; None
@@ -197,6 +200,7 @@ def _current(item: Mapping[str, object]) -> StripItem:
         tmdb_id=tmdb_id,
         attention=_text(item.get("asks")) or _text(item.get("attention")),
         asks=bool(item.get("asks")),
+        offers=_text(item.get("offers")),
         attention_hint=_text(item.get("attention_hint")),
         seasons=_seasons_of(item),
         bytes_total=_bytes_of(item.get("size_total")) if state == "downloading" else None,
@@ -308,6 +312,8 @@ def _tmdb_ref(item: StripItem) -> str | None:
 
 
 def _shown(item: StripItem, *, admin: bool) -> dict[str, Any]:
+    if admin and item.offers:
+        item = replace(item, state="needs_attention", line="", attention=item.offers)
     told = (item.state == "needs_attention" or bool(item.space)) and admin
     return {
         "key": item.key,

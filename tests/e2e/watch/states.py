@@ -72,7 +72,7 @@ TASTE = ("taste", "taste_updating", "taste_held", "taste_moved", "taste_old")
 FRESH = ("fresh", "fresh_closed", "fresh_spent")
 #: The setup code the stand-in prints at the start of a fresh state.
 SETUP_CODE = "K7QM3XB9"
-DOWNLOAD_STEPS = ("queued", "downloading", "ready")
+DOWNLOAD_STEPS = ("queued", "downloading", "ready", "in_doubt", "found_in_doubt")
 # Seconds after the state is applied that each making-room step lands, when played by itself.
 MAKING_ROOM_EVERY = 2.0
 # Episodes in every season.
@@ -2184,7 +2184,8 @@ def download(
 
     queued: Download again was pressed (its History line is written) and the engine queued
     it. downloading: *percent* of it is fetched. ready: it is imported, in the library again
-    and out of the queue. An evicted title is matched to its eviction; any other is a new one.
+    and out of the queue. in_doubt: a film's copy came that may be another film's, and is kept for
+    amy to say. found_in_doubt: such a copy was found, and there is no room for it. An evicted title is matched to its eviction; any other is a new one.
     """
     from mediaman.web.repository.library_api import record_redownload
 
@@ -2233,6 +2234,28 @@ def download(
         return
     if stage == "downloading":
         _download(world.engine, title, size, max(percent, 1) / 100)
+        return
+    if stage == "found_in_doubt":
+        from mediaman.domain.downloads import requested
+
+        name = f"{title.replace(' ', '.')}.2160p.WEB-DL.H.265-GRP"
+        film, _ = _track(world.engine, title)
+        world.engine.set_wanted(film, True, None)
+        world.engine.find_in_doubt(
+            film, name, f"its name could also mean {title} (1998)", size=20 * GB
+        )
+        requested.record(conn, "bob", "movie", tmdb, world.now())
+        return
+    if stage == "in_doubt":
+        from mediaman.domain.downloads import requested
+
+        # Bob asked for it, and the copy that came says another film's year.
+        ref = _download(world.engine, title, size, 1.0)
+        file = f"{title.replace(' ', '.')}.1998.2160p.WEB-DL.H.265-GRP.mkv"
+        world.engine.fail_in_doubt(
+            ref, file, f"its name says {title} (1998), and nothing else tells"
+        )
+        requested.record(conn, "bob", "movie", tmdb, world.now())
         return
     _land(world.engine, title, size)
     # The number the Plex stub serves a returned title under.

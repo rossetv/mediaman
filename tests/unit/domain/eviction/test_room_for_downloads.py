@@ -17,7 +17,7 @@ import pytest
 
 from mediaman.domain.downloads.queue.from_engine import engine_queue
 from mediaman.domain.engine import current, state
-from mediaman.domain.engine.api import TitleKey, Way
+from mediaman.domain.engine.api import TitleKey, UnknownDownload, Way
 from mediaman.domain.engine.clients.base import ClientCategory, DownloadJob, JobStatus
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide import search_state, specs
@@ -1253,18 +1253,19 @@ def test_a_downloads_disk_that_hangs_costs_the_others_nothing_and_keeps_one_thre
 
 
 class _Indexer:
-    """Offers one release of a film, of so many units."""
+    """Offers releases of a film, each of so many units."""
 
-    def __init__(self, units: int) -> None:
-        self.units = units
+    def __init__(self, offers: dict[str, int]) -> None:
+        self.offers = offers
 
     def search(self, kind, **_):
         return [
             NewznabItem(
-                title=OFFERED, guid="g", link="https://dl.example.invalid/get",
-                size=self.units * UNIT, pubdate=NOW - timedelta(hours=3), indexer_id=1,
+                title=name, guid=name, link="https://dl.example.invalid/get",
+                size=units * UNIT, pubdate=NOW - timedelta(hours=3), indexer_id=1,
                 categories=(), grabs=None, tvdbid=None, imdbid=None, tmdbid=None, tvmazeid=None,
             )
+            for name, units in self.offers.items()
         ]  # fmt: skip
 
 
@@ -1275,6 +1276,7 @@ class _Grabber:
         self.world = world
 
     def grab(self, verdict, ctx, **_):
+        self.sent = verdict.candidate.name
         self.world.sent("wanted", ctx.unit.title_id, verdict.candidate.size_bytes)
         return "wanted"
 
@@ -1284,7 +1286,8 @@ OFFERED = "Glass.Harbour.2020.1080p.BluRay.x264-GRP"
 
 @pytest.fixture
 def search(world, monkeypatch):
-    """Ask for a film of so many units, the only one the indexer has; how the search ends."""
+    """Ask for a film of so many units, the only one the indexer has, or for one of several by name;
+    how the search ends, with the name of what was sent."""
     monkeypatch.setattr(space, "MIN_FREE_AFTER_BYTES", 0)
     monkeypatch.setattr(specs, "MIN_FREE_AFTER_BYTES", 0)
     monkeypatch.setattr(allowance, "MIN_FREE_AFTER_BYTES", 0)
@@ -1307,13 +1310,15 @@ def search(world, monkeypatch):
     conn.commit()
     runners = []
 
-    def ask(units: int) -> str | None:
-        slot = IndexerSlot(id=1, name="one", client=_Indexer(units))
+    def ask(offers: int | dict[str, int]) -> str | None:
+        one = not isinstance(offers, dict)
+        slot = IndexerSlot(id=1, name="one", client=_Indexer({OFFERED: offers} if one else offers))
         status = IndexerStatusService(InMemoryStatusStore(), clock=lambda: NOW)
         runner = SearchRunner([slot], status, _Grabber(world), clock=lambda: NOW)
         runner.start()
         runners.append(runner)
-        return runner.run_job(search_state.enqueue(conn, Unit("movie", film), "press", ISO))
+        ended = runner.run_job(search_state.enqueue(conn, Unit("movie", film), "press", ISO))
+        return runner._grabber.sent if ended == "grabbed" and not one else ended
 
     yield ask
     for runner in runners:
@@ -1470,6 +1475,98 @@ def test_no_title_goes_for_a_release_that_may_be_another_films(world, search, un
     assert search(units) == "grabbed"
 
 
+def _live(world) -> LiveEngine:
+    parts = RuntimeParts(
+        mode="on", connect=lambda: world.conn, runner=None, grabber=None, watcher=None,
+        workers=None, client_for=lambda: None, mapper=PathMapper([]), slots={},
+    )  # fmt: skip
+    return LiveEngine(parts, clock=lambda: NOW)
+
+
+def _asks(world):
+    """What a person is asked of the film searched for."""
+    (kept,) = [q.kept for q in _live(world).queue()
+               if q.title == "Glass Harbour" and q.key.tmdb_id == 77]  # fmt: skip
+    return kept
+
+
+LARGE = KEEP + 9
+
+
+@pytest.fixture
+def in_doubt(world, search):
+    """A film found that may be another of its name, larger than all the room there is, and how
+    to search again."""
+    for _ in range(12):
+        world.title()
+    store.add_movie(world.conn, tmdb_id=78, title="Glass Harbour", year=2021, now=ISO)
+    world.conn.commit()
+    world.set_free(KEEP + 5)
+    assert search(LARGE) == "unsure_no_space"
+    return search
+
+
+# As much in doubt, and better.
+BETTER = "Glass.Harbour.2020.PROPER.1080p.BluRay.x264-OTHER"
+
+
+def test_room_is_made_for_a_release_in_doubt_once_a_person_says_that_very_one_is_the_films(
+    world, in_doubt
+):
+    asked = _asks(world)
+    assert (asked.file, asked.found, asked.replaces) == (OFFERED, True, False)
+    assert "Glass Harbour (2021)" in asked.why
+
+    wishes.answer(world.conn, asked.ref, NOW, use=True)
+
+    assert _asks(world) is None
+    with pytest.raises(UnknownDownload):
+        wishes.answer(world.conn, asked.ref, NOW, use=True)
+    # Every search here is by a new process. Meanwhile none that is as much in doubt is taken.
+    assert in_doubt({OFFERED: LARGE, BETTER: 4}) == "no_space"
+    # The room it lacks, with what is kept free.
+    assert world.evicts() == 4 + KEEP
+    assert _asked_again(world) == 1
+    assert in_doubt({OFFERED: LARGE, BETTER: 4}) == OFFERED
+
+
+def test_a_copy_surely_the_films_that_fits_is_taken_while_the_chosen_one_waits(world, in_doubt):
+    wishes.answer(world.conn, _asks(world).ref, NOW, use=True)
+    world.conn.execute("DELETE FROM engine_movies WHERE tmdb_id = 78")
+    world.conn.commit()
+    assert in_doubt({OFFERED: LARGE, BETTER: 4}) == BETTER
+
+
+def test_a_release_an_admin_refuses_is_asked_about_no_more_and_the_next_one_is(world, in_doubt):
+    asked = _asks(world)
+
+    wishes.answer(world.conn, asked.ref, NOW, use=False)
+
+    assert _asks(world) is None and world.evicts() == 0
+    with pytest.raises(UnknownDownload):
+        wishes.answer(world.conn, asked.ref, NOW, use=False)
+    assert in_doubt({OFFERED: LARGE}) == "none_taken"
+    assert in_doubt({OFFERED: LARGE, BETTER: LARGE}) == "unsure_no_space"
+    assert _asks(world).file == BETTER
+
+
+def test_a_chosen_release_that_is_gone_is_told_of_once_and_no_other_counts_as_chosen(
+    world, in_doubt
+):
+    wishes.answer(world.conn, _asks(world).ref, NOW, use=True)
+    assert in_doubt({}) == "chosen_gone"
+    assert in_doubt({}) == "none_found"
+    assert in_doubt({BETTER: LARGE}) == "unsure_no_space"
+    assert world.evicts() == 0
+
+
+def test_with_eviction_off_nobody_is_asked_as_nothing_would_go(world, in_doubt, monkeypatch):
+    monkeypatch.setattr(
+        wishes, "read_eviction_config", lambda conn: EvictionConfig("off", KEEP, 8, True, False)
+    )
+    assert _asks(world) is None
+
+
 @pytest.mark.parametrize(
     "why", ["no longer wanted", "came meanwhile", "nowhere to download it to", "found days ago"]
 )
@@ -1544,6 +1641,41 @@ def test_no_title_goes_for_what_only_takes_the_place_of_files(
     state.record_candidates(conn, job, [pack], (NOW + timedelta(days=1)).isoformat())
 
     assert wishes.waiting(conn, NOW) == [] and world.evicts() == 0
+
+
+@pytest.mark.parametrize("with_a_file", [False, True])
+def test_a_pack_in_doubt_is_asked_about_only_where_it_takes_no_files_place(
+    world, search, with_a_file
+):
+    conn = world.conn
+    show = store.add_series(conn, tmdb_id=900, title="Show", now=ISO)
+    conn.execute(
+        "UPDATE engine_series SET root_folder_id = ?, path = 'Show'", (world.root[world.library],)
+    )
+    conn.commit()
+    store.refresh_episodes(
+        conn,
+        show,
+        [{"tmdb_episode_id": n, "season_number": 1, "episode_number": n, "air_date_utc": ISO}
+         for n in (1, 2)],
+        ISO,
+    )  # fmt: skip
+    episodes = [e["id"] for e in store.list_episodes(conn, show)]
+    if with_a_file:
+        store.record_episode_file(conn, (episodes[0],), "1.mkv", ISO, size_bytes=UNIT)
+    job = search_state.enqueue(conn, Unit("tv", show, 1), "backlog", ISO)
+    conn.execute(
+        "UPDATE engine_search_jobs SET started_at = ?, finished_at = ?,"
+        " outcome = 'unsure_no_space'",
+        (ISO, ISO),
+    )
+    conn.commit()
+    pack = {"guid": "g", "release_title": "Show.S01", "size_bytes": 8 * UNIT, "rank": 0}
+    pack["parsed"] = {"episode_ids": episodes, "unsure": True}
+    state.record_candidates(conn, job, [pack], (NOW + timedelta(days=1)).isoformat())
+
+    (kept,) = [q.kept for q in _live(world).queue() if q.title == "Show"]
+    assert (kept is None) if with_a_file else (kept.file, kept.found) == ("Show.S01", True)
 
 
 def _better(world, ref: str, units: int, *, got: int = 0) -> None:

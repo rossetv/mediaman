@@ -178,7 +178,7 @@ def test_a_copy_that_may_be_another_titles_is_the_titles_one_row_and_asks_an_adm
     )  # fmt: skip
     assert item["kept"] == {
         "download": ref, "file": "Ember.Coast.mkv", "videos": 1, "bytes": 4000,
-        "why": "its name says Ember Coast (1998)", "replaces": False, "more": 0,
+        "why": "its name says Ember Coast (1998)", "replaces": False, "more": 0, "found": False,
     }  # fmt: skip
     assert item["can"][-2:] == ["use", "remove"] and item["href"]
 
@@ -186,6 +186,27 @@ def test_a_copy_that_may_be_another_titles_is_the_titles_one_row_and_asks_an_adm
     seen = _one(conn, "mia", admin=False)
     assert (seen["group"], seen["stuck"], seen["can"]) == ("way", "doubt", ["forget"])
     assert "kept" not in seen
+
+
+def test_a_release_found_in_doubt_asks_an_admin_and_a_viewer_reads_that_it_is_looked_for(
+    conn, people, fake
+):
+    fake.add_title(FILM)
+    ref = fake.find_in_doubt(FILM, "Ember.Coast.1080p", "its name could also mean another")
+
+    item = _one(conn)
+    assert (item["group"], item["state"], item["stuck"]) == ("needs", "needs_attention", "doubt")
+    assert (item["kept"]["download"], item["kept"]["found"]) == (ref, True)
+    assert item["can"][-2:] == ["use", "remove"]
+
+    _ask(conn, "mia", FILM)
+    seen = _one(conn, "mia", admin=False)
+    assert (seen["group"], seen["state"], seen["told"]) == (
+        "looking",
+        "searching",
+        "unsure_no_space",
+    )
+    assert seen["can"] == ["forget"] and not {"stuck", "kept"} & seen.keys()
 
 
 def test_what_else_of_the_title_moves_or_is_stuck_keeps_its_say(conn, people, fake):

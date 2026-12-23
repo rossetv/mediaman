@@ -840,6 +840,9 @@ def use_row(row: Row, download: str, *, replaces: bool) -> None:
     kept = _kept_shown(row, "use", download)
     if kept["replaces"] and not replaces:
         raise JobError("changed", _HAS_A_COPY)
+    if kept["found"]:
+        _answer_found(download, use=True)
+        return
     try:
         _engine().use_kept(download, replace=replaces)
     except TakesAFilesPlace as exc:
@@ -856,14 +859,29 @@ def use_row(row: Row, download: str, *, replaces: bool) -> None:
         forget_built()
 
 
+def _answer_found(download: str, *, use: bool) -> None:
+    try:
+        _engine().answer_found(download, use=use)
+    except UnknownDownload as exc:
+        gone = "That copy isn’t there to take any more. mediaman goes on looking."
+        raise JobError("changed", gone) from exc
+    except EngineError as exc:
+        raise _engine_error(exc) from exc
+    finally:
+        forget_built()
+
+
 def remove_row(row: Row, download: str = "") -> None:
     """Remove the download kept for a video nobody could place, with its folder: of a title's row
-    the one it asks of, which has to be *download*."""
+    the one it asks of, which has to be *download*. A release only found is refused."""
     if row.media is None:
         _check_offered(row, "remove")
         refs = [kept.ref for kept in row.downloads]
+    elif _kept_shown(row, "remove", download)["found"]:
+        _answer_found(download, use=False)
+        return
     else:
-        refs = [_kept_shown(row, "remove", download)["download"]]
+        refs = [download]
     try:
         gone = [remove_kept(ref) for ref in refs]
     finally:

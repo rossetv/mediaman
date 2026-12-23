@@ -159,9 +159,27 @@ def by_id_alone(candidate: Candidate, ctx: TitleContext) -> bool:
     )
 
 
+def chosen(candidate: Candidate, ctx: TitleContext) -> bool:
+    """Whether a person said that this very release is the title's."""
+    if not ctx.chosen:
+        return False
+    return any((c.indexer_id, c.guid) in ctx.chosen for c in (candidate, *candidate.fallbacks))
+
+
 def unsure(candidate: Candidate, ctx: TitleContext) -> bool:
-    """Whether the release's name leaves open that it is another title's."""
-    return bool(candidate.whose.among) or by_id_alone(candidate, ctx)
+    """Whether the release's name leaves open that it is another title's, and no person said that it
+    is not."""
+    return bool(doubt_of(candidate, ctx)) and not chosen(candidate, ctx)
+
+
+def doubt_of(candidate: Candidate, ctx: TitleContext) -> str:
+    """Why the release's name leaves open that it is another title's, as the end of a sentence; empty
+    where it does not."""
+    if among := candidate.whose.among:
+        labels = list(dict.fromkeys(show.label for show in among))
+        told = labels[:2] + (["another of the name"] if len(labels) > 2 else [])
+        return f"its name could also mean {' or '.join(told)}"
+    return "only its indexer says that it is this title" if by_id_alone(candidate, ctx) else ""
 
 
 def _is_an_episode(candidate: Candidate, ctx: TitleContext) -> bool:

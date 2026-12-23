@@ -942,6 +942,107 @@ def unblock_reason(conn: sqlite3.Connection, kind: str, title_id: int, reason: s
         )
 
 
+# === Releases a person chose before they were downloaded ===
+
+#: What the ``engine_meta`` keys of a title's choices start with. One stands until its release goes
+#: to the download client, is refused or is offered no more, so it outlives a restart and the
+#: searches made meanwhile.
+_CHOSEN = "chosen:"
+
+
+def chosen_releases(conn: sqlite3.Connection, kind: str, title_id: int) -> list[dict[str, Any]]:
+    """The releases a person said are the title's, each as its ``season`` (of the search that found
+    it) and ``copies``, the (indexer id, guid) of each post of it."""
+    row = _one(conn, "SELECT value FROM engine_meta WHERE key = ?", f"{_CHOSEN}{kind}:{title_id}")
+    return [
+        {"season": one["season"], "copies": [(i, g) for i, g in one["copies"]]}
+        for one in json.loads(row["value"] if row else "[]")
+    ]
+
+
+def choose_release(conn: sqlite3.Connection, job_id: int, rank: int, *, outcome: str) -> None:
+    """A person said that what the search *job_id* found at *rank* is its title's: it is in doubt no
+    longer, and the search ended as *outcome*."""
+    with own_transaction(conn):
+        job = _one(conn, "SELECT * FROM engine_search_jobs WHERE id = ?", job_id)
+        copies = _copies(conn, job_id, rank)
+        if job is None or not copies:
+            return
+        posts = [(c["indexer_id"], c["guid"]) for c in copies]
+        others = _without(chosen_releases(conn, job["kind"], job["title_id"]), posts)
+        _set_chosen(
+            conn, job["kind"], job["title_id"],
+            [*others, {"season": job["season_number"], "copies": posts}],
+        )  # fmt: skip
+        conn.execute(
+            "UPDATE engine_release_candidates SET parsed = json_set(parsed, '$.unsure', json('false'))"
+            " WHERE search_job_id = ? AND rank = ?",
+            (job_id, rank),
+        )
+        conn.execute("UPDATE engine_search_jobs SET outcome = ? WHERE id = ?", (outcome, job_id))
+
+
+def refuse_release(
+    conn: sqlite3.Connection, job_id: int, rank: int, now: str, *, reason: str
+) -> None:
+    """Blocklist what the search *job_id* found at *rank* for its title, and find it no more."""
+    with own_transaction(conn):
+        conn.execute(
+            "INSERT INTO engine_blocklist (kind, title_id, release_title, guid, indexer_id,"
+            " published_at, size_bytes, reason, created_at)"
+            " SELECT j.kind, j.title_id, c.release_title, c.guid, c.indexer_id, c.published_at,"
+            "  c.size_bytes, ?, ? FROM engine_release_candidates c"
+            " JOIN engine_search_jobs j ON j.id = c.search_job_id"
+            " WHERE c.search_job_id = ? AND c.rank = ?",
+            (reason, now, job_id, rank),
+        )
+        conn.execute(
+            "UPDATE engine_release_candidates SET rank = NULL WHERE search_job_id = ? AND rank = ?",
+            (job_id, rank),
+        )
+
+
+def forget_chosen(
+    conn: sqlite3.Connection,
+    kind: str,
+    title_id: int,
+    posts: Iterable[tuple[int | None, str]],
+) -> None:
+    """The choices any of *posts* is a copy of stand no longer."""
+    with own_transaction(conn):
+        chosen = chosen_releases(conn, kind, title_id)
+        left = _without(chosen, posts)
+        if len(left) != len(chosen):
+            _set_chosen(conn, kind, title_id, left)
+
+
+def _copies(conn: sqlite3.Connection, job_id: int, rank: int) -> list[sqlite3.Row]:
+    return conn.execute(
+        "SELECT indexer_id, guid FROM engine_release_candidates WHERE search_job_id = ? AND rank = ?",
+        (job_id, rank),
+    ).fetchall()
+
+
+def _without(
+    chosen: Iterable[dict[str, Any]], posts: Iterable[tuple[int | None, str]]
+) -> list[dict[str, Any]]:
+    gone = set(posts)
+    return [one for one in chosen if gone.isdisjoint(one["copies"])]
+
+
+def _set_chosen(
+    conn: sqlite3.Connection, kind: str, title_id: int, chosen: list[dict[str, Any]]
+) -> None:
+    key = f"{_CHOSEN}{kind}:{title_id}"
+    if chosen:
+        conn.execute(
+            "INSERT OR REPLACE INTO engine_meta (key, value) VALUES (?, ?)",
+            (key, json.dumps(chosen)),
+        )
+    else:
+        conn.execute("DELETE FROM engine_meta WHERE key = ?", (key,))
+
+
 # === Search failures ===
 
 

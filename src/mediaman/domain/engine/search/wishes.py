@@ -14,7 +14,8 @@ import sqlite3
 from datetime import datetime, timedelta
 from typing import NamedTuple
 
-from mediaman.domain.engine.api import DiskUse, Kind, Landing, TitleKey
+from mediaman.domain.engine import state
+from mediaman.domain.engine.api import DiskUse, Kind, Landing, TitleKey, UnknownDownload
 from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab import allowance
@@ -26,14 +27,17 @@ from mediaman.domain.engine.library.wanted import (
 )
 from mediaman.domain.engine.search.context import aired_ids
 from mediaman.domain.engine.search.space import Rooms, has_room, needed
+from mediaman.domain.eviction.config import read_eviction_config
 
 #: How long what such a search found is kept, and room is made for it: past the start of the next
 #: day, when the daily eviction limit begins again.
 KEPT = timedelta(days=1)
+#: The blocklist's reason for one a person said is not the title's.
+REFUSED = "an admin said it isn’t this title"
 
 # The last search of each unit, of those that ended for want of room.
 _WAITING = (
-    "SELECT j.*, c.rank, MAX(c.size_bytes) AS size, c.parsed FROM engine_search_jobs j"
+    "SELECT j.*, c.rank, MAX(c.size_bytes) AS size, c.parsed, c.release_title FROM engine_search_jobs j"
     " JOIN engine_release_candidates c ON c.search_job_id = j.id"
     # Nothing goes for a better copy nobody asked for.
     " WHERE j.outcome IN (?, ?) AND j.reason != 'cutoff' AND c.rank IS NOT NULL AND c.expires_at > ?"
@@ -61,6 +65,13 @@ class Wish(NamedTuple):
     folder: str
     #: It may be another title's, so no title goes for it: it waits for room to spare.
     unsure: bool = False
+    #: The search that found it, and its place among what that kept.
+    job: int = 0
+    rank: int = 0
+    name: str = ""
+    #: Why it may be another title's, as the end of a sentence; may be empty.
+    doubt: str = ""
+    episode_ids: tuple[int, ...] = ()
 
 
 def waiting(conn: sqlite3.Connection, now: datetime) -> list[Wish]:
@@ -73,6 +84,7 @@ def waiting(conn: sqlite3.Connection, now: datetime) -> list[Wish]:
         if title is None or not row["size"]:
             continue
         kind: Kind = row["kind"]
+        parsed = json.loads(row["parsed"] or "{}")
         found.append(
             Wish(
                 Unit(kind, row["title_id"], row["season_number"]),
@@ -85,7 +97,12 @@ def waiting(conn: sqlite3.Connection, now: datetime) -> list[Wish]:
                 title["root"],
                 title["library"],
                 posixpath.join(title["root"], title["path"] or ""),
-                bool(json.loads(row["parsed"] or "{}").get("unsure")),
+                bool(parsed.get("unsure")),
+                row["id"],
+                row["rank"],
+                row["release_title"],
+                parsed.get("doubt") or "",
+                tuple(parsed.get("episode_ids") or ()),
             )
         )
     return found
@@ -118,6 +135,41 @@ def _missing(conn: sqlite3.Connection, row: sqlite3.Row, now: datetime) -> sqlit
         (*out, *held),
     ).fetchone()
     return show
+
+
+def in_question(conn: sqlite3.Connection, now: datetime) -> list[Wish]:
+    """Of those that wait, the ones only a person's word that they are the title's makes room for. Not
+    one that holds an episode with a file: a word on it would not have it take that file's place."""
+    if read_eviction_config(conn).mode != "on":
+        return []  # nothing goes for any of them
+    return [
+        wish
+        for wish in waiting(conn, now)
+        if wish.unsure and not _has_a_file(conn, wish.episode_ids)
+    ]
+
+
+def _has_a_file(conn: sqlite3.Connection, episode_ids: tuple[int, ...]) -> bool:
+    marks = ", ".join("?" for _ in episode_ids)
+    row = conn.execute(
+        f"SELECT 1 FROM engine_episodes WHERE file_id IS NOT NULL AND id IN ({marks}) LIMIT 1",
+        episode_ids,
+    ).fetchone()
+    return row is not None
+
+
+def answer(conn: sqlite3.Connection, ref: str, now: datetime, *, use: bool) -> Wish:
+    """A person says whether the release that waits as *ref* is its title's. With *use* room is made
+    for it as for any, and else it is blocklisted. Raises ``UnknownDownload`` where that is no
+    longer the question."""
+    wish = next((w for w in in_question(conn, now) if w.ref == ref), None)
+    if wish is None:
+        raise UnknownDownload(f"no release waits as {ref}")
+    if use:
+        state.choose_release(conn, wish.job, wish.rank, outcome=search_state.NO_SPACE)
+    else:
+        state.refuse_release(conn, wish.job, wish.rank, now.isoformat(), reason=REFUSED)
+    return wish
 
 
 def claims(
