@@ -1,9 +1,10 @@
 /* Watch page: the row of what the person asked to download and has not watched,
- * under the lead. A title still to come says what its row in the Downloads panel
- * says, over the same bar, and opens the panel there; one that can be played,
- * plays. The row's own answer says which titles are in it; the header's strip
- * (downloading.js) says how each stands, so this asks nothing on a timer. It
- * loads after the page, follows what is watched, asked for or arrives
+ * under the lead. A title still to come has its poster grey, filling with colour
+ * from its foot as it arrives, says what its row in the Downloads panel says and
+ * opens the panel there; one that can be played has its Play button on the
+ * poster, and plays. The row's own answer says which titles are in it; the
+ * header's strip (downloading.js) says how each stands, so this asks nothing on
+ * a timer. It loads after the page, follows what is watched, asked for or arrives
  * while the page is open, and is not there when it has nothing to show. What
  * stands in Continue watching is not repeated in it.
  * Needs downloading.js, downloads/say.js, watch/core.js, watch/address.js, watch/keep.js, watch/marks.js,
@@ -16,14 +17,18 @@
   var watch = window.MMWatch;
   var core = watch.core;
   var el = core.el;
+  var icon = window.MM.dom.icon;
   var toArray = core.toArray;
 
   var ASKED_URL = '/api/watch/asked';
   var ID = 'asked';
   var TITLE = 'You asked for';
   var ROW_MAX = 20; // the rest are in the grid
+  var NEW_DAYS = 14;
+  var DAY_MS = 86400000;
   var AGAIN_MS = 5000; // at least, from one asking to the next
   var SWEEP_MS = 1400; // past the arrival's animations
+  var FILL_MS = 750; // past the colour's run to the top
   var SETTLE_MS = 900; // a card just marked shows its mark before it goes
   // What a card asked for may change without being drawn anew.
   var LIVE = ['state', 'download_state', 'download_pct', 'started', 'arrived_at', 'ready_note', 'release_date', 'play', 'says'];
@@ -44,20 +49,51 @@
 
   /* ── What a card says ── */
 
+  function midnight(date) { return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime(); }
+
+  /* Days since *item* came, by the person's own calendar; null when long ago, unknown or begun since. */
+  function daysHere(item) {
+    var at = new Date(item.arrived_at || NaN);
+    if (item.state !== 'ready' || item.started || isNaN(at.getTime())) return null;
+    var days = Math.max(0, Math.round((midnight(new Date(Date.now())) - midnight(at)) / DAY_MS));
+    return days < NEW_DAYS ? days : null;
+  }
+
+  /* What is there of a title that nothing more is coming for. */
+  function readyLine(item) {
+    var note = item.ready_note;
+    if (note) {
+      // The server's note of what is there is a sentence, and a card has room for its count alone.
+      var here = /^(\d+) of (\d+) /.exec(note);
+      var words = here ? window.MM.downloads.ready({ ready: Number(here[1]), of: Number(here[2]) })
+        : note.replace(/^(\d+) episodes? (?:is|are) still missing.*/, '$1 still missing');
+      return { line: words, said: note };
+    }
+    var days = daysHere(item);
+    if (days !== null) return { line: 'Arrived ' + (days === 0 ? 'today' : days === 1 ? 'yesterday' : days + ' days ago'), dot: true };
+    return { line: item.started ? 'Started' : 'Ready' };
+  }
+
   /* How the title stands. While it is waited for, the panel's row says it; else what the row's
      own answer says, and nothing is guessed. *done*: it can be watched. */
   function view(item) {
+    var D = window.MM.downloads;
     var row = waits[item.key];
     if (row) {
-      var D = window.MM.downloads;
       var told = D.tell(row, D.over(chip));
       var some = row.ready > 0 ? row.ready + ' ready · ' : '';
-      return { done: false, line: some + told.short, said: told.said && some + told.said, told: told, percent: row.percent };
+      return {
+        state: row.state, fill: row.percent, line: some + told.short, said: told.said && some + told.said,
+        play: row.play || item.play, moving: !told.still && (row.state === 'downloading' || row.state === 'placing')
+      };
     }
-    if (item.state === 'ready') return { done: true, line: 'Ready', play: item.play };
+    if (item.state === 'ready') return Object.assign({ state: 'ready', fill: 100, done: true, play: item.play, fresh: daysHere(item) !== null }, readyLine(item));
+    // There, but not yet in Plex.
+    if (item.state === 'arriving') return { state: 'arriving', fill: 100, line: D.tell({ state: 'placing', percent: 100 }, D.over(chip)).short };
+    var fill = item.state === 'downloading' ? item.download_pct || 0 : 0;
     // The day is the server's own word, in the panel's words for it.
-    if (item.state === 'coming' && item.release_date) return { done: false, line: window.MM.downloads.tell({ state: 'later', out: item.release_date }).short };
-    return { done: false, line: item.says || '' };
+    var line = item.state === 'coming' && item.release_date ? D.tell({ state: 'later', out: item.release_date }).short : item.says || '';
+    return { state: item.state, fill: fill, line: line };
   }
 
   function mark(card, name, wanted, make) {
@@ -67,59 +103,107 @@
     return wanted ? node : null;
   }
 
-  /* The panel's bar, along the poster's foot. */
-  function bar(card, item, v) {
-    var node = mark(card, 'asked-bar', v.told && v.told.bar, function () {
-      var progress = el('progress', 'watch-bar asked-bar');
-      progress.setAttribute('max', '100');
-      return card.querySelector('.watch-card__poster').appendChild(progress);
+  /* The grey picture under the coloured one, and the light along where they meet: there only
+     while something is to come. */
+  function pictures(card, fill) {
+    var poster = card.querySelector('.watch-card__poster');
+    var colour = poster.querySelector('.asked-colour');
+    if (fill < 100) {
+      mark(card, 'asked-grey', colour, function () {
+        var grey = colour.cloneNode(false);
+        grey.className = 'asked-grey';
+        poster.insertBefore(grey, colour);
+        return grey;
+      });
+      mark(card, 'asked-edge', true, function () {
+        var edge = el('span', 'asked-edge');
+        edge.setAttribute('aria-hidden', 'true');
+        poster.insertBefore(edge, poster.querySelector('.watch-card__title'));
+        return edge;
+      });
+      return;
+    }
+    function done() {
+      if (card.classList.contains('is-filling')) return;
+      toArray(card.querySelectorAll('.asked-grey, .asked-edge')).forEach(function (n) { n.remove(); });
+    }
+    if (card.isConnected && !core.reduceMotion() && card.querySelector('.asked-edge')) setTimeout(done, FILL_MS);
+    else done();
+  }
+
+  function playButton(card, item, href) {
+    var focused = card.querySelector('.asked-play') === document.activeElement;
+    var play = mark(card, 'asked-play', href, function () {
+      var a = el('a', 'asked-play');
+      a.setAttribute('aria-label', 'Play ' + item.title);
+      a.appendChild(icon('i-play'));
+      if (card.isConnected) a.classList.add('is-new');
+      card.querySelector('.watch-card__link').after(a);
+      return a;
     });
-    if (!node) return;
-    var percent = Math.max(0, Math.min(100, v.percent));
-    node.setAttribute('value', String(percent));
-    node.setAttribute('aria-label', item.title + ', ' + Math.round(percent) + ' percent');
-    node.classList.toggle('is-still', !!v.told.still);
-    node.classList.toggle('is-placing', waits[item.key].state === 'placing');
+    // Not written again where it is the same: address.js adds where to come back to.
+    if (play && play.getAttribute('data-play') !== href) {
+      play.setAttribute('data-play', href);
+      play.setAttribute('href', href);
+    }
+    if (!play && focused) card.querySelector('.watch-card__link').focus({ preventScroll: true });
   }
 
   /* Write how *item* stands into its card, leaving the card, its picture and the focus where they are. */
   function paint(card, item) {
     var v = view(item);
-    var line = card.querySelector('.watch-card__sub');
-    var said = v.said && v.said !== v.line ? v.said : '';
-    if (line.textContent !== v.line + said) {
+    var fill = Math.max(0, Math.min(100, Math.floor(v.fill)));
+    var line = card.querySelector('.asked-state');
+    card.style.setProperty('--fill', String(fill));
+    card.classList.toggle('is-filling', fill < 100);
+    card.classList.toggle('is-going', fill < 100 && !!v.moving);
+    pictures(card, fill);
+    card.setAttribute('data-asked-state', v.fresh ? 'new' : v.state);
+    mark(card, 'asked-new', !!v.fresh, function () {
+      var badge = el('span', 'watch-badge asked-new', 'New');
+      badge.setAttribute('aria-hidden', 'true');
+      return card.querySelector('.watch-card__poster').appendChild(badge);
+    });
+    card.classList.toggle('is-soft', !v.done && !v.play && !v.moving);
+    var dot = !!v.dot;
+    var whole = v.said && v.said !== v.line ? v.said : '';
+    if (!line.firstChild || line.textContent !== v.line + whole || !!line.querySelector('.asked-state__dot') !== dot) {
       line.textContent = '';
-      var text = line.appendChild(el('span', '', v.line));
-      if (said) {
+      // A long line is set smaller, to stay whole on a narrow card.
+      line.classList.toggle('is-long', v.line.length > 19);
+      if (dot) line.appendChild(el('span', 'asked-state__dot'));
+      var text = line.appendChild(el('span', 'asked-state__text', v.line));
+      if (whole) {
         text.setAttribute('aria-hidden', 'true');
-        line.appendChild(el('span', 'sr-only', said));
+        line.appendChild(el('span', 'sr-only', whole));
       }
     }
-    bar(card, item, v);
+    var href = item.state !== 'arriving' && plays(v.play) ? v.play : null;
+    card.classList.toggle('is-playable', !!href);
+    playButton(card, item, href);
     address(card.querySelector('.watch-card__link'), v);
-    card.setAttribute('data-asked-state', v.done ? 'ready' : waits[item.key] ? waits[item.key].state : item.state);
   }
 
-  function plays(v) { return v.done && !!v.play && v.play.indexOf('/watch/play/') === 0; }
+  function plays(href) { return !!href && href.indexOf('/watch/play/') === 0; }
 
-  /* The card of one that can be played leads to the player: address.js then adds the way back.
-     Not written again where it is the same, so that it keeps that. */
+  /* The card of one that is ready leads to the player, as its button does: address.js then adds
+     the way back. Not written again where it is the same, so that it keeps that. */
   function address(link, v) {
     if (!link.hasAttribute('data-page')) link.setAttribute('data-page', link.getAttribute('href') || '');
-    var to = plays(v) ? v.play : link.getAttribute('data-page');
+    var to = v.done && plays(v.play) ? v.play : link.getAttribute('data-page');
     if (link.getAttribute('data-to') === to) return;
     link.setAttribute('data-to', to);
     link.setAttribute('href', to);
   }
 
-  /* One that can be played plays, one that is waited for opens Downloads at it. Any other press,
-     and one for a new tab, goes where the link leads. */
+  /* One that is ready plays, one that is waited for opens Downloads at it. Any other press, and
+     one for a new tab, goes where the link leads. */
   function pressed(e, item, link) {
     if (e.defaultPrevented || e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
     var v = view(item);
     var chipButton = document.querySelector('.dl-chip');
     var panel = window.MM.downloads.panel;
-    if (plays(v)) {
+    if (v.done && plays(v.play)) {
       e.preventDefault();
       window.location.assign(link.getAttribute('href'));
     } else if (waits[item.key] && chipButton && panel) {
@@ -131,12 +215,14 @@
   function card(item) {
     var node = watch.browse.card(item);
     if (!node) return null;
+    var picture = node.querySelector('.watch-card__poster img');
+    if (picture) picture.classList.add('asked-colour');
+    var sub = node.querySelector('.watch-card__sub');
+    if (item.subtitle) core.caption(sub, item.subtitle);
     node.classList.add('watch-card--asked');
     node.setAttribute('data-asked', item.key);
     var link = node.querySelector('.watch-card__link');
-    // A pick's caption has its chip beside the line, which here says how the title stands.
-    var caption = link.querySelector('.watch-card__cap');
-    if (caption) caption.replaceWith(caption.querySelector('.watch-card__sub'));
+    link.insertBefore(el('span', 'asked-state'), link.querySelector('.watch-card__poster').nextSibling);
     link.addEventListener('click', function (e) {
       // As it stands now: the card outlives the answer it was drawn from.
       pressed(e, byKey(items)[item.key] || item, link);
@@ -185,7 +271,7 @@
     items.slice(0, ROW_MAX).forEach(function (item) {
       var node = card(item);
       if (node) strip.appendChild(node);
-      there[item.key] = view(item).done;
+      there[item.key] = !!view(item).done;
     });
     count();
   }
@@ -195,7 +281,7 @@
     var by = byKey(items);
     var arrived = cardsShown().filter(function (node) {
       var key = node.getAttribute('data-asked');
-      var now = view(by[key]).done;
+      var now = !!view(by[key]).done;
       var came = now && there[key] === false;
       there[key] = now;
       return came;
@@ -247,14 +333,31 @@
     });
   }
 
-  /* Put *made* in *node*'s place, with the focus and the picture on the screen. */
-  function replace(node, made) {
-    var focused = node.contains(document.activeElement);
-    var shown = node.querySelector('.watch-card__poster img');
-    var picture = made.querySelector('.watch-card__poster img');
-    if (shown && picture && !shown.hasAttribute('data-broken') && shown.getAttribute('src') === picture.getAttribute('src')) picture.replaceWith(shown);
+  /* Put *made* in *node*'s place, with the focus. One whose title has just come goes on from the
+     picture on the screen, so its colour runs up from where it stood. */
+  function replace(node, made, item) {
+    var focus = document.activeElement;
+    var button = focus && focus.classList.contains('asked-play');
+    var focused = node.contains(focus);
+    var filling = node.classList.contains('is-filling') && !made.classList.contains('is-filling');
+    var shown = node.querySelector('.asked-colour');
+    var drawn = made.querySelector('.asked-colour');
+    if (shown && drawn && !shown.hasAttribute('data-broken') && shown.getAttribute('src') === drawn.getAttribute('src')) drawn.replaceWith(shown);
+    else shown = null;
+    if (filling && shown) {
+      ['.asked-grey', '.asked-edge'].forEach(function (part) {
+        var old = node.querySelector(part);
+        if (old) made.querySelector('.watch-card__poster').insertBefore(old, part === '.asked-grey' ? shown : made.querySelector('.watch-card__title'));
+      });
+      made.style.setProperty('--fill', node.style.getPropertyValue('--fill'));
+      made.classList.add('is-filling');
+    }
     node.replaceWith(made);
-    if (focused) made.querySelector('.watch-card__link').focus({ preventScroll: true });
+    if (filling) {
+      void made.offsetWidth; // where the colour runs from
+      paint(made, item);
+    }
+    if (focused) ((button && made.querySelector('.asked-play')) || made.querySelector('.watch-card__link')).focus({ preventScroll: true });
   }
 
   /* Bring the row to *fresh*: what is over settles out of it, what is new or
@@ -280,7 +383,7 @@
       var made = card(item);
       if (!made) return null;
       if (node) {
-        replace(node, made);
+        replace(node, made, item);
       } else {
         scroller().appendChild(made);
         core.fadeIn(made);

@@ -109,7 +109,7 @@ function load(who, items) {
     }),
     // Each card's line, by key.
     cards: () => Object.fromEntries(doc.body.querySelectorAll('.watch-card').map((c) => [c.getAttribute('data-asked'),
-      text(c.querySelector('.watch-card__sub').children[0])])),
+      text(c.querySelector('.asked-state__text'))])),
     // Each row's time, or state, by key, with those folded away unfolded.
     async rows() {
       const more = doc.body.querySelector('[data-act="all"]');
@@ -147,6 +147,14 @@ const scenarios = {
       for (const who of ['admin', 'member']) out[name + ' ' + who] = await moment(name, who);
     }
     return out;
+  },
+  // A show of theirs comes with only some of its episodes, and nothing more is coming.
+  async partly_ready() {
+    const p = load('admin', []);
+    const item = (state) => ({ key: 'a', tmdb_ref: 'tmdb-tv-7', title: 'Small Hours', mine: true, state, href: '/title/a' });
+    await p.tell({ items: [item('downloading')] });
+    await p.tell({ items: [item('ready')], own: [{ key: 'tv-7', ready: 3, of: 6, play: '/watch/play/7' }] });
+    return { header: p.header(), toasts: p.toasts };
   },
   // One of this person's own comes while the panel is shut, and another while it is open.
   async ready() {

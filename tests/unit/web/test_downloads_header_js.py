@@ -82,6 +82,12 @@ def test_the_header_says_that_everything_is_stopped_or_that_mediaman_is_not_ther
     }
 
 
+def test_a_show_that_comes_only_partly_is_not_said_to_be_plainly_ready() -> None:
+    out = _run("partly_ready")
+    assert out["toasts"] == ["Small Hours: 3 of 6 ready"]
+    assert out["header"]["label"] == "Downloads. Small Hours: 3 of 6 ready"
+
+
 def test_one_of_their_own_that_comes_is_ready_for_a_moment_while_the_panel_is_shut() -> None:
     out = _run("ready")
     assert out["shut"] == {

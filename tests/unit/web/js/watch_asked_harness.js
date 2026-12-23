@@ -111,7 +111,11 @@ function load(answer, opts = {}) {
       await settle();
     },
     card: (n) => cards().filter((c) => c.getAttribute('data-asked') === 'movie-' + n)[0],
-    bars: () => cards().map((c) => { const b = c.querySelector('.asked-bar'); return b && Number(b.getAttribute('value')); }),
+    fills: () => cards().map((c) => c.style['--fill']),
+    greys: () => cards().map((c) => !!c.querySelector('.asked-grey')),
+    plays: () => cards().map((c) => { const a = c.querySelector('.asked-play'); return a && a.getAttribute('href'); }),
+    news: () => cards().map((c) => !!c.querySelector('.asked-new')),
+    bars: () => cards().filter((c) => c.querySelector('progress')).length,
     hrefs: () => cards().map((c) => c.querySelector('.watch-card__link').getAttribute('href')),
     press(n, held) {
       const e = Object.assign({ type: 'click', button: 0, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } }, held);
@@ -128,7 +132,7 @@ function load(answer, opts = {}) {
     async answer(next) { api.answer = next; },
     keys: () => cards().map((c) => c.getAttribute('data-asked')),
     states: () => cards().map((c) => c.getAttribute('data-asked-state')),
-    lines: () => cards().map((c) => c.querySelector('.watch-card__sub').children[0].textContent),
+    lines: () => cards().map((c) => c.querySelector('.asked-state__text').textContent),
     row: () => doc.querySelectorAll('.asked-row').filter((r) => !r.hasAttribute('data-going'))[0] || null,
     q: (sel) => doc.querySelector(sel),
     has: (sel) => cards().map((c) => !!c.querySelector(sel)),
@@ -166,8 +170,9 @@ const scenarios = {
       row(13, 'getting', { percent: 12 }),
     ]);
     const rowNode = t.row();
-    return { before, lines: t.lines(), bars: t.bars(), skeleton: !!t.q('.asked-skel'), after: rowNode.nextElementSibling.id,
-      title: rowNode.querySelector('.watch-row__head').children[0].textContent, read: rowNode.querySelectorAll('.sr-only').map((n) => n.textContent).filter(Boolean) };
+    return { before, lines: t.lines(), fills: t.fills(), greys: t.greys(), plays: t.plays(), news: t.news(), bars: t.bars(), skeleton: !!t.q('.asked-skel'), after: rowNode.nextElementSibling.id,
+      title: rowNode.querySelector('.watch-row__head').children[0].textContent, read: rowNode.querySelectorAll('.asked-state .sr-only').map((n) => n.textContent),
+      playName: t.card(1).querySelector('.asked-play').getAttribute('aria-label') };
   },
   async asked_now() {
     const t = load({ items: [ready(1, 3)] });
@@ -177,13 +182,24 @@ const scenarios = {
     await t.pass(0);
     return { keys: t.keys(), gets: t.api.gets };
   },
+  // Shows that are only partly here with nothing more coming, on the row and in its "See all".
+  async part_here() {
+    const notes = ['3 of 6 episodes are ready', '3 of 10 episodes are ready; 2 episodes are still missing', '1 episode is still missing', undefined];
+    const t = load({ items: notes.map((note, i) => item(i + 1, 'ready', { kind: 'show', held_ref: 'show-' + (i + 1), play: '/watch/play/' + (i + 1), ready_note: note, started: i === 3 })) });
+    await settle();
+    await t.strip([]);
+    const grid = t.doc.body.appendChild(build(t.doc, ['div', { class: 'watch-grid' }]));
+    t.source().cards.forEach((c) => grid.appendChild(c));
+    return { row: t.lines(), grid: grid.querySelectorAll('.asked-state__text').map((n) => n.textContent),
+      read: t.card(2).querySelector('.asked-state .sr-only').textContent, pressed: t.press(1), went: t.went };
+  },
   // The row and its "See all" both on the page as the strip answers, and as the row's own answer does.
   async grid_follows() {
     const t = load({ items: [item(2, 'queued', { kind: 'show', says: 'Not available yet' }), item(3, 'downloading')] });
     await settle();
     const grid = t.doc.body.appendChild(build(t.doc, ['div', { class: 'watch-grid' }]));
     t.source().cards.forEach((c) => grid.appendChild(c));
-    const lines = () => grid.querySelectorAll('.watch-card__sub').map((n) => n.children[0].textContent);
+    const lines = () => grid.querySelectorAll('.asked-state__text').map((n) => n.textContent);
     await t.strip([row(2, 'looking', { kind: 'show', season: 1, ready: 3, of: 4 }), coming(3, 38, 540)]);
     const heard = { row: t.lines(), grid: lines() };
     const link = grid.querySelectorAll('.watch-card__link')[0];
@@ -207,7 +223,7 @@ const scenarios = {
     await t.pass(6000);
     const gets = t.api.gets;
     await t.pass(3600000);
-    return { same: t.card(2) === first, focused: first.contains(t.doc.activeElement), lines: t.lines(), bars: t.bars(),
+    return { same: t.card(2) === first, focused: first.contains(t.doc.activeElement), lines: t.lines(), fills: t.fills(), greys: t.greys(),
       polls: t.api.gets - gets, gets };
   },
   async press() {
@@ -222,10 +238,11 @@ const scenarios = {
     const t = load({ items: [item(2, 'ready', { kind: 'show', held_ref: 'show-2', play: '/watch/play/21' })] });
     await settle();
     await t.strip([coming(2, 50, 1500, { kind: 'show', season: 1, ready: 3, of: 9 })]);
-    const some = { lines: t.lines(), hrefs: t.hrefs(), taken: t.press(2), went: t.went.slice() };
+    const some = { lines: t.lines(), fills: t.fills(), greys: t.greys(), plays: t.plays(), hrefs: t.hrefs(), taken: t.press(2), went: t.went.slice() };
     // Stopped half way: what is there is ready.
     await t.strip([]);
-    return { some, stopped: { lines: t.lines(), bars: t.bars(), hrefs: t.hrefs() } };
+    await t.pass(800); // past the colour's run to the top
+    return { some, stopped: { lines: t.lines(), greys: t.greys(), plays: t.plays() } };
   },
   async unlisted() {
     const says = ['Looking for a copy', 'Not available yet', null];
@@ -239,7 +256,7 @@ const scenarios = {
     await settle();
     const moving = [coming(2, 38, 540)];
     await t.strip(moving, { chip: { outage: 'no_space', stops: ['no_space'] } });
-    const held = { lines: t.lines(), bars: t.bars(), still: !!t.card(2).querySelector('.asked-bar').classList.contains('is-still') };
+    const held = { lines: t.lines(), fills: t.fills(), going: t.card(2).classList.contains('is-going') };
     // Fetched all the same, only not filed.
     await t.strip(moving, { chip: { outage: 'filing', stops: [] } });
     const unfiled = t.lines();
@@ -292,7 +309,8 @@ const scenarios = {
     // The strip drops it: the row's own answer places it, lit where it now stands.
     await t.strip([]);
     await t.pass(6000);
-    const out = { asked: t.api.gets - at, keys: t.keys(), lines: t.lines(), bars: t.bars(), hrefs: t.hrefs(),
+    await t.pass(800); // past the colour's run to the top
+    const out = { asked: t.api.gets - at, keys: t.keys(), lines: t.lines(), greys: t.greys(), plays: t.plays(), news: t.news(),
       focused: t.card(2).contains(t.doc.activeElement),
       lit: t.doc.querySelectorAll('.asked-arriving').map((c) => c.getAttribute('data-asked')), said: t.q('[role="status"]').textContent };
     await t.pass(2000);

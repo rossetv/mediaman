@@ -40,7 +40,7 @@
   var MARKS = { ready: 'i-check', stopped: 'i-triangle-exclamation', off: 'i-triangle-exclamation' };
   var was = '';
   var mark = 'i-arrow-down';
-  var ready = null; // the title just come, for as long as the control says so
+  var ready = null; // what is said of the one just come, for as long as the control says so
   var readyTimer = null;
 
   // How the control stands: which look, its word, its name in full, the ring and how many.
@@ -54,7 +54,7 @@
     if (over.stopped && !over.unknown) {
       return Object.assign(rest, { mode: 'stopped', word: 'On hold', label: 'Downloads. On hold' + (rows.length ? ', ' + rows.length + ' waiting' : '') });
     }
-    if (ready !== null) return Object.assign(rest, { mode: 'ready', word: 'Ready', share: 100, label: 'Downloads. ' + ready + ' is ready' });
+    if (ready !== null) return Object.assign(rest, { mode: 'ready', word: 'Ready', share: 100, label: 'Downloads. ' + ready });
     var first = rows[0]; // the server lists the soonest first
     if (!first) return rest;
     var told = D.tell(first, over);
@@ -130,12 +130,21 @@
     return 'on ' + at.getDate() + ' ' + MONTHS[at.getMonth()];
   }
 
-  /* The link the panel's Play has for this title, or null: the server tells it of one's own, by
-     the title's key, which a strip item's tmdb_ref holds after "tmdb-". */
-  function playOf(state, item) {
+  /* What the server tells of one's own by the title's key, which a strip item's tmdb_ref holds
+     after "tmdb-". */
+  function ownRow(state, item) {
     var key = String(item.tmdb_ref || '').replace(/^tmdb-/, '');
-    var mine = (state.own || []).filter(function (o) { return o.key === key; })[0];
-    return mine && mine.play && safeHref(mine.play) === mine.play ? mine.play : null;
+    return (state.own || []).filter(function (o) { return o.key === key; })[0];
+  }
+
+  // The link the panel's Play has for this title, or null.
+  function playOf(row) {
+    return row && row.play && safeHref(row.play) === row.play ? row.play : null;
+  }
+
+  // A show with only part of it here is not said to be plainly ready.
+  function toldReady(item, row) {
+    return item.title + (row && row.ready < row.of ? ': ' + D.ready(row) : ' is ready');
   }
 
   /* The ready toast as the bar shows it: the title's poster, when they asked for it, and a way to
@@ -172,11 +181,12 @@
     var feedback = window.UIFeedback;
     if (!item) return;
     clearTimeout(readyTimer);
-    ready = item.title;
+    var row = ownRow(state, item);
+    ready = toldReady(item, row);
     readyTimer = setTimeout(settle, READY_MS);
     if (!feedback) return;
-    var play = playOf(state, item);
-    dressToast(feedback.toast(item.title + ' is ready', {
+    var play = playOf(row);
+    dressToast(feedback.toast(ready, {
       variant: 'success',
       action: { label: play ? 'Play' : 'Open title', onClick: function () { window.location.assign(play || safeHref(item.href)); } }
     }), item, !!play);

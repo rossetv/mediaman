@@ -19,7 +19,7 @@ pytestmark = [pytest.mark.e2e, pytest.mark.usefixtures("watch_state")]
 # Titles not out yet: one this year, one in a later year.
 _DATES = ("2026-12-28", "2027-09-28")
 # What the card of each says.
-_LINES = '.asked-row [data-asked-state="coming"] .watch-card__sub'
+_LINES = '.asked-row [data-asked-state="coming"] .asked-state__text'
 
 
 def _coming(route: Any) -> None:
