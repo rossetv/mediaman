@@ -74,6 +74,11 @@
  * anything, for a caller that goes on to ``.data.redirect`` (or /login on a
  * 401) itself.
  *
+ * ``MM.api.get(endpoint, {recent: true})`` takes the read of that endpoint under way, or
+ * answered in the last few seconds, in place of a request of its own, for a part of a page
+ * that draws what another part has just asked for. A plain read joins one asked so while it
+ * is under way. Any write drops them all.
+ *
  * No external dependencies. Load this before any page-specific script
  * that calls MM.api.*.
  */
@@ -181,6 +186,37 @@
   }
 
   var NETWORK_MESSAGE = 'Couldn’t reach mediaman. Check your connection and try again.';
+
+  /* ── One read for two who ask ── */
+
+  var RECENT_MS = 10000;
+  var reads = {}; // by endpoint: {promise, shared, landed: when it was answered, or null}
+
+  function get(endpoint, options) {
+    var recent = !!options && !!options.recent;
+    // A read with options of its own (a signal, stay, headers) is its caller's alone.
+    if (options && Object.keys(options).some(function (k) { return k !== 'recent'; })) {
+      return request('GET', endpoint, undefined, options);
+    }
+    var read = reads[endpoint];
+    if (read && (read.landed === null ? recent || read.shared : recent && Date.now() - read.landed < RECENT_MS)) {
+      return read.promise;
+    }
+    var mine = reads[endpoint] = { promise: request('GET', endpoint), shared: recent, landed: null };
+    mine.promise.then(function () { mine.landed = Date.now(); }, function () {
+      if (reads[endpoint] === mine) delete reads[endpoint];
+    });
+    return mine.promise;
+  }
+
+  /* What was read before or during a write may no longer be so. */
+  function write(method, endpoint, body, options) {
+    reads = {};
+    var sent = request(method, endpoint, body, options);
+    function drop() { reads = {}; }
+    sent.then(drop, drop);
+    return sent;
+  }
 
   function request(method, endpoint, body, options) {
     options = options || {};
@@ -349,20 +385,18 @@
       return (own && typeof detail === 'string' && /\.$/.test(detail)) ? detail : fallback;
     },
 
-    get: function (endpoint, options) {
-      return request('GET', endpoint, undefined, options);
-    },
+    get: get,
     post: function (endpoint, body, options) {
-      return request('POST', endpoint, body, options);
+      return write('POST', endpoint, body, options);
     },
     put: function (endpoint, body, options) {
-      return request('PUT', endpoint, body, options);
+      return write('PUT', endpoint, body, options);
     },
     patch: function (endpoint, body, options) {
-      return request('PATCH', endpoint, body, options);
+      return write('PATCH', endpoint, body, options);
     },
     delete: function (endpoint, options) {
-      return request('DELETE', endpoint, undefined, options);
+      return write('DELETE', endpoint, undefined, options);
     },
 
     /**
@@ -383,7 +417,7 @@
           headers[k] = options.headers[k];
         });
       }
-      return request('POST', endpoint, search.toString(), {
+      return write('POST', endpoint, search.toString(), {
         headers: headers,
         signal: options.signal,
       });

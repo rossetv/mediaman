@@ -250,9 +250,9 @@ async function openLibraries(answer, opts) {
   const status = h.add('span', { id: 'save-status' }, bar);
   const discard = h.add('button', { id: 'btn-discard' }, bar);
   const save = h.add('button', { id: 'btn-save', textContent: 'Save Settings' }, bar);
-  const p = { h, page, saveBtn: save, discardBtn: discard, rows, field, days, bar, status, sent: [], toasts: [], said: [], reply: () => Promise.resolve({ status: 'saved' }), stored: () => Promise.reject({}) };
+  const p = { h, page, recent: [], saveBtn: save, discardBtn: discard, rows, field, days, bar, status, sent: [], toasts: [], said: [], reply: () => Promise.resolve({ status: 'saved' }), stored: () => Promise.reject({}) };
   h.ctx.MM.api = { poll: (fn) => fn,
-    get: (u) => (u === '/api/plex/libraries' ? answer() : u === '/api/settings' ? p.stored() : u.indexOf('/api/settings/disk-usage?path=') === 0 && opts.usage ? opts.usage(new URLSearchParams(u.split('?')[1]).get('path'), new URLSearchParams(u.split('?')[1]).getAll('files')) : Promise.reject({})),
+    get: (u, o) => (u === '/api/plex/libraries' ? (p.recent.push(!!(o && o.recent)), answer()) : u === '/api/settings' ? p.stored() : u.indexOf('/api/settings/disk-usage?path=') === 0 && opts.usage ? opts.usage(new URLSearchParams(u.split('?')[1]).get('path'), new URLSearchParams(u.split('?')[1]).getAll('files')) : Promise.reject({})),
     put: (u, b) => { p.sent.push(JSON.parse(JSON.stringify(b))); return p.reply(b); },
     messageOf: (e, words) => words,
   };
@@ -1019,6 +1019,7 @@ const scenarios = {
     retry.fire('click');
     await p.h.flush();
     out.retried = { asked, pills: p.pillsEl.querySelectorAll('[data-lib-id]').map((b) => b.dataset.libId) };
+    out.tookARecentRead = p.recent;
     return out;
   },
 
@@ -3560,7 +3561,7 @@ const scenarios = {
       h.add('div', { id: 'set-now' });
       h.add('div', { id: 'ov-storage-key' });
       ['ov-key-stays', 'ov-key-reclaimable-word', 'ov-key-reclaimable', 'ov-key-free'].forEach((id) => h.add('span', { id, textContent: '—' }));
-      h.ctx.MM.api = { poll: (fn) => fn, get: (u) => { asked.push(u); return data ? Promise.resolve(data) : Promise.reject({}); } };
+      h.ctx.MM.api = { poll: (fn) => fn, get: (u, o) => { asked.push(o && o.recent ? u + ' (or a recent read)' : u); return data ? Promise.resolve(data) : Promise.reject({}); } };
       h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/overview.js');
       h.ctx.MM.settings.overview.init({ boot: {} });
       await h.flush();

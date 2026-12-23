@@ -178,7 +178,7 @@
       });
       // The server's and the libraries' names are Plex's: asked for only while the card shows them.
       if (plexNames || !named || card.hidden || card.querySelector('[data-setup-steps]').hidden) return;
-      MM.api.get('/api/plex/libraries').then(function (r) {
+      MM.api.get('/api/plex/libraries', { recent: true }).then(function (r) {
         if (!r || !Array.isArray(r.libraries) || !r.libraries.length) return;
         plexNames = r;
         render(card, progress, r);

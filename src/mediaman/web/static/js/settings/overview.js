@@ -382,7 +382,8 @@
 
   function paintStorage() {
     var mine = ++storageAsked;
-    MM.api.get('/api/dashboard/stats')
+    // The meter and the storage panel ask for the same figures as the page opens.
+    MM.api.get('/api/dashboard/stats', { recent: true })
       .then(function (data) {
         if (mine !== storageAsked) return;
         paintOverviewStorage(data.storage, data.mode, data.foot);

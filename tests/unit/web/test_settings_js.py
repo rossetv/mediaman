@@ -1407,7 +1407,8 @@ def test_off_says_would_be_reclaimable_and_counts_only_free_space() -> None:
 
 
 def test_the_storage_figures_come_from_the_dashboards_one_source() -> None:
-    assert _run("storageFigures")["asked"] == ["/api/dashboard/stats"]
+    # the meter asks for the same figures as the page opens: one read serves both
+    assert _run("storageFigures")["asked"] == ["/api/dashboard/stats (or a recent read)"]
 
 
 def test_the_storage_figures_say_when_no_disk_is_set_up_or_cannot_be_read() -> None:
@@ -1553,6 +1554,8 @@ def test_plex_libraries_show_once_a_save_sets_plex_up_and_a_failed_load_can_be_t
     assert out["failed"]["asked"] == 3 and out["failed"]["retry"] is True
     assert "reload" not in out["failed"]["note"]
     assert out["retried"] == {"asked": 4, "pills": ["3"]}
+    # only the read made as the page opens takes one already on its way
+    assert out["tookARecentRead"] == [True, False, False, False]
 
 
 def test_a_size_reads_as_the_server_says_it() -> None:
