@@ -288,7 +288,7 @@ def test_what_a_person_asks_for_and_what_is_missing_go_to_a_full_disk(world):
     assert world.grabs() == 3
 
 
-def _another_shows(world: Disks, *numbers: int, how: str = "replace") -> None:
+def _another_shows(world: Disks, *numbers: int, how: str = "again") -> None:
     """The show's episodes *numbers* each have a file that is another show's."""
     for number in numbers:
         file = store.record_episode_file(

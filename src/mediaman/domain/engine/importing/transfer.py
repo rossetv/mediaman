@@ -5,14 +5,16 @@ copy to a hidden temp file in the target folder, synced to disk and checked agai
 source before it takes the final name.
 
 Nothing here deletes a file that is not its own: a copy leaves the source where it is,
-and a file already at the target is never replaced; an old file the caller names an aside
-for is moved there just before the new file takes its name. Every failure comes back as a typed
+and a file already at the target is never replaced, not even one that lands there at the last
+moment where the system has such a rename; an old file the caller names an aside for is moved
+there just before the new file takes its name. Every failure comes back as a typed
 outcome, so the caller can tell a problem on our side from a bad release.
 """
 
 from __future__ import annotations
 
 import contextlib
+import ctypes
 import errno
 import hashlib
 import logging
@@ -113,11 +115,10 @@ def transfer(
             return found
         moved = _move_aside(dest, aside)
         try:
-            # rename and replace overwrite silently, so the target was checked just above.
             if keep_source:
                 os.link(src, dest)
             else:
-                os.rename(src, dest)
+                rename_new(src, dest)
         except OSError as exc:
             if moved:
                 _put_back(aside, dest)
@@ -130,6 +131,38 @@ def transfer(
         return Placed("linked" if keep_source else "renamed")
     except OSError as exc:
         return outcome_of_error(exc, src)
+
+
+def _refusing_rename() -> Callable[[bytes, bytes], int] | None:
+    """The system's rename that fails where the target exists; None where it has none."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    if sys.platform == "linux":
+        renameat2 = getattr(libc, "renameat2", None)
+        at_cwd, no_replace = -100, 1
+        return renameat2 and (lambda a, b: int(renameat2(at_cwd, a, at_cwd, b, no_replace)))
+    renamex = getattr(libc, "renamex_np", None)
+    exclusive = 4
+    return renamex and (lambda a, b: int(renamex(a, b, exclusive)))
+
+
+_RENAME = _refusing_rename()
+# What a system, or the disk's file system, answers that has no such rename. Some mounts refuse it
+# as not permitted; where that is a folder's own answer, the plain rename meets it again.
+_NO_SUCH_RENAME = (errno.ENOSYS, errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EPERM)
+
+
+def rename_new(src: str, dest: str) -> None:
+    """Rename *src* to *dest*, which must not exist: raises FileExistsError where it does. Where
+    the system cannot refuse by itself, *dest* is looked for just before."""
+    if _RENAME is not None:
+        if _RENAME(os.fsencode(src), os.fsencode(dest)) == 0:
+            return
+        code = ctypes.get_errno()
+        if code not in _NO_SUCH_RENAME:
+            raise OSError(code, os.strerror(code), src, None, dest)
+    if os.path.lexists(dest):
+        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), dest)
+    os.rename(src, dest)
 
 
 def outcome_of_error(exc: OSError, src: str) -> Failed:
@@ -218,9 +251,8 @@ def _put_back(aside: str | None, dest: str) -> None:
     if aside is None:
         return
     try:
-        # rename replaces silently, so the name is checked just before.
-        if not os.path.lexists(dest):
-            os.rename(aside, dest)
+        with contextlib.suppress(FileExistsError):
+            rename_new(aside, dest)
     except OSError as exc:
         logger.warning("could not put the old file %s back at %s: %s", aside, dest, exc)
 
@@ -276,7 +308,7 @@ def _copy(
             except FileExistsError:
                 return Failed(Failure.TARGET_EXISTS, dest)
             try:
-                os.replace(temp, dest)
+                rename_new(temp, dest)
             except OSError:
                 if moved:
                     _put_back(aside, dest)
