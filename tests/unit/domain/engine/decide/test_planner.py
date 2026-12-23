@@ -195,12 +195,12 @@ def test_when_a_title_was_asked_for_is_the_later_of_its_adding_and_its_last_pres
     film = Unit("movie", _movie(conn, 1))
     show = _episode(conn, 804, timedelta(days=400))
     other = Unit("tv", show.title_id, 2)
-    assert planner.asked_times(conn)(film) == NOW
+    assert planner.asked_times(conn, [film])(film) == NOW
     search_state.enqueue(conn, film, "press", _iso(NOW + MINUTE))
     search_state.enqueue(conn, show, "press", _iso(NOW + 2 * MINUTE))
     search_state.enqueue(conn, other, "backlog", _iso(NOW + 3 * MINUTE))
 
-    asked = planner.asked_times(conn)
+    asked = planner.asked_times(conn, [film, show, other])
 
     assert asked(film) == NOW + MINUTE
     assert asked(show) == NOW + 2 * MINUTE
@@ -348,3 +348,14 @@ def test_a_film_not_yet_out_is_searched_weekly_until_its_release(conn):
     assert due(1) == [new]
     assert due(2) == [near, new]
     assert due(7) == [far, near, new]
+
+
+def test_only_the_titles_asked_about_are_read(conn):
+    film, other = Unit("movie", _movie(conn, 1)), Unit("movie", _movie(conn, 2))
+    show = _episode(conn, 805, timedelta(days=400))
+    search_state.enqueue(conn, other, "press", _iso(NOW))
+    search_state.enqueue(conn, show, "press", _iso(NOW + MINUTE))
+
+    asked = planner.asked_times(conn, [film, show])
+
+    assert (asked(film), asked(show), asked(other)) == (NOW, NOW + MINUTE, None)

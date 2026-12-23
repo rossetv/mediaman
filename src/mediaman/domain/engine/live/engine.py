@@ -817,7 +817,7 @@ class LiveEngine:
         # One looked for with room for it says how that search ended.
         said = _by_slot(conn, (w for w in wishes.said_yes(conn, now) if not w.after))
         records = planner.attempts(conn)
-        asked_at = planner.asked_times(conn)
+        asked_at = planner.asked_times(conn, missing)
         wary = failures.seasons_with_wrong_copies(conn)
         another = _turned_down(conn, [u for u in missing if progresses[u].retrying])
         waiting = asking.titles(conn) if self._parts.mode == "on" else {}

@@ -524,7 +524,7 @@ class RssLoop:
             "RSS: posts since %s may have been missed; searching for what is missing", since.at
         )
         outage = now - since.at > _OUTAGE
-        asked_at = planner.asked_times(conn)
+        asked_at = planner.asked_times(conn, (w.unit for w in lists.missing))
         for w in lists.missing:
             aired = w.last_aired
             if w.unit.kind == "tv" and (

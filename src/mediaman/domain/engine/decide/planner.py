@@ -27,6 +27,7 @@ their feeds: the sweep only finds what was there before.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -229,21 +230,31 @@ def _weekly_slot(unit: Unit, earliest: datetime) -> datetime:
     return first - (first - earliest) // WEEKLY_EVERY * WEEKLY_EVERY
 
 
-def asked_times(conn: sqlite3.Connection) -> Callable[[Unit], datetime | None]:
-    """When each unit last came to be wanted: its title added, pressed for, another copy asked
+def asked_times(
+    conn: sqlite3.Connection, units: Iterable[Unit]
+) -> Callable[[Unit], datetime | None]:
+    """When each of *units* last came to be wanted: its title added, pressed for, another copy asked
     of one of its downloads, or one of them failed. Automatic searches do not count, and a title
     whose every copy fails still settles, as it gives up."""
     times: dict[tuple[str, int, int | None], datetime] = {}
+    ids: dict[str, set[int]] = {"movie": set(), "tv": set()}
+    for unit in units:
+        ids[unit.kind].add(unit.title_id)
+    films, shows = (json.dumps(sorted(ids[kind])) for kind in ("movie", "tv"))
     for kind, title_id, season, at in conn.execute(
-        "SELECT 'movie', id, NULL, added_at FROM engine_movies"
-        " UNION ALL SELECT 'tv', id, NULL, added_at FROM engine_series"
+        "WITH films(id) AS (SELECT value FROM json_each(?)),"
+        " shows(id) AS (SELECT value FROM json_each(?))"
+        " SELECT 'movie', id, NULL, added_at FROM engine_movies WHERE id IN films"
+        " UNION ALL SELECT 'tv', id, NULL, added_at FROM engine_series WHERE id IN shows"
         " UNION ALL SELECT kind, title_id, season_number, created_at FROM engine_search_jobs"
         " WHERE reason = 'press'"
+        " AND (kind = 'movie' AND title_id IN films OR kind = 'tv' AND title_id IN shows)"
         " UNION ALL SELECT g.kind, g.title_id, e.season_number, g.state_since FROM engine_grabs g"
         " JOIN engine_grab_items i ON i.grab_id = g.id"
         " LEFT JOIN engine_episodes e ON e.id = i.episode_id"
-        " WHERE g.state = 'failed' OR g.state = 'cancelled' AND g.last_error LIKE ?",
-        (f"{TRIED_ANOTHER}%",),
+        " WHERE (g.state = 'failed' OR g.state = 'cancelled' AND g.last_error LIKE ?)"
+        " AND (g.kind = 'movie' AND g.title_id IN films OR g.kind = 'tv' AND g.title_id IN shows)",
+        (films, shows, f"{TRIED_ANOTHER}%"),
     ):
         if (when := parse_iso_utc(at)) is not None:
             key = (kind, title_id, season)
@@ -272,7 +283,8 @@ def _missing_due(
     conn: sqlite3.Connection, items: Iterable[WantedUnit], now: datetime
 ) -> list[DueSearch]:
     records = attempts(conn)
-    asked_at = asked_times(conn)
+    items = list(items)
+    asked_at = asked_times(conn, (i.unit for i in items))
     due: list[DueSearch] = []
     for item in items:
         progress = search_state.search_progress(conn, item.unit)
