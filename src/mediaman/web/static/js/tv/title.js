@@ -39,6 +39,9 @@
   var MINUTE_MS = 60000;
   var STARTING_READS = 5;
   var MOVING = { downloading: 1, almost_ready: 1, queued: 1, waiting_for_space: 1 };
+  // The steps of a swap for another copy that are not its end.
+  var SWAPPING = { looking: 'Looking for another copy.', downloading: 'Another copy is coming.', replacing: 'Replacing the old copy.' };
+  var NO_OTHER = 'No other copy is available yet. Nothing was removed.';
   var ROW = 88;               // a season's row in the panel
   var ROWS = 8;               // rows of the panel in view
   var NO_VIEWER = { viewer_gone: 1, no_viewer: 1 };
@@ -438,6 +441,7 @@
 
   /* The whole title drawn, or drawn over where it stands already. */
   function fill(s, d) {
+    var first = !s.parts;
     var at = TV.focus.current();
     var refresh = Boolean(s.parts && at && s.el.contains(at));
     var key = refresh ? at.mmKey : null;
@@ -482,6 +486,7 @@
     }
     TV.screen.ready(s.el);
     soon(s);
+    if (first && film && s.playGo) pickUp(s);
   }
 
   function keyed(el, key) {
@@ -678,7 +683,7 @@
       extra('again', 'Try again', function () { retry(s); });
     }
     // Films only: an episode's file has no button of its own here.
-    if (d.kind === 'movie' && s.playGo && !s.now.copy) {
+    if (d.kind === 'movie' && s.playGo && !s.now.copy && !swapping(s)) {
       extra('wrong', 'Wrong film or language', function () { askCopy(s); });
       p.extras.wrong.classList.add('is-quiet');
     }
@@ -718,6 +723,9 @@
     } else if (s.refused) {
       text = s.refused.text;
       bad = true;
+    } else if (s.swap && !s.now.copy) {
+      // A copy on its way is listed by `now`; before that, and at the end, only the swap says.
+      text = SWAPPING[s.swap.step] || s.swap.reason || NO_OTHER;
     } else {
       // Where the web says that an email comes, whether this person gets one or not.
       var told = {};
@@ -784,6 +792,7 @@
     var now = s.now;
     if (!s.data) return null;
     if (s.stale) return NEARLY_MS;
+    if (swapping(s) && !now.copy) return s.swap.step === 'looking' && Date.now() - s.pressedAt < MINUTE_MS ? SOON_MS : MOVING_MS;
     if (now.outage === 'starting') return s.starts < STARTING_READS ? SOON_MS : WAITING_MS;
     // Nothing of it is listed while the downloader is out, wanted or not.
     if (now.outage === 'off' || now.outage === 'engine' || now.outage === 'unavailable') return WAITING_MS;
@@ -815,6 +824,11 @@
     if (s.gone || !s.data || s.presses) return;
     // Covered, or the TV playing: it waits, and asks nothing.
     if (!seen(s)) { soon(s); return; }
+    if (swapping(s) && !s.now.copy) readSwap(s);
+    else readTitle(s);
+  }
+
+  function readTitle(s) {
     if (s.stale) { load(s, true, s.now.library_ref || s.args.ref); return; }
     var mine = ++s.turn;
     var ref = s.data.library_ref || s.data.tmdb_ref || s.args.ref;
@@ -850,6 +864,43 @@
     }
     if (JSON.stringify(was) !== JSON.stringify(got)) paint(s);
     soon(s);
+  }
+
+  /* ── another copy, followed ── */
+
+  function swapping(s) { return Boolean(s.swap && SWAPPING[s.swap.step]); }
+
+  function copyPath(key) { return 'app/another-copy/' + encodeURIComponent(key); }
+
+  /* A swap under way as the title opens is followed on. */
+  function pickUp(s) {
+    var mine = s.turn, key = s.playGo.key;
+    TV.api.get(copyPath(key), function (status, got) {
+      if (mine !== s.turn || s.gone || status !== 200 || !SWAPPING[got.step]) return;
+      s.swap = got;
+      s.swapKey = key;
+      paint(s);
+      soon(s);
+    });
+  }
+
+  /* While it is looked for `now` lists nothing of it, so it alone is asked. */
+  function readSwap(s) {
+    var mine = ++s.turn;
+    TV.api.get(copyPath(s.swapKey), function (status, got) {
+      if (mine !== s.turn || s.gone || !s.data) return;
+      if (status === 200 && got.ok !== false) {
+        s.swap = got;
+        // The file is another one now.
+        if (got.step === 'done') s.stale = true;
+        paint(s);
+        if (got.step === 'looking') { soon(s); return; }
+      } else if (status >= 400 && status < 500 && status !== 429) {
+        s.swap = null;
+        paint(s);
+      }
+      readTitle(s);
+    });
   }
 
   /* ── play ── */
@@ -1460,11 +1511,13 @@
       title: 'Wrong film or language?',
       text: 'The file you have stays until the new one is checked.',
       buttons: [{ label: 'Get another copy', go: function () {
-        send(s, 'app/another-copy/' + encodeURIComponent(key), {}, function (status, got) {
+        send(s, copyPath(key), {}, function (status, got) {
           if (status === 409 && NO_VIEWER[got.error]) return null;
           if (status !== 200) return { words: status === 0 ? OFFLINE : got.message || 'Couldn’t start it. Nothing changed. Try again in a moment.' };
-          var under = got.step === 'looking' || got.step === 'downloading' || got.step === 'replacing';
-          return { words: under ? 'Looking for another copy.' : got.reason || 'No other copy is available yet. Nothing was removed.', ok: true };
+          var under = Boolean(SWAPPING[got.step]);
+          s.swap = under ? got : null;
+          s.swapKey = key;
+          return { words: under ? SWAPPING.looking : got.reason || NO_OTHER, ok: true };
         });
       } }, { label: 'Back' }],
     });

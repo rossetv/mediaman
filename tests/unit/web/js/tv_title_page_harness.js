@@ -119,24 +119,55 @@ const SCENARIOS = {
     return { button: t.look().button, toast: t.toast(), errors: t.errors };
   },
 
-  // A film that is here, said from the sofa to be the wrong one.
-  async wrong() {
+  // A film that is here, said from the sofa to be the wrong one. The server answers the press
+  // at once and searches on: a copy is listed only once one was found, *found* seconds later.
+  async wrong(found = 'found') {
     const f = fixture('ttl_here');
+    let swap = { step: null, reason: null, tried: false };
     const t = await titled(f);
+    t.answers['app/another-copy/501'] = () => [200, { ok: true, ...swap }];
+    const gets = () => t.paths('app/another-copy/501').filter((c) => c.body === null || c.body === undefined).length;
     const out = { buttons: t.look().buttons, at: t.at() };
-    await t.press(RIGHT);
-    while (t.at()[1] !== out.buttons[out.buttons.length - 1]) await t.press(RIGHT);
-    await t.press(OK, 100);
-    out.dialog = t.dialog();
-    t.answers['app/another-copy/501'] = () => {
-      f.now = { ...f.now, copy: { ...fixture('ttl_coming').now.item, copy: 'another' } };
-      return [200, { ok: true, step: 'looking', reason: null, tried: true }];
+    const press = async () => {
+      while (t.at()[1] !== out.buttons[out.buttons.length - 1]) await t.press(RIGHT);
+      await t.press(OK, 100);
+      out.dialog = t.dialog();
+      swap = { step: 'looking', reason: 'Looking for a copy that plays.', tried: true };
+      await t.press(OK, 100);
     };
-    await t.press(LEFT);
-    await t.press(OK, 1000);
-    out.sent = t.sentTo('app/another-copy/501');
+    await press();
     out.said = t.toast();
-    out.after = [t.look().buttons, t.at()[0]];
+    await t.step(8000);
+    out.looking = { line: t.line(), buttons: t.look().buttons, at: t.at()[0] };
+    // Out of sight, then left, it asks nothing; opened anew, the swap is taken up again.
+    let before = gets();
+    t.hide(true);
+    await t.step(60000);
+    out.hidden = gets() - before;
+    t.hide(false);
+    t.win.TV.screen.pop();
+    await t.step(500);
+    before = gets();
+    await t.step(60000);
+    out.left = gets() - before;
+    t.win.TV.screen.push('title', { ref: t.ref });
+    await t.step(1000);
+    out.anew = { line: t.line(), buttons: t.look().buttons };
+    if (found === 'found') {
+      swap = { step: 'downloading', reason: null, tried: true };
+      f.now = { ...f.now, copy: { ...fixture('ttl_coming').now.item, copy: 'another' } };
+      await t.step(15000);
+      out.coming = { line: t.line(), buttons: t.look().buttons };
+      swap = { step: 'done', reason: 'The new copy is in.', tried: true };
+      f.now = { ...f.now, copy: null };
+    } else {
+      swap = { step: 'waiting', reason: 'No copy that plays was found yet.', tried: true };
+    }
+    await t.step(45000);
+    out.end = t.look();
+    before = gets();
+    await t.step(120000);
+    out.after = gets() - before;
     out.errors = t.errors;
     return out;
   },

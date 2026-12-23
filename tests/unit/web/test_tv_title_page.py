@@ -67,14 +67,30 @@ def test_ok_on_a_held_title_or_season_sends_nobody_off_to_answer_for_it() -> Non
     assert "phone" not in title["toast"] + season["toast"]
 
 
-def test_a_film_that_is_here_can_be_swapped_for_another_copy_from_the_title_page() -> None:
-    out = _run("wrong")
+@pytest.mark.parametrize(
+    ("found", "said"),
+    [("found", "The new copy is in."), ("none", "No copy that plays was found yet.")],
+)
+def test_another_copy_asked_for_on_the_title_page_is_followed_to_its_end(
+    found: str, said: str
+) -> None:
+    out = _run("wrong", found)
     assert out["errors"] == []
     assert out["buttons"][-1] == "Wrong film or language" and out["at"][0] == "main"
     assert out["dialog"]["buttons"] == ["Get another copy", "Back"]
-    assert out["sent"] == [{}] and out["said"].startswith("Looking for another copy")
-    # One on its way is not asked for twice.
-    assert "Wrong film or language" not in out["after"][0] and out["after"][1] == "main"
+    assert out["said"].startswith("Looking for another copy")
+    # While one is looked for it says so, also opened anew, and offers no second one.
+    for shown in (out["looking"], out["anew"]):
+        assert shown["line"] == "Looking for another copy."
+        assert "Wrong film or language" not in shown["buttons"]
+    assert out["looking"]["at"] == "main"
+    assert (out["hidden"], out["left"], out["after"]) == (0, 0, 0)
+    if found == "found":
+        assert out["coming"]["line"].startswith("Another copy")
+        assert "Wrong film or language" not in out["coming"]["buttons"]
+    assert out["end"]["line"] == said
+    assert out["end"]["button"] in ("Play", "Resume")
+    assert out["end"]["buttons"][-1] == "Wrong film or language"
 
 
 @pytest.mark.parametrize("name", ["ttl_none", "ttl_coming", "ttl_here", "ttl_lost", "ttl_room"])
