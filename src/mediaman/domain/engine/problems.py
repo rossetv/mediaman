@@ -82,7 +82,6 @@ _CODES: dict[str, tuple[str, str]] = {
     "folder_checking": ("file", "folder"),
     "library_away": ("file", "folder"),
     "may_not_delete": ("file", "folder"),
-    "not_moved_over": ("file", "engine"),
     "cannot_file": ("file", "folder"),
 }
 CODES = tuple(_CODES)
@@ -267,8 +266,6 @@ class Facts:
     plex: bool = True
     #: Library folders mediaman may not delete from, each with its kind.
     may_not_delete: tuple[tuple[Kind, str], ...] = ()
-    #: Why rows of Sonarr and Radarr were not moved over.
-    not_moved_over: str | None = None
 
 
 def judge(facts: Facts) -> list[Problem]:
@@ -316,8 +313,6 @@ def judge(facts: Facts) -> list[Problem]:
                 folders=facts.may_not_delete,
             )
         )
-    if facts.not_moved_over:
-        found.append(_problem("not_moved_over", "wait", facts.not_moved_over))
     if facts.second_client:
         found.append(
             _problem(

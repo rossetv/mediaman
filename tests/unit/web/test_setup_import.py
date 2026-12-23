@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 
 from mediaman.domain.auth.reauth import grant_recent_reauth, revoke_reauth
 from mediaman.domain.auth.session_store import create_session
-from mediaman.domain.engine import adopt_plex, config_store, current, state
+from mediaman.domain.engine import adopt_plex, config_store, state
 from mediaman.domain.engine.library import on_disk, presence, store, wanted
 from mediaman.domain.engine.migrate import adopt_titles, service
 from mediaman.domain.setup import adopt_run
@@ -785,7 +785,6 @@ def test_an_empty_folder_moved_in_from_the_apps_is_used_at_once(
 
     monkeypatch.setattr(service, "dry_run", lambda *a, **_: {"series": 0, "roots": []})
     monkeypatch.setattr(service, "apply", apply)
-    monkeypatch.setattr(current, "carry_over", lambda: None)
     client = client_for()
 
     job_id = _start_arr(client)

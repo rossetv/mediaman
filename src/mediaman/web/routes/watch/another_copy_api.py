@@ -85,8 +85,6 @@ def _engine_state(
 ) -> Response:
     """``another_copy_state``: *engine* None while it is starting or downloads are off, when a
     swap is told as it is kept and none is carried on."""
-    if engine is not None and not swaps.engine_ready(conn):
-        return _cannot(swaps.NOT_READY)
     swap = swaps.load(conn, rating_key)
     if swap is not None:
         told = swaps.shown(conn, swap)
@@ -162,8 +160,6 @@ def get_another_copy(
         engine = current.engine()
     except EngineUnavailable as exc:
         return respond_err("engine_starting", status=503, message=str(exc))
-    if not swaps.engine_ready(conn):
-        return _cannot(swaps.NOT_READY)
     try:
         target = _engine_target(conn, engine, item)
     except EngineError:

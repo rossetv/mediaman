@@ -30,10 +30,8 @@ from mediaman.domain.engine.library import presence, store
 from mediaman.domain.engine.live import unwritten
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
-from mediaman.domain.engine.migrate import rekey
-from mediaman.domain.media_actions import swap
 from mediaman.shared.deleted_media import record_deleted_media
-from tests.helpers.factories import insert_media_item, insert_settings
+from tests.helpers.factories import insert_media_item
 
 NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
 FILM = TitleKey("movie", 501)
@@ -945,73 +943,6 @@ def test_health_names_a_better_copy_that_made_way_and_that_the_client_will_not_r
 
     assert NOT_REMOVED.format(title="Example.Film.better") in problems
     assert not [p for p in problems if "Example.Film.dropped" in p]
-
-
-def test_health_names_why_the_rows_kept_by_arr_ids_are_not_yet_moved(conn):
-    conn.execute(
-        "INSERT INTO admin_users (username, password_hash, created_at) VALUES ('admin', 'x', ?)",
-        (NOW.isoformat(),),
-    )
-    conn.execute(
-        "INSERT INTO title_swaps (rating_key, username, name, media_id, service, arr_id, step,"
-        " download_id, pressed_at, updated_at) VALUES ('rk-1', 'admin', 'Example Film', 'm',"
-        " 'radarr', 4, 'downloading', 'D1', ?, ?)",
-        (NOW.isoformat(), NOW.isoformat()),
-    )
-    insert_settings(conn, radarr_url="http://radarr", radarr_api_key="k")
-    engine = _on(conn, _Client())
-    assert any("Example Film" in p for p in engine.health().problems)
-
-    conn.execute(
-        "INSERT INTO engine_meta (key, value) VALUES (?, ?)", (rekey.REKEYED_KEY, NOW.isoformat())
-    )
-    conn.commit()
-
-    assert not any("Sonarr and Radarr" in p for p in engine.health().problems)
-
-
-def test_carry_over_moves_the_rows_kept_by_arr_ids_without_waiting_for_a_start(conn):
-    conn.execute(
-        "INSERT INTO pending_unmonitors (audit_id, radarr_id, sonarr_id) VALUES (1, 4, NULL)"
-    )
-    conn.commit()
-    engine = _on(conn, _Client())
-
-    engine.carry_over()
-
-    done = "SELECT 1 FROM engine_meta WHERE key = ?"
-    assert conn.execute(done, (rekey.REKEYED_KEY,)).fetchone()
-
-
-def test_carry_over_does_nothing_while_the_engine_is_off(switched_off, conn):
-    engine, _ = switched_off
-
-    engine.carry_over()
-
-    done = "SELECT 1 FROM engine_meta WHERE key = ?"
-    assert not conn.execute(done, (rekey.REKEYED_KEY,)).fetchone()
-
-
-def test_carry_over_asks_plex_to_scan_only_the_folder_of_a_file_put_back(
-    conn, tmp_path, monkeypatch
-):
-    monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(tmp_path))
-    original, link = tmp_path / "Film" / "Film.mkv", tmp_path / "held.mkv"
-    link.write_bytes(b"only copy")
-    conn.execute(
-        "INSERT INTO title_swaps (rating_key, username, name, media_id, section_id, service,"
-        " arr_id, step, old_path, safety_link, pressed_at, updated_at) VALUES ('1', 'u', 'Film',"
-        " '1', '3', 'radarr', 7, 'replacing', ?, ?, '2026-01-01', '2026-01-01')",
-        (str(original), str(link)),
-    )
-    conn.commit()
-    scanned = []
-    monkeypatch.setattr(swap, "_scan", lambda c, k, *where: scanned.append(where))
-
-    _on(conn, _Client()).carry_over()
-
-    assert original.read_bytes() == b"only copy"
-    assert scanned == [("3", str(original.parent))]
 
 
 def test_the_clients_folders_are_asked_for_once_in_a_while_and_not_again_at_once_when_it_is_down(

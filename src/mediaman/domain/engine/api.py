@@ -605,7 +605,7 @@ class BlockedRelease:
 
 @dataclass(frozen=True)
 class TitleIds:
-    """The engine's own row ids, as migrate.rekey writes them into title_swaps and
+    """The engine's own row ids, as kept in title_swaps and
     language_copies (arr_id, episode_id, episode_ids, old_file_id). For those rows alone;
     never parse elsewhere."""
 
@@ -806,12 +806,6 @@ class Engine(Protocol):
         title's and not another's of the name, and is refused, or left for a person once down,
         where in doubt.
         """
-        ...
-
-    def carry_over(self) -> None:
-        """Move the rows mediaman keyed by Sonarr and Radarr ids over to the engine's, as a
-        start does, once what held it back may be gone: an import, or their settings removed.
-        Changes nothing where they are moved already or cannot be yet."""
         ...
 
     def cancel(self, ref: str) -> None:

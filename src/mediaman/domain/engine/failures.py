@@ -15,10 +15,9 @@
   of a deletion: its grab is held for a time, and what it was for is then fetched again.
 
 After ``FAILURE_CAP`` counted failures a season or movie gives up: nothing is
-grabbed in the failed one's place, the planner searches it only weekly, and its requesters are owed the
-"couldn't find it" mail. A successful import, or a person asking for it again, resets the
-count. Each decision is written in one transaction before anything follows from it, so a
-crash never counts a failure twice or loses one; the mail and the next grab come after.
+grabbed in the failed one's place, and the planner searches it only weekly. A successful import,
+or a person asking for it again, resets the count. Each decision is written in one transaction before anything follows from it, so a
+crash never counts a failure twice or loses one; the next grab comes after.
 
 Adapted from Sonarr (https://github.com/Sonarr/Sonarr) and Radarr (https://github.com/Radarr/Radarr),
 Download/FailedDownloadService.cs and Download/RedownloadFailedDownloadService.cs, Copyright (c)
@@ -145,9 +144,8 @@ def release_failed(
     it never arrived (*dead*, or it stood still), then
     hand each season or movie that has not given up to *next_release* (a retry search is
     queued for it without one, or when it raises), flag the failed event as retrying when
-    another grab now holds what this one held, and owe the requesters of each that just
-    gave up their mail. Returns the seasons (-1 for a movie) that gave up; None when the
-    grab could not fail from where it is, and then nothing follows."""
+    another grab now holds what this one held. Returns the seasons (-1 for a movie) that gave up;
+    None when the grab could not fail from where it is, and then nothing follows."""
     grab = state.get_grab(conn, grab_id)
     if grab is None:
         return None
@@ -165,8 +163,6 @@ def release_failed(
         return None
     done = "failed and was blocklisted" if blamed else "failed"
     logger.info("the download of %s %s: %s", grab["release_title"], done, reason)
-    if gave_up:
-        _mail_given_up(conn, grab["kind"], grab["title_id"], gave_up)
     stopped: list[Unit] = []
     try:
         stopped = _stop_those_like(conn, grab, reason, now)
@@ -191,7 +187,8 @@ def release_failed(
 def lift_refusals(conn: sqlite3.Connection, now: str) -> int:
     """Take off the blocklist what was refused for the good file there alone, where that file is gone
     or being replaced since and so counts as none; no longer count those failures, and have what they
-    were for searched for again. Returns how many downloads that was.
+    were for searched for again. Returns how many downloads that was. So are those refused for their
+    length alone that agree on it, each once (``_free_for_their_length``).
 
     None is lifted while any file of what it was for still counts, so it cannot be refused so again
     and lifted again."""
@@ -209,10 +206,49 @@ def lift_refusals(conn: sqlite3.Connection, now: str) -> int:
                 state.forget_failure(conn, grab)
                 units.update(state.grab_units(conn, grab["id"]))
                 lifted += 1
+    for grab in _free_for_their_length(conn):
+        units.update(state.grab_units(conn, grab["id"]))
+        lifted += 1
     for kind, title_id, season in sorted(units):
         if not _given_up(conn, kind, title_id, season):
             _next(conn, Unit(kind, title_id, None if kind == "movie" else season), now, None)  # type: ignore[arg-type]
     return lifted
+
+
+def _free_for_their_length(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    """Take off the blocklist the releases refused for their length alone that run as long as another
+    of the title does, where no file there counts: what is listed is wrong then. Returns the
+    downloads they were refused as."""
+    # Imported here: these lead back to this module.
+    from mediaman.domain.engine.importing.select import agree
+    from mediaman.domain.engine.library.namesakes import namesakes
+
+    freed = []
+    for grab in conn.execute(
+        "SELECT * FROM engine_grabs g WHERE g.state = 'failed' AND g.ran IS NOT NULL AND EXISTS ("
+        "SELECT 1 FROM engine_blocklist b WHERE b.kind = g.kind AND b.title_id = g.title_id"
+        " AND b.release_title = g.release_title AND b.reason LIKE ?)",
+        (f"{NOTHING_TO_IMPORT}%",),
+    ).fetchall():
+        kind, title_id = grab["kind"], grab["title_id"]
+        kept = state.kept_lengths(conn, kind, title_id)
+        own = next(ran for grab_id, _, ran in kept if grab_id == grab["id"])
+        alike = any(
+            mine.items == theirs.items
+            # The same number of bytes is the same file posted anew.
+            and mine.size != theirs.size
+            and agree(mine.seconds, theirs.seconds)
+            for _, release, ran in kept
+            if release_key(release) != release_key(grab["release_title"])
+            for theirs in ran
+            for mine in own
+        )
+        # Where another show has the name, it does not say which of them it is.
+        if not alike or (kind == "tv" and namesakes(conn, title_id)):
+            continue
+        if not any(_files_there(conn, grab)) and state.free_length(conn, grab["id"]):
+            freed.append(grab)
+    return freed
 
 
 def _files_there(conn: sqlite3.Connection, grab: sqlite3.Row) -> list[bool]:
@@ -810,42 +846,3 @@ def _candidate(entry: dict[str, object], kind: str) -> Candidate:
         parsed=parse_release(title, kind),  # type: ignore[arg-type]
         published_at=entry.get("published_at"),  # type: ignore[arg-type]
     )
-
-
-def _mail_given_up(conn: sqlite3.Connection, kind: str, title_id: int, seasons: list[int]) -> None:
-    """Owe the waiting requesters of what just gave up their "couldn't find it" mail."""
-    # Imported here so the engine loads none of the mail code until a title gives up.
-    from mediaman.domain.downloads.request_updates import close_given_up
-
-    try:
-        if kind == "movie":
-            movie = conn.execute(
-                "SELECT tmdb_id FROM engine_movies WHERE id = ?", (title_id,)
-            ).fetchone()
-            if movie is not None:
-                close_given_up(conn, {"kind": "movie", "tmdb_id": movie["tmdb_id"]}, None)
-            return
-        series = conn.execute(
-            "SELECT tmdb_id, tvdb_id FROM engine_series WHERE id = ?", (title_id,)
-        ).fetchone()
-        if series is None:
-            return
-        rows = conn.execute(
-            "SELECT season_number, monitored, evicted_at FROM engine_seasons WHERE series_id = ?",
-            (title_id,),
-        ).fetchall()
-        card = {
-            "kind": "tv",
-            "tmdb_id": series["tmdb_id"],
-            "tvdb_id": series["tvdb_id"],
-            "stuck_seasons": [
-                {
-                    "number": r["season_number"],
-                    "monitored": bool(r["monitored"]) and r["evicted_at"] is None,
-                }
-                for r in rows
-            ],
-        }
-        close_given_up(conn, card, seasons)
-    except Exception:  # rationale: the give-up is recorded; the mail must not undo it
-        logger.exception("owing the requesters of a title that gave up their mail failed")

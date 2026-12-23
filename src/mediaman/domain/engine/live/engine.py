@@ -562,17 +562,6 @@ class LiveEngine:
         read = None if watcher is None else watcher.last_read()
         return None if read is None else datetime.fromtimestamp(read[1], UTC)
 
-    def carry_over(self) -> None:
-        if self._parts.mode != "on":
-            return
-        actions.rekey_at_switch_on(
-            self._conn(),
-            now=self._clock(),
-            client=self._client(),
-            mapper=self._parts.mapper,
-            secret_key=self._secret_key,
-        )
-
     def cancel(self, ref: str) -> None:
         _require_on(self._parts.mode)
         if wishes.end(self._conn(), ref, self._clock(), "cancelled by request"):

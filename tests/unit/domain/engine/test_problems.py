@@ -116,7 +116,6 @@ CASES = [
         "warn",
         None,
     ),
-    (replace(FINE, not_moved_over="Rows are not moved over."), "not_moved_over", "wait", None),
 ]
 
 

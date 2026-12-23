@@ -71,7 +71,6 @@ from mediaman.shared.arr_move import (
     _moved_in,
     applying_an_import,
     has_titles_from,
-    note_missing_files,
 )
 from mediaman.shared.audit import security_event_or_raise
 from mediaman.shared.settings_reader import get_string_setting
@@ -480,8 +479,6 @@ def run_adopters(
         conn.rollback()
         raise
     lines = _missing_files(conn, disk)
-    if refuse_missing_roots:
-        _note_missing(conn, data, report, disk)
     if lines:
         if refuse_missing_roots:
             raise FilesMissing(lines)
@@ -500,27 +497,6 @@ def run_adopters(
                 f" look {them} up, so {were} skipped."
             )
     return profiles
-
-
-def _note_missing(
-    conn: sqlite3.Connection,
-    data: Mapping[str, Any],
-    report: MigrationReport,
-    disk: FilesOnDisk,
-) -> None:
-    """Remember how many of each app's files were left out, for another run to bring them."""
-    kinds = dict(conn.execute("SELECT path, kind FROM engine_root_folders").fetchall())
-    missing = {
-        app: sum(n for path, n in disk.lost.items() if (kinds.get(path) == "movie") == movies)
-        + report.count(put_off, "unresolved")
-        for app, key, movies, put_off in (
-            ("sonarr", "sonarr_series", False, "series put off"),
-            ("radarr", "radarr_movies", True, "films put off"),
-        )
-        if data.get(key)
-    }
-    with write_transaction(conn):
-        note_missing_files(conn, missing)
 
 
 def _files_there(conn: sqlite3.Connection, root: sqlite3.Row, disk: FilesOnDisk) -> int:

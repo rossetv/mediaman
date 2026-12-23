@@ -330,6 +330,9 @@ class Watcher:
         self._open_at: float | None = None
         self._room_asked_at = -math.inf
         self._resumed_at = -math.inf
+        # The jobs that lacked articles while the client was paused for its full disk, by tracking id:
+        # it counts what it could not write as missing.
+        self._cut_short: set[str | None] = set()
         # So that a disk that hangs never holds the rounds up. The reads of each disk, or of the
         # disks a download goes between, are apart: one takes no other's few threads.
         self._disk_reads: dict[tuple[str, str | None], DiskReads[Judge]] = defaultdict(
@@ -698,6 +701,8 @@ class Watcher:
         at = self._clock()
         self._watch_news_server(client, jobs, at)
         self._watch_pause(client, at)
+        if client.queue_paused and paused_for_room(self._connect()):
+            self._cut_short |= {job.tracking_id for job in jobs if job.articles_failed}
         self._watch_standing(jobs, at)
         self._speeds = _speeds(self._last_queue, jobs, at)
         self._last_queue = (jobs, at)
@@ -1144,7 +1149,7 @@ class Watcher:
             and news_server.at_fault(conn, grab["id"], now=now, server_fails=self._server_fails)
         ):
             return failures.set_aside(conn, grab["id"], news_server.SET_ASIDE, now=now)
-        reason = job.message or "the download failed"
+        reason = self._why_failed(job, job.message or "the download failed")
         failed = failures.release_failed(
             conn,
             grab["id"],
@@ -1154,6 +1159,11 @@ class Watcher:
             dead=failures.articles_missing(job),
         )
         return failed is not None
+
+    def _why_failed(self, job: DownloadJob | None, reason: str) -> str:
+        """*reason*, or that a full disk cut *job* short, which is forgiven once."""
+        cut = job and job.tracking_id in self._cut_short and failures.articles_missing(job)
+        return failures.CUT_SHORT if cut else reason
 
     def _evicted(self, conn: sqlite3.Connection, grab: sqlite3.Row) -> bool:
         if grab["tracking_id"] in self._pending:
@@ -1417,6 +1427,7 @@ class Watcher:
         if skipped:
             failures.skipped(conn, ended, now=now, next_release=following)
         elif blamed:
+            reason = self._why_failed(job, reason)
             failures.release_failed(conn, ended, reason, now=now, next_release=following, dead=dead)
         else:
             failures.blameless(conn, ended, reason, now=now, next_release=following)
