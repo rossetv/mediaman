@@ -22,7 +22,7 @@ LESSER = "Example.Film.2019.720p.WEB-DL.x264-GRP"
 @pytest.fixture
 def home(conn, monkeypatch, tmp_path):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    monkeypatch.setattr(search, "SOON_S", 0.02)
+    monkeypatch.setattr(search, "SOON_S", 0.02, raising=False)
     # A search due at once runs with the waiting ones, on the thread that owns the database.
     monkeypatch.setattr(runner.SearchRunner, "_start_now", lambda self, job_id: None)
     made = Home(conn, monkeypatch, tmp_path)
@@ -48,8 +48,7 @@ def _slow_indexer(home, slow, *posts, answers_after: float | None = None, **slot
 
 
 def test_a_good_copy_goes_without_waiting_for_a_slow_indexer(home, slow):
-    # A new home's rules: upgraded as far as a disc copy, which a web copy is all but as good as.
-    film = home.film(profile_id=home.profile("movie", "Bluray-1080p"))
+    film = home.film()
     home.indexer(post(FILM))
     indexer = _slow_indexer(home, slow, post(BETTER))
 
@@ -58,6 +57,27 @@ def test_a_good_copy_goes_without_waiting_for_a_slow_indexer(home, slow):
     assert home.client.sent == [FILM]
     # Not waited for is not failed: nothing is held against it.
     assert home.status.get(indexer.id).failure_count == 0
+
+
+def test_a_good_copy_is_not_held_for_the_better_one_a_slow_indexer_has(home, slow):
+    film = home.film()
+    home.indexer(post(FILM))
+    _slow_indexer(home, slow, post(BETTER), answers_after=0.3)
+
+    home.press(film)
+
+    assert home.client.sent == [FILM]
+
+
+def test_a_copy_still_to_be_upgraded_waits_for_the_slow_indexer(home, slow):
+    # A new home's rules upgrade as far as a disc copy, so a web copy is not yet the one to keep.
+    film = home.film(profile_id=home.profile("movie", "Bluray-1080p"))
+    home.indexer(post(FILM))
+    _slow_indexer(home, slow, post(BETTER), answers_after=0.1)
+
+    home.press(film)
+
+    assert home.client.sent == [BETTER]
 
 
 def test_what_a_slow_indexer_says_late_is_there_for_the_next_copy(home, slow):

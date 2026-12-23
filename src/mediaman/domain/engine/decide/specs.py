@@ -271,15 +271,14 @@ def a_surer_may_come(candidate: Candidate, ctx: TitleContext) -> bool:
 
 def hardly_bettered(candidate: Candidate, ctx: TitleContext) -> bool:
     """Whether no other release could be much better for the title: it is surely the title's, in
-    the language asked for, and a web or disc copy of the largest picture the home takes."""
+    the language asked for, of the largest picture the home takes and never upgraded for its
+    quality."""
     merged, quality = ctx.merged, candidate.quality
     rank = merged.rank(quality)
     return (
         rank is not None
-        and quality.source in (Source.WEBDL, Source.BLURAY)
+        and rank >= merged.cutoff_rank
         and quality.resolution >= merged.max_quality.resolution
-        # A home that aims for a remux is not done with less.
-        and (merged.cutoff.modifier is not Modifier.REMUX or rank >= merged.cutoff_rank)
         and not (unsure(candidate, ctx) or says_not(candidate, ctx) or behind(candidate, ctx))
         and not awkward(candidate, ctx)
         # Where the picture is that large, one with HDR is still to be had.
