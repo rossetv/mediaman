@@ -244,6 +244,19 @@ def test_the_library_alone_searched_says_so_and_trying_again_keeps_the_focus() -
     assert out["focused"] == "Abcde"
 
 
+@pytest.mark.parametrize(
+    ("status", "said"),
+    [
+        (0, "Check that this TV is online, then try again."),
+        (500, "Something went wrong. Try again in a moment."),
+        (502, "Something went wrong. Try again in a moment."),
+    ],
+)
+def test_the_tv_is_called_offline_only_where_nothing_answered(status, said) -> None:
+    out = _run("sorry", str(status))
+    assert said in out["list"] and said in out["search"]
+
+
 def test_a_server_out_of_reach_is_not_nothing_found_and_can_be_tried_again() -> None:
     out = _run("failed", "lost")
     assert out["said"] == ["Can’t search right now [Try again]"]

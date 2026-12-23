@@ -177,6 +177,18 @@ const scenarios = {
     await t.step(600);
     return { said, on, trying, seen: t.seen(), focused: t.focused(), errors: t.errors };
   },
+  // What the list, then a search, say where neither is answered with `status`.
+  async sorry(status) {
+    // mediaman says what failed, or in bare words where it broke; a proxy's own page reads as nothing.
+    const body = { 0: null, 500: 'Internal Server Error', 502: { ok: false, error: 'internal' } };
+    const down = [Number(status), body[status]];
+    const t = await onFind({ ...found('abc', down, down), 'app/asked': down });
+    const said = () => [...t.appDoc.querySelectorAll('.is-say')].map((n) => n.textContent).join();
+    const list = said();
+    await t.input('abc');
+    await t.step(800);
+    return { list, search: said(), errors: t.errors };
+  },
   // The title under the focus arrives, a library title now and in another place: the focus stays on it.
   async lands(typed) {
     const kites = come('Kites');
@@ -574,7 +586,7 @@ const scenarios = {
   },
   // Each way asking fails says so in its own words, where the ideas would stand.
   async askFails(status, error, resumes) {
-    const t = await onFind({ ai: true, ...found('space%20films', NONE), 'app/ask': Number(status) ? [Number(status), { ok: false, error, resumes }] : [500, null] });
+    const t = await onFind({ ai: true, ...found('space%20films', NONE), 'app/ask': Number(status) ? [Number(status), { ok: false, error, resumes }] : [0, null] });
     await t.input('space films');
     await t.step(700);
     t.win.TV.focus.to(t.ask());

@@ -55,6 +55,7 @@
   var switching = false, chosenAt = 0;  // someone is being chosen; the last poll sent before they were
   var asked = null;        // app/asked's last answer for them, each card's `group` in it
   var missed = 0;          // how many times in a row it has not come since
+  var missedAt = 0;        // the status of the last time: 0 where nothing answered
 
   function element(tag, className, text) {
     var node = document.createElement(tag);
@@ -163,6 +164,9 @@
 
   /* ── what the list holds, top to bottom ── */
 
+  /* Under a list or a search that did not come: the TV is offline only where nothing answered. */
+  function trouble(status) { return status ? 'Something went wrong. Try again in a moment.' : 'Check that this TV is online, then try again.'; }
+
   /* What stops things coming, for the list of what was asked for. */
   function noteOf() {
     if (missed > 1) return 'Can’t reach mediaman. As it was a moment ago.';
@@ -204,7 +208,7 @@
 
     if (!q) {
       if (!asked) {
-        if (missed) say('Can’t show what you asked for', 'Check that this TV is online, then try again.', function () { readAsked(s); });
+        if (missed) say('Can’t show what you asked for', trouble(missedAt), function () { readAsked(s); });
         else bones(0, 3);
         return out;
       }
@@ -225,7 +229,7 @@
     if (s.library.length) { head('Here'); titles(s.library, 'library', s.from, MOST); }
     else if (s.near === 'wait' && s.slow && s.far === 'short') quiet('near', 'Looking in the library…');
     if (lost) {
-      say(s.status === 429 ? 'Too many searches' : 'Can’t search right now', s.status === 429 ? 'Wait a moment, then try again.' : 'Check that this TV is online, then try again.', function () { again(s); });
+      say(s.status === 429 ? 'Too many searches' : 'Can’t search right now', s.status === 429 ? 'Wait a moment, then try again.' : trouble(s.status), function () { again(s); });
     } else if (s.far === 'short') {
       quiet('short', q.length === 1 ? 'Two more letters look beyond the library.' : 'One more letter looks beyond the library.');
     } else if (s.far === 'failed') {
@@ -604,7 +608,7 @@
     TV.api.get('app/asked', function (status, got) {
       if (now !== s || mine !== turn) return;
       if (status === 200 && Array.isArray(got.way)) takeAsked(got);
-      else missed += 1;
+      else { missed += 1; missedAt = status; }
       if (!s.q) s.trying = false;
       askedSoon(s);
       paint(s);
