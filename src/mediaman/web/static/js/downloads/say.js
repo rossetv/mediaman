@@ -48,7 +48,7 @@
     chosen_over: 'The copy that was chosen can’t be used any more. mediaman keeps looking by itself.',
     daily_limit: 'Its searches are used up for now. It goes on by itself.',
     unavailable: 'No indexer answered.',
-    client_busy: 'The download program was busy. It tries again by itself.',
+    client_busy: 'NZBGet isn’t ready for it yet. It goes on by itself once it is.',
     library_away: DISK_AWAY,
     unheard: 'The place that had a copy didn’t answer. mediaman asks it again by itself.',
     not_fetched: 'A copy was found but couldn’t be fetched. It tries again by itself.',
@@ -193,15 +193,24 @@
     return out;
   }
 
+  /* Which episodes of one season come, as [season, number] in their order: "S3 E1", "S3 E1–4", or
+     "S3, 4 episodes" where they are no run. */
+  function numbered(season, episodes) {
+    var name = season === 0 ? 'Specials' : 'S' + season;
+    var first = episodes[0][1], last = episodes[episodes.length - 1][1];
+    if (episodes.length === 1) return name + ' E' + first;
+    return last - first === episodes.length - 1 ? name + ' E' + first + '–' + last : name + ', ' + episodes.length + ' episodes';
+  }
+
   D.arrival = function (row, outage) {
     var held = outage && outage !== 'unreached' && outage !== 'filing';
-    var many = row.episodes.length;
-    var of = row.kind === 'film' ? 'Film' : row.season === null ? 'Several seasons'
-      : seasonName(row.season) + (many === 1 ? ', episode ' + row.episodes[0][1] : '');
+    var copy = row.copy === 'better' ? 'Better copy' : row.copy ? 'Another copy' : '';
+    var of = row.kind === 'film' ? (copy ? '' : 'Film') : row.season === null ? 'Several seasons'
+      : row.episodes.length ? numbered(row.season, row.episodes) : seasonName(row.season);
     return {
       when: held ? 'On hold' : row.state === 'almost_ready' ? (outage === 'filing' ? UNFILED : 'Nearly there') : row.state === 'queued' ? 'Getting it'
         : known(row.minutes) ? duration(row.minutes) + ' left' : 'Downloading',
-      sub: line(row.copy === 'better' ? 'Better copy' : row.copy ? 'Another copy' : of, row.percent > 0 && row.percent < 100 ? row.percent + '%' : '', askers({ who: row.who }))
+      sub: line(copy, of, row.percent > 0 && row.percent < 100 ? row.percent + '%' : '', askers({ who: row.who }))
     };
   };
 

@@ -162,9 +162,13 @@ def test_a_row_of_downloads_says_one_time_and_what_it_is_of() -> None:
     assert [(a["when"], a["sub"]) for a in _run("arrivals")] == [
         ("1 h 15 min left", "Film · 40%"),
         ("Downloading", "Film · 40%"),
-        ("1 h 15 min left", "Season 2, episode 4 · 40%"),
+        ("1 h 15 min left", "S2 E4 · 40%"),
         ("1 h 15 min left", "Several seasons · 40%"),
         ("1 h 15 min left", "Another copy · 40%"),
+        ("1 h 15 min left", "Another copy · S2 E4 · 40%"),
+        ("1 h 15 min left", "Better copy · S2 E1–4 · 40%"),
+        ("1 h 15 min left", "S2, 3 episodes · 40%"),
+        ("1 h 15 min left", "Specials E2 · 40%"),
         ("On hold", "Film · 40%"),
         ("Can’t be filed yet", "Film"),
         ("1 h 15 min left", "Film · 40% · for mia and 2 others"),
@@ -372,7 +376,8 @@ def test_a_title_no_search_of_which_has_ended_is_still_looked_for() -> None:
             assert said["pill"] == "Looking for a copy", (who, told)
             assert said["facts"].endswith("Looks again at 23:30."), (who, told)
             assert "good copy" not in said["facts"], (who, told)
-    assert "ndexer" not in str(out["viewer"]) and "earches" not in str(out["viewer"])
+    assert not any(w in str(out["viewer"]) for w in ("ndexer", "earches", "NZBGet"))
+    assert out["admin"]["client_busy"]["facts"].startswith("NZBGet isn’t ready for it yet.")
     # It was searched for once, and only waits for more searches.
     assert out["before"] == "Not available yet"
 

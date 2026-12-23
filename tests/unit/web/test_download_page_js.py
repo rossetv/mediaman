@@ -316,6 +316,7 @@ def test_a_copy_that_waits_for_the_download_program_is_not_told_as_not_found(sta
     assert states["serverDown"]["pill"] == "On hold"
     assert "This one then goes on by itself." in states["serverDown"]["line"]
     assert "NZBGet" not in states["serverDown"]["line"]
+    assert states["busy"]["line"].startswith("It’s looked for again by itself.")
     assert "No good copy is out there yet." in states["unnamed"]["line"]
     assert "packs" not in states["unnamed"]["line"]
 
