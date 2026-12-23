@@ -601,6 +601,9 @@ class SearchRunner:
         roomy = wishes.with_room_now(conn, unit, job["id"])
         spread = job["reason"] in _SPREAD and not roomy.slots
         kept_out = self._out_of_turn() if spread else frozenset[int]()
+        if not asked:
+            # What they offer could not be fetched today.
+            kept_out |= {s.id for s in self._searching() if not self._spares(s)}
         found, left_out = self._search(requests, pressed=asked, kept_out=kept_out), False
         if found.answered:
             searches = search_state.search_progress(conn, unit).searches
@@ -805,7 +808,7 @@ class SearchRunner:
             owed &= {e.id for e in ctx.episodes if ctx.unit.season in (None, e.season)}
         else:
             owed &= {ctx.unit.title_id}
-        full = queued = False
+        full = queued = spent = False
         # The right copy of another show's file only takes what room is left.
         others = allowance.with_another_shows_file(
             self._connect(), {i for c in ranked for i in c.episode_ids}
@@ -876,7 +879,10 @@ class SearchRunner:
                     offered = within_share(conn, pick, ctx, indexers, today)
                 if offered is None:
                     logger.info("%s waits: every indexer offering it is at its share", pick.name)
-                    unavailable = True
+                    if asked:
+                        unavailable = True
+                    else:
+                        spent = True
                     continue
                 try:
                     self._grabber.grab(
@@ -948,6 +954,11 @@ class SearchRunner:
         if queued:
             # With something asked for among it and none of that sent, a search for it follows.
             return "none_taken" if unsent else search_state.IN_LINE
+        if spent:  # held back on purpose: it waits for a day with a download to spare
+            if reason == "cutoff":
+                return search_state.HELD_BACK
+            self._queue_rest(ctx.unit, reason, requested_by, asked=asked, since=since)
+            return search_state.DAILY_LIMIT
         return search_state.HELD_BACK if full else "grab_failed"
 
     def retry_next(
@@ -1848,8 +1859,11 @@ class SearchRunner:
             return {s.id for s in searching}
 
     def _share_gone(self, slot: IndexerSlot, *, paced: bool) -> bool:
-        """Whether what nobody pressed for has had its queries of the day, or with *paced* those
-        an even spread of the backlog's part has come to by this time of the (UTC) day."""
+        """Whether what nobody pressed for has had its downloads or queries of the day, or with
+        *paced* the queries an even spread of the backlog's part has come to by this time of the
+        (UTC) day."""
+        if not self._spares(slot):
+            return True
         limit = slot.daily_query_limit
         if limit is None:
             return False
@@ -1864,6 +1878,10 @@ class SearchRunner:
         most = (_automatic_part(limit) - held) * BACKLOG_PACE * ((now - day) / timedelta(days=1))
         unasked, fed = _unasked_today(conn, slot.id, self._status.today())
         return unasked - fed >= math.ceil(most)
+
+    def _spares(self, slot: IndexerSlot) -> bool:
+        """Whether the indexer has a download to spare today for what nobody pressed for."""
+        return _spares_a_download(self._connect(), slot, self._status.today())
 
     def _out_of_turn(self) -> frozenset[int]:
         """The indexers a search of the backlog leaves be now, as they are ahead of the day's

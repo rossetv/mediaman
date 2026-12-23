@@ -417,6 +417,39 @@ def test_half_of_the_daily_downloads_is_kept_for_presses(home, limit, unasked):
     assert len(home.client.sent) == unasked + 1
 
 
+def test_with_the_days_downloads_spent_what_is_missing_waits_for_the_next_day(home):
+    indexer = home.indexer(
+        *(post(f"Missing.Film.{n}.2019.1080p.WEB-DL.x264-ALPHA", gb=8) for n in range(10)),
+        daily_grab_limit=4,
+    )
+    for n in range(10):
+        home.film(f"Missing Film {n}")
+
+    home.pass_time(timedelta(hours=11))
+
+    assert (len(home.client.sent), indexer.searched) == (2, 2)
+    ended = {r[0] for r in home.conn.execute("SELECT outcome FROM engine_search_jobs")}
+    assert "not_fetched" not in ended
+
+    home.pass_time(timedelta(hours=3))
+    assert len(home.client.sent) == 4
+
+
+def test_a_copy_held_back_for_presses_is_not_told_as_one_that_could_not_be_fetched(home):
+    post_ = post("Missing.Film.0.2019.1080p.WEB-DL.x264-ALPHA", gb=8)
+    spent = home.indexer(post_, daily_grab_limit=1)
+    home.indexer()
+    unit = home.film("Missing Film 0")
+
+    home.search_due()
+
+    assert spent.searched == 0 and home.client.sent == []
+    ended = {r[0] for r in home.conn.execute("SELECT outcome FROM engine_search_jobs")}
+    assert "not_fetched" not in ended
+    home.press(unit)
+    assert home.client.sent == [post_.name]
+
+
 def test_a_fetch_the_indexer_never_served_is_no_download_of_its_day(home):
     indexer = home.indexer(
         *(post(f"Missing.Film.{n}.2019.1080p.WEB-DL.x264-ALPHA", gb=8) for n in range(6)),
