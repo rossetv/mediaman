@@ -179,8 +179,8 @@ def test_a_copy_that_may_be_another_titles_is_the_titles_one_row_and_asks_an_adm
     )  # fmt: skip
     assert item["kept"] == {
         "download": ref, "file": "Ember.Coast.mkv", "videos": 1, "bytes": 4000,
-        "why": "its name says Ember Coast (1998)", "replaces": [], "more": 0, "stops_pick": False,
         "why": "its name says Ember Coast (1998)", "replaces": [], "more": 0, "found": False,
+        "stops_pick": False,
     }  # fmt: skip
     assert item["can"][-2:] == ["use", "remove"] and item["href"]
     # Which one it is about is the question: its year is told though no other has its name.
