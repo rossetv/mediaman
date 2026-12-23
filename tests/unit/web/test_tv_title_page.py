@@ -130,6 +130,8 @@ def test_one_press_asks_once_and_stop_takes_it_back_without_ever_taking_the_focu
         assert out["after"][0] == ["Get this film"]
         # OK is deaf only for a moment where Stop left Get under the focus.
         assert (out["atOnce"], out["later"]) == (1, 2)
+    # Home is told that its Downloads row is old: of the Get, of the Stop, of the second Get.
+    assert out["due"][:2] == [[True, True], [True, False]]
     assert out["errors"] == []
 
 
@@ -220,6 +222,22 @@ def test_the_content_under_the_tiles_follows_the_focus() -> None:
         "Season 6": "Getting it",
         "Season 7": "Waiting for space",
     }
+
+
+@pytest.mark.parametrize(
+    ("day", "tile"),
+    [
+        ("9 December", "Evicted 9\xa0Dec"),
+        ("29 September 2025", "Evicted 29\xa0Sep 2025"),
+    ],
+)
+def test_the_tile_of_an_evicted_season_says_its_day_in_short(day: str, tile: str) -> None:
+    said = f"Evicted on {day} to make room for Saltmarsh."
+    out = _run("evictedOn", said)
+    assert out["tile"] == tile
+    # The line under the tile has the room for all of it.
+    assert out["line"].startswith(f"Season 1{said}")
+    assert out["errors"] == []
 
 
 def test_ok_on_a_season_not_here_asks_and_gets_it() -> None:
@@ -441,3 +459,17 @@ def test_after_asking_for_the_season_not_out_alone_the_line_offers_no_show() -> 
 
 def test_a_download_with_no_time_left_to_say_is_said_by_how_far_it_is() -> None:
     assert _run("untimed") == "34%"
+
+
+def test_after_a_stop_the_episodes_no_longer_looked_for_say_their_day() -> None:
+    out = _run("stopEpisodes")
+    assert out["at"] == ["btn", "Stop"] and out["after"][0] == "main"
+    assert out["said"][0] == ["Looking for it"]
+    assert out["said"][1] != out["said"][0] and "Oct" in out["said"][1][0]
+    assert out["reads"] == 1
+    assert out["same"] and out["row"][0] == out["row"][1] and out["errors"] == []
+
+
+def test_another_copy_that_is_nearly_there_is_said_in_one_sentence() -> None:
+    out = _run("copyNearly")
+    assert out["line"].startswith("Another copy: nearly there") and out["errors"] == []

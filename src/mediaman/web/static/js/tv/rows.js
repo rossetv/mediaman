@@ -43,7 +43,7 @@
   // With downloads off or out of reach nothing moves, nor is anything looked for.
   var STOPPED = { off: 1, engine: 1, unavailable: 1 };
   // What stands whatever downloads do: a day to come, and what is no longer being got.
-  var KEPT = /^(Couldn’t find it|Delayed|Not out yet)$|^(Out|In cinemas from|At home from)\s|On hold$/;
+  var KEPT = /^(Couldn’t find it|Delayed|Not out yet)$|^(Out|In cinemas from|At home from)\s|^(Home|Cinema)\s\d|On hold$/;
   function told(text, outage) { return STOPPED[outage] && !KEPT.test(text) ? 'On hold' : text; }
 
 

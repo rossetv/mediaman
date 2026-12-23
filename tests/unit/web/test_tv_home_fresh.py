@@ -180,3 +180,15 @@ def test_home_read_again_lowers_no_count_it_cannot_tell_whole() -> None:
     out = _run("countKept")
     assert out["homes"] >= 3 and out["errors"] == []
     assert (out["first"], out["unwhole"], out["whole"]) == ("2", "2", "1")
+
+
+@pytest.mark.parametrize(
+    ("how", "reads"), [("listed", 1), ("late", 2), ("never", 2), ("first", 1), ("none", 0)]
+)
+def test_back_on_home_after_a_get_the_downloads_row_alone_is_read_at_once(how, reads) -> None:
+    out = _run("due", how)
+    assert (out["under"], out["atOnce"], out["later"]) == (0, min(reads, 1), reads)
+    assert out["homes"] == 1 and out["errors"] == []
+    assert out["focused"] == ("f2" if how == "first" else "c2")
+    assert out["heads"] == ["Continue watching", "Downloads", "Films"]
+    assert ("tmdb-movie-9" in out["downloads"]) == (how in ("listed", "late", "first"))

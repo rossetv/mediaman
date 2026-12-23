@@ -102,6 +102,15 @@ def test_what_only_the_filing_stopped_is_still_on_its_way() -> None:
     assert _js("stopped")["said"][1] == "On its way"
 
 
+def test_a_films_day_in_short_stands_with_downloads_off() -> None:
+    assert _js("dates") == [
+        "Home 14\xa0Dec",
+        "Cinema 14\xa0Dec",
+        "Home 14\xa0Dec 2028",
+        "On hold",
+    ]
+
+
 def test_a_film_not_out_yet_is_given_the_sentence_its_page_says(monkeypatch) -> None:
     said = {("movie", 9): {"text": "At home from 1 June"}}
     view = SimpleNamespace(says=lambda kind, number: said.get((kind, number)))

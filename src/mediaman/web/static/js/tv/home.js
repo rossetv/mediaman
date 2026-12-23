@@ -10,7 +10,7 @@
  * Home dims and drifts a little each DRIFT_MS against burn-in, as tv.js's own screens do; the
  * first press only wakes it. As a film ends or is stopped, and every few minutes while Home is
  * left alone, the rows are read again and taken in where they are, the focus left on its card; after
- * a film, before Home shows again.
+ * a film, before Home shows again. Back on Home after a Get or a Stop, the Downloads row is read.
  */
 (function () {
   'use strict';
@@ -36,6 +36,8 @@
   var FRESH_MS = 180000, STILL_MS = 30000;
 
   var home = null;               // the Home on the screen, while there is one
+  // After a Get or a Stop, until Home reads its Downloads row: the refs of each title got.
+  var due = null;
 
   function element(tag, className, text) {
     var node = document.createElement(tag);
@@ -520,6 +522,58 @@
 
   function holds(row) { return Boolean(row) && (row.pending === true || (Array.isArray(row.items) && row.items.length > 0)); }
 
+  /* The Downloads row read on its own and taken in as Home read again is, every other row kept as
+     it is. */
+  function readDownloads(h, then) {
+    TV.api.get('app/row/downloads', function (status, got) {
+      if (h.gone) return;
+      if (status === 200 && got && Array.isArray(got.items)) downloadsCame(h, got.items);
+      if (then) then();
+    });
+  }
+
+  function downloadsCame(h, items) {
+    var row = { id: 'downloads', title: 'Downloads', items: items, after: null };
+    if (!h.sections.length) {
+      if (h.empty && items.length) drawn(h, { rows: [row], hero: null });
+      return;
+    }
+    var ids = Object.keys(h.order).filter(function (id) { return id !== 'downloads'; });
+    ids.sort(function (a, b) { return h.order[a] - h.order[b]; });
+    // Where app/home has it: an empty one was left out of its answer.
+    ids.splice(ids.indexOf('continue') + 1, 0, 'downloads');
+    // A row marked pending keeps what it shows; one not shown is not asked for.
+    renewed(h, { rows: ids.map(function (id) {
+      return id === 'downloads' ? row : { id: id, items: [], pending: hasRow(h, id) };
+    }) });
+  }
+
+  /* The row read at once; once more a moment later where it does not list a title got yet. */
+  function catchUp(h) {
+    var wanted = due;
+    if (!wanted) return;
+    due = null;
+    clearTimeout(h.rowTimer);
+    readDownloads(h, function () {
+      var rows = h.sections.filter(function (section) { return section.mmRow.id === 'downloads'; });
+      if (wanted.every(function (refs) { return refs.some(function (ref) { return cardFor(rows, ref); }); })) return;
+      h.rowTimer = setTimeout(TV.safe(function () {
+        // Under another screen by then, it is read as Home shows.
+        if (TV.screen.top() === 'home') readDownloads(h);
+        else due = due || [];
+      }), AGAIN_MS);
+    });
+  }
+
+  /* The title of `refs` was got (`got`), or its request taken back. */
+  TV.homeDue = function (refs, got) {
+    due = (due || []).filter(function (other) {
+      return !other.some(function (ref) { return refs.indexOf(ref) >= 0; });
+    });
+    if (got) due.push(refs);
+    if (home && TV.screen.top() === 'home') catchUp(home);
+  };
+
   /* `again`: once more after a wait too long, the skeleton still up. */
   function load(h, again) {
     if (!again) skeleton(h);
@@ -654,10 +708,11 @@
         el: el, box: box, art: top.appendChild(element('div', 'tvh-arts')), text: top.appendChild(element('div', 'tvh-txt')),
         rows: box.appendChild(element('div', 'tvh-rows')), msg: box.appendChild(element('div', 'tvh-msg is-off')),
         sections: [], order: {}, waiting: 0, rowAt: 0, heroCard: null, heroTimer: null, wakeTimer: null, touched: false, gone: false, first: 0,
-        empty: false, fetched: {}, ahead: [], restedOn: null, readAt: Date.now(), freshTimer: null,
+        empty: false, fetched: {}, ahead: [], restedOn: null, readAt: Date.now(), freshTimer: null, rowTimer: null,
       };
       el.appendChild(element('div', 'tvh-dim'));
       home = h;
+      due = null;
       stir();
       load(h);
       freshen();
@@ -695,12 +750,15 @@
       seen(h);
       return true;
     },
+    /* Back on Home from a screen over it. */
+    shown: function () { if (home) catchUp(home); },
     leave: function () {
       if (!home) return;
       home.gone = true;
       clearTimeout(home.heroTimer);
       clearTimeout(home.freshTimer);
       clearTimeout(home.wakeTimer);
+      clearTimeout(home.rowTimer);
       home = null;
       stir();
     },
