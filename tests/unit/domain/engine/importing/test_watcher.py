@@ -2382,15 +2382,19 @@ def test_a_held_download_dropped_after_the_client_forgot_it_loses_its_folder(
 
 
 @pytest.mark.parametrize("said", ["unpack FAILURE", "par FAILURE"])
-@pytest.mark.parametrize("stopped", [True, False])
+@pytest.mark.parametrize(
+    ("started_at", "stopped"),
+    [(1002, True), (998, True), (900, False)],
+    ids=["written off as it stopped", "written off as it came back", "failed as it ran"],
+)
 def test_a_download_nzbget_was_stopped_at_is_finished_again_and_a_bad_one_fails(
-    conn, client, make, said, stopped
+    conn, client, make, said, started_at, stopped
 ):
     gid = _grab(conn, "trk-cut")
     _at(conn, gid, "downloading")
     cut = _done(tracking="trk-cut", message=said, ended_at=1000)
     client.finished = [replace(cut, status=JobStatus.FAILED)]
-    client.started_at = lambda: 1002 if stopped else 900
+    client.started_at = lambda: started_at
     w = make()
     w.poll()
     assert client.finished_again == (client.finished if stopped else [])

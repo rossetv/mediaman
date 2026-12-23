@@ -182,6 +182,8 @@ ANEW_SECONDS = 86400.0
 #: How long a download may stand with only repair files left before it is resumed: each does for a
 #: moment before the client unpacks it.
 REPAIR_SECONDS = 10.0
+#: How long after it started the client may still write off, as failed, what it was stopped at.
+WRITE_OFF_SECONDS = 60
 #: How often an import may raise, some half an hour in all, before it is held as any that fails.
 IMPORT_TRIES = 10
 #: How the reason started in an earlier version of a download waiting for room that the client no
@@ -1075,7 +1077,7 @@ class Watcher:
         if client is None or not job.ended_at or grab["id"] in self._finished_again:
             return False
         try:
-            if job.ended_at > client.started_at():
+            if job.ended_at > client.started_at() + WRITE_OFF_SECONDS:
                 return False
             client.finish_again(job)
         except DownloadClientError as exc:
