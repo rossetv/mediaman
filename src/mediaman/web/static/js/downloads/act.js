@@ -5,7 +5,7 @@
  *   MM.downloads.press(act, item, host)   *act* is the button's data-act (list.js)
  *   MM.downloads.visible(items)           the items as drawn while something waits to be sent
  *
- * *host* is the panel: {state: {open, pressed, busy, errors, lost, answered, plans}, redraw(),
+ * *host* is the panel: {state: {open, pressed, busy, errors, lost, answered, plans}, redraw(how), how as for MM.dom.moving,
  * take(answer, key), reread(), hurry(key, act), refocus(key), shows(key), say(words)}. Needs core/api.js, dom.js, later.js,
  * reauth.js and ui-feedback.js.
  * What was sent is told to the page as mediaman:poll:now, for all that shows the title to read again.
@@ -59,7 +59,7 @@
     state.busy[key] = act;
     state.pressed = key;
     delete state.errors[key];
-    host.redraw();
+    host.redraw('mine');
     window.MM.reauth.run(function () { return window.MM.api.post(address(key, path), body); }, words).then(function (answer) {
       delete state.busy[key];
       delete state.plans[key];
@@ -102,7 +102,7 @@
       host.redraw();
       host.refocus(key);
     });
-    host.redraw();
+    host.redraw('mine');
     done.then(function (answer) {
       if (!answer) return;
       delete pending[key];
@@ -179,7 +179,7 @@
     var state = host.state;
     state.busy[key] = 'room';
     delete state.errors[key];
-    host.redraw();
+    host.redraw('mine');
     window.MM.api.get(address(key, '/room')).then(function (answer) {
       delete state.busy[key];
       state.plans[key] = answer;
@@ -215,7 +215,7 @@
         return;
       case 'room-no':
         delete state.plans[key];
-        host.redraw();
+        host.redraw('mine');
         return;
       case 'make':
         send(act, item, '/room', { plan: state.plans[key].plan }, host, {

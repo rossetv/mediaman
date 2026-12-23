@@ -707,7 +707,7 @@
     stage.innerHTML = '<section class="ck-step ' + (d.cls || '') + (back ? ' is-back' : '') + '"' + (d.key ? ' data-style="' + esc(d.key) + '" data-choice="0"' : '') +
       ' aria-labelledby="ck-title" tabindex="-1">' + d.html + '</section>';
     var step = stage.firstElementChild;
-    MM.dom.placed(step);
+    MM.dom.placed(step, 'mine');
 
     var bg = dlg.querySelector('.ck__bg'), src = d.art && d.art.poster, cur = bg.querySelector('img.is-on');
     if (src && (!cur || cur.getAttribute('src') !== src)) {

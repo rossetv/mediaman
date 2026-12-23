@@ -89,10 +89,10 @@
  *     closed, and not an answer that came when it came; and 'question' where a
  *     yes in it does harm.
  *
- *   MM.dom.moving(how)
+ *   MM.dom.moving(how, box)
  *     The page's buttons begin to slide, or a list is drawn again, as when a
  *     row goes from it. Returns the function to call once they are still.
- *     *how* as above.
+ *     *how* as above; *box* where only what is in it moves.
  *
  * What is told to these two takes no press that was not meant for it, anywhere
  * on the page and with no more to do: neither within a moment of being drawn,
@@ -168,22 +168,23 @@
 
   function nameOf(button) { return button.getAttribute('aria-label') || button.textContent; }
 
-  function places() {
+  function places(box) {
     var at = new WeakMap();
     var named = Object.create(null);
-    global.MM.dom.qa(PRESSED).forEach(function (b) {
-      var box = b.getBoundingClientRect();
-      at.set(b, box);
+    global.MM.dom.qa(PRESSED, box).forEach(function (b) {
+      var place = b.getBoundingClientRect();
+      at.set(b, place);
       var name = nameOf(b);
-      (named[name] = named[name] || []).push(box);
+      (named[name] = named[name] || []).push(place);
     });
-    return { at: at, named: named };
+    return { at: at, named: named, box: box };
   }
 
   /* Whether *button* stands elsewhere than it did in *was*. One drawn anew where the same one was has not moved. */
   function moved(button, was) {
+    if (was.box && !was.box.contains(button)) return false;
     var now = button.getBoundingClientRect();
-    function here(box) { return Math.abs(now.top - box.top) <= 1 && Math.abs(now.left - box.left) <= 1; }
+    function here(place) { return Math.abs(now.top - place.top) <= 1 && Math.abs(now.left - place.left) <= 1; }
     var own = was.at.get(button);
     return own ? !here(own) : !(was.named[nameOf(button)] || []).some(here);
   }
@@ -453,13 +454,13 @@
       drawnAt.set(el, { at: global.performance.now(), how: how });
     },
 
-    moving: function (how) {
-      var was = places();
+    moving: function (how, box) {
+      var was = places(box);
       was.how = how;
       sliding.push(was);
       return function () {
         sliding.splice(sliding.indexOf(was), 1);
-        global.MM.dom.qa(PRESSED).forEach(function (b) {
+        global.MM.dom.qa(PRESSED, box).forEach(function (b) {
           if (moved(b, was)) movedAt.set(b, { at: global.performance.now(), how: how });
         });
       };

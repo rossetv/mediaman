@@ -43,6 +43,10 @@ def test_only_the_buttons_that_moved_wait():
     assert out["sliding"]["anew"] == [True, False, False]
 
 
+def test_a_list_that_moves_in_a_box_makes_nothing_beside_the_box_wait():
+    assert _out()["boxed"] == [True, True, False]
+
+
 def test_a_list_drawn_again_with_nothing_moved_starts_no_new_wait():
     assert _out()["polled"] is True
 

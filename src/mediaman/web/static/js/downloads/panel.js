@@ -162,7 +162,7 @@
     var rate = admin && down && data.rate > 0 ? window.MM.dom.rate(data.rate) : '';
     if (parts.rate.textContent !== rate) parts.rate.textContent = rate;
     var was = list.stands();
-    var still = window.MM.dom.moving(how);
+    var still = window.MM.dom.moving(how, parts.body);
     list.draw({
       items: items, admin: admin, outage: outage, stops: data ? data.stops : [], setup: data ? data.setup : '', asOf: readAt,
       loading: !data && !cut, open: state.open, pressed: state.pressed, plans: state.plans, busy: state.busy, errors: state.errors, answered: state.answered, all: all
@@ -173,7 +173,7 @@
 
   var host = {
     state: state,
-    redraw: function () { draw(); },
+    redraw: function (how) { draw(false, how); },
     /* *key*: the row whose press this answers. It may stand elsewhere now, and where it was on the
        screen it stays there. */
     take: function (answer, key) {
@@ -236,7 +236,7 @@
   }
 
   function toView(row, how) {
-    var still = window.MM.dom.moving(how);
+    var still = window.MM.dom.moving(how, parts.body);
     row.scrollIntoView({ block: 'nearest', behavior: calm() ? 'auto' : 'smooth' });
     if (calm()) still();
     else window.setTimeout(still, MOVED_MS);

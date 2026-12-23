@@ -79,6 +79,18 @@ const scenarios = {
     again();
     return { midway, anew: [same, moved, fresh].map((b) => { const got = p.click(b); return got; }) };
   },
+  /* A list drawn again as the panel it is in still rises: a button of the panel beside it, and one of the list. */
+  boxed() {
+    const p = page();
+    const close = p.button(0);
+    const list = p.doc.body.appendChild(p.doc.createElement('div'));
+    const row = list.appendChild(p.button(70));
+    const still = p.dom.moving(undefined, list);
+    close.top = -40;
+    row.top = 30;
+    still();
+    return [p.tap(close, 100), p.key(row, false), p.tap(row, 0)];
+  },
   /* Drawn again with nothing moved, as by a poll, over and over since a row came. */
   polled() {
     const p = page();

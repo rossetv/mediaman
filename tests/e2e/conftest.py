@@ -107,7 +107,7 @@ _NEXT_PRESS_MS = 450
 
 
 def _at_a_persons_pace(press):
-    """*press*, a click or tap of a page or a locator, no sooner after the page's last than a person's.
+    """*press*, a page's or a locator's, no sooner after the page's last than a person's next.
     A test of quick presses makes them with ``page.mouse`` or ``page.touchscreen``."""
 
     @functools.wraps(press)
@@ -132,7 +132,7 @@ def playwright():
     from playwright.sync_api import Locator, Page, sync_playwright
 
     for kind in (Page, Locator):
-        for name in ("click", "tap"):
+        for name in ("click", "tap", "check", "uncheck"):
             setattr(kind, name, _at_a_persons_pace(getattr(kind, name)))
     with sync_playwright() as driver:
         yield driver
