@@ -89,6 +89,13 @@ def test_the_first_problem_leads_the_card_and_every_other_one_is_a_line(seen) ->
     assert several["rows"][1].startswith("Example Indexer isn’t answering")
 
 
+def test_a_fault_nzbget_was_last_heard_in_holds_its_room_and_is_not_claimed(seen) -> None:
+    got = seen["knownStale"]
+
+    assert got["unseen"] == ["NZBGet isn’t answering"]
+    assert [h for h in got["headings"] if h not in got["unseen"]] == ["Checking…"]
+
+
 def test_what_needs_no_answer_from_nzbget_is_drawn_while_it_is_still_asked(seen) -> None:
     got = seen["knownFirst"]
     assert got["title"] == "Checking…"

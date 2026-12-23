@@ -29,13 +29,16 @@
     if (bad('plex')) return ['warn', 'Plex isn’t answering, so nothing plays'];
     if (bad('nzbget')) return ['warn', 'Downloads wait: ' + parts.nzbget.line];
     if (bad('indexer')) return ['warn', 'Nothing can be found: ' + parts.indexer.line];
-    if (s.mode === 'off' || parts.missing.length) {
+    var asking = !!parts.nzbget && parts.nzbget.state === 'now';
+    /* What NZBGet is still to answer for is not yet missing. */
+    var missing = parts.missing.filter(function (name) { return !(asking && name === 'nzbget'); });
+    if (s.mode === 'off' || missing.length) {
       return ['off', parts.missing.indexOf('plex') > -1 ? 'Not ready yet' : 'You can watch what you have, but not download yet'];
     }
     if (bad('tmdb')) return ['warn', parts.tmdb.line];
     if (parts.library.fix) return ['warn', parts.library.fix];
     if (s.mode === 'shadow') return ['ok', 'On trial: mediaman searches but downloads nothing.'];
-    if (parts.nzbget && parts.nzbget.state === 'now') return ['checking', 'Checking NZBGet…'];
+    if (asking) return ['checking', 'Checking NZBGet…'];
     return ['ok', 'Ready. Ask for anything.'];
   }
 
@@ -202,9 +205,9 @@
       var lists = { left: s.mode === 'off' ? [off] : [], on: [], more: [] };
       ORDER.forEach(function (name) {
         var where = place(name, parts, s);
-        /* A fault learned now is said where the row stands: a card coming in above would push what
-           is being read. */
-        if (where === 'left' && stood[name] && stood[name] !== 'left' && name !== open) where = stood[name];
+        /* A fault learned or passed now is said where the row stands: a card coming in above, or
+           going, would move what is being read. */
+        if (where && stood[name] && name !== open && (where === 'left' || stood[name] === 'left')) where = stood[name];
         if (where) stood[name] = where;
         if (!where) {
           if (rows[name]) {
@@ -224,7 +227,7 @@
         var own = OWN[name] && OWN[name](s);
         var p = own ? { title: own[0], line: own[1], state: where === 'on' ? 'ok' : '' } : parts[name];
         /* With nothing checked, nothing is ticked. */
-        row.set({ title: p.title, line: p.line, state: lost && p.state === 'ok' ? '' : p.state, bad: p.state === 'bad',
+        row.set({ title: p.title, line: p.line, state: lost && p.state === 'ok' ? 'wait' : p.state, bad: p.state === 'bad',
           act: where === 'on' || p.state ? null : ACT[name] });
         lists[where].push(row.el);
       });
@@ -250,6 +253,8 @@
 
     /* *away*: the person has been somewhere else, as in NZBGet's own settings. */
     function read(away) {
+      /* Back from mending it elsewhere: a row may leave the things left to do. */
+      if (away) Object.keys(stood).forEach(function (name) { if (stood[name] === 'left') delete stood[name]; });
       (away ? ctx.back() : ctx.reload()).catch(function () {
         if (ctx.state) return;
         ui.text(box.querySelector('[data-answer]'), UNCHECKED);

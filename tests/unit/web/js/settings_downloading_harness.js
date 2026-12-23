@@ -203,6 +203,16 @@ const scenarios = {
       card: p.$('.dlg-now').textContent, held, off: { title: off.texts('.dlg-now__t')[0], card: off.$('.dlg-now').textContent } };
   },
 
+  // The early card where NZBGet last failed to answer.
+  async knownStale() {
+    const known = body([problem('nzbget_down')], { checking: true, libraries: [] });
+    const p = await page(body([]), (method, url) => (url === '/api/engine/downloading' ? 'never' : url.endsWith('?known=true') ? known : undefined));
+    return {
+      headings: p.texts('.dlg-now__t'),
+      unseen: Array.from(p.all('.dlg-now [aria-hidden] .dlg-now__t')).map((h) => h.textContent),
+    };
+  },
+
   // What is typed into the early card's field while NZBGet is still being asked.
   async typedEarly() {
     const data = body([problem('indexer_key', { level: 'warn' })]);

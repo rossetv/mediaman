@@ -52,10 +52,30 @@ def test_once_nzbget_answers_the_row_is_ticked_where_it_stands():
     assert "nzbget" in seen["on"]
 
 
-def test_a_fault_the_server_knows_of_has_its_card_from_the_first_draw():
+def test_a_fault_the_server_knows_of_has_its_card_from_the_first_draw_and_is_not_claimed():
     seen = _out()["knownFault"]
 
+    assert seen["left"] == ["nzbget"]
+    assert (seen["answer"], seen["line"], seen["mark"]) == (
+        "Checking NZBGet…",
+        "Checking NZBGet",
+        "now",
+    )
+
+
+def test_a_fault_still_there_is_said_in_the_card_it_stands_in():
+    seen = _out()["stillDown"]
+
     assert seen["left"] == ["nzbget"] and seen["mark"] == "bad"
+    assert seen["answer"] == "Downloads wait: NZBGet isn’t answering"
+
+
+def test_a_fault_that_has_passed_leaves_the_row_where_it_stands():
+    seen = _out()["recovered"]
+
+    # Its card does not go from under the reader: the row is ticked in it.
+    assert (seen["left"], seen["mark"]) == (["nzbget"], "ok")
+    assert seen["answer"] == "Ready. Ask for anything."
 
 
 def test_a_fault_learned_while_open_is_said_in_place_and_has_its_card_at_the_next_opening():
@@ -77,6 +97,8 @@ def test_a_state_that_cannot_be_read_claims_nothing_and_offers_to_try_again():
     assert seen["failed"]["answer"] == "Couldn’t check just now."
     assert (seen["failed"]["retry"], seen["failed"]["ticks"]) == ("Try again", 0)
     assert seen["failed"]["line"] == "Through NZBGet"
+    # A blank ring stands where each tick was.
+    assert (seen["failed"]["blank"], seen["failed"]["arrows"]) == (5, 0)
     assert seen["again"]["answer"] == "Ready. Ask for anything."
     assert seen["again"]["retry"] is None and seen["again"]["ticks"] == 5
 
@@ -85,7 +107,7 @@ def test_downloading_that_cannot_be_read_claims_nothing_either():
     seen = _out()["downloadingUnread"]
 
     assert seen["answer"] == "Couldn’t check just now."
-    assert (seen["retry"], seen["ticks"], seen["mark"]) == ("Try again", 0, "")
+    assert (seen["retry"], seen["ticks"], seen["mark"]) == ("Try again", 0, "wait")
     assert seen["marked"] is True
 
 

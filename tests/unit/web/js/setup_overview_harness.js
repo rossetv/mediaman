@@ -185,8 +185,10 @@ function said(t) {
     retry: retry && !retry.hidden ? retry.textContent : null,
     left: t.card('left'), on: t.card('on'),
     line: row && row.querySelector('.fs-item__s').textContent,
-    mark: row && ['ok', 'now', 'bad'].filter((s) => row.querySelector('.fs-mark.is-' + s)).join(''),
+    mark: row && ['ok', 'now', 'bad', 'wait'].filter((s) => row.querySelector('.fs-mark.is-' + s)).join(''),
     ticks: t.root.querySelectorAll('.fs-mark.is-ok').length,
+    blank: t.root.querySelectorAll('.fs-mark.is-wait').length,
+    arrows: t.root.querySelectorAll('[data-card="on"] .fs-item__c').length,
   };
 }
 
@@ -213,6 +215,16 @@ async function learned() {
   return { then: open_, again: said(t) };
 }
 
+async function recovered() {
+  const t = await open({}, nzbget([]), {}, { known: nzbgetDown() });
+  return said(t);
+}
+
+async function stillDown() {
+  const t = await open({}, nzbgetDown(), {}, { known: nzbgetDown() });
+  return said(t);
+}
+
 async function pressedUnanswered() {
   let answer;
   const t = await open({}, new Promise((done) => { answer = done; }), {}, { known: nzbget([]) });
@@ -237,7 +249,7 @@ async function downloadingUnread() {
   return { ...said(t), marked: t.q('.conn-dot').classList.contains('lost') };
 }
 
-const scenarios = { sentWithThePage, healthy, knownFault, learned, pressedUnanswered, stateUnread, downloadingUnread, words: async () => words(), cards, putOff, done, webAddress, unfinished, addressed, back };
+const scenarios = { recovered, stillDown, sentWithThePage, healthy, knownFault, learned, pressedUnanswered, stateUnread, downloadingUnread, words: async () => words(), cards, putOff, done, webAddress, unfinished, addressed, back };
 (async () => {
   const out = {};
   /* One that breaks says so under its own name and leaves the others to run. */
