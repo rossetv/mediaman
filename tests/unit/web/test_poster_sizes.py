@@ -77,6 +77,8 @@ class _Plex:
         self.resizer_type = ""
         # Why Plex will not give an original, when it will not.
         self.original_refuses = 0
+        self.original_says = "refused"
+        self.original_type = ""
         self.hangs = threading.Event()
         self.hangs.set()
         self.stub = MagicMock()
@@ -101,9 +103,11 @@ class _Plex:
                 resp.headers = {"Content-Type": self.resizer_type}
         elif plex:
             if self.original_refuses:
-                raise SafeHTTPError(self.original_refuses, "refused", url)
+                raise SafeHTTPError(self.original_refuses, self.original_says, url)
             if self.resizer_refuses or self.resizer_type:
                 resp.content = b"full-size"
+            if self.original_type:
+                resp.headers = {"Content-Type": self.original_type}
         return resp
 
     def asked(self, index: int = -1) -> dict[str, str]:
@@ -716,6 +720,52 @@ def test_plex_s_original_replaces_a_held_stand_in_that_is_not_plex_s(
 
     assert (r.content, r.headers["content-type"]) == (b"full-size", "image/jpeg")
     assert r.headers["cache-control"] == "public, max-age=300"
+
+
+@pytest.mark.parametrize("query", ["", "&kind=art"])
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        {"original_refuses": 200, "original_says": "response body exceeded cap of 9 bytes"},
+        {"original_refuses": 403},
+        {"original_type": "text/html"},
+    ],
+    ids=["too-large", "4xx", "text"],
+)
+def test_an_original_refused_after_the_resizer_broke_is_a_missing_picture(
+    client, plex, query, refusal
+):
+    plex.resizer_refuses = 500
+    for name, value in refusal.items():
+        setattr(plex, name, value)
+
+    assert _get(client, query).status_code == 404
+    asked = len(plex.urls)
+    assert _get(client, query).status_code == 404
+    assert len(plex.urls) == asked
+
+
+@pytest.mark.parametrize(
+    ("status", "said"),
+    [(500, "broke"), (429, "slow down"), (0, "transport error: ReadTimeout"), (200, "cut off")],
+)
+def test_an_original_that_got_no_answer_after_the_resizer_broke_is_plex_away(
+    client, plex, status, said
+):
+    plex.resizer_refuses = 500
+    if status:
+        plex.original_refuses, plex.original_says = status, said
+    else:
+        answer = plex.stub.get.side_effect
+
+        def get(url, **kwargs):
+            if "/photo/:/transcode" not in url:
+                raise SafeHTTPError(0, said, url)
+            return answer(url, **kwargs)
+
+        plex.stub.get.side_effect = get
+
+    assert _get(client).status_code == 503
 
 
 class TestCacheAge:

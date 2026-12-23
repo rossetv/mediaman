@@ -1044,7 +1044,7 @@ class TestOversizedPlexPoster:
         with caplog.at_level("WARNING", logger="mediaman.web.routes.poster.fetch"):
             r = self._fetch(self._app(tmp_path), stub)
 
-        assert r.status_code == 503
+        assert r.status_code == 404
         assert "too large" in caplog.text
 
     def test_a_plex_404_is_logged_once_at_info_without_the_body(self, tmp_path, caplog):

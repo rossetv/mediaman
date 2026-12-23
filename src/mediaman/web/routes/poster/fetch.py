@@ -264,6 +264,14 @@ def _is_no_picture(declared: str) -> bool:
     )
 
 
+def _is_refusal(exc: SafeHTTPError) -> bool:
+    """True when the server answered that it will not give this: a 4xx that does not ask to try
+    later, or a body over the size cap."""
+    if 400 <= exc.status_code < 500:
+        return exc.status_code not in (408, 429)
+    return exc.body_snippet.startswith("response body")
+
+
 def _fetch_plex_image(
     plex_base: str,
     plex_token: str,
@@ -278,7 +286,8 @@ def _fetch_plex_image(
     Unresized one when only the original could be had, or (None, 'image/jpeg') when Plex has
     none. Raises PlexUnreachable when no picture came and an ask could not reach Plex, timed
     out, met a server error or was answered with text, so an outage is not taken for a
-    missing picture; an original Plex says it does not have settles that it is missing.
+    missing picture; an original Plex says it does not have settles that it is missing, as does one it refuses after
+    the resizer met a server error.
 
     Asks Plex's photo transcoder for a copy at the size shown first, so an original over the
     body cap still shows, and falls back to the original when the transcoder answers with an
@@ -290,7 +299,7 @@ def _fetch_plex_image(
     query = urlencode(
         {"width": width, "height": height, "minSize": 1, "upscale": 0, "url": image_path}
     )
-    unreachable = False
+    unreachable = resizer_broke = False
     original = f"{plex_base}{image_path}"
     for url in (f"{plex_base}/photo/:/transcode?{query}", original):
         try:
@@ -298,7 +307,8 @@ def _fetch_plex_image(
             declared = response.headers.get("Content-Type")
             if (declared and _is_no_picture(declared)) or not is_filled(response.content):
                 logger.warning("Plex %s for rating_key=%s is no picture", image, rating_key)
-                unreachable = True
+                # After the resizer's server error, this is Plex answering for the picture.
+                unreachable = not (url == original and resizer_broke)
                 continue
             found = response.content, safe_mime(declared)
             return found if url != original else Unresized(*found)
@@ -308,6 +318,10 @@ def _fetch_plex_image(
                 or exc.status_code >= 500
                 or (exc.status_code == 0 and exc.body_snippet.startswith("transport error"))
             )
+            if url != original:
+                resizer_broke = exc.status_code >= 500
+            elif resizer_broke and _is_refusal(exc):
+                unreachable = False
             if exc.status_code == 404:
                 # A stale key is normal; the transcoder's 404 is not worth a line of its own.
                 if url == original:
