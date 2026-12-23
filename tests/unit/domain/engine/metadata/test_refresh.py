@@ -143,7 +143,7 @@ class FakeXem:
 
 class FakeAnime:
     def __init__(self, tmdb=None, tvdb=None):
-        self._lookup = AnimeLookup(tvdb or {}, tmdb or {})
+        self._lookup = AnimeLookup(tmdb or {})
 
     def lookup(self):
         return self._lookup
