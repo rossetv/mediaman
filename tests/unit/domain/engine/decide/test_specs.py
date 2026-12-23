@@ -695,7 +695,7 @@ def test_a_small_file_is_not_called_thin_where_that_cannot_be_told(changes) -> N
 )
 def test_french_subtitles_are_fine_where_french_is_wished(changes) -> None:
     changes = {**changes, "merged": changes.get("profile", _REMUXES)}
-    verdict = _sized(_SUBTITLED, 2000, standings={102: Standing(q.WEBDL_720P)}, **changes)
+    verdict = _sized(_SUBTITLED, 2000, standings={102: Standing(q.WEBDL_720P, sound=1)}, **changes)
     assert verdict.accepted, verdict.rejections
 
 

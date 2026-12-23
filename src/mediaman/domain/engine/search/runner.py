@@ -978,7 +978,7 @@ class SearchRunner:
     ) -> bool:
         """Whether the engine grabs the verdict's release: by the normal rules, where the
         files of *replacing* count as absent unless the release is a step down from them:
-        a lower quality, the same with a lower revision or language score, or one that gives up
+        a lower quality, the same with a lower revision or a language that suits less, or one that gives up
         the preferred language. A file whose quality cannot be ranked stays, and so does any a
         release in doubt would replace: a person who wants another copy has not said that this one
         is the title's. With *any_size* none is refused for want of room."""
@@ -994,7 +994,9 @@ class SearchRunner:
         ):
             return False
         offered = ctx.merged.rank(candidate.quality)
-        score = ctx.merged.language_score(list(candidate.languages), ctx.original_language)
+        languages = list(candidate.languages)
+        score = ctx.merged.language_score(languages, ctx.original_language)
+        sound = ctx.merged.sound(languages, ctx.original_language)
         kept = {}
         for slot, file in ctx.standings.items():
             there = None if file.quality == UNKNOWN else ctx.merged.rank(file.quality)
@@ -1004,7 +1006,7 @@ class SearchRunner:
                 or there is None
                 or offered < there
                 or gives_up_language(file, score)
-                or (offered == there and (candidate.revision < file.revision or score < file.score))
+                or (offered == there and (candidate.revision < file.revision or sound > file.sound))
             ):
                 kept[slot] = file
         if len(kept) == len(ctx.standings):

@@ -22,9 +22,13 @@ def _profile(**kw: object) -> QualityProfile:
 
 
 def _s(
-    quality: q.Quality, revision: q.Revision = V1, score: int = 0, group: str | None = None
+    quality: q.Quality,
+    revision: q.Revision = V1,
+    score: int = 0,
+    group: str | None = None,
+    sound: int = 1,
 ) -> Standing:
-    return Standing(quality, revision, score, group)
+    return Standing(quality, revision, score, group, sound=sound)
 
 
 def test_no_current_file_takes_the_candidate() -> None:
@@ -57,13 +61,16 @@ def test_no_current_file_takes_the_candidate() -> None:
         (_s(q.WEBDL_720P, V3), _s(q.WEBDL_720P, REAL), True),
         (_s(q.WEBDL_720P, REAL), _s(q.WEBDL_720P, V3), False),
         # a lower revision never wins on score
-        (_s(q.WEBDL_720P, V2, 0), _s(q.WEBDL_720P, V1, 150), False),
-        # score only at equal quality and revision
-        (_s(q.WEBDL_720P, V1, 0), _s(q.WEBDL_720P, V1, 100), True),
+        (_s(q.WEBDL_720P, V2, 0), _s(q.WEBDL_720P, V1, 150, sound=0), False),
+        # language only at equal quality and revision
+        (_s(q.WEBDL_720P, V1, 0), _s(q.WEBDL_720P, V1, 100, sound=0), True),
+        # a higher score that suits the home no better is no reason to swap
+        (_s(q.WEBDL_720P, V1, 0), _s(q.WEBDL_720P, V1, 100), False),
+        (_s(q.WEBDL_720P), _s(q.WEBDL_1080P, sound=2), False),
         (_s(q.WEBDL_720P, V1, 100), _s(q.WEBDL_720P, V1, 100), False),
         (_s(q.WEBDL_720P, V1, 100), _s(q.WEBDL_720P, V1, 50), False),
-        # a worse tier never wins on score
-        (_s(q.WEBDL_1080P, V1, -100), _s(q.WEBDL_720P, V1, 150), False),
+        # a worse tier never wins on language
+        (_s(q.WEBDL_1080P, V1, -100), _s(q.WEBDL_720P, V1, 150, sound=0), False),
         # a better tier wins even with a worse score
         (_s(q.WEBDL_720P, V1, 50), _s(q.WEBDL_1080P, V1, -100), True),
         # but never at the price of the preferred language, which 100 and over stand for
@@ -118,13 +125,15 @@ def test_a_proper_of_another_quality_does_not_replace_a_file_at_the_cutoff() -> 
 def test_a_language_score_below_zero_is_replaced_at_the_cutoff() -> None:
     cur = _s(q.BLURAY_2160P, score=-100)
     p = _profile(cutoff=q.BLURAY_2160P)
-    assert is_upgrade(p, cur, _s(q.BLURAY_2160P, score=0))
+    assert is_upgrade(p, cur, _s(q.BLURAY_2160P, score=0, sound=0))
     assert not is_upgrade(p, cur, _s(q.BLURAY_2160P, score=-100))
-    assert not is_upgrade(p, _s(q.BLURAY_2160P, score=0), _s(q.BLURAY_2160P, score=150))
+    assert not is_upgrade(p, _s(q.BLURAY_2160P, score=0), _s(q.BLURAY_2160P, score=150, sound=0))
     # a worse revision never wins on score, and upgrades off keeps the file
-    assert not is_upgrade(p, _s(q.BLURAY_2160P, V2, -100), _s(q.BLURAY_2160P, V1, 0))
+    assert not is_upgrade(p, _s(q.BLURAY_2160P, V2, -100), _s(q.BLURAY_2160P, V1, 0, sound=0))
     assert not is_upgrade(
-        _profile(cutoff=q.BLURAY_2160P, upgrades_allowed=False), cur, _s(q.BLURAY_2160P, score=0)
+        _profile(cutoff=q.BLURAY_2160P, upgrades_allowed=False),
+        cur,
+        _s(q.BLURAY_2160P, score=0, sound=0),
     )
 
 
@@ -132,7 +141,7 @@ def test_revisions_can_be_turned_off_without_blocking_other_upgrades() -> None:
     p = _profile(upgrade_revisions=False)
     assert not is_upgrade(p, _s(q.WEBDL_720P), _s(q.WEBDL_720P, V2))
     assert is_upgrade(p, _s(q.WEBDL_720P), _s(q.WEBDL_1080P))
-    assert is_upgrade(p, _s(q.WEBDL_720P), _s(q.WEBDL_720P, score=100))
+    assert is_upgrade(p, _s(q.WEBDL_720P), _s(q.WEBDL_720P, score=100, sound=0))
 
 
 @pytest.mark.parametrize(
@@ -179,7 +188,7 @@ def test_anime_other_group_may_still_upgrade_quality_or_score() -> None:
     cur = _s(q.WEBDL_720P, group="GrpA")
     assert is_upgrade(_profile(), cur, _s(q.WEBDL_1080P, group="GrpB"), series_type="anime")
     assert is_upgrade(
-        _profile(), cur, _s(q.WEBDL_720P, score=100, group="GrpB"), series_type="anime"
+        _profile(), cur, _s(q.WEBDL_720P, score=100, group="GrpB", sound=0), series_type="anime"
     )
 
 
