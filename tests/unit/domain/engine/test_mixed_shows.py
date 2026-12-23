@@ -2325,6 +2325,116 @@ def test_a_chosen_release_loses_a_mark_that_holds_no_more(home):
     assert store.get_episode_file(home.conn, ours)["other_show_state"] is None
 
 
+@pytest.mark.parametrize("replace", [False, True])
+def test_a_look_writes_nothing_over_an_answer_a_person_gave_while_it_ran(home, replace):
+    home.outside()
+    answered = home.video("new", 1)
+    home.look_over()
+    # The look to come finds the other show in the library, and so would mark the file anew.
+    home.add_newer()
+    home.video("new", 2)
+    home.conn.commit()
+    said = []
+
+    def read(path):
+        if not said:
+            namesakes.settle(home.conn, answered, replace=replace)
+            home.conn.commit()
+            said.append(store.get_episode_file(home.conn, answered)["other_show_state"])
+        return home.runs(path)
+
+    namesakes.look_over(home.conn, read=read)
+
+    assert store.get_episode_file(home.conn, answered)["other_show_state"] == said[0]
+
+
+def _without_its_guide(home):
+    """The newer show is in the library, and its episodes are yet to be read."""
+    home.add_newer()
+    rows = [
+        dict(r)
+        for r in home.conn.execute("SELECT * FROM engine_episodes WHERE series_id = ?", (home.new,))
+    ]
+    home.conn.execute("DELETE FROM engine_episodes WHERE series_id = ?", (home.new,))
+    # Nor how long they run: that comes with the guide.
+    minutes = store.get_series(home.conn, home.new)["runtime_minutes"]
+    how_long = "UPDATE engine_series SET runtime_minutes = ? WHERE id = ?"
+    home.conn.execute(how_long, (None, home.new))
+    home.conn.commit()
+
+    def read_guide():
+        home.conn.execute(how_long, (minutes, home.new))
+        for row in rows:
+            names = ", ".join(row)
+            marks = ", ".join("?" for _ in row)
+            home.conn.execute(
+                f"INSERT INTO engine_episodes ({names}) VALUES ({marks})", tuple(row.values())
+            )
+        home.conn.commit()
+
+    return read_guide
+
+
+def test_a_chosen_release_keeps_its_mark_while_the_other_shows_guide_is_not_in(home):
+    home.outside()
+    ours = home.video("new", 1)
+    home.look_over()
+    grab = home.conn.execute(
+        "INSERT INTO engine_grabs (tracking_id, kind, title_id, release_title, origin, state,"
+        " picked, state_since, created_at, updated_at)"
+        " VALUES ('t', 'tv', ?, 'r', 'backlog', 'imported', 1, ?, ?, ?)",
+        (home.old, ISO, ISO, ISO),
+    ).lastrowid
+    home.conn.execute(
+        "UPDATE engine_episode_files SET imported_from_grab_id = ? WHERE id = ?", (grab, ours)
+    )
+    home.conn.commit()
+    _without_its_guide(home)
+
+    home.look_over()
+
+    assert store.get_episode_file(home.conn, ours)["other_show_state"] == namesakes.OUTSIDE
+
+
+def test_a_move_waits_for_the_other_shows_guide_and_takes_its_files_once_it_is_in(home):
+    home.outside()
+    file = home.video("new", 1)
+    home.look_over()
+    home.start()
+    read_guide = []
+
+    def add_show(conn, *_args):
+        read_guide.append(_without_its_guide(home))
+        home.look_over()  # the hourly one may run just then
+
+    home.add_show = add_show
+    home.mover().run()
+    assert home.shown().waiting[0] == "adding"
+
+    read_guide[0]()
+    home.now += timedelta(hours=1)
+    home.mover().run()
+
+    assert store.get_episode_file(home.conn, file)["series_id"] == home.new
+    assert (home.shown().moved, home.shown().left) == (1, ())
+
+
+def test_no_file_is_offered_where_one_nobody_knows_lies_at_its_place(home):
+    home.add_newer()
+    file = home.video("new", 1)
+    home.look_over()
+    season = home.folder(home.new) / "Season 1"
+    season.mkdir(parents=True)
+    stray = season / f"Harbour Lights (2024) - S01E01 - {NEW_S1[0]} WEBDL-1080p.mkv"
+    stray.write_bytes(b"put there by hand")
+
+    asked = home.question()
+
+    assert (dict(asked.plan.goes), asked.plan.stays) == ({}, {file: mixed.HAS_FILE})
+    stray.unlink()
+    assert set(home.question().plan.goes) == {file}
+
+
 def test_a_disk_that_goes_while_the_viewers_are_asked_is_not_written_under(home, monkeypatch):
     home.add_newer()
     home.video("new", 1)

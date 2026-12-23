@@ -261,8 +261,11 @@ def namesakes(conn: sqlite3.Connection, series_id: int) -> tuple[Show, ...]:
     """The other shows of the series' name, those in the library first."""
     kept = _kept(conn, series_id)
     here = [show for i in kept.get("library", ()) if (show := load_show(conn, i)) is not None]
+    told = {s.tmdb_id: s for s in map(_told, kept.get("others", ()))}
+    # One just added has no episodes read yet: what the source told of it stands for it till then.
+    here = [show if show.episodes else told.get(show.tmdb_id, show) for show in here]
     held = {show.tmdb_id for show in here}
-    return (*here, *(s for s in map(_told, kept.get("others", ())) if s.tmdb_id not in held))
+    return (*here, *(s for s in told.values() if s.tmdb_id not in held))
 
 
 def _told(other: dict[str, Any]) -> Show:
@@ -686,11 +689,10 @@ def _judge_all(
             continue
         if was in (TAKEN, BESIDE) and now not in AGAINST:
             continue  # as little tells of it as when it came, or what is beside it is judged after
-        if (now, label) != (was, file.row["other_show"]):
-            _note(conn, file.row, label, now)
-            if was is None:
-                new += 1
-                logger.info("%s may be of %s: %s", file.row["release_title"], label, now)
+        changed = (now, label) != (was, file.row["other_show"])
+        if changed and _note(conn, file.row, label, now) and was is None:
+            new += 1
+            logger.info("%s may be of %s: %s", file.row["release_title"], label, now)
     return new
 
 
@@ -760,6 +762,9 @@ def _files_in_question(conn: sqlite3.Connection, series_id: int) -> list[File]:
         ):
             # Its episode's title was not known when it came in.
             _note(conn, row, None, None)
+            # It is judged on as what it is now, so that the judgement can be written.
+            file = next(iter(files_of(conn, series_id, only=row["id"])), file)
+            row = file.row
         if file.length_tells or (file.titled and file.named is not None):
             found.append(file)
         elif row["other_show_state"] not in (None, TAKEN, BESIDE):
@@ -1091,15 +1096,24 @@ def spared(row: sqlite3.Row, *, upgrades: bool, asked: bool) -> str | None:
     return "a person keeps it" if state == KEPT else "whose it is is a person's to say"
 
 
-def _note(conn: sqlite3.Connection, file: sqlite3.Row, show: str | None, how: str | None) -> None:
+def _note(conn: sqlite3.Connection, file: sqlite3.Row, show: str | None, how: str | None) -> bool:
+    """Write what a look found of the *file* as it read it; nothing is written, and False returned,
+    where the file has been moved or a person has answered since."""
     with own_transaction(conn):
-        # It may have been moved to the other show since it was looked at.
-        conn.execute(
+        written = conn.execute(
             "UPDATE engine_episode_files SET other_show = ?, other_show_state = ?,"
             " other_show_why = NULL"
-            " WHERE id = ? AND series_id = ?",
-            (show, how, file["id"], file["series_id"]),
+            " WHERE id = ? AND series_id = ? AND other_show_state IS ? AND other_show_why IS ?",
+            (
+                show,
+                how,
+                file["id"],
+                file["series_id"],
+                file["other_show_state"],
+                file["other_show_why"],
+            ),
         )
+        return written.rowcount > 0
 
 
 def given_up(conn: sqlite3.Connection, *, films: bool) -> set[int]:

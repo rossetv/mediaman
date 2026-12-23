@@ -964,6 +964,20 @@ def test_a_show_of_the_same_name_that_still_runs_is_read_again_a_month_later(con
     assert len(tmdb.some_calls) == 2
 
 
+def test_files_are_judged_again_after_a_refresh_only_where_the_guide_changed(conn):
+    series, tmdb = _shares_its_name(conn, _named(2, "Example Show"))
+    store.add_series(conn, tmdb_id=2, title="Example Show (2024)", now=LONG_AGO)
+
+    def judged(days):
+        refresh_title(conn, "series", series, NOW + timedelta(days=days), _sources(conn, tmdb=tmdb))
+        return namesakes.take_due(conn)
+
+    assert judged(0)
+    assert not judged(1)
+    tmdb.infos[1] = replace(tmdb.infos.get(1) or _info(1), runtime_minutes=55)
+    assert judged(2)
+
+
 def test_a_show_of_the_same_name_in_the_library_is_known_without_a_call_for_it(conn):
     series, tmdb = _shares_its_name(conn, _named(2, "Example Show"))
     other = store.add_series(conn, tmdb_id=2, title="Example Show (2024)", now=LONG_AGO)
