@@ -108,7 +108,7 @@ const scenarios = {
     });
     const usual = read();
     // The same with downloads out of reach.
-    t.answers['app/search?q=abcd&only=library'] = t.answers['app/search?q=abcd'] = { library: [], elsewhere: cards.slice(0, 5).concat(cards[5], cards[9], cards[13], cards[14]), outage: 'unavailable' };
+    t.answers['app/search?q=abcd&only=library'] = t.answers['app/search?q=abcd'] = { library: [], elsewhere: cards.slice(0, 6).concat(cards[6], cards[10], cards[14], cards[15]), outage: 'unavailable' };
     await t.input('abcd');
     await t.step(800);
     return { usual, off: read(), heads: t.seen().filter((x) => x[0] === '#'), errors: t.errors };
