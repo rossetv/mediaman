@@ -142,6 +142,7 @@
   .asked-play::after { inset: -7px; }
   .watch-card--asked.is-playable .watch-card__title { padding-right: 30px; }
   .asked-skel .watch-row__title-skel { font-size: 17px; }
+  .asked-skel .watch-card--skel::after { margin-bottom: 1px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

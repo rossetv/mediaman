@@ -164,3 +164,57 @@ def test_a_film_resumed_in_the_web_player_is_not_stepped_on_before_hls_js_seeks_
         assert errors == []
     finally:
         context.close()
+
+
+def test_c_opens_audio_and_subtitles_and_pressed_again_closes_it(browser, mediaman):
+    context = browser.new_context(viewport=VIEWPORT)
+    try:
+        amy = json.loads((mediaman.data / "people.json").read_text())["amy"]
+        context.add_cookies([{"name": PLAIN_SESSION_COOKIE, "value": amy, "url": mediaman.url}])
+        page = context.new_page()
+        # The film lasts three seconds, and its end leaves the player: here it never starts.
+        page.add_init_script("HTMLMediaElement.prototype.play = () => new Promise(() => {});")
+        page.goto(f"{mediaman.url}/watch/play/{test_tv.FILM}")
+        page.locator("[data-av-btn]:visible").first.wait_for()
+
+        page.keyboard.press("c")
+        page.wait_for_selector(".player-av:not(.is-leaving)")
+        page.keyboard.press("c")
+        page.wait_for_selector(".player-av", state="detached")
+
+        # The keyboard goes back to the button the chooser hangs from.
+        assert page.evaluate("() => document.activeElement.hasAttribute('data-av-btn')")
+
+        # Held down on an open one, its repeats do not open again what it has just shut.
+        page.keyboard.press("c")
+        page.wait_for_selector(".player-av:not(.is-leaving)")
+        page.keyboard.down("c")
+        page.keyboard.down("c")
+        page.keyboard.up("c")
+        page.wait_for_selector(".player-av", state="detached", timeout=5000)
+    finally:
+        context.close()
+
+
+def test_a_phone_held_sideways_shows_every_quality_at_once(browser, mediaman):
+    context = browser.new_context(viewport={"width": 844, "height": 390})
+    try:
+        amy = json.loads((mediaman.data / "people.json").read_text())["amy"]
+        context.add_cookies([{"name": PLAIN_SESSION_COOKIE, "value": amy, "url": mediaman.url}])
+        page = context.new_page()
+        page.add_init_script("HTMLMediaElement.prototype.play = () => new Promise(() => {});")
+        page.goto(f"{mediaman.url}/watch/play/{test_tv.FILM}")
+        page.click("[data-quality-btn]")
+        page.wait_for_selector("[data-quality-menu] [data-quality]")
+
+        rows, hidden = page.evaluate(
+            """() => {
+              const menu = document.querySelector('[data-quality-menu]');
+              const list = menu.querySelector('.player-menu-list');
+              return [list.querySelectorAll('[data-quality]').length,
+                Math.max(menu.scrollHeight - menu.clientHeight, list.scrollHeight - list.clientHeight)];
+            }"""
+        )
+        assert rows == 4 and hidden <= 1, (rows, hidden)
+    finally:
+        context.close()

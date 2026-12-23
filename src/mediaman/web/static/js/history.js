@@ -32,7 +32,7 @@
 
   var DISK = '_disk:';
   /* Events of a disk or of the upgrade, not of a title: the line's object is not one to filter by. */
-  var NOT_A_TITLE = ['eviction_stopped', 'eviction_limit', 'eviction_allowed', 'eviction_resumed', 'deletions_called_off'];
+  var NOT_A_TITLE = ['eviction_stopped', 'eviction_limit', 'eviction_allowed', 'eviction_resumed', 'room_asked', 'deletions_called_off'];
 
   /* What an action is said as, its kind and its icon. */
   var ACTIONS = {
@@ -56,6 +56,7 @@
     eviction_limit: ['reached today’s limit on', 'wait', 'i-clock'],
     eviction_allowed: ['allowed', 'keep', 'i-check', function (item) { return 'to be evicted today on ' + item.media_item_id.slice(DISK.length); }],
     eviction_resumed: ['asked mediaman to check', 'keep', 'i-check', 'again'],
+    room_asked: ['asked to make room on', 'del', 'i-trash-can'],
     deletions_called_off: ['called off', 'keep', 'i-clock-rotate-left'],
     delete_failed: ['couldn’t delete', 'bad', 'i-triangle-exclamation'],
     delete_failed_permanent: ['couldn’t delete', 'bad', 'i-triangle-exclamation'],

@@ -989,6 +989,34 @@ def test_one_opened_by_hand_and_closed_does_not_come_by_itself_afterwards(
         capture.close(page)
 
 
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+def test_the_page_behind_does_not_scroll_under_it_and_is_where_it_was_once_closed(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    taste_data.forget(watch_state, "amy")
+    page = context(browser, watch_state, "1440").new_page()
+    _knowing(page)
+    try:
+        _watch(page, watch_state)
+        dialog = page.locator(_DIALOG)
+        expect(dialog).to_have_attribute("open", "", timeout=8000)
+        for key in ("PageDown", "Space"):
+            page.keyboard.press(key)
+        page.wait_for_timeout(500)
+        assert page.evaluate("() => window.scrollY") == 0
+
+        page.keyboard.press("Escape")
+        expect(page.locator(_DIALOG)).to_have_count(0)
+        # The focus lands on something in view, which the page is not scrolled to reach.
+        assert _on_screen(page, ":focus")
+        assert page.evaluate("() => window.scrollY") == 0
+        # And the page is the person's to scroll again.
+        page.mouse.wheel(0, 300)
+        page.wait_for_function("() => window.scrollY > 0", timeout=5000)
+    finally:
+        capture.close(page)
+
+
 def _on_screen(page: Any, selector: str, *, beside: str = "body") -> bool:
     """Whether *selector* comes to lie wholly in the viewport, and uncovered at its middle, within
     3 s, as a smooth scroll takes as long as the machine needs. *beside* must still be there when
@@ -1010,7 +1038,7 @@ def _on_screen(page: Any, selector: str, *, beside: str = "body") -> bool:
 @pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
 @pytest.mark.parametrize("size", ["402", "1440"])
 @pytest.mark.parametrize("reduced", [True, False])
-def test_escape_on_the_check_in_that_opened_by_itself_leaves_the_focus_on_screen(
+def test_escape_on_the_check_in_that_opened_by_itself_leaves_the_page_and_focus_in_view(
     browser: Any, watch_state: WatchApp, size: str, reduced: bool
 ) -> None:
     taste_data.forget(watch_state, "amy")
@@ -1023,10 +1051,74 @@ def test_escape_on_the_check_in_that_opened_by_itself_leaves_the_focus_on_screen
         expect(page.locator(_DIALOG)).to_have_attribute("open", "", timeout=8000)
         page.keyboard.press("Escape")
         expect(page.locator(_DIALOG)).to_have_count(0)
-        expect(page.locator(".rec-ci__start")).to_be_focused()
-        assert _on_screen(page, ".rec-ci__start")
+        # The invitation waits further down: the person is not taken to it.
+        expect(page.locator(".profile-btn")).to_be_focused()
+        assert _on_screen(page, ".profile-btn")
+        assert page.evaluate("() => window.scrollY") == 0
     finally:
         capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+def test_closing_gives_the_focus_back_to_a_button_partly_on_screen_without_scrolling(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    _unknown_without_picks(watch_state)
+    page = context(browser, watch_state, "1440").new_page()
+    _knowing(page)
+    try:
+        _watch(page, watch_state)
+        start = page.locator(".rec-ci__start")
+        expect(start).to_be_visible(timeout=8000)
+        # Scrolled so that the button's last 6 px lie past the bottom edge.
+        page.evaluate(
+            "() => scrollBy({ behavior: 'instant', top: document.querySelector('.rec-ci__start')"
+            ".getBoundingClientRect().bottom - innerHeight - 6 })"
+        )
+        at = page.evaluate("() => window.scrollY")
+        box = start.bounding_box()
+        assert box is not None
+        page.mouse.click(box["x"] + box["width"] / 2, box["y"] + 5)
+        dialog = page.locator(_DIALOG)
+        expect(dialog).to_have_attribute("open", "", timeout=8000)
+        page.keyboard.press("Escape")
+        expect(dialog).to_have_count(0)
+
+        expect(start).to_be_focused()
+        assert page.evaluate("() => window.scrollY") == at
+    finally:
+        capture.close(page)
+
+
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+def test_where_the_scrollbar_takes_room_that_room_is_kept_while_it_is_open(
+    playwright: Any, watch_state: WatchApp
+) -> None:
+    _unknown_without_picks(watch_state)
+    # A scrollbar that takes room, as on Windows: not hidden, and styled, so no overlay is drawn.
+    browser = playwright.chromium.launch(ignore_default_args=["--hide-scrollbars"])
+    try:
+        page = context(browser, watch_state, "1440").new_page()
+        _knowing(page)
+        page.add_init_script(
+            "addEventListener('DOMContentLoaded', () => { const s = new CSSStyleSheet();"
+            " s.replaceSync('::-webkit-scrollbar { width: 15px }');"
+            " document.adoptedStyleSheets = [...document.adoptedStyleSheets, s]; })"
+        )
+        _watch(page, watch_state)
+        assert page.evaluate("() => innerWidth - document.documentElement.clientWidth") == 15
+        # Read, not measured: beside a styled scrollbar Chromium does not always draw the gutter.
+        gutter = "() => getComputedStyle(document.documentElement).scrollbarGutter"
+
+        page.locator(".rec-ci__start").click()
+        dialog = page.locator(_DIALOG)
+        expect(dialog).to_have_attribute("open", "", timeout=8000)
+        assert page.evaluate(gutter) == "stable"
+        page.keyboard.press("Escape")
+        expect(dialog).to_have_count(0)
+        assert page.evaluate(gutter) == "auto"
+    finally:
+        browser.close()
 
 
 @pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
@@ -1046,9 +1138,10 @@ def test_not_now_on_the_check_in_that_opened_by_itself_leaves_the_invitation_wai
         expect(page.locator(_DIALOG)).to_have_count(0)
         expect(page.locator(".ui-toast")).to_contain_text("It waits here, in Recommended.")
         expect(page.locator(".rec-ci")).to_be_visible()
-        # The keyboard is left where it waits, not at the top of the page.
-        expect(page.locator(".rec-ci__start")).to_be_focused()
-        assert _on_screen(page, ".rec-ci__start", beside=".ui-toast:not(.is-leaving)")
+        # Nobody asked for it: the page stays where it was, the keyboard on something in view.
+        expect(page.locator(".profile-btn")).to_be_focused()
+        assert _on_screen(page, ".profile-btn")
+        assert page.evaluate("() => window.scrollY") == 0
         assert _invite(watch_state) == (_invite(watch_state)[0], None)
         assert _invite(watch_state)[0] is not None
 

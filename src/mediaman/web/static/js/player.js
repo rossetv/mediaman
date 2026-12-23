@@ -3932,7 +3932,12 @@
     } else if (e.key === 'k' || e.key === 'K') {
       e.preventDefault();
       if (!e.repeat) playKey();
-    } else if (e.key === 'c' || e.key === 'C') {
+    } else if ((e.key === 'c' || e.key === 'C') && !e.repeat) {
+      if (chooser && chooser.isOpen()) {
+        e.preventDefault();
+        chooser.close(true);
+        return;
+      }
       var tracksBtn = chooser && [els.tracks, els.tracksTop].map(function (wrap) {
         return wrap && wrap.querySelector('[data-av-btn]');
       }).filter(function (b) { return b && b.getClientRects().length; })[0];

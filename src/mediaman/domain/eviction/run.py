@@ -20,6 +20,9 @@ has it checked again.
 
 What downloads and what lands where is read from the download engine; while it is off or not
 running yet, nothing is evicted.
+
+With eviction switched off nothing goes but what an admin was shown and pressed to remove for a
+download (see ``press``), which the same pass carries out.
 """
 
 from __future__ import annotations
@@ -76,6 +79,7 @@ from mediaman.domain.eviction.line import (
     paths_on,
     scan_zone,
 )
+from mediaman.domain.eviction.orders import hold, open_orders, unfinished
 from mediaman.domain.eviction.playing import PlayingNow, playing_now, plex_sessions
 from mediaman.domain.eviction.removed import (
     CLIENT_SILENT,
@@ -488,6 +492,24 @@ class _Pass:
     uncounted: dict[str, str] = field(default_factory=dict)
     #: The disks a removal of its own hung on, left alone until the next pass though they answer.
     hung: set[str] = field(default_factory=set)
+    #: Whether it only works out what would go, and so keeps nothing of what it reads.
+    looks_only: bool = False
+
+    @property
+    def keep_free(self) -> int:
+        """The bytes that must stay free on each disk, none while eviction is off."""
+        return self.cfg.keep_free_gb * GB if self.cfg.mode == "on" else 0
+
+    def queue(self) -> list[QueueItem]:
+        """What is on its way, and what waits only for room to be fetched: what is there of a
+        title already is no room for the rest of it."""
+        return [
+            *self.engine.queue(),
+            *(
+                QueueItem(one.ref, one.key, one.title, QueueStatus.QUEUED)
+                for one, _ in self.engine.wishes()
+            ),
+        ]
 
     def time(self) -> datetime:
         """The time now, ``now`` being when the pass began."""
@@ -547,7 +569,7 @@ class _Pass:
         return said, watch.title
 
     def _incoming(self, disk: LibraryDisk) -> Incoming:
-        report = _foresee(self.conn, self.engine, self.disks)
+        report = _foresee(self.conn, self.engine, self.disks, keep=not self.looks_only)
         return report.by_disk.get(disk.disk_key, Incoming()).counting(self._goes)
 
     def _goes(self, old: OldFile) -> bool:
@@ -665,7 +687,7 @@ class _Pass:
         held = set(guards.unread_libraries)
         return all(lib in held for lib in disk.library_ids)
 
-    def finish_left_over(self, playing: PlayingNow) -> None:
+    def finish_left_over(self, playing: PlayingNow, ordered: Collection[str] = ()) -> None:
         """Drop the evictions a crash left lined up but never begun, and finish those that
         removed part of their title, counting what they free against today's limit.
 
@@ -673,6 +695,9 @@ class _Pass:
         of the disk, the line and what plays now. So is one whose files are all still on disk,
         when its title plays now or its disk no longer needs the room. One that removed part
         of its title waits, kept, while its title plays, and is finished by a later pass.
+
+        *ordered* are the titles a person had removed: whether one of them still whole goes is
+        looked at anew. While eviction is off no other is touched.
         """
         conn = self.conn
         for action_id in fetch_eviction_ids(conn):
@@ -686,7 +711,7 @@ class _Pass:
                 "WHERE sa.id = ? AND sa.removed_files IS NOT NULL",
                 (action_id,),
             ).fetchone()
-            if row is None:
+            if row is None or (self.cfg.mode == "off" and row[1] not in ordered):
                 continue
             disk = disk_of_path(row[0] or "", list(self.disks))
             # One that hangs would hold this up for every disk, and any may be it if none is told.
@@ -695,7 +720,7 @@ class _Pass:
             deletion = fetch_deletion(conn, action_id)
             plays = _plays(playing, row[1], row[2]) is not False
             if deletion is not None and _untouched(deletion):
-                if plays or not self._needs_room(disk):
+                if row[1] in ordered or plays or not self._needs_room(disk):
                     drop_eviction(conn, action_id)
                     conn.commit()
                     continue
@@ -729,9 +754,7 @@ class _Pass:
         if notice is not None and notice[0] == "stopped":
             return False
         look = self.look(disk)
-        return (
-            look is not None and look.short(self.cfg.keep_free_gb * GB, look.incoming.landings) > 0
-        )
+        return look is not None and look.short(self.keep_free, look.incoming.landings) > 0
 
     def playing(self) -> PlayingNow:
         """What plays now."""
@@ -830,9 +853,11 @@ class _Room:
 
     def _comes_back(self, candidate: Candidate) -> bool:
         """Whether a copy of *candidate* could be found, asked afresh, once a pass, as a stored
-        answer may be old; one of which none is found stays."""
+        answer may be old; one of which none is found stays. A pass that only looks asks nothing,
+        as that takes minutes."""
         media_id = candidate.media_item_id
-        if self.run.cfg.evict_only_recoverable and media_id not in self.found:
+        asks = self.run.cfg.evict_only_recoverable and not self.run.looks_only
+        if asks and media_id not in self.found:
             self.found[media_id] = check_now(self.run.conn, media_id).found
             if not self.found[media_id]:
                 logger.info("eviction: no copy of %s can be found; it stays", candidate.title)
@@ -890,7 +915,7 @@ def _plan(
 ) -> tuple[_Plan, int]:
     """The keep-free amount plus each download that titles can cover whole within today's limit;
     any other costs no title. With it, the bytes that would go for the first the limit holds."""
-    plan = _Plan(disk.disk_key, run.cfg.keep_free_gb * GB)
+    plan = _Plan(disk.disk_key, run.keep_free)
     over, here = 0, look.as_it_is
     for landing in look.incoming.landings:
         if landing.passing and plan.short_for(landing, here) == plan.short(here):
@@ -909,14 +934,17 @@ def _plan(
 
 
 def _foresee(
-    conn: sqlite3.Connection, engine: Engine, disks: Sequence[LibraryDisk]
+    conn: sqlite3.Connection, engine: Engine, disks: Sequence[LibraryDisk], *, keep: bool = True
 ) -> IncomingReport:
     """What the downloads still do to each disk, with what each has there kept for when nothing
-    else tells it. Until that was kept once, which takes the client's answer, nothing is."""
+    else tells it, where *keep*. Until that was kept once, which takes the client's answer,
+    nothing is."""
     before = read_there(conn)
     may_begin = before is not None or engine.client_known()
     landing, uses = engine.landing_by_disk(), engine.still_to_write()
     report = foresee_engine(landing, disks, uses, engine.wishes(), before)
+    if not keep:
+        return report
     follow_stopped(conn, engine.taken_out)
     now = {ref: held for ref, held in (before or {}).items() if ref in uses} | report.there()
     # What ends it counts what it has; this is for one that ended as that was being measured.
@@ -948,14 +976,12 @@ def measure_again(conn: sqlite3.Connection, ref: str) -> None:
         logger.info("eviction: what a download has on the disks is not measured: %s", exc)
 
 
-def _take_back(run: _Pass, disk: LibraryDisk, look: _Look) -> _Look:
+def _take_back(
+    run: _Pass, look: _Look, short: Callable[[_Look], int], *, looks_only: bool = False
+) -> _Look:
     """Stop better copies nobody asked for, as few as it takes, before a title goes for want of
-    the room they hold; the disk as it then is."""
-    keep_free = run.cfg.keep_free_gb * GB
-
-    def short(one: _Look) -> int:
-        return one.short(keep_free, one.incoming.landings)
-
+    the room they hold, by what the disk is *short* of; the disk as it then is. With *looks_only*
+    none is stopped, and it is told as it would be."""
     past: set[str] = set()
     while need := short(look):
         may = [
@@ -969,10 +995,53 @@ def _take_back(run: _Pass, disk: LibraryDisk, look: _Look) -> _Look:
         if one is None or left >= need:
             break
         past.add(one.download_id)
-        if run.engine.take_back(one.download_id):
-            logger.info("eviction: the better copy of %s gives up its room", one.title)
+        if looks_only or run.engine.take_back(one.download_id):
+            if not looks_only:
+                logger.info("eviction: the better copy of %s gives up its room", one.title)
             look = look.without(one)
     return look
+
+
+def _go(
+    run: _Pass, disk: LibraryDisk, look: _Look, candidate: Candidate, plan: _Plan, short: int
+) -> tuple[int | None, _Look | None]:
+    """Remove *candidate* from *disk*, last looked at as *look* and *short* of so many bytes, for
+    what *plan* covers: the bytes freed, None where it stayed, and the disk after it, None where
+    it cannot be read. Raises ``DiskHangs`` when the disk stops answering part-way."""
+    conn, key = run.conn, disk.disk_key
+    earlier = read_watch(conn, key)
+    watch = look.by(earlier or begin_watch())
+    watch = watch._replace(back=watch.back if earlier else 0, title=_named(candidate))
+    # Kept before it goes, for a crash.
+    going = watch._replace(going=candidate.paths, counted=False)
+    save_watch(conn, key, going)
+    last_audit = conn.execute("SELECT COALESCE(MAX(id), 0) FROM audit_log").fetchone()[0]
+    freed = run.evict(candidate, plan.detail, disk)
+    after = run.look(disk)
+    if freed is not None:
+        _count_evicted(conn, key, freed, run.now)
+        # The deletion pass writes the eviction's audit entry, so its id is found after it.
+        for (audit_id,) in conn.execute(
+            "SELECT id FROM audit_log WHERE id > ? AND action = 'evicted' AND media_item_id = ?",
+            (last_audit, candidate.media_item_id),
+        ).fetchall():
+            _record_facts(
+                conn,
+                audit_id,
+                key,
+                short,
+                plan.for_title,
+                plan.keep_free,
+                look.free,
+                after.free if after is not None and after.free > look.free else None,
+            )
+        # With what it counts, so that a crash has neither counted twice nor not at all.
+        save_watch(conn, key, going._replace(counted=True))
+    if after is not None:
+        watch = after.by(watch)._replace(gone=watch.gone + (freed or 0))
+        # Space that is there at once needs no watching.
+        save_watch(conn, key, watch if earlier or not (watch.half_back or freed is None) else None)
+    return freed, after
 
 
 def _make_room(
@@ -997,7 +1066,7 @@ def _make_room(
         _stop(run, disk, now, evicted, before)
     room = _Room(run, disk, line)
     if late == "unsure" and not stopped:
-        waits = _Plan(key, cfg.keep_free_gb * GB, list(now.incoming.landings))
+        waits = _Plan(key, run.keep_free, list(now.incoming.landings))
         _tell(run, waits, now, room, before, 0, False, 0)
     if late in ("missing", "unsure"):
         return False
@@ -1005,11 +1074,11 @@ def _make_room(
         _go_on(conn, key, "stopped", "space_back")
         before = None
     left = left_today(conn, key, cfg, run.now)
-    if now.short(cfg.keep_free_gb * GB, now.incoming.landings) and run.all_held(disk):
+    if now.short(run.keep_free, now.incoming.landings) and run.all_held(disk):
         logger.warning("eviction: the deletion pass would hold every title on %s now", key)
         _clear_notice(conn, key)
         return False
-    now = _take_back(run, disk, now)
+    now = _take_back(run, now, lambda one: one.short(run.keep_free, one.incoming.landings))
     start = now
     plan, over_limit = _plan(run, disk, start, room, left)
     short_at_start = plan.short(start)
@@ -1058,50 +1127,20 @@ def _make_room(
         back += plan.look_again(now)
         if min(plan.short(start) - back, plan.short(now)) <= 0:
             continue
-        candidate, free = chosen[0], now.free
-        earlier = read_watch(conn, key)
-        watch = now.by(earlier or begin_watch())
-        watch = watch._replace(back=watch.back if earlier else 0, title=_named(candidate))
-        # Kept before it goes, for a crash.
-        going = watch._replace(going=candidate.paths, counted=False)
-        save_watch(conn, key, going)
-        last_audit = conn.execute("SELECT COALESCE(MAX(id), 0) FROM audit_log").fetchone()[0]
+        candidate = chosen[0]
         try:
-            freed = run.evict(candidate, plan.detail, disk)
+            freed, after = _go(run, disk, now, candidate, plan, short_at_start)
         except DiskHangs:
             _unread(conn, key, before, missed_before)
             return True
         room.stay(candidate) if freed is None else room.done.add(candidate.media_item_id)
-        after = run.look(disk)
         if freed is not None:
             back += freed
-            _count_evicted(conn, key, freed, run.now)
-            # The deletion pass writes the eviction's audit entry, so its id is found after it.
-            for (audit_id,) in conn.execute(
-                "SELECT id FROM audit_log WHERE id > ? AND action = 'evicted'"
-                " AND media_item_id = ?",
-                (last_audit, candidate.media_item_id),
-            ).fetchall():
-                _record_facts(
-                    conn,
-                    audit_id,
-                    key,
-                    short_at_start,
-                    plan.for_title,
-                    plan.keep_free,
-                    free,
-                    after.free if after is not None and after.free > free else None,
-                )
-            # With what it counts, so that a crash has neither counted twice nor not at all.
-            save_watch(conn, key, going._replace(counted=True))
             left = left_today(conn, key, cfg, run.now)
         if after is None:
             _unread(conn, key, before, missed_before)
             return True
         now = after
-        watch = now.by(watch)._replace(gone=watch.gone + (freed or 0))
-        # Space that is there at once needs no watching.
-        save_watch(conn, key, watch if earlier or not (watch.half_back or freed is None) else None)
         back += plan.look_again(now)
     run.left_waiting += plan.waiting + plan.held
     _tell(run, plan, now, room, before, need, by_limit, over_limit)
@@ -1181,7 +1220,7 @@ def _stop(
         key,
         evicted,
     )
-    plan = _Plan(key, run.cfg.keep_free_gb * GB, waiting=list(look.incoming.landings))
+    plan = _Plan(key, run.keep_free, waiting=list(look.incoming.landings))
     _set_notice(
         conn,
         key,
@@ -1350,7 +1389,13 @@ def _one_pass(
     _prune(conn, now)
     with conn:
         cleanup_expired_snoozes(conn, now.isoformat())
-    if cfg.mode == "off" or engine_mode() != "on" or library_still_in_arr(conn):
+    orders = open_orders(conn, now)
+    rest = unfinished(conn)
+    if (
+        (cfg.mode == "off" and not orders and not rest)
+        or engine_mode() != "on"
+        or library_still_in_arr(conn)
+    ):
         _clear_notices_but_stopped(conn)
         with conn:
             save_there(conn, None)  # not followed meanwhile
@@ -1365,25 +1410,24 @@ def _one_pass(
     disks = remember_disks(conn, disks, now)
     try:
         engine = current.engine()
-        wishes = engine.wishes()
-        # What is there of a title already is no room for the rest of it.
-        queue: Sequence[QueueItem] = [
-            *engine.queue(),
-            *(QueueItem(one.ref, one.key, one.title, QueueStatus.QUEUED) for one, _ in wishes),
-        ]
+        run = _Pass(conn, engine, disks, cfg, now, read_sessions, read_libraries)
+        queue = run.queue()
         # After the disks' free space, which library_disks has read.
         report = _foresee(conn, engine, disks)
     except EngineUnavailable as exc:
         logger.info("eviction: evicting nothing: %s", exc)
+        hold(conn, orders, "client", now)
         return
     if read_there(conn) is None:
         logger.info("eviction: evicting nothing until the download client says what it has")
         _set_notice(conn, CLIENT_KEY, "waits", CLIENT_SILENT)
+        hold(conn, orders, "client", now)
         return
     _clear_notice(conn, CLIENT_KEY)
     global _last_in_full, _turned_down
     if (
-        _last_in_full is not None
+        not orders
+        and _last_in_full is not None
         and timedelta(0) <= now - _last_in_full < _IDLE_SKIPS
         and _nothing_to_do(conn, cfg, disks, report)
     ):
@@ -1393,19 +1437,22 @@ def _one_pass(
     playing = playing_now(conn, read_sessions)
     if not playing.readable:
         logger.warning("eviction: Plex's sessions could not be read; evicting nothing this pass")
+        hold(conn, orders, "plex", now)
         return
-    disks = [_looked_at(conn, disk) for disk in disks]
-    run = _Pass(
-        conn,
-        engine,
-        disks,
-        cfg,
-        now,
-        read_sessions,
-        read_libraries,
-    )
+    disks = run.disks = [_looked_at(conn, disk) for disk in disks]
     run.count_cut_off()
-    run.finish_left_over(playing)
+    ordered = {each.id for order in orders for each in order.titles}
+    run.finish_left_over(playing, ordered | rest)
+    if orders:
+        # Imported here: it is built from what this module holds.
+        from mediaman.domain.eviction.press import carry_out
+
+        carry_out(run, orders)
+        queue = run.queue()
+    if cfg.mode == "off":
+        _last_in_full = None
+        _clear_notices_but_stopped(conn)
+        return
 
     def lines() -> dict[str, list[Candidate]]:
         return {

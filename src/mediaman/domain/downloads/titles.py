@@ -44,6 +44,7 @@ from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.library import catalog
 from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.domain.setup.progress import setup_note
+from mediaman.shared.arr_move import library_still_in_arr
 from mediaman.shared.time import now_utc, parse_iso_utc
 from mediaman.shared.title_path import title_path
 from mediaman.shared.title_states import most_telling
@@ -626,7 +627,8 @@ def gather(
         for media, parts in main.items()
     ]
     rows += [
-        _row(media, names[media], parts, better=True, outage=outage, makes_room=makes_room)
+        # No title goes for a better copy nobody asked for.
+        _row(media, names[media], parts, better=True, outage=outage)
         for media, parts in better.items()
     ]
     rows += [
@@ -912,8 +914,7 @@ def _build(conn: sqlite3.Connection, secret_key: str) -> Built:
             arrived=_still_there(engine, arrived),
             room=_room_of(conn, engine, response),
             outage=outage,
-            # "Make room" is offered nowhere while its routes (downloads_room) do nothing.
-            makes_room=False,
+            makes_room=not library_still_in_arr(conn),
             server_down=bool(news_server.problems(conn)),
         )
         rows = _dress(conn, secret_key, engine, rows, now.date())

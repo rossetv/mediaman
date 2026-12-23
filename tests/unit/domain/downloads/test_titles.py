@@ -411,6 +411,14 @@ def test_a_search_no_title_makes_room_for_says_why_it_waits():
     assert (row.item["told"], row.item["state"]) == ("unsure_no_space", "searching")
 
 
+def test_no_title_is_offered_to_go_for_a_better_copy_nobody_asked_for():
+    held = _queued("needs_attention", 1, attention=NO_ROOM, replaces_existing=True)
+    (row,) = _gathered(held, room={held.ref: (False, {"need": 5})}, makes_room=True)
+
+    assert (row.item["copy"], row.item["stuck"]) == ("better", "room")
+    assert "room" not in row.item["can"]
+
+
 def test_the_list_is_ordered_by_where_each_title_stands():
     def film(number: int, status: QueueStatus, **more) -> QueueItem:
         key = TitleKey("movie", number)

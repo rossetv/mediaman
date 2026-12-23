@@ -160,6 +160,7 @@ ACTION_BADGE_CLASS = {
     "eviction_limit": "badge-action-scanned",
     "eviction_resumed": "badge-action-protected",
     "eviction_allowed": "badge-action-protected",
+    "room_asked": "badge-action-deleted",
     "deletions_called_off": "badge-action-protected",
 }
 
@@ -196,6 +197,7 @@ ACTION_LABELS = {
     "eviction_waiting": "waiting for space",
     "eviction_limit": "limit reached",
     "eviction_allowed": "allowed",
+    "room_asked": "asked to make room",
     "eviction_resumed": "checked again",
     "deletions_called_off": "called off",
     "import_retried": "blocklisted and searched again for",

@@ -18,6 +18,7 @@ from mediaman.domain.eviction.disks import (
     frees_now,
     library_disks,
     linked_titles,
+    stamps_now,
 )
 from mediaman.platform.storage import disk_reads
 from mediaman.shared.audit import log_audit
@@ -517,3 +518,53 @@ def test_a_mount_point_holding_only_what_mediaman_made_is_untrusted_where_titles
     (disk,) = library_disks(conn)
 
     assert not disk.trusted and disk.reason == "the folder is empty"
+
+
+@pytest.mark.parametrize("read", [frees_now, stamps_now])
+def test_what_is_read_of_a_disk_is_of_the_files_asked_about(tmp_path, monkeypatch, read):
+    ours, theirs = tmp_path / "ours", tmp_path / "theirs"
+    ours.write_bytes(b"x")
+    theirs.write_bytes(b"xxx")
+    began, go_on = threading.Event(), threading.Event()
+    real = os.lstat
+
+    def slow(path, **where):
+        if str(path) == str(theirs):
+            began.set()
+            go_on.wait(5)
+        return real(path, **where)
+
+    monkeypatch.setattr(os, "lstat", slow)
+    other = threading.Thread(target=lambda: read("d", [str(theirs)]))
+    other.start()
+    assert began.wait(5)
+    threading.Timer(0.05, go_on.set).start()
+    found = read("d", [str(ours)])
+    other.join()
+    size = found if read is frees_now else found[0][1][0]
+    assert size == 1
+
+
+def test_that_anothers_files_cannot_be_read_says_nothing_of_ones_own(tmp_path, monkeypatch):
+    ours, theirs = tmp_path / "ours", tmp_path / "theirs"
+    ours.write_bytes(b"x")
+    theirs.write_bytes(b"xxx")
+    os.link(theirs, tmp_path / "link")
+    began, go_on = threading.Event(), threading.Event()
+    real = os.lstat
+
+    def slow(path, **where):
+        if str(path) == str(theirs):
+            began.set()
+            go_on.wait(5)
+        return real(path, **where)
+
+    monkeypatch.setattr(os, "lstat", slow)
+    found = []
+    other = threading.Thread(target=lambda: found.append(frees_now("d", [str(theirs)])))
+    other.start()
+    assert began.wait(5)
+    threading.Timer(0.05, go_on.set).start()
+    assert frees_now("d", [str(ours)]) == 1
+    other.join()
+    assert found == [None], "the linked one still may not go"
