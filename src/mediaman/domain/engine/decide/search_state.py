@@ -73,6 +73,8 @@ _OWED_KEY = "owed_searches"
 _BY_NAME = "by_name:"
 #: How a search ends that found, of what is missing, only packs left out for their videos' names.
 UNNAMED_PACKS = "unnamed_packs"
+#: A search whose find is all of release groups that are left out, told as one that took none.
+ALL_LEFT_OUT = "all_left_out"
 
 
 @dataclass(frozen=True)
@@ -733,13 +735,16 @@ def progress_of_jobs(
                 ended.append(finished[-1])
     last = max(finished, default=("", ""))[1]
     in_line = in_line and not looking
+    told = max(ended)[1] if ended else ""
+    if told == ALL_LEFT_OUT:
+        told = "none_taken"
     return SearchProgress(
         searching_since=min(asked) if asked else None,
         searches=len(started),
         last_searched_at=max(started) if started else None,
         looking=looking,
         retrying=retrying,
-        outcome=IN_LINE if in_line else max(ended)[1] if ended else "",
+        outcome=IN_LINE if in_line else told,
         no_space=last == NO_SPACE,
         unnamed_packs=last == UNNAMED_PACKS,
         unanswered=last in (UNAVAILABLE, "not_fetched"),

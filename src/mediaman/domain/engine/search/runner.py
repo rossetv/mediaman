@@ -79,6 +79,7 @@ from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.candidate import build_candidate, iso_utc
 from mediaman.domain.engine.decide.rank import (
     are_one_upload,
+    behind,
     best_set,
     merge_twins,
     name_key,
@@ -189,7 +190,7 @@ _NOT_AIRED = Refusal(
     RejectionKind.PROFILE, "an episode it holds has not aired yet", Reason.NOT_AIRED
 )
 #: How a search ends that looked and found nothing it would take.
-_NOTHING = ("none_found", "none_taken", search_state.UNNAMED_PACKS)
+_NOTHING = ("none_found", "none_taken", search_state.UNNAMED_PACKS, search_state.ALL_LEFT_OUT)
 #: Why one a person chose is not taken now and may be later.
 #: One chosen in a search of the whole show is also seen in those of its other seasons.
 _PASSES = frozenset(
@@ -1577,7 +1578,9 @@ class SearchRunner:
                     and self._may_take(conn, v, ctx, aired, replacing)
                     and (parts or not self._deleted(conn, v.candidate, ctx))
                 ):
-                    found_for = doubtful if a_surer_may_come(v.candidate, ctx) else takes
+                    # One of a failing group is taken only for want of another's.
+                    ask_on = a_surer_may_come(v.candidate, ctx) or behind(v.candidate, ctx)
+                    found_for = doubtful if ask_on else takes
                     found_for.update(_slots(v.candidate, ctx))
             needed -= takes
             calls = more() if needed else []
@@ -2157,7 +2160,7 @@ def _none_taken(
 ) -> str:
     """How a search that took none of *verdicts* ended: ``NO_SPACE`` when only want of room kept
     one out of those still *tried*, ``UNSURE_NO_SPACE`` when it may be another title's, as any such,
-    ``UNNAMED_PACKS`` when there was nothing else."""
+    ``ALL_LEFT_OUT`` when only its group did, ``UNNAMED_PACKS`` when there was nothing else."""
     full = [
         v.candidate
         for v in tried
@@ -2170,6 +2173,8 @@ def _none_taken(
         v.rejections and {r.reason for r in v.rejections} == {Reason.NO_SPARE_ROOM} for v in tried
     ):
         return search_state.NO_SPACE
+    if any(v.rejections and {r.reason for r in v.rejections} == {Reason.DEAD_GROUP} for v in tried):
+        return search_state.ALL_LEFT_OUT
     only = _only_unnamed_packs(conn, ctx, verdicts)
     return search_state.UNNAMED_PACKS if only else "none_taken"
 

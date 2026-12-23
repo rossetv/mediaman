@@ -11,6 +11,7 @@ from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from datetime import date
 from enum import StrEnum
+from typing import NamedTuple
 
 from mediaman.domain.engine.api import Kind, Rejection
 from mediaman.domain.engine.decide.whose import Show, Whose
@@ -58,6 +59,19 @@ class KnownName:
     #: Set when the name is an alias; ``season`` then ties it to one season, or None for all.
     alias: str | None = None
     season: int | None = None
+
+
+class GroupRecord(NamedTuple):
+    """How the downloads of one release group have gone for a title."""
+
+    #: The slots a download of the group failed for, or was turned down for.
+    failed: frozenset[int]
+    #: Downloads that never arrived, as their articles are gone, and that came, both since a person
+    #: last asked for the title.
+    dead: int
+    came: int
+    #: When the last of the dead ended.
+    died: str | None
 
 
 @dataclass(frozen=True)
@@ -119,6 +133,9 @@ class TitleContext:
     #: The seasons for which so many downloads were another show's that only a release that says
     #: whose it is is taken.
     wary: frozenset[int] = frozenset()
+    #: The record of a release group's downloads for this title, by its name in small letters,
+    #: "" for none; None for a group that has had none.
+    record_of: Callable[[str], GroupRecord | None] = lambda _group: None
     #: Slots whose file counts as none, as it is another title's: the right copy takes its place.
     mistaken: frozenset[int] = frozenset()
     #: Of those the ones whose file is being replaced for its language.
@@ -209,6 +226,8 @@ class Reason(StrEnum):
     #: The only one about the file already there (``kind`` EXISTING_FILE).
     NOT_AN_UPGRADE = "not_an_upgrade"
     BLOCKLISTED = "blocklisted"
+    #: Too many downloads of its release group never arrived.
+    DEAD_GROUP = "dead_group"
     NO_SPACE = "no_space"
     #: There is too little room that no title would go for, and none is to go for it.
     NO_SPARE_ROOM = "no_spare_room"

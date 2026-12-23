@@ -14,7 +14,14 @@ from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.api import Kind, TitleKey, UnknownTitle
 from mediaman.domain.engine.decide.planner import aired_at, may_air_at
 from mediaman.domain.engine.decide.profiles import base_and_merged, file_standing
-from mediaman.domain.engine.decide.types import Candidate, Episode, KnownName, TitleContext, Unit
+from mediaman.domain.engine.decide.types import (
+    Candidate,
+    Episode,
+    GroupRecord,
+    KnownName,
+    TitleContext,
+    Unit,
+)
 from mediaman.domain.engine.decide.whose import bare_name
 from mediaman.domain.engine.library import namesakes
 from mediaman.domain.engine.library.dated import airs_daily, asked_days, posted_by_date
@@ -22,6 +29,7 @@ from mediaman.domain.engine.library.store import normalise_alias
 from mediaman.domain.engine.metadata.refresh import awaits_xem
 from mediaman.domain.engine.release.parse_movie import normalise_title
 from mediaman.domain.engine.release.parse_tv import normalize_title
+from mediaman.domain.engine.release.parsed import parse_release
 from mediaman.domain.engine.release.series_type import SeriesType
 from mediaman.domain.engine.release.upgrade import Standing
 
@@ -194,6 +202,75 @@ def _group_is_of(conn: sqlite3.Connection, series_id: int) -> Callable[[str], st
     return group_is_of
 
 
+def _record_of(
+    conn: sqlite3.Connection, unit: Unit, series_type: SeriesType
+) -> Callable[[str], GroupRecord | None]:
+    """Tells how the downloads of a release group have gone for the title, read at the first
+    question."""
+    found: dict[str, GroupRecord] | None = None
+
+    def record_of(group: str) -> GroupRecord | None:
+        nonlocal found
+        if found is None:
+            found = _group_records(conn, unit, series_type)
+        return found.get(group)
+
+    return record_of
+
+
+def _group_records(
+    conn: sqlite3.Connection, unit: Unit, series_type: SeriesType
+) -> dict[str, GroupRecord]:
+    """``GroupRecord`` by group, of every group with a download for the title."""
+    if unit.kind == "movie":
+        row = conn.execute(
+            "SELECT reset_at FROM engine_wanted_attempts WHERE kind = 'movie' AND title_id = ?",
+            (unit.title_id,),
+        ).fetchone()
+        asked = (row and row["reset_at"]) or ""
+    else:
+        asked = max(state.asked_anew(conn, unit.title_id).values(), default="")
+    rows = conn.execute(
+        "SELECT g.id, g.release_title, g.state, g.our_fault, g.last_error, g.state_since,"
+        " COALESCE(i.episode_id, i.movie_id) AS slot, EXISTS (SELECT 1 FROM engine_blocklist b"
+        " WHERE b.kind = g.kind AND b.title_id = g.title_id AND b.release_title = g.release_title"
+        " AND b.reason IN (?, ?)) AS turned_down"
+        " FROM engine_grabs g JOIN engine_grab_items i ON i.grab_id = g.id"
+        " WHERE g.kind = ? AND g.title_id = ?",
+        (state.REFUSED, state.TRIED_ANOTHER, unit.kind, unit.title_id),
+    )
+    failed: dict[str, set[int]] = {}
+    dead: dict[str, dict[int, str]] = {}
+    came: dict[str, set[int]] = {}
+    groups: dict[str, str] = {}
+    for row in rows:
+        name = row["release_title"]
+        if name not in groups:
+            parsed = parse_release(name, unit.kind, series_type)
+            groups[name] = (parsed.release_group or "").casefold()
+        group = groups[name]
+        slots = failed.setdefault(group, set())
+        its_fault = row["state"] == "failed" and not row["our_fault"]
+        if its_fault or row["turned_down"]:
+            slots.add(row["slot"])
+        if row["state_since"] <= asked:
+            continue
+        # A failed repair or unpack can also be a whole but broken post, so only this is sure.
+        if its_fault and "deleted HEALTH" in (row["last_error"] or "").split("; "):
+            dead.setdefault(group, {})[row["id"]] = row["state_since"]
+        elif row["state"] in ("completed", "importing", "imported"):
+            came.setdefault(group, set()).add(row["id"])
+    return {
+        group: GroupRecord(
+            frozenset(slots),
+            len(dead.get(group, ())),
+            len(came.get(group, ())),
+            max(dead.get(group, {}).values(), default=None),
+        )
+        for group, slots in failed.items()
+    }
+
+
 def _source(file: sqlite3.Row) -> tuple[str, int]:
     return file["release_title"] or "", file["size_bytes"]
 
@@ -309,6 +386,7 @@ def _movie(conn: sqlite3.Connection, unit: Unit, library: _Known | None) -> Titl
     years = {movie["year"], *(o.year for o in others)}
     return replace(
         base,
+        record_of=_record_of(conn, unit, base.series_type),
         show=film,
         namesakes=tuple(others),
         # A release a year off can be another film of the name that the library does not
@@ -428,6 +506,7 @@ def _series(
         daily=daily,
         namesakes=namesakes.namesakes(conn, unit.title_id),
         series_type=cast(SeriesType, series["series_type"]),
+        record_of=_record_of(conn, unit, series["series_type"]),
         # The first season is numbered alike by the sources and by releases. A frozen series
         # takes no new episode while XEM is silent, and its stored numbers need no XEM.
         awaiting_xem=frozenset(e.id for e in episodes if e.scene_season is None and e.season != 1)

@@ -23,7 +23,7 @@ from dataclasses import replace
 
 from mediaman.domain.engine.api import Kind, RejectionKind
 from mediaman.domain.engine.decide.candidate import ids_agree, imdb_number
-from mediaman.domain.engine.decide.rank import name_key
+from mediaman.domain.engine.decide.rank import left_out, name_key
 from mediaman.domain.engine.decide.reading import season_aside
 from mediaman.domain.engine.decide.types import (
     Candidate,
@@ -102,6 +102,7 @@ def evaluate(
         *_size(candidate, ctx),
         *_language(candidate, ctx),
         *only_picked(candidate, ctx),
+        *_dead_group(candidate, ctx),
         *_sample(candidate),
         *_packs(candidate, ctx),
         *_wanted(candidate, ctx),
@@ -496,6 +497,13 @@ def only_picked(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
         if wary := sorted(held & ctx.wary):
             text = f"too many downloads for season {wary[0]} were, or may be, of another show"
     return [Refusal(RejectionKind.GROUP, text, Reason.BLOCKLISTED)] if text else []
+
+
+def _dead_group(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
+    if not left_out(candidate, ctx):
+        return []
+    text = "its release group's posts keep failing"
+    return [Refusal(RejectionKind.GROUP, text, Reason.DEAD_GROUP)]
 
 
 def _raw_disc(candidate: Candidate) -> list[Refusal]:
