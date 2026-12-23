@@ -1,32 +1,21 @@
 # mediaman
 
-A home for your Plex library: watch in the browser, find what to watch next, and ask for what is missing. It downloads through NZBGet, and when a disk needs room evicts what has gone untouched longest.
+A home for your Plex library. Watch in the browser or on the TV, find what to watch next, and ask for what is missing.
 
-<img src="docs/images/watch.webp" alt="The Watch page: a film to go on with over its own picture, with Resume and Details, and under it a row of films and shows, each with how much is left.">
+![You press Download on a show. mediaman picks the best copy from your own indexers, makes room if the disk is full, NZBGet downloads it, mediaman files it and tells Plex, and you watch.](docs/images/how-it-works.svg)
 
-## Watch and play
+![The home page: a film to go on with over its own picture, with Resume and Details, and under it the titles you are in the middle of.](docs/images/watch.webp)
 
-Rest the pointer on a poster for a preview with the trailer. Each person keeps their own place in every title, in mediaman and never in Plex. Skip the intro, jump by chapter, level out loud sounds, and go to the next episode from the credits. The video comes through mediaman, so the browser never talks to Plex.
-
-## Find
-
-Say how long you have tonight for what fits, or ask in your own words: what you have comes first, then what you could ask for. Everyone gets picks of their own, each with its reason, and their ratings stay private.
-
-## Ask and it downloads
-
-Press Download and mediaman searches your own Newznab indexers, picks a release by your quality rules, hands it to NZBGet, files it in your library and tells Plex. It fetches new episodes, upgrades and retries failures. Sonarr, Radarr and Prowlarr are not needed; setup [brings their library across](docs/install.md#moving-from-sonarr-or-radarr).
-
-## On the TV
-
-Open `/tv` in the TV's browser and type its code at `/pair` on your phone: press Play on that TV, and your phone is its remote. Two people can watch one TV together and each keep their place. AirPlay and Chromecast work too, without pairing.
-
-## Storage
-
-Nothing is deleted on a calendar. When a disk needs room, the longest untouched titles go, by default only ones your indexers still have; each has Download again, and admins can keep a title. Eviction starts on once you name the folders mediaman may delete from; turn it off under Cleanup.
+| | |
+|---|---|
+| ![An answer to “something quiet for a rainy evening”: a top pick with its reason, and rows of titles by style.](docs/images/search.webp) | ![The TV’s home page, with a row of titles to go on with.](docs/images/tv.webp) |
+| **Ask in your own words.** What you own comes first. | **Watch on the TV.** Your phone is the remote. |
+| ![The Downloads panel, with two films on the way and one up next.](docs/images/downloads.webp) | ![The storage panel: what stays, what can be reclaimed and what is free.](docs/images/storage.webp) |
+| **See what is coming.** One row a title. | **Make room on a full disk.** Off until you turn it on. |
 
 ## Run it
 
-You need Plex, and to download, NZBGet, a Newznab indexer and a free TMDB token. In a new folder, make a `docker-compose.yml`, with your own folder in place of `/path/to/your/media`, mounted at the path NZBGet uses for it (Plex may use another):
+You need Docker and Plex. In a new folder, save this as `docker-compose.yml`, with your own folder in place of `/path/to/your/media`:
 
 ```yaml
 services:
@@ -39,10 +28,11 @@ services:
     environment:
       # Plain http on a home network. Delete this line behind https.
       MEDIAMAN_FORCE_SECURE_COOKIES: "false"
-      # What mediaman may delete from, to upgrade, delete and evict.
+      # The only folders mediaman may delete from.
       MEDIAMAN_DELETE_ROOTS: /media/films:/media/tv
     volumes:
       - mediaman-data:/data
+      # On the right, the path Plex uses for the same folder.
       - /path/to/your/media:/media
 
 volumes:
@@ -50,15 +40,27 @@ volumes:
     name: mediaman-data
 ```
 
-Then start [`ghcr.io/rossetv/mediaman`](https://github.com/rossetv/mediaman/pkgs/container/mediaman) and read its setup code:
-
 ```bash
 docker compose up -d
-docker logs mediaman
+docker logs mediaman     # shows your setup code
 ```
 
-Open `http://<host>:8282`, type the code, and make the admin account there. The code works for 30 minutes after start, from your home network. mediaman makes its secret key in `/data`; back it up apart from the data, as [the guide](docs/install.md#backup-update-roll-back) says. The [install guide](docs/install.md) covers the rest: NZBGet, indexers and profiles, https, eviction, TVs, backups and updates.
+Open `http://<host>:8282` from your home network within 30 minutes and type the code. The page walks you through the rest.
 
-To ask Claude to find, request and play from your library, see [Use mediaman from Claude](docs/claude.md).
+## Where next
 
-mediaman is GPL-3.0-or-later under [LICENSE](LICENSE). To change it, see [CONTRIBUTING.md](CONTRIBUTING.md); to report a security problem, [SECURITY.md](SECURITY.md).
+| I want to | Read |
+|---|---|
+| Finish setting up, add people | [Install](docs/install.md) |
+| Download films and shows, or leave Sonarr and Radarr | [Downloads](docs/downloads.md) |
+| Make room on a full disk | [Storage](docs/storage.md) |
+| Watch on a TV | [TVs](docs/tv.md) |
+| Open it from outside, over https | [Https](docs/https.md) |
+| Back up, update, go back | [Backup](docs/backup.md) |
+| Know what leaves my house | [Privacy](docs/privacy.md) |
+| Ask Claude to do it | [Claude](docs/claude.md) |
+| Look up a setting, or fix a problem | [Reference](docs/reference.md) |
+| Change the code | [Contributing](CONTRIBUTING.md) |
+| Report a security problem | [Security](SECURITY.md) |
+
+GPL-3.0-or-later: see [LICENSE](LICENSE).
