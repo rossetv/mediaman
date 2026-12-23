@@ -311,7 +311,11 @@
   function doubtOf(item) {
     var kept = item.kept;
     var text = 'Is this ' + item.title + '? mediaman isn’t sure: ' + (kept.why || 'it may be another title’s') + '.';
-    if (kept.found) return text + ' There’s no room for it, so using it may remove titles.';
+    // With eviction off a yes removes nothing by itself.
+    if (kept.found) {
+      return text + ' There’s no room for it, so using it ' + (kept.evicts === false
+        ? 'makes it wait. Make room then removes only the titles it lists.' : 'may remove titles.');
+    }
     if (!kept.videos) return text + ' Nothing in it can be put in its place, so it can only be removed.';
     var ends = [kept.replaces.length ? 'replaces the copy you have' : '', kept.stops_pick ? 'stops the copy someone picked' : ''].filter(Boolean);
     return text + (ends.length ? ' Using it ' + ends.join(' and ') + '.' : '');

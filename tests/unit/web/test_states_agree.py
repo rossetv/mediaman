@@ -592,8 +592,8 @@ def _used_watched(w: World) -> None:
 
 SPACE, ROOM, NEEDS = "Waiting for space", "Making room", "Needs you"
 LATE, NEARLY, LOOKED = "Delayed", "Nearly there", "Looked for"
-#: What happens to another copy of a file that plays: what the admin's lists, cards and TV say
-#: of it and a viewer's, then what the title's page says to each.
+#: What happens to another copy of a file that plays: what the admin's Downloads says of it and
+#: a viewer's, then what the title's page says to each, which their cards and TV say too.
 COPIES = {
     "titles-are-going": (_going, ROOM, ROOM, ROOM, ROOM),
     "make-room-is-pressed": (_pressed, ROOM, ROOM, ROOM, ROOM),
@@ -680,12 +680,12 @@ def test_every_place_says_the_same_of_another_copy(conn, fake, pages, tv, key, s
         holds, listed, *told = json.loads(ran.stdout)
 
         view = catalog.download_view()
-        said = {
-            "Downloads": NEEDS if holds else listed["when"],
+        cards = {
             "card": card_words.as_told(view.says(key.kind, key.tmdb_id), admin=admin),
             "TV card": tv_app._says(name)((ref,)),
         }
-        assert {place: _in_words(text) for place, text in said.items()} == dict.fromkeys(said, word)
+        assert _in_words(NEEDS if holds else listed["when"]) == word, "Downloads"
+        assert {c: _in_words(text) for c, text in cards.items()} == dict.fromkeys(cards, pages_say)
         if word in (SPACE, ROOM):  # it is called what the title's page calls it
             assert row["copy"] == "another"
         # A season's row may leave a question to the line above it.

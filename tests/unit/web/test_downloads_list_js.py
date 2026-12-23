@@ -250,6 +250,12 @@ def test_a_copy_in_doubt_is_asked_about_in_its_row_and_replaces_nothing_unsaid()
     assert "can only be removed" in out["unplaced"]["why"]
 
 
+def test_the_yes_for_a_copy_in_doubt_names_the_picked_copy_it_stops() -> None:
+    out = _run("kept")
+    assert out["stopsPick"].endswith(" It also stops the copy someone picked.")
+    assert "picked" not in out["confirm"]["body"]
+
+
 def test_a_copy_only_found_says_and_asks_first_that_titles_may_go_and_refusing_it_deletes_none() -> (
     None
 ):
@@ -268,6 +274,28 @@ def test_a_copy_only_found_says_and_asks_first_that_titles_may_go_and_refusing_i
         "/api/downloads/movie-502/use",
         {"download": "ref-1", "replaces": []},
     ]
+
+
+def test_a_row_that_asks_about_a_copy_can_make_room_for_the_one_that_waits() -> None:
+    out = _run("kept")["both"]
+    assert out["help"] == ["Use it", "Remove"]
+    assert out["inside"] == ["Make room", "Look now", "Open title", "Stop"]
+    assert out["got"] == "/api/downloads/movie-502/room"
+    assert out["plan"] == ["Not now", "Delete 1 film"]
+    # The rest of a double press on Not now is no answer to the question that comes back.
+    assert (out["doubled"], out["meant"]) == (0, 1)
+
+
+def test_with_eviction_off_a_yes_promises_to_remove_nothing() -> None:
+    out = _run("kept")["noEviction"]
+    assert out["why"].endswith(
+        " so using it makes it wait. Make room then removes only the titles it lists."
+    )
+    assert out["asked"] == 0
+    assert out["posted"] == [
+        ["/api/downloads/movie-502/use", {"download": "ref-1", "replaces": []}]
+    ]
+    assert out["said"] == "A Winter Post (2021) waits for room."
 
 
 def test_make_room_shows_the_titles_first_and_removes_only_what_was_shown() -> None:

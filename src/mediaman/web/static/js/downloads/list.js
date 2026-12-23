@@ -102,6 +102,7 @@
     if (can('remove') && !item.kept) {
       add('remove', 'btn--danger', item.size && item.size.total ? 'Remove ' + D.gb(item.size.total) : '');
     }
+    if (can('room')) add('room', 'btn--secondary');
     if (can('look')) add('look', 'btn--secondary', '', item.looking);
     if (can('smaller')) add('smaller', 'btn--secondary');
     if (can('another')) add('another', 'btn--secondary');
@@ -154,8 +155,8 @@
     return el('div', 'dlp-plan', [el('p', 'dlp-fact', words, { role: 'alert' }), el('ul', '', rows)]);
   }
 
-  // What would go to make its room, until something else is asked of the title.
-  function planFor(item, view) { return item.kept ? null : view.plans[item.key]; }
+  // What would go to make its room. A question about a copy takes its place where no room can be made.
+  function planFor(item, view) { return item.kept && item.can.indexOf('room') < 0 ? null : view.plans[item.key]; }
 
   /* What stands under a stuck row without opening it. */
   function helpOf(item, view) {
@@ -284,6 +285,8 @@
     // From when a question stands there, or another list in it (panel.js).
     if (asked && asked !== help._asked) help._askedAt = Date.now();
     help._ask = !!asked && asked !== help._asked;
+    // Where a plan stood, the buttons of a question come back under the same finger.
+    if (help._asked && !asked && needs && item.kept) row._moved = Date.now();
     help._asked = asked;
     var holds = [needs && item.can, needs && item.kept, needs && planFor(item, view), needs && view.busy[item.key], error];
     put(help, holds, function () { return needs ? helpOf(item, view) : [alertLine(error)]; });

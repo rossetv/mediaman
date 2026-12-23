@@ -544,6 +544,37 @@ const scenarios = {
     await settle();
     out.replaced = q.sent.posted[0];
 
+    const s = page({ answer: asks({ replaces: [12], more: 0, stops_pick: true }) });
+    await s.open();
+    await s.act('movie-502', 'use');
+    out.stopsPick = s.sent.confirms[0].words.body;
+
+    const o = page({ answer: asks({ found: true, more: 0, evicts: false }) });
+    await o.open();
+    const why = o.told('movie-502').why;
+    await o.act('movie-502', 'use');
+    out.noEviction = { why, asked: o.sent.confirms.length, posted: o.sent.posted, said: said(o) };
+
+    // A picked copy waits for room while another is asked about.
+    const both = asks({ more: 0 });
+    both.items.find((i) => i.key === 'movie-502').can = ['room', 'look', 'stop', 'use', 'remove'];
+    const m = page({ answer: both });
+    m.server.room = { ok: true, plan: 'aaaa', disk: 'Films', need: 1, frees: 1, titles: [
+      { id: '1', title: 'Marble Parade', season: null, bytes: 1, poster_url: '', watched_at: null, copy: 'found' },
+    ] };
+    await m.open();
+    await m.act('movie-502', 'fold');
+    const { help, inside } = m.told('movie-502');
+    await m.act('movie-502', 'room');
+    out.both = { help, inside, got: m.sent.got.slice(-1)[0], plan: m.told('movie-502').help };
+    await m.advance(600);
+    await m.act('movie-502', 'room-no');
+    await m.act('movie-502', 'use');
+    out.both.doubled = m.sent.posted.length;
+    await m.advance(400);
+    await m.act('movie-502', 'use');
+    out.both.meant = m.sent.posted.length;
+
     const r = page({ answer: asks({ videos: 0 }) });
     r.server.answer.items.find((i) => i.key === 'movie-502').can = ['stop', 'remove'];
     await r.open();

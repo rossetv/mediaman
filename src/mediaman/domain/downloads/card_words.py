@@ -55,10 +55,12 @@ def _said(row: titles.Row, outage: str, setup: str) -> Says | None:
     if row.is_arrival:
         return {"text": "Nearly there", "icon": "i-check", "stuck": False, "arriving": True}
     if state == "needs_attention" or (state == "paused" and item.get("stuck")):
-        said, icon = "Delayed", "i-circle-exclamation"
+        # What takes the place of a file that plays goes on by itself, as its page says: only
+        # Downloads asks about it, where a press can make the room.
         if item.get("by_itself"):
-            said, icon = _WORDS["waiting_for_space"]
-        return {"text": said, "icon": icon, "stuck": True, "arriving": False}
+            text, icon = _WORDS["waiting_for_space"]
+            return {"text": text, "icon": icon, "stuck": False, "arriving": False}
+        return {"text": "Delayed", "icon": "i-circle-exclamation", "stuck": True, "arriving": False}
     if state in _SEARCHED:
         text, icon = _search_words(item), "i-magnifying-glass"
         if setup:

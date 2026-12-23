@@ -64,7 +64,7 @@
       delete state.busy[key];
       delete state.plans[key];
       if (state.open === key && D.holds(item)) state.open = null;
-      if (item.kept) answered(act, item, host);
+      if (item.kept && (act === 'use' || act === 'remove')) answered(act, item, host);
       took(answer, host, key);
       if (act === 'look' || act === 'another' || act === 'smaller') host.hurry(key, act);
     }, function (err) {
@@ -86,7 +86,8 @@
   function answered(act, item, host) {
     var kept = item.kept;
     host.state.answered[item.key] = act === 'remove' && kept.more ? (host.state.answered[item.key] || 0) + 1 : 0;
-    var words = act === 'use' ? (kept.found ? 'Room is made for ' + item.title + '.' : item.title + ' is being put in its place.')
+    var words = act === 'use' ? (!kept.found ? item.title + ' is being put in its place.'
+        : kept.evicts === false ? item.title + ' waits for room.' : 'Room is made for ' + item.title + '.')
       : act === 'remove' ? (kept.found ? 'Looking for another copy of ' + item.title + '.' : 'The download is removed.') + (kept.more ? ' Another copy is asked about.' : '')
       : '';
     if (words) host.say(words);
@@ -224,15 +225,18 @@
         });
         return;
       case 'use':
-        if (!item.kept.replaces.length && !item.kept.found) { use(item, host); return; }
-        window.UIFeedback.confirm(item.kept.found ? {
+        // A release only found costs titles only where eviction removes them by itself.
+        var removes = item.kept.found && item.kept.evicts !== false;
+        if (!item.kept.replaces.length && !removes) { use(item, host); return; }
+        window.UIFeedback.confirm(removes ? {
           title: 'Make room and use it?',
           body: 'Titles nobody has kept may be removed to make room for ' + item.title + '.',
           confirmLabel: 'Make room',
           confirmVariant: 'danger'
         } : {
           title: 'Replace the copy you have?',
-          body: item.kept.file + ' takes the place of the copy of ' + item.title + ' in your library, which is deleted.',
+          body: item.kept.file + ' takes the place of the copy of ' + item.title + ' in your library, which is deleted.'
+            + (item.kept.stops_pick ? ' It also stops the copy someone picked.' : ''),
           confirmLabel: 'Replace it',
           confirmVariant: 'danger'
         }).then(function (yes) { if (yes && !state.busy[key]) use(item, host); });
