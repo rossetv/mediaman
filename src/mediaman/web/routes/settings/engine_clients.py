@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 import sqlite3
 import threading
+import time
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Request
@@ -45,6 +46,8 @@ router = APIRouter(prefix="/api/engine/clients", dependencies=[Depends(require_e
 _KINDS = ("movie", "tv", "anime")
 #: Held while one is added, so that two presses never make two.
 _adding = threading.Lock()
+#: How long an NZBGet that mediaman itself restarts just now is given to answer.
+_RESTART_S = 5.0
 #: By NZBGet's answer: the field at fault and what is said of it.
 _REFUSALS = {
     "login": (
@@ -60,6 +63,9 @@ _REFUSALS = {
     "refused": ("url", "mediaman may not connect to that address"),
     "silent": ("url", "NZBGet isn’t answering at that address right now"),
 }
+
+
+_RESTARTING = "mediaman is restarting NZBGet for a change (save again in a moment)"
 
 
 def _plain_text(value: str) -> str:
@@ -192,10 +198,17 @@ def _save(
     )
     if asked:
         row |= {"enabled": True, "password": password or saved}
-        # The check of the Downloading page, with its time limit.
-        got = _ask_all(row, lambda: [], [])[0]
-        answer = "silent" if got is None else got.answer
+        until = time.monotonic() + (_RESTART_S if nzbget_right.setting() else 0)
+        while True:
+            # The check of the Downloading page, with its time limit.
+            got = _ask_all(row, lambda: [], [])[0]
+            answer = "silent" if got is None else got.answer
+            if answer != "silent" or time.monotonic() >= until:
+                break
+            time.sleep(0.5)
         if answer != "ok":
+            if answer == "silent" and nzbget_right.setting():
+                return not_working("url", _RESTARTING, new)
             # Only where it answered in time, so that one more try does not wait again.
             if got is not None and answer == "silent" and (said := _stranger(row)):
                 return not_working("url", said, new)
