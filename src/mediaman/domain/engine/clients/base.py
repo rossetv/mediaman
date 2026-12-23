@@ -100,6 +100,12 @@ class DownloadJob:
     articles_failed: int = 0
 
     @property
+    def only_repair_left(self) -> bool:
+        """Whether all of a queued job is here but the repair files it had no need of, and the
+        client has not begun to unpack it: for a moment in any download."""
+        return self.status is JobStatus.PAUSED and not (self.remaining_bytes or self.finishing)
+
+    @property
     def progress(self) -> float:
         """Fraction done, 0.0 to 1.0."""
         if self.total_bytes <= 0:
@@ -191,6 +197,12 @@ class DownloadClient(Protocol):
         """Whether the client has failed to connect to a news server, or was refused by one,
         since *since* (a time stamp), and is neither paused nor over its quota. Raises
         DownloadClientError."""
+        ...
+
+    def is_free(self, since: float) -> bool:
+        """Whether the client could download now for all it says: it is not paused or over a quota,
+        does not work on what it downloaded, and no news server failed since *since* (a time
+        stamp). Raises DownloadClientError."""
         ...
 
     def renamed_alike(self, job: DownloadJob) -> int | None:

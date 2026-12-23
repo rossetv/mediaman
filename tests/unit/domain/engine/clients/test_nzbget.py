@@ -447,6 +447,33 @@ class TestRoom:
         assert client.paused_for_room(99.5) is itself
 
 
+class TestIsFree:
+    @pytest.mark.parametrize(
+        ("status", "free"),
+        [
+            ({}, True),
+            ({"DownloadPaused": True}, False),
+            ({"QuotaReached": True}, False),
+            ({"PostJobCount": 1}, False),
+            ({"NewsServers": [{"Active": True, "QuotaReached": True}]}, False),
+            (
+                {"NewsServers": [{"Active": True, "QuotaReached": q} for q in (True, False)]},
+                True,
+            ),
+        ],
+    )
+    def test_nzbget_is_free_to_download_unless_it_says_what_keeps_it(
+        self, client, rpc, status, free
+    ):
+        rpc.results |= {"status": status, "log": []}
+        assert client.is_free(0) is free
+
+    def test_nzbget_is_not_free_while_its_news_server_fails(self, client, rpc):
+        said = {"Kind": "ERROR", "Time": 5, "Text": "Connection to news.example.invalid failed"}
+        rpc.results |= {"status": {}, "log": [said]}
+        assert client.is_free(0) is False
+
+
 class TestNewsServerFails:
     SINCE = 1_000_000.0
 
@@ -747,6 +774,8 @@ def test_an_error_reply_to_a_read_of_the_settings_is_not_quoted(
         ("RENAMING", True),
         ("UNPACKING", True),
         ("MOVING", True),
+        ("POST_UNPACK_RENAMING", True),
+        ("POST_DOWNLOAD_RENAMING", True),
         ("EXECUTING_SCRIPT", True),
         ("PP_FINISHED", True),
     ],

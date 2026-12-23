@@ -203,6 +203,8 @@ class NzbgetFacts:
     login_worked: bool = False
     answered_at: datetime | None = None
     paused: bool = False
+    #: It paused itself for want of room, and is resumed once there is enough.
+    paused_for_room: bool = False
     #: NZBGet holds back what it does after a download, which a resume does not end.
     post_paused: bool = False
     history_days: int | None = None
@@ -469,6 +471,14 @@ def _nzbget(client: NzbgetFacts) -> list[Problem]:
                 "NZBGet has paused what it does after a download, so nothing is filed. Resume it"
                 " in NZBGet; its settings may hold an error.",
                 "post",
+            )
+        )
+    elif client.paused and client.paused_for_room:
+        found.append(
+            stop(
+                "nzbget_paused",
+                "NZBGet paused itself as its disk is full. It goes on by itself once there is room.",
+                "space",
             )
         )
     elif client.paused:

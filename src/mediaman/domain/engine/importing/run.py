@@ -209,16 +209,28 @@ class Ending(StrEnum):
 
     #: The release is bad: it fails at once, and the next one comes.
     FAILS = "fails"
-    #: It may come right: it is tried again for ``watcher.PATIENCE_SECONDS``, then it fails.
+    #: It may come right: it is tried again for ``watcher.PATIENCE_SECONDS``, then its release fails.
     RETRIES = "retries"
+    #: So may this, but it says nothing of the release: then it is fetched again, the same or not.
+    AGAIN = "again"
     #: The cause is ours and lasts until it is put right: it is tried again, and nothing blamed.
     OURS = "ours"
     #: It waits for room or a disk, and goes on once that is there.
     WAITS = "waits"
 
 
-#: The endings by how the reason starts; any other reason may come right, or fails in the end.
+#: The endings by how the reason starts. Any other is ``AGAIN``: no release is blocked on a guess.
 _ENDINGS = {
+    NO_FOLDER: Ending.RETRIES,
+    NOT_UNPACKED: Ending.RETRIES,
+    UNREAD_RUNTIME: Ending.RETRIES,
+    "unpack ": Ending.RETRIES,
+    # The next release may be named or numbered otherwise, and fetching this one again changes nothing.
+    f"{Failure.TARGET_EXISTS}:": Ending.RETRIES,
+    "another file is already at ": Ending.RETRIES,
+    "the file at ": Ending.RETRIES,
+    "no place in the library for ": Ending.RETRIES,
+    _NO_PLACE: Ending.RETRIES,
     f"{Failure.NOT_A_FILE}:": Ending.FAILS,
     NO_MOVIE: Ending.FAILS,
     _NO_EPISODES: Ending.FAILS,
@@ -251,11 +263,12 @@ _ERRNO = re.compile(r"\[Errno (\d+)\]")
 
 def ending(reason: str) -> Ending:
     """How a download stopped for *reason*, as the store keeps it, ends or goes on."""
-    for start, how in _ENDINGS.items():
-        if reason.startswith(start):
-            return how
     said = _ERRNO.search(reason)
-    return Ending.OURS if said and int(said[1]) in _OURS else Ending.RETRIES
+    if said and int(said[1]) in _OURS:
+        return Ending.OURS
+    if said and int(said[1]) == errno.EIO:
+        return Ending.AGAIN
+    return next((how for start, how in _ENDINGS.items() if reason.startswith(start)), Ending.AGAIN)
 
 
 def cause(reason: str) -> CannotFileFor | None:

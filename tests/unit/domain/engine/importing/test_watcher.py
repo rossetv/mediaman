@@ -83,6 +83,7 @@ class _Client:
         self.resumed: list[DownloadJob | None] = []
         self.spare = 10**12
         self.paused_itself = False
+        self.free = True
 
     def queue(self):
         self.reads += 1
@@ -128,6 +129,9 @@ class _Client:
 
     def paused_for_room(self, since):
         return self.paused_itself
+
+    def is_free(self, since):
+        return self.free
 
 
 class _Imports:
@@ -2109,11 +2113,11 @@ def test_a_download_is_not_finished_again_where_its_folder_cannot_be_seen(client
 
 
 @pytest.mark.parametrize(
-    ("status", "said"),
-    [(JobStatus.WARNING, "move FAILURE"), (JobStatus.FAILED, "unpack FAILURE")],
+    ("status", "said", "after"),
+    [(JobStatus.WARNING, "move FAILURE", "held"), (JobStatus.FAILED, "unpack FAILURE", "failed")],
 )
 def test_a_download_that_failed_though_there_was_room_is_judged_as_the_client_says(
-    conn, client, finishing, status, said
+    conn, client, finishing, status, said, after
 ):
     film = finishing(status, said)
     client.disk = (10**13, 10**12)
@@ -2121,7 +2125,7 @@ def test_a_download_that_failed_though_there_was_room_is_judged_as_the_client_sa
 
     assert film.rounds(3) == 0
     grab = state.get_grab(conn, film.gid)
-    assert (grab["state"], grab["last_error"]) == ("failed", said)
+    assert (grab["state"], grab["last_error"]) == (after, said)
 
 
 def test_a_download_the_client_cannot_finish_twice_with_room_there_gives_way_to_the_next(

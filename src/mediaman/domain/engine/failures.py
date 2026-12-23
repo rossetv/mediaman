@@ -31,7 +31,7 @@ from __future__ import annotations
 import logging
 import re
 import sqlite3
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from datetime import datetime, timedelta
 
 from mediaman.domain.engine import state
@@ -41,6 +41,7 @@ from mediaman.domain.engine.decide.search_state import enqueue
 from mediaman.domain.engine.decide.types import Candidate, TitleContext, Unit
 from mediaman.domain.engine.decide.whose import Show
 from mediaman.domain.engine.indexers.newznab import NewznabItem
+from mediaman.domain.engine.news_server import SET_ASIDE
 from mediaman.domain.engine.release.parsed import parse_release
 
 logger = logging.getLogger(__name__)
@@ -54,6 +55,10 @@ NO_VIDEO = "the download holds no video to import"
 NOT_A_VIDEO = "the download holds no readable video"
 #: Why a grab failed whose file was cut short, as NZBGet does when it moves one to a full disk.
 CUT_SHORT = "the download's file was cut short as the disk was full"
+#: Why a grab failed whose download NZBGet could have gone on with and did not.
+STOOD_STILL = "NZBGet stopped working on the download"
+#: The reasons that say nothing against a release the first time: it is only blocked for a second.
+_FORGIVEN_ONCE = (CUT_SHORT, STOOD_STILL)
 #: Why a grab failed that NZBGet turned away as one it has or had already, with no files of it left.
 SKIPPED = "NZBGet skipped it as one it had before"
 #: Why a grab failed whose download's videos are not what it is for, or only a part of it.
@@ -64,7 +69,8 @@ UNREAD_RUNTIME = "no file's runtime could be read"
 #: a takedown or a password say nothing against a repost. An unread runtime counts only once a
 #: person asks for another copy, which is when such a grab is blocklisted at all.
 PROVED_BAD = (NO_VIDEO, NOT_A_VIDEO, UNREAD_RUNTIME)
-#: So many downloads of a title lost within a day are enough: the last waits until the day is over.
+#: So many downloads of a title that failed within a day with nothing blamed, as lost ones do, are
+#: enough: the last waits until the day is over.
 LOST_A_DAY = 3
 #: One group's postings of one release differ in size by at most this share.
 _SAME_UPLOAD_SIZE = 0.005
@@ -111,8 +117,8 @@ def release_failed(
     grab = state.get_grab(conn, grab_id)
     if grab is None:
         return None
-    # Cut short once is the disk's doing; again, it was posted so.
-    blamed = reason != CUT_SHORT or _ended_so_before(conn, grab, CUT_SHORT)
+    # Once is the disk's or the client's doing; again, it was posted so.
+    blamed = reason not in _FORGIVEN_ONCE or _ended_so_before(conn, grab, reason)
     gave_up = state.fail_release(
         conn, grab_id, now, error=reason, blocklist=_blocklist_entries(conn, grab) if blamed else ()
     )
@@ -204,18 +210,16 @@ def skipped(
         grab_next(conn, grab_id, now=now, next_release=next_release)
 
 
-def lost_too_often(
-    conn: sqlite3.Connection, grab_id: int, reasons: Sequence[str], *, now: str
-) -> bool:
-    """Whether the grab would be the ``LOST_A_DAY``th of its title within a day to fail for one of
-    *reasons*, which say that it was lost."""
-    marks = ", ".join("?" for _ in reasons)
+def lost_too_often(conn: sqlite3.Connection, grab_id: int, *, now: str) -> bool:
+    """Whether the grab would be the ``LOST_A_DAY``th of its title within a day that the client
+    had and that failed with nothing blamed (``blameless``)."""
     day_ago = (datetime.fromisoformat(now) - timedelta(days=1)).isoformat()
     lost = conn.execute(
         "SELECT COUNT(*) FROM engine_grabs g JOIN engine_grabs own ON own.id = ?"
         " WHERE g.kind = own.kind AND g.title_id = own.title_id AND g.state = 'failed'"
-        f" AND g.last_error IN ({marks}) AND g.state_since > ?",
-        (grab_id, *reasons, day_ago),
+        " AND g.our_fault = 1 AND g.client_job_id IS NOT NULL AND g.last_error NOT IN (?, ?)"
+        " AND g.state_since > ?",
+        (grab_id, SKIPPED, SET_ASIDE, day_ago),
     ).fetchone()[0]
     return bool(lost >= LOST_A_DAY - 1)
 

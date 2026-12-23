@@ -227,6 +227,8 @@ _FINISHING = frozenset(
         "RENAMING",
         "UNPACKING",
         "MOVING",
+        "POST_UNPACK_RENAMING",
+        "POST_DOWNLOAD_RENAMING",
         "EXECUTING_SCRIPT",
         "PP_FINISHED",
     }
@@ -605,6 +607,16 @@ class NzbgetClient:
             and _PAUSED_FOR_ROOM.fullmatch(str(entry.get("Text"))) is not None
             for entry in self.call_list("log", [0, _LOG_ENTRIES])
         )
+
+    def is_free(self, since: float) -> bool:
+        status = self.status()
+        if status.get("DownloadPaused") or status.get("QuotaReached") or status.get("PostJobCount"):
+            return False
+        listed = status.get("NewsServers")
+        servers = [s for s in listed if s.get("Active")] if isinstance(listed, list) else []
+        if servers and all(server.get("QuotaReached") for server in servers):
+            return False
+        return not self.news_server_fails(since)
 
     def news_server_fails(self, since: float) -> bool:
         status = self.call("status")

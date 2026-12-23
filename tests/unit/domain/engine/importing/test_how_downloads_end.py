@@ -10,21 +10,23 @@ import shutil
 from collections.abc import Callable
 from concurrent.futures import Future
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, NamedTuple
 
 import pytest
 
-from mediaman.domain.engine import state
+from mediaman.domain.engine import failures, health_check, state
 from mediaman.domain.engine.clients import nzbget
-from mediaman.domain.engine.clients.base import DownloadClientError, JobStatus
+from mediaman.domain.engine.clients.base import DownloadClientError, DownloadJob, JobStatus
 from mediaman.domain.engine.importing import run, watcher
 from mediaman.domain.engine.importing.transfer import Failure
 from mediaman.domain.engine.library import store
 
-from .test_watcher import NOW, _at, _Client, _Films, _job, _state
+from .test_watcher import NOW, START, _at, _Client, _Films, _job, _state
 
 HALF_AN_HOUR = watcher.PATIENCE_SECONDS
+START_AT = datetime.fromtimestamp(START, UTC)
 
 #: The release is bad: it is blocked and the next one comes, at once or after half an hour.
 NOW_NEXT, LATER_NEXT = "the next at once", "the next in the end"
@@ -174,6 +176,19 @@ def _paused(**fields: object) -> Callable[[_Home], None]:
     return stop
 
 
+def _stands(**fields: object) -> Callable[[_Home], None]:
+    """The job stands in the queue; the client goes on with it once it is resumed."""
+
+    def stop(home: _Home) -> None:
+        home.client.finished, home.client.queued = [], [_job("trk-f", **fields)]
+        home.client.resume = lambda _job: vars(home.client).update(finished=[home.job], queued=[])
+        home.client.remove = lambda job: (
+            home.client.finished if job.in_history else home.client.queued
+        ).remove(job)
+
+    return stop
+
+
 class Row(NamedTuple):
     #: The places in the code it is the row of, as ``_reasons`` finds them.
     of: tuple[str, ...]
@@ -192,7 +207,7 @@ TABLE = [
     Row(("UnpackStatus",), _nzbget(UnpackStatus="PASSWORD"), NOW_NEXT),
     Row(("UnpackStatus",), _nzbget(UnpackStatus="FAILURE"), NOW_NEXT),
     Row(("UnpackStatus", "self._why_unfinished(job)", "why"), _no_room_at_nzbget, GOES_ON),
-    Row(("MoveStatus",), _nzbget(MoveStatus="FAILURE"), NOW_NEXT),
+    Row(("MoveStatus",), _nzbget(MoveStatus="FAILURE"), LATER_AGAIN),
     Row(("MoveStatus", "self._why_unfinished(job)"), _disk_away, GOES_ON),
     Row(("ScriptStatus",), _nzbget(ScriptStatus="FAILURE", seen=True), "imported"),
     Row(("MarkStatus",), _nzbget(MarkStatus="BAD"), NOW_NEXT),
@@ -207,22 +222,24 @@ TABLE = [
     Row(("DeleteStatus", "deleted"), _nzbget(DeleteStatus="MANUAL"), STOPPED),
     Row(("paused",), _paused(), "imported"),
     Row(("paused",), _paused(client_paused=True), GOES_ON),
+    Row(("only_repair_left",), _stands(status=JobStatus.PAUSED, remaining_bytes=0), "imported"),
+    Row((failures.STOOD_STILL,), _stands(), LATER_AGAIN),
     Row(("MISSING", "lost"), _gone, LATER_AGAIN),
     Row(("REMOVED_BEFORE_IMPORT",), _finished_and_gone, LATER_AGAIN),
     Row(("NO_FOLDER",), _finishes_as(output_path=None), LATER_NEXT),
     Row(("UNUSABLE",), _finishes_as(output_path="/films/../elsewhere"), GOES_ON),
-    Row(("unreadable_reason(conn, exc.path, exc.error)",), _unreadable, LATER_NEXT),
-    Row(("cleanup.SHARED", "why"), _shared, LATER_NEXT),
-    Row(("IMPORT_RAISES",), lambda home: setattr(home, "fault", ValueError("x")), LATER_NEXT),
+    Row(("unreadable_reason(conn, exc.path, exc.error)",), _unreadable, LATER_AGAIN),
+    Row(("cleanup.SHARED", "why"), _shared, LATER_AGAIN),
+    Row(("IMPORT_RAISES",), lambda home: setattr(home, "fault", ValueError("x")), LATER_AGAIN),
     # What stops an import.
-    Row(("gone", "missing"), _import(f"{run.NOT_AT}/x"), LATER_NEXT),
+    Row(("gone", "missing"), _import(f"{run.NOT_AT}/x"), LATER_AGAIN),
     Row(("DISK_AWAY", "gone", "missing"), _import(run.DISK_AWAY), GOES_ON),
     Row(("fault",), _import("the root folder /x is not mounted"), GOES_ON),
     Row(("fault",), _import(f"the root folder /x {run.CANNOT_MARK}"), GOES_ON),
     Row(
         ("unreadable_reason(conn, local_path, exc)",),
         _import(_errno(errno.EIO, f"{run.CANNOT_READ}: ")),
-        LATER_NEXT,
+        LATER_AGAIN,
     ),
     Row(
         ("unreadable_reason(conn, local_path, exc)",),
@@ -233,6 +250,9 @@ TABLE = [
     Row(("NO_ROOT",), _import(run.NO_ROOT), GOES_ON),
     Row(("no place in the library for ",), _import("no place in the library for x: y"), LATER_NEXT),
     Row(("the file at ",), _import("the file at x is another title's too"), LATER_NEXT),
+    # A stray file in the way is rare, and stops any release that would take its name: each is blocked
+    # in turn, so that the title gives up rather than fetch the same for ever.
+    Row((Failure.TARGET_EXISTS,), _import("target_exists: x"), LATER_NEXT),
     Row(("another file is already at ",), _import("another file is already at x"), LATER_NEXT),
     Row(
         ("_NO_PLACE",), _import(_errno(errno.EROFS, f"{run._NO_PLACE}x cannot be made: ")), GOES_ON
@@ -245,23 +265,22 @@ TABLE = [
     Row(
         ("another file of it came in meanwhile",),
         _import("another file of it came in meanwhile"),
-        LATER_NEXT,
+        LATER_AGAIN,
     ),
-    Row(("the placed file is gone: ",), _import("the placed file is gone: x"), LATER_NEXT),
+    Row(("the placed file is gone: ",), _import("the placed file is gone: x"), LATER_AGAIN),
     Row(("NO_MOVIE",), _import(run.NO_MOVIE), NOW_NEXT),
     Row(("_NO_EPISODES",), _import(f"{run._NO_EPISODES}x cannot be told"), NOW_NEXT),
-    Row(("str(exc)",), _import(_errno(errno.EIO)), LATER_NEXT),
+    Row(("str(exc)",), _import(_errno(errno.EIO)), LATER_AGAIN),
     Row(("str(exc)",), _import(_errno(errno.ENOSPC)), GOES_ON),
-    Row(("left",), _import("no file of the download was planned"), LATER_NEXT),
-    Row(("left",), _import("x was not imported"), LATER_NEXT),
+    Row(("left",), _import("no file of the download was planned"), LATER_AGAIN),
+    Row(("left",), _import("x was not imported"), LATER_AGAIN),
     Row((Failure.NO_ROOM,), _import("no_room: x"), GOES_ON),
     Row((Failure.PERMISSION_DENIED,), _import("permission_denied: x"), GOES_ON),
     Row((Failure.NOT_A_FILE,), _import("not_a_file: x"), NOW_NEXT),
     *(
-        Row((how,), _import(f"{how}: x"), LATER_NEXT)
+        Row((how,), _import(f"{how}: x"), LATER_AGAIN)
         for how in (
             Failure.VERIFY_FAILED,
-            Failure.TARGET_EXISTS,
             Failure.SOURCE_VANISHED,
             Failure.TARGET_FOLDER_MISSING,
             Failure.IO_ERROR,
@@ -305,6 +324,12 @@ def _reasons() -> set[str]:
     found |= {name for name in nzbget._HISTORY_FIELDS if name.endswith("Status")}
     found |= {*nzbget._DELETE_FAILED, *nzbget._DELETE_DUPLICATE}
     found |= {str(status) for status in (JobStatus.PAUSED, JobStatus.DELETED)}
+    found |= {failures.STOOD_STILL}
+    found |= {
+        name
+        for name, _ in inspect.getmembers(DownloadJob, inspect.isdatadescriptor)
+        if name.startswith("only_")
+    }
     at = {"_Hold": 0, "_held": 2, "_hold": 2, "_say": 2}
     for module in (run, watcher):
         for call in ast.walk(ast.parse(inspect.getsource(module))):
@@ -372,6 +397,8 @@ def test_a_job_that_comes_back_begins_its_half_hour_again(home):
 
 def test_a_title_that_loses_its_downloads_is_not_fetched_a_fourth_time_within_a_day(home):
     _gone(home)
+    home.conn.execute("UPDATE engine_grabs SET client_job_id = '7'")
+    home.conn.commit()
     title = state.get_grab(home.conn, home.gid)["title_id"]
     for number in range(2):
         assert home.until_over(2 * HALF_AN_HOUR) < 2 * HALF_AN_HOUR
@@ -381,6 +408,8 @@ def test_a_title_that_loses_its_downloads_is_not_fetched_a_fourth_time_within_a_
             movie_id=title,
         )  # fmt: skip
         _at(home.conn, home.gid, "downloading")
+        home.conn.execute("UPDATE engine_grabs SET client_job_id = '7'")
+        home.conn.commit()
 
     home.until_over(4 * HALF_AN_HOUR)
     assert _state(home.conn, home.gid) == "held" and len(home.searched) == 2
@@ -493,3 +522,108 @@ def test_nothing_is_failed_while_nzbget_cannot_say_how_much_room_it_has(home, mo
     monkeypatch.setattr(home.client, "inter_disk", down)
     home.rounds(3)
     assert _state(home.conn, home.gid) == "held" and home.blocked() == 0
+
+
+# --- what stands still ------------------------------------------------------------------------
+
+
+def _progress(home: _Home, minutes: int, **fields: object) -> None:
+    """*minutes* of rounds in which another job goes on, with *fields*, each half minute."""
+    ours = home.client.queued[0]
+    for step in range(2 * minutes):
+        home.client.queued = [_job("other", client_id="8", articles_got=step, **fields), ours]
+        home.rounds(1, after=30)
+
+
+def test_repair_files_left_over_are_not_fetched_until_the_download_has_stood_for_two_minutes(home):
+    left = _job("trk-f", status=JobStatus.PAUSED, remaining_bytes=0)
+    home.client.finished, home.client.queued = [], [left]
+    home.rounds(4, after=30)
+    assert home.client.resumed == []
+    home.rounds(1, after=30)
+    assert home.client.resumed == [left]
+
+
+def test_repair_files_left_over_are_fetched_though_another_download_goes_on(home):
+    home.client.finished = []
+    home.client.queued = [_job("trk-f", status=JobStatus.PAUSED, remaining_bytes=0)]
+    _progress(home, 3, status=JobStatus.DOWNLOADING)
+    assert len(home.client.resumed) == 1
+
+
+def test_a_download_that_waits_its_turn_never_stands_still(home):
+    home.client.finished, home.client.queued = [], [_job("trk-f")]
+    _progress(home, 90, status=JobStatus.DOWNLOADING)
+    assert _state(home.conn, home.gid) == "downloading" and home.searched == []
+
+
+@pytest.mark.parametrize("whose", ["its own", "another's"])
+def test_a_long_unpacking_is_no_standing_still(home, whose):
+    working = {"status": JobStatus.PAUSED, "remaining_bytes": 0, "finishing": True}
+    home.client.finished = []
+    home.client.queued = [_job("trk-f", **(working if whose == "its own" else {}))]
+    if whose != "its own":
+        home.client.queued.append(_job("other", client_id="8", **working))
+    home.until_over(3 * HALF_AN_HOUR)
+    assert _state(home.conn, home.gid) == "downloading" and home.client.resumed == []
+
+
+def test_a_download_the_client_says_it_cannot_go_on_with_is_left_to_wait(home):
+    _stands()(home)
+    home.client.free = False
+    home.until_over(3 * HALF_AN_HOUR)
+    assert _state(home.conn, home.gid) == "downloading" and home.searched == []
+
+
+def test_a_release_that_stands_still_twice_is_blocked_the_second_time(home):
+    _stands()(home)
+    title, blocked = state.get_grab(home.conn, home.gid)["title_id"], []
+    for number in range(2):
+        assert HALF_AN_HOUR <= home.until_over(2 * HALF_AN_HOUR) < HALF_AN_HOUR + 200
+        assert home.client.queued == []  # it is taken out of the client
+        blocked.append(home.blocked())
+        home.gid = state.begin_grab(
+            home.conn, tracking_id=f"trk-{number}", kind="movie", title_id=title,
+            release_title="Film.2020", origin="retry", now=watcher._iso(home.clock[0]),
+            movie_id=title,
+        )  # fmt: skip
+        _at(home.conn, home.gid, "downloading")
+        home.client.queued = [_job(f"trk-{number}")]
+    assert blocked == [0, 1]
+
+
+def test_of_several_downloads_that_stand_still_only_one_goes_at_a_time(home):
+    _stands()(home)
+    _stop_two_others(home)
+    home.client.queued += [_job(f"other-{n}", client_id=str(n)) for n in range(2)]
+    home.until_over(2 * HALF_AN_HOUR)
+    home.rounds(10)
+    assert len(home.searched) == 1
+
+
+# --- who paused the queue ------------------------------------------------------------------
+
+
+def _told(home: _Home) -> str | None:
+    found = health_check.find(home.conn, "0" * 64, [], mode="on", now=START_AT, paused=lambda: True)
+    return next(p for p in found.problems if p.code == "nzbget_paused").what
+
+
+@pytest.mark.parametrize("who", ["a full disk", "a person"])
+def test_the_health_check_says_of_a_pause_what_the_watcher_makes_of_it(home, who):
+    client: _Client = home.client
+    client.finished, client.queued = [], [_job("trk-f", client_paused=True)]
+    client.spare = -1 if who == "a full disk" else 10**12
+    home.rounds(1)
+    itself = "space" if who == "a full disk" else None
+    assert _told(home) == itself
+    client.spare = watcher.ROOM_MARGIN - 1  # room is back, and not enough to go on
+    home.rounds(1)
+    assert (_told(home), client.resumed) == (itself, [])
+    client.spare = watcher.ROOM_MARGIN
+    home.rounds(1)
+    assert client.resumed == ([None] if itself else [])
+    # Once it goes on, the next pause is judged anew.
+    client.queued = [_job("trk-f")]
+    home.rounds(1)
+    assert _told(home) is None

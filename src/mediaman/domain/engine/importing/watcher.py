@@ -21,11 +21,14 @@ there, and tries its import again. How it ends says its reason (run.ending): one
 fails after ``PATIENCE_SECONDS`` in which the client and the disk answered, and the next release is
 grabbed; one whose cause is ours is tried on and blames nothing; one that waits for room or a disk
 goes on once that is there. While several titles in a row stop for one cause (run.cannot_file) none
-of them fails for it. A job that was lost says nothing of its release, so the same one may be
-fetched again, but a title loses ``LOST_A_DAY`` downloads a day at most.
+of them fails for it. Where the reason says nothing of the release, as for a job that was lost, the
+same one may be fetched again, but no more than ``LOST_A_DAY`` of a title fail so within a day.
 
 A job of ours found paused by itself is resumed, unless too much of it is missing, and then it has
-failed. The whole queue is resumed only where the client paused it for want of room.
+failed. One of which only repair files are left that the client never began to unpack is resumed
+after ``REPAIR_SECONDS``: it fetches them, and that ends the download. One that still stands with
+nothing in its way is removed after ``PATIENCE_SECONDS`` and fetched again, and blamed the second
+time. The whole queue is resumed only where the client paused it for want of room.
 
 The first round that reads the client's history also sees to what earlier processes left. Their
 failed downloads are removed from the client, those an earlier version held for a person among
@@ -78,7 +81,6 @@ from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future
 from concurrent.futures import wait as wait_for
-from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any, cast
@@ -172,6 +174,9 @@ TIDY_SECONDS = 3600.0
 #: How long a held grab that may come right is tried again, counted only while the client and the
 #: disk answer, before it fails.
 PATIENCE_SECONDS = 1800.0
+#: How long a download may stand with only repair files left before it is resumed: each does for a
+#: moment before the client unpacks it.
+REPAIR_SECONDS = 120.0
 #: How often an import may raise, some half an hour in all, before it is held as any that fails.
 IMPORT_TRIES = 10
 IMPORT_RAISES = "Adding it to the library keeps failing"
@@ -187,6 +192,9 @@ _OPEN_STEPS = tuple(state.IMPORT_STEPS[:-1])
 _PAST_TRANSFER = frozenset(state.IMPORT_STEPS[state.IMPORT_STEPS.index("recorded") :])
 _NO_ROOM = f"{Failure.NO_ROOM}:%"
 _LOST = (MISSING, REMOVED_BEFORE_IMPORT)
+# By database, whether the client paused itself for want of room; None or absent where that is not
+# known yet. The watcher finds it out as it sees the pause, and until it is over the answer stays.
+_PAUSED_ITSELF: dict[str, bool | None] = {}
 # What the client says of a download it had no room to unpack, and of one it may have had none
 # to move or, a 7z, to unpack: of those only the free space tells.
 _UNPACK_FULL = "disk full"
@@ -195,6 +203,16 @@ _MAY_BE_FULL = frozenset({_UNPACK_FULL, "move FAILURE", "unpack FAILURE"})
 _FOR_ROOM = (_NO_ROOM[:-1], NOT_FINISHED, _UNPACK_FULL, FINISH_AWAY)
 
 HandOver = Callable[[DownloadJob, str], "Future[ImportResult]"]
+
+
+def _database(conn: sqlite3.Connection) -> str:
+    return str(conn.execute("PRAGMA database_list").fetchone()[2])
+
+
+def paused_for_room(conn: sqlite3.Connection) -> bool:
+    """Whether the client's pause of all downloading is its own, for want of room: the watcher
+    ends it once there is enough. Any other is a person's."""
+    return bool(_PAUSED_ITSELF.get(_database(conn)))
 
 
 def _iso(seconds: float) -> str:
@@ -277,11 +295,14 @@ class Watcher:
         # For how long the client and the disk have answered for it, and when they last did; None
         # once one of them did not.
         self._patience: dict[str, tuple[float, float | None]] = {}
-        # When the whole client was last seen not paused; whether it paused itself for want of
-        # room, None until that is known; when its room was last asked for; and when it was last
-        # resumed with nothing seen to be full since.
+        # When the client's queue was last read well, None once it was not. For each job in it, by
+        # tracking id: for how long nothing of it changed while the client was free to go on, and for
+        # how long of that nothing else moved either, for which it may have waited.
+        self._read_at: float | None = None
+        self._standing: dict[str, tuple[float, float]] = {}
+        # When the whole client was last seen not paused; when its room was last asked for; and
+        # when it was last resumed with nothing seen to be full since.
         self._open_at: float | None = None
-        self._paused_itself: bool | None = None
         self._room_asked_at = -math.inf
         self._resumed_at = -math.inf
         # So that a disk that hangs never holds the rounds up. The reads of each disk, or of the
@@ -543,7 +564,7 @@ class Watcher:
                 self._silent.add(_disk_of(folder))
             elif now - self._told.get(tracking, now) < REMOVE_AGAIN_SECONDS:
                 pass  # what ended it may only just be removing it
-            elif how == "failed" and job.status is JobStatus.FAILED:
+            elif how == "failed" and (job.status is JobStatus.FAILED or not job.in_history):
                 outcome = self._remove(job, "a failed download")
             elif job.in_history:
                 self._look_again(tracking, job)
@@ -658,12 +679,14 @@ class Watcher:
         except DownloadClientError as exc:
             logger.warning("download client not read: %s", exc)
             self._queue_failed_at = self._clock()
+            self._read_at = None
             self._still_since = None
             self._missing.clear()
             return None
         at = self._clock()
         self._watch_news_server(client, jobs, at)
         self._watch_pause(client, jobs, at)
+        self._watch_standing(jobs, at)
         self._speeds = _speeds(self._last_queue, jobs, at)
         self._last_queue = (jobs, at)
         queue = _by_tracking(jobs)
@@ -685,21 +708,22 @@ class Watcher:
         """Resume the whole client once there is room, where it was want of room that paused it,
         which it never ends itself. One that was paused before this process saw it running, with
         room there, was paused by a person, and stays so, as any they pause."""
-        if not jobs:
-            return  # it says so only with a job
-        if not jobs[0].client_paused:
-            self._open_at, self._paused_itself = at, None
+        database = _database(self._connect())
+        if not (jobs and jobs[0].client_paused):
+            self._open_at = at if jobs else self._open_at  # it says so only with a job
+            _PAUSED_ITSELF.pop(database, None)
             return
-        if self._paused_itself is False or 0 <= at - self._room_asked_at < HISTORY_SECONDS:
+        itself = _PAUSED_ITSELF.get(database)
+        if itself is False or 0 <= at - self._room_asked_at < HISTORY_SECONDS:
             return
         self._room_asked_at = at
         try:
             spare = client.spare_room()
-            if self._paused_itself is None:
-                self._paused_itself = (spare is not None and spare < 0) or (
+            if itself is None:
+                itself = _PAUSED_ITSELF[database] = (spare is not None and spare < 0) or (
                     self._open_at is not None and client.paused_for_room(self._open_at)
                 )
-            if spare is None or not self._paused_itself:
+            if spare is None or not itself:
                 return
             if spare < ROOM_MARGIN:
                 self._resumed_at = -math.inf
@@ -709,6 +733,23 @@ class Watcher:
                 client.resume_all()
         except DownloadClientError as exc:
             logger.warning("the download client's room not read: %s", exc)
+
+    def _watch_standing(self, jobs: Sequence[DownloadJob], at: float) -> None:
+        """Count, against the read before, for how long each job has stood with no change."""
+        before = {} if self._last_queue is None else {j.client_id: j for j in self._last_queue[0]}
+        # As in _spend. Nothing counts across a read that failed.
+        gone_by = 0.0 if self._read_at is None else at - self._read_at
+        gone_by, self._read_at = min(max(gone_by, 0.0), 2 * IDLE_SECONDS), at
+        moved = {j.client_id for j in jobs if before.get(j.client_id) != j}
+        busy = any(j.client_paused or j.finishing for j in jobs)
+        standing = {}
+        for job in jobs:
+            if job.tracking_id is None or busy or job.client_id in moved:
+                continue
+            still, alone = self._standing.get(job.tracking_id, (0.0, 0.0))
+            waits = moved and not job.only_repair_left  # its turn may come after theirs
+            standing[job.tracking_id] = still + gone_by, 0.0 if waits else alone + gone_by
+        self._standing = standing
 
     def _watch_news_server(
         self, client: DownloadClient, jobs: Sequence[DownloadJob], at: float
@@ -797,7 +838,12 @@ class Watcher:
         self._missing.pop(tracking, None)
         if job.in_history or job.status is JobStatus.FAILED:
             return self._finished(conn, grab, job)
-        if job.status is JobStatus.PAUSED and job.remaining_bytes and not job.client_paused:
+        still, alone = self._standing.get(tracking, (0.0, 0.0))
+        if alone >= PATIENCE_SECONDS and self._stood_still(conn, grab, job, alone):
+            return self._state_of(conn, grab)
+        paused = job.status is JobStatus.PAUSED and job.remaining_bytes and not job.client_paused
+        if paused or (job.only_repair_left and still >= REPAIR_SECONDS):
+            self._standing[tracking] = 0.0, alone
             client = self._client_for()
             try:
                 if client is not None:
@@ -806,6 +852,28 @@ class Watcher:
                 logger.warning("%s stays paused for now: %s", grab["release_title"], exc)
         target = "downloading" if job.status is JobStatus.DOWNLOADING else "queued"
         return self._move(conn, grab, target, client_job_id=job.client_id)
+
+    def _stood_still(
+        self, conn: sqlite3.Connection, grab: sqlite3.Row, job: DownloadJob, seconds: float
+    ) -> bool:
+        """End *grab*, whose *job* stood for *seconds* and was not waiting for another, unless the
+        client says what keeps it. The others begin their time again: one goes at a time, should
+        it be something nobody sees that holds all of them."""
+        self._standing = {tracking: (still, 0.0) for tracking, (still, _) in self._standing.items()}
+        client, now = self._client_for(), self._clock()
+        try:
+            if client is None or news_server.problems(conn) or not client.is_free(now - seconds):
+                return False
+        except DownloadClientError as exc:
+            logger.warning("the download client's state not read: %s", exc)
+            return False
+        ended = failures.release_failed(
+            conn, grab["id"], failures.STOOD_STILL, now=_iso(now), next_release=self._next_release
+        )
+        if ended is None:
+            return False
+        self._remove(job, "a download that stood still")
+        return True
 
     def _lacking(
         self,
@@ -954,9 +1022,8 @@ class Watcher:
             return self._state_of(conn, grab)
         if job.duplicate:
             return self._skipped(conn, grab, job)
-        if job.status is JobStatus.WARNING and _said(job) and not self._files_seen(job):
-            # Its files were not moved, and nothing here will find them: the next release may do.
-            return self._finished(conn, grab, replace(job, status=JobStatus.FAILED))
+        if not self._files_seen(job):
+            return self._hold(conn, grab, job.message)
         if job.status is JobStatus.DELETED:
             if failures.job_deleted(conn, grab["id"], now=_iso(self._clock())):
                 return "cancelled"
@@ -973,8 +1040,10 @@ class Watcher:
         return after
 
     def _files_seen(self, job: DownloadJob) -> bool:
-        """Whether the folder of *job*, which the client could not move, can be seen, so that its
-        files decide. A disk that is away or does not answer is no word on that."""
+        """Whether the finished *job* is where its files decide: false for one the client could not
+        move whose folder cannot be seen. A disk that is away or does not answer says nothing."""
+        if job.status is not JobStatus.WARNING or not _said(job):
+            return True
         folder = self._local(job)
         if folder is None:
             return False
@@ -1247,7 +1316,7 @@ class Watcher:
         if row is None:
             return
         tracking, reason, now = grab["tracking_id"], str(row["last_error"]), self._clock()
-        counts = answered and ending(reason) is Ending.RETRIES
+        counts = answered and ending(reason) in (Ending.RETRIES, Ending.AGAIN)
         had, last = self._patience.get(tracking, (0.0, None))
         if counts and last is not None:
             # No more than a long wait between two rounds: the machine may have slept.
@@ -1260,20 +1329,23 @@ class Watcher:
         self, conn: sqlite3.Connection, grab: sqlite3.Row, reason: str, job: DownloadJob | None
     ) -> None:
         """Fail the held *grab*, whose *job* goes with its folder, and have the next one grabbed.
-        A title that lost too many lately waits until a day after the first."""
+        A title too many of whose downloads failed with nothing blamed waits until a day after the
+        first of them."""
         now = _iso(self._clock())
-        if reason in _LOST and failures.lost_too_often(conn, grab["id"], _LOST, now=now):
+        skipped = job is not None and job.duplicate and reason not in _LOST
+        blamed = ending(reason) is Ending.RETRIES
+        if not (blamed or skipped) and failures.lost_too_often(conn, grab["id"], now=now):
             return
         if self._move(conn, grab, "importing") != "importing":
             return
         job = job or self._seen_on_disk(grab, self._categories_listed())
         ended, following = grab["id"], self._next_release
-        if reason in _LOST:
-            failures.blameless(conn, ended, reason, now=now, next_release=following)
-        elif job is not None and job.duplicate:
+        if skipped:
             failures.skipped(conn, ended, now=now, next_release=following)
-        else:
+        elif blamed:
             failures.release_failed(conn, ended, reason, now=now, next_release=following)
+        else:
+            failures.blameless(conn, ended, reason, now=now, next_release=following)
         if job is not None:
             self._remove(job, "a failed download")
 
@@ -1315,7 +1387,7 @@ class Watcher:
         if job is None:
             return None
         folder = self._local(job)
-        if job.duplicate or folder is None:
+        if job.duplicate or folder is None or not self._files_seen(job):
             return True
         judge = self._judge(conn, tracking, folder)
         if judge is None:
