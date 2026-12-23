@@ -1501,7 +1501,7 @@ def _listed_rows(
     if not wanted:
         return {}
     setup = setup_note(conn, "admin" if admin else "viewer") or ""
-    outage = _stopped(found, admin=admin)[0]
+    outage = stopped(found, admin=admin)[0]
     return {
         i["key"]: {
             **{k: v for k, v in i.items() if k != "episodes"},
