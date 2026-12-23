@@ -59,12 +59,10 @@ from typing import Any
 
 from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.clients.base import (
-    DownloadClient,
     DownloadClientError,
     DownloadJob,
     JobStatus,
 )
-from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide.profiles import file_quality
 from mediaman.domain.engine.decide.reading import season_aside
 from mediaman.domain.engine.decide.types import Unit
@@ -649,53 +647,6 @@ def unfinished_titles(conn: sqlite3.Connection, *, but: str | None = None) -> li
         (but,),
     ).fetchall()
     return [cleanup.Grabbed(str(r[0]), str(r[1]), str(r[2])) for r in rows]
-
-
-def stop_for_eviction(
-    conn: sqlite3.Connection,
-    grab_ids: Sequence[int],
-    now: str,
-    *,
-    client: DownloadClient | None,
-    mapper: PathMapper,
-) -> list[int]:
-    """Cancel the grabs an eviction returned (mark_evicted's list), and remove their jobs
-    and job folders from the download client, so nothing more of the evicted title is
-    downloaded or left on disk. *client* is None when none is set up.
-
-    A grab still being sent is cancelled too, and its sender takes back out a send that
-    lands. A grab being imported cannot be cancelled from outside, and its files are not
-    touched: an import stops at its next eviction check. Returns those grabs' ids."""
-    left: list[int] = []
-    cancelled: list[str] = []
-    for grab_id in grab_ids:
-        row = state.get_grab(conn, grab_id)
-        if row is None or "cancelled" not in state.GRAB_TRANSITIONS[row["state"]]:
-            if row is not None and row["state"] == "importing":
-                left.append(grab_id)
-            continue
-        try:
-            # The row first: once cancelled, no import can start on the folder removed below.
-            state.set_grab_state(conn, grab_id, "cancelled", now, error="the title was evicted")
-        except ValueError:
-            # An import took the grab since it was read.
-            left.append(grab_id)
-            continue
-        if any(step["step"] in _OPEN for step in _steps(conn, grab_id)):
-            # A file it placed and did not record goes back to the folder when it resumes.
-            logger.info("the job of evicted grab %s is kept until its import stops", grab_id)
-        else:
-            cancelled.append(row["tracking_id"])
-    if client is not None:
-        removed = cleanup.remove_jobs(
-            client, cancelled, mapper=mapper, titles=unfinished_titles(conn)
-        )
-        for tracking, done in removed.items():
-            if done.outcome not in (cleanup.Outcome.REMOVED, cleanup.Outcome.ALREADY_GONE):
-                logger.warning(
-                    "the job of an evicted title was kept (%s): %s", tracking, done.detail
-                )
-    return left
 
 
 class Importer:
