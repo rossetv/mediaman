@@ -707,11 +707,20 @@ def _anime(name: str, **changes) -> Verdict:
 
 
 @pytest.mark.parametrize(
-    ("group", "raw"),
-    [("Someone-Raws", True), ("Someone-RAW", True), ("Erai-raws", False), ("Someone", False)],
+    ("name", "raw"),
+    [
+        ("[Someone-Raws] Example Show - 02", True),
+        ("[Someone-RAW] Example Show - 02", True),
+        ("[SomeoneRaws] Example Show - 02", True),
+        ("Example Show - 02 [RAW]", True),
+        ("[Erai-raws] Example Show - 02", False),
+        ("[EraiRaws] Example Show - 02", False),
+        ("[Straw] Example Show - 02", False),
+        ("[Someone] Example Show - 02", False),
+    ],
 )
-def test_a_raw_anime_copy_never_replaces_a_file(group, raw) -> None:
-    name = f"[{group}] Example Show - 02 [1080p][WEB-DL]"
+def test_a_raw_anime_copy_never_replaces_a_file(name, raw) -> None:
+    name = f"{name} [1080p][WEB-DL]"
     assert _anime(name).accepted
     there = {"standings": {102: Standing(q.WEBDL_720P)}}
     assert _anime(name, **there).accepted is not raw

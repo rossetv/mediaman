@@ -79,7 +79,9 @@ _SIZE_BOUNDS = {720: (3, 150), 1080: (4, 300), 2160: (10, 500)}
 #: MB a minute under which a copy is taken only where there is no other.
 _THIN = {720: 5, 1080: 10, 2160: 25}
 # Anime groups that post the broadcast as it was; Erai-raws adds subtitles despite its name.
-_RAW_GROUP = re.compile(r"(?<!erai)-raws?$", re.I)
+# Without the hyphen only "Raws" as written so: "Straws" is no raw.
+_RAW_GROUP = re.compile(r"(?i:(?<!erai)-raws?)$|(?<![Ee]rai)(?<![Ee]rai-)(?:Raws|RAWS)$")
+_RAW_TAG = re.compile(r"\[raw\]", re.I)
 _FRENCH_SUBTITLES = re.compile(r"(?<![a-z0-9])(?:vostfr|subfrench)(?![a-z0-9])", re.I)
 
 
@@ -445,7 +447,8 @@ def awkward(candidate: Candidate, ctx: TitleContext) -> str:
     if wish != "fr" and _FRENCH_SUBTITLES.search(candidate.name):
         return "it has French subtitles"
     if ctx.series_type == "anime":
-        raw = _RAW_GROUP.search(candidate.parsed.release_group or "")
+        group = candidate.parsed.release_group or ""
+        raw = _RAW_GROUP.search(group) or _RAW_TAG.search(candidate.name)
         # An anime is small for its length, so its size says nothing.
         return "it is a raw, with no subtitles" if raw else ""
     per_minute = _mb_per_minute(candidate, ctx)
