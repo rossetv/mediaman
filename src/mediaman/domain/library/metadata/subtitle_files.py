@@ -52,7 +52,9 @@ _ENV = {"PATH": "/usr/local/bin:/usr/bin:/bin"}
 _LATE_S = 5
 # Later than any title lasts.
 _NEVER_S = 10_000_000
-# What ffmpeg ends with once it has written to /dev/full.
+# The device every write to fails, which ends a read at the window's end.
+_FULL = "/dev/full"
+# What ffmpeg ends with once it has written to it.
 _READ_ENOUGH = 256 - errno.ENOSPC
 # What reading text subtitles out of Matroska and MP4 needs of an ffmpeg.
 _NEEDS = {"-demuxers": ("matroska", "mov"), "-encoders": ("subrip",), "-muxers": ("srt", "mpegts")}
@@ -77,6 +79,9 @@ def find_ffmpeg() -> str | None:
     """This machine's ffmpeg where it can read text subtitles out of a video file, else None."""
     path = shutil.which("ffmpeg", path=_ENV["PATH"])
     if path is None:
+        return None
+    if not os.path.exists(_FULL):
+        logger.warning("there is no %s to end a subtitle's read; they are burned in", _FULL)
         return None
     for flag, names in _NEEDS.items():
         try:
@@ -186,7 +191,7 @@ def _extract(file: str, index: int, start_s: int, wait_s: float | None) -> str:
         *("-map", f"0:{index}", "-c:s", "subrip", "-f", "srt", "pipe:1"),
         # That end is seen only at the next cue, which may be hours on. So the picture, which never
         # pauses, ends the run: its first packet after the window cannot be written.
-        *_copy(index, start_s + WINDOW_S + _LATE_S, "/dev/full"),
+        *_copy(index, start_s + WINDOW_S + _LATE_S, _FULL),
         # ffmpeg sees the failure only between packets it wants, so an output that never starts
         # goes on wanting the picture.
         *_copy(index, _NEVER_S, "/dev/null"),

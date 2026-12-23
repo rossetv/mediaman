@@ -375,9 +375,24 @@ def test_an_ffmpeg_is_used_only_where_it_reads_subtitles_out_of_files(
     script.write_text(f"#!/bin/sh\necho ' D  {listed}'\n")
     script.chmod(0o755)
     monkeypatch.setattr(subtitle_files.shutil, "which", lambda name, path: str(script))
+    # A device that only Linux has; any file that is there stands for it.
+    monkeypatch.setattr(subtitle_files, "_FULL", str(script), raising=False)
     subtitle_files.find_ffmpeg.cache_clear()
     try:
         assert (subtitle_files.find_ffmpeg() == str(script)) is found
+    finally:
+        subtitle_files.find_ffmpeg.cache_clear()
+
+
+def test_no_ffmpeg_is_used_where_no_device_ends_its_read(tmp_path, monkeypatch):
+    script = tmp_path / "ffmpeg"
+    script.write_text("#!/bin/sh\necho ' D  matroska,webm mov,mp4 subrip srt mpegts'\n")
+    script.chmod(0o755)
+    monkeypatch.setattr(subtitle_files.shutil, "which", lambda name, path: str(script))
+    monkeypatch.setattr(subtitle_files, "_FULL", str(tmp_path / "full"), raising=False)
+    subtitle_files.find_ffmpeg.cache_clear()
+    try:
+        assert subtitle_files.find_ffmpeg() is None
     finally:
         subtitle_files.find_ffmpeg.cache_clear()
 
