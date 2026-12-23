@@ -72,14 +72,22 @@ def test_a_season_left_while_it_is_searched_is_not_searched_twice() -> None:
     assert _run("stillLooking") == {"sent": 2, "early": 0, "copy": ["c1"]}
 
 
-def test_a_season_s_pack_says_which_episodes_it_replaces_before_its_press() -> None:
-    assert _run("pack") == {
-        "two": ["It also replaces the 2 episodes that are here."],
-        "one": ["It also replaces the episode that is here."],
-        "unlisted": ["It also replaces the episodes that are here."],
-        "none": [],
-        "asked": [],
-    }
+def test_a_copy_says_what_it_replaces_and_what_a_short_pack_brings_before_its_press() -> None:
+    told = _run("takes")
+    assert told["oneAndMore"] == ["It also replaces episode 1, which is here."]
+    assert told["allButNew"] == []
+    assert told["some"] == [
+        "It also replaces episode 1, which is here.",
+        "It brings episodes 2 and 3.",
+    ]
+    assert told["apart"] == ["It brings episodes 2 and 4."]
+    assert told["twoAndMore"] == ["It also replaces the 2 episodes that are here."]
+    assert told["onlyOne"] == ["It replaces the episode that is here."]
+    assert told["onlySeveral"] == ["It replaces the 7 episodes that are here."]
+    assert told["coming"] == []
+    assert told["cannot"] == []
+    assert told["filmHere"] == ["It replaces the film that is here."]
+    assert told["filmNot"] == []
 
 
 def test_only_a_copy_that_can_be_chosen_has_a_press_and_names_are_text() -> None:

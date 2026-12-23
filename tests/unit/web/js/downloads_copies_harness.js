@@ -163,16 +163,33 @@ const scenarios = {
     return { sent: p.sent.got.length, early, copy: p.all('.cp').map((li) => li.getAttribute('data-id')) };
   },
 
-  // What a whole season's pack says of the episodes already here, before its press.
-  async pack() {
-    const of = async (there, episodes, asked = null) => {
+  // What the server says a copy brings and replaces, said above its press. Season 1: episode 1
+  // is here, 2 to 6 are missing.
+  async takes() {
+    const eps = [1, 2, 3, 4, 5, 6].map((n) => ({ season: 1, n, state: n === 1 ? 'there' : 'missing' }));
+    const of = (numbers) => numbers.map((n) => ({ season: 1, number: n }));
+    const say = async (row, answer, over) => {
       const p = page();
-      p.server.get = () => found([copy(1, { pack: true, episodes: episodes.map((n) => ({ season: 1, number: n })) })], { season: 1, episode: asked });
-      const eps = [1, 2, 3].map((n) => ({ season: 1, n, state: n <= there ? 'there' : 'missing' }));
-      await p.open({ key: 'tv-9', kind: 'show', title: 'Small Hours', season: 1, seasons: [1], copies: true, eps });
-      return p.words('.cp__from').filter((words) => words.includes('replaces the'));
+      p.server.get = () => found([copy(1, over)], answer);
+      await p.open(row);
+      return p.words('.cp__from').filter((words) => /^It (also )?(replaces|brings)/.test(words));
     };
-    return { two: await of(2, [1, 2, 3]), one: await of(2, [2, 3]), unlisted: await of(2, []), none: await of(0, [1, 2, 3]), asked: await of(2, [1, 2, 3], 3) };
+    const show = (takes, replaces, over) => say({ key: 'tv-9', kind: 'show', title: 'Small Hours', season: 1, seasons: [1], copies: true, eps },
+      { kind: 'show', season: 1 }, { pack: true, takes: of(takes), replaces: of(replaces), ...over });
+    const film_ = (replaces) => say(film, { kind: 'film' }, { takes: [], replaces });
+    return {
+      oneAndMore: await show([1, 2, 3, 4, 5, 6], [1]),
+      allButNew: await show([2, 3, 4, 5, 6], []),
+      some: await show([1, 2, 3], [1]),
+      apart: await show([2, 4], []),
+      twoAndMore: await show([1, 2, 3, 4, 5, 6, 7], [1, 7]),
+      onlyOne: await show([1], [1], { pack: false }),
+      onlySeveral: await show([1, 2, 3, 4, 5, 6, 7], [1, 2, 3, 4, 5, 6, 7]),
+      coming: await show([], [], { ref: 'x' }),
+      cannot: await show([1, 2], [1], { fits: false, can_choose: false }),
+      filmHere: await film_(true),
+      filmNot: await film_(false),
+    };
   },
 
   async choose() {

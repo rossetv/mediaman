@@ -83,6 +83,28 @@
 
   /* ── One copy ── */
 
+  /* What the server says a copy does beside arriving, in sentences: what it replaces, and, of a
+     pack that leaves some of the season still missing, what it does bring. */
+  function does(c, pane) {
+    if (!c.can_choose || c.ref) return [];
+    if (pane.answer.kind === 'film') return c.replaces ? ['It replaces the film that is here.'] : [];
+    var replaces = (c.replaces || []).map(function (e) { return e.number; });
+    var brings = (c.takes || []).map(function (e) { return e.number; })
+      .filter(function (n) { return replaces.indexOf(n) < 0; });
+    var out = [];
+    var count = replaces.length;
+    if (count && brings.length) {
+      out.push('It also replaces ' + (count === 1 ? 'episode ' + replaces[0] + ', which is here.' : 'the ' + count + ' episodes that are here.'));
+    } else if (count) {
+      out.push('It replaces the ' + plural(count, 'episode that is', 'episodes that are') + ' here.');
+    }
+    var short = lacking(pane.row, pane.answer.season).some(function (n) { return brings.indexOf(n) < 0; });
+    if (c.pack && brings.length && short) {
+      out.push('It brings ' + (brings.length === 1 ? 'episode ' : 'episodes ') + D.numbers(brings).replace(/–/g, ' to ') + '.');
+    }
+    return out;
+  }
+
   function facts(c) {
     return [
       inside(c),
@@ -112,16 +134,14 @@
       c.ref ? el('span', 'cp__now', onItsWay(c, pane.answer)) : null,
       name
     ], function () { toggle(pane, c.id); }, { 'aria-expanded': String(open), 'aria-controls': id, 'data-f': c.id });
-    var also = replaced(c, pane);
     var from = (c.indexer ? 'From ' + c.indexer + '.' : '') + (c.waits_for_room ? ' It waits until there is room for it.' : '');
     var more = el('div', 'cp__more', [
       soft(c.release),
       from ? el('p', 'cp__from', from.trim()) : null,
       !c.can_choose ? el('p', 'cp__from', 'It can’t be chosen.')
         : !c.fits && !c.ref ? el('p', 'cp__from', 'Once it is here, only a copy posted later can replace it by itself.') : null,
-      also ? el('p', 'cp__from', also) : null,
-      c.can_choose && !c.ref ? actions(c, pane) : null
-    ]);
+    ].concat(does(c, pane).map(function (words) { return el('p', 'cp__from', words); }),
+      c.can_choose && !c.ref ? actions(c, pane) : null));
     return el('li', 'cp' + (open ? ' is-open' : '') + (c.can_choose ? '' : ' is-never'), [
       head,
       el('div', 'cp-fold' + (open ? ' is-open' : ''), el('div', 'cp-fold__in', more), { id: id })
@@ -278,22 +298,6 @@
   function lacking(row, season) {
     return (row.eps || []).filter(function (e) { return e.season === season && e.state === 'missing'; })
       .map(function (e) { return e.n; });
-  }
-
-  /* What a season's pack does beside what is asked: the episodes here that it holds are replaced. */
-  function replaced(c, pane) {
-    if (!c.pack || !c.can_choose || c.ref) return '';
-    var asked = pane.answer;
-    var here = (pane.row.eps || []).filter(function (e) {
-      return e.season === asked.season && e.state === 'there' && (asked.episode == null || e.n === asked.episode);
-    }).map(function (e) { return e.n; });
-    var held = (c.episodes || []).map(function (e) { return e.number; });
-    var count = here.filter(function (n) { return held.indexOf(n) >= 0; }).length;
-    var some = 'It also replaces the episodes that are here.';
-    // Without the pack's list, or the row's, how many is not known.
-    if (!pane.row.eps) return pane.row.ready ? some : '';
-    if (!held.length) return here.length ? some : '';
-    return !count ? '' : 'It also replaces the ' + plural(count, 'episode that is', 'episodes that are') + ' here.';
   }
 
   /* ── The pane ── */
