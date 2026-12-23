@@ -32,6 +32,7 @@ _HARDCODED = _tags(r"hc|korsubs?|hard[-_. ]?(?:subs?|subbed|coded)")
 _THREE_D = _tags(
     r"3d|bd3d|3dbd|hsbs|hou|(?:half|h)[-_. ]sbs|half[-_. ]?(?:sbs|ou)|(?:full|f)[-_. ]?(?:sbs|ou)"
 )
+_UPSCALED = _tags(r"(?:ai[-_. ]?)?up-?scal(?:ed?|ing)|ai[-_. ]?enhanced|aius|upsuhd")
 _SUBTITLE_PACK = _tags(r"sub(?:s|title)?[-_. ]?pack|subspack")
 # A pack too, unless it says which subtitles a release carries ("Forced.Subs.Only", "[Sub Only]").
 _SUBS_ONLY = _tags(r"sub(?:s|titles?)?[-_. ]?only")
@@ -40,6 +41,7 @@ _EXTRAS = _tags(
     r"|interviews?|behind[-_. ]the[-_. ]scenes|deleted[-_. ]scenes|making[-_. ]of"
     r"|special[-_. ]features"
 )
+_PROGRAM = re.compile(r"\.(?:exe|scr|lnk|bat|msi)$", re.I)
 _WORD_BEFORE = re.compile(r"([a-z0-9]+)[-_. ]+$", re.I)
 _INCLUDED = re.compile(r"[-_. ]*incl", re.I)
 # Not "PT.5.1", which is Portuguese audio.
@@ -94,7 +96,7 @@ def _title_end(name: str, title: str) -> int:
 def _after_title(name: str, title_end: int, group: str | None) -> str:
     """The tags after the title, without the release group: where a word is a tag, not a name."""
     tail = name[title_end:]
-    if group and not (_EXTRAS.fullmatch(group) or _SUBTITLE_PACK.fullmatch(group)):
+    if group and not any(p.fullmatch(group) for p in (_EXTRAS, _SUBTITLE_PACK, _UPSCALED)):
         tail = re.sub(rf"-{re.escape(group)}(?![a-z0-9]).*$", "", tail, flags=re.I)
     return tail
 
@@ -150,10 +152,11 @@ def _unfit(tail: str, series: ParsedSeries | None) -> str | None:
     for pattern, why, may_end_one in (
         (_HARDCODED, "it has hardcoded subtitles", False),
         (_THREE_D, "it is a 3D copy", True),
+        (_UPSCALED, "it is an upscaled picture", False),
     ):
         for tag in pattern.finditer(tail):
             # Of the 3D tags only the bare one is a word a title could hold.
-            word = episode and (pattern is _HARDCODED or tag[0].lower() == "3d")
+            word = episode and (pattern is not _THREE_D or tag[0].lower() == "3d")
             if not (word and _in_episode_title(tail, tag, may_end_one=may_end_one)):
                 return why
     if episode:
@@ -188,6 +191,11 @@ def parse_release(name: str, kind: Kind, series_type: str = "standard") -> Parse
     group = parsed.release_group if parsed else None
     tail = _after_title(name, title_end, group)
     hdr, dolby_vision = picture_flags(tail)
+    if _PROGRAM.search(name):
+        unfit: str | None = "its name ends like a program"
+    else:
+        # With no title found there is no telling a tag from a word of it.
+        unfit = _unfit(tail, series) if title_end else None
     common = {
         "name": name,
         "kind": kind,
@@ -196,7 +204,6 @@ def parse_release(name: str, kind: Kind, series_type: str = "standard") -> Parse
         "hdr": hdr,
         "dolby_vision": dolby_vision,
         "languages": parse_languages(name, title_end),
-        # With no title found there is no telling a tag from a word of it.
-        "unfit": _unfit(tail, series) if title_end else None,
+        "unfit": unfit,
     }
     return ParsedRelease(**common, series=series, movie=movie)  # type: ignore[arg-type]
