@@ -27,21 +27,21 @@ def test_the_library_group_shows_before_tmdb_answers_and_tmdb_fills_its_own_plac
     assert out["debounce"] == 200
     assert out["urls"] == ["/api/watch/search?q=orchard", "/api/watch/search/tmdb?q=orchard"]
     early = out["afterLibrary"]
-    assert early["heads"] == ["In your library", "Available to download"]
+    assert early["heads"] == ["In your library", "Not in your library"]
     assert early["libraryRefs"] == ["movie-1"]
     assert early["skeleton"] is True
     assert early["shown"] is True
     # Keep is an admin's, and never on a search card, whatever the title carries.
     assert early["keepButtons"] == 0
     late = out["afterTmdb"]
-    assert late["heads"] == ["In your library", "Available to download"]
+    assert late["heads"] == ["In your library", "Not in your library"]
     assert late["counts"] == ["1 title", "1 title"]
     assert late["skeleton"] is False
     assert late["href"] == "#title=tmdb-movie-9"
     assert late["badge"] is True
     assert late["sub"] == "Movie · 2020"
     assert late["status"] == (
-        "1 in your library, 1 available to download for “orchard”. 2 suggestions"
+        "1 in your library, 1 not in your library for “orchard”. 2 suggestions"
     )
 
 
@@ -110,7 +110,7 @@ def test_a_reply_to_an_older_or_shorter_query_is_dropped() -> None:
 
 def test_a_failed_tmdb_group_keeps_the_library_and_retries_alone() -> None:
     out = _run("tmdbFailed")
-    assert out["heads"] == ["In your library", "Available to download"]
+    assert out["heads"] == ["In your library", "Not in your library"]
     assert out["libraryCards"] == ["Orchard Keepers"]
     assert out["alert"] == 1
     assert out["retryUrls"] == ["/api/watch/search/tmdb?q=orchard"]
@@ -124,7 +124,7 @@ def test_nothing_found_shows_only_when_both_groups_are_empty() -> None:
     assert out["help"] is True
     assert out["line"] == "No matches for “zzqx”"
     assert out["status"] == "No matches for “zzqx”"
-    assert out["tmdbOnly"] == {"line": None, "heads": ["Available to download"]}
+    assert out["tmdbOnly"] == {"line": None, "heads": ["Not in your library"]}
 
 
 def test_what_a_misspelt_title_may_have_meant_is_offered_as_a_guess_to_press() -> None:
@@ -212,7 +212,7 @@ def test_search_cards_put_the_title_ref_on_the_link_so_focus_can_return_to_it() 
 def test_after_a_retry_focus_goes_to_the_rebuilt_group() -> None:
     out = _run("retryFocus")
     assert out["whileLoading"] is True  # nowhere to go until the answer is in
-    assert out["tmdbOk"] == "results-group__title|Available to download"
+    assert out["tmdbOk"] == "results-group__title|Not in your library"
     assert out["tmdbOkInGroup"] is True
     assert out["heldPage"] == {"preventScroll": True}
     assert out["headingFocusable"] == -1
@@ -236,7 +236,7 @@ def test_an_empty_library_with_tmdb_down_says_so_in_the_status_and_above_the_err
     assert out["status"] == "No matches in your library for “zephyrine”"
     assert out["line"] == "Nothing in your library matches"
     assert out["above"] is True
-    assert out["heads"] == ["Available to download"]
+    assert out["heads"] == ["Not in your library"]
     assert out["alerts"] == 1
 
 
@@ -308,7 +308,7 @@ def test_a_search_in_the_address_opens_on_its_results_with_the_rows_never_shown(
 
 def test_what_radarr_or_sonarr_has_is_never_under_available_to_download() -> None:
     out = _run("heldByArr")
-    assert out["heads"] == ["In your library", "Available to download"]
+    assert out["heads"] == ["In your library", "Not in your library"]
     assert out["titles"] == ["in_library", "partial", "null"]
     assert out["counts"] == ["2 titles", "1 title"]
     assert out["badge"] == "Ready"
@@ -389,11 +389,11 @@ def test_what_is_typed_begins_a_word_whatever_its_accents_and_punctuation() -> N
 
 def test_a_held_title_that_only_tmdb_found_stands_in_the_library_group() -> None:
     out = _run("heldByTmdb")
-    assert out["heads"] == ["In your library", "Available to download"]
+    assert out["heads"] == ["In your library", "Not in your library"]
     assert out["titles"] == ["Orchard Keepers", "Le Verger", "Orchard Road"]
     assert out["counts"] == ["2 titles", "1 title"]
     assert out["keeps"] == []
-    assert out["status"].startswith("2 in your library, 1 available to download")
+    assert out["status"].startswith("2 in your library, 1 not in your library")
     assert out["alone"] == [["In your library"], None, "/watch/movie/2", ["Amélie | Movie"]]
     assert out["again"] == ["Amélie"]
     assert out["many"] == "2 of 81 titles"
@@ -410,11 +410,11 @@ def test_the_column_beside_the_grid_goes_only_once_it_is_known_to_stay_empty() -
 
 def test_the_first_results_wait_for_tmdb_to_know_where_the_suggestions_stand() -> None:
     out = _run("firstDrawWaits")
-    assert out["narrow"] == [True, "results", 1, ["In your library", "Available to download"]]
+    assert out["narrow"] == [True, "results", 1, ["In your library", "Not in your library"]]
     assert out["wide"] == [True, True, "Nothing in your library matches"]
-    assert out["slow"] == [["In your library", "Available to download"], True]
+    assert out["slow"] == [["In your library", "Not in your library"], True]
     assert out["titled"] == [True, 1]
-    assert out["typed"] == [True, ["In your library", "Available to download"]]
+    assert out["typed"] == [True, ["In your library", "Not in your library"]]
 
 
 def test_without_motion_a_typed_search_draws_nothing_until_the_library_answers() -> None:
@@ -429,9 +429,9 @@ def test_a_search_the_address_opened_waits_a_moment_for_the_library_when_tmdb_an
     None
 ):
     out = _run("firstWaitsForLibrary")
-    assert out["early"] == [True, 0, ["In your library", "Available to download"], 0]
-    assert out["late"] == [True, 0, ["In your library", "Available to download"], 0]
-    assert out["slow"] == [["In your library", "Available to download"], True]
+    assert out["early"] == [True, 0, ["In your library", "Not in your library"], 0]
+    assert out["late"] == [True, 0, ["In your library", "Not in your library"], 0]
+    assert out["slow"] == [["In your library", "Not in your library"], True]
 
 
 def test_the_library_landing_under_a_shown_skeleton_glides_what_follows_into_place() -> None:
@@ -441,24 +441,24 @@ def test_the_library_landing_under_a_shown_skeleton_glides_what_follows_into_pla
 def test_a_typed_search_the_library_has_nothing_for_never_shows_a_heading_over_nothing() -> None:
     out = _run("typedSearchOutsideTheLibrary")
     # Skeletons stand alone while the library is out, whichever answers first.
-    assert out["tmdb"] == [[[], True], [[], True], [["Available to download"], False]]
-    assert out["lib"] == [[[], True], [[], True], [["Available to download"], False]]
+    assert out["tmdb"] == [[[], True], [[], True], [["Not in your library"], False]]
+    assert out["lib"] == [[[], True], [[], True], [["Not in your library"], False]]
 
 
 def test_a_typed_search_with_titles_in_both_sections_draws_the_library_first_in_either_order() -> (
     None
 ):
     out = _run("typedSearchBothSections")
-    both = [["In your library", "Available to download"], False, 0]
+    both = [["In your library", "Not in your library"], False, 0]
     assert out["tmdb"] == [[[], True], both]
-    assert out["lib"] == [[["In your library", "Available to download"], True], both]
+    assert out["lib"] == [[["In your library", "Not in your library"], True], both]
 
 
 def test_a_library_that_never_answers_does_not_hold_back_what_tmdb_found() -> None:
     out = _run("typedLibraryHangs")
     assert out["held"] == [[], False]
-    assert out["capped"] == [["Available to download"], False]
-    assert out["late"] == [["In your library", "Available to download"], False]
+    assert out["capped"] == [["Not in your library"], False]
+    assert out["late"] == [["In your library", "Not in your library"], False]
 
 
 def test_no_matches_is_drawn_once_though_the_wait_for_the_library_runs_out_after_it() -> None:
@@ -524,7 +524,7 @@ def test_a_phrase_that_names_a_category_lists_its_titles_each_once() -> None:
     assert out["waiting"] is True
     assert out["titles"] == ["Orchard Keepers", "Held", "Staying", "Not held"]
     assert out["counts"] == ["3 titles", "1 title"]
-    assert out["status"].startswith("3 in your library, 1 available to download")
+    assert out["status"].startswith("3 in your library, 1 not in your library")
     assert out["failed"] == [1, None]
 
 
@@ -622,7 +622,7 @@ def test_a_person_s_title_that_only_radarr_or_sonarr_has_is_in_the_library() -> 
         "In your library2 titles",
         "T1Movie · 2020",
         "T2Movie · 2020",
-        "Available to download1 title",
+        "Not in your library1 title",
         "T3Movie · 2020",
     ]
 
@@ -673,7 +673,7 @@ def test_a_persons_page_lists_what_the_library_holds_first_under_its_own_heading
     # The heading that was printed on the first page is not printed again on the second.
     assert [t.split("Movie")[0] for t in out["second"]] == [
         "T3",
-        "Available to download2 titles",
+        "Not in your library2 titles",
         "T4Getting it",
         "T5Getting it",
     ]
@@ -798,7 +798,7 @@ def test_a_persons_title_is_listed_once_and_a_page_of_repeats_leads_on_to_the_ne
     assert [t.split("Movie")[0] for t in out["first"]] == [
         "In your library2 titles",
         "T1",
-        "Available to download4 titles",
+        "Not in your library4 titles",
         "T2",
     ]
     # Held, but found after the rest had begun: no heading, and its badge says so.
@@ -1104,7 +1104,7 @@ def test_how_many_suggestions_there_are_is_said_at_once_and_with_the_results() -
     assert _run("suggestions")["status"] == "1 in your library for “mar”. 2 suggestions"
     waiting, early, done = _run("lateCategories")["status"]
     assert (waiting, early) == ("", "3 suggestions")
-    assert done == "1 available to download for “popular action movies”. 3 suggestions"
+    assert done == "1 not in your library for “popular action movies”. 3 suggestions"
 
 
 def test_a_word_being_composed_is_searched_for_when_it_is_done_or_rested_on() -> None:
@@ -1817,7 +1817,7 @@ def test_what_is_downloading_leads_the_results_from_what_the_page_knows_already(
     assert out["status"].startswith("1 downloading, 1 in your library")
     assert out["later"] == "50% · 14 min left"
     assert out["allIn"] == "100% · <1 min left"
-    assert out["done"] == [[], ["In your library", "Available to download"]]
+    assert out["done"] == [[], ["In your library", "Not in your library"]]
     # Found alone, it is not said that nothing matches.
     assert out["alone"] == [[salt], ["On the way"], False]
     assert out["gone"] == [[], True]
@@ -1873,14 +1873,6 @@ def test_the_empty_search_leads_to_all_titles_and_to_downloads() -> None:
     assert out["opened"] == [[["", "", {"fromSearch": True}]], False, 0]
     assert out["changed"] == ["All 1 title", None, "All 2 titles"]
     assert out["bare"] == "Downloads"
-
-
-def test_titles_that_cannot_be_downloaded_are_not_called_available_to_download() -> None:
-    out = _run("noDownloadHeads")
-    assert out["early"] == ["In your library", "Not in your library"]
-    assert out["heads"] == ["In your library", "Not in your library"]
-    assert "available to download" not in out["status"]
-    assert "1 not in your library" in out["status"]
 
 
 def test_an_answer_offers_no_download_of_a_kind_that_cannot_be_downloaded() -> None:
@@ -2239,7 +2231,7 @@ def test_a_wish_typed_before_the_ai_is_known_is_asked_once_it_is() -> None:
 def test_one_group_of_titles_under_an_answer_is_named_by_the_line_over_them() -> None:
     out = _run("oneGroup")
     assert out["one"] == {"line": "Matching your words1 title", "heads": []}
-    assert out["two"]["heads"] == ["In your library", "Available to download"]
+    assert out["two"]["heads"] == ["In your library", "Not in your library"]
 
 
 def test_a_favourite_tile_s_second_line_has_room_to_stand_whole_on_the_narrowest_phone() -> None:
