@@ -663,7 +663,7 @@ def _against_the_file(
     if only_alone:
         yield Reason.LESSER_COPY, lesser
     if slot in ctx.chosen_at and _posted(candidate) <= ctx.chosen_at[slot]:
-        why = "you chose the copy that is here, and this one was on offer then"
+        why = "a copy chosen by hand is here, and this one was on offer then"
         yield Reason.PASSED_OVER, why
     if _cannot_tell(candidate, ctx):
         yield Reason.MAY_BE_ANOTHER, untold
