@@ -33,8 +33,7 @@ media safe:
 A new file that replaces several old ones carries the first on its step and lists the
 others on steps of their own that only delete, written with it, which never get ahead
 of the new file's step. A fault of ours holds the grab and tells the admin; a release with
-nothing to import fails it, which blocklists it and grabs the next one (engine.failures). One
-that fails and leaves a video nobody could place is then held, so that a person sees it.
+nothing to import fails it, which blocklists it and grabs the next one (engine.failures).
 """
 
 from __future__ import annotations
@@ -595,8 +594,8 @@ class Importer:
 
         Handing the same job over again resumes its import rather than starting another,
         and so does handing over a grab imported or cancelled with a step still open (an
-        old file whose delete waited): its files are not read again. A grab imported already
-        only has its folder looked at, for what was left for a person, and so does a failed one.
+        old file whose delete waited): its files are not read again. Of a grab
+        imported already, or failed, only how long what is left runs is noted.
         """
         conn = self._connect()
         grab = _grab_for(conn, job)
@@ -675,16 +674,20 @@ class Importer:
         except (JobTooLarge, UnsafeJobPath, OSError, _Hold) as exc:
             logger.info("the lengths of %s are not known: %s", grab.release_title, exc)
             return
-        if not ran or grab.namesakes:
+        if not ran:
             return
         state.keep_lengths(conn, grab.grab_id, ran)
-        alike = [
+        wrong = namesakes.given_up(conn, films=grab.kind == "movie")
+        alike = {
             other
             for other, theirs in _refused(conn, grab)
-            if any(
-                theirs.items == mine.items and agree(theirs.seconds, mine.seconds) for mine in ran
-            )
-        ]
+            for mine in ran
+            if theirs.items == mine.items
+            and not failures.is_same_upload(theirs.size, mine.size)
+            and agree(theirs.seconds, mine.seconds)
+            # A good file of the library says how long it runs.
+            and set(_old_files(conn, grab, mine.items)) <= wrong
+        }
         if alike:
             state.free_lengths(conn, [grab.grab_id, *alike])
 
@@ -829,13 +832,11 @@ class Importer:
                 yield had
             elif not set(_old_files(conn, grab, ids)) <= replaced():
                 return
-            if grab.namesakes:
-                return  # it would not show which of the shows it is
             for _, ran in others():
-                # The same bytes are the same upload, whoever posted them.
+                # One upload vouches for itself under no name.
                 if (
                     ran.items == ids
-                    and ran.size != file.size
+                    and not failures.is_same_upload(ran.size, file.size)
                     and ran.seconds >= (1 - AGREES) * (had or 0)
                 ):
                     yield ran.seconds
@@ -1146,7 +1147,7 @@ class Importer:
         ids: tuple[int, ...],
         seconds: float | None,
     ) -> str | None:
-        """Why a video is not to take the place of a file, for a person, where its release goes by
+        """Why a video is not to take the place of a file, where its release goes by
         a name the title is not known by, and so was taken by the indexer's id alone: it has to
         run as the title does."""
         if not _old_files(conn, grab, ids) or not _by_id_alone(grab):
@@ -1163,7 +1164,7 @@ class Importer:
         ids: tuple[int, ...],
         seconds: float | None,
     ) -> str | None:
-        """How a video that runs *seconds* differs from the file it would replace, for a person;
+        """How a video that runs *seconds* differs from the file it would replace;
         None where it does not, or nothing tells. What is known of the other shows of the name may
         lack this very episode, so only the file there shows the new one to be another's. A
         recording with adverts, or cut short, gives way to one that runs as the source lists; one a
@@ -1815,7 +1816,10 @@ def _move_grab(
 
 def _refused(conn: sqlite3.Connection, grab: GrabMatch) -> list[tuple[int, state.Ran]]:
     """The videos of the title that were refused for their length alone, with the download each was
-    of: those of other releases than the one of *grab*."""
+    of: those of other releases than the one of *grab*. None where another title has the name, as it
+    would not show which of them it is."""
+    if grab.namesakes:
+        return []
     return [
         (grab_id, ran)
         for grab_id, release, videos in state.kept_lengths(conn, grab.kind, grab.title_id)

@@ -432,14 +432,6 @@ def test_a_smaller_copy_is_not_looked_for_in_place_of_one_a_person_chose(fake, a
     assert {name for name, _ in _queued(fake)} == {"chosen", "small"}
 
 
-def _leftovers(conn) -> str:
-    """The key of the one row of leftovers, as an admin's list has it."""
-    forget_built()
-    rows = titles.built(conn, "0" * 64).rows
-    (key,) = [row.item["key"] for row in rows if row.item["state"] == "kept"]
-    return key
-
-
 def _row(reply, key: str) -> dict:
     assert reply.status_code == 200, reply.text
     return next(i for i in reply.json()["items"] if i["key"] == key)
@@ -528,7 +520,7 @@ def test_presses_sent_too_often_are_refused_with_how_long_to_wait(fake, admin):
     assert _refused(reply) == (429, "too_many_requests") and reply.json()["retry_after"] > 0
 
 
-@pytest.mark.parametrize("press", ["stop", "another", "resume", "look", "clear", "remove", "use"])
+@pytest.mark.parametrize("press", ["stop", "another", "resume", "look", "clear"])
 def test_only_an_admin_may_press_what_acts_on_the_downloads(fake, client, press):
     fake.add_title(FILM)
 

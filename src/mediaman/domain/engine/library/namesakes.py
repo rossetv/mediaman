@@ -8,13 +8,12 @@ with every other. A film's namesakes in the library are looked for among the fil
 is asked for.
 
 ``look_over`` finds the files that are another show's (``decide.whose``), or may be, however they
-came in. Each is left as it is, neither searched for nor replaced, until a person says; only then
-does it count as no file, for the right copy to replace it. A name proves nothing by itself, since
+came in. ``replace_wrong`` has those replaced that surely are, a few at a time: only then does one
+count as no file, for the right copy to replace it. The rest are left as they are. A name proves nothing by itself, since
 a disc may carry any year. A length alone proves nothing either where the show itself runs so, for
 the guide may be wrong about it.
 
-A show that has one file of another's may have many: the rest of its lengths are read at once, and
-a person is asked about the show only then.
+A show that has one file of another's may have many: the rest of its lengths are read at once.
 """
 
 from __future__ import annotations

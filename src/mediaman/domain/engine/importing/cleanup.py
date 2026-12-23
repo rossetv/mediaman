@@ -304,10 +304,6 @@ def remove_job_folder(path: str, *, category_root: str, mapper: PathMapper) -> C
     A symlink at *path* is refused, and so is anything that is not a folder; a symlink on
     the way down counts where it leads, so one that leads out of the root is refused too.
     """
-    return _remove(path, category_root=category_root, mapper=mapper, folder=True)
-
-
-def _remove(path: str, *, category_root: str, mapper: PathMapper, folder: bool) -> Cleaned:
     try:
         local = mapper.map(path)
         root = mapper.map(category_root)
@@ -327,16 +323,16 @@ def _remove(path: str, *, category_root: str, mapper: PathMapper, folder: bool) 
     if parent != real_root and real_root not in parent.parents:
         return Cleaned(Outcome.REFUSED, f"{local} is not inside {root}")
     between = parent.relative_to(real_root).parts
-    return _remove_inside(real_root, between, target.name, folder=folder)
+    return _remove_inside(real_root, between, target.name)
 
 
 def _incoming_shape(root: Path) -> bool:
     return root.parent.name == INCOMING and bool(root.name) and not root.name.startswith(".")
 
 
-def _remove_inside(root: Path, between: tuple[str, ...], name: str, *, folder: bool) -> Cleaned:
+def _remove_inside(root: Path, between: tuple[str, ...], name: str) -> Cleaned:
     """Walk down from *root* through *between* without following a symlink, and remove the
-    *folder* or plain file *name* there, relative to that folder's descriptor so nothing can be swapped
+    folder *name* there, relative to that folder's descriptor so nothing can be swapped
     under the walk."""
     try:
         fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -359,15 +355,11 @@ def _remove_inside(root: Path, between: tuple[str, ...], name: str, *, folder: b
             info = os.lstat(name, dir_fd=fd)
         except FileNotFoundError:
             return Cleaned(Outcome.ALREADY_GONE)
-        if not (stat.S_ISDIR if folder else stat.S_ISREG)(info.st_mode):
-            wanted = "folder" if folder else "file"
-            return Cleaned(Outcome.REFUSED, f"{name} is a symlink or not a {wanted}")
+        if not stat.S_ISDIR(info.st_mode):
+            return Cleaned(Outcome.REFUSED, f"{name} is a symlink or not a folder")
         if info.st_dev != device or not same_mount(os.path.join(root, *between, name), str(root)):
             return Cleaned(Outcome.REFUSED, f"{name} is on another disk")
-        if folder:
-            shutil.rmtree(name, dir_fd=fd)
-        else:
-            os.unlink(name, dir_fd=fd)
+        shutil.rmtree(name, dir_fd=fd)
     except OSError as exc:
         logger.warning("could not remove %s: %s", name, exc)
         return Cleaned(Outcome.FAILED, str(exc))

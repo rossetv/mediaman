@@ -16,8 +16,7 @@ The download side is settled by the watcher as it reads the client, with the cal
   (engine.failures.job_deleted); one it merely lacks is held, as it may have left the
   client's history while the engine was off;
 * ``uncleaned`` finds the finished jobs of grabs imported by the old process whose folder
-  and history entry it never removed, so they are handed over once more and cleaned up after
-  only when nothing in them was left for a person;
+  and history entry it never removed, so they are handed over once more and cleaned up after;
 * ``stray`` finds the grabs lately over whose job the client may still hold: an add that
   landed after a cancel, or a job whose removal the old process forgot or the client did not
   answer. The watcher removes a cancelled one before it downloads what is no longer wanted;

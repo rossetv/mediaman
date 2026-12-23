@@ -566,7 +566,7 @@ def kept_lengths(
 
 def free_lengths(conn: sqlite3.Connection, grab_ids: Collection[int]) -> None:
     """Take the releases of these downloads off the blocklist, where nothing but their lengths spoke
-    against them."""
+    against them: each once, so one fetched again and refused again stays blocked."""
     # Imported here: it writes through this module.
     from mediaman.domain.engine.failures import NOTHING_TO_IMPORT
 
@@ -575,7 +575,10 @@ def free_lengths(conn: sqlite3.Connection, grab_ids: Collection[int]) -> None:
         conn.execute(
             "DELETE FROM engine_blocklist AS b WHERE b.reason LIKE ? AND EXISTS ("
             "SELECT 1 FROM engine_grabs g WHERE g.kind = b.kind AND g.title_id = b.title_id"
-            f" AND g.release_title = b.release_title AND g.id IN ({marks}))",
+            f" AND g.release_title = b.release_title AND g.id IN ({marks})"
+            " AND NOT EXISTS (SELECT 1 FROM engine_grabs o WHERE o.id != g.id AND o.kind = g.kind"
+            "  AND o.title_id = g.title_id AND o.release_title = g.release_title"
+            "  AND o.ran IS NOT NULL))",
             (f"{NOTHING_TO_IMPORT}%", *grab_ids),
         )
 
