@@ -33,7 +33,7 @@
   var admin = false;
   var state = null; // what downloading.js last told
   var asOf = 0; // when mediaman last answered
-  var order = []; // the keys as they stand: no row changes places while the panel is open
+  var order = []; // every key seen since the panel opened: no row changes places, and one that comes back takes its own
   var errors = {}; // by key, why a cancel failed
 
   var phone = window.matchMedia('(max-width: 699.98px)');
@@ -57,9 +57,8 @@
   /* The rows in their places: those that were there first, then the new ones. */
   function rows() {
     var all = (state && state.arriving) || [];
-    order = order.filter(function (key) { return all.some(function (row) { return row.key === key; }); });
     all.forEach(function (row) { if (order.indexOf(row.key) < 0) order.push(row.key); });
-    return order.map(function (key) { return all.filter(function (row) { return row.key === key; })[0]; });
+    return order.map(function (key) { return all.filter(function (row) { return row.key === key; })[0]; }).filter(Boolean);
   }
 
   function draw(quiet) {

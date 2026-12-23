@@ -167,6 +167,12 @@ const scenarios = {
     p.server.arriving = [film(4), film(3), film(2)];
     await p.advance(5000);
     const out = { keys: p.keys(), same: p.row('movie-2') === node };
+    p.server.arriving = [film(4), film(3)];
+    await p.advance(5000);
+    out.less = p.keys();
+    p.server.arriving = [film(4), film(3), film(2)];
+    await p.advance(5000);
+    out.back = p.keys();
     p.panel.close(true);
     await p.open();
     out.again = p.keys();

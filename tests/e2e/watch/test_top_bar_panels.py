@@ -537,6 +537,12 @@ def test_top_bar_stands_still_as_the_storage_figures_come_and_downloads_opens_fr
             page.goto(f"{watch_state.url}/")
         page.wait_for_selector(".wbar.is-fit")
         page.evaluate("() => document.fonts.ready")
+        # The rows put in by hand reach the chip after the page is drawn.
+        page.wait_for_selector(".dl-chip.is-going", state="attached")
+        page.wait_for_function(
+            "() => !document.querySelector('.dl-chip').getAnimations({subtree: true})"
+            ".some((a) => a.playState === 'running')"
+        )
         before = page.evaluate(_BAR)
         # Side by side in the bar, none over another or past its edge.
         ends = [(left, left + wide) for left, _, wide, _ in before.values()]

@@ -132,6 +132,8 @@
 
   /* ── Rows that move ── */
 
+  var SLIDE_MS = 320;
+
   function flow(box, wants, make, fill, quiet) {
     var have = {};
     var before = [];
@@ -146,6 +148,8 @@
       return;
     }
     var move = !quiet && !window.matchMedia('(prefers-reduced-motion: reduce)').matches && box.getClientRects().length > 0;
+    // The next row's button comes to where the pressed one stood.
+    var still = quiet ? null : window.MM.dom.moving(undefined, box);
     var top = move ? box.getBoundingClientRect().top : 0;
     var height = move ? box.offsetHeight : 0;
     var was = {};
@@ -181,6 +185,8 @@
     var all = Array.prototype.filter.call(box.children, function (n) { return !n._gone; });
     if (move) slide(box, all, was, height);
     all.forEach(function (n) { delete n._new; });
+    if (still && move) window.setTimeout(still, SLIDE_MS);
+    else if (still) still();
   }
 
   function slide(box, nodes, was, height) {
@@ -200,7 +206,7 @@
       var dx = w.x - r.left;
       if (Math.abs(dy) <= 0.5 && Math.abs(dx) <= 0.5) return;
       if (Math.abs(dy) > most) { most = Math.abs(dy); far = node; }
-      node.animate({ transform: ['translate(' + dx + 'px,' + dy + 'px)', 'none'] }, { duration: 320, easing: push });
+      node.animate({ transform: ['translate(' + dx + 'px,' + dy + 'px)', 'none'] }, { duration: SLIDE_MS, easing: push });
     });
     // The one that went furthest is lit on its way, so the eye can follow it.
     if (far) {

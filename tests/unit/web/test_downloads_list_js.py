@@ -50,6 +50,8 @@ def test_an_open_panel_shows_a_new_download_with_the_chip_and_asks_nothing_itsel
 def test_no_row_changes_places_while_the_panel_is_open() -> None:
     out = _run("places")
     assert out["keys"] == ["movie-2", "movie-3", "movie-4"] and out["same"]
+    # One that went and comes back, as by Undo, takes the place it had.
+    assert (out["less"], out["back"]) == (["movie-3", "movie-4"], out["keys"])
     # Opened again, it has the order the server gives.
     assert out["again"] == ["movie-4", "movie-3", "movie-2"]
 
