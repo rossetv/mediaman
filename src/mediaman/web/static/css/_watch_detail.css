@@ -14,7 +14,7 @@ html.has-ttl .modal-backdrop { z-index: var(--z-modal); }
 html.has-ttl:not(.has-player, .has-tv-rem, .has-lang-sheet) body .ui-toast-host:has(.ui-toast--error) {
   --toast-top: calc(env(safe-area-inset-top, 0px) + 104px);
   top: var(--toast-top);
-  max-height: calc(100dvh - var(--toast-top) - 16px);
+  max-height: calc(100dvh - var(--toast-top) - 12px); /* to the foot it has on a phone */
 }
 html.has-ttl:not(.has-player, .has-tv-rem, .has-lang-sheet) .ui-toast--error { order: -1; }
 html.has-ttl:not(.has-player, .has-tv-rem, .has-lang-sheet) .ui-toast--error:not(:has(~ .ui-toast--error)) { margin-bottom: auto; }
