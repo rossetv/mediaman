@@ -382,6 +382,25 @@ def test_a_card_says_the_words_of_its_title_s_page(conn, fake, pages, state, key
 
 
 @pytest.mark.parametrize("key", [FILM, SHOW], ids=["film", "show"])
+def test_a_download_that_is_tried_again_is_being_got_on_the_page_and_its_cards(
+    conn, fake, pages, key
+):
+    _held(World(conn, fake, key))
+    conn.commit()
+    harness = Path(__file__).parent / "js" / "title_words_harness.js"
+    calls = []
+    for name in ("alex", "amy"):
+        d = pages(name).get(f"/api/watch/title/tmdb-{key.kind}-{key.tmdb_id}").json()
+        calls.append(["stand", d, d["now"], name == "alex"])
+
+    buttons = json.loads(run_node(harness, json.dumps(calls)).stdout)
+
+    assert [(b["text"], b["pct"]) for b in buttons] == [("Getting it", None)] * 2
+    says = catalog.download_view().says(key.kind, key.tmdb_id)
+    assert says is not None and says["text"] == "Getting it"
+
+
+@pytest.mark.parametrize("key", [FILM, SHOW], ids=["film", "show"])
 @pytest.mark.parametrize("go", [_searching, _asked_again], ids=["asked", "asked-again"])
 @pytest.mark.parametrize(
     ("searches", "outcome", "said"),

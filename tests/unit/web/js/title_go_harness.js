@@ -92,45 +92,53 @@ const face = (b) => ({
   href: b.getAttribute('href'), role: b.getAttribute('role'), busy: b.getAttribute('aria-busy'),
 });
 
-/* A press on Cancel, answered, and the title as it then is: what was sent at the press, and said. */
-async function cancelling(name, now, change) {
-  const p = paged(name, true);
-  if (change) change(p.state.now);
+/* A press on Cancel, answered with *answer*, and its Undo: what was sent, and what was said. */
+async function cancelling(name, answer, { can = 'stop', change = () => {} } = {}) {
+  const p = paged(name, can === 'stop');
+  p.state.now.item.can = [can];
+  change(p.state.now);
   p.go.draw();
   const shown = !p.go.cancel.hasAttribute('hidden');
   click(p.document, p.go.cancel);
   const said = p.go.cancel.textContent;
-  await settle();
   const sent = p.posts.map((c) => [c.url, c.body]);
-  p.posts[0].resolve({ ok: true });
+  p.posts[0].resolve(answer);
   await settle();
-  p.reads[p.reads.length - 1].resolve(now(copy(p.state.now)));
-  await settle();
-  p.state.now = now(copy(p.state.now));
+  const after = { ...copy(p.state.now), item: null };
+  p.state.now = after;
   p.go.draw();
   const toast = p.toasts[0];
   if (toast.undo) toast.undo();
   await settle();
-  return { shown, said, sent, toast: toast.text, undone: p.state.asked, over: p.go.cancel.hasAttribute('hidden') };
+  return { shown, said, sent, toast: toast.text, asked: p.state.asked, again: p.posts.slice(1).map((c) => [c.url, c.body]), over: p.go.cancel.hasAttribute('hidden') };
 }
 
 const SCENARIOS = {
   async cancelFilm() {
-    const over = await cancelling('ttl_coming', (now) => Object.assign(now, { item: null }));
-    const late = await cancelling('ttl_coming', (now) => Object.assign(now, { item: null, library_ref: 'movie-501' }));
-    return { over, late: [late.toast, late.undone] };
+    const late = await cancelling('ttl_coming', { ok: true, arrived: 1, all: true, again: [] });
+    return {
+      over: await cancelling('ttl_coming', { ok: true, arrived: 0, all: false, again: [{}] }),
+      late: [late.toast, late.asked],
+      viewer: await cancelling('ttl_coming', { ok: true, arrived: 0, all: false, again: [{}] }, { can: 'forget' }),
+    };
+  },
+  async cancelAskedShow() {
+    const out = await cancelling('ttl_coming_show', { ok: true, arrived: 0, all: false, again: [{ search_seasons: [2] }] }, { can: 'forget' });
+    return [out.sent[0], out.asked];
   },
   async cancelShow() {
-    return cancelling('ttl_coming_show', (now) => { now.item = null; now.seasons[0].have = 2; now.seasons.forEach((s) => { s.part = null; }); return now; },
-      (now) => { now.item.season = null; now.item.seasons = [{ n: 1 }, { n: 2 }]; });
+    return cancelling('ttl_coming_show', { ok: true, arrived: 2, all: false, again: [{ season: 1, episodes: [3, 4] }] }, { change: (now) => {
+      now.item.season = null;
+      now.item.seasons = [{ n: 1 }, { n: 2 }];
+      now.seasons[0].coming = [1, 2, 3, 4].map((n) => ({ n, percent: 10 }));
+    } });
   },
   async cancelRefused() {
     const p = paged('ttl_coming', true);
     click(p.document, p.go.cancel);
+    p.posts[0].reject({ message: 'The download engine is starting.' });
     await settle();
-    p.posts[0].reject({ message: 'It is being put in its place.' });
-    await settle();
-    return { toast: p.toasts[0].text, button: p.go.cancel.textContent };
+    return [p.toasts.map((t) => t.text), p.go.cancel.textContent];
   },
   /* "Try again" goes as it is pressed: the focus goes to the button above it. */
   async retryFocus() {
@@ -373,14 +381,14 @@ const SCENARIOS = {
     return { quiet, then: { text: p.go.under.textContent, hidden: p.go.under.hasAttribute('hidden') } };
   },
   async line() {
-    const p = paged('ttl_stuck', true);
+    const p = paged('ttl_lost', true);
+    p.state.now.mail = null;
+    p.go.draw();
     const line = p.go.under.querySelector('.ttl__status');
     p.go.draw();
-    const link = line.querySelector('.ttl-link');
     return {
       button: { href: p.go.button.getAttribute('href'), label: p.go.button.getAttribute('aria-label') },
-      text: line.textContent, bad: line.classList.contains('ttl-bad'), kept: p.go.under.querySelector('.ttl__status') === line,
-      link: [link.getAttribute('href'), link.hasAttribute('data-dl-open')],
+      text: line.textContent, kept: p.go.under.querySelector('.ttl__status') === line,
     };
   },
   async lineGet() {
@@ -407,7 +415,7 @@ const SCENARIOS = {
     const gb = 1024 ** 3;
     const p = paged('ttl_none', true);
     const viewer = paged('ttl_none');
-    p.reads[0].resolve({ low: 7 * gb, high: 20 * gb, free: 410 * gb });
+    p.reads[0].resolve({ low: 7 * gb, high: 20 * gb, spare: 410 * gb });
     await settle();
     p.go.draw();
     return { urls: p.reads.map((r) => r.url), viewer: viewer.reads.length, line: p.go.under.textContent };

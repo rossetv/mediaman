@@ -255,7 +255,6 @@ def test_a_title_the_engine_does_not_track_has_its_size_and_no_files_to_open() -
     out = _run("notTracked")
     assert "DIV On disk9.0 GB" in out["texts"]
     assert "Not set" not in out["sum"]
-    assert out["pick"] == "What the library usesNot set"
 
 
 def test_a_tick_is_of_the_season_not_of_its_place_in_the_list() -> None:
@@ -337,33 +336,18 @@ def test_the_sheet_reads_deleting_only_while_something_is_deleted() -> None:
     assert out == {"first": "Delete 2 seasons", "again": "Delete 2 seasons", "asked": True}
 
 
-def test_allow_all_allows_the_copies_shown_and_no_other() -> None:
-    out = _run("allow")
-    assert out["names"] == [
-        "Season 3, episode 8",
-        "Harbour.Lights.1080p-EXAMPLE",
-        "All of Season 3",
-    ]
-    assert "Not known" not in out["unknown"]
-    assert out["left"] == 2
-    assert out["sent"] == [{"ids": [17]}, {"ids": [18, 19]}]
-
-
 def test_a_film_that_has_not_arrived_has_nothing_to_look_for_by_hand_nor_to_delete() -> None:
-    assert _run("toCome") == ["quality", "refused"]
+    assert _run("toCome") == ["quality"]
 
 
-def test_files_go_by_season_and_episode_and_the_file_s_own_name_is_last() -> None:
+def test_files_go_by_season_and_episode_and_each_says_the_same_three_things() -> None:
     out = _run("files")
     assert out["list"].startswith("Episode 7")
     assert out["facts"] == [
         "HD 1080p, from the web",
         "2.6 GB",
-        "2\u00a0Nov",
-        "Example Index",
         "Media 2, in Shows",
     ]
-    assert out["raw"] == "Harbour.Lights.S03E07.1080p-EXAMPLE.mkv"
     assert (out["none"], out["sub"]) == ([None, ""], "HD 1080p · 2.6 GB")
 
 
@@ -377,9 +361,7 @@ def test_the_sheet_goes_a_step_back_and_escape_gives_the_focus_back_to_its_opene
     assert out["same"] is False
 
 
-@pytest.mark.parametrize(
-    ("what", "is_"), [("kept", ["refused", "Refused copies2"]), ("gone", "keep")]
-)
+@pytest.mark.parametrize(("what", "is_"), [("kept", ["files", "On disk9.5 GB"]), ("gone", "keep")])
 def test_a_list_drawn_again_leaves_the_focus_on_its_row(what: str, is_: object) -> None:
     assert _run("redraw")[what] == is_
 

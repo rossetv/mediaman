@@ -63,15 +63,15 @@ def test_a_refused_press_says_why_in_its_row_and_two_seasons_answer_for_themselv
 
 def test_only_a_whole_show_nobody_follows_yet_is_asked_for_without_season_numbers():
     out = _run("all")
-    assert out["some"] == {"words": "Get the other 2", "sent": [1, 15]}
-    assert out["none"] == {"words": "Get all 60", "sent": None}
+    assert out["some"] == {"words": "Get the other 2 seasons", "sent": [1, 15]}
+    assert out["none"] == {"words": "Get all 60 seasons", "sent": None}
     assert out["times"] == 1
 
 
 def test_a_press_for_many_seasons_leaves_out_what_an_admin_deleted():
     assert _run("allButDeleted") == {
-        "some": {"words": "Get the other 2", "sent": [1, 15]},
-        "none": {"words": "Get the other 59", "first": 1, "last": 59},
+        "some": {"words": "Get the other 2 seasons", "sent": [1, 15]},
+        "none": {"words": "Get the other 59 seasons", "first": 1, "last": 59},
     }
 
 
@@ -87,12 +87,11 @@ def test_a_switch_off_is_said_by_its_episodes_at_once_and_undo_gives_the_switch_
     out = _run("undo")
     assert out["season"] == {
         "said": ["Not fetched", "Not fetched"],
-        "focused": ["sl-3", "Fetch Season 3"],
+        "focused": ["sl-3", "Cancel"],
     }
     partly, none, landing = out["rows"]
-    assert partly == "6 of 10 here · The rest isn’t fetched"
-    assert none == "10 episodes"
-    assert landing == "Nearly there", "it can no longer be stopped"
+    assert partly == "6 of 10 here · The next one airs on 2 January 2027"
+    assert (none, landing) == ("10 episodes", None)
     assert out["episode"]["focused"] == ["sl-3", "Fetch episode 2"]
 
 
@@ -184,7 +183,7 @@ def test_a_switch_off_is_sent_at_the_press_and_undo_or_a_refusal_turns_it_on_aga
 def test_on_again_is_sent_only_after_the_off_was_answered():
     out = _run("switchBack")
     assert out["before"] == 1
-    assert out["after"] == [{"wanted": False, "season": 3}, {"wanted": True, "season": 3}]
+    assert [b["wanted"] for b in out["after"]] == [False, True]
     assert out["on"] == "true"
 
 
@@ -229,10 +228,10 @@ def test_a_season_s_more_stands_for_all_its_episodes_here():
     assert (item["key"], item["episode"]["number"]) == ("7001", 1)
 
 
-def test_the_season_s_switch_is_on_only_while_every_episode_of_it_is_fetched():
+def test_a_season_only_some_of_which_is_fetched_offers_the_rest_by_one_press():
     out = _run("oneWanted")
     assert out["row"] == "6 of 10 here · One more is looked for"
-    assert out["season"] == "false"
+    assert out["press"] == "Get"
     assert [(e["n"], e["said"], e["on"]) for e in out["episodes"]] == [
         (2, "Nearly there", None),
         (3, "Looking for it", "true"),
@@ -243,7 +242,7 @@ def test_the_season_s_switch_is_on_only_while_every_episode_of_it_is_fetched():
 
 def test_a_season_nobody_asked_for_opens_on_its_episodes_and_keeps_its_get():
     out = _run("unasked")
-    assert (out["before"], out["band"], out["get"]) == (0, 0, True)
+    assert (out["before"], out["band"], out["get"], out["again"]) == (0, 0, True, 1)
     assert out["urls"] == ["/api/watch/title/tmdb-tv-601/season/1"]
     assert out["episodes"] == [{"n": 1, "here": False, "said": "14 Mar", "on": None}]
 
@@ -290,7 +289,7 @@ def test_a_switch_sent_and_read_lets_go_of_its_row_though_the_season_is_shut():
 
 
 def test_what_is_read_after_a_switch_was_sent_holds_whatever_it_says():
-    assert _run("readAgainst") == ["false", "true"]
+    assert _run("readAgainst") == [None, "Cancel"]
 
 
 def test_a_season_plex_lists_opens_though_the_downloader_has_no_file_of_it():

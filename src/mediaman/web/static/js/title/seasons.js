@@ -21,8 +21,8 @@
   var FOLD_MS = 280;    // as --dur-slow has it
   var letRoomGo = function () {}; // gives up the room kept at the page's end: see holdRoom
   var SVG = 'http://www.w3.org/2000/svg';
-  var ICONS = { here: 'i-check', wait: 'i-clock-regular', room: 'i-hard-drive', look: 'i-magnifying-glass', lost: 'i-magnifying-glass', bad: 'i-circle-exclamation' };
-  var DISCS = { here: 'is-here', wait: 'is-wait', room: 'is-wait', look: 'is-wait is-live', lost: 'is-wait', bad: 'is-bad', off: 'is-off' };
+  var ICONS = { here: 'i-check', wait: 'i-clock-regular', room: 'i-hard-drive', look: 'i-magnifying-glass', lost: 'i-magnifying-glass' };
+  var DISCS = { here: 'is-here', wait: 'is-wait', room: 'is-wait', look: 'is-wait is-live', lost: 'is-wait', off: 'is-off' };
 
   var host = null;
   var title = null;     // the title the state below is of
@@ -116,7 +116,7 @@
     var now = page().now();
     if (s.now) return MM.title.words.season(episodes().stands(s), page().admin, now, s);
     // Before `now` is read, or of a season it does not know: what the title's answer holds.
-    return { mark: s.key ? 'here' : 'off', pct: null, text: '', bad: false, press: null };
+    return { mark: s.key ? 'here' : 'off', pct: null, text: '', press: null };
   }
 
   /* The season the show opens on by itself. */
@@ -164,7 +164,7 @@
     var active = document.activeElement;
     var had = seasonOf(active);
     // Of a press on one episode the focus stays with that episode: never on a press for more.
-    var own = '.sl__row > .tl-get, .sl__row > .ttl-link';
+    var own = '.sl__row > .tl-get';
     var row = had !== null && active.closest('.ep-miss');
     var after = had !== null && active.matches(own) ? own : row ? '[data-episode="' + row.getAttribute('data-episode') + '"]' : null;
     var numbered = list.filter(function (s) { return s.number; });
@@ -259,7 +259,7 @@
     var can = others(list);
     button.hidden = !can.length;
     var all = nothing(list) && !list.some(function (s) { return s.now && s.now.refusal === 'removed'; });
-    text(button, (all ? 'Get all ' : 'Get the other ') + can.length);
+    text(button, (all ? 'Get all ' : 'Get the other ') + can.length + ' seasons');
     attr(button, 'aria-disabled', sending.rest ? 'true' : null);
   }
 
@@ -336,7 +336,6 @@
     var small = head.querySelector('small');
     var why = refused[s.number];
     text(small, why ? why.text : w.text);
-    small.classList.toggle('is-bad', !why && w.bad);
     small.classList.toggle('tl-err', !!why);
     attr(small, 'role', why ? 'alert' : null);
     text(small.nextSibling, MM.title.words.unlisted(s.now, page().now()));
@@ -383,21 +382,18 @@
     var offer = why && why.again !== undefined ? why.again && { act: 'again', text: 'Try again' } : w.press;
     var act = offer && offer.act;
     if (act === 'get' && !takes()) act = null;
-    var button = row.querySelector('.tl-get, .ttl-link');
+    var button = row.querySelector('.tl-get');
     if (button && button.getAttribute('data-act') !== act) {
       button.remove();
       button = null;
     }
     if (!act) return;
     if (!button) {
-      button = act === 'downloads'
-        // Every way to Downloads opens its panel over the page.
-        ? el('a', 'ttl-link', el('span'), { href: '/?dl=1', 'data-dl-open': '', 'data-act': act })
-        : el('button', 'btn btn--sm tl-get', el('span'), { type: 'button', 'data-act': act });
-      if (act !== 'downloads') button.addEventListener('click', function () { pressed(s.number, act, button); });
+      button = el('button', 'btn btn--sm tl-get' + (act === 'cancel' ? ' btn--ghost' : ''), el('span'), { type: 'button', 'data-act': act });
+      button.addEventListener('click', function () { pressed(s.number, act, button); });
       row.insertBefore(button, row.querySelector('.sl__chev'));
     }
-    var busy = !!sending[s.number] || (!!sending.rest && act === 'get' && ofMany(s));
+    var busy = !!sending[s.number] || episodes().sending(s.number) || (!!sending.rest && act === 'get' && ofMany(s));
     text(button.querySelector('span'), offer.text);
     attr(button, 'aria-label', offer.text + ' ' + s.name);
     attr(button, 'aria-busy', busy ? 'true' : null);
@@ -413,7 +409,10 @@
 
   function pressed(n, act, button) {
     var s = byNumber(n);
-    if (act === 'get') ask(n, [n], [s], button);
+    if (act === 'cancel') episodes().fetch(s, false);
+    // One of which some is asked for already is no new request: its other episodes are switched on.
+    else if (act === 'get' && !s.now.askable) episodes().fetch(s, true);
+    else if (act === 'get') ask(n, [n], [s], button);
     else if (act === 'again') refused[n].again(button);
     else keep(s, button);
   }

@@ -67,7 +67,7 @@ function setUp(name, { admin = false, facts = null } = {}) {
     post: (url, body) => deferred(calls.post, { url, body }),
     messageOf: (err, fallback) => (err && err.message) || fallback,
   };
-  window.MM.title.go = { cancelled: (ref, was, again) => calls.undo.push(again) };
+  window.MM.title.go = { since: () => Promise.resolve({ arrived: 0, all: false }), cancelled: (name, came, again) => calls.undo.push(again) };
   window.MMWatch.admin = {
     keepShow: (...args) => { calls.keep.push(args.slice(0, 4)); return Promise.resolve({ ok: true }); },
     deleteSeasons: (...args) => { calls.remove.push(args.slice(0, 3)); return Promise.resolve({ ok: true }); },
@@ -275,10 +275,10 @@ const scenarios = {
       await t.settle();
       return { said, focused: t.focused() };
     };
-    const season = await off(t.row(3).querySelector('.st__f'));
+    const season = await off(t.press(3));
     // How the season's own row stands before the server answers: some of it here, then none of it.
     const row = async (n) => {
-      t.click(t.row(n).querySelector('.st__f'));
+      t.click(t.press(n));
       const said = t.said(n);
       t.calls.post[t.calls.post.length - 1].reject({ message: 'Busy.' });
       await t.settle();
@@ -294,7 +294,7 @@ const scenarios = {
     // Being put in its place, it can no longer be stopped.
     t.season(3).part = { state: 'almost_ready', percent: 100 };
     t.draw();
-    rows.push(await row(3));
+    rows.push(t.press(3) && t.press(3).textContent);
     Object.assign(t.season(3), { have: 6, status: 'partly_held' });
     t.draw();
     const episode = await off(t.row(3).querySelector('.ep-miss .tog'));
@@ -309,7 +309,7 @@ const scenarios = {
     const t = setUp('ttl_mixed', { admin: true, facts });
     const row = () => [t.said(5), !!t.press(5)];
     await t.open(5, answer([], [miss(1), miss(2)]));
-    t.click(t.row(5).querySelector('.st__f'));
+    t.click(t.press(5));
     t.calls.post[0].resolve({ ok: true });
     await t.settle();
     t.click(t.head(5));
@@ -327,8 +327,8 @@ const scenarios = {
   async readAgainst() {
     const t = setUp('ttl_mixed', { admin: true, facts: FACTS });
     await t.open(3, answer([held(1)], [miss(2)]));
-    const on = () => t.row(3).querySelector('.st__f .tog').getAttribute('aria-checked');
-    t.click(t.row(3).querySelector('.st__f'));
+    const on = () => t.press(3) && t.press(3).textContent;
+    t.click(t.press(3));
     t.calls.post[0].resolve({ ok: true });
     await t.settle();
     const before = on();
@@ -402,7 +402,7 @@ const scenarios = {
     none.state.now.seasons.forEach((s) => Object.assign(s, { status: 'not_asked', asked: false, askable: true, have: 0, part: null }));
     none.draw();
     const whole = none.host.querySelector('.tl-rest');
-    const times = none.host.querySelectorAll('button').filter((b) => !b.hidden && b.textContent === 'Get all 60').length;
+    const times = none.host.querySelectorAll('button').filter((b) => !b.hidden && b.textContent.startsWith('Get all 60')).length;
     none.click(whole);
     return {
       times,
@@ -571,7 +571,7 @@ const scenarios = {
     const t = setUp('ttl_mixed', { admin: true, facts: FACTS });
     await t.open(3, answer([held(1)], [miss(2), { ...miss(3), state: 'stopped', wanted: false }]));
     t.season(3).stopped = 1;
-    t.click(t.row(3).querySelector('.st__f'));
+    t.click(t.press(3));
     t.calls.post[0].resolve({ ok: true });
     await t.settle();
     t.calls.undo[0]();
@@ -583,9 +583,9 @@ const scenarios = {
   async switchBack() {
     const t = setUp('ttl_mixed', { admin: true, facts: FACTS });
     await t.open(3, answer([held(1)], [miss(2)]));
-    const tog = () => t.row(3).querySelector('.st__f .tog');
-    t.click(tog().parentNode);
-    t.click(tog().parentNode);
+    const tog = () => t.row(3).querySelector('.ep-miss .tog');
+    t.click(tog());
+    t.click(tog());
     await t.settle();
     const before = t.calls.post.length;
     t.calls.post[0].resolve({ ok: true });
@@ -593,14 +593,13 @@ const scenarios = {
     return { before, after: t.calls.post.map((c) => c.body), on: tog().getAttribute('aria-checked') };
   },
 
-  /* A season one missing episode of which is wanted, and one of which has landed: the switches. */
+  /* A season one missing episode of which is wanted, and one of which has landed. */
   async oneWanted() {
     const t = setUp('ttl_mixed', { admin: true, facts: FACTS });
-    Object.assign(t.season(3), { stopped: 3, part: { state: 'searching', looking: true, told: null }, coming: [] });
+    Object.assign(t.season(3), { out: 10, stopped: 3, part: { state: 'searching', looking: true, told: null }, coming: [] });
     await t.open(3, answer([held(1)], [{ ...miss(2), state: 'landed' }, miss(3), { ...miss(4), state: 'stopped', wanted: false }]));
-    const season = t.row(3).querySelector('.st__f .tog');
-    const out = { row: t.said(3), season: season.getAttribute('aria-checked'), episodes: t.episodes(3).filter((e) => !e.here) };
-    t.click(season.parentNode);
+    const out = { row: t.said(3), press: t.press(3).textContent, episodes: t.episodes(3).filter((e) => !e.here) };
+    t.click(t.press(3));
     return { ...out, sent: t.calls.post[0].body };
   },
 
@@ -609,7 +608,14 @@ const scenarios = {
     const t = setUp('ttl_none_show');
     const before = t.calls.get.length;
     await t.open(1, { episodes: [], missing: [{ number: 1, title: 'Low Water', day: '2026-03-14', state: 'stopped' }] });
-    return { before, urls: t.calls.get.map((c) => c.url), episodes: t.episodes(1), band: t.row(1).querySelectorAll('.ttl__season-about').length, get: !!t.press(1) };
+    const first = t.calls.get.length;
+    // Asked for, what is said of each episode is read again.
+    Object.assign(t.season(1), { asked: true, status: 'asked', askable: false, part: { state: 'searching', looking: true, told: null } });
+    t.draw();
+    const again = t.calls.get.length - first;
+    Object.assign(t.season(1), { asked: false, status: 'not_asked', askable: true, part: null });
+    t.draw();
+    return { again, before, urls: [t.calls.get[0].url], episodes: t.episodes(1), band: t.row(1).querySelectorAll('.ttl__season-about').length, get: !!t.press(1) };
   },
 
   /* What an admin can do to a season. */

@@ -91,7 +91,7 @@ def test_one_button_goes_from_get_to_play_where_it_stands() -> None:
     out = _run("oneButton")
     assert [(f["text"], f["mode"], f["href"], f["role"]) for f in out["seen"]] == [
         ("Get this film", "is-get", None, "button"),
-        ("Not found yet", "is-way", "/?dl=1", None),
+        ("Not available yet", "is-way", "/?dl=1", None),
         ("34% · 12 min left", "is-way", "/?dl=1", None),
         ("Play", "is-play", "/watch/play/501", None),
     ]
@@ -121,12 +121,10 @@ def test_the_line_s_get_and_try_again_wait_out_a_double_tap_as_they_come() -> No
     assert _run("underDrawn") == [0, 1, 1, 2]
 
 
-def test_a_stuck_title_leads_to_downloads_and_its_line_is_not_said_twice() -> None:
+def test_what_is_looked_for_leads_to_downloads_and_its_line_is_not_said_twice() -> None:
     out = _run("line")
-    assert out["button"] == {"href": "/?dl=1", "label": "Needs you. See it in Downloads"}
-    assert out["text"] == "The download is password protected. See it in Downloads"
-    assert out["bad"] and out["kept"]
-    assert out["link"] == ["/?dl=1", True]
+    assert out["button"] == {"href": "/?dl=1", "label": "Not available yet. See it in Downloads"}
+    assert out["text"] == "We’ll keep looking." and out["kept"]
 
 
 def test_the_line_s_get_asks_for_its_season_and_says_why_it_was_refused_under_play() -> None:
@@ -148,7 +146,7 @@ def test_an_admin_is_told_what_a_film_would_take_asked_for_once() -> None:
     out = _run("size")
     assert out["urls"] == ["/api/watch/admin/title/tmdb-movie-501/size"]
     assert out["viewer"] == 0
-    assert out["line"] == "Usually 7 to 20 GB. 410 GB is free."
+    assert out["line"] == "Usually 7 to 20 GB. 410 GB is spare."
 
 
 def test_try_again_leaves_the_focus_on_the_button_above_it() -> None:
@@ -176,20 +174,37 @@ def test_a_button_that_goes_leaves_the_focus_on_the_line_that_says_why():
 
 def test_cancel_is_sent_at_the_press_and_its_undo_asks_again() -> None:
     out = _run("cancelFilm")
-    over = out["over"]
+    over, viewer = out["over"], out["viewer"]
     assert (over["shown"], over["said"], over["over"]) == (True, "Cancelling…", True)
     assert over["sent"] == [["/api/downloads/movie-501/stop", {}]]
-    assert (over["toast"], over["undone"]) == ("Cancelled", [{"seasons": None, "from": "main"}])
-    assert out["late"] == ["Too late to cancel, it has arrived", []]
+    assert viewer["sent"] == [["/api/downloads/movie-501/forget", {}]]
+    for one in (over, viewer):
+        assert (one["toast"], one["asked"]) == (
+            "Quarry is cancelled",
+            [{"seasons": None, "from": "main"}],
+        )
+    # What came in as it was pressed is here, with nothing to undo.
+    assert out["late"] == ["Quarry is already here", []]
 
 
 def test_a_cancel_says_what_had_arrived_and_undoes_only_what_was_cancelled() -> None:
     out = _run("cancelShow")
-    assert out["sent"][0][1] == {"seasons": [1, 2]}
-    assert out["toast"] == "2 arrived, the rest cancelled"
-    assert out["undone"] == [{"seasons": [1, 2], "from": "main"}]
+    episodes = [[1, n] for n in (1, 2, 3, 4)]
+    assert out["sent"][0][1] == {"seasons": [1, 2], "episodes": episodes}
+    assert out["toast"] == "Harbour Lights: 2 arrived, the rest is cancelled"
+    assert out["again"] == [
+        [
+            "/api/watch/manage/tmdb-tv-601/wanted",
+            {"wanted": True, "season": 1, "episodes": [3, 4]},
+        ]
+    ]
+
+
+def test_a_viewer_s_undo_asks_for_the_seasons_their_request_named() -> None:
+    sent, asked = _run("cancelAskedShow")
+    assert sent == ["/api/downloads/tv-601/forget", {"episodes": []}]
+    assert asked == [{"seasons": [2], "from": "main"}]
 
 
 def test_a_refused_cancel_says_why_and_can_be_pressed_again() -> None:
-    out = _run("cancelRefused")
-    assert out == {"toast": "It is being put in its place.", "button": "Cancel"}
+    assert _run("cancelRefused") == [["The download engine is starting."], "Cancel"]
