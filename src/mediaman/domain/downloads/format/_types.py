@@ -11,7 +11,8 @@ from typing import Any, NotRequired, TypedDict
 DOWNLOAD_STATE_LABELS: dict[str, str] = {
     "searching": "Looking for a copy",
     "queued": "Queued",
-    "paused": "Paused in NZBGet",
+    # Read by viewers too, who are not told which program downloads.
+    "paused": "On hold",
     "downloading": "Downloading",
     "almost_ready": "Almost ready",
     "needs_attention": "Needs attention",

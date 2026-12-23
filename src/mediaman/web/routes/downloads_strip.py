@@ -18,6 +18,7 @@ from mediaman.domain.downloads.strip import Answer, Strip, StripItem
 from mediaman.domain.engine import current as engine_current
 from mediaman.domain.engine.api import Engine, EngineError, EngineUnavailable, TitleKey
 from mediaman.domain.library import catalog
+from mediaman.domain.library.activity import needs
 from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.platform.db import get_db
 from mediaman.shared.time import now_utc, parse_iso_utc
@@ -62,6 +63,10 @@ def api_downloads_strip(
         of=list_keys_of(payload),
     )
     add_listed(payload, cast("dict[str, object]", glance.pop("listed")))
+    if admin:
+        cast("dict[str, object]", glance["chip"])["server"] = needs.something_needs_you(
+            conn, secret_key
+        )
     return respond_ok({**payload, **glance})
 
 

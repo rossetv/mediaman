@@ -403,6 +403,7 @@ class LiveEngine:
             now=self._clock(),
             paused=None if client is None else partial(self._paused, client),
             read_at=self.client_read_at(),
+            patient=True,
         )
         # A second client saved is nothing wrong, only something Settings can tidy.
         on = self._parts.mode == "on"
@@ -428,13 +429,19 @@ class LiveEngine:
             *namesakes.problems(conn),
             *plex_match.problems(conn),
         ]
-        lines += [
-            f"{i.title}, season {i.episodes[0].season}: {i.attention[0].lower()}"
-            f"{i.attention[1:]}. mediaman goes on looking for others."
+        packs = [
+            i
             for i in (self._searching(conn) if on and _found_unnamed_packs(conn) else ())
             if i.attention == UNNAMED_PACKS and i.episodes
         ]
-        return api.Health(tuple(lines), tuple(found.problems))
+        lines += [
+            f"{i.title}, season {i.episodes[0].season}: {i.attention[0].lower()}"
+            f"{i.attention[1:]}. mediaman goes on looking for others."
+            for i in packs
+        ]
+        return api.Health(
+            tuple(lines), tuple(found.problems), asks_of=frozenset(i.key for i in packs)
+        )
 
     def _paused(self, client: DownloadClient) -> bool:
         """Whether the whole download client is paused; raises as the client does when it

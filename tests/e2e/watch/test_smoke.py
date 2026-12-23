@@ -67,6 +67,14 @@ def test_smoke_a_state_is_one_call_away(
     )
 
 
+def test_smoke_a_state_keeps_nothing_of_the_one_before(watch_app: WatchApp) -> None:
+    # An install whose Sonarr and Radarr are still to be brought in evicts nothing.
+    watch_app.state("setup_saved_apps")
+    watch_app.state("usual")
+    disks = _api(watch_app, "/api/dashboard/stats")["storage"]["disks"]
+    assert [d["state"] for d in disks] == ["ok", "ok"]
+
+
 def test_smoke_making_room_steps_evict_then_land(watch_app: WatchApp) -> None:
     watch_app.state("making_room")
     assert _api(watch_app, "/api/dashboard/stats")["storage"]["disks"][1]["state"] == "making_room"

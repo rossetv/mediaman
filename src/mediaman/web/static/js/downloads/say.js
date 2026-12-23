@@ -374,7 +374,7 @@
     }
     var disk = room.disk || 'the disk';
     var text;
-    if (item.stuck === 'paused') text = 'Paused in the download program.';
+    if (item.stuck === 'paused') text = isAdmins(item) ? 'Paused in NZBGet.' : 'Paused in the download program.';
     else if (item.stuck !== 'room') text = item.why || 'It stopped and can’t go on by itself.';
     else if (room.said) text = shortfall(room);
     else if (known(room.need)) text = D.waitsWhy(item);
@@ -502,18 +502,18 @@
   var DOWNLOAD = 'Nothing can download';
   var FIND = 'Nothing new can be found';
   var FILE = 'Nothing can be filed';
-  // By the problem's code: what of downloading it stops, and why.
+  // By the problem's code: what of downloading it stops, and why, as an admin is told.
   var STOPS = {
     not_started: [DOWNLOAD, 'Downloading didn’t start. Restart mediaman.'],
-    no_nzbget: [DOWNLOAD, 'No download program is connected.'],
-    nzbget_off: [MOVING, 'The download program is switched off.'],
-    nzbget_down: [MOVING, 'The download program isn’t answering.'],
-    nzbget_never: [MOVING, 'Nothing has ever answered at the download program’s address.'],
-    nzbget_address: [MOVING, 'mediaman can’t reach the download program at its address.'],
-    nzbget_login: [MOVING, 'The download program refuses the login.'],
-    nzbget_password_unreadable: [MOVING, 'The download program’s password is needed again.'],
-    nzbget_no_history: [FILE, 'The download program keeps no history, so nothing can be filed.'],
-    nzbget_paused: [MOVING, 'The download program is paused.'],
+    no_nzbget: [DOWNLOAD, 'NZBGet isn’t connected yet.'],
+    nzbget_off: [MOVING, 'NZBGet is switched off here.'],
+    nzbget_down: [MOVING, 'NZBGet isn’t answering.'],
+    nzbget_never: [MOVING, 'Nothing has ever answered at NZBGet’s address.'],
+    nzbget_address: [MOVING, 'mediaman can’t reach NZBGet at its address.'],
+    nzbget_login: [MOVING, 'NZBGet refuses the login.'],
+    nzbget_password_unreadable: [MOVING, 'NZBGet’s password is needed again.'],
+    nzbget_no_history: [FILE, 'NZBGet keeps no history, so nothing can be filed.'],
+    nzbget_paused: [MOVING, 'NZBGet is paused.'],
     nzbget_no_news: [MOVING, 'NZBGet has no news server yet.'],
     nzbget_news_server: [MOVING, 'NZBGet gets nothing from its news server.'],
     no_indexer: [FIND, 'No indexer is added.'],
@@ -576,9 +576,9 @@
     if (code === 'off') return out('Downloads are switched off on this server.', '');
     if (code === 'starting') return out('Starting. A moment.', '', false, null, 'care');
     if (code === 'paused') {
-      return out('The download program is paused.', '', false, { href: '/settings#setg-downloading', text: 'Settings' });
+      return out('NZBGet is paused.', '', false, { href: '/settings#setg-downloading', text: 'Settings' });
     }
-    if (code === 'client') return out('Nothing is moving', 'The download program isn’t answering.', true);
+    if (code === 'client') return out('Nothing is moving', 'NZBGet isn’t answering.', true);
     if (code === 'news_server') {
       return out('Nothing is moving', 'NZBGet gets nothing from its news server.', false, { href: '/settings#setg-downloading', text: 'Settings' });
     }

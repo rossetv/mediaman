@@ -14,6 +14,7 @@ from mediaman.domain.downloads.strip import StripItem
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EngineError, EpisodeRef, QueueStatus, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
+from mediaman.domain.library.activity import needs
 from mediaman.domain.library.catalog import LibraryIndex, clear_library_index
 from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
@@ -637,3 +638,16 @@ def test_the_strip_says_of_a_search_whether_it_runs_now(engine, viewer):
 
     [waiting] = [i for i in items if i["state"] == "searching"]
     assert waiting["looking"] is False
+
+
+@pytest.mark.parametrize("admin", [True, False])
+def test_only_an_admin_is_told_whether_the_server_needs_them(
+    admin, engine, viewer, conn, monkeypatch
+):
+    monkeypatch.setattr(needs, "something_needs_you", lambda conn, secret_key: True)
+    if admin:
+        _as_admin(conn)
+
+    chip = _get(viewer).json()["chip"]
+
+    assert chip.get("server", "absent") == (True if admin else "absent")

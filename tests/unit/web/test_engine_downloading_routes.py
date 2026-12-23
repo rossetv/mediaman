@@ -23,6 +23,7 @@ from mediaman.domain.engine.indexers.search import IndexerOutcome
 from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.domain.engine.library import presence, store
 from mediaman.domain.engine.live.config import DbStatusStore
+from mediaman.domain.library import activity
 from mediaman.platform.rate_limit.instances import SETTINGS_WRITE_LIMITER
 from mediaman.platform.storage import disk_reads
 from mediaman.platform.storage.disk_reads import DiskReads
@@ -720,6 +721,21 @@ def test_a_resume_nzbget_turns_away_is_said(api, working, net, fake_http, fake_r
     fake_http.handler(lambda *_args, **_kwargs: fake_response(status=401))
     refused = api.post("/api/engine/downloading/resume")
     assert (refused.status_code, refused.json()["error"]) == (409, "nzbget_login")
+
+
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [("resume", None), ("check", {"what": "nzbget"})],
+)
+def test_a_press_nzbget_answers_has_activity_ask_it_anew(
+    path, body, api, working, net, monkeypatch
+):
+    pressed = []
+    monkeypatch.setattr(activity.SAMPLER, "ask_again", pressed.append)
+
+    assert api.post(f"/api/engine/downloading/{path}", json=body).status_code == 200
+
+    assert pressed == ["nzbget"]
 
 
 def test_a_resume_that_hangs_holds_no_page(api, working, net, fake_http, monkeypatch):

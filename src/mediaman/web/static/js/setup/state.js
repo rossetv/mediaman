@@ -145,7 +145,8 @@
       /* Folders come from Plex's libraries: NZBGet has nothing to put right yet. */
       if (bad.every(function (p) { return p.code === 'no_folders'; })) return part('Downloads', 'Waiting for Plex’s folders', '', false);
       return part('Downloads', code === 'nzbget_no_news' ? 'NZBGet has no news server yet'
-        : code === 'nzbget_down' || code === 'nzbget_never' ? 'NZBGet isn’t answering' : 'NZBGet needs a little more', 'bad', false);
+        : code === 'nzbget_down' || code === 'nzbget_paused' ? MM.settings.downloadingWords.problem(bad[0], downloading).title
+        : code === 'nzbget_never' ? 'NZBGet isn’t answering' : 'NZBGet needs a little more', 'bad', false);
     }
     /* What is known without asking NZBGet: it is not ticked before it has answered. */
     if (downloading.checking) return part('Downloads', CHECKING.nzbget, 'now', true);

@@ -170,7 +170,9 @@ def test_it_refuses_before_the_migration_has_filled_the_map(conn):
         (NOW,),
     )
     _copy(conn, "radarr", 5)
-    assert problems(conn)
+    [why] = problems(conn)
+    # It says where the rest is brought in, which is what ends it.
+    assert "Settings, Overview" in why
 
 
 def test_with_no_app_saved_it_ends_what_nothing_can_finish_and_touches_no_file(conn, ids, tmp_path):

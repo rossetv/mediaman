@@ -409,11 +409,11 @@ def _one_coming(part: dict, coming: list = (), **now_more) -> tuple[dict, dict]:
         ({"state": "searching", "looking": True}, None, "Season 3 is being looked for."),
         (
             {"state": "searching", "looking": True}, "client",
-            "Season 3 is being looked for. The download program isn’t answering.",
+            "Season 3 is being looked for. NZBGet isn’t answering.",
         ),
         (
             {"state": "downloading", "percent": 34}, "paused",
-            "Season 3 is on hold. The download program is paused.",
+            "Season 3 is on hold. NZBGet is paused.",
         ),
         ({"state": "queued"}, None, "Season 3 is on its way."),
     ],

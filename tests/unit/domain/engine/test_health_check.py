@@ -15,6 +15,7 @@ from mediaman.domain.engine.clients.base import (
     DownloadAddressError,
     DownloadClientError,
     DownloadLoginError,
+    DownloadSlowError,
 )
 from mediaman.domain.engine.clients.nzbget import NzbgetClient, NzbgetSettings
 from mediaman.domain.engine.indexers.status import IndexerStatusService
@@ -488,3 +489,36 @@ def test_a_second_folder_of_a_kind_away_leaves_what_is_new_being_filed(
     [away] = [p for p in _find(conn, secret_key).problems if p.code == "library_away"]
 
     assert (away.level, away.path, away.what) == ("warn", str(other), "other")
+
+
+def test_a_moment_of_silence_from_nzbget_is_no_problem_to_who_reads_often_and_a_longer_one_is(
+    conn, secret_key, nzbget, monkeypatch
+):
+    def silent():
+        raise DownloadSlowError("no answer in time")
+
+    def codes(seconds, *, patient=True):
+        found = health_check.find(
+            conn,
+            secret_key,
+            [],
+            mode="on",
+            now=NOON + timedelta(seconds=seconds),
+            paused=paused,
+            patient=patient,
+        )
+        return {p.code for p in found.problems} & {"nzbget_down", "nzbget_never", "nzbget_paused"}
+
+    _nzbget(conn, secret_key)
+    paused = lambda: False  # noqa: E731
+    assert codes(0) == set()
+    paused = silent
+    assert codes(5) == set()
+    # A check a person asked for says what it met.
+    assert codes(6, patient=False) == {"nzbget_never"}
+    assert codes(20) == {"nzbget_never"}
+    paused = lambda: False  # noqa: E731
+    assert codes(25) == set()
+    paused = silent
+    # Nor does an answer from long ago stand in.
+    assert codes(600) == {"nzbget_never"}
