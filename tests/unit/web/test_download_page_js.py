@@ -592,3 +592,13 @@ def test_a_title_that_is_here_and_cannot_play_says_so_and_is_still_asked_after()
     )
     assert held["polling"]
     assert out["then"] == "Play"
+
+
+def test_get_pressed_for_a_title_that_cannot_play_offers_no_play() -> None:
+    pressed = _run("unplayable")["pressed"]
+
+    assert (pressed["pill"], pressed["line"]) == (
+        "Can’t play yet",
+        "It’s here, but Plex isn’t set up yet.",
+    )
+    assert "Play" not in pressed["buttons"] and not pressed["alert"]

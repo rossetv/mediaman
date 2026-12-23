@@ -293,6 +293,17 @@ def test_the_page_of_a_held_film_that_cannot_play_says_why_and_offers_no_get(
     assert "On its way" not in page
 
 
+def test_get_pressed_for_a_held_film_that_cannot_play_says_why(
+    app_factory, conn, secret_key, fake, monkeypatch, tmp_path
+):
+    _held_film_not_listed(fake, monkeypatch, tmp_path)
+
+    resp = _post(app_factory, conn, _token(secret_key))
+
+    assert resp.status_code == 409
+    assert "Plex isn’t set up" in resp.json()["unplayable"]["note"]
+
+
 @pytest.mark.parametrize(
     ("there", "badge"), [(False, "Can’t play yet"), (True, None)], ids=["file gone", "file there"]
 )

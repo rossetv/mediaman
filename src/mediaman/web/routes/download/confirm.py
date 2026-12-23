@@ -261,6 +261,40 @@ def read_download_state(
     return ACTION_QUEUED, title
 
 
+def library_lists(
+    conn: sqlite3.Connection,
+    secret_key: str,
+    mt: str,
+    tmdb_id: int,
+    held: Title | None,
+    title: str,
+) -> bool:
+    """Whether the library lists the title the engine holds as *held*, by that name, else *title*."""
+    movie = mt == "movie"
+    return (
+        library_title(
+            library_of(conn, secret_key),
+            "movie" if movie else "tv",
+            tmdb_id,
+            (held.name if held else "") or title,
+            held.year if held and movie else None,
+        )
+        is not None
+    )
+
+
+def why_no_play(
+    conn: sqlite3.Connection, held: Title | None, season: int | None
+) -> dict[str, str] | None:
+    """Why nobody can play what the engine holds of *held*, as its title's page says it."""
+    if held is None:
+        return None
+    # Imported where used: that module's imports lead back to the download routes.
+    from mediaman.web.routes.watch.title_now import held_back
+
+    return held_back(conn, current.engine(), held.key, season)
+
+
 def _resolve_download_state(
     item: dict[str, object],
     conn: sqlite3.Connection,
@@ -285,26 +319,11 @@ def _resolve_download_state(
         return False
     if item["download_state"] == ACTION_IN_LIBRARY:
         # In the library only once it holds the title, as the poll says: until then, on its way.
-        movie = mt == "movie"
-        held_title = (held.name if held else "") or str(item["title"])
-        year = held.year if held and movie else None
-        if (
-            library_title(
-                library_of(conn, secret_key),
-                "movie" if movie else "tv",
-                tmdb_id,
-                held_title,
-                year,
-            )
-            is None
-        ):
+        title = str(item["title"])
+        if not library_lists(conn, secret_key, mt, tmdb_id, held, title):
             item["download_state"] = ACTION_QUEUED
-            if held is not None:
-                # Imported where used: that module's imports lead back to the download routes.
-                from mediaman.web.routes.watch.title_now import held_back
-
-                season = cast("int | None", item["season_number"])
-                item["unplayable"] = held_back(conn, current.engine(), held.key, season)
+            season = cast("int | None", item["season_number"])
+            item["unplayable"] = why_no_play(conn, held, season)
     return True
 
 
