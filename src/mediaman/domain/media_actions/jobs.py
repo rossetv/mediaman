@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, cast
 
 from mediaman.domain.downloads import coming_up as upcoming
 from mediaman.domain.downloads import requested, strip, titles
+from mediaman.domain.downloads.notifications import close_stopped
 from mediaman.domain.downloads.queue import (
     VIEWER_OUTAGE,
     DownloadsResponse,
@@ -413,6 +414,7 @@ def cancel_item(
             _drop_copies(engine, [download])
         else:
             engine.set_wanted(key, False, None if whole else frozenset(chosen))
+        close_stopped(conn, engine, key)
     except EngineError as exc:
         raise _engine_error(exc) from exc
     except ValueError as exc:
@@ -430,10 +432,12 @@ def cancel_item(
 def stopped_by_a_person(
     conn: sqlite3.Connection, engine: Engine, key: TitleKey, since: datetime
 ) -> None:
-    """Close the replacements of the title whose downloads were stopped from *since* on, as a
-    person stopped wanting it: no other copy is then looked for in their place."""
+    """Close the asks the stop of the title ended, and its replacements whose downloads were
+    stopped from *since* on, as a person stopped wanting it: no other copy is then looked for in
+    their place."""
     from mediaman.domain.media_actions import swap as swaps
 
+    close_stopped(conn, engine, key)
     # As the engine says it, never by what has left its queue: that may have been imported.
     for event in engine.events(kinds={EventKind.CANCELLED}, since=since):
         if event.key == key:
@@ -668,6 +672,7 @@ def stop_title(
         else:
             engine.set_wanted(key, False)
             stopped = row.downloads
+        close_stopped(conn, engine, key)
     except EngineError as exc:
         raise _engine_error(exc) from exc
     except ValueError as exc:

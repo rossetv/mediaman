@@ -8,8 +8,10 @@ crash or a provider that does not answer never has one sent twice.
 
 from __future__ import annotations
 
+import json
 import logging
 import sqlite3
+from collections.abc import Collection
 from datetime import datetime
 
 from mediaman.domain.downloads._notification_backoff import (
@@ -44,7 +46,15 @@ from mediaman.domain.downloads._notification_send import (
     send_request_mail,
 )
 from mediaman.domain.engine import current
-from mediaman.domain.engine.api import Engine, EngineError, EngineUnavailable, Kind
+from mediaman.domain.engine.api import (
+    Engine,
+    EngineError,
+    EngineUnavailable,
+    Kind,
+    TitleKey,
+    TitleState,
+    TitleStatus,
+)
 from mediaman.domain.library.catalog import ready_note
 from mediaman.domain.mail.sending import MailSender
 from mediaman.shared.time import now_utc
@@ -153,6 +163,82 @@ def has_unsent_notification(
     return row is not None
 
 
+def _ended(found: TitleState | None, season_number: int | None) -> bool:
+    """Whether a stop just pressed left nothing more to come of what a row asked for."""
+    if found is None:
+        return True
+    if found.key.kind == "movie":
+        return found.status is not TitleStatus.IN_LIBRARY
+    asked = [
+        s
+        for s in found.seasons
+        if (s.number if season_number is None else s.number == season_number)
+    ]
+    if any(s.missing for s in asked):
+        return False
+    if ready_note(found, season_number) is None:
+        return not any(s.active for s in asked)
+    # What is all here was ready before the stop, and its mail is still to go.
+    return any(s.stopped or not s.wanted for s in asked)
+
+
+def close_stopped(conn: sqlite3.Connection, engine: Engine, key: TitleKey) -> None:
+    """A person has just stopped the title, or part of it: close each ask of it that this ended,
+    since what was here before is no news. One with something still to come stays open. An error
+    is logged, never raised, as the stop stands."""
+    try:
+        title = engine.title_for(key.kind, tmdb_id=key.tmdb_id)
+        found = engine.states([key]).get(key)
+        rows = conn.execute(
+            "SELECT id, season_number FROM download_notifications WHERE notified != 1"
+            " AND ready_sent_at IS NULL AND (media_type = 'movie') = (? = 'movie')"
+            " AND (tmdb_id = ? OR (tmdb_id IS NULL AND tvdb_id = ?))",
+            (key.kind, key.tmdb_id, title.tvdb_id if title else None),
+        ).fetchall()
+        stamp = now_utc().isoformat()
+        with conn:
+            # claimed_at with no ready_sent_at is what reopen_stopped knows such a row by.
+            conn.executemany(
+                "UPDATE download_notifications SET notified = 1, claimed_at = ?, tmdb_id = ?"
+                " WHERE id = ? AND ready_sent_at IS NULL",
+                [
+                    (stamp, key.tmdb_id, row["id"])
+                    for row in rows
+                    if _ended(found, row["season_number"])
+                ],
+            )
+    except (EngineError, sqlite3.Error):
+        logger.exception("The asks of %s could not be closed after a stop", key)
+
+
+def reopen_stopped(
+    conn: sqlite3.Connection, kind: str, tmdb_id: int, seasons: Collection[int] | None
+) -> None:
+    """What was stopped of the title, or of these *seasons*, is wanted again: open the asks the
+    last stop of it closed, but for those their person has made again since. Does not commit."""
+    stopped = (
+        "notified = 1 AND claimed_at IS NOT NULL AND ready_sent_at IS NULL AND gave_up_at IS NULL"
+        " AND (media_type = 'movie') = (:kind = 'movie') AND tmdb_id = :tmdb"
+        " AND (:seasons IS NULL OR season_number IS NULL"
+        " OR season_number IN (SELECT value FROM json_each(:seasons)))"
+    )
+    conn.execute(
+        "UPDATE download_notifications AS d SET notified = 0, claimed_at = NULL"
+        f" WHERE {stopped} AND {STILL_LIVE.replace('?', ':live')}"
+        f" AND claimed_at = (SELECT MAX(claimed_at) FROM download_notifications WHERE {stopped})"
+        " AND NOT EXISTS (SELECT 1 FROM download_notifications n WHERE n.id > d.id"
+        " AND n.service = d.service AND n.tmdb_id = d.tmdb_id"
+        " AND n.season_number IS d.season_number AND n.username IS d.username"
+        " AND n.email = d.email COLLATE NOCASE)",
+        {
+            "kind": kind,
+            "tmdb": tmdb_id,
+            "seasons": None if seasons is None else json.dumps(sorted(seasons)),
+            "live": live_since(),
+        },
+    )
+
+
 def release_notifications(conn: sqlite3.Connection, username: str) -> None:
     """Take the account of *username*, about to be deleted, off its notifications, so that
     nobody is mailed for it and no later account takes them over. Does not commit.
@@ -201,7 +287,8 @@ def _give_up(conn: sqlite3.Connection, row: ClaimedNotificationRow) -> bool:
     try:
         with conn:
             conn.execute(
-                "UPDATE download_notifications SET notified=1, ready_sent_at=NULL WHERE id=?",
+                "UPDATE download_notifications SET notified=1, claimed_at=NULL, ready_sent_at=NULL"
+                " WHERE id=?",
                 (row.id,),
             )
     except sqlite3.Error:
@@ -451,8 +538,10 @@ def _send_claimed(
 __all__ = [
     "STRANDED_CLAIM_GRACE_SECONDS",
     "check_download_notifications",
+    "close_stopped",
     "has_unsent_notification",
     "reconcile_stranded_notifications",
     "record_download_notification",
     "release_notifications",
+    "reopen_stopped",
 ]
