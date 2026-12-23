@@ -899,7 +899,7 @@ def test_an_import_left_without_its_job_or_its_import_is_held_once_the_job_is_go
 
 
 def _imported(imports, **kw):
-    kw.setdefault("folder", Folder.MAY_GO if kw.get("flagged") else Folder.MAY_GO)
+    kw.setdefault("folder", Folder.MAY_GO)
     imports.futures[0].set_result(ImportResult(Result.IMPORTED, 1, **kw))
 
 

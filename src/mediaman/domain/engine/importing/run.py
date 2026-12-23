@@ -646,7 +646,7 @@ class Importer:
         against. Where another release runs so too the list is wrong, and both may be fetched."""
         try:
             files = video_files(Path(local_path))
-            look = Videos(files, grab, self._read, self._elsewhere(conn, grab))
+            look = Videos(files, grab, self._read, self._elsewhere(conn, grab, refused=False))
             ran = [
                 state.Ran(look.episodes(f), runs, f.size)
                 for f in files
@@ -793,12 +793,14 @@ class Importer:
 
     # --- how long the same thing runs elsewhere --------------------------------
 
-    def _elsewhere(self, conn: sqlite3.Connection, grab: GrabMatch) -> Elsewhere:
-        """How long what *grab* is for runs in the library, and ran in the other releases refused
-        for their length. Those may be parts too, so they never speak against a longer file in the
-        library, nor where that one cannot be read."""
+    def _elsewhere(
+        self, conn: sqlite3.Connection, grab: GrabMatch, *, refused: bool = True
+    ) -> Elsewhere:
+        """How long what *grab* is for runs in the library and, if *refused*, ran in the other
+        releases refused for their length. Those may be parts too, so they never speak against a
+        longer file in the library, nor where that one cannot be read."""
         library = functools.cache(functools.partial(self._library_length, conn, grab))
-        refused = functools.cache(lambda: _refused(conn, grab))
+        others = functools.cache(lambda: _refused(conn, grab) if refused else [])
         replaced = functools.cache(lambda: namesakes.given_up(conn, films=grab.kind == "movie"))
 
         def lengths(file: VideoFile, ids: tuple[int, ...]) -> Iterator[float]:
@@ -809,7 +811,7 @@ class Importer:
                 return
             if grab.namesakes:
                 return  # it would not show which of the shows it is
-            for _, ran in refused():
+            for _, ran in others():
                 # The same bytes are the same upload, whoever posted them.
                 if (
                     ran.items == ids
