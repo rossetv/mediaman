@@ -108,6 +108,7 @@ from mediaman.domain.engine.importing.run import (
     KEPT_SQL,
     NOT_AT,
     NOT_UNPACKED,
+    USED,
     Folder,
     ImportResult,
     Judge,
@@ -199,6 +200,7 @@ _PAST_TRANSFER = frozenset(state.IMPORT_STEPS[state.IMPORT_STEPS.index("recorded
 _NO_ROOM = f"{Failure.NO_ROOM}:%"
 # The reasons, as LIKE patterns, of a hold that ends once a disk or its files are there again.
 _DISK_HOLDS = (
+    f"{USED}%",
     f"{DISK_AWAY}%",
     f"{NOT_AT}%",
     "the root folder % is not mounted",

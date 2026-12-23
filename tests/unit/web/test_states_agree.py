@@ -114,6 +114,10 @@ def _held(w: World) -> None:
     w.fake.hold(w.grab(), "NZBGet did not unpack this download")
 
 
+def _in_doubt(w: World) -> None:
+    w.fake.fail_in_doubt(w.grab(), "a.mkv", "its name says Paper Lanterns (1998)")
+
+
 def _disk_away(w: World) -> None:
     w.fake.hold(w.grab(), DISK_AWAY)
 
@@ -196,6 +200,7 @@ STATES = {
     "downloading": (_downloading, "comes"),
     "waiting-for-room": (_no_room, "no room"),
     "held": (_held, "stuck"),
+    "in-doubt": (_in_doubt, "stuck"),
     "paused": (_paused, "waits"),
     "disk-away": (_disk_away, "stuck"),
     "failed": (_failed, "waits"),
@@ -335,6 +340,22 @@ def test_no_two_places_disagree_on_a_title(conn, fake, pages, tv, of, state):
     assert {p: w for p, w in said.items() if w not in (word, None)} == {}
     # Where something is on its way or stuck, Downloads lists it.
     assert "Downloads" in said or word in ("off", "here")
+
+
+def test_only_an_admin_is_asked_of_a_release_found_and_a_viewer_reads_that_it_is_looked_for(
+    conn, fake, pages
+):
+    fake.add_title(FILM)
+    fake.find_in_doubt(FILM, "one", "its name could also mean another")
+    conn.commit()
+    now = "/api/watch/title/tmdb-movie-501/now"
+    states = [pages(who).get(now).json()["item"]["state"] for who in ("alex", "amy")]
+    assert states == ["needs_attention", "searching"]
+    says = catalog.download_view().says("movie", FILM.tmdb_id)
+    told = [card_words.as_told(says, admin=admin) for admin in (True, False)]
+    # Nothing looks for it here, as no indexer is set up.
+    assert told == ["Needs you", "Not looking yet"]
+    assert engine_status(conn, fake, FILM, None)["state"] == "searching"
 
 
 def _failed_search(w: World) -> None:

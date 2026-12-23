@@ -46,6 +46,9 @@ def engine_status(
         if season_number is None
         else titles.season(conn, secret_key, found, row_key, season_number)
     )
+    if listed and (kept := listed.get("kept")) and kept["found"]:
+        # An admin's question alone: for whoever holds the link it is still looked for.
+        listed["state"] = "searching"
     title = engine.title_for(key.kind, tmdb_id=key.tmdb_id)
     name = title.name if title is not None else (listed["title"] if listed else "")
     media_type = "movie" if key.kind == "movie" else "series"

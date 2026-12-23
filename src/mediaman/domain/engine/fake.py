@@ -10,8 +10,10 @@ holds has a file.
 
 from __future__ import annotations
 
+import dataclasses
 import itertools
 import re
+import zlib
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
@@ -21,6 +23,7 @@ from mediaman.domain.engine.api import (
     DELETED_BY_HAND,
     EVENTS_KEPT,
     INDEXER_DOWN,
+    MAYBE_ANOTHER,
     NO_ROOM,
     NO_ROOM_CAME,
     STOPPED,
@@ -40,6 +43,7 @@ from mediaman.domain.engine.api import (
     Evicted,
     GrabRefused,
     Health,
+    KeptCopy,
     Kind,
     Landing,
     MediaFile,
@@ -52,6 +56,7 @@ from mediaman.domain.engine.api import (
     ReleaseGone,
     SeasonState,
     TakenOut,
+    TakesAFilesPlace,
     Title,
     TitleIds,
     TitleKey,
@@ -104,6 +109,8 @@ class _Search:
     looking: bool = False
     outcome: str = ""
     due: datetime | None = None
+    #: A release found that waits for a person's word before room is made for it.
+    asks: KeptCopy | None = None
 
 
 @dataclass
@@ -141,6 +148,8 @@ class _Grab:
     finishing: bool = False
     #: Chosen, and to be fetched once there is room.
     unfetched: bool = False
+    #: Of a kept one: the video a person has to say of, how many there are, and why.
+    doubt: tuple[str, int, str] | None = None
 
     @property
     def stoppable(self) -> bool:
@@ -308,6 +317,36 @@ class FakeEngine:
             grab, status=QueueStatus.NEEDS_ATTENTION, remaining=0, speed=0, attention=reason
         )
 
+    def fail_in_doubt(self, ref: str, file: str, why: str, *, videos: int = 1) -> None:
+        """The same, of a video that may be another title's."""
+        self.fail_unplaced(ref)
+        self._kept[ref] = replace(self._kept[ref], doubt=(file, videos, why))
+
+    def _kept_copy(self, grab: _Grab) -> KeptCopy | None:
+        tracked = self._titles[grab.release.key]
+        if grab.doubt is None or not any(self._wants(tracked, s) for s in grab.slots):
+            return None
+        there = tracked.files
+        file, videos, why = grab.doubt
+        return KeptCopy(
+            grab.ref,
+            file,
+            videos,
+            grab.release.size_bytes,
+            why,
+            tuple(sorted({zlib.crc32(there[s].path.encode()) for s in grab.slots if s in there})),
+        )
+
+    def find_in_doubt(
+        self, key: TitleKey, name: str, why: str, season: int | None = None, *, size: int = 4000
+    ) -> str:
+        """A search found a release there is no room for that may be another title's; its ref."""
+        self.searched(key, season, outcome="unsure_no_space")
+        ref = f"wish-{next(self._ids)}"
+        search = self._titles[key].searches[season]
+        search.asks = KeptCopy(ref, name, 1, size, why, found=True)
+        return ref
+
     def block(self, key: TitleKey, release_name: str, reason: str = "") -> int:
         """A release refused for the title, as if a download of it had failed; its id."""
         return self._add_block(key, release_name, -1, release_name, "", reason)
@@ -432,6 +471,9 @@ class FakeEngine:
                     episodes.append(slot)
             for unit, episodes in by_unit.items():
                 search = tracked.searches.get(unit)
+                waits = (self._kept_copy(g) for g in self._kept.values()
+                         if g.release.key == key and any(_unit(s) == unit for s in g.slots))  # fmt: skip
+                kept = next(filter(None, waits), None)
                 ref = f"search-{key.kind}-{key.tmdb_id}" + ("" if unit is None else f"-s{unit}")
                 items.append(
                     QueueItem(
@@ -448,12 +490,46 @@ class FakeEngine:
                         outcome=search.outcome if search else "",
                         next_search_at=search.due if search else None,
                         gave_up=self._failures.get((key, unit), 0) >= FAILURE_CAP,
+                        attention="" if kept is None else MAYBE_ANOTHER,
+                        kept=kept or (search.asks if search else None),
                     )
                 )
         return tuple(items)
 
     def kept_downloads(self) -> tuple[QueueItem, ...]:
         return tuple(self._items(self._kept))
+
+    def use_kept(self, ref: str, *, replace: Collection[int] = ()) -> None:
+        self._answering()
+        grab = self._kept.get(ref)
+        kept = None if grab is None else self._kept_copy(grab)
+        if grab is None or kept is None or not kept.videos:
+            raise UnknownDownload(f"no download {ref}")
+        if not set(kept.replaces) <= set(replace):
+            raise TakesAFilesPlace(f"the title of {ref} has a file")
+        if any(
+            g.status is QueueStatus.IMPORTING and any(s in g.slots for s in grab.slots)
+            for g in self._grabs.values() if g.release.key == grab.release.key
+        ):  # fmt: skip
+            raise AlreadyImporting(f"another copy than {ref} is being imported")
+        del self._kept[ref]
+        self._grabs[ref] = dataclasses.replace(
+            grab, status=QueueStatus.IMPORTING, attention="", doubt=None,
+            replace_existing=True, asked=True,
+        )  # fmt: skip
+
+    def answer_found(self, ref: str, *, use: bool) -> None:
+        for key, tracked in self._titles.items():
+            for search in tracked.searches.values():
+                if search.asks is not None and search.asks.ref == ref:
+                    if use:
+                        search.outcome = "no_space"
+                    else:
+                        self.block(key, search.asks.file, "refused")
+                        search.outcome, search.looking = "", True
+                    search.asks = None
+                    return
+        raise UnknownDownload(f"no release waits as {ref}")
 
     def remove_kept(self, ref: str) -> bool:
         if self._kept.pop(ref, None) is None:
@@ -497,6 +573,7 @@ class FakeEngine:
                 asked=grab.asked,
                 finishing=grab.finishing,
                 unfetched=grab.unfetched,
+                kept=self._kept_copy(grab),
             )
             for grab in grabs.values()
         ]

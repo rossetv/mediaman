@@ -54,7 +54,7 @@ from mediaman.domain.engine.clients.base import (
     DownloadNoAnswerError,
     DownloadRefusedError,
 )
-from mediaman.domain.engine.decide.specs import in_doubt, unsure
+from mediaman.domain.engine.decide.specs import chosen, in_doubt, unsure
 from mediaman.domain.engine.decide.types import Candidate, TitleContext, Unit, Verdict
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.grab.nzb_fetch import (
@@ -285,7 +285,8 @@ class Grabber:
         holds it back. *only_way* says nothing else brought what is missing of it. One *pressed*
         for is asked for however many of the title's are gone, and though its indexer is backing
         off. *picked* says the same, and that a person chose this very release; any other takes the
-        place of a file only where it is surely the title's, whoever asked.
+        place of a file only where it is surely the title's, whoever asked. One a
+        person chose before counts as picked too, but for taking a file's place.
         *still_wanted* is asked last, under the write lock the grab is stored with: where it says
         no, as when a file was recorded since the release was judged, nothing is sent.
         A grab the client could not take yet is returned too: it waits for the client.
@@ -310,7 +311,7 @@ class Grabber:
             if not (replace_existing and r.kind is RejectionKind.EXISTING_FILE)
         ]
         if any(r.kind is not RejectionKind.ROOM for r in refused):
-            if _found_gone(conn, unit, candidate):
+            if found_gone(conn, unit.kind, candidate.guid):
                 raise ReleaseGone(f"{candidate.name}: {GONE}")
             if untold := _held_untold(conn, unit, candidate):
                 raise NamesNoEpisode(untold)
@@ -322,6 +323,7 @@ class Grabber:
         ):
             raise GrabRefused(f"{candidate.name}: deleted by hand in the download client")
 
+        picked = picked or chosen(candidate, ctx)
         pressed = pressed or picked
         if not pressed and blocked_everywhere(candidate, self._indexers, self._status):
             raise EngineUnavailable(
@@ -350,7 +352,7 @@ class Grabber:
                 f"{candidate.name}: the file there stays while the other show's disk is away"
             )
 
-        asked = asked or origin == "press"
+        asked = asked or picked or origin == "press"
         priority = _priority(origin, replace_existing=replace_existing, asked=asked)
         # The right copy of what is there as another show's file is no more urgent than a better
         # one, unless a person asked for it.
@@ -474,6 +476,11 @@ class Grabber:
         )
         if not self._hand_over(conn, waiting, target.client):
             raise GrabRefused(f"{candidate.name}: the download client refused it")
+        if chosen(candidate, ctx):
+            state.forget_chosen(
+                conn, unit.kind, unit.title_id,
+                [(c.indexer_id, c.guid) for c in (candidate, *candidate.fallbacks)],
+            )  # fmt: skip
         return tracking_id
 
     def resend_waiting(self) -> None:
@@ -826,11 +833,11 @@ def _kind(ctx: TitleContext) -> str:
     return "anime" if ctx.series_type == "anime" else "tv"
 
 
-def _found_gone(conn: sqlite3.Connection, unit: Unit, candidate: Candidate) -> bool:
+def found_gone(conn: sqlite3.Connection, kind: str, guid: str) -> bool:
     """Whether the blocklist holds the release because its indexer no longer had it."""
     row = conn.execute(
         "SELECT 1 FROM engine_blocklist WHERE kind = ? AND guid = ? AND reason IN (?, ?)",
-        (unit.kind, candidate.guid, GONE, SUSPECT),
+        (kind, guid, GONE, SUSPECT),
     ).fetchone()
     return row is not None
 

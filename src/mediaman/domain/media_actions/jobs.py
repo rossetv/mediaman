@@ -8,6 +8,7 @@ Admin. Each item carries a ``job_ref``, an opaque string only this module makes 
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import json
 import logging
@@ -34,8 +35,10 @@ from mediaman.domain.engine.api import (
     EngineUnavailable,
     EpisodeRef,
     EventKind,
+    Evicted,
     QueueItem,
     QueueStatus,
+    TakesAFilesPlace,
     TitleKey,
     UnknownDownload,
     UnknownTitle,
@@ -47,7 +50,7 @@ from mediaman.shared.time import now_utc
 from mediaman.web.routes.downloads_strip import current, kind_of, known_year, tmdb_id_of
 
 if TYPE_CHECKING:
-    from mediaman.domain.downloads.titles import Press, Row
+    from mediaman.domain.downloads.titles import Kept, Press, Row
 
 logger = logging.getLogger(__name__)
 
@@ -606,6 +609,7 @@ def retry(
 _NOT_LISTED = "It’s no longer listed."
 _CHANGED = "It has changed since you looked."
 _NOT_STUCK = "It isn’t stuck any more."
+_HAS_A_COPY = "It has a copy now, which this one would replace. Look again before you use it."
 
 
 def find_row(conn: sqlite3.Connection, secret_key: str, key: str) -> Row:
@@ -662,13 +666,15 @@ def stop_title(
     any are given, so that later episodes still come. A film stops being wanted, as does a show
     none of which is here when all it lists is picked. A search for another copy is ended. A
     copy on its way to take the place of one that is here is dropped alone, and not at all
-    without *copies*. The library's files stay."""
+    without *copies*. A kept copy *row* asks about goes too: nobody is asked about what they
+    stopped. The library's files stay."""
     key = row.media
     if key is None:
         raise JobError("changed", _CHANGED)
     engine = _engine()
     looking_again = _looks_again(row)
     try:
+        asked = _asked_about(engine, key, seasons) if copies and "kept" in row.item else []
         if looking_again:
             stopped: Sequence[QueueItem] = ()
         elif key.kind == "tv":
@@ -679,6 +685,10 @@ def stop_title(
         else:
             engine.set_wanted(key, False)
             stopped = row.downloads
+        for ref in asked:
+            # Most went with what they were for.
+            with contextlib.suppress(UnknownDownload):
+                engine.remove_kept(ref)
     except EngineError as exc:
         raise _engine_error(exc) from exc
     except ValueError as exc:
@@ -698,6 +708,18 @@ def stop_title(
     for download in stopped:
         if download.stoppable:
             swaps.stopped_by_a_person(conn, download.ref)
+
+
+def _asked_about(engine: Engine, key: TitleKey, seasons: Collection[int]) -> list[str]:
+    """The kept copies of the title that wait for a person's word, of *seasons* alone where any are
+    given."""
+    return [
+        download.ref
+        for download in engine.kept_downloads()
+        if download.key == key
+        and download.kept is not None
+        and (not seasons or {e.season for e in download.episodes} <= set(seasons))
+    ]
 
 
 def _drop_copies(engine: Engine, downloads: Sequence[QueueItem]) -> None:
@@ -850,11 +872,65 @@ def clear_tried(conn: sqlite3.Connection, row: Row) -> None:
         raise JobError("changed", _CHANGED)
 
 
-def remove_row(row: Row) -> None:
-    """Remove the download kept for a video nobody could place, with its folder."""
-    _check_offered(row, "remove")
+def _kept_shown(row: Row, press: Press, download: str) -> Kept:
+    """The kept copy that *row* asks of, where it is still the *download* the page showed."""
+    kept = row.item.get("kept")
+    if kept is None or kept["download"] != download:
+        raise JobError("changed", _CHANGED)
+    _check_offered(row, press)
+    return kept
+
+
+def use_row(row: Row, download: str, *, replaces: Collection[int]) -> None:
+    """Put the kept copy *download* in its title's place, as an admin said that it is the title's.
+    *replaces* holds the copies that the page told them it takes the place of."""
+    kept = _kept_shown(row, "use", download)
+    if not set(kept["replaces"]) <= set(replaces):
+        raise JobError("changed", _HAS_A_COPY)
+    if kept["found"]:
+        _answer_found(download, use=True)
+        return
     try:
-        gone = [remove_kept(download.ref) for download in row.downloads]
+        _engine().use_kept(download, replace=replaces)
+    except TakesAFilesPlace as exc:
+        raise JobError("changed", _HAS_A_COPY) from exc
+    except Evicted as exc:
+        gone = "It was removed to make room. Ask for it again first."
+        raise JobError("changed", gone) from exc
+    except AlreadyImporting as exc:
+        busy = "Another copy is being put in its place right now. Look again in a moment."
+        raise JobError("importing", busy) from exc
+    except EngineError as exc:
+        raise _engine_error(exc) from exc
+    finally:
+        forget_built()
+
+
+def _answer_found(download: str, *, use: bool) -> None:
+    try:
+        _engine().answer_found(download, use=use)
+    except UnknownDownload as exc:
+        gone = "That copy isn’t there to take any more. mediaman goes on looking."
+        raise JobError("changed", gone) from exc
+    except EngineError as exc:
+        raise _engine_error(exc) from exc
+    finally:
+        forget_built()
+
+
+def remove_row(row: Row, download: str = "") -> None:
+    """Remove the download kept for a video nobody could place, with its folder: of a title's row
+    the one it asks of, which has to be *download*. A release only found is refused."""
+    if row.media is None:
+        _check_offered(row, "remove")
+        refs = [kept.ref for kept in row.downloads]
+    elif _kept_shown(row, "remove", download)["found"]:
+        _answer_found(download, use=False)
+        return
+    else:
+        refs = [download]
+    try:
+        gone = [remove_kept(ref) for ref in refs]
     finally:
         forget_built()
     if not all(gone):

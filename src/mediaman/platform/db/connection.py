@@ -225,6 +225,10 @@ _ADDED_COLUMNS = (
     ("engine_grabs", "picked", "INTEGER NOT NULL DEFAULT 0"),
     # 1 when the download is kept for a person to say whether it is another title's.
     ("engine_grabs", "in_doubt", "INTEGER NOT NULL DEFAULT 0"),
+    # What a person would use of a download kept so, as JSON, with the ids of the files they were told
+    # it replaces; and 1 once they said that it is the title's.
+    ("engine_grabs", "kept_file", "TEXT"),
+    ("engine_grabs", "used", "INTEGER NOT NULL DEFAULT 0"),
     # 1 when its name left open whether it is the title's, and no person chose it: no title goes
     # for its room.
     ("engine_grabs", "unsure", "INTEGER NOT NULL DEFAULT 0"),

@@ -74,7 +74,7 @@ from mediaman.domain.engine.daemon_pool import DaemonPool
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.candidate import build_candidate
 from mediaman.domain.engine.decide.rank import best_set, rank
-from mediaman.domain.engine.decide.specs import evaluate, in_doubt, unsure
+from mediaman.domain.engine.decide.specs import chosen, doubt_of, evaluate, in_doubt, unsure
 from mediaman.domain.engine.decide.types import (
     Candidate,
     Episode,
@@ -92,6 +92,7 @@ from mediaman.domain.engine.grab.grabber import (
     LacksRoom,
     LibraryAway,
     WaitingFull,
+    found_gone,
 )
 from mediaman.domain.engine.indexers.search import (
     REFUSED,
@@ -167,8 +168,10 @@ _NOT_THIS_TITLE = frozenset(
 _NOT_AIRED = Refusal(
     RejectionKind.PROFILE, "an episode it holds has not aired yet", Reason.NOT_AIRED
 )
-#: How a search ends that found nothing to take.
+#: How a search ends that looked and found nothing it would take.
 _NOTHING = ("none_found", "none_taken", search_state.UNNAMED_PACKS)
+#: Why one a person chose is not taken now and may be later.
+_PASSES = frozenset({Reason.NO_SPACE, Reason.QUEUED, Reason.NOT_AIRED})
 #: The searches that keep to an even spread over the day.
 _SPREAD = frozenset({"backlog", "cutoff"})
 #: The grab origin of a search's reason; one replacing a file is stored as an upgrade.
@@ -402,7 +405,13 @@ class SearchRunner:
         no indexer left to ask. Else it was, and the indexers the limit kept out owe it a
         turn."""
         asked, missed = self._turns.get(job["id"], (frozenset[int](), frozenset[int]()))
-        nothing = (*_NOTHING, "unavailable", search_state.UNHEARD)
+        nothing = (
+            *_NOTHING,
+            search_state.CHOSEN_GONE,
+            search_state.CHOSEN_OVER,
+            "unavailable",
+            search_state.UNHEARD,
+        )
         if outcome not in nothing:
             missed = frozenset()
         unit = Unit(job["kind"], job["title_id"], job["season_number"])
@@ -508,6 +517,11 @@ class SearchRunner:
         had = roomy.indexers & {s.id for s in self._searching()}
         if outcome in _NOTHING and had - found.heard:
             return search_state.UNHEARD
+        waits = (search_state.NO_SPACE, search_state.UNSURE_NO_SPACE)
+        if outcome in (*_NOTHING, "grab_failed", *waits):
+            ended = _end_choices(conn, job, found, found.heard)
+            # What waits for room now is told of before what waited.
+            outcome = ended if ended and outcome not in waits else outcome
         if left_out and outcome == "grabbed":
             self._start_now(self._queue_retry(unit, now, frozenset(), asked=asked, rest=True))
         return outcome
@@ -1520,7 +1534,11 @@ class SearchRunner:
                     "release_title": v.candidate.name,
                     "size_bytes": v.candidate.size_bytes or None,
                     "published_at": v.candidate.published_at,
-                    "parsed": _parsed(v.candidate) | {"unsure": _key(v.candidate) in doubted},
+                    "parsed": _parsed(v.candidate)
+                    | {
+                        "unsure": _key(v.candidate) in doubted,
+                        "doubt": doubt_of(v.candidate, ctx),
+                    },
                     "rank": places.get(_key(v.candidate)),
                     "rejection": json.dumps(
                         [
@@ -1567,15 +1585,65 @@ def _hit_key(hit: SearchHit) -> tuple[int, str]:
     return hit.indexer_id, hit.item.guid
 
 
+def _kept_for_chosen(verdicts: Iterable[Verdict], ctx: TitleContext) -> frozenset[int]:
+    """What waits for room for a release a person chose: none that is in doubt comes before it."""
+    return frozenset(
+        slot
+        for v in verdicts
+        if chosen(v.candidate, ctx)
+        and v.rejections
+        and all(r.reason is Reason.NO_SPACE for r in v.rejections)
+        for slot in _slots(v.candidate, ctx)
+    )
+
+
+def _end_choices(
+    conn: sqlite3.Connection, job: sqlite3.Row, found: _Found, asked: frozenset[int]
+) -> str:
+    """End each choice of a release a person made for the job's unit that this search, by what the
+    indexers *asked* answered, showed to be gone or to be taken no more; how the search ended then,
+    or ""."""
+    offered = {_hit_key(h) for h in found.hits}
+    said = {
+        (r["indexer_id"], r["guid"]): {one["reason"] for one in json.loads(r["rejection"] or "[]")}
+        for r in conn.execute(
+            "SELECT indexer_id, guid, rejection FROM engine_release_candidates"
+            " WHERE search_job_id = ?",
+            (job["id"],),
+        )
+    }
+    ended = ""
+    for one in state.chosen_releases(conn, job["kind"], job["title_id"]):
+        posts = one["copies"]
+        if one["season"] != job["season_number"]:
+            continue
+        gone = all(
+            found_gone(conn, job["kind"], guid)
+            or (indexer in asked and (indexer, guid) not in offered)
+            for indexer, guid in posts
+        )
+        # With nothing said against it, it was not taken all the same: the grab was refused.
+        against = [said[post] for post in posts if post in said]
+        over = bool(against) and all(not whys or whys - _PASSES for whys in against)
+        if gone or over:
+            state.forget_chosen(conn, job["kind"], job["title_id"], posts)
+            ended = search_state.CHOSEN_GONE if gone else ended or search_state.CHOSEN_OVER
+    return ended
+
+
 def _still_tried(
-    verdicts: Iterable[Verdict], ctx: TitleContext, stopped: frozenset[int], enough: frozenset[int]
+    verdicts: list[Verdict], ctx: TitleContext, stopped: frozenset[int], enough: frozenset[int]
 ) -> list[Verdict]:
     """Those of *verdicts* whose release holds nothing of *stopped* and takes the place of no file
-    of *enough*, which are tried no more."""
+    of *enough*, which are tried no more, nor may be another title's where a person chose which waits
+    for room."""
+    kept_for = _kept_for_chosen(verdicts, ctx)
     return [
         v
         for v in verdicts
-        if stopped.isdisjoint(_slots(v.candidate, ctx)) and not _replaces(v.candidate, ctx, enough)
+        if stopped.isdisjoint(_slots(v.candidate, ctx))
+        and not _replaces(v.candidate, ctx, enough)
+        and (kept_for.isdisjoint(_slots(v.candidate, ctx)) or not unsure(v.candidate, ctx))
     ]
 
 

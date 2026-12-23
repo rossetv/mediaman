@@ -439,6 +439,11 @@
         return say(stopped(note.title) + (note.line ? ' ' + note.line : ''));
       }
     }
+    // Of a copy in doubt an admin is asked in Downloads, whatever else of the title is here.
+    if (now.item && now.item.stuck === 'doubt' && (admin || isStuck(now.item))) {
+      return admin ? say(whyStuck(now.item), { bad: true, link: { act: 'downloads', text: 'See it in Downloads' } })
+        : say(stuckTold(now.item, false));
+    }
     var line = d.kind === 'movie' ? filmLine(d, now, admin, playing, size) : showLine(d, now, admin, playing);
     return playing || !now.item || isListed(now, admin) ? line : askedByOthers(d, now, line);
   };

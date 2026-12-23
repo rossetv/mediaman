@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import json
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
 
 from mediaman.domain.downloads.queue.from_engine import engine_queue
-from mediaman.domain.engine import config_store, state
+from mediaman.domain.engine import config_store, failures, state
 from mediaman.domain.engine.api import (
     MAYBE_ANOTHER,
     UNNAMED_PACKS,
@@ -28,6 +30,7 @@ from mediaman.domain.engine.library import presence, store
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.engine.migrate import rekey
+from mediaman.domain.engine.search import wishes
 from mediaman.domain.media_actions import swap
 from tests.helpers.factories import insert_media_item, insert_settings
 
@@ -770,7 +773,8 @@ def test_what_is_searched_for_says_that_a_copy_of_it_waits_for_an_admin(conn):
         origin="backlog", now=stamp, movie_id=films[0],
     )  # fmt: skip
     state.set_grab_state(conn, grab, "failed", stamp)
-    assert state.hold_failed_grab(conn, grab, stamp, error="its name says", in_doubt=True)
+    why = not_placed_reason(1, "its name says Film 9")
+    assert state.hold_failed_grab(conn, grab, stamp, error=why, in_doubt=True)
     # The daily limits stopped the search since: none was made, and the copy still waits.
     later = (NOW + timedelta(minutes=1)).isoformat()
     conn.execute(
@@ -784,6 +788,8 @@ def test_what_is_searched_for_says_that_a_copy_of_it_waits_for_an_admin(conn):
 
     waiting = {q.title: q.attention for q in engine.queue() if q.status is QueueStatus.SEARCHING}
     assert waiting == {"Film 1": MAYBE_ANOTHER, "Film 2": ""}
+    asked = {q.title: q.kept and q.kept.why for q in engine.queue()}
+    assert asked == {"Film 1": "its name says Film 9", "Film 2": None}
     cards = {card["title"]: card["search_hint"] for card in engine_queue(engine, NOW)[0]}
     assert cards["Film 1"].startswith(MAYBE_ANOTHER)
 
@@ -999,6 +1005,58 @@ def test_a_season_of_which_only_packs_with_unnamed_videos_are_found_says_so(conn
     assert len(told) == 1 and "Harbour Lights, season 2" in told[0]
     [card] = engine_queue(engine, NOW)[0]
     assert card["search_hint"].startswith(UNNAMED_PACKS)
+
+
+def test_a_copy_an_admin_uses_shows_as_being_put_in_its_place_and_wakes_the_watcher(conn):
+    film = store.add_movie(conn, tmdb_id=601, title="Example Film", now=_at(9))
+    grab = state.begin_grab(
+        conn, tracking_id="trk", kind="movie", title_id=film, movie_id=film,
+        release_title="Example.Film.2160p", origin="backlog", now=_at(5),
+    )  # fmt: skip
+    state.set_grab_state(conn, grab, "failed", _at(4))
+    state.hold_failed_grab(
+        conn, grab, _at(4), error=not_placed_reason(1, "its name says Film 9"), in_doubt=True,
+        kept_file=json.dumps({"file": "a.mkv", "videos": 1, "bytes": 5}),
+    )  # fmt: skip
+    engine, woken = _on_engine(conn), []
+    watcher = SimpleNamespace(wake=lambda: woken.append(1), jobs=lambda: None)
+    engine._parts = replace(engine._parts, watcher=watcher)
+    engine._read = lambda: None  # type: ignore[method-assign]
+
+    engine.use_kept("trk")
+
+    assert woken == [1]
+    assert [(q.ref, q.status) for q in engine.queue()] == [("trk", QueueStatus.IMPORTING)]
+    assert failures.held_problems(conn) == ()
+    # What holds it afterwards is told of, whoever chose it.
+    conn.execute("UPDATE engine_grabs SET last_error = 'cannot be marked as a library'")
+    conn.commit()
+    assert len(failures.held_problems(conn)) == 1
+
+
+def test_once_an_admin_refuses_a_release_found_the_title_is_searched_for_at_once(conn, monkeypatch):
+    film = store.add_movie(conn, tmdb_id=601, title="Example Film", now=_at(9))
+    unit = Unit("movie", film)
+    root = store.add_root_folder(conn, "movie", "/library/films", _at(9))
+    store.set_title_path(conn, "movie", film, root, "Example Film")
+    job = search_state.enqueue(conn, unit, "backlog", _at(2))
+    conn.execute(
+        "UPDATE engine_search_jobs SET started_at = ?, finished_at = ?,"
+        " outcome = 'unsure_no_space'",
+        (_at(2), _at(2)),
+    )
+    conn.commit()
+    lacked = json.dumps([{"kind": "profile", "reason": "no_space", "text": ""}])
+    found = {"guid": "g", "release_title": "one", "size_bytes": 5, "rank": 0, "rejection": lacked,
+             "parsed": {"unsure": True}}  # fmt: skip
+    state.record_candidates(conn, job, [found], (NOW + timedelta(days=1)).isoformat())
+    monkeypatch.setattr(wishes, "read_eviction_config", lambda conn: SimpleNamespace(mode="on"))
+    engine = _on_engine(conn)
+    (asked,) = [q.kept for q in engine.queue()]
+
+    engine.answer_found(asked.ref, use=False)
+
+    assert engine._parts.runner.pressed == [unit]
 
 
 @pytest.mark.parametrize(

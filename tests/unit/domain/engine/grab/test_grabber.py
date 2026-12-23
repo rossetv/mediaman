@@ -34,10 +34,12 @@ from mediaman.domain.engine.decide.types import (
     Episode,
     Reason,
     Refusal,
+    Standing,
     TitleContext,
     Unit,
     Verdict,
 )
+from mediaman.domain.engine.decide.whose import Show, Whose
 from mediaman.domain.engine.grab import grabber as grabber_module
 from mediaman.domain.engine.grab.grabber import Grabber, LibraryAway, WaitingFull
 from mediaman.domain.engine.grab.nzb_fetch import HostPacer
@@ -1059,6 +1061,46 @@ def test_a_release_that_never_reached_the_client_does_not_start_the_searches_afr
     assert world.grab_row_state() == "failed"
     assert search_state.search_progress(world.conn, ctx.unit).searches == 1
     assert not world.conn.execute("SELECT 1 FROM engine_wanted_attempts").fetchone()
+
+
+@pytest.mark.parametrize("by_its_twin", [False, True])
+def test_a_release_a_person_chose_before_is_sent_as_picked_and_the_choice_is_then_used_up(
+    world, by_its_twin
+):
+    ctx = world.tv()
+    twin = world.release(ctx, on=1)
+    release = replace(
+        world.release(ctx), whose=Whose(among=(Show("Example Show", 2009),)), fallbacks=(twin,)
+    )
+    post = (twin if by_its_twin else release).item
+    post = (post.indexer_id, post.guid)
+    state._set_chosen(
+        world.conn,
+        ctx.unit.kind,
+        ctx.unit.title_id,
+        [{"season": 1, "episodes": [], "copies": [post]}],
+    )
+    world.conn.commit()
+    ctx = replace(ctx, chosen=frozenset({post}))
+
+    world.grabber().grab(Verdict(release), ctx, origin="backlog")
+
+    (grab,) = world.conn.execute("SELECT picked, asked, unsure FROM engine_grabs").fetchall()
+    assert tuple(grab) == (1, 1, 0)
+    assert state.chosen_releases(world.conn, ctx.unit.kind, ctx.unit.title_id) == []
+
+
+def test_a_release_a_person_chose_before_takes_no_files_place(world):
+    ctx = world.tv()
+    release = replace(world.release(ctx), whose=Whose(among=(Show("Example Show", 2009),)))
+    slot = release.episode_ids[0]
+    ctx = replace(
+        ctx,
+        chosen=frozenset({(release.indexer_id, release.guid)}),
+        standings={slot: Standing(q.HDTV_720P, left_alone=True)},
+    )
+    with pytest.raises(GrabRefused, match="another title"):
+        world.grabber().grab(Verdict(release), ctx, origin="retry", replace_existing=True)
 
 
 def test_picking_a_release_found_gone_says_it_is_gone_and_asks_no_indexer(world):
