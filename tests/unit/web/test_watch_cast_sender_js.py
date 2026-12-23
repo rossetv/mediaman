@@ -439,6 +439,10 @@ def test_a_reloaded_page_finds_what_plays_and_follows_it() -> None:
     assert (out["posts"], out["beacons"]) == ([], [])
 
 
+def test_a_play_taken_up_after_a_reload_changes_a_subtitle_by_another_stream() -> None:
+    assert _run("reloadedTracks") == {"card": True, "retrack": None}
+
+
 def test_where_nothing_can_be_on_the_player_is_told_at_once_and_nothing_is_loaded() -> None:
     out = _run("nothing")
     assert out["never"] == {"found": None, "scripts": []}
@@ -748,6 +752,9 @@ def test_a_play_that_is_left_shows_at_once_with_all_a_remote_needs() -> None:
         "quality": "low",
         "subtitle_id": "44",
         "subtitle_tracks": [{"id": "44", "label": "English"}],
+        # The TV lists no track for it: it is in the picture.
+        "text_subtitles": [],
+        "subtitle_burned": True,
         "audio_id": None,
         "audio_tracks": [],
         "next": {"rating_key": "102", "label": "S1 · E5 — Windfall"},
@@ -1261,6 +1268,22 @@ def test_a_subtitle_burned_into_the_picture_or_not_a_track_starts_another_stream
     # Away from a burned one, the picture must change too.
     assert out["toTrackAgain"]["asked"] == [["34", True]]
     assert out["toTrackAgain"]["load"]["active"] == [2]
+
+
+def test_the_player_has_a_text_subtitle_shown_on_the_tv_and_hears_which_are_tracks() -> None:
+    out = _text_tracks()
+    assert out["byPlayer"] == {
+        "calls": ["tracks 2"],
+        "shown": "34",
+        "text": ["33", "34"],
+        "burned": False,
+    }
+    # One that is not a track of the TV's needs another stream.
+    assert out["notByPlayer"] is None
+
+
+def test_a_subtitle_the_tv_lists_no_track_for_hands_back_the_stream_it_was_burned_into() -> None:
+    assert _run("groupUnlisted") == "st3"
 
 
 def test_a_subtitle_change_the_tv_refuses_is_refused_and_what_shows_stays() -> None:

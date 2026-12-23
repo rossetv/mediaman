@@ -489,6 +489,7 @@
         position_s: c.position_s, duration_s: c.duration_s, markers: c.markers, chapters: c.chapters,
         quality: c.quality, subtitle: c.subtitle_id, subtitle_tracks: c.subtitle_tracks,
         audio: c.audio_id, audio_tracks: c.audio_tracks, next: c.next, previous: c.previous || null,
+        text_subtitles: c.text_subtitles, subtitle_burned: c.subtitle_burned,
         upnext_in_s: c.upnext_in_s, still_in_s: c.still_in_s,
         still_since_s: c.still_in_s == null ? null : STILL_S - c.still_in_s,
         // Its screen shows nothing of mediaman's: a count to a skip is the card's.

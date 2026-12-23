@@ -6961,9 +6961,49 @@ const scenarios = {
   /* Whether the button is there, and what the sheet lists. */
   /* The start each way of the browser's own asks of the server from here. */
   async away_cast_ask(p) {
+    p.elsewhere.languages = true;
+    p.held.tracks = { remembered: false, defaults: { audio_lang: null, subtitle_lang: null } };
+    p.held.trackAnswer = { audio: '61', subtitle: '71', remembered: true };
     await streamPlays(p, 30);
-    await castPlays(p);
+    const way = await castPlays(p);
+    mediaPlays(way.media, 200);
+    await settle();
+    await pickTrack(p, '[data-subtitle="71"]');
+    p.tick(800);
+    await settle();
     return p.elsewhere.sent.filter((s) => /cast\/stream$/.test(s.post)).map((s) => s.body);
+  },
+  /* A Chromecast given the text subtitles as tracks, and one then picked. */
+  async away_cast_text(p) {
+    const drawn = { text_subtitles: ['71', '72'], text_subtitles_windowed: [], subtitle_vtt: null, subtitle_burned: false };
+    p.held.tracks = { remembered: false, defaults: { audio_lang: null, subtitle_lang: null } };
+    p.held.trackAnswer = { audio: '61', subtitle: '71', remembered: true };
+    await streamPlays(p, 30);
+    p.elsewhere.castFails.push(() => Promise.resolve(Object.assign({ stream_id: 'cx', url: '/api/cast/Tx/index.m3u8', duration_s: 3000, quality: 'auto' }, TRACKS, drawn)));
+    const way = await castPlays(p, true);
+    const shown = [];
+    way.play.retrack = (id) => { shown.push(id); return Promise.resolve(); };
+    mediaPlays(way.media, 200);
+    await settle();
+    await pickTrack(p, '[data-subtitle="71"]');
+    p.tick(800);
+    await settle();
+    const out = { given: [way.stream.text_subtitles, way.stream.text_subtitles_windowed, way.stream.subtitle_tracks.length], shown: shown,
+      starts: p.elsewhere.starts().length, loads: way.loads.length, kept: [way.kept.subtitle, way.kept.given.subtitle], said: p.toasts.map((t) => t.text) };
+    // The TV takes another stream than the one asked for, then this page is left.
+    way.play.load = (stream) => { stream.stream_id = 'burned'; return Promise.resolve(); };
+    way.play.retrack = () => null;
+    p.elsewhere.languages = true;
+    p.held.trackAnswer = { audio: '61', subtitle: '72', remembered: true };
+    await pickTrack(p, '[data-subtitle="72"]');
+    p.tick(800);
+    await settle();
+    p.held.trackAnswer = { audio: '62', subtitle: '72', remembered: true };
+    await pickTrack(p, '[data-audio="62"]');
+    p.tick(800);
+    await settle();
+    out.stopped = p.beacons.map((b) => b.url).filter((url) => /stop$/.test(url)).pop();
+    return out;
   },
   async away_air_ask(p) {
     await streamPlays(p, 30);
