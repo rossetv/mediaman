@@ -51,6 +51,7 @@ class LibraryShow:
     title: str
     anime: bool
     season_count: int
+    seasons: frozenset[int]  # the numbers of these and of those the downloader knows
     added_at: str
     tvdb_id: int | None = None
     year: int | None = None
@@ -244,10 +245,14 @@ def _shows(
     # rationale: only fixed fragments and "?" placeholders are joined; every value is bound
     rows = conn.execute(  # nosec B608
         "SELECT s.*, COALESCE(s.tmdb_id, (SELECT m.tmdb_id FROM title_meta m"
-        " WHERE m.id_type = 'tvdb' AND m.id = s.tvdb_id)) AS known_tmdb_id FROM ("
+        " WHERE m.id_type = 'tvdb' AND m.id = s.tvdb_id)) AS known_tmdb_id,"
+        " (SELECT json_group_array(n.season_number) FROM engine_series e JOIN engine_seasons n"
+        " ON n.series_id = e.id WHERE e.tmdb_id = s.tmdb_id OR e.tvdb_id = s.tvdb_id)"
+        " AS tracked FROM ("
         "SELECT show_rating_key, MAX(COALESCE(show_title, title)) AS show_title,"
         f" MAX(media_type IN ({anime_marks})) AS anime,"
         " COUNT(DISTINCT CASE WHEN season_number > 0 THEN season_number END) AS seasons,"
+        " json_group_array(DISTINCT season_number) AS numbers,"
         " MAX(added_at) AS added_at, MAX(tvdb_id) AS tvdb_id, NULLIF(MAX(tmdb_id), 0) AS tmdb_id,"
         " MAX(year) AS year, MIN(file_path) AS file_path"
         f" FROM media_items WHERE {' AND '.join(where)}"
@@ -260,6 +265,9 @@ def _shows(
             title=r["show_title"],
             anime=bool(r["anime"]),
             season_count=r["seasons"],
+            seasons=frozenset(
+                n for n in (*json.loads(r["numbers"]), *json.loads(r["tracked"])) if n and n > 0
+            ),
             added_at=r["added_at"],
             tvdb_id=r["tvdb_id"],
             # a title not scanned since years were stored has only its folder's

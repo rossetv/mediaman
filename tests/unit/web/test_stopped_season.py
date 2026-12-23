@@ -9,16 +9,16 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from mediaman.domain.downloads import notifications
+from mediaman.domain.downloads import notifications, titles
 from mediaman.domain.downloads._notification_claims import (
     ClaimedNotificationRow,
     _claim_pending_notifications,
 )
 from mediaman.domain.downloads._notification_email import get_notification_template
 from mediaman.domain.downloads.queue import from_engine
-from mediaman.domain.engine import current
+from mediaman.domain.engine import current, state
 from mediaman.domain.engine.api import EpisodeRef, TitleKey
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library import store, wanted
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.library import catalog
 from mediaman.domain.media_actions import seasons as _seasons
@@ -158,6 +158,61 @@ def test_asking_again_never_wants_an_episode_the_source_no_longer_lists(conn, mo
         "SELECT episode_number FROM engine_episodes WHERE monitored = 1 ORDER BY episode_number"
     )
     assert [row[0] for row in wanted] == ([1, 3] if airing else [1])
+
+
+def test_downloads_has_a_row_for_an_unlisted_episode_only_while_it_comes(conn, monkeypatch):
+    engine = _stopped(conn, monkeypatch, filed=1, airing=False)
+    show, episode = conn.execute(
+        "SELECT series_id, id FROM engine_episodes WHERE episode_number = 2"
+    ).fetchone()
+    conn.execute(
+        "UPDATE engine_episodes SET monitored = 1, gone_from_source_at = ? WHERE id = ?",
+        (NOW.isoformat(), episode),
+    )
+    conn.commit()
+
+    def rows():
+        titles.reset()
+        return titles.built(conn, "0" * 64).rows
+
+    # It is looked for, and the season is whole without it.
+    assert wanted.wanted_episodes(conn, lambda *_a: False)[0]["id"] == episode
+    assert engine.states([SHOW])[SHOW].seasons[0].sought == 1
+    assert list(rows()) == []
+
+    state.begin_grab(
+        conn, tracking_id="t1", kind="tv", title_id=show, release_title="Example.S01E02",
+        origin="press", now=NOW.isoformat(), episode_ids=[episode],
+    )  # fmt: skip
+    [row] = rows()
+    assert [(e["n"], e["state"]) for e in titles._episodes(
+        engine, row, SHOW, {1: "11"}, 1, NOW.date()
+    )] == [(1, "ready"), (2, "moving")]  # fmt: skip
+
+
+def test_episodes_in_doubt_that_nobody_wants_are_told_as_missing_and_asked_about_once_asked_for(
+    conn, monkeypatch
+):
+    engine = _stopped(conn, monkeypatch, filed=1, airing=False, out=3)
+    conn.execute("UPDATE engine_episodes SET numbering_review = 1 WHERE episode_number > 1")
+    conn.commit()
+    season = engine.states([SHOW])[SHOW].seasons[0]
+    assert (season.with_file, season.aired, season.stopped, season.held) == (1, 3, 2, 0)
+    assert store.episodes_for_review(conn) == []
+
+    answer = _seasons.add_to_engine_show(
+        conn,
+        engine,
+        tracked=engine.title_for("tv", tmdb_id=700),
+        title="Example Show",
+        numbers=[1],
+        actor="boss",
+        email=None,
+    )
+
+    assert answer.extra["seasons"] == [{"number": 1, "result": "asked"}]
+    assert [r["episode_number"] for r in store.episodes_for_review(conn)] == [2, 3]
+    assert engine.states([SHOW])[SHOW].seasons[0].held == 2
 
 
 @pytest.mark.parametrize("filed", [0, 1])

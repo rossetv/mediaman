@@ -52,6 +52,21 @@ def missing_seasons(
     ]
 
 
+def seasons_shown(title: Mapping[str, Any], now: Mapping[str, Any]) -> int | None:
+    """How many seasons the page of *title* lists beside its specials, with those only *now*
+    knows; what was said of it where it lists none."""
+    listed = (*title["seasons"], *title["more_seasons"], *now["seasons"])
+    return len({s["number"] for s in listed if s["number"]}) or title["season_count"]
+
+
+def seasons_on_card(seasons: Collection[int], tmdb_id: int | None) -> int:
+    """``seasons_shown`` for the card of a show with *seasons*, by what TMDB was last heard to
+    list."""
+    held = catalog.held_details("tv", tmdb_id) if tmdb_id else None
+    listed = beside(seasons, (held or {}).get("tmdb_seasons", ()))
+    return len({n for n in seasons if n} | {s["number"] for s in listed if s["number"]})
+
+
 def season_standings(
     conn: sqlite3.Connection,
     view: catalog.DownloadView,

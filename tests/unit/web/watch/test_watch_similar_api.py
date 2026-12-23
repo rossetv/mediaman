@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import pytest
 
+from mediaman.domain.library import catalog
 from tests.unit.web.watch.test_watch_catalog_api import (  # noqa: F401  (fixtures)
     _fresh_memo,
     arr,
@@ -78,7 +79,7 @@ def test_similar_names_the_librarys_own_title_first(viewer, library, paths, arr)
     assert not any(path == "/search/multi" for path, _ in paths.asked)
 
 
-def test_a_library_show_like_it_says_its_seasons(viewer, library, paths, arr):
+def test_a_library_show_like_it_says_its_seasons(viewer, library, paths, arr, monkeypatch):
     library.execute("UPDATE media_items SET tmdb_id = 55 WHERE show_rating_key = '500'")
     library.commit()
     paths.answers["/movie/11/recommendations", ""] = [
@@ -92,6 +93,12 @@ def test_a_library_show_like_it_says_its_seasons(viewer, library, paths, arr):
         ("tmdb-tv-55", "show-500", 2),
         ("tmdb-movie-12", None, None),
     ]
+
+    # Its page lists the seasons TMDB has beside those here.
+    seasons = [{"number": n} for n in (1, 2, 3)]
+    monkeypatch.setattr(catalog, "held_details", lambda *_a: {"tmdb_seasons": seasons})
+    items = viewer.get("/api/watch/similar", params={"q": "the glasshouse"}).json()["items"]
+    assert items[0]["season_count"] == 3
 
 
 def test_a_library_title_that_only_holds_the_words_gives_way_to_tmdbs_own(

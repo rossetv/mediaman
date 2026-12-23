@@ -57,6 +57,7 @@ from mediaman.web.routes.watch.pages import (
     progress_fields,
     resumable,
 )
+from mediaman.web.routes.watch.title_seasons import seasons_shown
 
 router = APIRouter()
 
@@ -369,6 +370,7 @@ def api_watch_preview(
     # At the ref the page reads it again by.
     at = out["library_ref"] or out["tmdb_ref"] or ref
     now = title_now.build(conn, request.app.state.config.secret_key, username, at)
+    out["season_count"] = seasons_shown(out, now or title_now.NOTHING)
     return respond_ok({**_trimmed(out), "now": now or title_now.NOTHING})
 
 

@@ -256,6 +256,10 @@ class SeasonState:
     #: Of a wanted season: aired, wanted episodes without a file that wait for a person's check
     #: of their numbers. Nothing searches for them, so they keep nothing from being ready.
     held: int = 0
+    #: Not counted above: aired a while ago, without a file, and no longer listed by the source.
+    unlisted: int = 0
+    #: Those of them that are searched for all the same.
+    sought: int = 0
 
 
 @dataclass(frozen=True)
@@ -283,6 +287,18 @@ class QueueStatus(StrEnum):
     #: Downloaded; being moved into the library.
     IMPORTING = "importing"
     NEEDS_ATTENTION = "needs_attention"
+
+
+@dataclass(frozen=True)
+class Asks:
+    """An empty library folder that waits for a person's yes."""
+
+    #: What it holds, as said of it: "films", "TV" or "anime".
+    folder: str
+    #: The page of Settings that asks.
+    page: str
+    #: The yes was given, and mediaman could not write to the folder.
+    unwritable: bool = False
 
 
 @dataclass(frozen=True)
@@ -337,6 +353,8 @@ class QueueItem:
     attention: str = ""
     #: Held only while a disk is away: it goes on by itself once that is back.
     disk_away: bool = False
+    #: Set where its library's folder is empty and waits for a person's yes.
+    asks: Asks | None = None
     #: While searching: since when, how many searches found nothing, and the last one.
     searching_since: datetime | None = None
     searches: int = 0

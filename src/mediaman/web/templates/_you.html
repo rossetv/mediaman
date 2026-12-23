@@ -6,13 +6,16 @@
 {% set _view = ((request.query_params.get('you') or '') if _at == '/' else _at).strip('/') if request is defined else '' %}
 {% set _opens = _view.split('/')[0] %}
 {% set _width = ' is-wider' if _opens == 'settings' and is_admin else ' is-wide' if _opens == 'history' else '' %}
-<div class="you{{ _width }}" id="you" hidden{% if is_admin %} data-admin{% endif %}>
+{# Where watch/you.js is sure to open the pane, its frame and the wait in it are drawn before any script has come. #}
+{% set _frame = ('settings' if _opens == 'settings' and is_admin else 'history' if _opens == 'history'
+                 else 'profile' if _view in ('profile', 'account') else '') %}
+<div class="you{{ _width }}{% if _frame %} is-open is-loading{% endif %}" id="you"{% if _frame %} data-wait="{{ _frame }}"{% else %} hidden{% endif %}{% if is_admin %} data-admin{% endif %}>
   <div class="you__veil" data-you-close></div>
   <section class="you__panel" role="dialog" aria-modal="true" aria-labelledby="you-title" tabindex="-1">
     <div class="you__grab" aria-hidden="true"></div>
     <header class="you__bar">
       <button type="button" class="you__back is-off" data-you-back inert>{{ icon("i-chevron-left") }}<span class="you__back-label"></span></button>
-      <h2 class="you__title" id="you-title" tabindex="-1"></h2>
+      <h2 class="you__title" id="you-title" tabindex="-1">{{ _frame|capitalize }}</h2>
       <button type="button" class="you__close" data-you-close aria-label="Close">{{ icon("i-xmark") }}</button>
     </header>
     <div class="you__views">

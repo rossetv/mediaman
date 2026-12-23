@@ -471,3 +471,13 @@ def test_an_episode_that_goes_in_under_another_number_is_said_before_the_move() 
     assert "Episodes 11 and 12 go in as episodes 1 and 2 of Season 2" in new["season"]
     for said in same.values():
         assert "number" not in said and "goes in" not in said
+
+
+def test_an_empty_folder_that_waits_for_a_yes_is_said_in_the_list_and_not_as_undeletable() -> None:
+    got = _run("emptyFolder")
+    assert got["row"] == {"warn": "The films folder is empty. Say whether its disk is connected."}
+    assert got["anime"] == {"warn": "The anime folder is empty. Say whether its disk is connected."}
+    assert got["nav"] == "/media/films is empty"
+    assert got["unmarked"] == {
+        "warn": "mediaman can’t write to the films folder. Check its permissions."
+    }

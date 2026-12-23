@@ -522,6 +522,7 @@
     p.tiles = strip(s.page, p.low, '', 'is-tiles', { still: true, onFocus: function (item, at, how) { onTile(s, item, how); } });
     p.tiles.track.mmRow.entry = function () { return tileOf(s, s.season); };
     p.eps = strip(s.page, p.low, '', 'is-eps', { still: true });
+    p.old = p.eps.section.appendChild(node('p', 'tvt-old'));
     p.none = p.low.appendChild(node('section', 'tvt-sec tvt-none'));
     p.noneName = p.none.appendChild(node('h2'));
     p.noneSaid = p.none.appendChild(node('p'));
@@ -695,6 +696,7 @@
       if (!text && s.playGo) text = s.playGo.left;
     }
     say(s.parts.note, text, 'tvt-note' + (bad ? ' is-err' : ''));
+    s.parts.head.classList[s.now.plex ? 'add' : 'remove']('is-told');
   }
 
   /* ── its presses ── */
@@ -752,7 +754,8 @@
     // Nothing of it is listed while the downloader is out, wanted or not.
     if (now.outage === 'off' || now.outage === 'engine' || now.outage === 'unavailable') return WAITING_MS;
     var all = brought(now);
-    if (!all.length) return null;
+    // Plex may be put right at any time.
+    if (!all.length) return now.plex ? WAITING_MS : null;
     if (Date.now() - s.pressedAt < MINUTE_MS && all.some(looking)) return SOON_MS;
     return all.some(function (x) { return MOVING[x.state]; }) ? MOVING_MS : WAITING_MS;
   }
@@ -1038,8 +1041,10 @@
     var away = Boolean(season) && !here(season);
     hide(p.none, !away);
     hide(p.eps.section, !season || away);
+    var old = season ? W.unlisted(season.now, s.now) : '';
+    if (p.old.textContent !== old) p.old.textContent = old;
     if (away) {
-      var name = season.own || season.name, said = seasonSaid(s, season);
+      var name = season.own || season.name, said = seasonSaid(s, season) + (old ? ' ' + old : '');
       if (p.noneName.textContent !== name) p.noneName.textContent = name;
       if (p.noneSaid.textContent !== said) p.noneSaid.textContent = said;
     }

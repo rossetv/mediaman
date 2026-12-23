@@ -18,6 +18,7 @@ button.sl__open:active::after { background: rgb(255 255 255 / .06); }
 .sl__t > b > i { font-style: normal; font-weight: 400; color: var(--t2); margin-left: 4px; }
 /* Read whole: why a season was evicted, or why a press on it did nothing. */
 .sl__t > small { display: block; margin-top: 2px; font-size: 13px; color: var(--t3); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.sl__t > small:empty { display: none; }
 .sl__t > small.is-bad { color: var(--warning); }
 .sl__t > small.tl-err { color: var(--danger-text); }
 .is-away .sl__t > b { color: var(--t2); font-weight: 500; }
@@ -58,10 +59,10 @@ button.sl__open:active::after { background: rgb(255 255 255 / .06); }
 .ttl .sl .ttl__season-text { max-width: 68ch; }
 .ttl .sl .watch-episodes { padding: 0; margin: 0; }
 .ttl .sl .watch-eprow { margin-inline: -6px; grid-template-columns: minmax(0, 1fr) 96px; background: none; }
-.ttl .sl .watch-ep { --ep-num: 22px; --ep-thumb: 148px; --ep-gap: 14px; --ep-pad: 6px; padding: 8px 6px; }
+.ttl .sl .watch-eprow { --ep-num: 22px; --ep-thumb: 148px; --ep-gap: 14px; --ep-pad: 6px; }
+.ttl .sl .watch-ep { padding: 8px var(--ep-pad); }
 .ttl .sl .watch-ep__meta { font-size: 13px; }
 .ttl .sl .watch-ep__num { font-size: 15px; font-variant-numeric: tabular-nums; }
-.ttl .sl .watch-ep__more { margin-left: calc(6px + 22px + 148px + 2 * 14px); }
 .ttl .sl .watch-eprow:has(> :is(.watch-ep--in-progress, .watch-ep--next)) { background: rgb(255 255 255 / .05); }
 @media (hover: hover) { .ttl .sl .watch-eprow:hover { background: rgb(255 255 255 / .06); box-shadow: none; transform: none; } }
 .ep-end { grid-area: 1 / 2; display: flex; align-items: center; justify-content: flex-end; height: 99px; }
@@ -112,7 +113,8 @@ button.sl__open:active::after { background: rgb(255 255 255 / .06); }
   .ep-range { margin-inline: -12px; padding-inline: 12px; }
   .tl-get, .tl-rest { min-height: 36px; }
   .ttl .sl .watch-eprow { grid-template-columns: minmax(0, 1fr) 44px; }
-  .ttl .sl .watch-ep { --ep-num: 18px; --ep-thumb: 112px; --ep-gap: 10px; align-content: center; min-height: 92px; }
+  .ttl .sl .watch-eprow { --ep-num: 18px; --ep-thumb: 112px; --ep-gap: 10px; }
+  .ttl .sl .watch-ep { align-content: center; min-height: 92px; }
   .ttl .sl .watch-ep__title { font-size: 14px; line-height: 1.3; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
   .ttl .sl .watch-ep__num { font-size: 13px; }
   .ep-end { flex-direction: column; justify-content: center; height: auto; align-self: center; }
@@ -141,6 +143,7 @@ button.sl__open:active::after { background: rgb(255 255 255 / .06); }
 
 /* On the narrowest phones what an episode is about goes under its picture. */
 @media (max-width: 359.98px) {
-  .ttl .sl .watch-ep { --ep-thumb: 88px; grid-template-areas: "num thumb text" ". about about"; }
-  .ttl .sl .watch-ep__more { margin-left: calc(6px + 18px + 10px); }
+  .ttl .sl .watch-eprow { --ep-thumb: 88px; }
+  .ttl .sl .watch-ep { grid-template-areas: "num thumb text" ". about about"; }
+  .ttl .sl .watch-ep__more { margin-left: calc(var(--ep-pad) + var(--ep-num) + var(--ep-gap)); }
 }

@@ -10,11 +10,12 @@ import pytest
 
 from mediaman.domain.auth.password_hash import create_user
 from mediaman.domain.engine import config_store
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine.importing.run import mark_root
+from mediaman.domain.engine.library import presence, store
 from mediaman.domain.library.metadata.plex import PlexClient
 from mediaman.domain.setup import state
 from mediaman.shared.time import now_utc
-from tests.helpers.factories import insert_settings
+from tests.helpers.factories import insert_media_item, insert_settings
 
 NOW = "2026-01-01T12:00:00+00:00"
 
@@ -137,6 +138,36 @@ def test_one_app_brought_over_still_leaves_plex_to_be_read(conn):
     _came_over(conn, "radarr")
 
     assert state.reading_due(conn, "arr") is True
+
+
+def test_an_empty_library_folder_is_named_until_someone_says_its_disk_is_connected(
+    conn, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    (tmp_path / "films").mkdir()
+    _library(conn, "1", "movie", str(tmp_path / "films"))
+    presence.note_seen(conn, mark_root)
+    [root] = store.list_root_folders(conn)
+
+    assert _read(conn)["asks"] == [{"id": root["id"], "path": root["path"], "warning": ""}]
+    insert_media_item(conn, id="t", file_path=f"{root['path']}/Film/film.mkv")
+    assert "Plex still lists 1 title in this folder" in _read(conn)["asks"][0]["warning"]
+    presence.say_connected(conn, root["path"], mark_root)
+    assert _read(conn)["asks"] == []
+
+
+def test_a_library_that_was_used_and_is_now_empty_and_unmarked_is_asked_about_too(
+    conn, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    show = tmp_path / "films" / "Film"
+    show.mkdir(parents=True)
+    _library(conn, "1", "movie", str(tmp_path / "films"))
+    presence.note_seen(conn, mark_root)
+    show.rmdir()
+    (tmp_path / "films" / presence.MARKER).unlink()
+
+    assert [a["path"] for a in _read(conn)["asks"]] == [str(tmp_path / "films")]
 
 
 def test_neither_plex_nor_a_disk_is_asked(conn, monkeypatch):

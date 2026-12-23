@@ -110,8 +110,11 @@ class _PutAway(BaseModel):
 
 
 @router.get("/downloading")
-def downloading(request: Request) -> JSONResponse:
-    """Everything the page shows."""
+def downloading(request: Request, known: bool = False) -> JSONResponse:
+    """Everything the page shows; with *known*, what needs no wait for NZBGet or a disk, marked
+    ``checking``."""
+    if known:
+        return respond_ok({**_read(request, probe=False)[0], "checking": True})
     return respond_ok(_body(request))
 
 
@@ -396,7 +399,7 @@ def _body(request: Request) -> dict[str, Any]:
     return _read(request)[0]
 
 
-def _read(request: Request) -> tuple[dict[str, Any], Found]:
+def _read(request: Request, *, probe: bool = True) -> tuple[dict[str, Any], Found]:
     """The whole answer, and what it was made from."""
     from mediaman.domain.engine import health_check, problems, test_run
 
@@ -413,6 +416,7 @@ def _read(request: Request) -> tuple[dict[str, Any], Found]:
         now=now,
         started=mode != "on" or engine is not None,
         read_at=None if engine is None else engine.client_read_at(),
+        probe=probe,
     )
     keyed = keyed_ids(conn, "engine_indexers", "api_key")
     run = test_run.current()
@@ -436,6 +440,7 @@ def _read(request: Request) -> tuple[dict[str, Any], Found]:
         "held": _held(conn),
         "run": None if run is None else run.status(),
         "last_run": _last_run(conn),
+        "proven_at": _proven_at(conn, found.client),
         "suggest": None if run is not None else _suggestion(conn),
     }
     return answer, found
@@ -479,13 +484,16 @@ def _iso(value: datetime | None) -> str | None:
 def _with_disks_away(conn: sqlite3.Connection, found: Sequence[Problem]) -> list[Problem]:
     """*found*, with each library folder whose disk is away told as that: more than that it is
     missing, and said even where the empty mount point is still there."""
-    from mediaman.domain.engine.library import presence, store
+    from mediaman.domain.engine.library import asking, presence, store
     from mediaman.domain.engine.problems import Problem
 
     away = presence.disconnected(conn)
     if not away:
         return list(found)
     roots = store.list_root_folders(conn)
+    pages = asking.pages(conn)
+    # A folder that waits is told once, as the library that cannot be filed into.
+    told = {p.path for p in found if p.code == "library_away" and p.asks}
     return [p for p in found if not (p.code == "folder_missing" and p.path in away)] + [
         Problem(
             "folder_missing",
@@ -496,8 +504,10 @@ def _with_disks_away(conn: sqlite3.Connection, found: Sequence[Problem]) -> list
             kinds=tuple(r["kind"] for r in roots if r["path"] == folder),
             what="away",
             path=folder,
+            asks=pages.get(folder),
         )
         for folder in away
+        if folder not in told
     ]
 
 
@@ -659,7 +669,7 @@ def _can_mail(conn: sqlite3.Connection, secret_key: str) -> bool:
 
 def _held(conn: sqlite3.Connection) -> list[dict[str, object]]:
     """The downloads held for a fault of ours, by title and reason, the longest held first."""
-    from mediaman.domain.engine.reasons import plain_reason
+    from mediaman.domain.engine.library import asking
 
     rows = conn.execute(
         "SELECT g.kind, g.title_id, COALESCE(s.title, m.title) AS title, g.last_error,"
@@ -670,10 +680,12 @@ def _held(conn: sqlite3.Connection) -> list[dict[str, object]]:
         " LEFT JOIN engine_episodes e ON e.id = i.episode_id"
         " WHERE g.state = 'held' AND g.our_fault = 1 ORDER BY g.state_since, g.id"
     ).fetchall()
+    waiting = asking.titles(conn) if rows else {}
     held: dict[tuple[str, int, str], tuple[str, set[tuple[int, int]]]] = {}
     for row in rows:
         # Grouped by the words read, so two faults that read alike are said once.
-        reason = plain_reason(row["last_error"] or "") or "no reason given"
+        unit = (row["kind"], row["title_id"])
+        reason = asking.held_reason(waiting, *unit, row["last_error"] or "") or "no reason given"
         _, episodes = held.setdefault(
             (row["kind"], row["title_id"], reason), (row["title"] or "A title", set())
         )
@@ -699,6 +711,20 @@ def _last_run(conn: sqlite3.Connection) -> dict[str, Any] | None:
     except ValueError:
         return None
     return {key: run.get(key) for key in ("at", "ok", "seconds", "title", "code")}
+
+
+def _proven_at(conn: sqlite3.Connection, client: dict[str, Any] | None) -> str | None:
+    """When a download last went from NZBGet into a library, of NZBGet as it is now set."""
+    if client is None:
+        return None
+    from mediaman.domain.engine import config_store
+
+    row = conn.execute(
+        "SELECT MAX(state_since) FROM engine_grabs"
+        " WHERE state = 'imported' AND client_id = ? AND created_at > ?",
+        (client["id"], config_store.changed_at(conn, "client", client["id"])),
+    ).fetchone()
+    return None if row[0] is None else str(row[0])
 
 
 def _suggestion(conn: sqlite3.Connection) -> dict[str, str] | None:

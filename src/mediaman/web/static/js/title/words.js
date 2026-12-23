@@ -201,6 +201,8 @@
 
   function standing(d, now, admin) {
     if (d.play && d.in_library) return shown('play', d.play.label || 'Play', 'i-play', { href: d.play.href });
+    // Its files are here already: asking would fetch them a second time.
+    if (now.plex) return shown('none', '', null);
     if (now.item) {
       if (d.kind === 'movie' && now.airs && AWAITED[now.item.state]) return shown('way', 'Out ' + day(now.airs, true), 'i-clock');
       return onItsWay(now.item, now, admin);
@@ -253,7 +255,7 @@
       it.next_look = x.next_look;
       next = D().facts(it, outage).slice(bare.length).trim();
     }
-    if (seen && seen.n && (x.told === 'none_found' || x.told === 'none_taken' || x.told === 'no_space')) {
+    if (seen && seen.n && !x.asks && (x.told === 'none_found' || x.told === 'none_taken' || x.told === 'no_space')) {
       var why = NONE_FIT[seen.why];
       var copies = plural(seen.n, 'copy', 'copies') + ' seen';
       text = why ? copies + '. ' + why[seen.n === 1 ? 0 : 1] : copies + ', none good enough.';
@@ -443,6 +445,9 @@
     var outage = now.outage;
     if (!playing) {
       if (d.in_library && PLEX_SAYS[d.plex_error]) return say(PLEX_SAYS[d.plex_error]);
+    }
+    if (now.plex) return say(now.plex.note);
+    if (!playing) {
       if (now.setup) return say(now.setup);
       if (outage === 'off') {
         return admin ? say('Not here, and downloading is switched off.', { link: { act: 'settings', text: 'Turn it on' } })
@@ -517,7 +522,7 @@
         return row('wait', p.day ? 'Out ' + day(p.day, true) : 'Not out yet');
       default:
         if (isLooking(p)) return row('look', 'Looking for a copy');
-        if (p.told === 'news_server') return row('wait', 'On hold');
+        if (p.told === 'news_server' || p.asks) return row('wait', 'On hold');
         if (p.told === 'turn') return row('wait', 'Not looked for yet');
         return row('lost', p.state === 'given_up' ? 'Couldn’t find it' : 'Not found yet');
     }
@@ -538,7 +543,7 @@
       if (p.state === 'waiting_for_space') return p.making ? 'Making room for the rest' : 'The rest waits for space';
       if (p.state === 'paused') return 'The rest is paused';
       if (p.state === 'coming') return next;
-      if (p.told === 'news_server' && !isLooking(p)) return 'The rest is on hold';
+      if ((p.told === 'news_server' || p.asks) && !isLooking(p)) return 'The rest is on hold';
       return now.setup ? '' : 'The rest is looked for';
     }
     if (next && s.have >= s.out) return next;
@@ -559,6 +564,15 @@
     r.text += (r.text ? ' · ' : '') + (none ? s.checks === 1 ? 'Waits for a check' : 'All wait for a check'
       : s.checks + (s.checks === 1 ? ' waits' : ' wait') + ' for a check');
     return r;
+  };
+
+  /* Said apart of the episodes the guide lists no longer: the season is whole without them. */
+  W.unlisted = function (s, now) {
+    if (!s || !now || !s.unlisted || s.refusal || s.evicted) return '';
+    var one = s.unlisted === 1;
+    var sought = now.setup || !W.takes(now) ? 0 : s.sought;
+    return s.unlisted + ' more ' + (one ? 'is' : 'are') + ' no longer in the episode guide.' +
+      (sought ? ' mediaman still looks for ' + (one ? 'it' : sought < s.unlisted ? sought + ' of them' : 'them') + '.' : '');
   };
 
   /* What is said of a copy that is to take the place of the season's; '' where none is. */
@@ -629,7 +643,7 @@
       if (!SEARCHED[s.part.state]) return 'On their way';
       if (now.setup) return 'Not looking yet';
       if (isLooking(s.part)) return 'Looking for a copy';
-      return s.part.told === 'news_server' ? 'On hold' : s.part.told === 'turn' ? 'Not looked for yet' : 'Not found yet';
+      return s.part.told === 'news_server' || s.part.asks ? 'On hold' : s.part.told === 'turn' ? 'Not looked for yet' : 'Not found yet';
     }
     if (s.refusal === 'removed') return 'Deleted by an admin';
     if (s.refusal === 'leaving') return 'About to be evicted';

@@ -1289,6 +1289,17 @@ def test_overview_draws_what_stays_what_is_reclaimable_and_what_is_free() -> Non
     assert _run("storageFigures")["other"]["chips"][-1] == "Other 145 GB"
 
 
+def test_overviews_storage_card_names_what_makes_up_the_available_figure() -> None:
+    out = _run("storageFigures")
+    # 300 + 45 - 40 = 305
+    assert _plain(out["on"]["sum"]) == (
+        "Available: 300 GB reclaimable and 45 GB free, less the 40 GB the disk keeps free."
+    )
+    assert _plain(out["off"]["sum"]) == "Available: only what is free, with eviction off."
+    for case in ("folder", "none", "unreadable", "failed"):
+        assert out[case]["sum"] == "", case
+
+
 def test_the_storage_note_does_not_say_titles_are_evicted_while_something_holds_it() -> None:
     off, not_moved = _run("storageFigures")["held"]
     assert off["note"] == "Downloads are switched off on this server, so nothing is evicted."
@@ -1369,7 +1380,8 @@ def test_cleanups_strip_says_in_few_words_that_one_of_several_disks_cannot_cover
 def test_cleanups_strip_does_not_call_a_disk_it_cannot_read_under_its_mark() -> None:
     words = _plain(_run("storageFigures")["unreadableMark"]["words"])
     assert "under what" not in words
-    assert "less the 60 GB the disks keep free" in words
+    # the unreadable disk's free space is not counted, so neither is what it keeps free
+    assert "45 GB free, less the 40 GB the disk keeps free" in words
 
 
 def test_cleanups_strip_says_petabytes_past_a_thousand_terabytes() -> None:
@@ -1395,7 +1407,8 @@ def test_off_says_would_be_reclaimable_and_counts_only_free_space() -> None:
 
 
 def test_the_storage_figures_come_from_the_dashboards_one_source() -> None:
-    assert _run("storageFigures")["asked"] == ["/api/dashboard/stats"]
+    # the meter asks for the same figures as the page opens: one read serves both
+    assert _run("storageFigures")["asked"] == ["/api/dashboard/stats (or a recent read)"]
 
 
 def test_the_storage_figures_say_when_no_disk_is_set_up_or_cannot_be_read() -> None:
@@ -1541,6 +1554,8 @@ def test_plex_libraries_show_once_a_save_sets_plex_up_and_a_failed_load_can_be_t
     assert out["failed"]["asked"] == 3 and out["failed"]["retry"] is True
     assert "reload" not in out["failed"]["note"]
     assert out["retried"] == {"asked": 4, "pills": ["3"]}
+    # only the read made as the page opens takes one already on its way
+    assert out["tookARecentRead"] == [True, False, False, False]
 
 
 def test_a_size_reads_as_the_server_says_it() -> None:

@@ -52,6 +52,15 @@ const scenarios = {
       engine: notes('engine', [], true),
     };
   },
+  emptyFolder: () => {
+    const film = { ...find('admin', 'movie-503'), asks: { folder: 'films', page: 'settings/files/library-1' } };
+    const theirs = { ...find('viewer', 'movie-502'), stuck: 'disk', asks: { folder: 'anime', page: '' } };
+    return {
+      sub: D.say(film).sub, facts: D.facts(film), viewers: D.say(theirs).sub,
+      unwritable: D.say({ ...film, asks: { ...film.asks, unwritable: true } }).sub,
+      notes: D.notes('', ['library_empty'], true, NOW).map((n) => n.line),
+    };
+  },
   // One whose title plays, so that Play stands where the list says its state.
   playsAndWaits: () => [false, true].map((making) => D.say({ ...find('admin', 'movie-513'), making, copy: 'another', play: '/play', room: {} }).sub),
   // What a yes to a copy in doubt ends.

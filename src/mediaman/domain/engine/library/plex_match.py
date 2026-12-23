@@ -23,6 +23,7 @@ class Mismatch:
     media_id: str
     kind: str
     title_id: int
+    tmdb_id: int
     #: The engine's title, and the one Plex takes it for: name and year.
     ours: str
     theirs: str
@@ -32,17 +33,18 @@ class Mismatch:
 
 def problems(conn: sqlite3.Connection) -> list[str]:
     """What a person has to put right in Plex, in a line for each title."""
-    found = {(m.kind, m.title_id): m for m in _mismatches(conn)}
-    return [_told(m) for m in found.values()]
+    found = {(m.kind, m.title_id): m for m in mismatches(conn)}
+    return [told(m) for m in found.values()]
 
 
 def plays_another_title(conn: sqlite3.Connection, media_id: str, path: str) -> bool:
     """Whether the file at *path*, which Plex plays for the film or season *media_id*, was fetched
     for another title. A file the engine only read in proves nothing: its title was Plex's word."""
-    return any(m.files.get(path) for m in _mismatches(conn) if m.media_id == media_id)
+    return any(m.files.get(path) for m in mismatches(conn) if m.media_id == media_id)
 
 
-def _told(found: Mismatch) -> str:
+def told(found: Mismatch) -> str:
+    """What an admin is told of *found*, and does about it in Plex."""
     theirs = "another title of that name" if found.theirs == found.ours else found.theirs
     return (
         f"Plex takes files of {found.ours} for {theirs}, so they are on the wrong page. In Plex,"
@@ -52,7 +54,7 @@ def _told(found: Mismatch) -> str:
     )
 
 
-def _mismatches(conn: sqlite3.Connection) -> Iterator[Mismatch]:
+def mismatches(conn: sqlite3.Connection) -> Iterator[Mismatch]:
     for kind in ("tv", "movie"):
         for title in _not_in_plex(conn, kind):
             files = _files(conn, kind, "t.id = ?", title["id"])
@@ -76,6 +78,7 @@ def _mismatches(conn: sqlite3.Connection) -> Iterator[Mismatch]:
                         media_id=item["id"],
                         kind=kind,
                         title_id=title["id"],
+                        tmdb_id=title["tmdb_id"],
                         ours=dated_name(title["title"], title["year"]),
                         theirs=dated_name(item["title"], item["year"]),
                         files={path: files[path] for path in listed},

@@ -443,3 +443,17 @@ def test_a_plex_that_never_answers_holds_the_page_for_one_deadline(client, conn,
     release.set()
     assert (answer.status_code, answer.json()["error"]) == (502, "plex_unread")
     assert took < 3
+
+
+def test_saving_names_the_empty_folders_to_ask_about_and_leaves_them_unmarked(
+    client, conn, scans, folders, monkeypatch
+):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    (Path(folders["films"]) / "A Film").mkdir()
+
+    answer = _save(client, ("1", "movie", folders["films"]), ("2", "tv", folders["telly"]))
+
+    telly = next(r for r in store.list_root_folders(conn) if r["path"] == folders["telly"])
+    assert answer.json()["empty"] == [{"id": telly["id"], "path": folders["telly"], "warning": ""}]
+    assert (Path(folders["films"]) / ".mediaman-root").is_file()
+    assert not (Path(folders["telly"]) / ".mediaman-root").exists()

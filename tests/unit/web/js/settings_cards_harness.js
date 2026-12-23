@@ -206,8 +206,8 @@ const scenarios = {
       ['a', { class: 'stx-link', 'data-sec': 'integrations' }, ['span', { class: 'stx-link__sub' }, 'Plex, email, AI']],
       ['p', { id: 'ov-services-sum' }, 'Checking services…'],
       ['ul', {}, ...['nzbget', 'indexers'].map((s) => ['li', { 'data-ov-service': s }])]]));
-    const at = () => [p.doc.getElementById('ov-services-sum').textContent.replace(/\u00a0/g, ' '),
-      page.querySelector('.stx-link__sub').textContent];
+    const at = () => [p.doc.getElementById('ov-services-sum').textContent,
+      page.querySelector('.stx-link__sub').textContent].map((t) => t.replace(/\u00a0/g, ' '));
     const integrations = p.ctx.MM.settings.integrations;
     ['plex', 'docker', 'email', 'ai', 'tmdb', 'omdb'].forEach((s) => integrations.setConnStatus(s, 'ok', 'Connected'));
     integrations.stand('nzbget', 'NZBGet', 'untested', '');

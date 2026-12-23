@@ -61,7 +61,7 @@
     if (!container) return;
     container.replaceChildren();
     if (!PLEX_LIBRARIES.length) {
-      container.appendChild(MM.settings.rows.note(NO_LIBRARIES.text, NO_LIBRARIES.tone, NO_LIBRARIES.retry && loadPlexLibraries));
+      container.appendChild(MM.settings.rows.note(NO_LIBRARIES.text, NO_LIBRARIES.tone, NO_LIBRARIES.retry && function () { loadPlexLibraries(); }));
       updateLibPillCount();
       return;
     }
@@ -422,9 +422,9 @@
   }
 
   // Asked again when a save changes the Plex URL or token, or from Try again; only the latest answer is drawn.
-  function loadPlexLibraries() {
+  function loadPlexLibraries(how) {
     var ask = ++asking;
-    return MM.api.get('/api/plex/libraries')
+    return MM.api.get('/api/plex/libraries', how)
       .then(function (data) {
         if (ask !== asking) return;
         PLEX_LIBRARIES = data.libraries || [];
@@ -458,7 +458,7 @@
     });
     SELECTED_LIBS = stored.libs;
     DISK_THRESHOLDS = stored.disk;
-    loadPlexLibraries();
+    loadPlexLibraries({ recent: true });
   }
 
   function copy(value) { return JSON.parse(JSON.stringify(value)); }

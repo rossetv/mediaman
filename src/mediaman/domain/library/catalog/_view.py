@@ -26,6 +26,8 @@ class DownloadView:
 
     #: Whether the engine is on and not running yet, so asking again will tell more.
     starting: bool = False
+    #: Whether downloads are switched off, so nothing of any title is on its way.
+    off: bool = False
 
     def answers_for(self, kind: str) -> bool:
         """Whether a title of *kind* missing from the view is truly not tracked."""
@@ -69,7 +71,8 @@ def download_view() -> DownloadView:
     try:
         engine = current.engine()
     except EngineUnavailable:
-        return DownloadView(starting=engine_mode() == "on")
+        on = engine_mode() == "on"
+        return DownloadView(starting=on, off=not on)
     # Late import: the engine's view is built on this module's DownloadView.
     from ._engine_view import EngineView
 

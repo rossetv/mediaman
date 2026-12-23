@@ -435,8 +435,8 @@ html[data-page="watch"].is-bar-focus { scroll-padding-top: 0; }
 .watch-person--skel .skel--line:last-child { width: 40%; margin: 4px 0 1.75px; }
 @media (max-width: 599.98px) { .watch-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
-/* The page holds still behind it: where the scrollbar takes room, that stays. */
-html.has-sheet { overflow: hidden; scrollbar-gutter: stable; }
+/* The page holds still behind it. */
+html.has-sheet { overflow: hidden; }
 #watch-browse { transform-origin: 50% 160px; transition: transform var(--dur-open) var(--ease-out), opacity var(--dur) var(--ease-out); }
 #watch-browse.is-off { position: absolute; left: 0; right: 0; opacity: 0; pointer-events: none; transform: scale(.97); transition-duration: var(--dur-fast); }
 /* Its dim is its fill, never its opacity: Chromium leaves a veil faded by opacity out of the blur of

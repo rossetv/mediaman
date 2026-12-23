@@ -46,7 +46,7 @@ from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.grab.grabber import LacksRoom
 from mediaman.domain.engine.importing.run import KEPT_SQL, USED, disk_is_away, is_not_placed
 from mediaman.domain.engine.importing.watcher import MISSING, REMOVED_BEFORE_IMPORT
-from mediaman.domain.engine.library import presence, store
+from mediaman.domain.engine.library import asking, presence, store
 from mediaman.domain.engine.library.namesakes import FILMS_NOT_THERE_SQL, NOT_THERE_SQL
 from mediaman.domain.engine.library.wanted import (
     _EPISODES_FROM,
@@ -56,7 +56,6 @@ from mediaman.domain.engine.library.wanted import (
 )
 from mediaman.domain.engine.live import actions, events, reads, unwritten
 from mediaman.domain.engine.metadata.refresh import RefreshSources, refresh_title
-from mediaman.domain.engine.reasons import plain_reason
 from mediaman.domain.engine.search import wishes
 from mediaman.domain.engine.search.context import unit_for
 from mediaman.domain.engine.state import (
@@ -742,6 +741,9 @@ class LiveEngine:
                 ref = EpisodeRef(r["season_number"], r["episode_number"])
                 episodes[r["grab_id"]].append((ref, r["title"] or ""))
         titles = _titles(conn, {(g["kind"], g["title_id"]) for g in grabs})
+        # Only what is held tells of its folder, and telling reads the disks.
+        held_any = any(g["state"] == "held" for g in grabs)
+        waiting = asking.titles(conn) if held_any and self._parts.mode == "on" else {}
         waits = {
             r[0] for r in conn.execute(f"SELECT g.id FROM engine_grabs g WHERE {IMPORT_WAITS_SQL}")
         }
@@ -755,6 +757,11 @@ class LiveEngine:
             job = jobs.get(g["tracking_id"])
             held = episodes[g["id"]]
             status = self._status(g, job)
+            unit = (g["kind"], g["title_id"])
+            away = disk_is_away(g["state"], g["last_error"])
+            attention = ""
+            if g["state"] == "held":
+                attention = asking.held_reason(waiting, *unit, g["last_error"] or "")
             items.append(
                 QueueItem(
                     ref=g["tracking_id"],
@@ -773,8 +780,9 @@ class LiveEngine:
                     added_at=parse_iso_utc(g["created_at"]),
                     replaces_existing=g["origin"] == "upgrade",
                     asked=bool(g["asked"]),
-                    attention=plain_reason(g["last_error"] or "") if g["state"] == "held" else "",
-                    disk_away=disk_is_away(g["state"], g["last_error"]),
+                    attention=attention,
+                    disk_away=away,
+                    asks=waiting.get(unit) if away else None,
                     kept=reads.kept_copy(conn, g)
                     if is_not_placed(g["state"], g["last_error"])
                     else None,
@@ -802,7 +810,7 @@ class LiveEngine:
         """One item per wanted movie or season with something missing and nothing on its way."""
         now = self._clock()
         dates: dict[Unit, datetime] = {}
-        missing = _missing(conn, now, dates=dates)
+        missing = _missing(conn, now, dates=dates, counted=True)
         if not missing:
             return []
         titles = _titles(conn, {(u.kind, u.title_id) for u in missing})
@@ -811,6 +819,7 @@ class LiveEngine:
         found_only = _in_question(conn, now)
         records = planner.attempts(conn)
         another = _turned_down(conn, [u for u in missing if progresses[u].retrying])
+        waiting = asking.titles(conn) if self._parts.mode == "on" else {}
         items = []
         for unit, held in missing.items():
             found = titles.get((unit.kind, unit.title_id))
@@ -825,6 +834,7 @@ class LiveEngine:
             record = records.get(unit)
             gave_up_at = parse_iso_utc(record["gave_up_at"]) if record else None
             failed = record is not None and bool(record["failures"] or gave_up_at)
+            asks = waiting.get((unit.kind, unit.title_id))
             items.append(
                 QueueItem(
                     ref=_search_ref(key, unit),
@@ -845,7 +855,8 @@ class LiveEngine:
                     else "",
                     size_bytes=wishes.size_found(conn, unit) if progress.no_space else 0,
                     # That a person waits for another copy outlasts a restart in the grab.
-                    looking=progress.looking or unit in another,
+                    looking=(progress.looking or unit in another) and asks is None,
+                    asks=asks,
                     outcome="another"
                     if unit in another
                     else progress.outcome or ("failed" if failed else ""),
@@ -965,12 +976,13 @@ def _missing(
     title: Unit | None = None,
     *,
     dates: dict[Unit, datetime] | None = None,
+    counted: bool = False,
 ) -> dict[Unit, list[tuple[EpisodeRef, str]]]:
     """Each movie, or season of a show, with something missing, as ``planner.wanted_lists``
     lists it, with its missing episodes and their titles; of *title* alone when given. Only
     what has no file, or another show's, is read, so the cost follows what is missing, not the
     library. *dates* is given each season's newest air date and each film's release day, as the
-    planner reads them."""
+    planner reads them. *counted* leaves out what a season does not count (``reads.COUNTED``)."""
     found: dict[Unit, list[tuple[EpisodeRef, str]]] = {}
     one = () if title is None else (title.title_id,)
     if title is None or title.kind == "movie":
@@ -995,8 +1007,9 @@ def _missing(
             + ("" if title is None else " AND e.series_id = ?")
             + f" AND (e.file_id IS NULL OR e.file_id IN ({NOT_THERE_SQL}))"
             " AND NOT EXISTS (SELECT 1 FROM engine_grab_items i"
-            " WHERE i.active = 1 AND i.episode_id = e.id)",
-            one,
+            " WHERE i.active = 1 AND i.episode_id = e.id)"
+            + (f" AND {reads.COUNTED}" if counted else ""),
+            (*one, reads.sql_time(now)) if counted else one,
         ):
             aired = planner.aired_at(r["air_date_utc"])
             if aired is None or aired > now:
