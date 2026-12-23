@@ -7023,6 +7023,24 @@ const scenarios = {
     await settle();
     return { again: starts() - before, away: p.root.classList.contains('is-away') };
   },
+  /* The player's own sheet while casting: the TV says which subtitles are its tracks, once it has
+     been told what the title has. */
+  async away_cast_sheet(p) {
+    p.held.tracks = { remembered: false, defaults: { audio_lang: null, subtitle_lang: null } };
+    p.replies[0] = answer('best', TRACKS);
+    await streamPlays(p, 30);
+    p.elsewhere.languages = true;
+    const way = castWay(true);
+    way.play.tracked = () => ({ text_subtitles: way.kept ? ['71', '72'] : [], subtitle_burned: !way.kept });
+    p.win.MM.playOn.register(way);
+    await openSheet(p);
+    await pickRow(p, 'cast');
+    mediaPlays(way.media, way.stream.position_s);
+    await settle();
+    click(p.q('[data-tracks]').querySelector('[data-av-btn]'));
+    await settle();
+    return chooserState(p).foot;
+  },
   async away_air_ask(p) {
     await streamPlays(p, 30);
     await airPlays(p);

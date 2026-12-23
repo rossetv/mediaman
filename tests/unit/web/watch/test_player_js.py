@@ -4691,3 +4691,7 @@ def test_a_film_cast_from_the_player_changes_a_text_subtitle_on_the_tv_as_it_pla
 
 def test_a_track_saved_while_a_chromecast_starts_does_not_start_the_video_here_again(markup):
     assert run(markup, "away_track_saved_while_starting") == {"again": 0, "away": True}
+
+
+def test_the_players_own_sheet_says_what_a_change_restarts_while_casting(markup):
+    assert "Another audio track restarts the picture" in run(markup, "away_cast_sheet")

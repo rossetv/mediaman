@@ -439,8 +439,12 @@ def test_a_reloaded_page_finds_what_plays_and_follows_it() -> None:
     assert (out["posts"], out["beacons"]) == ([], [])
 
 
-def test_a_play_taken_up_after_a_reload_changes_a_subtitle_by_another_stream() -> None:
-    assert _run("reloadedTracks") == {"card": True, "retrack": None}
+def test_a_play_taken_up_after_a_reload_still_changes_a_subtitle_as_it_plays() -> None:
+    assert _run("reloadedTracks") == {
+        "told": {"text": ["44"], "burned": False, "shown": True, "calls": ["tracks "]},
+        # A TV that gives no address back: only another stream can change it.
+        "untold": {"text": [], "burned": True, "shown": False, "calls": []},
+    }
 
 
 def test_where_nothing_can_be_on_the_player_is_told_at_once_and_nothing_is_loaded() -> None:
@@ -1278,6 +1282,7 @@ def test_the_player_has_a_text_subtitle_shown_on_the_tv_and_hears_which_are_trac
         "text": ["33", "34"],
         "burned": False,
     }
+    assert out["toPlayer"] == {"text_subtitles": ["33", "34"], "subtitle_burned": False}
     # One that is not a track of the TV's needs another stream.
     assert out["notByPlayer"] is None
 

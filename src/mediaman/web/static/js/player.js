@@ -5222,6 +5222,8 @@
     takeQualities(data);
     takeTracks(data);
     keepWith();
+    // Again: a Chromecast names its tracks only once it has been told what the title has.
+    showTracks();
     swapping = false;
     render();
     showAway();
@@ -5262,6 +5264,7 @@
       if (pendingStart !== null && Math.abs(pendingStart - stream.position_s) > 1) video.currentTime = pendingStart;
       swapping = false;
       keepWith();
+      showTracks();
       playAsWanted();
     }, function () {
       if (gen !== generation) return;
@@ -5859,7 +5862,8 @@
   function tracksUrl(key) { return '/api/watch/tracks/' + encodeURIComponent(key); }
 
   function trackState() {
-    return Object.assign({ title: item.title, series: !!showHref, on: away && away.play ? awayName() : null, art: pictureUrl(), loud: loudState() }, tracks);
+    return Object.assign({ title: item.title, series: !!showHref, on: away && away.play ? awayName() : null, art: pictureUrl(), loud: loudState() }, tracks,
+      away && away.play && away.play.tracked && away.play.tracked());
   }
 
   /* The chooser, where it may change what plays: not while a TV with a remote of its own plays it,
