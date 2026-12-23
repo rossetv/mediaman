@@ -271,6 +271,7 @@ _GROUPED = {
         "sec:library.sync.failed",
         "library_left_out",
         "library_disk_unread",
+        "plex_match_mended",
         "scanned",
     ],
     "newsletter": ["sec:newsletter.sent", "sec:subscriber.opted_out"],

@@ -122,6 +122,20 @@ def _run_scheduled_scan(db_path: str | None, secret_key: str) -> None:
         heartbeat_thread.join(timeout=5)
 
 
+def _mend_plex_matches(conn: sqlite3.Connection, secret_key: str) -> None:
+    """Have Plex match to the right title what the sync found it to have under another."""
+    from mediaman.domain.engine.gate import engine_mode
+
+    if engine_mode() != "on":
+        return
+    # Imported where used: an app that starts with downloads off loads no engine code.
+    from mediaman.domain.engine.library.plex_mend import mend
+    from mediaman.domain.library.metadata.build import build_plex_from_db
+    from mediaman.shared.time import now_utc
+
+    mend(conn, lambda: build_plex_from_db(conn, secret_key), now_utc())
+
+
 def _run_library_sync_job(secret_key: str) -> None:
     from mediaman.domain.library.scanner.runner import run_library_sync
     from mediaman.platform.db import get_db
@@ -132,7 +146,9 @@ def _run_library_sync_job(secret_key: str) -> None:
         db_conn = get_db()
         # A delete that had to wait, as for a title that played, goes on with the next sync.
         reconcile_before_scan(db_conn, secret_key)
-        run_library_sync(db_conn, secret_key)
+        summary = run_library_sync(db_conn, secret_key)
+        if "synced" in summary:  # else Plex is not set up, or is another server than the known one
+            _mend_plex_matches(db_conn, secret_key)
     except Exception:  # rationale: scheduler must survive a single bad row
         logger.exception("Library sync failed")
         if db_conn is not None:

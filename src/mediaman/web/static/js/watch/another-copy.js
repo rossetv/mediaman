@@ -339,8 +339,7 @@
 
   var WRONG_TITLE = {
     title: 'Wrong title in Plex',
-    line: 'Plex has this file under the wrong title. ' + (document.body.hasAttribute('data-admin')
-      ? 'Put it right in Plex with Fix Match.' : 'An admin can put it right in Plex with Fix Match.'),
+    line: 'Plex has this file under the wrong title.',
   };
 
   MM.anotherCopy = { open: open, follow: follow, say: say, WRONG_TITLE: WRONG_TITLE };

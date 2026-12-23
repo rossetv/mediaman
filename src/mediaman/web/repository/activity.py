@@ -1,7 +1,7 @@
 """What was done over the last 30 days, for Activity: facts alone, each told once it is over.
 
-An admin is told what came in, was replaced, was removed or could not be got, and who asked for
-what. Anyone else is told the same of what they asked for, and what they themselves watched,
+An admin is told what came in, was replaced, was removed, could not be got or was put right in
+Plex, and who asked for what. Anyone else is told the same of what they asked for, and what they themselves watched,
 kept and took away.
 """
 
@@ -29,6 +29,7 @@ _DEEDS = {
     "download_cancelled": "cancelled",
     "deleted": "removed",
     "evicted": "removed",
+    "plex_match_mended": "mended",
 }
 _KEEPS = _FILTER_MAP["kept"]
 _SEASON_ID = re.compile(r"(?:tmdb|tvdb):\d+:s(\d+)")
@@ -47,6 +48,7 @@ _WORDS: dict[str, tuple[tuple[str, str], tuple[str, str]]] = {
     "cancelled": (("{who} cancelled", ""), ("", "was cancelled")),
     "removed": (("{who} removed", ""), ("", "was removed")),
     "kept": (("{who} kept", ""), ("", "was kept")),
+    "mended": (("Plex had", "under another title. Put right."),) * 2,
     "watched": (("{who} watched", ""),) * 2,
     "started": (("{who} started", ""),) * 2,
 }
@@ -126,8 +128,8 @@ def _deeds(conn: sqlite3.Connection, viewer: repo.Viewer, since: datetime) -> It
             if at is None or not title:
                 continue
             of = _SEASON_ID.fullmatch(row["media_item_id"])
-            season = int(of[1]) if of else row["season"]
             what = _DEEDS.get(row["action"], "kept")
+            season = int(of[1]) if of else None if what == "mended" else row["season"]
             if what == "asked" and (row["detail"] or "").startswith(_ANOTHER_COPY):
                 what = "another"
             yield Fact(

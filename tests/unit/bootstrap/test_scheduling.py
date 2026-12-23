@@ -570,6 +570,33 @@ def test_the_scheduled_pass_deletes_nothing_until_setup_is_finished(
     assert passes == ran
 
 
+@pytest.mark.parametrize(
+    ("summary", "engine", "asked"),
+    [({"synced": 1}, "on", 1), ({"synced": 1}, "off", 0), ({"skipped_reason": "x"}, "on", 0)],
+    ids=["after a sync", "downloads off", "not the known server"],
+)
+def test_wrong_matches_in_plex_are_seen_to_after_a_library_sync(
+    db_path, monkeypatch, summary, engine, asked
+):
+    from mediaman.bootstrap import scan_jobs
+    from mediaman.platform.db import init_db
+
+    conn = init_db(str(db_path))
+    monkeypatch.setenv("MEDIAMAN_ENGINE", engine)
+    monkeypatch.setattr("mediaman.platform.db.get_db", lambda: conn)
+    monkeypatch.setattr(
+        "mediaman.domain.library.scanner.runner.run_library_sync", lambda *a, **k: summary
+    )
+    seen: list[bool] = []
+    monkeypatch.setattr(
+        "mediaman.domain.engine.library.plex_mend.mend", lambda *a, **k: seen.append(True)
+    )
+
+    scan_jobs._run_library_sync_job("k")
+
+    assert len(seen) == asked
+
+
 class TestJobFailureReleasesWriteLock:
     @pytest.mark.parametrize("job_name", ["_run_library_sync_job", "_run_scheduled_scan"])
     def test_failed_job_leaves_no_open_write_transaction(self, db_path, monkeypatch, job_name):

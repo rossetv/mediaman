@@ -19,7 +19,7 @@ from urllib.parse import urlencode
 import defusedxml
 import defusedxml.ElementTree as ET
 import requests as http_requests
-from plexapi.exceptions import PlexApiException
+from plexapi.exceptions import NotFound, PlexApiException
 from plexapi.server import PlexServer
 
 # Replace the stdlib XML modules with their defusedxml shims so any
@@ -53,6 +53,7 @@ from mediaman.domain.library.metadata._plex_types import (  # noqa: F401
     _HISTORY_MAX_BYTES,
     PlexLibrarySection,
     PlexListedSeason,
+    PlexMatched,
     PlexMovieItem,
     PlexSeasonItem,
     PlexTrackedFile,
@@ -537,6 +538,51 @@ class PlexClient:
                 episodes = by_season.get(str(season.ratingKey), [])
                 seasons.append(_season_to_item(show, season, episodes))
         return seasons
+
+    def read_match(self, key: str) -> PlexMatched | None:
+        """What the film or show *key* is matched to now; None when Plex no longer has it."""
+        path = f"/library/metadata/{int(key)}"
+        try:
+            item = self._ask(f"{path}?includeGuids=1")[0]
+            listed = self._ask(f"{path}/allLeaves") if item.get("type") == "show" else item
+        except (NotFound, IndexError):
+            return None
+        year = item.get("year") or ""
+        return PlexMatched(
+            guid=item.get("guid") or "",
+            title=item.get("title") or "",
+            year=int(year) if year.isdecimal() else None,
+            ids=frozenset(g.get("id") or "" for g in item.findall("Guid")),
+            files=frozenset(p.get("file") or "" for p in listed.iter("Part")),
+            title_typed=any(f.get("name") == "title" for f in item.findall("Field")),
+        )
+
+    def match_candidates(self, key: str, term: str) -> dict[str, tuple[str, str]]:
+        """What Plex would match the film or show *key* to for *term*, such as ``tmdb-603``: the
+        name and the year, by guid."""
+        asked = urlencode({"manual": 1, "title": term})
+        found = self._ask(f"/library/metadata/{int(key)}/matches?{asked}")
+        return {
+            g: (e.get("name") or "", e.get("year") or "") for e in found if (g := e.get("guid"))
+        }
+
+    def has_match(self, library_id: str, guid: str) -> bool:
+        """Whether a film or show of the library is matched to *guid*."""
+        asked = urlencode({"guid": guid})
+        return len(self._ask(f"/library/sections/{int(library_id)}/all?{asked}")) > 0
+
+    def set_match(self, key: str, guid: str, name: str, year: str) -> None:
+        """Match the film or show *key* to *guid*. Its key and what was watched of it stay, unless
+        its library has another item of that match: Plex then merges the two at once."""
+        # Plex refuses an empty year.
+        asked = urlencode({"guid": guid, "name": name, **({"year": year} if year else {})})
+        self.server.query(  # type: ignore[no-untyped-call]  # rationale: plexapi has no stubs
+            f"/library/metadata/{int(key)}/match?{asked}", method=self._safe_session.put
+        )
+
+    def _ask(self, path: str) -> Any:
+        found = self.server.query(path)  # type: ignore[no-untyped-call]  # rationale: plexapi has no stubs
+        return ET.fromstring("<MediaContainer/>") if found is None else found
 
     def get_season_watch_history(self, season_rating_key: str) -> list[PlexWatchEntry]:
         """Aggregate watch history across all episodes in a season.
