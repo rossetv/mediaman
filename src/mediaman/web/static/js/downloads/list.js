@@ -159,7 +159,7 @@
     }
     var gone = before.filter(function (k) { return keys.indexOf(k) < 0; }).map(function (k) { return have[k]; });
     // The next row's button comes to where the one of a row that goes stood.
-    var pressable = !quiet && gone.some(function (node) { return !!node.querySelector('button'); });
+    var pressable = !quiet && gone.some(function (node) { return !!node.querySelector('.dlp-cancel'); });
     var still = pressable ? window.MM.dom.moving(undefined, box) : null;
     var at = null;
     wants.forEach(function (w) {
