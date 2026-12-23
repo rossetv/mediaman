@@ -183,7 +183,8 @@ def test_the_second_tap_on_cancel_does_not_cancel_the_row_that_slid_under_it(
     browser: Any, watch_state: WatchApp, still: bool
 ) -> None:
     page = _phone(browser, watch_state, still)
-    rows = [row(501, "Salt Lamp"), row(502, "Copper Lane")]
+    # So many that the sheet is full: a short one hangs from its foot, and the rows below stay put.
+    rows = [row(501 + n, f"Film {n}") for n in range(14)]
     asked: list[str] = []
 
     def cancelled(route: Any) -> None:
@@ -208,7 +209,8 @@ def test_the_second_tap_on_cancel_does_not_cancel_the_row_that_slid_under_it(
             "() => !document.querySelector('.dlp__list').getAnimations({subtree: true})"
             ".some((a) => a.playState === 'running' && isFinite(a.effect.getComputedTiming().endTime))"
         )
-        where = _middle(page.locator("[data-k='movie-502'] [data-act='cancel']"))
+        following = page.locator("[data-k='movie-502'] [data-act='cancel']")
+        assert _middle(following) == pytest.approx(where, abs=2)
         page.clock.run_for(250)
         page.touchscreen.tap(*where)
         page.clock.run_for(450)

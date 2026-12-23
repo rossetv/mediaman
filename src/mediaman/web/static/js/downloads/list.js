@@ -148,8 +148,6 @@
       return;
     }
     var move = !quiet && !window.matchMedia('(prefers-reduced-motion: reduce)').matches && box.getClientRects().length > 0;
-    // The next row's button comes to where the pressed one stood.
-    var still = quiet ? null : window.MM.dom.moving(undefined, box);
     var top = move ? box.getBoundingClientRect().top : 0;
     var height = move ? box.offsetHeight : 0;
     var was = {};
@@ -160,6 +158,9 @@
       });
     }
     var gone = before.filter(function (k) { return keys.indexOf(k) < 0; }).map(function (k) { return have[k]; });
+    // The next row's button comes to where the one of a row that goes stood.
+    var pressable = !quiet && gone.some(function (node) { return !!node.querySelector('button'); });
+    var still = pressable ? window.MM.dom.moving(undefined, box) : null;
     var at = null;
     wants.forEach(function (w) {
       var node = have[w.k];
