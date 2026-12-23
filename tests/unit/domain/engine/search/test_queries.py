@@ -330,15 +330,34 @@ def test_a_name_is_sent_as_posts_in_its_language_write_it(language, name, sent, 
     assert [r.query for r in other_name_queries(ctx, ctx.episodes)] == also
 
 
-def test_another_name_keeps_the_one_place_from_the_plain_spelling():
+@pytest.mark.parametrize(
+    ("name", "other", "asked"),
+    [
+        ("Gull Bridge", "Die Möwenbrücke", ["Die Moewenbruecke", "Die Mowenbrucke"]),
+        ("Die Möwenbrücke", "Gull Bridge", ["Gull Bridge", "Die Mowenbrucke"]),
+        # Still one more, the plain spelling of the title's own name.
+        ("Die Möwenbrücke", "Über Möwen", ["Ueber Moewen", "Die Mowenbrucke"]),
+    ],
+)
+def test_beside_another_name_one_plain_spelling_is_asked_for(name, other, asked):
+    ctx = replace(_show(Episode(1, 1, 1)), names=(name,), original_language="de", known_as=(other,))
+
+    assert [r.query for r in other_name_queries(ctx, ctx.episodes)] == asked
+
+
+def test_an_anime_episodes_plain_spelling_is_one_more_query_and_no_more():
     ctx = replace(
-        _show(Episode(1, 1, 1)),
+        _show(Episode(1, 1, 1, absolute=13), series_type="anime"),
         names=("Die Möwenbrücke",),
         original_language="de",
         known_as=("Gull Bridge",),
     )
 
-    assert [r.query for r in other_name_queries(ctx, ctx.episodes)] == ["Gull Bridge"]
+    assert [r.query for r in other_name_queries(ctx, ctx.episodes)] == [
+        "Gull Bridge",
+        "Gull Bridge 13",
+        "Die Mowenbrucke",
+    ]
 
 
 def test_a_dotted_names_joined_spelling_is_not_asked_for_as_another_name():

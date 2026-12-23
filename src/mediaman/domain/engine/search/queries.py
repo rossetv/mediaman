@@ -163,9 +163,10 @@ def name_queries(ctx: TitleContext, episodes: Iterable[Episode]) -> list[SearchR
 
 def other_name_queries(ctx: TitleContext, episodes: Iterable[Episode]) -> list[SearchRequest]:
     """The movie, or the season of *episodes*, asked for by the first of the other names it is
-    ``known_as``, for posts that do not carry its own, and failing one by its own with no umlaut
-    written out and no asterisk closed up; none where neither could find more. An
-    anime is asked for by the bare name, and one episode of it by its absolute number too."""
+    ``known_as``, for posts that do not carry its own, and by one plain spelling where an umlaut
+    was written out or asterisks closed up: of its own name, else of that other one; none where
+    neither could find more. An anime is asked for by the bare name, and one episode of it by the
+    other name's absolute number too."""
     own = _words(_name(ctx))
     # Releases are named in Latin letters, and a name that holds every word of the title's own
     # finds nothing that one does not.
@@ -180,17 +181,22 @@ def other_name_queries(ctx: TitleContext, episodes: Iterable[Episode]) -> list[S
         ),
         None,
     )
-    if other is None:
-        # Many posts only drop an umlaut, or part the letters as the title does.
-        plain = _sent(ctx.names[0].replace("*", " ")) if ctx.names else ""
-        other = plain if plain != _name(ctx) else None
-    if other is None:
-        return []
-    ctx = replace(ctx, names=(other,))
-    if ctx.series_type == "anime":
-        held = list(episodes)
-        return _anime(ctx, held if len(held) == 1 else [])
-    return name_queries(ctx, episodes)
+    names = [] if other is None else [other]
+    # Many posts only drop an umlaut, or part the letters as the title does.
+    for name in (*ctx.names[:1], *names):
+        plain = _sent(name.replace("*", " "))
+        if plain != _sent(name, language):
+            names.append(plain)
+            break
+    held = list(episodes)
+    found: list[SearchRequest] = []
+    for name in names:
+        named = replace(ctx, names=(name,))
+        if ctx.series_type == "anime":
+            found += _anime(named, held if name == other and len(held) == 1 else [])
+        else:
+            found += name_queries(named, held)
+    return _unique(found)
 
 
 def _plain(name: str) -> str:

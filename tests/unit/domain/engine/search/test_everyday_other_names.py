@@ -346,6 +346,25 @@ def test_no_file_is_given_up_for_a_post_that_may_be_of_a_namesake_however_spelt(
     assert home.client.sent == []
 
 
+@pytest.mark.parametrize("kind", ["tv", "movie"])
+def test_a_german_original_title_is_found_with_its_umlauts_dropped(home, kind):
+    year = "S01E01" if kind == "tv" else "2019"
+    release = f"Die.Mowenbrucke.{year}.1080p.WEB-DL.H264-GRP"
+    _literal(home, release)
+    name = "name" if kind == "tv" else "title"
+    record = {name: "Gull Bridge", f"original_{name}": "Die Möwenbrücke"}
+    if kind == "tv":
+        unit = Unit("tv", home.show("Gull Bridge", original_language="de"))
+    else:
+        unit = home.film("Gull Bridge", original_language="de")
+    told = "series" if kind == "tv" else "movie"
+    _told(home, told, unit.title_id, {**record, "original_language": "de"})
+
+    home.press(unit)
+
+    assert home.client.sent == [release]
+
+
 def test_a_title_written_with_asterisks_is_one_word(home):
     release = "MASH.S01E01.1080p.WEB-DL.H264-GRP"
     queries = _literal(home, release)
