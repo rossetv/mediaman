@@ -1224,7 +1224,7 @@ class Importer:
         fetched = state.get_grab(conn, grab.grab_id)
         upgrades = fetched is not None and fetched["origin"] == "upgrade"
         for file_id in _old_files(conn, grab, ids):
-            if why := _spared(conn, grab, file_id, ids):
+            if why := _spared(conn, grab, file_id):
                 row = _file_row(conn, grab.kind, file_id)
                 known = None if row is None else _other_show_state(row)
                 # One fetched for want of a file, and overtaken by a better one, is no copy of it
@@ -1501,7 +1501,7 @@ class Importer:
             for file_id in _old_files(conn, grab, episode_ids):
                 if (grab.namesakes or grab.used) and not _weighed(conn, grab, file_id):
                     raise _Hold("another file of it came in meanwhile", fail=True)
-                if why := _spared(conn, grab, file_id, episode_ids):
+                if why := _spared(conn, grab, file_id):
                     raise _Stop(f"the file there stays: {why}")
             self._record(conn, grab, title, step, episode_ids)
             current = self._advance(conn, step_id, "recorded")
@@ -1594,13 +1594,15 @@ class Importer:
             if aside and os.path.lexists(aside):
                 _keep_aside(conn, grab.kind, title, old_id, aside, step["target_path"])
             return True
-        ids = _items(grab, [step["source_path"]])[step["source_path"]]
-        if why := _spared(conn, grab, old_id, ids):
+        path = aside or _file_path(conn, grab.kind, old_id)
+        why = _spared(conn, grab, old_id)
+        if not why and path and _is_another_now(row, path):
+            why = "another file was put in its place since a person was asked about it"
+        if why:
             logger.warning("old file %s kept: %s", row["relative_path"], why)
             if aside and os.path.lexists(aside):
                 _keep_aside(conn, grab.kind, title, old_id, aside, step["target_path"])
             return True
-        path = aside or _file_path(conn, grab.kind, old_id)
         if path is None:
             logger.warning("old file %s kept: its title has no folder", old_id)
             return False
@@ -2265,30 +2267,31 @@ def _still_current(conn: sqlite3.Connection, grab_kind: str, file_id: int) -> bo
     )
 
 
-def _spared(
-    conn: sqlite3.Connection, grab: GrabMatch, file_id: int, episode_ids: Sequence[int]
-) -> str | None:
+def _spared(conn: sqlite3.Connection, grab: GrabMatch, file_id: int) -> str | None:
     """Why the title's file is not to go for what *grab* brings (namesakes.spared), or None. Only
     asked where another title has its name, or the file is marked."""
     row = _file_row(conn, grab.kind, file_id)
     fetched = state.get_grab(conn, grab.grab_id)
-    path = _file_path(conn, grab.kind, file_id)
-    if row is None or fetched is None or path is None:
-        return None
-    if not grab.namesakes and _other_show_state(row) is None:
+    if row is None or fetched is None:
         return None
     if grab.used or row["imported_from_grab_id"] == grab.grab_id:
         return None  # what this import brought, recorded just before it was cut short
-    places = {(e.season, e.number) for e in grab.episodes if e.id in episode_ids}
-    if _other_show_state(row) not in (None, namesakes.TAKEN):
+    if _other_show_state(row) is not None:
         upgrades, says = fetched["origin"] == "upgrade", _a_person_says(fetched)
-        return namesakes.spared(conn, row, places, path, upgrades=upgrades, asked=says)
-    if not fetched["asked"]:
+        return namesakes.spared(row, upgrades=upgrades, asked=says)
+    if grab.namesakes and not fetched["asked"]:
         kind: Kind = "movie" if grab.kind == "movie" else "tv"
         there = rank(kind, file_quality(row)) or 0
         if (rank(kind, file_quality(_file_fields(conn, grab, 0))) or 0) < there:
             return "it is better than what was fetched"
     return None
+
+
+def _is_another_now(row: sqlite3.Row, path: str) -> bool:
+    """Whether the file at *path*, which a person has replaced as another title's, is no more the
+    one that person was asked about."""
+    asked = _other_show_state(row) in namesakes.NOT_THERE and row["size_bytes"]
+    return bool(asked) and os.path.lexists(path) and not namesakes.is_as_known(row, path)
 
 
 def _weighed(conn: sqlite3.Connection, grab: GrabMatch, file_id: int) -> bool:

@@ -220,8 +220,7 @@ def _standing(file: sqlite3.Row, base: TitleContext) -> Standing:
     mark = file["other_show_state"]
     return replace(
         file_standing(file, base.merged, base.original_language),
-        left_alone=mark not in (None, namesakes.TAKEN),
-        doubtful=mark == namesakes.TAKEN,
+        left_alone=mark is not None,
     )
 
 

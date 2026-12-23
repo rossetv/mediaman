@@ -10,17 +10,20 @@ first copy of a file that had to be copied is deleted, once the second is checke
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import json
 import logging
 import os
 import posixpath
 import sqlite3
+import stat
 import threading
 import time
 from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -33,13 +36,14 @@ from mediaman.domain.engine.importing.run import (
     _mounted,
     _plain_file,
     _season_folder,
-    _sidecars,
     _size,
 )
+from mediaman.domain.engine.importing.select import VIDEO_EXTENSIONS
 from mediaman.domain.engine.importing.transfer import (
     Failed,
     Failure,
     Outcome,
+    rename_new,
     same_content,
     sync_placed,
     transfer,
@@ -59,16 +63,32 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-#: How long a move that cannot go on is left alone.
+#: How long a move that cannot go on is left alone, and a file that alone cannot: twice as long
+#: with each try.
 _WAIT = timedelta(minutes=1)
+_LONGEST_WAIT = timedelta(hours=1)
+#: How often what lies beside a file is tried before it is left where it was.
+_TRIES_BESIDE = 4
 #: How long an answer of who is watching holds: a rename takes no time.
 _PLAYING_S = 5.0
 
 GONE = "gone"
+#: Another file is at its place than the one whose length was read.
+CHANGED = "changed"
+#: A later look did not find it to be the other show's any more.
+CLEARED = "cleared"
 _EVICTED_NO_MORE = (
     "UPDATE engine_seasons SET evicted_at = NULL, evicted_by_audit_id = NULL"
     " WHERE evicted_at IS NOT NULL AND (series_id, season_number) IN"
     " (SELECT series_id, season_number FROM engine_episodes WHERE id = ?)"
+)
+
+
+#: The files of the move m that have not come to an end: one planned for the way the move does not
+#: go was never moved.
+_GOING = (
+    "SELECT 1 FROM show_move_files f WHERE f.move_id = m.id"
+    f" AND (f.step IN ('{CLAIMED}', '{RECORDED}') OR (f.step = '{PLANNED}' AND f.back = m.back))"
 )
 
 
@@ -174,69 +194,102 @@ class Mover:
         rows = conn.execute(
             "SELECT id FROM show_moves m WHERE (state = ? OR EXISTS (SELECT 1 FROM show_move_files f"
             " WHERE f.move_id = m.id AND f.step IN (?, ?)))"
-            " AND (waiting IS NULL OR updated_at <= ?) ORDER BY id",
-            (moves.RUNNING, CLAIMED, RECORDED, since),
+            " AND (waiting IS NULL OR updated_at <= ?)"
+            # Not while all that is left waits, each for its own next try.
+            f" AND (NOT EXISTS ({_GOING}) OR EXISTS ({_GOING}"
+            " AND (f.retry_at IS NULL OR f.retry_at <= ?))) ORDER BY id",
+            (moves.RUNNING, CLAIMED, RECORDED, since, self._clock()),
         )
         return [move_id for (move_id,) in rows.fetchall()]
 
     # --- one move -----------------------------------------------------------
 
     def _carry(self, conn: sqlite3.Connection, move_id: int) -> None:
+        why = None
         try:
-            waits = self._go_through(conn, move_id)
-        except _Stopping:
-            raise
+            self._go_through(conn, move_id)
         except _Wait as wait:
-            waits = [wait]
-        except Exception:
-            logger.exception("the move %s could not go on", move_id)
-            waits = [_fault("something went wrong")]
-        if waits is None:
-            return
-        why = json.dumps([waits[0].reason, waits[0].text]) if waits else None
+            why = json.dumps([wait.reason, wait.text])
         with own_transaction(conn):
             conn.execute(
                 "UPDATE show_moves SET waiting = ?, updated_at = ? WHERE id = ?",
                 (why, self._clock(), move_id),
             )
-            if not waits:
-                conn.execute(
-                    "UPDATE show_moves SET state = ? WHERE id = ? AND state = ? AND NOT EXISTS"
-                    " (SELECT 1 FROM show_move_files f WHERE f.move_id = show_moves.id"
-                    " AND f.back = show_moves.back AND f.step IN (?, ?, ?))",
-                    (DONE, move_id, moves.RUNNING, PLANNED, CLAIMED, RECORDED),
-                )
+            conn.execute(
+                "UPDATE show_moves AS m SET state = ? WHERE id = ? AND state = ?"
+                f" AND NOT EXISTS ({_GOING})",
+                (DONE, move_id, moves.RUNNING),
+            )
 
-    def _go_through(self, conn: sqlite3.Connection, move_id: int) -> list[_Wait] | None:
-        """Move every file that can go now; what the rest wait for, or None where a person, or
-        mediaman's own stop, ended it."""
+    def _go_through(self, conn: sqlite3.Connection, move_id: int) -> None:
+        """Move every file that can go now. Raises ``_Wait`` for what holds up all of them; a file
+        that alone cannot go on keeps none of the others."""
+        move = self._turned(conn, move_id)
         for file in self._files(conn, move_id, CLAIMED, RECORDED):
-            self._finish(conn, load_move(conn, move_id), file)
-        move = load_move(conn, move_id)
+            self._try(conn, file, partial(self._finish, conn, move, file))
+        move = self._turned(conn, move_id)
         if move["state"] != moves.RUNNING:
-            return []
-        if move["back"]:
-            with own_transaction(conn):
-                # One that was still on its way as the person turned the rest back.
-                moves.turn_back(conn, move_id)
-        else:
-            move = self._ready(conn, move)
-        waits: list[_Wait] = []
+            return
+        if not move["back"]:
+            try:
+                move = self._ready(conn, move)
+            except _Wait:
+                raise
+            except Exception:
+                logger.exception("the move %s could not be made ready", move_id)
+                raise _fault("something went wrong") from None
         for file in self._files(conn, move_id, PLANNED):
             if self._should_stop():
-                return None
+                return
             now = load_move(conn, move_id)
             if (now["state"], now["back"]) != (moves.RUNNING, move["back"]):
-                return None
-            if file["back"] != move["back"]:
-                continue  # it was never moved
-            try:
-                self._start(conn, move, file)
-            except _Wait as wait:
-                waits.append(wait)
-                if wait.whole:
-                    break
-        return waits
+                return
+            if file["back"] == move["back"]:  # else it was never moved
+                self._try(conn, file, partial(self._start, conn, move, file))
+
+    @staticmethod
+    def _turned(conn: sqlite3.Connection, move_id: int) -> sqlite3.Row:
+        """The move. Where it goes back, so does a file that was on its way as it was turned."""
+        move = load_move(conn, move_id)
+        if move["state"] == moves.RUNNING and move["back"]:
+            with own_transaction(conn):
+                moves.turn_back(conn, move_id)
+        return move
+
+    def _try(self, conn: sqlite3.Connection, file: sqlite3.Row, work: Callable[[], object]) -> None:
+        """Do the *work* of a file whose turn it is, and note why where it cannot go on."""
+        if file["retry_at"] is not None and file["retry_at"] > self._clock():
+            return
+        try:
+            work()
+            return
+        except _Stopping:
+            raise
+        except _Wait as wait:
+            if wait.whole:
+                raise
+            why = [wait.reason, wait.text]
+        except Exception:
+            logger.exception("file %s could not be moved", file["file_id"])
+            fault = _fault("something went wrong")
+            why = [fault.reason, fault.text]
+        pause = min(_WAIT * 2 ** min(file["tries"], 10), _LONGEST_WAIT)
+        retry = datetime.fromisoformat(self._clock()) + pause
+        with own_transaction(conn):
+            conn.execute(
+                "UPDATE show_move_files SET waiting = ?, tries = tries + 1, retry_at = ?"
+                # Unless it came to an end, or a person turned it back, meanwhile.
+                " WHERE id = ? AND step IN (?, ?, ?) AND back = ?",
+                (
+                    json.dumps(why),
+                    retry.isoformat(),
+                    file["id"],
+                    PLANNED,
+                    CLAIMED,
+                    RECORDED,
+                    file["back"],
+                ),
+            )
 
     @staticmethod
     def _files(conn: sqlite3.Connection, move_id: int, *steps: str) -> list[sqlite3.Row]:
@@ -327,6 +380,7 @@ class Mover:
             self._mounts(conn, way)
             self._nobody_watches(conn, way)
             size = self._ready_to_go(conn, way, file)
+            _may_leave(way)
             with own_transaction(conn):
                 self._claim(conn, way, file, size)
         except _Leave as stays:
@@ -389,6 +443,7 @@ class Mover:
                 )
 
     def _nobody_watches(self, conn: sqlite3.Connection, way: _Way) -> None:
+        """Raises ``_Wait`` while something of either show is played."""
         now = time.monotonic()
         if self._watched is None or now - self._watched[0] > _PLAYING_S:
             playing = self._playing(conn)
@@ -413,11 +468,12 @@ class Mover:
         """The size of the file to move. It is at its place, or already at its target where a
         power cut took the note of its move and not the move."""
         size = _size(way.at)
+        row = store.get_episode_file(conn, file["file_id"])
         if size is not None:
-            if os.path.lexists(way.to):
+            # Its first copy may still be where it goes back to.
+            if os.path.lexists(way.to) and not (way.back and _is_same(way.at, way.to)):
                 raise _Leave(mixed.HAS_FILE)
             return size
-        row = store.get_episode_file(conn, file["file_id"])
         there = _size(way.to)
         if (
             not os.path.lexists(way.at)
@@ -446,6 +502,8 @@ class Mover:
             or {e["id"] for e in was} != set(here)
         ):
             raise _Leave(GONE)
+        if not way.back and row["other_show_state"] not in namesakes.SURE:
+            raise _Leave(CLEARED)
         _free(conn, there)
         marks = ", ".join("?" for _ in _OPEN)
         if conn.execute(
@@ -486,13 +544,23 @@ class Mover:
         self._mounts(conn, way)
         if file["step"] == CLAIMED and not self._place(conn, way, file):
             return
-        self._bring_along(conn, way)
+        bare = self._bring_along(conn, way, patient=file["tries"] < _TRIES_BESIDE)
         self._announce(conn, way)
         with own_transaction(conn):
-            conn.execute("UPDATE show_move_files SET step = ? WHERE id = ?", (MOVED, file["id"]))
+            conn.execute(
+                "UPDATE show_move_files SET step = ?, reason = ?, waiting = NULL, retry_at = NULL"
+                # A person may have turned it back meanwhile.
+                " WHERE id = ? AND step = ? AND back = ?",
+                (MOVED, moves.BESIDE if bare else None, file["id"], RECORDED, file["back"]),
+            )
 
     def _place(self, conn: sqlite3.Connection, way: _Way, file: sqlite3.Row) -> bool:
         """Move a claimed file and record it; False when it stays."""
+        row = store.get_episode_file(conn, file["file_id"])
+        if row is not None and _plain_file(way.at) and not namesakes.is_as_known(row, way.at):
+            _release(conn, way, file, LEFT, CHANGED)
+            namesakes.read_again(conn, file["file_id"], way.at)
+            return False
         try:
             _make_folder(way.there.root, posixpath.dirname(way.to))
         except OSError as exc:
@@ -550,8 +618,16 @@ class Mover:
         _free(conn, [i for i, _ in episodes])
         conn.execute(
             "UPDATE engine_episode_files SET series_id = ?, relative_path = ?, size_bytes = ?,"
-            " other_show = ?, other_show_state = ?, other_show_why = ? WHERE id = ?",
-            (way.there.id, way.target, file["size_bytes"], *marks, file_id),
+            " length_stamp = ?, other_show = ?, other_show_state = ?, other_show_why = ?"
+            " WHERE id = ?",
+            (
+                way.there.id,
+                way.target,
+                file["size_bytes"],
+                namesakes.stamp_of(way.to),
+                *marks,
+                file_id,
+            ),
         )
         for episode, wanted in episodes:
             conn.execute(
@@ -563,30 +639,41 @@ class Mover:
             conn.execute(_EVICTED_NO_MORE, (episode,))
         conn.execute("UPDATE show_move_files SET step = ? WHERE id = ?", (RECORDED, file["id"]))
 
-    def _bring_along(self, conn: sqlite3.Connection, way: _Way) -> None:
-        """Move the file's subtitles after it, and delete what a copy left at the old place."""
+    def _bring_along(self, conn: sqlite3.Connection, way: _Way, *, patient: bool) -> bool:
+        """Move after the file what lies beside it, and delete what a copy left at the old place.
+        Whether something beside it stays, as it could not be moved: not while it is *patient*,
+        which raises ``_Wait`` to try again."""
         if conn.execute(
             "SELECT 1 FROM engine_episode_files WHERE series_id = ? AND relative_path = ?",
             (way.here.id, way.source),
         ).fetchone():
-            return  # another file has come to its place since
+            return False  # another file has come to its place since
         try:
-            beside = _sidecars(way.at)
+            beside = _beside(way.at)
         except FileNotFoundError:
             self._mounts(conn, way)
             beside = []
         except OSError as exc:
             raise _fault(exc.strerror or "its folder cannot be read") from None
-        old, new = Path(way.at).stem, posixpath.splitext(way.to)[0]
-        for sidecar in beside:
-            target = new + posixpath.basename(sidecar)[len(old) :]
-            outcome = self._transfer(sidecar, target, progress=self._progress)
+        stays = ""
+        for old in beside:
+            stem = len(posixpath.splitext(posixpath.basename(way.at))[0])
+            new = posixpath.splitext(way.to)[0] + posixpath.basename(old)[stem:]
+            outcome = self._transfer(old, new, progress=self._progress)
             if not isinstance(outcome, Failed):
-                _drop_copied(conn, sidecar, target)
+                _drop_copied(conn, old, new)
             elif outcome.failure is not Failure.TARGET_EXISTS:
-                raise _fault(str(outcome.failure).replace("_", " "))
-        _drop_copied(conn, way.at, way.to)
+                logger.warning("%s is not moved: %s", old, outcome.detail)
+                stays = str(outcome.failure).replace("_", " ")
+        if os.path.lexists(way.at):
+            # A copy takes minutes, in which someone may have begun to watch the first one.
+            self._watched = None
+            self._nobody_watches(conn, way)
+            _drop_copied(conn, way.at, way.to)
         self._mounts(conn, way)  # a first copy that cannot be seen now is still there
+        if stays and patient:
+            raise _fault(f"what lies beside it stays, {stays}")
+        return bool(stays)
 
     def _announce(self, conn: sqlite3.Connection, way: _Way) -> None:
         """Have Plex scan the two folders, and the library sync read both shows again."""
@@ -694,9 +781,14 @@ def _release(
     with own_transaction(conn):
         conn.executemany(
             "UPDATE engine_episodes SET file_id = ?, monitored = COALESCE(?, monitored)"
-            " WHERE id = ? AND file_id IS NULL",
+            " WHERE id = ? AND file_id IS NULL AND NOT EXISTS (SELECT 1 FROM engine_seasons n"
+            " WHERE n.series_id = engine_episodes.series_id AND n.evicted_at IS NOT NULL"
+            " AND n.season_number = engine_episodes.season_number)",
             [(file["file_id"], wanted, episode) for episode, wanted in episodes],
         )
+        # Its season was deleted meanwhile, and the file with it, as far as mediaman goes.
+        with contextlib.suppress(ValueError):
+            store.remove_file(conn, "episode", file["file_id"])
         conn.execute(
             "UPDATE show_move_files SET step = ?, reason = ? WHERE id = ?",
             (step, reason, file["id"]),
@@ -710,11 +802,57 @@ def _try_later(conn: sqlite3.Connection, way: _Way, file: sqlite3.Row) -> None:
         _release(conn, way, file, PLANNED)
 
 
+def _is_same(one: str, other: str) -> bool:
+    try:
+        return _plain_file(one) and _plain_file(other) and same_content(one, other)
+    except OSError:
+        return False
+
+
+def _may_leave(way: _Way) -> None:
+    """Raises ``_Wait`` where mediaman may not delete from the file's folder: copied to another
+    disk, the show would have it twice."""
+    folder = posixpath.dirname(way.at)
+    try:
+        held = os.stat(folder)
+        # In such a folder only the owner of a file, or of the folder, deletes it.
+        sticky = held.st_mode & stat.S_ISVTX and os.geteuid() not in (
+            0,
+            held.st_uid,
+            os.lstat(way.at).st_uid,
+        )
+    except OSError:
+        return  # it is moved already
+    if sticky or not os.access(folder, os.W_OK | os.X_OK):
+        raise _fault("mediaman may not delete from its folder")
+
+
+def _beside(video: str) -> list[str]:
+    """What belongs to the *video*: the files named by it, with a dot or a dash after its name, as
+    its subtitles, notes and pictures are. None that is of a longer name's video, nor any where
+    another video has the same name."""
+    folder, name = posixpath.split(video)
+    stem = posixpath.splitext(name)[0]
+    with os.scandir(folder) as entries:
+        names = [e.name for e in entries if e.name != name and e.is_file(follow_symlinks=False)]
+    videos = {n for n in names if posixpath.splitext(n)[1].lower() in VIDEO_EXTENSIONS}
+    stems = {posixpath.splitext(n)[0] for n in videos}
+    if stem in stems:
+        return []
+
+    def owner(n: str) -> str:
+        return max(
+            (s for s in {*stems, stem} if n.startswith((f"{s}.", f"{s}-"))), key=len, default=""
+        )
+
+    return [posixpath.join(folder, n) for n in names if n not in videos and owner(n) == stem]
+
+
 def _put_back(way: _Way) -> None:
     """Undo what ``_place`` did on the disks. Raises ``_Wait`` where that cannot be done now."""
     try:
         if not os.path.lexists(way.at):
-            os.rename(way.to, way.at)
+            rename_new(way.to, way.at)
         elif _plain_file(way.to) and same_content(way.at, way.to):
             os.unlink(way.to)
     except OSError as exc:
@@ -756,4 +894,6 @@ def _drop_copied(conn: sqlite3.Connection, old: str, new: str) -> None:
 
 
 def _fault(why: str) -> _Wait:
-    return _Wait("fault", f"A file could not be moved ({why.lower()}). mediaman tries again.")
+    return _Wait(
+        "fault", f"It can’t be moved now: {why[:1].lower()}{why[1:]}. mediaman tries again."
+    )

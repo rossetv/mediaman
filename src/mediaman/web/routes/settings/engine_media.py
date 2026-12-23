@@ -404,7 +404,7 @@ def _known(line: Line, year: int | None) -> str:
             )
         return f"{count} episodes may be from another show of the same name, {other}."
     return {
-        namesakes.REPLACE: f"These are {other}, not {ours}.",
+        namesakes.HAS_OWN: f"These are {other}, not {ours}.",
         namesakes.LENGTH: f"The names of {count} episodes say {other}, but they run as long as this show’s do.",
         namesakes.OUTSIDE: f"{count} episodes seem to be {other}, which isn’t in the library.",
         namesakes.RUNS: f"The names of {count} episodes say {show}, but they run as long as those of {other} do.",
@@ -440,7 +440,7 @@ def _one_file(row: sqlite3.Row, kind: str, ours: str) -> str:
         return f"This may be another {kind} of the same name, {other}."
     show = plain_name(row["series_title"])
     return {
-        namesakes.REPLACE: f"This is {other}, not {ours}.",
+        namesakes.HAS_OWN: f"This is {other}, not {ours}.",
         namesakes.LENGTH: f"Its name says {other}, but it runs as long as this episode does.",
         namesakes.OUTSIDE: f"This seems to be {other}, which isn’t in the library.",
         namesakes.RUNS: f"Its name says {show}, but it runs as long as {other} does.",
@@ -539,16 +539,18 @@ def answer_mixed_show(
         return _refusal("not_found")
     if namesakes.being_read(conn, line.title_id):
         return _refusal("reading")
-    if line.shown != body.shown:
-        return _refusal("changed")
+    shown = body.shown.partition(".")[0]
     try:
         if body.answer == "move":
             current.engine()  # it does the moving
-            moves.begin(conn, mixed.look(conn, line), now_iso())
+            asked = mixed.look(conn, line)
+            if asked.shown != body.shown:
+                return _refusal("changed")
+            moves.begin(conn, asked, now_iso())
         else:
             sure = None if body.of == "all" else body.of == "theirs"
             replace = body.answer == "replace"
-            namesakes.settle(conn, line.file_id, replace=replace, shown=body.shown, sure=sure)
+            namesakes.settle(conn, line.file_id, replace=replace, shown=shown, sure=sure)
     except EngineUnavailable as exc:
         return respond_err("engine_off", status=503, message=str(exc))
     except moves.Refused as exc:

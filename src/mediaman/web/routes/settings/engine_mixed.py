@@ -3,7 +3,6 @@ numbers and words, and the moves of such files. Its routes are in ``engine_media
 
 from __future__ import annotations
 
-import json
 import sqlite3
 from collections.abc import Collection, Iterable
 from typing import TYPE_CHECKING, Any
@@ -71,7 +70,6 @@ def shows(conn: sqlite3.Connection) -> list[dict[str, Any]]:
 def _head(line: Line, title: str) -> dict[str, Any]:
     return {
         "file_id": line.file_id,
-        "shown": line.shown,
         "series_id": line.title_id,
         "title": title,
         "other": line.other,
@@ -90,6 +88,7 @@ def _reading(conn: sqlite3.Connection, line: Line, title: str) -> dict[str, Any]
     may = f"may be {line.other}" if line.other else "may be of another show"
     return {
         **_head(line, title),
+        "shown": line.shown,
         "other_in_library": any(o.label == line.other and o.series_id for o in others),
         "state": "reading",
         "reading": {"read": read, "of": of},
@@ -117,6 +116,7 @@ def _question(asked: Mixed, title: str, year: int | None) -> dict[str, Any]:
     told = year is not None and not (line.other or "").endswith(f"({year})")
     return {
         **_head(line, title),
+        "shown": asked.shown,
         "other_in_library": asked.other is not None and asked.other.series_id is not None,
         "state": "asks",
         "reading": None,
@@ -205,9 +205,13 @@ def _plan(asked: Mixed) -> dict[str, Any] | None:
 
 def _stays(why: str, other: str) -> str:
     """Why a file that is the other show's stays."""
+    from mediaman.domain.engine.importing import mover
     from mediaman.domain.engine.library import mixed
 
     return {
+        mover.CHANGED: "Another file has taken its place. mediaman reads it, and asks again if it"
+        " has to.",
+        mover.CLEARED: f"It turned out not to be sure that it is {other}.",
         mixed.HAS_FILE: f"{other} has a file of this episode already.",
         mixed.NO_EPISODE: f"{other} has no such episode.",
         mixed.TWO_FILES: f"Two files here would be the same episode of {other}.",
@@ -237,14 +241,13 @@ def _move(conn: sqlite3.Connection, move: Move) -> dict[str, Any]:
         "SELECT year FROM engine_series WHERE id = ?", (row["series_id"],)
     ).fetchone()
     title = _dated(row["title"], year and year[0])
-    waiting = json.loads(row["waiting"]) if row["waiting"] and row["state"] == "running" else None
     return {
         "id": row["id"],
         "series_id": row["series_id"],
         "title": title,
         "other": row["other"],
         "state": _STATES[row["state"]][row["back"]],
-        "waiting": waiting and {"reason": waiting[0], "text": waiting[1]},
+        "waiting": move.waiting and {"reason": move.waiting[0], "text": move.waiting[1]},
         "files": move.moved + len(move.left) + move.to_go,
         "moved": move.moved,
         "left": len(move.left),
@@ -254,6 +257,10 @@ def _move(conn: sqlite3.Connection, move: Move) -> dict[str, Any]:
             {"which": which(at), "reason": why, "text": _stays(why, title if row["back"] else row["other"])}
             for at, why in move.left
         ],
+        "stuck": [
+            {"which": which(at), "reason": why, "text": text} for at, why, text in move.stuck
+        ],
+        "bare": [which(at) for at in move.bare],
         "lacks": lacks
         and {
             "episodes": len(lacks.places),

@@ -316,24 +316,22 @@ def test_a_show_is_one_question_told_by_season_and_what_is_replaced_stays_a_row(
     got = api.get(REVIEW).json()
     [asked] = got["shows"]
     assert (asked["title"], asked["other"]) == ("Harbour Lights (2005)", "Harbour Lights (2024)")
-    assert (asked["state"], asked["files"], asked["theirs"], asked["untold"]) == ("asks", 5, 3, 2)
-    assert asked["reason"] == "3 files here are Harbour Lights (2024), and 2 can’t be told."
+    assert (asked["state"], asked["files"], asked["theirs"], asked["untold"]) == ("asks", 6, 4, 2)
+    assert asked["reason"] == "4 files here are Harbour Lights (2024), and 2 can’t be told."
     assert [(s["name"], s["theirs_which"], s["untold_which"]) for s in asked["seasons"]] == [
-        ("Season 1", "1–2", "3"),
+        ("Season 1", "1–2 and 4", "3"),
         ("Season 2", "", "1"),
         ("Specials", "1", ""),
     ]
     assert [w["reason"] for s in asked["seasons"] for w in s["why"]] == ["unsure", "taken"]
-    assert asked["move"] is None and asked["keep"] == {"files": 5}
+    assert asked["move"] is None and asked["keep"] == {"files": 6}
     assert {k: v["files"] for k, v in asked["replace"].items() if k != "may_remove"} == {
-        "theirs": 3, "untold": 2, "all": 5,
+        "theirs": 4, "untold": 2, "all": 6,
     }  # fmt: skip
-    [row] = got["others"]
-    assert row["reason"] == (
-        "This is Harbour Lights (2024), not Harbour Lights (2005). Looking for the right one. It"
-        " replaces this file once it is in."
-    )
-    assert not row["asks"]
+    # Not even a file the other show has itself is replaced before a person says so.
+    assert got["others"] == []
+    [row] = _say(api, "replace", of="theirs").json()["others"][:1]
+    assert "Looking for the right" in row["reason"] and not row["asks"]
 
 
 def test_a_part_of_a_show_is_replaced_and_the_rest_kept(api, conn):
@@ -419,6 +417,9 @@ def test_the_files_of_the_other_show_are_moved_there_and_the_missing_ones_fetche
     assert (again.status_code, len(again.json()["moves"])) == (200, 1)
     move = _moving(api)
     assert (move["state"], move["to_go"], move["presses"]) == ("moving", 3, ["stop"])
+    assert (move["stuck"], move["bare"], move["waiting"]) == ([], [], None)
+    closed = api.post(f"/api/engine/show-moves/{move['id']}", json={"press": "close"})
+    assert (closed.status_code, closed.json()["error"]) == (409, "not_now")
 
     nobody = SimpleNamespace(readable=True, media_ids=frozenset(), show_keys=frozenset())
     Mover(
@@ -439,6 +440,27 @@ def test_the_files_of_the_other_show_are_moved_there_and_the_missing_ones_fetche
     assert api.post(url, json={"press": "stop"}).json()["error"] == "not_now"
     assert api.post(url, json={"press": "close"}).json()["moves"] == []
     assert api.post(url, json={"press": "move_back"}).status_code == 404
+
+
+def test_only_what_was_shown_is_moved(api, conn, two_shows, monkeypatch):
+    monkeypatch.setattr(current, "engine", MagicMock)
+    theirs = store.list_episodes(conn, 2)[0]["id"]
+    in_the_way = store.add_episode_file(conn, [theirs], "own.mkv", NOW)
+    [asked] = api.get(REVIEW).json()["shows"]
+    assert (asked["move"]["files"], asked["move"]["stays"][0]["reason"]) == (2, "has_file")
+    conn.execute("UPDATE engine_episodes SET file_id = NULL WHERE file_id = ?", (in_the_way,))
+    conn.commit()
+    body = {"answer": "move", "shown": asked["shown"]}
+    stale = api.post(f"/api/engine/mixed-shows/{asked['file_id']}", json=body)
+    assert (stale.status_code, stale.json()["error"]) == (409, "changed")
+    assert api.get(REVIEW).json()["moves"] == []
+    # Where a file would go changes nothing for one that stays.
+    assert (
+        api.post(
+            f"/api/engine/mixed-shows/{asked['file_id']}", json={**body, "answer": "keep"}
+        ).json()["shows"]
+        == []
+    )
 
 
 def test_nothing_is_moved_while_downloads_are_not_running_or_the_show_is_being_read(

@@ -7,6 +7,8 @@ be told, and one whose episode in the other show is not certain stays where it i
 
 from __future__ import annotations
 
+import hashlib
+import json
 import sqlite3
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping
@@ -73,6 +75,14 @@ class Mixed:
     copies: int = 0
     #: How large the right copy of each file asked about may be, those that are looked for alone.
     downloads: Mapping[int, int] = field(default_factory=dict)
+
+    @property
+    def shown(self) -> str:
+        """What stands for the question's files and for where each would go, in the answer of a
+        person who was shown them."""
+        plan = self.plan
+        said = plan and [sorted((i, sorted(at)) for i, at in plan.goes.items()), sorted(plan.stays)]
+        return f"{self.line.shown}.{hashlib.sha256(json.dumps(said).encode()).hexdigest()[:16]}"
 
     def count(self, kind: str) -> int:
         return sum(season.files[kind] for season in self.seasons)

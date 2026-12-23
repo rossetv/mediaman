@@ -1674,7 +1674,7 @@ def test_no_title_goes_for_what_only_takes_the_place_of_files_or_is_held_back(
     for n, episode in enumerate(episodes[:2]):
         store.record_episode_file(conn, (episode,), f"{n}.mkv", ISO, size_bytes=UNIT)
     if others:
-        conn.execute("UPDATE engine_episode_files SET other_show_state = 'replace'")
+        conn.execute("UPDATE engine_episode_files SET other_show_state = 'again'")
         conn.commit()
     for n in range(failed):
         grab = state.begin_grab(
@@ -2026,7 +2026,7 @@ def test_the_right_copy_of_another_shows_file_waits_for_room_and_is_fetched_once
     fetched again."""
     conn = world.conn
     indexer = _Episodes({"S01E01": 5})
-    hunt = _Hunt(world, ["replace"], indexer, _Sent(world))
+    hunt = _Hunt(world, ["again"], indexer, _Sent(world))
     world.set_free(10 + spare)
     parts = RuntimeParts(
         mode="on", connect=lambda: conn, runner=None, grabber=None, watcher=None,
@@ -2061,7 +2061,7 @@ def test_no_title_goes_for_a_dead_release_beside_a_right_copy_held_for_room(worl
     second = ("S01E02",)
     indexer = _Episodes({"S01E01": 5, "S01E02": 5}, gone=second if dead == "gone" else ())
     client = _Sent(world, refuses=second if dead == "refused" else ())
-    with _Hunt(world, ["replace", ""], indexer, client) as hunt:
+    with _Hunt(world, ["again", ""], indexer, client) as hunt:
         world.set_free(10)
         assert hunt.search() == "no_space"
 
@@ -2100,7 +2100,7 @@ def test_a_choice_ends_and_no_title_goes_for_it_once_part_of_it_came_another_way
 
 def test_a_missing_episode_gets_its_room_beside_a_right_copy_held_for_room(world, search):
     indexer = _Episodes({"S01E01": 5, "S01E02": 12})
-    with _Hunt(world, ["replace", ""], indexer, _Sent(world)) as hunt:
+    with _Hunt(world, ["again", ""], indexer, _Sent(world)) as hunt:
         world.set_free(10)
         assert hunt.search() == "no_space"
 
@@ -2115,7 +2115,7 @@ def test_a_pack_that_also_brings_right_copies_is_taken_only_where_no_single_does
     world, search, single, last
 ):
     indexer = _Episodes({"S01": 12} | ({"S01E03": 4} if single else {}))
-    with _Hunt(world, ["replace", "replace", last], indexer, _Sent(world)) as hunt:
+    with _Hunt(world, ["again", "again", last], indexer, _Sent(world)) as hunt:
         world.set_free(14)
         assert hunt.search() == "grabbed"
 
@@ -2205,7 +2205,7 @@ def test_room_is_made_for_a_pack_that_also_brings_right_copies_only_where_no_sin
     world, search, single, last
 ):
     indexer = _Episodes({"S01": 9} | ({"S01E03": 4} if single else {}))
-    with _Hunt(world, ["replace", "replace", last], indexer, _Sent(world), keep=1) as hunt:
+    with _Hunt(world, ["again", "again", last], indexer, _Sent(world), keep=1) as hunt:
         # Neither fits.
         world.set_free(3)
         assert hunt.search() == "no_space"

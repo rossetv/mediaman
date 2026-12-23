@@ -419,31 +419,23 @@ def test_a_film_taken_in_doubt_is_put_before_a_person_until_they_keep_it(world):
     assert namesakes.films_in_doubt(world.conn) == [] == _asked_about(world)
 
 
-@pytest.mark.parametrize(
-    ("release", "taken"),
-    [
-        (HELD, False),  # a step down
-        (SILENT.replace("GRP", "SURE"), True),
-        (SILENT.replace("WEB-DL", "BluRay"), True),
-    ],
-)
-def test_a_copy_as_good_that_is_surely_the_film_replaces_one_taken_in_doubt_by_itself(
-    world, release, taken
-):
-    # It is looked for, though at that quality no better copy is.
-    world.conn.execute(
-        "UPDATE engine_quality_profiles SET cutoff_quality = 'WEBDL-2160p' WHERE kind = 'movie'"
-    )
-    file = _take_in_doubt(world)
-    assert [u.unit for u in planner.wanted_lists(world.conn, NOW).cutoff_unmet] == [world.unit]
-    assert world.search(release, reason="cutoff") == ([release] if taken else [])
-
+def test_nothing_takes_the_place_of_a_film_in_doubt_until_a_person_says_so(world):
+    sure = SILENT.replace("WEB-DL", "BluRay").replace("GRP", "SURE")
+    file = _take_in_doubt(world, release=HELD)
+    assert planner.wanted_lists(world.conn, NOW).cutoff_unmet == ()
+    assert world.search(sure, reason="cutoff") == []
+    # Nor does one that was on its way.
     done, _ = world.download(
-        release, "b.mkv", minutes=100, there=130, origin="upgrade", tracking="second"
+        sure, "b.mkv", minutes=100, there=130, origin="upgrade", tracking="second"
     )
-    assert done.result is (Result.IMPORTED if taken else Result.FAILED)
-    assert _mark(world) == (None if taken else "taken")
-    assert taken or store.get_movie(world.conn, world.film)["file_id"] == file
+    assert done.result is not Result.IMPORTED
+    assert store.get_movie(world.conn, world.film)["file_id"] == file
+    assert _mark(world) == "taken"
+
+    (world.job / "b.mkv").unlink()
+    namesakes.settle(world.conn, file, replace=True, film=True)
+    done, _ = world.download(sure, "c.mkv", minutes=100, there=130, tracking="third")
+    assert done.result is Result.IMPORTED and _mark(world) is None
 
 
 def test_a_film_a_person_keeps_lives_on_like_any_other(world):

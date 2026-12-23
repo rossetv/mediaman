@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ctypes
 import errno
 import os
 import stat
@@ -22,6 +23,19 @@ def _small_blocks(monkeypatch):
     monkeypatch.setattr(tr, "_SAMPLE", 512)
 
 
+@pytest.fixture(autouse=True)
+def _renamed_by_os(request, monkeypatch):
+    """As on a system that has no rename that refuses a target, where a test says how one goes."""
+    if "refusing" not in request.fixturenames:
+        monkeypatch.setattr(tr, "_RENAME", None)
+
+
+@pytest.fixture
+def refusing():
+    if tr._RENAME is None:
+        pytest.skip("this system has no rename that refuses a target")
+
+
 @pytest.fixture
 def paths(tmp_path):
     incoming = tmp_path / "incoming"
@@ -34,7 +48,9 @@ def paths(tmp_path):
     return src, library / "Some Show - S01E01.mkv"
 
 
-def _cross_device(*_args, **_kwargs):
+def _cross_device(src, dest):
+    if tr.TEMP_PREFIX in str(src):
+        return _real_rename(src, dest)
     raise OSError(errno.EXDEV, "Invalid cross-device link")
 
 
@@ -365,3 +381,43 @@ def test_a_failed_sync_mid_copy_fails_it_and_leaves_no_temp(paths, other_disk, m
     monkeypatch.undo()
     assert isinstance(outcome, Failed) and outcome.failure is Failure.IO_ERROR
     assert os.listdir(dest.parent) == [] and src.exists()
+
+
+def _one_lands_after_the_last_look(monkeypatch, dest):
+    looked = tr._move_aside
+
+    def then_one_lands(*args):
+        moved = looked(*args)
+        dest.write_bytes(b"an import")
+        return moved
+
+    monkeypatch.setattr(tr, "_move_aside", then_one_lands)
+
+
+def test_a_file_that_lands_at_the_target_at_the_last_moment_is_not_replaced(
+    paths, monkeypatch, refusing
+):
+    src, dest = paths
+    _one_lands_after_the_last_look(monkeypatch, dest)
+    # No look at all would see it.
+    monkeypatch.setattr(os.path, "lexists", lambda _path: False)
+    outcome = transfer(str(src), str(dest))
+    assert isinstance(outcome, Failed) and outcome.failure is Failure.TARGET_EXISTS
+    assert dest.read_bytes() == b"an import" and src.exists()
+
+
+def test_a_file_system_without_such_a_rename_is_renamed_on_all_the_same(paths, monkeypatch):
+    src, dest = paths
+
+    def not_here(_src, _dest):
+        ctypes.set_errno(errno.EINVAL)
+        return -1
+
+    monkeypatch.setattr(tr, "_RENAME", not_here)
+    assert transfer(str(src), str(dest)) == Placed("renamed")
+    dest.unlink()
+    src.write_bytes(b"another")
+    _one_lands_after_the_last_look(monkeypatch, dest)
+    outcome = transfer(str(src), str(dest))
+    assert isinstance(outcome, Failed) and outcome.failure is Failure.TARGET_EXISTS
+    assert dest.read_bytes() == b"an import"

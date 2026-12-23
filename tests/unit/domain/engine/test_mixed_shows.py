@@ -22,7 +22,8 @@ from mediaman.domain.engine.importing import mover as mover_module
 from mediaman.domain.engine.importing.cleanup import MIN_TEMP_AGE
 from mediaman.domain.engine.importing.mover import Mover
 from mediaman.domain.engine.importing.run import Importer
-from mediaman.domain.engine.library import mixed, moves, namesakes, store
+from mediaman.domain.engine.importing.transfer import Failed, Failure
+from mediaman.domain.engine.library import mixed, moves, namesakes, store, wanted
 from mediaman.shared.time import now_utc
 from tests.helpers.factories import insert_media_item
 from tests.unit.domain.engine.test_shows_of_one_name import ISO, NEW_S1, OLD_S1, World
@@ -381,12 +382,165 @@ def test_a_file_that_comes_in_for_the_episode_meanwhile_is_not_replaced(home):
     assert home.eps[0] not in home.missing()
 
 
+def _theirs(home, *files):
+    """*files* are known to be the newer show's."""
+    for file in files:
+        home.conn.execute(
+            "UPDATE engine_episode_files SET other_show = ?, other_show_state = 'lacks',"
+            " length_seconds = 3300 WHERE id = ?",
+            (NEWER, file),
+        )
+    home.conn.commit()
+
+
+def test_a_file_that_does_not_run_as_the_episode_of_its_title_stays(home):
+    home.add_newer()
+    home.conn.execute(
+        "UPDATE engine_episodes SET runtime_minutes = 90 WHERE id = ?", (home.new_eps[3],)
+    )
+    file = home.video("new", 1, release="Harbour.Lights.S01E01.Into.the.Dark.1080p.WEB-GRP")
+    _theirs(home, file)
+    assert home.question().plan.stays == {file: mixed.LENGTH}
+
+
+def test_a_title_two_episodes_have_places_no_file(home):
+    home.add_newer()
+    home.conn.execute(
+        "UPDATE engine_episodes SET title = ? WHERE id = ?", (NEW_S1[3], home.new_eps[1])
+    )
+    file = home.video("new", 1, release="Harbour.Lights.S01E04.Into.the.Dark.1080p.WEB-GRP")
+    _theirs(home, file)
+    assert home.question().plan.stays == {file: mixed.UNCLEAR}
+
+
+@pytest.mark.parametrize(
+    ("sure", "day", "placed"),
+    [
+        (True, "2024.02.24", True),
+        (False, "2024.02.24", mixed.UNCLEAR),
+        (True, "2024.06.01", mixed.NO_EPISODE),
+    ],
+)
+def test_a_file_named_by_a_day_goes_only_to_the_episode_surely_of_that_day(home, sure, day, placed):
+    home.add_newer()
+    home.conn.execute(
+        "UPDATE engine_episodes SET air_date_utc = '2024-02-24', aired_on = ? WHERE id = ?",
+        ("2024-02-24" if sure else None, home.new_eps[2]),
+    )
+    file = home.video("new", 1, release=f"Harbour.Lights.{day}.1080p.WEB-GRP")
+    _theirs(home, file)
+    plan = home.question().plan
+    if placed is True:
+        assert plan.goes == {file: frozenset({(1, 3)})}
+    else:
+        assert plan.stays == {file: placed}
+
+
+def test_a_file_of_two_episodes_stays_where_the_other_show_lacks_one(home):
+    home.add_newer()
+    file = home.video("new", 4, release="Harbour.Lights.S01E04E05.1080p.WEB-GRP")
+    _theirs(home, file)
+    assert home.question().plan.stays == {file: mixed.NO_EPISODE}
+
+
+@pytest.mark.parametrize("same_size", [False, True])
+def test_another_file_put_in_its_place_stays_and_is_read_again(home, same_size):
+    home.add_newer()
+    file = home.video("new", 1)
+    home.video("new", 2)
+    home.look_over()
+    home.start()
+    path = home.folder(home.old) / store.get_episode_file(home.conn, file)["relative_path"]
+    path.write_bytes(b"old|1|1|" * 9 if same_size else b"old|the right one, put there by hand")
+    os.utime(path, (1_700_000_000, 1_700_000_000))
+    home.mover().run()
+    assert home.on_record(home.old) == {(1, 1): "old"}
+    assert home.on_record(home.new) == {(1, 2): "new"}
+    assert home.shown().left == ((((1, 1),), mover_module.CHANGED),)
+    home.look_over()
+    assert store.get_episode_file(home.conn, file)["length_seconds"] == 23 * 60
+    assert moves.questions(home.conn) == []
+
+
+def test_a_file_cleared_while_the_move_waits_stays(home):
+    home.add_newer()
+    file = home.video("new", 1)
+    home.look_over()
+    home.start()
+    namesakes._note(home.conn, store.get_episode_file(home.conn, file), None, None)
+    home.mover().run()
+    assert home.shown().left == ((((1, 1),), mover_module.CLEARED),)
+    assert home.on_record(home.old) == {(1, 1): "new"}
+
+
+def test_a_file_that_is_of_another_episode_by_now_stays(home):
+    home.add_newer()
+    file = home.video("new", 1)
+    home.look_over()
+    home.start()
+    home.conn.execute("UPDATE engine_episodes SET file_id = NULL WHERE id = ?", (home.eps[0],))
+    home.conn.execute("UPDATE engine_episodes SET file_id = ? WHERE id = ?", (file, home.eps[1]))
+    home.conn.commit()
+    home.mover().run()
+    assert home.on_record(home.old) == {(1, 2): "new"}
+    assert home.shown().left == ((((1, 1),), mover_module.GONE),)
+
+
+def test_a_season_deleted_as_its_file_is_moved_gets_no_file_that_is_gone(home):
+    home.add_newer()
+    file = home.video("new", 1)
+    home.look_over()
+    home.start()
+
+    def deleted(src, dest, **kw):
+        wanted.mark_evicted(home.conn, "series", home.old, 1, ISO)
+        os.unlink(src)
+        return mover_module.transfer(src, dest, **kw)
+
+    home.mover(move=deleted).run()
+    assert home.on_record(home.old) == {} == home.on_record(home.new)
+    assert store.get_episode_file(home.conn, file) is None
+    assert store.get_seasons(home.conn, home.old)[0]["evicted_at"] == ISO
+
+
+def test_a_season_deleted_before_gets_the_file_and_nothing_else_of_it_is_wanted(home):
+    home.add_newer()
+    home.conn.execute("UPDATE engine_series SET monitored = 1")
+    home.conn.commit()
+    wanted.mark_evicted(home.conn, "series", home.new, 1, ISO)
+    home.video("new", 1)
+    home.look_over()
+    home.start()
+    home.mover().run()
+    assert home.on_record(home.new) == {(1, 1): "new"}
+    [season] = store.get_seasons(home.conn, home.new)
+    assert (season["evicted_at"], season["monitored"]) == (None, 0)
+    assert home.missing().isdisjoint(home.new_eps)
+
+
+def test_what_belongs_to_a_video_goes_with_it_and_nothing_else(home):
+    home.add_newer()
+    home.video("new", 1, name="Harbour")
+    folder = home.folder(home.old) / "Season 1"
+    theirs = [".txt", ".en.forced.srt", "-thumb.jpg", ".nfo"]
+    others = ["Harbour-trailer.mp4", "Harbour-trailer.srt", "Harbourmaster.srt", "poster.jpg"]
+    for name in (*(f"Harbour{end}" for end in theirs), *others):
+        (folder / name).write_text(name)
+    home.look_over()
+    home.start()
+    home.mover().run()
+    stem = "Harbour Lights (2024) - S01E01 - Finn WEBDL-1080p"
+    there = {p.name for p in (home.folder(home.new) / "Season 1").iterdir()}
+    assert there == {f"{stem}{end}" for end in (".mkv", *theirs)}
+    assert {p.name for p in folder.iterdir()} == set(others)
+
+
 # --- What holds a move up ---------------------------------------------------
 
 
 def _waiting(home) -> str | None:
-    row = home.shown().row
-    return json.loads(row["waiting"])[0] if row["waiting"] else None
+    waiting = home.shown().waiting
+    return waiting and waiting[0]
 
 
 def _one_to_move(home):
@@ -432,6 +586,178 @@ def test_a_move_waits_for_an_import_that_replaces_the_file(home):
     assert home.on_record(home.new) == {(1, 1): "new"}
 
 
+def _stuck(home):
+    return [(places, reason) for places, reason, _ in home.shown().stuck]
+
+
+def test_subtitles_that_cannot_be_moved_hold_up_no_other_file_and_not_their_own_for_good(home):
+    home.add_newer()
+    for n in (1, 2, 3):
+        home.video("new", n)
+    subtitles = "Harbour Lights - S01E01 - The Boy on the Pier WEBDL-1080p.en.srt"
+    (home.folder(home.old) / "Season 1" / subtitles).write_text("words")
+    home.look_over()
+    move = home.start()
+    tried = []
+
+    def unreadable(src, dest, **kw):
+        if src.endswith(".srt"):
+            tried.append(src)
+            return Failed(Failure.PERMISSION_DENIED, "no")
+        return mover_module.transfer(src, dest, **kw)
+
+    home.mover(move=unreadable).run()
+    assert (home.shown().moved, _stuck(home)) == (2, [(((1, 1),), "fault")])
+    assert _waiting(home) == "fault"
+    # It is tried again less and less often.
+    mover = home.mover(move=unreadable)
+    home.now -= timedelta(seconds=90)
+    assert not mover.due()
+    # Going back leaves it out of nothing.
+    moves.press(home.conn, move, moves.STOP, ISO)
+    moves.press(home.conn, move, moves.MOVE_BACK, ISO)
+    home.now += timedelta(minutes=2)
+    home.mover(move=unreadable).run()
+    assert (home.shown().moved, home.shown().row["state"]) == (3, moves.DONE)
+    assert set(home.on_record(home.old)) == {(1, 1), (1, 2), (1, 3)}
+
+    moves.press(home.conn, move, moves.CLOSE, ISO)
+    home.start()
+    tried.clear()
+    for _ in range(8):
+        home.now += timedelta(hours=1)
+        home.mover(move=unreadable).run()
+    done = home.shown()
+    assert (done.row["state"], done.moved, done.bare) == (moves.DONE, 3, (((1, 1),),))
+    assert len(tried) == 5
+
+
+def test_nothing_is_copied_from_a_folder_mediaman_may_not_delete_from(home, monkeypatch):
+    home.add_newer()
+    _on_another_disk(home)
+    home.video("new", 1)
+    home.look_over()
+    home.start()
+    access = os.access
+    folder = str(home.folder(home.old) / "Season 1")
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "access", lambda path, mode: path != folder and access(path, mode))
+        home.mover().run()
+    assert (_stuck(home), home.on_record(home.old)) == ([(((1, 1),), "fault")], {(1, 1): "new"})
+    assert _videos(home.root.parent) == ["new|1|1|n"]
+    home.mover().run()
+    assert home.on_record(home.new) == {(1, 1): "new"}
+
+
+def _far(home, monkeypatch, *numbers):
+    """The newer show lies on another disk, and those of its files are to be moved there."""
+    home.add_newer()
+    _on_another_disk(home)
+    monkeypatch.setattr("mediaman.domain.engine.importing.transfer.ROOM_MARGIN", 0)
+    for n in numbers:
+        home.video("new", n)
+    home.look_over()
+    home.start()
+    return Weather(home, monkeypatch, two_disks=True)
+
+
+def test_a_copy_ended_as_mediaman_stops_is_made_again_at_its_next_start(home, monkeypatch):
+    weather = _far(home, monkeypatch, 1)
+    stopping = iter([False, True])
+    weather.on = True
+    home.mover(should_stop=lambda: next(stopping, True)).run()
+    weather.on = False
+    assert (home.shown().to_go, _stuck(home)) == (1, [])
+    assert _videos(home.root.parent) == ["new|1|1|n"]
+    weather.run(None, "")
+    assert home.on_record(home.new) == {(1, 1): "new"}
+
+
+def test_the_first_copy_stays_while_someone_watches_it(home, monkeypatch):
+    weather = _far(home, monkeypatch, 1)
+    insert_media_item(
+        home.conn,
+        id="77",
+        media_type="tv",
+        show_rating_key="70",
+        file_path=str(home.folder(home.old)),
+    )
+    place = Mover._place
+
+    def then_watched(*args):
+        done = place(*args)
+        home.playing = SimpleNamespace(
+            readable=True, media_ids=frozenset(), show_keys=frozenset({"70"})
+        )
+        return done
+
+    with monkeypatch.context() as patched:
+        patched.setattr(Mover, "_place", then_watched)
+        weather.run(None, "")
+    assert (_waiting(home), _videos(home.root)) == ("watched", ["new|1|1|n"])
+    home.playing = NOBODY
+    weather.run(None, "")
+    assert _videos(home.root.parent) == ["new|1|1|n"] and _videos(home.root) == []
+
+
+def test_a_first_copy_that_is_another_file_by_now_is_not_deleted(home, monkeypatch):
+    weather = _far(home, monkeypatch, 1)
+    [source] = home.root.rglob("*.mkv")
+    place = Mover._place
+
+    def then_replaced(*args):
+        done = place(*args)
+        source.write_bytes(b"old|put there meanwhile")
+        return done
+
+    monkeypatch.setattr(Mover, "_place", then_replaced)
+    weather.run(None, "")
+    assert source.read_bytes() == b"old|put there meanwhile"
+    assert home.on_record(home.new) == {(1, 1): "new"}
+
+
+def test_a_first_copy_goes_only_once_the_second_is_written_to_its_disk(home, monkeypatch):
+    weather = _far(home, monkeypatch, 1)
+
+    def fails(_path):
+        raise OSError(errno.EIO, "the disk took no bytes")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(mover_module, "sync_placed", fails)
+        weather.run(None, "")
+    assert (_stuck(home)[0][1], _videos(home.root)) == ("fault", ["new|1|1|n"])
+    weather.run(None, "")
+    assert _videos(home.root) == []
+
+
+def test_a_file_waits_for_room_on_a_full_disk_and_is_not_let_go_of(home, monkeypatch):
+    weather = _far(home, monkeypatch, 1, 2)
+    monkeypatch.setattr("mediaman.domain.engine.importing.transfer.ROOM_MARGIN", 1 << 62)
+    weather.run(None, "")
+    assert {why for _, why in _stuck(home)} == {"room"} == {_waiting(home)}
+    assert set(home.on_record(home.old)) == {(1, 1), (1, 2)}
+    monkeypatch.setattr("mediaman.domain.engine.importing.transfer.ROOM_MARGIN", 0)
+    weather.run(None, "")
+    assert set(home.on_record(home.new)) == {(1, 1), (1, 2)}
+
+
+def test_files_of_a_season_whose_own_disk_is_away_are_not_taken_for_gone(home):
+    home.add_newer()
+    for n in (1, 2):
+        home.video("new", n)
+    home.look_over()
+    home.start()
+    season = home.folder(home.old) / "Season 1"
+    season.rename(home.root.parent / "unplugged")
+    season.mkdir()  # its mount point
+    home.mover().run()
+    assert (_waiting(home), home.shown().to_go) == ("disk", 2)
+    season.rmdir()
+    (home.root.parent / "unplugged").rename(season)
+    home.mover().run()
+    assert home.shown().moved == 2
+
+
 def test_a_move_waits_until_the_other_show_can_be_added(home):
     home.outside()
     home.video("new", 1)
@@ -470,6 +796,34 @@ def test_a_second_press_moves_nothing_twice(home):
         moves.begin(home.conn, asked, ISO)
     assert len(moves.listed(home.conn)) == 1
     assert moves.questions(home.conn) == []
+
+
+def _another_move_to(home, other_id):
+    """A move of a third show's files to the newer show, *other_id* None where it is yet to be added."""
+    home.conn.execute(
+        "INSERT INTO show_moves (series_id, other_id, other_tmdb_id, title, other, state,"
+        " created_at, updated_at) VALUES (999, ?, 902, 'Harbour Lights', ?, 'stopped', ?, ?)",
+        (other_id, NEWER, ISO, ISO),
+    )
+    home.conn.commit()
+
+
+@pytest.mark.parametrize("added", [True, False])
+def test_no_two_shows_are_moved_to_one_at_a_time(home, added):
+    home.outside()
+    home.video("new", 1)
+    home.look_over()
+    move = home.start()
+    home.mover().run()
+    _another_move_to(home, home.new if added else None)
+    # Nor does one go back while files come from elsewhere.
+    with pytest.raises(moves.Refused, match="moving"):
+        moves.press(home.conn, move, moves.MOVE_BACK, ISO)
+    assert home.shown().row["series_id"] == 999
+    home.video("new", 2)
+    home.look_over()
+    with pytest.raises(moves.Refused, match="moving"):
+        moves.begin(home.conn, home.question(), ISO)
 
 
 def test_a_stopped_move_goes_on_or_back_and_leaves_all_as_it_was(home):
@@ -552,6 +906,8 @@ class Weather:
         self.event = "cut"
         self.away: Path | None = None
         self.rename = os.rename
+        # As on a system that has no rename that refuses a target.
+        monkeypatch.setattr("mediaman.domain.engine.importing.transfer._RENAME", None)
         self.roots = [home.root, *([home.root.parent / "tv2"] if two_disks else [])]
         for name in ("rename", "replace", "unlink", "mkdir"):
             monkeypatch.setattr(os, name, self.around(getattr(os, name), name))

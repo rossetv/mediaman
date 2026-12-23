@@ -44,9 +44,8 @@ from mediaman.domain.engine.release.parse_movie import ParsedMovie, normalise_ti
 from mediaman.domain.engine.release.parse_tv import normalize_title
 from mediaman.domain.engine.release.parsed import unfit_after
 from mediaman.domain.engine.release.profile import PREFERRED_LANGUAGE_SCORE, QualityProfile
-from mediaman.domain.engine.release.quality import UNKNOWN
 from mediaman.domain.engine.release.quality_parse import is_show_disc
-from mediaman.domain.engine.release.upgrade import Standing, gives_up_language, is_upgrade
+from mediaman.domain.engine.release.upgrade import Standing, is_upgrade
 from mediaman.domain.engine.state import MOST_IN_DOUBT
 
 _MB = 1024 * 1024
@@ -441,9 +440,7 @@ def _upgrade(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
             return [Refusal(RejectionKind.EXISTING_FILE, text, Reason.NOT_AN_UPGRADE)]
         own = name_key(current.release_name or "") == name_key(candidate.name)
         stopped = slot in ctx.stopped
-        better = is_upgrade(ctx.merged, current, offered, series_type=ctx.series_type) or (
-            current.doubtful and _as_good(ctx.merged, current, offered)
-        )
+        better = is_upgrade(ctx.merged, current, offered, series_type=ctx.series_type)
         if better and not stopped and not own and not _cannot_tell(candidate, ctx):
             continue
         text = "it is no better than the file already there"
@@ -466,16 +463,6 @@ def _upgrade(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
             text = "a repack from another group than the file already there"
         return [Refusal(RejectionKind.EXISTING_FILE, text, Reason.NOT_AN_UPGRADE)]
     return []
-
-
-def _as_good(profile: QualityProfile, current: Standing, offered: Standing) -> bool:
-    """Whether *offered* is no step down from *current*, whose quality is known."""
-    there, new = profile.rank(current.quality), profile.rank(offered.quality)
-    if current.quality == UNKNOWN or there is None or new is None:
-        return False
-    if gives_up_language(current, offered.score):
-        return False
-    return (new, offered.score) >= (there, current.score) and offered.score >= current.score
 
 
 def in_doubt(candidate: Candidate, ctx: TitleContext) -> bool:

@@ -21,6 +21,12 @@ PLANNED, CLAIMED, RECORDED, MOVED, LEFT = "planned", "moving", "recorded", "move
 STOP, GO_ON, MOVE_BACK, GET_MISSING, CLOSE = "stop", "go_on", "move_back", "get_missing", "close"
 
 
+#: Of a moved file: what lay beside it could not be moved, and stays.
+BESIDE = "beside"
+
+Places = tuple[tuple[int, int], ...]
+
+
 class Refused(Exception):
     """The press does not fit; *code* says why, as the page knows it."""
 
@@ -46,7 +52,14 @@ class Move:
     moved: int
     to_go: int
     #: The episodes of each file that stays, and why it does.
-    left: tuple[tuple[tuple[tuple[int, int], ...], str], ...]
+    left: tuple[tuple[Places, str], ...]
+    #: Those of each file that cannot go on now, by the first show's numbers, and why: a reason and
+    #: its words.
+    stuck: tuple[tuple[Places, str, str], ...]
+    #: Those of each file whose subtitles could not be moved after it.
+    bare: tuple[Places, ...]
+    #: Why nothing goes on now, as in ``stuck``.
+    waiting: tuple[str, str] | None
     lacks: Lacks | None
 
     @property
@@ -70,14 +83,7 @@ def begin(conn: sqlite3.Connection, asked: Mixed, now: str) -> None:
     series_id, other = asked.line.title_id, asked.other
     marks = ", ".join("?" for _ in asked.plan.goes)
     with own_transaction(conn):
-        busy = conn.execute(
-            "SELECT series_id, other_id FROM show_moves WHERE state IN (?, ?)", (RUNNING, STOPPED)
-        ).fetchall()
-        if any(
-            row["series_id"] in (series_id, other.series_id) or row["other_id"] == series_id
-            for row in busy
-        ):
-            raise Refused("moving")
+        _refuse_two(conn, 0, {series_id, other.series_id}, other.tmdb_id)
         move_id = conn.execute(
             "INSERT INTO show_moves (series_id, other_id, other_tmdb_id, title, other, state,"
             " created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -138,7 +144,7 @@ def press(conn: sqlite3.Connection, move_id: int, what: str, now: str) -> None:
             if state == DONE and back:
                 return
             to, back = RUNNING, 1
-            _refuse_two(conn, row)
+            _refuse_two(conn, move_id, {row["series_id"], row["other_id"]}, row["other_tmdb_id"])
             turn_back(conn, move_id)
         elif what == CLOSE and state != RUNNING:
             to = CLOSED
@@ -150,25 +156,35 @@ def press(conn: sqlite3.Connection, move_id: int, what: str, now: str) -> None:
                 " WHERE id = ?",
                 (to, back, now, move_id),
             )
+            # What was stuck is tried again at once.
+            conn.execute(
+                "UPDATE show_move_files SET waiting = NULL, tries = 0, retry_at = NULL"
+                " WHERE move_id = ?",
+                (move_id,),
+            )
 
 
-def _refuse_two(conn: sqlite3.Connection, row: sqlite3.Row) -> None:
-    """Only one move of a show at a time, or to it."""
-    ids = (row["series_id"], row["other_id"])
+def _refuse_two(
+    conn: sqlite3.Connection, move_id: int, shows: Collection[int | None], tmdb_id: int | None
+) -> None:
+    """Only one move at a time of any of *shows* or to it, the last of which may not be in the
+    library yet and has that *tmdb_id*."""
     for other in conn.execute(
-        "SELECT series_id, other_id FROM show_moves WHERE state IN (?, ?) AND id != ?",
-        (RUNNING, STOPPED, row["id"]),
+        "SELECT series_id, other_id, other_tmdb_id FROM show_moves WHERE state IN (?, ?)"
+        " AND id != ?",
+        (RUNNING, STOPPED, move_id),
     ):
-        if other["series_id"] in ids or other["other_id"] in ids:
+        ids = {other["series_id"], other["other_id"]} - {None}
+        if ids & set(shows) or other["other_tmdb_id"] == tmdb_id:
             raise Refused("moving")
 
 
 def turn_back(conn: sqlite3.Connection, move_id: int) -> None:
     """Have what was moved go back."""
     conn.execute(
-        "UPDATE show_move_files SET step = ?, back = 1, reason = NULL"
-        " WHERE move_id = ? AND step = ? AND back = 0",
-        (PLANNED, move_id, MOVED),
+        "UPDATE show_move_files SET step = ?, back = 1, reason = NULL, waiting = NULL, tries = 0,"
+        " retry_at = NULL WHERE move_id = ? AND step IN (?, ?) AND back = 0",
+        (PLANNED, move_id, RECORDED, MOVED),
     )
 
 
@@ -183,11 +199,17 @@ def read(conn: sqlite3.Connection, row: sqlite3.Row) -> Move:
         "SELECT * FROM show_move_files WHERE move_id = ? AND back = ? ORDER BY id",
         (row["id"], row["back"]),
     ).fetchall()
-    left = [
-        (_places(conn, [i for i, _ in json.loads(f["from_episodes"])]), f["reason"])
-        for f in files
-        if f["step"] == LEFT
-    ]
+
+    def at(file: sqlite3.Row) -> Places:
+        return _places(conn, [i for i, _ in json.loads(file["from_episodes"])])
+
+    left = [(at(f), f["reason"]) for f in files if f["step"] == LEFT]
+    going = [f for f in files if f["step"] not in (LEFT, MOVED)]
+    said = [(at(f), json.loads(f["waiting"])) for f in going if f["waiting"]]
+    stuck = [(places, str(why), str(text)) for places, (why, text) in said]
+    waiting = json.loads(row["waiting"]) if row["waiting"] else None
+    if waiting is None and stuck and len(stuck) == len(going):
+        waiting = said[0][1]
     moved = [f for f in files if f["step"] == MOVED]
     shown = moved and not row["back"] and row["state"] != RUNNING
     return Move(
@@ -195,11 +217,14 @@ def read(conn: sqlite3.Connection, row: sqlite3.Row) -> Move:
         moved=len(moved),
         to_go=len(files) - len(moved) - len(left),
         left=tuple(left),
+        stuck=tuple(stuck),
+        bare=tuple(at(f) for f in files if f["step"] == MOVED and f["reason"] == BESIDE),
+        waiting=(waiting[0], waiting[1]) if waiting and row["state"] == RUNNING else None,
         lacks=_lacks(conn, moved) if shown else None,
     )
 
 
-def _places(conn: sqlite3.Connection, ids: Collection[int]) -> tuple[tuple[int, int], ...]:
+def _places(conn: sqlite3.Connection, ids: Collection[int]) -> Places:
     marks = ", ".join("?" for _ in ids)
     return tuple(
         (row["season_number"], row["episode_number"])

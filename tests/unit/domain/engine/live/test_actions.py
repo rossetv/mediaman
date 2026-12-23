@@ -1088,7 +1088,7 @@ def test_a_stop_holds_for_episodes_whose_files_are_another_shows(conn, show, pre
     for episode in store.list_episodes(conn, show):
         if episode["season_number"] == 1:
             store.add_episode_file(conn, episode["id"], f"e{episode['id']}.mkv", STAMP)
-    conn.execute("UPDATE engine_episode_files SET other_show_state = 'replace'")
+    conn.execute("UPDATE engine_episode_files SET other_show_state = 'asked'")
     conn.commit()
 
     def searched() -> list[int]:
@@ -1125,14 +1125,10 @@ def test_a_stop_holds_for_a_film_whose_file_is_another_films(conn, film, press):
     assert len(planner.wanted_lists(conn, NOW).missing) == 1
 
 
-def test_a_stop_holds_for_a_file_that_may_be_another_films(conn, film):
+def test_no_copy_of_a_file_that_may_be_another_films_is_looked_for_until_a_person_says(conn, film):
     _upgradable(conn, film)
     conn.execute("UPDATE engine_movie_files SET other_show_state = 'taken'")
     conn.commit()
-    assert _swept(conn)
-
-    _stop_copy(conn, film)
-
     assert not _swept(conn) and _better_copy(conn) == {Reason.NOT_AN_UPGRADE}
 
 

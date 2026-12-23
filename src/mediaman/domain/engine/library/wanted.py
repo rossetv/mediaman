@@ -17,7 +17,6 @@ from mediaman.domain.engine.api import STOPPED
 from mediaman.domain.engine.library.namesakes import (
     FILMS_NOT_THERE_SQL,
     NOT_THERE_SQL,
-    TAKEN,
     remember_before_stop,
 )
 from mediaman.domain.engine.library.store import (
@@ -82,8 +81,6 @@ def _needs_file(
         return True
     if file_row["upgrades_stopped"]:
         return False
-    if file_row["other_show_state"] == TAKEN:
-        return True
     if unknown_quality_at_cutoff(file_row):
         return False
     return below(file_row, profile)
@@ -137,8 +134,7 @@ def _wanted(
 
 def wanted_episodes(conn: sqlite3.Connection, below_cutoff: BelowCutoff) -> list[sqlite3.Row]:
     """Monitored episodes of monitored, non-evicted seasons with no file or a file below cutoff;
-    one that is another show's (``namesakes.NOT_THERE``) counts as none, and one that may be, taken
-    as the only one, is below it.
+    one that a person has replaced as another show's (``namesakes.NOT_THERE``) counts as none.
 
     Each row is the episode's, plus resolved_profile_id and resolved_overrides.
     """
@@ -161,7 +157,7 @@ def wanted_episodes(conn: sqlite3.Connection, below_cutoff: BelowCutoff) -> list
 
 def wanted_movies(conn: sqlite3.Connection, below_cutoff: BelowCutoff) -> list[sqlite3.Row]:
     """Monitored, non-evicted movies with no file or a file below cutoff; one a person has replaced
-    as another film's counts as none, and one that may be another's is below it.
+    as another film's counts as none.
 
     Each row is the movie's, plus resolved_profile_id and resolved_overrides.
     """
@@ -524,6 +520,13 @@ def unmonitor(
         targets = have if seasons is None else sorted(seasons)
         if missing := set(targets) - set(have):
             raise LookupError(f"no season {sorted(missing)} of series {title_id}")
+        marks = ", ".join("?" for _ in targets)
+        episodes = conn.execute(
+            "SELECT id FROM engine_episodes WHERE file_id IS NOT NULL AND series_id = ?"  # nosec B608
+            f" AND season_number IN ({marks})",
+            (title_id, *targets),
+        )
+        remember_before_stop(conn, "tv", [i for (i,) in episodes.fetchall()])
         for season in targets:
             conn.execute(
                 "UPDATE engine_seasons SET monitored = 0 WHERE series_id = ? AND season_number = ?",
