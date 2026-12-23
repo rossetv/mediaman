@@ -8,7 +8,7 @@ from typing import cast
 from mediaman.domain.downloads import titles
 from mediaman.domain.downloads.format import build_item
 from mediaman.domain.downloads.format._types import DownloadItem
-from mediaman.domain.downloads.space import MAKING_ROOM, NO_ROOM_WORDS, WAITING
+from mediaman.domain.downloads.space import MAKING_ROOM, NO_ROOM_WORDS, WAITING, label
 from mediaman.domain.engine.api import (
     NO_ROOM,
     Engine,
@@ -99,11 +99,11 @@ def _listed(dl_id: str, name: str, media_type: str, listed: titles.Item) -> Down
         eta = "Post-processing…"
     else:
         eta = "" if minutes is None else time_left(minutes)
-    room = listed.get("room", {})
     space = ""
-    # The page tells a download that waits for room as one being put in its place.
-    if state == "waiting_for_space":
-        state, space = "almost_ready", MAKING_ROOM if room.get("togo") else WAITING
+    # The page tells a download that waits for room as one being put in its place, with the
+    # wait in ``space``. Who holds the link can have no title removed for it.
+    if state == "waiting_for_space" or (state == "needs_attention" and listed.get("by_itself")):
+        state, space = "almost_ready", MAKING_ROOM if listed.get("making") else WAITING
     item = build_item(
         dl_id=dl_id,
         title=name,
@@ -121,7 +121,7 @@ def _listed(dl_id: str, name: str, media_type: str, listed: titles.Item) -> Down
         item["state_label"] = _LABELS[state]
     if space:
         item["space"] = space
-        item["state_label"] = "Making room" if space == MAKING_ROOM else "Waiting for space"
+        item["state_label"] = label(space == MAKING_ROOM)
     return _with_list_fields(item, media_type, listed)
 
 

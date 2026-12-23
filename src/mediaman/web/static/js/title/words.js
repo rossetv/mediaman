@@ -101,6 +101,18 @@
 
   function isStuck(x) { return x.state === 'needs_attention' || (x.state === 'paused' && !!x.stuck); }
 
+  /* Whether *x* only waits for room: it goes on by itself, and no title is going for it now. */
+  function waitsForRoom(x) { return x.state === 'waiting_for_space' ? !x.making : isStuck(x) && x.stuck === 'room'; }
+
+  /* The part of season *s*, all of which is here: a copy to take the place of a file. */
+  function asCopy(s) {
+    var copy = {};
+    for (var key in s.part) copy[key] = s.part[key];
+    copy.copy = 'another';
+    copy.season = s.number;
+    return copy;
+  }
+
   /* A search looks once it runs, or from a person's press: one that waits its turn, or for the
    * daily limit to start again, does not. */
   function isLooking(x) { return !!x.looking || x.told === 'another'; }
@@ -277,8 +289,10 @@
     if (d.kind !== 'movie' && known(copy.season)) {
       name += ' of ' + nameOf(d, copy.season) + (known(copy.episode) ? ', episode ' + copy.episode : '');
     }
-    // One that only waits for room goes on by itself.
-    if (isStuck(copy) && copy.stuck === 'room') return say(name + ' waits for space. ' + stuckTold(copy, admin));
+    // One that only waits for room goes on by itself, and is no trouble.
+    if (waitsForRoom(copy)) {
+      return say(name + ' waits for space. ' + (isStuck(copy) ? stuckTold(copy, admin) : D().waitsWhy(asItem(copy, now, admin))));
+    }
     if (isStuck(copy)) return say(name + ' is stuck. ' + stuckTold(copy, admin), { bad: admin });
     if (SEARCHED[copy.state]) {
       return say(isLooking(copy) ? 'Looking for ' + name.charAt(0).toLowerCase() + name.slice(1) + '.'
@@ -365,6 +379,10 @@
     if (job && job.part.state !== 'coming') {
       var name = nameOf(d, job.number);
       var is = thatIs(d, job.number);
+      if (job.part.state === 'waiting_for_space' && job.status === 'held' && job.have) {
+        return copyLine(d, asCopy(job), now, admin);
+      }
+      if (have && waitsForRoom(job.part)) return say(is + ' waiting for space.');
       if (SEARCHED[job.part.state] && !isLooking(job.part)) {
         return say((have ? name + ': ' : '') + W.told(job.part, admin, now.outage));
       }
@@ -489,7 +507,7 @@
       case 'paused':
         return row('wait', 'Paused');
       case 'waiting_for_space':
-        return row('room', held ? 'On hold' : 'Making room. It carries on by itself');
+        return row('room', held ? 'On hold' : D().space(p) + '. It carries on by itself');
       case 'coming':
         return row('wait', p.day ? 'Out ' + day(p.day, true) : 'Not out yet');
       default:
@@ -512,7 +530,7 @@
       if (p.state === 'downloading') return 'The rest is coming' + (known(p.percent) ? ', ' + Math.floor(p.percent) + '%' : '');
       if (p.state === 'almost_ready') return 'The rest is nearly there';
       if (p.state === 'queued') return 'The rest is up next';
-      if (p.state === 'waiting_for_space') return 'Making room for the rest';
+      if (p.state === 'waiting_for_space') return p.making ? 'Making room for the rest' : 'The rest waits for space';
       if (p.state === 'paused') return 'The rest is paused';
       if (p.state === 'coming') return next;
       if (p.told === 'news_server' && !isLooking(p)) return 'The rest is on hold';
@@ -543,7 +561,8 @@
     var copy = now.copy;
     if (!copy || copy.season !== s.number) return '';
     var name = (copy.copy === 'better' ? 'A better copy' : 'Another copy') + (known(copy.episode) ? ' of episode ' + copy.episode : '');
-    if (isStuck(copy)) return name + (copy.stuck === 'room' ? ' waits for space' : ' is stuck');
+    if (waitsForRoom(copy)) return name + ' waits for space';
+    if (isStuck(copy)) return name + ' is stuck';
     if (SEARCHED[copy.state]) {
       return isLooking(copy) ? 'Looking for ' + name.charAt(0).toLowerCase() + name.slice(1) : name + ' waits its turn';
     }
@@ -573,8 +592,8 @@
       return row('part', rest ? here + ' · ' + rest : here, far);
     }
     // All of it is here, and what is to replace one of its files waits for room.
-    if (s.status === 'held' && s.have && s.part && isStuck(s.part) && s.part.stuck === 'room') {
-      return stuckRow(s.part, admin, 'here', lead);
+    if (s.status === 'held' && s.have && s.part && (s.part.state === 'waiting_for_space' || waitsForRoom(s.part))) {
+      return row('here', lead + W.copyOf(s, admin, { copy: asCopy(s), outage: now.outage }));
     }
     if (s.part) return broughtRow(s, admin, now);
     if (s.refusal === 'removed') return row('off', 'Deleted by an admin', { press: admin ? get('Get back') : null });
@@ -588,7 +607,7 @@
     }
     if (s.status === 'queued') return row('wait', 'Up next');
     if (s.status === 'downloading') return row('dl', 'Downloading');
-    if (s.status === 'waiting_for_space') return row('room', 'Making room. It carries on by itself');
+    if (s.status === 'waiting_for_space') return row('room', D().space(s) + '. It carries on by itself');
     if (s.status === 'needs_attention') return row('bad', admin ? 'Needs you' : 'Delayed', { bad: admin });
     if (s.status === 'asked') return row('wait', 'Asked for');
     var year = listed.year || (listed.air_date || '').slice(0, 4);

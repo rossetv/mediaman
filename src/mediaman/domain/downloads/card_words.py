@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from typing import Final, TypedDict
 
 from mediaman.domain.downloads import titles
+from mediaman.domain.downloads.space import label
 from mediaman.domain.setup.progress import setup_note
 
 
@@ -25,7 +26,7 @@ _STANDS_STILL: Final = frozenset({"downloading", "almost_ready", "queued", "wait
 _WORDS: Final[Mapping[str, tuple[str, str]]] = {
     "downloading": ("Downloading", "i-arrow-down"),
     "almost_ready": ("Nearly there", "i-check"),
-    "waiting_for_space": ("Making room", "i-hard-drive"),
+    "waiting_for_space": (label(False), "i-hard-drive"),
     "queued": ("Up next", "i-clock"),
     "paused": ("Paused", "i-clock"),
 }
@@ -49,13 +50,18 @@ def _said(row: titles.Row, outage: str, setup: str) -> Says | None:
     if row.is_arrival:
         return {"text": "Nearly there", "icon": "i-check", "stuck": False, "arriving": True}
     if state == "needs_attention" or (state == "paused" and item.get("stuck")):
-        return {"text": "Delayed", "icon": "i-circle-exclamation", "stuck": True, "arriving": False}
+        said, icon = "Delayed", "i-circle-exclamation"
+        if item.get("by_itself"):
+            said, icon = _WORDS["waiting_for_space"]
+        return {"text": said, "icon": icon, "stuck": True, "arriving": False}
     if state in _SEARCHED:
         text, icon = _search_words(item), "i-magnifying-glass"
         if setup:
             text, icon = "Not looking yet", "i-clock"
     elif state in _WORDS:
         text, icon = _WORDS[state]
+        if item.get("making"):
+            text = label(True)
         if (outage and state in _STANDS_STILL) or (state == "downloading" and item.get("told")):
             text = "On hold"
     else:

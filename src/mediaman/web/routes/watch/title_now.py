@@ -47,7 +47,7 @@ _MOST_COMING = 10
 _MOST_FOUND = 7
 
 # What a viewer is told of a season on its way; an admin is told the rest of it too.
-_VIEWER_PART = ("state", "percent", "minutes", "looking", "told", "day", "stuck")
+_VIEWER_PART = ("state", "percent", "minutes", "looking", "told", "day", "stuck", "making")
 _ADMIN_PART = ("why", "room", "last_look", "next_look")
 _SEARCHED = ("searching", "stuck", "given_up")
 # A season's status where something brings it and none of it is there.

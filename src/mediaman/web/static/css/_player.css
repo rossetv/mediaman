@@ -2014,6 +2014,7 @@ html.has-player:not(.player-menu-open, .player-av-open) .ui-toast-host:has(.play
 .lp-group { padding-top: 14px; }
 .lp-list > .lp-group:first-child { padding-top: 6px; }
 .lp-opt { flex: none; min-height: 52px; }
+.lp-opt .player-av-sub { white-space: normal; }
 /* Ticked only once picked; unticked it takes no room, so a row's chip stands at its right edge. */
 .lp-opt:not([aria-selected="true"]) > .player-menu-tick { display: none; }
 .lp-opt[aria-selected="true"] > .player-menu-tick { visibility: visible; }

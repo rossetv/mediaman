@@ -11,6 +11,7 @@ import re
 from collections.abc import Callable
 from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -18,7 +19,14 @@ from fastapi.testclient import TestClient
 from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.downloads import card_words, strip, titles
 from mediaman.domain.engine import current
-from mediaman.domain.engine.api import NO_ROOM, EpisodeRef, Release, TitleKey
+from mediaman.domain.engine.api import (
+    NO_ROOM,
+    EpisodeRef,
+    QueueItem,
+    QueueStatus,
+    Release,
+    TitleKey,
+)
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.importing.run import DISK_AWAY
 from mediaman.domain.library import catalog
@@ -29,8 +37,19 @@ from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes import downloads_act, tv_app
 from mediaman.web.routes.download.status._engine import engine_status
 from mediaman.web.routes.downloads import router as downloads_router
-from mediaman.web.routes.watch import asked_api, catalog_api, library_row_api, manage_api, title_now
-from tests.helpers.factories import insert_admin_user, insert_download_notification
+from mediaman.web.routes.watch import (
+    asked_api,
+    catalog_api,
+    languages_api,
+    library_row_api,
+    manage_api,
+    title_now,
+)
+from tests.helpers.factories import (
+    insert_admin_user,
+    insert_download_notification,
+    insert_media_item,
+)
 from tests.helpers.node_batch import run_node
 from tests.unit.web.test_tv_app_routes import (  # noqa: F401 - fixtures
     amy,
@@ -453,3 +472,134 @@ def test_a_kept_download_is_an_admins_alone_with_one_way_to_remove_it(conn, fake
 
     assert [r["can"] for r in admins if r["state"] == "kept"] == [["remove"]]
     assert [r for r in viewers if r["state"] == "kept"] == []
+
+
+def _chosen(w: World) -> str:
+    """Another copy a person picked, which there is no room for."""
+    w.fake.make_room(5_000)
+    release = w.release()
+    w.fake.offer(release)
+    return w.fake.grab(release, replace_existing=True, picked=True, waits=True)
+
+
+def _noticed(w: World, kind: str) -> None:
+    w.conn.execute(
+        "INSERT INTO eviction_notices (disk_key, kind, for_title, for_key, need_bytes,"
+        " next_bytes, updated_at) VALUES ('/library', ?, ?, ?, 1000, 1000, '2026-01-01')",
+        (kind, NAMES[w.key], f"{w.key.kind}:{w.key.tmdb_id}"),
+    )
+
+
+def _going(w: World) -> None:
+    _chosen(w)
+    _noticed(w, "making_room")
+
+
+def _tomorrow(w: World) -> None:
+    _chosen(w)
+    _noticed(w, "limit")
+
+
+def _marked(w: World) -> None:
+    """A file marked for replacement, the copy found for which there is no room for."""
+    episodes = (EpisodeRef(1, 2),) if w.key.kind == "tv" else ()
+    search = QueueItem(
+        "search-marked", w.key, NAMES[w.key], QueueStatus.SEARCHING, size_bytes=8_000,
+        searches=1, attention=NO_ROOM, outcome="no_space", episodes=episodes,
+    )  # fmt: skip
+    queue = w.fake.queue
+    w.fake.queue = lambda: (*queue(), search)
+
+
+SPACE, ROOM, NEEDS = "Waiting for space", "Making room", "Needs you"
+#: What waits for room to take the place of a file that plays: what the admin's lists, cards and
+#: TV say of it, what a viewer's do, and what the title's page and its language row say.
+COPIES = {
+    "titles-are-going": (_going, ROOM, ROOM, ROOM),
+    "waits-for-tomorrow": (_tomorrow, SPACE, SPACE, SPACE),
+    "make-room-is-offered": (_chosen, NEEDS, SPACE, SPACE),
+    "marked-file": (_marked, SPACE, SPACE, SPACE),
+}
+
+
+def _in_words(text: str) -> str:
+    """The state *text* tells of."""
+    for word, state in (
+        ("Needs you", NEEDS), ("Delayed", "Delayed"), ("stuck", "stuck"),
+        ("Making room", ROOM), ("waits for space", SPACE), ("Waiting for space", SPACE),
+    ):  # fmt: skip
+        if word in text:
+            return state
+    return text
+
+
+@pytest.mark.parametrize("key", [FILM, SHOW], ids=["film", "season"])
+@pytest.mark.parametrize("state", COPIES)
+def test_every_place_says_the_same_of_what_waits_for_room(conn, fake, pages, tv, key, state):
+    go, admins, viewers, pages_say = COPIES[state]
+    world = World(conn, fake, key)
+    fake.finish(world.grab())
+    season = 1 if key.kind == "tv" else None
+    insert_media_item(
+        conn, id="88", title=NAMES[key], media_type="season" if season else "movie",
+        season_number=season, plex_rating_key="88",
+        show_rating_key="87" if season else None, show_title=NAMES[key] if season else None,
+    )  # fmt: skip
+    conn.execute("UPDATE media_items SET tmdb_id = ?", (key.tmdb_id,))
+    insert_download_notification(
+        conn, title=NAMES[key], tmdb_id=key.tmdb_id, username="amy", email="a@example.com",
+        created_at=now_utc() - timedelta(minutes=1), notified=1,
+        media_type=key.kind, service="sonarr" if season else "radarr",
+    )  # fmt: skip
+    go(world)
+    conn.commit()
+    ref = f"tmdb-{key.kind}-{key.tmdb_id}"
+    harness = Path(__file__).parent / "js" / "title_words_harness.js"
+
+    for name, admin, word in (("alex", True, admins), ("amy", False, viewers)):
+        (row,) = [
+            r
+            for r in pages(name).get("/api/downloads").json()["items"]
+            if r["key"] == f"{key.kind}-{key.tmdb_id}"
+        ]
+        d = pages(name).get(f"/api/watch/title/{ref}").json()
+        d.update(play={"href": "/play"}, in_library=True)
+        nows = [pages(name).get(f"/api/watch/title/{ref}/now").json()]
+        if name == "amy":
+            nows.append(tv.get(f"app/title/{ref}/now").json())
+        calls = [["holds", row], ["say", row, None]]
+        for now in nows:
+            calls.append(["line", d, now, admin])
+            if season:
+                calls.append(["season", now["seasons"][0], admin, now, {}])
+        ran = run_node(harness, json.dumps(calls))
+        assert ran.returncode == 0, ran.stderr
+        holds, listed, *told = json.loads(ran.stdout)
+
+        view = catalog.download_view()
+        said = {
+            "Downloads": NEEDS if holds else listed["when"],
+            "card": card_words.as_told(view.says(key.kind, key.tmdb_id), admin=admin),
+            "TV card": tv_app._says(name)((ref,)),
+        }
+        assert {place: _in_words(text) for place, text in said.items()} == dict.fromkeys(said, word)
+        if word != NEEDS:  # it is called what the title's page calls it
+            assert row["copy"] == "another"
+        texts = [answer["text"] for answer in told]
+        assert [_in_words(text) for text in texts] == [pages_say] * len(texts), texts
+
+    linked = engine_status(conn, fake, key, season)  # the page of an emailed link
+    assert _in_words(linked.get("state_label", "")) == pages_say, linked
+
+    copy = SimpleNamespace(
+        arr_id=fake.ids_of(key).title, scope="movie" if season is None else "season",
+        season_number=season, episode_id=None, asked_at=now_utc().isoformat(),
+    )  # fmt: skip
+    item = SimpleNamespace(
+        type="movie" if season is None else "episode", rating_key="88" if season is None else "89",
+        parent_rating_key=None if season is None else "88", parent_index=season, index=2,
+    )  # fmt: skip
+    read = languages_api._engine_reader(conn, fake, item, [copy])(copy)
+    if state != "marked-file":  # no copy of it was asked for by its language
+        row_says = {"making_room": ROOM, "waiting_for_space": SPACE}
+        assert read is not None and row_says.get(read[0], read[0]) == pages_say

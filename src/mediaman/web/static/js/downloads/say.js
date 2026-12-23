@@ -46,7 +46,7 @@
     unavailable: 'No indexer answered.',
     client_busy: 'The download program was busy. It tries again by itself.',
     library_away: DISK_AWAY,
-    unheard: 'The indexer that had a copy didn’t answer. mediaman asks it again by itself.',
+    unheard: 'The place that had a copy didn’t answer. mediaman asks it again by itself.',
     not_fetched: 'A copy was found but couldn’t be fetched. It tries again by itself.',
     failed: 'The last copy failed. Another is looked for when its turn comes.',
     none_better: 'The copy you have is the best there is right now.',
@@ -187,6 +187,9 @@
     return out;
   }
 
+  /* What a wait for room is called: "Making room" only while titles are going for it. */
+  D.space = function (x) { return x.making ? 'Making room' : 'Waiting for space'; };
+
   D.say = function (item, outage, setup) {
     var state = item.state;
     var who = askers(item);
@@ -226,10 +229,12 @@
         var room = item.room || {};
         var waits = WAITS[room.waits] || '';
         if (!held && (waits || (room.titles || []).length)) {
-          return said(waits ? 'Waiting' : 'Making room', waits || removing(room.titles), { pct: known(room.share) ? room.share : null });
+          return said(D.space(item), waits || removing(room.titles), { pct: known(room.share) ? room.share : null });
         }
-        return said(held ? onHold : 'Making room',
-          line(kind, got, known(room.togo) ? D.gb(room.togo) + ' to go' : 'It carries on by itself', who),
+        // With a Play button where the word stands, the word goes into the line.
+        var more = item.play ? D.space(item).toLowerCase()
+          : known(room.togo) ? D.gb(room.togo) + ' to go' : 'It carries on by itself';
+        return said(held ? onHold : D.space(item), line(copy || kind, got, more, who),
           { pct: known(room.share) ? room.share : share(item) });
       }
       case 'queued':
@@ -287,6 +292,16 @@
     return parts.join(' ');
   }
 
+  /* Why one waits for room, how much of which disk where that is told, and that it goes on. */
+  D.waitsWhy = function (item) {
+    var room = item.room || {};
+    if (!known(room.need)) return NO_ROOM;
+    var disk = room.disk || 'the disk';
+    var text = item.told === 'no_space' ? 'The copy found needs ' + D.gb(room.need) + ' more on ' + disk + '.'
+      : (room.disk || 'The disk') + ' is full. This one needs ' + D.gb(room.need) + ' more.';
+    return text + ' It goes on by itself once there is room.';
+  };
+
   D.why = function (item) {
     if (!D.holds(item)) return '';
     var room = item.room || {};
@@ -295,12 +310,8 @@
     if (item.stuck === 'paused') text = 'Paused in the download program.';
     else if (item.stuck !== 'room') text = item.why || 'It stopped and can’t go on by itself.';
     else if (room.said) text = shortfall(room);
-    else {
-      if (!known(room.need)) text = 'There’s no room for it on ' + disk + '.';
-      else if (item.told === 'no_space') text = 'The copy found needs ' + D.gb(room.need) + ' more on ' + disk + '.';
-      else text = (room.disk || 'The disk') + ' is full. This one needs ' + D.gb(room.need) + ' more.';
-      text += ' It goes on by itself once there is room.';
-    }
+    else if (known(room.need)) text = D.waitsWhy(item);
+    else text = 'There’s no room for it on ' + disk + '. It goes on by itself once there is room.';
     return item.part ? item.part + ': ' + text : text;
   };
 
@@ -333,7 +344,7 @@
       case 'queued':
         return outage ? [] : ['It starts when there’s a free place.'];
       case 'waiting_for_space':
-        return ['Older titles are being cleared. It carries on by itself.', sizeOf(item)];
+        return [item.making ? 'Older titles are being cleared. It carries on by itself.' : D.waitsWhy(item), sizeOf(item)];
       case 'paused':
         return [sizeOf(item)];
       case 'searching':

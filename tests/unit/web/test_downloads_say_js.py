@@ -67,6 +67,13 @@ def test_the_line_under_the_name_says_what_kind_of_thing_and_how_far() -> None:
     assert subs["tv-606"] == "Season 4, episode 1 · arrived yesterday · for mia"
 
 
+def test_a_row_with_play_says_in_its_line_that_the_other_copy_waits() -> None:
+    assert _run("playsAndWaits") == [
+        "Another copy · waiting for space",
+        "Another copy · making room",
+    ]
+
+
 def test_a_stuck_title_gives_an_admin_the_reason_with_the_disk_and_what_stayed() -> None:
     whys = {key: told["why"] for key, told in _run("admin").items() if told["why"]}
     assert whys == {
@@ -87,7 +94,7 @@ def test_room_that_is_made_names_what_goes_and_what_it_waits_for() -> None:
         "Removing Hollow Summer, The Lantern Year and Marble Parade.",
     ]
     assert room["many"][1] == "Removing A, B, C and 3 more."
-    assert room["plex"][0] == room["disk"][0] == "Waiting"
+    assert room["plex"][0] == room["disk"][0] == "Waiting for space"
     assert "Plex" in room["plex"][1] and "watched" in room["plex"][1]
     assert "disk" in room["disk"][1]
     assert room["done"][1].endswith("It carries on by itself")

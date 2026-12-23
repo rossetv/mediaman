@@ -25,7 +25,7 @@ from starlette.responses import Response
 
 from mediaman.domain.auth.middleware import get_current_user, is_admin
 from mediaman.domain.downloads import requested
-from mediaman.domain.downloads.space import Space
+from mediaman.domain.downloads.space import Space, is_making
 from mediaman.domain.downloads.titles import forget_built
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
@@ -310,7 +310,12 @@ def _engine_reader(
             ):
                 return "stuck", _engine_progress(entries), None
             if held:
-                return "waiting_for_space", _engine_progress(entries), None
+                making = any(is_making(space.room(q.key, q.title, q.ref)) for q in held)
+                return (
+                    "making_room" if making else "waiting_for_space",
+                    _engine_progress(entries),
+                    None,
+                )
             if any(q.status is QueueStatus.IMPORTING for q in entries):
                 return "importing", _engine_progress(entries), None
             left = [q.seconds_left for q in entries if q.seconds_left]
@@ -548,9 +553,12 @@ def add_subtitle(
     return respond_ok({"subtitle": subtitle})
 
 
-def _release_shown(release: Release, have: list[list[str]]) -> dict[str, object]:
+def _release_shown(
+    release: Release, have: list[list[str]], *, evicts: bool, admin: bool
+) -> dict[str, object]:
     """*have*: the audio languages of each file it takes the place of; ``loses_in`` counts those
-    that lose each."""
+    that lose each. *evicts*: older titles may be removed to make room for it. Only an admin is
+    told the indexer."""
     languages = audio_languages(release)
     loses = Counter(code for file in have for code in file if code not in languages)
     return {
@@ -558,12 +566,13 @@ def _release_shown(release: Release, have: list[list[str]]) -> dict[str, object]
         "quality": release.quality,
         "size_bytes": release.size_bytes,
         "age_days": release.age_days,
-        "indexer": release.indexer,
+        "indexer": release.indexer if admin else None,
         "season_pack": release.season_pack,
         "loses": list(loses),
         "loses_in": dict(loses),
         # Downloaded only once there is room for it.
         "waits": not release.takeable(replace_existing=True),
+        "evicts": evicts,
     }
 
 
@@ -684,12 +693,14 @@ def search_copies(
         return respond_err("unreachable", status=502, message=said)
     found = engine_copies_with(releases, language)
     _keep_found((username, rating_key, "audio", language, wanted), found)
+    evicts = Space(conn, engine).may_remove(target.key)
+    admin = is_admin(request)
     return respond_ok(
         {
             "have": _have(item, audio),
             "files": len(files),
             "unread": unread,
-            "found": [_release_shown(r, files) for r in found],
+            "found": [_release_shown(r, files, evicts=evicts, admin=admin) for r in found],
         }
     )
 

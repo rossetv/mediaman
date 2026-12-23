@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from functools import cached_property
 from typing import NamedTuple
 
@@ -33,6 +33,18 @@ from mediaman.shared.time import now_utc
 WAITING = "waiting"
 MAKING_ROOM = "making_room"
 _LABELS = {WAITING: "Waiting for space", MAKING_ROOM: "Making room"}
+
+
+def label(making: bool) -> str:
+    """What is said of a wait for room; *making* where titles are going for it now."""
+    return _LABELS[MAKING_ROOM if making else WAITING]
+
+
+def is_making(room: Mapping[str, object]) -> bool:
+    """Whether titles are going now for what *room*, as ``Space.room`` tells it, is of."""
+    return not room.get("waits") and (room.get("togo") is not None or bool(room.get("titles")))
+
+
 # The notices of the evictor that are about a download.
 _NOTICES = frozenset({"waiting", "limit", "making_room"})
 # A download on its way that a notice of the evictor may name; one being fetched says that instead.
@@ -220,6 +232,16 @@ class Space:
             n for n in self._notices if not n.key and normalise_for_match(n.title) == name
         ]
         return min(found, key=self._coming, default=None)
+
+    def may_remove(self, key: TitleKey) -> bool:
+        """Whether older titles may be removed to make room for a copy of the title *key*."""
+        disk = self._disk_of(key)
+        return (
+            self._room_is_made
+            and disk is not None
+            and disk.disk_key not in self._stopped
+            and not disk.pooled
+        )
 
     def _makes_room_for(self, ref: str) -> bool:
         """Whether eviction is on and makes room on the disk the download *ref* lands on."""

@@ -42,8 +42,8 @@ def test_a_copy_on_its_way_says_its_time_left_in_hours_and_minutes() -> None:
     }
 
 
-def test_a_copy_that_waits_for_room_says_so_whether_or_not_any_is_being_made() -> None:
-    assert _run("waiting") == "Waiting for space"
+def test_a_copy_that_waits_for_room_says_making_room_only_while_titles_are_going() -> None:
+    assert _run("waiting") == ["Waiting for space", "Making room"]
 
 
 def test_on_a_titles_page_a_copy_there_is_no_room_for_says_so_before_and_after() -> None:
@@ -51,7 +51,8 @@ def test_on_a_titles_page_a_copy_there_is_no_room_for_says_so_before_and_after()
     first = "Waits for room on the disk first"
     assert first not in out["fits"] and first in out["waits"]
     assert "titles may be removed" in out["waits"]
-    assert [first in one for one in out["listed"]] == [False, True]
+    # On a line of its own, where nothing cuts it off.
+    assert out["lines"].count(first) == 1
     assert out["said"] == "Waiting for space"
 
 
@@ -61,8 +62,11 @@ def test_a_stuck_copy_says_mediaman_will_not_put_it_in_place() -> None:
 
 def test_a_copy_there_is_no_room_for_says_so_before_it_is_asked_for() -> None:
     out = _run("waitsForRoom")
-    assert ["room" in card for card in out["cards"]] == [False, True]
-    assert "no room for it yet" in out["facts"] and "titles may be removed" in out["facts"]
+    for told in out.values():
+        assert ["room" in card for card in told["cards"]] == [False, True]
+        assert "no room for it yet" in told["facts"]
+    assert "titles may be removed" in out["on"]["facts"]
+    assert "removed" not in out["off"]["facts"]
 
 
 def test_a_failed_copy_search_says_mediaman_did_not_answer_or_the_servers_words() -> None:

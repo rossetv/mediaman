@@ -250,8 +250,8 @@
       if (c.status === 'downloading') return 'On its way';
       if (c.status === 'importing') return 'Almost in · being put in place';
       if (c.status === 'stuck') return 'Stuck · mediaman won’t put it in place';
-      // Said the same whether or not titles are going for it.
       if (c.status === 'waiting_for_space') return 'Waiting for space';
+      if (c.status === 'making_room') return 'Making room';
       if (c.status === 'failed') return 'Didn’t download · look for another';
       if (c.status === 'lacks') return 'Came without it · look again';
       return 'Asked for · waiting to start';
@@ -1021,7 +1021,7 @@
       var ul = el('ul', 'lp-facts');
       function li(ic, text, cls) { var x = el('li', cls || ''); x.appendChild(icon(ic)); x.appendChild(span('', text)); ul.appendChild(x); }
       li('i-download', 'Downloads ' + (sizeText(ver.size_bytes) || 'it') + (ver.indexer ? ' from ' + ver.indexer : '') + '. That takes minutes to hours.');
-      if (ver.waits) li('i-clock', 'There’s no room for it yet. It downloads by itself once there is, and older titles may be removed to make room.');
+      if (ver.waits) li('i-clock', 'There’s no room for it yet. It downloads by itself once there is' + (ver.evicts ? ', and older titles may be removed to make room.' : '.'));
       li('i-play', 'What you have keeps playing until the new copy is in. Then it takes its place, for everyone here.');
       var gone = loss(ver, found, ' audio goes');
       if (gone) li('i-triangle-exclamation', gone + ' with the old copy. mediaman keeps one copy of each ' + thing() + '.', 'lp-warn');
@@ -1640,7 +1640,7 @@
           var ago = agoText(ver.age_days);
           facts.textContent = 'Audio in ' + spokenLanguages(ver) + '.' + (ago ? ' Added ' + ago + '.' : '') +
             (ver.season_pack ? ' It holds all of ' + seasonName() + '.' : '');
-          takes.textContent = (ver.waits ? WAITS + ', and older titles may be removed to make it. ' : '') + 'It takes the place of ' + (scope === 'season' ? 'the season’s episodes' : 'the one here') + ', for everyone, once it’s in. ';
+          takes.textContent = (ver.waits ? WAITS + (ver.evicts ? ', and older titles may be removed to make it. ' : '. ') : '') + 'It takes the place of ' + (scope === 'season' ? 'the season’s episodes' : 'the one here') + ', for everyone, once it’s in. ';
           var gone = loss(ver, data, ' audio will be lost');
           lost.textContent = gone && gone + '.';
           lost.hidden = !gone;
@@ -1693,7 +1693,8 @@
               o.setAttribute('tabindex', i === at ? '0' : '-1');
               var words = span('player-av-text');
               words.appendChild(span('player-av-main', [qualityOf(ver), sizeText(ver.size_bytes)].filter(Boolean).join(' · ')));
-              words.appendChild(span('player-av-sub', ['Audio in ' + spokenLanguages(ver), agoText(ver.age_days), ver.waits ? WAITS : ''].filter(Boolean).join(' · ')));
+              words.appendChild(span('player-av-sub', ['Audio in ' + spokenLanguages(ver), agoText(ver.age_days)].filter(Boolean).join(' · ')));
+              if (ver.waits) words.appendChild(span('player-av-sub', WAITS));
               o.appendChild(words);
               o.appendChild(icon('i-check', 'player-menu-tick'));
               o.addEventListener('click', function (ev) {

@@ -178,7 +178,7 @@ const scenarios = {
   /* Of two copies only the second waits for room: what the offer says of each, the list of both,
      and the language's row once the second is asked for. */
   async pageWaits() {
-    const copies = [COPIES[0], { ...COPIES[1], waits: true }];
+    const copies = [COPIES[0], { ...COPIES[1], waits: true, evicts: true }];
     const p = titlePage({ found: { '/audio?': { found: copies } }, asked: { '/audio': { copies: [{ id: 7, language: 'pl', status: 'waiting_for_space' }] } } });
     await p.open();
     press(p.button('pl', 'audio'));
@@ -186,12 +186,13 @@ const scenarios = {
     const fits = p.text('.lp-note')[0];
     press(p.host.querySelector('.lp-show'));
     const listed = p.text('.lp-opt');
+    const lines = p.text('.player-av-sub');
     press(p.host.querySelectorAll('.lp-opt')[1]);
     const waits = p.text('.lp-note')[0];
     p.wait();
     press(p.host.querySelector('.lp-wide'));
     await settle();
-    return { fits, listed, waits, said: p.said('pl') };
+    return { fits, listed, lines, waits, said: p.said('pl') };
   },
 
   async pageSubtitles() {
@@ -308,12 +309,16 @@ const scenarios = {
     return out;
   },
 
-  /* A copy that waits for room, in the player's menu. */
+  /* A copy that waits for room, in the player's menu: with nothing going, then with titles going. */
   async waiting() {
-    const p = page([{ ...LANGS, copies: [{ id: 7, language: 'fr', status: 'waiting_for_space', progress: null }] }]);
-    p.langs.opened();
-    await settle();
-    return p.langs.audioRows()[0].querySelector('.lp-state').textContent;
+    const said = [];
+    for (const status of ['waiting_for_space', 'making_room']) {
+      const p = page([{ ...LANGS, copies: [{ id: 7, language: 'fr', status, progress: null }] }]);
+      p.langs.opened();
+      await settle();
+      said.push(p.langs.audioRows()[0].querySelector('.lp-state').textContent);
+    }
+    return said;
   },
 
   /* A stuck copy says who will not put it in place. */
@@ -327,18 +332,22 @@ const scenarios = {
   /* Of two copies found only the second waits for room: what its card, and what the question before
      it is asked for, say. */
   async waitsForRoom() {
-    const copy = (waits) => ({ languages: ['fr'], quality: '1080p', size_bytes: 1e9, age_days: 1, indexer: 'one', season_pack: false, loses: [], waits });
-    const p = page([{ ...LANGS, copies: [{ id: 7, language: 'fr', status: 'failed' }] },
-      { have: { languages: ['en'] }, found: [copy(false), copy(true)] }]);
-    p.langs.opened();
-    await settle();
-    press(p.langs.audioRows()[0]);
-    await settle();
-    const cards = p.host.querySelectorAll('.lp-ver');
-    const said = cards.map((c) => c.textContent);
-    press(cards[1]);
-    await settle();
-    return { cards: said, facts: p.host.querySelector('.lp-facts').textContent };
+    const copy = (waits, evicts) => ({ languages: ['fr'], quality: '1080p', size_bytes: 1e9, age_days: 1, indexer: null, season_pack: false, loses: [], waits, evicts });
+    const out = {};
+    for (const evicts of [true, false]) {
+      const p = page([{ ...LANGS, copies: [{ id: 7, language: 'fr', status: 'failed' }] },
+        { have: { languages: ['en'] }, found: [copy(false, evicts), copy(true, evicts)] }]);
+      p.langs.opened();
+      await settle();
+      press(p.langs.audioRows()[0]);
+      await settle();
+      const cards = p.host.querySelectorAll('.lp-ver');
+      const said = cards.map((c) => c.textContent);
+      press(cards[1]);
+      await settle();
+      out[evicts ? 'on' : 'off'] = { cards: said, facts: p.host.querySelector('.lp-facts').textContent };
+    }
+    return out;
   },
 
   /* A copy search that fails says so in the server's words, else that mediaman did not answer. */

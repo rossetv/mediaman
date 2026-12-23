@@ -52,6 +52,8 @@ const scenarios = {
       engine: notes('engine', [], true),
     };
   },
+  // One whose title plays, so that Play stands where the list says its state.
+  playsAndWaits: () => [false, true].map((making) => D.say({ ...find('admin', 'movie-513'), making, copy: 'another', play: '/play', room: {} }).sub),
   filing: () => {
     const moving = { ...find('admin', 'movie-512'), minutes: null };
     return {
@@ -113,7 +115,7 @@ const scenarios = {
       plexSilent: D.why({ ...find('admin', 'movie-502'), room: { disk: 'Films', need: 1073741824, said: 'plex' } }),
       room: (() => {
         const stuck = (room) => D.why({ ...find('admin', 'movie-502'), room: { disk: 'Films', need: 1073741824, gone: [], ...room } });
-        const making = (room) => { const s = D.say({ ...find('admin', 'movie-513'), room: { need: 10, togo: 10, share: 0, ...room } }); return [s.when, s.sub]; };
+        const making = (room) => { const s = D.say({ ...find('admin', 'movie-513'), making: !room.waits, room: { need: 10, togo: 10, share: 0, ...room } }); return [s.when, s.sub]; };
         const kept = { title: 'Hollow Summer', why: 'was kept meanwhile' };
         return {
           kept: stuck({ said: 'stayed', kept_back: [kept], rest: true }),

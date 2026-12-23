@@ -22,7 +22,7 @@ from mediaman.domain.downloads.queue import (
     build_downloads_response,
 )
 from mediaman.domain.downloads.queue.from_engine import kept_cards, label_films
-from mediaman.domain.downloads.space import Space
+from mediaman.domain.downloads.space import Space, is_making
 from mediaman.domain.downloads.strip import HOLD_S, STUCK_AFTER_SEARCHES
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
@@ -157,7 +157,9 @@ _ALWAYS = (
     "mine",
     "can",
 )
-_VIEWER_MAY = ("told", "looking", "since", "day", "arriving", "at", "copy", "episodes")
+_VIEWER_MAY = (
+    "told", "looking", "since", "day", "arriving", "at", "copy", "episodes", "making",
+)  # fmt: skip
 
 
 class Size(TypedDict):
@@ -206,6 +208,11 @@ class Item(TypedDict):
     next_look: NotRequired[str]
     last_look: NotRequired[str]
     copy: NotRequired[Literal["better", "another"]]
+    #: Titles are going now for the room it waits for.
+    making: NotRequired[bool]
+    #: Stuck for an admin, who may have titles removed, but it goes on by itself: only a copy to
+    #: take the place of what plays waits for room, and a viewer is told just that.
+    by_itself: NotRequired[bool]
     day: NotRequired[str]
     arriving: NotRequired[bool]
     at: NotRequired[str]
@@ -229,6 +236,8 @@ class Part:
     why: str = ""
     told: str = ""
     another: bool = False
+    #: It is to take the place of a file that is there, which plays meanwhile.
+    replaces: bool = False
     room: dict[str, object] | None = None
     #: Short of room that no title goes for, whoever asks.
     costs_none: bool = False
@@ -325,6 +334,7 @@ def _download_part(
         why=why,
         told=_HELD_UP if server_down and state == "downloading" else "",
         another=q.replaces_existing and q.asked,
+        replaces=q.replaces_existing,
         room=needed if waiting or stuck == "room" else None,
         download=q,
     )
@@ -336,6 +346,7 @@ def _search_part(
     *,
     server_down: bool,
     costs_none: bool = False,
+    replaces: bool = False,
 ) -> Part:
     waiting, needed = room.get(q.ref, (False, None))
     state: State = (
@@ -355,6 +366,7 @@ def _search_part(
         last_look=q.last_searched_at,
         next_look=q.next_search_at,
         search=q,
+        replaces=replaces,
     )
     if q.attention != NO_ROOM:
         return part
@@ -448,10 +460,21 @@ def _item(
 ) -> Item:
     """The row of a title whose downloads, searches and awaited episodes are *parts*."""
     state = most_telling(p.state for p in parts)
+    can = _can(state, parts, outage=outage, makes_room=makes_room)
+    # What waits for room to take the place of what plays goes on by itself: nothing is wanted
+    # of anybody, unless titles can be removed for it at a press.
+    held_up = [p for p in parts if p.stuck]
+    by_itself = bool(held_up) and all(p.stuck == "room" and p.replaces for p in held_up)
+    if by_itself and "room" not in can:
+        parts = [replace(p, state="waiting_for_space", stuck=None) if p.stuck else p for p in parts]
+        state = most_telling(p.state for p in parts)
     lead = [p for p in parts if p.state == state]
     first = min(lead, key=_lands)
     stuck = sorted((p for p in parts if p.stuck), key=lambda p: _STUCK.index(p.stuck or "other"))
-    another = any(p.another for p in parts)
+    # A copy found for a file that is there is another copy of it, whoever wanted it.
+    another = any(p.another for p in parts) or (
+        state == "waiting_for_space" and all(p.replaces for p in lead)
+    )
     told = next((p.told for p in lead if p.told), "")
     if any(p.told == "another" and p.looking for p in parts):
         told = "another"
@@ -470,7 +493,7 @@ def _item(
     item = _blank(key, kind, title, group, state)
     item["percent"], item["minutes"] = first.percent, first.minutes
     _numbers(item, (e for p in parts for e in p.episodes))
-    item["can"] = _can(state, parts, outage=outage, makes_room=makes_room)
+    item["can"] = can
     if first.size:
         item["size"] = first.size
     if stuck:
@@ -483,6 +506,10 @@ def _item(
             item["part"] = _part_name(worst)
     elif state == "waiting_for_space" and first.room:
         item["room"] = first.room
+    if state == "waiting_for_space" and any(is_making(p.room or {}) for p in lead):
+        item["making"] = True
+    if by_itself and stuck:
+        item["by_itself"] = True
     if state in _SEARCHED:
         item["looking"] = any(p.looking for p in parts)
         # Never searched for yet, and no search of it runs: it waits for its turn.
@@ -595,13 +622,15 @@ def gather(
     makes_room: bool = False,
     costs_none: Collection[str] = (),
     doubted: Collection[str] = (),
+    replacing: Collection[str] = (),
     server_down: bool = False,
 ) -> list[Row]:
     """A row a title of *response*, the queue's cards, of the *kept* downloads, of the *tried*
     replacements (title, name, and how the try stands) and of what *arrived*, in the list's
     order. *room* says, by ref, of each download or search short of room whether room is on its
     way, and what it needs, and *costs_none* which of the searches no title goes for though an
-    admin asks. *doubted* are the downloads that no title goes for. *server_down*: NZBGet gets
+    admin asks. *doubted* are the downloads that no title goes for, *replacing* the searches
+    short of room for what is there already. *server_down*: NZBGet gets
     nothing from its news server."""
     room = room or {}
     main: defaultdict[TitleKey, list[Part]] = defaultdict(list)
@@ -616,9 +645,14 @@ def gather(
     for card in [*([hero] if hero else []), *response["queue"]]:
         for q in cast("tuple[QueueItem, ...]", card.get("q", ())):
             if q.status is QueueStatus.SEARCHING:
-                main[q.key].append(
-                    _search_part(q, room, server_down=server_down, costs_none=q.ref in costs_none)
+                part = _search_part(
+                    q,
+                    room,
+                    server_down=server_down,
+                    costs_none=q.ref in costs_none,
+                    replaces=q.ref in replacing,
                 )
+                main[q.key].append(part)
             else:
                 # A better copy nobody asked for is no news of the title: it has its own row.
                 unasked = q.replaces_existing and not q.asked
@@ -903,16 +937,36 @@ def _room_of(
     return found
 
 
-def _costs_none(engine: Engine, response: DownloadsResponse) -> set[str]:
-    """The searches short of room whose find is none of the engine's wishes, as where a file is
-    there that is to be replaced: no title goes for it."""
+def _short(response: DownloadsResponse) -> list[QueueItem]:
+    """The searches short of room."""
     hero = response["hero"]
-    short = [
+    return [
         q
         for card in [*([hero] if hero else []), *response["queue"]]
         for q in cast("tuple[QueueItem, ...]", card.get("q", ()))
         if q.status is QueueStatus.SEARCHING and q.attention == NO_ROOM
     ]
+
+
+def _replacing(engine: Engine, short: Sequence[QueueItem]) -> set[str]:
+    """Those of *short* for what is there already: the film, or every episode of the season that
+    is out."""
+    states = engine.states({q.key for q in short}) if short else {}
+
+    def there(q: QueueItem) -> bool:
+        if (state := states.get(q.key)) is None:
+            return False
+        if q.key.kind == "movie":
+            return state.status is TitleStatus.IN_LIBRARY
+        full = {s.number for s in state.seasons if 0 < s.aired <= s.with_file}
+        return all(e.season in full for e in q.episodes)
+
+    return {q.ref for q in short if there(q)}
+
+
+def _costs_none(engine: Engine, short: Sequence[QueueItem]) -> set[str]:
+    """Those of *short* whose find is none of the engine's wishes, as where a file is there that
+    is to be replaced: no title goes for it."""
     wished = {landing.key for landing, _ in engine.wishes()} if short else set()
     return {q.ref for q in short if q.key not in wished}
 
@@ -967,6 +1021,7 @@ def _gathered(conn: sqlite3.Connection) -> Built:
     try:
         engine = current.engine()
         arrived = engine.events(kinds={EventKind.IMPORTED}, since=now - READY_FOR)
+        short = _short(response)
         rows = gather(
             response,
             kept_cards(engine),
@@ -975,7 +1030,8 @@ def _gathered(conn: sqlite3.Connection) -> Built:
             room=_room_of(conn, engine, response),
             outage=outage,
             makes_room=not library_still_in_arr(conn),
-            costs_none=_costs_none(engine, response),
+            costs_none=_costs_none(engine, short),
+            replacing=_replacing(engine, short),
             doubted={
                 one.ref for each in engine.landing_by_disk().values() for one in each if one.unasked
             },
@@ -1150,6 +1206,12 @@ def _tell(
         seen["group"] = "way"
     if "stuck" in item and "part" not in item:
         seen["stuck"] = item["stuck"] if item["stuck"] in ("room", "disk") else "admin"
+    # Only an admin can hurry it: a viewer is told what it waits for.
+    if item.get("by_itself"):
+        seen.pop("stuck", None)
+        seen.pop("part", None)
+        if item["state"] == "needs_attention":
+            seen["state"] = "waiting_for_space"
     done = item["state"] in ("almost_ready", "ready")
     seen["can"] = ["forget"] if mine and not done else []
     return cast(Item, seen)
@@ -1400,6 +1462,7 @@ def parts(
                 "stuck",
                 "why",
                 "room",
+                "making",
                 "last_look",
                 "next_look",
             )

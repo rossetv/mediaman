@@ -510,7 +510,7 @@ const scenarios = {
     await p.act('movie-502', 'make');
     const postedAfterChange = p.sent.posted.length;
     await p.advance(600);
-    p.server.post = () => Promise.resolve(changed(answers.admin, 'movie-502', { group: 'way', state: 'waiting_for_space', stuck: undefined, room: { disk: 'Films', need: 100, togo: 9663676416, share: 0 }, can: ['stop'] }));
+    p.server.post = () => Promise.resolve(changed(answers.admin, 'movie-502', { group: 'way', state: 'waiting_for_space', stuck: undefined, making: true, room: { disk: 'Films', need: 100, togo: 9663676416, share: 0 }, can: ['stop'] }));
     await p.act('movie-502', 'make');
     return { got: p.sent.got.filter((u) => u.endsWith('/room')), shown, help, focus, stands, posted, afterChange, postedAfterChange, sent: p.sent.posted, after: p.told('movie-502') };
   },

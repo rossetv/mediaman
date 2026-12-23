@@ -64,23 +64,27 @@ def test_a_copy_that_waits_for_room_is_said_to_wait_and_not_to_be_stuck(season):
 
 
 def test_a_season_all_here_says_beside_that_what_waits_for_space():
+    """A copy a person chose and a file they marked are told alike, and neither as trouble."""
     here = {"number": 1, "status": "held", "have": 8, "out": 8, "all": 8, "coming": []}
     chosen = {**ROOM, "season": 1, "episode": 2}
-    [copy_, marked, viewers] = _ask(
+    marked = {**ROOM, "state": "waiting_for_space", "stuck": None}
+    rows = _ask(
         ["season", {**here, "part": None}, True, {"copy": chosen}],
-        ["season", {**here, "part": {**ROOM, "told": "no_space"}}, True, {}],
-        ["season", {**here, "part": {**ROOM, "told": "no_space"}}, False, {}],
+        ["season", {**here, "part": marked}, True, {}],
+        ["season", {**here, "part": marked}, False, {}],
     )
 
-    assert copy_["text"] == "8 episodes · Another copy of episode 2 waits for space"
-    assert marked["text"].startswith("8 episodes · Needs you. The copy found needs 3 GB more")
-    assert (marked["mark"], viewers["mark"]) == ("here", "here")
-    assert viewers["text"].startswith("8 episodes · Delayed. ")
+    assert [r["text"] for r in rows] == [
+        "8 episodes · Another copy of episode 2 waits for space",
+        "8 episodes · Another copy waits for space",
+        "8 episodes · Another copy waits for space",
+    ]
+    assert [(r["mark"], r["bad"]) for r in rows[1:]] == [("here", False)] * 2
 
 
 def test_a_silent_indexer_is_told_and_never_said_to_be_looked_at_now():
     part = {"state": "searching", "looking": False, "told": "unheard", "stuck": None}
-    text = "The indexer that had a copy didn’t answer. mediaman asks it again by itself."
+    text = "The place that had a copy didn’t answer. mediaman asks it again by itself."
     assert _line("ttl_lost", item={**part, "mine": True}) == text
     assert _stand("ttl_lost", item={**part, "mine": True})["text"] == "Not found yet"
     gone = {"number": 1, "status": "asked", "have": 0, "out": 8, "all": 8, "coming": []}
@@ -99,7 +103,7 @@ BUTTONS = {
     "ttl_soon_asked": ("way", "Out 14 Mar 2027"),
     "ttl_lost": ("way", "Not found yet"),
     "ttl_stuck": ("stuck", "Needs you"),
-    "ttl_room": ("way", "Making room"),
+    "ttl_room": ("way", "Waiting for space"),
     "ttl_empty": ("none", ""),
     "ttl_setup": ("way", "Not looking yet"),
     "ttl_off": ("none", ""),
@@ -111,6 +115,14 @@ BUTTONS = {
 def test_the_button_says_how_each_title_stands() -> None:
     said = _ask(*(["stand", *_title(name), True] for name in BUTTONS))
     assert {name: (b["mode"], b["text"]) for name, b in zip(BUTTONS, said, strict=True)} == BUTTONS
+
+
+def test_room_is_said_to_be_made_only_while_titles_are_going() -> None:
+    item = TITLES["ttl_room"]["now"]["item"]
+
+    going = _stand("ttl_room", item={**item, "making": True})
+
+    assert going["text"] == "Making room"
 
 
 def test_a_viewer_is_told_no_reason_no_copy_counts_and_nothing_to_mend() -> None:
@@ -469,7 +481,7 @@ SEASONS = {
     4: ("dl", "34% · 12 min left", None),
     5: ("lost", "Not found yet", None),
     6: ("wait", "Up next", None),
-    7: ("room", "Making room. It carries on by itself", None),
+    7: ("room", "Waiting for space. It carries on by itself", None),
     8: ("bad", "Needs you. The download is password protected.", "Downloads"),
     9: ("dl", "Nearly there", None),
     10: ("off", "Out 14 Mar 2027", "Get it then"),

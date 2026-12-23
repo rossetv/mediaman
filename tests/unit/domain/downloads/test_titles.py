@@ -449,12 +449,14 @@ def test_make_room_is_offered_where_a_title_may_go_for_any_part(doubted, marked)
     assert ("room" in row.item["can"]) is not (doubted and marked)
 
 
-def test_no_title_is_offered_to_go_for_a_better_copy_nobody_asked_for():
+def test_a_better_copy_nobody_asked_for_that_has_no_room_only_waits():
+    """No title goes for it, so nothing is wanted of anybody."""
     held = _queued("needs_attention", 1, attention=NO_ROOM, replaces_existing=True)
     (row,) = _gathered(held, room={held.ref: (False, {"need": 5})}, makes_room=True)
 
-    assert (row.item["copy"], row.item["stuck"]) == ("better", "room")
-    assert "room" not in row.item["can"]
+    item = row.item
+    assert (item["copy"], item["group"], item["state"]) == ("better", "back", "waiting_for_space")
+    assert "stuck" not in item and "room" not in item["can"]
 
 
 def test_the_list_is_ordered_by_where_each_title_stands():
