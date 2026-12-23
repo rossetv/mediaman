@@ -1365,8 +1365,8 @@ def test_judging_reads_the_blocked_names_once_however_many_releases_it_judges(wo
 
     get_db().set_trace_callback(None)
     read = [s for s in statements if s.startswith("SELECT release_title") and "blocklist" in s]
-    # Those that were unplayable, and those a person refused.
-    assert len(read) == len(set(read)) == 2
+    # Those that were unplayable, those that were another show's, and those a person refused.
+    assert len(read) == len(set(read)) == 3
 
 
 BETTER_E01 = "Example.Show.S01E01.1080p.WEB-DL.x264-GRP"

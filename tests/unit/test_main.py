@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import os
+import re
 import sqlite3
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -33,6 +37,8 @@ def data_dir(tmp_path, monkeypatch):
 def uvicorn_run(monkeypatch):
     calls: list[dict] = []
     monkeypatch.setattr("uvicorn.run", lambda app, **kw: calls.append(kw))
+    # Its hooks are the whole process's too; a child process tests them.
+    monkeypatch.setattr(main, "_set_up_logging", lambda: None)
     # The interval is the whole process's: left set, it would slow the tests run after these.
     monkeypatch.setattr(main.sys, "setswitchinterval", lambda _interval: None)
     return calls
@@ -122,6 +128,8 @@ def test_the_server_writes_no_access_line_of_its_own(data_dir, uvicorn_run, monk
 
     (call,) = uvicorn_run
     assert call["access_log"] is False
+    # uvicorn's own log config would replace the app's handler with one that writes no time.
+    assert call["log_config"] is None
 
 
 def test_startup_shortens_the_gil_switch_interval(data_dir, uvicorn_run, monkeypatch):
@@ -160,3 +168,82 @@ def test_a_configured_engine_at_another_schema_version_stops_startup_with_no_tra
     check = sqlite3.connect(data_dir / "mediaman.db")
     assert check.execute("SELECT COUNT(*) FROM engine_root_folders").fetchone()[0] == 1
     check.close()
+
+
+# A real start up to the server, which then logs what a running one would, with made-up secrets.
+_START = """
+import logging, threading, warnings
+import uvicorn
+from mediaman import main
+from mediaman.config import load_config
+
+def serve(app, **kwargs):
+    uvicorn.Config(app, **kwargs)
+    load_config()  # the lifespan reads it again
+    server = logging.getLogger("uvicorn.error")
+    server.info("Application startup complete.")
+    server.error("refused http://host/x?token=made-up-one")
+    try:
+        raise ValueError("password='made-up-two'")
+    except ValueError:
+        server.exception("Exception in ASGI application")
+    logging.getLogger("uvicorn.access").info("an access line")
+    warnings.warn("a deprecation")
+
+    def fail():
+        raise ValueError("token=made-up-three")
+
+    thread = threading.Thread(target=fail, name="worker")
+    thread.start()
+    thread.join()
+    raise RuntimeError("secret=made-up-four")
+
+uvicorn.run = serve
+main.cli_main()
+"""
+
+
+def test_every_line_of_a_start_has_its_time_once_and_no_credential(tmp_path):
+    env = {
+        **os.environ,
+        "PYTHONPATH": str(Path(main.__file__).parents[1]),
+        "MEDIAMAN_SECRET_KEY": _SECRET,
+        "MEDIAMAN_DATA_DIR": str(tmp_path),
+    }
+    run = subprocess.run(
+        [sys.executable, "-c", _START], env=env, capture_output=True, text=True, timeout=60
+    )
+
+    out = run.stdout + run.stderr
+    timed = re.compile(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d,\d{3} (INFO|WARNING|ERROR|CRITICAL) ")
+    # A traceback's own lines and a warning's source line follow the line that has the time.
+    bare = [
+        line
+        for line in out.splitlines()
+        if line
+        and not timed.match(line)
+        and not line.startswith(("  ", "Traceback", "ValueError:", "RuntimeError:"))
+    ]
+    assert bare == []
+    assert out.count("follows a pattern") == 1
+    for said in (
+        "Application startup complete.",
+        "Exception in ASGI application",
+        "a deprecation",
+        "Unhandled error in thread worker",
+        "CRITICAL mediaman.main: Unhandled error",
+    ):
+        assert out.count(said) == 1, said
+    assert "made-up" not in out
+    assert "an access line" not in out
+
+
+def test_a_refused_config_is_said_to_the_console_in_one_bare_line(data_dir, monkeypatch, capsys):
+    monkeypatch.setenv("MEDIAMAN_SECRET_KEY", "short")
+    monkeypatch.setattr(main, "_set_up_logging", lambda: None)
+
+    with pytest.raises(SystemExit):
+        main.cli_main()
+
+    (line,) = capsys.readouterr().err.splitlines()
+    assert line.startswith("Error: configuration is invalid: ")

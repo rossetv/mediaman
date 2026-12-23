@@ -110,9 +110,11 @@ _TMDB_PATH = re.compile(r"/([A-Za-z0-9_-]{1,64}\.(?:jpg|jpeg|png|webp))")
 _TMDB_WIDTHS = (185, 342, 500, 780, 1280)
 # The widths a picture is asked for on the app's 1920 px stage, whatever width the web page asks:
 # the narrowest kept size that covers it as drawn, grown under the focus. A poster card is 260 px
-# wide; a wide card (a still, Continue watching's posters) 437 px, a film's own poster 400 px.
+# wide; a wide card (a still, Continue watching's posters) 437 px.
 _CARD_WIDTH = 300
 _WIDE_WIDTH = 480
+# A film's page draws its poster 400 px wide on that stage.
+_FILM_POSTER_WIDTH = 400
 _POSTER_KEYS = frozenset({"poster", "poster_url", "poster_urls", "poster_path"})
 # The app draws a 1920 px stage, scaled to the screen: a smaller screen is sent smaller pictures.
 _STAGE_WIDTH = 1920
@@ -937,7 +939,7 @@ def app_title(request: Request, ref: str, viewer: _ReadsViewer) -> Response:
     # A film's own poster stands larger than the cards under it.
     if body.get("kind") == "movie" and isinstance(poster := body.get("poster_url"), str):
         extra["poster_url"] = _picture(
-            request, viewer.tv, poster, named=True, drawn=_WIDE_WIDTH, scale=_scale(request)
+            request, viewer.tv, poster, named=True, drawn=_FILM_POSTER_WIDTH, scale=_scale(request)
         )
     if "now" in body:
         extra["now"] = _with_stop(request, viewer, body["now"])

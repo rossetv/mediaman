@@ -31,7 +31,7 @@ Rules every implementation keeps, and every caller may rely on:
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from enum import StrEnum
@@ -693,6 +693,12 @@ class Engine(Protocol):
         """The tracked title a library item is: one whose folder holds *path* first (of two
         titles in one folder, the one with an id given), else the one with the id. None when
         none is."""
+        ...
+
+    def titles_for(
+        self, asks: Sequence[tuple[Kind, int | None, int | None, str | None]]
+    ) -> tuple[Title | None, ...]:
+        """``title_for`` of each (kind, tmdb_id, tvdb_id, path), in the order asked."""
         ...
 
     def queue(self) -> tuple[QueueItem, ...]:

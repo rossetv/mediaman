@@ -11,6 +11,7 @@ from __future__ import annotations
 import atexit
 import collections
 import threading
+import time
 import weakref
 from collections.abc import Callable
 from concurrent.futures import Executor, Future
@@ -25,10 +26,19 @@ class IdlePool(Executor):
     """Up to *max_workers* threads, started as work comes; ``submit`` gives a Future.
 
     As with ``ThreadPoolExecutor``, work already submitted is finished before the process
-    exits.
+    exits. With *exit_wait*, for work that can be left undone, the exit drops what has not
+    begun and waits that many seconds at most for what has.
     """
 
-    def __init__(self, max_workers: int, name: str, *, idle_seconds: float = IDLE_SECONDS) -> None:
+    def __init__(
+        self,
+        max_workers: int,
+        name: str,
+        *,
+        idle_seconds: float = IDLE_SECONDS,
+        exit_wait: float | None = None,
+    ) -> None:
+        self._exit_wait = exit_wait
         self._max_workers = max_workers
         self._name = name
         self._idle_seconds = idle_seconds
@@ -113,6 +123,12 @@ _pools: weakref.WeakSet[IdlePool] = weakref.WeakSet()
 def _finish_at_exit() -> None:
     pools = list(_pools)
     for pool in pools:
-        pool.shutdown(wait=False)
+        pool.shutdown(wait=False, cancel_futures=pool._exit_wait is not None)
+    began = time.monotonic()
     for pool in pools:
-        pool.shutdown()
+        if pool._exit_wait is not None:
+            for thread in list(pool._threads):
+                thread.join(max(0.0, began + pool._exit_wait - time.monotonic()))
+    for pool in pools:
+        if pool._exit_wait is None:
+            pool.shutdown()

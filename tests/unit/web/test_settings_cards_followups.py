@@ -89,8 +89,10 @@ def test_each_fold_button_is_described_by_its_cards_subtitle() -> None:
     ids = [el["id"] for el in els if el.get("id")]
     assert len(ids) == len(set(ids))
     subs = {el["id"]: el for el in els if el.get("id") and "sub" in _classes(el)}
+    cards = [el["id"].removeprefix("intg-") for el in els if "intg-card" in _classes(el)]
     folds = [el for el in els if "intg-fold" in _classes(el)]
-    assert len(folds) == 6
+    assert cards
+    assert [fold["aria-controls"] for fold in folds] == [f"intg-body-{card}" for card in cards]
     for fold in folds:
         assert fold["aria-describedby"] in subs
 

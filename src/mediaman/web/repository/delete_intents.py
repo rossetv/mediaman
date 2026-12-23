@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from mediaman.domain.engine import current
+from mediaman.domain.eviction import aside
 from mediaman.domain.library import catalog as watch_catalog
 from mediaman.domain.library.scanner.removal import RemovalItem, engine_targets, forget_gone
 from mediaman.domain.library.scanner.repository import (
@@ -450,6 +451,8 @@ def reconcile_pending_delete_intents(
 ) -> int:
     """Find unresolved delete intents and close each one.
 
+    What deletes put aside is looked for too, whatever becomes of the intents.
+
     A delete cut short is finished: the files it recorded and had not removed go now
     (``finish_delete``). One with no files recorded, whose item the optional
     *verify_gone* cannot confirm gone, is closed as failed; the media row stays. One
@@ -480,9 +483,12 @@ def reconcile_pending_delete_intents(
         params = (started_before,)
     pending = conn.execute(sql, params).fetchall()
     resolved = 0
-    for row in pending:
-        if _reconcile_one_intent(conn, row, verify_gone, delete_roots, secret_key):
-            resolved += 1
+    try:
+        for row in pending:
+            if _reconcile_one_intent(conn, row, verify_gone, delete_roots, secret_key):
+                resolved += 1
+    finally:
+        aside.free(conn)
     return resolved
 
 

@@ -1,8 +1,8 @@
 """Defence-in-depth logging redactor.
 
-Scrubs token/key substrings from log records emitted by third-party
-libraries that may otherwise leak credentials in DEBUG mode (urllib3,
-requests).  Idempotent so module re-imports don't stack filters.
+Scrubs credentials from log records, ours and third-party libraries': the
+registered secrets, and whatever a line names as one.  Idempotent so module
+re-imports don't stack filters.
 
 Stdlib only (logging, collections.abc), no I/O, no imports from other
 mediaman modules.
@@ -41,7 +41,9 @@ class ScrubFilter(logging.Filter):
 
     Walks ``record.msg``, ``record.args`` (including the ``str()`` of
     non-string args such as exceptions), the formatted traceback and the
-    stack info, replacing each non-empty secret string with *replacement*.  Returns ``True`` unconditionally so the
+    stack info, replacing each non-empty secret string with *replacement*.  In the
+    formatted line, the traceback and the stack it also replaces the value of anything
+    named as a credential.  Returns ``True`` unconditionally so the
     (scrubbed) record is always emitted — this filter redacts, it does not gate.
 
     The filter must not log anything itself; it runs deep inside the logging
@@ -86,9 +88,10 @@ class ScrubFilter(logging.Filter):
                 # traceback here lets it be scrubbed before any handler prints it.
                 record.exc_text = logging.Formatter().formatException(record.exc_info)
             if record.exc_text:
-                record.exc_text = self._scrub(record.exc_text)
+                record.exc_text = self._scrub_named(self._scrub(record.exc_text))
             if record.stack_info:
-                record.stack_info = self._scrub(record.stack_info)
+                record.stack_info = self._scrub_named(self._scrub(record.stack_info))
+            self._scrub_line(record)
         except Exception:  # rationale: logging filter cannot call logger.* in its own except handler (would recurse infinitely through the filter itself); redaction failure must be swallowed and the record emitted unscrubbed rather than crash logging.
             # A filter that raises silences the log record entirely. Returning True
             # lets the (possibly unscrubbed) record through rather than silencing
@@ -109,6 +112,28 @@ class ScrubFilter(logging.Filter):
         with self._lock:
             if secret not in self._secrets:
                 self._secrets.append(secret)
+
+    def _scrub_line(self, record: logging.LogRecord) -> None:
+        """Hide named credentials in the line as it will read.
+
+        A name in the message and its value in an argument only meet once formatted, and
+        rewriting the template alone would break its placeholders.
+        """
+        line = record.getMessage()
+        scrubbed = self._scrub_named(line)
+        if scrubbed != line:
+            record.msg, record.args = scrubbed, None
+            # uvicorn formats this template in place of msg, with the args now gone.
+            record.__dict__.pop("color_message", None)
+
+    def _scrub_named(self, text: str) -> str:
+        """Return *text* with the value of everything named as a credential replaced."""
+        lowered = text.lower()
+        if not any(hint in lowered for hint in _NAMED_HINTS):
+            return text
+        for pattern in (_USERINFO_RE, _AUTHORIZATION_RE, _NAMED_VALUE_RE, _HEADER_VALUE_RE):
+            text = pattern.sub(lambda m: m["name"] + self._replacement, text)
+        return text
 
     def _scrub_value(self, value: object) -> object:
         """Return *value* scrubbed, keeping it as is unless it holds a secret.
@@ -223,7 +248,48 @@ _TOKEN_PATH_RE = re.compile(
 )
 # The same ticket anywhere in a line, such as an address an error quotes.
 _CAST_TICKET_RE = re.compile(r"(/api/+cast/+)[A-Za-z0-9_-]{16,}", re.IGNORECASE)
-_TOKEN_NAME_RE = re.compile(r"[\w.-]*token|sig|api_?key|k", re.IGNORECASE)
+# The names a credential goes by, in a query, a header or a printed mapping.
+_SECRET_WORD = r"(?:token|api[_-]?key|secret(?:[_-]?key)?|passw(?:or)?d|pwd)"
+# Too short to mean a credential anywhere but in an address.
+_SHORT_NAMES = r"sig|k"
+_TOKEN_NAME_RE = re.compile(rf"[\w.-]*{_SECRET_WORD}|{_SHORT_NAMES}", re.IGNORECASE)
+# One of these stands in any line the patterns below can change; most lines hold none.
+_NAMED_HINTS = (
+    "token",
+    "key",
+    "secret",
+    "passw",
+    "pwd",
+    "authorization",
+    "header value",
+    "@",
+    "sig=",
+    "k=",
+    "r=",
+)
+# An opening quote, which a repr inside another may have escaped.
+_QUOTE = r"""(?:\\{0,8}(?P<q>["']))?"""
+# A value runs to its closing quote; a bare one to whatever ends a parameter.
+_VALUE = r"""(?(q)(?:(?!(?P=q))[^\n])+|[^\s&"'<>]+)"""
+_NAMED_VALUE_RE = re.compile(
+    rf"""(?P<name>(?:{_SECRET_WORD}|(?<=[?&])(?:{_SHORT_NAMES}|r))(?:\\{{0,8}}["'])?\s{{0,4}}"""
+    # A colon counts only before a quoted value or after a header's name: "bad token: expired".
+    rf"""(?:=|%3D|:(?=\s{{0,4}}\\{{0,8}}["'])|(?:(?<=x-plex-token)|(?<=x-api-key)):)"""
+    rf"""\s{{0,4}}{_QUOTE}){_VALUE}""",
+    re.IGNORECASE,
+)
+_AUTHORIZATION_RE = re.compile(
+    rf"""(?P<name>authorization(?:\\{{0,8}}["'])?\s{{0,4}}[:=]\s{{0,4}}{_QUOTE}"""
+    rf"""(?:(?:bearer|basic|digest|token|apikey)[ \t]+)?){_VALUE}""",
+    re.IGNORECASE,
+)
+# A header's value quoted by an error, with no name beside it.
+_HEADER_VALUE_RE = re.compile(
+    r"""(?P<name>header value:?\s{1,4}b?\\{0,8}(?P<q>["']))(?:\\.|(?!(?P=q))[^\\\n])+""",
+    re.IGNORECASE,
+)
+# The user and password of an address.
+_USERINFO_RE = re.compile(r"""(?P<name>://)[^\s/?#"'<>]+(?=@)""")
 # What a person searched for, and the addresses of a page to go back to that may hold it.
 _SEARCH_NAME = "q"
 _ADDRESS_NAMES = frozenset({"from", "next"})
@@ -357,7 +423,7 @@ def _stderr_handler(level: int) -> _StderrHandler:
 
 def _not_handled_below_root(record: logging.LogRecord) -> bool:
     """Whether no handler of ours on the record's own logger writes it."""
-    return record.name.partition(".")[0] not in ("mediaman", "apscheduler")
+    return record.name.partition(".")[0] not in ("mediaman", "apscheduler", "uvicorn")
 
 
 #: Single shared ScrubFilter instance attached to every handler on
@@ -374,7 +440,7 @@ def install_root_filter(secrets: Iterable[str] = ()) -> ScrubFilter:
     """Give the ``"mediaman"`` logger a scrubbing stderr handler at INFO.
 
     The root logger gets a scrubbing handler for what other libraries warn of.
-    It also scrubs uvicorn's error log and APScheduler's error output, and
+    It also writes uvicorn's lines and APScheduler's errors, scrubbed, and
     masks emailed tokens and searches in request targets in uvicorn's access log,
     where it also drops the lines of routine requests that succeeded.
 
@@ -439,10 +505,11 @@ def install_root_filter(secrets: Iterable[str] = ()) -> ScrubFilter:
 def _install_server_filters(scrub: ScrubFilter) -> None:
     """Scrub what uvicorn and APScheduler print outside the mediaman logger.
 
-    uvicorn applies its logging config after the app is created, replacing
-    the handlers of its loggers but keeping their filters, so the uvicorn
-    filters go on the loggers, where every uvicorn record is logged
-    directly.  APScheduler logs from child loggers that nothing configures
+    The app starts uvicorn with no logging config, so the handler here writes
+    its lines.  Started another way, uvicorn applies its own config after the
+    app is created, replacing the handlers of its loggers but keeping their
+    filters, so the uvicorn filters go on the loggers, where every uvicorn
+    record is logged directly.  APScheduler logs from child loggers that nothing configures
     and that end at logging's last-resort handler (WARNING and above,
     unscrubbed); a scrubbing handler at the same level on ``apscheduler``
     takes its place, so the same lines print once each, scrubbed.
@@ -459,12 +526,16 @@ def _install_server_filters(scrub: ScrubFilter) -> None:
     if not any(isinstance(f, RoutineAccessFilter) for f in access_logger.filters):
         access_logger.addFilter(RoutineAccessFilter())
 
+    server_logger = logging.getLogger("uvicorn")
+    if server_logger.level == logging.NOTSET:
+        server_logger.setLevel(logging.INFO)
     scheduler_logger = logging.getLogger("apscheduler")
     with _root_filter_lock:
-        if not any(isinstance(h, _StderrHandler) for h in scheduler_logger.handlers):
-            handler = _stderr_handler(logging.WARNING)
-            handler.addFilter(scrub)
-            scheduler_logger.addHandler(handler)
+        for logger, level in ((server_logger, logging.INFO), (scheduler_logger, logging.WARNING)):
+            if not any(isinstance(h, _StderrHandler) for h in logger.handlers):
+                handler = _stderr_handler(level)
+                handler.addFilter(scrub)
+                logger.addHandler(handler)
 
 
 def register_secret(secret: str) -> None:

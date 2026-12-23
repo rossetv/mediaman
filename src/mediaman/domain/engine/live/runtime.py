@@ -26,7 +26,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
-from mediaman.domain.engine import given_up_mail, test_run
+from mediaman.domain.engine import failures, given_up_mail, test_run
 from mediaman.domain.engine.api import EngineUnavailable, EventKind
 from mediaman.domain.engine.clients.base import DownloadClient
 from mediaman.domain.engine.clients.path_mapping import PathMapper
@@ -396,6 +396,12 @@ class Runtime:
         def queue() -> None:
             ticker.queue_due(self._connect(), self._clock())
 
+        def lift() -> None:
+            conn, now = self._connect(), self._clock().isoformat()
+            failures.recount_give_ups(conn, now)
+            namesakes.replace_wrong(conn, now)
+            failures.lift_refusals(conn, now)
+
         def room() -> None:
             wishes.search_again(self._connect(), self._clock(), runner.take_chosen)
 
@@ -454,6 +460,8 @@ class Runtime:
         def show_asked() -> None:
             show_what_was_asked_for(self._connect(), self._clock())
 
+        # At the start and after a file is marked, by whoever; before what queues, for its search.
+        tk.register("lift-refusals", QUEUE_EVERY_S, lift)
         # Queueing runs before the search tick: jobs run in the order they are registered.
         tk.register("queue-searches", QUEUE_EVERY_S, queue)
         if engine_mode() == "on":

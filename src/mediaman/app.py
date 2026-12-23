@@ -339,7 +339,8 @@ def _run_startup_reconciliation(app: FastAPI) -> None:
 
     Idempotent, best-effort steps, run after the scheduler has started:
 
-    1. A reading of Plex that setup still owes, on a thread of its own.
+    1. With setup finished, the episodes an import left out are wanted again. Then a reading of
+       Plex that setup still owes, on a thread of its own.
     2. In-flight manual delete operations that crashed between removing
        the files and the local DB cleanup (started on a background
        thread).
@@ -354,6 +355,8 @@ def _run_startup_reconciliation(app: FastAPI) -> None:
     try:
         from mediaman.web.routes import setup_import
 
+        # Here, not in a thread: it is done before the engine first decides what to look for.
+        setup_import.look_again_if_no_import_can_follow(app.state.db)
         setup_import.read_at_start(app)
     # rationale: startup must not fail for it; the Overview still offers the reading.
     except Exception:
