@@ -209,8 +209,8 @@ def _told_beside(
     if state in (*namesakes.IN_DOUBT, *namesakes.NOT_THERE) and file.row["other_show"] != label:
         return ELSEWHERE, None
     kind, why = _told(file, other)
-    if state is None and kind == OURS and any(_told(file, r)[0] == UNTOLD for r in rivals):
-        return ELSEWHERE, None
+    if state is None and kind == UNTOLD and any(_told(file, r)[0] == OURS for r in rivals):
+        return OURS, None
     return kind, why
 
 

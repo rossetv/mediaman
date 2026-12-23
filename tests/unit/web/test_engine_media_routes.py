@@ -421,9 +421,10 @@ def test_each_card_of_a_show_with_two_others_of_its_name_adds_up_to_its_files(ap
             "title": "Harbour Lights",
             "year": year,
             "minutes": 45,
-            "episodes": [[1, n, f"Tide {n}", None, 45] for n in range(1, 8)],
+            "episodes": [[1, n, f"Tide {n}", None, 45] for n in range(1, last + 1)],
         }
-        for year in (2015, 2024)
+        # The last file may be the one other show's by its number, and not the other's.
+        for year, last in ((2015, 7), (2024, 6))
     }
     namesakes.learn(conn, series, list(others.values()), NOW)
     mark = "UPDATE engine_episode_files SET other_show = ?, other_show_state = ? WHERE id = ?"
@@ -453,7 +454,9 @@ def test_each_card_of_a_show_with_two_others_of_its_name_adds_up_to_its_files(ap
         assert card["files"] == sum(card[k] for k in kinds) == len(files)
         assert sum(season["files"] for season in card["seasons"]) == len(files)
     main, third = asked["Harbour Lights (2024)"], asked["Harbour Lights (2015)"]
-    assert main["ours"] == third["ours"]
+    # Nobody asks about the last file: it is this show's on both, and no other question's.
+    assert main["ours"] == third["ours"] == 1
+    assert (main["elsewhere"], third["elsewhere"]) == (1, 2)
     assert (main["replacing"], third["replacing"]) == (1, 0)
 
 
