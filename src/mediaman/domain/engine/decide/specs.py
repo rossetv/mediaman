@@ -662,10 +662,10 @@ def _packs(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
     if series is None:
         return []
     found = []
-    if series.is_multi_season:
-        why = "a pack of several seasons is not taken"
-        found.append(Refusal(_PROFILE, why, Reason.MULTI_SEASON))
     held = set(candidate.episode_ids)
+    if series.is_multi_season and not ctx.standings.keys().isdisjoint(held):
+        why = "a pack of several seasons is taken only when none of them is here"
+        found.append(Refusal(_PROFILE, why, Reason.MULTI_SEASON))
     if (series.is_full_season or series.is_multi_season) and any(
         not e.aired for e in ctx.episodes if e.id in held
     ):

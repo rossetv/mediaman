@@ -104,7 +104,7 @@ def best_set(ranked: Iterable[Candidate], ctx: TitleContext) -> list[Candidate]:
     What brings an episode with no file is taken first, so that a better copy of one that is
     there does not shut out the only release of one that is missing. One that may be another
     show's brings what is left of it where a surer one is taken for a part. A pack that fills
-    gaps takes only what all others leave.
+    gaps and one of several seasons take only what all others leave.
     """
     ordered = list(ranked)
     if ctx.unit.kind == "movie":
@@ -112,7 +112,9 @@ def best_set(ranked: Iterable[Candidate], ctx: TitleContext) -> list[Candidate]:
     first: list[Candidate] = []
     last: list[Candidate] = []
     for c in ordered:
-        (last if fills_gaps(c, ctx) else first).append(c)
+        series = c.parsed.series
+        behind_all = fills_gaps(c, ctx) or (series is not None and series.is_multi_season)
+        (last if behind_all else first).append(c)
     ordered = first
     taken: list[Candidate] = []
     covered: set[int] = set()

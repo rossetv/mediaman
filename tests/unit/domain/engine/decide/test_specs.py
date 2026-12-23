@@ -139,7 +139,12 @@ _AT_CUTOFF = {102: Standing(q.WEBDL_1080P, release_group="OTHER")}
         (EPISODE, _tv(active=frozenset({102})), {}, Reason.QUEUED),
         (EPISODE, _tv(), {"blocklisted": True}, Reason.BLOCKLISTED),
         (EPISODE, _tv(), {"free_bytes": 2 * GB + 50 * MB}, Reason.NO_SPACE),
-        ("Example.Show.S01-S02.1080p.WEB-DL-GRP", _tv(unit=Unit("tv", 1)), {}, Reason.MULTI_SEASON),
+        (
+            "Example.Show.S01-S02.1080p.WEB-DL-GRP",
+            _tv(unit=Unit("tv", 1), standings={201: Standing(q.WEBDL_1080P)}),
+            {},
+            Reason.MULTI_SEASON,
+        ),
         (
             "Example.Show.S01.1080p.WEB-DL-GRP",
             _tv(episodes=(*EPISODES[:2], Episode(103, 1, 3, aired=False))),
@@ -824,7 +829,8 @@ _CASES = [
     (Reason.EXTRAS, f"{FILM}.Extras.1080p.BluRay-GRP", _movie(), {}),
     (Reason.PART_SEASON, "Example.Show.S01.Vol.2.1080p.WEB-DL-GRP", _tv(), {}),
     (Reason.SAMPLE, "Example.Show.S01E02.sample.1080p.WEB-DL-GRP", _tv(), {"size": 10 * MB}),
-    (Reason.MULTI_SEASON, "Example.Show.S01-S02.1080p.WEB-DL-GRP", _tv(unit=Unit("tv", 1)), {}),
+    (Reason.MULTI_SEASON, "Example.Show.S01-S02.1080p.WEB-DL-GRP",
+     _tv(unit=Unit("tv", 1), standings={201: Standing(q.WEBDL_1080P)}), {}),
     (Reason.NOT_AIRED, "Example.Show.S01.1080p.WEB-DL-GRP",
      _tv(episodes=(*EPISODES[:2], Episode(103, 1, 3, aired=False))), {}),
     (Reason.BEFORE_HOME, f"{FILM}.1080p.WEB-DL-GRP",

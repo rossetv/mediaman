@@ -1,4 +1,4 @@
-"""What a pack of a season is fetched for and what of it is put into the library."""
+"""What a pack of a season, or of several, is fetched for and what of it is put into the library."""
 
 from __future__ import annotations
 
@@ -12,11 +12,13 @@ from mediaman.domain.engine.clients.base import DownloadJob, JobStatus
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab.grabber import ReleaseGone
 from mediaman.domain.engine.importing.run import Importer
+from mediaman.domain.engine.library import store
 from mediaman.domain.engine.search import runner
 
-from .everyday_home import Home, post
+from .everyday_home import NOW, Home, _file, post
 
 PACK = "Example.Show.S01.1080p.WEB-DL.x264-GRP"
+SEASONS = "Example.Show.S01-S02.1080p.WEB-DL.x264-GRP"
 
 
 @pytest.fixture
@@ -204,3 +206,47 @@ def test_another_copy_of_a_file_there_still_takes_the_whole_pack(home):
     home.run_waiting()
 
     assert _holds(home, PACK) == [1, 2]
+
+
+# --- A pack of several seasons -----------------------------------------------
+
+
+def _two_seasons(home) -> int:
+    return home.show(episodes=((1, 1), (1, 2), (2, 1), (2, 2)), original_language="en")
+
+
+def test_a_pack_of_several_seasons_is_taken_when_none_of_them_is_here(home):
+    show = _two_seasons(home)
+    home.indexer(post(SEASONS, gb=16))
+
+    home.press(Unit("tv", show, 1))
+    home.press(Unit("tv", show, 2))
+
+    assert home.client.sent == [SEASONS]
+    everything = [(1, 1), (1, 2), (2, 1), (2, 2)]
+    _arrives(home, SEASONS, *everything)
+    assert _brought(home) == set(everything)
+
+
+def test_a_pack_of_several_seasons_is_left_when_one_of_them_is_partly_here(home):
+    show = _two_seasons(home)
+    (episode,) = home.conn.execute(
+        "SELECT id FROM engine_episodes WHERE season_number = 2 AND episode_number = 1"
+    ).fetchone()
+    name = "Example.Show.S02E01.720p.HDTV.x264-OLD"
+    store.add_episode_file(home.conn, episode, f"{name}.mkv", NOW.isoformat(), **_file(name))
+    home.conn.commit()
+    home.indexer(post(SEASONS, gb=16))
+
+    home.press(Unit("tv", show, 1))
+
+    assert home.client.sent == []
+
+
+def test_a_pack_of_one_season_goes_before_one_of_several(home):
+    show = _two_seasons(home)
+    home.indexer(post(SEASONS.replace("1080p", "Bluray-1080p"), gb=16), post(PACK, gb=8))
+
+    home.press(Unit("tv", show, 1))
+
+    assert home.client.sent == [PACK]
