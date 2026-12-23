@@ -38,4 +38,4 @@
 - Audio and subtitles in the browser follow the choice saved in Plex.
 - Quality is Automatic, or a step from 1080p down to 480p.
 - It runs as one process.
-- A very fast download can fill a shared disk before room is made. NZBGet then pauses until you resume it.
+- A very fast download can fill a shared disk before room is made. NZBGet then pauses, and mediaman resumes it once there is room.

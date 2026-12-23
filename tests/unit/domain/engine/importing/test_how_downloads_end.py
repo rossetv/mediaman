@@ -17,7 +17,7 @@ from typing import Any, NamedTuple
 
 import pytest
 
-from mediaman.domain.engine import failures, health_check, state
+from mediaman.domain.engine import failures, health_check, problems, state
 from mediaman.domain.engine.clients import nzbget
 from mediaman.domain.engine.clients.base import DownloadClientError, DownloadJob, JobStatus
 from mediaman.domain.engine.importing import run, watcher
@@ -583,6 +583,13 @@ def test_a_lasting_fault_of_ours_is_told_once_three_titles_met_it(home):
     home.rounds(20)
     stopped = run.cannot_file(home.conn)
     assert stopped is not None and stopped.what == "not_filed"
+
+
+@pytest.mark.parametrize("what", sorted(set(run._CAUSES.values())))
+def test_every_cause_that_stops_all_downloads_is_told_in_a_sentence(what):
+    stopped = problems.CannotFile(what, START_AT, ("movie",))
+    told = problems.judge(problems.Facts(mode="on", now=START_AT, cannot_file=stopped))
+    assert [(p.code, p.what) for p in told] == [("cannot_file", what)] and told[0].text
 
 
 @pytest.mark.parametrize("stands", [True, False])
