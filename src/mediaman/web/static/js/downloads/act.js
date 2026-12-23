@@ -1,6 +1,6 @@
-/* What a press on a row of Downloads does. It shows at once and is never sent twice. Stop, Cancel
- * request and Clear are said with Undo and sent only when their message goes, so until then Undo
- * has nothing to undo; what cannot be undone asks or shows first.
+/* What a press on a row of Downloads does. It shows at once and is never sent twice. Cancel is
+ * sent at the press, and its Undo asks again for what it stopped; Clear is sent only when its
+ * message with Undo goes; what cannot be undone asks or shows first.
  *
  *   MM.downloads.press(act, item, host)   *act* is the button's data-act (list.js)
  *   MM.downloads.visible(items)           the items as drawn while something waits to be sent
@@ -119,6 +119,88 @@
     });
   }
 
+  function rowOf(answer, key) {
+    return (answer.items || []).filter(function (i) { return i.key === key; })[0] || null;
+  }
+
+  function isHere(row) { return !!row && (row.state === 'ready' || row.state === 'almost_ready' || !!row.arriving); }
+
+  function numbersOf(row, are) {
+    return ((row && row.episodes) || []).filter(function (e) { return are.indexOf(e.state) >= 0; }).map(function (e) { return e.n; });
+  }
+
+  /* What became of a cancel, by the list before and after it: {all: it was all in already, some:
+     how many episodes were, left: those stopped, null where the list does not name them}. */
+  function outcome(item, after, seasons) {
+    var asked = seasons ? [] : numbersOf(item, ['moving', 'waits']);
+    if (!asked.length) return { all: !seasons && !item.play && item.season !== null && isHere(after), some: 0, left: null };
+    var now = after && after.season === item.season ? numbersOf(after, ['ready', 'moving']) : [];
+    var left = asked.filter(function (n) { return now.indexOf(n) < 0; });
+    return { all: !left.length, some: asked.length - left.length, left: left };
+  }
+
+  /* Asks again for what a cancel stopped: a viewer their request, an admin the very episodes. */
+  function askAgain(item, act, numbers, left) {
+    var id = /^(movie|tv)-(\d+)/.exec(item.key);
+    if (act === 'forget') {
+      var ask = { media_type: id[1], tmdb_id: Number(id[2]), title: item.title };
+      if (numbers.length) ask.seasons = numbers;
+      return window.MM.api.post('/api/search/download', ask);
+    }
+    var url = '/api/watch/manage/tmdb-' + id[0] + '/wanted';
+    if (!numbers.length) return window.MM.api.post(url, { wanted: true });
+    // With none of it here, all of the season was wanted, what is still to air too.
+    var only = left && item.ready > 0 ? left : typeof item.episode === 'number' ? [item.episode] : null;
+    return numbers.reduce(function (before, n) {
+      return before.then(function () {
+        return window.MM.api.post(url, only ? { wanted: true, season: n, episodes: only } : { wanted: true, season: n });
+      });
+    }, Promise.resolve());
+  }
+
+  /* Out of the list and sent at once; what is said of it is what the answer shows. */
+  function cancel(act, item, message, body, seasons, host) {
+    var key = item.key;
+    var numbers = act === 'forget' ? named(item, null) : body.seasons || [];
+    function undo(left) {
+      askAgain(item, act, numbers, left).then(function () {
+        window.UIFeedback.toast('Getting ' + item.title + ' again');
+      }, function (err) {
+        window.UIFeedback.error(item.title + ': ' + window.MM.api.messageOf(err, FAILED));
+      }).then(function () {
+        document.dispatchEvent(new CustomEvent('mediaman:poll:now', { detail: { by: 'undo' } }));
+        host.refocus(key);
+      });
+    }
+    function failed(err) {
+      refused(key, err, host);
+      host.redraw();
+      tell(item, host);
+    }
+    pending[key] = { seasons: seasons };
+    delete host.state.errors[key];
+    host.redraw('mine');
+    window.MM.api.post(address(key, '/' + act), body).then(function (answer) {
+      delete pending[key];
+      var came = outcome(item, rowOf(answer, key), seasons);
+      took(answer, host);
+      if (came.all) { window.UIFeedback.toast(item.title + ' is already here'); return; }
+      // Another copy of what is here is no title to ask for again.
+      window.UIFeedback.toast(came.some ? item.title + ': ' + came.some + ' arrived, the rest is cancelled' : message, item.copy ? {} : {
+        action: { label: 'Undo', onClick: function () { undo(came.left); } }
+      });
+    }, function (err) {
+      delete pending[key];
+      if (['importing', 'changed', 'gone'].indexOf(err && err.error) < 0) { failed(err); return; }
+      // It may have come in while it was pressed.
+      window.MM.api.get('/api/downloads').then(function (answer) {
+        if (!isHere(rowOf(answer, key))) { failed(err); return; }
+        took(answer, host);
+        window.UIFeedback.toast(item.title + ' is already here');
+      }, function () { failed(err); });
+    });
+  }
+
   function seasonsSaid(numbers) {
     var names = numbers.filter(function (n) { return n !== 0; });
     var said = names.length ? (names.length > 1 ? 'seasons ' + names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : 'season ' + names[0]) : '';
@@ -139,12 +221,12 @@
     var seasons = picked && picked.length < item.seasons.length ? picked : null;
     var all = named(item, picked);
     var message;
-    if (seasons) message = 'Not looking for ' + seasonsSaid(seasons) + ' of ' + item.title + ' any more';
+    if (seasons) message = item.title + ': ' + seasonsSaid(seasons) + (seasons.length > 1 ? ' are' : ' is') + ' cancelled';
     else if (D.searched(item)) message = 'Not looking for ' + item.title + ' any more';
     // A show with episodes in the library stays followed.
-    else message = item.title + ' stopped' + (item.kind === 'show' && item.ready > 0 ? '. Any new episodes still come.' : '');
+    else message = item.title + ' is cancelled' + (item.kind === 'show' && item.ready > 0 ? '. Any new episodes still come.' : '');
     if (item.kept && !item.kept.found) message += message.slice(-1) === '.' ? ' The copy kept for it goes too.' : ', and the copy kept for it goes too';
-    late(item, message, '/stop', all.length ? { seasons: all } : {}, seasons, host);
+    cancel('stop', item, message, all.length ? { seasons: all } : {}, seasons, host);
   }
 
   /* The product's confirm, with a box for each season: resolves with those ticked, or null. */
@@ -303,7 +385,7 @@
         stop(item, null, host);
         return;
       case 'forget':
-        late(item, 'Request cancelled', '/forget', {}, null, host);
+        cancel('forget', item, 'Request cancelled', {}, null, host);
         return;
       case 'clear':
         late(item, 'Cleared', '/clear', {}, null, host);

@@ -31,7 +31,7 @@
   var BUTTONS = {
     another: ['Try another copy', 'Asking…'], smaller: ['Smaller copy', 'Asking…'],
     make: ['', 'Deleting…'], resume: ['Resume', 'Resuming…'], look: ['Look now', 'Looking…'], room: ['Make room', 'Asking…'],
-    use: ['Use it', 'Using it…'], stop: ['Stop', ''], forget: ['Cancel request', ''], clear: ['Clear', ''], remove: ['Remove', 'Removing…'],
+    use: ['Use it', 'Using it…'], stop: ['Cancel', ''], forget: ['Cancel request', ''], clear: ['Clear', ''], remove: ['Remove', 'Removing…'],
     reach: ['Try again', 'Trying…'], give: ['Put it there', 'Putting it there…'], clear_others: ['', 'Removing…']
   };
   var COUNTS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];

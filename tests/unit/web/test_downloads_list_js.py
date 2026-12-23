@@ -74,7 +74,7 @@ def test_a_row_opens_in_place_one_at_a_time_with_its_episodes_and_buttons() -> N
     assert out["open"]["expanded"] == "true"
     assert out["open"]["ready"] == [f"/watch/play/551{n}?resume=1" for n in (1, 2, 3)]
     assert out["open"]["episodes"] == 8
-    assert out["open"]["inside"][-2:] == ["Open title", "Stop"]
+    assert out["open"]["inside"][-2:] == ["Open title", "Cancel"]
     assert out["oneOpen"] == ["movie-512"]
 
 
@@ -129,34 +129,41 @@ def test_a_read_that_started_before_a_press_was_answered_does_not_undo_it() -> N
     assert out["after"]["sub"].endswith("next in 6 min")
 
 
-def test_stop_takes_the_row_out_at_once_and_undo_sends_nothing() -> None:
-    out = _run("undo")
-    assert out["hidden"] is None and out["stillHidden"] is None
-    assert out["said"] == "Paper Lanterns stopped"
-    assert out["what"] == {"method": "POST", "url": "/api/downloads/movie-512/stop", "body": {}}
-    assert (out["posted"], out["postedAfterUndo"], out["back"]) == (0, 0, True)
+def test_cancel_is_sent_at_the_press_and_undo_asks_for_it_again() -> None:
+    out = _run("cancelled")
+    assert out["row"] is None
+    assert out["posted"] == [["/api/downloads/movie-512/stop", {}]]
+    assert out["said"] == ["Paper Lanterns is cancelled"]
+    # The home page's cards and the chip are read again at once.
+    assert out["now"] == 1
+    assert out["again"] == [["/api/watch/manage/tmdb-movie-512/wanted", {"wanted": True}]]
 
 
-def test_what_waits_is_sent_with_its_message_and_a_refused_one_comes_back_with_the_reason() -> None:
-    out = _run("sendLate")
-    assert out["messages"] == [
-        "Paper Lanterns stopped",
-        "Small Hours stopped. Any new episodes still come.",
-    ]
-    assert out["refused"]["errors"] == ["It is being imported."]
-    assert out["gone"] is None
-    assert [url for url, _ in out["posted"]] == [
-        "/api/downloads/movie-512/stop",
-        "/api/downloads/tv-601/stop",
-    ]
-    # The home page's cards and the chip are read again as what was pressed is done.
-    assert out["now"] == [0, 1]
-    assert out["cleared"] == "/api/downloads/movie-507%3Atried/clear"
-    assert out["clearedSaid"] == "Cleared"
+def test_a_cancel_that_comes_late_says_what_had_arrived_and_undo_asks_only_for_the_rest() -> None:
+    out = _run("cancelledLate")
+    assert out["some"] == {
+        "said": "Small Hours: 2 arrived, the rest is cancelled",
+        "again": [
+            [
+                "/api/watch/manage/tmdb-tv-601/wanted",
+                {"wanted": True, "season": 1, "episodes": [4, 5]},
+            ]
+        ],
+    }
+    assert out["all"] == {"said": "Small Hours is already here", "again": []}
+    assert (out["film"], out["undos"]) == (["Paper Lanterns is already here"], 0)
+
+
+def test_clearing_a_try_that_is_over_waits_for_its_message() -> None:
+    assert _run("clear") == {
+        "url": "/api/downloads/movie-507%3Atried/clear",
+        "said": "Cleared",
+        "posted": 0,
+    }
 
 
 def test_a_refusal_that_comes_after_the_panel_shut_is_still_told() -> None:
-    assert _run("closedRefusal")["errors"] == ["Paper Lanterns: It is being imported."]
+    assert _run("closedRefusal")["errors"] == ["Paper Lanterns: Try again."]
 
 
 def test_a_refused_or_lost_stop_or_remove_is_told_by_name_with_the_panel_open() -> None:
@@ -185,8 +192,11 @@ def test_opened_over_a_sheet_on_a_phone_it_leaves_the_sheet_as_it_was() -> None:
 def test_cancel_request_says_no_more_than_that() -> None:
     out = _run("forget")
     assert out["said"] == "Request cancelled"
-    assert out["what"]["url"] == "/api/downloads/movie-503/forget"
     assert out["row"] is None
+    asked, again = out["posted"]
+    assert asked == ["/api/downloads/movie-503/forget", {}]
+    assert again[0] == "/api/search/download"
+    assert (again[1]["media_type"], again[1]["tmdb_id"]) == ("movie", 503)
 
 
 def test_stopping_a_show_of_several_seasons_asks_which_and_names_them() -> None:
@@ -194,9 +204,9 @@ def test_stopping_a_show_of_several_seasons_asks_which_and_names_them() -> None:
     assert out["title"] == "Stop looking for Open Valley?"
     assert out["names"] == ["Specials", "Season 2", "Season 3"]
     assert (out["none"], out["some"]) == (True, False)
-    assert out["what"]["body"] == {"seasons": [0, 2]}
-    assert out["said"] == "Not looking for season 2 and the specials of Open Valley any more"
-    # Season 3 is still looked for, and nothing else is stopped while the message is up.
+    assert out["body"] == {"seasons": [0, 2]}
+    assert out["said"] == "Open Valley: season 2 and the specials are cancelled"
+    # Season 3 is still looked for, and nothing else is stopped while the answer is awaited.
     assert out["meanwhile"]["sub"].startswith("Season 3")
     assert "Stop looking" not in out["meanwhile"]["inside"]
 
@@ -275,7 +285,7 @@ def test_a_copy_in_doubt_is_asked_about_in_its_row_and_replaces_nothing_unsaid()
     assert (asked["file"], asked["why"]) == ("Copy 1 of 2 · A.Winter.Post.mkv", question)
     assert out["about"] == [asked["file"], question]
     assert asked["help"] == ["Use it", "Remove"]
-    assert asked["inside"] == ["Look now", "Open title", "Stop"]
+    assert asked["inside"] == ["Look now", "Open title", "Cancel"]
     use, remove = "/api/downloads/movie-502/use", "/api/downloads/movie-502/remove"
     assert out["meanwhile"] == [False, True]
     assert out["used"] == [[use, {"download": "ref-1", "replaces": [], "evicts": False}]]
@@ -285,7 +295,7 @@ def test_a_copy_in_doubt_is_asked_about_in_its_row_and_replaces_nothing_unsaid()
     )
     assert out["removed"] == [remove, {"download": "ref-1"}]
     assert out["second"].startswith("Copy 2 of 2 · ")
-    assert out["stopped"] == "A Winter Post (2021) stopped, and the copy kept for it goes too"
+    assert out["stopped"] == "A Winter Post (2021) is cancelled, and the copy kept for it goes too"
 
     # A refusal is said once, in the row, and that nothing answered goes once something does.
     assert out["lost"] == [["Couldn’t reach mediaman."], []] and out["back"] == []
@@ -381,7 +391,7 @@ def test_a_copy_only_found_says_and_asks_first_that_titles_may_go_and_refusing_i
 def test_a_row_that_asks_about_a_copy_can_make_room_for_the_one_that_waits() -> None:
     out = _run("kept")["both"]
     assert out["help"] == ["Use it", "Remove"]
-    assert out["inside"] == ["Make room for the new copy", "Look now", "Open title", "Stop"]
+    assert out["inside"] == ["Make room for the new copy", "Look now", "Open title", "Cancel"]
     assert out["got"] == "/api/downloads/movie-502/room"
     assert out["plan"] == ["Not now", "Delete 1 film"]
     # The question comes back where the press was: neither a second tap nor Enter answers it.
@@ -577,7 +587,7 @@ def test_what_an_admin_has_to_act_on_stands_under_needs_you_with_its_button() ->
     assert out["room"]["help"] == ["Look now"]
     assert [url for url, _ in out["posted"]] == ["/api/downloads/movie-503/look"]
     assert out["next"] == [2000]
-    assert out["unpacking"][-1] == "Stop"
+    assert out["unpacking"][-1] == "Cancel"
 
 
 def test_stop_of_a_show_names_its_season_and_of_a_film_none() -> None:
@@ -690,8 +700,8 @@ def test_escape_an_outside_press_and_a_followed_link_shut_it() -> None:
 def test_a_press_here_or_on_a_title_s_page_is_read_by_the_other_at_once() -> None:
     out = _run("oneMoment")
     assert (out["shut"], out["open"]) == (0, 1), "shut, it reads as it opens"
-    # Told once it is sent, not while its Undo is up; the answer it came with is not read again.
-    assert (out["early"], out["sent"], out["readAgain"]) == ([], ["panel"], 0)
+    # The answer it came with is not read again.
+    assert (out["sent"], out["readAgain"]) == (["panel"], 0)
 
 
 def test_a_title_of_an_empty_folder_leads_an_admin_to_its_library_without_opening_it() -> None:

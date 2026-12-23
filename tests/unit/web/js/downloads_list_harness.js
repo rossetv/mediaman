@@ -56,7 +56,7 @@ function page({ phone = false, answer = answers.admin } = {}) {
     constructor(...a) { if (a.length) super(...a); else super(clock); }
     static now() { return clock; }
   }
-  const sent = { got: [], posted: [], toasts: [], errors: [], later: [], confirms: [], held: [], now: 0 };
+  const sent = { got: [], posted: [], toasts: [], errors: [], undos: [], later: [], confirms: [], held: [], now: 0 };
   const server = { answer, refuse: null, post: null, room: null };
   const copy = (x) => JSON.parse(JSON.stringify(x));
   const win = {
@@ -99,7 +99,7 @@ function page({ phone = false, answer = answers.admin } = {}) {
     }),
   };
   win.UIFeedback = {
-    toast: (m) => sent.toasts.push(m),
+    toast: (m, o) => { sent.toasts.push(m); if (o && o.action) sent.undos.push(o.action.onClick); },
     error: (m) => sent.errors.push(m),
     confirm: (words) => new Promise((resolve) => {
       const card = doc.createElement('div');
@@ -195,10 +195,7 @@ const scenarios = {
     const was = reads();
     await p.act('movie-512', 'fold');
     await p.act('movie-512', 'stop');
-    const early = heard.slice();
-    p.sent.later[0].go();
-    await settle();
-    return { shut, open, early, sent: heard, readAgain: reads() - was };
+    return { shut, open, sent: heard, readAgain: reads() - was };
   },
 
   async admin() {
@@ -315,54 +312,63 @@ const scenarios = {
     return { answered, after: p.told('tv-602') };
   },
 
-  async undo() {
+  async cancelled() {
     const p = page();
     await p.open();
+    p.server.answer = without(answers.admin, 'movie-512');
     await p.act('movie-512', 'fold');
     await p.act('movie-512', 'stop');
-    const out = { hidden: p.told('movie-512'), posted: p.sent.posted.length, said: p.sent.later[0].message, what: p.sent.later[0].what };
-    await p.advance(5000);
-    out.stillHidden = p.told('movie-512');
-    p.sent.later[0].undo();
+    const out = { row: p.told('movie-512'), posted: p.sent.posted.slice(), said: p.sent.toasts.slice(), now: p.sent.now };
+    p.sent.undos[0]();
     await settle();
-    out.back = !!p.told('movie-512');
-    out.postedAfterUndo = p.sent.posted.length;
+    out.again = p.sent.posted.slice(1);
     return out;
   },
 
-  async sendLate() {
+  // A show cancelled as its first two of four episodes came in, then one whose every episode had.
+  async cancelledLate() {
+    const episode = (n, state) => ({ n, name: '', state, play: null });
+    const show = { ...answers.admin.items.find((i) => i.key === 'tv-601'), season: 1, seasons: undefined, copy: undefined, ready: 1,
+      episodes: [episode(1, 'ready'), episode(2, 'moving'), episode(3, 'moving'), episode(4, 'moving'), episode(5, 'waits')] };
+    const after = (states) => ({ ...answers.admin, items: [{ ...show, state: 'ready', group: 'ready', can: [], episodes: states.map((s, i) => episode(i + 1, s)) }] });
+    const run = async (states) => {
+      const p = page({ answer: { ...answers.admin, items: [show] } });
+      await p.open();
+      p.server.answer = after(states);
+      await p.act('tv-601', 'fold');
+      await p.act('tv-601', 'stop');
+      if (p.sent.undos[0]) p.sent.undos[0]();
+      await settle();
+      return { said: p.sent.toasts[0], again: p.sent.posted.slice(1) };
+    };
+    const film = page();
+    await film.open();
+    film.server.post = () => Promise.reject(Object.assign(new Error('It is being imported.'), { error: 'importing', status: 409 }));
+    film.server.answer = changed(answers.admin, 'movie-512', { state: 'almost_ready', can: [] });
+    await film.act('movie-512', 'fold');
+    await film.act('movie-512', 'stop');
+    return { some: await run(['ready', 'ready', 'moving', 'waits', 'waits']), all: await run(['ready', 'ready', 'ready', 'ready', 'ready']),
+      film: film.sent.toasts, undos: film.sent.undos.length };
+  },
+
+  async clear() {
     const p = page();
     await p.open();
-    await p.act('movie-512', 'fold');
-    await p.act('movie-512', 'stop');
-    await p.act('tv-601', 'fold');
-    await p.act('tv-601', 'stop');
-    // Two waiting at once; the first is refused when it is at last sent.
-    const messages = p.sent.later.map((l) => l.message);
-    p.server.post = () => Promise.reject(Object.assign(new Error('It is being imported.'), { error: 'importing', status: 409 }));
-    p.sent.later[0].go();
-    await settle();
-    const refused = p.told('movie-512');
-    const now = [p.sent.now];
-    p.server.post = null;
-    p.server.answer = without(answers.admin, 'tv-601');
-    p.sent.later[1].go();
-    await settle();
-    now.push(p.sent.now);
     await p.press(p.q('[data-g="back"]'));
     await p.act('movie-507:tried', 'fold');
     await p.act('movie-507:tried', 'clear');
-    return { messages, refused, now, gone: p.told('tv-601'), posted: p.sent.posted, cleared: p.sent.later[2].what.url, clearedSaid: p.sent.later[2].message };
+    return { url: p.sent.later[0].what.url, said: p.sent.later[0].message, posted: p.sent.posted.length };
   },
 
   async closedRefusal() {
     const p = page();
     await p.open();
     await p.act('movie-512', 'fold');
+    let refuse;
+    p.server.post = () => new Promise((_, reject) => { refuse = () => reject(Object.assign(new Error('Try again.'), { error: 'failed', status: 502 })); });
     await p.act('movie-512', 'stop');
     p.panel.close(true);
-    p.server.post = () => Promise.reject(Object.assign(new Error('It is being imported.'), { error: 'importing', status: 409 }));
-    p.sent.later[0].go();
+    refuse();
     await settle();
     return { errors: p.sent.errors };
   },
@@ -372,10 +378,8 @@ const scenarios = {
     const p = page();
     await p.open();
     await p.act('movie-512', 'fold');
-    await p.act('movie-512', 'stop');
     p.server.post = () => Promise.reject(Object.assign(new Error('Could not reach mediaman.'), { status: 0 }));
-    p.sent.later[0].go();
-    await settle();
+    await p.act('movie-512', 'stop');
     const back = !!p.told('movie-512');
     await p.press(p.q('[data-g="back"]'));
     await p.act('kept:ab12', 'fold');
@@ -405,7 +409,7 @@ const scenarios = {
     const round = at().className;
     tab(true);
     // Pressed, the message goes with the focus on its button.
-    p.sent.later[0].undo();
+    p.sent.undos[0]();
     toast.className = 'ui-toast is-leaving';
     await settle();
     return { back, round, row: p.row('movie-512').contains(at()), act: at().getAttribute('data-act') };
@@ -448,8 +452,12 @@ const scenarios = {
     const p = page({ answer: answers.viewer });
     await p.open(false);
     await p.act('movie-503', 'fold');
+    p.server.answer = without(answers.viewer, 'movie-503');
     await p.act('movie-503', 'forget');
-    return { said: p.sent.later[0].message, what: p.sent.later[0].what, row: p.told('movie-503') };
+    const row = p.told('movie-503');
+    p.sent.undos[0]();
+    await settle();
+    return { said: p.sent.toasts[0], posted: p.sent.posted, row };
   },
 
   async seasons() {
@@ -467,12 +475,17 @@ const scenarios = {
     boxes[1].checked = true;
     fire(p.doc, boxes[0], 'change');
     const some = dialog.yes.disabled;
+    let answer;
+    p.server.post = () => new Promise((resolve) => { answer = () => resolve(answers.admin); });
     dialog.answer(true);
+    await settle();
+    const meanwhile = p.told('tv-605');
+    answer();
     await settle();
     return {
       title: dialog.words.title, names, none, some,
-      said: p.sent.later[0].message, what: p.sent.later[0].what,
-      meanwhile: p.told('tv-605'),
+      said: p.sent.toasts[0], body: p.sent.posted[0][1],
+      meanwhile,
     };
   },
 
@@ -628,7 +641,7 @@ const scenarios = {
     out.back = p.told('movie-502').errors;
     p.server.post = null;
     await p.act('movie-502', 'stop');
-    out.stopped = p.sent.later[0].message;
+    out.stopped = p.sent.toasts[0];
 
     // The answer to a press asks about the next one, where the finger still is.
     const n = page({ answer: asks({ more: 1 }) });
@@ -1026,7 +1039,7 @@ const scenarios = {
       dialog.answer(true);
       await settle();
     }
-    return p.sent.later[0].what.body;
+    return p.sent.posted[0][1];
   },
 
   // What Stop's dialog says beside each season of one row, given as an argument.
