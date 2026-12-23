@@ -40,7 +40,7 @@ function page(isPhone, downloading, reduced, pane, stored, who = 'robin', storag
   const button = ['button', { class: 'profile-btn', id: 'button', 'aria-expanded': 'false', 'aria-label': 'Profile menu, ' + who },
     ['span', { class: 'avatar' }, 'R'], ['span', { class: 'profile-btn-name' }, who]];
   const chip = ['button', extra.admin ? { class: 'dl-chip', id: 'chip', 'aria-expanded': 'false', 'data-admin': '' } : { class: 'dl-chip', id: 'chip', 'aria-expanded': 'false' },
-    ['svg', {}, ['circle', { class: 'dl-chip__fill', id: 'chip-ring' }]], ['span', { class: 'dl-chip__say', id: 'chip-say' }, ['span', { id: 'chip-word' }]]];
+    ['svg', {}, ['circle', { class: 'dl-chip__fill', id: 'chip-ring' }]], ['span', { class: 'dl-chip__say', id: 'chip-say' }, ['span', { id: 'chip-word' }]], ['span', { class: 'dl-chip__mark' }, ['svg', { class: 'ico' }]], ['span', { class: 'dl-chip__n' }]];
   const item = (id, tag) => [tag, { id, role: 'menuitem', href: '/' + id, tabindex: '-1' }, id];
   // With the swell, the chip and the button sit in the island at the end.
   const end = extra.swell ? [['div', { class: 'nav-end', id: 'end' }, chip, button]] : [chip, button];
@@ -82,7 +82,8 @@ function page(isPhone, downloading, reduced, pane, stored, who = 'robin', storag
   class Clocked extends Date {
     static now() { return clock.now; }
   }
-  const ctx = vm.createContext({ window: win, document: doc, Image, Date: Clocked });
+  // Nothing here waits for the control to stop saying that one is ready.
+  const ctx = vm.createContext({ window: win, document: doc, Image, Date: Clocked, setTimeout: () => 0, clearTimeout: () => {} });
   const icon = win.MM.dom.icon;
   vm.runInContext(fs.readFileSync(path.join(JS, 'core/dom.js'), 'utf8'), ctx);
   win.MM.dom.icon = icon;
