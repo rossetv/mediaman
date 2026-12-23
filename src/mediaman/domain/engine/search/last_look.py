@@ -28,6 +28,7 @@ _NO_LOOK = (
 _WHY = {
     Reason.PROFILE: "rules",
     Reason.BLOCKLISTED: "refused",
+    Reason.DEAD_GROUP: "refused",
     Reason.NO_SPACE: "room",
     Reason.NO_SPARE_ROOM: "room",
     Reason.NOT_AIRED: "not_aired",

@@ -1241,9 +1241,12 @@ def _was_searched(
 ) -> bool:
     """Whether a search for the season waits or began after the last try for the file of *rows*, or
     with *answered* ended so that it says what is offered."""
+    # Imported here: it leads back to this module.
+    from mediaman.domain.engine.decide.search_state import ALL_LEFT_OUT
+
     # One closed before it began says nothing.
     how = (
-        "started_at >= ? AND outcome IN ('grabbed', 'none_found', 'none_taken')"
+        f"started_at >= ? AND outcome IN ('grabbed', 'none_found', 'none_taken', '{ALL_LEFT_OUT}')"
         if answered
         else "(started_at >= ? OR (started_at IS NULL AND finished_at IS NULL))"
     )

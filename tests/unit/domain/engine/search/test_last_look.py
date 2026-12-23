@@ -45,6 +45,7 @@ def _search(conn, seen, *, season=1, outcome="none_taken", ago=1, kind="tv"):
     [
         ([["profile"], ["profile", "no_space"], ["blocklisted"]], "rules"),
         ([["blocklisted"], ["blocklisted"], ["profile"]], "refused"),
+        ([["dead_group"], ["dead_group"], ["profile"]], "refused"),
         ([["no_space"], ["no_space", "blocklisted"]], "room"),
         ([["not_aired"]], "not_aired"),
         ([["sample"], ["unfit"], ["profile"]], "other"),

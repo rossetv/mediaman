@@ -87,6 +87,7 @@ NO_FOLDERS_KEPT_S = 60.0
 _LOOKED = (
     "none_found",
     "grab_failed",
+    search_state.ALL_LEFT_OUT,
     search_state.UNNAMED_PACKS,
     search_state.CHOSEN_GONE,
     search_state.CHOSEN_OVER,
@@ -98,6 +99,7 @@ _CAME_TO_NOTHING = frozenset(
     {
         "none_found",
         "none_taken",
+        search_state.ALL_LEFT_OUT,
         search_state.UNNAMED_PACKS,
         search_state.CHOSEN_GONE,
         search_state.CHOSEN_OVER,
