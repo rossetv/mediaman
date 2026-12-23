@@ -11,17 +11,19 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.mail.choices import admin_addresses
 from mediaman.domain.mail.email_change import mail_template, send_logged
+from mediaman.domain.mail.links import site_of
 from mediaman.domain.mail.provider import load_mailer
+from mediaman.domain.mail.sending import one_line
 from mediaman.shared.settings_reader import get_string_setting
 from mediaman.shared.time import now_utc
 
 logger = logging.getLogger(__name__)
 
 
-def _indexer_page(indexer_id: int) -> str:
-    """The indexer's own page in Settings, through sign-in for an admin signed out. Opening it
-    changes nothing."""
-    return "/login?next=" + quote(f"/?you=settings/downloading/indexer-{indexer_id}", safe="")
+def _settings_page(place: str = "") -> str:
+    """Settings' Downloading page, or the *place* in it, through sign-in for an admin signed out.
+    Opening it changes nothing."""
+    return "/login?next=" + quote(f"/?you=settings/downloading{place}", safe="")
 
 
 def local_today(conn: sqlite3.Connection, now: datetime | None = None) -> date:
@@ -38,8 +40,8 @@ def _when(days: int) -> str:
     return {0: "today", 1: "tomorrow"}.get(days, f"in {days} days")
 
 
-def _left(days: int) -> str:
-    return {0: "Runs out today", 1: "Runs out tomorrow"}.get(days, f"{days} days left")
+def _days(days: int) -> str:
+    return {0: "Today", 1: "Tomorrow"}.get(days, f"{days} days")
 
 
 # The engine is imported where it is used: an app with the engine off loads none of it.
@@ -103,9 +105,7 @@ def mail_expiring_indexers(
     admins = admin_addresses(conn)
     if mailer is None or not admins:
         return 0
-    site = get_string_setting(conn, "base_url", secret_key=secret_key).strip().rstrip("/")
-    if not site.lower().startswith(("http://", "https://")):
-        site = ""
+    site = site_of(get_string_setting(conn, "base_url", secret_key=secret_key))
     sent = 0
     for to in admins:
         theirs = [d for d in due if not _had(conn, to, d[0]["id"], d[0]["expires_on"], d[1])]
@@ -115,22 +115,23 @@ def mail_expiring_indexers(
             {
                 "name": row["name"],
                 "date": f"{expires.day} {expires:%B %Y}",
-                "left": _left(days),
-                "url": f"{site}{_indexer_page(row['id'])}" if site else "",
+                "when": _when(days),
+                "days": _days(days),
+                "url": f"{site}{_settings_page(f'/indexer-{row["id"]}')}" if site else "",
             }
             for row, _, expires, days in theirs
         ]
         if len(theirs) == 1:
             row, _, _, days = theirs[0]
-            title = f"{row['name']} runs out soon"
-            subject = f"{row['name']} runs out {_when(days)}"
-            preview = f"{shown[0]['left']}. Paid until {shown[0]['date']}."
+            subject = f"{one_line(row['name'])} ends {_when(days)}"
+            preview = "Renew it, then enter the new date into mediaman."
+            url = shown[0]["url"]
         else:
-            count = {2: "Two", 3: "Three"}.get(len(theirs), str(len(theirs)))
-            title = subject = f"{count} indexers run out soon"
+            subject = f"{len(theirs)} indexers are ending soon"
             preview = ", ".join(f"{row['name']} {_when(days)}" for row, _, _, days in theirs) + "."
+            url = f"{site}{_settings_page()}" if site else ""
         html = mail_template("indexer_expiry.html").render(
-            title=title, preview=preview, indexers=shown, site=site
+            subject=subject, preview=preview, indexers=shown, url=url, site=site
         )
         if send_logged(mailer, to, subject, html, "indexer_expiry"):
             sent += 1

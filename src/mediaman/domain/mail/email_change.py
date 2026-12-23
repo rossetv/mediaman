@@ -46,11 +46,24 @@ def send_logged(mailer: MailSender, to: str, subject: str, html: str, what: str)
 
 def send_confirm_link(mailer: MailSender, *, to: str, url: str, site: str) -> None:
     """Mail *to* the link that makes it the account's address."""
-    html = mail_template("email_confirm.html").render(email=to, url=url, site=site)
-    send_logged(mailer, to, "Confirm your new mediaman email", html, "email_change_link")
+    subject = "Is this your address?"
+    html = mail_template("email_confirm.html").render(
+        subject=subject,
+        preview="Someone asked to use it for a mediaman account.",
+        email=to,
+        url=url,
+        site=site,
+    )
+    send_logged(mailer, to, subject, html, "email_change_link")
 
 
 def send_changed_notice(mailer: MailSender, *, to: str, email: str, site: str) -> None:
     """Tell the old address *to* that the account's address is now *email*."""
-    html = mail_template("email_changed.html").render(email=email, site=site)
-    send_logged(mailer, to, "Your mediaman email was changed", html, "email_changed_notice")
+    subject = "Your mediaman address was changed"
+    html = mail_template("email_changed.html").render(
+        subject=subject,
+        preview="Mail goes to the new address from now on.",
+        email=email,
+        site=site,
+    )
+    send_logged(mailer, to, subject, html, "email_changed_notice")

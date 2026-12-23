@@ -92,8 +92,8 @@ def test_the_cap_is_mailed_once_more_after_the_warning(conn, mailer):
     _spend(conn, 200)
     assert _send(conn) == 2
     assert _send(conn) == 0
-    subjects = [m["subject"] for m in mailer.sent]
-    assert len(set(subjects)) == 2 and len(subjects) == 4
+    near, full = "AI is close to its monthly limit", "AI is paused until 1 January"
+    assert [m["subject"] for m in mailer.sent] == [near, near, full, full]
 
 
 def test_a_month_that_jumps_to_the_cap_gets_no_warning_after_it(conn, mailer):
@@ -152,6 +152,7 @@ def test_the_mail_says_the_spend_the_cap_the_day_and_links_to_ai_settings(conn, 
     _send(conn)
     html = mailer.sent[0]["html"]
     assert "$170" in html and "$200" in html and "1 January" in html
+    assert 'width="85%"' in html
     assert (
         'href="https://media.example.test/login?next=%2F%3Fyou%3Dsettings%2Fintegrations%2Fai"'
         in html
