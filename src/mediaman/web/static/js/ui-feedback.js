@@ -413,8 +413,8 @@
         if (result && opts.leave) overlay.setAttribute('data-leave', '');
         overlay.classList.add('is-leaving');
         if (window.ModalA11y) window.ModalA11y.onClosed(id);
-        // The caller gets its answer at once; the dialog fades out behind it.
-        resolve(result);
+        // The caller gets its answer once the history is in line; the dialog fades out behind it.
+        release(function () { resolve(result); });
         overlay.classList.remove('is-visible');
         letGo();
         removeAfterExit(overlay);
@@ -422,6 +422,7 @@
       function cancel() { cleanup(false); }
       overlay.id = id;
       open.push(cancel);
+      var release = onBack(cancel);
       // The rest of a double tap on what asked lands on the dialog: it answers nothing.
       window.MM.dom.placed(overlay, 'question');
       cancelBtn.addEventListener('click', cancel);

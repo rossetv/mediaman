@@ -89,6 +89,51 @@ function bar() {
   return { held, after: root.style['--page-bar'] || null };
 }
 
+/* Confirms over a history that steps only when told to: what Back answers, what a button leaves in
+   the history, and whether a yes is answered before the history has stepped back. */
+async function back() {
+  const doc = makeDocument();
+  const entries = [null];
+  const timers = [];
+  const listeners = [];
+  let at = 0;
+  let stepping = null;
+  let now = 0;
+  const ctx = {
+    document: doc, navigator: { platform: 'Linux' }, setTimeout(fn, ms) { if (!ms) timers.push(fn); }, clearTimeout() {}, requestAnimationFrame() {}, Array, Object, Math, performance: { now: () => (now += 1000) }, WeakMap, parseFloat, Promise,
+    getComputedStyle: () => ({ transitionDuration: '0s', transitionDelay: '0s' }),
+    location: { pathname: '/', search: '', hash: '', href: '/' },
+    addEventListener(type, fn) { if (type === 'popstate') listeners.push(fn); },
+    history: {
+      get state() { return entries[at]; },
+      pushState(state) { entries.splice(++at, entries.length, state); },
+      replaceState(state) { entries[at] = state; },
+      go(by) { stepping = by; },
+    },
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  load(ctx);
+  const run = async () => { for (let i = 0; i < 4; i++) { timers.splice(0).forEach((fn) => fn()); await Promise.resolve(); } };
+  const step = async (by) => { stepping = null; at += by; listeners.forEach((fn) => fn({ stopImmediatePropagation() {} })); await run(); };
+  const ask = () => {
+    const said = { answer: null };
+    ctx.UIFeedback.confirm({ title: 'Sure?' }).then((yes) => { said.answer = yes; });
+    return said;
+  };
+  const press = async (n) => { const o = doc.querySelectorAll('.ui-confirm-overlay').pop(); o.querySelectorAll('button')[n].listeners.click.forEach((fn) => fn({})); await run(); };
+  const out = {};
+  let said = ask();
+  await step(-1);
+  out.back = [said.answer, at];
+  said = ask();
+  await press(1);
+  out.yesBeforeTheStep = said.answer;
+  await step(stepping);
+  out.yes = [said.answer, at];
+  return out;
+}
+
 /* Whether a toast is still there as its time runs out, and once the pointer has left it. */
 function underPointer(show, pointer) {
   const doc = makeDocument();
@@ -586,5 +631,5 @@ function read() {
   picked = '';
   return { stays, kept, gone: gone() };
 }
-const scenarios = { read, numbered, countdown, same, sameAgain, sameThrice, slides, slidesReduced, pushedOut, leavingStill, leavingStillReduced: () => leavingStill({ reduced: true }), waits, heldTimers, confirmFullscreen, leaving, pressed, shortcutPassesOn, shortcuts, named, bar, held, stray, fullscreen, onPhone, kept, stacked: () => Promise.all([stacked(1), stacked(0), stacked(null)]) };
+const scenarios = { read, numbered, countdown, same, sameAgain, sameThrice, slides, slidesReduced, pushedOut, leavingStill, leavingStillReduced: () => leavingStill({ reduced: true }), waits, heldTimers, confirmFullscreen, leaving, pressed, shortcutPassesOn, shortcuts, named, bar, held, stray, fullscreen, onPhone, kept, back, stacked: () => Promise.all([stacked(1), stacked(0), stacked(null)]) };
 Promise.resolve(scenarios[process.argv[2]]()).then((out) => console.log(JSON.stringify(out)));
