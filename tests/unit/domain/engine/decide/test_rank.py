@@ -101,7 +101,7 @@ def test_the_preferred_language_beats_a_better_indexer_and_dolby_vision_breaks_a
     assert _order([english, german], ctx) == [german.name, english.name]
 
     plain = _cand("Example.Show.S01E02.1080p.WEB-DL-GRP", priority=1)
-    dv = _cand("Example.Show.S01E02.1080p.DV.WEB-DL-GRP", priority=50)
+    dv = _cand("Example.Show.S01E02.1080p.DV.HDR.WEB-DL-GRP", priority=50)
     assert dv.dolby_vision
     assert _order([plain, dv]) == [dv.name, plain.name]
 
@@ -359,3 +359,16 @@ def test_a_poor_copy_goes_after_a_plain_one_of_a_lower_quality(poor, size) -> No
     plain = _cand("Example.Show.S01E02.720p.WEB-DL-GRP", size=1000 * MB, ctx=ctx)
     other = _cand(f"Example.Show.S01E02.{poor}.1080p.WEB-DL-GRP", size=size, ctx=ctx)
     assert _order([other, plain], ctx) == [plain.name, other.name]
+
+
+@pytest.mark.parametrize(
+    ("tags", "before_plain"),
+    [("DV.HDR.WEB-DL", True), ("DV.BluRay", True), ("DV.WEB-DL", False)],
+    ids=["with hdr", "on a disc", "alone on the web"],
+)
+def test_dolby_vision_goes_first_only_with_a_picture_behind_it(tags, before_plain) -> None:
+    plain = "BluRay" if "BluRay" in tags else "WEB-DL"
+    dv = _cand(f"Example.Show.S01E02.1080p.{tags}-GRP", priority=50)
+    # The better indexer would put the plain copy first where the picture did not tell.
+    other = _cand(f"Example.Show.S01E02.1080p.{plain}-GRP", priority=1 if before_plain else 99)
+    assert (_order([other, dv])[0] == dv.name) is before_plain
