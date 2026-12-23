@@ -833,6 +833,7 @@ NOT_READY = (
 )
 _NO_SEARCH = "mediaman couldn’t search for a copy just now."
 _DISK_AWAY = "The disk this title is on isn’t connected. Ask again once it’s back."
+_DISK_WAKING = "The disk this title is on isn’t answering yet. Try again in a minute."
 _LIMIT_USED = "Every indexer has used up its daily limit."
 _COPIES_GONE = "Several copies were tried and couldn’t be fetched."
 _STOPPED = "The download was stopped."
@@ -1097,8 +1098,10 @@ def _why_not_grabbed(exc: EngineError) -> str:
     """What a person is told of a grab that could not be made."""
     # Imported where used: with downloads off no engine code is loaded.
     from mediaman.domain.engine import news_server
-    from mediaman.domain.engine.grab.grabber import LibraryAway
+    from mediaman.domain.engine.grab.grabber import LibraryAway, LibraryWaking
 
+    if isinstance(exc, LibraryWaking):
+        return _DISK_WAKING
     if isinstance(exc, LibraryAway):
         return _DISK_AWAY
     if isinstance(exc, TooManyGone):

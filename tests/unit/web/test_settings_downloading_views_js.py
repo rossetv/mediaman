@@ -300,3 +300,11 @@ def test_a_given_up_check_names_every_folder_it_speaks_of(seen) -> None:
     assert "/media/films" in gave["whole"] and "/media/tv" in gave["whole"]
     # A library's own page speaks of its own folder alone.
     assert "/media/tv" in gave["stopped"]["own"] and "/media/films" not in gave["stopped"]["own"]
+
+
+def test_a_page_left_open_learns_that_the_disk_is_back_and_asks_nothing_while_hidden(seen) -> None:
+    left = seen["leftOpen"]
+    assert left["hidden"] == 0 and left["shown"] >= 1
+    assert "Not there." not in left["own"]
+    # With nothing away any more, it stops asking.
+    assert left["after"] == left["shown"]

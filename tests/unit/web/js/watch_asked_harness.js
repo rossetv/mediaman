@@ -185,8 +185,11 @@ const scenarios = {
     const moving = [own(2, 'downloading', { percent: 38, minutes: 9, fill: 38 })];
     await t.strip(moving, { outage: 'The download program is not answering' });
     const held = t.lines();
+    // Fetched all the same, only not filed: the share that rises is not said to be on hold.
+    await t.strip(moving, { outage: 'A library folder is missing.', chip: { outage: 'filing' } });
+    const unfiled = t.lines();
     await t.strip([], { lost: true });
-    return { held, lost: t.lines() };
+    return { held, unfiled, lost: t.lines() };
   },
   async setup() {
     const t = load({ items: [item(8, 'queued')], setup: 'An admin has to finish setting up downloads.' });

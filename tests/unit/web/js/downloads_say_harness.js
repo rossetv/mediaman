@@ -52,6 +52,18 @@ const scenarios = {
       engine: notes('engine', [], true),
     };
   },
+  filing: () => {
+    const moving = { ...find('admin', 'movie-512'), minutes: null };
+    return {
+      say: D.say(moving, 'filing'), pill: D.pill(moving, 'filing', { percent: true }),
+      notes: D.notes('filing', ['folder_missing', 'library_away'], true, NOW).map((n) => [n.title, n.line]),
+      viewer: D.notes('filing', [], false, NOW).map((n) => [n.title, n.line]),
+    };
+  },
+  failedCopy: () => {
+    const item = { ...find('admin', 'movie-503'), state: 'searching', told: 'failed', looking: false, group: 'looking' };
+    return { say: D.say(item), facts: D.facts(item) };
+  },
   grouped: () => {
     const of = (stops, admin) => D.notes('', stops, admin, NOW).map((n) => [n.title, n.line, n.tone]);
     return {

@@ -60,6 +60,11 @@ NOT_SENT = "client_busy"
 _KEY = "news_server"
 #: The key in engine_meta: when an article was last noted to have got through.
 _GOT = "news_server_got"
+#: The key in engine_meta: there once a fault was forgotten on an admin's word, until an article
+#: gets through.
+_UNPROVEN = "news_server_unproven"
+#: What is told of it meanwhile.
+NOT_PROVEN = "The next download will show whether NZBGet’s news server works."
 
 
 def at_fault(
@@ -102,6 +107,9 @@ def stalled(conn: sqlite3.Connection, *, now: str) -> None:
 def got_through(conn: sqlite3.Connection, *, now: str) -> None:
     """An article was downloaded, so the account is well."""
     _note_got(conn, now)
+    if unproven(conn):
+        with state.own_transaction(conn):
+            conn.execute("DELETE FROM engine_meta WHERE key = ?", (_UNPROVEN,))
     down, dead = _read(conn)
     if down is None:
         if dead:
@@ -117,6 +125,17 @@ def look_again(conn: sqlite3.Connection, *, now: str) -> None:
     down, dead = _read(conn)
     if down is not None:
         _send_again(conn, dead, now)
+        with state.own_transaction(conn):
+            conn.execute(
+                "INSERT OR REPLACE INTO engine_meta (key, value) VALUES (?, ?)", (_UNPROVEN, now)
+            )
+
+
+def unproven(conn: sqlite3.Connection) -> bool:
+    """Whether a fault was forgotten and nothing has shown since that the account works."""
+    return (
+        conn.execute("SELECT 1 FROM engine_meta WHERE key = ?", (_UNPROVEN,)).fetchone() is not None
+    )
 
 
 def _send_again(conn: sqlite3.Connection, dead: Sequence[int], now: str) -> None:

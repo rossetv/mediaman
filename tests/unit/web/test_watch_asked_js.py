@@ -95,7 +95,10 @@ def test_a_show_with_episodes_there_says_how_many_and_plays_while_the_rest_come(
 
 
 def test_what_cannot_move_says_it_is_on_hold_and_a_lost_strip_changes_nothing() -> None:
-    assert _run("outage") == {"held": ["On hold"], "lost": ["On hold"]}
+    out = _run("outage")
+    assert out["held"] == ["On hold"] and out["lost"] == out["unfiled"]
+    # Still fetched where it is only the filing that stopped.
+    assert "On hold" not in out["unfiled"][0]
 
 
 def test_while_setup_is_not_done_nothing_is_said_to_be_looked_for() -> None:

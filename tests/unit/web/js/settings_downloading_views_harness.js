@@ -216,6 +216,27 @@ const scenarios = {
     return { failed, again: p.note(), bar: p.bar() };
   },
 
+  // A disk that is away is asked about again while the page is on show, and not while it is hidden.
+  async leftOpen() {
+    let back = false;
+    const away = body({ problems: [problem('library_away', { level: 'warn', kinds: ['tv'], path: '/media/tv', text: 'Not there.' })],
+      libraries: [Object.assign({}, LIBRARY, { state: 'library_away' })] });
+    const p = await page(TV, away, (method, url) => (back && url === '/api/engine/downloading' ? body() : undefined));
+    const reads = () => p.seen.requests.filter((r) => r[1] === '/api/engine/downloading').length;
+    const first = reads();
+    p.doc.hidden = true;
+    await p.tick();
+    const hidden = reads() - first;
+    p.doc.hidden = false;
+    (p.doc.listeners.visibilitychange || []).forEach((fn) => fn());
+    back = true;
+    await p.tick();
+    const shown = reads() - first;
+    const own = p.own();
+    await p.tick();
+    return { hidden, shown, own, after: reads() - first };
+  },
+
   async headings() {
     const spent = problem('indexer_used_up', { what: 'searches' });
     const p = await page(INDEXER_PAGE, body({ problems: [spent], indexers: [Object.assign({}, INDEXER, { state: 'indexer_used_up' })] }));

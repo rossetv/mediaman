@@ -292,6 +292,9 @@
           acts: [check('nzbget', 'Check again'), ['visit', 'Open NZBGet', 'ghost']]
         });
     },
+    nzbget_news_unproven: function () {
+      return alone('The news server isn’t proven yet', 'The next download will show whether it works.');
+    },
     nzbget_renames: function (p, data) {
       var can = !!(data.nzbget && data.nzbget.can_stop_renaming);
       return alone('NZBGet can lose episodes from a season pack',
@@ -440,8 +443,9 @@
     },
     library_away: function (p) {
       // The server's words name the folder and what brings it back.
-      return folder(p, 'mediaman can’t reach the ' + (kindsOf(p) || 'library') + ' folder', p.text, {
-        todo: p.level === 'warn' ? 'Your other libraries carry on.' : '',
+      var other = p.what === 'other';
+      return folder(p, 'mediaman can’t reach ' + (other ? 'another ' : 'the ') + (kindsOf(p) || 'library') + ' folder', p.text, {
+        todo: other ? 'What is new still goes to the main folder.' : p.level === 'warn' ? 'Your other libraries carry on.' : '',
         acts: [check('all', 'Check again'), go('settings/files', 'Choose folders', 'ghost')]
       });
     },
@@ -489,6 +493,7 @@
   /* The line above a lead's title. */
   function lead(p, data) {
     if (p.code === 'folder_checking') return ['care', data.gaveUp ? 'Needs a look' : 'Still checking'];
+    if (p.code === 'nzbget_news_unproven') return ['care', 'Not sure yet'];
     if (p.level === 'setup') return ['go', 'Not ready yet'];
     if (p.level === 'warn') return ['care', 'Downloading works, but'];
     if (p.level !== 'stop') return ['care', 'Needs a look'];
@@ -497,7 +502,7 @@
     if (p.code === 'indexer_used_up' || p.code === 'indexer_limited') {
       return ['bad', p.until ? 'Nothing new until ' + clock(p.until) : 'Nothing new for now'];
     }
-    return ['bad', p.at === 'find' ? 'Nothing new can be found' : 'Nothing can download'];
+    return ['bad', p.at === 'find' ? 'Nothing new can be found' : p.at === 'file' ? 'Nothing can be filed' : 'Nothing can download'];
   }
 
   /* Where a press on the problem's row leads. */
@@ -546,14 +551,14 @@
     if (state === 'indexer_key') return [its, 'Refuses your key'];
     if (state === 'indexer_key_unreadable') return [its, 'Needs its key again'];
     if (state === 'indexer_address') {
-      return [its, p.what === 'path' ? 'Nothing at this address'
-        : p.what === 'refused' ? 'mediaman may not connect to it' : 'No site at this address'];
+      return p.what === 'refused' ? [its, 'mediaman may not connect to it', 'Blocked address']
+        : [its, p.what === 'path' ? 'Nothing at this address' : 'No site at this address', 'Wrong address'];
     }
     if (state === 'indexer_never') return [its, 'Has never answered'];
     if (state === 'indexer_down') return [its, 'Not answering' + (until ? '. Next try at ' + clock(until) : '')];
     if (state === 'indexer_fault') return [its, 'Isn’t working'];
     // What keeps it from being asked is said before how long it is paid for.
-    if (state === 'indexer_limited') return [its, 'At its limit' + (until ? ' until ' + clock(until) : '')];
+    if (state === 'indexer_limited') return [its, 'At its limit' + (until ? ' until ' + clock(until) : ''), 'At its limit'];
     if (state === 'indexer_used_up') return [its, 'Used up for today' + (until ? ', goes on ' + at(until, data.now) : '')];
     if (soon(row.expires_in)) return ['care', ranOut(row.expires_in)];
     if (state === 'new' || (state === 'ok' && !row.searched_at)) return ['ok', 'Not searched yet'];
@@ -574,13 +579,17 @@
       var down = problemsOf(data, 'nzbget').filter(function (p) { return p.code === state; })[0];
       return ['bad', 'Not answering' + (down && down.since ? ' since ' + since(down.since, data.now) : '')];
     }
+    if (state === 'nzbget_news_unproven') return ['care', 'Not proven yet'];
+    // What a tile has no room to say in full.
+    var brief = { nzbget_news_server: 'News server fails', nzbget_address: 'Wrong address',
+      nzbget_password_unreadable: 'Needs password' }[state];
     var words = {
       nzbget_never: 'Has never answered', nzbget_address: 'mediaman can’t reach this address',
       nzbget_login: 'Refuses the login', nzbget_paused: 'Paused',
       nzbget_password_unreadable: 'Needs its password again', nzbget_no_history: 'Keeps no history',
       nzbget_news_server: 'Gets nothing from its news server'
     }[state];
-    return ['bad', words || saidBy(data, state, 'nzbget')];
+    return ['bad', words || saidBy(data, state, 'nzbget'), brief];
   }
 
   function libraryLine(library, data) {
@@ -604,6 +613,7 @@
     var p = (data.problems || []).filter(function (x) {
       return x.code === state && (!(x.kinds || []).length || x.kinds.indexOf(library.kind) !== -1);
     })[0];
+    if (p && p.what === 'other' && state === 'library_away') known = 'Another of its folders can’t be reached';
     return [p ? tone(p) : 'care', known || (p && p.text ? p.text : 'Needs a look')];
   }
 

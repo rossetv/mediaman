@@ -294,7 +294,7 @@ def test_notes_under_one_heading_stand_as_one_and_are_red_only_where_nothing_can
     assert "No library folder" in line and "category" in line and bad == "bad"
     assert [note[0] for note in out["mixed"]] == [
         "Nothing new can be found",
-        "Nothing can download",
+        "Nothing can be filed",
     ]
     # What is only not set up yet is not red.
     assert out["unset"][0][2] == "off"
@@ -316,3 +316,25 @@ def test_a_title_waiting_its_turn_is_not_said_to_be_looked_for_now() -> None:
     assert turn["say"]["when"] == "Not looked for yet"
     for facts in (turn["facts"], turn["viewers"]):
         assert facts.startswith("It’s looked for by itself when its turn comes."), facts
+
+
+def test_what_cannot_be_filed_is_said_to_download_still_not_to_be_on_hold() -> None:
+    out = _run("filing")
+    assert out["say"]["when"] != "On hold" and "filed" in out["say"]["when"]
+    assert out["say"]["pct"] is not None and "On hold" not in out["pill"]["text"]
+    [[title, _]] = out["notes"]
+    assert title == "Nothing can be filed"
+    [[title, line]] = out["viewer"]
+    assert "still download" in line
+
+
+def test_a_failed_copy_waiting_its_turn_says_it_failed_and_that_another_is_looked_for() -> None:
+    out = _run("failedCopy")
+    said = " ".join(
+        [
+            out["say"]["when"],
+            out["say"]["sub"],
+            out["facts"] if isinstance(out["facts"], str) else " ".join(out["facts"]),
+        ]
+    )
+    assert "Not found yet" not in said and "failed" in said and "turn comes" in said

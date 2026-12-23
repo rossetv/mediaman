@@ -20,6 +20,7 @@ from mediaman.domain.engine.api import (
     IndexerFailure,
 )
 from mediaman.domain.engine.clients.path_mapping import shared_folder
+from mediaman.domain.engine.news_server import NOT_PROVEN as NEWS_NOT_PROVEN
 from mediaman.domain.engine.news_server import PROBLEM as NEWS_SERVER_PROBLEM
 
 Level = Literal["setup", "stop", "warn", "wait"]
@@ -56,6 +57,7 @@ _CODES: dict[str, tuple[str, str]] = {
     "nzbget_no_history": ("get", "nzbget"),
     "nzbget_paused": ("get", "nzbget"),
     "nzbget_news_server": ("get", "nzbget"),
+    "nzbget_news_unproven": ("get", "nzbget"),
     "nzbget_renames": ("get", "nzbget"),
     "nzbget_second": ("get", "nzbget"),
     "indexer_key": ("find", "indexer"),
@@ -180,6 +182,8 @@ class NzbgetFacts:
     renames: bool = False
     #: It gets nothing from its news server.
     news_server_down: bool = False
+    #: That was forgotten on an admin's word, and no article has got through since.
+    news_unproven: bool = False
 
 
 @dataclass(frozen=True)
@@ -192,6 +196,8 @@ class LibraryFacts:
     path: str | None = None
     #: For ``library_away``, what a person is told of it.
     why: str = ""
+    #: The folder away is not the one new files go to, so they are filed all the same.
+    other: bool = False
 
 
 @dataclass(frozen=True)
@@ -424,6 +430,8 @@ def _nzbget(client: NzbgetFacts) -> list[Problem]:
         found.append(stop("nzbget_paused", CLIENT_PAUSED))
     if client.news_server_down:
         found.append(stop("nzbget_news_server", NEWS_SERVER_PROBLEM))
+    elif client.news_unproven:
+        found.append(_problem("nzbget_news_unproven", "warn", NEWS_NOT_PROVEN))
     return found
 
 
@@ -525,7 +533,11 @@ def _days(count: int) -> str:
 def _libraries(libraries: tuple[LibraryFacts, ...]) -> list[Problem]:
     in_use = {lib.kind for lib in libraries if lib.folder}
     waiting = ("folder_slow", "folder_checking")
-    troubled = {lib.kind for lib in libraries if lib.folder and lib.trouble not in (None, *waiting)}
+    troubled = {
+        lib.kind
+        for lib in libraries
+        if lib.folder and lib.trouble not in (None, *waiting) and not lib.other
+    }
     silent = {lib.kind for lib in libraries if lib.folder and lib.trouble in waiting}
     # Nothing can be filed once every library in use is in some trouble, of whatever kind.
     level: Level = "stop" if in_use <= troubled | silent else "warn"
@@ -569,10 +581,13 @@ def _libraries(libraries: tuple[LibraryFacts, ...]) -> list[Problem]:
             f" has not answered for {looked} yet.",
         }[code]
         stops = level
+        what = None
+        if group[0].other:
+            stops, what = "warn", "other"
         if code == "folder_slow":
             # A disk may yet answer: it stops only when no library folder answers at all.
             stops = "stop" if in_use <= silent else "warn"
         elif code == "folder_checking":
             stops = "warn"
-        found.append(_problem(code, stops, text, kinds=kinds, path=path, folders=apart))
+        found.append(_problem(code, stops, text, kinds=kinds, path=path, folders=apart, what=what))
     return found

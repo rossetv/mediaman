@@ -316,6 +316,7 @@ def _shown(item: StripItem, *, admin: bool) -> dict[str, Any]:
         "minutes_left": item.minutes_left,
         "line": item.line,
         "held": item.held,
+        "looking": item.looking,
         "ready_seconds": item.ready_seconds,
         "playable": item.playable,
         "ref": item.ref,

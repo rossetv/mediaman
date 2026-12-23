@@ -117,13 +117,11 @@ _TOLD = {
         "failed",
         "another",
     )
-} | {"grab_failed": "not_fetched"}
+} | {"grab_failed": "not_fetched", "grabbed": "failed"}  # nothing is on its way: it failed
 # How a search ends whose find could not be sent, and what is told of it while NZBGet's news server
 # is why: it goes on by itself once the server answers.
 _NOT_SENT = "client_busy"
 _HELD_UP = "news_server"
-# The problems' codes for what is only still to be set up.
-_NOT_SET_UP = frozenset({"no_nzbget", "no_indexer", "no_folders"})
 # The same of a try for another copy that is over.
 _TRIED = (
     _TOLD
@@ -830,6 +828,8 @@ def _outage(response: DownloadsResponse) -> str:
 
     if news_server.PROBLEM in said:
         return "news_server"
+    if response.get("unfiled"):
+        return "filing"
     # Whatever else the queue names keeps downloads from arriving: see its ``_HOLDING``.
     return "client" if said else ""
 
@@ -1095,21 +1095,28 @@ def items(conn: sqlite3.Connection, found: Built, username: str, *, admin: bool)
     return [item for _, item in listed]
 
 
+def _stopped(found: Built, *, admin: bool) -> tuple[str, list[str]]:
+    """The outage and what stops all downloading, as *found* has them and this person is told."""
+    stops = list(found.response.get("stops", ()))
+    if admin:
+        return found.outage, stops
+    # Never which. That downloads are still fetched is theirs to know, and, with nothing held up,
+    # only that nothing new can be found.
+    outage = found.outage if found.outage in ("", "filing") else "unavailable"
+    return outage, ["find"] if stops and not outage else []
+
+
 def answer(
     conn: sqlite3.Connection, secret_key: str, username: str, *, admin: bool
 ) -> dict[str, object]:
     """The body of GET /api/downloads: what *username* may see of the list."""
     found = built(conn, secret_key)
-    outage = found.outage if admin or not found.outage else "unavailable"
-    stops: Sequence[str] = found.response.get("stops", ())
-    if not admin:
-        # Never which; with nothing held up, only that nothing new can be found.
-        stops = ["find"] if stops and not outage else []
+    outage, stops = _stopped(found, admin=admin)
     body: dict[str, object] = {
         "ok": True,
         "admin": admin,
         "outage": outage or None,
-        "stops": list(stops),
+        "stops": stops,
         "setup": setup_note(conn, "admin" if admin else "viewer") or "",
         "items": items(conn, found, username, admin=admin),
     }
@@ -1149,7 +1156,7 @@ def glance(
         key=lambda i: place.get(i["key"], len(place)),
     )
     way = [i for i in listed if i["group"] == "way"]
-    stops = found.response.get("stops", ()) if admin else ()
+    outage, stops = _stopped(found, admin=admin)
     # A stuck part puts a title under Needs you while the rest of it still moves. A better copy
     # is nothing anybody waits for.
     moving = [
@@ -1164,12 +1171,10 @@ def glance(
         "chip": {
             "next": first and {k: first[k] for k in ("state", "percent", "minutes")},
             # A better copy that needs a person keeps its place in the background.
-            # What stops all downloading needs an admin too.
-            "needs": sum(i["group"] == "needs" or "stuck" in i for i in listed) + bool(stops)
-            if admin
-            else 0,
-            # More than not being set up yet.
-            "stopped": any(code not in _NOT_SET_UP for code in stops),
+            "needs": sum(i["group"] == "needs" or "stuck" in i for i in listed) if admin else 0,
+            # The header's badge takes its colour from these, as the list's notes do.
+            "outage": outage or None,
+            "stops": stops,
         },
         "own": [
             {

@@ -111,7 +111,7 @@ async function page(first, answer = () => undefined) {
   };
   ctx.MM = {
     reauth: { run: (fn, words) => { seen.asked.push(words && words.title); return fn(); } },
-    you: { go: (to) => seen.opened.push(to), retitle() {}, up() {} },
+    you: { go: (to) => seen.opened.push(to), retitle() {}, up() {}, shown: () => true },
     settings: {},
   };
   vm.createContext(ctx);

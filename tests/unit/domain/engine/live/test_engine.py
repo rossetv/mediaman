@@ -860,6 +860,21 @@ def test_a_search_for_a_copy_a_person_turned_down_says_another_is_looked_for(con
     assert (item.looking, item.outcome) == (True, outcome)
 
 
+def test_another_copy_a_person_asked_for_is_still_looked_for_after_a_restart(conn):
+    movie = _film(conn)
+    grab = state.begin_grab(
+        conn, tracking_id="ref-1", kind="movie", title_id=movie, release_title="x",
+        origin="press", now=_at(3), movie_id=movie, size_bytes=4_000,
+    )  # fmt: skip
+    state.cancel_grab(conn, grab, _at(2), error=state.TRIED_ANOTHER)
+    search_state.enqueue(conn, Unit("movie", movie), "retry", _at(1))
+
+    # A new engine remembers nobody's press: only what is saved says a person waits.
+    (item,) = _on_engine(conn).queue()
+
+    assert (item.looking, item.outcome) == (True, "another")
+
+
 @pytest.mark.parametrize(
     ("finishing", "status"), [(True, QueueStatus.IMPORTING), (False, QueueStatus.DOWNLOADING)]
 )

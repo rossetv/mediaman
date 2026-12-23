@@ -34,6 +34,7 @@
   var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   var COUNTS = ['None', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten'];
   var NO_ROOM = 'There’s no room for it yet. It goes on once there is.';
+  var UNFILED = 'Can’t be filed yet';
   var DISK_AWAY = 'The library’s disk isn’t connected. It goes on once the disk is back.';
   var TOLD = {
     none_found: 'No good copy is out there yet. mediaman keeps looking by itself.',
@@ -45,7 +46,7 @@
     client_busy: 'The download program was busy. It tries again by itself.',
     library_away: DISK_AWAY,
     not_fetched: 'A copy was found but couldn’t be fetched. It tries again by itself.',
-    failed: 'The last copy failed. mediaman keeps looking by itself.',
+    failed: 'The last copy failed. Another is looked for when its turn comes.',
     none_better: 'The copy you have is the best there is right now.',
     another: 'Looking for another copy.',
     turn: 'It’s looked for by itself when its turn comes.',
@@ -167,7 +168,9 @@
     var state = item.state;
     var who = askers(item);
     var kind = lead(item);
-    var held = !!outage && HELD[state] === true;
+    // Where only the filing stopped, downloads are fetched as ever.
+    var unfiled = outage === 'filing';
+    var held = !!outage && !unfiled && HELD[state] === true;
     var onHold = outage === 'unreached' || outage === 'signedout' ? '' : 'On hold';
     var copy = item.copy === 'better' ? 'Better copy' : item.copy === 'another' ? 'Another copy' : '';
     var percent = known(item.percent) ? Math.floor(item.percent) + '%' : '';
@@ -181,18 +184,18 @@
     }
     switch (state) {
       case 'downloading': {
-        var timed = !held && known(item.minutes);
+        var timed = !held && !unfiled && known(item.minutes);
         var time = timed ? duration(item.minutes) : '';
         var sub = copy ? line(copy, percent) : line(kind, some(item) || percent, who);
         // With a Play button where the time stands, the time moves into the line.
         if (timed && item.play && item.kind === 'show') {
           sub = line(known(item.season) && item.season ? 'S' + item.season : kind, some(item), 'next in ' + time);
         }
-        return said(held ? onHold : time || 'Downloading', sub,
+        return said(held ? onHold : time || (unfiled ? UNFILED : 'Downloading'), sub,
           { pct: known(item.percent) ? item.percent : null, soft: !timed || item.copy === 'better' });
       }
       case 'almost_ready':
-        return said(held ? onHold : 'Nearly there', copy || line(kind, some(item), who),
+        return said(held ? onHold : unfiled ? UNFILED : 'Nearly there', copy || line(kind, some(item), who),
           { pct: 100, live: !held, soft: held });
       case 'waiting_for_space': {
         var room = item.room || {};
@@ -213,6 +216,7 @@
           return said('Looking', item.told === 'another' || copy ? 'Finding another copy' : line(kind, who), { live: true });
         }
         if (item.told === 'news_server') return said('On hold', line(copy || kind, who));
+        if (item.told === 'failed' && state !== 'given_up') return said('Last copy failed', line(kind, who));
         if (item.told === 'turn') return said('Not looked for yet', line(kind, who));
         if (state === 'given_up') return said('Couldn’t find it', line(kind, 'still looks once a week', who));
         return said('Not found yet', line(kind, item.since ? 'since ' + since(item.since) : '', who));
@@ -374,6 +378,7 @@
   var MOVING = 'Nothing is moving';
   var DOWNLOAD = 'Nothing can download';
   var FIND = 'Nothing new can be found';
+  var FILE = 'Nothing can be filed';
   // By the problem's code: what of downloading it stops, and why.
   var STOPS = {
     not_started: [DOWNLOAD, 'Downloading didn’t start. Restart mediaman.'],
@@ -384,19 +389,19 @@
     nzbget_address: [MOVING, 'mediaman can’t reach the download program at its address.'],
     nzbget_login: [MOVING, 'The download program refuses the login.'],
     nzbget_password_unreadable: [MOVING, 'The download program’s password is needed again.'],
-    nzbget_no_history: [DOWNLOAD, 'The download program keeps no history, so nothing can be filed.'],
+    nzbget_no_history: [FILE, 'The download program keeps no history, so nothing can be filed.'],
     nzbget_paused: [MOVING, 'The download program is paused.'],
     nzbget_news_server: [MOVING, 'NZBGet gets nothing from its news server.'],
     no_indexer: [FIND, 'No indexer is added.'],
     indexers_off: [FIND, 'No indexer is switched on.'],
     indexer: [FIND, 'No indexer works.'],
-    no_folders: [DOWNLOAD, 'No library folder is chosen.'],
-    category_missing: [DOWNLOAD, 'NZBGet has no category for your libraries.'],
-    folder_unseen: [DOWNLOAD, 'mediaman can’t see NZBGet’s folder.'],
-    not_writable: [DOWNLOAD, 'mediaman can’t write to your library folders.'],
-    folder_missing: [DOWNLOAD, 'A library folder is missing.'],
-    library_away: [DOWNLOAD, 'A library folder can’t be reached.'],
-    folder_slow: [DOWNLOAD, 'The disks of your libraries are slow to answer.']
+    no_folders: [FILE, 'No library folder is chosen.'],
+    category_missing: [FILE, 'NZBGet has no category for your libraries.'],
+    folder_unseen: [FILE, 'mediaman can’t see NZBGet’s folder.'],
+    not_writable: [FILE, 'mediaman can’t write to your library folders.'],
+    folder_missing: [FILE, 'A library folder is missing.'],
+    library_away: [FILE, 'A library folder can’t be reached.'],
+    folder_slow: [FILE, 'The disks of your libraries are slow to answer.']
   };
   // Not set up yet: nothing is wrong.
   var UNSET = { no_nzbget: true, no_indexer: true, no_folders: true };
@@ -435,6 +440,9 @@
         : minutes < 1 ? 'As it was a moment ago.' : 'As it was ' + duration(minutes) + ' ago.', true, null, 'care');
     }
     if (code === 'signedout') return out('You’re signed out', 'Sign in to see downloads.', false, { href: '/login', text: 'Sign in' }, 'care');
+    if (code === 'filing') {
+      return out('Downloads can’t be finished', 'They still download, and are added to your library once this is put right.');
+    }
     if (!admin || code === 'unavailable') {
       return out('Downloads aren’t available right now', 'Nothing is lost. They go on once downloads are back.');
     }

@@ -618,33 +618,26 @@ def test_with_only_nothing_new_to_be_found_what_is_on_its_way_carries_on(
 
     assert (admin["stops"], admin["outage"]) == (["indexers_off"], None)
     assert (viewer["stops"], viewer["outage"]) == (["find"], None)
-    # The button in the header marks it, for who can put it right.
+    # The button in the header is told the same, to draw it in the list's own colour.
     chip = titles.glance(conn, KEY, "alex", admin=True)["chip"]
-    assert (chip["needs"], chip["stopped"]) == (1, True)
+    assert (chip["outage"], chip["stops"]) == (None, ["indexers_off"])
     chip = titles.glance(conn, KEY, "sam", admin=False)["chip"]
-    assert (chip["needs"], chip["stopped"]) == (0, False)
-
-
-def test_what_is_only_not_set_up_yet_is_marked_without_saying_something_broke(
-    conn, people, fake, monkeypatch
-):
-    _troubled(fake, monkeypatch, Problem("no_indexer", "setup", "find", "indexer", "None yet."))
-
-    chip = titles.glance(conn, KEY, "alex", admin=True)["chip"]
-
-    assert (chip["needs"], chip["stopped"]) == (1, False)
+    assert (chip["outage"], chip["stops"]) == (None, ["find"])
 
 
 def test_where_nothing_can_be_filed_no_time_to_go_is_told(conn, people, fake, monkeypatch):
-    _download(fake)
+    fake.progress(_download(fake), 1000, bytes_per_second=1)
     _troubled(fake, monkeypatch, NO_INDEXER, NO_FOLDER)
 
     admin = titles.answer(conn, KEY, "alex", admin=True)
     viewer = titles.answer(conn, KEY, "sam", admin=False)
 
-    assert (admin["stops"], admin["outage"]) == (["indexers_off", "folder_missing"], "client")
-    assert (viewer["stops"], viewer["outage"]) == ([], "unavailable")
-    assert [item["minutes"] for item in admin["items"]] == [None]
+    assert (admin["stops"], admin["outage"]) == (["indexers_off", "folder_missing"], "filing")
+    assert (viewer["stops"], viewer["outage"]) == ([], "filing")
+    # NZBGet goes on fetching: the share still shows, only no time until it can be watched.
+    [item] = admin["items"]
+    assert (item["state"], item["minutes"]) == ("downloading", None) and item["percent"] is not None
+    assert titles.glance(conn, KEY, "alex", admin=True)["chip"]["outage"] == "filing"
 
 
 def test_one_build_serves_every_read_until_something_is_done(conn, people, fake, monkeypatch):
@@ -717,6 +710,12 @@ def test_a_search_still_waiting_its_turn_is_not_said_to_be_looking(outcome, told
     (row,) = _gathered(_queued("searching", 1, searches=0, looking=False, outcome=outcome))
 
     assert (row.item["looking"], row.item["group"], row.item["told"]) == (False, "way", told)
+
+
+def test_a_copy_that_was_found_and_failed_is_not_said_to_be_out_nowhere():
+    (row,) = _gathered(_queued("searching", 1, searches=1, looking=False, outcome="grabbed"))
+
+    assert row.item["told"] == "failed"
 
 
 def test_a_search_waiting_its_turn_is_listed_as_not_looking_on_every_page(conn, fake):

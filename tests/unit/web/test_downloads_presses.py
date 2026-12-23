@@ -558,7 +558,10 @@ def test_the_room_of_what_a_press_stops_is_waited_for_at_once(
     removed.save_there(conn, {"ref-1": {"/media/films": (3, 2)}, "ref-2": {"/media/films": (1, 0)}})
     conn.commit()
     runner = SimpleNamespace(
-        problems=list, press=lambda *a, **k: 1, retry_later=lambda *a, **k: None
+        problems=list,
+        press=lambda *a, **k: 1,
+        retry_later=lambda *a, **k: None,
+        waited_for=frozenset,
     )
     parts = RuntimeParts(
         mode="on", connect=lambda: downloads_act.get_db(), runner=runner, grabber=None,  # type: ignore[arg-type]

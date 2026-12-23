@@ -298,6 +298,7 @@ def find(
             history_days=asked.history_days,
             renames=asked.renames,
             news_server_down=bool(news_server.problems(conn)),
+            news_unproven=news_server.unproven(conn),
         ),
         second_client=second is not None,
         libraries=tuple(library.fact for library in libraries),
@@ -495,13 +496,15 @@ def _libraries(
         trouble: problems.LibraryTrouble | None = None
         path: str | None = None
         dest = ours.get(kind)
-        why = ""
+        why, other = "", False
         if own:
             # What an unplugged disk leaves behind may look like any folder.
-            if unplugged := [p for p in own if p in away]:
-                trouble, path = "library_away", unplugged[0]
-                why = presence.why_away(conn, path)
-            elif missing := [p for p in own if gone(p)]:
+            unplugged = [p for p in own if p in away]
+            near = [p for p in own if p not in away]
+            # New files go to the first of them (``actions.add_title``).
+            if own[0] in away:
+                trouble, path = "library_away", own[0]
+            elif missing := [p for p in near if gone(p)]:
                 trouble, path = "folder_missing", missing[0]
             elif answered and names[kind] not in theirs:
                 trouble = "category_missing"
@@ -512,17 +515,21 @@ def _libraries(
                 or (gone(dest) and not _within(dest, [p for p in every if not gone(p)]))
             ):
                 trouble, path = "folder_unseen", theirs[names[kind]]
-            elif shut := [p for p in own if shut_to_us(p)]:
+            elif shut := [p for p in near if shut_to_us(p)]:
                 trouble, path = "not_writable", shut[0]
             elif dest is not None and there(dest) and shut_to_us(dest):
                 trouble, path = "not_writable", dest
-            elif silent := [p for p in (*own, dest) if p is not None and looks[p] is None]:
+            elif silent := [p for p in (*near, dest) if p is not None and looks[p] is None]:
                 # The one that has gone unanswered longest decides.
                 now = time.monotonic()
                 path = min(silent, key=lambda p: _unanswering.get(p, now))
                 long = now - _unanswering.get(path, now) >= SLOW_AFTER_S
                 trouble = "folder_slow" if long else "folder_checking"
-        fact = problems.LibraryFacts(kind, own[0] if own else None, trouble, path, why)
+            elif unplugged:
+                trouble, path, other = "library_away", unplugged[0], True
+            if trouble == "library_away" and path is not None:
+                why = presence.why_away(conn, path)
+        fact = problems.LibraryFacts(kind, own[0] if own else None, trouble, path, why, other)
         typed = bool(client and client[f"category_{kind}"])
         libraries.append(Library(own, names[kind], typed, fact))
     may_not_delete = [

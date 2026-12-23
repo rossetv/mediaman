@@ -463,3 +463,21 @@ def test_a_library_whose_disk_is_away_holds_its_downloads_and_no_others(
         [(("movie",), level)] if tv_there else [(("movie",), level), (("tv",), level)]
     )
     assert away[0].text == presence.AWAY.format(folder=films)
+
+
+@pytest.mark.parametrize("chosen_too", [False, True], ids=["a bare folder", "another's chosen"])
+def test_a_second_folder_of_a_kind_away_leaves_what_is_new_being_filed(
+    conn, secret_key, media, chosen_too
+):
+    main, other = media / "movies", media / "elsewhere"
+    root = store.add_root_folder(conn, "movie", str(main), NOW)
+    config_store.set_library_settings(conn, "1", kind="movie", root_folder_id=root)
+    second = store.add_root_folder(conn, "movie", str(other), NOW)
+    if chosen_too:
+        config_store.set_library_settings(conn, "2", kind="movie", root_folder_id=second)
+    (main / "A Title").mkdir()
+    insert_media_item(conn, id="o", file_path=f"{other}/A Title/file.mkv")
+
+    [away] = [p for p in _find(conn, secret_key).problems if p.code == "library_away"]
+
+    assert (away.level, away.path, away.what) == ("warn", str(other), "other")

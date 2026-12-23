@@ -23,6 +23,8 @@ const { importing, label, left } = realDownloading;
 // The summary's overall of what still downloads, as the server makes it, where a scenario gives none:
 // here an even mean of the listed, a viewer's own alone, with the time of the last to finish.
 function withOverall(state, admin) {
+  // Every answer of the server's has a chip; only a page's own first drawing is without one.
+  if (state && state.chip === undefined) state = { ...state, chip: { next: null, needs: 0 } };
   if (!state || !state.summary || 'downloading' in state.summary) return state;
   const down = (state.items || []).filter((i) => (admin || i.mine === true) && i.state === 'downloading' && !importing(i.state, i.percent));
   const times = down.map((i) => i.minutes_left);
@@ -469,7 +471,27 @@ const scenarios = {
       ready: at({ next: next(), needs: 0 }, { items: ready }),
       off: at({ next: next(), needs: 0 }, { outage: 'client' }),
       lost: at({ next: next(), needs: 0 }, { lost: true }),
-      stopped: at({ next: null, needs: 1, stopped: true }, { outage: 'client' }),
+    };
+  },
+  // The badge's colour is that of the list's triangle, for an admin and for a viewer.
+  badge() {
+    const run = (admin, chip) => {
+      let tell;
+      const p = page(false, { subscribe(fn) { tell = fn; } }, false, null, {}, 'alex', undefined, false, { admin });
+      // With no chip, it is the page's own first drawing: what stops things is not told in it.
+      tell({ summary: { total: 0, active: 0, waiting: 0, ready: 0, percent: 0 }, items: [], outage: chip ? '' : 'Something is out.',
+        chip: chip && { next: null, needs: 0, ...chip } });
+      return p.$('chip').getAttribute('data-mark');
+    };
+    return {
+      noIndexer: run(true, { stops: ['indexers_off'] }),
+      notSetUp: run(true, { stops: ['no_nzbget', 'no_indexer'], outage: 'client' }),
+      clientOut: run(true, { stops: ['nzbget_down'], outage: 'client' }),
+      viewerFind: run(false, { stops: ['find'] }),
+      viewerOut: run(false, { outage: 'unavailable' }),
+      starting: run(true, { outage: 'starting' }),
+      fine: run(true, {}),
+      untold: run(true, null),
     };
   },
   // A press on the chip opens the panel and another shuts it; coming to it reads ahead.

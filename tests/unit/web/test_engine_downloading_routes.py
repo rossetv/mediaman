@@ -649,7 +649,10 @@ def test_checking_nzbget_again_looks_at_its_news_server_afresh(api, working, con
 
     body = _check(api, what="nzbget")
 
-    assert "nzbget_news_server" not in _codes(body)
+    # Nothing is proven yet: not the all-green state until an article has got through.
+    assert _codes(body) == ["nzbget_news_unproven"] and body["state"] != "ready"
+    news_server.got_through(conn, now=NOW)
+    assert _codes(_read(api)) == []
 
 
 def test_many_indexers_cost_one_try_of_the_limit(api, working, conn, secret_key):

@@ -707,7 +707,8 @@ class LiveEngine:
                     else UNNAMED_PACKS
                     if progress.unnamed_packs
                     else "",
-                    looking=progress.looking,
+                    # That a person waits for another copy outlasts a restart in the grab.
+                    looking=progress.looking or unit in another,
                     outcome="another"
                     if unit in another
                     else progress.outcome or ("failed" if failed else ""),

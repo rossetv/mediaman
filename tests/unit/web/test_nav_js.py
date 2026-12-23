@@ -287,8 +287,6 @@ def test_the_chip_s_mark_says_what_wants_a_look_and_its_label_says_it_in_words()
     assert out["long"]["label"] == "Downloads, next one in 1 h 15 min, 1 needs you"
     assert (out["ready"]["mark"], out["ready"]["say"]) == ("ready", "Ready")
     assert out["ready"]["label"] == "Downloads, 1 ready to watch, next one in 12 min"
-    # Where nothing can download, the badge says so in its own colour, out of order or not.
-    assert out["stopped"]["mark"] == "stopped"
     # Out of order or out of reach, nothing is promised.
     for off in ("off", "lost"):
         assert (out[off]["mark"], out[off]["going"], out[off]["say"]) == ("off", False, ""), off
@@ -600,3 +598,16 @@ def test_the_swell_rests_a_few_per_cent_past_its_height_at_any_frame_rate() -> N
 def test_a_downloads_row_whose_pane_was_kept_open_opens_no_panel_on_a_later_close() -> None:
     assert _run("dlFromPaneAsked", kept=True)["open"] is False
     assert _run("dlFromPaneAsked", kept=False)["open"] is True
+
+
+def test_the_header_s_badge_has_the_colour_of_the_list_s_triangle() -> None:
+    assert _run("badge") == {
+        "noIndexer": "stopped",
+        "notSetUp": "unset",
+        "clientOut": "stopped",
+        "viewerFind": "stopped",
+        "viewerOut": "stopped",
+        "starting": "off",
+        "fine": "",
+        "untold": "",
+    }
