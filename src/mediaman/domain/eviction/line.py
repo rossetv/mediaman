@@ -54,6 +54,7 @@ from mediaman.domain.library.scanner.repository.scheduled_actions import (
 from mediaman.domain.library.scanner.repository.settings import read_delete_allowed_roots_setting
 from mediaman.domain.media_actions.swap import UNDER_WAY
 from mediaman.platform.storage.deletion import ASIDE, paths_deletable
+from mediaman.platform.storage.disk_reads import DiskReads
 from mediaman.shared.arr_move import library_still_in_arr
 from mediaman.shared.evicted import not_evicted
 from mediaman.shared.format import normalise_media_type
@@ -122,6 +123,7 @@ class DiskFigures:
     be reclaimable, and ``available_bytes`` is the whole free space; otherwise what free space
     plus reclaimable leaves above the keep-free amount. ``by_kind`` has movie, tv, anime and
     other, the space on the disk no tracked title holds, which is never reclaimable.
+    ``leaving_bytes`` are deleted files the disk has yet to give back: in none of the others.
     """
 
     disk: LibraryDisk
@@ -136,6 +138,7 @@ class DiskFigures:
     would_be: bool
     held_by: str | None
     by_kind: Mapping[str, KindFigures]
+    leaving_bytes: int = 0
 
 
 @dataclass(frozen=True)
@@ -152,6 +155,7 @@ class Storage:
     other_bytes: int
     would_be: bool
     by_kind: Mapping[str, KindFigures]
+    leaving_bytes: int = 0
 
 
 def scan_zone(conn: sqlite3.Connection) -> tzinfo:
@@ -484,6 +488,14 @@ def line_for(
         could_reach,
     )
 
+    def not_back(media_id: str) -> str | None:
+        """Why the title could not be downloaded again, so far as is known."""
+        if media_id in hand_picked:
+            return "hand_picked"
+        if tracked is not None and media_id not in tracked:
+            return "not_tracked"
+        return checks.get(media_id)
+
     def status(t: _Title, place_readable: bool) -> tuple[str, str | None]:
         r = t.row
         show = r["show_rating_key"]
@@ -515,21 +527,20 @@ def line_for(
             # What else holds it says more than its dates.
             if linked.get(r["id"]):
                 return "unreadable", "hardlinked"
-            return "unreadable", "shared_file" if r["id"] in shared else "dates_unread"
+            if r["id"] in shared:
+                return "unreadable", "shared_file"
+            why = not_back(r["id"]) if cfg.evict_only_recoverable else None
+            # A check that failed says less than the dates do.
+            return "unreadable", why if why and why != "error" else "dates_unread"
         if linked.get(r["id"]):
             return "not_reclaimable", "hardlinked"
         if r["id"] in shared:
             return "not_reclaimable", "shared_file"
         if not cfg.evict_only_recoverable:
             return "reclaimable", None
-        if r["id"] in hand_picked:
-            return "not_reclaimable", "hand_picked"
-        if tracked is not None and r["id"] not in tracked:
-            return "not_reclaimable", "not_tracked"
-        if r["id"] not in checks:
-            return "unchecked", None
-        reason = checks[r["id"]]
-        return ("reclaimable", None) if reason is None else ("not_reclaimable", reason)
+        if why := not_back(r["id"]):
+            return "not_reclaimable", why
+        return ("reclaimable", None) if r["id"] in checks else ("unchecked", None)
 
     line = []
     # Seasons come last first, so once one must stay every earlier one stays with it.
@@ -610,7 +621,11 @@ def _figures(
         would_be=would_be,
         held_by=held_by,
         by_kind=by_kind,
+        leaving_bytes=min(leaving, max(disk.total_bytes - disk.free_bytes, 0)),
     )
+
+
+_leaving_reads: DiskReads[tuple[str, dict[str, int]] | None] = DiskReads(16, keeps=False)
 
 
 def _leaving(
@@ -620,10 +635,18 @@ def _leaving(
     # No folder is looked in unless a removal from one was noted lately, as each is before it goes.
     if not any(f"/{ASIDE}/" in one.path and one.is_recent(now) for one in removals(conn)):
         return {}
+
+    def look(folder: str) -> tuple[str, dict[str, int]] | None:
+        on = disk_of_path(folder, list(disks))
+        # A disk that did not answer is not asked again, and has no figures to take anything from.
+        if not on or not on.trusted:
+            return None
+        return on.disk_key, aside.waiting(folder) or {}
+
     files: dict[str, dict[str, int]] = {}
-    for folder in aside.folders(conn):
-        if on := disk_of_path(folder, list(disks)):
-            files.setdefault(on.disk_key, {}).update(aside.waiting(folder) or {})
+    for found in _leaving_reads.read_all(aside.folders(conn), look).values():
+        if found:
+            files.setdefault(found[0], {}).update(found[1])
     return {key: sum(sizes.values()) for key, sizes in files.items()}
 
 
@@ -699,4 +722,5 @@ def available(
         other_bytes=sum(d.other_bytes for d in figures),
         would_be=cfg.mode != "on",
         by_kind=by_kind,
+        leaving_bytes=sum(d.leaving_bytes for d in figures),
     )
