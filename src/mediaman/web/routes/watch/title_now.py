@@ -302,6 +302,7 @@ def _why_unplayable(
         "unset": "It’s here, but Plex isn’t set up yet, so it can’t be played.",
         "away": "The disk this title is on isn’t connected, so it can’t be played.",
         "lost": "Its file can’t be found, so it can’t be played just now.",
+        "unknown": "It’s here, but its disk hasn’t answered yet, so it can’t be played just now.",
     }
     return why, notes.get(why, "")
 

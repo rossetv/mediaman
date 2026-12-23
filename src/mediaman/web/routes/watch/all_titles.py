@@ -567,7 +567,9 @@ def _evicted_cards(
             year = years.get(g["media_key"])
             subtitle = f"{kind} · {year}" if year else kind
         state = _BADGE_OF.get(g["step"])
-        says = view.says("tv" if show else "movie", tmdb_id) if view and state and tmdb_id else None
+        says = None
+        if view and state and tmdb_id:
+            says = view.says("tv" if show else "movie", tmdb_id, listed=held is not None)
         cards.append(
             {
                 "key": f"evicted:{g['media_key']}",

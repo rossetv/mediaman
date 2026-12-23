@@ -519,7 +519,7 @@ class _FilmState:
     def show_seasons(self, *_args):
         return None
 
-    def says(self, *_args):
+    def says(self, *_args, **_kwargs):
         return None
 
 
