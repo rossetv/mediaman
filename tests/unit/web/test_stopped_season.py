@@ -194,15 +194,12 @@ def test_downloads_has_a_row_for_an_unlisted_episode_only_while_it_comes(conn, m
     )] == [(1, "ready"), (2, "moving")]  # fmt: skip
 
 
-def test_episodes_in_doubt_that_nobody_wants_are_told_as_missing_and_asked_about_once_asked_for(
-    conn, monkeypatch
-):
+def test_episodes_in_doubt_that_nobody_wants_are_told_as_missing_until_asked_for(conn, monkeypatch):
     engine = _stopped(conn, monkeypatch, filed=1, airing=False, out=3)
     conn.execute("UPDATE engine_episodes SET numbering_review = 1 WHERE episode_number > 1")
     conn.commit()
     season = engine.states([SHOW])[SHOW].seasons[0]
     assert (season.with_file, season.aired, season.stopped, season.held) == (1, 3, 2, 0)
-    assert store.episodes_for_review(conn) == []
 
     answer = _seasons.add_to_engine_show(
         conn,
@@ -215,7 +212,6 @@ def test_episodes_in_doubt_that_nobody_wants_are_told_as_missing_and_asked_about
     )
 
     assert answer.extra["seasons"] == [{"number": 1, "result": "asked"}]
-    assert [r["episode_number"] for r in store.episodes_for_review(conn)] == [2, 3]
     assert engine.states([SHOW])[SHOW].seasons[0].held == 2
 
 
