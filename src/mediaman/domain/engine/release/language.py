@@ -100,8 +100,11 @@ _DUB_WORDS = frozenset({"dub", "dubbed", "dubbing", "dabing", "lektor"})
 _CODE_BY_TOKEN |= {s + word: code for s, code in _SHORT_CODES.items() for word in _DUB_WORDS}
 # Nationalities that group names, and titles after "the" or "a", hold more often than a dub tag.
 _TITLE_NATIONALITIES = frozenset({"brazilian", "catalan", "georgian", "irish", "persian"})
-# An anime-style name begins with its group in brackets: "[Group] Title".
-_ANIME_STYLE = re.compile(r"\[[^\[\]]+\][ _]*[^ _.\d]")
+# An anime-style name begins with its group in brackets: "[Group] Title". A web address there,
+# or "[x]-[y]-", is what a repost puts before any name.
+_ANIME_STYLE = re.compile(r"(?!\[[^\[\]]*\w\.[a-z]{2})\[[^\[\]]+\][ _]*[^ _.\d-]", re.I)
+# An anime file's checksum, or its episode's number in brackets: no repost adds either.
+_ANIME_MARK = re.compile(r"\[(?:[0-9A-F]{8}|\d{2}(?:v\d)?)\]", re.I)
 # Tags that only ever mean a dubbed voice track, so they say what is heard wherever they stand.
 _VOICE_TAGS = frozenset({"truefrench", "vf", "vff", "vfq", "vfi", "vf2"})
 # What may follow the release group at the end of a name.
@@ -333,7 +336,17 @@ def _bare_dub(
     return False
 
 
-def parse_languages(name: str, title_end: int = 0, *, bare_dub: bool = True) -> list[str]:
+def _reads_as_anime(name: str, anime: bool | None) -> bool:
+    """Whether a lone tag of *name* is read as an anime's. *anime* is what the show is known to
+    be, or None, and then only the name's own marks can tell."""
+    if not _ANIME_STYLE.match(name) or anime is False:
+        return False
+    return bool(anime or _ANIME_MARK.search(name) or _LOOSE_MARKER.search(name))
+
+
+def parse_languages(
+    name: str, title_end: int = 0, *, bare_dub: bool = True, anime: bool | None = None
+) -> list[str]:
     """The audio languages a release name tags, in the order named, without repeats.
 
     ``["unknown"]`` when it tags none. A multi-audio or dual-audio tag adds ``"multi"``.
@@ -430,9 +443,17 @@ def parse_languages(name: str, title_end: int = 0, *, bare_dub: bool = True) -> 
         found.append("en")
     if bare_dub and not found and _bare_dub(tokens, after_hyphen, any_title, bracketed):
         found = ["en"]
-    # "[Group] Show [ENG]" most often says what its subtitles are in.
+    # "[Group] Show [ENG]" most often says what its subtitles are in. A language written the
+    # dotted way outside brackets is the sound's all the same.
+    dotted = any(
+        tags[j]
+        and not bracketed[j]
+        and "." in (text[matches[i].start() - 1 : matches[i].start()], text[matches[i].end() :][:1])
+        for j, i in enumerate(keep)
+    )
     if (
-        _ANIME_STYLE.match(name)
+        _reads_as_anime(name, anime)
+        and not dotted
         and "ja" not in tags
         and not {MULTI, UNKNOWN}.intersection(found)
         and not any(

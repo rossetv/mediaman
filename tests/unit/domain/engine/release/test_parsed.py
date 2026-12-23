@@ -207,3 +207,38 @@ def test_a_password_said_behind_the_release_group_is_seen(name, kind, tail):
 )
 def test_an_episode_titled_about_passwords_needs_none(name):
     assert parse_release(name, "tv").unfit is None
+
+
+@pytest.mark.parametrize(
+    "prefix", ["[ Site.example ] ", "[Site.sh] ", "[GRP] ", "[PRiVATE]-[WtF]-"]
+)
+@pytest.mark.parametrize(("word", "code"), [("FRENCH", "fr"), ("GERMAN", "de"), ("iTALiAN", "it")])
+@pytest.mark.parametrize(
+    ("name", "kind", "series_type"),
+    [
+        ("Copper.Vale.2019.{}.1080p.BluRay.x264", "movie", "standard"),
+        ("Copper Vale (2019) [1080p] [{}]", "movie", "standard"),
+        ("Paper.Kettle.S01E04.{}.720p.WEB.H264", "tv", "standard"),
+        ("Paper Kettle S01E04 [720p] [{}]", "tv", "standard"),
+    ],
+)
+def test_a_prefix_in_brackets_does_not_hide_the_dub(prefix, word, code, name, kind, series_type):
+    parsed = parse_release(prefix + name.format(word), kind, series_type)
+    assert parsed.languages == [code]
+
+
+@pytest.mark.parametrize(
+    ("name", "kind", "series_type", "expected"),
+    [
+        ("[Grp] Moon Tide - 05 [ENG] [1080p]", "tv", "anime", ["unknown"]),
+        ("[Grp] Moon Tide - 05 [1080p][CHS]", "tv", "anime", ["unknown"]),
+        ("[Grp] Moon Tide - 05 [1080p][JPN+ENG][Multi-Subs]", "tv", "anime", ["ja", "en"]),
+        # A file's name is read again with no series type at hand.
+        ("[Grp] Moon Tide - 05 [ENG] [1080p]", "tv", "", ["unknown"]),
+        ("[Grp] Moon Tide (1080p) [CHS] [9C41D0AA]", "movie", "standard", ["unknown"]),
+        # A language word of a dotted name is one.
+        ("[Grp] Moon Tide - 05 [1080p].GERMAN", "tv", "anime", ["de"]),
+    ],
+)
+def test_the_lone_tag_of_an_anime_name_says_nothing_of_the_sound(name, kind, series_type, expected):
+    assert parse_release(name, kind, series_type).languages == expected

@@ -203,14 +203,15 @@ def unfit_after(release: ParsedRelease, title: str) -> str | None:
     return _unfit(tail, release.name[end:], release.series)
 
 
-def parse_release(name: str, kind: Kind, series_type: str = "standard") -> ParsedRelease:
+def parse_release(name: str, kind: Kind, series_type: str = "") -> ParsedRelease:
+    """*series_type* is the show's, empty where that is not known."""
     # Over the cap the parsers refuse the name; decoding it first would only cost time.
     if len(name) <= MAX_NAME_LENGTH:
         name = unescape_entities(name)
     if kind == "anime":  # type: ignore[comparison-overlap]
         kind, series_type = "tv", "anime"
     quality = parse_quality(name, kind)
-    series = parse_series(name, series_type) if kind == "tv" else None
+    series = parse_series(name, series_type or "standard") if kind == "tv" else None
     movie = None if kind == "tv" else parse_movie(name)
     parsed = series or movie
     title = parsed.title if parsed and not parsed.unparsed else ""
@@ -223,8 +224,11 @@ def parse_release(name: str, kind: Kind, series_type: str = "standard") -> Parse
     else:
         # With no title found there is no telling a tag from a word of it.
         unfit = _unfit(tail, name[title_end:], series) if title_end else None
-    languages = parse_languages(name, title_end)
-    bare_dub = languages == ["en"] and parse_languages(name, title_end, bare_dub=False) != ["en"]
+    anime = series_type == "anime" if kind == "tv" and series_type else None
+    languages = parse_languages(name, title_end, anime=anime)
+    bare_dub = languages == ["en"] and parse_languages(
+        name, title_end, bare_dub=False, anime=anime
+    ) != ["en"]
     common = {
         "name": name,
         "kind": kind,
