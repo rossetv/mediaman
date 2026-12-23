@@ -346,6 +346,6 @@ def test_every_page_uses_default_container():
     # The Watch page lays itself out on its own .watch-page rail; it must not
     # reach for the legacy container modifiers either.
     watch = _tpl("watch.html")
-    assert 'class="watch-page"' in watch, "watch.html: missing .watch-page rail"
+    assert re.search(r'class="watch-page[ "{]', watch), "watch.html: missing .watch-page rail"
     for legacy in ("container--narrow", "container--wide"):
         assert legacy not in watch, f"watch.html: legacy {legacy} re-introduced"
