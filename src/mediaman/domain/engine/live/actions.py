@@ -773,22 +773,22 @@ def rekey_at_switch_on(
         done = rekey.rekey(conn, now=now.isoformat())
     except rekey.RekeyRefused as exc:
         logger.error(
-            "the rows kept by Sonarr and Radarr ids were not moved to the engine (%s);"
+            "the rows kept by another app's ids were not moved to the engine (%s);"
             " the next start tries again",
             exc,
         )
         return
     except Exception:
         # The engine runs on without it; the next start tries again.
-        logger.exception("moving the rows kept by Sonarr and Radarr ids to the engine failed")
+        logger.exception("moving the rows kept by another app's ids to the engine failed")
         return
-    if not done.already_done:
+    if not done.already_done and (any(done.rows.values()) or done.evicted or done.unmatched):
         logger.warning(
-            "moved the rows kept by Sonarr and Radarr ids to the engine: %s; %d titles"
-            " evicted for deletions the arrs were never told of; %d ids not found. To roll"
-            " back to the arrs, set MEDIAMAN_ENGINE to off, restart and run"
+            "moved the rows kept by another app's ids to the engine: %s; %d titles"
+            " evicted for deletions that app was never told of; %d ids not found. To go"
+            " back, set MEDIAMAN_ENGINE to off, restart and run"
             " mediaman-migrate-arr --undo-rekey --apply",
-            ", ".join(f"{n} {table}" for table, n in done.rows.items()) or "no rows",
+            ", ".join(f"{n} {table}" for table, n in done.rows.items()),
             done.evicted,
             len(done.unmatched),
         )
