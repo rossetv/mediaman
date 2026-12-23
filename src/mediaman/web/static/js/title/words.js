@@ -120,8 +120,12 @@
     return copy;
   }
 
-  /* Whether all of season *s* is here: what comes of it only takes the place of a file. */
-  function isWhole(s) { return s.status === 'held' && !!s.have && !!s.part && s.part.state !== 'coming'; }
+  /* Whether all of season *s* is here, and what comes of it only takes the place of a file: an
+   * episode may come before it is out, of a season that is all here so far. */
+  function isWhole(s) {
+    if (s.status !== 'held' || !s.have || !s.part) return false;
+    return s.part.state === 'waiting_for_space' || waitsForRoom(s.part) || ((s.part.replacing || []).length > 0 && !(s.coming || []).length);
+  }
 
   /* A search looks once it runs, or from a person's press: one that waits its turn, or for the
    * daily limit to start again, does not. */
