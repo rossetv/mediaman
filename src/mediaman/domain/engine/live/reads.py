@@ -11,7 +11,7 @@ import json
 import posixpath
 import sqlite3
 from collections import defaultdict
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 
@@ -128,7 +128,7 @@ def _folder(root: str | None, relative: str | None) -> str:
 
 _TITLE_SQL = (
     "SELECT t.id, t.tmdb_id, t.title, t.year, t.profile_id, t.profile_overrides, "
-    "t.plex_library_id, r.path AS root, t.path AS rel{extra} FROM {table} t "
+    "t.plex_library_id, t.root_folder_id, r.path AS root, t.path AS rel{extra} FROM {table} t "
     "LEFT JOIN engine_root_folders r ON r.id = t.root_folder_id"
 )
 
@@ -166,39 +166,101 @@ def title_for(
 ) -> Title | None:
     """The tracked title whose folder holds *path* (of several, the one with an id given, else
     the deepest), else the one with the id."""
-    if path is not None:
-        held = _by_path(conn, kind, posixpath.normpath(path))
+    held = [] if path is None else _by_path(conn, kind, posixpath.normpath(path))
+
+    def first_with(column: str, value: int) -> sqlite3.Row | None:
+        rows = _rows(conn, kind, f"t.{column} = ?", (value,))
+        return rows[0] if rows else None
+
+    row = _pick(kind, held, tmdb_id, tvdb_id, first_with)
+    return None if row is None else _title(kind, row)
+
+
+def titles_for(
+    conn: sqlite3.Connection, asks: Sequence[tuple[Kind, int | None, int | None, str | None]]
+) -> tuple[Title | None, ...]:
+    """``title_for`` of each (kind, tmdb_id, tvdb_id, path) of *asks*, in their order, reading
+    each table once."""
+    roots = _roots(conn)
+    indexes = {kind: _index(conn, kind) for kind in {ask[0] for ask in asks}}
+    found: list[Title | None] = []
+    for kind, tmdb_id, tvdb_id, path in asks:
+        by_folder, by_id = indexes[kind]
+        held: list[sqlite3.Row] = []
+        if path is not None:
+            for root_id, relatives in _under(roots, posixpath.normpath(path)):
+                for relative in relatives:
+                    held += by_folder.get((root_id, relative), ())
+        first_with = lambda column, value, ids=by_id: ids.get((column, value))  # noqa: E731
+        row = _pick(kind, _deepest_first(held), tmdb_id, tvdb_id, first_with)
+        found.append(None if row is None else _title(kind, row))
+    return tuple(found)
+
+
+def _index(
+    conn: sqlite3.Connection, kind: Kind
+) -> tuple[dict[tuple[int, str], list[sqlite3.Row]], dict[tuple[str, int], sqlite3.Row]]:
+    """Every title of *kind*, by its folder and the first by each id."""
+    by_folder: dict[tuple[int, str], list[sqlite3.Row]] = defaultdict(list)
+    by_id: dict[tuple[str, int], sqlite3.Row] = {}
+    # In id order, as the indexes ``title_for`` searches give them.
+    for row in _rows(conn, kind, "1 ORDER BY t.id", ()):
+        if row["root"] is not None and row["rel"] is not None:
+            by_folder[row["root_folder_id"], row["rel"]].append(row)
+        for column in ("tmdb_id", "tvdb_id") if kind == "tv" else ("tmdb_id",):
+            by_id.setdefault((column, row[column]), row)
+    return by_folder, by_id
+
+
+def _pick(
+    kind: Kind,
+    held: Sequence[sqlite3.Row],
+    tmdb_id: int | None,
+    tvdb_id: int | None,
+    first_with: Callable[[str, int], sqlite3.Row | None],
+) -> sqlite3.Row | None:
+    """Which title a library item is: of those *held* by its folder, deepest first, the first
+    with an id given, else the deepest; with none, the one with the TMDB id, else the show
+    with the TVDB id."""
+    if held:
         named = [
             row
             for row in held
             if row["tmdb_id"] == tmdb_id
             or (kind == "tv" and tvdb_id is not None and row["tvdb_id"] == tvdb_id)
         ]
-        if held:
-            return _title(kind, (named or held)[0])
-    for column, value in (("tmdb_id", tmdb_id), ("tvdb_id", tvdb_id)):
-        if value is None or (column == "tvdb_id" and kind != "tv"):
-            continue
-        rows = _rows(conn, kind, f"t.{column} = ?", (value,))
-        if rows:
-            return _title(kind, rows[0])
-    return None
+        return (named or held)[0]
+    if tmdb_id is not None and (row := first_with("tmdb_id", tmdb_id)) is not None:
+        return row
+    return first_with("tvdb_id", tvdb_id) if kind == "tv" and tvdb_id is not None else None
+
+
+def _roots(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    return conn.execute("SELECT id, path FROM engine_root_folders").fetchall()
+
+
+def _under(roots: Sequence[sqlite3.Row], path: str) -> Iterator[tuple[int, list[str]]]:
+    """Each root folder *path* lies in, with the folders from it down to *path*."""
+    for root in roots:
+        prefix = root["path"].rstrip("/") + "/"
+        if path.startswith(prefix):
+            parts = path[len(prefix) :].split("/")
+            yield root["id"], ["/".join(parts[:n]) for n in range(1, len(parts) + 1)]
+
+
+def _deepest_first(held: list[sqlite3.Row]) -> list[sqlite3.Row]:
+    return sorted(held, key=lambda row: len(row["rel"]), reverse=True)
 
 
 def _by_path(conn: sqlite3.Connection, kind: Kind, path: str) -> list[sqlite3.Row]:
     """The titles whose folder holds *path*, deepest first."""
     held: list[sqlite3.Row] = []
-    for root in conn.execute("SELECT id, path FROM engine_root_folders").fetchall():
-        prefix = root["path"].rstrip("/") + "/"
-        if not path.startswith(prefix):
-            continue
-        parts = path[len(prefix) :].split("/")
-        relatives = ["/".join(parts[:n]) for n in range(1, len(parts) + 1)]
+    for root_id, relatives in _under(_roots(conn), path):
         marks = ", ".join("?" for _ in relatives)
         held += _rows(
-            conn, kind, f"t.root_folder_id = ? AND t.path IN ({marks})", (root["id"], *relatives)
+            conn, kind, f"t.root_folder_id = ? AND t.path IN ({marks})", (root_id, *relatives)
         )
-    return sorted(held, key=lambda row: len(row["rel"]), reverse=True)
+    return _deepest_first(held)
 
 
 # --- States ------------------------------------------------------------------

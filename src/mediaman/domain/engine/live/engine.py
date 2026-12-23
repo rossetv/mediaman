@@ -244,6 +244,11 @@ class LiveEngine:
     ) -> api.Title | None:
         return reads.title_for(self._conn(), kind, tmdb_id=tmdb_id, tvdb_id=tvdb_id, path=path)
 
+    def titles_for(
+        self, asks: Sequence[tuple[api.Kind, int | None, int | None, str | None]]
+    ) -> tuple[api.Title | None, ...]:
+        return reads.titles_for(self._conn(), asks)
+
     def episodes(self, key: TitleKey, season: int | None = None) -> tuple[api.EpisodeState, ...]:
         return reads.episodes(self._conn(), key, self._clock(), season)
 
