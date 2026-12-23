@@ -39,7 +39,8 @@ Seams, all in this process and none in the app:
   (``_install_search_answer``).
 - control: ``GET /_watch/state/<name>``, ``/_watch/step`` and
   ``/_watch/download?title=&stage=&percent=`` switch state, take a timed step, and move a
-  download along; each answers what it did as JSON.
+  download along; each answers what it did as JSON. ``/_watch/stop_link?site=&email=&what=`` answers
+  with the link a mail to that address ends with.
 """
 
 from __future__ import annotations
@@ -57,7 +58,7 @@ import zlib
 from collections.abc import Callable
 from functools import cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import parse_qs, urlsplit
 
 import requests
@@ -727,6 +728,7 @@ def _routes(app: FastAPI, db_path: str, secret_key: str) -> None:
     from fastapi import HTTPException
     from fastapi.responses import JSONResponse
 
+    from mediaman.domain.mail.links import stop_url
     from mediaman.platform.db import open_thread_connection
     from mediaman.web.routes import downloads_strip
 
@@ -792,6 +794,11 @@ def _routes(app: FastAPI, db_path: str, secret_key: str) -> None:
     app.add_api_route("/_watch/state/{name}", state, methods=["GET"])
     app.add_api_route("/_watch/step", step, methods=["GET"])
 
+    def stop_link(site: str, email: str, what: str) -> JSONResponse:
+        return JSONResponse(stop_url(email, cast(Any, what), site, secret_key))
+
+    app.add_api_route("/_watch/stop_link", stop_link, methods=["GET"])
+
     def play(title: str = "", user: str = "bob") -> JSONResponse:
         def go(conn: sqlite3.Connection) -> dict[str, Any]:
             states.play(world, title, user)
@@ -827,6 +834,7 @@ def _forget(app: FastAPI) -> None:
     """Drop what the app holds of the state before, so the next page reads it as it now is."""
     from mediaman.domain.downloads import coming_up, strip, titles
     from mediaman.domain.library.activity.sampler import SAMPLER
+    from mediaman.web.routes import newsletter
     from mediaman.web.routes.download.status import _reset_status_cache_for_tests
     from mediaman.web.routes.search.download import _reset_download_dedup_for_tests
 
@@ -835,6 +843,8 @@ def _forget(app: FastAPI) -> None:
     strip.shared.clear()
     titles.forget_built()
     coming_up.forget()
+    # Every test presses from one address, and each state is a new start.
+    newsletter._UNSUB_LIMITER.reset()
     # Its last reading of Plex's sessions is kept for a while; the state's is read afresh.
     SAMPLER._last = None
     app.state.downloads_built = None

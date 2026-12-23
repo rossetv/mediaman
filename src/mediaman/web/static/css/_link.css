@@ -1,0 +1,65 @@
+/* LINK PAGES — what a mail's link opens with one thing to do: stop a mail, confirm an address, an
+   old Keep link. The bar is _share.css's and the pill _download_page.css's. */
+
+.link-page {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 56px;
+  min-height: 100vh;
+  min-height: 100svh;
+  padding: 88px var(--pad);
+  overflow: hidden;
+  /* Over a poster's own light, words need more than the app's greys. */
+  --t2: rgb(255 255 255 / .84);
+}
+.link-page__bg { position: absolute; z-index: -1; inset: 0; overflow: hidden; }
+.link-page__bg img { width: 100%; height: 100%; object-fit: cover; filter: blur(50px) brightness(.42) saturate(1.35); transform: scale(1.25); }
+.link-page__bg::after { content: ""; position: absolute; inset: 0; background: linear-gradient(0deg, color-mix(in srgb, var(--scrim) 82%, transparent), color-mix(in srgb, var(--scrim) 28%, transparent) 60%, color-mix(in srgb, var(--scrim) 50%, transparent)); }
+.link-page__poster { flex: none; width: 260px; height: auto; aspect-ratio: 2 / 3; border-radius: var(--r-lg); object-fit: cover; box-shadow: var(--shadow-card), 0 0 0 1px var(--hair-strong); }
+.link-page__bg:has(> img[data-broken]), .link-page__poster[data-broken] { display: none; }
+
+.link-page__body { flex: 0 1 460px; min-width: 0; text-align: center; }
+.link-page__title { font-size: 44px; font-weight: 700; line-height: 1.08; letter-spacing: -.03em; overflow-wrap: anywhere; text-wrap: balance; }
+.link-page__text { min-height: 48px; margin: 14px 0 26px; font-size: 16px; line-height: 1.5; color: var(--t2); overflow-wrap: anywhere; text-wrap: balance; }
+.link-page__text b { color: var(--t1); font-weight: 600; }
+.link-page__act { max-width: 340px; margin: 0 auto; }
+.link-page__act .share-pill:focus:not(:focus-visible) { outline: none; }
+/* Its room is kept, so that a press which comes or goes moves nothing. */
+.link-page__under { display: grid; place-items: center; min-height: 44px; margin-top: 12px; }
+.link-page__quiet { min-height: 44px; padding: 0 14px; border: 0; border-radius: var(--r-pill); background: none; font: inherit; font-size: 15px; color: var(--accent-text); cursor: pointer; }
+.link-page__quiet[aria-disabled="true"] { color: var(--t2); cursor: progress; }
+@media (hover: hover) { .link-page__quiet:hover { text-decoration: underline; } }
+
+/* What a press changed comes in (link-page.js), and the tick draws itself. */
+.link-page.is-new [data-part] { animation: link-in var(--dur) var(--ease-out) backwards; }
+.link-page .share-pill .ico { width: 20px; height: 20px; }
+.link-page.is-new .share-pill .ico { stroke-dasharray: 16; animation: link-tick var(--dur-slow) var(--ease-out) backwards; }
+@keyframes link-in { from { opacity: 0; } }
+@keyframes link-tick { from { stroke-dashoffset: 16; } }
+
+.share-bar:has(~ main [data-opens]) .btn { visibility: hidden; }
+
+@media (min-width: 700px) {
+  .has-poster .link-page__body { flex-basis: 400px; text-align: left; }
+  .has-poster .link-page__act { margin: 0; }
+  .has-poster .link-page__under { place-items: start; }
+}
+@media (max-width: 699.98px) {
+  .link-page { flex-direction: column; gap: 24px; }
+  .link-page__poster { width: min(48vw, 216px); }
+  .link-page__body { flex: none; width: 100%; }
+  .link-page__title { font-size: 32px; }
+  .link-page__act { max-width: 380px; }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  .link-page { padding-block: 72px 12px; gap: 32px; }
+  .link-page__poster { width: 140px; }
+  .link-page__title { font-size: 28px; }
+  .link-page__text { min-height: 0; margin: 8px 0 14px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .link-page.is-new [data-part], .link-page.is-new .share-pill .ico { animation: none; }
+}

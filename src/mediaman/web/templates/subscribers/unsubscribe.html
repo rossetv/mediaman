@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% import "_share.html" as share %}
+{% import "_link.html" as link %}
+
+{% set asked = what == "asked" %}
+{% set mails = "mails about what you ask for" if asked else "the weekly mail" %}
+{% set mails_are = "Mails about what you ask for are" if asked else "The weekly mail is" %}
+{% set they_do_not = "They don’t" if asked else "It doesn’t" %}
+{% set back_on = state == "failed" and do == "on" %}
+{% set fields = {"token": token, "do": "stop"} %}
+{% set heading %}
+{%- if state == "ask" or (state == "failed" and not back_on) %}Stop {{ mails }}?
+{%- elif state == "done" %}{{ mails_are }} off
+{%- elif state == "on" %}{{ mails_are }} on
+{%- elif state == "already" %}{{ mails_are }} already off
+{%- elif back_on %}Turn {{ mails }} back on?
+{%- elif state == "many" %}Too many tries
+{%- else %}This link is too old{% endif -%}
+{% endset %}
+
+{% block title %}{{ heading }} · mediaman{% endblock %}
+
+{% block head %}{{ link.head(static_v) }}{% endblock %}
+
+{% block nav %}{{ share.bar() }}{% endblock %}
+
+{% block content %}
+{% set on_fields = {"token": token, "do": "on", "back": back} %}
+{% set under %}{% if back and state in ("done", "already") %}{{ link.quiet("Turn it back on", "Turning it back on…", "/unsubscribe", on_fields) }}{% endif %}{% endset %}
+{% if state == "ask" %}
+{% set text %}<b>{{ email }}</b> won’t get {{ "them" if asked else "it" }} any more.{% if not asked %} Mails about what you ask for still come.{% endif %}{% endset %}
+{% call link.page(heading, text) %}{{ link.press("Stop", "Stopping…", "/unsubscribe", fields) }}{% endcall %}
+{% elif state == "done" %}
+{% set text %}{{ they_do_not }} go to <b>{{ email }}</b> any more.{% endset %}
+{% call link.page(heading, text, under=under) %}{{ link.done("Stopped") }}{% endcall %}
+{% elif state == "on" %}
+{% set text %}{{ "They go" if asked else "It goes" }} to <b>{{ email }}</b>, as before.{% endset %}
+{% call link.page(heading, text) %}{{ link.done("Turned back on") }}{% endcall %}
+{% elif state == "already" %}
+{% set text %}{{ they_do_not }} go to <b>{{ email }}</b>.{% endset %}
+{% call link.page(heading, text, under=under) %}{{ link.open() }}{% endcall %}
+{% elif state == "failed" %}
+{% call link.page(heading, "That didn’t go through. Nothing has changed.") %}
+{{ link.press("Try again", "Turning it back on…" if back_on else "Stopping…", "/unsubscribe", on_fields if back_on else fields) }}
+{% endcall %}
+{% elif state == "many" %}
+{{ link.many(request.method == "GET") }}
+{% else %}
+{% call link.page(heading, "You can still turn the mail off in mediaman, under Notifications.") %}
+{{ link.open("Open notifications", "/login?next=%2F%3Fyou%3Dprofile%2Fnotifications") }}
+{% endcall %}
+{% endif %}
+{% endblock %}

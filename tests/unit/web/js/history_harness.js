@@ -23,7 +23,7 @@ class FixedDate extends RealDate {
 
 const at = (t) => ({ key: 'when', label: 'When', value: t.replace('T', ' ').replace('Z', ' UTC'), at: t, empty: false });
 const whose = (i) => {
-  const kind = !i.actor || /login.failed|opted_out/.test(i.action) ? 'system' : i.avatar ? 'account' : 'former';
+  const kind = !i.actor || /login.failed|opted_/.test(i.action) ? 'system' : i.avatar ? 'account' : 'former';
   return { kind, name: kind === 'system' ? 'mediaman' : i.actor, value: kind === 'former' ? '~former:' + i.actor : kind === 'system' ? '~mediaman' : i.actor };
 };
 const item = (id, more) => { const i = raw(id, more); return { who: whose(i), ...i }; };
@@ -315,7 +315,7 @@ const scenarios = {
     return [
       item(1), item(1, { action: 'deleted', actor: null, avatar: null }), item(1, { actor: 'old', avatar: null }),
       item(1, { actor: 'old@x.org', avatar: null }), sec('login.failed', 'hunter2', null), sec('login.failed', 'bob', null),
-      sec('subscriber.opted_out', 'a@x.org', null), sec('odd.event', 'ana', '/a/1'), sec('user.created', 'ana', '/a/1', { summary: 'eve (viewer)' }),
+      sec('subscriber.opted_out', 'a@x.org', null), sec('subscriber.opted_in', 'a@x.org', null), sec('odd.event', 'ana', '/a/1'), sec('user.created', 'ana', '/a/1', { summary: 'eve (viewer)' }),
       sec('user.created', 'ana', '/a/1', { summary: 'root (admin)' }), sec('reauth.granted', 'ana', '/a/1'), sec('scan.cleared', 'ana', '/a/1'),
       sec('user.password_reset', 'ana', '/a/1', { summary: 'eve' }),
       item(1, { action: 'unmonitor_skipped', actor: null, avatar: null }),
