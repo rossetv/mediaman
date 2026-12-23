@@ -23,6 +23,7 @@ function words() {
     plexRefuses: answer(made(), nzbget([]), { libraries: { error: 'plex_refused' } }),
     plexAsked: answer(made(), nzbget([]), { libraries: null }),
     nzbgetAway: answer(made(), nzbget([down('nzbget_down', 'nzbget')])),
+    indexerDown: answer(made(), nzbget([{ ...down('indexer_down', 'indexer'), id: 1, name: 'Example Indexer', until: '2026-01-01T17:52:00' }])),
     nzbgetOff: answer(made(), { ...nzbget([down('nzbget_off', 'nzbget')]), nzbget: { id: 1, enabled: false } }),
     nzbgetPaused: answer(made(), nzbget([down('nzbget_paused', 'nzbget')])),
     diskAway: answer(made(), nzbget([{ code: 'folder_missing', level: 'stop', about: 'folder', what: 'away', kinds: ['movie'], text: 'x' }])),
@@ -90,7 +91,7 @@ async function open(over = {}, d = nzbget([]), answers = {}, sent = null) {
   const shown = () => Array.from(root.querySelectorAll('[data-card]')).filter((c) => !c.hidden).map((c) => c.getAttribute('data-card'));
   return {
     server, doc, root, bodies, heard, drawnAtOnce, toasts, q, card, shown, settle, MM,
-    calls: page.calls,
+    calls: page.calls, tick: page.tick, timers: () => page.timers.filter((x) => x.ms === 60000),
     row: (name) => q('[aria-controls="fs-row-' + name + '"]'),
     openRows: () => Array.from(root.querySelectorAll('.fs-item.is-open .fs-item__hd')).map((b) => b.getAttribute('aria-controls').slice(7)),
     press: async (node) => { click(doc, node); await settle(); },
@@ -283,6 +284,24 @@ async function downloadingUnread() {
   return { ...said(t), marked: t.q('.conn-dot').classList.contains('lost') };
 }
 
+/* A fault that ends while the page stays open, and one it is not looked at meanwhile. */
+async function stayedOpen() {
+  const d = nzbget([down('nzbget_down', 'nzbget')]);
+  const t = await open({}, d, {}, { known: nzbget([]) });
+  const reads = () => t.calls.filter((c) => c[1] === '/api/setup/state').length;
+  const out = { bad: said(t).answer, armed: t.timers().length };
+  t.doc.hidden = true;
+  await t.tick();
+  out.unseen = reads();
+  t.doc.hidden = false;
+  t.doc.listeners.visibilitychange.forEach((fn) => fn({}));
+  await t.settle();
+  const before = reads();
+  d.problems = [];
+  await t.tick();
+  return { ...out, more: reads() - before, then: said(t).answer, left: t.timers().length };
+}
+
 const markOf = (t, name) => [t.row(name).querySelector('.fs-item__s').textContent,
   ['ok', 'now', 'bad', 'wait'].filter((s) => t.row(name).querySelector('.fs-mark.is-' + s)).join('')];
 
@@ -302,7 +321,7 @@ async function keptAnswers() {
   return { old: two(old), none: two(none), reads, refused: [markOf(refused, 'plex'), refused.heard], heals: [failing, markOf(heals, 'tmdb')] };
 }
 
-const scenarios = { keptAnswers, knownFaultUnread, knownFaultBesideFolders, recovered, stillDown, sentWithThePage, healthy, knownFault, learned, pressedUnanswered, stateUnread, downloadingUnread, words: async () => words(), cards, putOff, done, webAddress, unfinished, addressed, back };
+const scenarios = { stayedOpen, keptAnswers, knownFaultUnread, knownFaultBesideFolders, recovered, stillDown, sentWithThePage, healthy, knownFault, learned, pressedUnanswered, stateUnread, downloadingUnread, words: async () => words(), cards, putOff, done, webAddress, unfinished, addressed, back };
 (async () => {
   const out = {};
   /* One that breaks says so under its own name and leaves the others to run. */

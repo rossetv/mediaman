@@ -141,7 +141,7 @@
     var warned = downloading.state !== 'trial' && problems(downloading, about, ['warn']).filter(function (x) {
       return x.code !== 'may_not_delete'; // has a row of its own
     })[0];
-    if (warned) p.warns = MM.settings.downloadingWords.problem(warned, downloading).title;
+    if (warned) p.warns = named(warned, downloading);
     if (warned || waits) p.mark = warned ? 'bad' : 'wait';
     return p;
   }
@@ -184,6 +184,12 @@
     return connected('Downloads', waits ? waits.text : 'Through NZBGet', downloading, about, waits);
   }
 
+  /* A problem as Downloading names it, and when an indexer that is not answering is tried again. */
+  function named(p, downloading) {
+    var words = MM.settings.downloadingWords;
+    return words.problem(p, downloading).title + (p.code === 'indexer_down' && p.until ? '. Next try at ' + words.clock(p.until) : '');
+  }
+
   function indexer(s, downloading) {
     if (!downloading) {
       var there = unread(s, 'indexer');
@@ -192,8 +198,7 @@
     var list = downloading.indexers || [];
     if (!list.length) return part('Somewhere to search', 'An indexer finds the files', '', false);
     var stop = problems(downloading, ['indexer'], ['setup', 'stop'])[0];
-    /* Named as Downloading names it: the sentence of a problem only says it is tried again. */
-    if (stop) return part('Somewhere to search', MM.settings.downloadingWords.problem(stop, downloading).title, 'bad', false);
+    if (stop) return part('Somewhere to search', named(stop, downloading), 'bad', false);
     var waits = problems(downloading, ['indexer'], ['wait'])[0];
     var names = list.length > 2 ? many(list.length, 'indexer', 'indexers') : list.map(function (x) { return x.name; }).join(' and ');
     return connected('Somewhere to search', waits ? waits.text : names, downloading, ['indexer'], waits);

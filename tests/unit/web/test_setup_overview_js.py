@@ -27,6 +27,10 @@ def test_the_line_over_overview_says_the_first_thing_that_is_wrong_or_that_all_i
     assert said["plexRefuses"] == ["warn", "Plex refused the token, so nothing plays"]
     assert said["plexAsked"] == ["checking", "Checking Plex…"]
     assert said["nzbgetAway"] == ["warn", "Downloads wait: NZBGet isn’t answering"]
+    assert said["indexerDown"] == [
+        "warn",
+        "Nothing can be found: Example Indexer isn’t answering. Next try at 17:52",
+    ]
     assert said["nzbgetOff"] == ["warn", "Downloads wait: NZBGet is switched off here"]
     assert said["nzbgetPaused"] == ["warn", "Downloads wait: NZBGet is paused"]
     assert said["trial"] == ["ok", "On trial: mediaman searches but downloads nothing."]
@@ -236,3 +240,13 @@ def test_a_fault_goes_from_its_row_as_soon_as_a_test_passes():
 
     assert failing == ["Slow.", "bad"]
     assert healed == ["From TMDB", "ok"]
+
+
+def test_a_fault_goes_by_itself_while_the_page_stays_open_and_nothing_is_read_unseen():
+    seen = _out()["stayedOpen"]
+
+    assert (seen["bad"], seen["armed"]) == ("Downloads wait: NZBGet isn’t answering", 1)
+    assert seen["unseen"] == 1
+    assert (seen["more"], seen["then"]) == (1, "Ready. Ask for anything.")
+    # With all well there is nothing to read again for.
+    assert seen["left"] == 0

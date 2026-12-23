@@ -22,6 +22,7 @@
   var TILES = { delete: 'delete' };
   var ACT = { plex: 'Connect', tmdb: 'Connect', library: 'Open', nzbget: 'Connect', indexer: 'Add', email: 'Set up', address: 'Set up', delete: 'Show how' };
   var NO_ANSWER = 'mediaman didn’t answer. Try again.';
+  var MINUTE_MS = 60000;
   var UNCHECKED = 'Couldn’t check just now.';
 
   function answer(parts, s) {
@@ -232,6 +233,7 @@
       ui.text(box.querySelector('[data-answer]'), said[1]);
       retry.hidden = !lost;
       var at = document.activeElement, held = box.contains(at);
+      readAgain(lost || ORDER.some(function (name) { return parts[name] && (parts[name].state === 'bad' || parts[name].mark === 'bad'); }));
       var lists = { left: s.mode === 'off' ? [off] : [], on: [], more: [] };
       ORDER.forEach(function (name) {
         var where = place(name, parts, s);
@@ -279,6 +281,25 @@
         wanted = null;
         show(name);
         rows[name].hd.focus({ preventScroll: true });
+      }
+    }
+
+    /* While something fails and the list is looked at, it is read again each minute, so that a
+       fault goes by itself. Out of sight, the next look reads it. */
+    var again = null;
+    function readAgain(failing) {
+      if (!failing) {
+        clearTimeout(again);
+        again = null;
+      } else if (!again) {
+        again = setTimeout(MM.api.poll(function () {
+          again = null;
+          if (document.hidden || gone) return;
+          /* The line of Downloading in the list of sections is of the same read. */
+          var downloading = MM.settings && MM.settings.downloading;
+          if (downloading && downloading.reload) downloading.reload();
+          read();
+        }), MINUTE_MS);
       }
     }
 
