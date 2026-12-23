@@ -421,3 +421,26 @@ def test_a_bare_tag_on_an_anime_style_name_says_nothing_of_the_sound(
     name: str, expected: list[str]
 ) -> None:
     assert parse_languages(name) == expected
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("Fake.Movie.2020.DUBBED.1080p-GRP", ["en"]),
+        ("Fake.Movie.2020.1080p.WEB-DL.DUBBED-GRP", ["en"]),
+        ("[Grp] Moon Tide - 05 (Dub) [1080p]", ["en"]),
+        ("[Grp] Moon Tide - 05 [Dub]", ["en"]),
+        ("[Grp] Moon Tide - 05 [Eng-Subs] DUBBED", ["en"]),
+        ("Moon.Tide.S01E02.DUBBED.1080p-GRP", ["en"]),
+        # A language, or several, says more than the word.
+        ("Fake.Movie.2020.GERMAN.DUBBED-GRP", ["de"]),
+        ("Fake.Movie.2020.MULTi.DUBBED-GRP", [MULTI]),
+        ("[Grp] Moon Tide - 05 [Dual Audio][Dub]", [MULTI, "en"]),
+        ("Fake.Movie.2020.NORDiC.DUBBED-GRP", [UNKNOWN]),
+        # A word of an episode's title, and a group.
+        ("Moon.Tide.S01E02.Rub.a.Dub.1080p-GRP", [UNKNOWN]),
+        ("Fake.Movie.2020.1080p.x264-DUB", [UNKNOWN]),
+    ],
+)
+def test_a_dub_with_no_language_named_is_an_english_one(name: str, expected: list[str]) -> None:
+    assert parse_languages(name) == expected

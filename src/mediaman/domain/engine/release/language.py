@@ -316,11 +316,29 @@ def _listed_as_subtitles(
     return listed
 
 
-def parse_languages(name: str, title_end: int = 0) -> list[str]:
+def _bare_dub(
+    tokens: list[str], after_hyphen: list[bool], title: tuple[int, int], bracketed: list[bool]
+) -> bool:
+    """Whether "Dub" or "Dubbed" is a tag: not the group, nor a word of an episode's title."""
+    if {"nl", "nordic"}.intersection(tokens):
+        return False  # these name the dub's language
+    for i, token in enumerate(tokens):
+        if token not in ("dub", "dubbed") or (after_hyphen[i] and i == len(tokens) - 1):
+            continue
+        beside = [
+            j for j in (i - 1, i + 1) if title[0] <= i < title[1] and title[0] <= j < title[1]
+        ]
+        if bracketed[i] or not any(reads_as_title_word(tokens[j]) for j in beside):
+            return True
+    return False
+
+
+def parse_languages(name: str, title_end: int = 0, *, bare_dub: bool = True) -> list[str]:
     """The audio languages a release name tags, in the order named, without repeats.
 
     ``["unknown"]`` when it tags none. A multi-audio or dual-audio tag adds ``"multi"``.
     A language written as a subtitle (``ENG.SUBS``, ``Sub.French``, ``VOSTFR``) is not audio.
+    "Dub" or "Dubbed" with no language named is English, unless *bare_dub* is false.
     A lone German tag with ``DL`` adds ``"unknown"``: the original audio is on the release too.
     Between an episode marker (``S02E05``, ``2x05``, a date, ``- 05``) and the first technical
     tag a language word after "the", or a nationality such as "Irish" after "a", is title text,
@@ -410,6 +428,8 @@ def parse_languages(name: str, title_end: int = 0) -> list[str]:
     # "Dual Audio" that names neither language is the original one and an English dub.
     if found == [MULTI] and "dualaudio" in tokens:
         found.append("en")
+    if bare_dub and not found and _bare_dub(tokens, after_hyphen, any_title, bracketed):
+        found = ["en"]
     # "[Group] Show [ENG]" most often says what its subtitles are in.
     if (
         _ANIME_STYLE.match(name)

@@ -65,6 +65,8 @@ class ParsedRelease:
     hdr: bool
     dolby_vision: bool
     languages: list[str]
+    #: The languages were read from a bare "Dubbed" alone.
+    bare_dub: bool = False
     #: Set for a TV release; the other is None.
     series: ParsedSeries | None = None
     movie: ParsedMovie | None = None
@@ -203,6 +205,8 @@ def parse_release(name: str, kind: Kind, series_type: str = "standard") -> Parse
     else:
         # With no title found there is no telling a tag from a word of it.
         unfit = _unfit(tail, series) if title_end else None
+    languages = parse_languages(name, title_end)
+    bare_dub = languages == ["en"] and parse_languages(name, title_end, bare_dub=False) != ["en"]
     common = {
         "name": name,
         "kind": kind,
@@ -210,7 +214,8 @@ def parse_release(name: str, kind: Kind, series_type: str = "standard") -> Parse
         "revision": quality.revision,
         "hdr": hdr,
         "dolby_vision": dolby_vision,
-        "languages": parse_languages(name, title_end),
+        "languages": languages,
+        "bare_dub": bare_dub,
         "unfit": unfit,
     }
     return ParsedRelease(**common, series=series, movie=movie)  # type: ignore[arg-type]
