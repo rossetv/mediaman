@@ -347,3 +347,15 @@ def test_dolby_vision_breaks_no_tie_where_it_is_not_allowed() -> None:
     plain = _cand("Example.Show.S01E02.1080p.WEB-DL-GRP", priority=1, ctx=ctx)
     dv = _cand("Example.Show.S01E02.1080p.DV.WEB-DL-GRP", priority=50, ctx=ctx)
     assert _order([dv, plain], ctx) == [plain.name, dv.name]
+
+
+@pytest.mark.parametrize(
+    ("poor", "size"),
+    [("THIN", 250 * MB), ("VOSTFR", 2000 * MB)],
+    ids=["thin", "french subtitles"],
+)
+def test_a_poor_copy_goes_after_a_plain_one_of_a_lower_quality(poor, size) -> None:
+    ctx = _ctx(runtime_minutes=40)
+    plain = _cand("Example.Show.S01E02.720p.WEB-DL-GRP", size=1000 * MB, ctx=ctx)
+    other = _cand(f"Example.Show.S01E02.{poor}.1080p.WEB-DL-GRP", size=size, ctx=ctx)
+    assert _order([other, plain], ctx) == [plain.name, other.name]

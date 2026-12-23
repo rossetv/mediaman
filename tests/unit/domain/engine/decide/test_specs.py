@@ -580,3 +580,122 @@ def test_a_dub_already_here_is_neither_marked_nor_fetched_again() -> None:
 @pytest.mark.parametrize("original", ["xx", "zxx"])
 def test_a_file_of_a_title_with_no_language_is_never_a_dub(original) -> None:
     assert not TV_PROFILE.is_foreign(["de"], original)
+
+
+# --- Size -----------------------------------------------------------------
+
+MB = 1024 * 1024
+_REMUXES = TV_PROFILE.merged({"max_quality": q.REMUX_2160P})
+
+
+def _sized(name: str, mb: float, **changes) -> Verdict:
+    fields = {"runtime_minutes": 40, "profile": _REMUXES, "merged": _REMUXES, **changes}
+    return _judge(name, _tv(**fields), size=int(mb * MB))
+
+
+@pytest.mark.parametrize(
+    ("quality", "per_minute", "taken"),
+    [
+        ("720p.WEB-DL", 2.9, False),
+        ("720p.WEB-DL", 3, True),
+        ("720p.WEB-DL", 150, True),
+        ("720p.WEB-DL", 151, False),
+        ("1080p.WEB-DL", 2, False),
+        ("1080p.WEB-DL", 4, True),
+        ("1080p.WEB-DL", 301, False),
+        ("2160p.WEB-DL", 9, False),
+        ("2160p.WEB-DL", 500, True),
+        ("2160p.WEB-DL", 501, False),
+        ("1080p.BluRay.REMUX", 700, True),
+        ("1080p.BluRay.REMUX", 2, False),
+    ],
+)
+def test_a_size_no_copy_of_its_picture_has_is_refused(quality, per_minute, taken) -> None:
+    verdict = _sized(f"Example.Show.S01E02.{quality}-GRP", per_minute * 40)
+    assert verdict.accepted is taken, verdict.rejections
+    release = _as_release(verdict)
+    assert release.takeable(replace_existing=True, picked=True)
+
+
+@pytest.mark.parametrize(("limit", "per_minute"), [("min", 2), ("max", 400)])
+def test_the_homes_own_limit_takes_the_place_of_ours(limit, per_minute) -> None:
+    own = _REMUXES.merged({f"{limit}_mb_per_minute": {"min": 1, "max": 500}[limit]})
+    assert _sized(EPISODE, per_minute * 40, profile=own, merged=own).accepted
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [{"runtime_minutes": None}, {"chosen": frozenset({(3, "guid-1")})}],
+    ids=["no running time", "a persons pick"],
+)
+def test_a_size_is_not_judged_without_a_time_or_over_a_persons_pick(changes) -> None:
+    assert _sized(EPISODE, 40, **changes).accepted
+
+
+def test_a_release_of_no_stated_size_or_a_special_is_not_judged() -> None:
+    assert _sized(EPISODE, 0).accepted
+    special = _tv(
+        unit=Unit("tv", 1),
+        runtime_minutes=40,
+        episodes=(Episode(9, 0, 1),),
+        wanted=frozenset({9}),
+    )
+    assert _judge("Example.Show.S00E01.1080p.WEB-DL-GRP", special, size=40 * MB).accepted
+
+
+def test_a_pack_is_sized_by_all_it_holds() -> None:
+    pack = "Example.Show.S01.1080p.WEB-DL-GRP"
+    # Three episodes: under the ceiling over all of them, far over it by one.
+    assert _sized(pack, 20_000).accepted
+    assert not _sized(pack, 400).accepted
+
+
+def test_a_shows_own_length_of_an_episode_is_used() -> None:
+    show = Show("Example Show", minutes=40, episodes={(1, 2): Told(minutes=10)})
+    assert _sized("Example.Show.S01E02.1080p.WEB-DL-GRP", 50, show=show).accepted
+
+
+# --- A copy to take only where there is no other --------------------------
+
+_THIN_COPY = "Example.Show.S01E02.1080p.WEB-DL-THIN"
+_SUBTITLED = "Example.Show.S01E02.VOSTFR.1080p.WEB-DL-GRP"
+
+
+@pytest.mark.parametrize(("name", "mb"), [(_THIN_COPY, 250), (_SUBTITLED, 2000)])
+def test_such_a_copy_is_taken_alone_but_never_replaces_a_file(name, mb) -> None:
+    assert _sized(name, mb).accepted
+    for here in (
+        {"standings": {102: Standing(q.WEBDL_720P)}},
+        {"dubbed": frozenset({102})},
+    ):
+        assert not _sized(name, mb, **here).accepted, here
+    # A person may still have it.
+    picked = _sized(name, mb, standings={102: Standing(q.WEBDL_720P)})
+    assert _as_release(picked).takeable(replace_existing=True)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"series_type": "anime", "episodes": (Episode(102, 1, 2, absolute=2),)},
+        {"runtime_minutes": None},
+    ],
+    ids=["anime", "no running time"],
+)
+def test_a_small_file_is_not_called_thin_where_that_cannot_be_told(changes) -> None:
+    verdict = _sized(_THIN_COPY, 250, standings={102: Standing(q.WEBDL_720P)}, **changes)
+    assert verdict.accepted, verdict.rejections
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"original_language": "fr"},
+        {"profile": TV_PROFILE.merged({"preferred_language": "fr"})},
+    ],
+    ids=["french original", "french asked"],
+)
+def test_french_subtitles_are_fine_where_french_is_wished(changes) -> None:
+    changes = {**changes, "merged": changes.get("profile", _REMUXES)}
+    verdict = _sized(_SUBTITLED, 2000, standings={102: Standing(q.WEBDL_720P)}, **changes)
+    assert verdict.accepted, verdict.rejections

@@ -3,11 +3,12 @@ the most wanted episodes.
 
 Adapted from Sonarr (https://github.com/Sonarr/Sonarr) and Radarr (https://github.com/Radarr/Radarr),
 DecisionEngine/DownloadDecisionComparer.cs, Copyright (c) Team Sonarr and Team Radarr, GPL-3.0.
-Order, first difference wins: language (the one asked for, then the original), quality,
-revision, which languages a tie holds, Dolby Vision, episode
-count (a season pack outranks any other release, then a standard show prefers fewer episodes and
-an anime more), lowest episode, indexer priority, age (under an hour, up to a day, up to a week,
-then logarithmic buckets, newer first) and size (in 200 MB steps per episode, larger first).
+Order, first difference wins: language (the one asked for, then the original), a copy to take
+only where there is no other (``specs.awkward``), quality, revision, which languages a tie holds,
+Dolby Vision, episode count (a season pack outranks any other release, then a standard show prefers
+fewer episodes and an anime more), lowest episode, indexer priority, age (under an hour, up to a
+day, up to a week, then logarithmic buckets, newer first) and size (in 200 MB steps per episode,
+larger first).
 A release that may be another show's of the same name comes after all that are not, and of those
 one tagged with the title's id first; one known by that id alone, where no other title has the name,
 comes after those as good that say so themselves, a pack too.
@@ -172,6 +173,9 @@ def _doubt(c: Candidate, ctx: TitleContext) -> tuple[int, bool]:
 def _key(
     c: Candidate, ctx: TitleContext, numbers: dict[int, tuple[int, int]], now: datetime
 ) -> tuple[int | float | tuple[int, int], ...]:
+    # Imported here: specs leads back to this module.
+    from mediaman.domain.engine.decide.specs import awkward
+
     doubt, by_id = _doubt(c, ctx)
     quality = ctx.merged.rank(c.quality)
     languages = list(c.languages)
@@ -185,6 +189,7 @@ def _key(
         doubt,
         # The language comes before the picture: a dub is not watched however sharp it is.
         ctx.merged.sound(languages, ctx.original_language),
+        bool(awkward(c, ctx)),
         -(quality if quality is not None else -1),
         -c.revision.real,
         -c.revision.version,
