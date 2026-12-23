@@ -246,7 +246,7 @@ def test_a_mail_too_big_for_gmail_is_drawn_with_less_and_still_counts_all():
         "x" * (20_000 * (len(drawn["new"]) + len(drawn["picks"])) // 3)
     )
 
-    html = render_week(template, week, site=SITE)
+    html, _ = render_week(template, week, site=SITE)
 
     drawn = template.render.call_args.kwargs
     assert len(html) <= 102_000
@@ -267,7 +267,7 @@ def test_no_title_or_reason_from_outside_becomes_markup():
     env = _get_jinja_env()
     assert env is not None
 
-    html = render_week(env.get_template("newsletter.html"), week, site=SITE)
+    html, _ = render_week(env.get_template("newsletter.html"), week, site=SITE)
 
     assert "<script" not in html and ' onmouseover="x' not in html
     assert html.count("&lt;script&gt;") >= 6

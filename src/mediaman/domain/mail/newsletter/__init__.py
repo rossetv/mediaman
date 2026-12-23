@@ -198,10 +198,10 @@ def send_newsletter(
     from mediaman.shared.settings_reader import get_bool_setting
 
     own_picks: dict[str, list[NewsletterRecItem]] = {}
-    had_picks: dict[str, list[tuple[str, int]]] = {}
+    # Read with picks off too: a refused mail puts this back.
+    had_picks = read_mailed_picks(conn)
     picks_on = get_bool_setting(conn, "suggestions_enabled", default=True)
     if picks_on:
-        had_picks = read_mailed_picks(conn)
         for email in recipient_emails:
             try:
                 own_picks |= load_own_picks(
@@ -238,13 +238,14 @@ def send_newsletter(
     before = read_sent(conn)
     had_it = set(week.to)
 
-    def write_down(email: str, invited: bool) -> None:
+    def write_down(email: str, invited: bool, drawn: int) -> None:
         with conn:
             if invited:
                 write_invited(conn, email, True)
             if mark_notified:
                 write_sent(conn, Sent(since, week.at, frozenset(had_it | {email})))
-                picked = [(p["media_type"], p["tmdb_id"]) for p in own_picks.get(email, [])]
+                # A pick only counted in "See 9 more" is one they have not had.
+                picked = [(p["media_type"], p["tmdb_id"]) for p in own_picks.get(email, [])[:drawn]]
                 write_mailed_picks(conn, {email: [(t, i) for t, i in picked if i]})
         had_it.add(email)
 

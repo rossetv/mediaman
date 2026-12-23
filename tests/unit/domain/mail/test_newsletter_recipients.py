@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
@@ -11,6 +12,7 @@ import requests
 from mediaman.domain.auth.password_hash import create_user, set_user_email
 from mediaman.domain.mail.choices import set_choices
 from mediaman.domain.mail.newsletter import send_newsletter
+from mediaman.domain.mail.newsletter.sent import MAILED_PICKS_KEY
 from mediaman.platform.db import init_db
 from mediaman.platform.http import SafeHTTPError
 from tests.helpers.factories import insert_media_item
@@ -217,6 +219,54 @@ def test_a_refused_copy_takes_back_all_that_was_written_of_it(conn):
     _sends(conn, lambda **mail: first.append(mail))
     assert {m["to"] for m in first} == {"ana@example.com", "bea@example.com"}
     assert _INVITE in first[0]["html"] and "Ronin" in first[1]["html"]
+
+
+def _bea_with_picks(conn, count: int) -> set[str]:
+    from tests.helpers.factories import insert_user_pick
+
+    _user(conn, "bea", "bea@example.com")
+    titles = [f"Pick {n:02d}" for n in range(count)]
+    for n, title in enumerate(titles, start=1):
+        insert_user_pick(conn, "bea", title=title, tmdb_id=n, batch_id=_MONDAY.strftime("%Y-%m-%d"))
+    return set(titles)
+
+
+def _picks_drawn(mail: dict) -> set[str]:
+    return set(re.findall(r'aria-label="Get (Pick \d\d)"', mail["html"]))
+
+
+def test_a_pick_no_mail_has_drawn_is_still_to_come(conn):
+    picks = _bea_with_picks(conn, 5)
+
+    first = _picks_drawn(_send(conn)["bea@example.com"])
+    later = _picks_drawn(_send(conn, _MONDAY + timedelta(days=7))["bea@example.com"])
+
+    assert len(first) == 3
+    assert later == picks - first
+
+
+def test_a_mail_refused_while_picks_are_off_forgets_none_they_have_had(conn):
+    _bea_with_picks(conn, 3)
+    _send(conn)
+    _picks_off(conn)
+    had = conn.execute("SELECT value FROM settings WHERE key = ?", (MAILED_PICKS_KEY,)).fetchone()
+
+    def refused(**_mail):
+        raise SafeHTTPError(500, "down", "https://mail.example")
+
+    insert_media_item(
+        conn,
+        id="mi2",
+        title="Ronin",
+        plex_rating_key="rk2",
+        file_path="/media/ronin.mkv",
+        file_size_bytes=1,
+        added_at=(_MONDAY + timedelta(days=6)).isoformat(),
+    )
+    _sends(conn, refused, at=_MONDAY + timedelta(days=7))
+
+    held = conn.execute("SELECT value FROM settings WHERE key = ?", (MAILED_PICKS_KEY,)).fetchone()
+    assert held is not None and tuple(held) == tuple(had)
 
 
 def _plays(conn, username: str) -> None:
@@ -442,7 +492,7 @@ def test_a_pick_carries_its_running_time_where_it_is_stored(conn):
     with conn:
         conn.execute("UPDATE user_picks SET runtime = 117 WHERE tmdb_id = 1")
 
-    with patch.object(recipients, "render_week", return_value="") as drawn:
+    with patch.object(recipients, "render_week", return_value=("", 0)) as drawn:
         _send(conn)
 
     week = drawn.call_args.args[1]

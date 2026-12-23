@@ -249,8 +249,9 @@ def _dates(week: Week) -> str:
     return f"Your week, {first} to {_date(to)}"
 
 
-def render_week(template: Template, week: Week, *, site: str) -> str:
-    """One person's weekly mail, small enough that no client cuts it short.
+def render_week(template: Template, week: Week, *, site: str) -> tuple[str, int]:
+    """One person's weekly mail, small enough that no client cuts it short, and how many of their
+    picks it draws, the first ones.
 
     When it is too long it gives up trending first, then posters of what is new, picks, and the
     other shows up next; what is not drawn is counted. *site* is the base URL the mail's own
@@ -261,7 +262,7 @@ def render_week(template: Template, week: Week, *, site: str) -> str:
     also = lead.get("also") if lead else None
     cover = cover_of(week)
     wall = [a for a in week.new if a is not cover and a is not also]
-    html = ""
+    html, picks = "", 0
     for up, picks, new, trending in _FITS:
         html = template.render(
             subject=week_subject(week),
@@ -314,7 +315,7 @@ def render_week(template: Template, week: Week, *, site: str) -> str:
         )
         if _fits(html):
             break
-    return html
+    return html, min(picks, len(week.picks))
 
 
 def _news(week: Week) -> list[Arrived]:

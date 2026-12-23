@@ -190,15 +190,16 @@ def _send_to_recipients(
     template: _JinjaTemplate,
     mailer: MailSender,
     weekly: bool,
-    write_down: Callable[[str, bool], None],
+    write_down: Callable[[str, bool, int], None],
     take_back: Callable[[str, bool], None],
 ) -> tuple[int, int]:
     """Build, render and send each recipient's mail. Returns how many got it and how many it
     tried to mail. A fault in one person's mail leaves the others theirs.
 
-    Each mail is written down as sent before it goes, by *write_down* with the address and whether
-    the mail asks them to the check-in, and *take_back* undoes that only when the provider surely
-    did not take it: a send cut part-way then never has one go twice."""
+    Each mail is written down as sent before it goes, by *write_down* with the address, whether
+    the mail asks them to the check-in and how many of their picks it draws. *take_back* undoes
+    that only when the provider surely did not take it: a send cut part-way then never has one go
+    twice."""
     sent = attempted = 0
     for email in recipient_emails:
         try:
@@ -206,8 +207,8 @@ def _send_to_recipients(
             if not worth_sending(week, weekly=weekly):
                 continue
             attempted += 1
-            html = render_week(template, week, site=shared.base_url)
-            write_down(email, week.invite)
+            html, drawn = render_week(template, week, site=shared.base_url)
+            write_down(email, week.invite, drawn)
         # rationale: one person's mail must not stop the others'; nothing of it has gone out.
         except Exception:
             logger.exception("newsletter.not_made recipient=%s", mask_email(email))
