@@ -858,8 +858,8 @@ def test_each_reason_is_told_with_its_code_and_words(reason, name, ctx, kwargs) 
 
 
 def test_no_reason_is_without_a_case() -> None:
-    # The others are told elsewhere: the two doubts need a namesake, and the last three a waiting
-    # choice, the room of a search and what may be removed for it.
+    # The others are told elsewhere: the two doubts need a namesake, and the last four a waiting
+    # choice, the room of a search, what may be removed for it and what a pack would bring.
     elsewhere = {
         Reason.GROUP_DOUBT,
         Reason.SEASON_DOUBT,
@@ -867,6 +867,7 @@ def test_no_reason_is_without_a_case() -> None:
         Reason.REPOST,  # the runner's, from what the blocklist says
         Reason.NO_SPARE_ROOM,
         Reason.NO_ROOM,
+        Reason.NOTHING_NEW,
     }
     assert {c[0] for c in _CASES} | elsewhere == set(Reason)
 
