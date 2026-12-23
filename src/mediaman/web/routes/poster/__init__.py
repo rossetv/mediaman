@@ -105,7 +105,9 @@ _RETRY_AFTER_SECONDS = 24 * 60 * 60
 
 # A picture past its refresh age is served at once and fetched again here, one per cache file
 # at a time, so nobody waits on Plex for a picture already held.
-_REFRESHES = IdlePool(2, "poster-refresh")
+# What has not begun is dropped at exit, and a fetch hanging on Plex is waited for no longer
+# than one ask of it takes.
+_REFRESHES = IdlePool(2, "poster-refresh", exit_wait=3.0)
 _refreshing: set[Path] = set()
 # When a refresh of each cache file last failed, for _RETRY_AFTER_SECONDS; it is not tried
 # again for that long.
@@ -254,7 +256,7 @@ def _read_cached(path: Path) -> tuple[bytes, os.stat_result] | None:
 
 def _refresh_later(path: Path, refresh: Callable[[], bool | None]) -> None:
     """Run *refresh* in the background unless one for *path* is already under way, or one
-    failed within _RETRY_AFTER_SECONDS. *refresh* says whether it got the picture, None
+    failed within _RETRY_AFTER_SECONDS. *refresh* says whether it stored the picture, None
     when Plex could not be reached, which is no failure: the next hit tries again."""
     with _refreshing_lock:
         if path in _refreshing or time.time() - _refresh_failed.get(path, 0) < _RETRY_AFTER_SECONDS:
@@ -422,8 +424,7 @@ def _serve_art(
                     return None
                 if art is None or isinstance(art, _Unresized):
                     return False
-                _write_poster_cache(cache_dir, cached_path, rating_key, *art)
-                return True
+                return _write_poster_cache(cache_dir, cached_path, rating_key, *art)
 
             _refresh_later(cached_path, refresh)
         return _cached_response(cached_path, held, fetched, scope, request)
@@ -479,7 +480,9 @@ def _serve_poster(
                 stored = _write_poster_cache(
                     cache_dir, cached_path if sized else original, rating_key, content, mime
                 )
-                if stored and from_plex and width == _POSTER_WIDTH:
+                if not stored:
+                    return False
+                if from_plex and width == _POSTER_WIDTH:
                     _drop_cache_entry(bare)
                 # A width's copy Plex no longer gives would be refreshed again on every hit,
                 # and a copy at upload size, once there is one at a width, would be served

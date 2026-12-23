@@ -7,6 +7,8 @@ import asyncio
 import errno
 import hashlib
 import os
+import subprocess
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -405,6 +407,48 @@ class TestNoPicture:
 
         assert answer.content == b"full-size"
         assert answer.headers["cache-control"] == "public, max-age=300"
+
+
+class TestFullDisk:
+    @pytest.mark.parametrize("query", ["", "&kind=art"])
+    def test_an_old_picture_that_cannot_be_rewritten_is_left_alone_with_one_line(
+        self, client, plex, tmp_path, monkeypatch, caplog, query
+    ):
+        from mediaman.web.routes.poster import cache as cache_mod
+
+        _get(client, query)
+        _age(_cache_file(tmp_path, "12345:art" if query else "12345:w600"), 31)
+
+        def full(**_kwargs):
+            raise OSError(errno.ENOSPC, "no space left")
+
+        monkeypatch.setattr(cache_mod.tempfile, "NamedTemporaryFile", full)
+        asked = len(plex.urls)
+
+        for _ in range(3):
+            assert _get(client, query).content == b"picture"
+            _refreshed()
+
+        assert len(plex.urls) == asked + 1
+        lines = [r for r in caplog.records if r.levelname == "WARNING"]
+        assert len(lines) == 1
+        assert lines[0].exc_info is None
+
+
+def test_a_refresh_hanging_on_plex_does_not_hold_the_exit_and_the_queue_is_dropped() -> None:
+    script = (
+        "import time\n"
+        "from mediaman.web.routes import poster\n"
+        "poster._REFRESHES._exit_wait = 0.1\n"
+        "poster._REFRESHES.submit(time.sleep, 60)\n"
+        "poster._REFRESHES.submit(time.sleep, 60)\n"
+        "poster._REFRESHES.submit(print, 'begun after all')\n"
+        "print('leaving')\n"
+    )
+    ran = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, text=True, timeout=30, check=True
+    )
+    assert ran.stdout == "leaving\n"
 
 
 class TestPlexOutage:

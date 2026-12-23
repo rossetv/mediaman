@@ -228,8 +228,8 @@ def write_poster_cache(
         # past the soft cap, delete oldest entries until back under.
         maybe_sweep_cache(cache_dir)
         return True
-    except OSError:
-        logger.warning("Poster cache write failed for %s", rating_key, exc_info=True)
+    except OSError as exc:
+        logger.warning("Poster cache write failed for %s: %s", rating_key, exc.strerror or exc)
         if temp_path:
             with contextlib.suppress(OSError):
                 os.remove(temp_path)
