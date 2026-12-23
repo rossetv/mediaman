@@ -78,6 +78,26 @@ class MountTable:
         self._points = {mount.point for mount in _mounts() or ()}
         self._over: dict[str, str | None] = {}
 
+    def point_led_to(self, path: str) -> str | None:
+        """The mount point the absolute *path* leads to, or None where there is no mount table.
+        Its links are followed only above the mounts, so nothing on a disk that may hang is
+        read."""
+        real, rest, links = "/", [part for part in path.split("/") if part], 0
+        while rest and links < 40:  # as many links as the system itself follows
+            step = posixpath.join(real, rest[0])
+            if step in self._points:
+                break
+            try:
+                target = os.readlink(step)
+            except OSError:  # not a link
+                real = step
+                rest = rest[1:]
+                continue
+            links += 1
+            led = posixpath.normpath(posixpath.join(real, target))
+            real, rest = "/", [part for part in led.split("/") if part] + rest[1:]
+        return self.point_of(posixpath.join(real, *rest))
+
     def point_of(self, real: str) -> str | None:
         """The mount point *real*, an absolute path with its links resolved, lives on, or None
         where there is no mount table."""

@@ -61,6 +61,7 @@ from mediaman.domain.library.scanner.repository.scheduled_actions import (
     fetch_eviction_ids,
     tracked_paths,
 )
+from mediaman.domain.setup import plex_server
 from mediaman.shared.arr_move import library_still_in_arr
 from mediaman.shared.audit import log_audit
 from mediaman.shared.evicted import not_evicted
@@ -271,6 +272,8 @@ def work_out(
         raise Refused(
             "not_moved_in", "Bring the library over from Sonarr and Radarr first, under Settings."
         )
+    if plex_server.is_another(conn):
+        raise Refused("plex_unread", plex_server.trouble(conn) or "")
     now = now or now_utc()
     engine = current.engine()
     disks = remember_disks(conn, library_disks(conn), now, keep=False)

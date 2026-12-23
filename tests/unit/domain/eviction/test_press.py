@@ -34,7 +34,8 @@ from mediaman.domain.eviction.orders import read_orders, reserves
 from mediaman.domain.eviction.playing import PlayingNow
 from mediaman.domain.eviction.removed import note_removal
 from mediaman.domain.library.scanner.repository.scheduled_actions import schedule_eviction
-from tests.helpers.factories import insert_media_item
+from tests.helpers.factories import insert_media_item, insert_settings
+from tests.helpers.fake_plex import SERVER, FakePlex
 from tests.unit.domain.eviction.test_room_for_downloads import (  # noqa: F401 - fixtures
     ISO,
     KEEP,
@@ -713,6 +714,23 @@ def test_an_order_waits_for_plex_ten_minutes_and_then_ends_with_nothing_removed(
 
     assert gone(home) == set()
     assert (told(home).is_open, told(home).said) == (False, "plex")
+    assert refused(home, TitleKey("movie", 1001), "Amber") == "plex_unread"
+
+
+def test_an_order_waits_while_plex_is_another_server_and_then_says_so(home, monkeypatch):
+    home.title(9)
+    home.set_free(1)
+    order(home, held(home), "Amber")
+    FakePlex().install(monkeypatch)
+    insert_settings(home.conn, plex_url=SERVER, plex_token="t", setup_plex_server="attic-id")
+    home.run_pass()
+    assert (told(home).is_open, told(home).waits) == (True, "plex")
+    home.now += timedelta(minutes=10)
+    home.run_pass()
+
+    assert gone(home) == set()
+    assert (told(home).is_open, told(home).said) == (False, "plex")
+    # Nothing is offered that could not go.
     assert refused(home, TitleKey("movie", 1001), "Amber") == "plex_unread"
 
 

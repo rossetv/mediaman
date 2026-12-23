@@ -124,6 +124,26 @@ def test_a_disk_is_told_of_as_away_only_once_it_has_been_silent_for_longer_than_
         presence._silent.clear()
 
 
+def test_a_disk_that_has_answered_the_engine_since_is_waited_for_anew_when_silent_again(
+    conn, library, monkeypatch
+):
+    read_all, silent, now = presence._looks.read_all, [True], [100.0]
+    monkeypatch.setattr(
+        presence._looks,
+        "read_all",
+        lambda folders, read: dict.fromkeys(folders) if silent[0] else read_all(folders, read),
+    )
+    monkeypatch.setattr(presence.time, "monotonic", lambda: now[0])
+    try:
+        assert presence.disconnected(conn) == []
+        silent[0] = False
+        presence.note_seen(conn, mark_root)  # the engine's own look, with nothing else asking
+        silent[0], now[0] = True, now[0] + 30 * 60
+        assert presence.disconnected(conn) == []
+    finally:
+        presence._silent.clear()
+
+
 def test_an_emptied_library_mediaman_could_not_mark_is_away(conn, library):
     (library / "Show").mkdir()
     presence.note_seen(conn, lambda _: False)

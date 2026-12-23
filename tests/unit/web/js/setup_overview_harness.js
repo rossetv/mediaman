@@ -1,0 +1,163 @@
+// Drives Settings' Overview of setup (setup/overview.js) through setup/state.js and ui.js, with the
+// parts that have their own files stood in for, and prints what happened as JSON.
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const { load } = require('./setup_dom');
+
+const { state: STATE } = JSON.parse(fs.readFileSync(path.join(__dirname, 'setup_fixtures.json'), 'utf8'));
+const nzbget = (problems) => ({ nzbget: { id: 1 }, indexers: [{ id: 1, name: 'Example Indexer' }], problems });
+const down = (code, about) => ({ code, level: 'stop', about, text: code });
+const made = (more) => ({ ...STATE.ready_for_a_title, finished: true, delete: { state: 'ok', line: null }, email: null, address: null, hidden: [], ...more });
+
+function words() {
+  const { MM } = load(['setup/state.js', 'setup/ui.js', 'setup/overview.js']);
+  MM.settings = { downloadingWords: { problem: (p) => ({ title: p.what === 'away' ? 'A library folder isn’t connected' : p.code }) } };
+  const answer = (s, d, more) => MM.setup.overview.answer(MM.setup.partsOf(s, d || null, null, more), s);
+  const plexAway = { libraries: { error: 'plex_unread' } };
+  return {
+    ready: answer(made(), nzbget([])),
+    nothing: answer(STATE.nothing_connected, null),
+    noDownloads: answer(made({ progress: { missing: ['indexer'] } }), { nzbget: { id: 1 }, indexers: [], problems: [] }),
+    plexAway: answer(made(), nzbget([]), plexAway),
+    nzbgetAway: answer(made(), nzbget([down('nzbget_down', 'nzbget')])),
+    diskAway: answer(made(), nzbget([{ code: 'folder_missing', level: 'stop', about: 'folder', what: 'away', kinds: ['movie'], text: 'x' }])),
+    trial: answer(made({ mode: 'shadow' }), nzbget([])),
+    lost: answer(made({ library: { state: 'reading', open: true, apps: [], came: 0, unfound: 2 } }), nzbget([])),
+  };
+}
+
+/* The Overview on a page, against made-up answers. */
+async function open(over = {}, d = nzbget([])) {
+  const server = { state: made(over) };
+  const bodies = {}, toasts = [];
+  const page = load([
+    'setup/state.js', 'setup/ui.js',
+    (win) => {
+      win.UIFeedback = {
+        toast: (said, o) => {
+          const node = win.document.createElement('div');
+          node.innerHTML = o && o.action ? '<button class="ui-toast__action">Undo</button>' : '';
+          win.document.body.appendChild(node);
+          toasts.push({ said, node, ...o });
+          return node;
+        },
+        error: () => {},
+      };
+      for (const name of ['plex', 'tmdb', 'library', 'nzbget', 'indexer']) {
+        win.MM.setup.part(name, { start: () => 'ask', stages: { ask: (body) => { bodies[name] = body; return { html: '' }; } } });
+      }
+    },
+    'setup/overview.js',
+  ], {
+    'GET /api/setup/state': () => ({ ...server.state }),
+    'GET /api/engine/downloading': () => d,
+    'GET /api/setup/import': { job: null, elsewhere: null },
+    'GET /api/setup/libraries': { libraries: [], server: 'Attic Box' },
+    'POST /api/settings/test/tmdb?auto=1': { ok: true },
+    'PUT /api/settings': (body) => {
+      if (body.overview_hidden) server.state = { ...server.state, hidden: body.overview_hidden };
+      if (body.base_url) server.state = { ...server.state, address: body.base_url };
+      return { ok: true };
+    },
+  });
+  const { doc, MM, click, fire, settle } = page;
+  const root = doc.createElement('div');
+  root.setAttribute('data-ov-setup', '');
+  doc.body.appendChild(root);
+  MM.setup.overview.mount(root);
+  await settle();
+  const q = (s) => root.querySelector(s);
+  const card = (name) => Array.from(root.querySelectorAll('[data-card="' + name + '"] button.fs-item__hd')).map((b) => b.getAttribute('aria-controls').slice(7));
+  const shown = () => Array.from(root.querySelectorAll('[data-card]')).filter((c) => !c.hidden).map((c) => c.getAttribute('data-card'));
+  return {
+    server, doc, root, bodies, toasts, q, card, shown, settle, MM,
+    calls: page.calls,
+    row: (name) => q('[aria-controls="fs-row-' + name + '"]'),
+    openRows: () => Array.from(root.querySelectorAll('.fs-item.is-open .fs-item__hd')).map((b) => b.getAttribute('aria-controls').slice(7)),
+    press: async (node) => { click(doc, node); await settle(); },
+    submit: async (name) => { fire(doc, q('#fs-row-' + name + ' form'), 'submit'); await settle(); },
+    emit: async (view) => { fire(doc, doc.body, 'mm:you-shown', { detail: { group: 'settings', view } }); await settle(); },
+    puts: () => page.calls.filter((c) => c[0] === 'PUT').map((c) => c[2]),
+  };
+}
+
+async function cards() {
+  const full = await open();
+  const bare = await open({ plex: { state: 'none' }, tmdb: false, progress: { missing: ['indexer', 'client'] } }, { nzbget: null, indexers: [], problems: [] });
+  const off = await open({ mode: 'off', email: 'mediaman@home.example', address: 'http://192.168.1.20:8282' }, null);
+  const of = (t) => ({ shown: t.shown(), left: t.card('left'), on: t.card('on'), more: t.card('more') });
+  // A finished install that never read its library, and can no longer; and one with a library still to read.
+  const closed = await open({ library: { state: 'ask', open: false, apps: [], came: 0 } });
+  const unread = await open({ library: { state: 'plex', open: true, apps: [], came: 0, held: true, unread: 1 } });
+  return { full: of(full), bare: of(bare), off: { ...of(off), says: off.q('[data-card="left"]').textContent },
+    closed: of(closed), unread: { ...of(unread), line: unread.q('[aria-controls="fs-row-library"] .fs-item__s').textContent } };
+}
+
+async function putOff() {
+  const t = await open({ delete: { state: 'some', line: 'MEDIAMAN_DELETE_ROOTS: /media/films' } });
+  await t.press(t.row('delete'));
+  const line = t.q('#fs-row-delete code').textContent;
+  const hide = t.q('#fs-row-delete [data-hide]');
+  hide.focus();
+  await t.press(hide);
+  const gone = t.card('more');
+  const onUndo = t.doc.activeElement === t.toasts[0].node.querySelector('button');
+  /* As the toast does: it goes, then does what it was asked. */
+  t.toasts[0].node.remove();
+  t.doc.body.focus();
+  await t.toasts[0].action.onClick();
+  await t.settle();
+  return { line, gone, back: t.card('more'), sent: t.puts(), onUndo, onRow: t.doc.activeElement === t.row('delete') };
+}
+
+async function webAddress() {
+  const t = await open();
+  await t.press(t.row('address'));
+  const field = t.q('#fs-row-address [name="url"]');
+  field.value = 'mediaman.example';
+  await t.submit('address');
+  const refused = { invalid: field.getAttribute('aria-invalid'), sent: t.puts().length };
+  field.value = 'http://mediaman.example';
+  await t.submit('address');
+  return { refused, sent: t.puts(), more: t.card('more'), open: t.openRows() };
+}
+
+async function done() {
+  const t = await open();
+  await t.press(t.row('nzbget'));
+  /* The pressed button was held off, and lost the keyboard. */
+  t.doc.body.focus();
+  t.bodies.nzbget.done('NZBGet is connected');
+  await t.settle();
+  const onRow = t.doc.activeElement === t.row('nzbget');
+  /* A row that goes once it is done leaves the keyboard on one that stays. */
+  await t.press(t.row('address'));
+  t.q('#fs-row-address [name="url"]').value = 'http://mediaman.example';
+  t.q('#fs-row-address [name="url"]').focus();
+  await t.submit('address');
+  const at = t.doc.activeElement;
+  return { onRow, gone: !t.row('address'), kept: t.root.contains(at) && at.className === 'fs-item__hd' };
+}
+
+async function unfinished() {
+  const t = await open({ finished: false });
+  return { answer: t.q('.ov-answer').hidden, dot: t.q('.conn-dot').className };
+}
+
+async function addressed() {
+  const t = await open();
+  await t.emit('settings/overview/email');
+  const first = t.openRows();
+  const link = t.q('#fs-row-email a').getAttribute('href');
+  await t.emit('settings/overview/nzbget');
+  return { first, link, then: t.openRows() };
+}
+
+const scenarios = { words: async () => words(), cards, putOff, done, webAddress, unfinished, addressed };
+(async () => {
+  const out = {};
+  /* One that breaks says so under its own name and leaves the others to run. */
+  for (const [name, run] of Object.entries(scenarios)) out[name] = await run().catch((e) => ({ broke: String((e && e.stack) || e) }));
+  process.stdout.write(JSON.stringify(out));
+})();

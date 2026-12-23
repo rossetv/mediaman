@@ -1,4 +1,4 @@
-/* Overview's "Finish setting up" card: a count and a thin bar, then one row a step. */
+/* Overview's cards of what needs saying, and its extras. */
 .setg-pg .setup-card {
   margin-bottom: 16px;
   background: var(--s1);
@@ -13,41 +13,13 @@
 }
 .setg-pg .setup-card-hd h3 { margin: 0; font: 600 18px var(--font-display); letter-spacing: -.02em; color: var(--t1); }
 .setg-pg .setup-card-count { margin: 3px 0 0; font-size: 13px; color: var(--t3); font-variant-numeric: tabular-nums; }
-.setg-pg .setup-card-bar {
-  display: block; flex: 0 1 220px; height: 6px; margin: 0 0 5px;
-  appearance: none; -webkit-appearance: none; border: 0; border-radius: var(--r-pill);
-  background: var(--s3); overflow: hidden;
-}
-.setg-pg .setup-card-bar::-webkit-progress-bar { background: var(--s3); }
-.setg-pg .setup-card-bar::-webkit-progress-value { background: var(--success); border-radius: var(--r-pill); }
-.setg-pg .setup-card-bar::-moz-progress-bar { background: var(--success); border-radius: var(--r-pill); }
-.setg-pg .setup-card-steps { list-style: none; margin: 0; padding: 0; }
-.setg-pg .setup-card-row {
-  display: flex; align-items: center; gap: 12px;
-  min-height: 60px; padding: 8px;
-}
-.setg-pg .setup-card-row + .setup-card-row { border-top: 1px solid var(--hair); }
-.setg-pg .setup-card-row .glyph {
-  width: 34px; height: 34px; border-radius: 9px; flex-shrink: 0;
-  display: grid; place-items: center;
-}
-/* A step with no brand: a plain tile, without the floor a brand's tint stands on. */
+/* A row with no brand: a plain tile, without the floor a brand's tint stands on. */
 .setg-pg .setup-card-plain { background: var(--rgba-overlay-lg); color: var(--t2); }
 .setg-pg .setup-card-plain .ico { font-size: 15px; }
-.setg-pg .setup-card-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-.setg-pg .setup-card-name { font-size: 14.5px; font-weight: 500; color: var(--t1); }
-.setg-pg .setup-card-why { font-size: 12.5px; line-height: 1.4; color: var(--t3); overflow-wrap: anywhere; }
-.setg-pg .setup-card-tick {
-  flex-shrink: 0; display: inline-flex; align-items: center; justify-content: flex-end; gap: 5px;
-  min-width: 76px; font-size: 12px; font-weight: 600; color: var(--success);
-}
-.setg-pg .setup-card-tick .ico { font-size: 12px; }
-.setg-pg .setup-card-row .btn { flex-shrink: 0; }
-.setg-pg .setup-card:has(.setup-card-steps[hidden]) .setup-card-hd { padding-bottom: 12px; }
 .setg-pg .setup-card-acts { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; }
 .setg-pg .setup-card-acts a { text-decoration: none; }
 
-/* Extras under Services: quiet rows, each with what it adds and a way to set it up. */
+/* Extras: quiet rows, each with what it adds and a way to set it up. */
 .setg-pg .ov-extras {
   margin-top: 16px;
   background: var(--s1);
@@ -73,5 +45,4 @@
 
 @media (max-width: 699px) {
   .setg-pg .setup-card, .setg-pg .ov-extras { padding-inline: 12px; }
-  .setg-pg .setup-card-bar { flex-basis: 100%; }
 }

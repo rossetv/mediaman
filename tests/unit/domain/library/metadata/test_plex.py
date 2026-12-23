@@ -309,6 +309,9 @@ class TestPlexClient:
         assert results[0]["file_path"] == "/data/tv/Show/Season 1"
         assert results[0]["file_size_bytes"] == 2_000_000_000
         assert results[0]["show_rating_key"] == "100"
+        # A caller that asks for them has the specials too.
+        listed = client.get_show_seasons("2", specials=True)
+        assert [season["season_number"] for season in listed] == [0, 1]
 
     @pytest.mark.parametrize("season_added", [None, datetime(2026, 1, 1, tzinfo=UTC)])
     @patch("mediaman.domain.library.metadata.plex.PlexServer")

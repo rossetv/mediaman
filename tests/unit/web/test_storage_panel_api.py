@@ -1310,6 +1310,15 @@ def test_a_limit_notice_says_how_big_the_title_in_the_way_is(conn, world, get):
     assert (notice["need_bytes"], notice["next_bytes"]) == (6 * GB, 900 * GB)
 
 
+def test_a_plex_that_is_another_server_is_told_with_nothing_being_deleted(get, conn, world):
+    _set(conn, setup_plex_other="other")
+
+    notes = get("/api/dashboard/stats")["notices"]
+
+    (note,) = [n for n in notes if n["kind"] == "plex_server"]
+    assert "another server" in note["reason"]
+
+
 def _used_today(conn, disk, gb):
     conn.execute(
         "INSERT INTO eviction_days (disk_key, day, evicted_bytes) VALUES (?, ?, ?)",

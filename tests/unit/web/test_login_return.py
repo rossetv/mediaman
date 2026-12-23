@@ -21,6 +21,7 @@ from mediaman.domain.auth.return_path import safe_return_path
 from mediaman.web.routes.auth import _limiter
 from mediaman.web.routes.auth import router as auth_router
 from mediaman.web.routes.kept import router as kept_router
+from tests.helpers.factories import insert_settings
 
 HARNESS = Path(__file__).parent / "js" / "api_login_harness.js"
 JUMP_HARNESS = Path(__file__).parent / "js" / "login_jump_harness.js"
@@ -133,7 +134,11 @@ def test_an_address_outside_the_pages_of_this_app_is_no_place_to_return_to(targe
 
 
 @pytest.mark.parametrize("target", ["//example.com", "/api/auth/logout"])
-def test_signing_in_never_follows_an_address_outside_the_pages_of_this_app(client, admin, target):
+def test_signing_in_never_follows_an_address_outside_the_pages_of_this_app(
+    client, conn, admin, target
+):
+    # An admin whose setup is not finished is taken to it instead.
+    insert_settings(conn, setup_finished="true")
     resp = client.post("/login?next=" + quote(target, safe=""), data=_CREDENTIALS)
 
     assert (resp.status_code, resp.headers["location"]) == (302, "/")

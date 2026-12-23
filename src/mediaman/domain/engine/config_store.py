@@ -225,6 +225,13 @@ def delete_profile(conn: sqlite3.Connection, profile_id: int) -> None:
 # === Library settings ===
 
 
+#: The setting that lists the Plex libraries the last reading held; absent where none was read.
+READ_LIBRARIES_KEY = "setup_read_libraries"
+#: What a library set up to be read follows, by its kind: only what is new, so that nothing old
+#: is fetched and no better copy of what is there.
+FOLLOWS_NEW = {"movie": "none", "tv": "future", "anime": "future"}
+
+
 def set_library_settings(
     conn: sqlite3.Connection,
     plex_library_id: str,

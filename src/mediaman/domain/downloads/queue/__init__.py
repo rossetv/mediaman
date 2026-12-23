@@ -54,6 +54,7 @@ _HOLDING = frozenset(
         "nzbget_no_history",
         "nzbget_paused",
         "nzbget_news_server",
+        "nzbget_no_news",
         "not_started",
         "no_folders",
         "category_missing",

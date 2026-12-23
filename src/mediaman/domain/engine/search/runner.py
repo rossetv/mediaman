@@ -28,6 +28,9 @@ What the first answers leave with no release is asked for further (see ``further
 a person waits for, and by one in a few of the others, as old posts seldom change. A press that
 found a part grabs it first and leaves the rest to a search of its own.
 
+While downloading cannot happen (see ``searches_wait``) no search starts: each waits in its
+table and uses no try.
+
 What each search found, the looks that grab nothing among them, is also kept in memory, up to
 ``KEPT_HITS`` releases for ``CANDIDATES_KEPT``, download links and all (the stored candidates
 leave the links out, as they carry the indexer's key), so a failed download's next release is
@@ -51,6 +54,7 @@ from collections import OrderedDict, deque
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
+from functools import partial
 
 from mediaman.domain.engine import failures, shadow, state
 from mediaman.domain.engine.api import (
@@ -109,6 +113,7 @@ from mediaman.domain.engine.search.context import (
     aired_ids,
     holds_unaired,
     load_context,
+    still_wanted,
     unit_for,
 )
 from mediaman.domain.engine.search.further import MAX_MORE, MORE_FOR_ROOM, Further
@@ -123,6 +128,7 @@ from mediaman.domain.engine.search.queries import (
 from mediaman.domain.engine.search.space import free_bytes_for, has_room
 from mediaman.domain.engine.search.wishes import Wish
 from mediaman.domain.eviction.config import read_eviction_config
+from mediaman.domain.setup.progress import download_gaps
 from mediaman.platform.db import get_db
 from mediaman.shared.time import now_utc
 
@@ -193,6 +199,13 @@ class _Found:
         silent = {o.indexer_id for o in self.outcomes if o.status != "ok"}
         asked = {o.indexer_id for o in self.outcomes}
         return frozenset(asked) - silent - self.limited - self.unheard
+
+
+def searches_wait(conn: sqlite3.Connection) -> bool:
+    """Whether searches are held back: with no indexer to ask or, unless on trial, no client
+    to send to, one would fetch nothing and still count as a try."""
+    needs = ("indexer", "client") if engine_mode() == "on" else ("indexer",)
+    return any(gap.startswith(needs) for gap in download_gaps(conn))
 
 
 class SearchRunner:
@@ -281,7 +294,7 @@ class SearchRunner:
         return job_id
 
     def _start_now(self, job_id: int) -> None:
-        if self._pool is not None:
+        if self._pool is not None and not searches_wait(self._connect()):
             with self._pending_lock:
                 self._pending.append(job_id)
             self._dispatch()
@@ -317,12 +330,14 @@ class SearchRunner:
 
     def run_next(self) -> str | None:
         """Run the waiting search that ranks first and return how it ended; None when none
-        waits. A search for what is no longer wanted is closed unrun. While no indexer may be
-        asked, only one a person waits for is run, to tell them so; while none has a query to
-        spare for the backlog yet, that waits."""
+        waits or searches are held back. A search for what is no longer wanted is closed
+        unrun. While no indexer may be asked, only one a person waits for is run, to tell them
+        so; while none has a query to spare for the backlog yet, that waits."""
         # The tick calls this even with nothing to search, so old results go then too.
         self._drop_expired()
         conn = self._connect()
+        if searches_wait(conn):
+            return None
         now = self._clock()
         if self._nobody_to_ask():
             job = self._claim_asked(conn, now)
@@ -645,6 +660,7 @@ class SearchRunner:
                         requested_by=requested_by,
                         asked=theirs,
                         only_way=only_way and missing,
+                        still_wanted=partial(still_wanted, ctx=ctx, slots=slots, now=self._clock()),
                     )
                 except HeldBack as exc:
                     logger.info("%s was not taken: %s", pick.name, exc)

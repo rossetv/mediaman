@@ -123,11 +123,12 @@ from mediaman.domain.library.scanner.repository.scheduled_actions import (
     schedule_eviction,
     tracked_paths,
 )
+from mediaman.domain.setup import plex_server
 from mediaman.platform.storage.deletion import paths_deletable
 from mediaman.platform.storage.disk_reads import DiskReads
 from mediaman.shared.arr_move import library_still_in_arr
 from mediaman.shared.audit import log_audit
-from mediaman.shared.settings_reader import get_setting
+from mediaman.shared.settings_reader import get_setting, get_string_setting
 from mediaman.shared.time import now_iso, now_utc, parse_iso_utc
 
 if TYPE_CHECKING:
@@ -462,6 +463,21 @@ def _plex_libraries(conn: sqlite3.Connection, secret_key: str) -> Callable[[], d
         return {lib["id"]: lib["type"] for lib in plex.get_libraries()}
 
     return read
+
+
+def _plex_is_known(conn: sqlite3.Connection) -> bool:
+    """Whether the saved address answers as the server the libraries were chosen on. With no
+    address saved nothing can be read of what plays, so the pass stops by itself."""
+    url = get_string_setting(conn, "plex_url")
+    if not url:
+        return True
+    found = plex_server.server_at(url)
+    if found and plex_server.is_known_server(conn, found):
+        return True
+    if not found:
+        plex_server.note_silent(conn)
+    logger.warning("eviction: evicting nothing: %s", plex_server.trouble(conn))
+    return False
 
 
 def _ticked_libraries(conn: sqlite3.Connection) -> list[str]:
@@ -1478,6 +1494,9 @@ def _one_pass(
     _last_in_full, _turned_down = now, None
     # Before what plays is read: it can take minutes.
     disks = run.disks = [_looked_at(run, disk) for disk in disks]
+    if not _plex_is_known(conn):
+        hold(conn, orders, "plex", now)
+        return
     playing = playing_now(conn, read_sessions)
     if not playing.readable:
         logger.warning("eviction: Plex's sessions could not be read; evicting nothing this pass")

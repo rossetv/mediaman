@@ -151,6 +151,10 @@ class World:
             "INSERT INTO engine_quality_profiles (name, kind, min_quality, cutoff_quality,"
             " max_quality) VALUES ('Example HD', 'tv', 'HDTV-720p', 'WEBDL-1080p', 'Bluray-1080p')"
         ).lastrowid
+        conn.execute(
+            "INSERT INTO engine_download_clients (kind, name, url)"
+            " VALUES ('nzbget', 'client', 'http://nzbget.example.invalid')"
+        )
         conn.commit()
         self.series = store.add_series(
             conn, tmdb_id=901, title="Example Show", now=ISO, tvdb_id=4242, profile_id=profile
@@ -1772,6 +1776,46 @@ def test_a_try_for_another_copy_whose_librarys_disk_went_says_so_and_not_that_nz
 
 
 @pytest.mark.parametrize(
+    "missing",
+    [
+        ("engine_indexers",),
+        ("engine_download_clients",),
+        ("engine_indexers", "engine_download_clients"),
+    ],
+)
+def test_a_search_waits_unused_until_there_is_an_indexer_and_a_download_client(world, missing):
+    indexer = _Indexer(PACK)
+    slots = world.slots(indexer)
+    for table in missing:
+        world.conn.execute(f"UPDATE {table} SET enabled = 0")
+    world.conn.commit()
+    before = set(threading.enumerate())
+
+    job = world.runner(slots, _Grabber(), **FAST).press(Unit("tv", world.series, 1))
+
+    assert set(threading.enumerate()) <= before  # nothing was started at once
+    restarted = world.runner(slots, _Grabber(), **FAST)
+    assert restarted.run_next() is None
+    assert world.job(job)["started_at"] is None
+    assert indexer.asked == []
+
+    for table in missing:
+        world.conn.execute(f"UPDATE {table} SET enabled = 1")
+    world.conn.commit()
+    assert restarted.run_next() == "grabbed"
+
+
+def test_a_trial_run_searches_with_no_download_client(world, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
+    world.conn.execute("DELETE FROM engine_download_clients")
+    world.conn.commit()
+    runner = world.runner(world.slots(_Indexer(PACK)), _Grabber(), **FAST)
+    world.queue()
+
+    assert runner.run_next() == "shadow"
+
+
+@pytest.mark.parametrize(
     ("posted", "asked"),
     [
         (2014, ["Example Film 2014"]),
@@ -1994,6 +2038,53 @@ def test_a_post_that_cannot_be_judged_does_not_cost_the_search_the_others(world)
     listed = runner.search_releases(TitleKey("tv", 901), 1)
 
     assert [r.name for r in listed] == [E02]
+
+
+def _grabbing(world, indexer, before_send) -> tuple[SearchRunner, _Client]:
+    """A runner with the real grabber, where *before_send* happens between a search's decision
+    and its download being sent."""
+
+    class _Late(Grabber):
+        def grab(self, *args, **kwargs):
+            before_send()
+            return super().grab(*args, **kwargs)
+
+    slots, client = world.slots(indexer), _Client()
+    pacer = HostPacer(clock=lambda: 0.0, sleep=lambda _s: None)
+    grabber = _Late(client, {s.id: s for s in slots}, world.status, pacer=pacer, clock=lambda: NOW)
+    return world.runner(slots, grabber, **FAST), client
+
+
+@pytest.mark.parametrize("reason", ["press", "backlog"])
+def test_a_file_recorded_once_a_search_has_decided_is_not_replaced(world, reason):
+    def record():
+        if world.conn.execute("SELECT 1 FROM engine_episode_files").fetchone() is None:
+            store.add_episode_file(world.conn, world.episodes[0], "own.mkv", ISO)
+
+    runner, client = _grabbing(world, _Indexer(PACK, E01, E02), record)
+    runner.run_job(world.queue(reason))
+
+    assert [name for name, *_ in client.adds] == [E02]
+
+
+def test_an_episode_no_longer_wanted_once_a_search_has_decided_is_not_sent(world):
+    def unwant():
+        store.set_episodes_monitored(world.conn, [world.episodes[0]], False)
+
+    runner, client = _grabbing(world, _Indexer(E01, E02), unwant)
+    runner.run_job(world.queue())
+
+    assert [name for name, *_ in client.adds] == [E02]
+
+
+def test_another_copy_a_person_wants_is_sent_in_the_place_of_the_file_there(world):
+    for n, episode in enumerate(world.episodes):
+        store.add_episode_file(world.conn, episode, f"e{n}.mkv", ISO, quality_name="WEBDL-1080p")
+    runner, client = _grabbing(world, _Indexer(PACK), lambda: None)
+    runner.search_releases(TitleKey("tv", 901), 1)
+
+    assert runner.retry_next(Unit("tv", world.series, 1), frozenset(world.episodes)) == "grabbed"
+    assert [name for name, *_ in client.adds] == [PACK]
 
 
 def test_a_search_for_another_copy_a_person_asked_for_is_waited_for_until_it_has_run(

@@ -56,3 +56,5 @@ class Pool:
 # Apart, so that a Plex server that hangs cannot stop anyone's sign-in at plex.tv.
 PLEX_SERVER = Pool(4)
 PLEX_TV = Pool(8)
+# And apart again: reading a hung server's libraries must not stop another being chosen.
+PLEX_LIBRARIES = Pool(4)
