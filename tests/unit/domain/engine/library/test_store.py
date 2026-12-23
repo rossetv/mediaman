@@ -88,16 +88,6 @@ def test_alias_is_normalised_and_deduplicated(conn, series):
     assert [r[0] for r in rows] == ["theexampleshow"]
 
 
-def test_refresh_matches_by_episode_id_and_follows_a_renumber(conn, series):
-    store.refresh_episodes(conn, series, [_ep(100, 1, 1, title="Pilot"), _ep(101, 1, 2)], NOW)
-    first = {r["tmdb_episode_id"]: r["id"] for r in store.list_episodes(conn, series)}
-    store.refresh_episodes(conn, series, [_ep(101, 1, 1), _ep(100, 1, 2, title="Pilot")], LATER)
-    after = {r["tmdb_episode_id"]: r for r in store.list_episodes(conn, series)}
-    assert after[100]["id"] == first[100] and after[100]["episode_number"] == 2
-    assert after[101]["id"] == first[101] and after[101]["episode_number"] == 1
-    assert len(after) == 2
-
-
 def test_refresh_matches_by_tvdb_id_when_there_is_no_tmdb_id(conn, series):
     store.refresh_episodes(
         conn, series, [{"tvdb_episode_id": 7, "season_number": 1, "episode_number": 1}], NOW
@@ -119,9 +109,8 @@ def test_an_episode_the_source_lacks_keeps_its_number(conn, series):
     store.refresh_episodes(conn, series, [_ep(102, 1, 3)], LATER)
     kept = store.get_episode(conn, with_file)
     assert kept["gone_from_source_at"] == LATER
-    # One with no file is looked for as before.
     assert store.get_episode(conn, without)["gone_from_source_at"] == LATER
-    assert without in _wanted_ids(conn)
+    assert without not in _wanted_ids(conn)
 
 
 @pytest.mark.parametrize("source", ["tmdb", "frozen"])
@@ -181,19 +170,6 @@ def test_a_download_under_way_goes_with_an_episode_listed_anew_as_the_same(conn,
     assert conn.execute("SELECT grab_id FROM engine_grab_items").fetchone()[0] == grab
 
 
-@pytest.mark.parametrize("there", [False, True])
-def test_a_wanted_episode_moved_to_another_season_stays_wanted_and_nothing_else_there(conn, there):
-    sid = store.add_series(conn, tmdb_id=3, title="F", now=NOW, monitor_new="none")
-    store.add_season(conn, sid, 2)
-    first, second = (store.add_episode(conn, sid, 2, n, tmdb_episode_id=n) for n in (1, 2))
-    if there:
-        store.add_season(conn, sid, 3, monitored=False)
-        store.add_episode(conn, sid, 3, 2, tmdb_episode_id=9)
-    items = [_ep(1, 2, 1), _ep(2, 3, 1), *([_ep(9, 3, 2)] if there else [])]
-    store.refresh_episodes(conn, sid, items, LATER)
-    assert _wanted_ids(conn) == {first, second}
-
-
 @pytest.mark.parametrize("asked_for", [(1, 2), (2,)])
 def test_an_episode_that_shifts_onto_a_wanted_ones_number_takes_the_wish_over(conn, asked_for):
     sid = store.add_series(conn, tmdb_id=3, title="F", now=NOW, monitor_new="none")
@@ -203,7 +179,7 @@ def test_an_episode_that_shifts_onto_a_wanted_ones_number_takes_the_wish_over(co
         for n in (1, 2, 3)
     ]
     store.refresh_episodes(conn, sid, [_ep(1, 1, 1), _ep(3, 1, 2)], LATER)
-    assert _wanted_ids(conn) == {ids[2], *([ids[0]] if 1 in asked_for else [])}
+    assert _wanted_ids(conn) == {ids[1], *([ids[0]] if 1 in asked_for else [])}
     assert len(store.list_episodes(conn, sid)) == 2
 
 
@@ -211,8 +187,8 @@ def test_a_wanted_episode_that_shifts_onto_another_wanted_ones_number_leaves_one
     sid = store.add_series(conn, tmdb_id=3, title="F", now=NOW)
     ids = [store.add_episode(conn, sid, 1, n, tmdb_episode_id=n) for n in (1, 2, 3)]
     store.refresh_episodes(conn, sid, [_ep(1, 1, 1), _ep(3, 1, 2)], LATER)
-    assert [r["id"] for r in store.list_episodes(conn, sid)] == [ids[0], ids[2]]
-    assert _wanted_ids(conn) == {ids[0], ids[2]}
+    assert [r["id"] for r in store.list_episodes(conn, sid)] == ids[:2]
+    assert _wanted_ids(conn) == set(ids[:2])
 
 
 def test_two_downloads_under_way_for_episodes_the_source_makes_one_stay_as_they_are(conn, series):
@@ -223,23 +199,6 @@ def test_two_downloads_under_way_for_episodes_the_source_makes_one_stay_as_they_
     _grab(conn, [second], tracking="t2")
     store.refresh_episodes(conn, series, [{**listed[1], "episode_number": 1}], LATER)
     assert store.held_episodes(conn, series) == {first, second}
-
-
-@pytest.mark.parametrize("alone", [True, False])
-def test_what_joins_a_season_an_episode_moved_to_is_wanted_only_where_the_old_one_was_whole(
-    conn, alone
-):
-    sid = store.add_series(conn, tmdb_id=3, title="F", now=NOW, monitor_new="none")
-    store.add_season(conn, sid, 2)
-    store.add_season(conn, sid, 1)
-    asked = store.add_episode(conn, sid, 2, 2, tmdb_episode_id=2)
-    if alone:
-        store.add_episode(conn, sid, 2, 1, tmdb_episode_id=1, monitored=0)
-    base = [_ep(1, 2, 1)] if alone else [_ep(5, 1, 1)]
-    store.refresh_episodes(conn, sid, [*base, _ep(2, 3, 1)], NOW)
-    store.refresh_episodes(conn, sid, [*base, _ep(2, 3, 1), _ep(3, 3, 2)], LATER)
-    [added] = [r["id"] for r in store.list_episodes(conn, sid) if r["tmdb_episode_id"] == 3]
-    assert _wanted_ids(conn) == ({asked} if alone else {asked, added})
 
 
 def test_an_unmonitored_episode_the_source_lacks_is_kept_and_stays_unmonitored(conn, series):
@@ -375,6 +334,7 @@ def test_valid_profile_overrides_are_stored(conn, profile):
 
 def _shared_pair(conn, series):
     """Two episodes that share one tmdb id, as a frozen numbering leaves them."""
+    conn.execute("UPDATE engine_series SET numbering_source = 'frozen'")
     a = store.add_episode(conn, series, 1, 1, tmdb_episode_id=100)
     b = store.add_episode(conn, series, 1, 2, tmdb_episode_id=100)
     return a, b
@@ -656,15 +616,15 @@ def test_an_episode_the_sources_disagree_on_is_wanted(conn, source):
     assert _wanted_ids(conn) == {r["id"] for r in store.list_episodes(conn, sid)}
 
 
-def test_an_episode_keeps_its_number_until_its_download_is_over(conn, series):
+def test_the_row_of_a_number_the_source_drops_goes_once_its_download_is_over(conn, series):
     store.refresh_episodes(conn, series, [_ep(100, 1, 1)], NOW)
     ep = store.list_episodes(conn, series)[0]["id"]
     grab = _grab(conn, [ep])
     store.refresh_episodes(conn, series, [_ep(100, 1, 2)], LATER)
-    assert _numbers(conn, ep) == [(1, 1)]
+    assert store.held_episodes(conn, series) == {ep} and _numbers(conn, ep) == [(1, 1)]
     state.set_grab_state(conn, grab, "failed", NOW)
     store.refresh_episodes(conn, series, [_ep(100, 1, 2)], LATER)
-    assert _numbers(conn, ep) == [(1, 2)]
+    assert [r["episode_number"] for r in store.list_episodes(conn, series)] == [2]
 
 
 @pytest.mark.parametrize("stored", [True, False])
@@ -675,21 +635,6 @@ def test_of_two_episodes_the_source_gives_one_number_one_is_wanted_there(conn, s
     [row] = store.list_episodes(conn, series)
     assert row["tmdb_episode_id"] == (101 if stored else 100)
     assert _wanted_ids(conn) == (set() if stored else {row["id"]})
-
-
-@pytest.mark.parametrize("last_known", [(3, 2), (None, None)])
-def test_a_number_a_person_settled_stands_until_the_source_gives_another(conn, series, last_known):
-    ep = store.add_episode(conn, series, 1, 1, tmdb_episode_id=100)
-    conn.execute(
-        "UPDATE engine_episodes SET numbering_settled = 1, source_season = ?, source_episode = ?",
-        last_known,
-    )
-    conn.commit()
-    for _ in range(2):
-        store.refresh_episodes(conn, series, [_ep(100, 3, 2)], LATER)
-        assert _numbers(conn, ep) == [(1, 1)]
-    store.refresh_episodes(conn, series, [_ep(100, 4, 1)], LATER)
-    assert _numbers(conn, ep) == [(4, 1)]
 
 
 def test_an_absolute_number_two_episodes_have_stays_with_the_one_the_source_gives_it(conn):

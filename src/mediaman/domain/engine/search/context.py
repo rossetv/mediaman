@@ -375,6 +375,12 @@ def _series(
             and season["monitored"]
             and row["monitored"]
             and not row["numbering_review"]
+            and (
+                row["gone_from_source_at"] is None
+                or row["numbering_settled"]
+                or series["numbering_source"] == "frozen"
+                or all(number != row["season_number"] for number, _ in listed)
+            )
         )
         if row["gone_from_source_at"] is not None and (
             # A listed episode has the number, so releases under it are that one's.

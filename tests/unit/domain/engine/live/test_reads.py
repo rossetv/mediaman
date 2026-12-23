@@ -291,6 +291,8 @@ def test_a_season_is_judged_by_what_the_source_lists_and_the_rest_is_told_apart(
     unwanted = store.add_episode(conn, show, 1, 5, air_date_utc="2025-06-08", monitored=0)
     undated = store.add_episode(conn, show, 1, 6)
     conn.execute("DELETE FROM engine_episodes WHERE episode_number IN (2, 3)")
+    # One with its own numbers, which the source need not list.
+    conn.execute("UPDATE engine_series SET numbering_source = 'frozen'")
     _unlisted(conn, show, 4, 5, 6)
 
     state = reads.states(conn, [SHOW], NOW)[SHOW]

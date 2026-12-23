@@ -191,7 +191,11 @@ def test_a_redownload_leaves_episodes_the_source_dropped_unmonitored(conn, serie
 
 
 @pytest.mark.parametrize("want_again", ["redownload", "want"])
-def test_asking_again_wants_an_unlisted_episode_that_was_had(conn, series, want_again):
+def test_asking_again_wants_an_unlisted_episode_of_a_show_with_its_own_numbers(
+    conn, series, want_again
+):
+    conn.execute("UPDATE engine_series SET numbering_source = 'frozen'")
+    conn.commit()
     had = store.list_episodes(conn, series)[0]["id"]
     store.add_episode_file(conn, had, "a.mkv", NOW)
     store.refresh_episodes(conn, series, [_ep(11, 1, 2), _ep(20, 2, 1)], LATER)
@@ -369,7 +373,8 @@ def test_an_eviction_is_on_disk_for_another_connection_when_it_returns(conn, ser
         other.close()
 
 
-def test_a_flagged_episode_is_not_wanted_and_one_the_source_lacks_is(conn, series):
+def test_a_flagged_episode_is_not_wanted_and_one_a_show_numbers_itself_is(conn, series):
+    conn.execute("UPDATE engine_series SET numbering_source = 'frozen'")
     first, second, third = _ids(store.list_episodes(conn, series))
     conn.execute("UPDATE engine_episodes SET numbering_review = 1 WHERE id = ?", (first,))
     conn.execute("UPDATE engine_episodes SET gone_from_source_at = ? WHERE id = ?", (NOW, second))
