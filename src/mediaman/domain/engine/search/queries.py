@@ -21,6 +21,7 @@ from dataclasses import replace
 from mediaman.domain.engine.decide.profiles import is_below_cutoff
 from mediaman.domain.engine.decide.specs import year_fits
 from mediaman.domain.engine.decide.types import Episode, TitleContext
+from mediaman.domain.engine.decide.whose import as_posted
 from mediaman.domain.engine.indexers.newznab import SearchKind
 from mediaman.domain.engine.indexers.search import SearchRequest
 from mediaman.domain.engine.release.parse_movie import LATIN_SPELT
@@ -167,7 +168,10 @@ def other_name_queries(ctx: TitleContext, episodes: Iterable[Episode]) -> list[S
     own = _words(_name(ctx))
     # Releases are named in Latin letters, and a name that holds every word of the title's own
     # finds nothing that one does not.
-    other = next((a for a in ctx.known_as if _is_latin(a) and not own <= _words(_sent(a))), None)
+    language = ctx.original_language
+    other = next(
+        (a for a in ctx.known_as if _is_latin(a) and not own <= _words(_sent(a, language))), None
+    )
     if other is None:
         return []
     ctx = replace(ctx, names=(other,))
@@ -181,10 +185,10 @@ def _plain(name: str) -> str:
     return "".join(c for c in unicodedata.normalize("NFKD", name) if not unicodedata.combining(c))
 
 
-def _sent(name: str) -> str:
+def _sent(name: str, language: str | None = None) -> str:
     """*name* as an indexer is asked for it: indexers match words as written, and post names
     carry no accents or punctuation."""
-    text = unicodedata.normalize("NFC", name).translate(_APOSTROPHES).replace("&", " and ")
+    text = as_posted(name.translate(_APOSTROPHES), language).replace("&", " and ")
     text = _GROUPED.sub(lambda n: re.sub(r"[,.]", "", n[0]), text)
     # Letter by letter: decomposing the whole name would split Hangul and unvoice kana.
     spelt = (
@@ -206,7 +210,7 @@ def _is_latin(name: str) -> bool:
 
 
 def _name(ctx: TitleContext) -> str:
-    return _sent(ctx.names[0]) if ctx.names else ""
+    return _sent(ctx.names[0], ctx.original_language) if ctx.names else ""
 
 
 def _ids(ctx: TitleContext, kinds: tuple[str, ...]) -> dict[str, int | str]:

@@ -614,3 +614,31 @@ def test_the_country_names_cost_no_call_in_the_namesake_lookup() -> None:
     _of_one_name(client.series(42), lambda name: asked.append(name) or (), name_of)
 
     assert asked == ["Harbour Lights"]
+
+
+@pytest.mark.parametrize(
+    ("name", "language", "spelt"),
+    [
+        ("Die Möwenbrücke", "de", ["Die Moewenbruecke"]),
+        ("Möwenbrücke", "sv", []),
+        ("Harbour Lights", "de", []),
+    ],
+)
+def test_a_show_is_also_known_as_posts_write_its_name(name, language, spelt) -> None:
+    route = _series_route({1: 1})
+    record = {"name": name, "original_name": name, "original_language": language}
+    record["alternative_titles"] = {}
+    client, _ = _client(
+        lambda path, params: {} if path == "/search/tv" else {**route(path, params), **record}
+    )
+
+    assert [a.title for a in client.series(42).alt_titles if a.source == "tmdb"] == spelt
+
+
+def test_a_german_original_title_is_also_known_with_its_umlauts_written_out() -> None:
+    record = {"title": "Gull Bridge", "original_title": "Möwenbrücke", "original_language": "de"}
+    client, _ = _client(
+        lambda path, params: {} if path == "/search/movie" else {**_movie([]), **record}
+    )
+
+    assert "Moewenbruecke" in [a.title for a in client.movie(77).alt_titles]

@@ -273,6 +273,23 @@ def test_a_show_written_with_its_country_in_full_is_taken(home):
     assert home.client.sent == [_episode(".Australia")]
 
 
+def _german_show(home: Home) -> Unit:
+    show = home.show("Die Möwenbrücke", original_language="de")
+    record = {"name": "Die Möwenbrücke", "original_name": "Die Möwenbrücke"}
+    _told(home, "series", show, {**record, "original_language": "de"})
+    return Unit("tv", show)
+
+
+def test_a_german_title_is_asked_for_and_taken_with_its_umlauts_written_out(home):
+    release = "Die.Moewenbruecke.S01E01.1080p.WEB-DL.H264-GRP"
+    queries = _literal(home, release)
+
+    home.press(_german_show(home))
+
+    assert home.client.sent == [release]
+    assert not [q for q in queries if "Mowen" in q]
+
+
 def test_a_post_with_the_word_us_and_the_american_mark_is_taken(home):
     release = "Between.Us.US.S01E01.1080p.WEB-DL.H264-GRP"
     home.indexer(post(release))

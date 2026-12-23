@@ -307,3 +307,20 @@ def test_an_other_name_with_letters_posts_spell_in_ascii_is_asked_for():
     assert [r.query for r in other_name_queries(ctx, ctx.episodes)] == [
         "Lodz Strasse AEro thing oeuf dad"
     ]
+
+
+@pytest.mark.parametrize(
+    ("language", "name", "sent"),
+    [
+        ("de", "Über die Brücke nach Köln", "Ueber die Bruecke nach Koeln"),
+        ("de", "Die Mädchenstraße", "Die Maedchenstrasse"),
+        ("sv", "Över bron", "Over bron"),
+    ],
+)
+def test_a_name_is_sent_as_posts_in_its_language_write_it(language, name, sent):
+    ctx = replace(
+        _show(Episode(1, 1, 1)), names=(name,), original_language=language, known_as=(name,)
+    )
+
+    assert [r.query for r in name_queries(ctx, ctx.episodes)] == [sent]
+    assert other_name_queries(ctx, ctx.episodes) == []
