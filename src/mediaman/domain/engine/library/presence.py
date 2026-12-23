@@ -256,8 +256,8 @@ def note_seen(conn: sqlite3.Connection, mark: Callable[[str], bool]) -> None:
         for f, found in looks.items()
         if found and (found.holds or (found.marked and not is_away(conn, f, found)))
     }
-    empty = [f for f, x in looks.items() if x and not (x.holds or x.marked or x.missing)]
-    again = [f for f in empty if _noted(conn, f) == _NOT_MARKED and _blank(conn, f, looks[f])]
+    empty = {f: x for f, x in looks.items() if x and not (x.holds or x.marked or x.missing)}
+    again = [f for f, x in empty.items() if _noted(conn, f) == _NOT_MARKED and _blank(conn, f, x)]
     marked = _marks.read_all([*again, *(f for f, x in there.items() if x.holds)], mark)
     with conn:
         for folder in [*there, *(f for f in again if marked[f])]:
