@@ -187,7 +187,7 @@
 
   var PROBLEMS = {
     not_started: function () {
-      return alone('Downloading didn’t start', 'Restart mediaman; its log says why.', { to: null });
+      return alone('Downloading didn’t start', 'Restart mediaman where it’s installed. It tries to start downloading again as it comes up.', { to: null });
     },
 
     no_nzbget: function () {

@@ -56,6 +56,13 @@ def test_the_groups_are_not_drawn_before_it_is_known_what_they_hold(seen) -> Non
     assert seen["first"] == {"groups": [], "card": True}
 
 
+def test_downloads_that_did_not_start_send_nobody_to_a_log(seen) -> None:
+    (problem,) = judge(Facts("on", datetime(2026, 6, 1, tzinfo=UTC), not_started=True))
+    for said in (" ".join(str(part) for part in seen["words"]["notStarted"]), problem.text):
+        assert "Restart mediaman" in said
+        assert " log " not in said
+
+
 def test_red_is_where_nothing_can_download_and_amber_where_something_still_works(seen) -> None:
     colours = seen["colours"]
     spent = colours["spentAndRunningOut"]
