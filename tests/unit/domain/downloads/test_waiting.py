@@ -275,6 +275,29 @@ def test_a_chosen_copy_that_was_never_fetched_is_not_told_as_broken(conn, people
     assert _marks(conn) == (False, False, True)
 
 
+def test_a_show_of_which_only_another_copy_is_looked_for_names_no_season_and_is_still_read(
+    conn, people, fake
+):
+    found = _waited(conn, tried=[(SHOW, "Small Hours", "looking")])
+
+    assert [(r["seasons"], r["hand"]) for r in found.rows] == [([], False)]
+
+
+def test_a_title_whose_choice_cannot_be_read_costs_no_other_its_row(
+    conn, people, fake, monkeypatch, caplog
+):
+    def broken(*_):
+        raise RuntimeError("cannot be read")
+
+    monkeypatch.setattr(fake, "last_choice", broken)
+    part = _queued("downloading", 1)
+
+    rows = [_waited(conn, part).rows for _ in range(2)]
+
+    assert [len(r) for r in rows] == [1, 1]
+    assert [r.exc_info[0] for r in caplog.records if r.exc_info] == [RuntimeError]
+
+
 def test_what_is_not_out_yet_is_listed_only_where_somebody_asked(conn, people, fake):
     fake.know_movie(
         FILM.tmdb_id, "Ember Coast", year=2027, release_date=NOW.date() + timedelta(days=30)

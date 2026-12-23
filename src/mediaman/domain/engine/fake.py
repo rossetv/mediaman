@@ -676,6 +676,8 @@ class FakeEngine:
     def last_choice(
         self, key: TitleKey, season: int | None = None, episode: int | None = None
     ) -> LastChoice | None:
+        if key.kind == "tv" and season is None:
+            raise ValueError("a show needs its season")
         chosen = [
             (release, at, ref)
             for of, release, at, ref, held in reversed(self._chosen)

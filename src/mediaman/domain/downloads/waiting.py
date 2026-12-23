@@ -7,6 +7,7 @@ Header, home row and panel say the very same of a title, so all three are told f
 from __future__ import annotations
 
 import contextlib
+import logging
 import sqlite3
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
@@ -26,6 +27,8 @@ from mediaman.domain.engine.api import (
 )
 from mediaman.shared.time import now_utc
 from mediaman.shared.title_states import most_telling
+
+logger = logging.getLogger(__name__)
 
 #: What ends the key of what is fetched by itself, so that its Stop ends that alone.
 COPY_KEY = ":copy"
@@ -269,13 +272,26 @@ def _why(
     return "asked"
 
 
+# The titles whose choice could not be read, so that each is logged once and not at every read.
+_unreadable: set[str] = set()
+
+
+def _log_once(key: str) -> None:
+    """Log the error being handled, once for the title *key*."""
+    if key not in _unreadable:
+        _unreadable.add(key)
+        logger.exception("the copy chosen by hand of %s could not be read", key)
+
+
 def _by_hand(
     engine: Engine, row: Row, parts: Sequence[Part], seasons: Sequence[int]
 ) -> tuple[bool, str]:
     """Whether a copy of *row* chosen by hand is on its way among *parts*, and where none is, why
     the last one chosen could not be had; "" where it could."""
     assert row.media is not None  # a row somebody waits for has a title
-    choices = [c for s in seasons or (None,) if (c := engine.last_choice(row.media, s))]
+    # A show of which only another copy is looked for names no season, and is asked of none.
+    asked = seasons if row.media.kind == "tv" else (None,)
+    choices = [c for s in asked if (c := engine.last_choice(row.media, s))]
     names = {p.download.release_name for p in parts if p.download}
     if any(c.release in names for c in choices):
         return True, ""
@@ -359,7 +375,11 @@ def _row(
     if state == "later" and "comes" in item:
         made["comes"] = item["comes"]
     if engine and state not in ("placing", "later"):
-        made["hand"], lost = _by_hand(engine, row, parts, seasons)
+        try:
+            made["hand"], lost = _by_hand(engine, row, parts, seasons)
+        except Exception:  # rationale: a mark on one row is not worth every admin's list
+            lost = ""
+            _log_once(item["key"])
         if lost in (NO_ROOM_CAME, NOT_FETCHED):
             made["hand_unfetched"] = True
         else:
