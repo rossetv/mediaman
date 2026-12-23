@@ -95,9 +95,8 @@ def test_a_video_as_long_as_the_others_was_that_night_is_not_taken(world, length
     if found:
         assert (done.folder, file) == (Folder.MAY_GO, None)
     else:
-        # Nothing tells the two apart: it is there, and a person is asked.
-        assert done.result is Result.IMPORTED
-        assert world.state_of(file) == namesakes.TAKEN
+        # Nothing tells the two apart: it is there.
+        assert done.result is Result.IMPORTED and file is not None
 
 
 @pytest.mark.parametrize(
@@ -134,7 +133,7 @@ def test_a_night_of_the_others_posted_a_day_late_takes_no_good_files_place(world
     late = _name(rest=guest)
     assert world.search(late, reason="cutoff") == []
     done, file = world.tonight(late, "a.mkv")
-    assert (done.folder, file) == (Folder.KEPT, there)
+    assert (done.folder, file) == (Folder.MAY_GO, there)
 
 
 def test_a_night_of_the_others_posted_a_day_late_is_not_filed_where_its_length_tells(world):

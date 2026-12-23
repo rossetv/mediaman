@@ -87,7 +87,7 @@ class TestAdd:
         assert p[0] == "My Show.nzb"
         assert base64.b64decode(p[1]) == b"<nzb/>"
         assert p[2:4] == ["tv", 50]
-        assert p[8] == "all"
+        assert p[8] == "force"
         assert p[9] == [["drone", "abc123"]]
 
     def test_the_body_sent_is_the_json_requests_would_have_built(self, client, rpc):
@@ -242,6 +242,35 @@ class TestQueue:
         (job,) = client.queue()
         assert job.status is JobStatus.PAUSED and not job.client_paused
 
+    @pytest.mark.parametrize(("files", "left"), [(2, 0), (3, 2**32)])
+    def test_a_group_with_only_spare_repair_files_paused_has_nothing_left_to_fetch(
+        self, client, rpc, files, left
+    ):
+        rpc.results["listgroups"] = [
+            self.group(PausedSizeHi=1, RemainingFileCount=files, RemainingParCount=2)
+        ]
+        rpc.results["status"] = {"DownloadPaused": False}
+        (job,) = client.queue()
+        assert (job.status, job.remaining_bytes) == (JobStatus.PAUSED, left)
+
+    @pytest.mark.parametrize(
+        ("health", "critical", "status"),
+        [
+            (849, 1000, JobStatus.FAILED),
+            # With no repair files known, NZBGet gives a download up only below 850.
+            (990, 1000, JobStatus.PAUSED),
+            (899, 900, JobStatus.FAILED),
+            (900, 900, JobStatus.PAUSED),
+        ],
+    )
+    def test_a_paused_group_with_too_much_missing_has_failed(
+        self, client, rpc, health, critical, status
+    ):
+        rpc.results["status"] = {"DownloadPaused": False}
+        paused = self.group(PausedSizeHi=1, Health=health, CriticalHealth=critical)
+        rpc.results["listgroups"] = [paused, self.group(Health=1, CriticalHealth=900)]
+        assert [j.status for j in client.queue()] == [status, JobStatus.DOWNLOADING]
+
     def test_a_global_pause_keeps_each_groups_own_status_and_marks_the_client_paused(
         self, client, rpc
     ):
@@ -386,6 +415,83 @@ class TestHistory:
             ("1", JobStatus.DELETED),
             ("2", JobStatus.FAILED),
         ]
+
+
+class TestRoom:
+    def test_the_room_to_spare_is_that_of_the_fuller_disk_beyond_what_nzbget_keeps(
+        self, client, rpc
+    ):
+        sizes = {"FreeDiskSpaceHi": 1, "FreeInterDiskSpaceLo": 300 * 1024**2}
+        rpc.results["status"] = sizes | {"TotalDiskSpaceHi": 9, "TotalInterDiskSpaceHi": 9}
+        rpc.results["config"] = [{"Name": "DiskSpace", "Value": "250"}]
+        assert client.spare_room() == 50 * 1024**2
+
+    def test_a_disk_nzbget_cannot_read_is_not_a_full_one(self, client, rpc):
+        rpc.results["status"] = {"FreeDiskSpaceLo": 0, "TotalDiskSpaceLo": 0}
+        rpc.results["config"] = [{"Name": "DiskSpace", "Value": "250"}]
+        assert client.spare_room() is None
+
+    @pytest.mark.parametrize(
+        ("text", "at", "itself"),
+        [
+            ("Low disk space on /dl/inter. Pausing download", 100, True),
+            ("Could not write to disk. Pausing download", 100, True),
+            ("Low disk space on /dl/inter. Pausing download", 98, False),
+            ("Pausing download before post-processing", 100, False),
+        ],
+    )
+    def test_nzbget_paused_itself_if_its_log_says_so_since_then(
+        self, client, rpc, text, at, itself
+    ):
+        rpc.results["log"] = [{"Kind": "WARNING", "Time": at, "Text": text}]
+        assert client.paused_for_room(99.5) is itself
+
+
+class TestIsFree:
+    @pytest.mark.parametrize(
+        ("status", "free"),
+        [
+            ({}, True),
+            ({"DownloadPaused": True}, False),
+            ({"QuotaReached": True}, False),
+            ({"PostJobCount": 1}, False),
+            ({"NewsServers": [{"Active": True, "QuotaReached": True}]}, False),
+            (
+                {"NewsServers": [{"Active": True, "QuotaReached": q} for q in (True, False)]},
+                True,
+            ),
+            ({"NewsServers": [{"Active": False, "QuotaReached": False}]}, False),
+            ({"NewsServers": []}, True),
+        ],
+    )
+    def test_nzbget_is_free_to_download_unless_it_says_what_keeps_it(
+        self, client, rpc, status, free
+    ):
+        rpc.results |= {"status": status, "log": []}
+        assert client.is_free(0) is free
+
+    def test_nzbget_is_not_free_while_its_news_server_fails(self, client, rpc):
+        said = {"Kind": "ERROR", "Time": 5, "Text": "Connection to news.example.invalid failed"}
+        rpc.results |= {"status": {}, "log": [said]}
+        assert client.is_free(0) is False
+
+
+def test_an_empty_queue_still_says_whether_nzbget_is_paused(client, rpc):
+    for paused in (True, False):
+        rpc.results |= {"status": {"DownloadPaused": paused}, "listgroups": []}
+        assert client.queue() == [] and client.queue_paused is paused
+
+
+class TestPropagationDelay:
+    def test_it_is_given_in_seconds(self, client, rpc):
+        rpc.results["config"] = [{"Name": "PropagationDelay", "Value": "45"}]
+        assert client.propagation_delay() == 45 * 60
+
+    @pytest.mark.parametrize("config", [[], [{"Name": "PropagationDelay", "Value": "soon"}]])
+    def test_one_that_cannot_be_read_is_not_taken_for_none(self, client, rpc, config):
+        rpc.results["config"] = config
+        with pytest.raises(DownloadClientError):
+            client.propagation_delay()
 
 
 class TestNewsServerFails:
@@ -674,6 +780,13 @@ def test_an_error_reply_to_a_read_of_the_settings_is_not_quoted(
     assert ("secret-value" in str(failed.value)) is (method == "version")
 
 
+def test_when_nzbget_started_and_ended_a_job_are_told_by_its_own_clock(client, rpc):
+    rpc.results["status"] = {"ServerTime": 5000, "UpTimeSec": 60}
+    rpc.results["history"] = [hist(HistoryTime=4900)]
+    assert client.started_at() == 4940
+    assert client.history()[0].ended_at == 4900
+
+
 @pytest.mark.parametrize(
     ("status", "finishing"),
     [
@@ -687,7 +800,10 @@ def test_an_error_reply_to_a_read_of_the_settings_is_not_quoted(
         ("VERIFYING_REPAIRED", True),
         ("RENAMING", True),
         ("UNPACKING", True),
+        ("QS_QUEUED", True),
         ("MOVING", True),
+        ("POST_UNPACK_RENAMING", True),
+        ("POST_DOWNLOAD_RENAMING", True),
         ("EXECUTING_SCRIPT", True),
         ("PP_FINISHED", True),
     ],

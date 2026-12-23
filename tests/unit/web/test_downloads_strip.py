@@ -12,9 +12,16 @@ from mediaman.domain.downloads import coming_up, requested, strip, titles
 from mediaman.domain.downloads.queue import _reset_previous_queue
 from mediaman.domain.downloads.strip import StripItem
 from mediaman.domain.engine import current
-from mediaman.domain.engine.api import EngineError, EpisodeRef, QueueStatus, Release, TitleKey
+from mediaman.domain.engine.api import (
+    EngineError,
+    EpisodeRef,
+    Health,
+    QueueStatus,
+    Release,
+    TitleKey,
+)
 from mediaman.domain.engine.fake import FakeEngine
-from mediaman.domain.library.activity import needs
+from mediaman.domain.engine.problems import Problem
 from mediaman.domain.library.catalog import LibraryIndex, clear_library_index
 from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
@@ -167,48 +174,6 @@ def test_a_viewer_is_told_nothing_of_anybody_else_s_download(engine, viewer, con
 def test_a_viewer_is_told_nothing_the_downloads_page_keeps_from_one(engine, viewer):
     body = _get(viewer)
     assert not {"abandon_visible", "searching_since"} & set(body.json()["items"][0])
-
-
-def test_a_copy_only_an_admin_can_say_of_is_told_whole_to_them_and_to_a_viewer_as_that(
-    engine, viewer, conn
-):
-    ref = next(q.ref for q in engine.queue() if q.title == "Ember Coast")
-    engine.fail_in_doubt(ref, "a.mkv", "its name says Ember Coast (1998)")
-
-    def told():
-        strip.shared.clear()
-        item = _by_title(_get(viewer).json()["items"])["Ember Coast"]
-        return item["state"], item["attention"]
-
-    assert told() == (
-        "needs_attention",
-        "A copy was found that may be another title’s. An admin has to look at it first",
-    )
-    _as_admin(conn, asked=True)
-    assert told() == (
-        "needs_attention",
-        "mediaman isn’t sure that a.mkv is this title: its name says Ember Coast (1998)",
-    )
-
-
-def test_a_release_found_in_doubt_is_an_admins_to_say_of_and_for_a_viewer_still_looked_for(
-    engine, viewer, conn
-):
-    engine.cancel(next(q.ref for q in engine.queue() if q.title == "Ember Coast"))
-    key = next(q.key for q in engine.queue() if q.title == "Ember Coast")
-    engine.find_in_doubt(key, "Ember.Coast.1080p", "its name could also mean another")
-
-    def told():
-        strip.shared.clear()
-        item = _by_title(_get(viewer).json()["items"])["Ember Coast"]
-        return item["state"], item["attention"]
-
-    assert told() == ("searching", "")
-    _as_admin(conn, asked=True)
-    assert told() == (
-        "needs_attention",
-        "mediaman isn’t sure that Ember.Coast.1080p is this title: its name could also mean another",
-    )
 
 
 def test_the_strip_says_how_many_titles_are_coming_soon(engine, viewer):
@@ -641,13 +606,17 @@ def test_the_strip_says_of_a_search_whether_it_runs_now(engine, viewer):
 
 
 @pytest.mark.parametrize("admin", [True, False])
-def test_only_an_admin_is_told_whether_the_server_needs_them(
+def test_only_an_admin_is_told_what_mediaman_cannot_get_over_alone(
     admin, engine, viewer, conn, monkeypatch
 ):
-    monkeypatch.setattr(needs, "something_needs_you", lambda conn, secret_key: True)
+    down = Problem("nzbget_login", "stop", "get", "nzbget", "", what="wrong")
+    monkeypatch.setattr(engine, "health", lambda: Health(found=(down,)))
     if admin:
         _as_admin(conn)
 
-    chip = _get(viewer).json()["chip"]
+    fire = _get(viewer).json()["chip"].get("fire", "absent")
 
-    assert chip.get("server", "absent") == (True if admin else "absent")
+    if admin:
+        assert fire["text"].startswith("NZBGet refuses") and fire["href"].startswith("/settings/")
+    else:
+        assert fire == "absent"

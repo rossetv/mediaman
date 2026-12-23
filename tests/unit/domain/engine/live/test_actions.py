@@ -1,4 +1,4 @@
-"""The engine's write side over real tables: what each call changes, and that none runs in shadow."""
+"""The engine's write side over real tables: what each call changes, and that none runs while off."""
 
 from __future__ import annotations
 
@@ -25,7 +25,8 @@ from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.candidate import build_candidate
 from mediaman.domain.engine.decide.specs import evaluate
 from mediaman.domain.engine.decide.types import Reason, Unit
-from mediaman.domain.engine.importing.run import DISK_AWAY, NOT_AT, not_placed_reason
+from mediaman.domain.engine.failures import NO_VIDEO
+from mediaman.domain.engine.importing.run import DISK_AWAY, NOT_AT
 from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.library import store, wanted
 from mediaman.domain.engine.live import actions, reads
@@ -130,7 +131,7 @@ class Refresher:
 
 
 class Pressed(list):
-    def __call__(self, unit):
+    def __call__(self, unit, first=frozenset()):
         self.append(unit)
 
 
@@ -192,10 +193,10 @@ def _state(conn, grab_id):
     return state.get_grab(conn, grab_id)["state"]
 
 
-# --- shadow -------------------------------------------------------------------------
+# --- off ----------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("mode", ["shadow", "off"])
+@pytest.mark.parametrize("mode", ["off"])
 def test_no_write_runs_unless_the_engine_is_on_and_each_leaves_the_tables_alone(
     conn, film, press, mode
 ):
@@ -375,23 +376,6 @@ def test_an_anime_with_no_anime_library_lies_with_tv_and_is_an_anime_all_the_sam
     assert added.title.anime and added.title.folder.startswith("/media/tv/")
 
 
-@pytest.mark.parametrize("anime", [True, False])
-def test_a_show_added_beside_another_is_an_anime_by_its_own_record(conn, libraries, anime):
-    root = conn.execute("SELECT id FROM engine_root_folders WHERE kind = 'tv'").fetchone()[0]
-    first = store.add_series(
-        conn, tmdb_id=10, title="Harbour Lights", now=STAMP, root_folder_id=root,
-        path="Harbour Lights", series_type="standard" if anime else "anime",
-        plex_library_id="lib-tv",
-    )  # fmt: skip
-    actions.add_beside(
-        conn, "on", 11, first, now=NOW, refresh_title=Refresher(),
-        sources=SimpleNamespace(tmdb=_anime_tmdb() if anime else Tmdb()),
-    )  # fmt: skip
-    [added] = conn.execute("SELECT * FROM engine_series WHERE tmdb_id = 11").fetchall()
-    assert added["series_type"] == ("anime" if anime else "standard")
-    assert added["root_folder_id"] == root
-
-
 @pytest.mark.parametrize(
     ("title", "year", "folder"),
     [
@@ -444,27 +428,6 @@ def test_seasons_for_a_movie_or_a_season_a_new_show_lacks_are_refused_and_leave_
 def test_a_title_with_no_library_for_its_kind_is_refused(conn, press):
     with pytest.raises(EngineUnavailable, match="library"):
         _add(conn, FILM, press=press)
-
-
-def test_a_show_added_beside_another_lies_with_it_and_nothing_of_it_is_wanted(conn, libraries):
-    root = store.add_root_folder(conn, "tv", "/media/more-tv", STAMP)
-    first = store.add_series(
-        conn, tmdb_id=10, title="Harbour Lights", now=STAMP, year=2005, root_folder_id=root,
-        path="Harbour Lights", plex_library_id="lib-tv",
-    )  # fmt: skip
-    for _ in range(2):
-        actions.add_beside(
-            conn, "on", 11, first, now=NOW, sources=SimpleNamespace(tmdb=Tmdb()),
-            refresh_title=Refresher(),
-        )  # fmt: skip
-    [added] = conn.execute("SELECT * FROM engine_series WHERE tmdb_id = 11").fetchall()
-    assert (added["root_folder_id"], added["plex_library_id"]) == (root, "lib-tv")
-    assert store.get_title_path(conn, "series", added["id"]) == (
-        "/media/more-tv/Harbour Lights (2020) {tmdb-11}"
-    )
-    assert not any(wanted for wanted, _ in _seasons(conn, SHOW).values())
-    assert added["monitor_new"] == "none"
-    assert planner.wanted_lists(conn, NOW).missing == ()
 
 
 def test_a_title_added_again_is_not_looked_up_or_read_again(conn, film, press):
@@ -1010,41 +973,29 @@ def test_a_download_dropped_with_nothing_to_follow_leaves_the_film_wanted_with_i
     assert movie["monitored"] == 1 and movie["file_id"] is not None
     assert _state(conn, gid) == "cancelled" and client.removed == ["t1"]
     assert state.get_grab(conn, gid)["last_error"] == "stopped by request"
-    assert state.is_blocklisted(conn, "movie", "Rel.1", guid="g-t1")
+    # No other copy of the file is fetched by itself till one is asked for.
+    assert store.get_movie_file(conn, movie["file_id"])["upgrades_stopped"] == 1
     assert conn.execute("SELECT COUNT(*) FROM engine_search_jobs").fetchone()[0] == 0
 
 
-@pytest.mark.parametrize(("folder_left", "gone"), [(True, False), (False, True)])
-def test_a_kept_download_the_client_lists_no_more_has_gone_only_with_its_folder(
-    conn, film, tmp_path, folder_left, gone
-):
-    gid = _grab(conn, "movie", film, "t1", "held")
-    reason = not_placed_reason(10)
-    conn.execute("UPDATE engine_grabs SET last_error = ? WHERE id = ?", (reason, gid))
-    conn.commit()
-    video = tmp_path / "Rel.1" / "video.mkv"
-    if folder_left:
-        video.parent.mkdir()
-        video.write_bytes(b"x")
-    client = Client(root=str(tmp_path))
-
-    removed = actions.remove_kept(conn, "on", "t1", now=NOW, client=client, mapper=MAPPER)
-
-    assert removed is gone and video.exists() is folder_left
-
-
-def test_a_dropped_download_that_brings_something_missing_is_not_blocklisted(conn, film):
-    _grab(conn, "movie", film, "t1", origin="upgrade")
+@pytest.mark.parametrize("has_file", [False, True])
+@pytest.mark.parametrize("held_as", [None, NO_VIDEO])
+def test_a_stop_blocks_no_release_but_one_that_failed(conn, film, has_file, held_as):
+    if has_file:
+        store.add_movie_file(conn, film, "f.mkv", STAMP)
+    gid = _grab(conn, "movie", film, "t1", origin="upgrade")
+    if held_as:
+        state.set_grab_state(conn, gid, "held", STAMP, error=held_as, our_fault=True)
 
     actions.retry(conn, "on", "t1", now=NOW, client=None, mapper=MAPPER, next_release=None)
 
-    assert not state.is_blocklisted(conn, "movie", "Rel.1", guid="g-t1")
+    assert state.is_blocklisted(conn, "movie", "Rel.1", guid="g-t1") is bool(held_as)
 
 
 def test_wanting_a_title_again_lifts_what_a_stop_blocklisted_and_nothing_else(conn, film, press):
-    store.add_movie_file(conn, film, "f.mkv", STAMP)
-    _grab(conn, "movie", film, "t1", origin="upgrade")
-    actions.retry(conn, "on", "t1", now=NOW, client=None, mapper=MAPPER, next_release=None)
+    # As a stop once did.
+    reason = "stopped by request"
+    state.add_blocklist(conn, "movie", film, "Rel.1", STAMP, guid="g-t1", reason=reason)
     state.add_blocklist(conn, "movie", film, "Bad.1", STAMP, guid="g-bad", reason="it failed")
 
     actions.set_wanted(conn, "on", FILM, True, now=NOW, press=press, client=None, mapper=MAPPER)
@@ -1218,34 +1169,11 @@ def test_a_stop_holds_for_a_film_whose_file_is_another_films(conn, film, press):
     assert len(planner.wanted_lists(conn, NOW).missing) == 1
 
 
-def test_no_copy_of_a_file_that_may_be_another_films_is_looked_for_until_a_person_says(conn, film):
+def test_no_better_copy_is_looked_for_of_a_file_a_person_keeps(conn, film):
     _upgradable(conn, film)
-    conn.execute("UPDATE engine_movie_files SET other_show_state = 'taken'")
+    conn.execute("UPDATE engine_movie_files SET other_show_state = 'kept'")
     conn.commit()
     assert not _swept(conn) and _better_copy(conn) == {Reason.NOT_AN_UPGRADE}
-
-
-@pytest.mark.parametrize("let_go", [False, True])
-def test_a_copy_kept_in_doubt_takes_no_ones_place_when_the_search_for_another_is_stopped(
-    conn, film, let_go
-):
-    _upgradable(conn, film)
-    _grab(conn, "movie", film, "t1", origin="upgrade")
-    actions.retry(
-        conn, "on", "t1", now=NOW, client=None, mapper=MAPPER,
-        next_release=lambda unit, replacing: search_state.enqueue(conn, unit, "retry", STAMP),
-    )  # fmt: skip
-    doubted = _grab(conn, "movie", film, "t2", origin="upgrade")
-    state.set_grab_state(conn, doubted, "failed", STAMP)
-    state.hold_failed_grab(
-        conn, doubted, STAMP, error=not_placed_reason(1, "its name says"), in_doubt=True
-    )
-    if let_go:
-        state.drop_in_doubt(conn, doubted, STAMP)
-
-    search_state.end_retries(conn, "movie", FILM.tmdb_id, STAMP)
-
-    assert not _swept(conn)
 
 
 @pytest.mark.parametrize("copies", [True, False], ids=["an admin", "a viewer"])

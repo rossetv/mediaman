@@ -116,7 +116,7 @@ _BODIES = {
 @pytest.fixture
 def signed_out(conn, monkeypatch):
     # The engine's routes answer 404 while the engine is off, so switch it on to test their guard.
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
     # The Claude connection answers only with an https base URL, so give it one.
     conn.execute(
         "INSERT OR REPLACE INTO settings (key, value, encrypted, updated_at)"

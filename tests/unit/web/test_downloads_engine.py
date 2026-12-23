@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -13,15 +13,13 @@ from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.downloads import coming_up, requested, strip, titles
 from mediaman.domain.downloads.queue import _reset_previous_queue
 from mediaman.domain.engine import current, news_server, state
-from mediaman.domain.engine.api import Asks, EpisodeRef, QueueStatus, Release, TitleKey
+from mediaman.domain.engine.api import Asks, QueueStatus, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.library import store
 from mediaman.domain.library.catalog import clear_library_index
-from mediaman.domain.media_actions.jobs import forget_built
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.downloads import router as downloads_router
 from mediaman.web.routes.downloads_strip import router as strip_router
-from tests.helpers.factories import insert_settings
 
 NOW = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
 FILM, DONE = TitleKey("movie", 601), TitleKey("movie", 602)
@@ -158,17 +156,8 @@ def test_on_while_starting_the_strip_leaves_every_open_request_open(on, admin, c
     assert open_rows.fetchone()[0] == 1
 
 
-@pytest.mark.parametrize(
-    ("finished", "row"),
-    [
-        (None, ("way", "searching", "another", "another")),
-        (NOW.isoformat(), ("back", "tried", "none_better", None)),
-    ],
-    ids=["still-searching", "none-found"],
-)
-def test_on_a_replacement_asked_for_again_has_a_row_though_nothing_is_missing(
-    fake, admin, conn, finished, row
-):
+@pytest.mark.parametrize("finished", [None, NOW.isoformat()], ids=["still-searching", "none-found"])
+def test_on_a_replacement_has_a_row_only_while_it_is_looked_for(fake, admin, conn, finished):
     movie = store.add_movie(conn, tmdb_id=FILM.tmdb_id, title="Ember Coast", now=NOW.isoformat())
     store.add_movie_file(conn, movie, "Ember Coast.mkv", NOW.isoformat())
     grab = state.begin_grab(
@@ -183,93 +172,9 @@ def test_on_a_replacement_asked_for_again_has_a_row_though_nothing_is_missing(
     )
     conn.commit()
 
-    (card,) = _rows(admin)
+    cards = [(c["group"], c["state"], c["told"], c["copy"]) for c in _rows(admin)]
 
-    assert (card["group"], card["state"], card.get("told"), card.get("copy")) == row
-
-
-@pytest.mark.parametrize("let_go", [False, True])
-def test_a_try_for_another_copy_that_brought_one_in_doubt_asks_in_the_titles_one_row(
-    fake, admin, conn, let_go
-):
-    stamp = NOW.isoformat()
-    movie = store.add_movie(conn, tmdb_id=FILM.tmdb_id, title="Ember Coast", now=stamp)
-    store.add_movie_file(conn, movie, "Ember Coast.mkv", stamp)
-    grab = state.begin_grab(
-        conn, tracking_id="t1", kind="movie", title_id=movie, release_title="t1",
-        origin="upgrade", now=stamp, movie_id=movie,
-    )  # fmt: skip
-    state.set_grab_state(conn, grab, "cancelled", stamp, error=state.TRIED_ANOTHER)
-    conn.execute(
-        "INSERT INTO engine_search_jobs (kind, title_id, reason, priority, created_at,"
-        " finished_at, outcome) VALUES ('movie', ?, 'retry', 1, ?, ?, 'none_taken')",
-        (movie, stamp, stamp),
-    )
-    conn.commit()
-    fake.know_movie(FILM.tmdb_id, "Ember Coast", year=2025)
-    fake.add_title(FILM)
-    fake.offer(_release(FILM, "one"))
-    fake.finish(fake.grab(_release(FILM, "one")))
-    fake.offer(_release(FILM, "two"))
-    ref = fake.grab(_release(FILM, "two"), replace_existing=True)
-    fake.fail_in_doubt(ref, "two.mkv", "its name says another")
-    if let_go:
-        fake.remove_kept(ref)
-    rows = _rows(admin)
-    tried = [row["told"] for row in rows if row["state"] == "tried"]
-    asks = [row["kept"]["file"] for row in rows if row.get("stuck") == "doubt"]
-    # One removed is a try that brought nothing: the row does not vanish with it.
-    assert (tried, asks) == ((["none_better"], []) if let_go else ([], ["two.mkv"]))
-
-
-def test_the_page_is_told_that_with_eviction_off_a_yes_removes_no_title(fake, admin, conn):
-    insert_settings(conn, eviction_mode="off")
-    fake.know_movie(FILM.tmdb_id, "Ember Coast", year=2025)
-    fake.add_title(FILM)
-    fake.find_in_doubt(FILM, "one", "its name could also mean another")
-
-    (row,) = _rows(admin)
-
-    assert (row["kept"]["found"], row["kept"]["evicts"]) == (True, False)
-
-
-@pytest.mark.parametrize("kept", [1, 3], ids=["another-seasons-copy", "its-own-seasons-copy"])
-def test_a_copy_kept_in_doubt_explains_a_failed_try_of_its_own_season_alone(
-    fake, admin, conn, kept
-):
-    stamp, show = NOW.isoformat(), TitleKey("tv", 700)
-    series = store.add_series(conn, tmdb_id=show.tmdb_id, title="Salt Road", now=stamp)
-    episode = store.add_episode(conn, series, 3, 1)
-    store.add_episode_file(conn, [episode], "three.mkv", stamp)
-    grab = state.begin_grab(
-        conn, tracking_id="t1", kind="tv", title_id=series, release_title="t1",
-        origin="upgrade", now=stamp, episode_ids=[episode],
-    )  # fmt: skip
-    state.set_grab_state(conn, grab, "cancelled", stamp, error=state.TRIED_ANOTHER)
-    conn.execute(
-        "INSERT INTO engine_search_jobs (kind, title_id, season_number, reason, priority,"
-        " created_at, finished_at, outcome)"
-        " VALUES ('tv', ?, 3, 'retry', 1, ?, ?, 'none_taken')",
-        (series, stamp, stamp),
-    )
-    conn.commit()
-    aired = [date(2025, 1, 1)]
-    fake.know_show(show.tmdb_id, "Salt Road", tvdb_id=900, seasons={1: aired, 3: aired})
-    fake.add_title(show, frozenset({kept}))
-    first, second = (
-        replace(_release(show, name), episodes=(EpisodeRef(kept, 1),)) for name in ("one", "two")
-    )
-    fake.offer(first)
-    fake.finish(fake.grab(first))
-    fake.offer(second)
-    ref = fake.grab(second, replace_existing=True)
-    fake.fail_in_doubt(ref, "odd.mkv", "its name says another")
-
-    rows = _rows(admin)
-
-    tried = [row["told"] for row in rows if row["state"] == "tried"]
-    asks = [row["kept"]["file"] for row in rows if row.get("stuck") == "doubt"]
-    assert (tried, asks) == ((["none_better"] if kept == 1 else []), ["odd.mkv"])
+    assert cards == ([] if finished else [("way", "searching", "another", "another")])
 
 
 def test_a_find_the_librarys_absent_disk_holds_up_is_told_as_such(fake, admin):
@@ -303,52 +208,15 @@ def test_a_find_the_news_server_holds_up_is_told_as_such_and_is_not_over(fake, a
         fake.know_movie(FILM.tmdb_id, "Ember Coast", year=2025)
         fake.add_title(FILM)
         fake.searched(FILM, outcome="client_busy")
-    (busy,) = _rows(admin)
-    assert busy.get("told") == "client_busy"
+    if not held:
+        (busy,) = _rows(admin)
+        assert busy.get("told") == "client_busy"
 
     news_server.stalled(conn, now=stamp)
     titles.reset()
     (card,) = _rows(admin)
 
-    assert (card["state"], card["told"], "clear" in card["can"]) == (
-        "searching",
-        "news_server",
-        False,
-    )
-
-
-def test_on_a_replacements_row_lasts_as_long_as_the_episode_it_was_for_has_a_file(
-    fake, admin, conn
-):
-    stamp = NOW.isoformat()
-    series = store.add_series(conn, tmdb_id=901, title="Harbour Lights", now=stamp)
-    first, second = (store.add_episode(conn, series, 1, n) for n in (1, 2))
-    file = store.add_episode_file(conn, first, "S01E01.mkv", stamp)
-    grabbed = {"kind": "tv", "title_id": series, "origin": "upgrade", "now": stamp}
-    retried = state.begin_grab(
-        conn, tracking_id="t1", release_title="t1", episode_ids=[first], **grabbed
-    )
-    later = state.begin_grab(
-        conn, tracking_id="t2", release_title="t2", episode_ids=[second], **grabbed
-    )
-    state.set_grab_state(conn, retried, "cancelled", stamp, error=state.TRIED_ANOTHER)
-    state.set_grab_state(conn, later, "cancelled", stamp, error="cancelled by request")
-    conn.execute(
-        "INSERT INTO engine_search_jobs (kind, title_id, season_number, reason, priority,"
-        " created_at, finished_at, outcome) VALUES ('tv', ?, 1, 'retry', 1, ?, ?, 'none_taken')",
-        (series, stamp, stamp),
-    )
-    conn.commit()
-
-    def rows() -> list[str]:
-        forget_built()
-        return [c["title"] for c in _rows(admin)]
-
-    assert rows() == ["Harbour Lights"]
-    conn.execute("UPDATE engine_episodes SET file_id = NULL WHERE id = ?", (first,))
-    store.remove_file(conn, "episode", file)
-    conn.commit()
-    assert rows() == []
+    assert (card["state"], card["told"]) == ("searching", "news_server")
 
 
 class _InlinePool:

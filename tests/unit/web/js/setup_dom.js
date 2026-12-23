@@ -66,6 +66,7 @@ function load(files, answers = {}) {
     MM: {
       api: {
         get: call('GET'), post: call('POST'), put: call('PUT'), delete: call('DELETE'),
+        poll: (fn) => fn,
         messageOf: (e, words) => (e && e.message) || words,
       },
       reauth: { run: (fn) => fn() },

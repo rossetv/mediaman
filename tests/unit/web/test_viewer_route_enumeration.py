@@ -206,7 +206,6 @@ _VIEWER_MAY_REACH = {
     ("GET", "/api/poster/{rating_key}"),
     ("GET", "/history"),
     ("GET", "/api/history"),
-    ("GET", "/api/history/menu"),
     ("GET", "/account"),
     ("GET", "/api/account/plex"),
     ("POST", "/api/account/plex"),
@@ -319,8 +318,6 @@ def test_an_admin_reaches_every_route(guarded_app, conn, authed_client):
         "/api/watch/seen/",
         "/api/search/assist",
         "/api/history",
-        "/api/history/menu",
-        "/api/security-events",
     ],
 )
 def test_a_persons_own_data_is_not_answered_signed_out(conn, prefix):

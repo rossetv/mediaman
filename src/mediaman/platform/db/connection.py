@@ -256,12 +256,9 @@ _ADDED_COLUMNS = (
     ("engine_grabs", "asked", "INTEGER NOT NULL DEFAULT 0"),
     # 1 when a person chose this very release, and so said that it is the title's.
     ("engine_grabs", "picked", "INTEGER NOT NULL DEFAULT 0"),
-    # 1 when the download is kept for a person to say whether it is another title's.
-    ("engine_grabs", "in_doubt", "INTEGER NOT NULL DEFAULT 0"),
-    # What a person would use of a download kept so, as JSON, with the ids of the files they were told
-    # it replaces; and 1 once they said that it is the title's.
-    ("engine_grabs", "kept_file", "TEXT"),
-    ("engine_grabs", "used", "INTEGER NOT NULL DEFAULT 0"),
+    # How long each video ran that was refused for its length alone, as JSON: its episodes, the
+    # seconds and its size.
+    ("engine_grabs", "ran", "TEXT"),
     # 1 when its name left open whether it is the title's, and no person chose it: no title goes
     # for its room.
     ("engine_grabs", "unsure", "INTEGER NOT NULL DEFAULT 0"),
@@ -315,6 +312,25 @@ BEGIN
         WHERE id = OLD.tv_id AND viewer_id = OLD.user_id;
 END;
 """
+
+
+def _fill_asks(conn: sqlite3.Connection) -> None:
+    """Take over the requests an earlier version noted, but those that do not say which seasons,
+    and what was taken back while it ran."""
+    conn.execute(
+        "INSERT INTO asks (user_id, media_type, tmdb_id, seasons, asked_at)"
+        " SELECT user_id, media_type, tmdb_id, COALESCE(asked_seasons, '[-1]'), requested_at"
+        " FROM user_download_requests r"
+        " WHERE (asked_seasons IS NOT NULL OR media_type = 'movie') AND NOT EXISTS ("
+        "SELECT 1 FROM asks a WHERE a.user_id = r.user_id AND a.media_type = r.media_type"
+        " AND a.tmdb_id = r.tmdb_id AND a.asked_at >= r.requested_at)"
+    )
+    conn.execute(
+        "UPDATE asks SET ended_at = c.cancelled_at FROM cancelled_requests c"
+        " WHERE c.user_id = asks.user_id AND c.media_type = asks.media_type"
+        " AND c.tmdb_id = asks.tmdb_id AND c.cancelled_at >= asks.asked_at"
+        " AND asks.ended_at IS NULL"
+    )
 
 
 def _add_missing_columns(conn: sqlite3.Connection) -> None:
@@ -388,7 +404,8 @@ def _drop_guest_list(conn: sqlite3.Connection) -> None:
 
 
 #: Tables that only held the bookkeeping of the Sonarr and Radarr clients.
-_ARR_TABLES = (
+_GONE_TABLES = (
+    "activity_samples",
     "arr_search_throttle",
     "arr_searching_since",
     "arr_import_retries",
@@ -397,9 +414,9 @@ _ARR_TABLES = (
 )
 
 
-def _drop_arr_tables(conn: sqlite3.Connection) -> None:
+def _drop_gone_tables(conn: sqlite3.Connection) -> None:
     """At every start: an older version that runs again makes them anew."""
-    for table in _ARR_TABLES:
+    for table in _GONE_TABLES:
         conn.execute(f"DROP TABLE IF EXISTS {table}")
 
 
@@ -527,8 +544,9 @@ def init_db(db_path: str) -> sqlite3.Connection:
         _fill_session_ids(conn)
         _fill_last_active(conn)
         _take_over_plays(conn)
+        _fill_asks(conn)
         _drop_guest_list(conn)
-        _drop_arr_tables(conn)
+        _drop_gone_tables(conn)
         _finish_setup_once(conn)
         _note_unnoted_plex_address(conn)
         conn.commit()

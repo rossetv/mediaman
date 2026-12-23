@@ -75,8 +75,8 @@ const scenarios = {
   // The list before a letter is typed, and the ways from the letters to it and back.
   async opens() {
     const t = await onHome();
-    t.s.asked = list({ ready: [come('Lanterns')], way: [asked('Kites', HALF), asked('Post', { state: 'searching', told: 'none_found', group: 'looking' })],
-      later: [asked('Orbit', { state: 'coming', day: '2026-03-14' })], gone: [asked('Moon', { state: 'given_up', group: 'looking' })] });
+    t.s.asked = list({ ready: [come('Lanterns')], way: [asked('Kites', HALF), asked('Post', { state: 'searching', told: 'none_found', sought: true, group: 'looking' })],
+      later: [asked('Orbit', { state: 'coming', day: '2026-03-14' })], gone: [asked('Moon', { state: 'given_up', sought: true, group: 'looking' })] });
     await t.go(UP, RIGHT, OK);
     await t.step(400);
     const out = { seen: t.seen(), focused: t.focused(), tabs: t.appDoc.querySelectorAll('.tva-tab').map((n) => n.getAttribute('data-f')) };
@@ -98,7 +98,7 @@ const scenarios = {
       aCard('', {}), aCard('', { evicted: true }), aCard('', { release_date: '2026-03-14' }), aCard('', { state: 'wanted' }), aCard('', { unplayed: 'Disk isn’t connected' }),
       asked('', HALF), asked('', { state: 'downloading', percent: 52 }), asked('', { state: 'downloading', percent: 9, minutes: 20, season: 4 }, { kind: 'show' }),
       asked('', { state: 'almost_ready' }), asked('', { state: 'queued' }), asked('', { state: 'waiting_for_space' }), asked('', { state: 'needs_attention', stuck: 'admin' }),
-      asked('', { state: 'searching', looking: true }), asked('', { state: 'searching', told: 'none_found', group: 'looking' }), asked('', { state: 'coming', day: '2026-03-14' }), asked('', { state: 'coming' }),
+      asked('', { state: 'searching', looking: true }), asked('', { state: 'searching', told: 'none_found', sought: true, group: 'looking' }), asked('', { state: 'coming', day: '2026-03-14' }), asked('', { state: 'coming' }),
     ]);
     const t = await onFind(found('abc', { library: [held('Here')], elsewhere: cards }));
     await t.input('abc');

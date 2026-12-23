@@ -8,18 +8,16 @@ with every other. A film's namesakes in the library are looked for among the fil
 is asked for.
 
 ``look_over`` finds the files that are another show's (``decide.whose``), or may be, however they
-came in. Each is left as it is, neither searched for nor replaced, until a person says; only then
-does it count as no file, for the right copy to replace it. A name proves nothing by itself, since
+came in. ``replace_wrong`` has those replaced that surely are, a few at a time: only then does one
+count as no file, for the right copy to replace it. The rest are left as they are. A name proves nothing by itself, since
 a disc may carry any year. A length alone proves nothing either where the show itself runs so, for
 the guide may be wrong about it.
 
-A show that has one file of another's may have many: the rest of its lengths are read at once, and
-a person is asked about the show only then.
+A show that has one file of another's may have many: the rest of its lengths are read at once.
 """
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import os
@@ -41,7 +39,6 @@ from mediaman.domain.engine.decide.whose import (
     Show,
     Told,
     Whose,
-    dated_name,
     fits,
     forms_of,
     going_by,
@@ -57,14 +54,8 @@ from mediaman.domain.engine.library import presence, store
 from mediaman.domain.engine.metadata.schedule import ENDED
 from mediaman.domain.engine.release.parse_tv import ParsedSeries, parse_series
 from mediaman.domain.engine.state import (
-    MAYBE_OTHER_SHOW,
-    add_blocklist,
-    drop_in_doubt,
-    get_grab,
-    kept_in_doubt,
     own_transaction,
 )
-from mediaman.shared.time import now_iso
 
 logger = logging.getLogger(__name__)
 
@@ -119,29 +110,24 @@ DUBBED = "dubbed"
 #: It was fetched for want of a file, and nothing showed whose it is; the only one a film's file
 #: can be.
 TAKEN = "taken"
-#: A person wants it replaced, and a person wants it kept.
+#: It is being replaced, and a person wants it kept.
 ASKED, KEPT = "asked", "kept"
-#: A person wants one that was taken replaced.
+#: The same of one that was taken.
 AGAIN = "again"
-#: The files that count as none: no marked file is looked for or replaced but where a person asks.
+#: The files that count as none, so that the right ones are looked for.
 NOT_THERE = (ASKED, AGAIN)
 NOT_THERE_SQL = "SELECT id FROM engine_episode_files WHERE other_show_state IN ('asked', 'again')"
 FILMS_NOT_THERE_SQL = "SELECT id FROM engine_movie_files WHERE other_show_state = 'again'"
 #: Those with something against them, each a question of its own.
 AGAINST = (HAS_OWN, LACKS, OUTSIDE, LENGTH, RUNS, UNSURE, TORN, BESIDE)
-#: Those that nothing tells apart from the other show's.
-ALIKE = (DOUBLE, TAKEN)
-#: Of a file f: what is known of it, by the word of its state, whatever a person has said since.
-_WHY_SQL = "COALESCE(f.other_show_why, f.other_show_state) AS why"
 #: Those that are surely another show's.
 SURE = (HAS_OWN, LACKS, OUTSIDE)
-#: Those a person decides on.
-IN_DOUBT = (*AGAINST, *ALIKE, DUBBED)
+#: The most episodes of a show whose files are replaced at once, so that a wrong guess shows on few.
+AT_ONCE = 5
+#: The key in engine_meta of the episodes of a show whose files were, or are, replaced as wrong.
+_REPLACED = "replaced_files:"
 #: Of a file f: it is the show's own as far as anyone knows, whatever its language.
 OWN_SQL = f"(f.other_show_state IS NULL OR f.other_show_state = '{DUBBED}' OR f.other_show_why = '{DUBBED}')"
-_SHOWN_SQL = "other_show_state IN ('dubbed', 'replace', 'asked', 'lacks', 'outside', 'length', 'runs', 'unsure', 'torn', 'beside', 'double', 'taken', 'again')"
-
-
 # --- Which shows are namesakes --------------------------------------------
 
 
@@ -640,15 +626,6 @@ def _read_through(
     return new
 
 
-def being_read(conn: sqlite3.Connection, series_id: int) -> bool:
-    """Whether the show has a file of another's and its lengths are still to be read, so that no
-    person can be told yet how many there are."""
-    kept = _kept(conn, series_id)
-    if kept.get(_READ_THROUGH) or not (kept.get("library") or kept.get("others")):
-        return False
-    return series_id in _suspects(conn)
-
-
 def _judge_all(
     conn: sqlite3.Connection,
     files: Iterable[File],
@@ -717,6 +694,9 @@ def runs_so_itself(
     foreign = _mostly_foreign(show, season)
     beside = []
     for file in show:
+        # One that a person has replaced as it is wrong tells nothing.
+        if file.row["other_show_state"] in NOT_THERE:
+            continue
         if file.named is None and len(file.places) == 1:
             [(its, at)] = file.places
             if its == season:
@@ -953,32 +933,9 @@ def _is_whole(row: sqlite3.Row, path: str) -> bool:
         return False
 
 
-def read_again(conn: sqlite3.Connection, file_id: int, path: str | Path) -> None:
-    """Forget what is known of a file in whose place there is another, for the next look."""
-    try:
-        size = os.stat(path).st_size
-    except OSError:
-        size = 0
-    with own_transaction(conn):
-        conn.execute(
-            "UPDATE engine_episode_files SET length_seconds = NULL, length_stamp = NULL,"
-            " size_bytes = ?, other_show = NULL, other_show_state = NULL, other_show_why = NULL"
-            " WHERE id = ?",
-            (size, file_id),
-        )
-
-
-def is_anothers(conn: sqlite3.Connection, row: sqlite3.Row) -> bool:
-    """Whether the file of *row* is still known as the other show's by what the guides say now."""
-    if row["other_show_state"] not in SURE:
-        return False
-    files = files_of(conn, row["series_id"], only=row["id"])
-    return any(still_anothers(file, row["other_show"]) for file in files)
-
-
 def still_anothers(file: File, label: str | None) -> bool:
     """Whether the names and length of a file marked as surely the show of *label*'s still say so,
-    by the guides as they are now: what a move asks of it, and no other file is moved."""
+    by the guides as they are now."""
     other, how = _weigh(file, file.row["length_seconds"] or 0)
     # What its season told beside its title was so when it was marked.
     still = how in SURE or (file.sign and how in (LENGTH, UNSURE))
@@ -1101,17 +1058,62 @@ def _said_by(
     return read(row["release_title"] or ""), read(posixpath.basename(row["relative_path"]))
 
 
-def spared(row: sqlite3.Row, *, upgrades: bool, asked: bool) -> str | None:
-    """Why the marked file of *row* is not to go for the copy that would replace it; None when it
-    may. Asked again just before anything is done, as what was so when the copy was fetched may be
-    so no more. *upgrades* says the copy was fetched as a better one than that file, not for want
-    of one, and *asked* that a person asked for it."""
-    state = row["other_show_state"]
-    if state in NOT_THERE or (upgrades and asked):
-        return None
-    if state == DUBBED:
-        return "whether it stays is a person's to say"
-    return "a person keeps it" if state == KEPT else "whose it is is a person's to say"
+def replace_wrong(conn: sqlite3.Connection) -> int:
+    """Have a few files of each show replaced that are surely another show's, or in a language nobody
+    asked for: each stays until the right one is in. The next few follow once those are in and are no
+    such files again. Not one a person keeps or picked, nor of what is not wanted. Returns how many."""
+    by_show: dict[int, dict[int, list[sqlite3.Row]]] = defaultdict(lambda: defaultdict(list))
+    for row in conn.execute(
+        "SELECT e.series_id, e.id AS episode, f.id AS file, f.other_show_state AS state"
+        " FROM engine_episodes e JOIN engine_episode_files f ON f.id = e.file_id"
+        " JOIN engine_series s ON s.id = e.series_id"
+        " JOIN engine_seasons n ON n.series_id = s.id AND n.season_number = e.season_number"
+        " LEFT JOIN engine_grabs g ON g.id = f.imported_from_grab_id"
+        " WHERE f.other_show_state IS NOT NULL AND f.other_show_state != ?"
+        " AND s.monitored AND n.monitored AND n.evicted_at IS NULL AND e.monitored"
+        " AND NOT e.numbering_review AND NOT f.upgrades_stopped AND COALESCE(g.picked, 0) = 0"
+        " ORDER BY e.season_number, e.episode_number",
+        (KEPT,),
+    ).fetchall():
+        by_show[row["series_id"]][row["file"]].append(row)
+    count = 0
+    for series_id, files in by_show.items():
+        key = f"{_REPLACED}{series_id}"
+        kept = conn.execute("SELECT value FROM engine_meta WHERE key = ?", (key,)).fetchone()
+        replaced: list[int] = json.loads(kept[0]) if kept else []
+        rows = [row for each in files.values() for row in each]
+        if any(row["state"] in NOT_THERE or row["episode"] in replaced for row in rows):
+            continue
+        chosen: list[int] = []
+        going: list[int] = []
+        for file_id, each in files.items():
+            if each[0]["state"] in (*SURE, DUBBED) and (
+                not going or len(chosen) + len(each) <= AT_ONCE
+            ):
+                chosen += [row["episode"] for row in each]
+                going.append(file_id)
+        if not going:
+            continue
+        with own_transaction(conn):
+            conn.executemany(
+                "UPDATE engine_episode_files SET other_show_why = other_show_state,"
+                " other_show_state = ? WHERE id = ? AND other_show_state IS NOT NULL"
+                " AND other_show_state != ?",
+                [(ASKED, file_id, KEPT) for file_id in going],
+            )
+            conn.execute(
+                "INSERT OR REPLACE INTO engine_meta (key, value) VALUES (?, ?)",
+                (key, json.dumps([*replaced, *chosen])),
+            )
+        count += len(going)
+        logger.info("files of show %s are replaced as they are wrong: %d", series_id, len(going))
+    return count
+
+
+def spared(row: sqlite3.Row, *, asked: bool) -> str | None:
+    """Why the file of *row* is not to go for another copy, as a person keeps it; None when it may, as
+    when they *asked* for that copy."""
+    return "a person keeps it" if row["other_show_state"] == KEPT and not asked else None
 
 
 def _note(conn: sqlite3.Connection, file: sqlite3.Row, show: str | None, how: str | None) -> bool:
@@ -1146,349 +1148,3 @@ def marked(conn: sqlite3.Connection, *, films: bool = False) -> dict[int, str]:
     table = "engine_movie_files" if films else "engine_episode_files"
     query = f"SELECT id, other_show_state FROM {table} WHERE other_show_state IS NOT NULL"
     return {row[0]: row[1] for row in conn.execute(query)}
-
-
-def files_of_others(conn: sqlite3.Connection) -> list[sqlite3.Row]:
-    """The episodes whose file is another show's, or may be, for an admin, by show and number. ``wanted`` says
-    whether the right copy is searched for."""
-    return conn.execute(
-        "SELECT f.id AS file_id, f.other_show, f.other_show_state, f.release_title,"
-        f" {_WHY_SQL}, f.languages, f.size_bytes,"
-        " s.id AS series_id, s.title AS series_title, s.year, e.season_number, e.episode_number, e.title,"
-        " s.monitored AND n.monitored AND n.evicted_at IS NULL AND e.monitored"
-        "  AND NOT e.numbering_review AS wanted"
-        " FROM engine_episode_files f JOIN engine_episodes e ON e.file_id = f.id"
-        " JOIN engine_series s ON s.id = e.series_id"
-        " JOIN engine_seasons n ON n.series_id = e.series_id AND n.season_number = e.season_number"
-        f" WHERE f.{_SHOWN_SQL}"
-        " ORDER BY s.title, s.id, e.season_number, e.episode_number"
-    ).fetchall()
-
-
-def films_in_doubt(conn: sqlite3.Connection) -> list[sqlite3.Row]:
-    """The films whose file may be another film's, as ``files_of_others`` has the episodes."""
-    return conn.execute(
-        "SELECT f.id AS file_id, f.other_show, f.other_show_state, f.release_title,"
-        f" {_WHY_SQL},"
-        " m.id AS movie_id, m.title, m.year,"
-        " m.monitored AND m.evicted_at IS NULL AS wanted"
-        " FROM engine_movie_files f JOIN engine_movies m ON m.file_id = f.id"
-        f" WHERE f.{_SHOWN_SQL} ORDER BY m.title, m.id"
-    ).fetchall()
-
-
-def moving(conn: sqlite3.Connection) -> set[int]:
-    """The shows whose files are being moved to another, or were until a person stopped that."""
-    rows = conn.execute("SELECT series_id FROM show_moves WHERE state IN ('running', 'stopped')")
-    return {series_id for (series_id,) in rows}
-
-
-def asks(conn: sqlite3.Connection, line: Line) -> bool:
-    """Whether a person can answer the *line* now: not while more is still being learned of its
-    show, or its files are being moved."""
-    return line.asks and (
-        line.film
-        or line.dubbed
-        or (line.title_id not in moving(conn) and not being_read(conn, line.title_id))
-    )
-
-
-def problems(conn: sqlite3.Connection) -> list[str]:
-    """What a person has to settle, in a line for each show."""
-    asked = [line for line in lines(conn) if not line.film and asks(conn, line)]
-    shows, dubs = (
-        {(dated_name(x.title, x.year), x.title_id) for x in asked if x.dubbed is dubbed}
-        for dubbed in (False, True)
-    )
-    say = "Say what to do in Settings, under Quality & Files."
-    return [
-        *(
-            f"Files of {title} may be of another show of that name. {say}"
-            for title, _ in sorted(shows)
-        ),
-        *(
-            f"Files of {title} are in a language nobody asked for. {say}"
-            for title, _ in sorted(dubs)
-        ),
-        *(
-            f"The file of {dated_name(film['title'], film['year'])} may be another film. {say}"
-            for film in films_in_doubt(conn)
-            if film["other_show_state"] in IN_DOUBT
-        ),
-    ]
-
-
-def _block(conn: sqlite3.Connection, grab_id: int | None) -> None:
-    """Keep the release of that grab, under each of its names, from being fetched again for its
-    title."""
-    # Imported here: failures leads back to this module.
-    from mediaman.domain.engine.failures import _blocklist_entries
-
-    grab = None if grab_id is None else get_grab(conn, grab_id)
-    if grab is None:
-        return
-    for entry in _blocklist_entries(conn, grab):
-        known: dict[str, Any] = {k: entry[k] for k in ("guid", "indexer_id", "published_at")}
-        why = f"{MAYBE_OTHER_SHOW}a person has it replaced"
-        title = str(entry["release_title"])
-        add_blocklist(conn, grab["kind"], grab["title_id"], title, now_iso(), reason=why, **known)
-
-
-class Changed(Exception):
-    """The question is not of the very files that the person who answers was shown."""
-
-
-@dataclass(frozen=True)
-class Line:
-    """One question: the file of a film, or those of a show that may be of one other show. Or what
-    is being done: those of a show for which the same thing speaks for the other."""
-
-    #: The first of its files, by which it is answered.
-    file_id: int
-    film: bool
-    title: str
-    other: str | None
-    #: Whether a person has yet to say. Where not, the right copies are looked for, if wanted.
-    asks: bool
-    rows: tuple[sqlite3.Row, ...]
-
-    #: What speaks for the other show where the files are being replaced; None where nothing tells.
-    against: str | None = None
-
-    @property
-    def title_id(self) -> int:
-        return int(self.rows[0]["movie_id" if self.film else "series_id"])
-
-    @property
-    def year(self) -> int | None:
-        year: int | None = self.rows[0]["year"]
-        return year
-
-    @property
-    def dubbed(self) -> bool:
-        """Whether it is about the language of its files, and not about whose they are."""
-        return bool(self.rows[0]["why"] == DUBBED)
-
-    @property
-    def files(self) -> list[int]:
-        return sorted({row["file_id"] for row in self.rows})
-
-    @property
-    def shown(self) -> str:
-        """What stands for its files, and what is said of each and whether it is wanted, in the
-        answer of a person who was shown them."""
-        return f"{_digest(self.rows)}-{_wanted(self.rows)}"
-
-
-def _digest(rows: Iterable[sqlite3.Row]) -> str:
-    said = {
-        (row["file_id"], row["other_show_state"], row["why"], row["other_show"] or "")
-        for row in rows
-    }
-    return hashlib.sha256(json.dumps(sorted(said)).encode()).hexdigest()[:16]
-
-
-def _wanted(rows: Iterable[sqlite3.Row]) -> str:
-    """The same of which files a replacement is of: a person was told how many."""
-    files = sorted({row["file_id"] for row in rows if row["wanted"]})
-    return hashlib.sha256(json.dumps(files).encode()).hexdigest()[:16]
-
-
-def lines(conn: sqlite3.Connection) -> list[Line]:
-    """What an admin is shown and asked: the shows' first, a question once for each other show and
-    once for the languages, and what is being replaced once for each thing that speaks for it as
-    well."""
-    found: dict[tuple[object, ...], list[sqlite3.Row]] = {}
-    for row in files_of_others(conn):
-        in_doubt = row["other_show_state"] in IN_DOUBT
-        against = None if in_doubt or row["why"] in ALIKE else row["why"]
-        key = (row["series_id"], row["other_show"], in_doubt, row["why"] == DUBBED, against)
-        found.setdefault(key, []).append(row)
-    shows = [
-        Line(
-            file_id=min(row["file_id"] for row in rows),
-            film=False,
-            title=rows[0]["series_title"],
-            other=rows[0]["other_show"],
-            asks=rows[0]["other_show_state"] in IN_DOUBT,
-            rows=tuple(rows),
-            against=against,  # type: ignore[arg-type]
-        )
-        for (*_, against), rows in found.items()
-    ]
-    films = [
-        Line(
-            row["file_id"], True, row["title"], row["other_show"],
-            row["other_show_state"] in IN_DOUBT, (row,),
-        )
-        for row in films_in_doubt(conn)
-    ]  # fmt: skip
-    return shows + films
-
-
-def remember_before_stop(conn: sqlite3.Connection, kind: str, slots: Collection[int]) -> None:
-    """Before a person's stop switches off these films or episodes (by id), keep what those whose
-    file is being replaced had, for a Keep to bring back."""
-    titles, files, not_there = (
-        ("engine_movies", "engine_movie_files", FILMS_NOT_THERE_SQL)
-        if kind == "movie"
-        else ("engine_episodes", "engine_episode_files", NOT_THERE_SQL)
-    )
-    marks = ", ".join("?" for _ in slots)
-    # An episode is wanted only with its season and its show.
-    wanted = "t.monitored" if kind == "movie" else (
-        "t.monitored AND EXISTS (SELECT 1 FROM engine_seasons n JOIN engine_series s"
-        " ON s.id = n.series_id WHERE n.series_id = t.series_id AND s.monitored = 1"
-        " AND n.season_number = t.season_number AND n.monitored = 1)"
-    )  # fmt: skip
-    rows = conn.execute(
-        f"SELECT t.id, t.file_id, {wanted} AS monitored, f.upgrades_stopped FROM {titles} t"  # nosec B608
-        f" JOIN {files} f ON f.id = t.file_id WHERE t.id IN ({marks}) AND f.id IN ({not_there})",
-        tuple(slots),
-    ).fetchall()
-    conn.executemany(
-        # The first stop's: a later one finds them switched off already.
-        "INSERT OR IGNORE INTO engine_meta (key, value) VALUES (?, ?)",
-        [
-            (
-                f"{store.BEFORE_STOP}{kind}:{row['file_id']}:{row['id']}",
-                json.dumps([row["monitored"], not row["upgrades_stopped"]]),
-            )
-            for row in rows
-            if row["monitored"] or not row["upgrades_stopped"]
-        ],
-    )
-
-
-def _want_season_of(conn: sqlite3.Connection, episode_id: int) -> None:
-    """Want the season of an episode again where the whole of it was switched off, and no other
-    episode of it for that."""
-    row = conn.execute(
-        "SELECT n.series_id, n.season_number FROM engine_episodes e JOIN engine_seasons n"
-        " ON n.series_id = e.series_id AND n.season_number = e.season_number"
-        " WHERE e.id = ? AND n.monitored = 0 AND n.evicted_at IS NULL",
-        (episode_id,),
-    ).fetchone()
-    if row is None:
-        return
-    at = (row["series_id"], row["season_number"])
-    where = " WHERE series_id = ? AND season_number = ?"
-    conn.execute(f"UPDATE engine_episodes SET monitored = 0{where}", at)  # nosec B608
-    conn.execute(f"UPDATE engine_seasons SET monitored = 1{where}", at)  # nosec B608
-    alone = f"{store.ALONE}{at[0]}:{at[1]}"
-    conn.execute("INSERT OR REPLACE INTO engine_meta (key, value) VALUES (?, '1')", (alone,))
-
-
-def _as_before_stop(conn: sqlite3.Connection, kind: str, ids: Sequence[int]) -> None:
-    """Switch on again what a stop of the replacement of these files switched off."""
-    titles, files = (
-        ("engine_movies", "engine_movie_files")
-        if kind == "movie"
-        else ("engine_episodes", "engine_episode_files")
-    )
-    marks = ", ".join("?" for _ in ids)
-    query = f"SELECT id, file_id FROM {titles} WHERE file_id IN ({marks})"  # nosec B608
-    for slot, file_id in conn.execute(query, tuple(ids)).fetchall():
-        key = f"{store.BEFORE_STOP}{kind}:{file_id}:{slot}"
-        row = conn.execute("SELECT value FROM engine_meta WHERE key = ?", (key,)).fetchone()
-        if row is None:
-            continue
-        conn.execute("DELETE FROM engine_meta WHERE key = ?", (key,))
-        wanted, upgrading = json.loads(row[0])
-        if wanted:
-            if kind == "tv":
-                _want_season_of(conn, slot)
-            conn.execute(f"UPDATE {titles} SET monitored = 1 WHERE id = ?", (slot,))  # nosec B608
-        if upgrading:
-            query = f"UPDATE {files} SET upgrades_stopped = 0 WHERE id = ?"  # nosec B608
-            conn.execute(query, (file_id,))
-
-
-def settle(
-    conn: sqlite3.Connection,
-    file_id: int,
-    *,
-    replace: bool,
-    film: bool = False,
-    shown: str | None = None,
-    sure: bool | None = None,
-) -> None:
-    """A person answers the ``Line`` a file is in, of a *film* or of episodes: the right copies
-    replace its files, or they stay, wanted as before a stop of that, and are not asked about
-    again; with *sure*, only those that are surely the other show's, or only the rest. Where
-    nothing tells the files apart, one that stays is a file like any other. A later file is asked
-    about anew. Of a show only the files of wanted episodes are replaced, and the rest stay asked
-    about; keeping those being replaced only takes that back, so that the show's question has them
-    again. Raises LookupError when there is no such line, or nothing of it to do, and ``Changed``,
-    with nothing done, when it is not of the files *shown* stands for, or more is known of them
-    now."""
-    table, owner, kind, slots_of = (
-        ("engine_movie_files", "movie_id", "movie", "engine_movies")
-        if film
-        else ("engine_episode_files", "series_id", "tv", "engine_episodes")
-    )
-    line = next((x for x in lines(conn) if x.film == film and file_id in x.files), None)
-    # A file just replaced is in no line, and is still to be deleted.
-    ids = [file_id] if line is None else line.files
-    marks = ", ".join("?" for _ in ids)
-    files = conn.execute(
-        f"SELECT f.*, f.id AS file_id, {_WHY_SQL} FROM {table} f"
-        f" WHERE f.id IN ({marks}) AND f.{_SHOWN_SQL}",
-        ids,
-    ).fetchall()
-    if not files:
-        raise LookupError(f"file {file_id} is not known to be another title's")
-    # Of a file in no line, nothing tells any more whether it is wanted.
-    now = _digest(files) if line is None else line.shown
-    if shown is not None and shown != now and (line or shown.partition("-")[0] != now):
-        raise Changed(f"other files are asked about now than were shown with file {file_id}")
-    title_id, other = files[0][owner], files[0]["other_show"]
-    if sure is not None:
-        files = [row for row in files if (row["why"] in SURE) == sure]
-        ids = [row["id"] for row in files]
-        marks = ", ".join("?" for _ in ids)
-        if not files:
-            raise LookupError(f"no file asked about with file {file_id} is such a one")
-    if replace and line is not None and not film:
-        wanted = {row["file_id"] for row in line.rows if row["wanted"]}
-        files = [row for row in files if row["id"] in wanted]
-        ids = [row["id"] for row in files]
-        marks = ", ".join("?" for _ in ids)
-        if not files:
-            raise LookupError(f"nothing of file {file_id}'s question is wanted")
-    # One in no line has its new copy: what is said of it is whether the old one goes.
-    back = not (film or replace or line is None) and all(
-        row["other_show_state"] in NOT_THERE for row in files
-    )
-    states: list[tuple[str | None, str | None, str | None, int]] = []
-    for row in files:
-        if back:
-            # The doubt it was in; one replaced before that was kept is one nothing tells.
-            how = TAKEN if row["why"] in NOT_THERE else row["why"]
-            states.append((how, row["other_show"], None, row["id"]))
-            continue
-        taken = row["other_show_state"] in (TAKEN, AGAIN)
-        if replace and row["other_show_state"] == TAKEN:
-            # Nothing in its name or length spoke against it, so it would only be fetched again.
-            _block(conn, row["imported_from_grab_id"])
-        how = (AGAIN if taken else ASKED) if replace else (None if taken else KEPT)
-        why = how and row["why"]
-        if how == KEPT and why == BESIDE:
-            # Nothing spoke against the file itself: it is as any other of the show's again.
-            how = None
-        states.append((how, how and other, why, row["id"]))
-    with own_transaction(conn):
-        conn.executemany(
-            f"UPDATE {table} SET other_show_state = ?, other_show = ?, other_show_why = ?"
-            " WHERE id = ?",
-            states,
-        )
-        if not replace:
-            _as_before_stop(conn, kind, ids)
-    # That a file stays in its language says nothing of a download that may be another show's.
-    if not replace and any(row["why"] != DUBBED for row in files):
-        slots = [slot for (slot,) in conn.execute(
-            f"SELECT id FROM {slots_of} WHERE file_id IN ({marks})", ids
-        )]  # fmt: skip
-        for grab in kept_in_doubt(conn, kind, title_id, slots):
-            drop_in_doubt(conn, grab["id"], now_iso())

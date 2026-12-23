@@ -5,7 +5,9 @@ and the picks they open."""
 from __future__ import annotations
 
 import json
+import sqlite3
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
 import pytest
@@ -138,6 +140,29 @@ def test_saving_a_note_keeps_it_and_starts_an_update(app, authed_client, conn, m
     assert started == [("amy", 7)]
     stored = conn.execute("SELECT note FROM taste_portraits").fetchone()
     assert stored["note"] == "I have gone off horror"
+
+
+def test_a_note_that_waits_for_the_database_holds_up_no_other_request(
+    app, authed_client, conn, db_path
+):
+    @app.get("/ping")
+    async def ping() -> str:
+        return "pong"
+
+    _give_portrait(conn, "amy")
+    writer = sqlite3.connect(db_path, check_same_thread=False)
+    with authed_client(app, conn, username="amy") as client, ThreadPoolExecutor(2) as pool:
+        client.get("/api/account/taste/portrait")
+        writer.execute("BEGIN IMMEDIATE")
+        try:
+            saved = pool.submit(client.put, "/api/account/taste/note", json={"note": "More noir"})
+            with pytest.raises(TimeoutError):
+                saved.result(0.3)
+            assert pool.submit(client.get, "/ping").result(3).json() == "pong"
+        finally:
+            writer.rollback()
+            writer.close()
+        assert saved.result(10).json()["note"] == "More noir"
 
 
 def test_saving_the_same_note_again_starts_no_update(app, authed_client, conn, monkeypatch):

@@ -101,12 +101,6 @@ def test_a_plex_server_that_is_another_one_is_said_with_nothing_being_deleted():
     assert "Plex is another server." in note
 
 
-def test_a_library_not_all_brought_in_says_why_nothing_is_evicted():
-    (note,) = _run("notMovedIn")
-    assert note.startswith("Not everything Sonarr or Radarr holds has been brought in.")
-    assert "still set up" not in note
-
-
 def test_a_stopped_disk_does_not_count_and_is_named():
     out = _run("held")
     assert "/media/tv does not count while eviction is stopped there." in out["line"]
@@ -172,10 +166,6 @@ def test_allow_posts_the_disk_and_its_answer_stays_once_the_limit_has_gone():
         "Allowed 250 GB more today on /media/tv. The Hollow Archive carries on, and room is"
         " made for it as it arrives."
     ]
-
-
-def test_a_notice_answered_has_the_header_ask_again_so_its_dot_goes_too():
-    assert _run("allow")["told"] == 1
 
 
 def test_keep_takes_a_title_off_the_line_by_the_admin_route_and_undo_puts_it_back():

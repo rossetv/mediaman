@@ -20,7 +20,7 @@ _BASE_CSS = (
     "css/_tokens.css",
     "css/_base.css",
     "css/_forms.css",
-    "css/_history.css",
+    "css/_search_field.css",
     "css/_modal.css",
     "css/_login.css",
     "css/_nav.css",
@@ -36,16 +36,19 @@ _BASE_CSS = (
     "css/_settings_ai_options.css",
     "css/_setup_checklist.css",
     "css/_profile.css",
+    "css/_activity.css",
     "css/_profile_plex.css",
     "css/_profile_picture.css",
     "css/_ui_feedback.css",
     "css/_watch.css",
     "css/_dl_panel.css",
+    "css/_on_fire.css",
 )
 #: The remote and the Play on sheet borrow the player's controls, so its sheet comes with them.
 _SIGNED_IN_CSS = ("css/_player.css", "css/_tv_remote.css", "css/_play_on.css")
 
 _BASE_JS = (
+    "js/core/reach.js",
     "js/core/api.js",
     "js/core/dom.js",
     "js/core/modal.js",
@@ -61,12 +64,13 @@ _BASE_JS = (
     "js/downloads/panel.js",
     "js/nav.js",
     "js/downloads/chip.js",
+    "js/on-fire.js",
     "js/ai-budget.js",
     "js/broken-poster.js",
 )
 #: The panes over Watch and the downloads the nav's chip opens, which no signed-out page draws.
 _SIGNED_IN_ONLY = {
-    "css/_history.css",
+    "css/_search_field.css",
     "css/_modal.css",
     "css/_tiles.css",
     "css/_settings.css",
@@ -76,9 +80,11 @@ _SIGNED_IN_ONLY = {
     "css/_settings_ai_options.css",
     "css/_setup_checklist.css",
     "css/_profile.css",
+    "css/_activity.css",
     "css/_profile_plex.css",
     "css/_profile_picture.css",
     "css/_dl_panel.css",
+    "css/_on_fire.css",
     "js/downloading.js",
     "js/core/later.js",
     "js/core/reauth.js",
@@ -87,6 +93,7 @@ _SIGNED_IN_ONLY = {
     "js/downloads/act.js",
     "js/downloads/panel.js",
     "js/downloads/chip.js",
+    "js/on-fire.js",
     "js/ai-budget.js",
 }
 
@@ -166,7 +173,6 @@ _WATCH_ADMIN_JS = (
     "js/watch/admin.js",
     "js/title/manage.js",
     "js/watch/space.js",
-    "js/watch/activity.js",
 )
 _WATCH_LAST_JS = (
     "js/watch/explore.js",
@@ -187,7 +193,6 @@ BUNDLES: dict[str, tuple[str, ...]] = {
     "watch-admin.css": (
         "css/_watch_list.css",
         "css/_watch_space.css",
-        "css/_watch_activity.css",
     ),
     # An admin loads watch-admin.js between the two, so both roles share the rest.
     "watch.js": _WATCH_JS,
@@ -230,6 +235,7 @@ BUNDLES: dict[str, tuple[str, ...]] = {
         "js/tv/shell.js",
         "js/tv/rows.js",
         "js/tv/home.js",
+        "js/core/reach.js",
         "js/downloads/say.js",
         "js/title/words.js",
         "js/tv/title.js",

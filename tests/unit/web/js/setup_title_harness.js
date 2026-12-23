@@ -127,7 +127,7 @@ async function watched() {
   };
   const out = { stage: t.stage() };
   out.arriving = await at(listed([item({ state: 'almost_ready', arriving: true })]));
-  out.none = await at(listed([item({ told: 'none_found' })]));
+  out.none = await at(listed([item({ told: 'none_found', sought: true })]));
   await at(listed([item({ state: 'downloading', percent: 38 })]));
   out.away = await at(listed([], { outage: 'engine' }));
   out.off = await at(listed([], { outage: 'client' }));
@@ -210,13 +210,11 @@ async function scanLost() {
 }
 
 async function notYet() {
-  const trial = await open({ mode: 'shadow' });
   const unread = await open({ library: { read: false } });
   const before = unread.stage();
   unread.world.state.library = { read: true };
   await unread.reload();
   return {
-    trial: trial.stage(), trialCards: trial.cards(), trialCalls: trial.calls,
     unread: before, read: unread.stage(),
   };
 }

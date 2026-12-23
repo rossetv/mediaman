@@ -1,312 +1,93 @@
-/* What a press on a row of Downloads does. It shows at once and is never sent twice. Stop, Cancel
- * request and Clear are said with Undo and sent only when their message goes, so until then Undo
- * has nothing to undo; what cannot be undone asks or shows first.
+/* The presses on a row of Downloads. Cancel, or Stop looking, is sent at the press and the row goes
+ * at once; what is said of it is what became of it, and its Undo asks again for just what it stopped.
  *
- *   MM.downloads.press(act, item, host)   *act* is the button's data-act (list.js)
- *   MM.downloads.visible(items)           the items as drawn while something waits to be sent
+ *   MM.downloads.cancel(row, host)   *row* as MM.downloading gives it
+ *   MM.downloads.look(row, host, stops)   looks for it now; *stops* as the last answer had them
  *
- * *host* is the panel: {state: {open, pressed, busy, errors, lost, answered, plans}, redraw(how), how as for MM.dom.moving,
- * take(answer, key), reread(), hurry(key, act), refocus(key), shows(key), say(words)}. Needs core/api.js, dom.js, later.js,
- * reauth.js and ui-feedback.js.
- * What was sent is told to the page as mediaman:poll:now, for all that shows the title to read again.
+ * *host* is the panel: {failed(id, why), refocus()}. Needs core/api.js, downloading.js and
+ * ui-feedback.js. It is told to the page as mediaman:poll:now, for all that shows the title to
+ * read again.
  */
 (function () {
   'use strict';
 
   window.MM = window.MM || {};
   var D = window.MM.downloads = window.MM.downloads || {};
-  var el = window.MM.dom.el;
+  // For a failure that came with no reason: a part of it may have been done.
+  var FAILED = 'That didn’t go through, and no reason came back. The list shows how it is now.';
 
-  var ANSWERS = ['use', 'remove', 'give', 'clear_others']; // to what is asked of a kept copy
-  var FAILED = 'That didn’t go through. Nothing was changed.';
-  var pending = {}; // by item key: what is said and not yet answered, {seasons: the picked, or null}
-
-  function address(key, path) { return '/api/downloads/' + encodeURIComponent(key) + path; }
-
-  D.visible = function (items) {
-    return items.reduce(function (out, item) {
-      var waits = pending[item.key];
-      if (!waits) out.push(item);
-      else if (waits.seasons) {
-        var left = (item.seasons || []).filter(function (s) { return waits.seasons.indexOf(s.n) < 0; });
-        out.push(Object.assign({}, item, { seasons: left, can: item.can.filter(function (c) { return c !== 'stop'; }) }));
-      }
-      return out;
-    }, []);
-  };
-
-  function refused(key, err, host, item) {
-    host.state.errors[key] = window.MM.api.messageOf(err, FAILED);
-    // Said until the server answers again (panel.js).
-    host.state.lost[key] = !!err && err.status === 0;
-    // What is asked now is another question than the one answered.
-    if (err && (err.error === 'gone' || (err.error === 'changed' && item && (item.kept || item.folders)))) host.reread();
-  }
-
-  /* What was to go has not: the row that says so may be scrolled away, or the panel shut. */
-  function tell(item, host) {
-    window.UIFeedback.error(item.title + ': ' + host.state.errors[item.key]);
-  }
-
-  /* The answer is the list as it now is, and whatever else shows the title is out of date. */
-  function took(answer, host, key) {
-    host.take(answer, key);
+  function changed() {
     document.dispatchEvent(new CustomEvent('mediaman:poll:now', { detail: { by: 'panel' } }));
   }
 
-  function send(act, item, path, body, host, words) {
-    var key = item.key;
-    var state = host.state;
-    state.busy[key] = act;
-    state.pressed = key;
-    delete state.errors[key];
-    host.redraw('mine');
-    window.MM.reauth.run(function () { return window.MM.api.post(address(key, path), body); }, words).then(function (answer) {
-      delete state.busy[key];
-      delete state.plans[key];
-      if (state.open === key && D.holds(item)) state.open = null;
-      if (item.kept && ANSWERS.indexOf(act) >= 0) answered(act, item, host, answer);
-      took(answer, host, key);
-      if (act === 'look' || act === 'another' || act === 'smaller') host.hurry(key, act);
+  function seasonsOf(row) {
+    if (row.seasons) return row.seasons;
+    return row.episodes.map(function (e) { return e[0]; }).filter(function (n, i, all) { return all.indexOf(n) === i; });
+  }
+
+  /* Asks for each of *bodies* on *url*, one after another. */
+  function askAgain(row, url, bodies, host) {
+    bodies.reduce(function (before, body) {
+      return before.then(function () { return window.MM.api.post(url, body); });
+    }, Promise.resolve()).then(function () {
+      window.UIFeedback.toast((row.seasons ? 'Looking for ' : 'Getting ') + row.title + ' again');
     }, function (err) {
-      delete state.busy[key];
-      // Backed out of the password: the plan stays as it was.
-      if (err && err.error !== 'reauth_cancelled') {
-        // The list changed under the plan: nothing went, and the new one is shown.
-        if (err.error === 'changed' && err.data.room) state.plans[key] = err.data.room;
-        else delete state.plans[key];
-        refused(key, err, host, item);
-      }
-      host.redraw();
-      // A row in sight says it itself.
-      if (state.errors[key] && ANSWERS.indexOf(act) >= 0 && !(item.kept && host.shows(key))) tell(item, host);
+      window.UIFeedback.error(row.title + ': ' + window.MM.api.messageOf(err, 'Couldn’t ask for it again.'));
+    }).then(function () {
+      changed();
+      host.refocus();
     });
   }
 
-  /* What became of a copy that was asked about, for who cannot see the row change. */
-  function answered(act, item, host, answer) {
-    var kept = item.kept;
-    host.state.answered[item.key] = act === 'remove' && kept.more ? (host.state.answered[item.key] || 0) + 1 : 0;
-    var words = act === 'use' ? (kept.evicts ? 'Room is made for ' + item.title + '.'
-        : item.title + (answer.waits ? ' waits for room.' : ' is being put in its place.'))
-      : act === 'remove' ? (kept.found ? 'Looking for another copy of ' + item.title + '.' : 'The download is removed.') + (kept.more ? ' Another copy is asked about.' : '')
-      : act === 'give' ? (answer.waits ? 'It waits for room in ' : 'It is being put in ') + kept.give.show + '.'
-      : (answer.removed === 1 ? 'One download is' : answer.removed + ' downloads are') + ' removed.'
-        + (!answer.stay ? '' : answer.stay === 1 ? ' One stays, as that has changed.' : ' ' + answer.stay + ' stay, as that has changed.');
-    if (words) host.say(words);
+  function undoOf(row, answer, host) {
+    var id = /^(movie|tv)-(\d+)/.exec(row.key);
+    if (!(answer.again || []).length) return null;
+    if (row.cancel === 'forget') {
+      var ask = Object.assign({ media_type: id[1], tmdb_id: Number(id[2]), title: row.title }, answer.again[0]);
+      return function () { askAgain(row, '/api/search/download', [ask], host); };
+    }
+    return function () {
+      askAgain(row, '/api/watch/manage/tmdb-' + id[0] + '/wanted', answer.again.map(function (one) {
+        return Object.assign({ wanted: true }, one);
+      }), host);
+    };
   }
 
-  /* Out of the list at once, sent when the message with Undo goes. */
-  function late(item, message, path, body, seasons, host) {
-    var key = item.key;
-    pending[key] = { seasons: seasons };
-    delete host.state.errors[key];
-    var done = window.MM.later(message, { method: 'POST', url: address(key, path), body: body }, function () {
-      delete pending[key];
-      host.redraw();
-      host.refocus(key);
-    });
-    host.redraw('mine');
-    done.then(function (answer) {
-      if (!answer) return;
-      delete pending[key];
-      took(answer, host);
+  function said(row, answer) {
+    if (answer.all) return row.title + ' is already here';
+    if (answer.arrived) return row.title + ': ' + answer.arrived + ' arrived, the rest is cancelled';
+    return row.title + (row.seasons ? ' is no longer looked for' : ' is cancelled');
+  }
+
+  D.cancel = function (row, host) {
+    window.MM.downloading.hide(row.id);
+    window.MM.api.post('/api/downloads/' + encodeURIComponent(row.key) + '/' + row.cancel,
+      row.kind === 'show' ? { seasons: seasonsOf(row), episodes: row.episodes || [] } : {}).then(function (answer) {
+      window.MM.downloading.settle(row.id, true);
+      var undo = undoOf(row, answer, host);
+      window.UIFeedback.toast(said(row, answer), undo ? { action: { label: 'Undo', onClick: undo } } : {});
+      changed();
     }, function (err) {
-      delete pending[key];
-      refused(key, err, host);
-      host.redraw();
-      tell(item, host);
+      host.failed(row.id, window.MM.api.messageOf(err, FAILED));
+      window.MM.downloading.settle(row.id, false);
     });
-  }
+  };
 
-  function seasonsSaid(numbers) {
-    var names = numbers.filter(function (n) { return n !== 0; });
-    var said = names.length ? (names.length > 1 ? 'seasons ' + names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : 'season ' + names[0]) : '';
-    if (names.length === numbers.length) return said;
-    return said ? said + ' and the specials' : 'the specials';
-  }
-
-  /* The seasons Stop names, as the route asks of a show: those ticked, else the one the row is all
-     in, else all it lists. A film names none, nor a show only searched for another copy. */
-  function named(item, picked) {
-    if (picked) return picked;
-    if (typeof item.season === 'number') return [item.season];
-    return (item.seasons || []).map(function (s) { return s.n; });
-  }
-
-  /* *picked*: the seasons left ticked in the dialog, or null where none was asked. */
-  function stop(item, picked, host) {
-    var seasons = picked && picked.length < item.seasons.length ? picked : null;
-    var all = named(item, picked);
-    var message;
-    if (seasons) message = 'Not looking for ' + seasonsSaid(seasons) + ' of ' + item.title + ' any more';
-    else if (D.searched(item)) message = 'Not looking for ' + item.title + ' any more';
-    // A show with episodes in the library stays followed.
-    else message = item.title + ' stopped' + (item.kind === 'show' && item.ready > 0 ? '. Any new episodes still come.' : '');
-    if (item.kept && !item.kept.found) message += message.slice(-1) === '.' ? ' The copy kept for it goes too.' : ', and the copy kept for it goes too';
-    late(item, message, '/stop', all.length ? { seasons: all } : {}, seasons, host);
-  }
-
-  /* The product's confirm, with a box for each season: resolves with those ticked, or null. */
-  function pickSeasons(item) {
-    var answer = window.UIFeedback.confirm({
-      title: 'Stop looking for ' + item.title + '?',
-      body: 'Pick the seasons you don’t want any more. Nothing you have is deleted.',
-      confirmLabel: 'Stop looking'
-    });
-    var cards = document.querySelectorAll('.ui-confirm-card');
-    var card = cards[cards.length - 1];
-    var boxes = item.seasons.map(function (s) {
-      var id = 'dlp-season-' + s.n;
-      var box = el('input', '', null, { type: 'checkbox', id: id, value: String(s.n) });
-      box.checked = true;
-      return box;
-    });
-    var list = el('div', 'keep-season-list dlp-picks', item.seasons.map(function (s, i) {
-      var name = s.n === 0 ? 'Specials' : 'Season ' + s.n;
-      return el('div', 'keep-season-item', [
-        boxes[i], el('label', 'keep-season-name', name, { 'for': boxes[i].getAttribute('id') }),
-        el('span', 'keep-all-note', D.seasonCount(item, s))
-      ]);
-    }));
-    card.insertBefore(list, card.querySelector('.ui-confirm-actions'));
-    var yes = card.querySelector('.ui-confirm-actions').lastElementChild;
-    list.addEventListener('change', function () { yes.disabled = !boxes.some(function (b) { return b.checked; }); });
-    return answer.then(function (ok) {
-      if (!ok) return null;
-      return boxes.filter(function (b) { return b.checked; }).map(function (b) { return Number(b.getAttribute('value')); });
-    });
-  }
-
-  function plan(item, host) {
-    var key = item.key;
-    var state = host.state;
-    state.busy[key] = 'room';
-    delete state.errors[key];
-    host.redraw('mine');
-    window.MM.api.get(address(key, '/room')).then(function (answer) {
-      delete state.busy[key];
-      state.plans[key] = answer;
-      host.redraw();
+  D.look = function (row, host, stops) {
+    // No search would be made: that is said, and none is claimed.
+    if (D.usedUp(stops)) {
+      window.UIFeedback.toast(D.usedUp(stops) + '. It goes on by itself.');
+      return;
+    }
+    window.MM.downloading.look(row.id);
+    window.MM.api.post('/api/downloads/' + encodeURIComponent(row.key) + '/look', {}).then(function (answer) {
+      var spent = D.usedUp(answer.stops);
+      window.MM.downloading.settle(row.id, !spent);
+      if (spent) window.UIFeedback.toast(spent + '. It goes on by itself.');
+      changed();
     }, function (err) {
-      delete state.busy[key];
-      refused(key, err, host);
-      host.redraw();
+      host.failed(row.id, window.MM.api.messageOf(err, FAILED));
+      window.MM.downloading.settle(row.id, false);
     });
-  }
-
-  /* A long release name may break after a dot: a dialog would let it run out of its box. */
-  function wraps(name) { return name.replace(/[._]/g, '$&\u200b'); }
-
-  /* What is asked before a yes to the copy the row shows, or null where it ends nothing. */
-  function question(item) {
-    var kept = item.kept;
-    var room = kept.evicts ? 'Titles nobody has kept may be removed to make room for ' + item.title + '.' : '';
-    var picked = kept.stops_pick ? 'stops the copy someone picked: ' + wraps(kept.pick) + '.' : '';
-    function ask(title, body, label) {
-      return { title: title, body: body.filter(Boolean).join(' '), confirmLabel: label, confirmVariant: 'danger' };
-    }
-    var also = picked && 'It also ' + picked;
-    if (kept.replaces.length) {
-      var goes = wraps(kept.file) + ' takes the place of the copy of ' + item.title + ' in your library, which is deleted.';
-      return ask('Replace the copy you have?', [goes, room, also], 'Replace it');
-    }
-    if (room) return ask('Make room and use it?', [room, also], 'Make room');
-    return picked ? ask('Stop the picked copy?', ['Using ' + wraps(kept.file) + ' ' + picked], 'Use it') : null;
-  }
-
-  /* The very copy the row shows, and what it said goes for it: a file, or titles to make room. */
-  function use(item, host) {
-    var kept = item.kept;
-    send('use', item, '/use', { download: kept.download, replaces: kept.replaces, evicts: kept.evicts }, host);
-  }
-
-  D.press = function (act, item, host) {
-    var key = item.key;
-    var state = host.state;
-    if (state.busy[key] || pending[key]) return;
-    switch (act) {
-      case 'resume':
-      case 'look':
-        if (act === 'look' && item.looking) return;
-        send(act, item, '/' + act, {}, host);
-        return;
-      case 'another':
-      case 'smaller':
-        send(act, item, '/another', { smaller: act === 'smaller' }, host);
-        return;
-      case 'room':
-        plan(item, host);
-        return;
-      case 'room-no':
-        delete state.plans[key];
-        host.redraw('mine');
-        return;
-      case 'make':
-        send(act, item, '/room', { plan: state.plans[key].plan }, host, {
-          title: 'Confirm it’s you', descText: 'Enter your password to delete these titles.',
-          confirmLabel: 'Delete', confirmVariant: 'danger'
-        });
-        return;
-      case 'use':
-        var asked = question(item);
-        if (!asked) { use(item, host); return; }
-        window.UIFeedback.confirm(asked).then(function (yes) { if (yes && !state.busy[key]) use(item, host); });
-        return;
-      case 'give':
-        var give = item.kept.give;
-        var gives = function () { send('give', item, '/give', { download: item.kept.download, evicts: give.evicts }, host); };
-        if (!give.evicts) { gives(); return; }
-        window.UIFeedback.confirm({
-          title: 'Make room and put it there?', confirmLabel: 'Make room', confirmVariant: 'danger',
-          body: 'Titles nobody has kept may be removed to make room for it in ' + give.show + '.'
-        }).then(function (yes) { if (yes && !state.busy[key]) gives(); });
-        return;
-      case 'clear_others':
-        var all = item.kept.others;
-        window.UIFeedback.confirm({
-          title: 'Remove ' + all.downloads.length + ' downloads?',
-          body: 'It deletes ' + all.downloads.length + ' copies of ' + all.show + (all.bytes ? ' (' + D.gb(all.bytes) + ')' : '') + ', kept for ' + item.title + '. '
-            + all.show + ' has a file of each already, which stays. You can’t get the copies back.',
-          confirmLabel: D.clears(all),
-          confirmVariant: 'danger'
-        }).then(function (yes) {
-          if (yes && !state.busy[key]) send(act, item, '/clear-others', { downloads: all.downloads }, host);
-        });
-        return;
-      case 'remove':
-        // Nothing is deleted with a release that was only found.
-        if (item.kept && item.kept.found) { send(act, item, '/remove', { download: item.kept.download }, host); return; }
-        var bytes = item.kept ? item.kept.bytes : item.size && item.size.total;
-        var many = item.leftovers;
-        window.UIFeedback.confirm({
-          title: many ? 'Remove these ' + many + ' downloads?' : item.folders > 1 ? 'Remove these downloads?' : 'Remove this download?',
-          body: many ? 'It deletes the ' + many + ' videos that were kept for ' + item.title + '. You can’t get them back.'
-            : item.kept
-            ? 'It deletes ' + wraps(item.kept.file) + (bytes ? ' (' + D.gb(bytes) + ')' : '') + ', kept for ' + item.title + '. You can’t get it back.'
-            : item.folders ? 'It deletes ' + item.title + ' (' + D.gb(bytes) + ') with the videos in ' + (item.folders > 1 ? 'them' : 'it') + '. You can’t get them back.'
-            : 'It deletes the ' + (bytes ? D.gb(bytes) + ' ' : '') + 'video that was kept for ' + item.title + '. You can’t get it back.',
-          confirmLabel: 'Remove',
-          confirmVariant: 'danger'
-        }).then(function (yes) {
-          if (yes && !state.busy[key]) send(act, item, '/remove', item.kept ? { download: item.kept.download } : {}, host);
-        });
-        return;
-      case 'stop':
-        if (item.seasons && item.seasons.length > 1) {
-          pickSeasons(item).then(function (picked) {
-            if (!picked || !picked.length || pending[key]) return;
-            stop(item, picked, host);
-          });
-          return;
-        }
-        stop(item, null, host);
-        return;
-      case 'forget':
-        late(item, 'Request cancelled', '/forget', {}, null, host);
-        return;
-      case 'clear':
-        late(item, 'Cleared', '/clear', {}, null, host);
-    }
   };
 })();

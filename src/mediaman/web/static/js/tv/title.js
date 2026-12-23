@@ -29,7 +29,7 @@
   var VIEW_BOTTOM = 1026;     // above the overscan margin
   var EDGE = 1728;            // a row's width inside the 96 px margins
   var LONG_NAME = 30;         // letters past which a title's name is drawn smaller
-  var BUSY_MS = 8000;         // a play asked for holds its buttons this long, while the player comes
+  var BUSY_MS = 8000;         // how long a play asked for has to come, and holds its buttons till it does
   var RETRY_MS = 800;         // a Try again shows it is asking at least this long
   var DEAF_MS = 500;          // OK does nothing this long where the button under the focus became another
   var SOON_MS = 2000;         // `now` while a search answers a press
@@ -918,20 +918,21 @@
   if (window.MMTV && window.MMTV.onPlayStart) window.MMTV.onPlayStart(function () { starts += 1; });
 
   function play(s, key, from, sure) {
-    if (s.playing) return;
-    s.playing = true;
-    // Read before asking: a poll can bring the play in before the answer does.
-    var was = starts;
+    // A press is under way only until a play comes. `starts` is read before asking: a poll can
+    // bring the play in before the answer does.
+    if (s.playing && s.playing.since === starts) return;
+    var press = s.playing = { since: starts };
     TV.api.post('play', { rating_key: key, position_s: from, confirm: Boolean(sure) }, function (status, got) {
       if (status === 200) {
         s.kept = null;
         setTimeout(TV.safe(function () {
-          s.playing = false;
-          if (starts === was && !s.gone && window.MMTV.mode() === 'idle') TV.toast(PLAY_TROUBLE.tv_off);
+          if (s.playing !== press) return;
+          s.playing = null;
+          if (starts === press.since && !s.gone && window.MMTV.mode() === 'idle') TV.toast(PLAY_TROUBLE.tv_off);
         }), BUSY_MS);
         return;
       }
-      s.playing = false;
+      if (s.playing === press) s.playing = null;
       if (status === 409 && NO_VIEWER[got.error]) return;
       if (status === 409 && got.error === 'in_use') {
         TV.stopFirst(got, function () { play(s, key, from, true); });

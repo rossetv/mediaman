@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import re
 import time
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -396,71 +395,6 @@ class TestPage:
         app = app_factory(history_router, conn=conn, state_extras={"templates": _TEMPLATES})
         return authed_client(app, conn)
 
-    def _event_at(self, conn, stored):
-        conn.execute(
-            "INSERT INTO audit_log (media_item_id, action, created_at) VALUES ('m1', 'scanned', ?)",
-            (stored,),
-        )
-        conn.commit()
-
-    def test_every_row_is_a_details_element_and_the_script_is_loaded(
-        self, app_factory, authed_client, conn
-    ):
-        insert_audit_log(conn, media_item_id="m1", action="scanned")
-        html = self._client(app_factory, authed_client, conn).get("/history?pane=1").text
-        assert html.count("<details") == html.count("<summary") == 1
-        assert re.search(r'data-scripts="/static/js/history\.js\?v=[^"]*"', html)
-
-    @pytest.mark.parametrize("stored", ["2026-11-24T10:15:03+00:00", "2026-11-24T10:15:03"])
-    def test_a_time_carries_its_utc_moment_and_names_its_zone(
-        self, app_factory, authed_client, conn, stored
-    ):
-        self._event_at(conn, stored)
-        html = self._client(app_factory, authed_client, conn).get("/history?pane=1").text
-        times = re.findall(r"<time ([^>]*)>([^<]*)</time>", html)
-        assert [text for _, text in times] == ["2026-11-24 10:15 UTC", "2026-11-24 10:15:03 UTC"]
-        assert all('datetime="2026-11-24T10:15:03Z"' in attrs for attrs, _ in times)
-        assert 'title="2026-11-24 10:15:03 UTC"' in times[0][0]
-
-    def test_a_stored_time_that_cannot_be_read_is_shown_without_a_moment(
-        self, app_factory, authed_client, conn
-    ):
-        self._event_at(conn, "soon")
-        html = self._client(app_factory, authed_client, conn).get("/history?pane=1").text
-        assert "<time" not in html
-        assert '<span class="hist-date">soon</span>' in html
-
-    def test_deep_link_opens_the_right_row_on_its_page_under_the_filter(
-        self, app_factory, authed_client, conn
-    ):
-        base = datetime(2026, 1, 1, tzinfo=UTC)
-        ids = [
-            insert_audit_log(
-                conn,
-                media_item_id=f"m{i}",
-                action="deleted",
-                created_at=base + timedelta(minutes=i),
-            )
-            for i in range(30)
-        ]
-        client = self._client(app_factory, authed_client, conn)
-        html = client.get(f"/history?pane=1&action=deleted&event={ids[0]}").text
-        assert re.findall(r"<details[^>]* open>", html) == [
-            f'<details class="hist" id="event-{ids[0]}" data-event="{ids[0]}" open>'
-        ]
-        assert re.findall(r'data-event="(\d+)"', html)[-1] == str(ids[0])
-        assert 'rel="next"' not in html
-        hidden = client.get(f"/history?pane=1&action=kept&event={ids[0]}").text
-        assert not re.findall(r"<details[^>]* open>", hidden)
-
-    def test_a_bad_event_value_is_ignored(self, app_factory, authed_client, conn):
-        insert_audit_log(conn, media_item_id="m1", action="scanned")
-        client = self._client(app_factory, authed_client, conn)
-        for bad in ("abc", "-1", "9" * 40, ""):
-            resp = client.get(f"/history?pane=1&event={bad}")
-            assert resp.status_code == 200
-            assert 'data-event="1" open' not in resp.text
-
     def test_api_items_gain_the_new_keys_and_keep_title_and_detail(
         self, app_factory, authed_client, conn
     ):
@@ -504,9 +438,8 @@ class TestMainLine:
         insert_audit_log(conn, **row)
         app = app_factory(history_router, conn=conn, state_extras={"templates": _TEMPLATES})
         client = authed_client(app, conn)
-        html = client.get("/history?pane=1").text
-        [line] = re.findall(r"<summary.*?</summary>", html, re.S)
-        return line, client.get("/api/history").json()["items"][0]
+        item = client.get("/api/history").json()["items"][0]
+        return f"{item['line_title']} {item['action_label']} {item['summary']}", item
 
     def test_a_folder_row_has_no_path(self, app_factory, authed_client, conn):
         line, item = self._row(

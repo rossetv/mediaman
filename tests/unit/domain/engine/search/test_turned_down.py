@@ -107,6 +107,18 @@ def test_a_whole_season_is_listed_under_the_season_alone(conn, show):
     assert [(i["season"], i["episode"]) for i in turned_down.recent(conn, NOW)] == [(1, None)]
 
 
+def test_a_double_length_episode_is_judged_by_its_own_length(conn, show):
+    conn.execute("UPDATE engine_quality_profiles SET min_mb_per_min = 10")
+    conn.execute("UPDATE engine_episodes SET runtime_minutes = 90 WHERE episode_number = 1")
+    conn.commit()
+
+    # 700 MB is enough for the show's 45 minutes and too little for this episode's 90.
+    _note(conn, show, "Example.Show.S01E01.720p.HDTV.x264-GRP")
+
+    [item] = turned_down.recent(conn, NOW)
+    assert item["rule"] == "small"
+
+
 def test_what_something_other_than_the_rules_kept_out_is_not_kept(conn, show):
     _note(conn, show, SD, blocklisted=True)
     episode = conn.execute("SELECT MIN(id) FROM engine_episodes").fetchone()[0]

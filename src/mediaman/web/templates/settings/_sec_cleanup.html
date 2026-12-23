@@ -8,10 +8,9 @@
 {% set limit_on = settings.get('daily_limit_on', True) not in no %}
 {% set recoverable = settings.get('evict_only_recoverable', True) not in no %}
 
-{# With downloads switched off, or the library not brought in, nothing is evicted whatever these are set to. #}
+{# With downloads switched off, nothing is evicted whatever these are set to. #}
 {% set switched_off = "Downloads are switched off on this server, so nothing is evicted." %}
-{% set not_brought_in = "Nothing is evicted until your library is brought in: see Overview." %}
-{% set mode_sub = switched_off if not engine_on else not_brought_in if move_in_path else "When on, titles are evicted when a disk needs room. When off, nothing is evicted, and a download waits when its disk is full." %}
+{% set mode_sub = switched_off if not engine_on else "When on, titles are evicted when a disk needs room. When off, nothing is evicted, and a download waits when its disk is full." %}
 {% set recoverable_sub = "Before a title is evicted, mediaman checks that a copy can still be found on your indexers. If none can, the title is skipped and listed as not reclaimable. Uses a few searches a day on your indexers." if engine_on else switched_off %}
 
 {% call c.setg_block("setg-cleanup", "Cleanup", "A title is evicted only when its disk needs the room, the longest untouched first. Kept titles are never evicted.") %}

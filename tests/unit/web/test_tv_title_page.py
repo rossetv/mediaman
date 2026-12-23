@@ -47,10 +47,10 @@ def test_with_downloads_off_what_is_looked_for_is_on_hold_as_in_finds_list() -> 
     assert _run("words", "ttl_soon_asked", "", "off")["button"].startswith("Coming ")
 
 
-def test_an_admin_at_the_tv_is_told_what_holds_a_title_up() -> None:
+def test_the_tv_tells_an_admin_and_a_viewer_alike_what_is_being_got() -> None:
     admins, viewers = _run("words", "ttl_stuck", "admin"), _run("words", "ttl_stuck")
-    assert (admins["button"], viewers["button"]) == ("Needs you", "Delayed")
-    assert admins["line"] == admins["webLine"] != viewers["line"]
+    assert admins == viewers
+    assert admins["button"] == "Getting it"
 
 
 def test_a_lost_film_is_told_of_at_the_tv_and_got_again_only_on_the_web() -> None:
@@ -65,6 +65,12 @@ def test_ok_on_a_held_title_or_season_sends_nobody_off_to_answer_for_it() -> Non
     assert (title["errors"], season["errors"]) == ([], [])
     assert title["toast"] and season["toast"].startswith("Season 1: ")
     assert "phone" not in title["toast"] + season["toast"]
+
+
+def test_ok_on_what_is_being_got_asks_nothing_of_anybody() -> None:
+    out = _run("needs", "ttl_stuck", "other")
+    assert (out["button"], out["errors"]) == ("Getting it", [])
+    assert out["toast"].startswith("Quarry")
 
 
 @pytest.mark.parametrize(
@@ -212,7 +218,7 @@ def test_the_content_under_the_tiles_follows_the_focus() -> None:
         "Season 2": "8 episodes",
         "Season 3": "6 of 10 here",
         "Season 4": "34% · 12 min left",
-        "Season 6": "Up next",
+        "Season 6": "Getting it",
         "Season 7": "Waiting for space",
     }
 
@@ -349,6 +355,32 @@ def test_a_title_with_nothing_on_its_way_is_read_as_the_tv_comes_back_from_stand
 
 def test_an_episode_is_played_from_where_the_server_says_it_was_left() -> None:
     assert _run("keptEpisode") == {"plays": [900, 900], "errors": []}
+
+
+@pytest.mark.parametrize("after_ms", [300, 2000])
+def test_play_asks_again_at_once_after_the_film_that_came_is_backed_out_of(after_ms: int) -> None:
+    out = _run("playAgain", after_ms)
+    assert out["mode"] != "idle" and out["left"] == "idle"
+    assert (out["plays"], out["errors"]) == (2, [])
+
+
+def test_a_film_that_comes_before_the_answer_does_not_hold_play_either() -> None:
+    out = _run("playAgain", 300, "early")
+    assert (out["left"], out["plays"], out["errors"]) == ("idle", 2, [])
+
+
+def test_a_press_still_under_way_asks_once_and_says_so_when_no_film_comes() -> None:
+    out = _run("playNever")
+    assert out["plays"] == 1 and "did not answer" in out["said"]
+    assert (out["after"], out["errors"]) == (2, [])
+
+
+@pytest.mark.parametrize("first", ["answered", "failing"])
+def test_an_earlier_press_neither_frees_nor_accuses_a_later_one(first: str) -> None:
+    out = _run("playLater", first)
+    assert "did not answer" not in out["early"]
+    assert out["plays"] == 2 and "did not answer" in out["said"]
+    assert out["errors"] == []
 
 
 def test_an_episode_that_does_not_play_says_why_on_its_card_and_on_ok() -> None:

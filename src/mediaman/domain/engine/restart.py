@@ -2,7 +2,7 @@
 
 ``reconcile`` runs once when the engine starts, before any search runs: each search the old
 process had started and never finished is closed and queued again in its old place, and
-episodes held for review only because their source lacks them are given back.
+the episodes an older version held over their number are given back.
 
 The download side is settled by the watcher as it reads the client, with the calls below:
 
@@ -16,8 +16,7 @@ The download side is settled by the watcher as it reads the client, with the cal
   (engine.failures.job_deleted); one it merely lacks is held, as it may have left the
   client's history while the engine was off;
 * ``uncleaned`` finds the finished jobs of grabs imported by the old process whose folder
-  and history entry it never removed, so they are handed over once more and cleaned up after
-  only when nothing in them was left for a person;
+  and history entry it never removed, so they are handed over once more and cleaned up after;
 * ``stray`` finds the grabs lately over whose job the client may still hold: an add that
   landed after a cancel, or a job whose removal the old process forgot or the client did not
   answer. The watcher removes a cancelled one before it downloads what is no longer wanted;
@@ -49,7 +48,7 @@ def reconcile(conn: sqlite3.Connection, *, now: str) -> int:
     the search runner starts: a search running in this process would look the same."""
     released = release_unlisted_episodes(conn)
     if released:
-        logger.info("%d episodes their source merely lacks are no longer held for review", released)
+        logger.info("%d episodes an older version held over their number are given back", released)
     count = requeue_interrupted(conn, now)
     if count:
         logger.info(

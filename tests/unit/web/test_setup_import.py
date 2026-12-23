@@ -15,12 +15,11 @@ from mediaman.domain.auth.reauth import grant_recent_reauth, revoke_reauth
 from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.engine import adopt_plex, config_store, current, state
 from mediaman.domain.engine.library import on_disk, presence, store, wanted
-from mediaman.domain.engine.migrate import service
+from mediaman.domain.engine.migrate import adopt_titles, service
 from mediaman.domain.setup import adopt_run
 from mediaman.platform.db import connection, write_transaction
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.web.cookies import HOST_SESSION_COOKIE
-from mediaman.web.repository.settings import write_settings
 from mediaman.web.routes import setup as setup_routes
 from mediaman.web.routes import setup_import
 from tests.helpers.factories import insert_settings
@@ -31,10 +30,9 @@ SONARR_KEY = "sonarr-key-setup-import-5d1e"
 RADARR_KEY = "radarr-key-setup-import-8c2f"
 SONARR_URL = "http://192.168.1.20:8989"
 RADARR_URL = "http://192.168.1.20:7878"
-BODY = {
-    "sonarr": {"url": SONARR_URL, "key": SONARR_KEY},
-    "radarr": {"url": RADARR_URL, "key": RADARR_KEY},
-}
+SERIES_APP = {"url": SONARR_URL, "key": SONARR_KEY}
+FILMS_APP = {"url": RADARR_URL, "key": RADARR_KEY}
+BODY = {"apps": [SERIES_APP, FILMS_APP]}
 
 
 @pytest.fixture(autouse=True)
@@ -49,6 +47,17 @@ def _clean_jobs():
     for job in jobs:
         _until(job, "done", "failed")
     setup_import._jobs.clear()
+
+
+@pytest.fixture(autouse=True)
+def _apps_tell_what_they_are(monkeypatch):
+    """Stand in for asking each address what it is, which has a test of its own."""
+
+    def identify(targets, check):
+        found = {target.url: target for target in targets}
+        return found.get(SONARR_URL), found.get(RADARR_URL)
+
+    monkeypatch.setattr(service, "identify", identify)
 
 
 @pytest.fixture
@@ -103,7 +112,7 @@ def _fake_readers(monkeypatch, sonarr=None, radarr=None) -> None:
     monkeypatch.setattr(
         service,
         "ArrReader",
-        lambda label, url, key, **_: {"Sonarr": sonarr, "Radarr": radarr}[label],
+        lambda label, url, key, **_: {"The series app": sonarr, "The films app": radarr}[label],
     )
 
 
@@ -236,24 +245,26 @@ def test_a_poll_is_answered_while_the_apply_holds_the_write_lock(client_for, mon
 
 
 @pytest.mark.parametrize(
-    ("body", "named"),
+    ("urls", "at"),
     [
-        ({"sonarr": {"url": SONARR_URL, "key": "k"}, "radarr": {"url": "ftp://192.168.1.20/", "key": "k"}}, "radarr"),
-        ({"sonarr": {"url": "http://169.254.169.254/", "key": "k"}}, "sonarr"),
-        ({"sonarr": {"url": "http://admin:pw@192.168.1.20:8989", "key": "k"}}, "sonarr"),
+        ((SONARR_URL, "ftp://192.168.1.20/"), 1),
+        (("http://169.254.169.254/",), 0),
+        (("http://admin:pw@192.168.1.20:8989",), 0),
     ],
-)  # fmt: skip
-def test_an_address_the_settings_refuse_is_bad_url_and_starts_nothing(client_for, body, named):
+)
+def test_an_address_the_settings_refuse_is_bad_url_and_starts_nothing(client_for, urls, at):
+    body = {"apps": [{"url": url, "key": "k"} for url in urls]}
+
     resp = client_for().post("/api/setup/import/arr/dry-run", json=body)
 
-    assert (resp.status_code, resp.json()["error"], resp.json()["app"]) == (400, "bad_url", named)
+    assert (resp.status_code, resp.json()["error"], resp.json()["at"]) == (400, "bad_url", at)
     assert setup_import._jobs == {}
 
 
 def test_asking_for_neither_app_starts_nothing(client_for):
-    resp = client_for().post("/api/setup/import/arr/dry-run", json={})
+    resp = client_for().post("/api/setup/import/arr/dry-run", json={"apps": []})
 
-    assert resp.status_code == 400
+    assert resp.status_code == 422
     assert setup_import._jobs == {}
 
 
@@ -263,7 +274,7 @@ def test_apply_with_a_root_folder_mediaman_cannot_see_fails_naming_it(
     unseen = tmp_path / "not-mounted"
     _fake_readers(monkeypatch, FakeSonarr(unseen, 1))
     client = client_for()
-    job_id = _start_arr(client, {"sonarr": BODY["sonarr"]})
+    job_id = _start_arr(client, {"apps": [SERIES_APP]})
     _until(_job(job_id), "ready")
 
     client.post(f"/api/setup/import/{job_id}/apply")
@@ -312,14 +323,14 @@ def test_cancel_stops_a_read_of_an_app_that_keeps_failing_before_its_next_try(
 
     monkeypatch.setattr(service, "ArrReader", lambda label, url, key, check, **_: Retrying(check))
     client = client_for()
-    job_id = _start_arr(client, {"sonarr": BODY["sonarr"]})
+    job_id = _start_arr(client, {"apps": [SERIES_APP]})
     job = _job(job_id)
     assert retrying.wait(5)
 
     client.post(f"/api/setup/import/{job_id}/cancel")
 
     assert _until(job, "failed").error["code"] == "cancelled"
-    assert set(tries) == {"Reading Sonarr"}
+    assert set(tries) == {"Reading your series"}
 
 
 def test_an_unexpected_error_ends_the_job_with_a_fixed_message_and_no_key(
@@ -360,7 +371,7 @@ def test_an_apply_that_breaks_part_way_leaves_the_key_out_of_every_trace(
     sonarr = BreakingSonarr(tmp_path / "tv", 2)
     _fake_readers(monkeypatch, sonarr)
     client = client_for()
-    job_id = _start_arr(client, {"sonarr": BODY["sonarr"]})
+    job_id = _start_arr(client, {"apps": [SERIES_APP]})
     _until(_job(job_id), "ready")
     sonarr.breaking = True
 
@@ -761,26 +772,6 @@ def _finish_setup(conn: sqlite3.Connection) -> None:
     conn.commit()
 
 
-def test_an_install_still_on_the_apps_can_move_in_after_setup_has_finished(
-    client_for, conn, monkeypatch
-):
-    monkeypatch.setattr(service, "dry_run", lambda *a, **_: {"series": 1, "roots": []})
-    monkeypatch.setattr(service, "apply", lambda *a, **_: {"series": 1})
-    carried = []
-    monkeypatch.setattr(current, "carry_over", lambda: carried.append(True))
-    _finish_setup(conn)
-    insert_settings(conn, sonarr_url="http://sonarr", sonarr_api_key="k")
-    client = client_for()
-
-    job_id = _start_arr(client)
-    _until(_job(job_id), "ready")
-    applied = client.post(f"/api/setup/import/{job_id}/apply")
-
-    assert applied.status_code == 202
-    _until(_job(job_id), "done")
-    assert carried == [True]
-
-
 def test_an_empty_folder_moved_in_from_the_apps_waits_for_a_yes(
     client_for, conn, monkeypatch, tmp_path
 ):
@@ -1149,7 +1140,7 @@ def test_a_folder_the_app_names_otherwise_is_typed_without_the_keys_being_sent_a
     (tmp_path / "tv").mkdir()
     _fake_readers(monkeypatch, _RenamedSonarr(tmp_path / "tv", 2))
     client = client_for()
-    job = _job(_start_arr(client, {"sonarr": BODY["sonarr"]}))
+    job = _job(_start_arr(client, {"apps": [SERIES_APP]}))
     url = f"/api/setup/import/{job.id}"
     _until(job, "ready")
     unseen = {"path": "/srv/tv", "was": None, "titles": 2, "present": False}
@@ -1192,7 +1183,7 @@ def test_a_move_into_a_folder_that_holds_none_of_the_files_is_refused(
     (tmp_path / "wrong").mkdir()
     _fake_readers(monkeypatch, _RenamedSonarr(tmp_path / "tv", 2))
     client = client_for()
-    body = {"sonarr": BODY["sonarr"], "root_map": f"/srv/tv={tmp_path / 'wrong'}"}
+    body = {"apps": [SERIES_APP], "root_map": f"/srv/tv={tmp_path / 'wrong'}"}
     job = _until(_job(_start_arr(client, body)), "ready")
 
     client.post(f"/api/setup/import/{job.id}/apply")
@@ -1200,51 +1191,6 @@ def test_a_move_into_a_folder_that_holds_none_of_the_files_is_refused(
     error = _until(job, "failed").error
     assert (error["code"], error["paths"]) == ("missing_roots", [str(tmp_path / "wrong")])
     assert conn.execute("SELECT COUNT(*) FROM engine_series").fetchone()[0] == 0
-
-
-def _save_arrs(conn, secret_key, **more) -> None:
-    write_settings(
-        conn,
-        body_dict={
-            "sonarr_url": SONARR_URL, "sonarr_api_key": SONARR_KEY,
-            "radarr_url": RADARR_URL, "radarr_api_key": RADARR_KEY, **more,
-        },
-        allowed_keys=("sonarr_url", "sonarr_api_key", "radarr_url", "radarr_api_key"),
-        secret_key=secret_key,
-        now="2026-01-01T00:00:00+00:00",
-    )  # fmt: skip
-
-
-def test_the_saved_apps_are_moved_in_without_their_keys_leaving_the_server(
-    client_for, conn, secret_key, monkeypatch, caplog
-):
-    caplog.set_level(logging.DEBUG)
-    given: list = []
-    monkeypatch.setattr(service, "dry_run", lambda path, key, *t, **_: given.extend(t[:2]) or {})
-    client = client_for()
-    none = client.post("/api/setup/import/arr/dry-run", json={"saved": True})
-    _save_arrs(conn, secret_key)
-
-    started = client.post("/api/setup/import/arr/dry-run", json={"saved": True})
-    job = _until(_job(started.json()["id"]), "ready")
-    view = client.get(f"/api/setup/import/{job.id}")
-
-    assert (none.status_code, none.json()["error"]) == (409, "none_saved")
-    assert [(t.url, t.key) for t in given] == [(SONARR_URL, SONARR_KEY), (RADARR_URL, RADARR_KEY)]
-    for key in (SONARR_KEY, RADARR_KEY):
-        for where in (started.text, view.text, caplog.text, repr(job)):
-            assert key not in where
-
-
-def test_a_saved_key_that_can_no_longer_be_read_starts_nothing(client_for, conn, secret_key):
-    _save_arrs(conn, secret_key)
-    conn.execute("UPDATE settings SET value = 'v2:broken' WHERE key = 'radarr_api_key'")
-    conn.commit()
-
-    resp = client_for().post("/api/setup/import/arr/dry-run", json={"saved": True})
-
-    assert (resp.status_code, resp.json()["error"]) == (409, "none_saved")
-    assert setup_import._jobs == {}
 
 
 def test_a_page_learns_of_an_import_of_another_sign_in_that_is_in_the_way(client_for, monkeypatch):
@@ -1301,7 +1247,7 @@ def test_a_move_of_one_app_that_ends_after_setup_finished_leaves_the_reading_owe
 
     monkeypatch.setattr(service, "apply", apply)
     client = client_for()
-    move = _until(_job(_start_arr(client, {"radarr": BODY["radarr"]})), "ready")
+    move = _until(_job(_start_arr(client, {"apps": [FILMS_APP]})), "ready")
     client.post(f"/api/setup/import/{move.id}/apply")
     assert applying.wait(5)
     _finish(app, client)
@@ -1571,17 +1517,6 @@ def test_after_setup_plex_may_be_read_again_while_files_it_did_not_find_are_left
     conn.commit()
 
     assert client.post("/api/setup/import/plex", json={}).status_code == 202
-
-
-def test_after_setup_a_move_may_be_run_again_while_it_may_bring_more(client_for, conn, monkeypatch):
-    _finish_setup(conn)
-    monkeypatch.setattr(setup_import, "_run_arr", _ends_at_once)
-    client = client_for()
-    body = {"radarr": BODY["radarr"]}
-    assert client.post("/api/setup/import/arr/dry-run", json=body).json()["error"] == "setup_done"
-    service.note_move_start(conn, "amy", ["radarr"])
-
-    assert client.post("/api/setup/import/arr/dry-run", json=body).status_code == 202
 
 
 def _read_once(conn, tmp_path, monkeypatch, *, source="plex"):
@@ -1879,22 +1814,6 @@ def test_a_reading_that_was_stopped_at_a_start_is_not_tried_again(app, conn, tmp
     assert len(ran) == 1
 
 
-def test_an_owed_reading_leaves_a_move_held_with_its_keys(
-    app, client_for, conn, monkeypatch, tmp_path
-):
-    _owed(conn, tmp_path, monkeypatch, tmdb_read_token="t")
-    monkeypatch.setattr(setup_import, "_start", lambda *a: None)
-    move = setup_import._Job(username="amy", kind="arr")
-    move.state, move.held = "failed", True
-    with setup_import._jobs_lock:
-        setup_import._jobs["another-session"] = move
-
-    assert setup_import.read_if_owed(app, "amy", "") is None
-    assert not move.stop
-    move.held = False
-    setup_import._end(move)
-
-
 def test_a_reading_by_hand_takes_away_the_ended_one_mediaman_started(
     app, client_for, conn, monkeypatch, tmp_path
 ):
@@ -1907,3 +1826,69 @@ def test_a_reading_by_hand_takes_away_the_ended_one_mediaman_started(
     assert client_for().post("/api/setup/import/plex", json={}).status_code == 202
 
     assert client_for().get("/api/setup/import").json()["job"] is None
+
+
+@pytest.mark.parametrize("finished_first", [False, True])
+def test_episodes_an_import_left_out_are_looked_for_again_once_no_import_can_follow(
+    client_for, conn, monkeypatch, tmp_path, finished_first
+):
+    folder = tmp_path / "tv"
+    folder.mkdir()
+    _fake_readers(monkeypatch, sonarr=FakeSonarr(folder, 2))
+    # The second episode of each series is not on disk, so the import stops partway.
+    real = on_disk._size
+    monkeypatch.setattr(on_disk, "_size", lambda p: None if p.endswith("E02.mkv") else real(p))
+    client = client_for()
+    job_id = _start_arr(client, {"apps": [SERIES_APP]})
+    _until(_job(job_id), "ready")
+
+    def not_wanted() -> int:
+        return conn.execute(
+            "SELECT COUNT(*) FROM engine_episodes WHERE file_id IS NULL AND NOT monitored"
+        ).fetchone()[0]
+
+    if finished_first:
+        # Setup finishes while the import is being applied.
+        apply = service.apply
+
+        def apply_as_setup_finishes(own, *args, **kwargs):
+            with write_transaction(own):
+                _finish_setup(own)
+            return apply(own, *args, **kwargs)
+
+        monkeypatch.setattr(service, "apply", apply_as_setup_finishes)
+        client.post(f"/api/setup/import/{job_id}/apply")
+        _until(_job(job_id), "failed")
+    else:
+        client.post(f"/api/setup/import/{job_id}/apply")
+        _until(_job(job_id), "failed")
+        assert not_wanted() == 2  # the import can still be tried again
+        assert client.post("/api/setup/finish", json={}).status_code == 200
+
+    assert not_wanted() == 0
+
+
+def test_a_good_import_is_not_shown_as_failed_when_looking_again_fails(
+    client_for, conn, monkeypatch, tmp_path
+):
+    folder = tmp_path / "tv"
+    folder.mkdir()
+    _fake_readers(monkeypatch, sonarr=FakeSonarr(folder, 1))
+    client = client_for()
+    job_id = _start_arr(client, {"apps": [SERIES_APP]})
+    _until(_job(job_id), "ready")
+    apply = service.apply
+
+    def apply_as_setup_finishes(own, *args, **kwargs):
+        with write_transaction(own):
+            _finish_setup(own)
+        return apply(own, *args, **kwargs)
+
+    def unable(_conn):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(service, "apply", apply_as_setup_finishes)
+    monkeypatch.setattr(adopt_titles, "want_left_out", unable)
+    client.post(f"/api/setup/import/{job_id}/apply")
+
+    assert _until(_job(job_id), "done", "failed").state == "done"

@@ -124,7 +124,7 @@ def test_without_a_poster_the_band_is_the_app_s_dark_grey(tmdb, held):
     assert pictures.tmdb_band("w500", "x.jpg") == "#1d1d1f"
 
 
-@pytest.mark.parametrize("name", ["900", "900:w360", "900:original"])
+@pytest.mark.parametrize("name", ["900", "900:w600", "900:w360", "900:original"])
 def test_a_library_title_s_band_comes_from_whichever_poster_is_stored(tmp_path, name):
     from mediaman.platform.db import init_db
 

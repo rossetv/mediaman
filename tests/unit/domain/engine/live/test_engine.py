@@ -1,9 +1,8 @@
-"""The live engine: in shadow it reads and refuses every change a person asks for, and it\nshows only what the download client said lately."""
+"""The live engine: while off it reads and refuses every change a person asks for, and it\nshows only what the download client said lately."""
 
 from __future__ import annotations
 
 import json
-from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -15,7 +14,6 @@ from mediaman.domain.downloads.strip import STUCK_AFTER_SEARCHES
 from mediaman.domain.engine import config_store, current, failures, state
 from mediaman.domain.engine.api import (
     ANOTHERS,
-    MAYBE_ANOTHER,
     UNNAMED_PACKS,
     Asks,
     EngineUnavailable,
@@ -23,20 +21,17 @@ from mediaman.domain.engine.api import (
     Overrides,
     QueueStatus,
     TitleKey,
-    UnknownDownload,
 )
 from mediaman.domain.engine.clients.base import ClientCategory, DownloadJob, JobStatus
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.types import Unit
-from mediaman.domain.engine.importing.run import KEPT_FOLDERS, not_placed_reason
 from mediaman.domain.engine.importing.watcher import MISSING
 from mediaman.domain.engine.library import namesakes, presence, store
 from mediaman.domain.engine.live import unwritten
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.engine.migrate import rekey
-from mediaman.domain.library.activity import needs
 from mediaman.domain.media_actions import swap
 from mediaman.shared.deleted_media import record_deleted_media
 from tests.helpers.factories import insert_media_item, insert_settings
@@ -46,7 +41,7 @@ FILM = TitleKey("movie", 501)
 
 
 class _Runner:
-    """Records searches and grabs asked for; a shadow engine must ask for none."""
+    """Records searches and grabs asked for; an engine that is off must ask for none."""
 
     def __init__(self) -> None:
         self.pressed: list[object] = []
@@ -56,7 +51,7 @@ class _Runner:
     def waited_for(self) -> frozenset[int]:
         return frozenset(self.waited)
 
-    def press(self, unit, *, requested_by=None, anew=True) -> int:
+    def press(self, unit, *, requested_by=None, anew=True, first=frozenset()) -> int:
         self.pressed.append(unit)
         return 1
 
@@ -68,11 +63,11 @@ class _Runner:
 
 
 @pytest.fixture
-def shadow(conn):
+def switched_off(conn):
     store.add_movie(conn, tmdb_id=FILM.tmdb_id, title="The Glass Orchard", now=NOW.isoformat())
     runner = _Runner()
     parts = RuntimeParts(
-        mode="shadow", connect=lambda: conn, runner=runner, grabber=None,  # type: ignore[arg-type]
+        mode="off", connect=lambda: conn, runner=runner, grabber=None,  # type: ignore[arg-type]
         watcher=None, workers=None, client_for=lambda: None, mapper=PathMapper([]), slots={},
     )  # fmt: skip
     return LiveEngine(parts, clock=lambda: NOW), runner
@@ -107,8 +102,8 @@ def shadow(conn):
         "unblock",
     ],
 )
-def test_a_shadow_engine_refuses_each_change_and_changes_nothing(shadow, conn, change):
-    engine, runner = shadow
+def test_an_engine_that_is_off_refuses_each_change_and_changes_nothing(switched_off, conn, change):
+    engine, runner = switched_off
     before = engine.states([FILM])
 
     with pytest.raises(EngineUnavailable):
@@ -119,10 +114,10 @@ def test_a_shadow_engine_refuses_each_change_and_changes_nothing(shadow, conn, c
     assert runner.pressed == []
 
 
-def test_a_shadow_engine_refuses_a_grab_before_it_looks_the_release_up(shadow):
+def test_an_engine_that_is_off_refuses_a_grab_before_it_looks_the_release_up(switched_off):
     from mediaman.domain.engine.api import Release
 
-    engine, _ = shadow
+    engine, _ = switched_off
     release = Release(FILM, "g1", 1, "Indexer A", "The.Glass.Orchard.2024.1080p.WEB-DL",
                       "WEBDL-1080p", 4_000, 2)  # fmt: skip
 
@@ -283,6 +278,34 @@ def test_each_search_in_the_queue_shows_its_progress_as_the_state_store_counts_i
     assert sorted(i.searches for i in items) == [1, 1, 1, 2]
 
 
+@pytest.mark.parametrize(
+    ("ends", "sought"),
+    [
+        ([], False),
+        (["daily_limit"], False),
+        (["unavailable", "unavailable"], False),
+        (["unavailable", "daily_limit"], False),
+        (["none_found"], True),
+        (["none_taken", "daily_limit"], True),
+        (["none_found", "unavailable"], True),
+    ],
+)
+def test_a_search_that_found_nothing_is_told_from_one_that_was_only_put_off(conn, ends, sought):
+    (film, _), _ = _missing_titles(conn, 2)
+    for hour, end in zip((50, 10), ends, strict=False):
+        _searched(
+            conn, Unit("movie", film), _at(hour), started=_at(hour - 1), finished=_at(hour - 2)
+        )
+        conn.execute(
+            "UPDATE engine_search_jobs SET outcome = ? WHERE created_at = ?", (end, _at(hour))
+        )
+        conn.commit()
+
+    (item,) = [i for i in _on_engine(conn).queue() if i.key.tmdb_id == 600]
+
+    assert item.sought is sought
+
+
 def test_a_search_the_daily_limits_stopped_counts_as_none_in_the_queue_and_is_told(conn):
     (film, _), _ = _missing_titles(conn, 2)
     unit = Unit("movie", film)
@@ -384,6 +407,44 @@ def test_search_now_presses_each_missing_season_of_the_title_and_no_other(conn):
     assert engine.search_now(TitleKey("movie", 600)) is True
 
     assert runner.pressed == [Unit("tv", show, 1), Unit("movie", runner.pressed[-1].title_id)]
+
+
+def _held(conn, reason, *, tracking="ref-h", **what) -> int:
+    grab = state.begin_grab(
+        conn, tracking_id=tracking, release_title="x", origin="backlog", now=_at(5), **what
+    )
+    for step in ("queued", "downloading"):
+        state.set_grab_state(conn, grab, step, _at(5))
+    state.set_grab_state(conn, grab, "held", _at(4), error=reason, our_fault=True)
+    return grab
+
+
+@pytest.mark.parametrize("kind", ["movie", "tv"])
+def test_search_now_ends_the_wait_of_a_held_download_and_looks_at_once(conn, kind):
+    (film,), show = _missing_titles(conn, 1)
+    episodes = [
+        r[0] for r in conn.execute("SELECT id FROM engine_episodes WHERE season_number = 1")
+    ]
+    if kind == "movie":
+        key, unit = TitleKey("movie", 600), Unit("movie", film)
+        what = {"kind": "movie", "title_id": film, "movie_id": film}
+    else:
+        key, unit = TitleKey("tv", 700), Unit("tv", show, 1)
+        what = {"kind": "tv", "title_id": show, "episode_ids": episodes}
+    grab = _held(conn, MISSING, **what)
+    engine = _on_engine(conn)
+
+    assert engine.search_now(key, None if kind == "movie" else frozenset({1})) is True
+
+    assert state.get_grab(conn, grab)["state"] == "cancelled"
+    assert engine._parts.runner.pressed == [unit]
+
+
+def test_search_now_leaves_a_held_download_whose_own_files_are_only_waited_for(conn):
+    (film,), _ = _missing_titles(conn, 1)
+    grab = _held(conn, "no_room: x", kind="movie", title_id=film, movie_id=film)
+    assert _on_engine(conn).search_now(TitleKey("movie", 600)) is False
+    assert state.get_grab(conn, grab)["state"] == "held"
 
 
 def test_no_longer_wanting_the_last_seasons_closes_the_shows_own_waiting_search(conn):
@@ -857,16 +918,6 @@ def test_health_lists_a_grab_held_for_our_fault(conn):
     assert any("Show.S01E01-GRP" in p and "no room" in p for p in problems)
 
 
-def test_health_asks_for_a_person_where_a_file_may_be_another_shows(conn):
-    series = store.add_series(conn, tmdb_id=1, title="Harbour Lights", now=NOW.isoformat())
-    episode = store.add_episode(conn, series, 1, 1)
-    store.add_episode_file(conn, [episode], "a.mkv", NOW.isoformat())
-    conn.execute("UPDATE engine_episode_files SET other_show_state = 'unsure'")
-    conn.commit()
-    problems = _on(conn, _Client()).health().problems
-    assert any("Harbour Lights" in p and "another show" in p for p in problems)
-
-
 def test_health_says_whose_upgrades_wait_for_room_and_that_it_needs_nobody(conn):
     from mediaman.domain.engine.api import ROOM_GOES_ON
 
@@ -935,8 +986,8 @@ def test_carry_over_moves_the_rows_kept_by_arr_ids_without_waiting_for_a_start(c
     assert conn.execute(done, (rekey.REKEYED_KEY,)).fetchone()
 
 
-def test_carry_over_does_nothing_while_the_engine_is_in_shadow(shadow, conn):
-    engine, _ = shadow
+def test_carry_over_does_nothing_while_the_engine_is_off(switched_off, conn):
+    engine, _ = switched_off
 
     engine.carry_over()
 
@@ -1001,35 +1052,6 @@ def test_the_clients_folders_are_asked_for_once_in_a_while_and_not_again_at_once
     assert [int((at - NOW).total_seconds()) for at in asked] == [0, 90, 600]
 
 
-def test_what_is_searched_for_says_that_a_copy_of_it_waits_for_an_admin(conn):
-    stamp = NOW.isoformat()
-    films = [store.add_movie(conn, tmdb_id=n, title=f"Film {n}", now=stamp) for n in (1, 2)]
-    grab = state.begin_grab(
-        conn, tracking_id="t1", kind="movie", title_id=films[0], release_title="Film.1.2019",
-        origin="backlog", now=stamp, movie_id=films[0],
-    )  # fmt: skip
-    state.set_grab_state(conn, grab, "failed", stamp)
-    why = not_placed_reason(1, "its name says Film 9")
-    assert state.hold_failed_grab(conn, grab, stamp, error=why, in_doubt=True)
-    # The daily limits stopped the search since: none was made, and the copy still waits.
-    later = (NOW + timedelta(minutes=1)).isoformat()
-    conn.execute(
-        "INSERT INTO engine_search_jobs (kind, title_id, reason, priority, created_at, started_at,"
-        " finished_at, outcome) VALUES ('movie', ?, 'backlog', -50, ?, ?, ?, 'daily_limit')",
-        (films[0], later, later, later),
-    )
-    conn.commit()
-    engine = _on(conn, _Client(), _Watcher(None))
-    assert {q.searches for q in engine.queue() if q.status is QueueStatus.SEARCHING} == {0}
-
-    waiting = {q.title: q.attention for q in engine.queue() if q.status is QueueStatus.SEARCHING}
-    assert waiting == {"Film 1": MAYBE_ANOTHER, "Film 2": ""}
-    asked = {q.title: q.kept and q.kept.why for q in engine.queue()}
-    assert asked == {"Film 1": "its name says Film 9", "Film 2": None}
-    cards = {card["title"]: card["search_hint"] for card in engine_queue(engine, NOW)[0]}
-    assert cards["Film 1"].startswith(MAYBE_ANOTHER)
-
-
 def _film(conn, tmdb_id: int = 900, released: str | None = None) -> int:
     movie = store.add_movie(conn, tmdb_id=tmdb_id, title="Example Film", now=_at(100))
     conn.execute("UPDATE engine_movies SET release_date = ? WHERE id = ?", (released, movie))
@@ -1045,6 +1067,7 @@ def test_a_season_that_takes_only_what_says_whose_it_is_says_so(conn):
     store.add_series(conn, tmdb_id=802, title="Example Show (2010)", now=_at(9), year=2010)
     namesakes.link(conn)
     conn.commit()
+    gave_up = []
     for n in range(8):
         grab = state.begin_grab(
             conn, tracking_id=f"t{n}", kind="tv", title_id=show, release_title=f"Show.S01E01-{n}",
@@ -1052,7 +1075,8 @@ def test_a_season_that_takes_only_what_says_whose_it_is_says_so(conn):
         )  # fmt: skip
         state.set_grab_state(conn, grab, "downloading", _at(5))
         why = f"{state.OTHER_SHOW}Example Show (2010), not Example Show"
-        assert failures.release_failed(conn, grab, why, now=_at(4), next_release=str) == []
+        gave_up.append(failures.release_failed(conn, grab, why, now=_at(4), next_release=str))
+    assert gave_up == [[]] * 7 + [[1]]
     engine = _on_engine(conn)
     waiting = {q.episodes[0].season: q.attention for q in engine.queue()}
     assert waiting == {1: ANOTHERS, 2: ""}
@@ -1136,38 +1160,6 @@ def test_the_queue_says_whether_a_search_waits_and_how_the_last_one_ended(
     assert (item.looking, item.outcome) == (waiting, outcome)
 
 
-@pytest.mark.parametrize(
-    ("error", "doubted_since", "outcome"),
-    [(state.TRIED_ANOTHER, False, "another"), (state.TRIED_ANOTHER, True, "another"),
-     ("broken", False, "")],
-)  # fmt: skip
-def test_a_search_for_a_copy_a_person_turned_down_says_another_is_looked_for(
-    conn, error, doubted_since, outcome
-):
-    movie = _film(conn)
-    grab = state.begin_grab(
-        conn, tracking_id="ref-1", kind="movie", title_id=movie, release_title="x",
-        origin="press", now=_at(3), movie_id=movie, size_bytes=4_000,
-    )  # fmt: skip
-    state.cancel_grab(conn, grab, _at(2), error=error)
-    if doubted_since:
-        doubted = state.begin_grab(
-            conn, tracking_id="ref-2", kind="movie", title_id=movie, release_title="y",
-            origin="backlog", now=_at(2), movie_id=movie, size_bytes=4_000,
-        )  # fmt: skip
-        state.set_grab_state(conn, doubted, "failed", _at(2))
-        state.hold_failed_grab(
-            conn, doubted, _at(2), error=not_placed_reason(1, "its name says"), in_doubt=True
-        )
-    job = search_state.enqueue(conn, Unit("movie", movie), "retry", _at(1))
-    engine = _on_engine(conn)
-    engine._parts.runner.waited.add(job)
-
-    (item,) = engine.queue()
-
-    assert (item.looking, item.outcome) == (True, outcome)
-
-
 def test_another_copy_a_person_asked_for_is_still_looked_for_after_a_restart(conn):
     movie = _film(conn)
     grab = state.begin_grab(
@@ -1243,7 +1235,7 @@ def test_a_held_download_the_client_no_longer_queues_had_finished(conn, reason, 
     assert item.progress == percent
 
 
-def test_a_season_of_which_only_packs_with_unnamed_videos_are_found_says_so(conn, monkeypatch):
+def test_a_season_of_which_only_packs_with_unnamed_videos_are_found_says_so(conn):
     show = store.add_series(conn, tmdb_id=77, title="Harbour Lights", now=NOW.isoformat())
     ends = ["none_taken", search_state.UNNAMED_PACKS, "none_found"]
     for season, outcome in enumerate(ends, 1):
@@ -1264,101 +1256,6 @@ def test_a_season_of_which_only_packs_with_unnamed_videos_are_found_says_so(conn
     assert len(told) == 1 and "Harbour Lights, season 2" in told[0]
     [card] = engine_queue(engine, NOW)[0]
     assert card["search_hint"].startswith(UNNAMED_PACKS)
-    # Activity asks an admin about it, and does not also say that the show is looked for.
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    monkeypatch.setattr(current, "_published", [engine])
-    config_store.add_indexer(
-        conn,
-        "k" * 64,
-        name="Indexer A",
-        base_url="https://indexer.example",
-        api_key="k",
-        now=_at(9),
-    )
-    titles.reset()
-    said = needs.say(conn, "k" * 64, sources={}, rate=None, watching=0)
-    titles.reset()
-    assert [e["title"] for e in said["needs"] if "Harbour Lights" in (e["title"] or "")] == [
-        told[0].partition(". mediaman")[0]
-    ]
-    assert not [e["title"] for e in said["now"] if "Harbour Lights" in (e["title"] or "")]
-
-
-def test_the_folders_of_past_downloads_are_told_together_and_let_go_as_told(conn):
-    kept = {}
-    for n, size in ((1, 5), (2, 9)):
-        film = store.add_movie(conn, tmdb_id=600 + n, title=f"Example Film {n}", now=_at(9))
-        grab = state.begin_grab(
-            conn, tracking_id=f"trk-{n}", kind="movie", title_id=film, movie_id=film,
-            release_title=f"Film.{n}", origin="backlog", now=_at(5),
-        )  # fmt: skip
-        state.set_grab_state(conn, grab, "failed", _at(4))
-        kept[f"/in/Film.{n}"] = {"videos": [["a.mkv", size]], "bytes": size, "by": [f"trk-{n}"]}
-    conn.execute("INSERT INTO engine_meta VALUES (?, ?)", (KEPT_FOLDERS, json.dumps(kept)))
-    conn.commit()
-    engine, woken = _on_engine(conn), []
-    watcher = SimpleNamespace(wake=lambda: woken.append(1))
-    engine._parts = replace(engine._parts, watcher=watcher)
-
-    past = engine.past_folders()
-    assert past is not None and (past.names, past.size_bytes) == (("Film.2", "Film.1"), 14)
-    with pytest.raises(UnknownDownload):
-        engine.clear_past_folders("another")
-    assert engine.past_folders() == past and woken == []
-
-    engine.clear_past_folders(past.ref)
-    assert engine.past_folders() is None and woken == [1]
-
-
-def test_a_copy_an_admin_uses_shows_as_being_put_in_its_place_and_wakes_the_watcher(conn):
-    film = store.add_movie(conn, tmdb_id=601, title="Example Film", now=_at(9))
-    grab = state.begin_grab(
-        conn, tracking_id="trk", kind="movie", title_id=film, movie_id=film,
-        release_title="Example.Film.2160p", origin="backlog", now=_at(5),
-    )  # fmt: skip
-    state.set_grab_state(conn, grab, "failed", _at(4))
-    state.hold_failed_grab(
-        conn, grab, _at(4), error=not_placed_reason(1, "its name says Film 9"), in_doubt=True,
-        kept_file=json.dumps({"file": "a.mkv", "videos": 1, "bytes": 5}),
-    )  # fmt: skip
-    engine, woken = _on_engine(conn), []
-    watcher = SimpleNamespace(wake=lambda: woken.append(1), jobs=lambda: None)
-    engine._parts = replace(engine._parts, watcher=watcher)
-    engine._read = lambda: None  # type: ignore[method-assign]
-
-    engine.use_kept("trk")
-
-    assert woken == [1]
-    assert [(q.ref, q.status) for q in engine.queue()] == [("trk", QueueStatus.IMPORTING)]
-    assert failures.held_problems(conn) == ()
-    # What holds it afterwards is told of, whoever chose it.
-    conn.execute("UPDATE engine_grabs SET last_error = 'cannot be marked as a library'")
-    conn.commit()
-    assert len(failures.held_problems(conn)) == 1
-
-
-def test_once_an_admin_refuses_a_release_found_the_title_is_searched_for_at_once(conn):
-    film = store.add_movie(conn, tmdb_id=601, title="Example Film", now=_at(9))
-    unit = Unit("movie", film)
-    root = store.add_root_folder(conn, "movie", "/library/films", _at(9))
-    store.set_title_path(conn, "movie", film, root, "Example Film")
-    job = search_state.enqueue(conn, unit, "backlog", _at(2))
-    conn.execute(
-        "UPDATE engine_search_jobs SET started_at = ?, finished_at = ?,"
-        " outcome = 'unsure_no_space'",
-        (_at(2), _at(2)),
-    )
-    conn.commit()
-    lacked = json.dumps([{"kind": "profile", "reason": "no_space", "text": ""}])
-    found = {"guid": "g", "release_title": "one", "size_bytes": 5, "rank": 0, "rejection": lacked,
-             "parsed": {"unsure": True}}  # fmt: skip
-    state.record_candidates(conn, job, [found], (NOW + timedelta(days=1)).isoformat())
-    engine = _on_engine(conn)
-    (asked,) = [q.kept for q in engine.queue()]
-
-    engine.answer_found(asked.ref, use=False)
-
-    assert engine._parts.runner.pressed == [unit]
 
 
 @pytest.mark.parametrize(

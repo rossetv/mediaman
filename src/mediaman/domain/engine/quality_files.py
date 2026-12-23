@@ -14,10 +14,9 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 from mediaman.domain.engine import config_store
-from mediaman.domain.engine.library import moves, namesakes, store, wanted
+from mediaman.domain.engine.library import store, wanted
 from mediaman.domain.engine.live.config import media_roots
 from mediaman.domain.engine.release import quality as q
-from mediaman.domain.engine.search import turned_down
 from mediaman.domain.library.scanner.repository import read_delete_allowed_roots_setting
 from mediaman.domain.setup.progress import PENDING, SOURCE_KEY, read_progress
 from mediaman.platform.db import write_transaction
@@ -26,7 +25,6 @@ from mediaman.platform.storage import delete_state
 from mediaman.platform.storage.disk_reads import DiskReads
 from mediaman.platform.storage.mounts import MountTable
 from mediaman.shared.settings_reader import get_setting
-from mediaman.shared.time import now_utc
 
 
 def _disk_of(key: str) -> str | None:
@@ -295,36 +293,6 @@ def _stock(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     return [dict(row) for row in rows]
 
 
-# The episodes ``store.episodes_for_review`` lists.
-_IN_DOUBT = f"{store.IN_DOUBT} AND (file_id IS NOT NULL OR monitored = 1)"
-
-
-def episodes_to_check(conn: sqlite3.Connection) -> int:
-    """How many episodes wait for a person to settle their number."""
-    # rationale: the condition is a constant of this module.
-    query = f"SELECT COUNT(*) FROM engine_episodes WHERE {_IN_DOUBT}"  # nosec B608
-    return int(conn.execute(query).fetchone()[0])
-
-
-def _doubts(conn: sqlite3.Connection) -> dict[str, Any]:
-    # rationale: as above.
-    rows = conn.execute(
-        "SELECT s.title, d.episodes FROM (SELECT series_id, COUNT(*) AS episodes"  # nosec B608
-        f" FROM engine_episodes WHERE {_IN_DOUBT} GROUP BY series_id) d"
-        " JOIN engine_series s ON s.id = d.series_id ORDER BY s.id"
-    ).fetchall()
-    lines = namesakes.lines(conn)
-    asking = {(line.film, line.title_id) for line in lines if namesakes.asks(conn, line)}
-    moved = {(False, move.row["series_id"]) for move in moves.listed(conn)}
-    return {
-        "episodes": sum(r[1] for r in rows),
-        "shows": [r[0] for r in rows[:3]],
-        "show_count": len(rows),
-        "other_files": len({(line.film, line.title_id) for line in lines} | moved),
-        "files_to_check": len(asking),
-    }
-
-
 def _follows_only_new(conn: sqlite3.Connection) -> bool:
     """Whether a library newly set up follows only what is new: once setup has read Plex into
     the library, and while it still is to. An install that finished before that keeps fetching
@@ -393,8 +361,6 @@ def read(conn: sqlite3.Connection) -> dict[str, Any]:
             for m in mappings
         ],
         "client": next(({"id": c["id"], "name": c["name"]} for c in clients if c["enabled"]), None),
-        "doubts": _doubts(conn),
-        "turned_down": turned_down.count(conn, now_utc()),
     }
 
 

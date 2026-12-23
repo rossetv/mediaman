@@ -1053,6 +1053,9 @@ def app_stop(
     secret_key = request.app.state.config.secret_key
     try:
         with _PRESS_LOCK:
+            # The web forgets a request of what has arrived too; the TV offers no Stop of it.
+            if not withdraw.offered(get_db(), secret_key, viewer.username, body.key):
+                return respond_err("gone", status=404, message="It can no longer be stopped.")
             outcome = withdraw.withdraw(get_db(), secret_key, viewer.username, body.key)
     except jobs.JobError as exc:
         status = {"gone": 404, "unavailable": 503, "failed": 502}.get(exc.code, 409)

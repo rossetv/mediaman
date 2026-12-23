@@ -1,9 +1,6 @@
 """The running engine: its parts built from the saved settings, started in order, stopped in time.
 
-What is built depends on the mode. In ``shadow`` the engine searches, reads RSS, refreshes
-metadata and records what it would take, and nothing else: no grabber, download watcher,
-importer or Plex scanner is built, the searches get a grabber that refuses every grab, no
-given-up mail is closed and no root folder is marked. In ``on`` everything is built, with one
+Everything is built while the engine is ``on``, and nothing while it is ``off``, with one
 watcher made before anything can be sent, whether or not a download client is set up yet: the
 client is read as it is saved at each use. A client whose ``KeepHistory`` reads 0 is sent
 nothing (finished downloads would vanish before they could be imported).
@@ -28,7 +25,6 @@ import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import cast
 
 from mediaman.domain.engine import given_up_mail, test_run
 from mediaman.domain.engine.api import EngineUnavailable, EventKind
@@ -41,7 +37,6 @@ from mediaman.domain.engine.gate import EngineMode, engine_mode
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.grab.grabber import Grabber
 from mediaman.domain.engine.importing import cleanup
-from mediaman.domain.engine.importing.mover import Mover
 from mediaman.domain.engine.importing.plex_scan import PlexScanner
 from mediaman.domain.engine.importing.run import Importer, mark_root
 from mediaman.domain.engine.importing.watcher import Watcher
@@ -61,7 +56,6 @@ from mediaman.domain.engine.live.config import (
 from mediaman.domain.engine.metadata.anime_lists import AnimeLists
 from mediaman.domain.engine.metadata.refresh import (
     RefreshSources,
-    refresh_title,
     run_due_refreshes,
 )
 from mediaman.domain.engine.metadata.tmdb import TmdbMetadataClient
@@ -84,8 +78,6 @@ logger = logging.getLogger(__name__)
 #: Titles one metadata pass refreshes at most; on a first run every title is due.
 REFRESHES_PER_TICK = 10
 SEARCH_EVERY_S = 60.0
-#: How soon a move of files that a person asked for begins.
-MOVES_EVERY_S = 5.0
 QUEUE_EVERY_S = 300.0
 REFRESH_EVERY_S = 300.0
 SETTINGS_EVERY_S = 300.0
@@ -129,9 +121,7 @@ def show_what_was_asked_for(conn: sqlite3.Connection, now: datetime) -> None:
 class RuntimeParts:
     """What a running engine is made of, for the facade that serves it.
 
-    In ``shadow`` *grabber*, *watcher* and *workers* are None, *client_for* gives None (the
-    download client is never touched) and *mapper* maps nothing. *client_for* and *mapper*
-    follow the saved client. *slots* is the dict *reload_indexers* brings up to date in place.
+    *client_for* and *mapper* follow the saved client. *slots* is the dict *reload_indexers* brings up to date in place.
     *reread_tmdb* takes up a TMDB token saved since.
     """
 
@@ -156,17 +146,6 @@ class RuntimeParts:
 
 class _Stopped(Exception):
     """A stop came while the start was still going."""
-
-
-class _NoGrabs:
-    """Stands in for the grabber where nothing may be sent: every grab is refused as the
-    engine being unavailable, which blames no indexer and no release."""
-
-    def __init__(self, why: str) -> None:
-        self._why = why
-
-    def grab(self, *_args: object, **_kwargs: object) -> str:
-        raise EngineUnavailable(self._why)
 
 
 class Runtime:
@@ -197,7 +176,6 @@ class Runtime:
         self.rss: RssLoop | None = None
         self.ticker = ticker.Ticker()
         self._looking_over: threading.Thread | None = None
-        self._moving: threading.Thread | None = None
         self.parts: RuntimeParts | None = None
         # The settings routes and the ticker both bring the indexers up to date.
         self._reload_lock = threading.Lock()
@@ -243,94 +221,81 @@ class Runtime:
         slots = build_slots(conn, self._secret_key, connect=self._connect)
         status = IndexerStatusService(DbStatusStore(self._connect), clock=self._clock)
         saved = SavedClient(self._connect, self._secret_key, self._clock)
-        setup = saved.setup() if mode == "on" else None
+        setup = saved.setup()
         if setup is not None:
             try:
                 saved.send_to()
             except EngineUnavailable as exc:
                 logger.error("nothing is sent: %s", exc)
-        if mode == "on":
-            mark_switched_on(conn, now=self._clock().isoformat())
-            actions.rekey_at_switch_on(
-                conn,
-                now=self._clock(),
-                client=None if setup is None else setup.client,
-                mapper=PathMapper([]) if setup is None else setup.mapper,
-                secret_key=self._secret_key,
-            )
+        mark_switched_on(conn, now=self._clock().isoformat())
+        actions.rekey_at_switch_on(
+            conn,
+            now=self._clock(),
+            client=None if setup is None else setup.client,
+            mapper=PathMapper([]) if setup is None else setup.mapper,
+            secret_key=self._secret_key,
+        )
         self._check_stop()
 
-        grabber: Grabber | None = None
-        watcher: Watcher | None = None
-        workers: ImportWorkers | None = None
-        mapper = PathMapper([])
-        categories: Mapping[str, str] = DEFAULT_CATEGORIES
-
         def client_for() -> DownloadClient | None:
-            now = saved.setup() if mode == "on" else None
+            now = saved.setup()
             return None if now is None else now.client
 
-        if mode == "on":
-            if setup is None:
-                logger.warning(
-                    "no download client is turned on: the engine searches but grabs nothing"
-                    " until one is"
-                )
-            mapper, categories = SavedPaths(saved), SavedCategories(saved)
-            scanner = PlexScanner(
-                self._connect,
-                lambda c: build_plex_from_db(c, self._secret_key),
-                to_plex=plex_paths.ToPlex(self._connect),
+        if setup is None:
+            logger.warning(
+                "no download client is turned on: the engine searches but grabs nothing"
+                " until one is"
             )
-            importer = Importer(
-                self._connect,
-                request_scan=scanner.request,
-                next_release=self._retry_soon,
-                renamed_alike=lambda job: (
-                    None if (client := client_for()) is None else client.renamed_alike(job)
-                ),
-                playing=self._playing,
-            )
-            workers = ImportWorkers(importer)
-            watcher = Watcher(
-                self._connect,
-                client_for,
-                mapper,
-                workers.hand_over,
-                tidy=workers.tidy,
-                next_release=self._retry_soon,
-                categories=categories,
-            )
-            grabber = Grabber(
-                None,
-                slots,
-                status,
-                connect=self._connect,
-                clock=self._clock,
-                send_to=saved.send_to,
-                look_in=client_for,
-                on_sent=watcher.wake,
-            )
-            resumed = workers.resume_all()
-            watcher.adopt(resumed)
-            self._sweep_copies()
-            self._launch(workers.start, workers.stop)
-            self._launch(watcher.start, watcher.stop)
-            self._launch(scanner.start, scanner.stop)
-            self._launch(grabber.start, lambda: grabber.stop(timeout=2))
-            given_up_mail.send_owed(conn)
-
-        sender = (
-            grabber
-            if grabber is not None
-            else cast(Grabber, _NoGrabs("the engine sends nothing in shadow"))
+        mapper, categories = SavedPaths(saved), SavedCategories(saved)
+        scanner = PlexScanner(
+            self._connect,
+            lambda c: build_plex_from_db(c, self._secret_key),
+            to_plex=plex_paths.ToPlex(self._connect),
         )
+        importer = Importer(
+            self._connect,
+            request_scan=scanner.request,
+            next_release=self._retry_soon,
+            renamed_alike=lambda job: (
+                None if (client := client_for()) is None else client.renamed_alike(job)
+            ),
+            playing=self._playing,
+        )
+        workers = ImportWorkers(importer)
+        watcher = Watcher(
+            self._connect,
+            client_for,
+            mapper,
+            workers.hand_over,
+            tidy=workers.tidy,
+            next_release=self._retry_soon,
+            categories=categories,
+        )
+        grabber = Grabber(
+            None,
+            slots,
+            status,
+            connect=self._connect,
+            clock=self._clock,
+            send_to=saved.send_to,
+            look_in=client_for,
+            on_sent=watcher.wake,
+        )
+        resumed = workers.resume_all()
+        watcher.adopt(resumed)
+        self._sweep_copies()
+        self._launch(workers.start, workers.stop)
+        self._launch(watcher.start, watcher.stop)
+        self._launch(scanner.start, scanner.stop)
+        self._launch(grabber.start, lambda: grabber.stop(timeout=2))
+        given_up_mail.send_owed(conn)
+
         runner = self.runner = SearchRunner(
-            list(slots.values()), status, sender, connect=self._connect, clock=self._clock
+            list(slots.values()), status, grabber, connect=self._connect, clock=self._clock
         )
         self._launch(runner.start, runner.stop)
         self._launch(lambda: None, self._stop_retries)
-        rss = self.rss = RssLoop(slots, status, sender, connect=self._connect, clock=self._clock)
+        rss = self.rss = RssLoop(slots, status, grabber, connect=self._connect, clock=self._clock)
         self._launch(rss.start, lambda: rss.stop(timeout=2))
 
         def reload_indexers() -> None:
@@ -339,7 +304,7 @@ class Runtime:
                 runner.set_indexers(list(slots.values()))
 
         # What an engine test cut short by a restart left. On its own thread, as the download
-        # client may be slow to answer; in shadow it is not asked, so only folders go.
+        # client may be slow to answer.
         leftovers = threading.Thread(
             target=test_run.clear_leftovers,
             args=(
@@ -355,19 +320,17 @@ class Runtime:
 
         def test_leftovers() -> None:
             # What a test could not remove from NZBGet while it did not answer.
-            if test_run.cleanup_due() and (now := saved.setup() if mode == "on" else None):
+            if test_run.cleanup_due() and (now := saved.setup()):
                 test_run.retry_cleanup(
                     self._data_dir, now.client, now.mapper, media_roots(self._connect())
                 )
 
-        if mode == "on":
-            self._register_mover(scanner)
-            # Before any search: it says which libraries are there.
-            self.ticker.register(
-                "libraries",
-                LIBRARIES_EVERY_S,
-                lambda: presence.note_seen(self._connect(), mark_root),
-            )
+        # Before any search: it says which libraries are there.
+        self.ticker.register(
+            "libraries",
+            LIBRARIES_EVERY_S,
+            lambda: presence.note_seen(self._connect(), mark_root),
+        )
         self._register_jobs(runner, reload_indexers)
         self.ticker.register("test-leftovers", LEFTOVERS_EVERY_S, test_leftovers)
         self._launch(self.ticker.start, lambda: self.ticker.stop(timeout=2))
@@ -463,6 +426,10 @@ class Runtime:
                 dubbed.look_over(self._connect())
             except Exception:
                 logger.exception("looking for files in a language nobody asked for failed")
+            try:
+                namesakes.replace_wrong(self._connect())
+            except Exception:
+                logger.exception("having the wrong files replaced failed")
 
         def start_look_over() -> None:
             self._looking_over = threading.Thread(
@@ -480,7 +447,7 @@ class Runtime:
                 start_look_over()
 
         def judge_again() -> None:
-            # A guide learned or a move ended: the files are not left as they were for an hour.
+            # A guide learned: the files are not left as they were for an hour.
             if not looking_over() and namesakes.take_due(self._connect()):
                 start_look_over()
 
@@ -500,39 +467,6 @@ class Runtime:
         tk.register("judge-again", SEARCH_EVERY_S, judge_again)
         tk.register("show-asked", SEARCH_EVERY_S, show_asked)
         tk.register("settings", SETTINGS_EVERY_S, reload_indexers)
-
-    def _register_mover(self, scanner: PlexScanner) -> None:
-        """Move files from the show they lie under to the one they are of, as a person asked."""
-
-        def add_show(conn: sqlite3.Connection, tmdb_id: int, beside: int) -> None:
-            self._read_tmdb(conn)
-            actions.add_beside(
-                conn, "on", tmdb_id, beside, now=self._clock(), sources=self.sources,
-                refresh_title=refresh_title,
-            )  # fmt: skip
-
-        mover = Mover(
-            self._connect,
-            add_show=add_show,
-            playing=self._playing,
-            request_scan=scanner.request,
-            clock=lambda: self._clock().isoformat(),
-            should_stop=lambda: self.ticker.stopping,
-        )
-
-        def move() -> None:
-            try:
-                mover.run()
-            except Exception:
-                logger.exception("moving files between two shows failed")
-
-        def move_due() -> None:
-            # Not on the ticker's thread: a copy takes minutes.
-            if (self._moving is None or not self._moving.is_alive()) and mover.due():
-                self._moving = threading.Thread(target=move, name="engine-mover", daemon=True)
-                self._moving.start()
-
-        self.ticker.register("moves", MOVES_EVERY_S, move_due)
 
     def _read_tmdb(self, conn: sqlite3.Connection) -> None:
         """Make the TMDB client again when the saved token has changed; none once cleared."""

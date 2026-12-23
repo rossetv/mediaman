@@ -272,7 +272,7 @@ class TestPosterEndpointAuth:
         if stub_cache:
             cache_dir = tmp_path / "poster_cache"
             cache_dir.mkdir(parents=True, exist_ok=True)
-            safe_name = hashlib.sha256(b"12345").hexdigest()
+            safe_name = hashlib.sha256(b"12345:w600").hexdigest()
             (cache_dir / f"{safe_name}.jpg").write_bytes(b"fake-jpg")
 
         # Reset the module-level cache dir so the new data_dir wins.
@@ -654,7 +654,7 @@ class TestPosterPublicRateLimit:
         # Pre-seed the cache so the response is a fast 200.
         cache_dir = tmp_path / "poster_cache"
         cache_dir.mkdir(parents=True, exist_ok=True)
-        safe_name = _hashlib.sha256(b"12345").hexdigest()
+        safe_name = _hashlib.sha256(b"12345:w600").hexdigest()
         (cache_dir / f"{safe_name}.jpg").write_bytes(b"fake-jpg")
 
         from mediaman.web.routes.poster import cache as cache_mod
@@ -795,7 +795,7 @@ class TestPosterCacheSidecarMime:
         client, _ = self._setup(tmp_path)
         cache_dir = tmp_path / "poster_cache"
         cache_dir.mkdir(parents=True, exist_ok=True)
-        safe_name = _hashlib.sha256(b"55512").hexdigest()
+        safe_name = _hashlib.sha256(b"55512:w600").hexdigest()
         (cache_dir / f"{safe_name}.jpg").write_bytes(b"fake")
 
         signed = sign_poster_url("55512", self._KEY)
@@ -813,7 +813,7 @@ class TestPosterCacheSidecarMime:
         client, _ = self._setup(tmp_path)
         cache_dir = tmp_path / "poster_cache"
         cache_dir.mkdir(parents=True, exist_ok=True)
-        safe_name = _hashlib.sha256(b"55513").hexdigest()
+        safe_name = _hashlib.sha256(b"55513:w600").hexdigest()
         cached = cache_dir / f"{safe_name}.jpg"
         cached.write_bytes(b"fake")
         cached.with_suffix(".jpg.mime").write_text("text/html", encoding="ascii")

@@ -66,7 +66,7 @@ def test_a_viewer_gets_the_way_back_to_watch_and_a_menu_of_what_they_may_open_wi
     assert set(_links(_bar_of(html).split("<noscript>")[0])) == {"/"}
     assert _menu_items(html) == [
         ("/account", "Profile"),
-        ("/history", "History"),
+        ("/history", "Activity"),
         ("/api/auth/logout", "Sign out"),
     ]
     assert not _ADMIN_ONLY_LINKS & set(_links(html))
@@ -81,7 +81,7 @@ def test_an_admin_and_a_missing_role_find_settings_too_in_the_menu_but_no_downlo
     assert set(_links(_bar_of(html).split("<noscript>")[0])) == {"/"}
     assert _menu_items(html) == [
         ("/account", "Profile"),
-        ("/history", "History"),
+        ("/history", "Activity"),
         ("/settings", "Settings"),
         ("/api/auth/logout", "Sign out"),
     ]
@@ -224,7 +224,7 @@ def test_every_one_of_the_four_menu_items_is_a_menuitem_the_tab_key_passes_by():
     ("active", "href", "title"),
     [
         ("settings", "/settings", "Settings"),
-        ("history", "/history", "History"),
+        ("history", "/history", "Activity"),
         ("account", "/account", "Profile"),
     ],
 )

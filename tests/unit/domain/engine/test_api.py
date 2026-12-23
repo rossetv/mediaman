@@ -23,8 +23,7 @@ from typing import Protocol
 
 import pytest
 
-from mediaman.domain.downloads import titles
-from mediaman.domain.engine import config_store, current, failures, read_cache, state
+from mediaman.domain.engine import config_store, failures, read_cache, state
 from mediaman.domain.engine.api import (
     CLIENT_PAUSED,
     EVENTS_KEPT,
@@ -203,6 +202,10 @@ class _Client:
             replace(j, client_paused=self.paused) for j in self.jobs.values() if not j.in_history
         ]
 
+    @property
+    def queue_paused(self) -> bool:
+        return self.paused
+
     def history(self) -> list[DownloadJob]:
         return [j for j in self.jobs.values() if j.in_history]
 
@@ -221,6 +224,12 @@ class _Client:
     def inter_dir(self) -> str:
         return ""
 
+    def spare_room(self) -> int | None:
+        return None
+
+    def paused_for_room(self, since: float) -> bool:
+        return False
+
     def keep_history_days(self) -> int:
         return 7
 
@@ -234,7 +243,7 @@ class _Client:
 class _QueuedPresses(SearchRunner):
     """A press only queues its search, so searches run when the driver says, as in the fake."""
 
-    def press(self, unit, *, requested_by=None) -> int:
+    def press(self, unit, *, requested_by=None, first=frozenset()) -> int:
         return search_state.enqueue(self._connect(), unit, "press", self._clock().isoformat())
 
 
@@ -1029,68 +1038,6 @@ def test_a_press_in_the_live_engine_searches_at_once_on_the_search_pool(tmp_path
         live.close()
 
 
-def test_a_shadow_engine_reads_what_the_engine_holds_and_sends_nothing(tmp_path, monkeypatch):
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
-    monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(tmp_path))
-    live = LiveWorld(tmp_path)
-    aired = TODAY - timedelta(days=30)
-    try:
-        live.know_movie(FILM.tmdb_id, "The Glass Orchard", year=2024, release_date=aired)
-        live.know_show(SHOW.tmdb_id, "Harbour Lights", tvdb_id=9601,
-                       seasons={1: [aired, aired], 2: [aired]})  # fmt: skip
-        on = live.engine
-        on.add_title(FILM)
-        live.finish(_grabbed(on, live, _film()))
-        on.add_title(SHOW)
-        _grabbed(on, live, _pack(1, [1, 2], "s1"))
-        live.offer(_pack(2, [1], "s2"))
-        grabs = live.conn.execute("SELECT COUNT(*) FROM engine_grabs").fetchone()[0]
-        jobs = dict(live.client.jobs)
-        monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
-        shadow = LiveEngine(
-            replace(live.parts, mode="shadow", grabber=None, watcher=None),
-            clock=lambda: live.now,
-            sources=live.sources,
-            secret_key="a" * 64,
-        )
-
-        assert shadow.states([FILM, SHOW]).keys() == {FILM, SHOW}
-        assert shadow.title_for("tv", tvdb_id=9601) == on.title_for("tv", tvdb_id=9601)
-        assert {i.ref for i in shadow.queue()} == {i.ref for i in on.queue()}
-        assert shadow.events() == on.events()
-        assert shadow.calendar(aired, TODAY) == on.calendar(aired, TODAY) != ()
-        assert shadow.landing_by_disk() == on.landing_by_disk()
-        assert shadow.files_of(FILM) == on.files_of(FILM) != ()
-        assert shadow.imported_at() == on.imported_at()
-        # Downloading is set up, so that the health says nothing is lacking.
-        config_store.add_client(
-            live.conn, "a" * 64, kind="nzbget", name="N", url="http://nzbget.test", password="p"
-        )
-        config_store.add_indexer(
-            live.conn, "a" * 64, name="A", base_url="http://indexer.test", api_key="k", now="now"
-        )
-        live.conn.execute(
-            "INSERT INTO settings (key, value, encrypted, updated_at)"
-            " VALUES ('tmdb_read_token', 't', 0, 'now')"
-        )
-        live.conn.commit()
-        categories = tuple(
-            ClientCategory(name, str(live.library / "tv")) for name in ("mm-movies", "mm-tv")
-        )
-        monkeypatch.setattr(NzbgetClient, "pauses", lambda self: (False, False))
-        monkeypatch.setattr(
-            NzbgetClient, "settings", lambda self: NzbgetSettings(30, categories, False)
-        )
-        assert shadow.health().problems == ()
-        assert [r.guid for r in shadow.search_releases(SHOW, 2)] == ["s2"]
-        assert shadow.can_redownload(SHOW, 2) is True
-
-        assert live.client.jobs == jobs
-        assert live.conn.execute("SELECT COUNT(*) FROM engine_grabs").fetchone()[0] == grabs
-    finally:
-        live.close()
-
-
 def _downloading(live: LiveWorld) -> set[TitleKey]:
     return {i.key for i in live.engine.queue() if i.status is not QueueStatus.SEARCHING}
 
@@ -1135,89 +1082,6 @@ def test_a_held_download_needs_attention_with_the_reason(world):
     assert _status(engine, FILM) is TitleStatus.NEEDS_ATTENTION
 
 
-def _kept_beside_the_next(engine: Engine, driver: Driver) -> tuple[str, str]:
-    """The film's first download, kept for a video nobody could place, and the next one."""
-    engine.add_title(FILM)
-    driver.offer(_film())
-    driver.offer(_film("next"))
-    driver.run_searches()
-    [first] = engine.queue()
-    kept = first.ref
-    driver.fail_unplaced(kept)
-    [following] = engine.queue()
-    return kept, following.ref
-
-
-def test_a_kept_download_is_listed_apart_and_says_nothing_of_how_its_title_stands(world):
-    engine, driver = world
-    kept, following = _kept_beside_the_next(engine, driver)
-
-    [item] = engine.kept_downloads()
-    assert (item.ref, item.key) == (kept, FILM) and "couldn’t place the video" in item.attention
-    assert _status(engine, FILM) is TitleStatus.DOWNLOADING
-    assert [x.ref for of in engine.landing_by_disk().values() for x in of] == [following]
-
-    driver.finish(following)
-
-    assert engine.queue() == () and engine.landing_by_disk() == {}
-    assert _status(engine, FILM) is TitleStatus.IN_LIBRARY
-    assert [i.ref for i in engine.kept_downloads()] == [kept]
-
-
-def test_removing_a_kept_download_drops_it_with_its_folder_and_nothing_else(world):
-    engine, driver = world
-    kept, following = _kept_beside_the_next(engine, driver)
-    driver.finish(following)
-    before = (engine.events(), engine.blocklist(FILM), engine.files_of(FILM))
-    # It is no download any more: neither a search nor a stop may come of it.
-    for call in (engine.retry, engine.cancel):
-        with pytest.raises(UnknownDownload):
-            call(kept)
-
-    assert engine.remove_kept(kept) is True
-
-    assert engine.kept_downloads() == () and engine.queue() == ()
-    assert (engine.events(), engine.blocklist(FILM), engine.files_of(FILM)) == before
-    if isinstance(driver, LiveWorld):
-        assert not list(driver.client.downloads.rglob("*.iso"))
-        assert not driver.conn.execute(
-            "SELECT 1 FROM engine_search_jobs WHERE finished_at IS NULL"
-        ).fetchone()
-    with pytest.raises(UnknownDownload):
-        engine.remove_kept(kept)
-
-
-@pytest.mark.parametrize("world", [_live], indirect=True, ids=["live"])
-def test_a_download_left_over_by_a_second_copy_is_removed_from_downloads_alone(world, monkeypatch):
-    engine, driver = world
-    engine.add_title(SHOW)
-    driver.offer(_pack(1, [1], "a"))
-    driver.offer(_pack(1, [1], "b"))
-    driver.run_searches()
-    [first] = [q.ref for q in engine.queue() if q.status is not QueueStatus.SEARCHING]
-    driver.fail_unplaced(first)
-    assert len(failures.held_problems(driver.conn)) == 1
-    [second] = [q.ref for q in engine.queue() if q.status is not QueueStatus.SEARCHING]
-
-    driver.finish(second)
-
-    # Nothing waits for a fix, and an admin still finds what is left, calmly, to remove it.
-    assert failures.held_problems(driver.conn) == ()
-    monkeypatch.setattr(current, "_published", [engine])
-    body = titles.answer(driver.conn, "a" * 64, "admin", admin=True)
-    [left] = [item for item in body["items"] if item["state"] == "kept"]
-    assert (left["group"], left["can"], "stuck" in left) == ("back", ["remove"], False)
-
-    library = driver.disk()
-    beside = driver.client.downloads / "somebody-elses"
-    beside.mkdir()
-    (beside / "video.mkv").write_bytes(b"video")
-    assert engine.remove_kept(first) is True
-    assert not list(driver.client.downloads.rglob("*.iso"))
-    assert driver.disk() == library != frozenset()
-    assert (beside / "video.mkv").exists()
-
-
 _ONE = frozenset({EpisodeRef(1, 1)})
 
 
@@ -1225,80 +1089,10 @@ def _switch_off(engine: Engine, _driver: Driver) -> None:
     engine.set_episodes_wanted(SHOW, _ONE, False)
 
 
-def _leave_a_copy_asked_for(engine: Engine, driver: Driver, *, first=None, **grab) -> None:
-    """A person asks for another copy of an episode that is here and unwanted, as adopting a
-    library that follows nothing leaves it, and that copy holds nothing that can be placed."""
-    engine.add_title(SHOW)
-    driver.finish(_grabbed(engine, driver, _pack(1, [1], "a")))
-    rows = driver.conn.execute("SELECT id FROM engine_episodes WHERE file_id IS NOT NULL")
-    store.set_episodes_monitored(driver.conn, [row[0] for row in rows], False)
-    if first:
-        first(engine, driver)
-    better = _pack(1, [1], "b")
-    driver.offer(better)
-    driver.fail_unplaced(engine.grab(better, replace_existing=True, **grab))
-
-
-@pytest.mark.parametrize("world", [_live], indirect=True, ids=["live"])
-@pytest.mark.parametrize(
-    "asked",
-    [{"pressed": True}, {"picked": True, "first": _switch_off}],
-    ids=["another-copy", "picked-after-a-switch-off"],
-)
-def test_a_copy_a_person_asked_for_waits_for_a_fix_though_the_episode_is_unwanted(world, asked):
-    engine, driver = world
-
-    _leave_a_copy_asked_for(engine, driver, **asked)
-
-    assert len(failures.held_problems(driver.conn)) == 1
-
-
 def _get_the_next(engine: Engine, driver: Driver) -> str:
     release = _pack(1, [1], "c")
     driver.offer(release)
     return engine.grab(release, replace_existing=True, pressed=True)
-
-
-@pytest.mark.parametrize("world", [_live], indirect=True, ids=["live"])
-@pytest.mark.parametrize(
-    "then",
-    [
-        _switch_off,
-        lambda engine, driver: engine.retry(_get_the_next(engine, driver), fetch_next=False),
-        lambda engine, driver: driver.finish(_get_the_next(engine, driver)),
-        lambda engine, _driver: engine.forget_files(SHOW),
-    ],
-    ids=["switched-off", "next-copy-stopped", "next-copy-imported", "removed"],
-)
-def test_a_copy_a_person_asked_for_stops_waiting_once_the_ask_is_over(world, then):
-    engine, driver = world
-    _leave_a_copy_asked_for(engine, driver, pressed=True)
-
-    then(engine, driver)
-
-    assert failures.held_problems(driver.conn) == ()
-
-
-def test_evicting_a_title_drops_its_kept_download_too(world):
-    engine, driver = world
-    _, following = _kept_beside_the_next(engine, driver)
-    driver.finish(following)
-    events = engine.events()
-
-    engine.forget_files(FILM)
-
-    assert engine.kept_downloads() == () and engine.events() == events
-
-
-def test_a_download_a_person_must_see_to_is_not_a_kept_one(world):
-    engine, driver = world
-    engine.add_title(FILM)
-    ref = _grabbed(engine, driver, _film())
-    driver.hold(ref, "The library disk is full")
-
-    assert engine.kept_downloads() == ()
-    with pytest.raises(UnknownDownload):
-        engine.remove_kept(ref)
 
 
 def test_a_search_that_finds_nothing_is_counted_on_the_searching_item(world):

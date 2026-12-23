@@ -1,0 +1,51 @@
+/* A search field with its glass and the X that clears it (has-q while there is something to clear). */
+.hx-search { position: relative; }
+.hx-search > .ico {
+  position: absolute;
+  left: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 14px;
+  color: var(--t3);
+  pointer-events: none;
+}
+.hx-search input {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 44px 0 40px;
+  border: 1px solid var(--hair);
+  border-radius: 12px;
+  background: var(--s3);
+  color: var(--t1);
+  font: inherit;
+  /* 16px stops Safari zooming the page when the field is focused */
+  font-size: max(16px, calc(16rem / 17));
+  outline: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  transition: box-shadow var(--dur) var(--ease-out);
+}
+.hx-search input::placeholder { color: var(--t3); }
+.hx-search input::-webkit-search-cancel-button { display: none; }
+.hx-search input:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -1px; }
+.hx-x {
+  position: absolute;
+  right: 0;
+  top: 0;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  color: var(--t3);
+  font-size: calc(13rem / 17);
+  border-radius: 50%;
+  opacity: 0;
+  visibility: hidden;
+  transform: scale(.6);
+  transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out), visibility 0s var(--dur-fast);
+}
+.has-q .hx-x { opacity: 1; visibility: visible; transform: none; transition-delay: 0s; }
+@media (hover: hover) {
+  .hx-x:hover { color: var(--t1); }
+}
+@media (forced-colors: active) { .hx-search input { border: 1px solid ButtonText; } }

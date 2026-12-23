@@ -206,10 +206,11 @@ def write_poster_cache(
     content: bytes,
     content_type: str,
     fetched: float | None = None,
-) -> None:
+) -> bool:
     """Write poster content atomically (temp file in the same directory, then os.replace), then
     trigger an LRU sweep. On failure the temp file is removed explicitly, or it would orphan
     disk space until the next sweep. *fetched* is the fetch time to keep for it, now without.
+    True when the picture is stored.
     """
     temp_path: str | None = None
     try:
@@ -226,11 +227,13 @@ def write_poster_cache(
         # Opportunistic LRU sweep — if the cache directory has grown
         # past the soft cap, delete oldest entries until back under.
         maybe_sweep_cache(cache_dir)
+        return True
     except OSError:
         logger.warning("Poster cache write failed for %s", rating_key, exc_info=True)
         if temp_path:
             with contextlib.suppress(OSError):
                 os.remove(temp_path)
+        return False
 
 
 # Only these mime types are ever served back to the client.  Everything

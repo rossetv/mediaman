@@ -89,9 +89,8 @@ def test_three_minutes_at_nothing_points_at_nzbgets_news_server():
     assert _out()["nothingArrives"] == [False, False, True]
 
 
-def test_no_title_is_offered_on_trial_or_before_the_library_is_read():
+def test_no_title_is_offered_before_the_library_is_read():
     out = _out()["notYet"]
-    assert (out["trial"], out["trialCards"], out["trialCalls"]) == ("none", [], [])
     assert (out["unread"], out["read"]) == ("wait", "pick")
 
 

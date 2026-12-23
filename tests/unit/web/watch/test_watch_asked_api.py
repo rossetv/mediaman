@@ -11,7 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mediaman.domain.auth.session_store import create_session
-from mediaman.domain.downloads import requested, titles
+from mediaman.domain.downloads import requested
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import TitleKey
 from mediaman.domain.library import catalog as catalog
@@ -27,7 +27,7 @@ from mediaman.web.repository import asked, ratings
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.watch_progress import MarkTarget, mark_watched
 from mediaman.web.routes import downloads, downloads_act, downloads_strip
-from mediaman.web.routes.watch import asked_api
+from mediaman.web.routes.watch import asked_api, manage_api
 from tests.helpers.factories import (
     insert_admin_user,
     insert_audit_log,
@@ -82,6 +82,7 @@ def client_of(app_factory, conn, engine):
         downloads_strip.router,
         downloads.router,
         downloads_act.router,
+        manage_api.router,
         conn=conn,
     )
 
@@ -517,7 +518,7 @@ class TestWatched:
 
 
 class TestOnItsWay:
-    def test_what_is_there_comes_first_then_downloads_then_what_is_not_out(
+    def test_downloads_come_first_then_what_is_there_then_what_is_not_out(
         self, aoife, conn, engine
     ):
         _film(conn, "101", "Older", 11, added=_ago(days=9))
@@ -537,15 +538,15 @@ class TestOnItsWay:
         items = _body(aoife)["items"]
 
         assert [(i["key"], i["state"]) for i in items] == [
+            ("movie-24", "downloading"),
             ("movie-12", "ready"),
             ("movie-11", "ready"),
-            ("movie-24", "downloading"),
             ("movie-25", "queued"),
             ("movie-23", "coming"),
             ("movie-22", "coming"),
         ]
         assert [i["release_date"] for i in items[4:]] == [soon.isoformat(), later.isoformat()]
-        assert items[2]["download_pct"] == 40
+        assert items[0]["download_pct"] == 40
 
     def test_a_show_whose_download_waits_its_turn_is_on_its_way(self, aoife, conn, engine):
         engine.show(70, tvdb_id=77, seasons={1: "queued"})
@@ -894,16 +895,16 @@ class TestAnAskHeldOnlyAsAMailNotice:
     def _no_tmdb(self, monkeypatch):
         monkeypatch.setattr(TmdbClient, "from_db", classmethod(lambda *_a, **_k: None))
 
-    def test_the_panel_and_the_chip_show_it_to_its_own_account_alone(self, client_of, conn, engine):
+    def test_downloads_shows_it_to_its_own_account_alone(self, client_of, conn, engine):
         aoife = client_of("aoife", email=ADDRESS)
         bram = client_of("bram")
         engine.movie(12, "downloading", pct=40)
         _ask(conn, "Glass Onion", 12, notified=0)
 
         assert _listed(aoife) == [("movie-12", True)]
-        assert aoife.get("/api/downloads/strip").json()["chip"]["next"]["percent"] == 40
+        assert aoife.get("/api/downloads/strip").json()["arriving"][0]["percent"] == 40
         assert _listed(bram) == []
-        assert bram.get("/api/downloads/strip").json()["chip"]["next"] is None
+        assert bram.get("/api/downloads/strip").json()["arriving"] == []
 
     def test_cancelling_it_from_the_panel_takes_it_off_everywhere(self, aoife, conn, engine):
         engine.movie(12, "downloading", pct=40)
@@ -933,9 +934,9 @@ class TestAnAskHeldOnlyAsAMailNotice:
         assert boss.post(f"/api/downloads/{key}/stop", json=body).status_code == 200
 
         assert (_listed(boss), _titles(aoife)) == ([], [])
-        # Fetched again, it is back in both, and the mail that it is there is still owed.
-        engine.set_wanted(TitleKey(kind, 12 if kind == "movie" else 77), True)
-        titles.forget_built()
+        # Fetched again by an admin, it is back in both, and the mail that it is there is owed again.
+        said = boss.post(f"/api/watch/manage/tmdb-{key}/wanted", json={"wanted": True})
+        assert said.status_code == 200
         assert _listed(boss) == [(key, False)]
         assert [(i["key"], i["state"]) for i in _body(aoife)["items"]] == [(key, "queued")]
         assert conn.execute("SELECT notified FROM download_notifications").fetchone()[0] == 0

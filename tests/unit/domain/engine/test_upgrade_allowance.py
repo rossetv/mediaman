@@ -20,7 +20,6 @@ from mediaman.domain.engine.decide.whose import Says, Show, Whose
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.grab.grabber import HeldBack
-from mediaman.domain.engine.importing.run import not_placed_reason
 from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
 from mediaman.domain.engine.library import presence, store
 from mediaman.domain.engine.live import reads, unwritten
@@ -442,18 +441,6 @@ def test_after_three_failed_copies_an_upgrade_waits_a_few_days(world):
     world.now = NOW + timedelta(days=3, minutes=1)
     assert DueSearch(unit, "cutoff") in planner.due_searches(world.conn, world.now)
     _take(world, film)
-
-
-def test_copies_kept_because_they_are_not_the_whole_film_count_as_failed(world):
-    film = _film(world, 1, 1)
-    for _ in range(3):
-        ref = _take(world, film)
-        _fails(world, ref)
-        reason = not_placed_reason(GB, "it runs 50 of 100 minutes")
-        assert state.hold_failed_grab(world.conn, world.grab_row(ref)["id"], ISO, error=reason)
-
-    with pytest.raises(GrabRefused):
-        _take(world, film)
 
 
 def test_copies_a_person_asked_for_or_that_failed_before_an_import_do_not_count(world):

@@ -101,7 +101,7 @@ def _wanted(engine: FakeEngine) -> set[int]:
 
 @pytest.mark.parametrize(
     ("mode", "said"),
-    [("off", current.DOWNLOADS_OFF), ("shadow", current.DOWNLOADS_OFF), ("on", current.STARTING)],
+    [("off", current.DOWNLOADS_OFF), ("on", current.STARTING)],
 )
 def test_an_ask_that_cannot_be_made_says_why_notes_nothing_and_may_be_sent_again(
     conn, users, monkeypatch, mode, said
@@ -714,7 +714,7 @@ def test_asking_for_what_is_here_but_for_a_held_episode_says_so(
             _arrive(fake, SHOW, EpisodeRef(season, 1))
     _held_for_review(monkeypatch, fake, 1)
     message = _show(conn, picks, user="guest").message
-    assert "1 episode is still missing and waits for a check" in message
+    assert "1 episode is still missing" in message
     assert "already" not in message
 
 
@@ -723,7 +723,7 @@ def test_a_fresh_copy_of_a_season_with_a_held_episode_says_so(conn, users, fake,
     _arrive(fake, SHOW, EpisodeRef(1, 1))
     _held_for_review(monkeypatch, fake, 1)
     result = _again(conn, tvdb_id=9701, season_number=1)
-    assert "1 episode is still missing and waits for a check" in result.message
+    assert "1 episode is still missing" in result.message
 
 
 # --- an ask a read did not see to its end ----------------------------------------------------
@@ -845,21 +845,26 @@ def test_a_second_asker_is_not_lost_when_the_first_asks_read_then_fails(
     assert _to_be_mailed(conn) == [("guest", None)]
 
 
-def test_an_ask_cut_short_long_ago_is_not_tried_and_its_person_is_told(
+def test_an_ask_not_taken_for_an_hour_tells_its_person_once_and_one_long_ago_is_not_tried(
     conn, users, fake, cut_short, monkeypatch
 ):
     mailer = MagicMock()
     monkeypatch.setattr("mediaman.domain.mail.provider.load_mailer", lambda _conn, _key: mailer)
     cut_short("tv", SHOW.tmdb_id, "Salt Road", [2, 3])
     conn.execute("UPDATE admin_users SET email = 'guest@example.com' WHERE username = 'guest'")
+    conn.commit()
+    asked = conn.execute("SELECT created_at FROM download_notifications").fetchone()[0]
+    later = datetime.fromisoformat(asked).timestamp() + 3601
+    for _ in range(2):
+        send_request_updates(conn, _KEY, [], now=later)
+    (mail,) = mailer.send.call_args_list
+    assert mail.kwargs["to"] == "guest@example.com"
+    assert mail.kwargs["subject"] == "Still looking: Salt Road"
+
     conn.execute("UPDATE download_notifications SET created_at = '2020-01-01T12:00:00+00:00'")
     conn.commit()
     _sync(conn)
     assert _status(fake, SHOW) is None
-    send_request_updates(conn, _KEY, [], now=NOW.timestamp())
-    (mail,) = mailer.send.call_args_list
-    assert mail.kwargs["to"] == "guest@example.com"
-    assert mail.kwargs["subject"].startswith("Couldn’t find") and "2" in mail.kwargs["subject"]
 
 
 @pytest.mark.parametrize(

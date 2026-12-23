@@ -537,11 +537,9 @@ class TestAllowedOutboundHosts:
 
     def test_configured_integration_urls_added_by_hostname(self, settings_db):
         insert_settings(settings_db, plex_url="http://plex.lan:32400/", updated_at="")
-        insert_settings(settings_db, docker_proxy_url="http://192.168.1.20:2375/", updated_at="")
         insert_settings(settings_db, nzbget_url="http://nzb.lan:6789/", updated_at="")
         hosts = allowed_outbound_hosts(settings_db)
         assert "plex.lan" in hosts
-        assert "192.168.1.20" in hosts
         assert "nzb.lan" in hosts
 
     def test_empty_string_value_is_skipped(self, settings_db):

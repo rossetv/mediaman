@@ -32,7 +32,7 @@ class TestSettingsUpdate:
     def test_partial_update(self):
         update = SettingsUpdate(plex_url="http://plex:32400")
         assert update.plex_url == "http://plex:32400"
-        assert update.docker_proxy_url is None
+        assert update.plex_public_url is None
 
     def test_all_none_by_default(self):
         update = SettingsUpdate()
@@ -117,7 +117,7 @@ class TestSettingsUpdate:
 
     def test_url_javascript_scheme_rejected(self):
         with pytest.raises(ValidationError):
-            SettingsUpdate(docker_proxy_url="javascript:alert(1)")
+            SettingsUpdate(plex_url="javascript:alert(1)")
 
     def test_url_too_long_rejected(self):
         with pytest.raises(ValidationError):

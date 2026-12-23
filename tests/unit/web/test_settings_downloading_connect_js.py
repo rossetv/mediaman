@@ -43,7 +43,7 @@ def test_a_pasted_api_address_is_added_as_its_parts_under_a_name_of_its_own(seen
                 "name": "Example 2",
             },
         ],
-        ["POST", "/api/engine/downloading/check", {"what": "indexer", "id": 4}],
+        ["GET", "/api/engine/downloading"],
     ]
     assert add["asked"] == ["Add this indexer?"]
     assert add["result"] == {
@@ -119,6 +119,14 @@ def test_a_refusal_of_the_server_names_the_input_and_saves_nothing(seen) -> None
     assert invalid["result"]["id"] is None
     assert invalid["result"]["text"] == "The address must not hold a user name or password."
     assert invalid["requests"] == 1
+
+
+def test_what_the_server_will_not_save_is_told_at_its_input(seen) -> None:
+    refused = seen["notWorking"]
+    assert refused["result"]["field"] == "key"
+    assert refused["result"]["id"] is None
+    assert refused["result"]["text"] == "Refused, so nothing was saved."
+    assert refused["requests"] == 1
 
 
 def test_a_check_that_could_not_run_still_tells_what_was_saved(seen) -> None:
