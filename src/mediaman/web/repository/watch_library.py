@@ -279,6 +279,17 @@ def _shows(
     ]
 
 
+def season_added(conn: sqlite3.Connection, shows: Collection[str]) -> dict[tuple[str, int], str]:
+    """When the newest file of each season of *shows* (rating keys) was added."""
+    rows = conn.execute(
+        "SELECT show_rating_key, season_number, MAX(added_at) FROM media_items"
+        " WHERE show_rating_key IN (SELECT value FROM json_each(?)) AND season_number IS NOT NULL"
+        " GROUP BY show_rating_key, season_number",
+        (json.dumps(list(shows)),),
+    )
+    return {(show, season): added or "" for show, season, added in rows}
+
+
 def library_movies(conn: sqlite3.Connection, libraries: list[str]) -> list[LibraryMovie]:
     """Every movie in the scanned libraries, by title."""
     return _movies(conn, libraries)

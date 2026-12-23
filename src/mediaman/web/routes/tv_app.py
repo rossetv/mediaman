@@ -49,7 +49,7 @@ from mediaman.web.routes.search import assist
 from mediaman.web.routes.search.download import _DownloadRequest, api_download
 from mediaman.web.routes.watch import pages, title_now
 from mediaman.web.routes.watch.another_copy_api import _Ask, another_copy_state, get_another_copy
-from mediaman.web.routes.watch.asked_api import api_watch_asked, ready_cards
+from mediaman.web.routes.watch.asked_api import api_watch_asked, owed_cards, ready_cards
 from mediaman.web.routes.watch.browse_api import (
     _KeepBody,
     _UnkeepBody,
@@ -480,6 +480,8 @@ def _asked_card(
         release_date=raw.get("release_date"),
         ready_note=raw.get("ready_note") or "",
         at=raw.get("arrived_at"),
+        arrival=raw.get("arrival"),
+        new_season=raw.get("new_season"),
     )
     return card
 
@@ -516,7 +518,11 @@ def _group(card: Mapping[str, Any]) -> str:
     """The heading a title that is not ready stands under."""
     download = card["download"]
     state = download["state"] if download else card["asked_state"]
-    return "gone" if state == "given_up" else "later" if state == "coming" else "way"
+    # One given up on that is searched again is said as looked for, so it is not "Not found".
+    searched = download and (download.get("looking") or download.get("told") == "another")
+    if state == "given_up" and not searched:
+        return "gone"
+    return "later" if state == "coming" else "way"
 
 
 def _found(
@@ -541,13 +547,14 @@ def _found(
     }
 
     def said(raw: Mapping[str, Any]) -> dict[str, Any]:
-        told: dict[str, Any] = {"download": None}
+        told: dict[str, Any] = {"download": None, "key": None}
         if raw.get("release_date"):
             told["release_date"] = raw["release_date"]
         ref = _TMDB_REF.fullmatch(str(raw.get("tmdb_ref") or raw.get("ref")))
         if ref is None:
             return told
         kind, number = ref[1], int(ref[2])
+        told["key"] = f"{kind}-{number}"
         there = bool(raw.get("library_ref")) or str(raw.get("ref")).startswith(("movie-", "show-"))
         item, _copy = title_now._rows(conn, built, f"{kind}-{number}", username, there, admin=False)
         told["download"] = _download(item)
@@ -717,7 +724,9 @@ def app_asked(request: Request, viewer: _ReadsViewer) -> Response:
         card["download"] = _download(rows.pop(card["key"], None))
     shown = {card["key"] for card in ready}
     others: list[dict[str, Any]] = []
-    for raw in asked["items"]:
+    listed_keys = {raw["key"] for raw in asked["items"]} | shown
+    owed = [raw for raw in owed_cards(get_db(), viewer.username) if raw["key"] not in listed_keys]
+    for raw in [*asked["items"], *owed]:
         row = rows.pop(raw["key"], None)
         if raw["state"] == "ready":
             # One already begun is here only while more of it comes.

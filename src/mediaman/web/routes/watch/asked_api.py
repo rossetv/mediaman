@@ -29,6 +29,7 @@ from mediaman.domain.library.metadata.plex_watch import (
     PlexWatch,
 )
 from mediaman.domain.library.metadata.tmdb import TmdbClient
+from mediaman.domain.library.seasons import is_still_to_air
 from mediaman.domain.setup.progress import setup_note
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import RateLimiter
@@ -129,24 +130,69 @@ def api_watch_asked(request: Request, username: str = Depends(get_current_user))
 def ready_cards(conn: sqlite3.Connection, username: str) -> list[dict[str, Any]]:
     """The row's ready cards that *username* has not begun, newest first: theirs until they
     play it, however long ago it came. From the database and the engine's memory alone, so it
-    may be asked often: nothing of Plex or of TMDB."""
+    may be asked often: nothing of Plex or of TMDB.
+
+    Each has its ``arrival``, which names what came and stays the same until more that was asked
+    for comes, and its ``new_season``: the one asked for by itself, or out only since the whole
+    show was, that has just come; else None."""
     requests = asked.requests_of(conn, username)
     if not requests:
         return []
+    row = _quick_row(conn, username)
+    # Every state in one read: asked for title by title, it costs more the longer the history.
+    row.view.prime((r.kind, r.tmdb_id) for r in requests if r.kind and r.tmdb_id)
+    there = [r for r in requests if row.may_be_held(r) and row.is_held(r)]
+    cards = [i for i in row.items(there) if i["state"] == "ready" and not i["started"]][:_LIMIT]
+    row.name_arrivals(cards)
+    return cards
+
+
+def owed_cards(conn: sqlite3.Connection, username: str) -> list[dict[str, Any]]:
+    """While downloads are off or starting, when the row cannot say what is on its way: a card
+    for each title that *username* is still owed a mail of and the library lacks."""
+    if isinstance(catalog.download_view(), catalog.EngineView):
+        return []
+    requests = [r for r in asked.requests_of(conn, username) if r.waiting and r.tmdb_id and r.kind]
+    if not requests:
+        return []
+    row = _quick_row(conn, username)
+    over = asked.is_over(conn, username, requests)
+    cards: dict[str, dict[str, Any]] = {}
+    for request in requests:
+        ref = row.held.ref_of(request)
+        if request in over or (ref and row.held.is_there(ref, request.season)):
+            continue
+        kind, tmdb_id = cast(asked.Kind, request.kind), cast(int, request.tmdb_id)
+        key = f"{kind}-{tmdb_id}"
+        details = catalog.held_details(kind, tmdb_id) or {}
+        released = details.get("release_date")
+        coming = bool(is_still_to_air(released))
+        cards.setdefault(
+            key,
+            {
+                "key": key,
+                "ref": f"tmdb-{key}",
+                "held_ref": ref,
+                "kind": "movie" if kind == "movie" else "show",
+                "title": request.title,
+                "year": details.get("year"),
+                "poster_url": details.get("poster_url"),
+                "download_state": None,
+                "state": "coming" if coming else "queued",
+                "release_date": released if coming else None,
+                "arrived_at": None,
+            },
+        )
+    return list(cards.values())
+
+
+def _quick_row(conn: sqlite3.Connection, username: str) -> _Row:
+    """A row that asks nobody outside mediaman and leaves how far each title is unsaid."""
     libraries = lib.scanned_library_ids(conn)
     index = catalog.library_index(conn, None, libraries, lib.library_movies, lib.library_shows)
-    row = _Row(
-        conn,
-        username,
-        libraries,
-        asked.held_library(conn, username, libraries, index),
-        catalog.download_view(),
-        held_fields(conn, username, libraries),
-        None,
-    )
-    there = [r for r in requests if row.is_held(r)]
-    cards = [i for i in row.items(there) if i["state"] == "ready" and not i["started"]]
-    return cards[:_LIMIT]
+    held = asked.held_library(conn, username, libraries, index)
+    fields = held_fields(conn, username, libraries)
+    return _Row(conn, username, libraries, held, catalog.download_view(), fields, None)
 
 
 @dataclass(slots=True)
@@ -164,6 +210,8 @@ class _Row:
     asked_of: set[str] = field(default_factory=set)
     #: The state of the card each request gave, None where it gave none.
     shown: dict[asked.Request, str | None] = field(default_factory=dict)
+    #: The requests of each library title they name, by its ref.
+    titled: dict[str, list[asked.Request]] = field(default_factory=dict)
     # Of the engine: each title's name and year, and when each film it fetches comes out.
     _titles: dict[tuple[str, int], dict[str, Any]] = field(default_factory=dict)
     _releases: dict[engine_api.TitleKey, datetime] | None = None
@@ -186,7 +234,10 @@ class _Row:
         over = asked.is_over(self.conn, self.username, unsure)
         items = []
         self.shown.clear()
+        self.titled.clear()
         for asked_for, request, title, ref in zip(requests, known, titles, refs, strict=True):
+            if ref is not None:
+                self.titled.setdefault(ref, []).append(request)
             item = self._item(request, title, ref, request in over)
             if item is not None:
                 items.append(item)
@@ -208,6 +259,72 @@ class _Row:
         request = self._with_ids(request)
         title = self._title_of(request)
         return title is not None and self.held.is_there(title, request.season)
+
+    def may_be_held(self, request: asked.Request) -> bool:
+        """False where nothing could name a library title for it, told without asking the
+        engine about the title."""
+        if self.held.ref_of(request) is not None or not request.title:
+            return True
+        index = self.held.index
+        names = index.movies_by_title if request.kind == "movie" else index.shows_by_title
+        if catalog.normalise_title(request.title) in names:
+            return True
+        # A show under another name may still be known by the engine's TVDB id.
+        if request.kind != "tv" or not request.tmdb_id:
+            return False
+        found = self._state_of_show(request.tmdb_id)
+        return found is not None and any(s.with_file for s in found.seasons)
+
+    def name_arrivals(self, cards: Sequence[dict[str, Any]]) -> None:
+        """Give each ready card its ``arrival`` and ``new_season``."""
+        over = asked.is_over(
+            self.conn, self.username, [r for c in cards for r in self.titled[c["held_ref"]]]
+        )
+        shows = [c["held_ref"].partition("-")[2] for c in cards if c["kind"] == "show"]
+        landed = lib.season_added(self.conn, shows)
+        for card in cards:
+            mine = self.titled[card["held_ref"]]
+            # An ask from before the title was deleted says nothing of what came since.
+            stands = [r for r in mine if r not in over] or mine
+            key = card["held_ref"].partition("-")[2]
+            season = None
+            if card["kind"] == "show":
+                seasons = self.held.seen_shows.get(key, lib.ShowSeen()).seasons
+                wanted = {r.season for r in stands}
+                unseen = [
+                    n
+                    for n, seen in seasons.items()
+                    if not seen.watched and (None in wanted or n in wanted)
+                ]
+                season = max(unseen, key=lambda n: (landed.get((key, n), ""), n), default=None)
+            covering = [r for r in stands if r.season in (None, season)] or stands
+            since = min(r.asked_at for r in covering)
+            part = "" if season is None else f":s{season}"
+            card["arrival"] = f"{card['key']}{part}@{since.isoformat()}"
+            new = season is not None and (
+                any(r.season == season for r in covering)
+                # The first season here is part of the show as it came.
+                or (season > min(seasons) and self._aired_after(card["tmdb_id"], season, since))
+            )
+            card["new_season"] = season if new else None
+
+    def _state_of_show(self, tmdb_id: int) -> engine_api.TitleState | None:
+        if not isinstance(self.view, catalog.EngineView):
+            return None
+        return self.view.title_state("tv", tmdb_id)
+
+    def _aired_after(self, tmdb_id: int | None, season: int, since: datetime) -> bool:
+        """Whether season *season* first aired after *since*, as far as the engine knows."""
+        if not isinstance(self.view, catalog.EngineView) or not tmdb_id:
+            return False
+        if self._state_of_show(tmdb_id) is None:
+            return False
+        try:
+            listed = self.view.engine.episodes(engine_api.TitleKey("tv", tmdb_id), season)
+        except (engine_api.EngineError, ValueError):
+            return False
+        aired = min((e.air_date for e in listed if e.air_date), default=None)
+        return aired is not None and aired > since.date()
 
     def _set_plays(self, ready: Sequence[dict[str, Any]]) -> None:
         """Say where each ready card's poster's ``play`` goes."""
