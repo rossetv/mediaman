@@ -34,6 +34,7 @@ from mediaman.domain.engine.api import (
     UnknownTitle,
 )
 from mediaman.domain.engine.library import namesakes
+from mediaman.domain.engine.library.wanted import LOOKED_FOR
 from mediaman.domain.engine.reasons import plain_reason
 from mediaman.domain.engine.state import GRAB_STATES
 
@@ -301,7 +302,7 @@ def _seasons_of(
             for r in conn.execute(
                 "SELECT e.series_id, e.season_number, COUNT(*) AS episodes, SUM(t.monitored"
                 " AND s.monitored AND s.evicted_at IS NULL AND e.monitored"
-                " AND e.air_date_utc IS NOT NULL) AS sought"
+                f" AND e.air_date_utc IS NOT NULL AND {LOOKED_FOR}) AS sought"
                 " FROM engine_episodes e JOIN engine_series t ON t.id = e.series_id"
                 " JOIN engine_seasons s ON s.series_id = e.series_id"
                 " AND s.season_number = e.season_number"

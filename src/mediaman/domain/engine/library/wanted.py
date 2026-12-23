@@ -100,6 +100,12 @@ _LISTED = (
     " AND l.season_number = e.season_number AND l.gone_from_source_at IS NULL))"
 )
 _ASKABLE = f"(e.file_id IS NOT NULL OR {_LISTED})"
+# Of engine_episodes e: its number is still looked for. Nothing is under one the source no longer
+# has, but where the series has its own.
+LOOKED_FOR = (
+    f"({_LISTED} OR EXISTS (SELECT 1 FROM engine_series f"
+    " WHERE f.id = e.series_id AND f.numbering_source = 'frozen'))"
+)
 
 _EPISODES_FROM = (
     " FROM engine_episodes e"
@@ -108,8 +114,7 @@ _EPISODES_FROM = (
 )
 _EPISODES_WHERE = (
     " WHERE s.monitored = 1 AND n.monitored = 1 AND n.evicted_at IS NULL AND e.monitored = 1"
-    # Nothing is looked for under a number the source no longer has, but where the series has its own.
-    f" AND (s.numbering_source = 'frozen' OR {_LISTED})"
+    f" AND {LOOKED_FOR}"
 )
 _MOVIES_FROM = " FROM engine_movies m"
 _MOVIES_WHERE = " WHERE m.monitored = 1 AND m.evicted_at IS NULL"

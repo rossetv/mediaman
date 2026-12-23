@@ -15,7 +15,7 @@ from mediaman.domain.engine.api import (
     UnknownTitle,
 )
 from mediaman.domain.engine.decide import planner
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library import store, wanted
 from mediaman.domain.engine.live import reads
 from mediaman.domain.library import catalog
 
@@ -284,6 +284,33 @@ def _unlisted(conn, show, *numbers, season=1):
         (STAMP, show, season, *numbers),
     )
     conn.commit()
+
+
+@pytest.mark.parametrize("guide_lists_season", [True, False])
+@pytest.mark.parametrize("settled", [True, False])
+@pytest.mark.parametrize("own_numbers", [True, False])
+def test_what_is_told_as_looked_for_is_what_is_searched_for(
+    conn, tv_root, own_numbers, settled, guide_lists_season
+):
+    sid = store.add_series(conn, tmdb_id=11, title="Example Show", now=STAMP)
+    store.set_title_path(conn, "series", sid, tv_root, "Example Show")
+    listed = store.add_episode(conn, sid, 1, 1, air_date_utc="2025-01-01")
+    dropped = store.add_episode(conn, sid, 1, 2, air_date_utc="2025-01-08")
+    if own_numbers:
+        conn.execute("UPDATE engine_series SET numbering_source = 'frozen'")
+    conn.execute(
+        "UPDATE engine_episodes SET gone_from_source_at = ?, numbering_settled = ? WHERE id = ?",
+        (STAMP, settled, dropped),
+    )
+    if not guide_lists_season:
+        conn.execute(
+            "UPDATE engine_episodes SET gone_from_source_at = ? WHERE id = ?", (STAMP, listed)
+        )
+
+    searched = wanted.wanted_episodes(conn, lambda file_row, profile: False)
+    season = reads.states(conn, [SHOW], NOW)[SHOW].seasons[0]
+
+    assert season.missing + season.sought == len(searched)
 
 
 def test_a_season_is_judged_by_what_the_source_lists_and_the_rest_is_told_apart(conn, show):
