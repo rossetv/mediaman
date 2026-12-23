@@ -73,6 +73,6 @@ def test_no_file_is_replaced_by_a_copy_put_lower(asked, original) -> None:
             worse += [
                 (there.name, row["languages"], c.name)
                 for c in ordered[i + 1 :]
-                if c.name in takeable and not _upgrade(c, held)
+                if c.name in takeable and not _upgrade(c, held, every=False)
             ]
     assert not worse, f"{len(worse)} pairs, of them {worse[:3]}"
