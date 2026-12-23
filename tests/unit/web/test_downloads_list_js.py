@@ -51,6 +51,15 @@ def test_a_member_is_told_of_no_copies_no_speed_and_not_what_comes_by_itself() -
     assert seen["one/member"]["buttons"] == ["Take back", "Open the film"]
 
 
+def test_a_copy_chosen_by_hand_is_named_so_and_one_never_fetched_is_not_called_broken() -> None:
+    coming, lost = _run("hand")
+    assert coming[0].startswith("The copy you chose")
+    assert "Another copy" not in coming[0]
+    assert "couldn’t be fetched" in lost[0]
+    assert "couldn’t be fetched" in " ".join(lost[1:])
+    assert not any("broken" in words for words in lost)
+
+
 def test_a_row_opens_in_place_one_at_a_time_and_shows_the_season_s_numbers() -> None:
     seen = _run("inside")
     assert seen["tiles"] == ["there plays"] * 3 + ["arriving"] * 6

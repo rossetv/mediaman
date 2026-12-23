@@ -435,6 +435,7 @@
     if (row.press === undefined) return whyHeld(row);
     if (row.state === 'later') return 'Not out to watch at home yet. mediaman gets it when it is.';
     if (row.hand_broken && admin) return 'The copy you chose was broken, so it was thrown away. mediaman is looking for another.';
+    if (row.hand_unfetched && admin) return 'The copy you chose couldn’t be fetched. mediaman keeps looking.';
     if (!admin || !row.none) return 'mediaman keeps looking by itself.';
     return (row.none === 'rules' ? 'There are copies, but none fits your rules.' : 'Nobody offers a copy yet.') +
       (row.since ? ' Looking since ' + waitedSince(row.since) + '.' : '');

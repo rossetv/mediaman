@@ -191,6 +191,18 @@ const scenarios = {
     return out;
   },
 
+  // What the row says of a copy an admin chose, where it takes another's place and where it was lost.
+  async hand() {
+    const row = moment('one').rows[0];
+    const lost = moment('broken').rows[0];
+    const rows = [
+      { ...row, hand: true, why: 'person_copy' },
+      { ...lost, hand_broken: false, hand_unfetched: true },
+    ];
+    const p = await page({ more: { rows } }).open(lost.key);
+    return rows.map((r) => [p.told(r.key).sub, ...p.told(r.key).notes]);
+  },
+
   // With nothing coming, the panel is still read for while it is looked at.
   async pace() {
     const p = await page({ name: 'empty' }).open();

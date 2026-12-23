@@ -73,11 +73,12 @@
     if (row.kind === 'show' && row.state === 'ready') bits[1] = row.of ? 'All ' + row.of + ' ready' : bits[1];
     if (looked(row)) {
       var why = row.state === 'later' || !view.admin ? ''
-        : row.hand_broken ? 'Your copy was broken. ' : row.none === 'rules' ? 'None fits your rules. ' : row.none === 'nothing' ? 'Nobody offers it yet. ' : '';
+        : row.hand_broken ? 'Your copy was broken. ' : row.hand_unfetched ? 'Your copy couldn’t be fetched. ' : row.none === 'rules' ? 'None fits your rules. ' : row.none === 'nothing' ? 'Nobody offers it yet. ' : '';
       bits.push(why + says.line);
+    } else if (row.hand && view.admin && !says.done) {
+      bits.push('The copy you chose' + (row.why === 'person_copy' ? '. The old one still plays' : ''));
     } else if (row.why === 'person_copy' && !says.done) bits.push('Another copy. The old one still plays');
     else if (row.why === 'new_ep') bits.push('New episode');
-    else if (row.hand && view.admin) bits.push('The copy you chose');
     else if (row.kind !== 'show') bits.push(says.line);
     return bits.filter(Boolean).join(' · ');
   }
@@ -157,7 +158,7 @@
     var out = [];
     if (look) {
       // Where the line under the name has said why, only for how long is left to say.
-      var since = view.admin && row.state === 'looking' && !row.hand_broken && row.since;
+      var since = view.admin && row.state === 'looking' && !row.hand_broken && !row.hand_unfetched && row.since;
       out.push(note(since ? 'Looking since ' + D.since(row.since) + '.' : D.why(row, view.admin), { 'data-key': 'why' }));
     }
     out = out.concat(tiles(row));

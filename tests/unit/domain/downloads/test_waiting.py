@@ -11,7 +11,15 @@ from typing import Literal, NotRequired, get_args, get_origin, get_type_hints, i
 import pytest
 
 from mediaman.domain.downloads import titles, waiting
-from mediaman.domain.engine.api import NO_ROOM, EpisodeRef, EpisodeState, QueueItem, TitleKey
+from mediaman.domain.engine.api import (
+    NO_ROOM,
+    NO_ROOM_CAME,
+    NOT_FETCHED,
+    EpisodeRef,
+    EpisodeState,
+    QueueItem,
+    TitleKey,
+)
 from tests.unit.domain.downloads.test_titles import (
     AIRED,
     FILM,
@@ -228,6 +236,43 @@ def test_an_episode_found_and_in_line_waits_and_is_never_told_as_missing(conn, p
         False,
         "",
     )
+
+
+def _choose(fake, conn) -> str:
+    """A download of an episode that somebody asked for and an admin chose the copy of."""
+    _ask(conn, "mia", SHOW)
+    fake.add_title(SHOW, frozenset({1}))
+    release = _release(SHOW, "Picked", episodes=[EpisodeRef(1, 1)])
+    fake.offer(release)
+    return fake.choose(SHOW, release.id, 1).ref
+
+
+def _marks(conn, user: str = "alex", *, admin: bool = True) -> tuple:
+    (row,) = _answer(conn, user, admin=admin)["rows"]
+    return row["hand"], row["hand_broken"], row.get("hand_unfetched", False)
+
+
+def test_a_copy_chosen_by_hand_is_marked_while_it_comes_and_for_an_admin_alone(conn, people, fake):
+    _choose(fake, conn)
+
+    assert _marks(conn) == (True, False, False)
+    assert _marks(conn, "mia", admin=False) == (False, False, False)
+
+
+def test_a_chosen_copy_that_failed_is_told_as_broken(conn, people, fake):
+    fake.fail(_choose(fake, conn), "the files could not be repaired")
+
+    assert _marks(conn) == (False, True, False)
+
+
+@pytest.mark.parametrize("why", [NO_ROOM_CAME, NOT_FETCHED], ids=["no-room", "not-fetched"])
+def test_a_chosen_copy_that_was_never_fetched_is_not_told_as_broken(conn, people, fake, why):
+    fake.make_room(0, removable=10**9)
+    _choose(fake, conn)
+
+    fake.drop_unfetched(why)
+
+    assert _marks(conn) == (False, False, True)
 
 
 def test_what_is_not_out_yet_is_listed_only_where_somebody_asked(conn, people, fake):

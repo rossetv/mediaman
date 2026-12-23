@@ -6,6 +6,7 @@ Header, home row and panel say the very same of a title, so all three are told f
 
 from __future__ import annotations
 
+import contextlib
 import sqlite3
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
@@ -14,7 +15,15 @@ from typing import Literal, NotRequired, TypedDict, get_args
 
 from mediaman.domain.downloads import titles
 from mediaman.domain.downloads.titles import Built, Item, Part, Row
-from mediaman.domain.engine.api import EpisodeRef, QueueStatus
+from mediaman.domain.engine import current
+from mediaman.domain.engine.api import (
+    NO_ROOM_CAME,
+    NOT_FETCHED,
+    Engine,
+    EngineUnavailable,
+    EpisodeRef,
+    QueueStatus,
+)
 from mediaman.shared.time import now_utc
 from mediaman.shared.title_states import most_telling
 
@@ -63,8 +72,11 @@ class WaitRow(TypedDict):
     #: What still has to be freed for it.
     room_bytes: int | None
     why: Literal["asked", "new_ep", "person_copy"]
+    #: An admin's: the copy chosen by hand is coming; the last one chosen could not be had,
+    #: as it was broken, or (only then there) as it was never fetched.
     hand: bool
     hand_broken: bool
+    hand_unfetched: NotRequired[bool]
     #: Of one being looked for: whether copies exist and none fits, or none is offered; "" while
     #: no search has ended.
     none: Literal["", "rules", "nothing"]
@@ -256,6 +268,19 @@ def _why(
     return "asked"
 
 
+def _by_hand(
+    engine: Engine, row: Row, parts: Sequence[Part], seasons: Sequence[int]
+) -> tuple[bool, str]:
+    """Whether a copy of *row* chosen by hand is on its way among *parts*, and where none is, why
+    the last one chosen could not be had; "" where it could."""
+    assert row.media is not None  # a row somebody waits for has a title
+    choices = [c for s in seasons or (None,) if (c := engine.last_choice(row.media, s))]
+    names = {p.download.release_name for p in parts if p.download}
+    if any(c.release in names for c in choices):
+        return True, ""
+    return False, next((c.no_good for c in choices if c.no_good and not c.here), "")
+
+
 def _row(
     row: Row,
     item: Item,
@@ -266,6 +291,7 @@ def _row(
     since_asked: datetime | None,
     admin: bool,
     panel: bool,
+    engine: Engine | None,
 ) -> WaitRow:
     """The row of the title of *row*, told to somebody as *item*, of which *parts* are waited
     for; with no *parts*, it is here and Plex is yet to list it."""
@@ -329,6 +355,12 @@ def _row(
         "look": admin and "look" in can,
         "copies": admin and state not in ("placing", "later"),
     }
+    if engine and state not in ("placing", "later"):
+        made["hand"], lost = _by_hand(engine, row, parts, seasons)
+        if lost in (NO_ROOM_CAME, NOT_FETCHED):
+            made["hand_unfetched"] = True
+        else:
+            made["hand_broken"] = bool(lost)
     if panel and show:
         made["eps"] = listed
     return made
@@ -363,6 +395,10 @@ def waiting(
     watched = titles._watched(conn, username, keys)[1]
     asked = titles._asked(conn)
     now = now_utc()
+    engine = None
+    if admin:
+        with contextlib.suppress(EngineUnavailable):
+            engine = current.engine()
     waited: list[WaitRow] = []
     quiet: list[QuietCopy] = []
     hushed: set[str] = set()
@@ -396,6 +432,7 @@ def waiting(
                 since_asked=since,
                 admin=admin,
                 panel=panel,
+                engine=engine,
             )
         )
     waited.sort(
