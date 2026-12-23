@@ -160,7 +160,8 @@ const scenarios = {
   },
 
   async saidOfFolders() {
-    const p = await page({ [SAVE]: answer({ said: ['One sentence.', 'Another.'] }) });
+    const p = await page({ [SAVE]: answer({ roots: [{ id: 1, path: '/media/tv', away: true }],
+      said: ['The library folder /media/tv isn’t connected.', 'One sentence.', 'Another.'] }) });
     p.F.profile(7).max_quality = 'Bluray-1080p';
     await p.F.save();
     return p.toasts.map((t) => t.message);

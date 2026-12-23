@@ -50,7 +50,8 @@ Object.defineProperty(Node.prototype, 'value', {
   get() { return this.typed === undefined ? this.getAttribute('value') || '' : this.typed; },
   set(v) { this.typed = String(v); },
 });
-Node.prototype.scrollIntoView = function () {};
+const scrolled = []; // the class of each element brought into sight
+Node.prototype.scrollIntoView = function () { scrolled.push(this.getAttribute('class') || this.tagName); };
 
 class APIError extends Error {
   constructor(error, message, status, _issues, data) {
@@ -160,9 +161,8 @@ async function page(view, data, answers, realHome) {
 /* The folder of library 1 as its page has it, its warning at the top; returns what gives the block. */
 function folderView(p) {
   let block;
-  p.F.register('library', { title: () => '', redraw: () => block.sync(), draw: (v) => {
+  p.F.register('library', { title: () => '', redraw: (v, why) => block.sync(why), draw: (v) => {
     block = p.F.folderBlock('1', false);
-    v.body.appendChild(block.ask);
     v.body.appendChild(block.el);
   } });
   return () => block;
@@ -192,7 +192,7 @@ const scenarios = {
     return out;
   },
 
-  // A folder whose disk is away: said, checked again, and chosen again by pressing its row.
+  // A folder whose disk is away: said, checked again, and chosen again from its note.
   async folderAway() {
     let away = true;
     let answers = 0;
@@ -207,68 +207,100 @@ const scenarios = {
         answers += 1;
         if (answers === 1) return new APIError('cannot_use', 'no', 409, null, { message: 'Refused.' });
         away = answers === 2;
-        return Object.assign(films(), { said: away ? ['Still away.'] : [] });
+        return Object.assign(films(), { said: away
+          ? ['The library folder /media/films isn’t connected, so choose it in Settings.'] : ['New titles go there.'] });
       },
     });
     const block = folderView(p);
     await p.go('settings/files/library-1');
     const state = () => p.top().querySelector('[data-state]').textContent;
     const row = () => p.press(p.top().querySelector('.yo-pick-row'));
+    const choose = () => p.press(p.top().querySelector('[data-choose]'));
+    const open = () => p.top().querySelector('.stxf-pick').getAttribute('aria-expanded');
     const posts = () => p.calls.filter((c) => c[0] === 'POST');
     const bar = () => p.doc.getElementById('setg-files-bar').classList.contains('on');
+    const said = () => ({ errors: p.errors.splice(0), told: p.toasts.splice(0).map((t) => t.message) });
     const out = { said: state(), room: p.text('[data-space]')[0] };
     await p.press(p.top().querySelector('[data-again]'));
     out.checked = p.errors.splice(0);
+    await p.press(p.top().querySelector('.stxf-pick'));
+    const opened = open();
     await row();
-    out.refused = p.errors.splice(0);
-    await row();
-    out.still = { told: p.toasts.splice(0).map((t) => t.message), state: state() };
-    out.saveBar = bar();
+    out.ticked = { opened, shut: open(), posts: posts().length, bar: bar() };
+    await choose();
+    out.refused = said();
+    await choose();
+    out.still = Object.assign(said(), { state: state() });
     // Something else changed and not saved.
     p.F.library('1').monitor_new = 'future';
     p.F.changed();
-    await row();
+    await choose();
     out.sent = posts().pop();
-    out.back = { told: p.toasts.splice(0).map((t) => t.message), state: state() };
+    out.posts = posts().length;
+    out.back = Object.assign(said(), { state: state() });
     out.kept = { monitor: p.F.library('1').monitor_new, dirty: p.F.isDirty(), bar: bar() };
     out.focused = p.doc.activeElement === block().el.querySelector('.stxf-pick');
-    const before = posts().length;
-    await row();
-    out.postsAfter = posts().length - before;
     return out;
   },
 
-  // A folder that takes no writing: one that can be tried again, then one that only says so.
+  // No folder to name once more: one that is gone, and one picked and not saved.
+  async folderNoChoice() {
+    const root = (id, path, more) => Object.assign({ id, kind: 'movie', path, exists: true, away: true, asks: false, unwritable: false,
+      deletable: 'yes', free_bytes: 9e10, total_bytes: 1e11, libraries: [], titles: 0 }, more);
+    const p = await page('settings/files', { found: [], libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 7, root_folder_id: 4 }],
+      roots: [root(4, '/media/gone', { exists: false }), root(5, '/media/films')] }, {});
+    folderView(p);
+    await p.go('settings/files/library-1');
+    const seen = () => ({ state: p.top().querySelector('[data-state]').textContent, choose: p.count('[data-choose]') });
+    const gone = seen();
+    await p.press(p.top().querySelectorAll('.yo-pick-row')[1]);
+    return { gone, picked: seen() };
+  },
+
+  // A folder that takes no writing: picked, tried again, and one that only says so.
   async folderUnwritable() {
     let asks = true;
     let unwritable = true;
     let tries = 0;
-    const root = () => ({ id: 4, kind: 'movie', path: '/media/films', exists: true, away: false, asks, unwritable,
-      deletable: 'yes', free_bytes: 9e10, total_bytes: 1e11, libraries: ['1'], titles: 0 });
+    let saved = 4;
+    const root = (id, path, more) => Object.assign({ id, kind: 'movie', path, exists: true, away: false, asks: false,
+      unwritable: false, deletable: 'yes', free_bytes: 9e10, total_bytes: 1e11, libraries: [], titles: 0 }, more);
+    const read = () => ({ ok: true, profiles: [], mappings: [], client: null, found: [],
+      roots: [root(4, '/media/films'), root(5, '/media/shut', { asks, unwritable })],
+      libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 7, root_folder_id: saved }] });
     const p = await page('settings/files', {}, {
-      'GET /api/engine/quality-files': () => ({ ok: true, profiles: [], mappings: [], client: null, roots: [root()],
-        found: [], libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 7, root_folder_id: 4 }] }),
-      // Taken both times; only the second finds it writable.
-      'POST /api/engine/roots/4/connected': () => {
+      'GET /api/engine/quality-files': read,
+      // Refused, then taken and still shut, then writable.
+      'POST /api/engine/roots/5/connected': () => {
         tries += 1;
-        if (tries === 2) asks = unwritable = false;
+        if (tries === 1) return new APIError('cannot_use', 'no', 409, null, { message: 'Choose it in Settings.' });
+        if (tries === 3) asks = unwritable = false;
         return { ok: true };
       },
     });
-    const block = folderView(p);
+    const view = folderView(p);
     await p.go('settings/files/library-1');
-    const top = () => (block().ask.querySelector('.setg-fold').classList.contains('is-shut') ? '' : block().ask.textContent);
     const state = () => p.top().querySelector('[data-state]').textContent;
-    const retry = () => p.press(block().ask.querySelector('[data-retry]'));
-    const out = { asked: top(), beside: state() };
+    const retry = () => p.press(p.top().querySelector('[data-retry]'));
+    scrolled.length = 0;
+    await p.press(p.top().querySelectorAll('.yo-pick-row')[1]);
+    await settle();
+    const about = p.top().querySelector('[data-state]');
+    const box = about.parentNode.childNodes;
+    const out = { asked: state(), inSight: scrolled.splice(0),
+      underTheRow: box.indexOf(about) === box.indexOf(p.top().querySelector('.stxf-pick')) + 1 };
+    saved = 5;
+    await retry();
+    out.refused = p.errors.splice(0);
     await retry();
     out.still = { errors: p.errors.splice(0), told: p.toasts.length };
     await retry();
-    out.tried = { top: top(), told: p.toasts.map((t) => t.message) };
+    out.tried = { state: state(), told: p.toasts.map((t) => t.message) };
+    scrolled.length = 0;
     unwritable = true;
-    await p.F.reload();
-    await settle();
-    out.readOnly = { top: top(), state: state(), button: !!p.top().querySelector('[data-state]').querySelector('button') };
+    p.F.data = Object.assign(read(), { said: [] });
+    view().sync('saved');
+    out.readOnly = { state: state(), buttons: p.count('[data-retry]'), inSight: scrolled.splice(0) };
     return out;
   },
 

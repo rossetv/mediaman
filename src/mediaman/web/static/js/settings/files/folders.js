@@ -3,8 +3,7 @@
  * room and what is wrong with it, the others to choose from and a path typed by hand. A typed
  * folder is looked for before it is taken; the save adds it.
  *
- *   F.folderBlock(libraryId, open) → {el, ask, sync(), refused(message)}; *ask* holds the
- *   warning of a folder that takes no writing, for the top of the page, and is shut without one.
+ *   F.folderBlock(libraryId, open) → {el, sync(why), refused(message)}
  */
 (function () {
   'use strict';
@@ -49,21 +48,29 @@
     return { path: path };
   }
 
-  function note(tone, text, again) {
-    return '<div class="stxf-note is-' + tone + '" role="status"><p>' + text + '</p>' +
-      (again ? '<button type="button" class="btn-test" data-again>Check again</button>' : '') + '</div>';
+  function act(attr, words) { return '<button type="button" class="btn-test" ' + attr + '>' + words + '</button>'; }
+
+  var CHECK = act('data-again', 'Check again');
+
+  function note(tone, text, acts) {
+    return '<div class="stxf-note is-' + tone + '" role="status"><p>' + text + '</p>' + (acts || '') + '</div>';
   }
 
-  /* What is wrong with the folder in use, or ''. */
-  function state(root) {
+  /* What is wrong with the folder in use, or ''; *saved* where the library is saved with it. */
+  function state(root, saved) {
     if (!root) return '';
     if (root.exists === false) {
-      return note('bad', '<b>This folder can’t be found.</b> Finished downloads wait until its disk is back. Nothing is lost.', true);
+      return note('bad', '<b>This folder can’t be found.</b> Finished downloads wait until its disk is back. Nothing is lost.', CHECK);
     }
-    if (root.exists === null) return note('warn', '<b>This folder’s disk didn’t answer.</b> mediaman can’t tell how it is.', true);
-    if (root.asks) return ''; // said at the top of the page, with a button
+    if (root.exists === null) return note('warn', '<b>This folder’s disk didn’t answer.</b> mediaman can’t tell how it is.', CHECK);
+    if (root.asks) {
+      return note('warn', '<b>mediaman can’t write to this folder.</b> Check its permissions, then try again.',
+        act('data-retry="' + root.id + '"', 'Try again'));
+    }
     if (root.away) {
-      return note('warn', '<b>This folder isn’t connected.</b> Downloads for it wait until its disk is back. Nothing is lost. If you emptied it yourself, choose it again.', true);
+      // Only a saved folder can be named once more, in a save of its own.
+      return note('warn', '<b>This folder isn’t connected.</b> Downloads for it wait until its disk is back. Nothing is lost. If you emptied it yourself, choose it again.',
+        saved ? '<div class="dlgf-two">' + CHECK + act('data-choose', 'Choose it again') + '</div>' : CHECK);
     }
     if (root.unwritable) return note('warn', '<b>mediaman can’t write to this folder.</b> Nothing new can be added to it. What is in it still plays.');
     var full = root.free_bytes !== null && root.free_bytes < F.libs.FULL;
@@ -74,11 +81,6 @@
     }[root.deletable];
     if (why) return note('warn', '<b>' + (full ? 'The disk is full, and old copies can’t be deleted.' : 'Old copies can’t be deleted.') + '</b> ' + why);
     return full ? note('warn', '<b>The disk is full.</b> Downloads wait until there is room.') : '';
-  }
-
-  function cantWrite(root) {
-    return '<div class="stxf-note is-warn" role="status"><p><b>mediaman can’t write to this folder.</b> Check its permissions, then try again.</p>' +
-      '<button type="button" class="btn-test" data-retry="' + root.id + '">Try again</button></div>';
   }
 
   function space(root) {
@@ -155,17 +157,10 @@
     var el = document.createElement('div');
     el.innerHTML = '<button type="button" class="stxf-pick" aria-expanded="false"><span class="stxf-pick__t"><span class="setg-row-lbl">Folder</span>' +
       '<span class="stxf-path" data-shown></span><span class="stxf-space" data-space></span></span>' + F.ico('i-chevron-down') + '</button>' +
+      '<div data-state></div>' +
       F.foldHtml('<div class="stxf-folders" role="radiogroup" aria-label="Folder"></div>' +
         '<form class="stxf-addf" novalidate><input class="inp inp--mono" type="text" aria-label="Another folder" placeholder="/media/another-folder" autocapitalize="off" autocomplete="off" spellcheck="false">' +
-        '<button type="submit" class="btn btn--secondary">Add</button></form><p class="stxf-err" role="alert" hidden></p>', false) +
-      '<div data-state></div>';
-    // Its own element: it stays in the page, and keeps the focus, once folded away.
-    var ask = document.createElement('div');
-    ask.className = 'stxf-ask';
-    ask.tabIndex = -1;
-    ask.innerHTML = F.foldHtml('', false);
-    var askFold = ask.querySelector('.setg-fold');
-    var warns; // whether the warning is out; unknown until first drawn
+        '<button type="submit" class="btn btn--secondary">Add</button></form><p class="stxf-err" role="alert" hidden></p>', false);
     var button = el.querySelector('.stxf-pick');
     var fold = el.querySelector('.setg-fold');
     var list = el.querySelector('.stxf-folders');
@@ -173,6 +168,7 @@
     var input = form.querySelector('input');
     var addButton = form.querySelector('button');
     var looking = false;
+    var about = el.querySelector('[data-state]');
     var error = el.querySelector('.stxf-err');
     var drawn = {};
 
@@ -182,9 +178,15 @@
     }
 
     function paint(name, node, html) {
-      if (drawn[name] === html) return;
+      if (drawn[name] === html) return false;
       drawn[name] = html;
       node.innerHTML = html;
+      return true;
+    }
+
+    function inSight() {
+      var shown = about.querySelector('.stxf-note');
+      if (shown) shown.scrollIntoView({ block: 'nearest' });
     }
 
     function say(message) {
@@ -195,7 +197,7 @@
       if (message) error.scrollIntoView({ block: 'nearest' });
     }
 
-    function sync() {
+    function sync(why) {
       var entry = F.library(id);
       var kind = F.libs.rulesKind(entry.kind);
       var at = F.libs.folder(entry);
@@ -204,12 +206,10 @@
       shown.classList.toggle('is-none', !at);
       paint('space', el.querySelector('[data-space]'), space(at && at.root));
       paint('rows', list, rows(id, kind));
-      paint('state', el.querySelector('[data-state]'), state(at && at.root));
-      var first = warns === undefined;
-      warns = !!(at && at.root && at.root.asks);
-      // The words stay while it folds away, so that what is below moves up and does not jump.
-      if (warns) paint('ask', askFold.querySelector('.setg-fold-inner'), cantWrite(at.root));
-      F.fold(askFold, warns, first);
+      var saved = F.saved.libraries.filter(function (l) { return String(l.plex_library_id) === id; })[0];
+      var news = paint('state', about, state(at && at.root, !!(saved && at && at.root && saved.root_folder_id === at.root.id)));
+      // A save brought the note: the person may be looking elsewhere on the page.
+      if (news && why === 'saved') inSight();
     }
 
     /* Puts the library's titles in *choice*: {root} or {path}. */
@@ -229,6 +229,7 @@
       setTimeout(function () {
         set(false);
         button.focus({ preventScroll: true });
+        inSight();
       }, window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : TICK_MS);
     }
 
@@ -244,13 +245,10 @@
       }
       var row = e.target.closest('.yo-pick-row');
       if (!row) return;
-      var at = F.libs.folder(F.library(id));
-      var saved = F.saved.libraries.filter(function (l) { return String(l.plex_library_id) === id; })[0];
-      // The saved folder picked once more, while it is away, is the word that it is right as it is.
-      if (at && at.root && at.root.away && saved && saved.root_folder_id === at.root.id && +row.getAttribute('data-root') === at.root.id) {
+      // The one ticked already only shuts the list: a press to close it says nothing of the folder.
+      if (row.getAttribute('aria-checked') === 'true') {
         set(false);
         button.focus({ preventScroll: true });
-        F.chooseAgain(id);
         return;
       }
       choose(row.hasAttribute('data-root') ? { root: +row.getAttribute('data-root') } : { path: row.getAttribute('data-path') });
@@ -304,35 +302,43 @@
       else look(read.path);
     });
     input.addEventListener('input', function () { say(''); });
-    function connected(rootId) {
+    /* What a press on the note ends with: the note drawn anew, and the keyboard on it or the row. */
+    function redrawn() {
+      drawn.state = null;
+      sync();
+      (about.querySelector('button') || button).focus({ preventScroll: true });
+    }
+
+    /* Has the server try to write to the folder once more. */
+    function retry(rootId) {
       var path = F.libs.folder(F.library(id)).path;
-      var taken = false;
-      MM.api.post('/api/engine/roots/' + rootId + '/connected').then(function () {
-        taken = true;
-      }, function (err) {
-        window.UIFeedback.error(MM.api.messageOf(err, 'mediaman didn’t answer. Try again.'));
+      var failed = null;
+      MM.api.post('/api/engine/roots/' + rootId + '/connected').catch(function (err) {
+        failed = err;
       }).then(F.reload).then(function () {
-        drawn.state = null;
-        drawn.ask = null;
-        sync();
-        // The server takes the press for a folder it does not try to write to, so the read says.
-        if (taken && warns) window.UIFeedback.error('mediaman still can’t write to ' + path + '.');
-        else if (taken) window.UIFeedback.success('mediaman uses ' + path + ' now.');
-        // Still warned: the button, drawn anew. Not: where the warning was.
-        (warns ? ask.querySelector('[data-retry]') : ask).focus({ preventScroll: true });
+        redrawn();
+        var at = F.libs.folder(F.library(id));
+        var root = at && at.root;
+        // A refusal is worded for a person elsewhere; here the note's words say it.
+        if (failed && failed.status !== 409) window.UIFeedback.error(MM.api.messageOf(failed, 'mediaman didn’t answer. Try again.'));
+        else if (root && (root.asks || root.unwritable)) window.UIFeedback.error('mediaman still can’t write to ' + path + '.');
+        else if (root && root.away) window.UIFeedback.error(path + ' still isn’t connected');
+        else if (failed) window.UIFeedback.error(MM.api.messageOf(failed, 'mediaman didn’t answer. Try again.'));
+        else window.UIFeedback.success('mediaman uses ' + path + ' now.');
       });
     }
-    ask.addEventListener('click', function (e) {
-      var retry = e.target.closest('[data-retry]');
-      if (!retry || !warns) return;
-      retry.disabled = true;
-      connected(retry.getAttribute('data-retry'));
-    });
 
-    el.querySelector('[data-state]').addEventListener('click', function (e) {
-      var again = e.target.closest('[data-again]');
-      if (!again) return;
-      again.disabled = true;
+    about.addEventListener('click', function (e) {
+      var pressed = e.target.closest('button');
+      if (!pressed) return;
+      pressed.disabled = true;
+      if (pressed.hasAttribute('data-retry')) { retry(pressed.getAttribute('data-retry')); return; }
+      if (pressed.hasAttribute('data-choose')) {
+        pressed.innerHTML = '<span class="btn-spinner"></span>Choose it again';
+        F.chooseAgain(id).then(redrawn);
+        return;
+      }
+      var again = pressed;
       again.innerHTML = '<span class="btn-spinner"></span>Checking…';
       var before = F.data;
       F.reload().then(function () {
@@ -350,7 +356,6 @@
     if (open) set(true, true);
     return {
       el: el,
-      ask: ask,
       sync: sync,
       refused: function (message) {
         set(true, true); // whole at once, so that the message has its place

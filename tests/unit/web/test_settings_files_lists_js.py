@@ -99,12 +99,18 @@ def test_a_folder_that_takes_no_writing_or_is_away_is_said_in_the_list() -> None
 def test_a_folder_that_is_away_is_said_and_checking_again_does_not_call_it_back() -> None:
     got = _run("folderAway")
 
-    assert "isn’t connected" in got["said"] and "choose it again" in got["said"]
+    assert "isn’t connected" in got["said"] and "Choose it again" in got["said"]
     assert got["room"] == ""  # the figures would be of whatever disk the empty folder is on
     assert got["checked"] == ["/media/films still isn’t connected"]
 
 
-def test_the_folder_in_use_pressed_while_away_is_saved_on_its_own() -> None:
+def test_pressing_the_ticked_folder_only_shuts_the_list() -> None:
+    got = _run("folderAway")["ticked"]
+
+    assert got == {"opened": "true", "shut": "false", "posts": 0, "bar": False}
+
+
+def test_choosing_an_away_folder_again_saves_it_once_on_its_own() -> None:
     got = _run("folderAway")
 
     assert got["sent"] == [
@@ -112,35 +118,50 @@ def test_the_folder_in_use_pressed_while_away_is_saved_on_its_own() -> None:
         "/api/engine/quality-files",
         {"profiles": [], "libraries": [{"plex_library_id": "1", "root_folder_id": 4}]},
     ]
-    assert not got["saveBar"] and got["focused"]
+    assert got["posts"] == 3  # one for each press of the button, refused or not
     assert got["kept"] == {"monitor": "future", "dirty": True, "bar": True}
-    assert got["postsAfter"] == 0  # it is not away any more, so the press only picks it
+    assert got["focused"]
 
 
 def test_a_folder_chosen_again_is_called_back_only_once_the_answer_has_it_back() -> None:
     got = _run("folderAway")
 
-    assert got["refused"] == ["Refused."]
-    assert got["still"]["told"] == ["Still away."]
-    assert "isn’t connected" in got["still"]["state"]
+    assert got["refused"] == {"errors": ["Refused."], "told": []}
+    # The server's line would send the person to the page they are on; the note says it.
+    assert got["still"]["errors"] == ["/media/films still isn’t connected"]
+    assert got["still"]["told"] == []
     assert got["back"]["state"] == ""
-    assert len(got["back"]["told"]) == 1 and "/media/films" in got["back"]["told"][0]
+    assert got["back"]["told"] == ["mediaman uses /media/films again. New titles go there."]
+
+
+def test_a_folder_that_is_gone_or_not_saved_yet_is_not_offered_to_be_chosen_again() -> None:
+    got = _run("folderNoChoice")
+
+    assert "can’t be found" in got["gone"]["state"] and got["gone"]["choose"] == 0
+    assert "isn’t connected" in got["picked"]["state"] and got["picked"]["choose"] == 0
+
+
+def test_a_folder_that_takes_no_writing_is_said_under_its_row_and_brought_into_sight() -> None:
+    got = _run("folderUnwritable")
+
+    assert "can’t write to this folder. Check its permissions" in got["asked"]
+    assert got["underTheRow"]
+    assert got["inSight"] == ["stxf-note is-warn"]
 
 
 def test_a_folder_that_takes_no_writing_is_called_used_only_once_the_read_has_it_so() -> None:
     got = _run("folderUnwritable")
 
-    assert "can’t write to this folder. Check its permissions" in got["asked"]
-    assert got["beside"] == ""  # said once, at the top
-    assert got["still"] == {"errors": ["mediaman still can’t write to /media/films."], "told": 0}
-    assert got["tried"]["top"] == "" and len(got["tried"]["told"]) == 1
+    assert got["refused"] == ["mediaman still can’t write to /media/shut."]
+    assert got["still"] == {"errors": ["mediaman still can’t write to /media/shut."], "told": 0}
+    assert got["tried"]["state"] == "" and len(got["tried"]["told"]) == 1
 
 
-def test_a_folder_with_titles_that_takes_no_writing_gets_one_line_and_no_button() -> None:
+def test_a_note_a_save_brings_has_no_button_to_press_in_vain_and_comes_into_sight() -> None:
     got = _run("folderUnwritable")["readOnly"]
 
     assert "can’t write to this folder" in got["state"] and "still plays" in got["state"]
-    assert got["top"] == "" and not got["button"]
+    assert got["buttons"] == 0 and got["inSight"] == ["stxf-note is-warn"]
 
 
 def test_a_folder_pair_saved_with_a_note_says_it_and_is_not_marked_as_found() -> None:

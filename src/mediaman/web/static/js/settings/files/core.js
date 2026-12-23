@@ -259,6 +259,17 @@
     return underWay;
   }
 
+  /* The lines of a save's answer that add to what the page shows: one about a folder that has a
+     note here says what the note says, and sends the person to this page. */
+  function news(answer) {
+    var noted = answer.roots.filter(function (r) { return r.away || r.asks || r.unwritable; });
+    return (answer.said || []).filter(function (line) {
+      return !noted.some(function (r) {
+        return line.indexOf('folder ' + r.path + ' ') !== -1 || line.indexOf('folder ' + r.path + ',') !== -1;
+      });
+    });
+  }
+
   function send(fromKeyboard) {
     if (!F.saved) return Promise.resolve(false);
     for (var i = 0; i < F.checks.length; i++) {
@@ -282,7 +293,8 @@
       nav();
       if (isDirty()) { changed(); return true; }
       bar.saved('Saved', answer.trial ? 'Nothing is downloaded on trial.' : 'Counts from the next search.', fromKeyboard);
-      if (answer.said && answer.said.length) window.UIFeedback.toast(answer.said.join(' '));
+      var said = news(answer);
+      if (said.length) window.UIFeedback.toast(said.join(' '));
       return true;
     }).catch(function (err) {
       var wait = err && err.status === 429 && err.data && err.data.retry_after;
@@ -312,7 +324,7 @@
   /* Names the folder a library is saved with once more, in a save of its own: the server takes that
      as the word that it is right as it is. What else is unsaved stays so. */
   function chooseAgain(id) {
-    if (saving) return;
+    if (saving) return underWay;
     var was = libraryIn(F.saved.libraries, id);
     var body = { profiles: [], libraries: [{ plex_library_id: was.plex_library_id, root_folder_id: was.root_folder_id }] };
     saving = true;
@@ -323,9 +335,11 @@
       nav();
       changed();
       var root = answer.roots.filter(function (r) { return r.id === was.root_folder_id; })[0];
-      if (answer.said && answer.said.length) window.UIFeedback.toast(answer.said.join(' '));
-      else if (root && root.away) window.UIFeedback.error(root.path + ' still isn’t connected');
-      else if (root) window.UIFeedback.success('mediaman uses ' + root.path + ' now.');
+      var said = news(answer);
+      if (root && root.away) window.UIFeedback.error(root.path + ' still isn’t connected');
+      else if (root && (root.asks || root.unwritable)) window.UIFeedback.error('mediaman still can’t write to ' + root.path + '.');
+      else if (root && root.exists) window.UIFeedback.success(['mediaman uses ' + root.path + ' again.'].concat(said).join(' '));
+      else if (said.length) window.UIFeedback.toast(said.join(' '));
       return false; // nothing of the draft was stored
     }, function (err) {
       saving = false;
@@ -333,6 +347,7 @@
       window.UIFeedback.error(MM.api.messageOf(err, 'mediaman didn’t answer. Try again.'));
       return false;
     });
+    return underWay;
   }
 
   function discard() {

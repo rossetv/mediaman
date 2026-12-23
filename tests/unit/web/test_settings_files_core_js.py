@@ -130,5 +130,5 @@ def test_what_waits_goes_once_when_the_tab_is_hidden_and_its_undo_goes_with_it()
     assert _run("tabHidden") == {"shown": [], "hidden": [True], "gone": True, "after": [True]}
 
 
-def test_what_a_save_says_of_the_chosen_folders_is_shown() -> None:
+def test_what_a_save_says_is_shown_but_for_a_folder_the_page_has_a_note_on() -> None:
     assert _run("saidOfFolders") == ["One sentence. Another."]
