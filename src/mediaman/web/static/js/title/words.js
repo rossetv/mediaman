@@ -92,7 +92,8 @@
     var it = {};
     for (var key in x) it[key] = x[key];
     if (isStuck(it)) it.group = admin ? 'needs' : 'way';
-    else if (!it.group) it.group = it.told ? 'looking' : 'way';
+    // A search that only waits is past "way": there, one with nothing told reads as looking.
+    else if (!it.group) it.group = it.told || (SEARCHED[it.state] && !it.looking) ? 'looking' : 'way';
     it.setup = now.setup;
     it.can = admin ? ['look'] : [];
     return it;
@@ -100,7 +101,9 @@
 
   function isStuck(x) { return x.state === 'needs_attention' || (x.state === 'paused' && !!x.stuck); }
 
-  function isLooking(x) { return !!x.looking || x.told === 'another' || (x.state === 'searching' && !x.told); }
+  /* A search looks once it runs, or from a person's press: one that waits its turn, or for the
+   * daily limit to start again, does not. */
+  function isLooking(x) { return !!x.looking || x.told === 'another'; }
 
   function pill(x, now, admin) { return D().pill(asItem(x, now, admin), now.outage, { percent: true }); }
 
@@ -275,7 +278,10 @@
       name += ' of ' + nameOf(d, copy.season) + (known(copy.episode) ? ', episode ' + copy.episode : '');
     }
     if (isStuck(copy)) return say(name + ' is stuck. ' + stuckTold(copy, admin), { bad: admin });
-    if (SEARCHED[copy.state]) return say('Looking for ' + name.charAt(0).toLowerCase() + name.slice(1) + '.');
+    if (SEARCHED[copy.state]) {
+      return say(isLooking(copy) ? 'Looking for ' + name.charAt(0).toLowerCase() + name.slice(1) + '.'
+        : name + ' is looked for when its turn comes.');
+    }
     return say(name + ': ' + ownPill(copy, now, admin) + '.');
   }
 
@@ -487,6 +493,7 @@
       default:
         if (isLooking(p)) return row('look', 'Looking for a copy');
         if (p.told === 'news_server') return row('wait', 'On hold');
+        if (p.told === 'turn') return row('wait', 'Not looked for yet');
         return row('lost', p.state === 'given_up' ? 'Couldn’t find it' : 'Not found yet');
     }
   }
@@ -535,7 +542,9 @@
     if (!copy || copy.season !== s.number) return '';
     var name = (copy.copy === 'better' ? 'A better copy' : 'Another copy') + (known(copy.episode) ? ' of episode ' + copy.episode : '');
     if (isStuck(copy)) return name + ' is stuck';
-    if (SEARCHED[copy.state]) return 'Looking for ' + name.charAt(0).toLowerCase() + name.slice(1);
+    if (SEARCHED[copy.state]) {
+      return isLooking(copy) ? 'Looking for ' + name.charAt(0).toLowerCase() + name.slice(1) : name + ' waits its turn';
+    }
     return name + ': ' + ownPill(copy, now, admin);
   };
 
@@ -589,7 +598,8 @@
       if (s.part.state === 'paused') return 'Paused';
       if (!SEARCHED[s.part.state]) return 'On their way';
       if (now.setup) return 'Not looking yet';
-      return isLooking(s.part) ? 'Looking for a copy' : s.part.told === 'news_server' ? 'On hold' : 'Not found yet';
+      if (isLooking(s.part)) return 'Looking for a copy';
+      return s.part.told === 'news_server' ? 'On hold' : s.part.told === 'turn' ? 'Not looked for yet' : 'Not found yet';
     }
     if (s.refusal === 'removed') return 'Deleted by an admin';
     if (s.refusal === 'leaving') return 'About to be evicted';
@@ -624,6 +634,8 @@
       if (onHold('downloading', now.outage)) return 'On hold';
       return p && p.state === 'downloading' && !coming.length ? 'Coming with the season' : 'On its way';
     }
-    return now.setup ? 'Not looking yet' : W.takes(now) ? 'Looking for it' : 'On hold';
+    if (now.setup) return 'Not looking yet';
+    if (!W.takes(now)) return 'On hold';
+    return p && SEARCHED[p.state] && !isLooking(p) ? 'Wanted' : 'Looking for it';
   };
 })();
