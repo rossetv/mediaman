@@ -16,7 +16,7 @@ from mediaman.domain.engine.decide.whose import Show
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.grab.grabber import Grabber
 from mediaman.domain.engine.importing.run import Folder, Result, is_not_placed
-from mediaman.domain.engine.library import namesakes, store
+from mediaman.domain.engine.library import namesakes, store, wanted
 from mediaman.domain.engine.search.context import load_context
 from tests.unit.domain.engine.test_shows_of_one_name import ISO, NOW, World
 
@@ -413,37 +413,29 @@ def test_a_film_taken_in_doubt_is_put_before_a_person_until_they_keep_it(world):
     file = _take_in_doubt(world)
     [row] = namesakes.films_in_doubt(world.conn)
     assert (row["file_id"], row["other_show"]) == (file, "Lantern (2019, 92 minutes)")
-    assert "may be another film" in _asked_about(world)[0]
+    assert "The file of Lantern (2019) may be another film." in _asked_about(world)[0]
 
     namesakes.settle(world.conn, file, replace=False, film=True)
     assert namesakes.films_in_doubt(world.conn) == [] == _asked_about(world)
 
 
-@pytest.mark.parametrize(
-    ("release", "taken"),
-    [
-        (HELD, False),  # a step down
-        (SILENT.replace("GRP", "SURE"), True),
-        (SILENT.replace("WEB-DL", "BluRay"), True),
-    ],
-)
-def test_a_copy_as_good_that_is_surely_the_film_replaces_one_taken_in_doubt_by_itself(
-    world, release, taken
-):
-    # It is looked for, though at that quality no better copy is.
-    world.conn.execute(
-        "UPDATE engine_quality_profiles SET cutoff_quality = 'WEBDL-2160p' WHERE kind = 'movie'"
-    )
-    file = _take_in_doubt(world)
-    assert [u.unit for u in planner.wanted_lists(world.conn, NOW).cutoff_unmet] == [world.unit]
-    assert world.search(release, reason="cutoff") == ([release] if taken else [])
-
+def test_nothing_takes_the_place_of_a_film_in_doubt_until_a_person_says_so(world):
+    sure = SILENT.replace("WEB-DL", "BluRay").replace("GRP", "SURE")
+    file = _take_in_doubt(world, release=HELD)
+    assert planner.wanted_lists(world.conn, NOW).cutoff_unmet == ()
+    assert world.search(sure, reason="cutoff") == []
+    # Nor does one that was on its way.
     done, _ = world.download(
-        release, "b.mkv", minutes=100, there=130, origin="upgrade", tracking="second"
+        sure, "b.mkv", minutes=100, there=130, origin="upgrade", tracking="second"
     )
-    assert done.result is (Result.IMPORTED if taken else Result.FAILED)
-    assert _mark(world) == (None if taken else "taken")
-    assert taken or store.get_movie(world.conn, world.film)["file_id"] == file
+    assert done.result is not Result.IMPORTED
+    assert store.get_movie(world.conn, world.film)["file_id"] == file
+    assert _mark(world) == "taken"
+
+    (world.job / "b.mkv").unlink()
+    namesakes.settle(world.conn, file, replace=True, film=True)
+    done, _ = world.download(sure, "c.mkv", minutes=100, there=130, tracking="third")
+    assert done.result is Result.IMPORTED and _mark(world) is None
 
 
 def test_a_film_a_person_keeps_lives_on_like_any_other(world):
@@ -475,6 +467,30 @@ def test_a_film_a_person_has_replaced_is_looked_for_again_without_the_same_relea
     assert world.search(better) == [better]
     done, _ = world.download(better, "b.mkv", minutes=100, there=100, tracking="second")
     assert done.result is Result.IMPORTED and _mark(world) == namesakes.TAKEN
+
+
+@pytest.mark.parametrize("before", [True, False], ids=["wanted", "not-wanted"])
+@pytest.mark.parametrize("stop", ["the download", "the film"])
+def test_keeping_a_film_after_its_replacement_was_stopped_leaves_it_as_before(world, stop, before):
+    file = _take_in_doubt(world, release=HELD)
+    if not before:
+        wanted.unmonitor(world.conn, "movie", world.film, None, ISO)
+    namesakes.settle(world.conn, file, replace=True, film=True)
+    if stop == "the download":
+        grab = state.begin_grab(
+            world.conn, tracking_id="next", kind="movie", title_id=world.film,
+            release_title=SILENT, origin="upgrade", now=ISO, movie_id=world.film,
+        )  # fmt: skip
+        state.cancel_grab(world.conn, grab, ISO, error="stopped")
+        wanted.stop_upgrades(world.conn, grab)
+    else:
+        wanted.unmonitor(world.conn, "movie", world.film, None, ISO)
+
+    namesakes.settle(world.conn, file, replace=False, film=True)
+
+    upgrading = [u.unit for u in planner.wanted_lists(world.conn, NOW).cutoff_unmet]
+    assert bool(store.get_movie(world.conn, world.film)["monitored"]) is before
+    assert upgrading == ([world.unit] if before else [])
 
 
 @pytest.mark.parametrize(("minutes", "mark"), [(100, None), (80, "taken"), (None, "taken")])

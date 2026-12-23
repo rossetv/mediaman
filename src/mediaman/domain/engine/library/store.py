@@ -339,6 +339,34 @@ def show_evicted(conn: sqlite3.Connection, series_id: int) -> bool:
 #: In engine_meta, each season of which some episodes alone were wanted while it was off: the
 #: prefix, the series' id and the season's number. None listed later is wanted for that.
 ALONE = "episodes_alone:"
+# In engine_meta, each episode no longer wanted only because somebody deleted its file from the
+# disk: the prefix and the episode's id. It says nothing of the rest of its season.
+_DELETED = "episode_file_deleted:"
+
+
+def note_deleted(conn: sqlite3.Connection, file_id: int) -> None:
+    """Note the wanted episodes of the file as ones whose file somebody deleted."""
+    with own_transaction(conn):
+        conn.execute(
+            "INSERT OR REPLACE INTO engine_meta (key, value)"
+            " SELECT ? || id, '1' FROM engine_episodes WHERE file_id = ? AND monitored = 1",
+            (_DELETED, file_id),
+        )
+
+
+def _with_file_deleted(conn: sqlite3.Connection, series_id: int) -> set[int]:
+    """The show's episodes ``note_deleted`` noted, but for those wanted again since."""
+    conn.execute(
+        "DELETE FROM engine_meta WHERE key IN"
+        " (SELECT ? || id FROM engine_episodes WHERE series_id = ? AND monitored = 1)",
+        (_DELETED, series_id),
+    )
+    rows = conn.execute(
+        "SELECT e.id FROM engine_episodes e JOIN engine_meta m ON m.key = ? || e.id"
+        " WHERE e.series_id = ?",
+        (_DELETED, series_id),
+    )
+    return {row["id"] for row in rows}
 
 
 def add_season(
@@ -674,6 +702,11 @@ def get_movie_file(conn: sqlite3.Connection, file_id: int) -> sqlite3.Row | None
     return _one(conn, "SELECT * FROM engine_movie_files WHERE id = ?", file_id)
 
 
+#: In engine_meta, by the kind of grab, by file and by episode or film: whether it was wanted, and
+#: its file open to upgrades, when a person stopped the file's replacement.
+BEFORE_STOP = "before_stop:"
+
+
 def remove_file(conn: sqlite3.Connection, kind: str, file_id: int) -> None:
     """Delete a file row (kind ``"episode"`` or ``"movie"``) once it is no longer current.
 
@@ -699,6 +732,10 @@ def remove_file(conn: sqlite3.Connection, kind: str, file_id: int) -> None:
         if held is not None:
             raise ValueError(f"file {file_id} is still named by import step {held['id']}")
         conn.execute(f"DELETE FROM {files} WHERE id = ?", (file_id,))
+        stopped = f"{BEFORE_STOP}{grab_kind}:{file_id}"
+        conn.execute(
+            "DELETE FROM engine_meta WHERE key > ? AND key < ?", (f"{stopped}:", f"{stopped};")
+        )
 
 
 def unknown_quality_at_cutoff(file_row: sqlite3.Row) -> bool:
@@ -1091,7 +1128,10 @@ def refresh_episodes(
                 (series_id,),
             )
         }
-        unwanted = {r["season_number"] for r in rows if not r["monitored"]}
+        deleted = _with_file_deleted(conn, series_id)
+        unwanted = {
+            r["season_number"] for r in rows if not r["monitored"] and r["id"] not in deleted
+        }
         for row, item in pairs:
             ep = item
             if ep.get("renumbers") and not renumbers:

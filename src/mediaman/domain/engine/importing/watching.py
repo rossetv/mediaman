@@ -1,4 +1,5 @@
-"""Whether someone may be watching what an import is about to replace."""
+"""Whether someone may be watching a file that an import is about to replace, or a move to take
+away."""
 
 from __future__ import annotations
 
@@ -35,7 +36,7 @@ _Seen = Literal["watched", "in doubt", "nobody"]
 
 @dataclass(frozen=True)
 class Old:
-    """What an import is to replace."""
+    """What is to be replaced, or taken away."""
 
     #: The film's or the show's row.
     title: sqlite3.Row
@@ -48,12 +49,23 @@ class Old:
 
 
 class Watching:
-    def __init__(self, read: Playing, clock: Callable[[], str]) -> None:
+    """Each wait is known by an id: that of the grab, unless *since* and *note* say where else it
+    is kept since when there is a doubt."""
+
+    def __init__(
+        self,
+        read: Playing,
+        clock: Callable[[], str],
+        *,
+        since: Callable[[sqlite3.Connection, int], str | None] = state.doubted_since,
+        note: Callable[[sqlite3.Connection, int, str | None], None] = state.doubt_since,
+    ) -> None:
         self._read = read
         self._clock = clock
+        self._since, self._note = since, note
         self._began = self._now()
         self._last: tuple[datetime, PlayingNow] | None = None
-        # The grabs of which it was said that they wait no longer.
+        # The waits of which it was said that they are over.
         self._told: set[int] = set()
 
     def _now(self) -> datetime:
@@ -66,29 +78,33 @@ class Watching:
             last = self._last = (self._now(), playing)
         return last[1]
 
+    def is_told(self, conn: sqlite3.Connection) -> bool:
+        """Whether Plex says what plays now."""
+        return self._playing(conn).readable
+
     def is_watched(
-        self, conn: sqlite3.Connection, grab_id: int, old: Old, *, at_last: bool
+        self, conn: sqlite3.Connection, wait: int, old: Old, *, at_last: bool
     ) -> bool | None:
-        """Whether someone may be watching *old*, which the grab is to replace; None where Plex
-        did not say. A doubt counts for ``IN_DOUBT`` from the first time in this wait, kept with
-        the grab: it ends once someone is seen to watch or, asked *at_last*, just before the old
+        """Whether someone may be watching *old*, which the *wait* is for; None where Plex did not
+        say. A doubt counts for ``IN_DOUBT`` from the first time in this wait, kept with it: it
+        ends once someone is seen to watch or, asked *at_last*, just before the old
         file goes, nobody does."""
         playing, now = self._playing(conn), self._now()
         seen = _seen(conn, playing, old)
         if seen == "nobody" and (not playing.readable or now - self._began < COMING_BACK):
             seen = "in doubt"
-        since = state.doubted_since(conn, grab_id)
+        since = self._since(conn, wait)
         if seen != "in doubt":
             if since is not None and (seen == "watched" or at_last):
-                state.doubt_since(conn, grab_id, None)
+                self._note(conn, wait, None)
             return seen == "watched"
         if since is None:
             since = now.isoformat()
-            state.doubt_since(conn, grab_id, since)
+            self._note(conn, wait, since)
         if now - datetime.fromisoformat(since) < IN_DOUBT:
             return True if playing.readable else None
-        if grab_id not in self._told:
-            self._told.add(grab_id)
+        if wait not in self._told:
+            self._told.add(wait)
             logger.warning(
                 "%s is replaced though someone may be watching it: Plex has it paused, or cannot"
                 " say, for %s",

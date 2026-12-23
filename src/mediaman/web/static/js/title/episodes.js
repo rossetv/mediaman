@@ -19,6 +19,7 @@
   var fetching = {};   // the admin's switches pressed and not yet read back, by "season" or "season|episode"
   var looking = {};    // by season number: true while Look now is on its way, else whether it searched
   var had = {};        // by season number: what was on its way when Look now was pressed, said at once
+  var getting = {};    // by season number: the press for lost files that is on its way, as its episodes
 
   function page() { return MM.title.page; }
   var el = MM.dom.el;
@@ -29,6 +30,7 @@
 
   function reset() {
     loaded = {};
+    getting = {};
     fetching = {};
     looking = {};
     had = {};
@@ -156,6 +158,13 @@
       if (c.jumpTo != null) {
         list.forEach(function (r, i) { if (r.n === c.jumpTo) c.range = Math.floor(i / STEP); });
         delete c.jumpTo;
+      }
+      var gone = again(c.data);
+      if (gone.length > 1) {
+        parts.push(['lost', function () { return el('div', 'st st--lost', [el('p', 'st__said', null, { role: 'status' }), againButton()]); }, function (node) {
+          kit().text(node.firstChild, MM.title.words.lost(gone.length));
+          paintAgain(node.lastChild, s, gone, 'Get them again', 'Get the lost episodes of ' + s.name + ' again');
+        }]);
       }
       var part = range(c, list);
       if (list.length > PARTS_FROM) {
@@ -397,6 +406,48 @@
     return el('li', 'ep-miss', [el('span', 'ep-miss__n'), el('span', 'ep-miss__t', [el('b'), el('small')])]);
   }
 
+  /* ── Lost files ── */
+
+  /* The numbers of the season's episodes whose lost files can be got again. */
+  function again(data) {
+    if (!MM.title.words.takes(page().now() || {})) return [];
+    return (data.missing || []).filter(function (m) { return m.again; }).map(function (m) { return m.number; });
+  }
+
+  function againButton() { return pressable(el('button', 'btn btn--sm tl-get', el('span'), { type: 'button' })); }
+
+  function paintAgain(button, s, numbers, words, label) {
+    var busy = getting[s.number] === numbers.join();
+    kit().text(button.firstChild, busy ? 'Checking…' : words);
+    kit().attr(button, 'aria-label', label);
+    kit().attr(button, 'aria-busy', busy ? 'true' : null);
+    kit().attr(button, 'aria-disabled', getting[s.number] ? 'true' : null);
+    button.press = function () { getAgain(s, numbers); };
+  }
+
+  /* One press of a season at a time: the server looks at the disk before it lets a file go. */
+  function getAgain(s, numbers) {
+    var n = s.number;
+    if (getting[n]) return;
+    getting[n] = numbers.join();
+    var mine = getting;
+    function done() {
+      if (mine !== getting) return false;
+      delete getting[n];
+      at(n).sig = null;
+      return true;
+    }
+    kit().fail(n, '');
+    MM.api.post('/api/watch/title/' + encodeURIComponent(kit().ref()) + '/again', { season: n, episodes: numbers }).then(function (got) {
+      if (!done()) return;
+      if (got.back || got.joined) core().toast(got.message, { variant: 'info' });
+      page().refresh();
+      kit().redraw();
+    }, function (err) {
+      if (done()) kit().fail(n, core().viewerRefusal(err) || MM.api.messageOf(err, 'Couldn’t get it again. Try again.'));
+    });
+  }
+
   function paintMissing(li, s, m) {
     var row = page().admin ? cardRow(s.number) : null;
     var on = page().admin && m.wanted !== undefined ? wanted(m.number, s, m.wanted) : null;
@@ -410,6 +461,10 @@
     var off = on === false || (stopping(s) && /^(looking|moving)$/.test(m.state));
     var state = off && !MM.title.words.unplayed[m.state] ? 'stopped' : m.state;
     kit().text(li.querySelector('small'), MM.title.words.episode({ number: m.number, title: m.title, day: m.day, state: state }, s.now || {}, page().now()));
+    var get = li.querySelector('.tl-get');
+    if (again({ missing: [m] }).length) {
+      paintAgain(get || li.appendChild(againButton()), s, [m.number], MM.title.words.again, 'Get episode ' + m.number + ' again');
+    } else if (get) get.remove();
     var tog = li.querySelector('.tog');
     // Of a season that is not fetched there is nothing to switch.
     if (on === null || !row || !wanted(null, s, row.wanted)) {

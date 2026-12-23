@@ -224,6 +224,7 @@ def library(conn, tmp_path, monkeypatch):
             raise OSError(errno.EXDEV, "Invalid cross-device link")
         _real_rename(src, dest)
 
+    monkeypatch.setattr(transfer_module, "_RENAME", None)
     monkeypatch.setattr(os, "rename", rename)
     return downloads
 
@@ -368,6 +369,7 @@ def film(conn, tmp_path, monkeypatch):
             raise OSError(errno.EXDEV, "Invalid cross-device link")
         _real_rename(src, dest)
 
+    monkeypatch.setattr(transfer_module, "_RENAME", None)
     monkeypatch.setattr(os, "rename", rename)
     return grab, folder, old, download.read_bytes()
 

@@ -109,6 +109,7 @@ const SCENARIOS = {
 
   async words(name, who) {
     const f = fixture(name);
+    if (who === 'lost') f.now.plex = { note: 'Its file is lost.', badge: 'B', request: { url: '/x', body: {} } };
     f.d.admin = who === 'admin';
     const t = await titled(f);
     const W = t.win.MM.title.words;
