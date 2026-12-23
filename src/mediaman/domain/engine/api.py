@@ -31,6 +31,7 @@ Rules every implementation keeps, and every caller may rely on:
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
@@ -146,6 +147,34 @@ class GrabRefused(EngineError):
 class NamesNoEpisode(GrabRefused):
     """The release is a pack whose videos' names say nothing of their episodes, so it is not
     downloaded again, or at all. The message says so in words for a person."""
+
+
+class AlreadyComing(GrabRefused):
+    """Another copy of what was chosen is downloading: *release*, listed as *ref*."""
+
+    def __init__(self, release: str, ref: str) -> None:
+        super().__init__("Another copy of it is downloading. Stop that one first.")
+        self.release, self.ref = release, ref
+
+
+class NoRoom(GrabRefused):
+    """There is no room for the chosen copy, and none can be made."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "mediaman can’t make room for it: nothing may be removed, or not enough can be."
+        )
+
+
+class ChoiceWaits(GrabRefused):
+    """A copy was chosen by hand for it and waits for room, so no other is taken."""
+
+
+class SearchAgain(EngineError):
+    """The id stands for no copy of what was asked that the engine still holds."""
+
+    def __init__(self) -> None:
+        super().__init__("That copy is not in the last search for this. Search again.")
 
 
 class UnknownDownload(EngineError, LookupError):
@@ -562,6 +591,8 @@ class Reason(StrEnum):
     NO_SPACE = "no_space"
     #: There is too little room that no title would go for, and none is to go for it.
     NO_SPARE_ROOM = "no_spare_room"
+    #: Of a copy on offer to be chosen: there is no room for it, and none can be made.
+    NO_ROOM = "no_room"
 
 
 #: The home's own rules: a copy a person chooses by hand is taken though these refuse it. Every
@@ -633,6 +664,7 @@ _SHORT = {
     Reason.BLOCKLISTED: "Failed before",
     Reason.NO_SPACE: "No room",
     Reason.NO_SPARE_ROOM: "No spare room",
+    Reason.NO_ROOM: "No room",
 }
 
 
@@ -648,6 +680,11 @@ class Rejection:
     @property
     def short(self) -> str:
         return self.own_short or (_SHORT[self.reason] if self.reason else "")
+
+
+def copy_id(indexer_id: int, guid: str) -> str:
+    """``Release.id``."""
+    return hashlib.sha256(f"{indexer_id} {guid}".encode()).hexdigest()[:16]
 
 
 @dataclass(frozen=True)
@@ -671,6 +708,13 @@ class Release:
     rejections: tuple[Rejection, ...] = ()
     #: The indexer did not say when it was posted: ``age_days`` is 0 then.
     age_unknown: bool = False
+    #: Of one in ``offers``: chosen, it comes once older titles were removed to make room.
+    waits_for_room: bool = False
+
+    @property
+    def id(self) -> str:
+        """Stands for this post in every search; its guid, often a web address, stays inside."""
+        return copy_id(self.indexer_id, self.guid)
 
     @property
     def can_choose(self) -> bool:
@@ -707,6 +751,16 @@ class Offers:
 
     releases: tuple[Release, ...] = ()
     unheard: tuple[Unheard, ...] = ()
+
+
+@dataclass(frozen=True)
+class Choice:
+    """A copy chosen by hand that is on its way."""
+
+    release: str
+    #: What ``queue`` calls it.
+    ref: str
+    waits_for_room: bool = False
 
 
 @dataclass(frozen=True)
@@ -921,6 +975,27 @@ class Engine(Protocol):
     ) -> tuple[Release, ...]:
         """What the indexers offer for the title, or one season or episode of it, best first,
         each with its rejections. Grabs nothing. Raises ``EngineUnavailable``."""
+        ...
+
+    def offers(
+        self, key: TitleKey, season: int | None = None, episode: int | None = None
+    ) -> Offers:
+        """What ``search_releases`` finds, for a person to choose from, with the indexers not
+        heard. A copy that only lacks room ``waits_for_room``, or where none can be made is
+        refused for ``Reason.NO_ROOM``. Raises ``EngineUnavailable``."""
+        ...
+
+    def choose(
+        self, key: TitleKey, copy_id: str, season: int | None = None, episode: int | None = None
+    ) -> Choice:
+        """Fetch the copy of ``offers`` whose ``Release.id`` is *copy_id*, over the home's own
+        rules (``HOME_RULES``), for the season or episode given. One already coming is told as
+        it is. Of a season pack it takes the episode or season asked for and the season's other
+        missing episodes. Where only room is wanting it waits for it.
+
+        Raises ``SearchAgain``, ``ReleaseGone``, ``AlreadyComing``, ``NoRoom``, ``Evicted``,
+        ``GrabRefused`` (the rules that bend for nobody) and ``EngineUnavailable``; nothing is
+        asked for then."""
         ...
 
     def grab(

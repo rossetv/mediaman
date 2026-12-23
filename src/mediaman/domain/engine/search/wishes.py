@@ -25,6 +25,7 @@ from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.api import (
     ANOTHER_COPY,
     NO_ROOM_CAME,
+    ChoiceWaits,
     DiskUse,
     EpisodeRef,
     GrabRefused,
@@ -468,8 +469,9 @@ def keep(
             for wish in waits
             if wish.chosen
         )
-        theirs = not by_hand and any(wish.chosen and wish.chosen.by_hand for wish in waits)
-        if _is_coming(conn, unit.kind, slots) or again or theirs or (waits and not picked):
+        if not by_hand and any(wish.chosen and wish.chosen.by_hand for wish in waits):
+            raise ChoiceWaits(f"{candidate.name}: another copy was chosen and waits for room")
+        if _is_coming(conn, unit.kind, slots) or again or (waits and not picked):
             raise GrabRefused(f"{candidate.name}: another copy already waits for room")
         for wish in waits:
             if row := _row_of(conn, wish.ref):

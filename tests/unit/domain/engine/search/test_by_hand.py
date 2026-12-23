@@ -1,0 +1,301 @@
+"""Choosing a copy by hand: what may be chosen, what the press fetches, and what it refuses."""
+
+from __future__ import annotations
+
+import sqlite3
+import threading
+from datetime import timedelta
+
+import pytest
+
+from mediaman.domain.engine.api import (
+    HOME_RULES,
+    AlreadyComing,
+    ChoiceWaits,
+    EpisodeRef,
+    GrabRefused,
+    NoRoom,
+    Overrides,
+    Reason,
+    RejectionKind,
+    SearchAgain,
+    TitleKey,
+)
+from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.decide.types import Refusal
+from mediaman.domain.engine.fake import FakeEngine
+from mediaman.domain.engine.grab import allowance
+from mediaman.domain.engine.library import store
+from mediaman.domain.engine.live import unwritten
+from mediaman.domain.engine.live.engine import LiveEngine
+from mediaman.domain.engine.live.runtime import RuntimeParts
+from mediaman.domain.engine.search import runner as search_runner
+from mediaman.domain.engine.search import wishes
+from mediaman.platform.db import init_db
+from tests.unit.domain.engine.search.everyday_home import NOW, Home, post
+from tests.unit.domain.media_actions.test_swap import release, show_engine
+
+WEB = "Example.Film.2019.1080p.WEB-DL.H.264-GRP"
+OTHER = "Example.Film.2019.1080p.BluRay.x264-GRP"
+LARGE = "Example.Film.2019.DV.2160p.BluRay.x265-GRP"
+PACK = "Example.Show.S01.1080p.WEB-DL.H.264-GRP"
+
+#: The reasons a person's choice overrules. A new code belongs to one of these two lists.
+OVERRULED = {
+    "picture", "unknown_picture", "cinema_recording", "dolby_vision", "refused_word", "language",
+    "size", "too_small", "upscaled", "not_wanted", "not_an_upgrade", "same_release",
+    "copy_stopped", "file_kept", "lesser_copy", "may_be_another", "passed_over", "group_doubt",
+    "season_doubt",
+}  # fmt: skip
+NEVER = {
+    "unparsed", "wrong_title", "no_episode", "wrong_season", "raw_disc", "subtitle_pack",
+    "hardcoded_subtitles", "three_d", "password", "program", "extras", "part_season", "sample",
+    "multi_season", "not_aired", "evicted", "queued", "choice_waits", "failed_before",
+    "no_spare_room", "no_room",
+}  # fmt: skip
+#: Want of room is neither: the choice waits for it.
+ROOM = {"no_space"}
+
+
+@pytest.fixture
+def conn(db_path, monkeypatch):
+    real = sqlite3.connect
+    monkeypatch.setattr(
+        sqlite3, "connect", lambda *a, **k: real(*a, **{**k, "check_same_thread": False})
+    )
+    made = init_db(str(db_path))
+    yield made
+    made.close()
+
+
+@pytest.fixture
+def home(conn, monkeypatch, tmp_path):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    made = Home(conn, monkeypatch, tmp_path)
+    yield made
+    made.close()
+
+
+def _live(home) -> LiveEngine:
+    runner, _, grabber = home.parts
+    parts = RuntimeParts(
+        mode="on", connect=lambda: home.conn, runner=runner, grabber=grabber, watcher=None,
+        workers=None, client_for=lambda: None, mapper=PathMapper([]), slots={},
+    )  # fmt: skip
+    return LiveEngine(parts, clock=home.clock)
+
+
+def _key(home, kind, row) -> TitleKey:
+    table = {"movie": "engine_movies", "tv": "engine_series"}[kind]
+    found = home.conn.execute(f"SELECT tmdb_id FROM {table} WHERE id = ?", (row,)).fetchone()
+    return TitleKey(kind, found["tmdb_id"])
+
+
+def _film(home):
+    profile = home.profile("movie", max_quality="Bluray-1080p", dolby_vision_allowed=0)
+    return _key(home, "movie", home.film(profile_id=profile).title_id)
+
+
+def _look(home):
+    wishes.search_again(home.conn, home.now, home.parts[0].take_chosen)
+
+
+def _full(monkeypatch, *, removable: bool):
+    """The disk has no room; older titles can make some, or cannot."""
+    monkeypatch.setattr(unwritten, "free_on", lambda _folder: 0)
+    most = 10**15 if removable else -1
+    monkeypatch.setattr(allowance, "room_after_removals", lambda *_args: most)
+
+
+def _freed(monkeypatch):
+    monkeypatch.setattr(unwritten, "free_on", lambda _folder: 500 * 1024**3)
+
+
+def _refuses(monkeypatch, reason):
+    real = search_runner.evaluate
+
+    def with_it(*args, **kwargs):
+        verdict = real(*args, **kwargs)
+        more = Refusal(RejectionKind.PROFILE, "because", reason)
+        return type(verdict)(verdict.candidate, (*verdict.rejections, more))
+
+    monkeypatch.setattr(search_runner, "evaluate", with_it)
+
+
+def test_every_reason_has_a_decision():
+    codes = {reason.value for reason in Reason}
+    assert codes == OVERRULED | NEVER | ROOM
+    assert {reason.value for reason in HOME_RULES} == OVERRULED
+
+
+@pytest.mark.parametrize("reason", [r for r in Reason if r.value not in ROOM])
+def test_a_reason_is_overruled_at_every_door_or_at_none(home, monkeypatch, reason):
+    key = _film(home)
+    home.indexer(post(WEB))
+    live = _live(home)
+    (listed,) = live.offers(key).releases
+    may = reason.value in OVERRULED
+    with monkeypatch.context() as patched:
+        _refuses(patched, reason)
+        # One of another title's is not listed at all.
+        for offered in live.offers(key).releases:
+            assert offered.can_choose is may
+        _full(patched, removable=True)
+        if not may:
+            with pytest.raises(GrabRefused):
+                live.choose(key, listed.id)
+            assert live.queue()[0].unfetched is False
+        else:
+            assert live.choose(key, listed.id).waits_for_room
+    _freed(monkeypatch)
+    if not may:
+        # It waits from before the rule came.
+        with monkeypatch.context() as patched:
+            _full(patched, removable=True)
+            live.choose(key, listed.id)
+        _freed(monkeypatch)
+    _refuses(monkeypatch, reason)
+    _look(home)
+    assert home.client.sent == ([WEB] if may else [])
+    assert wishes.chosen(home.conn, home.now) == []
+
+
+def test_a_copy_nothing_would_take_waits_for_room_and_is_then_fetched(home, monkeypatch):
+    key = _film(home)
+    home.indexer(post(LARGE))
+    live = _live(home)
+    with monkeypatch.context() as patched:
+        _full(patched, removable=True)
+        (listed,) = live.offers(key).releases
+        assert (listed.can_choose, listed.waits_for_room) == (True, True)
+        assert Reason.NO_SPACE not in [r.reason for r in listed.rejections]
+        choice = live.choose(key, listed.id)
+        assert choice.waits_for_room
+        assert live.choose(key, listed.id) == choice
+        home.parts[1].poll()
+        home.search_due()
+    _freed(monkeypatch)
+    assert home.client.sent == []
+    _look(home)
+    assert home.client.sent == [LARGE]
+    assert [q.ref for q in live.queue()] == [choice.ref]
+
+
+def test_where_no_room_can_be_made_the_copy_is_refused_and_nothing_kept(home, monkeypatch):
+    key = _film(home)
+    home.indexer(post(WEB))
+    live = _live(home)
+    _full(monkeypatch, removable=False)
+    (listed,) = live.offers(key).releases
+    assert [(r.reason, r.short) for r in listed.rejections] == [(Reason.NO_ROOM, "No room")]
+    assert (listed.can_choose, listed.waits_for_room) == (False, False)
+    with pytest.raises(NoRoom):
+        live.choose(key, listed.id)
+    assert wishes.chosen(home.conn, home.now) == []
+
+
+def test_two_presses_at_once_fetch_one_copy(home):
+    key = _film(home)
+    indexer = home.indexer(post(WEB))
+    live = _live(home)
+    (listed,) = live.offers(key).releases
+    second: list = []
+    fetch = indexer.fetch_nzb
+    presses = threading.Thread(target=lambda: second.append(live.choose(key, listed.id)))
+
+    def while_it_is_fetched(url):
+        if not presses.ident:
+            presses.start()
+            presses.join(0.2)
+        return fetch(url)
+
+    indexer.fetch_nzb = while_it_is_fetched
+    first = live.choose(key, listed.id)
+    presses.join(5)
+    assert second == [first]
+    assert home.client.sent == [WEB]
+
+
+def test_another_copy_is_refused_while_one_downloads(home):
+    key = _film(home)
+    home.indexer(post(WEB), post(OTHER))
+    live = _live(home)
+    releases = {r.name: r for r in live.offers(key).releases}
+    choice = live.choose(key, releases[WEB].id)
+    with pytest.raises(AlreadyComing) as coming:
+        live.choose(key, releases[OTHER].id)
+    assert (coming.value.release, coming.value.ref) == (WEB, choice.ref)
+
+
+def test_a_household_pick_gives_way_to_a_choice_that_waits(home, monkeypatch):
+    key = _film(home)
+    home.indexer(post(WEB), post(OTHER))
+    live = _live(home)
+    releases = {r.name: r for r in live.offers(key).releases}
+    _full(monkeypatch, removable=True)
+    live.choose(key, releases[WEB].id)
+    with pytest.raises(ChoiceWaits):
+        live.grab(releases[OTHER], replace_existing=True, picked=True, waits=True)
+
+
+def test_an_id_not_of_what_was_asked_or_no_longer_held_is_refused(home):
+    series = home.show(episodes=((1, 1), (1, 2)))
+    key = _key(home, "tv", series)
+    home.indexer(post("Example.Show.S01E01.1080p.WEB-DL.H.264-GRP"))
+    live = _live(home)
+    (listed,) = live.offers(key, 1, 1).releases
+    for copy_id, episode in (("0" * 16, 1), (listed.id, 2)):
+        with pytest.raises(SearchAgain):
+            live.choose(key, copy_id, 1, episode)
+    home.now += search_runner.CANDIDATES_KEPT + timedelta(minutes=1)
+    with pytest.raises(SearchAgain):
+        live.choose(key, listed.id, 1, 1)
+    assert home.client.sent == []
+
+
+@pytest.mark.parametrize(("asked", "taken"), [(3, [3, 4]), (1, [1, 3, 4])])
+def test_a_pack_chosen_for_an_episode_brings_the_missing_ones_and_no_other_file(home, asked, taken):
+    have = {n: f"Example.Show.S01E0{n}.720p.WEB-DL.H.264-GRP" for n in (1, 2)}
+    series = home.show(episodes=((1, 1), (1, 2), (1, 3), (1, 4)), have=have)
+    key = _key(home, "tv", series)
+    home.indexer(post(PACK, gb=8))
+    live = _live(home)
+    (listed,) = live.offers(key, 1, asked).releases
+    live.choose(key, listed.id, 1, asked)
+    (coming,) = [q for q in live.queue() if q.release_name == PACK]
+    assert [e.number for e in coming.episodes] == taken
+    assert coming.replaces_existing is (asked in have)
+
+
+def test_an_unaired_episodes_post_cannot_be_chosen(home):
+    series = home.show(episodes=((1, 1),))
+    store.add_episode(home.conn, series, 1, 2, air_date_utc=(NOW + timedelta(days=9)).isoformat())
+    home.conn.commit()
+    key = _key(home, "tv", series)
+    home.indexer(post("Example.Show.S01E02.1080p.WEB-DL.H.264-GRP"))
+    live = _live(home)
+    (listed,) = live.offers(key, 1, 2).releases
+    assert not listed.can_choose
+    with pytest.raises(GrabRefused):
+        live.choose(key, listed.id, 1, 2)
+    assert home.client.sent == []
+
+
+def test_the_stand_in_gives_reasons_a_page_can_be_tested_on():
+    fake: FakeEngine = show_engine()
+    key = TitleKey("tv", 700)
+    fake.offer(release(key, "Show.S01E06.DV.2160p", episodes=(EpisodeRef(1, 6),), dv=True))
+    fake.set_overrides(key, Overrides(dolby_vision_allowed=False))
+    fake.make_room(1, removable=10**15)
+    (listed,) = [r for r in fake.offers(key, 1, 6).releases if r.name == "Show.S01E06.DV.2160p"]
+    assert [(r.reason, bool(r.text), r.short) for r in listed.rejections] == [
+        (Reason.DOLBY_VISION, True, "Dolby Vision")
+    ]
+    assert listed.can_choose and listed.waits_for_room
+    choice = fake.choose(key, listed.id, 1, 6)
+    assert choice.waits_for_room
+    assert fake.choose(key, listed.id, 1, 6) == choice
+
+    fake.make_room(1, removable=1)
+    (listed,) = [r for r in fake.offers(key, 1, 6).releases if r.name == "Show.S01E06.DV.2160p"]
+    assert not listed.can_choose and Reason.NO_ROOM in [r.reason for r in listed.rejections]

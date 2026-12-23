@@ -795,13 +795,14 @@ def test_each_reason_is_told_with_its_code_and_words(reason, name, ctx, kwargs) 
 
 
 def test_no_reason_is_without_a_case() -> None:
-    # The others are told elsewhere: the two doubts need a namesake, and the last two a waiting
-    # choice and the room of a search.
+    # The others are told elsewhere: the two doubts need a namesake, and the last three a waiting
+    # choice, the room of a search and what may be removed for it.
     elsewhere = {
         Reason.GROUP_DOUBT,
         Reason.SEASON_DOUBT,
         Reason.CHOICE_WAITS,
         Reason.NO_SPARE_ROOM,
+        Reason.NO_ROOM,
     }
     assert {c[0] for c in _CASES} | elsewhere == set(Reason)
 

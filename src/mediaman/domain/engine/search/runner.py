@@ -57,7 +57,7 @@ from datetime import UTC, datetime, timedelta
 from functools import partial
 from itertools import zip_longest
 from operator import itemgetter
-from typing import Any
+from typing import Any, NamedTuple
 
 from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.api import (
@@ -73,9 +73,11 @@ from mediaman.domain.engine.api import (
     RejectionKind,
     Release,
     ReleaseGone,
+    SearchAgain,
     TitleKey,
     Unheard,
     UnknownTitle,
+    copy_id,
 )
 from mediaman.domain.engine.daemon_pool import DaemonPool
 from mediaman.domain.engine.decide import planner, search_state
@@ -256,6 +258,19 @@ def searches_wait(conn: sqlite3.Connection) -> bool:
     """Whether searches are held back: with no indexer to ask or no client to send to, one
     would fetch nothing and still count as a try."""
     return any(gap.startswith(("indexer", "client")) for gap in download_gaps(conn))
+
+
+class ToTake(NamedTuple):
+    """A copy chosen by hand, as it is to be taken."""
+
+    #: Holding only the episodes choosing it takes.
+    release: Release
+    unit: Unit
+    #: The episodes, or the film, asked for, and those of them no download is under way for.
+    asked: list[int]
+    free: list[int]
+    #: It takes the place of a file.
+    replaces: bool
 
 
 class SearchRunner:
@@ -1076,7 +1091,7 @@ class SearchRunner:
         the grab fills those and leaves the files there alone. Its other posts follow it, for when
         one is gone: *posts* are those known of it, as (indexer id, guid), any of which will do.
         What a copy chosen by hand waits for counts as on its way, unless this one is chosen
-        *by_hand* too.
+        *by_hand* too; a pack so chosen holds only the episodes *release* names.
 
         Raises ``UnknownTitle`` when the title is not tracked, ``ReleaseGone`` when no indexer
         offers the release, and ``EngineUnavailable`` when none answered, or not its own.
@@ -1116,6 +1131,11 @@ class SearchRunner:
             waiting = frozenset().union(*theirs) - ctx.active
             picked = replace(picked, active=picked.active | waiting)
         candidate = self._with_twins(conn, picked, wanted, now)
+        if by_hand and candidate.season_pack and release.episodes:
+            numbered = {EpisodeRef(e.season, e.number): e.id for e in ctx.episodes}
+            named = {numbered.get(e) for e in release.episodes}
+            its_own = tuple(i for i in candidate.episode_ids if i in named)
+            candidate = replace(candidate, episode_ids=its_own)
         empty = tuple(i for i in candidate.episode_ids if i not in ctx.standings)
         if unit.kind == "tv" and not replace_existing and empty:
             candidate = replace(candidate, episode_ids=empty)
@@ -1200,12 +1220,9 @@ class SearchRunner:
                 chosen.release, replace_existing=chosen.replaces, posts=chosen.posts,
                 by_hand=chosen.by_hand,
             )  # fmt: skip
-            if chosen.by_hand:
-                left = tuple(r for r in verdict.rejections if r.reason not in HOME_RULES)
-                verdict = replace(verdict, rejections=left)
             self._grabber.grab(
                 verdict, ctx, origin="press", replace_existing=chosen.replaces, pressed=True,
-                picked=chosen.picked, spared=wish.spared, ref=wish.ref,
+                picked=chosen.picked, spared=wish.spared, by_hand=chosen.by_hand, ref=wish.ref,
             )  # fmt: skip
         except (LacksRoom, HeldBack):
             return  # another took the room meanwhile
@@ -1228,12 +1245,88 @@ class SearchRunner:
     def search_releases(
         self, key: TitleKey, season: int | None = None, episode: int | None = None
     ) -> tuple[Release, ...]:
-        """The releases of ``offers``."""
-        return self.offers(key, season, episode).releases
+        """What the indexers offer, as ``offers`` finds it, each with what the engine says of
+        it now, want of room among it."""
+        return self._offered(key, season, episode)[2].releases
 
     def offers(
         self, key: TitleKey, season: int | None = None, episode: int | None = None
     ) -> Offers:
+        """What ``Engine.offers`` answers."""
+        conn, ctx, offers = self._offered(key, season, episode)
+        lacking = [
+            r for r in offers.releases if any(x.reason is Reason.NO_SPACE for x in r.rejections)
+        ]
+        if not lacking:
+            return offers
+        free = free_bytes_for(conn, ctx.unit)
+        slots = [e.id for e in ctx.episodes if season is None or e.season == season]
+        if episode is not None:
+            slots = [e.id for e in ctx.episodes if (e.season, e.number) == (season, episode)]
+        most = allowance.room_after_removals(conn, ctx.unit, key, slots or [ctx.unit.title_id])
+        told: dict[Release, Release] = {}
+        for release in lacking:
+            said = tuple(r for r in release.rejections if r.reason is not Reason.NO_SPACE)
+            waits = False
+            if not has_room(free, release.size_bytes):
+                if release.size_bytes > most:
+                    why = "no room can be made for it"
+                    said = (*said, Rejection(RejectionKind.ROOM, why, Reason.NO_ROOM))
+                else:
+                    waits = all(r.reason in HOME_RULES for r in said)
+            told[release] = replace(release, rejections=said, waits_for_room=waits)
+        return replace(offers, releases=tuple(told.get(r, r) for r in offers.releases))
+
+    def chosen_copy(
+        self, key: TitleKey, wanted: str, season: int | None, episode: int | None
+    ) -> ToTake:
+        """The copy whose ``Release.id`` is *wanted* among what searches kept, for what was asked
+        of the title. Raises ``SearchAgain``."""
+        if episode is not None and season is None:
+            raise ValueError("an episode needs its season")
+        conn, now, ctx = self._looking(key, season)
+        kept = self._kept_hits(ctx.unit, now)
+        hit = next((h for h in kept if copy_id(*_hit_key(h)) == wanted), None)
+        if hit is None:
+            raise SearchAgain
+        candidate = build_candidate(hit.item, ctx, indexer_priority=hit.priority)
+        numbers = {e.id: e for e in ctx.episodes}
+        if ctx.unit.kind == "movie":
+            asked = [ctx.unit.title_id]
+        else:
+            its = [e for e in ctx.episodes if season is None or e.season == season]
+            if episode is not None:
+                its = [e for e in its if e.number == episode]
+                if not its:
+                    raise ValueError(f"{key} has no episode {episode} in season {season}")
+            asked = [e.id for e in its if e.id not in ctx.standings] or [e.id for e in its]
+            if episode is not None:
+                asked = [e.id for e in its]
+        held = candidate.episode_ids if ctx.unit.kind == "tv" else (ctx.unit.title_id,)
+        if not set(held) & set(asked):
+            raise SearchAgain
+        live = load_context(conn, ctx.unit, now, holds_waiting=False)
+        coming = live.active
+        free = [i for i in asked if i not in coming]
+        if candidate.season_pack and ctx.unit.kind == "tv":
+            seasons = {numbers[i].season for i in asked}
+            missing = {
+                i
+                for i in live.wanted
+                if i in numbers and numbers[i].season in seasons and i not in ctx.standings
+            }
+            taken = (set(free) | missing) - coming
+            candidate = replace(
+                candidate,
+                episode_ids=tuple(i for i in candidate.episode_ids if i in (taken or asked)),
+            )
+        release = self._release(key, candidate, (), numbers, now)
+        replaces = any(slot in ctx.standings for slot in _slots(candidate, ctx))
+        return ToTake(release, ctx.unit, asked, free, replaces)
+
+    def _offered(
+        self, key: TitleKey, season: int | None = None, episode: int | None = None
+    ) -> tuple[sqlite3.Connection, TitleContext, Offers]:
         """What the indexers offer for the title, or one season or episode of it: what the
         engine would take first, best first, then the rest with every rejection, and which
         indexers have not been heard in full. Eviction, wanting and downloads under way are left
@@ -1254,7 +1347,7 @@ class SearchRunner:
         else:
             requests = season_queries(ctx, episodes)
         if not requests:
-            return Offers()
+            return conn, ctx, Offers()
         found = self._answered(requests)
         found, _ = self._look_further(
             conn, found, ctx, aired, [e for e in episodes if e.id in aired], asked=True
@@ -1288,7 +1381,7 @@ class SearchRunner:
             for slot in self._searching()
             if slot.id not in heard
         )
-        return Offers(releases, unheard)
+        return conn, ctx, Offers(releases, unheard)
 
     def _beside_its_year(
         self,

@@ -42,6 +42,7 @@ from mediaman.domain.engine.api import (
 )
 from mediaman.domain.engine.clients.base import DownloadClientError, DownloadJob, JobStatus
 from mediaman.domain.engine.decide import planner, search_state
+from mediaman.domain.engine.decide.rank import name_key
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.grab.grabber import LacksRoom
@@ -59,6 +60,7 @@ from mediaman.domain.engine.live import actions, events, reads, unwritten
 from mediaman.domain.engine.metadata.refresh import RefreshSources, refresh_title
 from mediaman.domain.engine.search import wishes
 from mediaman.domain.engine.search.context import unit_for
+from mediaman.domain.engine.search.runner import ToTake
 from mediaman.domain.engine.state import (
     GRAB_STATES,
     IMPORT_WAITS_SQL,
@@ -139,6 +141,7 @@ class LiveEngine:
         self._resumed: dict[str, float] = {}
         # Web threads read and resume at once.
         self._resumed_lock = threading.Lock()
+        self._choosing = threading.Lock()
         # A client's last answer on whether it is paused, and when (the clock's seconds).
         self._paused_kept: tuple[float, DownloadClient, bool] | None = None
         # A client's folders, None when it did not answer, and until when they are kept.
@@ -512,6 +515,81 @@ class LiveEngine:
 
     def can_redownload(self, key: TitleKey, season: int | None = None) -> bool:
         return self._parts.runner.can_redownload(key, season)
+
+    def offers(
+        self, key: TitleKey, season: int | None = None, episode: int | None = None
+    ) -> api.Offers:
+        return self._parts.runner.offers(key, season, episode)
+
+    def choose(
+        self, key: TitleKey, copy_id: str, season: int | None = None, episode: int | None = None
+    ) -> api.Choice:
+        _require_on(self._parts.mode)
+        grabber = self._parts.grabber
+        if grabber is None:
+            raise EngineUnavailable("no download client is set up")
+        runner = self._parts.runner
+        # Presses take turns, so that a second sees what the first set going.
+        with self._choosing:
+            conn = self._conn()
+            take = runner.chosen_copy(key, copy_id, season, episode)
+            if here := self._on_its_way(conn, take):
+                return here
+            release = take.release
+            verdict, ctx = runner.verdict_for(release, replace_existing=take.replaces, by_hand=True)
+            try:
+                ref = grabber.grab(
+                    verdict, ctx, origin="press", replace_existing=take.replaces, pressed=True,
+                    picked=True, by_hand=True,
+                )  # fmt: skip
+            except LacksRoom:
+                its = verdict.candidate.episode_ids if key.kind == "tv" else (ctx.unit.title_id,)
+                if release.size_bytes > allowance.room_after_removals(conn, ctx.unit, key, its):
+                    raise api.NoRoom from None
+                ref = wishes.keep(
+                    conn, ctx.unit, verdict.candidate, self._clock(), picked=True, by_hand=True
+                )
+                return api.Choice(release.name, ref, waits_for_room=True)
+            except GrabRefused:
+                # A search of the engine's own may have been quicker.
+                if here := self._on_its_way(
+                    conn, runner.chosen_copy(key, copy_id, season, episode)
+                ):
+                    return here
+                raise
+            wishes.tidy(conn, self._clock())
+        return api.Choice(release.name, ref)
+
+    def _on_its_way(self, conn: sqlite3.Connection, take: ToTake) -> api.Choice | None:
+        """The copy of *take* as it is already coming for what was asked, or waits, chosen by
+        hand; None where it is to be fetched. Raises ``AlreadyComing`` where nothing of what was
+        asked is free of another copy's download."""
+        release, unit, asked, free, _ = take
+        item = "movie_id" if unit.kind == "movie" else "episode_id"
+        rows = conn.execute(
+            # rationale: only "?" placeholders are interpolated; every value is bound
+            "SELECT g.tracking_id, g.release_title FROM engine_grabs g"  # nosec B608
+            " JOIN engine_grab_items i ON i.grab_id = g.id AND i.active = 1"
+            f" WHERE i.{item} IN ({_marks(asked)}) ORDER BY g.id",
+            asked,
+        ).fetchall()
+        for row in rows:
+            if name_key(row["release_title"]) == name_key(release.name):
+                return api.Choice(release.name, row["tracking_id"])
+        if rows and not free:
+            raise api.AlreadyComing(rows[0]["release_title"], rows[0]["tracking_id"])
+        post = (release.indexer_id, release.guid)
+        for wish in wishes.chosen(conn, self._clock()):
+            chosen = wish.chosen
+            if (
+                chosen is not None
+                and chosen.by_hand
+                and (wish.unit.kind, wish.unit.title_id) == (unit.kind, unit.title_id)
+                and not wish.slots.isdisjoint(asked)
+                and post in chosen.posts
+            ):
+                return api.Choice(release.name, wish.ref, waits_for_room=True)
+        return None
 
     def grab(
         self,
