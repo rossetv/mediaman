@@ -52,9 +52,13 @@ from mediaman.domain.ai.picks.personal import (
 from mediaman.domain.ai.picks.taste_portrait import (
     refresh_portraits as _refresh_portraits,
 )
+from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.library import plex_paths
 from mediaman.domain.library import catalog as watch_catalog
+from mediaman.domain.library.metadata._plex_types import PlexMovieItem, PlexSeasonItem
 from mediaman.domain.library.plex_link.sync import read_plays as _read_plays
 from mediaman.domain.library.scanner import repository
+from mediaman.domain.library.scanner._placing import move_stored_paths, placed_item
 from mediaman.domain.library.scanner._scan_library import (
     begin_write,
     item_savepoint,
@@ -173,6 +177,9 @@ class ScanEngine:
         # The path and season of each title whose watch history the current run could not read.
         self._unread_places: set[tuple[object, object]] = set()
 
+        # Maps the paths Plex gives in the current run; None where mediaman names them alike.
+        self._mapper: PathMapper | None = None
+
         self._fetcher = PlexFetcher(
             plex_client=plex_client,
             library_types=library_types,
@@ -221,6 +228,23 @@ class ScanEngine:
         )
         return summary
 
+    def _place_paths(self) -> None:
+        """Learn how the paths Plex gives are mapped, and move the stored ones along.
+
+        Once that changed, the next sync reads every library whole: what a path stored by the
+        old rules says of where Plex has the file may be wrong.
+        """
+        begin_write(self._conn)
+        if move_stored_paths(self._conn):
+            write_marks(self._conn, {})
+        rules = plex_paths.rules(self._conn)
+        self._mapper = PathMapper(rules) if rules else None
+        self._conn.commit()
+
+    def placed[Item: (PlexMovieItem, PlexSeasonItem)](self, item: Item) -> Item:
+        """*item*, as Plex lists it, with its paths where mediaman has the files."""
+        return item if self._mapper is None else placed_item(self._mapper, item)
+
     def _roll_back_failed_run(self) -> None:
         """Drop the half-written library a failed sync phase leaves open on the connection.
 
@@ -244,6 +268,7 @@ class ScanEngine:
         the others still sync. A library's mark moves on only once it is stored
         and Plex gave its watch history.
         """
+        self._place_paths()
         marks = read_marks(self._conn)
         reads: dict[str, LibraryRead] = {}
         for lib_id in self._library_ids:
@@ -355,6 +380,7 @@ class ScanEngine:
                 try:
                     # The engine's dates are read here, never inside a write transaction.
                     self._import_dates.ensure_loaded()
+                    self._place_paths()
                     seen_by_lib = self._scan_all_libraries(summary)
                     self._cleanup_orphans_per_library(seen_by_lib, summary)
                 except BaseException:

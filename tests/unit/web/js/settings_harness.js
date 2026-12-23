@@ -2497,6 +2497,26 @@ const scenarios = {
     return out;
   },
 
+  // A library Plex keeps at a path of its own: its folder is judged by where mediaman has it.
+  async folderPlexNamesItsOwnWay() {
+    const asked = [];
+    const usage = (path, files) => { asked.push(files); return Promise.resolve({ total_bytes: 1000, free_bytes: 500, used_bytes: 500, usage_pct: 50, deletable: {} }); };
+    const p = await openLibraries(() => Promise.resolve({ libraries: [
+      { id: '1', title: 'Films', folders: ['/Volumes/one/films'], folders_here: ['/media/films'] },
+      { id: '2', title: 'Shows', folders: ['/Volumes/one/shows', '/Volumes/two/more'], folders_here: ['/media/shows', '/Volumes/two/more'] },
+      { id: '3', title: 'Anime', folders: ['/Volumes/one/anime'], folders_here: ['/Volumes/one/anime'] },
+    ] }), {
+      selectedLibs: ['1', '2', '3'], usage,
+      diskThresholds: { 1: { path: '/media/films' }, 2: { path: '/media/shows' }, 3: { path: '/media/anime' } },
+    });
+    await p.h.flush();
+    const warn = (id) => p.card(id).querySelector('[data-role="warn"]').textContent;
+    const out = { placed: warn(1), judged: asked[0], partly: warn(2), notPlaced: warn(3) };
+    p.type(1, '/media/movies');
+    out.anotherFolder = warn(1);
+    return out;
+  },
+
   // What is stored may be no object of libraries at all, and the page still edits and saves.
   async strayThresholds() {
     const out = {};

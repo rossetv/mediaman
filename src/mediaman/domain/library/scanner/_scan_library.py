@@ -163,6 +163,16 @@ def _counting_item_errors(
         )
 
 
+def _fetch(engine: ScanEngine, library_id: str) -> FetchedLibrary:
+    """What Plex lists in the library, each path where mediaman has the file."""
+    fetched = engine._fetcher.fetch_library_items(library_id)
+    return replace(
+        fetched,
+        items=[replace(f, item=engine.placed(f.item)) for f in fetched.items],
+        skipped_items=[engine.placed(item) for item in fetched.skipped_items],
+    )
+
+
 def note_unread(engine: ScanEngine, fetched: FetchedLibrary) -> None:
     """Note where the items of *fetched* are whose watch history Plex did not give this run.
 
@@ -182,7 +192,7 @@ def scan_movie_library(
     """Fetch and store a movie library; return the items stored."""
     # Phase 1: pull items + watch histories from Plex (no DB writes,
     # no lock). See ScanEngine.sync_library for rationale.
-    fetched = engine._fetcher.fetch_library_items(library_id)
+    fetched = _fetch(engine, library_id)
     # An item whose watch history could not be fetched is still present in
     # Plex — record its key as seen so orphan removal never prunes it on a
     # scan that merely failed to fetch its history.
@@ -207,7 +217,7 @@ def scan_tv_library(
 ) -> list[PlexItemFetch]:
     """Fetch and store a TV library; return the seasons stored."""
     # Phase 1: network fetch (see ScanEngine.sync_library).
-    fetched = engine._fetcher.fetch_library_items(library_id)
+    fetched = _fetch(engine, library_id)
     conn = engine._conn
     # A season whose watch history could not be fetched is still present in
     # Plex — record its key as seen so orphan removal never prunes it on a

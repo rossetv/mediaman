@@ -6,7 +6,8 @@
  *   - Maintain the selected-library set
  *   - Build each library's "dt-card": its folder and how full the disk behind it is
  *   - Say which libraries share a disk, and so one line of what is evicted next
- *   - Warn of a folder Plex does not keep the library in, or one mediaman may not delete in
+ *   - Warn of a folder that is not the library's, of titles mediaman cannot place on its disks,
+ *     and of a folder mediaman may not delete in
  *   - Keep each library's folder, as saved and as typed, through every redraw,
  *     whether or not the library is selected
  *   - Work out which libraries' folders a save has to send
@@ -130,6 +131,7 @@
       var id = String(lib.id);
       if (kept[id]) {
         kept[id].folders = foldersOf(lib);
+        kept[id].placed = placedOf(lib);
         kept[id].read();
         next = kept[id].nextSibling;
         return;
@@ -223,6 +225,7 @@
     card.reading = undefined;
     card.problem = null;
     card.folders = foldersOf(lib);
+    card.placed = placedOf(lib);
     function read() {
       var path = pathOf(card);
       var files = filesOf(card);
@@ -316,8 +319,20 @@
     return { text: 'On the same disk as ' + listed(mates) + ': they share one line of what is evicted next.' };
   }
 
+  // The library's folders where mediaman has them, or as Plex names them where that is the same
+  // or cannot be told.
   function foldersOf(lib) {
-    return Array.isArray(lib.folders) ? lib.folders.map(String) : [];
+    var folders = Array.isArray(lib.folders_here) ? lib.folders_here : lib.folders;
+    return Array.isArray(folders) ? folders.map(String) : [];
+  }
+
+  // Of a library Plex keeps at paths of its own, the folders mediaman knows the place of and
+  // those it does not; null for one that no folder of is mapped.
+  function placedOf(lib) {
+    var here = foldersOf(lib);
+    var theirs = Array.isArray(lib.folders) ? lib.folders.map(String) : [];
+    var known = here.filter(function (f, i) { return f !== theirs[i]; });
+    return known.length ? { known: known, unknown: here.filter(function (f, i) { return f === theirs[i]; }) } : null;
   }
 
   // A folder as the server's os.path.normpath writes it: no `.`, `..`, doubled or trailing `/`.
@@ -356,12 +371,19 @@
   function plexWarningOf(card) {
     var path = pathOf(card);
     var folders = card.folders || [];
-    if (!path || !folders.length || filesOf(card).length) return '';
-    if (folders.some(function (f) { return holds(f, path); })) {
-      return 'Plex keeps this library in ' + listed(folders) + '; only titles inside this folder can be evicted.';
+    var placed = card.placed;
+    if (!path || !folders.length) return '';
+    if (filesOf(card).length) {
+      return placed && placed.unknown.length ? 'Plex also keeps this library in ' + listed(placed.unknown) +
+        '. mediaman can’t tell where that is here, so titles there can’t be deleted or evicted.' : '';
     }
+    if (folders.some(function (f) { return holds(f, path); })) {
+      return 'This library is in ' + listed(folders) + '; only titles inside this folder can be evicted.';
+    }
+    if (placed) return 'This library is in ' + listed(placed.known) + ' here. Use that folder, or eviction can’t find its files.';
     return 'Plex keeps this library in ' + listed(folders) + '. Use ' +
-      (folders.length > 1 ? 'one of those folders' : 'that folder') + ', or eviction can’t find its files.';
+      (folders.length > 1 ? 'one of those folders' : 'that folder') +
+      ' if mediaman sees it too; if not, its titles can’t be deleted or evicted.';
   }
 
   // Where mediaman may not delete, once the folder as it stands has been checked.

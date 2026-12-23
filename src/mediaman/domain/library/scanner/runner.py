@@ -18,9 +18,11 @@ from typing import TYPE_CHECKING, NamedTuple, TypedDict, cast
 import requests
 from plexapi.exceptions import Unauthorized
 
+from mediaman.domain.engine.library import plex_paths
 from mediaman.domain.library.metadata.build import build_plex_from_db as _build_plex
 from mediaman.domain.library.scanner import repository
 from mediaman.domain.setup import plex_server
+from mediaman.platform.db import write_transaction
 from mediaman.platform.http import SafeHTTPError, SSRFRefused
 from mediaman.shared.audit import log_audit
 from mediaman.shared.settings_reader import ConfigDecryptError, get_int_setting
@@ -160,6 +162,8 @@ class PlexClientBundle(NamedTuple):
     lib_types: dict[str, str]
     lib_titles: dict[str, str]
     lib_uuids: dict[str, str]
+    #: The folders Plex keeps each library in; one it names none for is left out.
+    lib_folders: dict[str, list[str]]
 
 
 logger = logging.getLogger(__name__)
@@ -386,7 +390,19 @@ def _build_plex_client(conn: sqlite3.Connection, secret_key: str) -> PlexClientB
     lib_titles: dict[str, str] = {lib["id"]: lib["title"] for lib in plex_libs}
     lib_uuids = {lib["id"]: lib["uuid"] for lib in plex_libs if "uuid" in lib}
 
-    return PlexClientBundle(plex, lib_ids, lib_types, lib_titles, lib_uuids)
+    folders = {
+        lib["id"]: lib["folders"] for lib in plex_libs if "folders" in lib and lib["id"] in lib_ids
+    }
+    return PlexClientBundle(plex, lib_ids, lib_types, lib_titles, lib_uuids, folders)
+
+
+def _remember_folders(conn: sqlite3.Connection, folders: Mapping[str, list[str]]) -> None:
+    """Keep the *folders* Plex lists now, by which its paths are mapped; a library it names none
+    for keeps those it had."""
+    known = plex_paths.locations(conn)
+    if known != (now := {**known, **folders}):
+        with write_transaction(conn):
+            plex_server.store_setting(conn, plex_paths.LOCATIONS_KEY, json.dumps(now))
 
 
 def run_scan_from_db(conn: sqlite3.Connection, secret_key: str) -> ScanSummary:
@@ -427,6 +443,7 @@ def run_scan_from_db(conn: sqlite3.Connection, secret_key: str) -> ScanSummary:
     plex, lib_ids, lib_types, lib_titles = result[:4]
     if reason := _not_the_known_server(conn, plex):
         return {"skipped_reason": reason}
+    _remember_folders(conn, result.lib_folders)
 
     engine = ScanEngine(
         conn=conn,
@@ -479,6 +496,7 @@ def run_library_sync(
             # Nothing of it is stored or dropped; whoever waits for a download still hears.
             result: object = {"skipped_reason": reason}
         else:
+            _remember_folders(conn, bundle.lib_folders)
             engine = ScanEngine(
                 conn=conn,
                 plex_client=bundle.plex,

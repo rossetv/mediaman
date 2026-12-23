@@ -8,6 +8,7 @@ engine recorded for the title with its ids. A folder alone makes no file a title
 
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 from collections.abc import Collection, Iterable, Sequence
@@ -16,6 +17,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from mediaman.domain.engine.api import Engine, MediaFile, Title, TitleKey
+from mediaman.domain.engine.library import plex_paths
 from mediaman.domain.library.scanner.repository.scheduled_actions import fetch_others_paths
 from mediaman.platform.storage import (
     Stamp,
@@ -251,6 +253,20 @@ def _planned(media_id: str, path: str) -> PlannedFile | None:
         ) from exc
 
 
+def _sizes_to_match(conn: sqlite3.Connection, media_id: str) -> dict[str, object]:
+    """The size Plex gives of each file of the item whose path mediaman worked out itself: the
+    folder Plex's was mapped onto may be another, with a file of the same name."""
+    is_worked_out = plex_paths.is_worked_out(conn)
+    return {
+        _plain(file["path"]): file.get("size")
+        for (stored,) in conn.execute(
+            "SELECT tracked_files FROM media_items WHERE id = ?", (media_id,)
+        )
+        for file in json.loads(stored or "[]")
+        if isinstance(file, dict) and is_worked_out(str(file.get("path")))
+    }
+
+
 def plan_removal(
     conn: sqlite3.Connection,
     engine: Engine,
@@ -318,6 +334,7 @@ def plan_removal(
                 f"the download engine has {os.path.basename(theirs[0])} on record for another "
                 "title, or is replacing it just now",
             )
+        sizes = _sizes_to_match(conn, item.media_id)
         lost: dict[_File, str] = {}
         extra = False
         for real, path in {**engines, **mine}.items():
@@ -327,6 +344,12 @@ def plan_removal(
                 raise RemovalRefused(item.media_id, *refusal)
             file = _planned(item.media_id, path)
             if file is not None:
+                if real in mine and sizes.get(file.path, file.size_bytes) != file.size_bytes:
+                    raise RemovalRefused(
+                        item.media_id,
+                        f"{path} is not the file Plex lists there: its size is another",
+                        "the file mediaman has in its place is not the one Plex lists",
+                    )
                 planned[real] = file
                 extra = extra or real not in mine
             elif real in gone:

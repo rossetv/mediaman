@@ -48,7 +48,7 @@ volumes:
     name: mediaman-data
 ```
 
-Put your own folder in place of `/path/to/your/media`, and mount it at the path Plex and NZBGet use for it: where Plex's libraries are under `/mnt/films`, write `/mnt/films:/mnt/films`, name your library folders in `MEDIAMAN_DELETE_ROOTS`, and add `MEDIAMAN_MEDIA_PATH: /mnt/films`, where the weekly email reads its disk figures.
+Put your own folder in place of `/path/to/your/media`, and mount it at the path NZBGet uses for it: where that is `/mnt/films`, write `/mnt/films:/mnt/films`, name your library folders in `MEDIAMAN_DELETE_ROOTS`, and add `MEDIAMAN_MEDIA_PATH: /mnt/films`, where the weekly email reads its disk figures. Plex may have the same folders at other paths, as a Plex installed on the host does: in setup, choose for each library its folder as mediaman sees it.
 
 ```bash
 docker compose up -d
@@ -187,7 +187,7 @@ Under Integrations in Settings, fill in a service, save, and press Test.
 
 URLs are as the container sees them, such as `http://plex:32400` or the machine's own address. The browser never talks to Plex: mediaman passes the video on, and the token never leaves mediaman. Plex's help explains [how to find a token](https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/).
 
-Under Libraries & Paths choose the Plex libraries mediaman reads and each one's path as Plex has it, then press Sync now under General & Schedule. Base URL there is the address people open mediaman at; links in emails and the TV page are made from it.
+Under Libraries & Paths choose the Plex libraries mediaman reads and each one's path as mediaman sees it, then press Sync now under General & Schedule. Base URL there is the address people open mediaman at; links in emails and the TV page are made from it.
 
 ### Email
 

@@ -16,7 +16,8 @@ import pytest
 import requests
 from fastapi.responses import JSONResponse
 
-from mediaman.domain.engine import current
+from mediaman.domain.engine import config_store, current
+from mediaman.domain.engine.library import store
 from mediaman.platform.crypto import encrypt_value
 from mediaman.platform.http import SafeHTTPError
 from mediaman.platform.rate_limit.instances import (
@@ -125,6 +126,34 @@ class TestPlexLibrariesEndpoint:
         }
         assert counted["libraries"][0]["count"] == 3
         assert "fake-token" not in json.dumps(counted)
+
+    def test_says_where_mediaman_has_each_folder(
+        self, app_factory, authed_client, conn, secret_key
+    ):
+        root = store.add_root_folder(conn, "movie", "/media/films", "2026-03-01T12:00:00+00:00")
+        config_store.set_library_settings(conn, "1", kind="movie", root_folder_id=root)
+        conn.commit()
+        insert_settings(
+            conn,
+            plex_url="http://plex:32400",
+            setup_plex_locations='{"1": ["/Volumes/one/films"]}',
+        )
+        client = _client(app_factory, authed_client, conn)
+
+        with patch("mediaman.web.routes.settings.api.build_plex_from_db") as mock_build:
+            plex = mock_build.return_value
+            plex.server.friendlyName = "Living room"
+            plex.get_libraries.return_value = [
+                {"id": "1", "type": "movie", "title": "Films", "folders": ["/Volumes/one/films"]},
+                {"id": "2", "type": "show", "title": "TV", "folders": ["/Volumes/one/tv"]},
+            ]
+            films, shows = client.get("/api/plex/libraries").json()["libraries"]
+
+        assert (films["folders"], films["folders_here"]) == (
+            ["/Volumes/one/films"],
+            ["/media/films"],
+        )
+        assert shows["folders_here"] == ["/Volumes/one/tv"]
 
     def test_returns_error_when_plex_not_configured(self, app_factory, authed_client, conn):
         """No Plex settings in DB — returns empty list with an error message."""

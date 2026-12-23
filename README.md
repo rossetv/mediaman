@@ -26,7 +26,7 @@ Nothing is deleted on a calendar. When a disk needs room, the longest untouched 
 
 ## Run it
 
-You need Plex, and to download, NZBGet, a Newznab indexer and a free TMDB token. In a new folder, make a `docker-compose.yml`, with your own folder in place of `/path/to/your/media`, mounted at the path Plex and NZBGet use for it:
+You need Plex, and to download, NZBGet, a Newznab indexer and a free TMDB token. In a new folder, make a `docker-compose.yml`, with your own folder in place of `/path/to/your/media`, mounted at the path NZBGet uses for it (Plex may use another):
 
 ```yaml
 services:

@@ -368,9 +368,9 @@ def store_library(engine: ScanEngine, read: LibraryRead, summary: dict[str, int]
     for start in range(0, len(read.to_read), size):
         page = read.to_read[start : start + size]
         items = (
-            plex.read_shows(read.library_id, page)
+            [engine.placed(item) for item in plex.read_shows(read.library_id, page)]
             if read.shows
-            else plex.read_movies(read.library_id, page)
+            else [engine.placed(item) for item in plex.read_movies(read.library_id, page)]
         )
         fetches = [
             PlexItemFetch(

@@ -42,6 +42,7 @@ from mediaman.domain.auth.reauth import has_recent_reauth
 from mediaman.domain.engine import current
 from mediaman.domain.engine.current import DOWNLOADS_OFF
 from mediaman.domain.engine.gate import engine_mode
+from mediaman.domain.engine.library import plex_paths
 from mediaman.domain.library.metadata.build import build_plex_from_db
 from mediaman.domain.library.scanner.repository import read_delete_allowed_roots_setting
 from mediaman.platform.db import get_db, write_transaction
@@ -738,7 +739,10 @@ def api_test_service(
 def api_plex_libraries(
     request: Request, counts: bool = False, admin: str = Depends(get_current_admin)
 ) -> JSONResponse:
-    """Plex's libraries and the server's name; with ``?counts=1``, how many titles each holds."""
+    """Plex's libraries and the server's name; with ``?counts=1``, how many titles each holds.
+
+    ``folders_here`` is each of a library's ``folders`` where mediaman has it, or as Plex names it
+    where the two are the same or it cannot be told."""
     conn = get_db()
     config = request.app.state.config
     try:
@@ -750,7 +754,13 @@ def api_plex_libraries(
                 message="Plex URL and token are not set up.",
                 libraries=[],
             )
-        libraries = client.get_libraries(counts=counts)
+        mapper = plex_paths.path_mapper(conn)
+        libraries = [
+            {**lib, "folders_here": [plex_paths.placed(mapper, f) for f in lib["folders"]]}
+            if "folders" in lib
+            else lib
+            for lib in client.get_libraries(counts=counts)
+        ]
         return JSONResponse(
             {"libraries": libraries, "server": plain_text(client.server.friendlyName, 80)}
         )
