@@ -456,8 +456,9 @@ def test_a_play_the_tv_never_starts_says_so_once_its_buttons_are_free_again(how,
     ("how", "words"),
     [
         ("502:tmdb_request_failed:tmdb-movie-77", "film database is not answering"),
-        ("500::movie-101", "mediaman or Plex is not answering"),
-        ("500::tmdb-movie-77", "mediaman or Plex is not answering"),
+        ("500::movie-101", "Something went wrong"),
+        ("500::tmdb-movie-77", "Something went wrong"),
+        ("502::movie-101", "mediaman or Plex is not answering"),
         ("503:tmdb_not_configured:tmdb-movie-77", "film database is not set up"),
     ],
 )

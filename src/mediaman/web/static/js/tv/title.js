@@ -46,6 +46,7 @@
   var ROWS = 8;               // rows of the panel in view
   var NO_VIEWER = { viewer_gone: 1, no_viewer: 1 };
   var OFFLINE = 'Can’t reach mediaman.';
+  var CRASHED = 'Something went wrong. Try again in a moment.';
   // A TV is everyone's in the room: it says where the title turns up, not whom an email goes to.
   var MAILED = /You’ll get an email when it’s ready\.$/;
   var TURNS_UP = 'You’ll find it under Find when it’s ready.';
@@ -270,9 +271,11 @@
     return !at || Boolean(bar && bar.contains(at));
   }
 
-  /* Why a read failed, for the person. */
-  function trouble(status, words) {
+  /* Why a read failed, for the person. *error* is what the answer named: a 500 that names nothing is
+     mediaman's own crash. */
+  function trouble(status, words, error) {
     if (status === 0) return OFFLINE;
+    if (status === 500 && !error) return CRASHED;
     if (status === 404) return words.gone;
     if (status === 429) return 'Too many lookups just now. Try again in a minute.';
     if (status >= 500) return words.down || 'The film database is not answering. Try again soon.';
@@ -407,7 +410,7 @@
     var lead = bareHead(s, 'is-set');
     var why = got && got.error === 'tmdb_not_configured' ? 'This title cannot be looked up: the film database is not set up.'
       : trouble(status, { gone: 'This title is not here any more.', other: 'This title couldn’t be opened.',
-        down: got && got.error === 'tmdb_request_failed' ? '' : 'mediaman or Plex is not answering. Try again soon.' });
+        down: got && got.error === 'tmdb_request_failed' ? '' : 'mediaman or Plex is not answering. Try again soon.' }, got && got.error);
     failed(lead, why, function () { open(s); });
   }
 
@@ -961,7 +964,7 @@
       }
       // The TV's own page says these, and what can be done.
       if (status === 422 && /^(another_title|unplayable)/.test(got.error || '')) return;
-      TV.toast(PLAY_TROUBLE[got.error] || (status === 0 ? OFFLINE : status >= 500 ? 'Plex is not answering. Try again in a moment.' : 'Couldn’t start it. Try again.'));
+      TV.toast(PLAY_TROUBLE[got.error] || (status === 0 ? OFFLINE : status === 500 && !got.error ? CRASHED : status >= 500 ? 'Plex is not answering. Try again in a moment.' : 'Couldn’t start it. Try again.'));
     });
   }
 

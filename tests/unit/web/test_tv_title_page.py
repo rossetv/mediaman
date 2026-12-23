@@ -296,6 +296,12 @@ def test_a_press_the_server_turns_down_says_why_under_the_title() -> None:
     assert out["error"] is True
 
 
+def test_a_crash_of_mediamans_own_is_blamed_on_nobody_else() -> None:
+    out = _run("crashed")
+    sorry = "Something went wrong. Try again in a moment."
+    assert (out["play"], out["read"], out["errors"]) == (sorry, sorry, [])
+
+
 def test_an_evicted_film_comes_back_by_re_download() -> None:
     out = _run("back")
     assert out["button"] == "Get it back"

@@ -497,6 +497,17 @@ const SCENARIOS = {
     await t.press(OK, 100);
     return { ...t.look(), at: t.at(), error: /\bis-err\b/.test(t.screen().querySelector('.tvt-note').className), errors: t.errors };
   },
+  // mediaman's own crash, a 500 that says nothing, at a play and at a title's read.
+  async crashed() {
+    const t = await titled(fixture('ttl_here'));
+    t.answers.play = [500, {}];
+    await t.press(OK, 100);
+    const play = t.toast();
+    t.answers['app/title/movie-9'] = [500, {}];
+    t.win.TV.screen.push('title', { ref: 'movie-9' });
+    await t.step(500);
+    return { play, read: t.screen().querySelector('.tvt-fail p').textContent, errors: t.errors };
+  },
   // An evicted film comes back by Re-download.
   async back() {
     const f = fixture('ttl_evicted');
