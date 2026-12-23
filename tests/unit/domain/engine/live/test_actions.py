@@ -685,6 +685,41 @@ def test_a_cancelled_download_leaves_its_folder_only_while_a_held_grab_uses_it(
     assert folder.exists() is held
 
 
+@pytest.mark.parametrize("press", ["stop", "another copy"])
+def test_an_import_that_only_waits_can_be_stopped(conn, film, press):
+    gid = _grab(conn, "movie", film, "t1", "importing")
+    step = state.begin_import_step(conn, gid, "/in/a.mkv", "2026-01-01", target_path="/lib/a.mkv")
+    client = Client([_job("t1")])
+
+    if press == "stop":
+        actions.cancel(conn, "on", "t1", now=NOW, client=client, mapper=MAPPER)
+    else:
+        asked = []
+        actions.retry(
+            conn, "on", "t1", now=NOW, client=client, mapper=MAPPER,
+            next_release=lambda unit, _: asked.append(unit),
+        )  # fmt: skip
+        assert len(asked) == 1
+
+    assert _state(conn, gid) == "cancelled" and client.removed == ["t1"]
+    # An import that was about to take it up finds it stopped.
+    with pytest.raises(ValueError, match="failed"):
+        state.advance_import_step(conn, step, "transferring", "2026-01-01")
+
+
+def test_an_import_that_waits_with_a_file_of_it_in_place_cannot_be_stopped(conn, film):
+    gid = _grab(conn, "movie", film, "t1", "importing")
+    for source, steps in (
+        ("/in/a.mkv", ["transferring", "verified", "recorded"]),
+        ("/in/b.mkv", []),
+    ):
+        step = state.begin_import_step(conn, gid, source, "2026-01-01", target_path=source)
+        for to in steps:
+            state.advance_import_step(conn, step, to, "2026-01-01")
+    with pytest.raises(AlreadyImporting):
+        actions.cancel(conn, "on", "t1", now=NOW, client=Client([]), mapper=MAPPER)
+
+
 def test_a_download_being_imported_cannot_be_cancelled_or_retried(conn, film):
     held_state = "importing"
     gid = _grab(conn, "movie", film, "t1", held_state)

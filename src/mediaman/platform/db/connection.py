@@ -228,6 +228,8 @@ _ADDED_COLUMNS = (
     # 1 when its name left open whether it is the title's, and no person chose it: no title goes
     # for its room.
     ("engine_grabs", "unsure", "INTEGER NOT NULL DEFAULT 0"),
+    # Since when its import waits for someone who may only be watching the file it replaces.
+    ("engine_grabs", "doubted_since", "TEXT"),
     # 1 while nothing is to take the file's place by itself: a person stopped a copy of it.
     ("engine_movie_files", "upgrades_stopped", "INTEGER NOT NULL DEFAULT 0"),
     ("engine_episode_files", "upgrades_stopped", "INTEGER NOT NULL DEFAULT 0"),

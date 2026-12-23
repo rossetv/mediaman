@@ -819,7 +819,7 @@ class Watcher:
                 failures.grab_next(conn, grab["id"], now=_iso(now), next_release=self._next_release)
             return self._state_of(conn, grab)
         if current in ("completed", "importing"):
-            return self._hold(conn, grab, REMOVED_BEFORE_IMPORT)
+            return self._removed(conn, grab)
         return self._hold(conn, grab, MISSING)
 
     def _finished_apart(
@@ -917,7 +917,7 @@ class Watcher:
             if grab["state"] == "completed" or (
                 grab["state"] == "importing" and grab["tracking_id"] not in self._pending
             ):
-                return self._hold(conn, grab, REMOVED_BEFORE_IMPORT)
+                return self._removed(conn, grab)
             return self._state_of(conn, grab)
         if job.status is not JobStatus.COMPLETED:
             return str(grab["state"])
@@ -945,7 +945,7 @@ class Watcher:
                 return self._import_from_disk(conn, grab, folder)
             return self._hold(conn, grab, job.message)
         if current not in _NOT_FINISHED:
-            return self._hold(conn, grab, REMOVED_BEFORE_IMPORT)
+            return self._removed(conn, grab)
         now = _iso(self._clock())
         if failures.set_aside(conn, grab["id"], failures.SKIPPED, now=now):
             failures.grab_next(conn, grab["id"], now=now, next_release=self._next_release)
@@ -1030,6 +1030,23 @@ class Watcher:
     def _hold(self, conn: sqlite3.Connection, grab: sqlite3.Row, reason: str) -> str:
         failures.hold(conn, grab["id"], reason, now=_iso(self._clock()))
         return self._state_of(conn, grab)
+
+    def _removed(self, conn: sqlite3.Connection, grab: sqlite3.Row) -> str:
+        """Hold a grab whose finished job went before its import; but one with a file in place
+        already, that only waits for its old file to go, goes on without the job."""
+        tracking = grab["tracking_id"]
+        placed = conn.execute(
+            "SELECT 1 FROM engine_import_steps WHERE grab_id = ? AND step = 'recorded'",
+            (grab["id"],),
+        ).fetchone()
+        if grab["state"] != "importing" or placed is None:
+            return self._hold(conn, grab, REMOVED_BEFORE_IMPORT)
+        if self._may_import(tracking):
+            self._pending[tracking] = (
+                _stand_in(tracking),
+                self._hand_over(_stand_in(tracking), ""),
+            )
+        return str(grab["state"])
 
     def _hand_over_again(self, job: DownloadJob) -> None:
         """Hand the finished *job* over again: that of an imported grab, so its folder and

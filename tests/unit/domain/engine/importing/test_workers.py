@@ -390,35 +390,67 @@ def test_a_same_name_upgrade_keeps_the_old_file_at_its_name_until_the_copy_is_ma
         workers.stop()
 
 
-def test_a_film_someone_began_to_watch_as_its_better_copy_was_copied_stays_till_they_stop(
-    connect, film
-):
-    grab, folder, old, new = film
+@pytest.fixture
+def copying(connect, film, monkeypatch):
+    """The film's better copy from another disk, with what each ask of Plex finds, an hour apart:
+    whether someone watches the film, or None where Plex does not answer."""
+    _, folder, old, _ = film
     insert_media_item(connect(), id="f1", media_type="movie", file_path=str(old))
-    watched = iter([False, True])
-    hours = itertools.count()
-
-    def playing(_conn):
-        on = frozenset({"f1"} if next(watched, False) else ())
-        return PlayingNow(on, frozenset(), True, on)
-
-    importer = Importer(
-        connect,
-        clock=lambda: (datetime.fromisoformat(_NOW) + timedelta(hours=next(hours))).isoformat(),
-        read=lambda _p: 3000.0,
-        playing=playing,
+    monkeypatch.setattr(transfer_module.time, "sleep", lambda _seconds: None)
+    copies = []
+    copy_bytes = transfer_module._copy_bytes
+    monkeypatch.setattr(
+        transfer_module, "_copy_bytes", lambda *a: (copies.append(1), copy_bytes(*a))
     )
-    workers = ImportWorkers(importer)
-    workers.start()
-    try:
-        first = workers.hand_over(_job("trk-film"), str(folder)).result(_WAIT)
-        assert first.result is Result.WATCHED and old.read_bytes() == b"old film"
-        # What was copied does not take the room meanwhile.
-        assert [p.name for p in old.parent.iterdir()] == [old.name]
-        again = workers.hand_over(_job("trk-film"), str(folder)).result(_WAIT)
-        assert again.result is Result.IMPORTED and old.read_bytes() == new
-    finally:
-        workers.stop()
+    now = itertools.count()
+
+    def run(answers):
+        def playing(_conn):
+            says = next(answers)
+            on = frozenset({"f1"} if says else ())
+            return PlayingNow(on, frozenset(), says is not None, on)
+
+        importer = Importer(
+            connect,
+            clock=lambda: (
+                datetime.fromisoformat(_NOW) + next(now) * timedelta(minutes=6)
+            ).isoformat(),
+            read=lambda _p: 3000.0,
+            playing=playing,
+        )
+        workers = ImportWorkers(importer)
+        workers.start()
+        try:
+            return workers.hand_over(_job("trk-film"), str(folder)).result(_WAIT).result
+        finally:
+            workers.stop()
+
+    return run, copies, old
+
+
+def test_a_film_someone_began_to_watch_as_its_better_copy_was_copied_stays_till_they_stop(
+    copying, film
+):
+    run, _, old = copying
+    assert run(iter([False, True])) is Result.WATCHED
+    # What was copied does not take the room meanwhile, and nothing keeps it from being stopped.
+    assert old.read_bytes() == b"old film" and [p.name for p in old.parent.iterdir()] == [old.name]
+    assert run(itertools.repeat(False)) is Result.IMPORTED and old.read_bytes() == film[3]
+
+
+def test_a_copy_is_not_thrown_away_for_an_answer_of_plex_that_did_not_come(copying, film):
+    run, copies, old = copying
+    assert run(itertools.chain([False, None, None], itertools.repeat(False))) is Result.IMPORTED
+    assert old.read_bytes() == film[3] and len(copies) == 1
+
+
+def test_a_copy_is_not_made_again_for_ever_where_plex_fails_as_each_one_is_made(copying):
+    run, copies, _ = copying
+    for _ in range(20):
+        if run(itertools.chain([False], itertools.repeat(None))) is Result.IMPORTED:
+            break
+    # Each of them, asked for a minute, stands for more than an hour here.
+    assert 1 < len(copies) < 8
 
 
 def test_a_same_name_upgrade_stopped_during_its_copy_leaves_the_old_file_at_its_name(connect, film):

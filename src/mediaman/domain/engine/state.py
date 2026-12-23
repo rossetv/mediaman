@@ -707,6 +707,56 @@ def grab_units(conn: sqlite3.Connection, grab_id: int) -> list[tuple[str, int, i
 # === Imports ===
 
 
+#: Whether the import of a row of ``engine_grabs`` named g only waits, with a file still to go
+#: in and none put in place: until then it can be stopped.
+IMPORT_WAITS_SQL = (
+    "(g.state = 'importing' AND EXISTS (SELECT 1 FROM engine_import_steps s"
+    " WHERE s.grab_id = g.id AND s.step = 'planned') AND NOT EXISTS (SELECT 1"
+    " FROM engine_import_steps s WHERE s.grab_id = g.id AND s.step NOT IN ('planned', 'failed')))"
+)
+
+
+def import_waits(conn: sqlite3.Connection, grab_id: int) -> bool:
+    """IMPORT_WAITS_SQL of one grab."""
+    return (
+        _one(conn, f"SELECT 1 FROM engine_grabs g WHERE id = ? AND {IMPORT_WAITS_SQL}", grab_id)
+        is not None
+    )
+
+
+def cancel_waiting_import(conn: sqlite3.Connection, grab_id: int, now: str, *, error: str) -> bool:
+    """Cancel a grab whose import only waits, as cancel_grab does; an import that takes one of
+    its steps up meanwhile finds it failed, and stops. False, with nothing written, for another."""
+    with own_transaction(conn):
+        if not import_waits(conn, grab_id):
+            return False
+        conn.execute(
+            "UPDATE engine_import_steps SET step = ?, error = ?, updated_at = ?"
+            " WHERE grab_id = ? AND step = 'planned'",
+            (IMPORT_FAILED, error, now, grab_id),
+        )
+        conn.execute(
+            "UPDATE engine_grabs SET state = 'cancelled', state_since = ?, updated_at = ?,"
+            " last_error = ? WHERE id = ?",
+            (now, now, error, grab_id),
+        )
+        conn.execute("UPDATE engine_grab_items SET active = 0 WHERE grab_id = ?", (grab_id,))
+        _grab_event(conn, "cancelled", grab_id, now)
+        _await_its_files(conn, grab_id)
+    return True
+
+
+def doubted_since(conn: sqlite3.Connection, grab_id: int) -> str | None:
+    """Since when the grab's import waits for someone who may only be watching."""
+    row = _one(conn, "SELECT doubted_since FROM engine_grabs WHERE id = ?", grab_id)
+    return None if row is None else row["doubted_since"]
+
+
+def doubt_since(conn: sqlite3.Connection, grab_id: int, since: str | None) -> None:
+    with own_transaction(conn):
+        conn.execute("UPDATE engine_grabs SET doubted_since = ? WHERE id = ?", (since, grab_id))
+
+
 def begin_import_step(
     conn: sqlite3.Connection,
     grab_id: int,
@@ -725,6 +775,15 @@ def begin_import_step(
             (grab_id, source_path, temp_path, target_path, old_file_id, now),
         )
     return int(cur.lastrowid or 0)
+
+
+def wait_import_step(conn: sqlite3.Connection, step_id: int) -> None:
+    """Take a step whose file was not put in place back to planned, to wait there."""
+    with own_transaction(conn):
+        conn.execute(
+            "UPDATE engine_import_steps SET step = 'planned' WHERE id = ? AND step = 'transferring'",
+            (step_id,),
+        )
 
 
 def advance_import_step(

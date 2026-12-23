@@ -377,8 +377,8 @@ def _can(state: State, parts: Sequence[Part], *, outage: str, makes_room: bool) 
     searched = any(p.search and (state in _SEARCHED or p.stuck == "room") for p in parts)
     if searched and not any(p.looking for p in parts):
         can.append("look")
-    # What is being put in its place can no longer be stopped; what is still unpacked can.
-    if any(p.state != "almost_ready" or (p.download and p.download.finishing) for p in parts):
+    # What is being put in its place can no longer be stopped; what is still unpacked, or waits, can.
+    if any(p.state != "almost_ready" or (p.download and p.download.stoppable) for p in parts):
         can.append("stop")
     return can
 

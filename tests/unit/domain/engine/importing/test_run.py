@@ -1903,7 +1903,10 @@ def test_every_whole_episode_of_a_pack_is_imported_whatever_its_name(conn, lib, 
     [
         ({"vid1.mkv": (90, 22), "vid2.mkv": (80, 22)}, 45),
         ({"exs101-1.mkv": (90, 22), "exs101-2.mkv": (80, 22)}, 45),
-        ({"Example.Show.S01E01.1of2.mkv": (90, 22)}, None),
+        (
+            {"Example.Show.S01E01.1of2.mkv": (90, 22), "Example.Show.S01E01.2of2.mkv": (40, 22)},
+            None,
+        ),
         (
             {
                 "Example.Show.S01E01.Part.1.mkv": (90, 22),
@@ -1927,6 +1930,29 @@ def test_half_an_episode_is_never_filed_as_the_episode_and_its_folder_stays(
     assert _current(conn, eps[0]) is None and not result.folder_removable
     grab = state.get_grab(conn, gid)
     assert is_not_placed(grab["state"], grab["last_error"]) and "): " in grab["last_error"]
+
+
+@pytest.mark.parametrize("name", ["Part.1", "Pt1", "1of2"])
+@pytest.mark.parametrize("known", ["a file", "a runtime"])
+def test_a_lone_half_is_told_by_how_long_the_shows_other_episodes_run(conn, lib, show, name, known):
+    root, job = lib
+    _, eps = show
+    conn.execute("UPDATE engine_episodes SET title = 'Pilot'")
+    conn.commit()
+    if known == "a file":
+        _old_file(conn, root, [eps[1]], "Season 1/other.mkv")
+    else:
+        conn.execute("UPDATE engine_episodes SET runtime_minutes = 45 WHERE id = ?", (eps[1],))
+        conn.commit()
+    half = f"Example.Show.S01E01.{name}.mkv"
+    _video(job / half)
+    gid = _grab(conn, [eps[0]])
+    result = _importer(conn, read=_reads({half: 22 * 60.0, "other.mkv": 2640.0})).import_job(
+        _job(), str(job)
+    )
+    assert _current(conn, eps[0]) is None and not result.folder_removable
+    grab = state.get_grab(conn, gid)
+    assert is_not_placed(grab["state"], grab["last_error"])
 
 
 @pytest.fixture

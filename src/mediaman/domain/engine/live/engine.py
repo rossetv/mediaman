@@ -55,7 +55,13 @@ from mediaman.domain.engine.metadata.refresh import RefreshSources, refresh_titl
 from mediaman.domain.engine.reasons import plain_reason
 from mediaman.domain.engine.search import wishes
 from mediaman.domain.engine.search.context import unit_for
-from mediaman.domain.engine.state import GRAB_STATES, LET_GO_SQL, TRIED_ANOTHER, own_transaction
+from mediaman.domain.engine.state import (
+    GRAB_STATES,
+    IMPORT_WAITS_SQL,
+    LET_GO_SQL,
+    TRIED_ANOTHER,
+    own_transaction,
+)
 from mediaman.shared.time import now_utc, parse_iso_utc
 
 if TYPE_CHECKING:
@@ -633,6 +639,9 @@ class LiveEngine:
                 ref = EpisodeRef(r["season_number"], r["episode_number"])
                 episodes[r["grab_id"]].append((ref, r["title"] or ""))
         titles = _titles(conn, {(g["kind"], g["title_id"]) for g in grabs})
+        waits = {
+            r[0] for r in conn.execute(f"SELECT g.id FROM engine_grabs g WHERE {IMPORT_WAITS_SQL}")
+        }
         items = []
         for g in grabs:
             found = titles.get((g["kind"], g["title_id"]))
@@ -650,6 +659,7 @@ class LiveEngine:
                     title=name,
                     status=status,
                     finishing=status is QueueStatus.IMPORTING and bool(job and job.finishing),
+                    waits=g["id"] in waits,
                     episodes=tuple(e for e, _ in held),
                     episode_titles=tuple(t for _, t in held),
                     release_name=g["release_title"],

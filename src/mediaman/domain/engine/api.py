@@ -321,11 +321,13 @@ class QueueItem:
     gave_up: bool = False
     #: Shown as importing, but it is the download client that still repairs or unpacks it.
     finishing: bool = False
+    #: Shown as importing, but it waits, as for someone to stop watching what it replaces.
+    waits: bool = False
 
     @property
     def stoppable(self) -> bool:
         """Whether it can still be stopped: only once it is being imported it cannot."""
-        return self.status is not QueueStatus.IMPORTING or self.finishing
+        return self.status is not QueueStatus.IMPORTING or self.finishing or self.waits
 
     @property
     def progress(self) -> int:

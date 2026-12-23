@@ -12,6 +12,7 @@ import pytest
 from mediaman.domain.engine import state
 from mediaman.domain.engine.clients.base import DownloadJob, JobStatus
 from mediaman.domain.engine.importing.run import Importer, Result
+from mediaman.domain.engine.importing.transfer import Failed, Failure, transfer
 from mediaman.domain.engine.library import store, wanted
 from mediaman.domain.eviction.playing import playing_now
 from mediaman.domain.library.activity.sources import PlexSession
@@ -31,8 +32,10 @@ class _Home:
 
     def __init__(self, conn, tmp_path):
         self.conn, self.now, self.reads = conn, START, 0
+        #: Plex's keys of the episodes that play, and whole sessions.
         self.watched: list[str] = []
-        self.plex_answers = True
+        self.sessions: list[PlexSession] = []
+        self.plex_answers, self.asked = True, 0
         root = tmp_path / "tv"
         self.job = root / ".mediaman-incoming" / "mm-tv" / PACK
         self.job.mkdir(parents=True)
@@ -71,12 +74,13 @@ class _Home:
         self.now += timedelta(**kw)
 
     def _sessions(self):
+        self.asked += 1
         if not self.plex_answers:
             raise OSError("no answer")
         return [
             PlexSession("mia", "A TV", "tv", "", False, True, 0.0, key, "s1", "show")
             for key in self.watched
-        ]
+        ] + self.sessions
 
     def _read(self, _path):
         self.reads += 1
@@ -116,6 +120,7 @@ def test_a_better_copy_waits_while_its_episode_is_watched_and_goes_in_once_they_
     assert importer.import_job(JOB, str(home.job)).result is Result.WATCHED
     assert home.reads == read
 
+    home.later(minutes=1)
     home.watched = []
     assert importer.import_job(JOB, str(home.job)).result is Result.IMPORTED
     assert home.new(1) and not home.old(1).exists()
@@ -135,6 +140,7 @@ def test_after_a_restart_it_waits_on_and_first_for_what_the_restart_cut_off_to_c
     home.watched = ["e1"]
     home.later(minutes=10)
     assert after.import_job(JOB, str(home.job)).result is Result.WATCHED
+    home.later(minutes=1)
     home.watched = []
     assert after.import_job(JOB, str(home.job)).result is Result.IMPORTED
     assert home.new(1) and not home.old(1).exists()
@@ -168,17 +174,130 @@ def test_an_eviction_stops_an_import_that_waits_for_someone_to_stop(home):
     assert home.state() == "cancelled" and not home.new(1)
 
 
-def test_an_old_file_someone_began_to_watch_as_it_was_replaced_is_deleted_after_they_stop(home):
-    begins = iter([["e1"], ["e1"]])
-    # Between the check and the delete.
-    importer = home.importer(request_scan=lambda _: setattr(home, "watched", next(begins, [])))
-    home.later(hours=1)
-    assert importer.import_job(JOB, str(home.job)).old_files_waiting
-    assert home.new(1) and home.old(1).exists()
+def test_an_old_file_someone_began_to_watch_as_it_was_replaced_is_asked_about_until_they_stop(
+    home,
+):
+    def begins(_folder):
+        home.later(minutes=1)
+        home.watched = ["e1"]
 
+    # Between the check and the delete.
+    importer = home.importer(request_scan=begins)
+    home.later(hours=1)
+    # Asked again like one that waits to go in: so its space is still counted on.
+    assert importer.import_job(JOB, str(home.job)).result is Result.WATCHED
+    assert home.new(1) and home.old(1).exists() and home.state() == "importing"
+
+    home.later(minutes=1)
     home.watched = []
-    assert importer.import_job(JOB, "").result is Result.IMPORTED
+    importer._request_scan = None
+    assert importer.import_job(JOB, str(home.job)).result is Result.IMPORTED
     assert not home.old(1).exists()
+
+
+def _session(**kw):
+    kw = {"media": "episode", "name": "Example Show", "season": 1, "number": 1, **kw}
+    return PlexSession("mia", "A TV", "tv", "", False, True, 0.0, "unlisted", **kw)
+
+
+@pytest.mark.parametrize(
+    ("plays", "waits"),
+    [
+        ({}, True),
+        ({"path": "/elsewhere/tv/old 1.mkv", "name": "Beispiel"}, True),
+        ({"path": "/elsewhere/tv/another.mkv"}, False),
+        ({"name": "Another Show"}, False),
+        ({"season": 2}, False),
+        ({"media": "movie"}, False),
+        ({"media": "track", "name": ""}, False),
+    ],
+    ids=[
+        "the episode by its place",
+        "its file",
+        "another file",
+        "another show",
+        "another season",
+        "a film",
+        "a song",
+    ],
+)
+def test_what_plays_before_the_library_lists_it_holds_only_what_it_may_be(home, plays, waits):
+    importer = home.importer()
+    home.later(hours=1)
+    home.sessions = [_session(**plays)]
+
+    importer.import_job(JOB, str(home.job))
+
+    assert home.old(1).exists() is waits
+    assert not home.old(2).exists()
+
+
+def test_one_left_paused_for_hours_no_longer_counts_as_watching(home, caplog):
+    importer = home.importer()
+    home.later(hours=1)
+    home.sessions = [dataclasses.replace(_session(), rating_key="e1", paused=True)]
+    assert importer.import_job(JOB, str(home.job)).result is Result.WATCHED
+    home.later(hours=5)
+    # Played again: the hours count from when it is paused next.
+    home.watched = ["e1"]
+    assert importer.import_job(JOB, str(home.job)).result is Result.WATCHED
+    home.watched = []
+    for hours, result in ((1, Result.WATCHED), (5, Result.WATCHED), (2, Result.IMPORTED)):
+        home.later(hours=hours)
+        assert importer.import_job(JOB, str(home.job)).result is result
+    said = [r.getMessage() for r in caplog.records if "is replaced though" in r.getMessage()]
+    assert len(said) == 1
+
+
+def test_the_hours_plex_may_be_silent_go_on_through_a_restart_and_start_anew_with_each_wait(home):
+    importer = home.importer()
+    home.later(hours=1)
+    home.plex_answers = False
+    importer.import_job(JOB, str(home.job))
+    home.later(hours=5)
+    importer = home.importer()
+    assert importer.resume(home.grab).result is Result.WATCHED
+    home.later(hours=2)
+    assert importer.import_job(JOB, str(home.job)).result is Result.IMPORTED
+
+    # Days later, one answer that does not come is a wait of its own.
+    home.later(days=3)
+    again = state.begin_grab(
+        home.conn, tracking_id="trk-2", kind="tv", title_id=home.series, release_title=PACK,
+        origin="press", now=NOW, episode_ids=home.eps[:1],
+    )  # fmt: skip
+    state.set_grab_state(home.conn, again, "completed", NOW)
+    (home.job / "Example.Show.S01E01.1080p.WEB-DL.x264-GRP.mkv").write_bytes(b"newer")
+    job = dataclasses.replace(JOB, tracking_id="trk-2")
+    assert importer.import_job(job, str(home.job)).result is Result.WATCHED
+
+
+def test_an_episode_that_failed_is_tried_again_while_another_of_its_pack_is_watched(home):
+    full = [True]
+
+    def move(src, dest, **kw):
+        return Failed(Failure.NO_ROOM, "full") if full[0] else transfer(src, dest, **kw)
+
+    importer = home.importer(move=move)
+    home.later(hours=1)
+    home.watched = ["e1"]
+    for _ in range(3):
+        assert importer.import_job(JOB, str(home.job)).result is Result.WATCHED
+    steps = "SELECT COUNT(*) FROM engine_import_steps"
+    assert not home.new(2) and home.conn.execute(steps).fetchone()[0] == 2
+
+    full[0] = False
+    assert importer.import_job(JOB, str(home.job)).result is Result.WATCHED
+    assert home.new(2) and not home.new(1)
+
+
+@pytest.mark.parametrize("answers", [True, False])
+def test_plex_is_asked_once_for_all_the_files_of_a_download(home, answers):
+    importer = home.importer()
+    home.later(hours=1)
+    home.watched, home.plex_answers = ["e1", "e2"], answers
+    assert importer.import_job(JOB, str(home.job)).result is Result.WATCHED
+    assert home.asked == 1
 
 
 def test_a_file_a_crash_caught_half_replaced_does_not_wait_with_nothing_at_its_name(home):

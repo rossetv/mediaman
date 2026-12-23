@@ -32,6 +32,8 @@ START = datetime(2026, 1, 1, 12, 0, tzinfo=UTC).timestamp()
 MINUTES = {"film": 100, "S1E1": 90, "S1E2": 44, "S2E1": 22, "S1E5": 44}
 #: What a name may say, none of which is true or false of the file: that is drawn apart.
 MARKS = [".Part.1", ".Part.II", ".1of2", ".cd1", ".DUAL.PT5.1", ".The.Interview", ""]
+#: Those that may be part of an episode's title.
+TITLED = (".Part.", ".pt.", ".1of2", ".2of2")
 POSTINGS = ["", ".PROPER", ".REPACK", ".RERIP", ".REAL.PROPER"]
 GROUPS = ["-GRP", "-OTHER", "-SCENE", "-XYZ"]
 #: Where each group cuts a film or episode in two: no two groups at the same place, as a half of
@@ -638,11 +640,13 @@ class _World:
         library = [t for p, t in after.values() if not _downloaded(p)]
         had, now = self.in_library(before), self.in_library(after)
         # A half comes only where there is no whole, and only a runtime or a library file that is
-        # itself a half's lets it.
+        # itself a half's lets it, or the name of an episode's: "Part 1" may be its title.
+        titled = {t["holds"] for t in library if any(mark in t["name"] for mark in TITLED)}
         new = {
             s
             for s in now[False] - had[False]
-            if s in had[True] or s[1].split(" ")[0] not in self.low
+            if s in had[True]
+            or (s[1].split(" ")[0] not in self.low and (s[0] or s[1] not in titled))
         }
         if wrong := [t for t in library if t["holds"] == "something else"] or new:
             raise _Lost(f"{wrong} in the library after {self.log}")

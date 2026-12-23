@@ -99,8 +99,7 @@ def test_an_episode_on_a_tv_holds_its_season_and_show(library):
 
 def test_a_plex_session_on_any_client_holds_what_it_plays(library):
     got = _now(library, lambda: [_session(rating_key="11", season_key="s1", show_key="show")])
-    keys = frozenset({"11", "s1"})
-    assert got == PlayingNow(frozenset({"s1"}), frozenset({"show"}), True, keys)
+    assert got == PlayingNow(frozenset({"s1"}), frozenset({"show"}), True)
 
 
 def test_an_episode_plex_has_not_been_scanned_into_a_season_still_holds_its_show(library):
@@ -128,9 +127,19 @@ def test_plex_failing_to_answer_is_unreadable_but_what_mediaman_plays_is_kept(li
 def test_plex_sessions_carry_the_keys_of_what_plays():
     xml = (
         '<MediaContainer><Video type="episode" title="e" ratingKey="11" parentRatingKey="s1"'
-        ' grandparentRatingKey="show" grandparentTitle="Brass Sparrow"><User title="theo"/></Video>'
-        '<Video type="movie" title="m" ratingKey="film"/></MediaContainer>'
+        ' grandparentRatingKey="show" grandparentTitle="Brass Sparrow" parentIndex="2" index="5">'
+        '<Media><Part file="/tv/other.mkv"/></Media>'
+        '<Media selected="1"><Part file="/tv/e.mkv"/></Media>'
+        '<User title="theo"/><Player state="paused"/></Video>'
+        '<Video type="movie" title="m" year="2020" ratingKey="film"><Player state="playing"/>'
+        "</Video></MediaContainer>"
     )
     episode, movie = PlexActivity("http://plex.test", "tok", http=_PlexHttp(xml)).sessions()
     assert (episode.rating_key, episode.season_key, episode.show_key) == ("11", "s1", "show")
     assert (movie.rating_key, movie.season_key, movie.show_key) == ("film", "", "")
+    # And what tells one the library does not list yet from another title.
+    assert (episode.media, episode.name, episode.season, episode.number) == (
+        "episode", "Brass Sparrow", 2, 5,
+    )  # fmt: skip
+    assert (episode.path, episode.paused) == ("/tv/e.mkv", True)
+    assert (movie.media, movie.name, movie.year, movie.paused) == ("movie", "m", 2020, False)

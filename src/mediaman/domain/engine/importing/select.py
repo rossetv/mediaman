@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from functools import cache, cached_property
 from pathlib import Path
+from statistics import median
 
 from mediaman.domain.engine.clients.base import DownloadJob
 from mediaman.domain.engine.decide.dated import (
@@ -553,6 +554,8 @@ class Elsewhere:
     library: Callable[[tuple[int, ...]], float | None] = lambda _ids: None
     #: In the library and in other downloads, for a file and the episodes it is taken to hold.
     lengths: Callable[[VideoFile, tuple[int, ...]], Iterable[float]] = lambda _file, _ids: ()
+    #: Of another episode of the show; None for a film, or where nothing tells.
+    usual: Callable[[], float | None] = lambda: None
 
 
 NOWHERE = Elsewhere()
@@ -949,7 +952,8 @@ class Videos:
                 and not self._parsed(other).revision < self._parsed(file).revision
             )
 
-        return not self._numbers_a_part(file) and not any(map(against, self.files))
+        parted = self._numbers_a_part(file) and not self._part_of_its_title(file)
+        return not parted and not any(map(against, self.files))
 
     def lone_short(self, file: VideoFile) -> bool:
         """Whether *file* is left for its length alone, so that another of its length would show
@@ -1105,7 +1109,7 @@ class Videos:
         found = [f for f in found if (self.length(f) or 0) >= WHOLE * longest]
         largest = max(f.size for f in found)
         best = max((f for f in found if f.size >= WHOLE * largest), key=self._worth)
-        if self._numbers_a_part(best) and not self._part_of_its_title(best, group):
+        if self._numbers_a_part(best) and not self._part_of_its_title(best):
             return None, Left(best, Reason.PART, "its name says it is only a part")
 
         def rivals(other: VideoFile) -> bool:
@@ -1123,15 +1127,35 @@ class Videos:
             return None, Left(best, Reason.AMBIGUOUS, "more than one video in it may be the one")
         return best, nothing
 
-    def _part_of_its_title(self, file: VideoFile, group: Sequence[VideoFile]) -> bool:
-        """Whether the "Part 1" in the name of *file* may be what its episode is called, for all
-        that the title known here lacks it: the name gives the episode, and no other video of
-        *group* numbers a part of it."""
-        return (
-            isinstance(self.claim(file), tuple)
-            and all(kind == "part" for kind, _ in _markers(file.path.stem.lower()))
-            and not any(part_numbers(f) for f in group if copy_name(f) != copy_name(file))
-        )
+    def _part_of_its_title(self, file: VideoFile) -> bool:
+        """Whether the "Part 1" or "1of2" in the name of *file* may be what its episode is called,
+        for all that the title known here lacks it: the name gives the episode, and nothing says
+        that it is half of one, as another part of it beside it, or how long it is known to run,
+        else the show's other episodes do."""
+        ids, length = self.episodes(file), self.length(file)
+        if not isinstance(self.claim(file), tuple) or any(
+            kind == "disc" for kind, _ in _markers(file.path.stem.lower())
+        ):
+            return False
+        if any(
+            part_numbers(f)
+            for f in self.files
+            if self.episodes(f) == ids and copy_name(f) != copy_name(file)
+        ):
+            return False
+        had = self._elsewhere.library(ids)
+        if had is not None and (length or 0) < (SURE * had or 1):
+            return False  # nor does it take the place of a longer file, or of one not measured
+        if not length:
+            return True
+        if not (whole := self._expected(file)):
+            beside = [
+                runs / len(held)
+                for f in self.files
+                if (held := self.episodes(f)) and held != ids and (runs := self.length(f))
+            ]
+            whole = (median(beside) if beside else self._elsewhere.usual() or 0) * len(ids)
+        return length >= WHOLE * whole
 
     def _numbers_a_part(self, file: VideoFile) -> bool:
         """Whether the name of *file* numbers a part that no title of what it holds does."""

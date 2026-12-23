@@ -162,17 +162,21 @@ def _stop_grabs(
     """Cancel these grabs and remove their jobs from the client (when there is one), which
     *later* is handed to do when given, so the caller does not wait for it. A grab
     still being sent is cancelled too: the grabber then never sends it, and takes back out a
-    send that landed. One being imported cannot be cancelled from here, nor one an import took
-    meanwhile: its id is returned, with nothing of it touched."""
+    send that landed. One being imported cannot be cancelled from here once a file of it goes in,
+    nor one an import took meanwhile: its id is returned, with nothing of it touched."""
     left: list[int] = []
     removable: list[str] = []
     for grab_id in grab_ids:
         row = state.get_grab(conn, grab_id)
         if row is None:
             continue
-        if "cancelled" not in state.GRAB_TRANSITIONS[row["state"]]:
-            if row["state"] == "importing":
+        if row["state"] == "importing":
+            if state.cancel_waiting_import(conn, grab_id, now, error=reason):
+                removable.append(row["tracking_id"])
+            else:
                 left.append(grab_id)
+            continue
+        if "cancelled" not in state.GRAB_TRANSITIONS[row["state"]]:
             continue
         try:
             # The row first: once cancelled, no import can start on the job removed below.
@@ -231,7 +235,7 @@ def _download(conn: sqlite3.Connection, ref: str, *, kept: bool = False) -> sqli
         or is_not_placed(row["state"], row["last_error"]) is not kept
     ):
         raise UnknownDownload(f"no download {ref}")
-    if row["state"] == "importing":
+    if row["state"] == "importing" and not state.import_waits(conn, row["id"]):
         raise AlreadyImporting(f"{ref} is being imported")
     return row
 

@@ -907,6 +907,24 @@ def test_a_download_being_checked_and_unpacked_shows_as_importing(conn, finishin
     assert (item.status, item.asked, item.stoppable) == (status, True, True)
 
 
+@pytest.mark.parametrize("step", ["planned", "transferring"])
+def test_an_import_can_be_stopped_only_while_it_waits(conn, step):
+    movie = _film(conn)
+    grab = state.begin_grab(
+        conn, tracking_id="ref-1", kind="movie", title_id=movie, release_title="x",
+        origin="press", now=_at(3), movie_id=movie,
+    )  # fmt: skip
+    for to in ("downloading", "completed", "importing"):
+        state.set_grab_state(conn, grab, to, _at(2))
+    begun = state.begin_import_step(conn, grab, "/in/a.mkv", _at(2), target_path="/lib/a.mkv")
+    if step != "planned":
+        state.advance_import_step(conn, begun, step, _at(2))
+
+    (item,) = _on_engine(conn).queue()
+
+    assert (item.status, item.stoppable) == (QueueStatus.IMPORTING, step == "planned")
+
+
 @pytest.mark.parametrize(
     ("reason", "percent"), [("The download is password protected", 100), (MISSING, 0)]
 )

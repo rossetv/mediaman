@@ -20,6 +20,7 @@ import os
 import stat
 import sys
 import tempfile
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
@@ -37,6 +38,11 @@ _FLUSH = 64 << 20
 _SAMPLE = 4 << 20
 # What a mount with no sync, or a file we may not open, answers.
 _CANNOT_SYNC = (errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EACCES, errno.EPERM)
+
+#: How often, and how many times, it is asked again whether an old file is watched while that
+#: cannot be told: a copy just made is not thrown away for one answer that did not come.
+ASK_EVERY = 10.0
+ASKS = 6
 
 Progress = Callable[[int, int], None]
 Note = Callable[[str, int], object]
@@ -88,7 +94,7 @@ def transfer(
     copy: bool = True,
     aside: str | None = None,
     note: Note | None = None,
-    in_use: Callable[[str], bool] | None = None,
+    in_use: Callable[[str], bool | None] | None = None,
 ) -> Outcome:
     """Move *src* to *dest*, or with *keep_source* hard-link it there, falling back to a
     checked copy when the two are on different disks, or to NEEDS_COPY without *copy*.
@@ -97,7 +103,7 @@ def transfer(
     old file the new one replaces: it is moved to *aside* only just before the new file
     takes its name, and back if the new file does not. *note* is told the part of a failed copy
     and its size just before it is removed. *in_use* is asked, once a copy is made, whether the old
-    file at *dest* is watched; one that is stays, and the copy goes."""
+    file at *dest* is watched, None when it cannot tell now; one that is stays, and the copy goes."""
     try:
         source = os.lstat(src)
         if not stat.S_ISREG(source.st_mode):
@@ -226,7 +232,7 @@ def _copy(
     progress: Progress | None,
     aside: str | None,
     note: Note | None,
-    in_use: Callable[[str], bool] | None,
+    in_use: Callable[[str], bool | None] | None,
 ) -> Outcome:
     folder = os.path.dirname(dest)
     room = os.statvfs(folder)
@@ -256,8 +262,15 @@ def _copy(
                 return Failed(Failure.VERIFY_FAILED, "the source changed during the copy")
             if not same_content(src, temp):
                 return Failed(Failure.VERIFY_FAILED, "the copy does not match the source")
-            if in_use is not None and os.path.lexists(dest) and in_use(dest):
-                return Failed(Failure.IN_USE, dest)
+            if in_use is not None and os.path.lexists(dest):
+                for _ in range(ASKS):
+                    if (used := in_use(dest)) is not None:
+                        break
+                    if progress is not None:
+                        progress(source.st_size, source.st_size)  # a stop ends the wait
+                    time.sleep(ASK_EVERY)
+                if used is not False:
+                    return Failed(Failure.IN_USE, dest)
             try:
                 moved = _move_aside(dest, aside)
             except FileExistsError:

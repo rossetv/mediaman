@@ -932,6 +932,24 @@ def test_an_import_that_waits_for_someone_to_stop_watching_is_asked_again_every_
     assert client.removed == [] and lib[1].exists() and not caplog.records
 
 
+def test_an_import_with_its_file_in_place_goes_on_though_the_client_forgets_the_job(
+    conn, client, imports, make
+):
+    w = _handed_over(conn, client, imports, make)
+    gid = conn.execute("SELECT id FROM engine_grabs").fetchone()[0]
+    state.set_grab_state(conn, gid, "importing", NOW)
+    step = state.begin_import_step(conn, gid, "/in/a.mkv", NOW, target_path="/lib/a.mkv")
+    for to in ("transferring", "verified", "recorded"):
+        state.advance_import_step(conn, step, to, NOW)
+    imports.futures[0].set_result(ImportResult(Result.WATCHED, gid))
+    client.finished, client.inter = [], ""
+    for _ in range(4):
+        w.clock[0] += watcher.WATCHED_SECONDS
+        w.poll()
+    assert _state(conn, gid) == "importing" and imports.calls[-1][1] == ""
+    assert len(imports.calls) == 2
+
+
 def test_the_history_is_read_when_a_job_leaves_the_queue_and_otherwise_only_now_and_then(
     conn, client, imports, make
 ):

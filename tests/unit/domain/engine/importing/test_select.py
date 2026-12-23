@@ -467,6 +467,18 @@ def test_what_names_a_wanted_episode_is_no_extra_beside_a_larger_other_one():
     assert _summary(selection)[2] == {"Show.S01E01-sample.mkv": Reason.SAMPLE}
 
 
+def test_an_episode_said_to_be_a_part_is_whole_where_it_runs_most_of_its_runtime():
+    grab = _tv("Show.S01E01-GRP", _eps((1, 1), minutes=45))
+    assert _taken({"Show.S01E01.Part.1.mkv": (900, 35)}, grab)[0]
+    halves = {"Show.S01E01.Part.1.mkv": (900, 35), "Show.S01E01.Part.2.mkv": (300, 12)}
+    assert not _taken(halves, grab)[0]
+    # Nor does it take the place of a file that runs longer.
+    there = select.Elsewhere(library=lambda _ids: 44 * 60.0)
+    [half] = files = [_file("Show.S01E01.Part.1.mkv")]
+    read = {half.path.name: 35 * 60.0}
+    assert not select_files(files, grab, read=_reader(read), elsewhere=there).chosen
+
+
 # --- by name, where no length can tell ---
 
 
@@ -511,8 +523,11 @@ def test_an_episodes_title_may_number_a_part(title):
         ({"Show.S01E01.Part.1.mkv": (900, 44)}, True),
         ({"Show.S01E01.Part.1.mkv": (900, 44), "Show.S01E01.Part.2.mkv": (300, 40)}, False),
         ({"Show.Part.1.mkv": (900, 44)}, False),
+        ({"Show.S01E01.Pt1.mkv": (900, 44)}, True),
+        ({"Show.S01E01.1of2.mkv": (900, 44)}, True),
+        ({"Show.S01E01.CD1.mkv": (900, 44)}, False),
     ],
-    ids=["alone", "beside its other half", "with no episode named"],
+    ids=["alone", "beside its other half", "with no episode named", "pt", "of", "a disc"],
 )
 def test_a_part_number_alone_does_not_refuse_the_episode_a_name_gives(files, whole):
     assert _taken(files, _tv("Show.S01E01-GRP", _eps((1, 1))))[0] == (
