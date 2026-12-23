@@ -142,7 +142,7 @@ class FakeXem:
 
 
 class FakeAnime:
-    def __init__(self, tmdb=None, tvdb=None):
+    def __init__(self, tmdb=None):
         self._lookup = AnimeLookup(tmdb or {})
 
     def lookup(self):
@@ -413,15 +413,6 @@ def test_the_anime_list_that_marks_an_anime_series_absolute_numbers_its_episodes
     other = _series(conn, tmdb_id=2, series_type="anime")
     refresh_title(conn, "series", other, NOW, _sources(conn, anime=FakeAnime()))
     assert [r["absolute_number"] for r in store.list_episodes(conn, other)] == [None] * 3
-
-
-def test_the_anime_list_numbers_by_a_shared_tvdb_series_are_not_used_for_the_sequel(conn):
-    # The sequel's episodes are 13 to 24 in the TVDB series it shares with its first part, so
-    # the entry's offset matters and the sequel's own season 1 numbers would be wrong.
-    series = _series(conn, series_type="anime", tvdb_id=9)
-    anime = FakeAnime(tvdb={9: (AnimeEntry(1, None, 12, absolute=True),)})
-    refresh_title(conn, "series", series, NOW, _sources(conn, anime=anime))
-    assert [r["absolute_number"] for r in store.list_episodes(conn, series)] == [None] * 3
 
 
 def test_a_frozen_series_reads_tvdb_ids_only_for_episodes_no_stored_row_holds(conn):
