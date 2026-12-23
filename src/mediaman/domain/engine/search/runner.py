@@ -82,7 +82,14 @@ from mediaman.domain.engine.decide.rank import (
     name_key,
     rank,
 )
-from mediaman.domain.engine.decide.specs import chosen, doubt_of, evaluate, in_doubt, unsure
+from mediaman.domain.engine.decide.specs import (
+    chosen,
+    doubt_of,
+    evaluate,
+    in_doubt,
+    says_not,
+    unsure,
+)
 from mediaman.domain.engine.decide.types import (
     Candidate,
     Episode,
@@ -1321,7 +1328,9 @@ class SearchRunner:
         yet: of *episodes*, or the film. Better copies of files there are not looked for further.
 
         A search a person waits for keeps to about its own time. With *parts* it stops as soon
-        as there is anything to take, and the second value says whether there was more to ask.
+        as there is anything to take, and the second value says whether there was more to ask. A
+        release that may be another title's of the name is taken for want of a surer one: it is no
+        reason to stop asking by the name.
         For any of *roomy*, found before and with room only now, every way is asked at once. Of the
         one release whose posts are *wanted* no other is taken for enough."""
         slots = {e.id for e in episodes} if ctx.unit.kind == "tv" else {ctx.unit.title_id}
@@ -1348,29 +1357,37 @@ class SearchRunner:
             most=MORE_FOR_ROOM if roomy else MAX_MORE,
         )  # fmt: skip
         fresh = found.hits
-        while plan.calls([e for e in episodes if e.id in needed]):
+        doubtful = set[int]()
+
+        def more() -> list[SearchCall]:
+            return plan.calls(
+                [e for e in episodes if e.id in needed - doubtful],
+                [e for e in episodes if e.id in needed & doubtful],
+            )
+
+        while more():
             if wanted and any(_hit_key(h) in wanted for h in fresh):
                 return found, False
-            takes = (
-                set()
-                if wanted
-                else {
-                    slot
-                    # A full disk is no reason to look for yet another copy.
-                    for v in self._judge(conn, fresh, ctx, aired, any_size=True)
-                    if _key(v.candidate) not in there
+            takes = set[int]()
+            # A full disk is no reason to look for yet another copy.
+            for v in [] if wanted else self._judge(conn, fresh, ctx, aired, any_size=True):
+                if (
+                    _key(v.candidate) not in there
                     and self._may_take(conn, v, ctx, aired, replacing)
                     and (parts or not self._deleted(conn, v.candidate, ctx))
-                    for slot in _slots(v.candidate, ctx)
-                }
-            )
+                ):
+                    film = v.candidate.parsed.movie
+                    # The year is all that a name can say of which film it is.
+                    unsaid = says_not(v.candidate, ctx) and not (film and film.year)
+                    found_for = doubtful if unsaid else takes
+                    found_for.update(_slots(v.candidate, ctx))
             needed -= takes
-            calls = plan.calls([e for e in episodes if e.id in needed]) if needed else []
-            if not calls or (parts and takes):
+            calls = more() if needed else []
+            if not calls or (parts and takes and not needed & doubtful):
                 return found, bool(calls)
             time_left = ends - time.monotonic() if asked else self._deadline_s
             if time_left < 1:  # too short for an answer, and the query would still count
-                return found, bool(wanted)
+                return found, bool(wanted) or parts
             result = self._send(calls, pressed=asked, deadline_s=time_left)
             plan.heard(calls, result)
             fresh = result.hits

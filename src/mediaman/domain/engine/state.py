@@ -37,6 +37,10 @@ _TRIED_ANOTHER_CLEARED = "tried another release, cleared"
 OTHER_SHOW = "the download is of another show: "
 #: The same where it may be.
 MAYBE_OTHER_SHOW = "the download may be of another show: "
+#: What follows it where the file names a title, with that title.
+NAMES = "its name says "
+#: Why a download was stopped whose release group's others were another show's.
+ANOTHERS_GROUP = "other downloads by its release group were of another show"
 #: The most downloads of a film, or of an episode, kept for a person to say whether they are another
 #: title's: each takes the room of a film.
 MOST_IN_DOUBT = 3
@@ -291,14 +295,15 @@ def asked_items(
     from mediaman.domain.engine.importing.run import KEPT_SQL
 
     row = conn.execute(
-        "SELECT g.id, g.asked OR g.state = 'cancelled' FROM engine_grabs g"
+        "SELECT g.id, g.asked OR g.last_error = ? AND g.state = 'cancelled' FROM engine_grabs g"
         " JOIN engine_grab_items i ON i.grab_id = g.id"
         " LEFT JOIN engine_episodes e ON e.id = i.episode_id"
         " WHERE g.kind = ? AND g.title_id = ?"
-        f" AND (g.state = 'failed' OR {KEPT_SQL} OR (g.state = 'cancelled' AND g.last_error = ?))"
+        f" AND (g.state = 'failed' OR {KEPT_SQL}"
+        "  OR (g.state = 'cancelled' AND g.last_error IN (?, ?)))"
         " AND (? IS NULL OR e.season_number = ?)"
         " ORDER BY g.state_since DESC, g.id DESC LIMIT 1",
-        (kind, title_id, TRIED_ANOTHER, season, season),
+        (TRIED_ANOTHER, kind, title_id, TRIED_ANOTHER, ANOTHERS_GROUP, season, season),
     ).fetchone()
     return asked_of(conn, row[0]) if row is not None and row[1] else frozenset()
 
