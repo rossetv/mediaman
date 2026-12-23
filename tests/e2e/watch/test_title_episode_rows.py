@@ -319,7 +319,7 @@ def test_closing_from_a_deeper_view_takes_back_every_entry(
         page.locator('#title-sheet [data-k="lang"]').click()
         page.locator(".lp-other").click()
         page.wait_for_selector(".lp-back")
-        page.locator(".lp-x").click()
+        page.locator(".lp-x").last.click()  # the view going out still has its own
         page.wait_for_selector(".lp-x", state="detached")
     else:
         page.locator('#title-sheet [data-k="file"]').click()
