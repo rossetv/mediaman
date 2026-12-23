@@ -262,3 +262,22 @@ def test_nzbget_that_was_well_is_ticked_at_once_and_a_new_fault_is_said_where_it
     )
     assert (then["line"], then["mark"]) == ("NZBGet isn’t answering", "bad")
     assert (then["on"], then["left"]) == (first["on"], [])
+
+
+def test_a_part_mediaman_could_not_be_asked_about_says_so_and_is_asked_again():
+    seen = _out()["notAsked"]
+
+    assert seen["rows"] == [
+        ["Couldn’t check Plex just now", "wait"],
+        ["Couldn’t check TMDB just now", "wait"],
+    ]
+    assert seen["answer"] == "Couldn’t check Plex just now"
+    assert seen["heard"] == 0
+    assert seen["again"] > seen["asks"]
+
+
+def test_a_request_that_gets_no_answer_keeps_what_was_last_known():
+    seen = _out()["notAsked"]
+
+    assert [mark for _, mark in seen["kept"]] == ["ok", "ok"]
+    assert seen["pressed"] == seen["kept"]

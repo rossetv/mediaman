@@ -12,8 +12,9 @@ function field(id) { return ['input', { id }]; }
 
 // *saved* is what the server holds; a field whose value differs from it is an edit.
 // *answer* is how a typed test's request ends: 'ok', 'fail', 'cancel' (the password dialog shut) or
-// 'held' (it waits until `fail` is called).
-async function load({ saved, shown, answer = 'ok' }) {
+// 'held' (it waits until `fail` is called) or '429'. *auto*, given the minute, says how the page's own
+// test ends: 'ok', 'fail' or '429'.
+async function load({ saved, shown, answer = 'ok', auto = () => 'ok' }) {
   const doc = makeDocument();
   doc.dispatchEvent = (e) => (doc.listeners[e.type] || []).forEach((fn) => fn(e));
   const card = (service, name, ids) => doc.body.appendChild(build(doc,
@@ -36,12 +37,19 @@ async function load({ saved, shown, answer = 'ok' }) {
   const toasts = [];
   const asked = [];
   let fail;
+  let now = 0;
+  let timers = [];
+  let ids = 0;
+  const autos = [];
+  const limited = () => Object.assign(new Error('x'), { status: 429, error: 'too_many_requests', message: 'Too many.' });
   const refused = () => Object.assign(new Error('x'), { status: 200, error: 'connection_refused', message: 'Can’t reach it.' });
   const ctx = {
     document: doc, console, Promise,
     CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail; } },
-    // Only what is due at once runs: the minute's next look would call itself for ever.
-    setTimeout: (fn, ms) => { if (!ms) fn(); return 0; }, clearTimeout: () => {},
+    // Only what is due at once runs; the rest waits for `pass` to reach it.
+    setTimeout: (fn, ms) => { if (!ms) { fn(); return 0; } timers.push({ id: ++ids, fn, at: now + ms }); return ids; },
+    clearTimeout: (id) => { timers = timers.filter((t) => t.id !== id); },
+    Date: class extends Date { static now() { return now; } },
     matchMedia: () => ({ matches: false }),
     UIFeedback: { toast: (m) => toasts.push(m), success() {}, error() {} },
     MM: {
@@ -49,7 +57,14 @@ async function load({ saved, shown, answer = 'ok' }) {
         get: () => new Promise(() => {}),
         post: (url, body) => {
           posts.push(body === undefined ? [url] : [url, body]);
-          if (url.indexOf('auto=1') !== -1 || answer === 'ok') return Promise.resolve({ ok: true });
+          if (url.indexOf('auto=1') !== -1) {
+            autos.push(now / 60000);
+            const how = auto(now / 60000);
+            if (how === 'ok') return Promise.resolve({ ok: true });
+            return Promise.reject(how === '429' ? limited() : refused());
+          }
+          if (answer === 'ok') return Promise.resolve({ ok: true });
+          if (answer === '429') return Promise.reject(limited());
           if (answer === 'held') return new Promise((resolve, reject) => { fail = () => reject(refused()); });
           return Promise.reject(refused());
         },
@@ -88,7 +103,18 @@ async function load({ saved, shown, answer = 'ok' }) {
   const pill = (service) => doc.querySelector('[data-conn="' + service + '"]').className;
   // What another read of the service showed, as Overview tells it.
   const passed = (service) => ctx.MM.settings.integrations.answered(service, { ok: true });
-  return { press, posts, toasts, asked, pill, passed, fail: async () => { fail(); await settle(); } };
+  // Lets *minutes* go by with Settings open, and comes back to the tab on the hour.
+  const pass = async (minutes) => {
+    for (let i = 0; i < minutes; i++) {
+      now += 60000;
+      const due = timers.filter((t) => t.at <= now);
+      timers = timers.filter((t) => t.at > now);
+      due.forEach((t) => t.fn());
+      if (now % 3600000 === 0) doc.dispatchEvent({ type: 'visibilitychange' });
+      await settle();
+    }
+  };
+  return { press, posts, toasts, asked, pill, passed, autos, pass, fail: async () => { fail(); await settle(); } };
 }
 
 const PLEX = { plex_url: 'http://10.0.0.5:32400', plex_token: '****' };
@@ -133,6 +159,26 @@ async function main() {
   await p.press('plex');
   p.passed('plex');
   out.afterSaved = p.pill('plex');
+
+  p = await load({ saved: PLEX, shown: {}, auto: () => 'fail' });
+  await p.pass(40);
+  out.failing = p.autos;
+
+  p = await load({ saved: PLEX, shown: {}, auto: (minute) => (minute === 8 ? 'ok' : 'fail') });
+  await p.pass(63);
+  out.mended = p.autos;
+
+  p = await load({ saved: PLEX, shown: {}, auto: (minute) => (minute ? '429' : 'fail') });
+  await p.pass(3);
+  out.limitedFailing = p.pill('plex');
+
+  p = await load({ saved: PLEX, shown: {}, auto: (minute) => (minute ? '429' : 'ok') });
+  await p.pass(60);
+  out.limitedHealthy = { autos: p.autos, pill: p.pill('plex') };
+
+  p = await load({ saved: PLEX, shown: {}, answer: '429' });
+  await p.press('plex');
+  out.limitedPress = p.pill('plex');
 
   return out;
 }

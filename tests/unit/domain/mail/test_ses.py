@@ -222,13 +222,11 @@ class TestTheCheck:
                 "secret access key doesn’t match",
             ),
             (403, '{"message":"User is not authorized"}', "auth_failed", "refused the key"),
-            (400, '{"message":"Sending paused for this account."}', "other: HTTP 400", "paused"),
-            (400, '{"message":null}', "other: HTTP 400", "HTTP 400"),
-            (400, "not json", "other: HTTP 400", "not json"),
-            (404, '{"message":"Not found"}', "other: HTTP 404", "Not found"),
+            (400, '{"message":"Sending paused for this account."}', "other: HTTP 400", "HTTP 400"),
+            (404, "not json", "other: HTTP 404", "HTTP 404"),
         ],
     )
-    def test_any_other_answer_fails_it_and_says_what_ses_said(
+    def test_any_other_answer_fails_it_and_says_what_is_wrong(
         self, client, fake_http, fake_response, status, body, code, words
     ):
         fake_http.queue("POST", fake_response(status=status, text=body))

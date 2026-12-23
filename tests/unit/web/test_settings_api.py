@@ -1471,13 +1471,17 @@ class TestEmailTester:
         assert (data["ok"], data["error"]) == (False, "auth_failed")
         assert data["message"] == "Amazon SES doesn’t know this access key ID."
 
-    def test_ses_with_another_400_fails_with_what_ses_said(
-        self, app_factory, authed_client, conn, fake_http, fake_response
+    @pytest.mark.parametrize(
+        ("status", "body"),
+        [(400, '{"message":"Account paused"}'), (404, "<html>No such page</html>")],
+    )
+    def test_ses_with_another_refusal_says_the_status_and_nothing_it_sent(
+        self, app_factory, authed_client, conn, fake_http, fake_response, status, body
     ):
-        fake_http.queue("POST", fake_response(status=400, text='{"message":"Account paused"}'))
+        fake_http.queue("POST", fake_response(status=status, text=body))
         data = self._test(app_factory, authed_client, conn, **self._SES)
-        assert (data["ok"], data["error"]) == (False, "other: HTTP 400")
-        assert data["message"] == "Amazon SES answered HTTP 400: Account paused"
+        assert (data["ok"], data["error"]) == (False, f"other: HTTP {status}")
+        assert data["message"] == f"Amazon SES answered HTTP {status}"
 
     def test_ses_not_set_up_names_what_it_needs(self, app_factory, authed_client, conn):
         data = self._test(

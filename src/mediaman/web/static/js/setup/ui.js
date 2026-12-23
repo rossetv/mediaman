@@ -367,15 +367,26 @@
         ctx[key] = answer;
         ctx.emit();
       }
+      /* A request that says nothing of the service leaves the last answer standing. */
+      function unsure(key) {
+        if (!ctx[key] || ctx[key].unchecked) take(key, { unchecked: true, message: 'mediaman didn’t answer.' });
+      }
       var plex = ctx.state.plex.state;
       if (plex === 'ok' || plex === 'no_folders') {
         MM.api.get('/api/setup/libraries').then(function (answer) { take('libraries', answer); },
-          function (err) { take('libraries', { error: err && err.error }); });
+          function (err) {
+            if (err && /^plex_(refused|unread)$/.test(err.error)) take('libraries', { error: err.error });
+            else unsure('libraries');
+          });
       }
       /* Asked until it has passed once: the server keeps a pass, never a failure. */
       if (ctx.state.tmdb && !(ctx.tmdb && ctx.tmdb.ok)) {
         MM.api.post('/api/settings/test/tmdb?auto=1').then(function (answer) { take('tmdb', answer); },
-          function (err) { take('tmdb', (err && err.data) || null); });
+          function (err) {
+            /* A failed test is answered 200; anything else is mediaman's own trouble. */
+            if (err && err.status === 200 && err.data) take('tmdb', err.data);
+            else unsure('tmdb');
+          });
       }
     }
     function follow() {

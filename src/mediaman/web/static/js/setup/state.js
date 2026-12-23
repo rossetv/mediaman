@@ -8,8 +8,9 @@
  *     job: GET /api/setup/import or null; more: {libraries, tmdb}, the answers of GET
  *     /api/setup/libraries and of the stored TMDB check, once they are in, or as they were kept,
  *     with days, how old they are; and busy: ctx.busy. Until then their parts are being checked.
- *     A part's state is '', 'now', 'bad' or 'ok'; ok says it counts as connected. missing holds what
- *     still stands between this install and a first download, in the order it is needed.
+ *     A part's state is '', 'now', 'bad', 'ok' or 'wait' (it could not be checked); ok says it
+ *     counts as connected. missing holds what still stands between this install and a first
+ *     download, in the order it is needed.
  *     nzbget and indexer are null with downloading switched off.
  *   MM.setup.heading(parts, state, first) → [title, lead]; first: {phase, title} of the first title.
  *   MM.setup.next(parts, state) → the part to open next, or null.
@@ -43,6 +44,13 @@
     return p;
   }
 
+  /* Connected as far as is known, with mediaman yet to hear how it is. */
+  function unchecked(title, name) {
+    var p = part(title, 'Couldn’t check ' + name + ' just now', 'wait', true);
+    p.unchecked = true;
+    return p;
+  }
+
   function plex(s, more) {
     var saved = s.plex.state, read = more.libraries;
     var title = (read && read.server) || 'Plex';
@@ -58,6 +66,7 @@
     var ask = (s.asks || [])[0];
     if (ask) return faulty(title, 'An empty folder waits for your yes', true, 'Is the disk of ' + ask.path + ' connected?');
     if (!read) return part(title, 'Checking Plex', 'now', true);
+    if (read.unchecked) return unchecked(title, 'Plex');
     var on = (read.libraries || []).filter(function (l) { return l.on; });
     var lost = on.filter(function (l) { return !l.seen; })[0];
     var line = lost ? lost.name + ' has no folder yet'
@@ -69,6 +78,7 @@
     if (!s.tmdb) return part('Titles and posters', 'From TMDB', '', false);
     var check = more.tmdb;
     if (!check) return part('Titles and posters', 'Checking TMDB', 'now', true);
+    if (check.unchecked) return unchecked('Titles and posters', 'TMDB');
     if (check.ok === false) {
       /* Only a refused token is not connected: TMDB not answering passes by itself. */
       var refused = String(check.error || '').indexOf('auth_failed') === 0;
