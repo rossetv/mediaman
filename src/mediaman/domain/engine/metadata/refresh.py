@@ -416,7 +416,7 @@ class _Series:
     #: The same read as an anime's, for a show that is one and is not tracked so; None where that
     #: would put in doubt an episode that is not.
     as_anime: _Series | None = None
-    #: A source that is silent may be all that keeps the show from being read as an anime's.
+    #: The show is an anime not tracked as one, and a source is silent that is to number it.
     anime_waits: bool = False
 
 
@@ -498,11 +498,15 @@ def _read_series(
 
     if not anime or tracked_so:
         return written(plan)
-    waits = awaits_xem or (sources.tvmaze is not None and listing is None)
-    renumbered = None if awaits_xem else numbered(series_type="anime", xem=xem)
-    if renumbered is None or not _doubted(renumbered) <= _doubted(plan):
-        return written(plan, waits=waits)
-    return written(plan, written(renumbered), waits=waits)
+    # Without either answer the numbers its files are to be proven by are not all known. One that
+    # does not list the show has answered.
+    xem_silent = sources.xem is not None and tvdb_id is not None and xem_mapped is None
+    if xem_silent or (sources.tvmaze is not None and listing is None):
+        return written(plan, waits=True)
+    renumbered = numbered(series_type="anime", xem=xem)
+    if not _doubted(renumbered) <= _doubted(plan):
+        return written(plan)
+    return written(plan, written(renumbered))
 
 
 def _doubted(plan: RefreshPlan) -> set[tuple[int, int]]:

@@ -4,6 +4,7 @@ nothing of what the library holds or wants changes with it."""
 from __future__ import annotations
 
 import sqlite3
+from dataclasses import replace
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 
@@ -17,6 +18,11 @@ from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.metadata import refresh
 from mediaman.domain.engine.metadata.refresh import RefreshSources, refresh_title, run_due_refreshes
+from mediaman.domain.engine.metadata.tmdb import (
+    EpisodeGroup,
+    EpisodeGroupSummary,
+    GroupedEpisode,
+)
 from mediaman.domain.engine.metadata.tvmaze import TvmazeError
 from mediaman.domain.engine.metadata.types import EpisodeInfo, SeasonInfo, SeriesInfo
 from mediaman.domain.engine.metadata.xem import XemError
@@ -58,6 +64,8 @@ class Sources:
         )
         self.listing = seasons if tvmaze is None else tvmaze
         self.scene = xem
+        #: Whether TMDB has a group of the show that counts its episodes through.
+        self.counted = False
 
     def series(self, _tmdb_id):
         return self.info
@@ -66,7 +74,15 @@ class Sources:
         return ()
 
     def episode_groups(self, _tmdb_id):
-        return ()
+        return (EpisodeGroupSummary("abs", "Absolute", 2, 1, 9),) if self.counted else ()
+
+    def episode_group(self, group_id):
+        regular = [e for s in self.info.seasons if s.season_number for e in s.episodes]
+        entries = [
+            GroupedEpisode(e.tmdb_episode_id, 1, n, e.season_number, e.episode_number)
+            for n, e in enumerate(regular)
+        ]
+        return EpisodeGroup(group_id, "Absolute", 2, tuple(entries))
 
     def tvdb_episode_ids(self, _tmdb_id, episodes):
         return dict.fromkeys(episodes)
@@ -461,6 +477,52 @@ def test_a_show_only_held_up_is_tried_again_after_some_hours(conn, ended, held_u
     assert _look(conn, sources, hours=7) == 1
     assert _type(conn, series) == "anime"
     assert _look(conn, sources, hours=14) == 0
+
+
+def test_a_show_is_left_while_tvmaze_is_silent_though_its_files_seem_to_fit(conn, ended):
+    """XEM's seasons are only trusted where TVmaze agrees, so they were not weighed yet."""
+    scene = tuple(replace(e, absolute_number=None) for e in _one_ahead())
+    sources = Sources(_seasons(3, 3, 3), xem=scene, tvmaze=TvmazeError("down"))
+    sources.counted = True
+    series = ended(sources, [((3, 1), "Lantern.Tide.S03E01.mkv")])
+    _stays(conn, series, sources)
+
+    sources.listing = sources.info.seasons
+    assert _look(conn, sources, hours=7) == 1
+    assert _type(conn, series) == "standard"
+
+
+def test_an_ended_show_with_no_file_is_not_made_an_anime_without_its_numbers(conn, ended):
+    sources = Sources(_seasons(3), tvmaze=TvmazeError("down"))
+    series = ended(sources)
+    _stays(conn, series, sources)
+
+    sources.listing = sources.info.seasons
+    assert _look(conn, sources, hours=7) == 1
+    assert _type(conn, series) == "anime"
+    assert list(_absolute(conn, series).values()) == [1, 2, 3]
+
+
+def test_a_show_waits_for_xem_though_it_had_nothing_for_it_before(conn, ended):
+    sources = Sources(_seasons(3))
+    series = ended(sources)
+    grab = _grab(conn, series)
+    _stays(conn, series, sources)
+
+    state.set_grab_state(conn, grab, "failed", BEFORE)
+    sources.scene = XemError("down")
+    assert _look(conn, sources, hours=7) == 1
+    assert _type(conn, series) == "standard"
+    sources.scene = ()
+    assert _look(conn, sources, hours=14) == 1
+    assert _type(conn, series) == "anime"
+
+
+def test_a_show_tvmaze_does_not_list_waits_for_nothing(conn, ended):
+    sources = Sources(_seasons(3), tvmaze=())
+    series = ended(sources)
+    assert _look(conn, sources) == 1
+    assert _type(conn, series) == "anime"
 
 
 @pytest.mark.parametrize("drama", [False, True], ids=["its files do not fit", "it is no anime"])
