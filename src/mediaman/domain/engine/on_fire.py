@@ -20,8 +20,6 @@ from mediaman.shared.settings_reader import ConfigDecryptError, get_string_setti
 from mediaman.shared.time import parse_iso_utc
 
 AFTER = timedelta(hours=3)
-#: How often Plex is asked again while the page tells of it, so that the words go soon after it is back.
-_PLEX_AGAIN = timedelta(minutes=1)
 _PLEX_TIMEOUT = (1.5, 2.5)
 #: The key in engine_meta: since when plex, nzbget, the indexers and a folder have been away.
 _KEY = "silent_since"
@@ -39,6 +37,8 @@ _FOLDER = {
     " the library. Check NZBGet’s category folders and that the disk is connected.",
     "not_unpacked": "NZBGet doesn’t unpack what it downloads, so nothing gets into the library."
     " Switch Unpack on in NZBGet, under Settings, Unpack.",
+    "not_filed": "Finished downloads can’t be put in the library. Check the library’s disk, and the"
+    " folder NZBGet and mediaman share.",
     "not_writable": "mediaman can’t write to {path}, so finished downloads don’t get into the"
     " library there. Check the disk and the folder’s permissions.",
 }
@@ -47,8 +47,6 @@ _FOLDER_AWAY = frozenset({"folder_unseen", "folder_missing"})
 _PLEX_AT = "/settings/integrations/plex"
 _NZBGET_AT = "/settings/downloading/nzbget"
 _DOWNLOADING_AT = "/settings/downloading"
-
-_plex_asked: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,17 +57,11 @@ class Call:
     href: str
 
 
-def call(
-    conn: sqlite3.Connection, secret_key: str, found: Iterable[Problem] | None, now: datetime
-) -> Call | None:
+def call(conn: sqlite3.Connection, found: Iterable[Problem] | None, now: datetime) -> Call | None:
     """What an admin is called for now, by health's *found*, None where it could not be read; None
-    while mediaman goes on alone."""
-    global _plex_asked
+    while mediaman goes on alone. Nobody is asked: ``look`` and ``look_for_plex`` do that behind."""
     found = None if found is None else tuple(found)
     since = _note(conn, found, now)
-    if _long(since, "plex", now) and (_plex_asked is None or now - _plex_asked >= _PLEX_AGAIN):
-        _plex_asked = now
-        since = _note_plex(conn, secret_key, now)
     return worst(found or (), {what for what in since if _long(since, what, now)})
 
 
@@ -79,6 +71,12 @@ def look(
     """Note who says nothing now, for the hours to count while no page is open too."""
     _note(conn, None if found is None else tuple(found), now)
     _note_plex(conn, secret_key, now)
+
+
+def look_for_plex(conn: sqlite3.Connection, secret_key: str, now: datetime) -> None:
+    """Ask Plex again where it was silent, so that what is told of it goes soon after it is back."""
+    if "plex" in _keep(conn, {}, now):
+        _note_plex(conn, secret_key, now)
 
 
 def worst(found: Iterable[Problem], silent: set[str]) -> Call | None:
@@ -113,10 +111,12 @@ def worst(found: Iterable[Problem], silent: set[str]) -> Call | None:
         )
     gone = next((p for p in found if p.code in _FOLDER_AWAY), None) if "folders" in silent else None
     if folder := first.get("cannot_file") or first.get("not_writable") or gone:
-        what = "no_folder" if folder is gone else folder.what or "not_writable"
+        what = {"not_writable": "not_writable", "cannot_file": folder.what or ""}.get(
+            folder.code, "no_folder"
+        )
         kind = folder.kinds[0] if folder.kinds else ""
         return Call(
-            _FOLDER.get(what, _FOLDER["not_writable"]).format(
+            _FOLDER.get(what, _FOLDER["not_filed"]).format(
                 path=folder.path or "the library folder"
             ),
             f"{_DOWNLOADING_AT}/library-{kind}" if kind else _DOWNLOADING_AT,

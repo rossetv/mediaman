@@ -25,7 +25,6 @@ _URL_LABELS: dict[str, str] = {
     "base_url": "Base URL",
     "plex_url": "Plex URL",
     "plex_public_url": "Plex Public URL",
-    "docker_proxy_url": "Docker proxy URL",
 }
 
 _URL_FIELDS: frozenset[str] = frozenset(_URL_LABELS)
@@ -108,9 +107,6 @@ def _url_refusal(url_key: str, label: str, candidate: str) -> _Refusal | None:
         _ = parsed.port
     except ValueError:
         return "invalid_url", f"{label} has a port that can’t be used.", None
-    # Its requests are built on this address: nothing may follow the path.
-    if url_key == "docker_proxy_url" and ("?" in candidate or "#" in candidate):
-        return "invalid_url", f"{label} must not end in a query (?) or a fragment (#).", None
     # mediaman never connects to the base URL, it only builds links others open with it.
     if url_key == "base_url":
         if "@" in parsed.netloc:

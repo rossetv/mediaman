@@ -441,6 +441,13 @@ def _look_for_silence(conn: sqlite3.Connection, secret_key: str) -> None:
     on_fire.look(conn, secret_key, found, now_utc())
 
 
+def _look_for_plex(conn: sqlite3.Connection, secret_key: str) -> None:
+    from mediaman.domain.engine import on_fire
+    from mediaman.shared.time import now_utc
+
+    on_fire.look_for_plex(conn, secret_key, now_utc())
+
+
 def _register_maintenance_jobs(
     scheduler: BackgroundScheduler,
     *,
@@ -512,6 +519,16 @@ def _register_maintenance_jobs(
         lambda: _look_for_silence(_open_db_for_job(), secret_key),
         IntervalTrigger(minutes=30),
         id="look_for_silence",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=_DEFAULT_MISFIRE_GRACE_SECONDS,
+    )
+    # Asks nobody while Plex answered last.
+    scheduler.add_job(
+        lambda: _look_for_plex(_open_db_for_job(), secret_key),
+        IntervalTrigger(minutes=3),
+        id="look_for_plex",
         replace_existing=True,
         max_instances=1,
         coalesce=True,

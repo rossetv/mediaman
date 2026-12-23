@@ -11,17 +11,6 @@
       "Media server connection for library scanning and watch history.",
       fields=fields.plex, settings=settings) }}
 
-  {{ c.service_card("docker", "Docker",
-      "Optional. Each app’s CPU and memory on Activity, through a read-only socket proxy.",
-      fields=[
-        [
-          {"kind": "text", "id": "docker_proxy_url", "label": "Docker proxy URL",
-           "sub": "A socket proxy that allows only GET of the containers and their stats. Leave it empty to show the server as a whole.",
-           "placeholder": "http://docker-proxy:2375"},
-        ],
-      ],
-      settings=settings) }}
-
   {{ c.service_card("email", "Email",
       "Weekly email delivery and deletion notices.",
       mark="mailgun" if fields.mail == "mailgun" else "email",

@@ -38,11 +38,13 @@ def test_the_page_has_words_for_every_code_the_server_gives(seen) -> None:
 
 
 def test_what_keeps_downloads_out_of_the_library_says_its_cause_and_what_to_do(seen) -> None:
-    folder, unpack, write = seen["words"]["cannotFile"]
+    folder, unpack, write, other, unknown = seen["words"]["cannotFile"]
     assert "category folders" in folder[2]
     assert "Unpack" in unpack[2]
     assert "/shows" in write[0] and "permissions" in write[2]
-    assert all("check:all" in acts for *_, acts in (folder, unpack, write))
+    assert all("check:all" in acts for *_, acts in (folder, unpack, write, other))
+    # A cause not known here is not said to be one that is.
+    assert "the folder NZBGet and mediaman share" in other[2] and unknown == other
 
 
 def test_a_pause_for_want_of_room_ends_by_itself_so_nothing_is_offered(seen) -> None:
@@ -112,7 +114,6 @@ def test_nothing_of_what_nzbget_was_last_heard_to_fail_at_is_shown_while_it_is_a
     # What the database knows is told; the fault of NZBGet's beside it is not.
     assert got["news"]["early"]["rows"] == []
     assert got["news"]["early"]["titles"] == ["Example Indexer refuses your key"]
-    assert got["trial"]["early"]["rows"] == []
 
 
 def test_the_card_holds_the_room_of_the_old_fault_so_that_nothing_under_it_moves(seen) -> None:

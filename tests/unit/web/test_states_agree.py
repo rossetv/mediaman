@@ -382,10 +382,11 @@ def test_a_card_says_the_words_of_its_title_s_page(conn, fake, pages, state, key
 
 
 @pytest.mark.parametrize("key", [FILM, SHOW], ids=["film", "show"])
-def test_a_download_that_is_tried_again_is_being_got_on_the_page_and_its_cards(
-    conn, fake, pages, key
+@pytest.mark.parametrize("go", [_held, _paused], ids=["tried-again", "paused-alone"])
+def test_a_download_that_stands_still_a_while_is_being_got_on_the_page_and_its_cards(
+    conn, fake, pages, key, go
 ):
-    _held(World(conn, fake, key))
+    go(World(conn, fake, key))
     conn.commit()
     harness = Path(__file__).parent / "js" / "title_words_harness.js"
     calls = []

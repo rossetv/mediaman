@@ -135,6 +135,7 @@ async function page(view, first, answer = () => undefined) {
     settings: {},
   };
   vm.createContext(ctx);
+  require('./fake_reach')(ctx);
   SCRIPTS.forEach((s) => vm.runInContext(fs.readFileSync(path.join(JS, s), 'utf8'), ctx, { filename: s }));
   const D = ctx.MM.settings.downloading;
   D.init();
@@ -407,6 +408,34 @@ const scenarios = {
     await p.type('key', 'new-pw');
     await p.save();
     return { other, order, password: p.writes().slice(order.length), left: p.field('key').value, asked: p.seen.asked };
+  },
+
+  // The name offered as the address is typed, until one is typed over it.
+  async named() {
+    const p = await page(ADD, body());
+    const names = [];
+    const typed = async (f, value) => { await p.type(f, value); names.push(p.field('name').value); };
+    await typed('url', 'https://api.lantern.test');
+    await typed('url', 'https://example.test');
+    await typed('name', 'Mine');
+    await typed('url', 'https://lantern.test');
+    await typed('name', '');
+    await typed('url', 'https://harbour.test');
+    return names;
+  },
+
+  async unnamed() {
+    const row = Object.assign({}, INDEXER, { name: 'Mine' });
+    const p = await page(INDEXER_PAGE, body({ indexers: [row] }), (method) => (method === 'PUT' ? { ok: true, indexer: {} } : undefined));
+    await p.type('name', '');
+    await p.save();
+    return p.writes();
+  },
+
+  async share() {
+    const said = async (limit) => (await page(INDEXER_PAGE,
+      body({ indexers: [Object.assign({}, INDEXER, { daily_query_limit: limit })] }))).text().indexOf('is kept for what people ask for') !== -1;
+    return [await said(1000), await said(null)];
   },
 
   async removing() {

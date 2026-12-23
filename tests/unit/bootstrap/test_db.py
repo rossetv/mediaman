@@ -6,6 +6,7 @@ import asyncio
 import errno
 import os
 import re
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -16,6 +17,9 @@ from mediaman.bootstrap.data_dir import (
     assert_data_dir_writable,
     remediation_for,
 )
+from mediaman.bootstrap.db import bootstrap_db
+from mediaman.shared.arr_move import ARR_SETTING_KEYS
+from tests.helpers.factories import insert_settings
 
 
 def test_writable_dir_passes_silently_and_leaves_no_probe(tmp_path):
@@ -242,3 +246,19 @@ def test_lifespan_logs_a_changed_engine_schema_without_a_traceback_and_exits(
     [record] = [r for r in caplog.records if r.levelno == logging.CRITICAL]
     assert "engine schema changed" in record.getMessage()
     assert record.exc_info is None
+
+
+def test_a_start_forgets_the_other_apps_saved_addresses_and_keys(tmp_path):
+    config = SimpleNamespace(data_dir=str(tmp_path))
+    app = SimpleNamespace(state=SimpleNamespace())
+    bootstrap_db(app, config)
+    insert_settings(app.state.db, **dict.fromkeys(ARR_SETTING_KEYS, "x"), nzbget_username="reader")
+    saved = "SELECT key FROM settings ORDER BY key"
+    before = {r[0] for r in app.state.db.execute(saved)}
+
+    bootstrap_db(app, config)
+    after = [r[0] for r in app.state.db.execute(saved)]
+    bootstrap_db(app, config)
+
+    assert set(after) == before - set(ARR_SETTING_KEYS) and "nzbget_username" in after
+    assert [r[0] for r in app.state.db.execute(saved)] == after

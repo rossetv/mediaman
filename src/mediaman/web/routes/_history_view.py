@@ -28,6 +28,7 @@ from mediaman.web.history_text import (
     SECRET_KEY_RE,
     UPGRADE_ID,
     hide_emails,
+    nameless,
     redact_text,
     scrub_control,
 )
@@ -486,14 +487,14 @@ def _time_field(created_at: str, label: str = "When", key: str = "when") -> dict
 
 def _field(key: str, label: str, value: str) -> dict[str, object]:
     """One line of the details; *key* is fixed, so nothing has to go by the label's words."""
-    text = _clip(scrub_control(value))
-    return {"key": key, "label": label, "value": text or NOT_RECORDED, "empty": not text}
+    text = _clip(nameless(scrub_control(value)))
+    return {"key": key, "label": nameless(label), "value": text or NOT_RECORDED, "empty": not text}
 
 
 # The lines of a security event's own keys, where the key alone does not read well.
 _KEY_LABELS = {
     "already_deleting": "Already being deleted",
-    "arr_id": "Number in Radarr or Sonarr",
+    "arr_id": "Number in the other app",
     "dl_id": "Download",
     "expires_in_seconds": "Ends after",
     "force_rotation": "Must change password",
@@ -666,7 +667,7 @@ def describe(
             {
                 "key": "record",
                 "label": "Stored record",
-                "value": record or NOT_RECORDED,
+                "value": nameless(record) or NOT_RECORDED,
                 "empty": not record,
             }
         )
@@ -677,7 +678,7 @@ def describe(
         summary = _media_summary(
             action, stored, space_impact, media_item_id, keep_free_gb, facts, zone
         )
-    return EventView(summary=summary, actor=who, ip=ip, fields=fields)
+    return EventView(summary=nameless(summary), actor=who, ip=ip, fields=fields)
 
 
 # What a person who is no admin reads of their own events. The stored text is not among it:

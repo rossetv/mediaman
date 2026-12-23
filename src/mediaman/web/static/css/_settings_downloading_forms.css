@@ -1,6 +1,10 @@
 /* Settings, Downloading: the views of one indexer, NZBGet and one library. Each starts with its
    own answer, then its cards of fields. */
 .setg-pg .dlgf .setg-block-hd h2 { line-height: 1.15; }
+/* An indexer's name is its heading, and is edited there; the h2 is left to name the view. */
+.setg-pg .dlgf-named .setg-block-hd h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.dlgf-title { margin-bottom: 14px; }
+.setg-pg .dlgf-title .inp { width: 100%; min-height: 48px; font: 700 calc(22rem / 17) var(--font-display); letter-spacing: -.02em; }
 
 /* The view's own answer */
 .dlgf-own { margin-bottom: 14px; border: 1px solid var(--hair); }

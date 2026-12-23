@@ -112,8 +112,6 @@ _GONE_FOR = timedelta(hours=1)
 _PRUNE_GONE_LIBRARIES = False
 
 _gone_reads: DiskReads[bool] = DiskReads(8)
-# By library, the files of what mediaman removed and Plex still lists, by its key: left out unread.
-_left_out: dict[str, dict[str, set[str]]] = {}
 
 # The last library sync's counts; a sync every minute that finds the same says so at DEBUG.
 _last_sync_summary: dict[str, int] | None = None
@@ -158,6 +156,10 @@ def _is_gone(path: str, library: str) -> bool:
         return False
     own = os.path.relpath(path, library).split(os.sep)[0]
     return own != os.pardir and any(name != own for name in os.listdir(library))
+
+
+def _files_of(item: PlexMovieItem | PlexSeasonItem) -> set[str]:
+    return {str(entry["path"]) for entry in item.get("tracked_files") or ()}
 
 
 class ScanEngine:
@@ -398,34 +400,30 @@ class ScanEngine:
         ).fetchone()
         if row["removed_at"] is None or not _is_older(row["added_at"], row["removed_at"]):
             return False
-        files = {str(entry["path"]) for entry in f.item.get("tracked_files") or ()}
-        if not self._all_gone(files, f.library_id):
-            return False
-        _left_out.setdefault(f.library_id, {})[key] = files
-        return True
+        return self._all_gone(_files_of(f.item), f.library_id)
 
-    def removed_keys(self, library_id: str) -> set[str]:
-        """The keys of what mediaman removed that no file of is back, for whatever Plex lists: what
-        is stored of the library, and what an earlier run left out."""
+    def removed_keys(self, library_id: str, listed: Collection[str]) -> set[str]:
+        """Which of the keys *listed* by Plex are of what mediaman removed, and are not stored with
+        a file that is there. One fetched again keeps its key and may have another file name: what
+        Plex gives for the key now tells, by `has_file`."""
         # rationale: fixed fragments; every value is bound
         rows = self._conn.execute(
-            "SELECT mi.*, MAX(a.created_at) AS removed_at FROM audit_log a"  # nosec B608
-            f" JOIN media_items mi ON mi.id = a.media_item_id WHERE {_REMOVED}"
-            " AND mi.plex_library_id = ? GROUP BY mi.id",
-            (int(library_id),),
+            "SELECT a.media_item_id AS key, MAX(a.created_at) AS removed_at, mi.*"  # nosec B608
+            " FROM audit_log a LEFT JOIN media_items mi ON mi.id = a.media_item_id"
+            f" WHERE {_REMOVED} AND a.media_item_id IN (SELECT value FROM json_each(?))"
+            " GROUP BY a.media_item_id",
+            (json.dumps(sorted(listed)),),
         ).fetchall()
-        files = {
-            row["id"]: title_files(row)
+        return {
+            row["key"]
             for row in rows
             if _is_older(row["added_at"], row["removed_at"])
+            and (row["id"] is None or self._all_gone(title_files(row), library_id))
         }
-        left_out = _left_out.setdefault(library_id, {})
-        gone = {
-            k for k, paths in {**left_out, **files}.items() if self._all_gone(paths, library_id)
-        }
-        for key in left_out.keys() - gone:
-            del left_out[key]
-        return gone
+
+    def has_file(self, library_id: str, item: PlexMovieItem | PlexSeasonItem) -> bool:
+        """Whether a file of *item*, as Plex gives it, is there, or its disk does not tell."""
+        return not self._all_gone(_files_of(self.placed(library_id, item)), library_id)
 
     def _all_gone(self, files: Collection[str], library_id: str) -> bool:
         """Whether none of *files*, of a title of the library, is on its disk, which answers."""

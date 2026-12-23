@@ -108,8 +108,6 @@ _EPISODES_FROM = (
 )
 _EPISODES_WHERE = (
     " WHERE s.monitored = 1 AND n.monitored = 1 AND n.evicted_at IS NULL AND e.monitored = 1"
-    # A search under a number in doubt would grab the wrong episode.
-    " AND e.numbering_review = 0"
     # Nothing is looked for under a number the source no longer has, but where the series has its own.
     f" AND (s.numbering_source = 'frozen' OR {_LISTED})"
 )

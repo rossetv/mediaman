@@ -29,7 +29,7 @@ function world() {
         poll: (fn) => fn,
         messageOf: (err, words) => err.message || words,
         post: (url, body) => new Promise((resolve, reject) => posts.push({ url, body, resolve, reject })),
-        get: (url) => new Promise((resolve, reject) => reads.push({ url, at: clock.at - START, resolve, reject })),
+        get: (url, how) => new Promise((resolve, reject) => reads.push({ url, at: clock.at - START, signal: how && how.signal, resolve, reject })),
       },
     },
   };
@@ -39,8 +39,10 @@ function world() {
     clock,
     setTimeout: (fn, ms) => { clock.timers.push({ id: clock.next, fn, due: clock.at + ms }); return clock.next++; },
     clearTimeout: (id) => { clock.timers = clock.timers.filter((t) => t.id !== id); },
+    AbortController,
   });
   vm.runInContext('Date.now = function () { return clock.at; };', context);
+  const lose = require('./fake_reach')(context);
   for (const file of ['core/dom.js', 'downloads/say.js', 'title/words.js', 'title/now.js', 'title/go.js']) {
     vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), context, { filename: file });
   }
@@ -55,7 +57,7 @@ function world() {
   };
   const answer = async (now) => { reads[reads.length - 1].resolve(copy(now)); await settle(); };
   const fail = async (status) => { reads[reads.length - 1].reject({ status }); await settle(); };
-  return { window, document, clock, reads, posts, toasts, next, step, answer, fail };
+  return { window, document, clock, reads, posts, toasts, next, step, answer, fail, lose };
 }
 
 function watching(first) {
@@ -221,6 +223,19 @@ const SCENARIOS = {
     second();
     return { changed: w.seen.changed.length, whileOneIsOut, thenReads: w.reads.length - whileOneIsOut };
   },
+  // None of the reads is answered, as in an outage.
+  async shownInAnOutage() {
+    const w = watching(TITLES.ttl_coming.now);
+    for (let i = 0; i < 4; i++) {
+      w.document.hidden = true;
+      w.document.listeners.visibilitychange.forEach((fn) => fn());
+      w.document.hidden = false;
+      w.document.listeners.visibilitychange.forEach((fn) => fn());
+    }
+    const held = w.reads.filter((r) => !r.signal.aborted).length;
+    w.watch.stop();
+    return { held, afterStop: w.reads.filter((r) => !r.signal.aborted).length };
+  },
   async hiddenTab() {
     const w = watching(TITLES.ttl_coming.now);
     w.document.hidden = true;
@@ -255,15 +270,14 @@ const SCENARIOS = {
   },
   async unreached() {
     const w = watching(TITLES.ttl_coming.now);
-    const lost = [];
+    const at = () => { const now = w.seen.changed[w.seen.changed.length - 1]; return now ? [now.lost, w.clock.at - now.readAt] : []; };
     await w.step(5000);
-    for (let i = 0; i < 13; i++) {
-      await w.fail(0);
-      lost.push(w.watch.get().lost === true);
-      await w.step(5000);
-    }
-    await w.answer(TITLES.ttl_coming.now);
-    return { first: lost[0], after: lost[lost.length - 1], told: w.seen.changed.length, back: w.watch.get().lost === true };
+    await w.fail(500);
+    const failed = at();
+    w.lose(true);
+    const lost = at();
+    w.lose(false);
+    return { failed, lost, back: at()[0] };
   },
   async gone() {
     const w = watching(TITLES.ttl_coming.now);

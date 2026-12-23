@@ -279,7 +279,7 @@
       frame.renderAll('saved', ids);
       nav();
       if (isDirty()) { changed(); return true; }
-      bar.saved('Saved', answer.trial ? 'Nothing is downloaded on trial.' : 'Counts from the next search.', fromKeyboard);
+      bar.saved('Saved', 'Counts from the next search.', fromKeyboard);
       return true;
     }).catch(function (err) {
       var wait = err && err.status === 429 && err.data && err.data.retry_after;

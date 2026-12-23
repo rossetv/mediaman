@@ -82,7 +82,11 @@ class _Client:
         self.disk = None
         self.resumed: list[DownloadJob | None] = []
         self.spare = 10**12
-        self.paused_itself = False
+        #: When its log says it paused itself.
+        self.paused_itself_at = None
+        self.delay: float | None = 0.0
+        #: Paused with nothing in its queue to say so.
+        self.paused_empty = False
         self.free = True
 
     def queue(self):
@@ -90,6 +94,10 @@ class _Client:
         if self.down:
             raise DownloadClientError("no answer")
         return self.queued
+
+    @property
+    def queue_paused(self):
+        return self.paused_empty or any(j.client_paused for j in self.queued)
 
     def history(self):
         self.history_reads += 1
@@ -128,10 +136,15 @@ class _Client:
         return self.spare
 
     def paused_for_room(self, since):
-        return self.paused_itself
+        return self.paused_itself_at is not None and self.paused_itself_at >= since
 
     def is_free(self, since):
         return self.free
+
+    def propagation_delay(self):
+        if self.delay is None:
+            raise DownloadClientError("no such setting")
+        return self.delay
 
 
 class _Imports:
@@ -2368,14 +2381,38 @@ def test_a_held_download_dropped_after_the_client_forgot_it_loses_its_folder(
     assert folder.exists() is (other == "held")
 
 
-def test_a_folder_put_there_since_a_download_of_its_name_was_dropped_stays(conn, lib, client, make):
-    error = {"error": "cancelled by request", "our_fault": True}
-    _ended_grab(conn, "trk-kept", 11, "completed", "importing", "held", "cancelled", **error)
-    folder = _movie_job_folder(lib, "trk-kept")  # made by this test: long after EARLIER
+@pytest.mark.parametrize("said", ["unpack FAILURE", "par FAILURE"])
+@pytest.mark.parametrize("stopped", [True, False])
+def test_a_download_nzbget_was_stopped_at_is_finished_again_and_a_bad_one_fails(
+    conn, client, make, said, stopped
+):
+    gid = _grab(conn, "trk-cut")
+    _at(conn, gid, "downloading")
+    cut = _done(tracking="trk-cut", message=said, ended_at=1000)
+    client.finished = [replace(cut, status=JobStatus.FAILED)]
+    client.started_at = lambda: 1002 if stopped else 900
     w = make()
+    w.poll()
+    assert client.finished_again == (client.finished if stopped else [])
+    assert _state(conn, gid) == ("downloading" if stopped else "failed")
+    w.poll()  # stopped at it again
+    assert len(client.finished_again) == stopped
+    assert _state(conn, gid) == "failed"
+
+
+def test_a_download_stopped_as_the_client_unpacked_it_loses_the_folder_left_behind(
+    conn, lib, client, make
+):
+    _ended_grab(conn, "trk-stop", 11, "downloading", "cancelled", error="no longer wanted")
+    client.queued = [_job(tracking="trk-stop", category="mm-movies")]
+    w = make()
+    w.poll()
+    assert [job.tracking_id for job in client.removed] == ["trk-stop"]
+    client.queued = []
+    folder = _movie_job_folder(lib, "trk-stop")  # NZBGet deletes the job and leaves this
     w.clock[0] += watcher.SENDING_GRACE
     w.poll()
-    assert folder.exists()
+    assert not folder.exists()
 
 
 def test_the_folder_of_an_import_the_client_forgot_is_handed_over_to_be_cleaned(

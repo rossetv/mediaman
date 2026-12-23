@@ -373,12 +373,11 @@ def test_an_eviction_is_on_disk_for_another_connection_when_it_returns(conn, ser
         other.close()
 
 
-def test_a_flagged_episode_is_not_wanted_and_one_a_show_numbers_itself_is(conn, series):
+def test_an_episode_a_show_numbers_itself_is_wanted_though_the_source_lacks_it(conn, series):
     conn.execute("UPDATE engine_series SET numbering_source = 'frozen'")
     first, second, third = _ids(store.list_episodes(conn, series))
-    conn.execute("UPDATE engine_episodes SET numbering_review = 1 WHERE id = ?", (first,))
     conn.execute("UPDATE engine_episodes SET gone_from_source_at = ? WHERE id = ?", (NOW, second))
-    assert _ids(wanted.wanted_episodes(conn, _always)) == [second, third]
+    assert _ids(wanted.wanted_episodes(conn, _always)) == [first, second, third]
 
 
 def test_evicting_a_missing_title_raises_lookup_error(conn):

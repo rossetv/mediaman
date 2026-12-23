@@ -165,6 +165,7 @@ function open(url, opts = {}) {
   };
   ctx.window = ctx;
   vm.createContext(ctx);
+  require('./fake_reach')(ctx);
   // Each script added to the page loads a moment later; what was loaded by then is noted.
   const append = doc.head.appendChild.bind(doc.head);
   doc.head.appendChild = (el) => {
@@ -347,8 +348,8 @@ const scenarios = {
       section: at('/?you=settings#setg-libraries'),
       card: at('/?you=settings#intg-openai'),
       plex: at('/?you=profile#plex'),
-      unknown: at('/?you=nowhere&h=q%3Dx'),
-      history: at('/?you=history&h=action%3Dplays'),
+      unknown: at('/?you=nowhere'),
+      history: at('/?you=history'),
       viewer: at('/?you=settings&q=dune#setg-users', { viewer: true }),
     };
   },
@@ -437,7 +438,7 @@ const scenarios = {
       await p.settle();
       return p.assigned;
     };
-    return { plain: await at('/?you=settings/libraries'), hash: await at('/?you=settings/libraries&h=q%3Dx#title=movie-1') };
+    return { plain: await at('/?you=settings/libraries'), hash: await at('/?you=settings/libraries#title=movie-1') };
   },
 
   async didNotLoad() {
@@ -676,15 +677,8 @@ const scenarios = {
     return { assets: p.assets, lost: p.lost() };
   },
 
-  // History is asked for with only its own keys from h.
-  async historyKeys() {
-    const p = open('/?you=history&h=action%3Dplays%26pane%3D0%26evil%3D1');
-    await p.settle();
-    return p.fetched;
-  },
-
   // Profile is fetched once the page is idle, and History and Settings once the hub is on show; each
-  // fetched ahead is used, not fetched again, unless History's filters changed meanwhile.
+  // fetched ahead is used, not fetched again.
   async prefetch() {
     const run = async (viewer) => {
       const p = open('/', { viewer });

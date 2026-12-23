@@ -130,6 +130,7 @@ from mediaman.domain.engine.library import namesakes, presence, store
 from mediaman.domain.engine.problems import CannotFile, CannotFileFor
 from mediaman.domain.engine.release.parsed import ParsedRelease, parse_release
 from mediaman.domain.engine.release.quality import UNKNOWN, Kind, Revision
+from mediaman.domain.engine.release.same import release_key
 from mediaman.domain.engine.release.upgrade import Standing, is_upgrade
 from mediaman.domain.eviction.removed import note_removal
 from mediaman.domain.library.scanner._sync_library import mark_replaced
@@ -184,6 +185,12 @@ UNUSABLE = "the download's folder is unusable"
 #: Why a grab is held whose title has no library folder.
 NO_ROOT = "the title has no root folder to import into"
 NO_MOVIE = "the grab names no movie"
+#: Why a grab is held whose import has raised too often.
+IMPORT_RAISES = "Adding it to the library keeps failing"
+_PLACED_GONE = "the placed file is gone: "
+_CAME_MEANWHILE = "another file of it came in meanwhile"
+_NONE_PLANNED = "no file of the download was planned"
+_NOT_IMPORTED = " was not imported"
 _NO_EPISODES = "the episodes of "
 _NO_PLACE = "the folder for "
 #: Said of a download nobody will look through, after whose it is; shown to people as it is.
@@ -244,7 +251,8 @@ _ENDINGS = {
 }
 #: What the system answers where mediaman may not write or read, or the disk is full.
 _OURS = {errno.EACCES, errno.EPERM, errno.EROFS, errno.ENOSPC, errno.EDQUOT}
-#: Which of the causes that may stop every download a reason is of, by how it starts.
+#: Which of the causes that may stop every download a reason is of, by how it starts: each has one
+#: that ends a download with nothing blamed, but for a job that was lost.
 _CAUSES: dict[str, CannotFileFor] = {
     NO_FOLDER: "no_folder",
     UNUSABLE: "no_folder",
@@ -255,6 +263,25 @@ _CAUSES: dict[str, CannotFileFor] = {
     f"{Failure.IO_ERROR}:": "not_writable",
     _NO_PLACE: "not_writable",
     "[Errno ": "not_writable",
+    **dict.fromkeys(
+        (
+            IMPORT_RAISES,
+            NOT_AT,
+            cleanup.SHARED,
+            _PLACED_GONE,
+            _CAME_MEANWHILE,
+            _NONE_PLANNED,
+            f"{Failure.VERIFY_FAILED}:",
+            f"{Failure.SOURCE_VANISHED}:",
+            f"{Failure.TARGET_FOLDER_MISSING}:",
+            f"{Failure.IN_USE}:",
+            f"{Failure.NEEDS_COPY}:",
+            # What NZBGet says where its folder is not found.
+            "move ",
+            "script ",
+        ),
+        "not_filed",
+    ),
 }
 #: So many different titles in a row stopped for one cause are no fault of theirs.
 TITLES_IN_A_ROW = 3
@@ -277,6 +304,8 @@ def cause(reason: str) -> CannotFileFor | None:
     said = _ERRNO.search(reason)
     if said and int(said[1]) in (errno.ENOSPC, errno.EDQUOT):
         return None
+    if reason.endswith(_NOT_IMPORTED):
+        return "not_filed"
     return next((what for start, what in _CAUSES.items() if reason.startswith(start)), None)
 
 
@@ -1502,7 +1531,7 @@ class Importer:
                 raise _Stop("the grab was cancelled")
             for file_id in _old_files(conn, grab, episode_ids):
                 if grab.namesakes and not _weighed(conn, grab, file_id):
-                    raise _Hold("another file of it came in meanwhile", fail=True)
+                    raise _Hold(_CAME_MEANWHILE, fail=True)
                 if why := _spared(conn, grab, file_id):
                     raise _Stop(f"{state.FILE_STAYS}{why}")
             self._record(conn, grab, title, step, episode_ids)
@@ -1665,7 +1694,7 @@ class Importer:
         try:
             size = os.stat(target).st_size
         except OSError as exc:
-            raise _Hold(f"the placed file is gone: {exc}", fail=True) from None
+            raise _Hold(f"{_PLACED_GONE}{exc}", fail=True) from None
         relative = posixpath.relpath(target, posixpath.join(title.root, title.row["path"]))
         fields = _file_fields(conn, grab, size)
         try:
@@ -1941,7 +1970,7 @@ def _refused(conn: sqlite3.Connection, grab: GrabMatch) -> list[tuple[int, state
     return [
         (grab_id, ran)
         for grab_id, release, videos in state.kept_lengths(conn, grab.kind, grab.title_id)
-        if not failures.is_same_release(release, grab.release_title)
+        if release_key(release) != release_key(grab.release_title)
         for ran in videos
     ]
 
@@ -1981,9 +2010,9 @@ def _not_imported(conn: sqlite3.Connection, grab_id: int) -> str:
     folder of a grab marked imported may be deleted, with any file still in it."""
     latest = {s["source_path"]: s for s in _steps(conn, grab_id) if s["target_path"]}
     if not latest:
-        return "no file of the download was planned"
+        return _NONE_PLANNED
     left = [latest[src] for src in sorted(latest) if latest[src]["step"] not in _RECORDED]
-    return str(left[0]["error"] or f"{left[0]['source_path']} was not imported") if left else ""
+    return str(left[0]["error"] or f"{left[0]['source_path']}{_NOT_IMPORTED}") if left else ""
 
 
 def _parent(conn: sqlite3.Connection, step: sqlite3.Row) -> sqlite3.Row | None:
@@ -2189,14 +2218,18 @@ def _nothing_tells(conn: sqlite3.Connection, grab: GrabMatch, ids: tuple[int, ..
         row is not None
         and (
             _other_show_state(row) in (None, namesakes.TAKEN)
-            # A good file but for its language, whoever wants another in its place.
-            or row["other_show_why"] == namesakes.DUBBED
+            # A good file but for its language, until it is being replaced.
+            or (
+                row["other_show_why"] == namesakes.DUBBED
+                and _other_show_state(row) not in namesakes.NOT_THERE
+            )
         )
         for row in rows
     ):
         return None
     noun = "film" if grab.kind == "movie" else "episode"
-    return f"nothing tells it from {_likeliest(grab).label}, and the {noun} has a file"
+    likeliest = _likeliest(grab).label
+    return f"{failures.NOTHING_TELLS}{likeliest}, and the {noun}{failures.HAS_A_FILE}"
 
 
 def _likeliest(grab: GrabMatch) -> Show:

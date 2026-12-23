@@ -42,10 +42,18 @@ class _NotFoundError(ArrReadError):
     """The app has no such path (HTTP 404)."""
 
 
+class ArrKeyRefused(ArrReadError):
+    """The app refused the API key."""
+
+
+class ArrUnanswered(ArrReadError):
+    """Nothing answered at the address."""
+
+
 def _check_url(label: str, url: str) -> str:
     parts = urlsplit(url)
     if parts.scheme not in ("http", "https") or not parts.netloc:
-        raise ArrReadError(f"the {label} URL must start with http:// or https://")
+        raise ArrReadError(f"{label}'s address must start with http:// or https://")
     return url.rstrip("/")
 
 
@@ -63,7 +71,7 @@ def _nothing() -> None:
 
 
 class ArrReader:
-    """Reads one Sonarr or Radarr. ``label`` ("Sonarr" or "Radarr") only names it in errors.
+    """Reads one Sonarr or Radarr. ``label`` says what it brings and only names it in errors.
 
     Each request goes through the outbound client, which checks the address again and pins
     it, caps the answer and holds it to a deadline. *check* is called before each request and
@@ -100,7 +108,7 @@ class ArrReader:
             if exc.body_snippet.startswith("transport error"):
                 return None
             if "deadline" in exc.body_snippet:
-                return ArrReadError(f"{self._label} did not answer in time")
+                return ArrUnanswered(f"{self._label} did not answer in time")
             return ArrReadError(f"{self._label}'s address is one mediaman will not connect to")
         if 200 <= status < 300:
             if "too large" in exc.body_snippet:
@@ -109,7 +117,7 @@ class ArrReader:
         if status >= 500:
             return None
         if status in (401, 403):
-            return ArrReadError(f"{self._label} refused the API key (HTTP {status})")
+            return ArrKeyRefused(f"{self._label} refused the API key (HTTP {status})")
         if 300 <= status < 400:
             return ArrReadError(
                 f"{self._label} redirected the request (HTTP {status}); give the address it answers on"
@@ -130,7 +138,7 @@ class ArrReader:
             self._check()
             left = deadline - time.monotonic()
             if left <= 0:
-                raise ArrReadError(f"{self._label} did not answer in time")
+                raise ArrUnanswered(f"{self._label} did not answer in time")
             try:
                 # No redirect is followed: the key is a header and would go wherever it points.
                 response = self._http.get(
@@ -162,7 +170,7 @@ class ArrReader:
                     f"{self._label} gave an answer mediaman could not read"
                 ) from None
         logger.warning("%s %s: %s after %d tries", self._label, name, problem, _ATTEMPTS)
-        raise ArrReadError(
+        raise ArrUnanswered(
             f"{self._label} could not be reached ({problem}) after {_ATTEMPTS} tries"
         )
 
@@ -203,6 +211,12 @@ class ArrReader:
             if len(batch) < _PAGE_SIZE:
                 break
         return records
+
+    def app_name(self) -> str:
+        """What the app at this address says it is; empty where its answer says nothing."""
+        status = self._get("system/status")
+        name = status.get("appName") if isinstance(status, dict) else None
+        return name if isinstance(name, str) else ""
 
     def series(self) -> list[dict[str, Any]]:
         return self._list("series")

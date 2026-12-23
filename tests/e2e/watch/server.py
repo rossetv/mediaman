@@ -281,9 +281,17 @@ NEW_HOSTS = {
     "lib-radarr.test": "10.0.0.8",
     "api.mailgun.net": "93.184.215.22",
     "api.eu.mailgun.net": "93.184.215.22",
+    "indexer.test": "10.0.0.9",
 }
 PIN_ID = 4242
 PLEX_TOKEN = "plex-tv-e2e"
+#: What an indexer says it can do, and a search of it that finds nothing.
+_CAPS = (
+    '<caps><searching><search available="yes" supportedParams="q"/>'
+    '<tv-search available="yes" supportedParams="q"/>'
+    '<movie-search available="yes" supportedParams="q"/></searching></caps>'
+)
+_NOTHING_FOUND = "<rss><channel></channel></rss>"
 
 _BACK_KEYS = 90000
 
@@ -649,6 +657,9 @@ def _install_fakes(log: Path) -> None:
             raise requests.ConnectionError("e2e: the remote address does not answer")
         if parts.netloc == "nzbget.test:6789" and parts.path == "/jsonrpc":
             return _nzbget(json.get("method") if isinstance(json, dict) else None)
+        if parts.hostname == "indexer.test":
+            body = _CAPS if query.get("t") == ["caps"] else _NOTHING_FOUND
+            return base._answer(200, body, "application/xml")
         if parts.netloc in imports and method == "GET":
             return _import_arr(imports[parts.netloc], parts.path, query)
         if parts.hostname == "image.tmdb.org":
@@ -848,6 +859,7 @@ def _forget(app: FastAPI) -> None:
     # Its last reading of Plex's sessions is kept for a while; the state's is read afresh.
     dashboard_data._sessions_read = None
     app.state.downloads_built = None
+    app.state.storage_answer = None
 
 
 def _play(app: FastAPI, db_path: str) -> None:

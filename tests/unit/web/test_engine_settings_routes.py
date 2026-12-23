@@ -26,7 +26,7 @@ NOW = "2026-01-01T12:00:00+00:00"
 
 @pytest.fixture(autouse=True)
 def _engine_on(monkeypatch):
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
 
 
 class _Usable(StubNzbget):
@@ -479,7 +479,7 @@ def test_kinds_sharing_a_category_have_every_one_of_their_folders_checked(
     assert sorted(r.rsplit("/", 1)[-1] for r in seen["shared"]) == ["lib-anime", "lib-tv"]
 
 
-@pytest.mark.parametrize(("mode", "marked"), [("on", True), ("shadow", False), ("off", False)])
+@pytest.mark.parametrize(("mode", "marked"), [("on", True), ("off", False)])
 def test_a_saved_root_is_marked_only_while_the_engine_is_on(
     app_factory, authed_client, conn, monkeypatch, tmp_path, mode, marked
 ):

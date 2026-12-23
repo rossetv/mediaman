@@ -8,7 +8,7 @@ import json
 import re
 import time
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import quote
@@ -21,6 +21,9 @@ from fastapi.testclient import TestClient
 import mediaman
 from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.downloads import requested, strip
+from mediaman.domain.engine import current
+from mediaman.domain.engine.api import EpisodeRef, Release, TitleKey
+from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library import catalog as catalog
 from mediaman.domain.library.metadata.plex_watch import (
     PlexEpisode,
@@ -2170,6 +2173,41 @@ class TestHomeLead:
 
         assert (banner["ref"], banner["why"]["kind"]) == ("movie-101", "arrived")
         assert banner["why"]["words"] == "You asked for this · arrived today"
+
+    @pytest.mark.parametrize(
+        ("here", "said"), [(3, "3 of 6 episodes are here"), (6, "arrived today")]
+    )
+    def test_a_season_only_part_of_which_came_leads_with_how_much_of_it_is_here(
+        self, get, conn, monkeypatch, here, said
+    ):
+        show = TitleKey("tv", 77)
+        engine = FakeEngine(now=NOW - timedelta(days=1))
+        engine.know_show(77, "The Long Coast", tvdb_id=7700, seasons={2: [date(2024, 1, 1)] * 6})
+        engine.add_title(show, frozenset({2}))
+        for n in range(1, here + 1):
+            episode = Release(
+                show, f"E{n}", 1, "Indexer A", f"E{n}", "WEBDL-1080p", 5, 1,
+                episodes=(EpisodeRef(2, n),),
+            )  # fmt: skip
+            engine.offer(episode)
+            engine.finish(engine.grab(episode))
+        monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+        monkeypatch.setattr(current, "_published", [engine])
+        conn.execute(
+            "UPDATE media_items SET tmdb_id = 77, added_at = ? WHERE id = '502'",
+            ((NOW - timedelta(hours=3)).isoformat(),),
+        )
+        conn.commit()
+        catalog.clear_library_index()
+        insert_download_notification(
+            conn, title="The Long Coast", tmdb_id=77, media_type="tv", season_number=2,
+            username="aoife", email="a@example.com", created_at=NOW - timedelta(days=1),
+        )  # fmt: skip
+
+        banner = get("/").json()["banner"]
+
+        assert banner["ref"] == "show-500"
+        assert banner["why"]["words"] == f"You asked for this · {said}"
 
     def test_what_was_watched_today_leads_over_what_came_two_days_ago(self, get, conn):
         _play(conn, "aoife", "100", position=1200, duration=6000, item="100")

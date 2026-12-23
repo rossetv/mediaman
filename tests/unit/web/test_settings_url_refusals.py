@@ -38,7 +38,6 @@ def test_every_refused_address_is_listed_and_the_first_message_is_kept(
     body = client.put(
         "/api/settings",
         json={
-            "docker_proxy_url": "http://127.0.0.1:2375/?x=1",
             "plex_public_url": "http://169.254.169.254/",
             "plex_url": "http://no.such.host.invalid/",
             "base_url": "https://media.example.org",
@@ -46,11 +45,10 @@ def test_every_refused_address_is_listed_and_the_first_message_is_kept(
     ).json()
     assert body["error"] == "ssrf_blocked"
     assert body["message"].startswith("Plex URL ")
-    assert _refused(body) == ["plex_url", "plex_public_url", "docker_proxy_url"]
+    assert _refused(body) == ["plex_url", "plex_public_url"]
     texts = [d["text"] for d in body["detail"]]
     assert texts[0] == body["message"]
     assert texts[1].startswith("Plex Public URL ")
-    assert texts[2].startswith("Docker proxy URL ") and "query" in texts[2]
 
 
 def test_a_refused_address_saves_nothing(client, conn, nothing_resolves) -> None:
@@ -58,11 +56,11 @@ def test_a_refused_address_saves_nothing(client, conn, nothing_resolves) -> None
         "/api/settings",
         json={
             "plex_url": "http://no.such.host.invalid/",
-            "docker_proxy_url": "http://127.0.0.1:2375",
+            "base_url": "https://media.example.org",
         },
     )
     assert resp.status_code == 400
-    assert conn.execute("SELECT 1 FROM settings WHERE key = 'docker_proxy_url'").fetchone() is None
+    assert conn.execute("SELECT 1 FROM settings WHERE key = 'base_url'").fetchone() is None
 
 
 def test_the_base_url_is_checked_for_its_form_only(client, conn, nothing_resolves) -> None:

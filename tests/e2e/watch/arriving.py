@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from playwright.sync_api import Error
+
 
 def row(n: int, title: str, **more: Any) -> dict[str, Any]:
     return {
@@ -36,7 +38,10 @@ def stand_in(target: Any, rows: list[dict[str, Any]], **chip: Any) -> None:
     *chip* over the app's own."""
 
     def answer(route: Any) -> None:
-        body = route.fetch().json()
+        try:
+            body = route.fetch().json()
+        except Error:
+            return  # the page that asked has gone, and its answer with it
         body["arriving"] = rows
         body["chip"].update(chip)
         route.fulfill(json=body)

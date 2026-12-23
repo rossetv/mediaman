@@ -1,23 +1,13 @@
-"""What plays on Plex now, and whether a Docker socket proxy answers. Read with GET alone."""
+"""What plays on Plex now. Read with GET alone."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from urllib.parse import urlsplit
 from xml.etree.ElementTree import Element
 
-import requests
-
 from mediaman.domain.library.metadata.plex_watch import PlexWatch
-from mediaman.platform.http import SafeHTTPClient, SafeHTTPError
 
-_DOCKER_TIMEOUT: tuple[float, float] = (1.5, 2.5)
-_DOCKER_MAX_BYTES = 1024 * 1024
 _TEXT_MAX = 120
-
-
-class DockerUnavailable(Exception):
-    """The Docker proxy cannot be reached or sent something unreadable."""
 
 
 def _text(value: str | None) -> str:
@@ -80,34 +70,3 @@ class PlexActivity(PlexWatch):
                 )
             )
         return out
-
-
-def _base(url: str) -> str:
-    """The proxy's address from its scheme, host, port and path alone, so nothing typed after
-    them can move a request off the paths asked for."""
-    parts = urlsplit(url.strip())
-    host = parts.hostname or ""
-    if ":" in host:
-        host = f"[{host}]"
-    port = f":{parts.port}" if parts.port is not None else ""
-    return f"{parts.scheme}://{host}{port}{parts.path.rstrip('/')}"
-
-
-class DockerProxy:
-    """A socket proxy that allows GET /containers/json."""
-
-    def __init__(self, url: str) -> None:
-        self._http = SafeHTTPClient(
-            _base(url), default_timeout=_DOCKER_TIMEOUT, default_max_bytes=_DOCKER_MAX_BYTES
-        )
-
-    def check_reachable(self) -> None:
-        """Raise DockerUnavailable unless the proxy lists the containers."""
-        try:
-            listed = self._http.get("/containers/json", retry=False).json()
-        except (SafeHTTPError, requests.RequestException) as exc:
-            raise DockerUnavailable("The Docker proxy could not be reached") from exc
-        except (ValueError, RecursionError) as exc:
-            raise DockerUnavailable("The Docker proxy sent something unreadable") from exc
-        if not isinstance(listed, list):
-            raise DockerUnavailable("The Docker proxy sent no list of containers")

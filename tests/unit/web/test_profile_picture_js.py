@@ -121,8 +121,8 @@ def test_a_photo_is_sent_as_it_is_and_shown_at_once() -> None:
     [
         ("refused", "Too small."),
         ("proxy", "That photo is too big. Choose a smaller one."),
-        ("broken", "Couldn’t save your picture. Try again."),
-        ("offline", "Couldn’t reach mediaman. Check your connection and try again."),
+        ("broken", "mediaman didn’t answer. This may or may not have gone through."),
+        ("offline", "mediaman didn’t answer. This may or may not have gone through."),
     ],
 )
 def test_a_photo_that_was_not_saved_says_why_and_can_be_tried_again(case, words) -> None:

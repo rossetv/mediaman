@@ -78,8 +78,12 @@ def _rows(verdicts: Iterable[Verdict], ctx: TitleContext, now: datetime) -> list
         candidate = verdict.candidate
         series = candidate.parsed.series
         minutes = None
-        if ctx.runtime_minutes and not (series is not None and series.is_special):
-            minutes = ctx.runtime_minutes * max(1, len(candidate.episode_ids))
+        if not (series is not None and series.is_special):
+            # The length the search judged its size by: a double-length episode's own.
+            places = [(e.season, e.number) for e in ctx.episodes if e.id in candidate.episode_ids]
+            minutes = ctx.show.runs(places) if ctx.show else None
+            if minutes is None and ctx.runtime_minutes:
+                minutes = ctx.runtime_minutes * max(1, len(candidate.episode_ids))
         languages = list(candidate.languages)
         refused = ctx.merged.refusal(
             candidate.parsed.name,

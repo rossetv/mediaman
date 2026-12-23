@@ -1051,8 +1051,8 @@ def test_what_nobody_asked_to_have_replaced_is_no_part_of_a_shows_progress():
     )
 
     percents = {r.item["key"]: r.item["percent"] for r in rows}
-    # One landed of the two each; the better copy has fetched nothing yet.
-    assert percents == {"tv-701": 55, "tv-701:better": 50}
+    # One landed of the show's two; the better copy is told by itself and has fetched nothing yet.
+    assert percents == {"tv-701": 55, "tv-701:better": 0}
 
 
 def test_a_better_copy_nobody_asked_for_is_known_by_its_download_after_it_landed(conn):
@@ -1277,3 +1277,103 @@ def test_a_queue_a_full_disk_paused_is_told_apart_from_one_a_person_paused(
 
     assert (chip["outage"], chip["stops"]) == ("paused", ["nzbget_full"])
     assert card_words.of_titles(conn)["movie-601"]["text"] == "On hold"
+
+
+@pytest.mark.parametrize("asked_for", [False, True], ids=["by itself", "as a person asked"])
+def test_one_episode_fetched_again_is_told_as_that_one_and_not_as_its_season(
+    conn, people, fake, asked_for
+):
+    show = TitleKey("tv", 702)
+    fake.know_show(show.tmdb_id, "Salt Road", tvdb_id=72, seasons={3: [AIRED] * 10})
+    fake.advance(timedelta(days=-9))
+    fake.add_title(show, frozenset({3}))
+    for n in range(1, 10):
+        release = _release(show, f"E{n}", episodes=[EpisodeRef(3, n)])
+        fake.offer(release)
+        fake.finish(fake.grab(release))
+    fake.advance(timedelta(days=9))
+    again = _release(show, "E1 again", episodes=[EpisodeRef(3, 1)])
+    fake.offer(again)
+    if asked_for:
+        ref = fake.grab(again, replace_existing=True)
+    else:
+        ref = fake._start(again, replace_existing=True)
+    fake.progress(ref, 2400, bytes_per_second=1)
+
+    (row,) = _arriving(conn)
+
+    assert (row["season"], row["episodes"], row["percent"]) == (3, [[3, 1]], 40)
+    assert row["copy"] == ("another" if asked_for else "better")
+    # The season itself is not on its way: its own page is told of no download, nor is its card
+    # where nobody asked for one.
+    season = titles.parts(titles.built(conn, KEY), "tv-702").get(3)
+    assert season is None or season["state"] not in ("downloading", "queued")
+    if not asked_for:
+        assert card_words.of_titles(conn)["tv-702"]["text"] not in ("Downloading", "Getting it")
+
+
+def _looked(conn, user: str = "alex", *, admin: bool = True) -> list[dict]:
+    titles.forget_built()
+    return titles.glance(conn, KEY, user, admin=admin)["looked"]
+
+
+def test_only_a_title_a_copy_is_looked_for_is_listed_as_still_looked_for(conn, people, fake):
+    listed = {}
+    for name, (set_up, _, _) in STATES.items():
+        engine = FakeEngine(now=NOW)
+        engine.know_movie(FILM.tmdb_id, "Ember Coast", year=2024)
+        current._published[0] = engine
+        set_up(engine)
+        listed[name] = [row["key"] for row in _looked(conn)]
+
+    assert {name for name, keys in listed.items() if keys} == {"searching", "stuck"}
+
+
+def test_a_title_just_asked_for_is_listed_at_once_and_first(conn, people, fake):
+    fake.add_title(SHOW, frozenset({1}))
+    fake.searched(SHOW, 1)
+    fake.advance(timedelta(minutes=5))
+    fake.add_title(FILM)
+
+    first, second = _looked(conn)
+
+    assert (first["key"], first["looking"], first["sought"]) == ("movie-601", True, False)
+    assert (second["key"], second["seasons"], second["sought"]) == ("tv-701", [1], True)
+    assert first["since"] and second["since"]
+
+
+def test_a_season_that_arrives_is_not_also_told_as_looked_for(conn, people, fake):
+    fake.add_title(SHOW, frozenset({1, 2}))
+    release = _release(SHOW, "S1E1", episodes=[EpisodeRef(1, 1)])
+    fake.offer(release)
+    fake.grab(release)
+
+    (arrives,) = _arriving(conn)
+    (row,) = _looked(conn)
+
+    assert (arrives["key"], arrives["season"]) == ("tv-701", 1)
+    assert (row["key"], row["seasons"]) == ("tv-701", [2]) and row["id"] != row["key"]
+
+
+def test_a_member_is_told_of_their_own_with_no_name_and_no_look_now(conn, people, fake):
+    fake.add_title(FILM)
+    fake.searched(FILM, due=NOW + timedelta(hours=2))
+    fake.add_title(SHOW, frozenset({1}))
+    _ask(conn, "mia", FILM)
+    _ask(conn, "jo", FILM)
+
+    (mine,) = _looked(conn, "mia", admin=False)
+    admins = {row["key"]: row for row in _looked(conn)}
+
+    assert (mine["key"], mine["who"], mine["look"], mine["cancel"]) == (
+        "movie-601",
+        [],
+        False,
+        "forget",
+    )
+    assert mine["next_look"] == (NOW + timedelta(hours=2)).isoformat()
+    assert set(admins) == {"movie-601", "tv-701"} and set(admins["movie-601"]["who"]) == {
+        "jo",
+        "mia",
+    }
+    assert admins["movie-601"]["look"] and admins["movie-601"]["cancel"] == "stop"

@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
@@ -55,6 +55,8 @@ FULL_WALK_EVERY = timedelta(days=1)
 OVERLAP = timedelta(minutes=5)
 MOVIE_PAGE = 100
 SHOW_PAGE = 20
+# How many shows with a removed season a run asks after: each takes requests of its own.
+SHOWS_ASKED = 5
 # media_items.unlisted of a title Plex's last trusted listing was found without.
 _UNLISTED = 1
 
@@ -78,6 +80,10 @@ class LibraryRead:
     #: The replaced films, or shows, due to be read, with when each was marked; the mark goes
     #: once it is stored, unless it was marked again meanwhile.
     reread: dict[str, str] = field(default_factory=dict)
+    #: What mediaman removed that Plex still lists.
+    removed: set[str] = field(default_factory=set)
+    #: Which page of those the run asked Plex about.
+    turn: int = 0
 
 
 def read_marks(conn: sqlite3.Connection) -> dict[str, dict[str, object]]:
@@ -114,6 +120,8 @@ def next_mark(
         "uuid": engine._library_uuids.get(read.library_id),
         "type": engine._library_types.get(read.library_id),
         "retry": sorted(failed),
+        "removed": sorted(read.removed),
+        "turn": read.turn,
     }
 
 
@@ -224,6 +232,43 @@ def _order(key: str) -> tuple[int, str]:
     return (int(key), "") if key.isdecimal() else (0, key)
 
 
+def _still_removed(
+    engine: ScanEngine,
+    library_id: str,
+    listed: Mapping[str, str],
+    changed: Collection[str],
+    turn: int | None,
+) -> set[str]:
+    """Of what mediaman removed among *listed*, each key with that of the film or show to read it
+    by: what no file is back of.
+
+    Plex may list the removed for ever, and dates no change where a file is replaced. So a run asks
+    after those it dates one of, by *changed*, and after one page of the rest, by *turn*; after all
+    of them where *turn* is None. What it was not asked, or did not say, is still gone."""
+    gone = engine.removed_keys(library_id, listed)
+    shows = engine._library_types[library_id] == "show"
+    read = engine._plex.read_shows if shows else engine._plex.read_movies
+    size = SHOWS_ASKED if shows else MOVIE_PAGE
+    keys = sorted({listed[key] for key in gone}, key=_order)
+    pages = [keys[at : at + size] for at in range(0, len(keys), size)]
+    if turn is not None and pages:
+        dated = [key for key in keys if key in changed][:size]
+        rest = [key for key in pages[turn % len(pages)] if key not in dated]
+        pages = [page for page in (dated, rest) if page]
+    for page in pages:
+        try:
+            items = list(read(library_id, page))
+        except (*_HISTORY_ERRORS, ValueError):
+            logger.warning(
+                "Plex did not say what files it has of titles removed from library %s",
+                library_id,
+                exc_info=True,
+            )
+            break
+        gone -= {item["plex_rating_key"] for item in items if engine.has_file(library_id, item)}
+    return gone
+
+
 def read_library(
     engine: ScanEngine, library_id: str, mark: Mapping[str, object] | None
 ) -> LibraryRead:
@@ -236,7 +281,7 @@ def read_library(
     shows = engine._library_types[library_id] == "show"
     since = _since(engine, library_id, mark)
     reread = _due_rereads(engine, library_id)
-    retry = _retry_keys(mark) | reread.keys()
+    retry = _keys_of(mark, "retry") | reread.keys()
     stored = {
         row["id"]: row
         for row in conn.execute(
@@ -245,7 +290,9 @@ def read_library(
         )
     }
     # Plex lists for a while what mediaman removed: it counts as gone, stored or not.
-    removed = engine.removed_keys(library_id)
+    removed = _keys_of(mark, "removed")
+    before = mark.get("turn") if mark else None
+    turn = before + 1 if isinstance(before, int) else 0
     changed: set[str] = set()
     if since is not None:
         try:
@@ -259,8 +306,11 @@ def read_library(
     show_of: dict[str, str] = {}
     if shows:
         seasons = list(plex.list_seasons(library_id))
-        listed = {season.key for season in seasons} - removed
         show_of = {season.key: season.show_key for season in seasons}
+        removed = _still_removed(
+            engine, library_id, show_of, changed, None if since is None else turn
+        )
+        listed = show_of.keys() - removed
         new = listed - stored.keys()
         if since is not None:
             changed |= {
@@ -286,17 +336,30 @@ def read_library(
             # Plex lists every film stored as listed, and those changed or held to retry,
             # if it lists as many; a held film not stored yet makes a gone one show.
             known = {k for k, row in stored.items() if row["unlisted"] != _UNLISTED} | changed
-            known |= retry
+            known |= retry | removed
             if plex.count_movies(library_id) != len(known):
                 known = None
         listed = known if known is not None else set(plex.list_movie_keys(library_id))
+        removed = _still_removed(
+            engine,
+            library_id,
+            {key: key for key in listed},
+            changed,
+            None if since is None else turn,
+        )
         listed -= removed
         new = listed - stored.keys()
         changed |= new
         everything = sorted(listed, key=_order)
 
     read = LibraryRead(
-        library_id=library_id, shows=shows, full=since is None, listed=listed, reread=reread
+        library_id=library_id,
+        shows=shows,
+        full=since is None,
+        listed=listed,
+        reread=reread,
+        removed=removed,
+        turn=turn,
     )
     try:
         # A title not stored yet may have been watched before *since*.
@@ -330,9 +393,9 @@ def read_library(
     return read
 
 
-def _retry_keys(mark: Mapping[str, object] | None) -> set[str]:
-    retry = mark.get("retry") if mark else None
-    return {key for key in retry if isinstance(key, str)} if isinstance(retry, list) else set()
+def _keys_of(mark: Mapping[str, object] | None, name: str) -> set[str]:
+    keys = mark.get(name) if mark else None
+    return {key for key in keys if isinstance(key, str)} if isinstance(keys, list) else set()
 
 
 def _stored_episode_keys(stored: str | None) -> set[str]:

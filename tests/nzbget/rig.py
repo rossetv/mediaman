@@ -1,0 +1,433 @@
+"""One real NZBGet in a container, one real mediaman, and what a test asks and sees of them.
+
+For a CI machine only: it starts and removes a container on the host's network. Every name,
+password and video here is made up.
+"""
+
+from __future__ import annotations
+
+import base64
+import contextlib
+import http.client
+import json
+import os
+import secrets
+import shutil
+import socket
+import sqlite3
+import subprocess
+import sys
+import time
+from collections.abc import Callable, Iterator, Sequence
+from pathlib import Path
+from typing import Any
+
+from tests.nzbget.plex import Plex
+from tests.nzbget.usenet import API_KEY, Usenet
+
+IMAGE = (
+    "nzbgetcom/nzbget:v26.3@sha256:f451d98066cbc0c108146420a61a60f7638de50e067738951461e0105eeaa56d"
+)
+#: Of memory, taken only as it is written to: room for what mediaman keeps free of a disk.
+DISK_BYTES = 60 * 1024**3
+USER, PASSWORD = "made-up", "made-up-password"
+
+#: Unpacks as 7z does, once the file ``hold`` beside it is gone.
+_UNPACKER = """#!/bin/sh
+while [ -e "$(dirname "$0")/hold" ]; do sleep 0.2; done
+exec 7z "$@"
+"""
+
+
+def wait_until[T](what: str, ready: Callable[[], T], seconds: float = 60) -> T:
+    ends = time.monotonic() + seconds
+    while True:
+        if found := ready():
+            return found
+        if time.monotonic() > ends:
+            raise AssertionError(f"gave up waiting for {what}")
+        time.sleep(0.25)
+
+
+def _docker(*args: str, check: bool = True) -> str:
+    done = subprocess.run(["docker", *args], capture_output=True, text=True, timeout=300)
+    if check and done.returncode:
+        raise RuntimeError(f"docker {args[0]} failed: {done.stderr}")
+    return done.stdout
+
+
+def _resize(disk: Path, size: int) -> None:
+    subprocess.run(["sudo", "mount", "-o", f"remount,size={size}", str(disk)], check=True)
+
+
+def _free_port() -> int:
+    with socket.socket() as found:
+        found.bind(("127.0.0.1", 0))
+        return int(found.getsockname()[1])
+
+
+def _ask(
+    port: int, method: str, path: str, body: object, headers: dict[str, str], seconds: float
+) -> tuple[int, dict[str, Any]]:
+    """The status and the JSON a server on this machine answers with."""
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=seconds)
+    # Connected to the address itself: the tests' own name lookup sends every host off this machine.
+    conn.sock = socket.socket()
+    conn.sock.settimeout(seconds)
+    try:
+        conn.sock.connect(("127.0.0.1", port))
+        sent = None if body is None else json.dumps(body).encode()
+        conn.request(method, path, sent, {"Content-Type": "application/json", **headers})
+        answer = conn.getresponse()
+        said = answer.read()
+    finally:
+        conn.close()
+    try:
+        return answer.status, json.loads(said)
+    except ValueError:
+        return answer.status, {"text": said.decode(errors="replace")}
+
+
+class Nzbget:
+    """The container, and what it says over its own API."""
+
+    def __init__(self, folder: Path, news_port: int) -> None:
+        self.folder, self.port = folder, _free_port()
+        self.name = f"mediaman-test-nzbget-{self.port}"
+        self.config = folder / "config"
+        self.config.mkdir()
+        unpacker = self.config / "unpack.sh"
+        unpacker.write_text(_UNPACKER)
+        unpacker.chmod(0o755)
+        self.hold = self.config / "hold"
+        settings = {
+            "MainDir": f"{folder}/downloads",
+            "DestDir": "${MainDir}/completed",
+            "InterDir": "${MainDir}/intermediate",
+            "ControlIP": "127.0.0.1",
+            "ControlPort": str(self.port),
+            "ControlUsername": USER,
+            "ControlPassword": PASSWORD,
+            "AuthorizedIP": "",
+            "SevenZipCmd": str(unpacker),
+            "Server1.Host": "127.0.0.1",
+            "Server1.Port": str(news_port),
+            "Server1.Encryption": "no",
+            "Server1.Username": "made-up",
+            "Server1.Password": "made-up",
+            "Server1.Connections": "4",
+        }
+        sample = _docker(
+            "run", "--rm", "--entrypoint", "cat", IMAGE, "/app/nzbget/share/nzbget/nzbget.conf"
+        )
+        kept = [n for n in sample.splitlines() if n.partition("=")[0] not in settings]
+        lines = [*kept, *(f"{name}={value}" for name, value in settings.items())]
+        (self.config / "nzbget.conf").write_text("\n".join(lines) + "\n")
+        _docker(
+            "run", "-d", "--name", self.name, "--network", "host",
+            "-e", f"PUID={os.getuid()}", "-e", f"PGID={os.getgid()}",
+            "-v", f"{self.config}:/config", "-v", f"{folder}:{folder}:rslave", IMAGE,
+        )  # fmt: skip
+        self.wait()
+
+    def call(self, method: str, *params: object) -> Any:
+        login = base64.b64encode(f"{USER}:{PASSWORD}".encode()).decode()
+        asked = {"method": method, "params": params}
+        headers = {"Authorization": f"Basic {login}"}
+        return _ask(self.port, "POST", "/jsonrpc", asked, headers, 10)[1]["result"]
+
+    def wait(self) -> None:
+        def answers() -> bool:
+            try:
+                return bool(self.call("version"))
+            except (OSError, http.client.HTTPException):
+                return False
+
+        wait_until("NZBGet to answer", answers)
+
+    def queue(self, name: str) -> dict[str, Any] | None:
+        return next((g for g in self.call("listgroups") if g["NZBName"] == name), None)
+
+    def history(self, name: str) -> dict[str, Any] | None:
+        return next((h for h in self.call("history") if h["Name"] == name), None)
+
+    def has(self, name: str) -> bool:
+        return bool(self.queue(name) or self.history(name))
+
+    def edit(self, command: str, entry: dict[str, Any]) -> None:
+        assert self.call("editqueue", command, "", [entry["NZBID"]]) is True
+
+    def stop(self) -> None:
+        _docker("stop", "-t", "5", self.name)
+
+    def start(self) -> None:
+        _docker("start", self.name)
+        self.wait()
+
+    def hang(self) -> None:
+        """Take calls and answer none, as a machine that is far too busy."""
+        _docker("pause", self.name)
+
+    def go_on(self) -> None:
+        _docker("unpause", self.name)
+
+    def configure(self, **options: str) -> None:
+        """Start it over with these settings."""
+        self.stop()
+        file = self.config / "nzbget.conf"
+        kept = [n for n in file.read_text().splitlines() if n.partition("=")[0] not in options]
+        lines = [*kept, *(f"{name}={value}" for name, value in options.items())]
+        file.write_text("\n".join(lines) + "\n")
+        self.start()
+
+    def close(self) -> None:
+        print(_docker("logs", "--tail", "40", self.name, check=False))
+        _docker("rm", "-f", self.name, check=False)
+
+
+class Mediaman:
+    """The app's process, and one admin's presses on it."""
+
+    def __init__(self, folder: Path, usenet: Usenet, plex: Plex) -> None:
+        self.folder, self.usenet, self.plex, self.port = folder, usenet, plex, _free_port()
+        self.data = folder / "data"
+        self.data.mkdir()
+        self.log = folder / "mediaman.log"
+        self.key = secrets.token_hex(32)
+        self.environment = os.environ | {
+            "MEDIAMAN_ENGINE": "on",
+            "MEDIAMAN_SECRET_KEY": self.key,
+            "MEDIAMAN_DATA_DIR": str(self.data),
+            "MEDIAMAN_PORT": str(self.port),
+            "MEDIAMAN_BIND_HOST": "127.0.0.1",
+            "MEDIAMAN_ALLOWED_HOSTS": "127.0.0.1",
+            "MEDIAMAN_REAUTH_WINDOW_SECONDS": "3600",
+            "MEDIAMAN_FORCE_SECURE_COOKIES": "false",
+            "MEDIAMAN_DELETE_ROOTS": f"{folder}/films:{folder}/tv",
+        }
+        self.sessions = self._first_people()
+        self.start()
+
+    def _first_people(self) -> dict[str, str]:
+        """An install whose setup is done; the sessions of Amy, an admin, and of Bob, who is none."""
+        from mediaman.domain.auth.password_hash import create_user
+        from mediaman.domain.auth.reauth import grant_recent_reauth
+        from mediaman.domain.auth.session_store import create_session
+        from mediaman.platform.crypto import encrypt_value, is_canary_valid
+        from mediaman.platform.db import init_db
+
+        conn = init_db(str(self.data / "mediaman.db"))
+        assert is_canary_valid(conn, self.key)
+        settings = [
+            ("setup_finished", "true", 0),
+            ("plex_url", self.plex.url, 0),
+            ("plex_libraries", '["1", "2"]', 0),
+        ]
+        for name in ("tmdb_read_token", "plex_token"):
+            settings.append(
+                (name, encrypt_value("made-up", self.key, conn=conn, aad=name.encode()), 1)
+            )
+        with conn:
+            conn.executemany(
+                "INSERT INTO settings (key, value, encrypted, updated_at)"
+                " VALUES (?, ?, ?, datetime('now'))",
+                settings,
+            )
+        sessions = {}
+        for name, role in (("amy", "admin"), ("bob", "viewer")):
+            create_user(conn, name, PASSWORD, enforce_policy=False, role=role)
+            sessions[name] = create_session(conn, name)
+        grant_recent_reauth(conn, sessions["amy"], "amy")
+        conn.commit()
+        conn.close()
+        return sessions
+
+    def start(self, *how: str, under: Sequence[str] = ()) -> None:
+        """Start it, *under* another command where given."""
+        with self.log.open("ab") as log:
+            self.process = subprocess.Popen(
+                [*under, sys.executable, "-m", "tests.nzbget.app", self.usenet.url, *how],
+                env=self.environment, stdout=log, stderr=log,
+            )  # fmt: skip
+
+        def answers() -> bool:
+            assert self.process.poll() is None, self.log.read_text()[-4000:]
+            try:
+                return self.get("/api/engine/clients")[0] == 200
+            except (OSError, http.client.HTTPException):
+                return False
+
+        wait_until("mediaman to answer", answers)
+
+    def stop(self) -> None:
+        self.process.terminate()
+        self.process.wait(30)
+
+    def kill(self) -> None:
+        self.process.kill()
+        self.process.wait(30)
+
+    def recorded(self, title: str) -> list[tuple[str, int]]:
+        """The name and size of each file the database has of the film or show."""
+        with contextlib.closing(sqlite3.connect(self.data / "mediaman.db", timeout=30)) as conn:
+            rows = conn.execute(
+                "SELECT f.relative_path, f.size_bytes FROM engine_movie_files f"
+                " JOIN engine_movies t ON t.id = f.movie_id WHERE t.title = :title"
+                " UNION ALL SELECT f.relative_path, f.size_bytes FROM engine_episode_files f"
+                " JOIN engine_series t ON t.id = f.series_id WHERE t.title = :title",
+                {"title": title},
+            ).fetchall()
+        return [(path.rpartition("/")[2], size) for path, size in rows]
+
+    def get(self, path: str, who: str = "amy") -> tuple[int, dict[str, Any]]:
+        return self._ask("GET", path, None, who)
+
+    def post(self, path: str, who: str = "amy", **body: object) -> tuple[int, dict[str, Any]]:
+        return self._ask("POST", path, body, who)
+
+    def delete(self, path: str) -> tuple[int, dict[str, Any]]:
+        return self._ask("DELETE", path, None, "amy")
+
+    def _ask(self, method: str, path: str, body: object, who: str) -> tuple[int, dict[str, Any]]:
+        origin = f"http://127.0.0.1:{self.port}"
+        headers = {"Cookie": f"session_token={self.sessions[who]}", "Origin": origin}
+        return _ask(self.port, method, path, body, headers, 90)
+
+
+class Rig:
+    """The whole of it, with a library of films and one of shows on disk."""
+
+    def __init__(self, folder: Path) -> None:
+        self.folder = folder
+        self.films, self.tv = folder / "films", folder / "tv"
+        for made in (self.films, self.tv, folder / "downloads"):
+            made.mkdir()
+        # The films and what NZBGet still fetches each have a small disk of their own, which a test
+        # can fill. The shows' downloads have another, so that a show is copied into its library
+        # and a film only renamed.
+        self.disks = [self.films, folder / "downloads", self.tv / ".mediaman-incoming"]
+        for disk in self.disks:
+            disk.mkdir(exist_ok=True)
+            options = f"size={DISK_BYTES},uid={os.getuid()},gid={os.getgid()},mode=755"
+            subprocess.run(
+                ["sudo", "mount", "-t", "tmpfs", "-o", options, "tmpfs", disk], check=True
+            )
+        self.usenet = Usenet()
+        self.nzbget = Nzbget(folder, self.usenet.news_port)
+        self.plex = Plex(self.films, self.tv, self.usenet)
+        self.app = Mediaman(folder, self.usenet, self.plex)
+
+    def close(self) -> None:
+        self.app.stop()
+        self.nzbget.close()
+        self.plex.close()
+        self.usenet.close()
+        for disk in self.disks:
+            subprocess.run(["sudo", "umount", "-l", disk], check=False)
+
+    def set_up(self) -> None:
+        """Connect the libraries, NZBGet and the indexer, each as Settings does."""
+        libraries = [
+            {"plex_library_id": "1", "kind": "movie", "new_folder": str(self.films)},
+            {"plex_library_id": "2", "kind": "tv", "new_folder": str(self.tv)},
+        ]
+        self.ok(self.app.post("/api/engine/quality-files", libraries=libraries))
+        for root in self.ok(self.app.get("/api/engine/roots"))["roots"]:
+            self.ok(self.app.post(f"/api/engine/roots/{root['id']}/connected"))
+        self.ok(
+            self.app.post(
+                "/api/engine/clients", name="NZBGet", username=USER, password=PASSWORD,
+                url=f"http://127.0.0.1:{self.nzbget.port}",
+            )
+        )  # fmt: skip
+        self.ok(self.app.post("/api/engine/downloading/categories", kinds=["movie", "tv"]))
+        self.ok(
+            self.app.post(
+                "/api/engine/indexers", name="Made up", base_url=self.usenet.url, api_key=API_KEY
+            )
+        )
+
+    @staticmethod
+    def ok(answer: tuple[int, dict[str, Any]]) -> dict[str, Any]:
+        status, body = answer
+        assert status in (200, 201), f"{status}: {body}"
+        return body
+
+    # --- what a person asks and sees ---
+
+    def get_film(self, tmdb_id: int, title: str, who: str = "amy") -> None:
+        asked = {"media_type": "movie", "tmdb_id": tmdb_id, "title": title}
+        self.ok(self.app.post("/api/search/download", who, **asked))
+
+    def get_season(self, tmdb_id: int, title: str, season: int) -> None:
+        self.ok(
+            self.app.post(
+                "/api/search/download", media_type="tv", tmdb_id=tmdb_id, title=title,
+                monitored_seasons=[season], search_seasons=[season],
+            )
+        )  # fmt: skip
+
+    def row(self, title: str, who: str = "amy") -> dict[str, Any] | None:
+        """The title's row of Downloads."""
+        items = self.ok(self.app.get("/api/downloads", who))["items"]
+        # A title may be told from another of its name by its year.
+        return next((i for i in items if i["title"].partition(" (")[0] == title), None)
+
+    def press(self, title: str, action: str, **body: object) -> tuple[int, dict[str, Any]]:
+        row = self.row(title)
+        assert row is not None, f"{title} is not listed"
+        return self.app.post(f"/api/downloads/{row['key']}/{action}", **body)
+
+    def shows(self, title: str, state: str, seconds: float = 60) -> dict[str, Any]:
+        """The title's row once it stands at *state*."""
+        last: list[object] = [None]
+
+        def there() -> dict[str, Any] | None:
+            last[0] = row = self.row(title)
+            return row if row and row["state"] == state else None
+
+        try:
+            return wait_until(f"{title} to be {state}", there, seconds)
+        except AssertionError as exc:
+            raise AssertionError(f"{exc}; it stands at {last[0]}") from None
+
+    # --- what is on disk ---
+
+    @contextlib.contextmanager
+    def full(self, disk: Path, free: int = 16384) -> Iterator[None]:
+        """That disk with only so many bytes free."""
+        _resize(disk, shutil.disk_usage(disk).used + free)
+        try:
+            yield
+        finally:
+            _resize(disk, DISK_BYTES)
+
+    def library(self, folder: Path) -> dict[str, bytes]:
+        """Each video in a library, the downloads in it left out, by its path there."""
+        return {
+            str(p.relative_to(folder)): p.read_bytes()
+            for p in folder.rglob("*.mkv")
+            if ".mediaman-incoming" not in p.parts
+        }
+
+    def left_behind(self, name: str) -> list[str]:
+        """What the download *name* still has in NZBGet and on disk."""
+        kept = [
+            *self.films.glob(".mediaman-incoming/*/*"),
+            *self.tv.glob(".mediaman-incoming/*/*"),
+            *self.folder.glob("downloads/intermediate/*"),
+        ]
+        left = sorted(str(p.relative_to(self.folder)) for p in kept if p.name.startswith(name))
+        return [*left, *(["in NZBGet"] if self.nzbget.has(name) else [])]
+
+    def nothing_left(self, name: str, seconds: float = 60) -> None:
+        last: list[str] = []
+
+        def gone() -> bool:
+            last[:] = self.left_behind(name)
+            return not last
+
+        try:
+            wait_until(f"nothing to be left of {name}", gone, seconds)
+        except AssertionError as exc:
+            raise AssertionError(f"{exc}; there is {last}") from None

@@ -111,6 +111,18 @@ def test_an_added_indexer_that_does_not_work_opens_with_its_fix(seen) -> None:
     assert refused["fix"] is True
 
 
+def test_the_name_offered_follows_the_address_until_one_is_typed(seen) -> None:
+    assert seen["named"] == ["Lantern", "Example 2", "Mine", "Mine", "", "Harbour"]
+
+
+def test_a_name_emptied_is_saved_as_the_one_from_the_address(seen) -> None:
+    assert seen["unnamed"] == [["PUT", "/api/engine/indexers/1", {"name": "Example"}]]
+
+
+def test_the_share_kept_for_presses_is_said_only_where_there_is_a_limit(seen) -> None:
+    assert seen["share"] == [True, False]
+
+
 def test_removing_an_indexer_asks_first_and_goes_back(seen) -> None:
     remove = seen["remove"]
     assert remove["confirm"].startswith("Remove Example?")

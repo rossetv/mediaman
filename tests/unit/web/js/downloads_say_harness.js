@@ -18,6 +18,7 @@ class Clocked extends Date {
 const ctx = vm.createContext({ window: {}, Date: Clocked });
 const SOURCE = fs.readFileSync(path.join(JS, 'downloads/say.js'), 'utf8');
 vm.runInContext('delete Object.assign; delete Date.prototype.toLocaleDateString; delete Date.prototype.toLocaleTimeString;', ctx);
+require('./fake_reach')(ctx);
 vm.runInContext(SOURCE, ctx);
 const D = ctx.window.MM.downloads;
 
@@ -37,6 +38,10 @@ const scenarios = {
   client: () => all('admin', 'client'),
   unreached: () => all('admin', 'unreached'),
   setup: () => all('admin', null, 'Add an indexer in Settings and it starts looking.'),
+  notesOf: () => {
+    const [outage, stops, admin] = JSON.parse(process.argv[3]);
+    return D.notes(outage, stops, admin, NOW).map((n) => ({ title: n.title, line: n.line, href: n.link && n.link.href }));
+  },
   notes: () => {
     const notes = (outage, stops, admin) => D.notes(outage, stops, admin, NOW).map((n) => [n.title, n.line, n.link && n.link.href]);
     return {
@@ -125,6 +130,8 @@ const scenarios = {
     const row = (more) => ({ kind: 'film', state: 'downloading', percent: 40, minutes: 75, season: null, episodes: [], copy: '', who: [], ...more });
     const show = { kind: 'show', season: 2, episodes: [[2, 4]] };
     return [[row()], [row({ minutes: null })], [row(show)], [row({ ...show, season: null, episodes: [[1, 1], [2, 1]] })], [row({ copy: 'another' })],
+      [row({ ...show, copy: 'another' })], [row({ ...show, copy: 'better', episodes: [1, 2, 3, 4].map((n) => [2, n]) })],
+      [row({ ...show, episodes: [[2, 1], [2, 2], [2, 5]] })], [row({ ...show, season: 0, episodes: [[0, 2]] })],
       [row(), 'client'], [row({ state: 'almost_ready', percent: 100 }), 'filing'], [row({ who: ['mia', 'sam', 'jo'] })]].map((a) => D.arrival(a[0], a[1] || ''));
   },
   made: () => {

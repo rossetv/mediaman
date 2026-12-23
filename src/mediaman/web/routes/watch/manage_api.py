@@ -2,7 +2,7 @@
 its quality profile, which seasons and episodes it fetches, the releases it refuses, its files,
 and a search at once. A change answers with the title's card, as ``title_admin`` gives it.
 
-Admins only. There only while the engine is on: off or in shadow every route answers 404, and
+Admins only. There only while the engine is on: off every route answers 404, and
 while the engine is still starting, 503.
 """
 
@@ -193,6 +193,8 @@ def manage_wanted(ref: str, body: _Wanted, admin: str = Depends(get_current_admi
         return respond_err("invalid", message="Episodes need their season.")
     pressed_at = now_utc()
     try:
+        state = engine.states([title.key]).get(title.key)
+        wanted = [s.number for s in state.seasons if s.wanted] if state is not None else []
         if body.episodes is not None:
             assert body.season is not None  # checked above
             refs = frozenset(EpisodeRef(body.season, n) for n in body.episodes)
@@ -216,7 +218,8 @@ def manage_wanted(ref: str, body: _Wanted, admin: str = Depends(get_current_admi
         named = None if body.season is None else frozenset({body.season})
         requested.disclaim(conn, title.key.kind, title.key.tmdb_id, named)
     else:
-        jobs.stopped_by_a_person(conn, engine, title.key, pressed_at)
+        stopped = wanted if body.season is None else [body.season]
+        jobs.stopped_by_a_person(conn, engine, title.key, pressed_at, admin, stopped)
     forget_built()
     return _answer(conn, ref, admin)
 

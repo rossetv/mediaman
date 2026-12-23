@@ -10,6 +10,7 @@ import json
 import logging
 import threading
 import time
+from datetime import date
 
 import pytest
 import requests
@@ -1067,3 +1068,68 @@ def test_nzbget_is_saved_once_its_login_is_taken_and_only_once(api, conn, secret
     assert api.post("/api/engine/clients", json=body).status_code == 201
     assert api.post("/api/engine/clients", json=body).status_code == 200
     assert len(config_store.list_clients(conn, secret_key)) == 1
+
+
+# --- an indexer's name ---
+
+
+def _kept(conn, secret_key, indexer_id):
+    """All that is held about an indexer besides its name."""
+    row = config_store.get_indexer(conn, secret_key, indexer_id, with_secret=True)
+    del row["name"]
+    held = [
+        tuple(r)
+        for table in ("engine_indexer_status", "engine_grabs", "engine_blocklist")
+        for r in conn.execute(f"SELECT * FROM {table} WHERE indexer_id = ?", (indexer_id,))
+    ]
+    mails = conn.execute(
+        "SELECT key, value FROM engine_meta WHERE key LIKE 'indexer%' ORDER BY key"
+    ).fetchall()
+    return row, held, [tuple(r) for r in mails]
+
+
+def test_a_renamed_indexer_keeps_all_that_is_held_about_it_and_is_not_asked(
+    api, conn, secret_key, working, net
+):
+    indexer_id = working["indexer"]
+    config_store.update_indexer(
+        conn, secret_key, indexer_id, daily_query_limit=100, daily_grab_limit=10, priority=10
+    )
+    config_store.set_indexer_expiry(conn, indexer_id, date(2030, 1, 1), date(2026, 1, 1))
+    config_store.put_indexer_status(
+        conn, indexer_id, query_count=7, grab_count=2, count_day=date(2026, 1, 1)
+    )
+    _grab(conn, working["client"])
+    with conn:
+        conn.execute("UPDATE engine_grabs SET indexer_id = ?", (indexer_id,))
+        conn.execute(
+            "INSERT INTO engine_blocklist (kind, title_id, release_title, indexer_id, created_at)"
+            " VALUES ('tv', 1, 'Harbour.Lights.S01E03-GRP', ?, ?)",
+            (indexer_id, NOW),
+        )
+        conn.execute(
+            "INSERT INTO engine_meta (key, value) VALUES (?, '30')",
+            (f"indexer_expiry_sent:{indexer_id}:2030-01-01:admin@example.com",),
+        )
+    before = _kept(conn, secret_key, indexer_id)
+
+    renamed = api.put(f"/api/engine/indexers/{indexer_id}", json={"name": "  My <b>one</b>  "})
+
+    assert renamed.status_code == 200, renamed.text
+    assert renamed.json()["indexer"]["name"] == "My <b>one</b>"
+    assert _kept(conn, secret_key, indexer_id) == before
+    assert net.asked == []
+
+
+def test_two_indexers_are_never_given_one_name(api, conn, secret_key, net):
+    one = _indexer(conn, secret_key, "one.example")
+    two = _indexer(conn, secret_key, "two.example")
+
+    renamed = api.put(f"/api/engine/indexers/{two}", json={"name": "ONE.example"})
+    added = _add_indexer(api, "three.example", name="one.example")
+
+    for refused in (renamed, added):
+        assert (refused.status_code, refused.json()["field"]) == (422, "name")
+        assert "already called" in refused.json()["message"]
+    assert [row["name"] for row in _saved(conn, secret_key)] == ["one.example", "two.example"]
+    assert api.put(f"/api/engine/indexers/{one}", json={"name": "One.example"}).status_code == 200

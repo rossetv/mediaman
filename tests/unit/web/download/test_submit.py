@@ -143,7 +143,7 @@ def test_a_link_for_a_show_here_but_for_a_held_episode_says_so(
     monkeypatch.setattr(engine, "states", lambda keys: {SHOW: here})
     resp = _post(app_factory, conn, _make_token(secret_key, "Severance", "tv", 601))
     assert resp.json()["download_state"] == "in_library"
-    assert resp.json()["kept_out"] == "1 episode is still missing and waits for a check."
+    assert resp.json()["kept_out"] == "1 episode is still missing."
 
 
 @pytest.mark.parametrize(("role", "status"), [("viewer", 403), ("admin", 200)])

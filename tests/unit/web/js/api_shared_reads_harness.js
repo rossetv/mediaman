@@ -20,7 +20,8 @@ function load() {
       });
     }),
   };
-  vm.runInNewContext(source, Object.assign(window, { window, console, Date: { now: () => clock } }));
+  require('./fake_reach')(Object.assign(window, { Date: { now: () => clock } }));
+  vm.runInNewContext(source, window);
   const settle = () => new Promise((r) => setImmediate(r));
   return {
     api: window.MM.api, sent, settle,

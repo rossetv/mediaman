@@ -122,6 +122,7 @@ async function page(first, answer = () => undefined) {
     settings: {},
   };
   vm.createContext(ctx);
+  require('./fake_reach')(ctx);
   SCRIPTS.forEach((s) => vm.runInContext(fs.readFileSync(path.join(JS, s), 'utf8'), ctx, { filename: s }));
   const D = ctx.MM.settings.downloading;
   D.init();
@@ -153,7 +154,7 @@ const scenarios = {
     const said = (code, more) => { const w = p.W.problem(problem(code, more), body([])); return [w.title, w.text, w.todo || '', (w.acts || []).map((a) => a[0])]; };
     return {
       codes: p.W.codes,
-      cannotFile: ['no_folder', 'not_unpacked', 'not_writable'].map((what) => said('cannot_file', { what, path: what === 'not_writable' ? '/shows' : null })),
+      cannotFile: ['no_folder', 'not_unpacked', 'not_writable', 'not_filed', 'brand_new'].map((what) => said('cannot_file', { what, path: what === 'not_writable' ? '/shows' : null })),
       noSpace: said('nzbget_paused', { what: 'space' }),
     };
   },
@@ -208,7 +209,6 @@ const scenarios = {
       address: [[problem('nzbget_address', { what: 'refused' })]],
       paused: [[problem('nzbget_paused')]],
       news: [[problem('indexer_key', { level: 'warn' }), problem('nzbget_news_server')]],
-      trial: [[problem('nzbget_down')], { state: 'trial' }],
       // A warning is told at once, and may have passed all the same.
       warned: [[problem('nzbget_renames', { level: 'warn' })], { state: 'care' }],
     };

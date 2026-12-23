@@ -126,3 +126,29 @@ def test_a_title_with_every_word_in_another_order_is_found_beside_many_phrase_hi
     assert found[:3] == ["The Harbour", "The Harbour Lights", "The Harbour Master"]
     assert "The Northern Harbour" in found
     assert "Harbours Apart" not in found
+
+
+@pytest.mark.parametrize("role", ["admin", "viewer"])
+@pytest.mark.parametrize(
+    ("typed", "titles"),
+    [
+        ("harbour run 2049", ["Harbour Run", "Harbour Run 2049", "Harbour Run Returns"]),
+        ("harbour run 2019", ["Harbour Run Returns", "Harbour Run", "Harbour Run 2049"]),
+        ("harbour run 1999", ["Harbour Run", "Harbour Run 2049", "Harbour Run Returns"]),
+    ],
+    ids=["a year in a title", "a film's year", "no film's year"],
+)
+def test_a_search_ending_in_a_year_lists_the_films_of_that_year_first(
+    app_factory, conn, role, typed, titles
+):
+    insert_settings(conn, plex_libraries='["1"]')
+    insert_admin_user(conn, username="aoife", role=role)
+    person = TestClient(app_factory(browse_api.router, conn=conn))
+    person.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "aoife"))
+    films = [("Harbour Run", 2015), ("Harbour Run 2049", 2017), ("Harbour Run Returns", 2019)]
+    for key, (title, year) in enumerate(films, 1):
+        insert_media_item(conn, id=str(key), plex_rating_key=str(key), title=title)
+        conn.execute("UPDATE media_items SET year = ? WHERE id = ?", (year, str(key)))
+    conn.commit()
+
+    assert _titles(person, typed) == titles

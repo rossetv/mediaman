@@ -328,7 +328,7 @@ class TestShowRows:
         assert row["notified"] == 0 and not sent
         assert _is_backed_off(row_id, datetime.now(UTC))
 
-    @pytest.mark.parametrize("mode", ["off", "shadow"])
+    @pytest.mark.parametrize("mode", ["off"])
     def test_with_downloads_switched_off_nothing_is_claimed_so_no_mail_is_lost(
         self, tmp_path, monkeypatch, engine, mode
     ):

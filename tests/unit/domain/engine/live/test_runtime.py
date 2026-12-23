@@ -1,5 +1,4 @@
-"""The running engine: shadow builds nothing that can send, import, delete, write a library
-folder, ask Plex or mail; on builds all of it; a client that keeps no history stops the start;
+"""The running engine: on builds all of it; a client that keeps no history stops the start;
 and a stop always returns by its deadline, even while the start is still going."""
 
 from __future__ import annotations
@@ -17,7 +16,7 @@ from pathlib import Path
 import pytest
 
 import mediaman
-from mediaman.domain.engine import config_store, given_up_mail, state, test_run
+from mediaman.domain.engine import config_store, failures, given_up_mail, state, test_run
 from mediaman.domain.engine.api import EngineUnavailable, GrabRefused, TitleKey, UnknownTitle
 from mediaman.domain.engine.clients.base import (
     ClientCategory,
@@ -32,7 +31,7 @@ from mediaman.domain.engine.importing import workers
 from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.library import dubbed, namesakes, presence, store
-from mediaman.domain.engine.live import config, runtime
+from mediaman.domain.engine.live import config, runtime, ticker
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.ticker import Ticker
 from mediaman.domain.engine.metadata.tmdb import TmdbNotFoundError
@@ -41,6 +40,7 @@ from mediaman.domain.engine.search import space, wishes
 from mediaman.domain.engine.search.runner import SearchRunner
 from mediaman.platform.db import get_db
 from mediaman.platform.storage import disk_reads
+from mediaman.shared.arr_move import applying_an_import
 from tests.helpers.factories import insert_settings
 
 NOW = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
@@ -50,16 +50,6 @@ E01 = "Example.Show.S01E01.720p.HDTV.x264-GRP"
 FILM = "Example.Film.2014.1080p.BluRay.x264-GRP"
 URL = "http://nzbget.example.invalid"
 MOVED = "http://moved.example.invalid"
-#: Threads a shadow engine may run: its ticker, its RSS poll and its searches.
-_SHADOW_THREADS = (
-    "engine-ticker",
-    "engine-rss",
-    "engine-search",
-    "engine-test-leftovers",
-    "indexer-search",
-    # One look at a disk, which only reads; whether it has ended by the count is a matter of timing.
-    "disk-read",
-)
 
 
 def _item(name: str, indexer_id: int, **ids) -> NewznabItem:
@@ -100,6 +90,8 @@ class _Indexer:
 
 class _Client:
     """A download client that notes every call made to it."""
+
+    queue_paused = False
 
     def __init__(self, keep_history: int = 7) -> None:
         self.calls: list[str] = []
@@ -222,10 +214,6 @@ class World:
                 raise AssertionError("waited too long")
             time.sleep(0.01)
 
-    def decisions(self) -> set[tuple[str, str]]:
-        rows = self.conn.execute("SELECT release_title, origin FROM engine_shadow_decisions")
-        return {(r[0], r[1]) for r in rows}
-
 
 @pytest.fixture
 def stopped():
@@ -233,31 +221,6 @@ def stopped():
     yield worlds.append
     for world in worlds:
         world.runtime.stop(WAIT)
-
-
-def test_a_shadow_engine_searches_and_records_but_sends_imports_writes_and_mails_nothing(
-    conn, monkeypatch, tmp_path, stopped
-):
-    world = World(conn, monkeypatch, tmp_path, "shadow")
-    stopped(world)
-    before = set(threading.enumerate())
-
-    parts = world.runtime.start()
-    world.wait_for(lambda: (E01, "search") in world.decisions())
-    assert world.runtime.rss is not None
-    world.runtime.rss.poll()
-
-    assert parts is not None and world.runtime.parts is parts
-    assert (parts.grabber, parts.watcher, parts.workers, parts.client_for()) == (
-        None, None, None, None,
-    )  # fmt: skip
-    assert (FILM, "rss") in world.decisions()
-    assert world.client.calls == []
-    assert conn.execute("SELECT COUNT(*) FROM engine_grabs").fetchone()[0] == 0
-    assert [p.name for p in world.root.iterdir()] == ["Existing Film (2010)"]
-    assert world.plex_asked == [] and world.mailed == []
-    started = {t.name for t in set(threading.enumerate()) - before}
-    assert started and all(name.startswith(_SHADOW_THREADS) for name in started), started
 
 
 def test_an_on_engine_sends_marks_its_roots_and_closes_the_given_up_requests(
@@ -387,7 +350,7 @@ def test_resume_never_touches_a_job_of_the_same_number_on_another_nzbget(
 def test_an_indexer_added_in_the_settings_after_the_start_is_searched_without_a_restart(
     conn, monkeypatch, tmp_path, stopped
 ):
-    world = World(conn, monkeypatch, tmp_path, "shadow")
+    world = World(conn, monkeypatch, tmp_path, "on")
     stopped(world)
     added = _Indexer()
     added.id = conn.execute(
@@ -446,7 +409,7 @@ def test_a_client_that_keeps_no_history_is_sent_nothing_until_one_that_does_is_s
 def test_an_indexer_change_is_taken_up_as_soon_as_the_engine_is_told(
     conn, monkeypatch, tmp_path, stopped
 ):
-    world = World(conn, monkeypatch, tmp_path, "shadow")
+    world = World(conn, monkeypatch, tmp_path, "on")
     stopped(world)
     parts = world.runtime.start()
     assert parts is not None
@@ -554,11 +517,8 @@ def test_a_title_added_while_a_new_tmdb_token_is_taken_up_waits_for_its_client(
     assert raised == [UnknownTitle]
 
 
-@pytest.mark.parametrize("mode", ["shadow", "on"])
-def test_the_start_clears_what_an_engine_test_left_and_only_on_asks_the_client(
-    conn, monkeypatch, tmp_path, stopped, mode
-):
-    world = World(conn, monkeypatch, tmp_path, mode)
+def test_the_start_clears_what_an_engine_test_left(conn, monkeypatch, tmp_path, stopped):
+    world = World(conn, monkeypatch, tmp_path, "on")
     stopped(world)
     left = DownloadJob(
         client_id="5",
@@ -579,10 +539,7 @@ def test_the_start_clears_what_an_engine_test_left_and_only_on_asks_the_client(
     world.runtime.start()
 
     world.wait_for(lambda: not folder.exists())
-    if mode == "on":
-        world.wait_for(lambda: removed == [left])
-    else:
-        assert removed == []
+    world.wait_for(lambda: removed == [left])
 
 
 def test_a_stop_during_the_start_returns_at_once_and_the_start_then_starts_nothing(
@@ -608,7 +565,7 @@ def test_a_stop_during_the_start_returns_at_once_and_the_start_then_starts_nothi
 def test_a_part_that_will_not_stop_does_not_hold_the_stop_past_its_deadline(
     conn, monkeypatch, tmp_path
 ):
-    world = World(conn, monkeypatch, tmp_path, "shadow")
+    world = World(conn, monkeypatch, tmp_path, "on")
     stuck = threading.Event()
     monkeypatch.setattr(SearchRunner, "stop", lambda self: stuck.wait(WAIT))
     assert world.runtime.start() is not None
@@ -623,7 +580,7 @@ def test_a_part_that_will_not_stop_does_not_hold_the_stop_past_its_deadline(
 def test_a_part_slow_to_stop_does_not_keep_the_others_from_being_told_to_stop(
     conn, monkeypatch, tmp_path
 ):
-    world = World(conn, monkeypatch, tmp_path, "shadow")
+    world = World(conn, monkeypatch, tmp_path, "on")
     stuck, told = threading.Event(), threading.Event()
     real_stop = Ticker.stop
     monkeypatch.setattr(Ticker, "stop", lambda self, timeout: stuck.wait(WAIT))
@@ -640,7 +597,7 @@ def test_a_part_slow_to_stop_does_not_keep_the_others_from_being_told_to_stop(
 def test_a_part_that_reports_it_did_not_stop_in_time_is_warned_about(
     conn, monkeypatch, tmp_path, caplog
 ):
-    world = World(conn, monkeypatch, tmp_path, "shadow")
+    world = World(conn, monkeypatch, tmp_path, "on")
     real_stop = Ticker.stop
     monkeypatch.setattr(Ticker, "stop", lambda self, timeout: False)
     assert world.runtime.start() is not None
@@ -827,15 +784,6 @@ def test_an_on_engine_searches_again_what_room_was_made_for_and_notes_whose_upgr
     world.wait_for(lambda: set(done) == {"searched", "noted"})
 
 
-def test_a_shadow_engine_does_not_note_a_switch_on(conn, monkeypatch, tmp_path, stopped):
-    world = World(conn, monkeypatch, tmp_path, "shadow")
-    stopped(world)
-
-    world.runtime.start()
-
-    assert _switched_on_at(conn) is None
-
-
 def _rekeyed(conn) -> bool:
     row = conn.execute("SELECT 1 FROM engine_meta WHERE key = 'arr_rekeyed_at'").fetchone()
     return row is not None
@@ -850,17 +798,6 @@ def test_an_on_engine_moves_the_rows_kept_by_arr_ids_at_its_start(
     world.runtime.start()
 
     assert _rekeyed(conn)
-
-
-def test_a_shadow_engine_leaves_the_rows_kept_by_arr_ids_alone(
-    conn, monkeypatch, tmp_path, stopped
-):
-    world = World(conn, monkeypatch, tmp_path, "shadow")
-    stopped(world)
-
-    world.runtime.start()
-
-    assert not _rekeyed(conn)
 
 
 def _asked_copy(conn) -> None:
@@ -886,7 +823,8 @@ def test_an_on_engine_that_cannot_move_the_arr_rows_yet_still_starts(
     world = World(conn, monkeypatch, tmp_path, "on")
     stopped(world)
 
-    parts = world.runtime.start()
+    with applying_an_import():
+        parts = world.runtime.start()
 
     assert parts is not None and not _rekeyed(conn)
 
@@ -1033,7 +971,7 @@ def test_the_library_sync_is_brought_forward_for_an_import_somebody_asked_for(
 def test_the_files_the_library_holds_are_looked_over_as_the_engine_starts(
     conn, monkeypatch, tmp_path, stopped
 ):
-    world = World(conn, monkeypatch, tmp_path, "shadow")
+    world = World(conn, monkeypatch, tmp_path, "on")
     stopped(world)
     root = store.add_root_folder(conn, "tv", str(tmp_path / "shows"), NOW.isoformat())
     old, new = (
@@ -1224,3 +1162,16 @@ def test_files_are_judged_again_soon_after_something_that_judges_them_changed(
     job.fn()
     world.runtime._looking_over.join(WAIT)
     assert looks == ["whose", "language"]
+
+
+def test_refusals_are_lifted_before_the_searches_are_queued(conn, monkeypatch, tmp_path):
+    did = []
+    monkeypatch.setattr(failures, "lift_refusals", lambda *_a: did.append("lifted"))
+    monkeypatch.setattr(ticker, "queue_due", lambda *_a, **_k: did.append("queued"))
+    monkeypatch.setattr(Ticker, "start", lambda self: None)
+    world = World(conn, monkeypatch, tmp_path, "on")
+    world.runtime.start()
+    for name in world.runtime.ticker._due:
+        if name in ("lift-refusals", "queue-searches"):
+            world.runtime.ticker._due[name][0].fn()
+    assert did == ["lifted", "queued"]

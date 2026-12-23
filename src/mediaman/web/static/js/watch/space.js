@@ -38,9 +38,9 @@
     none_found: 'No copy found', hand_picked: 'Hand-picked copy', error: 'Couldn’t check',
     later_season_stays: 'A later season stays', hardlinked: 'Hardlinked: removing it frees no space',
     shared_file: 'Another title uses its files',
-    unchecked: 'Not checked yet', not_tracked: 'Not in the download list',
+    unchecked: 'Not checked yet', not_tracked: 'Can’t be downloaded again',
     // A copy check saved before an upgrade can still say this, until it is checked again.
-    not_in_arr: 'Not in the download list'
+    not_in_arr: 'Can’t be downloaded again'
   };
   var SHOW = 5; // rows of each disk's line
   var HEAVIEST = 8;
@@ -523,10 +523,10 @@
   /* What is reclaimable and counts towards Available: none with eviction off. */
   function counted() { return idle() ? 0 : stats.storage.reclaimable_bytes; }
 
-  /* The disks said to be left out of the total; with downloads off, or the library not brought in,
-     it is all of them, as the notice says. */
+  /* The disks said to be left out of the total; with downloads off it is all of them,
+     as the notice says. */
   function heldDisks() {
-    return stats.storage.disks.filter(function (d) { return d.held_by && d.held_by !== 'downloads_off' && d.held_by !== 'not_moved_in'; });
+    return stats.storage.disks.filter(function (d) { return d.held_by && d.held_by !== 'downloads_off'; });
   }
 
   function diskOf(key) { return stats.storage.disks.filter(function (d) { return d.key === key; })[0] || null; }
@@ -1176,7 +1176,6 @@
 
   var RULES = {
     downloads_off: 'Downloads are off, so nothing is evicted',
-    not_moved_in: 'Nothing is evicted until your library is brought in',
     idle: 'Evicts only when a disk needs room',
     off: 'Automatic eviction is off',
     waiting: 'A download is waiting for space'
@@ -1188,7 +1187,7 @@
     var words = f.state === 'stopped' ? 'Eviction stopped on ' + (f.name || f.disk)
       : f.state === 'limit' ? 'Held by today’s limit on ' + (f.name || f.disk)
       : RULES[f.state] || RULES.idle;
-    rule.setAttribute('data-rule', f.state === 'downloads_off' || f.state === 'not_moved_in' ? 'off'
+    rule.setAttribute('data-rule', f.state === 'downloads_off' ? 'off'
       : RULES[f.state] || f.state === 'stopped' || f.state === 'limit' ? f.state : 'idle');
     say(rule.querySelector('.space__rule-say'), words);
   }
@@ -1430,10 +1429,6 @@
       case 'downloads_off':
         return { look: 'warn', icon: 'i-triangle-exclamation', head: 'Downloads are switched off on this server.',
           rest: ' Nothing is evicted to make room and nothing new is downloaded until they are switched on again.' };
-      case 'not_moved_in':
-        return { look: 'warn', icon: 'i-triangle-exclamation', head: 'Not everything Sonarr or Radarr holds has been brought in.',
-          rest: ' Nothing is evicted until it is: they could download it again.',
-          link: ['Bring in the rest, or give up, on Overview', '/settings/overview'] };
       case 'off':
         if (where === 'reclaimable') {
           return { look: 'info', icon: 'i-circle-info', head: 'Automatic eviction is off.',
@@ -2771,7 +2766,7 @@
 
   /* With eviction off, or nothing evicted until something is set right, the order is only what would be. */
   function orderWords() {
-    var none = idle() || /^(downloads_off|not_moved_in)$/.test((stats.foot || {}).state);
+    var none = idle() || (stats.foot || {}).state === 'downloads_off';
     return '\u00a0·\u00a0the longest untouched ' + (none ? 'would be' : 'is') + ' evicted first';
   }
 
@@ -2921,7 +2916,7 @@
     });
     if (!first) arrived.forEach(growIn);
     var dk0 = diskOf(d.key);
-    markFront(list, makingOn(d.key), first, idle() || !!dk0 && ['untrusted', 'stopped', 'downloads_off', 'not_moved_in'].indexOf(dk0.held_by) >= 0);
+    markFront(list, makingOn(d.key), first, idle() || !!dk0 && ['untrusted', 'stopped', 'downloads_off'].indexOf(dk0.held_by) >= 0);
     var more = list.nextElementSibling;
     if (more && more.classList.contains('space-more-line')) {
       var shown = {};

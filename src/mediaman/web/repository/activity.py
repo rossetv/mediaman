@@ -7,14 +7,16 @@ kept and took away.
 
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta, tzinfo
+from typing import NamedTuple
 
+from mediaman.domain.downloads.requested import TO_COME
 from mediaman.domain.engine.api import EventKind
-from mediaman.domain.engine.live.events import read_events
 from mediaman.domain.library.scanner.repository.audit import _FILTER_MAP
 from mediaman.shared.format import format_bytes
 from mediaman.shared.time import parse_iso_utc
@@ -33,6 +35,8 @@ _DEEDS = {
 }
 _KEEPS = _FILTER_MAP["kept"]
 _SEASON_ID = re.compile(r"(?:tmdb|tvdb):\d+:s(\d+)")
+#: The season of a search that gave up, in the name the engine gives it.
+_SEARCH_SEASON = re.compile(r"^search-tv-\d+-s(\d+)$")
 _ANOTHER_COPY = "Asked for a copy of "
 
 #: The words before and after the title, where somebody did it and where mediaman did.
@@ -140,27 +144,73 @@ def _deeds(conn: sqlite3.Connection, viewer: repo.Viewer, since: datetime) -> It
 
 
 def _ended(conn: sqlite3.Connection, viewer: repo.Viewer, since: datetime) -> Iterator[Fact]:
-    """How the engine's downloads ended: only what is in the library has come in."""
-    asked = None if viewer.is_admin else _asked_at(conn, viewer)
-    for event in read_events(conn, since=since, kinds=_ENDS):
-        if asked is not None:
-            first = asked.get((event.key.kind, event.key.tmdb_id))
-            if first is None or event.at < first:
+    """How the engine's downloads ended: only what is in the library has come in. Anyone but an
+    admin reads what came of a title and season they asked for, from their ask on, until they took
+    it back; not a better copy fetched by itself of what they have read as come in."""
+    # Imported here: a server with downloads off loads none of the engine's own code.
+    from mediaman.domain.engine.live.events import read_events
+
+    asks = None if viewer.is_admin else _asks(conn, viewer)
+    if asks is not None and not asks:
+        return
+    # Each episode, or film, that has come in, by all the events kept; 0 is no season or episode.
+    here: set[tuple[str, int, int, int]] = set()
+    # When what one asked for was last told to have come in.
+    told: dict[tuple[str, int, int, int], datetime] = {}
+    for event in read_events(conn, kinds=_ENDS):
+        parts = {(ref.season, ref.number) for ref in event.episodes}
+        if not parts:
+            of = _SEARCH_SEASON.search(event.ref)
+            parts = {(int(of[1]) if of else 0, 0)}
+        film = event.key.kind == "movie"
+        keys = {(event.key.kind, event.key.tmdb_id, *part) for part in parts}
+        # A pack that replaced one file brought others, unless each was here.
+        better = event.replaced and (len(parts) == 1 or keys <= here)
+        if event.kind is EventKind.IMPORTED:
+            here |= keys
+        if asks is not None:
+            own = [
+                ask
+                for ask in asks.get((event.key.kind, event.key.tmdb_id), ())
+                if ask.at <= event.at <= (ask.until or event.at)
+                and (film or any(ask.names(season) for season, _ in parts))
+            ]
+            parts = {p for p in parts if film or any(ask.names(p[0]) for ask in own)}
+            if not own:
                 continue
-        seasons: dict[int, frozenset[int]] = {}
-        for ref in event.episodes:
-            seasons[ref.season] = seasons.get(ref.season, frozenset()) | {ref.number}
-        what = "replaced" if event.replaced else _ENDS[event.kind]
-        yield Fact(event.at, what, _clean(event.title), seasons=seasons)
+            keys = {(event.key.kind, event.key.tmdb_id, *part) for part in parts}
+            asked = max(ask.at for ask in own)
+            if event.replaced and all(key in told and told[key] >= asked for key in keys):
+                continue
+            if event.kind is EventKind.IMPORTED:
+                told.update(dict.fromkeys(keys, event.at))
+        if event.at >= since:
+            seasons: dict[int, frozenset[int]] = {}
+            for season, number in () if film else sorted(parts):
+                seasons[season] = seasons.get(season, frozenset()) | ({number} if number else set())
+            what = "replaced" if better else _ENDS[event.kind]
+            yield Fact(event.at, what, _clean(event.title), seasons=seasons)
 
 
-def _asked_at(conn: sqlite3.Connection, viewer: repo.Viewer) -> dict[tuple[str, int], datetime]:
-    rows = conn.execute(
-        "SELECT media_type, tmdb_id, MIN(requested_at) FROM user_download_requests"
-        " WHERE user_id = ? GROUP BY media_type, tmdb_id",
+class _Ask(NamedTuple):
+    at: datetime
+    until: datetime | None
+    seasons: frozenset[int]
+
+    def names(self, season: int) -> bool:
+        return season in self.seasons or (TO_COME in self.seasons and season > 0)
+
+
+def _asks(conn: sqlite3.Connection, viewer: repo.Viewer) -> dict[tuple[str, int], list[_Ask]]:
+    out: dict[tuple[str, int], list[_Ask]] = {}
+    for kind, tmdb_id, seasons, asked, taken_back in conn.execute(
+        "SELECT media_type, tmdb_id, seasons, asked_at, ended_at FROM asks WHERE user_id = ?",
         (viewer.user_id,),
-    )
-    return {(kind, tmdb_id): at for kind, tmdb_id, when in rows if (at := parse_iso_utc(when))}
+    ):
+        if at := parse_iso_utc(asked):
+            ask = _Ask(at, parse_iso_utc(taken_back), frozenset(json.loads(seasons)))
+            out.setdefault((kind, tmdb_id), []).append(ask)
+    return out
 
 
 def _watched(conn: sqlite3.Connection, viewer: repo.Viewer, since: datetime) -> Iterator[Fact]:

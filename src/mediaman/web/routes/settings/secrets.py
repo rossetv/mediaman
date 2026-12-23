@@ -27,7 +27,6 @@ ALL_KEYS: frozenset[str] = (SECRET_FIELDS - _KEPT_SECRETS) | frozenset(
         "plex_url",
         "plex_public_url",
         "plex_libraries",
-        "docker_proxy_url",
         "mailgun_domain",
         "mailgun_from_address",
         "mail_provider",
@@ -89,7 +88,6 @@ SENSITIVE_KEYS: frozenset[str] = frozenset(
     {
         "plex_url",
         "plex_public_url",
-        "docker_proxy_url",
         "mailgun_domain",
         "mailgun_from_address",
         "mail_provider",

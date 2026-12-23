@@ -137,9 +137,9 @@ def compare(sonarr: Sequence[Mapping[str, Any]], plan: RefreshPlan, *, anime: bo
         if d.tvmaze is None:
             text = f"{d.tmdb}: only the engine's numbering has it"
         elif d.tmdb is None:
-            text = f"{d.tvmaze}: only Sonarr has it"
+            text = f"{d.tvmaze}: only the series app has it"
         else:
-            text = f"Sonarr has {d.tvmaze}, the engine {d.tmdb}"
+            text = f"the series app has {d.tvmaze}, the engine {d.tmdb}"
         found.append(((d.season_number, d.episode_number or 0), text))
     if anime:
         ours = {(e.season_number, e.episode_number): e.absolute_number for e in engine}
@@ -151,7 +151,7 @@ def compare(sonarr: Sequence[Mapping[str, Any]], plan: RefreshPlan, *, anime: bo
                     (
                         place,
                         f"S{place[0]:02d}E{place[1]:02d} is absolute {ep.absolute_number}"
-                        f" in Sonarr, {mine} in the engine",
+                        f" in the series app, {mine} in the engine",
                     )
                 )
     return [text for _, text in sorted(found, key=lambda f: f[0])]

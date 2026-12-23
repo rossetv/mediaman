@@ -752,6 +752,7 @@
      "play": null,
      "looking": false,
      "told": "none_taken",
+     "sought": true,
      "mine": true,
      "can": [
       "look",
@@ -1293,6 +1294,7 @@
        "minutes": null,
        "looking": false,
        "told": "none_taken",
+       "sought": true,
        "day": null,
        "stuck": null,
        "last_look": "2026-12-22T14:40:00+00:00",
@@ -1475,6 +1477,7 @@
        "minutes": null,
        "looking": false,
        "told": "failed",
+       "sought": true,
        "day": null,
        "stuck": null,
        "next_look": "2026-12-29T09:00:00+00:00"

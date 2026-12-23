@@ -163,8 +163,12 @@ def has_unsent_notification(
     return row is not None
 
 
-def _ended(found: TitleState | None, season_number: int | None) -> bool:
-    """Whether a stop just pressed left nothing more to come of what a row asked for."""
+def _ended(
+    found: TitleState | None, season_number: int | None, mine: bool, pressed: Collection[int] | None
+) -> bool:
+    """Whether the stop just made of the seasons *pressed*, None for all, ends a row: nothing of
+    what it asked for is here or still to come, or it is the ask of whoever pressed (*mine*) and
+    no more of it comes. Anybody else is told what is here."""
     if found is None:
         return True
     if found.key.kind == "movie":
@@ -178,22 +182,41 @@ def _ended(found: TitleState | None, season_number: int | None) -> bool:
         return False
     if ready_note(found, season_number) is None:
         return not any(s.active for s in asked)
-    # What is all here was ready before the stop, and its mail is still to go.
-    return any(s.stopped or not s.wanted for s in asked)
+    # With nothing missing stopped, only another copy was, and what is all here is still news.
+    return mine and any(
+        s.stopped or (not s.wanted and s.with_file < s.aired)
+        for s in asked
+        if pressed is None or s.number in pressed
+    )
 
 
-def close_stopped(conn: sqlite3.Connection, engine: Engine, key: TitleKey) -> None:
-    """A person has just stopped the title, or part of it: close each ask of it that this ended,
-    since what was here before is no news. One with something still to come stays open. An error
-    is logged, never raised, as the stop stands."""
+def close_stopped(
+    conn: sqlite3.Connection,
+    engine: Engine,
+    key: TitleKey,
+    user: str | None,
+    seasons: Collection[int] | None,
+) -> None:
+    """*user* has just stopped the title, or these *seasons* of it: close each ask of it that this
+    ended (``_ended``), so that no mail follows. One of the whole show that stays open keeps in
+    ``gave_up_seasons`` what was stopped of it, for its mail to count. An error is logged, never
+    raised, as the stop stands."""
     try:
         title = engine.title_for(key.kind, tmdb_id=key.tmdb_id)
         found = engine.states([key]).get(key)
         rows = conn.execute(
-            "SELECT id, season_number FROM download_notifications WHERE notified != 1"
-            " AND ready_sent_at IS NULL AND (media_type = 'movie') = (? = 'movie')"
-            " AND (tmdb_id = ? OR (tmdb_id IS NULL AND tvdb_id = ?))",
-            (key.kind, key.tmdb_id, title.tvdb_id if title else None),
+            "SELECT id, season_number, username IS :user OR (username IS NULL AND EXISTS ("
+            "SELECT 1 FROM admin_users u WHERE u.username = :user"
+            " AND u.email = download_notifications.email COLLATE NOCASE)) AS mine"
+            " FROM download_notifications WHERE notified != 1"
+            " AND ready_sent_at IS NULL AND (media_type = 'movie') = (:kind = 'movie')"
+            " AND (tmdb_id = :tmdb OR (tmdb_id IS NULL AND tvdb_id = :tvdb))",
+            {
+                "user": user,
+                "kind": key.kind,
+                "tmdb": key.tmdb_id,
+                "tvdb": title.tvdb_id if title else None,
+            },
         ).fetchall()
         stamp = now_utc().isoformat()
         with conn:
@@ -204,8 +227,17 @@ def close_stopped(conn: sqlite3.Connection, engine: Engine, key: TitleKey) -> No
                 [
                     (stamp, key.tmdb_id, row["id"])
                     for row in rows
-                    if _ended(found, row["season_number"])
+                    if _ended(
+                        found, row["season_number"], user is not None and bool(row["mine"]), seasons
+                    )
                 ],
+            )
+            conn.executemany(
+                "UPDATE download_notifications SET gave_up_seasons = (SELECT json_group_array(value)"
+                " FROM (SELECT value FROM json_each(COALESCE(gave_up_seasons, '[]'))"
+                " UNION SELECT value FROM json_each(?)))"
+                " WHERE id = ? AND notified != 1 AND season_number IS NULL",
+                [(json.dumps(sorted(seasons or [])), row["id"]) for row in rows],
             )
     except (EngineError, sqlite3.Error):
         logger.exception("The asks of %s could not be closed after a stop", key)
@@ -357,6 +389,33 @@ def _fetch_suggestions_batch(
     return found
 
 
+def _part_of(
+    conn: sqlite3.Connection, row: ClaimedNotificationRow, state: TitleState
+) -> tuple[int, int] | None:
+    """How many of the episodes *row* asked for are here, and of how many that are out; None where
+    all are, and of a film. Of a whole show a season never wanted is no part of the ask, one
+    stopped since is."""
+    season = row.season_number
+    if season is not None:
+        asked = [s for s in state.seasons if s.number == season]
+    else:
+        (said,) = conn.execute(
+            "SELECT gave_up_seasons FROM download_notifications WHERE id = ?", (row.id,)
+        ).fetchone() or (None,)
+        stopped = json.loads(said or "[]")
+        asked = [
+            s
+            for s in state.seasons
+            if s.number and (s.wanted or s.with_file or s.number in stopped)
+        ]
+    # One whose number is in doubt is out and not here, and is counted apart.
+    out = sum(s.aired + s.held for s in asked)
+    here = sum(
+        s.aired - s.stopped - s.missing if s.wanted else min(s.with_file, s.aired) for s in asked
+    )
+    return (here, out) if 0 < here < out else None
+
+
 def _ready_news(
     row: ClaimedNotificationRow, engine: Engine, conn: sqlite3.Connection, now_dt: datetime
 ) -> News | None:
@@ -373,8 +432,7 @@ def _ready_news(
         _release_claim(conn, row)
         return None
     season = row.season_number if kind == "tv" else None
-    note = ready_note(state, season) if state is not None else None
-    if state is None or note is None:
+    if state is None or ready_note(state, season) is None:
         # The short poll throttle, not the failure backoff: a download that takes hours is
         # no failure.
         _record_poll_attempt(row.id, now_dt)
@@ -383,7 +441,7 @@ def _ready_news(
     return News(
         row,
         seasons=() if season is None else (season,),
-        note=note,
+        part=_part_of(conn, row, state),
         episodes=sum(s.with_file for s in state.seasons if s.number == season),
     )
 

@@ -68,6 +68,7 @@ _HOLDING = frozenset(
         "folder_missing",
         "folder_slow",
         "library_away",
+        "cannot_file",
     }
 )
 
@@ -82,6 +83,7 @@ _FILING = frozenset(
         "folder_missing",
         "folder_slow",
         "library_away",
+        "cannot_file",
     }
 )
 

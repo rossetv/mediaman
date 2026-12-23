@@ -8,7 +8,7 @@ from fastapi.responses import JSONResponse
 from mediaman.platform.crypto import encrypt_value
 from mediaman.platform.rate_limit.instances import SETTINGS_TEST_LIMITER
 from mediaman.web.routes.settings import router
-from mediaman.web.routes.settings.testers import TEST_CACHE, TESTERS
+from mediaman.web.routes.settings.testers import TESTERS
 from tests.helpers.factories import insert_settings
 
 SAVED_URL = "http://10.0.0.5:32400"
@@ -18,10 +18,8 @@ NEW_URL = "http://10.0.0.9:32400"
 @pytest.fixture(autouse=True)
 def _clean():
     SETTINGS_TEST_LIMITER.reset()
-    TEST_CACHE.clear()
     yield
     SETTINGS_TEST_LIMITER.reset()
-    TEST_CACHE.clear()
 
 
 @pytest.fixture
@@ -199,21 +197,15 @@ def test_a_typed_url_the_save_would_refuse_is_refused_before_any_test(
     assert seen == []
 
 
-def test_a_typed_test_neither_reads_nor_fills_the_cache(
+def test_the_answer_of_typed_values_is_not_kept_for_the_saved_ones(
     app_factory, authed_client, conn, secret_key, seen
 ):
     _save_plex(conn, secret_key)
     client = _client(app_factory, authed_client, conn)
-    client.post("/api/settings/test/plex")
-    assert len(seen) == 1
     typed = {"plex_url": SAVED_URL, "plex_token": "other-token"}
     client.post("/api/settings/test/plex", json=typed)
-    assert len(seen) == 2 and seen[-1]["plex_token"] == "other-token"
-
-    TEST_CACHE.clear()
-    client.post("/api/settings/test/plex", json=typed)
-    client.post("/api/settings/test/plex")
-    assert len(seen) == 4 and seen[-1]["plex_token"] == "saved-token"
+    client.post("/api/settings/test/plex?auto=1")
+    assert [run["plex_token"] for run in seen] == ["other-token", "saved-token"]
 
 
 def test_typed_tests_count_against_the_test_limit(app_factory, authed_client, conn, seen):

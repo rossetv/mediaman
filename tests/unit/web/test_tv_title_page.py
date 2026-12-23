@@ -278,7 +278,7 @@ def test_a_film_watched_to_its_end_elsewhere_keeps_no_place() -> None:
 
 def test_a_deleted_season_says_so_to_an_admin_and_offers_to_bring_it_back() -> None:
     said = _run("removed")
-    assert "Deleted by an admin." in said
+    assert "Deleted." in said
     assert "Press OK to get it back." in said
 
 
@@ -315,6 +315,32 @@ def test_a_title_with_nothing_on_its_way_is_read_as_the_tv_comes_back_from_stand
 
 def test_an_episode_is_played_from_where_the_server_says_it_was_left() -> None:
     assert _run("keptEpisode") == {"plays": [900, 900], "errors": []}
+
+
+@pytest.mark.parametrize("after_ms", [300, 2000])
+def test_play_asks_again_at_once_after_the_film_that_came_is_backed_out_of(after_ms: int) -> None:
+    out = _run("playAgain", after_ms)
+    assert out["mode"] != "idle" and out["left"] == "idle"
+    assert (out["plays"], out["errors"]) == (2, [])
+
+
+def test_a_film_that_comes_before_the_answer_does_not_hold_play_either() -> None:
+    out = _run("playAgain", 300, "early")
+    assert (out["left"], out["plays"], out["errors"]) == ("idle", 2, [])
+
+
+def test_a_press_still_under_way_asks_once_and_says_so_when_no_film_comes() -> None:
+    out = _run("playNever")
+    assert out["plays"] == 1 and "did not answer" in out["said"]
+    assert (out["after"], out["errors"]) == (2, [])
+
+
+@pytest.mark.parametrize("first", ["answered", "failing"])
+def test_an_earlier_press_neither_frees_nor_accuses_a_later_one(first: str) -> None:
+    out = _run("playLater", first)
+    assert "did not answer" not in out["early"]
+    assert out["plays"] == 2 and "did not answer" in out["said"]
+    assert out["errors"] == []
 
 
 def test_an_episode_that_does_not_play_says_why_on_its_card_and_on_ok() -> None:
