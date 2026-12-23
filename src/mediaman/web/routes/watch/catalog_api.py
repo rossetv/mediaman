@@ -17,6 +17,7 @@ import contextlib
 import logging
 import re
 import sqlite3
+import sys
 import threading
 import time
 from collections import Counter
@@ -69,7 +70,6 @@ from mediaman.web.repository import seen_titles
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.library_query import (
     FORGIVEN,
-    TitleSearch,
     guesses_from,
     loosened,
     misspelt,
@@ -199,12 +199,16 @@ def _tmdb_client(request: Request, conn: sqlite3.Connection) -> TmdbClient | Non
 
 @router.get("/api/watch/search/tmdb")
 def api_watch_search_tmdb(
-    request: Request, q: str = "", guess: bool = False, username: str = Depends(get_current_user)
+    request: Request,
+    q: str = "",
+    guess: bool = False,
+    every_held: bool = False,
+    username: str = Depends(get_current_user),
 ) -> JSONResponse:
     """TMDB titles matching *q* that the library does not hold, and the people it names.
     ``held`` is the library titles among TMDB's that the library's own search does not find,
-    as that search answers them. With *guess*, asked once *q* has found nothing, only
-    ``guesses``: the names of titles it may be a misspelling of."""
+    as that search answers them; with *every_held*, all of them. With *guess*, asked once *q*
+    has found nothing, only ``guesses``: the names of titles it may be a misspelling of."""
     term = q.strip()
     conn = get_db()
     client = _tmdb_client(request, conn)
@@ -229,13 +233,11 @@ def api_watch_search_tmdb(
     cards = [card for item in found if (card := catalog.tmdb_card(item, index, view)) is not None]
     marks = card_marks(seen_titles.person_marks(conn, username), client)
     refs = dict.fromkeys(cast(str, c["library_ref"]) for c in cards if c["in_library"])
-    search = TitleSearch(conn, term)
-    held = [
-        title
-        for ref in refs
-        if (title := _library_title(conn, libraries, ref)) is not None
-        and search.distance(title.title) is None
-    ]
+    if refs and not every_held:
+        for item in lib.search_library(conn, libraries, term, sys.maxsize)[0]:
+            kind = "movie" if isinstance(item, lib.LibraryMovie) else "show"
+            refs.pop(f"{kind}-{item.key}", None)
+    held = [title for ref in refs if (title := _library_title(conn, libraries, ref)) is not None]
     return respond_ok(
         {
             "tmdb_configured": True,

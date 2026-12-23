@@ -30,6 +30,7 @@ from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
+from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.watch_progress import MarkTarget, mark_watched
 from mediaman.web.routes import search as search_routes
 from mediaman.web.routes.recommended import api as recommended_api
@@ -402,6 +403,25 @@ class TestSearchTmdb:
         self, viewer, tmdb, arr
     ):
         assert viewer.get("/api/watch/search/tmdb", params={"q": "glass"}).json()["held"] == []
+
+    @pytest.mark.parametrize(
+        ("params", "held"),
+        [
+            ({"q": "glasshose"}, []),
+            ({"q": "glasshose", "every_held": 1}, ["movie-100"]),
+            ({"q": "glasshouse", "every_held": 1}, ["movie-100"]),
+        ],
+        ids=["misspelt", "misspelt, every one asked", "spelt right, every one asked"],
+    )
+    def test_a_title_the_library_search_finds_is_told_again_only_when_every_one_is_asked(
+        self, viewer, library, tmdb, arr, params, held
+    ):
+        found, _ = lib.search_library(library, ["1"], params["q"], 5)
+        assert [t.key for t in found] == ["100"]
+
+        body = viewer.get("/api/watch/search/tmdb", params=params).json()
+
+        assert [h["ref"] for h in body["held"]] == held
 
     def test_a_one_character_title_is_found(self, viewer, tmdb, arr):
         tmdb.search_results = [{"id": 12, "media_type": "movie", "title": "M"}]
