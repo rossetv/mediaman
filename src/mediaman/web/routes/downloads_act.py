@@ -7,6 +7,7 @@ from __future__ import annotations
 import logging
 import sqlite3
 import threading
+import time
 from collections.abc import Callable
 
 from fastapi import APIRouter, Depends, Request
@@ -34,6 +35,10 @@ _FORGET_LIMITER = RateLimiter(max_attempts=10, window_seconds=60, max_per_day=50
 # One press at a time, so that one sent twice is done once: the second reads what the first left.
 _PRESS_LOCK = threading.Lock()
 
+# The presses that were done lately, by who pressed, the path and the body, and when.
+_done: dict[tuple[str, str, str], float] = {}
+_DONE_S = 600.0
+
 _STATUS = {
     "not_allowed": 403,
     "gone": 404,
@@ -43,7 +48,8 @@ _STATUS = {
     "none_smaller": 409,
     "client_paused": 409,
     "unavailable": 503,
-    "failed": 502,
+    # Never a 502 or a 504: a proxy may put a page of its own in place of the reason.
+    "failed": 503,
 }
 
 
@@ -63,11 +69,13 @@ def _press(
     *,
     ahead: Callable[[titles.Row], None] | None = None,
     more: Callable[[], dict[str, object]] = dict,
+    body: BaseModel | None = None,
     limiter: RateLimiter = _ITEM_ACTION_LIMITER,
     admin: bool = True,
 ) -> JSONResponse:
     """Run *act* on the row *key*. *ahead* runs on it first, outside the lock, for what takes
-    seconds and changes nothing. *more* is told with the list once it is done."""
+    seconds and changes nothing. *more* is told with the list once it is done. The same press
+    again, with the same *body*, is answered as done where the first left nothing to do."""
     if not limiter.check(username):
         logger.warning("downloads.press_throttled user=%r", username)
         return respond_err(
@@ -78,13 +86,35 @@ def _press(
         )
     conn = get_db()
     secret_key = request.app.state.config.secret_key
+    press = (username, request.url.path, "" if body is None else body.model_dump_json())
     try:
         if ahead is not None:
             ahead(jobs.find_row(conn, secret_key, key))
         with _PRESS_LOCK:
             act(conn, jobs.find_row(conn, secret_key, key))
+            now = time.monotonic()
+            for old in [p for p, at in _done.items() if now - at > _DONE_S]:
+                del _done[old]
+            _done[press] = now
     except jobs.JobError as exc:
-        return respond_err(exc.code, status=_STATUS[exc.code], message=exc.message, **exc.extra)
+        if (
+            exc.code in ("gone", "changed", "not_stuck")
+            and time.monotonic() - _done.get(press, -_DONE_S) < _DONE_S
+        ):
+            answer = titles.answer(conn, secret_key, username, admin=admin)
+            return JSONResponse({**answer, **more()})
+        message = exc.message
+        if exc.code == "failed":
+            why = str(exc.__cause__ or message)
+            logger.warning(
+                "downloads.press_failed path=%r by=%r why=%r", request.url.path, username, why
+            )
+            if admin and exc.__cause__ is not None:
+                # Imported here: with the engine off none of it is loaded.
+                from mediaman.domain.engine.reasons import plain_reason
+
+                message = f"The download engine didn’t take it: {plain_reason(why).rstrip('.')}."
+        return respond_err(exc.code, status=_STATUS[exc.code], message=message, **exc.extra)
     logger.info("downloads.pressed path=%r by=%r", request.url.path, username)
     return JSONResponse({**titles.answer(conn, secret_key, username, admin=admin), **more()})
 
@@ -95,7 +125,11 @@ def downloads_stop(
 ) -> JSONResponse:
     """Stop fetching what the row lists and is not here yet, of the seasons given alone."""
     return _press(
-        request, admin, key, lambda conn, row: jobs.stop_row(conn, row, frozenset(body.seasons))
+        request,
+        admin,
+        key,
+        lambda conn, row: jobs.stop_row(conn, row, frozenset(body.seasons)),
+        body=body,
     )
 
 
@@ -112,6 +146,7 @@ def downloads_another(
         key,
         lambda _conn, row: jobs.another_copy(row, frozenset(found) if body.smaller else None),
         ahead=(lambda row: found.update(jobs.smaller_copies(row))) if body.smaller else None,
+        body=body,
     )
 
 

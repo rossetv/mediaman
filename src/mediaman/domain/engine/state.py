@@ -941,13 +941,16 @@ def add_blocklist(
 def refuse_file(conn: sqlite3.Connection, kind: str, title_id: int, release: str, now: str) -> None:
     """A person wants another copy in place of a file of the title that came from *release*, which is
     never taken for it again."""
-    if not is_refused(conn, kind, title_id, release):
+    # Imported here: it leads back to this module.
+    from mediaman.domain.engine.decide.rank import name_key
+
+    if name_key(release) not in refused(conn, kind, title_id):
         add_blocklist(conn, kind, title_id, release, now, reason=REFUSED)
 
 
-def is_refused(conn: sqlite3.Connection, kind: str, title_id: int, release: str) -> bool:
-    """Whether a person asked for another copy in place of *release* of the title, whoever posts it
-    now."""
+def refused(conn: sqlite3.Connection, kind: str, title_id: int) -> frozenset[str]:
+    """The releases of the title that a person asked for another copy in place of, each by its
+    ``name_key``: whoever posts one again."""
     # Imported here: it leads back to this module.
     from mediaman.domain.engine.decide.rank import name_key
 
@@ -956,7 +959,7 @@ def is_refused(conn: sqlite3.Connection, kind: str, title_id: int, release: str)
         " AND reason IN (?, ?)",
         (kind, title_id, REFUSED, TRIED_ANOTHER),
     ).fetchall()
-    return bool(rows) and name_key(release) in {name_key(name) for (name,) in rows}
+    return frozenset(name_key(name) for (name,) in rows)
 
 
 def is_blocklisted(

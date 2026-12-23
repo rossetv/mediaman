@@ -588,6 +588,20 @@ const scenarios = {
     return out;
   },
 
+  // A press that failed with no reason.
+  async noReason() {
+    const p = page();
+    await p.open();
+    await p.press(p.q('[data-g="back"]'));
+    await p.act('kept:ab12', 'fold');
+    await p.act('kept:ab12', 'remove');
+    p.server.post = () => Promise.reject(Object.assign(new Error(''), { error: 'http_502', status: 502, data: {} }));
+    const reads = p.sent.got.length;
+    p.sent.confirms[0].answer(true);
+    await settle();
+    return { read: p.sent.got.length - reads, errors: p.sent.errors };
+  },
+
   /* A copy that may be another title's: what the row asks, and what each answer sends. */
   async kept() {
     const kept = { download: 'ref-1', file: 'A.Winter.Post.mkv', videos: 1, bytes: 3221225472, why: 'its name says A Winter Post (1998)', replaces: [], more: 1, found: false, evicts: false, pick: '' };

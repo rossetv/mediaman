@@ -37,6 +37,7 @@
   var NO_ROOM = 'There’s no room for it yet. It goes on once there is.';
   var UNFILED = 'Can’t be filed yet';
   var PAUSED = 'Paused in NZBGet.';
+  var FETCHED = 'downloaded, but NZBGet hasn’t unpacked it. Resume goes on with it.';
   var DISK_AWAY = 'The library’s disk isn’t connected. It goes on once the disk is back.';
   var TOLD = {
     none_found: 'No good copy is out there yet. mediaman keeps looking by itself.',
@@ -258,7 +259,7 @@
     var looking;
 
     // How far one that stands still had got.
-    var got = some(item) || percent;
+    var got = some(item) || (item.fetched && !item.coming ? 'downloaded' : percent);
     if (isStuck(item)) {
       if (D.holds(item)) return said('', line(copy || kind, got, who), { pct: share(item) });
       if (misfiled(item)) return said('Can’t play yet', misfiled(item), { pct: null });
@@ -273,7 +274,8 @@
         var time = timed ? duration(ends(item)) : '';
         var next = !held && !unfiled && known(item.minutes) ? 'next in ' + duration(item.minutes) : '';
         word = held ? onHold : time || (unfiled ? UNFILED : 'Downloading');
-        var sub = copy ? line(copy, percent)
+        // Beside a question of a copy, this is not the one it asks about.
+        var sub = copy ? line(item.kept ? copy + ' on its way' : copy, percent)
           : line(kind, some(item) || percent, others(item) || (known(item.coming) ? next : ''), who);
         // With a Play button where the time stands, the time moves into the line.
         if (item.play && item.kind === 'show') {
@@ -419,11 +421,11 @@
     var room = item.room || {};
     if (item.stuck === 'doubt') {
       return doubtOf(item) + (room.said ? ' Making room for ' + D.roomFor(item) + ' fell short. ' + shortfall(room) : '')
-        + (item.paused ? ' ' + item.paused + ': ' + PAUSED : '');
+        + (item.paused ? ' ' + item.paused + ': ' + (item.fetched ? 'Another copy is ' + FETCHED : PAUSED) : '');
     }
     var disk = room.disk || 'the disk';
     var text;
-    if (item.stuck === 'paused') text = isAdmins(item) ? PAUSED : 'Paused in the download program.';
+    if (item.stuck === 'paused') text = !isAdmins(item) ? 'Paused in the download program.' : item.fetched ? 'It’s ' + FETCHED : PAUSED;
     else if (item.stuck !== 'room') text = item.why || 'It stopped and can’t go on by itself.';
     else if (room.said) text = shortfall(room);
     else if (known(room.need)) text = D.waitsWhy(item);

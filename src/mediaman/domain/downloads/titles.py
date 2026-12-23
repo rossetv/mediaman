@@ -215,6 +215,8 @@ class Item(TypedDict):
     #: ``Asks`` of its library's empty folder; a viewer's has "" for the page.
     asks: NotRequired[dict[str, str]]
     part: NotRequired[str]
+    #: Nothing of what is paused is left to fetch: the client has only to unpack it.
+    fetched: NotRequired[bool]
     room: NotRequired[dict[str, object]]
     told: NotRequired[str]
     looking: NotRequired[bool]
@@ -589,6 +591,9 @@ def _item(
     item["can"] = can
     if first.size:
         item["size"] = first.size
+    idle = [p.download for p in stuck if p.stuck == "paused" and p.download is not None]
+    if idle and all(q.size_bytes and q.remaining_bytes <= 0 for q in idle):
+        item["fetched"] = True
     if stuck:
         worst = stuck[0]
         item["stuck"], item["why"] = worst.stuck or "other", _why(worst)

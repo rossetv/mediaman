@@ -401,11 +401,10 @@ def test_no_title_goes_for_a_chosen_copy_once_another_was_taken(chosen, how):
 
 
 @pytest.mark.parametrize("picked", [False, True])
-def test_no_title_goes_for_a_copy_of_a_file_in_doubt_since_but_the_very_one_a_person_picked(
+def test_no_title_goes_for_a_copy_of_a_file_kept_since_but_the_very_one_a_person_picked(
     chosen, picked
 ):
-    """Another copy, which mediaman chose, is refused the place of a file that may be another
-    film's."""
+    """Another copy, which mediaman chose, is refused the place of a file a person keeps."""
     conn = chosen.world.conn
     chosen.pick()
     conn.execute(
@@ -414,7 +413,7 @@ def test_no_title_goes_for_a_copy_of_a_file_in_doubt_since_but_the_very_one_a_pe
     )
     conn.commit()
     assert len(chosen.engine().wishes()) == 1
-    conn.execute("UPDATE engine_movie_files SET other_show_state = 'taken'")
+    conn.execute("UPDATE engine_movie_files SET other_show_state = 'kept'")
     conn.commit()
     assert len(chosen.engine().wishes()) == int(picked)
 

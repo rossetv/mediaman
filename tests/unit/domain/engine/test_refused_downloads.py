@@ -198,21 +198,22 @@ def test_a_download_held_for_a_disk_is_left_as_it_is(show):
 )
 def test_eight_refused_downloads_end_the_fetching(show, release, file, minutes):
     """An indexer that never runs out of releases, each refused for the same reason."""
-    fetched = 0
+    packs = fetched = 0
     while (not fetched or show.next) and fetched < 30:
         group = f"{chr(65 + fetched)}RP"
         if not show.search(release.format(group)):
             # Of such packs no third is taken: it goes on with single episodes.
-            assert release is PACK and fetched == failures.PACKS_UNTOLD
+            assert release is PACK
             release, file, minutes = EPISODE, None, 29
         fetched += 1
+        packs += release is PACK
         episodes = show.eps[:2] if release is PACK else None
         done, _ = _comes(
             show, minutes, release=release.format(group), file=file, episodes=episodes,
             renamed_alike=lambda _job: 0,
         )  # fmt: skip
         assert (done.result, done.folder) == (Result.FAILED, Folder.MAY_GO)
-    assert fetched == state.FAILURE_CAP
+    assert fetched == state.FAILURE_CAP and packs in (0, failures.PACKS_UNTOLD)
     [row] = planner.attempts(show.conn).values()
     # By itself it is looked for once a week from then on.
     week = planner.next_search_at(NOW, gave_up_at=NOW, last_searched_at=NOW) - NOW
@@ -222,6 +223,13 @@ def test_eight_refused_downloads_end_the_fetching(show, release, file, minutes):
 def test_a_release_in_another_language_is_not_even_fetched_for_a_file_that_is_wrong_for_that(show):
     _mark(show, show.tagged(1))
     assert show.search(DANISH.format(1).replace("GRP", "NEW")) == []
+
+
+def test_a_dub_on_its_way_already_does_not_take_the_place_of_one_marked_for_its_language(show):
+    wrong = show.tagged(1)
+    _mark(show, wrong)
+    done, _ = _comes(show, 60, release=DANISH.format(1).replace("GRP", "NEW"))
+    assert done.result is Result.FAILED and _file_of(show) == wrong
 
 
 # --- A good file stays -------------------------------------------------------
@@ -269,7 +277,8 @@ def test_a_better_one_by_the_rules_of_the_title_goes_over_both(show, shape):
 def test_a_file_a_person_keeps_stays(show):
     kept = show.tagged(1)
     _mark(show, kept, ("kept", "dubbed"))
-    done, _ = _comes(show, 60)
+    # Sent for as a better copy, before they said so.
+    done, _ = _comes(show, 60, origin="upgrade")
     assert done.result is not Result.IMPORTED and _file_of(show) == kept
 
 

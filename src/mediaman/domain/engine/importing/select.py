@@ -8,7 +8,7 @@ Choosing the files is a pure decision over the files found and how long they run
 the whole of a film or episode when it runs nearly as long as that does, whatever its name says,
 and never when it runs far shorter, unless what is known of that is wrong (Videos.whole). In
 between, and where no length can tell, its name and the files beside it count too, and any doubt
-leaves it for a person: half a film filed as the film would replace a whole one. So does a name
+leaves it out: half a film filed as the film would replace a whole one. So does a name
 that plainly says another title or episode (``named``), and a length about twice what is there.
 
 The extras rules are adapted from Sonarr (https://github.com/Sonarr/Sonarr),
@@ -239,9 +239,9 @@ class Reason(StrEnum):
     # Skipped: nothing to import.
     SAMPLE = "sample"
     EXTRA = "extra"
-    # Flagged: a person should look.
+    # Flagged: left out, with why.
     UNKNOWN_RUNTIME = "unknown_runtime"
-    #: ffmpeg found no video in it: nothing for a person to look at either.
+    #: ffmpeg found no video in it.
     NOT_A_VIDEO = "not_a_video"
     UNPARSED = "unparsed"
     NOT_IN_GRAB = "not_in_grab"
@@ -624,7 +624,7 @@ class Videos:
         own name or, where that says nothing, by the release's, and by how long it runs. A length
         alone says nothing while another video, of an episode of the grab, runs as this show's
         does, or where the show's own files of the season run so. One that goes by the show's own
-        name is a person's to judge by its length, and never refused."""
+        name is only in doubt by its length."""
         ours = self._grab.show
         if ours is None:
             return None
@@ -1025,7 +1025,7 @@ class Videos:
         return self.other_title(file) is None and self.far_longer(file) is not None
 
     def short(self, file: VideoFile) -> str:
-        """How *file* falls short of the whole, for a person; empty when nothing says it does."""
+        """How *file* falls short of the whole; empty when nothing says it does."""
         if self.whole(file) is not False:
             return ""
         length = self.length(file) or 0
