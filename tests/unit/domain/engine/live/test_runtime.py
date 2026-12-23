@@ -31,7 +31,7 @@ from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.importing import workers
 from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.indexers.search import IndexerSlot
-from mediaman.domain.engine.library import presence, store
+from mediaman.domain.engine.library import gone, presence, store
 from mediaman.domain.engine.live import config, runtime
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.ticker import Ticker
@@ -1014,6 +1014,32 @@ def test_the_files_the_library_holds_are_looked_over_as_the_engine_starts(
 
     assert world.runtime.start() is not None
     world.wait_for(lambda: store.get_episode_file(conn, wrong)["other_show_state"] == "unsure")
+
+
+@pytest.mark.parametrize(("mode", "held"), [("on", [31]), ("shadow", [31, 32])])
+def test_only_an_on_engine_forgets_a_film_somebody_deleted(
+    conn, monkeypatch, tmp_path, stopped, mode, held
+):
+    world = World(conn, monkeypatch, tmp_path, mode)
+    stopped(world)
+    root = conn.execute("SELECT id FROM engine_root_folders").fetchone()[0]
+    for tmdb_id in (31, 32):
+        film = store.add_movie(
+            conn, tmdb_id=tmdb_id, title=f"Film {tmdb_id}", now=ISO, root_folder_id=root,
+            path=f"Film {tmdb_id}",
+        )  # fmt: skip
+        store.add_movie_file(conn, film, "film.mkv", ISO)
+        (world.root / f"Film {tmdb_id}").mkdir()
+    (world.root / "Film 31" / "film.mkv").write_bytes(b"video")
+    gone.look_over(conn, NOW - timedelta(hours=2))
+
+    assert world.runtime.start() is not None
+    world.wait_for(
+        lambda: (looking := world.runtime._looking_over) is not None and not looking.is_alive()
+    )
+
+    rows = conn.execute("SELECT tmdb_id FROM engine_movies WHERE file_id IS NOT NULL ORDER BY 1")
+    assert [r[0] for r in rows] == held
 
 
 @contextlib.contextmanager

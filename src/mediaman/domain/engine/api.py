@@ -20,6 +20,9 @@ Rules every implementation keeps, and every caller may rely on:
   ``grab(..., replace_existing=True)`` the old file stays where it is while the new copy
   downloads and imports; it is removed only after the new file's import step is recorded. A
   download that fails or is cancelled leaves the old file untouched.
+- A file somebody else deletes from its disk is no longer held once two looks an hour apart
+  missed it, and is not fetched again until a person asks for it. Its title is not evicted, and
+  a show followed stays followed.
 - A failed replacement (``grab(..., replace_existing=True)``) does not count toward the
   failure cap: a title that has its files never gives up, and never sends the "not found"
   mail, because swaps failed.
