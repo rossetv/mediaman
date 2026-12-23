@@ -190,7 +190,7 @@ def test_downloads_has_a_row_for_an_unlisted_episode_only_while_it_comes(conn, m
     )  # fmt: skip
     [row] = rows()
     assert [(e["n"], e["state"]) for e in titles._episodes(
-        engine, row, SHOW, {1: "11"}, 1, NOW.date()
+        row.listed, row, {1: "11"}, 1, NOW.date()
     )] == [(1, "ready"), (2, "moving")]  # fmt: skip
 
 

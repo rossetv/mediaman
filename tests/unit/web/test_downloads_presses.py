@@ -289,6 +289,7 @@ def test_a_cancel_says_what_had_arrived_and_asks_again_for_the_rest_alone(fake, 
 
 @pytest.mark.parametrize("filed", [False, True], ids=["being put in its place", "in its place"])
 def test_a_cancel_that_comes_too_late_says_it_is_all_here(fake, admin, filed):
+    fake.advance(timedelta(hours=1))  # it lands now: Plex is yet to list it
     fake.add_title(FILM)
     ref = _downloading(fake, _release(FILM, "one"))
     (fake.finish if filed else fake.downloaded)(ref)
@@ -755,6 +756,7 @@ def test_a_request_cancelled_while_it_unpacks_ends_it_at_the_first_press(fake, c
 
 @pytest.mark.parametrize("filed", [False, True], ids=["being put in its place", "in its place"])
 def test_a_request_cancelled_too_late_ends_and_the_film_stays(fake, client, conn, filed):
+    fake.advance(timedelta(hours=1))  # it lands now: Plex is yet to list it
     _add(conn, "sam")
     ref = _downloading(fake, _release(FILM, "one"))
     (fake.finish if filed else fake.downloaded)(ref)

@@ -14,7 +14,14 @@ import time
 from collections.abc import Sequence
 
 from mediaman.domain.downloads.notifications import close_stopped
-from mediaman.domain.engine.api import Engine, EpisodeRef, Event, TitleKey, TitleStatus
+from mediaman.domain.engine.api import (
+    Engine,
+    EngineError,
+    EpisodeRef,
+    Event,
+    TitleKey,
+    TitleStatus,
+)
 from mediaman.domain.library import catalog
 from mediaman.shared.time import now_utc
 from mediaman.web.repository import watch_library as lib
@@ -76,11 +83,24 @@ def let_go_lost(conn: sqlite3.Connection, engine: Engine, landed: Sequence[Event
     from mediaman.domain.media_actions.requests import forget_asked
 
     now = time.monotonic()
-    for key, episodes in _unlisted(conn, landed).items():
+    unlisted = _unlisted(conn, landed)
+    states = engine.states(unlisted) if unlisted else {}
+    for key, episodes in unlisted.items():
+        # Only of what the engine still holds a file of can one be gone.
+        state = states.get(key)
+        if state is None or not (
+            state.status is TitleStatus.IN_LIBRARY
+            if key.kind == "movie"
+            else any(season.with_file for season in state.seasons)
+        ):
+            continue
         if now - _looked.get((key, episodes), -_AGAIN_S) < _AGAIN_S:
             continue
         _looked[key, episodes] = now
-        gone = lost.gone(conn, key, episodes, seconds=_WAIT_S)
+        try:
+            gone = lost.gone(conn, key, episodes, seconds=_WAIT_S)
+        except EngineError:  # dropped meanwhile: it must not take the whole list with it
+            continue
         if not gone:
             continue
         looked = lost.let_go(conn, key, [e for e in gone if e])

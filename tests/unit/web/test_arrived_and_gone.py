@@ -176,3 +176,10 @@ def test_what_is_there_and_plex_still_does_not_list_stops_being_nearly_there(con
     titles.reset()
     found = titles.built(conn, "0" * 64)
     assert titles.season(conn, "0" * 64, found, "tv-601", 1) is None
+
+
+def test_a_title_the_engine_no_longer_tracks_does_not_take_the_list_with_it(conn, home, web):
+    _arrived(conn, QUARRY, AT_ONCE)
+    _arrived(conn, TitleKey("movie", 999), AT_ONCE)
+
+    assert _told(web)["rows"] == ["movie-501"]

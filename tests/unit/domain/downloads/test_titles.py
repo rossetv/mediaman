@@ -41,7 +41,8 @@ AIRED = date(2024, 1, 1)
 
 @pytest.fixture
 def fake(monkeypatch):
-    engine = FakeEngine(now=NOW - timedelta(minutes=5))
+    # Read as each test starts: what lands counts as just landed only for some minutes.
+    engine = FakeEngine(now=datetime.now(UTC) - timedelta(minutes=5))
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
     monkeypatch.setattr(current, "_published", [engine])
     clear_library_index()
