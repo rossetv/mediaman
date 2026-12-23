@@ -123,8 +123,11 @@ def test_a_window_reads_only_its_stretch_of_the_file_and_keeps_cue_times(
     assert vtt == "WEBVTT\n\n00:05:01.250 --> 00:05:03.000\nIn it.\n\n"
     asked = _calls(log)[0]
     assert asked.index("-ss") < asked.index("-i")
-    assert asked[asked.index("-ss") + 1 : asked.index("-ss") + 4] == ["300", "-t", "300"]
-    assert "-copyts" in asked
+    assert asked[asked.index("-ss") + 1] == "300"
+    # Beside -copyts, only an end given to the output stops the read there.
+    assert "-copyts" in asked and "-t" not in asked
+    assert asked.index("-to") > asked.index("-i")
+    assert asked[asked.index("-to") + 1] == "600"
     assert asked[asked.index("-i") + 1] == f"file:{video}"
     assert asked[asked.index("-map") + 1] == "0:3"
 
@@ -136,7 +139,7 @@ def test_the_first_window_is_read_from_the_start_without_a_seek(tmp_path, monkey
 
     asked = _calls(log)[0]
     assert "-ss" not in asked
-    assert asked[asked.index("-t") + 1] == "300"
+    assert asked[asked.index("-to") + 1] == "300"
 
 
 def test_a_file_ffmpeg_fails_on_is_unreadable_and_not_tried_again(tmp_path, monkeypatch, video):

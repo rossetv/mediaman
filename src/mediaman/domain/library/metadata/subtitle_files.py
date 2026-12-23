@@ -157,7 +157,10 @@ def _extract(file: str, index: int, start_s: int, wait_s: float) -> str:
     args = [
         *("-nostdin", "-hide_banner", "-loglevel", "error", "-threads", "1"),
         *seek,
-        *("-t", str(WINDOW_S), "-copyts", "-i", f"file:{file}"),
+        *("-copyts", "-i", f"file:{file}"),
+        # The end is the output's: an input's own does not stop at it beside -copyts, and the
+        # whole rest of the file would be read.
+        *("-to", str(start_s + WINDOW_S)),
         *("-map", f"0:{index}", "-c:s", "subrip", "-f", "srt", "pipe:1"),
     ]
     try:
