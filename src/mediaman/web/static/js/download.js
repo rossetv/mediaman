@@ -192,7 +192,20 @@
     if (found.note) episodes.appendChild(el('p', 'share-say', found.note));
   }
 
+  /* It is here and nobody can play it: said as its title's page says it. */
+  function heldBack(said) {
+    glide(function () {
+      progressPill({ state: 'queued', text: said.badge, pct: 0, live: false });
+      sentence('', said.note);
+      _episodesKey = '';
+      episodes.textContent = '';
+    });
+    colour(0.25);
+    announce(said.badge + '. ' + said.note);
+  }
+
   function draw(data) {
+    if (data.unplayable) { heldBack(data.unplayable); return; }
     var title = titleOf(data);
     var told = D.pill(title, null);
     glide(function () {

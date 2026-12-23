@@ -19,7 +19,7 @@ from fastapi.responses import JSONResponse
 from mediaman.domain.auth.middleware import get_current_user
 from mediaman.domain.auth.password_hash import get_user_email, get_user_role
 from mediaman.domain.downloads import titles
-from mediaman.domain.engine.api import Engine, EngineError, Title
+from mediaman.domain.engine.api import Engine, EngineError, Title, TitleKey
 from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.eviction.line import scan_zone
 from mediaman.domain.library import catalog
@@ -260,26 +260,50 @@ def _plex(
         if wrong.ours == wrong.theirs:
             note += f" Two {noun}s have that name: pick the one on this page."
         return {"note": note, "badge": "Needs you"}
-    if wrong is not None:
-        note = (
+    if wrong is None and arriving:
+        return None
+    note = _why_unplayable(conn, *ours, files)
+    if not note and admin:
+        note = "It’s in place, and waits for Plex to list it."
+    elif not note:
+        note = "It’s here, and can be played as soon as the library has listed it."
+    return {"note": note, "badge": _CANT_PLAY}
+
+
+def held_back(
+    conn: sqlite3.Connection, engine: Engine, key: TitleKey, season: int | None = None
+) -> dict[str, str] | None:
+    """What a page outside Watch says of a title, or one season, whose files the engine holds and
+    nobody can play: the ``note`` and ``badge`` the title's own page gives anyone. None where
+    nothing is held, or only Plex's listing is waited for."""
+    try:
+        files = [f.path for f in engine.files_of(key, season)]
+    except (EngineError, ValueError, sqlite3.Error):
+        return None
+    note = _why_unplayable(conn, key.kind, key.tmdb_id, files) if files else ""
+    return {"note": note, "badge": _CANT_PLAY} if note else None
+
+
+def _why_unplayable(
+    conn: sqlite3.Connection, kind: Literal["movie", "tv"], tmdb_id: int, files: list[str]
+) -> str:
+    """Why nobody can play *files*, those the engine holds of a title, in words for anyone; ""
+    where they only wait for Plex to list them."""
+    from mediaman.domain.engine.library import plex_match
+
+    if any((m.kind, m.tmdb_id) == (kind, tmdb_id) for m in plex_match.mismatches(conn)):
+        noun = "film" if kind == "movie" else "show"
+        return (
             f"It’s here, but filed as another {noun} by mistake, so it can’t be played until"
             " an admin puts it right."
         )
-    elif arriving:
-        return None
-    elif not plex_is_configured(conn):
-        note = "It’s here, but Plex isn’t set up yet, so it can’t be played."
-    elif not _seen_on_disk(files):
-        note = (
-            "The disk this title is on isn’t connected, so it can’t be played."
-            if _disk_is_away(conn, *ours)
-            else "Its file can’t be found, so it can’t be played just now."
-        )
-    elif admin:
-        note = "It’s in place, and waits for Plex to list it."
-    else:
-        note = "It’s here, and can be played as soon as the library has listed it."
-    return {"note": note, "badge": _CANT_PLAY}
+    if not plex_is_configured(conn):
+        return "It’s here, but Plex isn’t set up yet, so it can’t be played."
+    if _seen_on_disk(files):
+        return ""
+    if _disk_is_away(conn, kind, tmdb_id):
+        return "The disk this title is on isn’t connected, so it can’t be played."
+    return "Its file can’t be found, so it can’t be played just now."
 
 
 def _seen_on_disk(files: list[str]) -> set[str]:

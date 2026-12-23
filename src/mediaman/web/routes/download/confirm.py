@@ -299,6 +299,12 @@ def _resolve_download_state(
             is None
         ):
             item["download_state"] = ACTION_QUEUED
+            if held is not None:
+                # Imported where used: that module's imports lead back to the download routes.
+                from mediaman.web.routes.watch.title_now import held_back
+
+                season = cast("int | None", item["season_number"])
+                item["unplayable"] = held_back(conn, current.engine(), held.key, season)
     return True
 
 

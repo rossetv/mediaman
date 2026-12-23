@@ -100,7 +100,7 @@ def _status(
         found = engine_status(
             conn, engine, TitleKey("tv", tmdb_id), season_number, secret_key=secret_key
         )
-        return _playable(conn, secret_key, found, "tv", tmdb_id)
+        return _playable(conn, secret_key, found, "tv", tmdb_id, season=season_number)
     found = engine_status(conn, engine, TitleKey("movie", tmdb_id), None, secret_key=secret_key)
     title = engine.title_for("movie", tmdb_id=tmdb_id)
     year = title.year if title is not None else None
@@ -114,17 +114,27 @@ def _playable(
     kind: str,
     tmdb_id: int,
     year: int | None = None,
+    *,
+    season: int | None = None,
 ) -> DownloadItem:
     """*item*, ready only once the library holds its title, as Downloads and the strip say;
-    until then almost ready, and said to be on its way to the library."""
+    until then almost ready, and said to be on its way to the library, or why it cannot be
+    played."""
     if item["state"] != "ready":
         return item
     if library_title(library_of(conn, secret_key), kind, tmdb_id, item["title"], year) is not None:
         return item
-    return cast(
+    waiting = cast(
         DownloadItem,
         {**item, "state": "almost_ready", "state_label": WAITING_LINE, "arriving": True},
     )
+    # Imported where used: that module's imports lead back to the download routes.
+    from mediaman.web.routes.watch.title_now import held_back
+
+    key = TitleKey("movie" if kind == "movie" else "tv", tmdb_id)
+    if unplayable := held_back(conn, current.engine(), key, season):
+        waiting.update(state_label=unplayable["badge"], unplayable=unplayable)
+    return waiting
 
 
 def _cached_status(

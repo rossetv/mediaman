@@ -580,3 +580,15 @@ def test_a_title_waiting_its_turn_says_it_is_looked_for_when_that_comes() -> Non
 
     assert turn["pill"] == "Not looked for yet"
     assert turn["line"].startswith("It’s looked for by itself when its turn comes.")
+
+
+def test_a_title_that_is_here_and_cannot_play_says_so_and_is_still_asked_after() -> None:
+    out = _run("unplayable")
+
+    held = out["held"]
+    assert (held["pill"], held["line"]) == (
+        "Can’t play yet",
+        "It’s here, but Plex isn’t set up yet.",
+    )
+    assert held["polling"]
+    assert out["then"] == "Play"
