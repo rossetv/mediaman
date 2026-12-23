@@ -13,7 +13,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from mediaman.domain.engine import current
-from mediaman.domain.engine.api import GOES_ON, ROOM_GOES_ON, EngineUnavailable
+from mediaman.domain.engine.api import GOES_ON, ROOM_GOES_ON, EngineUnavailable, TitleKey
 from mediaman.platform.db import is_scan_running
 from mediaman.shared.time import now_utc
 
@@ -32,6 +32,8 @@ class _Read(NamedTuple):
     #: What health says in a sentence only, with no code.
     lines: tuple[str, ...]
     disks: tuple[DiskLine, ...]
+    #: The titles looked for that one of the lines asks about.
+    asks_of: frozenset[TitleKey] = frozenset()
 
 
 def _read(conn: sqlite3.Connection, built: Built) -> _Read | None:
@@ -55,6 +57,7 @@ def _read(conn: sqlite3.Connection, built: Built) -> _Read | None:
         tuple(line for line in health.problems if line not in said),
         # Two disks can say the same; each line once.
         tuple(dict.fromkeys(disks)),
+        health.asks_of,
     )
 
 
@@ -341,7 +344,7 @@ _HOLDS = frozenset({"paused", "client", "news_server"})
 
 def _on_the_way(
     built: Built,
-    disks: Sequence[DiskLine],
+    read: _Read,
     sources: Mapping[str, str],
     rate: object,
     *,
@@ -351,15 +354,19 @@ def _on_the_way(
     the Downloads list's own rows."""
     from mediaman.domain.eviction.incoming import notice_key
 
-    told_already = _told_by(disks)
+    told_already = _told_by(read.disks)
     rest = [
         r
         for r in built.rows
         if not _is_stuck(r) and r.item["group"] in ("way", "looking") and not told_already(r)
     ]
-    looking = [r.item["title"] for r in rest if r.item["state"] in _SEARCHED]
+    looking = [
+        r.item["title"]
+        for r in rest
+        if r.item["state"] in _SEARCHED and r.media not in read.asks_of
+    ]
     # An entry that names no title has still said of these that they wait.
-    told = {d.key for d in disks if d.key}
+    told = {d.key for d in read.disks if d.key}
     way = [
         r.item
         for r in rest
@@ -512,7 +519,7 @@ def say(
         )
     can_search = not any(p.code in ("no_indexer", "indexers_off") for p in read.problems)
     now += [
-        *_on_the_way(built, read.disks, sources, rate, can_search=can_search),
+        *_on_the_way(built, read, sources, rate, can_search=can_search),
         *_disk_entries(read.disks, needs=False),
         *_problem_entries(read.problems, needs=False),
         *_line_entries(read.lines, needs=False),
