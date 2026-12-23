@@ -71,12 +71,11 @@
   }
 
   /* *row*, which has left the answer's rows because it is here as *listed* has it, as the panel
-     goes on showing it. The list's row has no episodes, so it has no numbers to press; and of
-     several seasons its counts are of one alone. */
+     goes on showing it. Of several seasons the list's counts are of one alone. */
   function finished(row, listed) {
     var counted = row.kind === 'show' && (row.seasons || []).length < 2;
     return Object.assign({}, row, {
-      state: 'ready', percent: 100, left: null, press: '', look: false, copies: false, eps: [],
+      state: 'ready', percent: 100, left: null, press: '', look: false, copies: false, eps: listed.episodes || [],
       ready: counted ? listed.ready : 0, of: counted ? listed.of : 0, play: listed.play || row.play
     });
   }

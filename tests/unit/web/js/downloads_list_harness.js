@@ -385,7 +385,8 @@ const scenarios = {
         const key = row.getAttribute('data-key');
         const pic = row.querySelector('a.la__pic');
         const t = p.told(key);
-        return { key, when: t.when, sub: t.sub, notes: t.notes, play: pic && pic.getAttribute('href'), said: p.q('.dlp__said').textContent };
+        const tiles = row.querySelectorAll('.dl-ep').map((e) => e.getAttribute('href') || e.className);
+        return { key, tiles, when: t.when, sub: t.sub, notes: t.notes, play: pic && pic.getAttribute('href'), said: p.q('.dlp__said').textContent };
       }));
     }
     return out;

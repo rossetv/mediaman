@@ -153,6 +153,8 @@ def test_an_episode_that_lands_is_said_and_the_season_then_says_ready(conn, fake
             "Season 1 · All 3 ready",
             "/watch/play/9011?resume=1",
         ), who
+        # The season that has just landed keeps its numbers, each to be pressed.
+        assert row["tiles"] == [f"/watch/play/901{n}?resume=1" for n in (1, 2, 3)], who
 
 
 def test_several_seasons_that_land_say_ready_and_count_none(conn, fake, pages, tmdb):
