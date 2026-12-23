@@ -36,10 +36,10 @@ from mediaman.domain.eviction.line import (
     available,
     left_today,
 )
-from mediaman.domain.eviction.playing import playing_now
+from mediaman.domain.eviction.playing import playing_now, plex_sessions
 from mediaman.domain.eviction.removed import WAITS_FOR
-from mediaman.domain.library.activity import SAMPLER
 from mediaman.domain.library.activity.sources import PlexSession
+from mediaman.domain.library.metadata.plex_watch import PlexError, PlexNotConfigured
 from mediaman.domain.media_actions.swap import held_apart
 from mediaman.domain.setup import plex_server
 from mediaman.platform.db import note_in_passing
@@ -47,8 +47,8 @@ from mediaman.platform.storage import get_aggregate_disk_usage
 from mediaman.platform.storage.disk_reads import media_root_reads
 from mediaman.shared.arr_move import library_still_in_arr
 from mediaman.shared.format import format_bytes
+from mediaman.shared.settings_reader import ConfigDecryptError, plex_is_configured
 from mediaman.shared.settings_reader import get_media_path as _get_media_path
-from mediaman.shared.settings_reader import plex_is_configured
 from mediaman.shared.time import now_utc
 from mediaman.web.repository.dashboard import (
     NoticeRow,
@@ -75,6 +75,8 @@ _disk_usage_cache_lock = threading.Lock()
 # A reading of what plays on Plex this young stands in for a new one: the figures only
 # estimate, and the evictor reads the sessions itself when it removes anything.
 _SESSIONS_FRESH_SECONDS = 30.0
+# When Plex was last asked, and what plays there; None when it did not say.
+_sessions_read: tuple[float, list[PlexSession] | None] | None = None
 # Free space under these shares of the disks' whole size is called low and nearly out.
 _LOW_SHARE = 0.10
 _NEARLY_OUT_SHARE = 0.05
@@ -96,13 +98,22 @@ _NOTICE_TABS = {
 
 
 def _sessions(conn: sqlite3.Connection, secret_key: str) -> Callable[[], Sequence[PlexSession]]:
-    """Reads what plays on Plex from the activity sampler's latest reading."""
+    """Reads what plays on Plex, asking it again only once the last answer is old."""
 
     def read() -> Sequence[PlexSession]:
-        reading = SAMPLER.read(conn, secret_key, max_age=_SESSIONS_FRESH_SECONDS)
-        if reading.sources.get("plex") == "down":
+        global _sessions_read
+        now = time.monotonic()
+        if _sessions_read is None or now - _sessions_read[0] >= _SESSIONS_FRESH_SECONDS:
+            try:
+                found = plex_sessions(conn, secret_key)
+            except PlexNotConfigured:
+                found = []
+            except (PlexError, ConfigDecryptError):
+                found = None
+            _sessions_read = (now, found)
+        if _sessions_read[1] is None:
             raise OSError("Plex did not answer")
-        return reading.sessions
+        return _sessions_read[1]
 
     return read
 

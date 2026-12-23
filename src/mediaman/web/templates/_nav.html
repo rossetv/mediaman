@@ -32,7 +32,7 @@
 {% set budget = none if is_viewer else ai_budget_alert|default(none) %}
 
 {% set titles = {
-  'history':     'History',
+  'history':     'Activity',
   'settings':    'Settings',
   'account':     'Profile',
 } %}
@@ -81,7 +81,7 @@
     </div>
     <div id="profile-menu-items" role="menu" aria-label="Profile menu">
       <a class="profile-item" role="menuitem" tabindex="-1" href="/account"{{ current('account') }}>{{ icon("i-user") }}Profile</a>
-      <a class="profile-item" role="menuitem" tabindex="-1" href="/history"{{ current('history') }}>{{ icon("i-clock-rotate-left") }}History</a>
+      <a class="profile-item" role="menuitem" tabindex="-1" href="/history"{{ current('history') }}>{{ icon("i-clock-rotate-left") }}Activity</a>
       {% if not is_viewer %}
       <a class="profile-item" role="menuitem" tabindex="-1" href="/settings"{{ current('settings') }}>{{ icon("i-gear") }}Settings{% if budget %}{{ ai_dot(budget.level) }}{% endif %}</a>
       {% endif %}

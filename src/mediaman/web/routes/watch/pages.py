@@ -1514,8 +1514,12 @@ _SETTINGS_CARDS = frozenset(
         "anthropic",
     }
 )
-_STORAGE_TABS = frozenset({"reclaimable", "evicted", "activity"})
-_STORAGE_TABS_RENAMED = {"scheduled": "reclaimable", "deleted": "evicted"}
+_STORAGE_TABS = frozenset({"reclaimable", "evicted"})
+_STORAGE_TABS_MOVED = {
+    "scheduled": "/storage/reclaimable",
+    "deleted": "/storage/evicted",
+    "activity": "/history",
+}
 _GENRE_RE = re.compile(r"[A-Za-z0-9-]{1,40}")
 _PERSON_RE = re.compile(r"[0-9]{1,18}(?:-.*)?")
 _ROW_RE = re.compile(r"[a-z_]{1,40}")
@@ -1562,9 +1566,9 @@ def profile_sub_at(request: Request, section: str, sub: str) -> Response:
 
 @router.api_route("/storage/{tab}", methods=["GET", "HEAD"], response_class=HTMLResponse)
 def storage_tab_at(request: Request, tab: str) -> Response:
-    if tab in _STORAGE_TABS_RENAMED:
-        # The tabs were renamed; links people kept still land on the right one.
-        return RedirectResponse(f"/storage/{_STORAGE_TABS_RENAMED[tab]}", status_code=301)
+    if tab in _STORAGE_TABS_MOVED:
+        # Links people kept still land on what the tab became.
+        return RedirectResponse(_STORAGE_TABS_MOVED[tab], status_code=301)
     return _shell_at(request, tab in _STORAGE_TABS)
 
 

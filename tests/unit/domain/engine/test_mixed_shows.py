@@ -31,7 +31,7 @@ NOBODY = PlayingNow(frozenset(), frozenset(), readable=True)
 def _plays(path, **more):
     """Plex plays the file at *path*, under a key the library does not list yet."""
     told = {"media": "episode", "rating_key": "new", "path": f"/data/tv/{path.name}", **more}
-    session = PlexSession("mia", "A TV", "tv", "", False, True, 0.0, **told)
+    session = PlexSession(**told)
     return PlayingNow(frozenset(), frozenset(), readable=True, sessions=(session,))
 
 

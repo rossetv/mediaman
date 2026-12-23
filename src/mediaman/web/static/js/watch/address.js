@@ -96,7 +96,7 @@
      The number at the end of a title's path decides; its name is only for people. */
 
   var H_KEYS = ['q', 'user', 'action', 'title', 'since', 'until', 'date', 'page', 'event']; // the History pane's own
-  var STORAGE = /^#storage(?:-(reclaimable|evicted|activity))?$/;
+  var STORAGE = /^#storage(?:-(reclaimable|evicted))?$/;
   var TITLE = /^#title=([^&]+)(?:&season=([0-9]{1,4}))?$/;
   var names = {}; // what each title's (and person's) path says before its number, by ref
 
@@ -164,7 +164,9 @@
         query.delete('h');
         if (h.toString()) own.push(['h', h.toString()]);
       }
-    } else if ((m = /^\/storage(?:\/(reclaimable|evicted|activity))?$/.exec(path))) {
+    } else if (path === '/storage/activity') {
+      own.push(['you', 'history']);
+    } else if ((m = /^\/storage(?:\/(reclaimable|evicted))?$/.exec(path))) {
       hash = '#storage' + (m[1] ? '-' + m[1] : '');
     } else if ((m = /^\/genre\/([A-Za-z0-9-]{1,40})$/.exec(path))) {
       own.push(['genre', m[1].toLowerCase()]);

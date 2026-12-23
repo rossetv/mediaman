@@ -1,4 +1,4 @@
-{# The pane over Watch that holds Profile, History and Settings: watch/you.js fills its views with
+{# The pane over Watch that holds Profile, Activity and Settings: watch/you.js fills its views with
    each group's fragment and runs it. A direct child of <body>, so the rest of the page can be inert under it. #}
 {% from "_components.html" import icon %}
 {# Loaded at a pane's address, it is as wide as the view it opens at from its first frame (data-wide, data-wider in the panes). #}
@@ -15,7 +15,7 @@
     <div class="you__grab" aria-hidden="true"></div>
     <header class="you__bar">
       <button type="button" class="you__back is-off" data-you-back inert>{{ icon("i-chevron-left") }}<span class="you__back-label"></span></button>
-      <h2 class="you__title" id="you-title" tabindex="-1">{{ _frame|capitalize }}</h2>
+      <h2 class="you__title" id="you-title" tabindex="-1">{{ 'Activity' if _frame == 'history' else _frame|capitalize }}</h2>
       <button type="button" class="you__close" data-you-close aria-label="Close">{{ icon("i-xmark") }}</button>
     </header>
     <div class="you__views">
