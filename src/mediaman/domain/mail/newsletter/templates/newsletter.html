@@ -38,7 +38,7 @@
 {%- endcall -%}
 {%- endif -%}
 {%- set waits -%}
-{%- if waiting -%}{{ waiting }}{{ " more" if new else " title" if waiting == 1 else " titles" }} you asked for {{ "is" if waiting == 1 else "are" }} waiting{% if waiting_since %}, {{ "" if waiting == 1 else "the first " }}since {{ waiting_since|replace(" ","\u00a0") }}{% endif %}.{%- endif -%}
+{%- if waiting -%}{{ waiting }}{{ " more" if new else " title" if waiting == 1 else " titles" }} you asked for {{ "is" if waiting == 1 else "are" }} here and not watched yet.{% if waiting_since %} {{ "It" if waiting == 1 else "The first" }} arrived on {{ waiting_since|replace(" ","\u00a0") }}.{% endif %}{%- endif -%}
 {%- endset -%}
 {%- if new or new_more -%}
 {%- call section(new_title) -%}

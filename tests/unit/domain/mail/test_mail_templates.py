@@ -341,7 +341,7 @@ def test_the_weekly_s_text_reads_in_order() -> None:
         "New this week",
         "You asked",
         f"See 8 more ({SITE}/)",
-        "2 more you asked for are waiting, the first since 12 January.",
+        "2 more you asked for are here and not watched yet. The first arrived on 12 January.",
         "Picked for you",
         f"Get Quiet Engines ({SITE}/get/quiet)",
         "On its way",
@@ -487,9 +487,22 @@ def test_a_week_with_nothing_but_what_waits_says_that_alone() -> None:
     assert said[:3] == [
         "Your week, 2 to 9 March",
         "Waiting for you",
-        "2 titles you asked for are waiting, the first since 12 January.",
+        "2 titles you asked for are here and not watched yet. The first arrived on 12 January.",
     ]
     assert said[3].startswith("Open mediaman")
+
+
+@pytest.mark.parametrize(
+    ("new", "said"),
+    [
+        ([], "1 title you asked for is here and not watched yet. It arrived on 12 January."),
+        (None, "1 more you asked for is here and not watched yet. It arrived on 12 January."),
+    ],
+)
+def test_one_older_request_is_said_to_be_here_and_not_watched(new: list | None, said: str) -> None:
+    more = {"waiting": 1} if new is None else {"waiting": 1, "new": new, "new_more": 0}
+
+    assert said in _lines(_weekly(**more))
 
 
 def test_someone_new_is_asked_what_they_like_where_the_cover_would_be() -> None:
