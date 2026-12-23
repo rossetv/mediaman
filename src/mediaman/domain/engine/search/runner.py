@@ -84,6 +84,7 @@ from mediaman.domain.engine.decide.rank import (
     name_key,
     rank,
 )
+from mediaman.domain.engine.decide.reading import scene_season
 from mediaman.domain.engine.decide.specs import (
     a_surer_may_come,
     awkward,
@@ -124,6 +125,7 @@ from mediaman.domain.engine.indexers.search import (
     search_calls,
 )
 from mediaman.domain.engine.indexers.status import IndexerStatusService
+from mediaman.domain.engine.release.parsed import parse_release
 from mediaman.domain.engine.release.quality import UNKNOWN
 from mediaman.domain.engine.release.upgrade import gives_up_language
 from mediaman.domain.engine.search import turned_down, wishes
@@ -951,6 +953,7 @@ class SearchRunner:
             there = _file_sources(conn, unit)
             hits = [h for h in hits if _hit_key(h) not in there]
         aired = aired_ids(conn, unit, now)
+        hits = _of_its_season(hits, ctx)
         verdicts = _for_what_is_missing(self._judge(conn, hits, ctx, aired, fills=True), ctx)
         stopped = state.given_up_items(conn, unit.kind, unit.title_id)
         enough = allowance.failed_enough(conn, unit) if asked else frozenset()
@@ -1985,6 +1988,22 @@ def _end_choices(
             state.forget_chosen(conn, job["kind"], job["title_id"], posts)
             ended = ended or search_state.CHOSEN_OVER if left else search_state.CHOSEN_GONE
     return ended
+
+
+def _of_its_season(hits: list[SearchHit], ctx: TitleContext) -> list[SearchHit]:
+    """*hits* but those whose names give seasons that can hold no episode of the season searched
+    for: judging a long show's every release again takes seconds."""
+    season = ctx.unit.season
+    # Anime names are read through the whole show, so their season says little.
+    if season is None or ctx.series_type == "anime":
+        return hits
+    theirs = {season, *(scene_season(e) for e in ctx.episodes if e.season == season)}
+
+    def may(hit: SearchHit) -> bool:
+        series = parse_release(hit.item.title, "tv", ctx.series_type).series
+        return series is None or not series.seasons or not theirs.isdisjoint(series.seasons)
+
+    return [h for h in hits if may(h)]
 
 
 def _for_what_is_missing(verdicts: list[Verdict], ctx: TitleContext) -> list[Verdict]:
