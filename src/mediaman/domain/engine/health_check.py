@@ -659,7 +659,6 @@ def not_moved_over(conn: sqlite3.Connection) -> str | None:
         return None
     said = " ".join(
         f"Another-copy and language rows are not yet moved over from Sonarr and Radarr: {why}."
-        " Restart mediaman once that is done."
         for why in rekey.problems(conn)
     )
     return said or None

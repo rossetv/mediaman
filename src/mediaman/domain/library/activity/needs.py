@@ -9,29 +9,22 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-import threading
-import time
 from collections.abc import Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from mediaman.domain.engine import current
-from mediaman.domain.engine.api import GOES_ON, ROOM_GOES_ON, Engine, EngineError, EngineUnavailable
+from mediaman.domain.engine.api import GOES_ON, ROOM_GOES_ON, EngineUnavailable
 from mediaman.platform.db import is_scan_running
 from mediaman.shared.time import now_utc
 
 if TYPE_CHECKING:
     from mediaman.domain.downloads.space import DiskLine
-    from mediaman.domain.downloads.titles import Row
+    from mediaman.domain.downloads.titles import Built, Row
     from mediaman.domain.engine.problems import Problem
 
 logger = logging.getLogger(__name__)
 
 Entry = dict[str, Any]
-
-# Health and the disks are read at most this often however many tabs poll, as a read costs a
-# health check; the header's dot, asked on every page, is content with an older one.
-_READ_EVERY = 8.0
-_DOT_READ_EVERY = 60.0
 
 
 class _Read(NamedTuple):
@@ -41,23 +34,19 @@ class _Read(NamedTuple):
     disks: tuple[DiskLine, ...]
 
 
-_lock = threading.Lock()
-# (the engine read, when, what it said or None where it could not be read)
-_held: tuple[Engine, float, _Read | None] | None = None
-_error = ""
-
-
-def forget() -> None:
-    """Read the engine anew at the next ask."""
-    global _held
-    _held = None
-
-
-def _read(conn: sqlite3.Connection, engine: Engine) -> _Read:
+def _read(conn: sqlite3.Connection, built: Built) -> _Read | None:
+    """The health the Downloads list was built with, so nothing is asked for Activity's sake, and
+    eviction's disks from what is kept; None where there is no engine to read."""
     from mediaman.domain.downloads.space import Space
     from mediaman.domain.engine.failures import held_problems
 
-    health = engine.health()
+    health = built.response.get("health")
+    if health is None:
+        return None
+    try:
+        engine = current.engine()
+    except EngineUnavailable:
+        return None
     # A held download is told of as a stuck one.
     said = {p.text for p in health.found} | set(held_problems(conn))
     disks = Space(conn, engine, stored=True).disk_lines()
@@ -67,40 +56,6 @@ def _read(conn: sqlite3.Connection, engine: Engine) -> _Read:
         # Two disks can say the same; each line once.
         tuple(dict.fromkeys(disks)),
     )
-
-
-def _engine_read(conn: sqlite3.Connection, max_age: float) -> _Read | None:
-    """The engine's health and disks, read at most every *max_age* seconds; None where it
-    cannot be read, which is logged when the error changes and not at each poll. Raises
-    EngineUnavailable while the engine is off or starting."""
-    global _held, _error
-    engine = current.engine()
-    held = _held if _held is not None and _held[0] is engine else None
-    if held is not None and time.monotonic() - held[1] < max_age:
-        return held[2]
-    # With an older answer to give, nobody waits for the read another is making.
-    if not _lock.acquire(blocking=held is None):
-        return held[2]  # type: ignore[index]  # blocking when there is none
-    try:
-        now = time.monotonic()
-        if _held is not None and _held[0] is engine and now - _held[1] < max_age:
-            return _held[2]
-        read = None
-        try:
-            read = _read(conn, engine)
-        except EngineUnavailable:
-            raise
-        except EngineError as exc:
-            said = f"{type(exc).__name__}: {exc}"
-            if said != _error:
-                _error = said
-                logger.warning("activity.engine_unreadable", exc_info=True)
-        else:
-            _error = ""
-        _held = (engine, now, read)
-        return read
-    finally:
-        _lock.release()
 
 
 # ── Entries ──
@@ -157,6 +112,11 @@ _SEVERAL = {
     "indexer_expired": "{} indexers have run out",
     "library_away": "{} library folders can’t be reached",
 }
+# Folders that are there, and wait for an admin's word: what is said of several, and why.
+_ASKING = {
+    "empty": ("{} library folders are empty", "Say whether their disks are connected."),
+    "unwritable": ("mediaman can’t write to {} library folders", "Check their permissions."),
+}
 _BUTTONS = {
     "no_nzbget": "Add one",
     "no_indexer": "Add one",
@@ -171,7 +131,7 @@ _BUTTONS = {
     "library_away": "Fix it",
     "not_writable": "Fix it",
     "may_not_delete": "Fix it",
-    "not_moved_over": "Move it",
+    "not_moved_over": "See why",
 }
 # Where Settings' own words lead nowhere.
 _PLACES = {"not_moved_over": "settings/downloading"}
@@ -200,35 +160,42 @@ def _button(problem: Problem, count: int) -> tuple[str, str]:
 def _problem_entries(found: Iterable[Problem], *, needs: bool) -> list[Entry]:
     from mediaman.domain.engine.problems import as_json
 
-    groups: dict[str, list[Problem]] = {}
+    groups: dict[tuple[str, str], list[Problem]] = {}
     for problem in found:
         # A second client saved is nothing wrong, only something Settings can tidy.
         if problem.code != "nzbget_second" and _needs_person(problem) is needs:
-            groups.setdefault(problem.code, []).append(problem)
+            asks = problem.asks
+            waits = "" if asks is None else "unwritable" if asks.unwritable else "empty"
+            groups.setdefault((problem.code, waits), []).append(problem)
     entries = []
-    for code, group in groups.items():
+    for (code, waits), group in groups.items():
         count = len(group)
         names = [name for p in group if (name := p.name or p.path)]
         title, why, to = None, "", _PLACES.get(code)
-        if count > 1:
+        if count > 1 and waits:
+            title, why = _ASKING[waits]
+            title, to = title.format(count), "settings/files"
+        elif count > 1:
             title = _SEVERAL.get(code, "{} things need a look").format(count)
             why, to = _named(names), "settings/downloading"
         button, act = _button(group[0], count) if needs else ("", "go")
-        entries.append(
-            _entry(
-                code,
-                "problem",
-                title,
-                why,
-                names=names,
-                count=count,
-                button=button,
-                act=act,
-                to=to,
-                level=group[0].level,
-                problems=[as_json(p) for p in group],
-            )
+        entry = _entry(
+            f"{code}:{waits}" if waits else code,
+            "problem",
+            title,
+            why,
+            names=names,
+            count=count,
+            button=button,
+            act=act,
+            to=to,
+            level=group[0].level,
+            problems=[as_json(p) for p in group],
         )
+        # Its reason says what to do about it, so none of it is cut.
+        if code == "not_moved_over":
+            entry["whole"] = True
+        entries.append(entry)
     return entries
 
 
@@ -271,6 +238,8 @@ def _disk_entries(disks: Iterable[DiskLine], *, needs: bool) -> list[Entry]:
         )
         if first.see_all:
             entry["more"] = {"label": first.see_all, "to": "/storage"}
+        if first.kind == "cannot_tell":
+            entry["whole"] = True
         if first.kind == "making_room" and not needs:
             entry["live"] = True
         entries.append(entry)
@@ -279,7 +248,7 @@ def _disk_entries(disks: Iterable[DiskLine], *, needs: bool) -> list[Entry]:
 
 # Where the second sentence of one of health's lines starts: a title can hold a full stop, so
 # the lines are not cut at any.
-_SECOND = ("Say in ", "In Plex, ", "Remove it ", "If its disk ", "Check ", "mediaman goes on ")
+_SECOND = ("Say what ", "In Plex, ", "Remove it ", "If its disk ", "Check ", "mediaman goes on ")
 
 
 def _passes(line: str) -> bool:
@@ -302,9 +271,11 @@ def _line_entries(lines: Iterable[str], *, needs: bool) -> list[Entry]:
             to, button = "downloads", "See it"
         elif "Settings" in line:
             to, button = "settings/files", "Fix it"
-        entries.append(
-            _entry(f"line:{line}", "line", title, why, button=button if needs else "", to=to)
+        # A sentence of the engine's can be long: none of it is cut.
+        entry = _entry(
+            f"line:{line}", "line", title, why, button=button if needs else "", to=to, whole=True
         )
+        entries.append(entry)
     return entries
 
 
@@ -331,55 +302,74 @@ def _stuck_entry(rows: Sequence[Row], read: _Read) -> list[Entry]:
         return []
     names = [row.item["title"] for row in stuck]
     one = len(stuck) == 1
-    return [
-        _entry(
-            "stuck",
-            "stuck",
-            f"{names[0]} is stuck" if one else f"{len(stuck)} downloads are stuck",
-            stuck[0].item.get("why", "") if one else _named(names),
-            names=names,
-            button="See it" if one else "See them",
-            to="downloads",
-        )
-    ]
+    entry = _entry(
+        "stuck",
+        "stuck",
+        f"{names[0]} is stuck" if one else f"{len(stuck)} downloads are stuck",
+        stuck[0].item.get("why", "") if one else _named(names),
+        names=names,
+        button="See it" if one else "See them",
+        to="downloads",
+    )
+    if one:
+        entry["whole"] = True
+    return [entry]
 
 
 _SEARCHED = frozenset({"searching", "stuck", "given_up"})
+# The outages under which nothing comes, so Downloads says "On hold".
+_HOLDS = frozenset({"paused", "client", "news_server"})
 
 
 def _on_the_way(
-    rows: Sequence[Row], sources: Mapping[str, str], rate: object, *, can_search: bool
+    built: Built,
+    disks: Sequence[DiskLine],
+    sources: Mapping[str, str],
+    rate: object,
+    *,
+    can_search: bool,
 ) -> list[Entry]:
-    """The line of what is downloading or waits, and that of what is looked for, by the
-    Downloads list's own rows."""
-    rest = [r.item for r in rows if not _is_stuck(r) and r.item["group"] in ("way", "looking")]
-    looking = [i["title"] for i in rest if i["state"] in _SEARCHED]
-    way = [i for i in rest if i["state"] not in _SEARCHED]
+    """The line of what is downloading, waits or is on hold, and that of what is looked for, by
+    the Downloads list's own rows."""
+    from mediaman.domain.eviction.incoming import notice_key
+
+    rest = [r for r in built.rows if not _is_stuck(r) and r.item["group"] in ("way", "looking")]
+    looking = [r.item["title"] for r in rest if r.item["state"] in _SEARCHED]
+    # A disk's entry has said of these that they wait.
+    told = {d.key for d in disks if d.key}
+    way = [
+        r.item
+        for r in rest
+        if r.item["state"] not in _SEARCHED
+        and not (r.item["state"] == "waiting_for_space" and r.media and notice_key(r.media) in told)
+    ]
     entries = []
-    # Without NZBGet's answer nothing is said to move or to wait.
-    if way and sources.get("nzbget") != "down":
+    if way:
+        # NZBGet's last word of a download stands while it cannot be asked: not that it moves.
+        held = (
+            built.outage in _HOLDS
+            or sources.get("nzbget") == "down"
+            or any(i.get("told") == "news_server" for i in way)
+        )
         moving = sorted(
-            (i for i in way if i["state"] in ("downloading", "almost_ready")),
+            (i for i in way if not held and i["state"] in ("downloading", "almost_ready")),
             key=lambda i: (i["minutes"] is None, i["minutes"] or 0),
         )
         names = [i["title"] for i in moving + [i for i in way if i not in moving]]
         one, count = len(names) == 1, len(names)
-        if moving:
+        if held:
+            kind = "on_hold"
+            title = f"{names[0]} is on hold" if one else f"{count} titles are on hold"
+        elif moving:
+            kind = "downloading"
             title = f"Downloading {names[0]}" if one else f"Downloading {count} titles"
         else:
+            kind = "downloading"
             title = f"{names[0]} is waiting" if one else f"{count} titles are waiting"
-        entries.append(
-            _entry(
-                "downloading",
-                "downloading",
-                title,
-                "" if one else _named(names),
-                names=names,
-                to="downloads",
-                rate=rate if moving else None,
-                live=bool(moving),
-            )
-        )
+        entry = _entry(kind, kind, title, "" if one else _named(names), names=names, to="downloads")
+        if moving:
+            entry.update(rate=rate, live=True)
+        entries.append(entry)
     if looking and can_search:
         one = len(looking) == 1
         entries.append(
@@ -467,20 +457,14 @@ def say(
     from mediaman.domain.downloads import titles
 
     built = titles.built(conn, secret_key)
-    read: _Read | None = _Read((), (), ())
     off: list[Entry] = []
-    try:
-        read = _engine_read(conn, _READ_EVERY)
-    except EngineUnavailable:
-        if built.outage == "starting":
-            off = [
-                _entry("starting", "starting", "Downloads are starting", "Give it a minute",
-                       live=True)
-            ]  # fmt: skip
-        else:
-            off = [_entry("off", "off", "Downloads are switched off", to="settings/downloading")]
-    unread = read is None or built.outage == "engine"
-    read = read or _Read((), (), ())
+    if built.outage == "starting":
+        entry = _entry("starting", "starting", "Downloads are starting", "Give it a minute")
+        off = [{**entry, "live": True}]
+    elif built.outage == "off":
+        off = [_entry("off", "off", "Downloads are switched off", to="settings/downloading")]
+    unread = built.outage == "engine"
+    read = _read(conn, built) or _Read((), (), ())
 
     first = [p for p in read.problems if p.level in ("stop", "setup")]
     rest = [p for p in read.problems if p.level not in ("stop", "setup")]
@@ -505,7 +489,7 @@ def say(
         )
     can_search = not any(p.code in ("no_indexer", "indexers_off") for p in read.problems)
     now += [
-        *_on_the_way(built.rows, sources, rate, can_search=can_search),
+        *_on_the_way(built, read.disks, sources, rate, can_search=can_search),
         *_disk_entries(read.disks, needs=False),
         *_problem_entries(read.problems, needs=False),
         *_line_entries(read.lines, needs=False),
@@ -520,13 +504,17 @@ def say(
     }
 
 
-def something_needs_you(conn: sqlite3.Connection) -> bool | None:
+def something_needs_you(conn: sqlite3.Connection, secret_key: str) -> bool | None:
     """Whether something other than a download needs an admin, for the header's dot; None
-    where it cannot be told. That NZBGet is down or paused the header tells by itself."""
+    where it cannot be told. That NZBGet is down or paused the header tells by itself. Told from
+    the Downloads list's own build, so a mend shows with the next one."""
+    from mediaman.domain.downloads import titles
+
     try:
-        read = _engine_read(conn, _DOT_READ_EVERY)
-    except EngineUnavailable:
-        return False
+        built = titles.built(conn, secret_key)
+        if built.outage in ("off", "starting"):
+            return False
+        read = _read(conn, built)
     except Exception:  # the dot never takes the header's downloads with it
         logger.warning("activity.work_unreadable", exc_info=True)
         return None

@@ -32,7 +32,6 @@ from mediaman.domain.library.activity.sources import (
     DockerUnavailable,
     HostSize,
     NzbgetError,
-    NzbReading,
     PlexActivity,
     PlexResources,
     PlexSession,
@@ -58,6 +57,9 @@ RETRY_AFTER = 10.0
 PLEX_MAX_BYTES = 2 * 1024 * 1024
 # Containers whose figures are asked for at once.
 DOCKER_AT_ONCE = 4
+# Seconds Plex's last answer may stand in for one it then misses; a little over the minute
+# between readings while nobody looks.
+PLEX_STANDS = 75.0
 # Seconds before the reading's end that Docker stops waiting for its containers.
 DOCKER_EARLY = 0.1
 # Seconds the server's size, as Docker tells it, is kept before Docker is asked again.
@@ -100,12 +102,11 @@ Point = dict[str, object]
 class Reading:
     at: float
     point: Point
-    sources: dict[str, str]  # plex, nzbget, docker: "ok", "down", "off" or "wait" (not asked)
+    sources: dict[str, str]  # plex, nzbget, docker: "ok", "down" or "off"
     sessions: list[PlexSession] = field(default_factory=list)
     # Titles playing on mediaman's own web player and TVs that Plex does not list, each with the
     # library key of its picture, "" where the library has none.
     own: list[tuple[str, str]] = field(default_factory=list)
-    nzb: NzbReading | None = None
     cores: int | None = None  # the server's, as Docker tells it
     mem_total: float | None = None  # bytes, as Docker tells it
 
@@ -240,6 +241,9 @@ class Sampler:
         self._info_at = float("-inf")  # when /info was last answered or refused
         self._size: tuple[float, HostSize] | None = None  # when it was last known, and it
         self._resting: dict[str, float] = {}  # source -> when it may be asked again
+        # Plex's last answer and when it came, and whether it has missed one since.
+        self._plex_last: tuple[float, PlexResources | None, list[PlexSession]] | None = None
+        self._plex_missed = False
         self.live: deque[Point] = deque(maxlen=LIVE_SECONDS // LIVE_EVERY + 2)
 
     def read(
@@ -271,30 +275,6 @@ class Sampler:
             return reading
         finally:
             self._lock.release()
-
-    def known(self, conn: sqlite3.Connection, secret_key: str, *, now: float) -> Reading:
-        """What there is to show before a source has answered: a reading taken moments ago,
-        else one that asks nothing, each source that is set up marked "wait"."""
-        last = self._last
-        if last is not None and 0 <= now - last.at < RETRY_AFTER:
-            return last
-        from mediaman.domain.downloads.build import build_nzbget_from_db
-
-        try:
-            nzbget = build_nzbget_from_db(conn, secret_key) is not None
-        except ConfigDecryptError:
-            nzbget = False
-        set_up = {
-            "plex": bool(get_string_setting(conn, "plex_url")),
-            "nzbget": nzbget,
-            "docker": bool(get_string_setting(conn, "docker_proxy_url")),
-        }
-        figures = ("down", "up", "dl", "watch", "mm", "cpu", "mem_pct", "plex_mem_pct")
-        return Reading(
-            at=now,
-            point={"at": round(now, 1), **dict.fromkeys(figures), "apps": {}},
-            sources={source: "wait" if there else "off" for source, there in set_up.items()},
-        )
 
     def ask_again(self, source: str) -> None:
         """Ask *source* at the next reading, and take no reading from before this for it."""
@@ -382,7 +362,16 @@ class Sampler:
         sessions: list[PlexSession] = []
         if "plex" in got:
             resources, sessions = got["plex"]  # type: ignore[misc]
-        nzb: NzbReading | None = got.get("nzbget")  # type: ignore[assignment]
+            self._plex_last, self._plex_missed = (at, resources, sessions), False
+        elif "plex" in jobs and sources["plex"] == "down":
+            # One slow answer is passed over, and Plex asked again at the next reading: only a
+            # second in a row says it is away.
+            last = self._plex_last
+            if not self._plex_missed and last and at - last[0] <= PLEX_STANDS:
+                _, resources, sessions = last
+                sources["plex"] = "ok"
+                del self._resting["plex"]
+            self._plex_missed = True
 
         stats: list[ContainerStats] | None = None
         if "docker" in got:
@@ -459,7 +448,7 @@ class Sampler:
             # With a viewer on mediaman's own player, Plex listed or not, what went out is
             # the stream: the rest is what mediaman took in beyond it.
             mm = max(0.0, rx - tx) if playing and tx is not None else rx + (tx or 0)
-        downloading = nzb.rate if nzb is not None else None
+        downloading: float | None = got.get("nzbget")  # type: ignore[assignment]
         parts_down = [v for v in (downloading, rx) if v is not None]
         parts_up = [v for v in (plex_rate, tx) if v is not None]
         point: Point = {
@@ -480,7 +469,6 @@ class Sampler:
             sources=sources,
             sessions=sessions,
             own=own_titles,
-            nzb=nzb,
             cores=server.cores if server else None,
             mem_total=server.mem if server else None,
         )

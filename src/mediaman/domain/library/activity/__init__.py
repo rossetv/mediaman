@@ -20,12 +20,9 @@ def live_payload(
     secret_key: str,
     reading: Reading,
     live: list[dict[str, object]],
-    *,
-    known: bool = False,
 ) -> dict[str, object]:
     """Everything the Activity tab shows now: the newest point, the last minute, who is watching,
-    and what needs an admin or goes on (``needs.say``). With *known* that last is None, not yet
-    asked: it can wait on NZBGet or a disk."""
+    and what needs an admin or goes on (``needs.say``)."""
     mem_total = reading.mem_total
     sessions: list[dict[str, object]] = [
         {
@@ -54,23 +51,18 @@ def live_payload(
         }
         for title, _ in reading.own
     ]
-    why = None
-    said: dict[str, object] = dict.fromkeys(("needs", "now", "verdict", "settings"))
-    if not known:
-        converting = sum(s.transcode and not s.paused for s in reading.sessions)
-        calm = measures.measured(history.average((live or [reading.point])[-_CALM:]), mem_total)
-        # What has stopped answering is named at once, not once its older readings are past.
-        for measure, parts in measures.measured(reading.point, mem_total).items():
-            if parts["total"] is None:
-                calm[measure] = parts
-        why = measures.said(calm, sources=reading.sources, converting=converting)
-        said = needs.say(
-            conn,
-            secret_key,
-            sources=reading.sources,
-            rate=reading.point.get("dl"),
-            watching=len(sessions),
-        )
+    converting = sum(s.transcode and not s.paused for s in reading.sessions)
+    recent = history.average((live or [reading.point])[-_CALM:])
+    calm = measures.steady(
+        measures.measured(reading.point, mem_total), measures.measured(recent, mem_total)
+    )
+    said = needs.say(
+        conn,
+        secret_key,
+        sources=reading.sources,
+        rate=reading.point.get("dl"),
+        watching=len(sessions),
+    )
 
     def shown(point: dict[str, object]) -> dict[str, object]:
         return measures.told(point, mem_total)
@@ -83,17 +75,11 @@ def live_payload(
         "mem_total": mem_total,
         "point": shown(reading.point),
         "live": [shown(point) for point in live],
-        "why": why,
+        "why": measures.said(calm, sources=reading.sources, converting=converting),
         "since": history.since(conn),
         "sessions": sessions,
         **said,
     }
-
-
-def nzbget_changed() -> None:
-    """NZBGet was just asked to try again or resumed: the next look at Activity asks anew."""
-    SAMPLER.ask_again("nzbget")
-    needs.forget()
 
 
 # How long after a request from the tab the history is still read every step.
@@ -130,7 +116,6 @@ __all__ = [
     "history",
     "live_payload",
     "measures",
-    "nzbget_changed",
     "sample_and_store",
     "sample_every",
     "watch",

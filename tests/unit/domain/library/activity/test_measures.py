@@ -84,7 +84,9 @@ def now_and_before(conn, secret_key, last, sources=OK):
 
 
 def test_one_odd_reading_does_not_flip_the_line(conn, secret_key):
-    assert now_and_before(conn, secret_key, point(cpu=1.0))["cpu"] == "Mostly Plex"
+    odd = point(apps={"plex": [2.0, None], "nzbget": [50.0, GB], "mediaman": [1.0, GB]})
+
+    assert now_and_before(conn, secret_key, odd)["cpu"] == "Mostly Plex"
 
 
 def test_a_source_that_stops_answering_is_named_at_once(conn, secret_key):
@@ -93,3 +95,16 @@ def test_a_source_that_stops_answering_is_named_at_once(conn, secret_key):
     why = now_and_before(conn, secret_key, lost, {**OK, "plex": "down"})
 
     assert why["cpu"] == why["mem"] == "Plex isn’t answering"
+
+
+@pytest.mark.parametrize(
+    ("last", "measure", "line"),
+    [
+        ({"dl": 0, "watch": 0, "mm": 0}, "net", "Hardly used"),
+        ({"cpu": 3.0}, "cpu", "Not busy"),
+    ],
+)
+def test_the_line_never_tells_of_work_beside_a_figure_that_shows_none(
+    last, measure, line, conn, secret_key
+):
+    assert now_and_before(conn, secret_key, point(**last))[measure] == line

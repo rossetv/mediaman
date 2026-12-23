@@ -132,6 +132,26 @@ def said(
     return {"net": line, "cpu": busy, "mem": full}
 
 
+def _shows(measure: str, total: float | None) -> int:
+    """What a measure's figure shows: nothing known, or which side of its words' thresholds."""
+    if total is None:
+        return -1
+    if measure == "mem":
+        return (total > _FILLING_MEM) + (total > _FULL_MEM)
+    return int(total >= (_QUIET_LINE if measure == "net" else _QUIET_CPU))
+
+
+def steady(now: Mapping[str, Parts], recent: Mapping[str, Parts]) -> dict[str, Parts]:
+    """What the line under each figure is said from: *recent*, the mean of the last readings, so
+    it does not flip with each, but *now*'s own where its figure shows another thing."""
+    return {
+        name: recent[name]
+        if _shows(name, parts["total"]) == _shows(name, recent[name]["total"])
+        else parts
+        for name, parts in now.items()
+    }
+
+
 def told(point: Mapping[str, object], mem_total: float | None) -> Point:
     """A reading, taken now or kept in the history, as the page takes it."""
     measures = measured(point, mem_total)

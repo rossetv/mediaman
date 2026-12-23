@@ -725,7 +725,7 @@ def problems(conn: sqlite3.Connection) -> list[str]:
         " AND f.id IN (SELECT file_id FROM engine_episodes) GROUP BY s.id ORDER BY s.title, s.id",
         IN_DOUBT,
     )
-    say = "Say in Settings, under Quality & Files, what is to be done."
+    say = "Say what to do in Settings."
     return [
         *(
             f"{'One file' if count == 1 else f'{count} files'} of {title} may be of another show of"

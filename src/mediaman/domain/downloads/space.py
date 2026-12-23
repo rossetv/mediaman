@@ -427,7 +427,7 @@ class Space:
             return DiskLine(key, line, why, False, kind=MAKING_ROOM, name=title)
         if notice.kind == WAITING:
             line = f"{title} is waiting for space" if title else "A disk is short of space"
-            why = "Undo a keep under Kept, or delete a title in your library"
+            why = "Undo a keep in Kept, or delete a title"
             return DiskLine(key, line, why, True, _KEPT, kind=WAITING, name=title)
         if notice.kind == "limit":
             line = (
@@ -443,7 +443,7 @@ class Space:
         why = (
             "Check the disk again on the Storage tab"
             if notice.kind == "stopped"
-            else "mediaman can’t trust a disk: see the Storage tab"
+            else "Can’t trust a disk: see the Storage tab"
         )
         disk = disk_name(notice.disk, self._disks)
         line = f"Eviction has stopped on {disk}"

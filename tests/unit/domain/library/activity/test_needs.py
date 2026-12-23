@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
-import logging
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
 from mediaman.domain.downloads import titles
-from mediaman.domain.engine import current, failures
+from mediaman.domain.engine import current, failures, news_server
 from mediaman.domain.engine.api import (
+    CLIENT_NOT_ANSWERING,
+    CLIENT_PAUSED,
     DAILY_LIMIT,
+    Asks,
     DiskUse,
     EngineError,
     EpisodeRef,
@@ -26,7 +28,6 @@ from mediaman.domain.eviction import removed
 from mediaman.domain.eviction import run as eviction_run
 from mediaman.domain.eviction.disks import LibraryDisk, remember_disks
 from mediaman.domain.eviction.incoming import foresee_engine
-from mediaman.domain.library import activity
 from mediaman.domain.library.activity import needs
 
 NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
@@ -37,17 +38,8 @@ ALL_OK = {"plex": "ok", "nzbget": "ok", "docker": "ok"}
 
 
 @pytest.fixture(autouse=True)
-def _fresh_read(monkeypatch):
-    monkeypatch.setattr(needs, "_held", None)
-    monkeypatch.setattr(needs, "_error", "")
+def _gate(monkeypatch):
     monkeypatch.setattr(current, "_published", [None])
-
-
-@pytest.fixture
-def clock(monkeypatch):
-    now = [1_000.0]
-    monkeypatch.setattr(needs.time, "monotonic", lambda: now[0])
-    return now
 
 
 @pytest.fixture
@@ -63,9 +55,11 @@ def fake(monkeypatch):
 
 
 def say(conn, *, sources=ALL_OK, rate=None, watching=0):
-    titles.forget_built()
-    needs.forget()
     return needs.say(conn, "k" * 64, sources=sources, rate=rate, watching=watching)
+
+
+def dot(conn):
+    return needs.something_needs_you(conn, "k" * 64)
 
 
 def grab(fake, key, name="Paper Lanterns"):
@@ -162,24 +156,22 @@ def test_what_passes_by_itself_is_under_right_now_without_a_button(conn, fake, m
         ("line", None),
     ]
     assert said["verdict"]["title"] == "All is well"
-    assert needs.something_needs_you(conn) is False
+    assert dot(conn) is False
 
 
 def test_a_sentence_of_the_engines_is_split_and_leads_where_it_is_mended(conn, fake, monkeypatch):
     healthy(
         monkeypatch,
         fake,
-        lines=(
-            "One file of Dr. Sable may be another film. Say in Settings, under Quality & Files,"
-            " what is to be done.",
-        ),
+        lines=("One file of Dr. Sable may be another film. Say what to do in Settings.",),
     )
 
     [entry] = say(conn)["needs"]
 
     assert entry["title"] == "One file of Dr. Sable may be another film"
-    assert entry["why"].startswith("Say in Settings")
+    assert entry["why"].startswith("Say what to do")
     assert entry["to"] == "settings/files"
+    assert entry["whole"] is True
 
 
 def test_stuck_downloads_are_one_entry_that_opens_downloads(conn, fake):
@@ -220,17 +212,81 @@ def test_the_downloading_line_counts_and_names_what_the_downloads_list_has(conn,
     assert looking["title"] == "Looking for Kestrel Point"
 
 
-def test_nothing_is_said_to_move_or_wait_while_nzbget_does_not_answer(conn, fake):
-    grab(fake, FILM)
+@pytest.mark.parametrize(
+    ("found", "nzbget"),
+    [
+        (None, "down"),  # the reading misses NZBGet before health does
+        (("nzbget_down", "stop", CLIENT_NOT_ANSWERING), "down"),
+        (("nzbget_paused", "stop", CLIENT_PAUSED), "ok"),
+        (("nzbget_news_server", "stop", news_server.PROBLEM), "ok"),
+    ],
+)
+def test_what_cannot_move_is_on_hold_and_never_downloading(found, nzbget, conn, fake, monkeypatch):
+    # The engine goes on saying "downloading" of what it handed over.
+    fake.progress(grab(fake, FILM), 500, bytes_per_second=5)
+    if found:
+        code, level, text = found
+        healthy(monkeypatch, fake, Problem(code, level, "get", "nzbget", text))
 
+    [entry] = say(conn, sources={**ALL_OK, "nzbget": nzbget}, rate=5.0)["now"]
+
+    assert (entry["kind"], entry["title"]) == ("on_hold", "Paper Lanterns is on hold")
+    assert "live" not in entry and "rate" not in entry
+
+
+def test_a_miss_of_nzbgets_with_nothing_on_its_way_is_still_said(conn, fake):
     said = say(conn, sources={**ALL_OK, "nzbget": "down"})
 
-    assert said["now"] == []
     assert said["verdict"] == {
         "title": "Can’t see everything",
         "line": "NZBGet isn’t answering.",
         "ok": False,
     }
+
+
+def test_a_title_a_disk_entry_says_is_waiting_is_not_also_in_the_downloading_line(conn, fake):
+    fake.progress(grab(fake, TitleKey("movie", 502), "Heron Lake"), 500, bytes_per_second=5)
+    grab(fake, FILM)
+    _eviction(conn, "limit", title="Paper Lanterns", key="movie:501")
+
+    downloading, disk = say(conn)["now"]
+
+    assert downloading["names"] == ["Heron Lake"]
+    assert disk["title"] == "Paper Lanterns is held by today’s eviction limit"
+
+
+def test_two_empty_library_folders_are_not_said_to_be_out_of_reach(conn, fake, monkeypatch):
+    empty = [
+        problem("library_away", "stop", "folder", path=path, asks=Asks(folder, "settings/files"))
+        for path, folder in (("/media/tv", "TV"), ("/media/films", "films"))
+    ]
+    healthy(monkeypatch, fake, *empty)
+
+    [entry] = say(conn)["needs"]
+
+    assert entry["title"] == "2 library folders are empty"
+    assert entry["why"] == "Say whether their disks are connected."
+    assert entry["to"] == "settings/files"
+
+
+def test_an_empty_folder_and_one_that_is_gone_are_two_causes(conn, fake, monkeypatch):
+    healthy(
+        monkeypatch,
+        fake,
+        problem("library_away", "stop", "folder", path="/media/tv"),
+        problem("library_away", "stop", "folder", path="/m", asks=Asks("films", "settings/files")),
+    )
+
+    assert [e["count"] for e in say(conn)["needs"]] == [1, 1]
+
+
+def test_rows_not_moved_over_offer_the_reason_and_not_a_move(conn, fake, monkeypatch):
+    healthy(monkeypatch, fake, problem("not_moved_over", "wait", "engine"))
+
+    [entry] = say(conn)["needs"]
+
+    assert entry["button"] == {"label": "See why", "act": "go"}
+    assert entry["whole"] is True
 
 
 @pytest.mark.parametrize(
@@ -256,64 +312,49 @@ def test_without_a_running_engine_one_entry_says_why(mode, entry, conn, monkeypa
 
     assert said["needs"] == []
     assert ids(said["now"]) == [entry]
-    assert needs.something_needs_you(conn) is False
+    assert dot(conn) is False
 
 
-def test_an_engine_that_cannot_be_read_is_not_said_to_be_well(conn, fake, monkeypatch, caplog):
-    wrong = ["disk gone"]
-
+def test_an_engine_that_cannot_be_read_is_not_said_to_be_well(conn, fake, monkeypatch):
     def broken():
-        raise EngineError(wrong[0])
-
-    def logged():
-        return [r for r in caplog.records if r.name == needs.logger.name]
+        raise EngineError("disk gone")
 
     monkeypatch.setattr(fake, "health", broken)
-    with caplog.at_level(logging.WARNING, logger=needs.logger.name):
-        for _ in range(3):
-            assert say(conn)["verdict"]["title"] == "Can’t see everything"
-        assert needs.something_needs_you(conn) is None
-        assert len(logged()) == 1
-        wrong[0] = "disk full"
-        say(conn)
-    assert len(logged()) == 2
+    assert say(conn)["verdict"]["title"] == "Can’t see everything"
+    assert dot(conn) is None
 
 
-def _count_health(fake, monkeypatch):
+def test_one_look_at_activity_and_the_dot_cost_one_health_check(conn, fake, monkeypatch):
+    # Held as it is when the app runs; other tests have it built anew at each ask.
+    monkeypatch.setattr(titles, "HOLD_S", 60.0)
     reads = []
     health = fake.health
     monkeypatch.setattr(fake, "health", lambda: reads.append(1) or health())
-    return reads
 
+    say(conn)
+    dot(conn)
 
-def test_after_a_press_on_nzbget_health_is_read_anew(conn, fake, clock, monkeypatch):
-    reads = _count_health(fake, monkeypatch)
-    needs.something_needs_you(conn)
-
-    activity.nzbget_changed()
-    needs.something_needs_you(conn)
-
-    assert len(reads) == 2
-
-
-def test_the_dot_reads_health_far_less_often_than_the_open_tab(conn, fake, clock, monkeypatch):
-    reads = _count_health(fake, monkeypatch)
-    for _ in range(20):
-        needs.something_needs_you(conn)
-        clock[0] += 2
     assert len(reads) == 1
-    clock[0] += 60
-    needs.something_needs_you(conn)
-    assert len(reads) == 2
+
+
+def test_a_mend_clears_the_dot_with_the_next_build(conn, fake, monkeypatch):
+    monkeypatch.setattr(titles, "HOLD_S", 60.0)
+    healthy(monkeypatch, fake, problem("indexer_key"))
+    assert dot(conn) is True
+    healthy(monkeypatch, fake)
+
+    titles.forget_built()  # as the few seconds a build is held pass
+
+    assert dot(conn) is False
 
 
 @pytest.mark.parametrize(
-    ("code", "dot"), [("indexer_key", True), ("nzbget_down", False), ("nzbget_paused", False)]
+    ("code", "shown"), [("indexer_key", True), ("nzbget_down", False), ("nzbget_paused", False)]
 )
-def test_the_dot_is_for_what_the_header_does_not_already_tell(code, dot, conn, fake, monkeypatch):
+def test_the_dot_is_for_what_the_header_does_not_already_tell(code, shown, conn, fake, monkeypatch):
     healthy(monkeypatch, fake, problem(code, "stop"))
 
-    assert needs.something_needs_you(conn) is dot
+    assert dot(conn) is shown
 
 
 def test_a_dot_that_cannot_be_worked_out_is_unknown_and_not_an_error(conn, fake, monkeypatch):
@@ -322,7 +363,7 @@ def test_a_dot_that_cannot_be_worked_out_is_unknown_and_not_an_error(conn, fake,
 
     monkeypatch.setattr(fake, "health", broken)
 
-    assert needs.something_needs_you(conn) is None
+    assert dot(conn) is None
 
 
 def test_a_running_scan_is_told_as_going_on(conn, fake, monkeypatch):
@@ -349,6 +390,8 @@ def _eviction(conn, kind, *, mode="on", need=10, title="Salt Road", key="tv:601"
 
 
 _KEPT = "/?all=library&type=kept"
+# What two lines of a phone's row hold beside its button.
+_FITS = 40
 
 
 @pytest.mark.parametrize(
@@ -372,8 +415,9 @@ def test_what_eviction_is_at_leads_to_where_an_admin_does_it(
     [entry] = said["needs" if needs_you else "now"]
     assert (entry["title"], entry["to"]) == (title, to)
     assert bool(entry["button"]) is needs_you
-    # What is done by hand is said with where.
+    # What is done by hand is said with where, briefly enough to be read on a phone.
     assert kind != "waiting" or "Kept" in entry["why"]
+    assert len(entry["why"]) <= _FITS
 
 
 def test_several_disks_stopped_are_one_entry(conn, fake):

@@ -644,7 +644,7 @@ def test_the_strip_says_of_a_search_whether_it_runs_now(engine, viewer):
 def test_only_an_admin_is_told_whether_the_server_needs_them(
     admin, engine, viewer, conn, monkeypatch
 ):
-    monkeypatch.setattr(needs, "something_needs_you", lambda conn: True)
+    monkeypatch.setattr(needs, "something_needs_you", lambda conn, secret_key: True)
     if admin:
         _as_admin(conn)
 

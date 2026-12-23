@@ -338,7 +338,7 @@ def _nzbget_changed(request: Request) -> None:
     engine = getattr(request.app.state, "engine", None)
     if engine is not None:
         engine.client_resumed()
-    activity.nzbget_changed()
+    activity.SAMPLER.ask_again("nzbget")
     titles.forget_built()
 
 

@@ -64,7 +64,9 @@ def api_downloads_strip(
         ),
     }
     if admin:
-        cast("dict[str, object]", body["chip"])["server"] = needs.something_needs_you(conn)
+        cast("dict[str, object]", body["chip"])["server"] = needs.something_needs_you(
+            conn, secret_key
+        )
     return respond_ok(body)
 
 

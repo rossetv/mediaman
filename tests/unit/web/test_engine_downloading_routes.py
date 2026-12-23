@@ -719,11 +719,11 @@ def test_a_press_nzbget_answers_has_activity_ask_it_anew(
     path, body, api, working, net, monkeypatch
 ):
     pressed = []
-    monkeypatch.setattr(activity, "nzbget_changed", lambda: pressed.append(path))
+    monkeypatch.setattr(activity.SAMPLER, "ask_again", pressed.append)
 
     assert api.post(f"/api/engine/downloading/{path}", json=body).status_code == 200
 
-    assert pressed == [path]
+    assert pressed == ["nzbget"]
 
 
 def test_a_resume_that_hangs_holds_no_page(api, working, net, fake_http, monkeypatch):
