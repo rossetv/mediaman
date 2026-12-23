@@ -273,6 +273,28 @@ def test_a_title_whose_dates_cannot_be_read_holds_its_show(conn, root):
     assert line[0].media_item_id == "fine"
 
 
+def test_dates_that_cannot_be_read_are_said_only_where_the_files_say_nothing(
+    conn, root, tmp_path_factory, monkeypatch
+):
+    elsewhere = tmp_path_factory.mktemp("elsewhere")
+    monkeypatch.setitem(globals(), "FOLDER", str(elsewhere.parent))
+    _movie(conn, elsewhere, "outside")
+    _movie(conn, root, "inside")
+    conn.execute("UPDATE media_items SET added_at = 'garbage'")
+
+    assert _status(conn) == {
+        "outside": ("outside_folders", None),
+        "inside": ("unreadable", "dates_unread"),
+    }
+
+
+def test_a_title_whose_file_list_cannot_be_read_is_unreadable(conn, root):
+    _movie(conn, root, "film")
+    conn.execute("UPDATE media_items SET tracked_files = '{'")
+
+    assert _status(conn) == {"film": ("unreadable", None)}
+
+
 def test_a_title_outside_the_delete_folders_is_held(conn, root, tmp_path_factory, monkeypatch):
     elsewhere = tmp_path_factory.mktemp("elsewhere")
     # The library holds both folders on one disk; only the root may be deleted from.
@@ -683,7 +705,7 @@ def test_a_title_on_another_disk_than_its_delete_root_is_outside_the_folders(
 
     status = _status(conn)
 
-    assert status["mounted"][0] == "outside_folders"
+    assert status["mounted"][0] == "unreadable"
     assert status["same-disk"][0] == "reclaimable"
 
 
@@ -745,8 +767,8 @@ def test_a_title_whose_path_goes_round_in_a_loop_of_links_holds_back_only_itself
 
     assert _status(conn) == {
         "kept": ("kept", None),
-        "other": ("outside_folders", None),
-        "inside": ("outside_folders", None),
+        "other": ("unreadable", None),
+        "inside": ("unreadable", None),
         "sound": ("reclaimable", None),
     }
 
