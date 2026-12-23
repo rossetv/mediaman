@@ -92,6 +92,9 @@ def test_a_mails_link_leads_through_sign_in_to_its_indexer(
 def test_a_session_that_ended_leads_to_sign_in_and_back(browser, own_app: WatchApp) -> None:
     view = f"{HOME}/nzbget"
     with _opened(browser, own_app, "laptop", view, None) as (page, _):
+        # Settings tests its connections by itself as it opens, and one asked without a session
+        # leads to sign-in before the press.
+        page.wait_for_function("() => !MM.settings.integrations.summary(true).checking")
         page.context.clear_cookies()
         page.click(f'{VIEW} [data-own] [data-act="check:nzbget"]')
         page.wait_for_url("**/login?out=expired**")
