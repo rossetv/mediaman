@@ -1028,22 +1028,6 @@ def test_a_very_small_copy_never_replaces_a_file_whose_title_reads_as_a_language
     assert _sized(copy, 2000, standings=there).accepted
 
 
-@pytest.mark.parametrize(
-    ("copy", "taken"),
-    [
-        ("Example.Show.S01E02.Learning.German.1080p.WEB-DL-GRP", True),
-        ("Example.Show.S01E02.Learning.German.GERMAN.1080p.WEB-DL-GRP", False),
-        ("Example.Show.S01E02.GERMAN.1080p.WEB-DL-GRP", False),
-    ],
-)
-def test_an_episode_titled_with_a_language_is_upgraded_by_a_copy_that_says_its_title(
-    copy, taken
-) -> None:
-    show = Show("Example Show", 2001, episodes={(1, 2): Told("Learning German", None, None)})
-    there = {102: Standing(q.HDTV_720P)}
-    assert _judge(copy, _tv(show=show, standings=there, original_language="en")).accepted is taken
-
-
 _ANY = QualityProfile(
     kind="tv", min_quality=q.SDTV, max_quality=q.BLURAY_1080P, cutoff=q.BLURAY_1080P
 )
@@ -1111,3 +1095,12 @@ def test_a_name_of_no_stated_quality_is_left_to_a_search() -> None:
     ctx = _old()
     assert a_surer_may_come(_judge(_BARE, ctx, size=400 * MB).candidate, ctx)
     assert not a_surer_may_come(_judge(EPISODE, ctx).candidate, ctx)
+
+
+def test_a_copy_the_import_would_turn_away_for_its_titles_language_is_not_fetched() -> None:
+    show = Show("Example Show", 2001, episodes={(1, 2): Told("Learning German", None, None)})
+    ctx = _tv(show=show, standings={102: Standing(q.HDTV_720P)}, original_language="en")
+
+    verdict = _judge("Example.Show.S01E02.Learning.German.1080p.WEB-DL-GRP", ctx)
+
+    assert _reasons(verdict) == {Reason.NOT_AN_UPGRADE}

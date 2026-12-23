@@ -722,13 +722,12 @@ def _posted(candidate: Candidate) -> datetime:
 def _upgrade(candidate: Candidate, ctx: TitleContext, *, every: bool) -> list[Refusal]:
     """Every file it would replace must be worth replacing (Sonarr's season pack rule "all"), and
     none is by the release it came from, whatever is stored of it: that would bring it back."""
-    said = _said_beside_the_title(candidate, ctx)
     offered = Standing(
         quality=candidate.quality,
         revision=candidate.revision,
-        score=ctx.merged.language_score(said, ctx.original_language),
-        sound=ctx.merged.sound(said, ctx.original_language),
-        third=ctx.merged.is_third(said, ctx.original_language),
+        score=ctx.merged.language_score(list(candidate.languages), ctx.original_language),
+        sound=ctx.merged.sound(list(candidate.languages), ctx.original_language),
+        third=ctx.merged.is_third(list(candidate.languages), ctx.original_language),
         release_group=candidate.parsed.release_group,
     )
     only_alone = "" if chosen(candidate, ctx) else awkward(candidate, ctx)
@@ -741,22 +740,6 @@ def _upgrade(candidate: Candidate, ctx: TitleContext, *, every: bool) -> list[Re
         Refusal(RejectionKind.EXISTING_FILE, text, reason)
         for reason, text in islice(found, None if every else 1)
     ]
-
-
-def _said_beside_the_title(candidate: Candidate, ctx: TitleContext) -> list[str]:
-    """The languages the release name says once the titles of its episodes are taken out, in a
-    home that names no language: as the file it would replace is read."""
-    if ctx.merged.preferred_language or ctx.merged.prefer_original_language or not ctx.show:
-        return list(candidate.languages)
-    name = candidate.name
-    for episode in ctx.episodes:
-        told = ctx.show.episodes.get((episode.season, episode.number))
-        if episode.id in candidate.episode_ids and told and told.title:
-            words = map(re.escape, re.findall(r"[^\W_]+", told.title))
-            name = re.sub(r"[\W_]+".join(words) or r"(?!)", "", name, flags=re.I)
-    if name == candidate.name:
-        return list(candidate.languages)
-    return names.parse_release(name, "tv", ctx.series_type).languages
 
 
 _STAYS = ", so it does not replace the file there"
