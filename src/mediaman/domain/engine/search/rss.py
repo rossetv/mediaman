@@ -48,6 +48,7 @@ from mediaman.domain.engine.decide.rank import best_set, rank
 from mediaman.domain.engine.decide.specs import (
     EARLIEST_YEAR,
     a_surer_may_come,
+    chosen,
     evaluate,
     names_meant,
     unsure,
@@ -76,7 +77,7 @@ from mediaman.domain.engine.library.wanted import (
     _MOVIES_WHERE,
 )
 from mediaman.domain.engine.release.parsed import parse_release
-from mediaman.domain.engine.search import turned_down
+from mediaman.domain.engine.search import few, turned_down
 from mediaman.domain.engine.search.context import (
     NoProfile,
     aired_ids,
@@ -658,8 +659,22 @@ class RssLoop:
                     ctx,
                     origin="rss",
                     replace_existing=any(s in ctx.standings for s in slots),
-                    still_wanted=partial(still_wanted, ctx=ctx, slots=slots, now=self._clock()),
+                    still_wanted=few.gate(
+                        ctx.unit,
+                        partial(still_wanted, ctx=ctx, slots=slots, now=self._clock()),
+                        ahead=chosen(candidate, ctx),
+                    ),
                 )
+            except few.FewFirst:
+                # What is missing is searched for when the title has room; a better copy is
+                # left to the sweep.
+                missing = set(slots) - ctx.standings.keys()
+                for season in {e.season for e in ctx.episodes if e.id in missing}:
+                    job_id = search_state.enqueue(
+                        conn, Unit("tv", ctx.unit.title_id, season), "new_episode", now.isoformat()
+                    )
+                    search_state.mark_in_line(conn, [job_id])
+                continue
             except WaitingFull as exc:
                 logger.warning("RSS: %s: %s", offered.name, type(exc).__name__)
                 break
