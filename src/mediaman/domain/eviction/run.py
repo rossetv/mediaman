@@ -544,16 +544,19 @@ class _Pass:
     def coming(self, disk: LibraryDisk) -> tuple[int, int] | None:
         """The bytes of the files that went lately, or are put aside to go, whose space may be on
         its way to *disk*, those of one whose disk cannot be told being maybe on their way to any;
-        and the bytes there of stopped downloads. None when the disk does not say what is put
-        aside there."""
+        and the bytes there of stopped downloads. None when the disk does not answer what is put
+        aside there; a folder on none of the disks that does not is left out."""
         now, disks = self.time(), list(self.disks)
         put_aside: dict[str, int] = {}
         # Before the notes: a file that goes in between is then told by both, once.
         for folder in aside.folders(self.conn):
-            if disk_of_path(folder, disks) in (None, disk):
-                if (files := aside.waiting(folder)) is None:
-                    return None
-                put_aside |= files
+            on = disk_of_path(folder, disks)
+            if on not in (None, disk):
+                continue
+            files = aside.waiting(folder)
+            if files is None and on is not None:
+                return None
+            put_aside |= files or {}
         found = [
             one
             for one in removals(self.conn)

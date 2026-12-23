@@ -11,6 +11,7 @@ import threading
 import time
 from collections import namedtuple
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -27,6 +28,7 @@ from mediaman.domain.library.scanner.deletions import recover_stuck_deletions
 from mediaman.domain.media_actions.deletion import DeletePlan, DeleteRefused, delete_confirm
 from mediaman.platform.db import open_thread_connection
 from mediaman.platform.storage import deletion, disk_reads
+from mediaman.platform.storage.deletion import ASIDE
 from tests.helpers.factories import insert_media_item, insert_settings
 from tests.helpers.mountinfo import container_mounts
 
@@ -466,6 +468,85 @@ def test_no_title_goes_for_the_space_of_files_put_aside_however_long_they_lie(
     world.run_pass(minutes=60)
 
     assert os.path.exists(second)
+
+
+def _put_aside(world, disk: str) -> Path:
+    """The folder of what a delete put aside on *disk*, with a file of 10 GB in it."""
+    kept = world.root / disk / ASIDE
+    kept.mkdir()
+    with open(kept / ("a" * 32), "wb") as file:
+        file.truncate(10 * GB)
+    return kept
+
+
+def test_a_delete_folder_on_no_known_disk_that_does_not_answer_stops_no_disk(
+    world, tmp_path, monkeypatch
+):
+    old_share = str(tmp_path / "old share")
+    roots = [str(world.root / "one"), str(world.root / "two"), old_share]
+    monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", ":".join(roots))
+    gives, real = threading.Event(), aside.set_aside
+
+    def hangs(folder):
+        if folder == old_share:
+            gives.wait(20)
+        return real(folder)
+
+    monkeypatch.setattr(aside, "set_aside", hangs)
+    monkeypatch.setattr(disk_reads, "_DEADLINE_SECONDS", 0.1)
+    world.film("one", "first", days=300)
+    world.film("two", "other", days=300)
+
+    world.run_pass()
+    gives.set()
+
+    assert sorted(title for title, _ in world.evicted()) == ["first", "other"]
+
+
+def test_the_disk_whose_files_put_aside_cannot_be_told_waits_and_another_goes_on(
+    world, monkeypatch
+):
+    gives, real = threading.Event(), aside.set_aside
+
+    def hangs(folder):
+        if folder == world.folder("one"):
+            gives.wait(20)
+        return real(folder)
+
+    monkeypatch.setattr(aside, "set_aside", hangs)
+    monkeypatch.setattr(disk_reads, "_DEADLINE_SECONDS", 0.1)
+    world.film("one", "first", days=300)
+    world.film("two", "other", days=300)
+
+    world.run_pass()
+    gives.set()
+
+    assert [title for title, _ in world.evicted()] == ["other"]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root may read every folder")
+def test_a_folder_of_files_put_aside_that_may_not_be_read_counts_for_nothing(world, caplog):
+    kept = _put_aside(world, "one")
+    world.film("one", "first", days=300)
+    kept.chmod(0)
+    try:
+        aside.free(world.conn)
+        world.run_pass()
+        world.run_pass()
+    finally:
+        kept.chmod(0o700)
+
+    assert "first" in [title for title, _ in world.evicted()]
+    assert (
+        len(
+            [
+                r
+                for r in caplog.records
+                if str(kept.parent) in r.getMessage() and "aside" in r.getMessage()
+            ]
+        )
+        == 1
+    )
 
 
 @pytest.fixture

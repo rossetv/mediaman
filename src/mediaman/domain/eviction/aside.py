@@ -39,8 +39,9 @@ _lock = threading.Lock()
 _running: set[str] = set()
 _again: set[str] = set()
 _turns: defaultdict[Hashable, threading.Lock] = defaultdict(threading.Lock)
-# The files that could not be removed when last tried.
+# The files that could not be removed when last tried, and the folders that could not be read.
 _stuck: set[str] = set()
+_unread: set[str] = set()
 
 
 def folders(conn: sqlite3.Connection) -> set[str]:
@@ -55,10 +56,27 @@ def folders(conn: sqlite3.Connection) -> set[str]:
     return {os.path.normpath(p.strip()) for p in paths if isinstance(p, str) and p.strip()}
 
 
+def _look(folder: str) -> dict[str, int]:
+    """``set_aside``, with a folder its disk will not show, as to a user who may not read it,
+    said in the log once and taken for empty: what is in it cannot be removed either."""
+    try:
+        found = set_aside(folder)
+    except OSError as exc:
+        with _lock:
+            told = folder in _unread
+            _unread.add(folder)
+        if not told:
+            logger.warning("media.delete_aside_unread folder=%s — %s", folder, exc)
+        return {}
+    with _lock:
+        _unread.discard(folder)
+    return found
+
+
 def waiting(folder: str) -> dict[str, int] | None:
     """The files put aside in *folder* that are still to go, with the bytes each frees; None when
     the disk does not say in time."""
-    found = _reads.read(folder, set_aside)
+    found = _reads.read(folder, _look)
     return found and {path: size for path, size in found.items() if path not in _stuck}
 
 
@@ -88,7 +106,7 @@ def _empty(folder: str) -> None:
     while True:
         # rationale: nobody is there to hear it, and the next library sync looks again.
         try:
-            if set_aside(folder):
+            if _look(folder):
                 with _turns[disk_key(folder)]:
                     _remove_all(folder)
         except Exception as exc:
@@ -106,7 +124,7 @@ def _remove_all(folder: str) -> None:
     """Remove what lies aside in *folder*, and what comes meanwhile, each file tried once."""
     failed: set[str] = set()
     with removing.entered([folder]) as got_on:
-        while files := {p: size for p, size in set_aside(folder).items() if p not in failed}:
+        while files := {p: size for p, size in _look(folder).items() if p not in failed}:
             path, size = next(iter(files.items()))
             got_on(size)
             # Counted by its name here until it is gone, and by this note from then on.
