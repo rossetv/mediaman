@@ -9,7 +9,7 @@ import pytest
 import requests
 
 from mediaman.domain.engine.decide.types import Unit
-from mediaman.domain.engine.decide.whose import whose_name
+from mediaman.domain.engine.decide.whose import Show, Told, whose_name
 from mediaman.domain.engine.library import namesakes, store
 from mediaman.domain.engine.metadata.tmdb import TmdbMetadataClient
 from mediaman.domain.engine.release.parse_tv import parse_series
@@ -273,8 +273,8 @@ def test_a_show_written_with_its_country_in_full_is_taken(home):
     assert home.client.sent == [_episode(".Australia")]
 
 
-def _german_show(home: Home) -> Unit:
-    show = home.show("Die Möwenbrücke", original_language="de")
+def _german_show(home: Home, **fields) -> Unit:
+    show = home.show("Die Möwenbrücke", original_language="de", **fields)
     record = {"name": "Die Möwenbrücke", "original_name": "Die Möwenbrücke"}
     _told(home, "series", show, {**record, "original_language": "de"})
     return Unit("tv", show)
@@ -322,6 +322,28 @@ def test_a_title_written_with_asterisks_is_found_with_its_letters_parted(home):
     home.press(Unit("tv", show))
 
     assert home.client.sent == [release]
+
+
+@pytest.mark.parametrize("spelt", ["Moewenbruecke", "Mowenbrucke", "Möwenbrücke"])
+def test_no_file_is_given_up_for_a_post_that_may_be_of_a_namesake_however_spelt(home, spelt):
+    home.indexer(post(f"Die.{spelt}.S01E01.1080p.WEB-DL.H264-GRP"))
+    have = {1: "Die.Moewenbruecke.S01E01.720p.HDTV.x264-GRP"}
+    unit = _german_show(home, have=have, runtime_minutes=45)
+    theirs = Show(
+        "Die Möwenbrücke",
+        2001,
+        45,
+        {(1, 1): Told(None, "2001-03-01", 45)},
+        tmdb_id=2,
+        names=("Die Möwenbrücke",),
+    )
+    kept = [namesakes.as_kept(theirs, ended=True)]
+    namesakes.learn(home.conn, unit.title_id, kept, "2026-02-01T00:00:00+00:00")
+    home.conn.commit()
+
+    home.press(unit)
+
+    assert home.client.sent == []
 
 
 def test_a_title_written_with_asterisks_is_one_word(home):
