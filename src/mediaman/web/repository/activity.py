@@ -7,13 +7,15 @@ kept and took away.
 
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta, tzinfo
 
-from mediaman.domain.engine.api import EventKind
+from mediaman.domain.downloads.requested import TO_COME
+from mediaman.domain.engine.api import Event, EventKind
 from mediaman.domain.library.scanner.repository.audit import _FILTER_MAP
 from mediaman.shared.format import format_bytes
 from mediaman.shared.time import parse_iso_utc
@@ -32,9 +34,8 @@ _DEEDS = {
 }
 _KEEPS = _FILTER_MAP["kept"]
 _SEASON_ID = re.compile(r"(?:tmdb|tvdb):\d+:s(\d+)")
-#: The TMDB id the audit log has of a film, in an event's text, and of a title fetched again.
-_FILM_ID = re.compile(r"\[tmdb:(\d+)\]")
-_TITLE_ID = re.compile(r"tmdb:(\d+)")
+#: The season of a search that gave up, in the name the engine gives it.
+_SEARCH_SEASON = re.compile(r"^search-tv-\d+-s(\d+)$")
 _ANOTHER_COPY = "Asked for a copy of "
 
 #: The words before and after the title, where somebody did it and where mediaman did.
@@ -142,67 +143,87 @@ def _deeds(conn: sqlite3.Connection, viewer: repo.Viewer, since: datetime) -> It
 
 
 def _ended(conn: sqlite3.Connection, viewer: repo.Viewer, since: datetime) -> Iterator[Fact]:
-    """How the engine's downloads ended: only what is in the library has come in."""
+    """How the engine's downloads ended: only what is in the library has come in. Anyone but an
+    admin is told of what their own asks were for, and nothing where that is not certain."""
     # Imported here: a server with downloads off loads none of the engine's own code.
     from mediaman.domain.engine.live.events import read_events
 
-    asked = None if viewer.is_admin else _asked_at(conn, viewer)
-    for event in read_events(conn, since=since, kinds=_ENDS):
-        if asked is not None:
-            first = asked.get((event.key.kind, event.key.tmdb_id))
-            if first is None or event.at < first:
-                continue
+    asks = None if viewer.is_admin else _asks(conn, viewer)
+    if asks is not None and not asks:
+        return
+    # An ask that an earlier download ended is not still open for a later one.
+    start = since if asks is None else min(since, *(a.at for of in asks.values() for a in of))
+    for event in read_events(conn, since=start, kinds=_ENDS):
         seasons: dict[int, frozenset[int]] = {}
         for ref in event.episodes:
             seasons[ref.season] = seasons.get(ref.season, frozenset()) | {ref.number}
-        what = "replaced" if event.replaced else _ENDS[event.kind]
-        yield Fact(event.at, what, _clean(event.title), seasons=seasons)
+        if not seasons and (of := _SEARCH_SEASON.search(event.ref)):
+            seasons = {int(of[1]): frozenset()}
+        if asks is not None:
+            took = [
+                a.take(event, seasons) for a in asks.get((event.key.kind, event.key.tmdb_id), ())
+            ]
+            theirs = [part for part in took if part is not None]
+            if not theirs:
+                continue
+            seasons = {}
+            for part in theirs:
+                for season, episodes in part.items():
+                    seasons[season] = seasons.get(season, frozenset()) | episodes
+        if event.at >= since:
+            what = "replaced" if event.replaced else _ENDS[event.kind]
+            yield Fact(event.at, what, _clean(event.title), seasons=seasons)
 
 
-def _asked_at(conn: sqlite3.Connection, viewer: repo.Viewer) -> dict[tuple[str, int], datetime]:
-    """When *viewer* first asked for each title they did not take back, by the notes of asks, which
-    stay when a request is done, and by what the audit log names with its TMDB id."""
-    asks: list[tuple[str, int, str]] = [
-        ("movie" if row[0] == "movie" else "tv", row[1], row[2])
-        for row in conn.execute(
-            "SELECT media_type, tmdb_id, requested_at FROM user_download_requests"
-            " WHERE user_id = ? UNION ALL"
-            " SELECT media_type, tmdb_id, created_at FROM download_notifications"
-            # A name may have been another person's before.
-            " WHERE username = ? AND tmdb_id IS NOT NULL AND created_at >= ?",
-            (viewer.user_id, viewer.username, viewer.created_at),
-        )
-    ]
-    for where in repo.scopes(viewer):
-        where.add("al.action IN ('downloaded', 're_downloaded')")
-        # rationale: *where* is made of fixed fragments; every value is bound
-        for media_id, detail, when in conn.execute(  # nosec B608
-            f"SELECT al.media_item_id, al.detail, al.created_at FROM audit_log al WHERE {where}",
-            where.params,
-        ).fetchall():
-            if found := _FILM_ID.search(detail or ""):
-                asks.append(("movie", int(found[1]), when))
-            elif found := _TITLE_ID.fullmatch(media_id):
-                # A film and a show can have one number: the name says which it is.
-                kinds = conn.execute(
-                    "SELECT DISTINCT title_kind FROM engine_events WHERE tmdb_id = ? AND title = ?",
-                    (int(found[1]), event_title("re_downloaded", media_id, detail)),
-                )
-                asks += [(row[0], int(found[1]), when) for row in kinds]
-    taken_back = {
-        (row[0], row[1]): row[2]
-        for row in conn.execute(
-            "SELECT media_type, tmdb_id, cancelled_at FROM cancelled_requests WHERE user_id = ?",
-            (viewer.user_id,),
-        )
-    }
-    first: dict[tuple[str, int], datetime] = {}
-    for kind, tmdb_id, when in asks:
-        at = parse_iso_utc(when)
-        gone = parse_iso_utc(taken_back.get((kind, tmdb_id)))
-        if at is not None and (gone is None or at > gone):
-            first[kind, tmdb_id] = min(at, first.get((kind, tmdb_id), at))
-    return first
+@dataclass(slots=True)
+class _Ask:
+    """One ask of a person's, and what of it has had its outcome already."""
+
+    at: datetime
+    until: datetime | None
+    #: Those of a show; ``TO_COME`` for the whole of it, none for an ask of another copy.
+    seasons: frozenset[int]
+    over: set[tuple[int, int | None]] = field(default_factory=set)
+
+    def take(
+        self, event: Event, seasons: dict[int, frozenset[int]]
+    ) -> dict[int, frozenset[int]] | None:
+        """The seasons and episodes of *event* that this ask was for, which are over with it; None
+        where the event is not of this ask."""
+        if event.at < self.at or (self.until is not None and event.at > self.until):
+            return None
+        if event.key.kind == "movie":
+            # A better copy the engine fetches by itself is nobody's.
+            if self.over or (event.replaced and self.seasons):
+                return None
+            self.over.add((0, None))
+            return {}
+        if event.replaced:
+            return None
+        took: dict[int, frozenset[int]] = {}
+        for season, episodes in seasons.items():
+            whole = TO_COME in self.seasons and season > 0
+            if not (whole or season in self.seasons) or (season, None) in self.over:
+                continue
+            if event.kind is EventKind.GAVE_UP:
+                self.over.add((season, None))
+                took[season] = episodes
+            elif new := frozenset(n for n in episodes if (season, n) not in self.over):
+                self.over |= {(season, n) for n in new}
+                took[season] = new
+        return took or None
+
+
+def _asks(conn: sqlite3.Connection, viewer: repo.Viewer) -> dict[tuple[str, int], list[_Ask]]:
+    out: dict[tuple[str, int], list[_Ask]] = {}
+    for kind, tmdb_id, seasons, asked, ended in conn.execute(
+        "SELECT media_type, tmdb_id, seasons, asked_at, ended_at FROM asks WHERE user_id = ?",
+        (viewer.user_id,),
+    ):
+        if at := parse_iso_utc(asked):
+            ask = _Ask(at, parse_iso_utc(ended), frozenset(json.loads(seasons)))
+            out.setdefault((kind, tmdb_id), []).append(ask)
+    return out
 
 
 def _watched(conn: sqlite3.Connection, viewer: repo.Viewer, since: datetime) -> Iterator[Fact]:

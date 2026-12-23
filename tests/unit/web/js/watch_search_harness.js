@@ -1803,7 +1803,7 @@ const scenarios = {
     return out;
   },
 
-  // What only Radarr or Sonarr has stands with the library's, under its heading and not under Available to download.
+  // What only Radarr or Sonarr has stands with the library's, under its heading and not under Not in your library.
   async personHeldByArr() {
     const p = await ready(ADMIN, '', '/?person=9001');
     const item = (n, state) => ({ ...TM, ref: 'tmdb-movie-' + n, title: 'T' + n, in_library: false, download_state: state });
@@ -4066,15 +4066,6 @@ scenarios.like = async () => {
   const none = await asking({ available: false });
   out.none = none.ctx.MMWatch.search.canLike('movie-1');
   return out;
-};
-
-scenarios.noDownloadHeads = async () => {
-  const p = load({ ...ADMIN, can_download: { movie: false, show: true } });
-  await p.search('orchard');
-  await p.answer('/api/watch/search?', { items: [LIB] });
-  const early = p.heads();
-  await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [TM] });
-  return { early, heads: p.heads(), status: p.status.textContent };
 };
 
 scenarios.askNoDownload = async () => {

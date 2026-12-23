@@ -932,6 +932,20 @@ CREATE TABLE IF NOT EXISTS user_download_requests (
 CREATE INDEX IF NOT EXISTS idx_user_download_requests_title
     ON user_download_requests(media_type, tmdb_id);
 
+-- Each ask of a person's, kept when the request above is forgotten, to tell what came of it.
+-- seasons: of a show those asked for, as a JSON list, -1 for the whole of it; empty for an ask of
+-- another copy. ended_at: when the request was done or taken back; what comes after is not its.
+CREATE TABLE IF NOT EXISTS asks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES admin_users(id) ON DELETE CASCADE,
+    media_type TEXT NOT NULL CHECK (media_type IN ('movie', 'tv')),
+    tmdb_id INTEGER NOT NULL,
+    seasons TEXT NOT NULL,
+    asked_at TEXT NOT NULL,
+    ended_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_asks_title ON asks(user_id, media_type, tmdb_id);
+
 -- What a person took back: their asks of the title from before then are no longer theirs.
 CREATE TABLE IF NOT EXISTS cancelled_requests (
     user_id INTEGER NOT NULL REFERENCES admin_users(id) ON DELETE CASCADE,

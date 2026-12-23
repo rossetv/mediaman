@@ -6,6 +6,7 @@ mailed as ever. By the presses of the pages."""
 
 from __future__ import annotations
 
+from datetime import date, timedelta
 from unittest.mock import MagicMock
 
 import pytest
@@ -14,6 +15,7 @@ from mediaman.domain.downloads import requested
 from mediaman.domain.downloads.notifications import check_download_notifications
 from mediaman.domain.downloads.titles import forget_built
 from mediaman.domain.engine.api import EpisodeRef
+from mediaman.domain.media_actions import jobs
 from mediaman.shared.time import now_utc
 from tests.helpers.factories import insert_download_notification
 from tests.unit.web.test_downloads_presses import (  # noqa: F401 - fixtures
@@ -75,8 +77,14 @@ def _by_downloads(admin):
     return _press(admin, "tv-601", "stop", seasons=[1])
 
 
+def _switch_off(admin, **what: int):
+    said = admin.post("/api/watch/manage/tmdb-tv-601/wanted", json={"wanted": False, **what})
+    assert said.status_code == 200
+    return said
+
+
 def _by_the_title_page(admin):
-    return admin.post("/api/watch/manage/tmdb-tv-601/wanted", json={"wanted": False, "season": 1})
+    return _switch_off(admin, season=1)
 
 
 @pytest.mark.parametrize("stop", [_by_downloads, _by_the_title_page])
@@ -126,6 +134,43 @@ def test_a_better_copy_cancelled_ends_no_ask_of_a_show_that_is_all_here(
     _keys(_press(page("alex"), "tv-601", "stop", seasons=[1]))
 
     assert mails() == [(name, "Ready: Salt Road")]
+
+
+def _by_the_assistant(admin, conn) -> None:
+    (row,) = jobs.queue(conn, "0" * 64, user="alex", role="admin")["items"]
+    jobs.cancel(conn, "0" * 64, row["job_ref"], user="alex", role="admin", via="assistant")
+
+
+@pytest.mark.parametrize(
+    "stop",
+    [
+        lambda admin, _: _keys(_press(admin, "tv-601", "stop", seasons=[2])),
+        lambda admin, _: _switch_off(admin, season=2),
+        lambda admin, _: _switch_off(admin),
+        _by_the_assistant,
+    ],
+    ids=["downloads", "title page, season", "title page, show", "assistant"],
+)
+def test_who_asked_for_the_show_is_told_that_a_season_stopped_is_not_here(
+    fake, page, conn, mails, stop
+):
+    past = date(2025, 1, 1)
+    fake.know_show(
+        SHOW.tmdb_id, "Salt Road", tvdb_id=901, seasons={1: [past] * 2, 2: [past] * 2, 3: [past]}
+    )
+    # Long enough looked for to be the assistant's to cancel.
+    fake.advance(-timedelta(hours=11))
+    # Nobody asked for season 3.
+    fake.add_title(SHOW, frozenset({1, 2}))
+    fake.finish(_downloading(fake, _release(SHOW, "all", EpisodeRef(1, 1), EpisodeRef(1, 2))))
+    if stop is not _by_the_assistant:
+        _downloading(fake, _release(SHOW, "two", EpisodeRef(2, 1), EpisodeRef(2, 2)))
+    _ask(conn, "sam", None)
+
+    stop(page("alex"), conn)
+
+    assert mails() == [("sam", "2 of 4 episodes ready: Salt Road")]
+    assert mails() == []
 
 
 def test_a_season_stopped_beside_one_that_is_all_in_mails_nobody(fake, page, conn, mails):
