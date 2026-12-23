@@ -58,6 +58,10 @@ def test_one_press_of_a_key_acts_once_wherever_the_focus_goes_until_it_is_let_go
     assert out["tapAfterKey"] is True
 
 
+def test_a_key_let_go_where_the_page_does_not_hear_it_blocks_no_click_that_no_key_made():
+    assert _out()["releaseUnheard"] == {"repeated": False, "click": True, "later": True}
+
+
 def test_a_stepper_and_typing_go_on_while_the_key_is_down_and_nothing_else_does():
     out = _out()["keys"]
     assert out["stepper"] == [True, True, True, False]

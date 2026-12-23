@@ -134,23 +134,22 @@
   var movedAt = new WeakMap(); // the same
   var sliding = []; // where all stood as each slide under way began, and its how
   var NEVER = { at: -Infinity };
-  // The last press: when it began, the one before it, a key or not, what the key went down on, and whether it is held on.
-  var press = { at: -Infinity, before: NEVER, key: false, on: null, held: false };
+  // The last press: when it began, the one before it, a key or not, and what the key went down on.
+  var press = { at: -Infinity, before: NEVER, key: false, on: null };
   var clicksFrom = -Infinity; // when the first click of a double click began
 
   document.addEventListener('pointerdown', function () {
-    press = { at: global.performance.now(), before: press.key ? NEVER : { at: press.at }, key: false, on: null, held: false };
+    press = { at: global.performance.now(), before: press.key ? NEVER : { at: press.at }, key: false, on: null };
   }, true);
+  // A repeat stopped here makes no click, so nothing is kept of it that a release never heard would leave behind.
   document.addEventListener('keydown', function (e) {
     if (!e.repeat) {
-      press = { at: global.performance.now(), before: NEVER, key: true, on: e.target, held: false };
+      press = { at: global.performance.now(), before: NEVER, key: true, on: e.target };
     } else if ((e.key === 'Enter' || e.key === ' ') && !repeats(e)) {
-      press.held = true;
       e.preventDefault();
       e.stopPropagation();
     }
   }, true);
-  document.addEventListener('keyup', function () { press.held = false; }, true);
   document.addEventListener('click', function (e) {
     if (!tooSoon(e)) return;
     e.preventDefault();
@@ -191,7 +190,8 @@
 
   /* Whether the click *e* is not meant for what it landed on. */
   function tooSoon(e) {
-    if (!e.detail) return press.held;
+    // A key's, a screen reader's or a script's own.
+    if (!e.detail) return false;
     var now = global.performance.now();
     var own = !press.key && now - press.at <= PRESS_MS;
     var began = own ? press.at : now;

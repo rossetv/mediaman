@@ -37,6 +37,7 @@ function page() {
     },
     letGo(target) { fire(doc, target, 'keyup'); },
     click: (target) => press(target, { detail: 1 }),
+    byScript: (target) => press(target, { detail: 0 }),
   };
 }
 
@@ -156,6 +157,16 @@ const scenarios = {
       return p.tap(below, gap > 400 ? gap - 400 : gap - 60);
     };
     return { mine: [250, 450, 600].map((gap) => go('mine', false, gap)), answer: go(undefined, false, 600), opener: go(undefined, true, 450) };
+  },
+  /* Enter held until it repeats, and let go where the page does not hear it: then a click with no press behind it, as a
+     screen reader or the page's own click() makes, and the same while the key is still down. */
+  releaseUnheard() {
+    const p = page();
+    const b = p.button(0);
+    p.key(b, false);
+    const repeated = p.key(b, true);
+    const other = p.button(70);
+    return { repeated, click: p.byScript(other), later: (p.pass(60000), p.byScript(b)) };
   },
   /* A screen reader's click, with no pointer event of its own, long after the last press. */
   reader() {
