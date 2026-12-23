@@ -91,8 +91,7 @@ class DownloadJob:
     removal_deletes_files: bool = False
     #: The client unpacked the job's archives. False too where it is not known. History only.
     unpacked: bool = False
-    #: Not one of the job's articles could be downloaded. False too where it is not known.
-    #: History only.
+    #: Not one of the job's articles was downloaded. False too where it is not known.
     nothing_downloaded: bool = False
     #: The client turned the job away as one it has or had already. History only.
     duplicate: bool = False
@@ -143,7 +142,7 @@ class DownloadClient(Protocol):
         ...
 
     def resume(self, job: DownloadJob) -> None:
-        """Let a held job download again. Raises DownloadClientError when the client cannot be
+        """Let a paused job download again. Raises DownloadClientError when the client cannot be
         reached or does not run the call, and for a job already in its history."""
         ...
 
@@ -157,6 +156,20 @@ class DownloadClient(Protocol):
     def downloads_paused(self) -> bool:
         """Whether the whole client is paused, so nothing downloads whatever each job's own
         status says. Raises DownloadClientError when the client cannot be reached."""
+        ...
+
+    def resume_all(self) -> None:
+        """End the pause of the whole client. Raises DownloadClientError."""
+        ...
+
+    def spare_room(self) -> int | None:
+        """The bytes free on the fuller of the client's own disks beyond what it keeps free, below
+        which it pauses itself; None when it does not say. Raises DownloadClientError."""
+        ...
+
+    def paused_for_room(self, since: float) -> bool:
+        """Whether the client says it paused itself, for want of room or as it could not write,
+        since *since* (a time stamp). Raises DownloadClientError."""
         ...
 
     def categories(self) -> list[ClientCategory]: ...

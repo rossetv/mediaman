@@ -87,7 +87,7 @@ class TestAdd:
         assert p[0] == "My Show.nzb"
         assert base64.b64decode(p[1]) == b"<nzb/>"
         assert p[2:4] == ["tv", 50]
-        assert p[8] == "all"
+        assert p[8] == "force"
         assert p[9] == [["drone", "abc123"]]
 
     def test_the_body_sent_is_the_json_requests_would_have_built(self, client, rpc):
@@ -253,6 +253,24 @@ class TestQueue:
         (job,) = client.queue()
         assert (job.status, job.remaining_bytes) == (JobStatus.PAUSED, left)
 
+    @pytest.mark.parametrize(
+        ("health", "critical", "status"),
+        [
+            (849, 1000, JobStatus.FAILED),
+            # With no repair files known, NZBGet gives a download up only below 850.
+            (990, 1000, JobStatus.PAUSED),
+            (899, 900, JobStatus.FAILED),
+            (900, 900, JobStatus.PAUSED),
+        ],
+    )
+    def test_a_paused_group_with_too_much_missing_has_failed(
+        self, client, rpc, health, critical, status
+    ):
+        rpc.results["status"] = {"DownloadPaused": False}
+        paused = self.group(PausedSizeHi=1, Health=health, CriticalHealth=critical)
+        rpc.results["listgroups"] = [paused, self.group(Health=1, CriticalHealth=900)]
+        assert [j.status for j in client.queue()] == [status, JobStatus.DOWNLOADING]
+
     def test_a_global_pause_keeps_each_groups_own_status_and_marks_the_client_paused(
         self, client, rpc
     ):
@@ -397,6 +415,36 @@ class TestHistory:
             ("1", JobStatus.DELETED),
             ("2", JobStatus.FAILED),
         ]
+
+
+class TestRoom:
+    def test_the_room_to_spare_is_that_of_the_fuller_disk_beyond_what_nzbget_keeps(
+        self, client, rpc
+    ):
+        sizes = {"FreeDiskSpaceHi": 1, "FreeInterDiskSpaceLo": 300 * 1024**2}
+        rpc.results["status"] = sizes | {"TotalDiskSpaceHi": 9, "TotalInterDiskSpaceHi": 9}
+        rpc.results["config"] = [{"Name": "DiskSpace", "Value": "250"}]
+        assert client.spare_room() == 50 * 1024**2
+
+    def test_a_disk_nzbget_cannot_read_is_not_a_full_one(self, client, rpc):
+        rpc.results["status"] = {"FreeDiskSpaceLo": 0, "TotalDiskSpaceLo": 0}
+        rpc.results["config"] = [{"Name": "DiskSpace", "Value": "250"}]
+        assert client.spare_room() is None
+
+    @pytest.mark.parametrize(
+        ("text", "at", "itself"),
+        [
+            ("Low disk space on /dl/inter. Pausing download", 100, True),
+            ("Could not write to disk. Pausing download", 100, True),
+            ("Low disk space on /dl/inter. Pausing download", 98, False),
+            ("Pausing download before post-processing", 100, False),
+        ],
+    )
+    def test_nzbget_paused_itself_if_its_log_says_so_since_then(
+        self, client, rpc, text, at, itself
+    ):
+        rpc.results["log"] = [{"Kind": "WARNING", "Time": at, "Text": text}]
+        assert client.paused_for_room(99.5) is itself
 
 
 class TestNewsServerFails:

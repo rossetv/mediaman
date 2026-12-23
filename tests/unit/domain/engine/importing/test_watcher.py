@@ -80,6 +80,9 @@ class _Client:
         self.dest = "/downloads/.mediaman-incoming/mm-tv"
         self.inter = "/downloads/intermediate"
         self.disk = None
+        self.resumed: list[DownloadJob | None] = []
+        self.spare = 10**12
+        self.paused_itself = False
 
     def queue(self):
         self.reads += 1
@@ -113,6 +116,18 @@ class _Client:
 
     def finish_again(self, job):
         self.finished_again.append(job)
+
+    def resume(self, job):
+        self.resumed.append(job)
+
+    def resume_all(self):
+        self.resumed.append(None)
+
+    def spare_room(self):
+        return self.spare
+
+    def paused_for_room(self, since):
+        return self.paused_itself
 
 
 class _Imports:
@@ -581,31 +596,6 @@ def test_an_imported_download_leaves_a_folder_another_job_shares(conn, lib, clie
     assert folder.exists() and client.removed == [mine]
 
 
-@pytest.mark.parametrize(
-    "error",
-    [
-        "no file's runtime could be read",
-        "NZBGet did not unpack this download",
-        "the download cannot be read: folders more than 4 deep",
-    ],
-)
-def test_the_first_round_looks_once_more_at_a_download_held_for_what_may_have_been_put_right(
-    conn, lib, client, imports, make, error
-):
-    held = {"our_fault": True}
-    _ended_grab(conn, "trk-held", 11, "completed", "importing", "held", error=error, **held)
-    _ended_grab(conn, "trk-other", 12, "completed", "importing", "held", error="no root", **held)
-    client.finished = [_done(tracking="trk-held"), _done(tracking="trk-other")]
-    w = make()
-    w.poll()
-    assert [job.tracking_id for job, _ in imports.calls] == ["trk-held"]
-    imports.futures[0].set_result(ImportResult(Result.HELD, 1, error))
-    w.poll()
-    w.clock[0] += watcher.HISTORY_SECONDS
-    w.poll()
-    assert len(imports.calls) == 1 and client.removed == []
-
-
 def test_a_failed_download_outside_its_category_keeps_its_folder_and_history_entry(
     conn, lib, client, make
 ):
@@ -621,45 +611,18 @@ def test_a_failed_download_outside_its_category_keeps_its_folder_and_history_ent
     assert folder.exists() and client.removed == []
 
 
-def test_a_failed_job_whose_grab_has_moved_past_failing_is_not_removed(conn, client, make):
-    gid = _grab(conn)
-    _at(conn, gid, "completed")
-    client.finished = [_left_in_intermediate()]
-    make().poll()
-    assert _state(conn, gid) == "completed" and client.removed == []
-
-
-@pytest.mark.parametrize("status", [JobStatus.FAILED, JobStatus.WARNING, JobStatus.DELETED])
-def test_a_grab_held_for_an_unread_runtime_is_not_tried_again_unless_its_job_is_complete(
-    conn, client, imports, make, status
+def test_a_job_the_client_fails_while_it_is_being_imported_is_left_to_the_import(
+    conn, client, make
 ):
-    gid = _ended_grab(
-        conn, "trk-unread", 11, "completed", "importing", "held",
-        error="no file's runtime could be read", our_fault=True,
-    )  # fmt: skip
-    client.finished = [
-        _job("trk-unread", status=status, in_history=True, output_path=_done().output_path)
-    ]
-    make().poll()
-    assert imports.calls == [] and _state(conn, gid) == "held"
-
-
-@pytest.mark.parametrize(
-    ("message", "told"),
-    [
-        ("move FAILURE", "NZBGet couldn’t move the finished download"),
-        ("script FAILURE", "NZBGet’s post-processing script failed"),
-        ("deleted GOOD", "NZBGet skipped it: it already has a good copy"),
-    ],
-)
-def test_any_warning_holds_the_grab_where_the_admin_sees_it(conn, client, make, message, told):
     gid = _grab(conn)
     _at(conn, gid, "downloading")
-    client.finished = [_job(status=JobStatus.WARNING, in_history=True, message=message)]
-    make().poll()
-    assert _state(conn, gid) == "held"
-    assert failures.held_problems(conn) == (f"Example.Movie is held: {told}",)
-    assert conn.execute("SELECT COUNT(*) FROM engine_blocklist").fetchone()[0] == 0
+    client.finished = [_done()]
+    w = make()
+    w.poll()
+    client.finished = [_left_in_intermediate()]
+    w.clock[0] += watcher.HISTORY_SECONDS
+    w.poll()
+    assert _state(conn, gid) == "completed" and client.removed == []
 
 
 def test_a_warning_from_our_own_disk_holds_the_grab_without_blaming_the_release(
@@ -703,8 +666,9 @@ def test_a_job_the_client_reports_deleted_by_hand_cancels_its_grab(conn, client,
 
 @pytest.mark.parametrize("at", ["queued", "downloading"])
 def test_a_job_the_client_keeps_lacking_holds_its_grab_instead_of_grabbing_again(
-    conn, client, make, at
+    conn, lib, client, make, at
 ):
+    (lib[0] / "Another Film").mkdir()  # a library with something in it is mounted
     gid = _grab(conn)
     _at(conn, gid, at)
     w = make()
@@ -884,14 +848,15 @@ def test_a_finished_job_deleted_before_its_import_holds_the_grab(conn, client, i
     assert _state(conn, gid) == "held" and imports.calls == []
 
 
-def test_a_finished_job_the_client_reports_deleted_by_hand_holds_the_grab(
-    conn, client, imports, make
-):
+def test_a_finished_job_deleted_by_hand_before_its_import_is_stopped(conn, client, imports, make):
     gid = _grab(conn)
     _at(conn, gid, "completed")
     client.finished = [_job(status=JobStatus.DELETED, in_history=True)]
-    make().poll()
-    assert _state(conn, gid) == "held" and imports.calls == []
+    w = make()
+    w.poll()
+    w.clock[0] += watcher.HISTORY_SECONDS
+    w.poll()
+    assert _state(conn, gid) == "cancelled" and imports.calls == []
 
 
 def test_an_import_left_without_its_job_or_its_import_is_held_once_the_job_is_gone(
@@ -1209,14 +1174,15 @@ def _with_open_step(conn, at, tmdb_id):
     return gid
 
 
+@pytest.mark.parametrize("over", ["imported", "failed"])
 def test_tidying_hands_over_again_the_finished_grabs_whose_import_left_a_step_open(
-    conn, imports, make
+    conn, imports, make, over
 ):
-    _with_open_step(conn, "imported", 1)
+    _with_open_step(conn, over, 1)
     _with_open_step(conn, "held", 2)
     w = make()
     w.poll()
-    assert [job.tracking_id for job, _ in imports.calls] == ["trk-imported"]
+    assert [job.tracking_id for job, _ in imports.calls] == [f"trk-{over}"]
     imports.futures[0].set_result(ImportResult(Result.IMPORTED, 1, folder=Folder.MAY_GO))
     w.poll()
     assert len(imports.calls) == 1
@@ -1518,19 +1484,6 @@ def test_a_send_an_earlier_process_left_is_searched_for_again_when_the_client_li
     assert conn.execute("SELECT COUNT(*) FROM engine_blocklist").fetchone()[0] == 0
 
 
-def test_a_grab_held_since_a_restart_that_the_client_never_took_is_searched_for_again(
-    conn, client, make
-):
-    gid = _grab(conn, at=EARLIER)
-    state.set_grab_state(conn, gid, "held", NOW, error=watcher.MISSING, our_fault=True)
-    asked = []
-    w = make(next_release=asked.append)
-    w.poll()
-    w.clock[0] += watcher.VANISHED_SECONDS
-    w.poll()
-    assert _state(conn, gid) == "failed" and len(asked) == 1
-
-
 def _lost_send(conn, client, w):
     """A send of an earlier process that the client has not listed for long enough."""
     gid = _grab(conn, at=EARLIER)
@@ -1653,17 +1606,24 @@ def _skipped_job(**kw):
     )  # fmt: skip
 
 
-def test_a_download_skipped_as_a_duplicate_with_no_files_left_gives_way_to_the_next_release(
-    conn, client, make
-):
-    gid = _grab(conn)
-    _at(conn, gid, "queued")
-    client.finished = [_skipped_job()]
+def test_a_release_skipped_as_a_duplicate_is_sent_once_more_and_then_left_out(conn, client, make):
     asked = []
-    make(next_release=asked.append).poll()
-    row = state.get_grab(conn, gid)
-    assert row["state"] == "failed" and row["our_fault"] == 1 and len(asked) == 1
-    assert [r[0] for r in conn.execute("SELECT reason FROM engine_blocklist")] == [failures.SKIPPED]
+    w = make(next_release=asked.append)
+    left_out = []
+    first = _grab(conn)
+    title = state.get_grab(conn, first)["title_id"]
+    for tracking in ("trk-1", "trk-2"):
+        gid = first if tracking == "trk-1" else state.begin_grab(
+            conn, tracking_id=tracking, kind="movie", title_id=title, movie_id=title,
+            release_title="Example.Movie", origin="retry", now=NOW,
+        )  # fmt: skip
+        _at(conn, gid, "queued")
+        client.finished = [_skipped_job(tracking=tracking)]
+        w.clock[0] += watcher.HISTORY_SECONDS
+        w.poll()
+        assert _state(conn, gid) == "failed"
+        left_out.append([r[0] for r in conn.execute("SELECT reason FROM engine_blocklist")])
+    assert left_out == [[], [failures.SKIPPED]] and len(asked) == 2
     assert conn.execute("SELECT COUNT(*) FROM engine_wanted_attempts").fetchone()[0] == 0
 
 
@@ -2149,33 +2109,28 @@ def test_a_download_is_not_finished_again_where_its_folder_cannot_be_seen(client
 
 
 @pytest.mark.parametrize(
-    ("status", "said", "after"),
-    [(JobStatus.WARNING, "move FAILURE", "held"), (JobStatus.FAILED, "unpack FAILURE", "failed")],
+    ("status", "said"),
+    [(JobStatus.WARNING, "move FAILURE"), (JobStatus.FAILED, "unpack FAILURE")],
 )
 def test_a_download_that_failed_though_there_was_room_is_judged_as_the_client_says(
-    conn, client, finishing, status, said, after
+    conn, client, finishing, status, said
 ):
     film = finishing(status, said)
     client.disk = (10**13, 10**12)
+    client.finished = [replace(client.finished[0], output_path="/downloads/intermediate/x.#7")]
 
     assert film.rounds(3) == 0
     grab = state.get_grab(conn, film.gid)
-    assert (grab["state"], grab["last_error"]) == (after, said)
+    assert (grab["state"], grab["last_error"]) == ("failed", said)
 
 
-def test_a_download_held_for_anything_else_as_well_stays_with_the_person(
-    conn, lib, client, imports, make
+def test_a_download_the_client_cannot_finish_twice_with_room_there_gives_way_to_the_next(
+    conn, client, finishing
 ):
-    gid = _held_for_room(conn, lib)
-    conn.execute(
-        "UPDATE engine_import_steps SET error = 'permission_denied: x' WHERE grab_id = ?", (gid,)
-    )
-    conn.commit()
-    client.finished = [_done(tracking="trk-full")]
+    film = finishing(JobStatus.WARNING, "disk full")
 
-    make().poll()
-
-    assert imports.calls == []
+    assert film.rounds(100) == 1
+    assert _state(conn, film.gid) == "failed"
 
 
 # --- held for room, and gone from the client's history -------------------------------------
@@ -2210,17 +2165,6 @@ def test_a_download_held_for_room_that_left_the_history_is_imported_from_its_fol
     w = make()
     w.poll()
     assert [(j.tracking_id, p) for j, p in imports.calls] == [("trk-full", str(folder))]
-
-
-def test_a_download_held_for_room_whose_folder_is_deleted_fails_and_another_is_grabbed(
-    conn, lib, client, imports, make, monkeypatch
-):
-    gid, folder, _ = _held_film_for_room(conn, lib[0], monkeypatch)
-    shutil.rmtree(folder)
-    asked = []
-    make(next_release=asked.append).poll()
-    assert _state(conn, gid) == "failed" and [u.kind for u in asked] == ["movie"]
-    assert imports.calls == []
 
 
 def test_a_download_held_for_room_on_an_unmounted_disk_is_not_taken_for_deleted(
@@ -2449,7 +2393,7 @@ def test_the_folder_of_an_import_the_client_forgot_is_handed_over_to_be_cleaned(
 @pytest.mark.parametrize(
     ("job", "says"),
     [
-        (_done(tracking="trk-full", message="par FAILURE"), "held"),
+        (_done(tracking="trk-full", message="par FAILURE"), "failed"),
         (_job(tracking="trk-full", status=JobStatus.DOWNLOADING), "downloading"),
     ],
     ids=["finished no more", "in the queue again"],
@@ -2463,40 +2407,11 @@ def test_a_download_held_for_room_the_client_lists_otherwise_does_not_wait_in_si
     else:
         client.queued = [job]
     w = make()
-    w.poll()
-    grab = state.get_grab(conn, gid)
-    assert grab["state"] == says
-    assert says != "held" or grab["last_error"].startswith(watcher.NOT_FINISHED)
-    assert imports.calls == []
-
-
-def test_a_download_waiting_for_room_goes_on_waiting_while_the_client_calls_it_unfinished(
-    conn, lib, client, imports, make, monkeypatch
-):
-    free = [1]
-    monkeypatch.setattr(
-        watcher.os, "statvfs", lambda _p: SimpleNamespace(f_bavail=free[0], f_frsize=1)
-    )
-    gid = _held_for_room(conn, lib)
-    finished = _done(tracking="trk-full")
-    client.finished = [replace(finished, status=JobStatus.WARNING, message="par FAILURE")]
-    w = make()
-
-    def said(room, job):
-        free[0] = room
-        client.finished = [job]
-        w.clock[0] += watcher.HISTORY_SECONDS
+    for _ in range(2):
         w.poll()
-        return state.get_grab(conn, gid)["last_error"]
-
-    both = said(1, client.finished[0])
-    assert both.startswith(watcher.NOT_FINISHED) and "broken" in both and "disk is full" in both
-    room = said(watcher.ROOM_MARGIN + 100, client.finished[0])
-    assert room.startswith(watcher.NOT_FINISHED) and "disk is full" not in room
-    # Finished again, but no room: it says so as before, for eviction to make some.
-    assert said(1, finished).startswith("no_room:")
-    said(watcher.ROOM_MARGIN + 100, finished)
-    assert [job.tracking_id for job, _ in imports.calls] == ["trk-full"]
+        w.clock[0] += watcher.HISTORY_SECONDS
+    assert _state(conn, gid) == says
+    assert imports.calls == []
 
 
 def test_a_forgotten_failed_downloads_files_are_read_by_a_worker_not_the_watcher(
@@ -2549,7 +2464,7 @@ class _Films:
     def restart(self):
         return Watcher(
             lambda: self.conn, lambda: self.client, PathMapper([("/films", str(self.root))]),
-            self.hand_over, clock=lambda: self.clock[0],
+            self.hand_over, clock=lambda: self.clock[0], next_release=self.searched.append,
         )  # fmt: skip
 
     def hand_over(self, job, local_path):
@@ -2623,9 +2538,7 @@ def test_a_download_finished_while_its_disk_was_away_is_imported_once_it_is_back
     assert films.blocked() == 0 and films.searched == []
 
 
-def test_a_download_gone_from_a_disk_that_is_back_reads_as_gone_and_is_left_to_a_person(
-    conn, films
-):
+def test_a_download_gone_from_a_disk_that_is_back_reads_as_gone_for_a_time(conn, films):
     folder = films.download()
     films.unplug()
     films.rounds()
@@ -2686,8 +2599,8 @@ def test_a_disk_that_keeps_failing_the_import_is_tried_less_and_less_often(
         if imports.futures and not imports.futures[-1].done():
             imports.futures[-1].set_result(ImportResult(Result.HELD, gid, reason))
         w.clock[0] += 1
-    # The start's own try, one at once, and one after the first wait.
-    assert len(imports.calls) == 3
+    # One at once, and one after the first wait.
+    assert len(imports.calls) == 2
 
 
 def test_try_again_on_a_disk_that_is_away_changes_nothing_and_imports_at_once_when_it_is_back(

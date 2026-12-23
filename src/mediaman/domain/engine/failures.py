@@ -4,12 +4,13 @@
   found nothing usable in it): it is blocklisted with every copy of the same post other
   indexers carry, one failure is counted for each season (or the movie) it was for, and the
   next release recent searches found is grabbed at once, or a retry search queued.
-* Ours (no space, a move or permission error, a path mapping, an unmounted root folder): the
-  grab is held with the reason and the admin is told; nothing is blocklisted or counted.
+* Ours, or one that may pass (no space, a permission, a path mapping, an unmounted root folder, a
+  folder not there yet): the grab is held with the reason; nothing is blocklisted or counted. It
+  goes on, or fails, by itself (importing.watcher).
 * A job the download client reports as deleted by hand: the grab is cancelled; nothing is
   blocklisted or counted. Only a person asking takes that release again, and the next search
   waits as after one that took nothing. A job that is merely gone from the client is no proof
-  of a deletion, and its grab is held instead (importing.watcher).
+  of a deletion: its grab is held for a time, and what it was for is then fetched again.
 
 Whatever was wrong with them, after ``FAILURE_CAP`` failures a season or movie gives up: nothing is
 grabbed in the failed one's place, the planner searches it only weekly, and its requesters are owed the
@@ -30,8 +31,8 @@ from __future__ import annotations
 import logging
 import re
 import sqlite3
-from collections.abc import Callable
-from datetime import datetime
+from collections.abc import Callable, Sequence
+from datetime import datetime, timedelta
 
 from mediaman.domain.engine import state
 from mediaman.domain.engine.api import DELETED_BY_HAND as DELETED_BY_HAND
@@ -63,6 +64,8 @@ UNREAD_RUNTIME = "no file's runtime could be read"
 #: a takedown or a password say nothing against a repost. An unread runtime counts only once a
 #: person asks for another copy, which is when such a grab is blocklisted at all.
 PROVED_BAD = (NO_VIDEO, NOT_A_VIDEO, UNREAD_RUNTIME)
+#: So many downloads of a title lost within a day are enough: the last waits until the day is over.
+LOST_A_DAY = 3
 #: One group's postings of one release differ in size by at most this share.
 _SAME_UPLOAD_SIZE = 0.005
 _WORD_BREAK = re.compile(r"[^a-z0-9]+")
@@ -109,7 +112,7 @@ def release_failed(
     if grab is None:
         return None
     # Cut short once is the disk's doing; again, it was posted so.
-    blamed = reason != CUT_SHORT or _cut_short_before(conn, grab)
+    blamed = reason != CUT_SHORT or _ended_so_before(conn, grab, CUT_SHORT)
     gave_up = state.fail_release(
         conn, grab_id, now, error=reason, blocklist=_blocklist_entries(conn, grab) if blamed else ()
     )
@@ -139,12 +142,13 @@ def release_failed(
     return gave_up
 
 
-def _cut_short_before(conn: sqlite3.Connection, grab: sqlite3.Row) -> bool:
+def _ended_so_before(conn: sqlite3.Connection, grab: sqlite3.Row, reason: str) -> bool:
+    """Whether another download of the same release for the title failed for *reason*."""
     return (
         conn.execute(
             "SELECT 1 FROM engine_grabs WHERE kind = ? AND title_id = ? AND release_title = ?"
             " AND id != ? AND last_error = ? LIMIT 1",
-            (grab["kind"], grab["title_id"], grab["release_title"], grab["id"], CUT_SHORT),
+            (grab["kind"], grab["title_id"], grab["release_title"], grab["id"], reason),
         ).fetchone()
         is not None
     )
@@ -170,6 +174,50 @@ def set_aside(conn: sqlite3.Connection, grab_id: int, reason: str, *, now: str) 
     entries = _blocklist_entries(conn, grab)
     failed = state.fail_release(conn, grab_id, now, error=reason, blocklist=entries, ours=True)
     return failed is not None
+
+
+def blameless(
+    conn: sqlite3.Connection,
+    grab_id: int,
+    reason: str,
+    *,
+    now: str,
+    next_release: NextRelease | None = None,
+) -> None:
+    """Fail the grab for *reason*, which says nothing against its release: nothing is blocklisted
+    or counted, and the next one grabbed may be the same."""
+    if state.fail_release(conn, grab_id, now, error=reason, ours=True) is not None:
+        grab_next(conn, grab_id, now=now, next_release=next_release)
+
+
+def skipped(
+    conn: sqlite3.Connection, grab_id: int, *, now: str, next_release: NextRelease | None = None
+) -> None:
+    """The client turned the grab's download away as a duplicate: the same release is sent once
+    more, and left out for a time when that ended so too."""
+    grab = state.get_grab(conn, grab_id)
+    if grab is None:
+        return
+    if not _ended_so_before(conn, grab, SKIPPED):
+        blameless(conn, grab_id, SKIPPED, now=now, next_release=next_release)
+    elif set_aside(conn, grab_id, SKIPPED, now=now):
+        grab_next(conn, grab_id, now=now, next_release=next_release)
+
+
+def lost_too_often(
+    conn: sqlite3.Connection, grab_id: int, reasons: Sequence[str], *, now: str
+) -> bool:
+    """Whether the grab would be the ``LOST_A_DAY``th of its title within a day to fail for one of
+    *reasons*, which say that it was lost."""
+    marks = ", ".join("?" for _ in reasons)
+    day_ago = (datetime.fromisoformat(now) - timedelta(days=1)).isoformat()
+    lost = conn.execute(
+        "SELECT COUNT(*) FROM engine_grabs g JOIN engine_grabs own ON own.id = ?"
+        " WHERE g.kind = own.kind AND g.title_id = own.title_id AND g.state = 'failed'"
+        f" AND g.last_error IN ({marks}) AND g.state_since > ?",
+        (grab_id, *reasons, day_ago),
+    ).fetchone()[0]
+    return bool(lost >= LOST_A_DAY - 1)
 
 
 def grab_next(
