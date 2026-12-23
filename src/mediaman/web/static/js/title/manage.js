@@ -210,19 +210,24 @@
   function deleteRow(show, e, now) {
     var kept = isKept();
     var off = !kept && !e;
-    var b = row('delete', show ? 'Delete…' : 'Delete', '',
+    var choose = show && heldSeasons().length > 1;
+    var b = row('delete', choose ? 'Delete…' : 'Delete', '',
       kept ? 'Kept. Stop keeping it first' : off ? (now.outage === 'starting' ? 'Not while mediaman starts up' : 'Not while downloading is off') : '',
       function (b) {
         if (isKept()) keep(null, b);
         else if (isShow()) {
-          mine().picks = {};
+          var held = heldSeasons();
           forgetWhy();
-          open(deleteView(), b);
+          if (held.length === 1) deleteOnly(held[0], b);
+          else {
+            mine().picks = {};
+            open(deleteView(), b);
+          }
         } else deleteFilm(b);
-      }, show ? null : el('span'));
+      }, choose ? null : el('span'));
     b.classList.add(kept || off ? 'is-held' : 'is-bad');
     if (off) b.setAttribute('aria-disabled', 'true');
-    return show || kept ? opens(b, kept ? 'keep' : 'delete') : b;
+    return choose || kept ? opens(b, kept ? 'keep' : 'delete') : b;
   }
 
   function summary() {
@@ -510,6 +515,12 @@
     opener.focus({ preventScroll: true });
     forgetWhy();
     admin.confirmDelete(d.id, d.title, { kind: 'movie', body: admin.goesBody(facts().size_bytes), bytes: facts().size_bytes, started: sheet.close, say: sayWhy() });
+  }
+
+  /* The one season a show has here: there is nothing to choose, so it is asked about at once. */
+  function deleteOnly(s, opener) {
+    admin.deleteSeasons(wrapper().show_rk, T.page.data().title, [{ id: s.id, number: s.number }], opener, true, null, sayWhy())
+      .then(function (out) { if (out.ok) sheet.close(); });
   }
 
   /* The seasons held, to tick: a kept one cannot be. */

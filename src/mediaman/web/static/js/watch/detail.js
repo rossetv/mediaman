@@ -1240,7 +1240,7 @@
       if (isAdmin) loadFacts(c);
     }).catch(function (err) {
       if (c !== cur || !isOpen || !err || err.status !== 404) return;
-      if (/^movie-/.test(c.ref) && c.data.tmdb_ref) filmGone(c);
+      if (/^(movie|show)-/.test(c.ref) && c.data.tmdb_ref) titleGone(c);
       else if (/^(movie|show)-/.test(c.ref)) leftLibrary(c.ref);
     });
   }
@@ -1251,8 +1251,8 @@
     if (isOpen && cur && cur.ref === ref) requestClose();
   }
 
-  /* A film deleted from under its page stays, as the title it is known by, with Get. */
-  function filmGone(c) {
+  /* A title deleted from under its page stays, as the one it is known by, with Get. */
+  function titleGone(c) {
     var there = c.data.tmdb_ref;
     drop(c.ref);
     c.gone = false;
