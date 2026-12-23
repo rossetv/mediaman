@@ -21,7 +21,7 @@ from mediaman.domain.engine.api import DiskUse, Kind, Landing, TitleKey
 from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab import allowance
-from mediaman.domain.engine.library.namesakes import NOT_THERE_SQL
+from mediaman.domain.engine.library.namesakes import NOT_THERE_SQL, waits_for_another
 from mediaman.domain.engine.library.wanted import (
     _EPISODES_FROM,
     _EPISODES_WHERE,
@@ -169,6 +169,9 @@ def _is_taken(
     if not offered or (may_fetch is not None and not may_fetch(unit, offered)):
         return False
     held = json.loads(row["parsed"] or "{}").get("episode_ids") or [title_id]
+    # The grabber refuses it too: a file of it stays while the other show's disk is away.
+    if waits_for_another(conn, kind, title_id, held):
+        return False
     theirs = (
         state.asked_items(conn, kind, title_id, unit.season)
         if row["reason"] == "retry"

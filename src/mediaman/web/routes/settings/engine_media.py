@@ -389,13 +389,26 @@ def _whose(line: Line, year: int | None) -> str:
     if line.asks:
         one = len(line.rows) == 1
         ask = "Replace it, or keep it?" if one else "Replace them all, or keep them?"
-        new = "new copy" if one else "new copies"
-        then = f"{ask} Titles may be removed to make room for the {new}."
+        then = ask
+        if _may_remove(line, year):
+            new = "new copy" if one else "new copies"
+            then += f" Titles may be removed to make room for the {new}."
     else:
         then = _put_right(line)
     if not (line.film or line.against):
         then += " Keep also settles it for later episodes."
     return f"{_known(line, year)} {then}".strip()
+
+
+def _may_remove(line: Line, year: int | None) -> bool:
+    """Whether a title may go for the right copy once a person asks for it: only for an episode's
+    file not taken in doubt, and where a release's name can say by its year which of the two shows
+    it is."""
+    from mediaman.domain.engine.library import namesakes
+
+    if line.film or any(row["why"] == namesakes.TAKEN for row in line.rows):
+        return False
+    return year is not None and not (line.other or "").endswith(f"({year})")
 
 
 def _known(line: Line, year: int | None) -> str:
