@@ -23,17 +23,6 @@ const scenarios = {
     return { before, refreshed: p.page.refreshed, sent: p.writes().filter((c) => c[0] === DEL('501')).length, toasts: p.toasts() };
   },
 
-  async keepLookingNotStopped() {
-    const p = load('ttl_lost', filmToCome());
-    let refuse;
-    p.win.MM.later = () => new Promise((resolve, reject) => { refuse = reject; });
-    await p.press(p.row('fetch'));
-    const off = p.row('fetch').getAttribute('aria-checked');
-    refuse(new p.win.MM.api.APIError('refused', 'The download engine is starting.', 503, null, { message: 'The download engine is starting.' }));
-    await p.wait(400);
-    return { off, after: p.row('fetch').getAttribute('aria-checked'), toasts: p.toasts(), refreshed: p.page.refreshed };
-  },
-
   async qualityUndone() {
     const p = show();
     const answer = (id) => { const f = showFacts(); f.engine.profile_id = id; f.engine.profiles.push({ id: 3, name: '4K', upgrades: false }); return [200, f]; };
@@ -52,7 +41,7 @@ const scenarios = {
     const p = film();
     const opener = p.row('delete');
     await p.press(opener);
-    p.page.f.engine.refused = 2;
+    p.page.f.engine.profiles = [];
     p.page.changed();
     await p.answer(false);
     return { replaced: p.row('delete') !== opener, onIt: p.doc.activeElement === p.row('delete'), sent: p.writes() };

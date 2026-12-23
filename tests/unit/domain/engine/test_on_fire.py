@@ -1,0 +1,153 @@
+"""When an admin is called, and when nothing is said."""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime, timedelta
+
+import pytest
+
+from mediaman.domain.engine import on_fire
+from mediaman.domain.engine.problems import (
+    Facts,
+    IndexerFacts,
+    LibraryFacts,
+    NzbgetFacts,
+    Problem,
+    judge,
+)
+from tests.helpers.factories import insert_settings
+
+NOW = datetime(2026, 6, 1, 12, tzinfo=UTC)
+KEY = "k" * 64
+PLEX = {"plex_url": "http://plex.test:32400", "plex_token": "tok"}
+
+_OK = IndexerFacts(1, "Alpha", in_use=True, key_unreadable=False, worked=True)
+
+
+def _indexer(n: int, **facts: object) -> IndexerFacts:
+    return IndexerFacts(n, f"Indexer {n}", in_use=True, key_unreadable=False, worked=True, **facts)  # type: ignore[arg-type]
+
+
+def _found(**facts: object) -> list[Problem]:
+    return judge(Facts("on", NOW, **facts))  # type: ignore[arg-type]
+
+
+_AWAY = _found(nzbget=NzbgetFacts("silent", worked=True), indexers=(_OK,))
+
+
+def _after(conn, found, hours: float):
+    """What is told *hours* after *found* was first seen, and every half hour between."""
+    for half in range(int(hours * 2)):
+        on_fire.look(conn, KEY, found, NOW + timedelta(minutes=30 * half))
+    return on_fire.call(conn, KEY, found, NOW + timedelta(hours=hours))
+
+
+@pytest.mark.parametrize(
+    ("found", "href"),
+    [
+        (_found(nzbget=NzbgetFacts("login", worked=True)), "/settings/downloading/nzbget"),
+        (
+            _found(nzbget=NzbgetFacts("ok", worked=True, news_server_down=True)),
+            "/settings/downloading/nzbget",
+        ),
+        (_found(indexers=(_indexer(1, failure="key"),)), "/settings/downloading"),
+        (
+            _found(libraries=(LibraryFacts("tv", "/shows", "not_writable", "/shows"),)),
+            "/settings/downloading/library-tv",
+        ),
+        *(
+            (
+                [Problem("cannot_file", "stop", "file", "folder", "x", what=what, path="/shows")],
+                "/settings/downloading",
+            )
+            for what in ("no_folder", "not_unpacked", "not_writable")
+        ),
+    ],
+)
+def test_what_turns_mediaman_away_is_told_at_once_with_where_it_is_mended(conn, found, href):
+    told = on_fire.call(conn, KEY, found, NOW)
+
+    assert told is not None and told.href == href
+
+
+def test_nzbget_silent_is_told_after_three_hours_and_goes_when_it_answers(conn):
+    assert _after(conn, _AWAY, 2.9) is None
+
+    told = on_fire.call(conn, KEY, _AWAY, NOW + timedelta(hours=3))
+    assert told is not None and told.text.startswith("NZBGet has not answered")
+
+    assert on_fire.call(conn, KEY, (), NOW + timedelta(hours=3, minutes=1)) is None
+    # Away again, the hours start again.
+    assert on_fire.call(conn, KEY, _AWAY, NOW + timedelta(hours=4)) is None
+
+
+def test_the_hours_do_not_go_on_where_health_could_not_be_read_nor_are_they_lost(conn):
+    on_fire.look(conn, KEY, _AWAY, NOW)
+    on_fire.look(conn, KEY, None, NOW + timedelta(hours=1))
+
+    assert on_fire.call(conn, KEY, _AWAY, NOW + timedelta(hours=3)) is not None
+
+
+@pytest.mark.parametrize(
+    "second",
+    [
+        {},  # it answers
+        {"failure": "limited"},  # it passes by itself
+        {"used_up": "searches"},
+    ],
+)
+def test_an_indexer_down_or_refused_is_silent_while_another_works_or_only_rests(conn, second):
+    for first in ({"failure": "silent"}, {"failure": "key"}):
+        found = _found(indexers=(_indexer(1, **first), _indexer(2, **second)))
+        assert _after(conn, found, 5) is None
+
+
+def test_every_indexer_down_is_told_after_three_hours(conn):
+    found = _found(indexers=(_indexer(1, failure="silent"), _indexer(2, failure="silent")))
+
+    assert _after(conn, found, 2) is None
+    told = _after(conn, found, 3)
+    assert told is not None and told.text.startswith("No indexer has worked")
+
+
+def test_an_account_past_its_day_that_says_nothing_has_run_out(conn):
+    days = (date(2026, 5, 1) - NOW.date()).days
+    ran_out = _indexer(1, failure="silent", days=days)
+
+    told = on_fire.call(conn, KEY, _found(indexers=(ran_out,)), NOW)
+    assert told is not None and "turns mediaman away" in told.text
+    assert on_fire.call(conn, KEY, _found(indexers=(ran_out, _indexer(2))), NOW) is None
+
+
+def test_plex_silent_is_told_after_three_hours_and_goes_within_a_minute_of_its_answer(
+    conn, monkeypatch
+):
+    answers = {"up": False}
+
+    def ping(self) -> None:
+        if not answers["up"]:
+            raise on_fire.PlexError("no answer")
+
+    monkeypatch.setattr(on_fire.PlexWatch, "ping", ping)
+    monkeypatch.setattr(on_fire, "_plex_asked", None)
+    insert_settings(conn, **PLEX)
+
+    assert _after(conn, (), 2.9) is None
+    three = NOW + timedelta(hours=3)
+    told = on_fire.call(conn, KEY, _AWAY, three)
+    # Nothing can be watched: that comes before what stops downloading.
+    assert told is not None and told.text.startswith("Plex has not answered")
+
+    answers["up"] = True
+    assert on_fire.call(conn, KEY, (), three + timedelta(seconds=61)) is None
+
+
+def test_the_rest_of_health_is_not_told_here(conn):
+    found = _found(
+        nzbget=NzbgetFacts("ok", worked=True, paused=True, history_days=0, renames=True),
+        libraries=(LibraryFacts("movie", "/films", "library_away", "/films"),),
+        gaps=("indexer",),
+        not_started=True,
+    )
+
+    assert _after(conn, found, 5) is None

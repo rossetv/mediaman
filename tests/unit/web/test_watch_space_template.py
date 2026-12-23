@@ -17,10 +17,10 @@ def test_the_head_holds_the_tabs_and_close_and_no_link_to_downloads() -> None:
     assert 'href="/?dl=1"' not in html
 
 
-def test_the_panel_has_the_four_tabs_and_the_way_to_cleanup_settings_and_no_scan() -> None:
+def test_the_panel_has_its_tabs_and_the_way_to_cleanup_settings_and_no_scan() -> None:
     env = Environment(loader=FileSystemLoader(_TEMPLATES), autoescape=True)
     html = env.get_template("_watch_space.html").module.panel()
     tabs = re.findall(r'data-space-tab="(\w+)"', html)
-    assert tabs == ["storage", "reclaimable", "evicted", "activity"]
+    assert tabs == ["storage", "reclaimable", "evicted"]
     assert 'href="/settings#setg-cleanup"' in html and "Evicts only when a disk needs" in html
     assert "Scan now" not in html and "Clear schedule" not in html

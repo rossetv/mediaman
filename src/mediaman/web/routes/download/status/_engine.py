@@ -105,7 +105,7 @@ def _listed(dl_id: str, name: str, media_type: str, listed: titles.Item) -> Down
     space = ""
     # The page tells a download that waits for room as one being put in its place, with the
     # wait in ``space``. Who holds the link can have no title removed for it.
-    if state == "waiting_for_space" or (state == "needs_attention" and listed.get("by_itself")):
+    if state == "waiting_for_space":
         state, space = "almost_ready", MAKING_ROOM if listed.get("making") else WAITING
     item = build_item(
         dl_id=dl_id,

@@ -14,15 +14,15 @@
 <button type="button" role="tab" class="space-tab" id="space-tab-{{ id }}" data-space-tab="{{ id }}" aria-controls="space-{{ id }}" aria-selected="false" tabindex="-1">{{ label }}{% if count %}<span class="space-tab__count" aria-hidden="true"></span>{% endif %}</button>
 {%- endmacro %}
 
-{% macro pane(id, words="") -%}
-<div class="space-pane" id="space-{{ id }}" role="tabpanel" aria-labelledby="space-tab-{{ id }}"{% if words %} data-words="{{ words }}"{% endif %} inert></div>
+{% macro pane(id) -%}
+<div class="space-pane" id="space-{{ id }}" role="tabpanel" aria-labelledby="space-tab-{{ id }}" inert></div>
 {%- endmacro %}
 
 {# A direct child of <body>, so the page can be made inert under it. #}
 {% macro panel() -%}
 <div class="space" id="space" hidden>
   <div class="space__veil" data-space-close></div>
-  <section class="space__panel" role="dialog" aria-label="Storage and activity" tabindex="-1">
+  <section class="space__panel" role="dialog" aria-label="Storage" tabindex="-1">
     <div class="space__grab" aria-hidden="true"></div>
     <div class="space__head">
       <div class="space__tabs" role="tablist" aria-label="Storage">
@@ -30,7 +30,6 @@
         {{ tab("storage", "Storage") }}
         {{ tab("reclaimable", "Reclaimable") }}
         {{ tab("evicted", "Evicted", true) }}
-        {{ tab("activity", "Activity", true) }}
       </div>
       <button type="button" class="space__close" data-space-close aria-label="Close storage">{{ icon("i-xmark") }}</button>
     </div>
@@ -38,8 +37,6 @@
       {{ pane("storage") }}
       {{ pane("reclaimable") }}
       {{ pane("evicted") }}
-      {# Its words for a problem are Settings' own, loaded once there is one to say. #}
-      {{ pane("activity", '/static/js/settings/downloading/words.js?v=' ~ static_v) }}
     </div>
     <footer class="space__foot">
       <p class="space__rule" id="space-rule"><span class="space__rule-dot" aria-hidden="true"></span><span class="space__rule-say">Evicts only when a disk needs&nbsp;room</span></p>

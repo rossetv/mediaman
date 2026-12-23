@@ -1029,16 +1029,6 @@ CREATE TABLE IF NOT EXISTS delete_intents (
     files TEXT
 );
 
--- === Activity: the server's figures over time ===
--- tier 0 holds a point every 15 s for an hour, 1 a minute for a day, 2 ten minutes for a week
--- and 3 an hour for 30 days; data is the point's figures as JSON.
-CREATE TABLE IF NOT EXISTS activity_samples (
-    tier INTEGER NOT NULL,
-    at INTEGER NOT NULL,
-    data TEXT NOT NULL,
-    PRIMARY KEY (tier, at)
-) WITHOUT ROWID;
-
 -- Bytes evicted from a disk on a day, against what that day allowed.
 CREATE TABLE IF NOT EXISTS eviction_days (
     disk_key TEXT NOT NULL,

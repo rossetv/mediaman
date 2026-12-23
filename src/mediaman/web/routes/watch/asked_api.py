@@ -78,6 +78,10 @@ _LISTED_WITHIN = timedelta(days=2)
 # How far ahead the engine's calendar is read for when a film asked for comes out.
 _RELEASES_AHEAD = timedelta(days=400)
 
+# How long what is only looked for stands first in the row, with what is coming in.
+_JUST_ASKED = timedelta(days=1)
+_LONG_AGO = datetime.min.replace(tzinfo=UTC)
+
 State = Literal["ready", "arriving", "downloading", "queued", "coming"]
 # The states under which a title has a download; one waiting its turn is on its way too.
 _FETCHED = (ACTION_DOWNLOADING, ACTION_NEEDS_ATTENTION, ACTION_WAITING_FOR_SPACE, ACTION_QUEUED)
@@ -249,6 +253,7 @@ class _Row:
         ]
         over = asked.is_over(self.conn, self.username, unsure)
         items = []
+        coming: dict[str, datetime] = {}
         self.shown.clear()
         self.titled.clear()
         for asked_for, request, title, ref in zip(requests, known, titles, refs, strict=True):
@@ -257,6 +262,8 @@ class _Row:
             item = self._item(request, title, ref, request in over)
             if item is not None:
                 items.append(item)
+                if _is_coming_in(item, request.asked_at, self.now):
+                    coming[item["key"]] = max(request.asked_at, coming.get(item["key"], _LONG_AGO))
             # Missing while its service does not answer, it may still be on its way.
             if item or ref or (request.kind and self.view.answers_for(request.kind)):
                 self.shown[asked_for] = item["state"] if item else self.shown.get(asked_for)
@@ -267,6 +274,8 @@ class _Row:
             if not {item["key"], item["ref"]} & shown:
                 unique.append(item)
             shown |= {item["key"], item["ref"]}
+        # What is coming in stands first, the last asked for before the others.
+        unique.sort(key=lambda i: coming.get(i["key"], _LONG_AGO), reverse=True)
         self._set_plays([i for i in unique[:_LIMIT] if i["state"] == "ready"])
         return unique
 
@@ -731,6 +740,17 @@ def _show_play(
         counted.get(show.key),
     )
     return primary["href"] if primary else None
+
+
+def _is_coming_in(item: Mapping[str, Any], asked_at: datetime, now: datetime) -> bool:
+    """Whether the card is of what arrives now, or was asked for so lately that it may at any
+    moment."""
+    if item["state"] == "queued":
+        return now - asked_at <= _JUST_ASKED
+    return item["state"] == "arriving" or (
+        item["state"] == "downloading"
+        and item["download_state"] in (ACTION_DOWNLOADING, ACTION_QUEUED)
+    )
 
 
 def _still_wanted(found: engine_api.TitleState, number: int | None) -> bool:

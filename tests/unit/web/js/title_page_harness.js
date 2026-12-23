@@ -85,7 +85,7 @@ const scenarios = {
     const run = async (yes, admin) => {
       const asked = [];
       const p = await opened(show(13, [1, 2, 3, 4, 5, 6], false), { admin,
-        routes: { '/api/watch/admin/title/tmdb-tv-90/size?seasons=7,8,9,10,11,12,13': { low: 7 * gb, high: 20 * gb, free: 410 * gb } } });
+        routes: { '/api/watch/admin/title/tmdb-tv-90/size?seasons=7,8,9,10,11,12,13': { low: 7 * gb, high: 20 * gb, spare: 410 * gb } } });
       p.ctx.UIFeedback.confirm = (q) => { asked.push(q); return Promise.resolve(yes); };
       await press(p, p.q('.tl-rest'));
       return { asked, sent: p.posts.length, busy: p.q('.tl-rest').getAttribute('aria-disabled') };

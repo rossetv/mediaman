@@ -27,8 +27,9 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from datetime import timedelta
 from typing import TYPE_CHECKING
 from xml.etree.ElementTree import ParseError
@@ -78,11 +79,14 @@ from mediaman.domain.library.scanner.fetch import PlexFetcher, PlexItemFetch
 from mediaman.domain.library.scanner.import_dates import ImportDates
 from mediaman.domain.library.scanner.phases.delete import remove_orphans
 from mediaman.domain.library.scanner.phases.upsert import upsert_item as _phase_upsert_item
+from mediaman.domain.library.scanner.repository.rekeyed import title_files
 from mediaman.domain.library.scanner.repository.scheduled_actions import fetch_gone_library_ids
 from mediaman.domain.mail.newsletter import NewsletterConfigError
 from mediaman.domain.mail.newsletter import send_newsletter as _send_newsletter
 from mediaman.platform.http import SafeHTTPError
+from mediaman.platform.storage.disk_reads import DiskReads
 from mediaman.shared.settings_reader import get_bool_setting as _get_bool_setting
+from mediaman.shared.settings_reader import get_setting as _get_setting
 from mediaman.shared.time import now_iso, now_utc
 from mediaman.shared.time import parse_iso_utc as _parse_iso_utc
 
@@ -107,6 +111,10 @@ _GONE_FOR = timedelta(hours=1)
 # Off: what it would do to the file of a kept copy is not yet certain.
 _PRUNE_GONE_LIBRARIES = False
 
+_gone_reads: DiskReads[bool] = DiskReads(8)
+# By library, the files of what mediaman removed and Plex still lists, by its key: left out unread.
+_left_out: dict[str, dict[str, set[str]]] = {}
+
 # The last library sync's counts; a sync every minute that finds the same says so at DEBUG.
 _last_sync_summary: dict[str, int] | None = None
 
@@ -128,6 +136,28 @@ def _coerce_lib_ids(raw: Iterable[str]) -> set[int]:
         except (ValueError, TypeError):
             raise ValueError(f"malformed library id: {lib_id!r}") from None
     return result
+
+
+# True of an entry of a title mediaman removed.
+_REMOVED = "a.action IN ('deleted', 'evicted')"
+# When the title of the entry, as stored, came: a file fetched again has a newer date.
+_STORED_SINCE = "(SELECT added_at FROM media_items mi WHERE mi.id = a.media_item_id) AS added_at"
+
+
+def _is_older(added_at: str | None, removed_at: str) -> bool:
+    """Whether what is stored was there before the removal; so is what is not stored."""
+    added, removed = _parse_iso_utc(added_at), _parse_iso_utc(removed_at)
+    return added is None or removed is None or added < removed
+
+
+def _is_gone(path: str, library: str) -> bool:
+    """Whether the disk shows that there is no file at *path*: the folder of its *library* is
+    there and holds something besides the title's own, which a removal may leave empty. A bare
+    one may be the mount point of a disk that is away. Raises where the disk does not answer."""
+    if os.path.lexists(path):
+        return False
+    own = os.path.relpath(path, library).split(os.sep)[0]
+    return own != os.pardir and any(name != own for name in os.listdir(library))
 
 
 class ScanEngine:
@@ -341,6 +371,8 @@ class ScanEngine:
         A failure rolls back only this item so the rest of the library
         still syncs.
         """
+        if self._was_removed(f):
+            return True
         try:
             with item_savepoint(self._conn):
                 _phase_upsert_item(
@@ -354,6 +386,56 @@ class ScanEngine:
             )
             return False
         return True
+
+    def _was_removed(self, f: PlexItemFetch) -> bool:
+        """Whether mediaman removed the item and none of its files is there: Plex goes on listing
+        it until it has emptied its trash."""
+        key = f.item["plex_rating_key"]
+        row = self._conn.execute(
+            f"SELECT MAX(created_at) AS removed_at, {_STORED_SINCE} FROM audit_log a"  # nosec B608
+            f" WHERE media_item_id = ? AND {_REMOVED}",
+            (key,),
+        ).fetchone()
+        if row["removed_at"] is None or not _is_older(row["added_at"], row["removed_at"]):
+            return False
+        files = {str(entry["path"]) for entry in f.item.get("tracked_files") or ()}
+        if not self._all_gone(files, f.library_id):
+            return False
+        _left_out.setdefault(f.library_id, {})[key] = files
+        return True
+
+    def removed_keys(self, library_id: str) -> set[str]:
+        """The keys of what mediaman removed that no file of is back, for whatever Plex lists: what
+        is stored of the library, and what an earlier run left out."""
+        # rationale: fixed fragments; every value is bound
+        rows = self._conn.execute(
+            "SELECT mi.*, MAX(a.created_at) AS removed_at FROM audit_log a"  # nosec B608
+            f" JOIN media_items mi ON mi.id = a.media_item_id WHERE {_REMOVED}"
+            " AND mi.plex_library_id = ? GROUP BY mi.id",
+            (int(library_id),),
+        ).fetchall()
+        files = {
+            row["id"]: title_files(row)
+            for row in rows
+            if _is_older(row["added_at"], row["removed_at"])
+        }
+        left_out = _left_out.setdefault(library_id, {})
+        gone = {
+            k for k, paths in {**left_out, **files}.items() if self._all_gone(paths, library_id)
+        }
+        for key in left_out.keys() - gone:
+            del left_out[key]
+        return gone
+
+    def _all_gone(self, files: Collection[str], library_id: str) -> bool:
+        """Whether none of *files*, of a title of the library, is on its disk, which answers."""
+        folders = _get_setting(self._conn, "disk_thresholds", default={})
+        config = folders.get(library_id) if isinstance(folders, dict) else None
+        folder = config.get("path") if isinstance(config, dict) else None
+        if not files or not isinstance(folder, str) or not folder.strip():
+            return False
+        library = os.path.normpath(folder.strip())
+        return all(_gone_reads.read_all(files, lambda path: _is_gone(path, library)).values())
 
     def run_scan(self) -> ScanSummary:
         """Execute a full scan and return a summary dict.

@@ -251,7 +251,7 @@ def test_one_button_goes_from_get_it_to_play(run: dict) -> None:
 
     assert said == {
         "searching": ("Looking for a copy", "scaleX(0)", "Looking for a copy"),
-        "queued": ("Up next", "scaleX(0)", "Up next"),
+        "queued": ("Getting it", "scaleX(0)", "Getting it"),
         "notFound": ("Not found yet", "scaleX(0)", "Not found yet"),
         "downloading": ("5 min left", "scaleX(0.34)", "Downloading"),
         "later": ("Downloading", "scaleX(0.8)", "Downloading"),
@@ -284,15 +284,13 @@ def states() -> dict:
     return _run("states", notify_by_email=True)
 
 
-def test_it_does_not_promise_a_stuck_download_carries_on_by_itself(states: dict) -> None:
-    for name in ("held", "noRoom"):
-        assert states[name]["pill"] == "Delayed", name
-        assert "carries on" not in states[name]["line"], name
-    assert "An admin has to sort this one out." in states["held"]["line"]
+def test_a_held_download_goes_on_and_one_with_no_room_says_so(states: dict) -> None:
+    assert (states["held"]["pill"], states["noRoom"]["pill"]) == ("Getting it", "Waiting for space")
+    assert "It carries on by itself." in states["held"]["line"]
     assert "no room for it yet" in states["noRoom"]["line"]
 
 
-@pytest.mark.parametrize(("name", "pill"), [("waits", "On hold"), ("waitsHeld", "Delayed")])
+@pytest.mark.parametrize(("name", "pill"), [("waits", "On hold"), ("waitsHeld", "On hold")])
 def test_a_folder_that_waits_is_said_as_the_other_places_say_it(
     states: dict, name: str, pill: str
 ) -> None:

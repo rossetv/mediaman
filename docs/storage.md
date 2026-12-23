@@ -27,14 +27,11 @@ Nothing is deleted on a calendar. Titles go only when a download needs the room.
 
 The panel opens from the meter at the top of the home page.
 
-## Make room by hand
-
-A download waiting for space has **Make room** on its row in Downloads, for admins, even with automatic eviction off. It lists exactly what would go. Press Delete, and only those can go.
-
 ## Good to know
 
 - Only admins can keep a title, for 7, 30 or 90 days or for good, or delete one.
 - A file that changed since Plex last read it stays until Plex has scanned it again.
+- With automatic eviction off, a download that does not fit waits until you delete something.
 - An automatic upgrade never evicts anything. It waits for spare room.
 - If a disk gives no space back after an eviction (a snapshot can hold it), nothing more goes from it until it does.
 - On ZFS and btrfs, keep about a tenth of the pool free.

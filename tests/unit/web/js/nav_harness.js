@@ -24,7 +24,7 @@ const { importing, label, left } = realDownloading;
 // here an even mean of the listed, a viewer's own alone, with the time of the last to finish.
 function withOverall(state, admin) {
   // Every answer of the server's has a chip; only a page's own first drawing is without one.
-  if (state && state.chip === undefined) state = { ...state, chip: { next: null, needs: 0 } };
+  if (state && state.chip === undefined) state = { ...state, chip: {} };
   if (!state || !state.summary || 'downloading' in state.summary) return state;
   const down = (state.items || []).filter((i) => (admin || i.mine === true) && i.state === 'downloading' && !importing(i.state, i.percent));
   const times = down.map((i) => i.minutes_left);
@@ -73,7 +73,7 @@ function page(isPhone, downloading, reduced, pane, stored, who = 'robin', storag
     if (subscribe) win.MM.downloading.subscribe = (fn) => subscribe.call(downloading, (state) => fn(withOverall(state, extra.admin)));
   }
   // The panel's stand-in: how it was opened and shut, and whether it is open.
-  const panel = { on: false, opened: [], closed: [], prefetched: 0 };
+  const panel = { on: false, opened: [], closed: [] };
   if (pane) win.MM = { ...win.MM, you: pane };
   win.visualViewport = { height: 800, scale: 1, addEventListener(t, fn) { win.listeners['seen ' + t] = fn; } };
   const images = [];
@@ -92,7 +92,6 @@ function page(isPhone, downloading, reduced, pane, stored, who = 'robin', storag
     open: (from, admin, link) => { panel.on = true; panel.opened.push([from.id, admin, link ? link.id : null]); },
     close: (back) => { if (panel.on) panel.closed.push(back); panel.on = false; },
     isOpen: () => panel.on,
-    prefetch: () => { panel.prefetched += 1; },
   };
   load('downloads/chip.js');
 
@@ -118,7 +117,6 @@ function page(isPhone, downloading, reduced, pane, stored, who = 'robin', storag
 }
 
 // What is ready, as the strip lists it: *n* titles, each with a key of its own.
-const readyItems = (n) => Array.from({ length: n }, (_, i) => ({ key: 'radarr::r' + i, state: 'ready', playable: true, mine: true }));
 
 // A page with the island's swell: the chip at 0-20 px, the profile button at 40-60, in an island
 // 60 wide and 20 tall. state() runs the frames the swell asks for, as many as come, and says how many ran.
@@ -394,122 +392,11 @@ const scenarios = {
     const arrow = p.key('ArrowDown');
     return { went, open: p.open(), arrowed: arrow.prevented, popup: p.$('button').getAttribute('aria-haspopup'), controls: p.$('button').getAttribute('aria-controls') };
   },
-  // Only this person's own that are ready and not seen yet are counted: seen in Downloading, or with
-  // its title opened.
-  unseen() {
-    let tell;
-    const stored = { 'mm:ready-seen:robin': JSON.stringify(['radarr::1', 'radarr::gone']) };
-    const p = page(false, { subscribe(fn) { tell = fn; } }, false, null, stored);
-    const ready = (n) => ({ key: 'radarr::' + n, state: 'ready', playable: true, mine: true, ref: 'tmdb-movie-' + n, tmdb_ref: 'tmdb-movie-' + n, href: '/#title=tmdb-movie-' + n });
-    const items = [ready(1), ready(2), ready(3), { key: 'radarr::4', state: 'ready', playable: false, mine: true },
-      { key: 'radarr::5', state: 'downloading', mine: true }, { ...ready(6), mine: false }];
-    const state = { summary: { total: 6, active: 1, waiting: 1, ready: 4, percent: 50 }, items };
-    const look = () => ({
-      name: p.$('button').getAttribute('aria-label'),
-      menu: p.$('profile-ready').hasAttribute('hidden') ? null : p.$('profile-ready').textContent,
-    });
-    tell(state);
-    const out = { first: look(), pruned: JSON.parse(p.store['mm:ready-seen:robin']) };
-    p.win.location.hash = '#title=tmdb-movie-2';
-    p.win.listeners.hashchange();
-    out.opened = look();
-    p.fire('mm:ready-shown', p.doc, { detail: { keys: ['radarr::3'] } });
-    out.shown = look();
-    out.kept = JSON.parse(p.store['mm:ready-seen:robin']).sort();
-    // Somebody else signed in on this browser has seen none of it.
-    let theirs;
-    const r = page(false, { subscribe(fn) { theirs = fn; } }, false, null, p.store, 'sam');
-    theirs(state);
-    out.otherPerson = r.$('profile-ready').textContent;
-    return out;
-  },
-  // A browser that refuses its storage still counts, and still forgets what was seen in this tab.
-  noStorage() {
-    let tell;
-    const refuse = () => { throw new Error('SecurityError'); };
-    const p = page(false, { subscribe(fn) { tell = fn; } }, false, null, {}, 'robin', { getItem: refuse, setItem: refuse });
-    tell({ summary: { total: 2, active: 0, waiting: 0, ready: 2, percent: 100 }, items: readyItems(2) });
-    const out = { first: p.$('profile-ready').textContent };
-    p.fire('mm:ready-shown', p.doc, { detail: { keys: ['radarr::r0'] } });
-    out.seen = p.$('profile-ready').textContent;
-    return out;
-  },
-  // The menu's line of what is ready is passed over by the arrows while it is hidden.
-  readyKeys() {
-    let tell;
-    const p = page(false, { subscribe(fn) { tell = fn; } });
-    p.click('button');
-    const out = { hidden: p.focused() };
-    p.click('button');
-    tell({ summary: { total: 1, active: 0, waiting: 0, ready: 1, percent: 100 }, items: readyItems(1) });
-    p.click('button');
-    out.shown = p.focused();
-    out.href = p.$('profile-ready').getAttribute('href');
-    return out;
-  },
-  // The chip, as each answer leaves it.
-  chip() {
-    let tell;
-    const p = page(false, { subscribe(fn) { tell = fn; } });
-    const at = (chip, extra = {}) => {
-      tell({ summary: { total: 0, active: 0, waiting: 0, ready: 0, percent: 0 }, items: [], outage: '', chip, ...extra });
-      const node = p.$('chip');
-      return {
-        label: node.getAttribute('aria-label'),
-        going: node.classList.contains('is-going'),
-        fill: p.$('chip-ring').style['--dl-p'],
-        mark: node.getAttribute('data-mark'),
-        say: node.classList.contains('has-say') ? p.$('chip-word').textContent : '',
-      };
-    };
-    const next = (more) => ({ state: 'downloading', percent: 63, minutes: 12, ...more });
-    const ready = [{ key: 'a', state: 'ready', playable: true, mine: true }];
-    return {
-      others: at({ next: next({ minutes: 20, soon: 2 }), needs: 0 }),
-      several: at({ next: next({ minutes: 2, left: 260 }), needs: 0 }), stopped: at({ next: next({ minutes: 2, left: null }), needs: 1 }),
-      none: at(null),
-      next: at({ next: next(), needs: 0 }),
-      long: at({ next: next({ minutes: 75 }), needs: 1 }),
-      there: at({ next: next({ state: 'almost_ready', percent: null, minutes: null }), needs: 0 }),
-      noTime: at({ next: next({ percent: 0, minutes: null }), needs: 0 }),
-      needs: at({ next: null, needs: 2 }),
-      waiting: at({ next: next({ state: 'searching', percent: null, minutes: null }), needs: 0 }),
-      ready: at({ next: next(), needs: 0 }, { items: ready }),
-      off: at({ next: next(), needs: 0 }, { outage: 'client' }),
-      lost: at({ next: next(), needs: 0 }, { lost: true }),
-    };
-  },
-  // The badge's colour is that of the list's triangle, for an admin and for a viewer.
-  badge() {
-    const run = (admin, chip) => {
-      let tell;
-      const p = page(false, { subscribe(fn) { tell = fn; } }, false, null, {}, 'alex', undefined, false, { admin });
-      // With no chip, it is the page's own first drawing: what stops things is not told in it.
-      tell({ summary: { total: 0, active: 0, waiting: 0, ready: 0, percent: 0 }, items: [], outage: chip ? '' : 'Something is out.',
-        chip: chip && { next: null, needs: 0, ...chip } });
-      return p.$('chip').getAttribute('data-mark');
-    };
-    return {
-      noIndexer: run(true, { stops: ['indexers_off'] }),
-      notSetUp: run(true, { stops: ['no_nzbget', 'no_indexer'], outage: 'client' }),
-      clientOut: run(true, { stops: ['nzbget_down'], outage: 'client' }),
-      viewerFind: run(false, { stops: ['find'] }),
-      viewerOut: run(false, { outage: 'unavailable' }),
-      starting: run(true, { outage: 'starting' }),
-      fine: run(true, {}),
-      untold: run(true, null),
-    };
-  },
-  // A press on the chip opens the panel and another shuts it; coming to it reads ahead.
+  // A press on the chip opens the panel and another shuts it.
   press() {
-    let tell;
-    const p = page(false, { subscribe(fn) { tell = fn; } });
-    tell({ summary: { total: 1, active: 0, waiting: 0, ready: 1, percent: 100 }, items: readyItems(1) });
-    dispatch(p.doc, p.$('chip'), 'pointerenter');
-    dispatch(p.doc, p.$('chip'), 'focus');
-    const before = p.$('profile-ready').textContent;
+    const p = page(false, { subscribe() {} });
     p.click('chip');
-    const out = { prefetched: p.panel.prefetched, opened: p.panel.opened.slice(), before, after: p.$('profile-ready').hasAttribute('hidden') };
+    const out = { opened: p.panel.opened.slice() };
     p.click('chip');
     out.closed = p.panel.closed;
     const admin = page(false, null, false, false, {}, 'alex', undefined, false, { admin: true });
@@ -567,8 +454,7 @@ const scenarios = {
     const q = page(false, { subscribe() {} }, false, null, {}, 'robin', undefined, false, { pathname: '/downloads-old' });
     return { open: p.panel.on, address: p.replaced, other: q.panel.on };
   },
-  // One of this person's own seen on its way and now ready: the chip's tick, and a toast offering
-  // to play it.
+  // One of this person's own seen on its way and now ready: a toast offers to play it.
   readyMoment() {
     let tell;
     const p = page(false, { subscribe(fn) { tell = fn; } });
@@ -588,11 +474,10 @@ const scenarios = {
     // The titles of one's own as the panel has them, with what plays each.
     const own = [{ key: 'movie-1', play: '/watch/play/9?resume=1' }];
     const at = (...items) => tell({ summary: { total: items.length, active: 0, waiting: 0, ready: 0, percent: 0 }, items, own });
-    const mark = () => p.$('chip').getAttribute('data-mark');
     const out = {};
-    // ready already on the first answer: the tick, and nothing to announce
+    // ready already on the first answer: nothing to announce
     at(film('ready'));
-    out.firstReady = { mark: mark(), toasts: toasts.length };
+    out.firstReady = toasts.length;
     // somebody else's that finishes says nothing
     at({ ...film('downloading'), key: 'x', mine: false });
     at({ ...film('ready'), key: 'x', mine: false });
@@ -602,7 +487,7 @@ const scenarios = {
     const asked = { key: 'b', poster_url: '/api/watch/img/tmdb/w342/p.jpg', asked_at: '2026-11-18T09:30:00+00:00' };
     at(film('downloading', asked));
     at(film('ready', asked));
-    out.moment = { mark: mark(), say: p.$('chip-word').textContent, label: p.$('chip').getAttribute('aria-label'), toast: toasts.map((t) => [t.msg, t.opts.action.label]) };
+    out.moment = toasts.map((t) => [t.msg, t.opts.action.label]);
     toasts[0].opts.action.onClick();
     out.toastPlayed = went.slice();
     const told = toasts[0].node;
@@ -648,7 +533,7 @@ const scenarios = {
     p.fire('DOMContentLoaded', null);
     return { early, open: p.panel.on, address: p.replaced };
   },
-  // An admin's chip speaks of everybody's downloads, but says Ready only of the admin's own.
+  // An admin is told when one of their own is ready, and not of everybody's.
   adminReady() {
     let tell;
     const p = page(false, { subscribe(fn) { tell = fn; } }, false, null, {}, 'alex', undefined, false, { admin: true });
@@ -656,13 +541,12 @@ const scenarios = {
     p.win.UIFeedback = { toast: (msg) => { toasts.push(msg); return null; } };
     const film = (key, state, mine) => ({ key, state, mine, title: 'T' + key, href: '/#title=tmdb-movie-1', percent: 90, playable: true });
     const at = (...items) => tell({ summary: { total: items.length, active: 0, waiting: 0, ready: 0, percent: 0 }, items });
-    const mark = () => p.$('chip').getAttribute('data-mark');
     at(film('x', 'downloading', false));
     at(film('x', 'ready', false));
-    const theirs = { mark: mark(), toasts: toasts.length };
+    const theirs = toasts.length;
     at(film('x', 'ready', false), film('a', 'downloading', true));
     at(film('x', 'ready', false), film('a', 'ready', true));
-    return { theirs, own: { mark: mark(), toasts: toasts.slice() } };
+    return { theirs, own: toasts };
   },
   // The ready toast says by the day when they asked: in the page's time zone, as the clock reads.
   askedDays() {

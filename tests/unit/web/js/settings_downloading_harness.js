@@ -159,7 +159,12 @@ async function page(first, answer = () => undefined) {
 const scenarios = {
   async words() {
     const p = await page(body([]));
-    return { codes: p.W.codes, runCodes: p.W.runCodes };
+    const said = (code, more) => { const w = p.W.problem(problem(code, more), body([])); return [w.title, w.text, w.todo || '', (w.acts || []).map((a) => a[0])]; };
+    return {
+      codes: p.W.codes, runCodes: p.W.runCodes,
+      cannotFile: ['no_folder', 'not_unpacked', 'not_writable'].map((what) => said('cannot_file', { what, path: what === 'not_writable' ? '/shows' : null })),
+      noSpace: said('nzbget_paused', { what: 'space' }),
+    };
   },
 
   async verdicts() {

@@ -6,10 +6,15 @@
 .ttl__actions:has(> .ttl-go) > .mk-title { position: relative; inset: auto; }
 .ttl__actions > .btn.ttl-round { flex: 0 0 44px; width: 44px; min-width: 44px; height: 44px; padding: 0; border-radius: 50%; }
 .ttl__actions > .btn.ttl-round > .ico { font-size: 16px; }
+.ttl__actions:has(> .ttl-go) > .btn.ttl-cancel { flex: 0 0 auto; min-width: 0; margin: 0; padding-inline: 18px; font-size: calc(16rem / 17); }
 @media (max-width: 699.98px) {
   /* The round buttons stand beside it, and with a trailer under it, beside that. */
   .ttl__actions:has(> .ttl-go) > .btn.ttl-go { flex: 1 1 0; min-width: max-content; }
   .ttl__actions:has(> .ttl__trailer) > .btn.ttl-go { flex: 1 1 100%; }
+  /* The longest of its words and Cancel stand in one row with the Watched mark. */
+  .ttl__actions:has(> .ttl-go) > .btn.ttl-go:has(+ .ttl-cancel:not([hidden])) { padding-inline: 10px; }
+  .ttl__actions:has(> .ttl-go) > .btn.ttl-cancel { padding-inline: 14px; }
+  .ttl__actions:has(> .ttl__trailer) > .btn.ttl-go:has(+ .ttl-cancel:not([hidden])) { flex: 1 1 calc(100% - 130px); }
   .ttl__actions:has(> .ttl-go) > .btn.ttl__trailer { flex: 1 1 0; min-width: max-content; }
 }
 
@@ -20,7 +25,6 @@
 .ttl-go__face .btn-spinner { margin: 0; width: 14px; height: 14px; }
 .ttl-go__face > .ico.is-live { animation: loading-pulse 1.6s ease-in-out infinite; }
 .ttl-go__text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.ttl-go.is-stuck .ico { color: var(--warning); }
 .ttl-go.is-fresh { animation: ttl-go-pop var(--dur-slow) var(--ease-out); }
 @keyframes ttl-go-face { from { opacity: 0; transform: translateY(5px); } }
 @keyframes ttl-go-pop { 40% { transform: scale(1.04); } }
@@ -32,8 +36,6 @@
 /* Its room is kept, so a change of words moves nothing below. */
 .ttl__under.ttl-under { min-height: 42px; gap: 6px; }
 .ttl-under .ttl__status { max-width: 62ch; }
-.ttl-under .ttl-bad { color: var(--t1); }
-.ttl-under .ttl-bad > .ico { color: var(--warning); }
 .ttl-under .ttl__error { align-items: center; }
 .ttl-link { position: relative; padding: 0; font-weight: 500; color: var(--accent-text); white-space: nowrap; border-radius: var(--r-xxs); }
 .ttl-link::after { content: ""; position: absolute; inset: -12px -8px; }

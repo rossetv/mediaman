@@ -1639,7 +1639,7 @@ const scenarios = {
       p.ctx.MMWatch.detail.open(ref, {});
       await settle();
       const b = p.q('[data-ttl-act="play-on"]');
-      return { p, says: b && { label: b.getAttribute('aria-label'), hidden: b.hidden, afterPlay: p.q('[data-ttl-act="primary"]').nextElementSibling === b }, wide: p.q('.ttl__actions').classList.contains('has-play-on') };
+      return { p, says: b && { label: b.getAttribute('aria-label'), hidden: b.hidden, afterPlay: [...p.q('.ttl__actions').children].filter((n) => !n.hidden)[1] === b }, wide: p.q('.ttl__actions').classList.contains('has-play-on') };
     };
     const film = { ...LIB_MOVIE, play: { label: 'Play', href: '/watch/play/120', progress_pct: null, minutes_left: null } };
     const shown = await open(film, { playOn: true });
@@ -2083,7 +2083,7 @@ scenarios.like = async () => {
     '/api/watch/title/rec-4': Object.assign({}, MOVIE_DL, { ref: 'rec-4', tmdb_ref: 'tmdb-movie-78', download: null }) } });
   p.run();
   const b = () => p.q('[data-ttl-act="like"]');
-  const acts = () => p.q('[data-ttl-part="actions"]').children.map((n) => n.getAttribute('data-ttl-act')).slice(0, 2);
+  const acts = () => p.q('[data-ttl-part="actions"]').children.filter((n) => !n.hidden).map((n) => n.getAttribute('data-ttl-act')).slice(0, 2);
   const open = async (ref) => { p.ctx.MMWatch.detail.open(ref, { push: true }); await settle(); };
   await open('movie-120');
   const asked = [];

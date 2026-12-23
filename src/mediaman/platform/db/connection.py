@@ -385,7 +385,8 @@ def _drop_guest_list(conn: sqlite3.Connection) -> None:
 
 
 #: Tables that only held the bookkeeping of the Sonarr and Radarr clients.
-_ARR_TABLES = (
+_GONE_TABLES = (
+    "activity_samples",
     "arr_search_throttle",
     "arr_searching_since",
     "arr_import_retries",
@@ -394,9 +395,9 @@ _ARR_TABLES = (
 )
 
 
-def _drop_arr_tables(conn: sqlite3.Connection) -> None:
+def _drop_gone_tables(conn: sqlite3.Connection) -> None:
     """At every start: an older version that runs again makes them anew."""
-    for table in _ARR_TABLES:
+    for table in _GONE_TABLES:
         conn.execute(f"DROP TABLE IF EXISTS {table}")
 
 
@@ -525,7 +526,7 @@ def init_db(db_path: str) -> sqlite3.Connection:
         _fill_last_active(conn)
         _take_over_plays(conn)
         _drop_guest_list(conn)
-        _drop_arr_tables(conn)
+        _drop_gone_tables(conn)
         _finish_setup_once(conn)
         _note_unnoted_plex_address(conn)
         conn.commit()

@@ -131,7 +131,7 @@ STATES = {
         ["stop"],
     ),
     "almost_ready": (_moved(lambda f, r: f.downloaded(r)), "way", []),
-    "paused": (_moved(lambda f, r: f.pause(r)), "needs", ["resume", "stop"]),
+    "paused": (_moved(lambda f, r: f.pause(r)), "needs", ["stop"]),
     "needs_attention": (
         _moved(lambda f, r: f.hold(r, "The download is password protected")),
         "needs",
@@ -173,22 +173,6 @@ def test_a_held_title_says_how_much_of_it_came(conn, people, fake):
     assert (item["percent"], item["size"]) == (75, {"done": 3000, "total": 4000})
 
 
-def test_a_better_copy_that_needs_a_person_is_counted_by_the_chip(conn, people, fake):
-    fake.finish(_download(fake))
-    better = _release(FILM, "Better")
-    fake.offer(better)
-    fake.hold(fake._start(better, replace_existing=True), "The download is password protected")
-
-    assert titles.glance(conn, KEY, "alex", admin=True)["chip"]["needs"] == 1
-
-
-def test_a_viewer_s_chip_asks_nothing_of_them_for_what_only_an_admin_can_fix(conn, people, fake):
-    STATES["needs_attention"][0](fake)
-    _ask(conn, "mia", FILM)
-
-    assert titles.glance(conn, KEY, "mia", admin=False)["chip"]["needs"] == 0
-
-
 @pytest.mark.parametrize(("seasons", "several"), [((1,), False), ((1, 2), True)])
 def test_the_home_row_is_told_when_its_counts_are_of_one_season_of_several(
     conn, people, fake, seasons, several
@@ -214,9 +198,25 @@ def test_the_home_row_is_told_where_a_title_not_yet_searched_for_stands(conn, pe
     assert (own["state"], own["group"], own["told"]) == ("searching", "way", "")
 
 
-def test_the_chip_follows_what_moves_though_another_episode_of_the_show_is_stuck(
-    conn, people, fake
-):
+def _arriving(conn, user: str = "alex", *, admin: bool = True) -> list[dict]:
+    titles.forget_built()
+    return titles.glance(conn, KEY, user, admin=admin)["arriving"]
+
+
+def test_downloads_lists_only_what_arrives_now(conn, people, fake):
+    """Of each other state a film stands in, nothing is listed, for whoever asks."""
+    for name, (set_up, _, _) in STATES.items():
+        engine = FakeEngine(now=NOW)
+        engine.know_movie(FILM.tmdb_id, "Ember Coast", year=2024)
+        current._published[0] = engine
+        set_up(engine)
+        states = [row["state"] for row in _arriving(conn)]
+        # One held for a reason of its own is tried again: it is on its way like any other.
+        told = "queued" if name == "needs_attention" else name
+        assert states == ([told] if told in ("queued", "downloading", "almost_ready") else [])
+
+
+def test_a_show_in_downloads_takes_its_time_from_the_episodes_that_move(conn, people, fake):
     fake.add_title(SHOW, frozenset({1}))
     releases = [_release(SHOW, f"E{n}", episodes=[EpisodeRef(1, n)]) for n in (1, 2)]
     for release in releases:
@@ -225,13 +225,68 @@ def test_the_chip_follows_what_moves_though_another_episode_of_the_show_is_stuck
     fake.progress(moving, 1000, bytes_per_second=1)
     fake.hold(stuck, "The download is password protected")
 
-    chip = titles.glance(conn, KEY, "alex", admin=True)["chip"]
+    (row,) = _arriving(conn)
 
-    # The stuck one has yet to come too, and the two that are looked for: no time for all.
-    assert (chip["next"], chip["needs"]) == (
-        {"state": "downloading", "percent": 18, "minutes": 16, "soon": 16, "left": None},
-        1,
+    assert (row["state"], row["episodes"]) == ("downloading", [[1, 1], [1, 2]])
+    # The time is of what moves.
+    assert (row["minutes"], row["percent"]) == (16, _one(conn)["percent"])
+
+
+@pytest.mark.parametrize("why", ["The download is password protected", NO_ROOM, "disk"])
+def test_only_what_is_held_for_a_reason_of_its_own_is_listed_with_no_word_of_it(
+    conn, people, fake, why
+):
+    ref = _download(fake)
+    fake.progress(ref, 1000)
+    fake.hold(ref, "the root folder /media/films is not mounted" if why == "disk" else why)
+
+    rows = _arriving(conn)
+
+    if why in (NO_ROOM, "disk"):
+        assert rows == []
+        return
+    (row,) = rows
+    assert (row["state"], row["percent"], row["minutes"], row["cancel"]) == (
+        "queued",
+        0,
+        None,
+        "stop",
     )
+    assert "password" not in json.dumps(rows)
+
+
+def test_a_copy_that_waits_for_the_place_of_a_file_is_not_arriving(conn, people, fake):
+    fake.finish(_download(fake))
+    better = _release(FILM, "Better")
+    fake.offer(better)
+    ref = fake._start(better, replace_existing=True)
+    fake.progress(ref, 1000, bytes_per_second=1)
+    assert [(r["key"], r["copy"]) for r in _arriving(conn)][-1] == ("movie-601:better", "better")
+
+    fake.downloaded(ref)
+
+    assert "movie-601:better" not in [r["key"] for r in _arriving(conn)]
+
+
+def test_what_is_in_its_place_leaves_downloads_once_plex_should_have_listed_it(
+    conn, people, fake, monkeypatch
+):
+    _arrived(conn, fake)
+    assert [r["state"] for r in _arriving(conn, "mia", admin=False)] == ["almost_ready"]
+
+    monkeypatch.setattr(titles, "now_utc", lambda: NOW + timedelta(minutes=30))
+
+    assert _arriving(conn, "mia", admin=False) == []
+
+
+def test_a_viewer_may_cancel_their_request_and_an_admin_the_title(conn, people, fake):
+    STATES["downloading"][0](fake)
+    _ask(conn, "mia", FILM)
+
+    (mias,), (admins,) = _arriving(conn, "mia", admin=False), _arriving(conn)
+
+    assert (mias["cancel"], mias["who"]) == ("forget", [])
+    assert (admins["cancel"], admins["who"]) == ("stop", ["mia"])
 
 
 def test_what_a_person_played_is_looked_up_by_the_titles_listed(conn, people):
@@ -409,7 +464,7 @@ def test_a_better_copy_nobody_asked_for_has_a_row_of_its_own(asked, keys):
 @pytest.mark.parametrize(
     ("waiting", "state", "group", "can"),
     [
-        (False, "needs_attention", "needs", ["room", "look", "stop"]),
+        (False, "needs_attention", "needs", ["look", "stop"]),
         (True, "waiting_for_space", "way", ["stop"]),
     ],
 )
@@ -419,7 +474,7 @@ def test_a_copy_found_that_has_no_room_needs_somebody_unless_room_is_on_its_way(
     q = _queued("searching", 1, attention=NO_ROOM)
     need = {"disk": "Films", "need": 5}
 
-    (row,) = _gathered(q, room={q.ref: (waiting, need)}, makes_room=True)
+    (row,) = _gathered(q, room={q.ref: (waiting, need)})
 
     item = row.item
     assert (item["state"], item["group"], item["can"], item["room"]) == (state, group, can, need)
@@ -447,54 +502,26 @@ def test_a_search_no_title_makes_room_for_says_why_it_waits():
     assert (row.item["told"], row.item["state"]) == ("unsure_no_space", "searching")
 
 
-def test_a_chosen_copy_that_waits_for_room_can_be_stopped_and_has_no_smaller_one():
-    held = _queued(
-        "needs_attention", 1, attention=NO_ROOM, replaces_existing=True, asked=True, unfetched=True
-    )
-    (row,) = _gathered(held, room={held.ref: (False, {"need": 5})}, makes_room=True)
-
-    assert (row.item["copy"], row.item["stuck"]) == ("another", "room")
-    assert row.item["can"] == ["room", "stop"]
-
-
-def test_a_chosen_copy_no_title_goes_for_offers_no_make_room_and_only_waits():
+def test_a_chosen_copy_that_no_title_goes_for_only_waits_for_room():
     held = _queued(
         "needs_attention", 1, attention=NO_ROOM, replaces_existing=True, asked=True,
         unfetched=True, costs_none=True,
     )  # fmt: skip
-    (row,) = _gathered(held, room={held.ref: (False, {"need": 5})}, makes_room=True)
+    (row,) = _gathered(held, room={held.ref: (False, {"need": 5})})
 
     item = row.item
     assert (item["state"], item["can"]) == ("waiting_for_space", ["stop"])
     assert "stuck" not in item
 
 
-@pytest.mark.parametrize("doubted", [True, False])
-@pytest.mark.parametrize("marked", [True, False])
-def test_make_room_is_offered_where_a_title_may_go_for_any_part(doubted, marked):
-    """Of a download nobody asked for, and of what is to replace a file, none may."""
-    held = _queued("needs_attention", 1, attention=NO_ROOM)
-    found = _queued("searching", 2, attention=NO_ROOM)
-    (row,) = _gathered(
-        held,
-        found,
-        makes_room=True,
-        doubted={held.ref} if doubted else (),
-        costs_none={found.ref} if marked else (),
-    )
-
-    assert row.item["stuck"] == "room"
-    assert ("room" in row.item["can"]) is not (doubted and marked)
-
-
 def test_a_better_copy_nobody_asked_for_that_has_no_room_only_waits():
     """No title goes for it, so nothing is wanted of anybody."""
     held = _queued("needs_attention", 1, attention=NO_ROOM, replaces_existing=True)
-    (row,) = _gathered(held, room={held.ref: (False, {"need": 5})}, makes_room=True)
+    (row,) = _gathered(held, room={held.ref: (False, {"need": 5})})
 
     item = row.item
     assert (item["copy"], item["group"], item["state"]) == ("better", "back", "waiting_for_space")
-    assert "stuck" not in item and "room" not in item["can"]
+    assert "stuck" not in item
 
 
 def test_the_list_is_ordered_by_where_each_title_stands():
@@ -686,11 +713,10 @@ def test_a_show_coming_in_tells_each_episode_and_plays_the_first_not_watched(con
 
     assert (item["ready"], item["of"], item["play"]) == (2, 4, "/watch/play/8102?resume=1")
     assert [e["state"] for e in item["episodes"]] == ["ready", "ready", "moving", "waits"]
-    own = titles.glance(conn, KEY, "alex", admin=True)["chip"]
+    (row,) = titles.glance(conn, KEY, "alex", admin=True)["arriving"]
     # Two of four have landed, and three quarters of the third; the last is looked for.
-    assert own["next"] == {
-        "state": "downloading", "percent": 68, "minutes": 1, "soon": 1, "left": None,
-    }  # fmt: skip
+    assert (row["state"], row["percent"], row["minutes"]) == ("downloading", 68, 1)
+    assert row["episodes"] == [[1, 3]]
 
 
 @pytest.mark.parametrize(
@@ -908,14 +934,14 @@ def test_the_time_left_of_a_show_is_until_the_last_of_it_and_the_next_one_has_it
     assert (row.item["minutes"], row.item["left"]) == (10, 210)
 
 
-def test_the_header_gives_the_time_until_all_of_a_show_is_in(conn, people, fake):
+def test_downloads_gives_the_time_until_all_of_a_show_is_in(conn, people, fake):
     first, *_ = _busy(fake)
     fake.progress(first, 600, bytes_per_second=10)
 
-    chip = titles.glance(conn, KEY, "alex", admin=True)["chip"]
+    (row,) = _arriving(conn)
 
     # 600 of the first, and five of 4000: not the one minute of the first.
-    assert chip["next"]["left"] == 34
+    assert row["minutes"] == 34
 
 
 def test_a_show_with_more_to_come_is_not_nearly_there():
@@ -993,8 +1019,8 @@ def _figures(conn, fake: FakeEngine) -> dict[str, int | None]:
     found = {"row": row["percent"], "poster": own["fill"], "title page": now["item"]["percent"]}
     if part := now["seasons"][0]["part"]:
         found["its season"] = part["percent"]
-    if (following := glance["chip"]["next"]) and following["state"] == row["state"]:
-        found["chip"] = following["percent"]
+    if arriving := [a for a in glance["arriving"] if a["key"] == "tv-702"]:
+        found["downloads"] = arriving[0]["percent"]
     return found
 
 
@@ -1063,43 +1089,6 @@ def test_a_show_is_not_all_there_while_a_part_of_it_is_still_looked_for(state):
     # Found, it starts at nothing done, which it counted as before.
     (row,) = _gathered(last, _queued("queued", 2), landed=[landed])
     assert row.item["percent"] == 80
-
-
-def test_the_chip_says_when_the_very_next_one_of_any_title_lands(conn, people, fake):
-    first, *_ = _busy(fake)
-    fake.progress(first, 120, bytes_per_second=1)  # the next of a show that takes hours
-    fake.add_title(FILM)
-    film = _release(FILM, "Film")
-    fake.offer(film)
-    fake.progress(fake.grab(film), 1200, bytes_per_second=1)
-    titles.forget_built()
-
-    following = titles.glance(conn, KEY, "alex", admin=True)["chip"]["next"]
-
-    assert (following["minutes"], following["soon"], "left" in following) == (20, 2, False)
-
-
-def test_a_paused_download_with_nothing_left_to_fetch_is_told_as_downloaded(conn, people, fake):
-    ref = _download(fake)
-    fake.pause(ref)
-    assert "fetched" not in _one(conn)
-
-    fake.progress(ref, 0)
-    fake.pause(ref)
-    titles.forget_built()
-
-    row = _one(conn)
-    assert row["fetched"] is True and "resume" in row["can"]
-
-
-def test_the_chip_tells_when_the_next_one_lands_and_when_all_are_in(conn, people, fake):
-    first, *_ = _busy(fake)
-    fake.progress(first, 600, bytes_per_second=10)
-    titles.forget_built()
-
-    following = titles.glance(conn, KEY, "alex", admin=True)["chip"]["next"]
-
-    assert (following["minutes"], following["left"]) == (1, 34)
 
 
 def test_an_episode_still_looked_for_counts_as_none_of_it_done(conn, people, fake):

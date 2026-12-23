@@ -98,8 +98,7 @@ def _disk_names(conn: sqlite3.Connection, files: tuple[MediaFile, ...]) -> dict[
 def manage_files(
     ref: str, season: int | None = None, admin: str = Depends(get_current_admin)
 ) -> Response:
-    """The title's files, or those of one season, as the engine holds them. ``arrived`` and
-    ``from`` are of a file it downloaded; of any other it only knows when it was taken over."""
+    """The title's files, or those of one season, as the engine holds them."""
     opened = _open(ref)
     if isinstance(opened, Response):
         return opened
@@ -130,9 +129,6 @@ def manage_files(
                     "episodes": [e.number for e in f.episodes],
                     "quality": f.quality,
                     "bytes": f.size_bytes,
-                    "file": posixpath.basename(f.path),
-                    "arrived": f.imported_at.isoformat() if f.grabbed else None,
-                    "from": f.indexer or None,
                     "disk": (disk := disks[posixpath.dirname(f.path)]),
                     # A disk is called by what its libraries hold, so one alone says it already.
                     "library": library if library != disk else None,
@@ -141,54 +137,6 @@ def manage_files(
             ]
         }
     )
-
-
-def _place(name: str, title: Title) -> tuple[int | None, list[int], str]:
-    """The season and episodes a release's name says it holds, and its quality: None for a season
-    it does not say, or for several, and no episodes for a whole season."""
-    # Imported here, so that a start with downloads off loads no engine.
-    from mediaman.domain.engine.release.parsed import parse_release
-    from mediaman.domain.engine.release.quality import UNKNOWN
-
-    kind = title.key.kind
-    parsed = parse_release(name, kind, "anime" if title.anime else "standard")
-    series = parsed.series
-    quality = "" if parsed.quality == UNKNOWN else parsed.quality.name
-    if series is None or series.unparsed or len(series.seasons) != 1:
-        return None, [], quality
-    if not series.episodes and not series.is_full_season:
-        return None, [], quality
-    return series.seasons[0], list(series.episodes), quality
-
-
-@router.get("/api/watch/manage/{ref}/refused")
-def manage_refused(ref: str, admin: str = Depends(get_current_admin)) -> Response:
-    """The copies refused for the title because a download of them failed, newest first, each
-    with what its name says it was for."""
-    opened = _open(ref)
-    if isinstance(opened, Response):
-        return opened
-    _conn, engine, title = opened
-    try:
-        refused = engine.blocklist(title.key)
-    except UnknownTitle:
-        return not_found()
-    items = []
-    for b in refused:
-        season, episodes, quality = _place(b.release_name, title)
-        items.append(
-            {
-                "id": b.id,
-                "season": season,
-                "episodes": episodes,
-                "quality": quality,
-                "why": b.reason or "The download failed",
-                "at": b.blocked_at.isoformat(),
-                "from": b.indexer or None,
-                "release": b.release_name,
-            }
-        )
-    return respond_ok({"items": items})
 
 
 class _Profile(BaseModel):
@@ -271,59 +219,6 @@ def manage_wanted(ref: str, body: _Wanted, admin: str = Depends(get_current_admi
         jobs.stopped_by_a_person(conn, engine, title.key, pressed_at)
     forget_built()
     return _answer(conn, ref, admin)
-
-
-class _Unblock(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    #: None: every blocked release of the title.
-    ids: list[int] | None = None
-
-
-@router.post("/api/watch/manage/{ref}/unblock")
-def manage_unblock(ref: str, body: _Unblock, admin: str = Depends(get_current_admin)) -> Response:
-    """Let a later search take these blocked releases again, or all of the title's."""
-    opened = _write(admin, ref)
-    if isinstance(opened, Response):
-        return opened
-    conn, engine, title = opened
-    try:
-        engine.unblock(title.key, None if body.ids is None else frozenset(body.ids))
-    except UnknownTitle:
-        return not_found()
-    except EngineUnavailable as exc:
-        return respond_err("engine_unavailable", status=503, message=str(exc))
-    return _answer(conn, ref, admin)
-
-
-class _Search(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    #: None: the whole film or show.
-    season: int | None = None
-
-
-@router.post("/api/watch/manage/{ref}/search")
-def manage_search(
-    ref: str, body: _Search | None = None, admin: str = Depends(get_current_admin)
-) -> Response:
-    """Search at once for what the title, or one season of it, is missing; ``searching`` is
-    false when nothing is."""
-    opened = _write(admin, ref)
-    if isinstance(opened, Response):
-        return opened
-    _conn, engine, title = opened
-    try:
-        season = body.season if body else None
-        searching = engine.search_now(title.key, None if season is None else frozenset({season}))
-    except ValueError:
-        return respond_err("invalid", message="This title has no such season.")
-    except UnknownTitle:
-        return not_found()
-    except EngineUnavailable as exc:
-        return respond_err("engine_unavailable", status=503, message=str(exc))
-    forget_built()
-    return respond_ok({"searching": searching})
 
 
 __all__ = ["router"]

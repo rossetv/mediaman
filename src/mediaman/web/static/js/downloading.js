@@ -1,12 +1,16 @@
 /* What is downloading, asked for once per tab for whoever shows it: the
  * Watch page's row and the header's download chip. On MM.downloading:
  *
- *   subscribe(fn)  fn({ summary, items, chip, own, outage, lost }) now, when
- *                  something is known, and on every answer; returns what ends it.
- *                  The first one starts the asking. chip and own are the
- *                  answer's, null and [] where it has none.
+ *   subscribe(fn)  fn({ summary, items, arriving, rate, chip, own, outage, lost, at })
+ *                  now, when something is known, and on every answer; returns
+ *                  what ends it. The first one starts the asking. chip, own and
+ *                  arriving, the rows of Downloads, are the answer's, null and []
+ *                  where it has none; at is when it came.
  *   last()         the same, or null.
  *   now()          ask soon: something was just asked for.
+ *   hide(key)      take a row of arriving out at once, as it is being cancelled.
+ *   settle(key, went)  the cancel is answered: where it *went*, the row stays out
+ *                  of every answer asked for before that, else it is back.
  *
  *   importing(state, percent)   all of it is in and the import is all that is
  *                  left, which every page says as "Importing", with no time left.
@@ -38,6 +42,8 @@
   var failures = 0;
   var eagerUntil = 0;
   var age = 0; // how old the answer was as it came
+  var rows = []; // arriving, as it was answered
+  var hidden = {}; // by key: from when on an answer may have the row again
   var started = false;
   var ended = false;
 
@@ -51,6 +57,7 @@
     var sum = state.summary;
     return sum.active > 0 || Date.now() < eagerUntil ||
       state.items.some(function (item) { return item.state === 'queued'; }) ||
+      state.arriving.length > 0 ||
       // One of the person's own that the titles and their count leave out.
       state.own.some(function (item) { return item.state === 'downloading'; });
   }
@@ -62,11 +69,34 @@
     timer = setTimeout(MM.api.poll(ask), ms);
   }
 
-  function take(data) {
+  /* *asked*: when the answer was asked for. */
+  function take(data, asked) {
     if (!data || !data.summary || !Array.isArray(data.items)) return false;
     age = data.age_ms || 0;
-    state = { summary: data.summary, items: data.items, chip: data.chip || null, own: data.own || [], outage: data.outage || '', soon: data.soon || 0, lost: false };
+    rows = data.arriving || [];
+    Object.keys(hidden).forEach(function (key) { if (asked > hidden[key]) delete hidden[key]; });
+    state = { summary: data.summary, items: data.items, chip: data.chip || null, own: data.own || [], arriving: showing(), rate: data.rate || 0, outage: data.outage || '', soon: data.soon || 0, lost: false, at: Date.now() };
     return true;
+  }
+
+  function showing() { return rows.filter(function (row) { return hidden[row.key] === undefined; }); }
+
+  function hide(key) {
+    hidden[key] = Infinity;
+    redraw();
+  }
+
+  function settle(key, went) {
+    if (went) hidden[key] = Date.now();
+    else delete hidden[key];
+    redraw();
+    now();
+  }
+
+  function redraw() {
+    if (!state) return;
+    state = Object.assign({}, state, { arriving: showing() });
+    tell();
   }
 
   /* An older answer misses what has started since it was made. */
@@ -105,6 +135,7 @@
     if (inFlight || ended) return;
     var request = inFlight = new AbortController();
     var late = false;
+    var asked = Date.now();
     var hung = setTimeout(function () { late = true; request.abort(); }, HUNG_MS);
     function over() {
       clearTimeout(hung);
@@ -115,7 +146,7 @@
     }
     get(request.signal).then(function (data) {
       var soon = over();
-      if (!take(data)) { failed(null); return; }
+      if (!take(data, asked)) { failed(null); return; }
       failures = 0;
       tell();
       wait(soon ? SOON_MS : busy() ? BUSY_MS : idle());
@@ -135,7 +166,7 @@
   function start() {
     started = true;
     // It may be half a minute old, so it is only what is shown first.
-    wait(take(drawn()) ? SOON_MS : 0);
+    wait(take(drawn(), 0) ? SOON_MS : 0);
     document.addEventListener('visibilitychange', function () {
       if (document.hidden) {
         wait(0);
@@ -171,12 +202,14 @@
     subscribe: subscribe,
     last: function () { return state; },
     now: now,
+    hide: hide,
+    settle: settle,
     label: {
       needs_attention: 'Needs attention',
       waiting_for_space: 'Waiting for space',
       searching: 'Looking for a copy',
       stuck: 'Not found yet',
-      queued: 'Up next'
+      queued: 'Getting it'
     },
     importing: function (state, percent) { return state === 'almost_ready' || (state === 'downloading' && percent >= 100); }
   };

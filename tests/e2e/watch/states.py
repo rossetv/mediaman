@@ -2031,7 +2031,7 @@ def apply(conn: sqlite3.Connection, world: World, name: str, secret_key: str) ->
         states_setup.STATES[name](conn, secret_key)
     if name in ("ai_anthropic", *TASTE):
         _ai_anthropic(conn, secret_key)
-    # What the evictor's pass keeps of the disks, for Activity to read.
+    # What the evictor's pass keeps of the disks.
     remember_disks(conn, library_disks(conn))
     conn.commit()
 
