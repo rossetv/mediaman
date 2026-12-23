@@ -494,12 +494,14 @@
           help.querySelector('.dlp-ask').focus({ preventScroll: true });
           return;
         }
-        if (!had || (document.activeElement === had.node && !(had.row && had.row._gone))) return;
+        // Nor does a row that folds keep it on a button that is folded away.
+        var folded = had && had.row && had.node.closest('.dlp-row__fold') && !had.row.classList.contains('is-open');
+        if (!had || (document.activeElement === had.node && !folded && !(had.row && had.row._gone))) return;
         // A row that was moved, or a part of one that was built anew, has dropped the keyboard.
         var row = had.row && had.row.parentNode && !had.row._gone ? had.row : null;
         // Nor is a second Enter an answer to it.
-        var act = row && row._next ? 'fold' : had.act === 'room-no' ? 'room' : had.act;
-        var back = had.node.isConnected && row && row.contains(had.node) ? had.node
+        var act = folded || (row && row._next) ? 'fold' : had.act === 'room-no' ? 'room' : had.act;
+        var back = !folded && had.node.isConnected && row && row.contains(had.node) ? had.node
           : row && (row.querySelector('[data-act="' + act + '"]') || row.querySelector('[data-act="fold"]'));
         (back || home).focus({ preventScroll: true });
       }

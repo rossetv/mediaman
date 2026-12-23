@@ -483,8 +483,12 @@ const scenarios = {
     await p.open();
     await p.act('tv-602', 'fold');
     const acts = p.row('tv-602').querySelectorAll('button[data-act]').map((b) => b.getAttribute('data-act'));
+    const resume = p.row('tv-602').querySelector('[data-act="resume"]');
+    resume.focus();
     await p.act('tv-602', 'resume');
-    return { acts, posted: p.sent.posted.map((x) => x[0]) };
+    const at = p.doc.activeElement;
+    return { acts, posted: p.sent.posted.map((x) => x[0]), open: p.row('tv-602').classList.contains('is-open'),
+      focus: at.getAttribute('data-act'), inRow: p.row('tv-602').contains(at) };
   },
 
   // Seven leftovers of one title in one row.

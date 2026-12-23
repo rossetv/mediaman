@@ -281,6 +281,9 @@ def test_the_chip_tells_the_next_to_land_from_all_of_a_show() -> None:
     out = _run("chip")
     assert out["several"]["say"] == "4 h 20 min"
     assert out["several"]["label"] == "Downloads, next one in 2 min, all of it in 4 h 20 min"
+    # Another title's lands before the one that is first all in.
+    assert out["others"]["say"] == "20 min"
+    assert out["others"]["label"] == "Downloads, next one in 2 min, all of it in 20 min"
     # A part of it stands still: there is no time for all.
     assert out["stopped"]["say"] == "Needs you"
     assert out["stopped"]["label"] == "Downloads, next one in 2 min, 1 needs you"

@@ -97,6 +97,10 @@ def test_a_question_says_beside_it_how_much_else_of_the_show_is_on_its_way() -> 
     assert _run("busy")["asks"][1] == "2 seasons · 45% · 84 on the way"
 
 
+def test_a_question_says_beside_it_which_part_is_paused() -> None:
+    assert _run("busy")["paused"].endswith("isn’t sure: x. Episode 2: Paused in NZBGet.")
+
+
 def test_a_row_with_play_still_says_how_it_stands() -> None:
     busy = _run("busy")
     assert [sub.split(" · ")[-1] for _, sub, _ in busy["nearly"]] == [

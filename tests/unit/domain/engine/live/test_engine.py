@@ -11,6 +11,7 @@ import pytest
 
 from mediaman.domain.downloads import titles
 from mediaman.domain.downloads.queue.from_engine import engine_queue
+from mediaman.domain.downloads.strip import STUCK_AFTER_SEARCHES
 from mediaman.domain.engine import config_store, current, failures, state
 from mediaman.domain.engine.api import (
     ANOTHERS,
@@ -479,6 +480,93 @@ def test_the_queue_searches_what_the_planner_counts_missing(conn):
             refs = tuple(sorted(EpisodeRef(r["season_number"], r["episode_number"]) for r in rows))
         expected.append((w.unit.kind, tmdb.fetchone()[0], refs))
     assert sorted(map(place, items)) == sorted(expected) and len(items) == 4
+
+
+def _show_of_three(conn) -> tuple[int, list[int]]:
+    show = store.add_series(conn, tmdb_id=77, title="Harbour Lights", now=_at(100))
+    return show, [store.add_episode(conn, show, 1, n, air_date_utc=_at(500)) for n in (1, 2, 3)]
+
+
+def _grabbed(conn, show: int, ref: str, episode: int, hours_ago: float) -> None:
+    grab = state.begin_grab(
+        conn, tracking_id=ref, kind="tv", title_id=show, release_title=ref, origin="backlog",
+        now=_at(hours_ago), episode_ids=[episode], size_bytes=1000,
+    )  # fmt: skip
+    conn.execute("UPDATE engine_grabs SET state = 'queued' WHERE id = ?", (grab,))
+    conn.commit()
+
+
+def _landed(conn, ref: str, episode: int, number: int, hours_ago: float) -> None:
+    store.add_episode_file(conn, episode, f"{ref}.mkv", _at(hours_ago))
+    conn.execute("UPDATE engine_grabs SET state = 'imported' WHERE tracking_id = ?", (ref,))
+    conn.execute(
+        "UPDATE engine_grab_items SET active = 0 WHERE grab_id ="
+        " (SELECT id FROM engine_grabs WHERE tracking_id = ?)",
+        (ref,),
+    )
+    conn.execute(
+        "INSERT INTO engine_events (at, kind, ref, title_kind, tmdb_id, title, episodes)"
+        " VALUES (?, 'imported', ?, 'tv', 77, 'Harbour Lights', ?)",
+        (_at(hours_ago), ref, json.dumps([[1, number]])),
+    )
+    conn.commit()
+
+
+@pytest.fixture
+def percent_at(conn, monkeypatch):
+    """How far Harbour Lights is, as the list of downloads says so many hours ago."""
+    clock = SimpleNamespace(now=NOW)
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    monkeypatch.setattr(current, "_published", [_on(conn, _Client(), clock=lambda: clock.now)])
+    monkeypatch.setattr(titles, "now_utc", lambda: clock.now)
+
+    def percent(hours_ago: float) -> int | None:
+        clock.now = NOW - timedelta(hours=hours_ago)
+        titles.forget_built()
+        (row,) = titles._gathered(conn).rows
+        return row.item["percent"]
+
+    return percent
+
+
+def test_an_episode_found_long_after_the_rest_landed_does_not_start_the_show_over(conn, percent_at):
+    show, (one, two, three) = _show_of_three(conn)
+    unit = Unit("tv", show, 1)
+    _searched(conn, unit, _at(9.1), started=_at(9.1), finished=_at(9))
+    _grabbed(conn, show, "a", one, 9)
+    _grabbed(conn, show, "b", two, 9)
+    seen = [percent_at(8.9)]
+    _landed(conn, "a", one, 1, 8.8)
+    seen.append(percent_at(8.7))
+    _landed(conn, "b", two, 2, 8.5)
+    for n in range(STUCK_AFTER_SEARCHES):
+        at = _at(8.4 - n / 2)
+        _searched(conn, unit, at, started=at, finished=at)
+        if n in (0, STUCK_AFTER_SEARCHES - 1):  # looked for, and then not found for long
+            seen.append(percent_at(8.3 - n / 2))
+    # Eight hours after the last landing.
+    _grabbed(conn, show, "c", three, 0.5)
+    seen.append(percent_at(0.4))
+    _landed(conn, "c", three, 3, 0.2)
+    seen.append(percent_at(0.1))
+
+    assert seen == [0, 33, 66, 66, 66, 100]
+
+
+def test_the_episode_of_this_week_starts_a_go_of_its_own(conn, percent_at):
+    show, (one, _two, _three) = _show_of_three(conn)
+    conn.execute("DELETE FROM engine_episodes WHERE series_id = ? AND id != ?", (show, one))
+    conn.commit()
+    unit = Unit("tv", show, 1)
+    _searched(conn, unit, _at(70), started=_at(70), finished=_at(70))
+    _grabbed(conn, show, "a", one, 70)
+    _landed(conn, "a", one, 1, 69)
+    new = store.add_episode(conn, show, 1, 4, air_date_utc=_at(3))
+    _searched(conn, unit, _at(2), started=_at(2), finished=_at(2))
+    _grabbed(conn, show, "d", new, 2)
+
+    # Nothing of it has come, and what landed three days ago is no part of it.
+    assert percent_at(1) is None
 
 
 def test_the_queue_tells_no_search_for_what_the_source_lists_no_longer(conn):
