@@ -149,6 +149,7 @@ html.tv-ptr .tva-bar.is-root .tva-back { opacity: 0; visibility: hidden; }
 .tva-tabs, .tva-me, .tva-bar:before { -webkit-transition: opacity .15s linear; transition: opacity .15s linear; }
 .tva-bar.is-bare { pointer-events: none; }
 .tva-bar.is-bare .tva-back { pointer-events: auto; }
+.tva-bar.is-bare .tva-back.is-f { background: #fff; color: #000; }
 .tva-bar.is-bare .tva-tabs, .tva-bar.is-bare .tva-me, .tva-bar.is-bare:before { opacity: 0; pointer-events: none; }
 
 .tvx-tip { position: absolute; left: 50%; bottom: 54px; padding: 8px 8px 8px 32px; border-radius: 980px; white-space: nowrap;
