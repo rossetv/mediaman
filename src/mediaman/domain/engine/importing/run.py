@@ -121,7 +121,7 @@ from mediaman.domain.engine.importing.transfer import (
     sync_placed,
     transfer,
 )
-from mediaman.domain.engine.library import namesakes, presence, store
+from mediaman.domain.engine.library import moves, namesakes, presence, store
 from mediaman.domain.engine.release.parsed import ParsedRelease, parse_release
 from mediaman.domain.engine.release.quality import UNKNOWN, Kind, Revision, rank
 from mediaman.domain.eviction.removed import note_removal
@@ -893,7 +893,8 @@ class Importer:
             )
             .fetchall()
         )
-        for folder in sorted({posixpath.dirname(r[0]) for r in targets}):
+        folders = {posixpath.dirname(r[0]) for r in targets}
+        for folder in sorted({*folders, *moves.moved_to(self._connect(), bound[-1])}):
             try:
                 cleanup.sweep_temp(folder, now, older_than, self.note_removal)
             except FileNotFoundError:
@@ -1261,19 +1262,16 @@ class Importer:
         whose a file is that replaces none."""
         if _a_person_says(state.get_grab(conn, grab.grab_id)):
             return {}
-        settled = namesakes.settled(conn, grab.title_id) if grab.kind == "tv" else frozenset()
-        named = _by_id_alone(grab) and namesakes.posted_as(_parsed(grab).title) not in settled
-        among = tuple(other for other in grab.namesakes if other.label not in settled)
-        if not (named or among):
+        named = _by_id_alone(grab)
+        if not (named or grab.namesakes):
             return {}
-        grab = dataclasses.replace(grab, namesakes=among)
         source, target = Path(step["source_path"]), Path(step["target_path"])
         look = Videos([VideoFile(source, source.name, 0)], grab, lambda _path: self._read(target))
         [file] = look.files
         marked = {"other_show_state": namesakes.TAKEN}
         if named and not _runs_like(grab, look.length(file), _listed(grab, ids)):
             return {**marked, "other_show": None}
-        if among and look.unproved(file):
+        if grab.namesakes and look.unproved(file):
             return {**marked, "other_show": _likeliest(grab).label}
         return {}
 

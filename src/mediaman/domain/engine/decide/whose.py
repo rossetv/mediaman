@@ -142,6 +142,10 @@ class Show:
     def _all_keys(self) -> frozenset[str]:
         return self._keys(self.episodes)
 
+    @cached_property
+    def _keys_of_each(self) -> dict[Place, frozenset[str]]:
+        return {place: self._keys([place]) for place in self.episodes}
+
     def _years(self, seasons: Collection[int]) -> set[int]:
         dates = (told.aired for (season, _), told in self.episodes.items() if season in seasons)
         return {int(d[:4]) for d in dates if d and _YEAR.match(d)}
@@ -244,6 +248,15 @@ def places_in(
         if parsed.air_date and other.episodes:
             return other.night(parsed.air_date)
     return places
+
+
+def places_titled(parsed: ParsedSeries, show: Show) -> frozenset[Place]:
+    """The episodes of *show* that have the title the name gives; none for a title many shows give
+    one."""
+    each = show._keys_of_each
+    found, _, _ = _by_title(_words(parsed.after), list(each.values()))
+    places = list(each)
+    return frozenset(places[i] for i in found)
 
 
 #: Who a year or a title in a name may be of: this show, the namesake at that place less one, or

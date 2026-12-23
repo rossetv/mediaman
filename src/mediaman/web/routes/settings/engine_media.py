@@ -29,6 +29,7 @@ from mediaman.shared.settings_reader import ConfigDecryptError
 from mediaman.shared.time import now_iso
 from mediaman.web.cookies import read_session_token
 from mediaman.web.responses import respond_err, respond_ok
+from mediaman.web.routes.settings import engine_mixed
 from mediaman.web.routes.settings.engine_common import reauth_refusal, require_engine, throttled
 
 if TYPE_CHECKING:
@@ -295,7 +296,7 @@ def remove_mapping(
 @router.get("/numbering-review")
 def list_numbering_review() -> JSONResponse:
     """The episodes whose number is in doubt, and the files that are another title's, or may be."""
-    from mediaman.domain.engine.library import namesakes, store
+    from mediaman.domain.engine.library import store
 
     conn = get_db()
     # The episode that holds each number in doubt besides the one asked about.
@@ -329,10 +330,22 @@ def list_numbering_review() -> JSONResponse:
                 "taken_by": holders.get(row["id"]),
             }
         )
-    return respond_ok({"episodes": items, "others": _others(conn, namesakes.lines(conn))})
+    return respond_ok({"episodes": items, **_files_of_others(conn)})
+
+
+def _files_of_others(conn: sqlite3.Connection) -> dict[str, object]:
+    """The files that are another title's, or may be, as the page draws them."""
+    from mediaman.domain.engine.library import namesakes
+
+    return {
+        "others": _others(conn, namesakes.lines(conn)),
+        "shows": engine_mixed.shows(conn),
+        "moves": engine_mixed.moves_shown(conn),
+    }
 
 
 def _others(conn: sqlite3.Connection, lines: Sequence[Line]) -> list[dict[str, object]]:
+    lines = [line for line in lines if line.film or not line.asks]
     shows = sorted({line.title_id for line in lines if not line.film})
     marks = ", ".join("?" for _ in shows)
     query = f"SELECT id, year FROM engine_series WHERE id IN ({marks})"  # nosec B608
@@ -358,57 +371,18 @@ def _line_shown(line: Line, year: int | None) -> dict[str, object]:
         "episode_number": first["episode_number"] if one else None,
         "title": first["title"] if one else None,
         "episodes": count,
-        "which": "" if line.film or one else _which(line.rows),
+        "which": ""
+        if line.film or one
+        else engine_mixed.which((r["season_number"], r["episode_number"]) for r in line.rows),
         "reason": _whose(line, year),
         "asks": line.asks,
     }
 
 
-def _which(rows: Sequence[sqlite3.Row]) -> str:
-    """The episodes of *rows*, as "Season 1: 1–10 and 12"."""
-    seasons: dict[int, list[int]] = {}
-    for row in rows:
-        seasons.setdefault(row["season_number"], []).append(row["episode_number"])
-    said = []
-    for season, numbers in sorted(seasons.items()):
-        runs: list[list[int]] = []
-        for number in sorted(set(numbers)):
-            if runs and number == runs[-1][-1] + 1:
-                runs[-1].append(number)
-            else:
-                runs.append([number])
-        shown = [f"{run[0]}–{run[-1]}" if len(run) > 1 else str(run[0]) for run in runs]
-        *before, last = shown
-        name = "Specials" if season == 0 else f"Season {season}"
-        said.append(f"{name}: {', '.join(before)} and {last}" if before else f"{name}: {last}")
-    return "; ".join(said)
-
-
 def _whose(line: Line, year: int | None) -> str:
     """What is known of the files of *line*, and what is asked or being done about them."""
-    if line.asks:
-        one = len(line.rows) == 1
-        ask = "Replace it, or keep it?" if one else "Replace them all, or keep them?"
-        then = ask
-        if _may_remove(line, year):
-            new = "new copy" if one else "new copies"
-            then += f" Titles may be removed to make room for the {new}."
-    else:
-        then = _put_right(line)
-    if not (line.film or line.against):
-        then += " Keep also settles it for later episodes."
+    then = "Replace it, or keep it?" if line.asks else _put_right(line)
     return f"{_known(line, year)} {then}".strip()
-
-
-def _may_remove(line: Line, year: int | None) -> bool:
-    """Whether a title may go for the right copy once a person asks for it: only for an episode's
-    file not taken in doubt, and where a release's name can say by its year which of the two shows
-    it is."""
-    from mediaman.domain.engine.library import namesakes
-
-    if line.film or any(row["why"] == namesakes.TAKEN for row in line.rows):
-        return False
-    return year is not None and not (line.other or "").endswith(f"({year})")
 
 
 def _known(line: Line, year: int | None) -> str:
@@ -503,20 +477,132 @@ def _settled(file_id: int, body: _Settle, admin: str, *, film: bool) -> JSONResp
     refused = throttled(SETTINGS_WRITE_LIMITER, admin, "Too many settings changes.")
     if refused is not None:
         return refused
+    conn = get_db()
+    if not film and any(x.asks and file_id in x.files for x in namesakes.lines(conn)):
+        return _refusal("not_found")  # a question about a show is answered as a whole
     try:
-        conn = get_db()
         namesakes.settle(conn, file_id, replace=body.replace, film=film, shown=body.shown)
     except LookupError:
-        return respond_err("not_found", status=404, message="This file was dealt with already.")
+        return _refusal("not_found")
     except namesakes.Changed:
-        return respond_err(
-            "changed",
-            status=409,
-            message="The list had changed, so nothing was done. This is it now.",
-        )
+        return _refusal("changed")
     lines = namesakes.lines(conn)
     line = next((x for x in lines if x.film == film and file_id in x.files), None)
     looked_for = line is not None and any(row["wanted"] for row in line.rows)
     said = "" if line is None else _put_right(line)
     # What is replaced now may be in one line with others that were already.
     return respond_ok({"reason": said, "looked_for": looked_for, "others": _others(conn, lines)})
+
+
+_REFUSALS = {
+    "not_found": (404, "This was dealt with already."),
+    "changed": (409, "The list had changed, so nothing was done. This is it now."),
+    "reading": (409, "mediaman is still reading how long these files run. It asks once it knows."),
+    "moving": (409, "Files of one of these two shows are being moved already. Finish that first."),
+    "not_now": (409, "The move had changed, so nothing was done. This is it now."),
+}
+
+
+def _refusal(code: str) -> JSONResponse:
+    status, message = _REFUSALS[code]
+    return respond_err(code, status=status, message=message)
+
+
+class _Whose(BaseModel):
+    """What is to be done with the files of one show that are another's of its name."""
+
+    #: To the other show with those that are surely its; the right copies in their place; or
+    #: they stay.
+    answer: Literal["move", "replace", "keep"]
+    #: For the last two: those that are surely the other show's, or those that cannot be told.
+    of: Literal["all", "theirs", "untold"] = "all"
+    #: The files the person was shown that this is for, as the question's ``shown``.
+    shown: str
+
+
+@router.post("/mixed-shows/{file_id}")
+def answer_mixed_show(
+    file_id: int, body: _Whose, admin: str = Depends(get_current_admin)
+) -> JSONResponse:
+    from mediaman.domain.engine import current
+    from mediaman.domain.engine.api import EngineUnavailable
+    from mediaman.domain.engine.library import mixed, moves, namesakes
+
+    refused = throttled(SETTINGS_WRITE_LIMITER, admin, "Too many settings changes.")
+    if refused is not None:
+        return refused
+    conn = get_db()
+    line = next((x for x in moves.questions(conn) if file_id in x.files), None)
+    if line is None:
+        if body.answer == "move" and moves.is_moving(conn, file_id):
+            return respond_ok(_files_of_others(conn))
+        return _refusal("not_found")
+    if namesakes.being_read(conn, line.title_id):
+        return _refusal("reading")
+    if line.shown != body.shown:
+        return _refusal("changed")
+    try:
+        if body.answer == "move":
+            current.engine()  # it does the moving
+            moves.begin(conn, mixed.look(conn, line), now_iso())
+        else:
+            sure = None if body.of == "all" else body.of == "theirs"
+            replace = body.answer == "replace"
+            namesakes.settle(conn, line.file_id, replace=replace, shown=body.shown, sure=sure)
+    except EngineUnavailable as exc:
+        return respond_err("engine_off", status=503, message=str(exc))
+    except moves.Refused as exc:
+        return _refusal(exc.code)
+    except LookupError:
+        return _refusal("not_found")
+    except namesakes.Changed:
+        return _refusal("changed")
+    return respond_ok(_files_of_others(conn))
+
+
+class _MovePress(BaseModel):
+    press: Literal["stop", "go_on", "move_back", "get_missing", "close"]
+
+
+@router.post("/show-moves/{move_id}")
+def press_show_move(
+    move_id: int, body: _MovePress, admin: str = Depends(get_current_admin)
+) -> JSONResponse:
+    from mediaman.domain.engine import current
+    from mediaman.domain.engine.api import EngineError, EngineUnavailable
+    from mediaman.domain.engine.library import moves
+
+    refused = throttled(SETTINGS_WRITE_LIMITER, admin, "Too many settings changes.")
+    if refused is not None:
+        return refused
+    conn = get_db()
+    try:
+        if body.press == moves.GET_MISSING:
+            _get_missing(conn, move_id)
+        else:
+            if body.press in (moves.GO_ON, moves.MOVE_BACK):
+                current.engine()  # it does the moving
+            moves.press(conn, move_id, body.press, now_iso())
+    except EngineUnavailable as exc:
+        return respond_err("engine_off", status=503, message=str(exc))
+    except (moves.Refused, EngineError) as exc:
+        return _refusal(exc.code if isinstance(exc, moves.Refused) else "not_now")
+    return respond_ok(_files_of_others(conn))
+
+
+def _get_missing(conn: sqlite3.Connection, move_id: int) -> None:
+    """Want, and look for, the episodes of the first show whose files a move took with it."""
+    from mediaman.domain.engine import current
+    from mediaman.domain.engine.api import EpisodeRef, TitleKey
+    from mediaman.domain.engine.library import moves, store
+
+    row = moves.load(conn, move_id)
+    series = None if row is None else store.get_series(conn, row["series_id"])
+    if row is None or series is None or row["state"] == moves.CLOSED:
+        raise moves.Refused("not_found")
+    if row["state"] != moves.DONE or row["back"]:
+        raise moves.Refused("not_now")
+    engine, lacks = current.engine(), moves.read(conn, row).lacks
+    if lacks is not None and lacks.not_wanted:
+        episodes = frozenset(EpisodeRef(season, number) for season, number in lacks.not_wanted)
+        engine.set_episodes_wanted(TitleKey("tv", series["tmdb_id"]), episodes, True)

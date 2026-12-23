@@ -414,6 +414,27 @@ def test_a_title_with_no_library_for_its_kind_is_refused(conn, press):
         _add(conn, FILM, press=press)
 
 
+def test_a_show_added_beside_another_lies_with_it_and_nothing_of_it_is_wanted(conn, libraries):
+    root = store.add_root_folder(conn, "tv", "/media/more-tv", STAMP)
+    first = store.add_series(
+        conn, tmdb_id=10, title="Harbour Lights", now=STAMP, year=2005, root_folder_id=root,
+        path="Harbour Lights", plex_library_id="lib-tv",
+    )  # fmt: skip
+    for _ in range(2):
+        actions.add_beside(
+            conn, "on", 11, first, now=NOW, sources=SimpleNamespace(tmdb=Tmdb()),
+            refresh_title=Refresher(),
+        )  # fmt: skip
+    [added] = conn.execute("SELECT * FROM engine_series WHERE tmdb_id = 11").fetchall()
+    assert (added["root_folder_id"], added["plex_library_id"]) == (root, "lib-tv")
+    assert store.get_title_path(conn, "series", added["id"]) == (
+        "/media/more-tv/Harbour Lights (2020) {tmdb-11}"
+    )
+    assert not any(wanted for wanted, _ in _seasons(conn, SHOW).values())
+    assert added["monitor_new"] == "none"
+    assert planner.wanted_lists(conn, NOW).missing == ()
+
+
 def test_a_title_added_again_is_not_looked_up_or_read_again(conn, film, press):
     refresher = Refresher()
 

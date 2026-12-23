@@ -1204,7 +1204,7 @@ def _doubted(world, *numbers):
         assert done.result is Result.IMPORTED
 
 
-def test_the_files_of_a_show_in_doubt_over_one_other_are_one_question_kept_for_good(world):
+def test_the_files_of_a_show_in_doubt_over_one_other_are_one_question(world):
     world.add_newer()
     world.lengths(45, 45)
     _doubted(world, 1, 2, 3)
@@ -1212,12 +1212,15 @@ def test_the_files_of_a_show_in_doubt_over_one_other_are_one_question_kept_for_g
     assert (line.asks, len(line.rows), line.other) == (True, 3, "Harbour Lights (2024)")
 
     namesakes.settle(world.conn, line.file_id, replace=False, shown=line.shown)
-    # A later one is asked about no more, and all are files like any other.
-    _doubted(world, 4)
+    # All that are kept are files like any other.
     world.look(minutes=45)
     assert namesakes.lines(world.conn) == [] and namesakes.marked(world.conn) == {}
     better = RIGHT.replace("1080p", "2160p")
     assert world.search(better, reason="cutoff") == [better]
+    # A person who kept those said nothing of a later one.
+    _doubted(world, 4)
+    [line] = namesakes.lines(world.conn)
+    assert line.asks and len(line.rows) == 1
 
 
 def _library_file(world, n, release):
@@ -1226,29 +1229,21 @@ def _library_file(world, n, release):
     )
 
 
-def test_a_file_with_something_against_it_is_a_question_of_its_own_a_keep_does_not_settle(world):
+def test_what_is_known_of_each_file_of_a_show_makes_it_one_question_all_the_same(world):
     world.add_newer()
     world.lengths(45, 45)
     _doubted(world, 1, 2)
     plain = _library_file(world, 4, OTHER_TITLE)
     world.look(minutes=45)
-    ordinary, against = sorted(namesakes.lines(world.conn), key=lambda line: -len(line.rows))
-    assert (len(ordinary.rows), ordinary.against) == (2, None)
-    assert (against.files, against.against) == ([plain], namesakes.UNSURE)
+    [line] = namesakes.lines(world.conn)
+    assert len(line.files) == 3 and plain in line.files
 
-    namesakes.settle(world.conn, ordinary.file_id, replace=False, shown=ordinary.shown)
-    assert world.state_of(plain) == namesakes.UNSURE
+    namesakes.settle(world.conn, line.file_id, replace=False, shown=line.shown)
+    assert namesakes.lines(world.conn) == []
     # A later file that the other show's year speaks against is asked about all the same.
     later = _library_file(world, 3, "Harbour.Lights.S01E03.2024.1080p.WEB-GRP")
     world.look(minutes=45)
-    [line] = namesakes.lines(world.conn)
-    assert line.files == sorted([plain, later])
-
-    namesakes.settle(world.conn, line.file_id, replace=False, shown=line.shown)
-    assert [world.state_of(f) for f in line.files] == [namesakes.KEPT] * 2
-    another = _library_file(world, 1, YEAR_AFTER)
-    world.look(minutes=45)
-    assert [x.files for x in namesakes.lines(world.conn)] == [[another]]
+    assert [x.files for x in namesakes.lines(world.conn)] == [[later]]
 
 
 def test_a_later_file_as_long_as_the_other_shows_is_asked_about_after_a_keep(world):
@@ -1307,7 +1302,7 @@ def _answer(world, file, *, replace):
 
 
 @pytest.mark.parametrize("replace", [False, True], ids=["keep", "replace"])
-@pytest.mark.parametrize("replaced", [0, 1, 2], ids=["asking", "replacing", "again"])
+@pytest.mark.parametrize("replaced", [1, 2], ids=["replacing", "again"])
 @pytest.mark.parametrize("known", [namesakes.REPLACE, *namesakes.IN_DOUBT])
 def test_an_answer_goes_by_what_is_known_of_a_file_whatever_is_done_about_it(
     world, known, replaced, replace
@@ -1318,19 +1313,17 @@ def test_an_answer_goes_by_what_is_known_of_a_file_whatever_is_done_about_it(
     unlike = _marked_file(world, 2, namesakes.UNSURE if alike else namesakes.TAKEN)
     for _ in range(replaced):
         for each in (file, unlike):
-            _answer(world, each, replace=True)
+            if _line_of(world, each).asks or replaced > 1:
+                _answer(world, each, replace=True)
     before = world.state_of(unlike)
     line = _line_of(world, file)
     # Never one line with a file of which something else is known.
-    assert line.files == [file]
-    assert line.asks == (not replaced and known != namesakes.REPLACE)
+    assert line.files == [file] and not line.asks
     assert (line.against is None) == alike
 
     _answer(world, file, replace=replace)
 
     assert world.state_of(unlike) == before
-    # Only a file that nothing tells apart says anything of the episodes to come.
-    assert bool(namesakes.settled(world.conn, world.old)) == (alike and not replace)
     if replace:
         assert world.state_of(file) in namesakes.NOT_THERE
         assert _line_of(world, file).against == line.against
