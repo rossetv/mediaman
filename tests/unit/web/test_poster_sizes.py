@@ -4,6 +4,7 @@ keeps what is used, and answers a browser's revalidation with 304."""
 from __future__ import annotations
 
 import asyncio
+import errno
 import hashlib
 import os
 import threading
@@ -65,6 +66,7 @@ class _Plex:
     def __init__(self) -> None:
         self.urls: list[str] = []
         self.body = b"picture"
+        self.type = "image/jpeg"
         self.fails = False
         self.down = False
         self.hangs = threading.Event()
@@ -82,7 +84,7 @@ class _Plex:
             raise SafeHTTPError(404, "not found", url)
         resp = MagicMock()
         resp.content = self.body
-        resp.headers = {"Content-Type": "image/jpeg"}
+        resp.headers = {"Content-Type": self.type}
         return resp
 
     def asked(self, index: int = -1) -> dict[str, str]:
@@ -182,16 +184,6 @@ class TestWidths:
         assert _get(client, "&w=100").content == b"small"
         assert len(plex.urls) == 2
 
-    def test_an_original_kept_under_the_bare_key_is_not_sent(self, client, plex, tmp_path):
-        bare = _cache_file(tmp_path, "12345")
-        bare.parent.mkdir()
-        bare.write_bytes(b"original")
-        plex.body = b"card"
-
-        assert _get(client).content == b"card"
-        assert plex.asked()["width"] == "600"
-        assert not bare.exists()
-
     @pytest.mark.parametrize("trouble", ["down", "fails"])
     def test_an_original_still_shows_when_no_source_has_a_poster(
         self, client, plex, tmp_path, trouble
@@ -232,6 +224,82 @@ class TestWidths:
         _get(client, "&kind=art")
         assert plex.asked()["width"] == "1920"
         assert _cache_file(tmp_path, "12345:art").exists()
+
+
+def _bare(tmp_path, body: bytes = b"original"):
+    """A poster kept under the bare rating key alone, as an older cache left it."""
+    bare = _cache_file(tmp_path, "12345")
+    bare.parent.mkdir()
+    bare.write_bytes(body)
+    return bare
+
+
+class TestBareOriginal:
+    def test_it_is_answered_at_once_while_plex_hangs(self, client, plex, tmp_path):
+        _bare(tmp_path)
+        plex.hangs.clear()
+
+        answers = [_get(client) for _ in range(2)]
+
+        assert [(r.status_code, r.content) for r in answers] == [(200, b"original")] * 2
+        assert answers[0].headers["cache-control"] == "public, max-age=300"
+        plex.hangs.set()
+        _refreshed()
+        assert len(plex.urls) == 1
+
+    def test_the_next_view_gets_the_600_px_copy_and_the_original_is_gone(
+        self, client, plex, tmp_path
+    ):
+        bare = _bare(tmp_path)
+        plex.body = b"card"
+
+        _get(client)
+        _refreshed()
+
+        assert _get(client).content == b"card"
+        assert plex.asked()["width"] == "600"
+        assert not bare.exists()
+
+    def test_it_is_kept_when_the_600_px_copy_cannot_be_written(
+        self, client, plex, tmp_path, monkeypatch
+    ):
+        from mediaman.web.routes.poster import cache as cache_mod
+
+        bare = _bare(tmp_path)
+
+        def full(**_kwargs):
+            raise OSError(errno.ENOSPC, "no space left")
+
+        monkeypatch.setattr(cache_mod.tempfile, "NamedTemporaryFile", full)
+
+        _get(client)
+        _refreshed()
+
+        assert bare.read_bytes() == b"original"
+
+    @pytest.mark.parametrize("size", ["w780", "original"])
+    def test_it_is_kept_when_tmdb_stands_in_for_plex(
+        self, client, plex, fallback_poster, tmp_path, size
+    ):
+        if size == "original":
+            fallback_poster[0] = "https://elsewhere.example/abc.jpg"
+        bare = _bare(tmp_path)
+
+        _get(client)
+        _refreshed()
+
+        assert _get(client).content == b"picture"
+        assert bare.exists()
+
+    def test_an_answer_that_is_no_picture_is_not_kept_in_its_place(self, client, plex, tmp_path):
+        bare = _bare(tmp_path)
+        plex.type = "text/html; charset=utf-8"
+
+        _get(client)
+        _refreshed()
+
+        assert _get(client).content == b"original"
+        assert bare.exists()
 
 
 class TestPlexOutage:
