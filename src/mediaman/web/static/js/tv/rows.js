@@ -73,7 +73,7 @@
   /* What a card on its way says it is doing, with how far it has got; '' of one that is not. */
   function coming(card) {
     if (!card.state) return '';
-    if (!card.download) return card.outage ? 'On hold' : 'On its way';
+    if (!card.download) return card.outage && card.outage !== 'filing' ? 'On hold' : 'On its way';
     var now = doing(card.download, card.outage, card.setup);
     return now.pct === null || now.text.indexOf('%') >= 0 ? now.text : Math.floor(now.pct) + '% · ' + now.text;
   }

@@ -97,6 +97,10 @@ def test_a_title_a_librarys_disk_holds_up_is_on_hold() -> None:
     assert _js("stopped")["said"][0] == "On hold"
 
 
+def test_what_only_the_filing_stopped_is_still_on_its_way() -> None:
+    assert _js("stopped")["said"][1] == "On its way"
+
+
 def test_a_cards_words_on_its_way_sit_on_one_line_within_the_picture() -> None:
     pill = style(".tvc-st", "tv-rows.css")
     picture = style(".tvc-pic", "tv-rows.css")
