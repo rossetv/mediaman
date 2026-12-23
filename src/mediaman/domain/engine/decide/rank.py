@@ -171,7 +171,7 @@ def _doubt(c: Candidate, ctx: TitleContext) -> tuple[int, bool]:
     return -1 if chosen(c, ctx) else _DOUBT.get(c.whose.says, tagged), unsure(c, ctx)
 
 
-def _picture(c: Candidate, ctx: TitleContext) -> int:
+def picture(c: Candidate, ctx: TitleContext) -> int:
     """1 for Dolby Vision with a picture behind it, -1 for it alone, which a screen without it
     shows in wrong colours, 0 for the rest."""
     if not (c.dolby_vision and ctx.merged.dolby_vision_allowed):
@@ -201,7 +201,7 @@ def _key(
         -(quality if quality is not None else -1),
         -c.revision.real,
         -c.revision.version,
-        -_picture(c, ctx),
+        -picture(c, ctx),
         *ctx.merged.language_tie(languages, ctx.original_language),
         by_id,
         not c.season_pack,

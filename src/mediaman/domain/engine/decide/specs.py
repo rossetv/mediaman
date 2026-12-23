@@ -23,7 +23,7 @@ from dataclasses import replace
 
 from mediaman.domain.engine.api import Kind, RejectionKind
 from mediaman.domain.engine.decide.candidate import ids_agree, imdb_number
-from mediaman.domain.engine.decide.rank import name_key
+from mediaman.domain.engine.decide.rank import name_key, picture
 from mediaman.domain.engine.decide.reading import season_aside
 from mediaman.domain.engine.decide.types import (
     Candidate,
@@ -552,6 +552,10 @@ def _upgrade(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
         release_group=candidate.parsed.release_group,
     )
     only_alone = "" if chosen(candidate, ctx) else awkward(candidate, ctx)
+    wrong_colours = ""
+    if picture(candidate, ctx) < 0 and not chosen(candidate, ctx):
+        wrong_colours = "it has Dolby Vision alone, wrong in colour on a screen without it"
+    only_alone = only_alone or wrong_colours
     for slot in _slots(candidate, ctx):
         current = ctx.standings.get(slot)
         if current is None:
