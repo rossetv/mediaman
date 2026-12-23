@@ -66,8 +66,8 @@ class News:
     row: ClaimedNotificationRow
     #: The seasons it is about; none for a film or a whole show.
     seasons: tuple[int, ...] = ()
-    #: Of a title only some of which is there: how much, and what waits.
-    note: str = ""
+    #: Of a show only some of which is there: how many of its episodes, of how many.
+    part: tuple[int, int] | None = None
     #: How many episodes of the season are there; 0 when that is not said.
     episodes: int = 0
 
@@ -80,7 +80,6 @@ class MailTitle:
     kind: str  # "movie" or "tv"
     season_label: str
     note: str  # of a part that is ready: how much of it; "" where that is all of it
-    waits: str  # what is still missing beside it, ""
     facts: str
     score: str
     description: str
@@ -253,7 +252,7 @@ def _same_title(a: ClaimedNotificationRow, b: ClaimedNotificationRow) -> bool:
 
 def by_title(news: Iterable[News]) -> list[News]:
     """*news* with each title once, in the order asked: a person may wait on two seasons of a
-    show, or on one twice. One with a note is joined only by its like, as the note is of its
+    show, or on one twice. One partly there is joined only by its like, as the count is of its
     seasons alone."""
     found: list[News] = []
     for one in news:
@@ -262,8 +261,8 @@ def by_title(news: Iterable[News]) -> list[News]:
                 i
                 for i, other in enumerate(found)
                 if _same_title(one.row, other.row)
-                and one.note == other.note
-                and (not one.note or one.seasons == other.seasons)
+                and one.part == other.part
+                and (one.part is None or one.seasons == other.seasons)
             ),
             None,
         )
@@ -306,8 +305,7 @@ def _mail_title(
     if meta is None:
         meta = SuggestionsMeta(row.tmdb_id or 0, "", "", "", "", "", "", "")
     label = seasons_label(news.seasons)
-    part, waits = _parted(news.note)
-    brief = bool(part) or len(row.title) > LONG_TITLE
+    brief = news.part is not None or len(row.title) > LONG_TITLE
     facts = (
         label or ("" if brief else "Film" if movie else "Show"),
         f"{news.episodes} episode{'' if news.episodes == 1 else 's'}"
@@ -327,8 +325,7 @@ def _mail_title(
         title=row.title,
         kind="movie" if movie else "tv",
         season_label=label,
-        note=part,
-        waits=waits,
+        note=_part_text(news.part),
         facts=" · ".join(filter(None, facts)),
         score=_score(meta),
         description=cut_text(meta.description, _DESCRIPTION_MOST),
@@ -350,14 +347,12 @@ _NEWS: dict[MailKind, str] = {
     "ready": "Ready",
     "looking": "Still looking",
 }
-_IS_READY = re.compile(r"^(\d+ of \d+ episodes) (?:is|are) ready")
 
 
-def _parted(note: str) -> tuple[str, str]:
-    """*note* as the headline, which is only how much is ready, and what waits beside it."""
-    part, _, waits = note.partition("; ")
-    part, waits = (re.sub(r" and waits? for a check$", "", said) for said in (part, waits))
-    return (part, waits) if _IS_READY.match(part) else ("", part)
+def _part_text(part: tuple[int, int] | None) -> str:
+    if part is None:
+        return ""
+    return f"{part[0]} of {part[1]} episodes {'is' if part[0] == 1 else 'are'} ready"
 
 
 def subject_of(mail: MailKind, titles: Sequence[News]) -> str:
@@ -370,8 +365,9 @@ def subject_of(mail: MailKind, titles: Sequence[News]) -> str:
         return f"{_NEWS[mail]}: {name} and {len(titles) - 1} more"
     label = seasons_label(first.seasons)
     what = f"{name}, {label[0].lower()}{label[1:]}" if label else name
-    part = _IS_READY.match(first.note) if mail == "ready" else None
-    return f"{part.group(1)} ready: {what}" if part else f"{_NEWS[mail]}: {what}"
+    if mail == "ready" and first.part is not None:
+        return f"{first.part[0]} of {first.part[1]} episodes ready: {what}"
+    return f"{_NEWS[mail]}: {what}"
 
 
 _COUNTS = ("three", "four", "five", "six", "seven", "eight", "nine", "ten")

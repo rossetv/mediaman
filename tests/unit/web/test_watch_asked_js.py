@@ -93,9 +93,9 @@ def test_a_show_partly_there_shows_its_count_and_reads_out_the_whole_sentence() 
     assert out["lines"] == ["3 of 10 ready", "1 of 3 ready", "1 still missing"]
     assert out["shown"] == ["true", "true", "true"]
     assert out["read"] == [
-        "3 of 10 episodes are ready; 2 episodes are still missing and wait for a check",
+        "3 of 10 episodes are ready; 2 episodes are still missing",
         "1 of 3 episodes is ready",
-        "1 episode is still missing and waits for a check",
+        "1 episode is still missing",
     ]
 
 

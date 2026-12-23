@@ -357,7 +357,7 @@ def test_a_show_with_an_episode_held_for_review_is_ready_with_a_word_of_what_is_
     conn.execute("UPDATE engine_episodes SET numbering_review = 1 WHERE episode_number = 2")
     conn.commit()
     got = reads.states(conn, [SHOW], NOW)[SHOW]
-    said = "1 episode is still missing and waits for a check"
+    said = "1 episode is still missing"
     assert (catalog.ready_note(got, None), catalog.ready_note(got, 1)) == (said, said)
 
 
@@ -366,7 +366,7 @@ def test_a_show_with_an_episode_held_for_review_is_ready_with_a_word_of_what_is_
     [
         ("monitored = 0", "1 of 2 episodes is ready"),
         ("monitored = 1", None),
-        ("numbering_review = 1", "1 episode is still missing and waits for a check"),
+        ("numbering_review = 1", "1 episode is still missing"),
     ],
 )
 def test_specials_count_towards_ready_only_where_they_are_what_was_asked_for(

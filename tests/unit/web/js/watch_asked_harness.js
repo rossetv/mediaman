@@ -172,8 +172,8 @@ const scenarios = {
     return { lines: t.lines(), fills: t.fills(), greys: t.greys(), plays: t.plays() };
   },
   async part_there() {
-    const notes = ['3 of 10 episodes are ready; 2 episodes are still missing and wait for a check',
-      '1 of 3 episodes is ready', '1 episode is still missing and waits for a check'];
+    const notes = ['3 of 10 episodes are ready; 2 episodes are still missing',
+      '1 of 3 episodes is ready', '1 episode is still missing'];
     const t = load({ items: notes.map((n, i) => ready(i + 1, 1, { ready_note: n })) });
     await settle();
     const read = (c) => c.querySelector('.sr-only');

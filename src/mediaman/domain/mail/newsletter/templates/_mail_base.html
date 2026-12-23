@@ -116,7 +116,7 @@
     many are not drawn, and why the mail came. -#}
 {%- macro request_wall(titles,grey=false) -%}
 {%- set items=[] -%}
-{%- for t in titles -%}{%- set _=items.append({"title":t.title,"caption":(t.season_label,t.note,t.waits)|select|join(" · "),"poster_src":(t.grey_url if grey else "") or t.poster_url,"href":t.play_url or t.title_url}) -%}{%- endfor -%}
+{%- for t in titles -%}{%- set _=items.append({"title":t.title,"caption":(t.season_label,t.note)|select|join(" · "),"poster_src":(t.grey_url if grey else "") or t.poster_url,"href":t.play_url or t.title_url}) -%}{%- endfor -%}
 {{ wall(items) }}
 {%- endmacro -%}
 {%- macro and_more(n) -%}{% if n %}{{ line("and " ~ n ~ " more","t3",16) }}{% endif %}{%- endmacro -%}

@@ -150,14 +150,13 @@ def _due(conn: sqlite3.Connection, searched: Sequence[Sought], now: float) -> li
         if mine[0].coming & {s.number for s in asked}:
             continue
         here, out = sum(s.with_file for s in asked), sum(s.aired - s.stopped for s in asked)
-        said = f"{here} of {out} episodes {'is' if here == 1 else 'are'} ready" if here else ""
-        due.append(News(row, seasons=seasons, note=said))
+        due.append(News(row, seasons=seasons, part=(here, out) if here else None))
     return due
 
 
 def close_given_up(conn: sqlite3.Connection, card: Mapping[str, object], seasons: object) -> None:
     """Note on the waiting rows of *card*'s title that the engine gave it up for a while. They
-    stay open, and nothing here reads the note: ``sought`` asks the engine itself."""
+    stay open, and nothing here reads that: ``sought`` asks the engine itself."""
     kind = "movie" if card.get("kind") == "movie" else "tv"
     numbers = json.dumps(seasons) if isinstance(seasons, list) else None
     with conn:
