@@ -82,7 +82,8 @@ const scenarios = {
     const out = { seen: t.seen(), focused: t.focused(), tabs: t.appDoc.querySelectorAll('.tva-tab').map((n) => n.getAttribute('data-f')) };
     const at = async (...keys) => { await t.go(...keys); return t.focused(); };
     out.left = await at(LEFT);
-    out.back = await at(RIGHT);
+    out.edge = await at(RIGHT);
+    out.back = await at(LEFT);
     out.right = await at(RIGHT, RIGHT, RIGHT, RIGHT, RIGHT, RIGHT);
     out.stays = await at(UP);
     out.again = [await at(DOWN), await at(LEFT), await at(RIGHT)];

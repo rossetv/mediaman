@@ -41,9 +41,11 @@ def test_the_list_holds_what_was_asked_for_and_is_one_press_from_either_side_of_
     assert (out["focused"], out["left"], out["back"], out["right"]) == (
         "A",
         "Lanterns",
-        "A",
+        "F",
         "Lanterns",
     )
+    # Right on a title, at the screen's edge, does nothing.
+    assert out["edge"] == "Lanterns"
     # Up from the top stays; the row left is the one come back to.
     assert out["stays"] == "Lanterns" and out["again"] == ["Kites", "F", "Kites"]
     # The tabs do not show on Find, and are not in the way; Back is on the one it was opened from.

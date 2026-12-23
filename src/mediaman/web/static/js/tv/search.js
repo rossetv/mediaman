@@ -483,11 +483,12 @@
     var last = s.ask.getAttribute('hidden') === null ? s.ask : s.phone;
     return dir === 'down' && item === last ? false : null;
   }
-  /* From the list: left to the near end of the line it was left from, right round to the far one. */
+  /* From the list: left to the near end of the line it was left from; right, at the screen's edge,
+     goes nowhere. */
   function fromList(dir) {
-    if (dir !== 'left' && dir !== 'right') return false;
+    if (dir !== 'left') return false;
     var line = (now.key || now.field).parentNode.querySelectorAll('[data-f]');
-    return line[dir === 'left' ? line.length - 1 : 0];
+    return line[line.length - 1];
   }
 
   /* ── asking ── */
