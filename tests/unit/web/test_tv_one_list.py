@@ -34,6 +34,7 @@ from tests.unit.web.test_tv_app_routes import (  # noqa: F401 - fixtures
     plex,
     tv,
 )
+from tests.unit.web.test_tv_device_app import App
 from tests.unit.web.watch.test_watch_catalog_api import _fresh_memo, tmdb  # noqa: F401 - fixtures
 
 MOVING, LOOKING, GIVEN_UP, SOON, BOBS = 501, 502, 503, 504, 505
@@ -221,6 +222,18 @@ def test_the_light_check_asks_nothing_outside_and_keeps_a_title_until_it_is_play
     _played(conn, "106", watched=False)
     conn.commit()
     assert tv.get("app/arrived").json()["ready"] == []
+
+
+def test_a_tv_of_somebody_else_is_given_nothing_of_what_this_person_asked_for(
+    app, asked, bob, conn
+):
+    theirs = App(app)
+    theirs.pair(bob)
+    theirs.choose(conn, "bob")
+    answer = theirs.get("app/asked").json()
+    listed = [card for name in ("ready", "way", "later", "gone") for card in answer[name]]
+    assert _titles(listed) == ["Paper Quarry"]
+    assert theirs.get("app/arrived").json()["ready"] == []
 
 
 def test_home_says_how_many_are_ready(tv, asked):

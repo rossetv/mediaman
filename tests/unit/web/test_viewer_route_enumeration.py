@@ -124,6 +124,8 @@ _VIEWER_MAY_REACH = {
     ("POST", "/api/tv/device/search-ask"),
     ("GET", "/api/tv/device/img/{tv_id}/{kind}/{ref}"),
     ("GET", "/api/tv/device/app/home"),
+    ("GET", "/api/tv/device/app/asked"),
+    ("GET", "/api/tv/device/app/arrived"),
     ("GET", "/api/tv/device/app/row/{kind}"),
     ("GET", "/api/tv/device/app/search"),
     ("POST", "/api/tv/device/app/ask"),
