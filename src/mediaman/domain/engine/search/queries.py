@@ -46,7 +46,7 @@ def searched_episodes(ctx: TitleContext, aired: Collection[int]) -> list[Episode
 
 def _wants_better(ctx: TitleContext, slot: int) -> bool:
     file = ctx.standings.get(slot)
-    if file is None or file.doubtful:
+    if file is None:
         return True
     return not file.left_alone and is_below_cutoff(ctx.merged, file.quality)
 

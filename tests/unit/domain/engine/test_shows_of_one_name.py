@@ -5,30 +5,25 @@ one is in."""
 
 from __future__ import annotations
 
-import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from functools import partial
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
 from mediaman.domain.engine import current, failures, state
-from mediaman.domain.engine.api import EpisodeRef, GrabRefused, Release, TitleKey
+from mediaman.domain.engine.api import EpisodeRef, Release, TitleKey
 from mediaman.domain.engine.clients.base import DownloadJob, JobStatus
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.candidate import build_candidate
-from mediaman.domain.engine.decide.types import Unit, Verdict
+from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.decide.whose import Show, Told
 from mediaman.domain.engine.fake import FakeEngine
-from mediaman.domain.engine.grab.grabber import Grabber
 from mediaman.domain.engine.importing.run import Folder, Importer, Result, is_not_placed
 from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
-from mediaman.domain.engine.library import namesakes, store
-from mediaman.domain.engine.search import wishes
+from mediaman.domain.engine.library import namesakes, store, wanted
 from mediaman.domain.engine.search.context import load_context
 from mediaman.domain.engine.search.rss import RssLoop
 from mediaman.domain.engine.search.runner import SearchRunner
@@ -679,16 +674,24 @@ def test_a_copy_overtaken_by_a_better_file_is_left_for_a_person_and_not_deleted(
 # --- Files the library has already --------------------------------------------
 
 
-def test_a_wrong_file_counts_as_none_and_goes_only_once_the_right_one_is_in(world):
+def test_a_wrong_file_goes_only_once_a_person_says_so_and_the_right_one_is_in(world):
     world.add_newer()
     world.file(world.new, [world.new_eps[0]], None)
     wrong = world.file(world.old, [world.eps[0]], YEAR_AFTER)
     there = world.folder(world.old) / "old.mkv"
-    assert world.eps[0] not in world.missing()
 
     assert world.look() == 1
-    assert world.eps[0] in world.missing()
+    # The other show has its own, and still nothing is looked for, nor replaced by what comes.
+    assert world.state_of(wrong) == namesakes.HAS_OWN
+    assert world.eps[0] not in world.missing()
+    assert world.search(RIGHT) == []
+    assert world.download(RIGHT, "a.mkv", minutes=23, tracking="early")[0].result is Result.STOPPED
     assert there.exists()
+
+    [line] = namesakes.lines(world.conn)
+    assert line.asks
+    namesakes.settle(world.conn, wrong, replace=True, shown=line.shown)
+    assert world.eps[0] in world.missing()
     assert YEAR_AFTER not in world.search(YEAR_AFTER, RIGHT)
 
     # A try that fails leaves it.
@@ -703,23 +706,43 @@ def test_a_wrong_file_counts_as_none_and_goes_only_once_the_right_one_is_in(worl
     assert (world.folder(world.new) / "old.mkv").exists()
 
 
+def test_a_file_put_in_the_place_of_one_a_person_had_replaced_is_not_deleted(world):
+    world.add_newer()
+    wrong = world.file(world.old, [world.eps[0]], YEAR_AFTER)
+    world.look()
+    namesakes.settle(world.conn, wrong, replace=True)
+    there = world.folder(world.old) / "old.mkv"
+    there.write_bytes(b"the right one, put there by hand")
+    world.conn.execute("UPDATE engine_episode_files SET size_bytes = 13")
+    world.conn.commit()
+    assert world.download(RIGHT, "b.mkv", minutes=23)[0].result is Result.IMPORTED
+    assert there.read_bytes() == b"the right one, put there by hand"
+
+
 @pytest.mark.parametrize(
     ("release", "name", "how"),
     [
-        (SILENT, "old.mkv", namesakes.REPLACE),
-        (None, f"{FILED}.mkv", namesakes.REPLACE),
-        (None, f"{YEAR_AFTER}.mkv", namesakes.REPLACE),
+        (SILENT, "old.mkv", namesakes.HAS_OWN),
+        # The title it was filed with is this show's, whatever it is: that leaves a doubt.
+        (None, f"{FILED}.mkv", namesakes.RUNS),
+        (None, f"{YEAR_AFTER}.mkv", namesakes.HAS_OWN),
         # Read in from its files, which are named by the show they were filed under.
         (FILED, f"{FILED}.mkv", namesakes.RUNS),
-        # Its release and its length disagree.
-        (RIGHT, "old.mkv", namesakes.RUNS),
+        # Its release has the year of this show, and its length disagrees.
+        ("Harbour.Lights.2005.S01E01.1080p.WEB-DL.x264-GRP", "old.mkv", namesakes.RUNS),
     ],
 )
 def test_a_file_whose_name_does_not_give_it_away_is_found_by_its_length(world, release, name, how):
     world.add_newer()
     world.file(world.new, [world.new_eps[0]], None)
     file = world.file(world.old, [world.eps[0]], release, name=name)
-    assert world.look() == 1
+    # Another runs as the guide says of this show, so the guide is not what is wrong.
+    world.file(world.old, [world.eps[1]], None, name="right.mkv")
+
+    def read(path):
+        return (23 if path.name == "right.mkv" else 60) * 60.0
+
+    assert namesakes.look_over(world.conn, read=read) == 1
     assert world.state_of(file) == how
 
 
@@ -875,13 +898,57 @@ def test_a_file_a_person_keeps_while_the_right_one_downloads_stays(world):
     assert store.get_episode(world.conn, world.eps[0])["file_id"] == file
 
 
+@pytest.mark.parametrize("stop", ["the download", "the episode", "the season"])
+def test_keeping_a_file_after_its_replacement_was_stopped_wants_the_episode_as_before(world, stop):
+    world.add_newer()
+    world.lengths(24, 24)
+    world.file(world.new, [world.new_eps[0]], None)
+    file = world.file(world.old, [world.eps[0]], YEAR_AFTER)
+    world.look(minutes=24)
+    namesakes.settle(world.conn, file, replace=True)
+    if stop == "the download":
+        grab = state.begin_grab(
+            world.conn, tracking_id="trk", kind="tv", title_id=world.old, release_title=RIGHT,
+            origin="upgrade", now=ISO, episode_ids=[world.eps[0]],
+        )  # fmt: skip
+        wanted.stop_upgrades(world.conn, grab)
+    elif stop == "the episode":
+        wanted.set_episodes_wanted(world.conn, world.old, [(1, 1)], False)
+    else:
+        wanted.unmonitor(world.conn, "series", world.old, [1], ISO)
+    assert not store.get_episode(world.conn, world.eps[0])["monitored"]
+
+    namesakes.settle(world.conn, file, replace=False)
+
+    assert store.get_episode(world.conn, world.eps[0])["monitored"]
+    assert not store.get_episode_file(world.conn, file)["upgrades_stopped"]
+    [season] = store.get_seasons(world.conn, world.old)
+    assert season["monitored"]
+    # Nothing else of a season that was switched off is wanted for that.
+    others = {store.get_episode(world.conn, e)["monitored"] for e in world.eps[1:]}
+    assert others == {0 if stop == "the season" else 1}
+
+
+def test_what_a_stop_was_to_bring_back_goes_with_the_file_that_was_replaced(world):
+    world.add_newer()
+    file = world.file(world.old, [world.eps[0]], YEAR_AFTER)
+    world.look()
+    namesakes.settle(world.conn, file, replace=True)
+    wanted.unmonitor(world.conn, "series", world.old, [1], ISO)
+    kept = "SELECT COUNT(*) FROM engine_meta WHERE key LIKE 'before_stop:%'"
+    assert world.conn.execute(kept).fetchone()[0] == 1
+    assert world.download(RIGHT, "b.mkv", minutes=23)[0].result is Result.IMPORTED
+    assert store.get_episode_file(world.conn, file) is None
+    assert world.conn.execute(kept).fetchone()[0] == 0
+
+
 @pytest.mark.parametrize("theirs", [True, False], ids=["the other show", "this show"])
 def test_a_wrong_file_plex_lists_for_another_title_is_not_deleted_for_the_right_one(world, theirs):
     world.add_newer()
     world.file(world.new, [world.new_eps[0]], None)
     file = world.file(world.old, [world.eps[0]], YEAR_AFTER)
     world.look()
-    assert world.state_of(file) == namesakes.REPLACE
+    namesakes.settle(world.conn, file, replace=True)
     old = world.folder(world.old) / "old.mkv"
     insert_media_item(world.conn, id="s1", media_type="tv_season", file_path=str(old))
     world.conn.execute(
@@ -902,7 +969,7 @@ def test_the_last_copy_the_other_show_has_is_kept(world, gone):
     own = world.file(world.new, [world.new_eps[0]], None)
     file = world.file(world.old, [world.eps[0]], YEAR_AFTER)
     world.look()
-    assert world.state_of(file) == namesakes.REPLACE
+    assert world.state_of(file) == namesakes.HAS_OWN
     if gone == "from disk":
         (world.folder(world.new) / "old.mkv").unlink()
     else:
@@ -920,6 +987,7 @@ def test_what_changes_between_the_import_and_the_delete_is_seen(world, monkeypat
     world.file(world.new, [world.new_eps[0]], None)
     file = world.file(world.old, [world.eps[0]], YEAR_AFTER)
     world.look()
+    namesakes.settle(world.conn, file, replace=True)
     record = store.record_episode_file
 
     def record_then_keep(*args, **kw):
@@ -940,9 +1008,10 @@ def test_the_subtitles_of_another_show_go_with_its_file(world, same_name):
     folder = world.folder(world.old) / "Season 1"
     stem = name if same_name else "old"
     folder.mkdir(parents=True)
-    world.file(world.old, [world.eps[0]], YEAR_AFTER, name=f"Season 1/{stem}.mkv")
+    file = world.file(world.old, [world.eps[0]], YEAR_AFTER, name=f"Season 1/{stem}.mkv")
     (folder / f"{stem}.en.srt").write_text("what the newer show says")
     world.look()
+    namesakes.settle(world.conn, file, replace=True)
     assert world.download(RIGHT, "b.mkv", minutes=23)[0].result is Result.IMPORTED
     assert [p.name for p in folder.iterdir()] == [f"{name}.mkv"]
 
@@ -1083,7 +1152,7 @@ def test_an_admin_is_told_of_the_files_in_doubt_a_show_at_a_time(world):
         world.file(world.old, [world.eps[n]], name, name=f"{n}.mkv")
     world.look()
     told = namesakes.problems(world.conn)
-    assert len(told) == 1 and "3 files of Harbour Lights" in told[0]
+    assert len(told) == 1 and told[0].startswith("Files of Harbour Lights (2005) may")
 
 
 def test_two_shows_of_one_title_get_a_folder_each_and_no_folder_is_renamed(world):
@@ -1110,8 +1179,9 @@ def test_two_shows_of_one_title_get_a_folder_each_and_no_folder_is_renamed(world
 def test_a_worse_copy_is_an_upgrade_over_a_file_of_another_show(world):
     world.add_newer()
     world.file(world.new, [world.new_eps[3]], None)
-    world.file(world.old, [world.eps[3]], OTHER_TITLE)
+    file = world.file(world.old, [world.eps[3]], OTHER_TITLE)
     world.look()
+    namesakes.settle(world.conn, file, replace=True)
     ctx = load_context(world.conn, Unit("tv", world.old, 1), NOW)
     assert world.eps[3] not in ctx.standings
     assert world.search(RIGHT_4) == [RIGHT_4]
@@ -1156,7 +1226,7 @@ def test_a_file_that_comes_in_later_is_found_at_the_next_look(world):
     assert world.look() == 1
 
 
-def test_an_episode_fetched_in_doubt_is_marked_and_a_sure_copy_replaces_it_by_itself(world):
+def test_an_episode_fetched_in_doubt_is_marked_and_left_until_a_person_says(world):
     world.add_newer()
     # Both shows run alike, but for the first episode of the newer one.
     world.lengths(45, 45)
@@ -1165,38 +1235,18 @@ def test_an_episode_fetched_in_doubt_is_marked_and_a_sure_copy_replaces_it_by_it
     assert world.state_of(file) == namesakes.TAKEN
     [row] = namesakes.files_of_others(world.conn)
     assert row["other_show"] == "Harbour Lights (2024)"
-    # No look takes the mark off, and what tells as little replaces nothing.
+    # No look takes the mark off, and not even a sure copy replaces it unasked.
     world.look(minutes=45)
     assert world.state_of(file) == namesakes.TAKEN
-    assert world.search(SILENT, reason="cutoff") == []
-
-    assert world.search(RIGHT.replace("1080p", "720p"), reason="cutoff") == []
     sure = RIGHT.replace("WEB-DL", "BluRay")
-    assert world.search(sure, reason="cutoff") == [sure]
-    done, _ = world.download(sure, "b.mkv", minutes=45, there=45, origin="upgrade", tracking="2")
+    assert world.search(sure, reason="cutoff") == []
+
+    namesakes.settle(world.conn, file, replace=True)
+    assert world.search(sure) == [sure]
+    done, _ = world.download(sure, "b.mkv", minutes=45, there=45, tracking="2")
     assert done.result is Result.IMPORTED
     assert store.get_episode_file(world.conn, file) is None
     assert namesakes.marked(world.conn) == {}
-
-
-@pytest.mark.parametrize(
-    ("languages", "replaced"),
-    [('["multi"]', False), ('["multi", "es"]', False), ('["de"]', True), ('["en"]', False)],
-)
-def test_a_doubtful_file_that_may_hold_the_wanted_language_goes_for_none_known_to_lack_it(
-    world, languages, replaced
-):
-    world.conn.execute("UPDATE engine_quality_profiles SET preferred_language = 'en'")
-    world.conn.execute("UPDATE engine_series SET original_language = 'ja'")
-    file = _library_file(world, 1, None)
-    world.conn.execute(
-        "UPDATE engine_episode_files SET other_show = 'Harbour Lights (2024)',"
-        " other_show_state = 'taken', languages = ? WHERE id = ?",
-        (languages, file),
-    )
-    world.conn.commit()
-    german = RIGHT.replace("1080p", "GERMAN.1080p")
-    assert world.search(german, reason="cutoff") == ([german] if replaced else [])
 
 
 def _doubted(world, *numbers):
@@ -1209,7 +1259,7 @@ def _doubted(world, *numbers):
         assert done.result is Result.IMPORTED
 
 
-def test_the_files_of_a_show_in_doubt_over_one_other_are_one_question_kept_for_good(world):
+def test_the_files_of_a_show_in_doubt_over_one_other_are_one_question(world):
     world.add_newer()
     world.lengths(45, 45)
     _doubted(world, 1, 2, 3)
@@ -1217,12 +1267,15 @@ def test_the_files_of_a_show_in_doubt_over_one_other_are_one_question_kept_for_g
     assert (line.asks, len(line.rows), line.other) == (True, 3, "Harbour Lights (2024)")
 
     namesakes.settle(world.conn, line.file_id, replace=False, shown=line.shown)
-    # A later one is asked about no more, and all are files like any other.
-    _doubted(world, 4)
+    # All that are kept are files like any other.
     world.look(minutes=45)
     assert namesakes.lines(world.conn) == [] and namesakes.marked(world.conn) == {}
     better = RIGHT.replace("1080p", "2160p")
     assert world.search(better, reason="cutoff") == [better]
+    # A person who kept those said nothing of a later one.
+    _doubted(world, 4)
+    [line] = namesakes.lines(world.conn)
+    assert line.asks and len(line.rows) == 1
 
 
 def _library_file(world, n, release):
@@ -1231,29 +1284,21 @@ def _library_file(world, n, release):
     )
 
 
-def test_a_file_with_something_against_it_is_a_question_of_its_own_a_keep_does_not_settle(world):
+def test_what_is_known_of_each_file_of_a_show_makes_it_one_question_all_the_same(world):
     world.add_newer()
     world.lengths(45, 45)
     _doubted(world, 1, 2)
     plain = _library_file(world, 4, OTHER_TITLE)
     world.look(minutes=45)
-    ordinary, against = sorted(namesakes.lines(world.conn), key=lambda line: -len(line.rows))
-    assert (len(ordinary.rows), ordinary.against) == (2, None)
-    assert (against.files, against.against) == ([plain], namesakes.UNSURE)
+    [line] = namesakes.lines(world.conn)
+    assert len(line.files) == 3 and plain in line.files
 
-    namesakes.settle(world.conn, ordinary.file_id, replace=False, shown=ordinary.shown)
-    assert world.state_of(plain) == namesakes.UNSURE
+    namesakes.settle(world.conn, line.file_id, replace=False, shown=line.shown)
+    assert namesakes.lines(world.conn) == []
     # A later file that the other show's year speaks against is asked about all the same.
     later = _library_file(world, 3, "Harbour.Lights.S01E03.2024.1080p.WEB-GRP")
     world.look(minutes=45)
-    [line] = namesakes.lines(world.conn)
-    assert line.files == sorted([plain, later])
-
-    namesakes.settle(world.conn, line.file_id, replace=False, shown=line.shown)
-    assert [world.state_of(f) for f in line.files] == [namesakes.KEPT] * 2
-    another = _library_file(world, 1, YEAR_AFTER)
-    world.look(minutes=45)
-    assert [x.files for x in namesakes.lines(world.conn)] == [[another]]
+    assert [x.files for x in namesakes.lines(world.conn)] == [[later]]
 
 
 def test_a_later_file_as_long_as_the_other_shows_is_asked_about_after_a_keep(world):
@@ -1312,8 +1357,8 @@ def _answer(world, file, *, replace):
 
 
 @pytest.mark.parametrize("replace", [False, True], ids=["keep", "replace"])
-@pytest.mark.parametrize("replaced", [0, 1, 2], ids=["asking", "replacing", "again"])
-@pytest.mark.parametrize("known", [namesakes.REPLACE, *namesakes.IN_DOUBT])
+@pytest.mark.parametrize("replaced", [1, 2], ids=["replacing", "again"])
+@pytest.mark.parametrize("known", [namesakes.HAS_OWN, *namesakes.IN_DOUBT])
 def test_an_answer_goes_by_what_is_known_of_a_file_whatever_is_done_about_it(
     world, known, replaced, replace
 ):
@@ -1323,25 +1368,24 @@ def test_an_answer_goes_by_what_is_known_of_a_file_whatever_is_done_about_it(
     unlike = _marked_file(world, 2, namesakes.UNSURE if alike else namesakes.TAKEN)
     for _ in range(replaced):
         for each in (file, unlike):
-            _answer(world, each, replace=True)
+            if _line_of(world, each).asks or replaced > 1:
+                _answer(world, each, replace=True)
     before = world.state_of(unlike)
     line = _line_of(world, file)
     # Never one line with a file of which something else is known.
-    assert line.files == [file]
-    assert line.asks == (not replaced and known != namesakes.REPLACE)
+    assert line.files == [file] and not line.asks
     assert (line.against is None) == alike
 
     _answer(world, file, replace=replace)
 
     assert world.state_of(unlike) == before
-    # Only a file that nothing tells apart says anything of the episodes to come.
-    assert bool(namesakes.settled(world.conn, world.old)) == (alike and not replace)
     if replace:
         assert world.state_of(file) in namesakes.NOT_THERE
         assert _line_of(world, file).against == line.against
     else:
-        assert world.state_of(file) == (None if known == namesakes.TAKEN else namesakes.KEPT)
-        assert _line_of(world, file) is None
+        # Keeping what is being replaced takes that back: it is asked about as before.
+        assert world.state_of(file) == known
+        assert _line_of(world, file).asks
 
 
 def test_an_answer_is_not_taken_for_a_file_of_which_more_is_known_than_was_shown(world):
@@ -1424,53 +1468,11 @@ def test_while_the_disk_of_the_other_show_is_away_its_files_are_neither_read_nor
     world.file(world.new, [world.new_eps[0]], None)
     wrong = world.file(world.old, [world.eps[0]], YEAR_AFTER)
     world.look()
-    row = store.get_episode_file(world.conn, wrong)
-    at = {(1, 1)}, world.folder(world.old) / "old.mkv"
-    assert row["other_show_state"] == namesakes.REPLACE
-    assert namesakes.spared(world.conn, row, *at, upgrades=False, asked=False) is None
+    assert world.state_of(wrong) == namesakes.HAS_OWN
 
     away.rename(away.with_name("elsewhere"))
     world.look()
-    # Nothing is asked for a disk that comes back, and nothing goes meanwhile.
-    assert world.state_of(wrong) == namesakes.REPLACE
-    assert namesakes.spared(world.conn, row, *at, upgrades=False, asked=False)
-    # So the right copy would be fetched only to be stopped, again and again.
-    waits = partial(namesakes.waits_for_another, world.conn, "tv", world.old)
-    assert waits({world.eps[0]}) and not waits({world.eps[1]})
-    ctx = load_context(world.conn, world.unit, NOW)
-    right = build_candidate(_Indexer(RIGHT)._items()[0], ctx)
-    to = SimpleNamespace(client=None, client_id=None, categories={})
-    grabber = Grabber(None, {}, world.status, connect=lambda: world.conn, send_to=lambda: to)
-    with pytest.raises(GrabRefused, match="disk is away"):
-        grabber.grab(Verdict(right), ctx, origin="backlog", pressed=True)
-
-
-def test_no_room_is_made_for_a_pack_the_other_shows_away_disk_would_have_refused(world):
-    world.add_newer()
-    away = world.root.with_name("away")
-    (away / "Quiet Orchard").mkdir(parents=True)
-    other = store.add_root_folder(world.conn, "tv", str(away), ISO)
-    store.set_title_path(world.conn, "series", world.new, other, "Harbour Lights (2024)")
-    world.conn.commit()
-    world.file(world.new, [world.new_eps[0]], None)
-    world.file(world.old, [world.eps[0]], YEAR_AFTER)
-    world.look()
-    away.rename(away.with_name("elsewhere"))
-    job = search_state.enqueue(world.conn, world.unit, "backlog", ISO)
-    world.conn.execute(
-        "UPDATE engine_search_jobs SET started_at = ?, finished_at = ?, outcome = 'no_space'",
-        (ISO, ISO),
-    )
-    world.conn.commit()
-    # The pack found: the right copy of the wrong file, and an episode that is missing.
-    pack = {"guid": "g", "release_title": "Pack", "size_bytes": 1, "rank": 0}
-    pack["parsed"] = {"episode_ids": world.eps[:2]}
-    pack["rejection"] = json.dumps([{"kind": "other", "reason": "no_space", "text": "no room"}])
-    state.record_candidates(world.conn, job, [pack], (NOW + timedelta(days=1)).isoformat())
-
-    assert wishes.waiting(world.conn, NOW) == []
-    away.with_name("elsewhere").rename(away)
-    assert [wish.unit for wish in wishes.waiting(world.conn, NOW)] == [world.unit]
+    assert world.state_of(wrong) == namesakes.HAS_OWN
 
 
 # --- What it costs ------------------------------------------------------------

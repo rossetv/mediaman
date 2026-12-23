@@ -28,6 +28,7 @@
 .stxl-ft { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 12px 0 14px; border-top: 1px solid var(--hair); }
 .stxl-ft .btn { min-width: 92px; }
 .stxl-ft > .stxl-err { flex-basis: 100%; padding: 0; text-align: right; }
+.setg-pg .stxl-ft > .setg-row-sub { flex-basis: 100%; max-width: none; text-align: right; }
 .stxl-all { display: flex; justify-content: center; margin-top: 20px; }
 .setg-pg .tv-empty.stxl-done { display: grid; justify-items: center; gap: 2px; padding-block: 40px; }
 .stxl-done > .ico { margin-bottom: 10px; font-size: 32px; color: var(--success); }
@@ -40,6 +41,7 @@
 .setg-pg .stxf-foot.stxl-files__sub { margin: 0 0 10px; }
 .setg-pg .setg-card.stxl-files { padding: 0 16px; }
 .stxl-file:first-child { border-top: 0; }
+.stxl-file .stxl-ep__why { text-wrap: pretty; }
 .stxl-file__acts { display: flex; justify-content: flex-end; gap: 8px; }
 .stxl-file__acts .btn { min-width: 92px; }
 
@@ -65,7 +67,50 @@
 .setg-pg .stxl-mapf .inp { min-height: 40px; }
 .stxl-act { margin-top: 14px; }
 
+/* A show whose files are partly another's: the one question, and the moves. */
+.setg-pg .setg-card.stxl-mix { padding: 0 16px; }
+.stxl-mix:focus-visible { outline-offset: -3px; }
+[data-mixed]:not(:empty) + [data-filelist]:not(:empty) { margin-top: 22px; }
+.stxl-count { margin: 0; padding: 0; list-style: none; }
+.stxl-count li { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; padding: 8px 0; border-top: 1px solid var(--hair); font-size: 15px; line-height: 1.35; }
+.stxl-count span { min-width: 0; overflow-wrap: anywhere; }
+.stxl-count small { display: block; font-size: 12.5px; color: var(--t3); }
+.stxl-count b { flex: none; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.setg-pg .setg-row.stxl-ans { gap: 8px 20px; padding: 12px 0; }
+.setg-pg .stxl-ans > .stxl-err { flex: 1 1 100%; padding: 4px 0 0; }
+.stxl-untold .stxl-err { flex-basis: 100%; padding: 0; }
+.setg-pg .stxl-ans .setg-row-sub { max-width: 72ch; text-wrap: pretty; }
+.stxl-ans .btn { min-width: 156px; }
+.stxl-untold { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 10px 0; border-top: 1px solid var(--hair); }
+.stxl-untold p { flex: 1 1 220px; font-size: 13px; line-height: 1.4; color: var(--t3); text-wrap: pretty; }
+.stxl-untold div { display: flex; gap: 8px; }
+.stxl-mix__seasons { border-top: 1px solid var(--hair); }
+.stxl-seasons, .stxl-which, .stxl-left ul { margin: 0; padding: 0; list-style: none; }
+.stxl-seasons li + li { border-top: 1px solid var(--hair); }
+.stxl-more { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 44px; padding: 10px 0; text-align: left; font-size: 13.5px; line-height: 1.4; color: var(--t2); border-radius: 0; overflow-wrap: anywhere; }
+.stxl-more > .ico { flex: none; font-size: 11px; color: var(--t3); transition: transform var(--dur) var(--ease-out); }
+.stxl-more[aria-expanded="true"] > .ico { transform: rotate(180deg); }
+.stxl-season { padding: 0 0 12px; font-size: 13px; line-height: 1.45; }
+.stxl-season dl { display: grid; grid-template-columns: fit-content(60%) minmax(0, 1fr); gap: 2px 16px; }
+.stxl-season dt { color: var(--t3); overflow-wrap: anywhere; }
+.stxl-season dd { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.stxl-season p { margin-top: 8px; color: var(--t3); text-wrap: pretty; }
+.stxl-mix__now { padding: 0 0 12px; font-size: 13px; line-height: 1.45; color: var(--t2); font-variant-numeric: tabular-nums; }
+.stxl-mix__now .stxl-unread { margin-top: 6px; }
+.stxl-left { padding: 10px 0; border-top: 1px solid var(--hair); font-size: 13.5px; line-height: 1.45; color: var(--t2); }
+.stxl-left b { font-weight: 600; color: var(--t1); }
+.stxl-left p { text-wrap: pretty; }
+.stxl-left li { margin-top: 6px; overflow-wrap: anywhere; }
+.stxl-left small { display: block; font-size: 12.5px; color: var(--t3); font-variant-numeric: tabular-nums; }
+.stxl-left .stxl-which li { margin-top: 2px; font-size: 13px; color: var(--t3); }
+.stxl-left .stxl-which { margin-top: 6px; }
+
+@media (min-width: 700px) {
+  /* A file's words take what its buttons leave: one Keep holds no half of the row. */
+  .stxl-file { grid-template-columns: minmax(0, 1fr) auto; }
+}
 @media (hover: hover) {
+  .stxl-more:hover, .stxl-more:hover > .ico { color: var(--t1); }
   .stxl-show__hd:hover > .ico { color: var(--t1); }
   .setg-pg .btn.stxl-del:hover { color: var(--t1); background: var(--s3); }
 }
@@ -74,7 +119,7 @@
   .setg-pg .stxl-show .aio-seg.stx-seg { height: auto; min-height: 46px; }
   .setg-pg .stxl-show .aio-seg.stx-seg .aio-seg-b { padding-block: 6px; line-height: 1.15; white-space: normal; overflow-wrap: anywhere; }
   .setg-pg .stxl-own .inp, .setg-pg .stxl-mapf .inp { min-height: 44px; font-size: 16px; }
-  .setg-pg .stxl-file__acts .btn { min-height: 44px; }
+  .setg-pg .stxl-file__acts .btn, .setg-pg .stxl-mix .btn { min-height: 44px; }
 }
 @media (max-width: 699.98px) {
   .stxl-ep { grid-template-columns: minmax(0, 1fr); row-gap: 8px; padding: 12px 0; }
@@ -82,5 +127,12 @@
   .stxl-own { justify-content: flex-start; }
   .stxl-ep > .stxl-err { text-align: left; }
   .stxl-ft .btn { flex: 1; }
+  .setg-pg .stxl-ft > .setg-row-sub { text-align: left; }
   .stxl-all .btn, .stxl-mapf__a .btn { width: 100%; }
+  .setg-pg .setg-row.stxl-ans { flex-direction: column; align-items: stretch; }
+  .setg-pg .setg-row.stxl-ans > * { flex: none; }
+  .stxl-ans .btn { width: 100%; }
+  /* A long label takes a line of its own, not the next button's room. */
+  .stxl-mix .stxl-ft .btn { flex: 1 1 auto; }
+  .stxl-untold div, .stxl-untold .btn { flex: 1; }
 }

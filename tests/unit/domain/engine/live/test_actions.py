@@ -414,6 +414,27 @@ def test_a_title_with_no_library_for_its_kind_is_refused(conn, press):
         _add(conn, FILM, press=press)
 
 
+def test_a_show_added_beside_another_lies_with_it_and_nothing_of_it_is_wanted(conn, libraries):
+    root = store.add_root_folder(conn, "tv", "/media/more-tv", STAMP)
+    first = store.add_series(
+        conn, tmdb_id=10, title="Harbour Lights", now=STAMP, year=2005, root_folder_id=root,
+        path="Harbour Lights", plex_library_id="lib-tv",
+    )  # fmt: skip
+    for _ in range(2):
+        actions.add_beside(
+            conn, "on", 11, first, now=NOW, sources=SimpleNamespace(tmdb=Tmdb()),
+            refresh_title=Refresher(),
+        )  # fmt: skip
+    [added] = conn.execute("SELECT * FROM engine_series WHERE tmdb_id = 11").fetchall()
+    assert (added["root_folder_id"], added["plex_library_id"]) == (root, "lib-tv")
+    assert store.get_title_path(conn, "series", added["id"]) == (
+        "/media/more-tv/Harbour Lights (2020) {tmdb-11}"
+    )
+    assert not any(wanted for wanted, _ in _seasons(conn, SHOW).values())
+    assert added["monitor_new"] == "none"
+    assert planner.wanted_lists(conn, NOW).missing == ()
+
+
 def test_a_title_added_again_is_not_looked_up_or_read_again(conn, film, press):
     refresher = Refresher()
 
@@ -1102,7 +1123,7 @@ def test_a_stop_holds_for_episodes_whose_files_are_another_shows(conn, show, pre
     for episode in store.list_episodes(conn, show):
         if episode["season_number"] == 1:
             store.add_episode_file(conn, episode["id"], f"e{episode['id']}.mkv", STAMP)
-    conn.execute("UPDATE engine_episode_files SET other_show_state = 'replace'")
+    conn.execute("UPDATE engine_episode_files SET other_show_state = 'asked'")
     conn.commit()
 
     def searched() -> list[int]:
@@ -1139,14 +1160,10 @@ def test_a_stop_holds_for_a_film_whose_file_is_another_films(conn, film, press):
     assert len(planner.wanted_lists(conn, NOW).missing) == 1
 
 
-def test_a_stop_holds_for_a_file_that_may_be_another_films(conn, film):
+def test_no_copy_of_a_file_that_may_be_another_films_is_looked_for_until_a_person_says(conn, film):
     _upgradable(conn, film)
     conn.execute("UPDATE engine_movie_files SET other_show_state = 'taken'")
     conn.commit()
-    assert _swept(conn)
-
-    _stop_copy(conn, film)
-
     assert not _swept(conn) and _better_copy(conn) == {Reason.NOT_AN_UPGRADE}
 
 

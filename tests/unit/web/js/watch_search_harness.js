@@ -273,6 +273,23 @@ const scenarios = {
     return out;
   },
 
+  // Cards and suggestions that would be read in the same words.
+  async twoOfAName() {
+    const p = load(ADMIN);
+    const film = (ref, more) => ({ ...TM, ref, title: 'Orchard Road', download_state: null, ...more });
+    await p.search('orchard');
+    await p.answer('/api/watch/search?', { items: [] });
+    await p.answer('/api/watch/search/tmdb', { tmdb_configured: true, items: [
+      film('tmdb-movie-1', { language: 'en' }),
+      film('tmdb-movie-2', { language: 'fr', original_title: 'La Route' }),
+      film('tmdb-movie-3', { language: 'en', title: 'Orchard Wall' }),
+      film('tmdb-movie-4', { title: 'Orchard Gate' }),
+      film('tmdb-movie-5', { title: 'Orchard Gate' }),
+    ] });
+    const said = (selector) => p.doc.querySelectorAll(selector).map((n) => n.querySelectorAll('.sr-only').map((s) => s.textContent).filter((t) => t.startsWith(', ')).join(''));
+    return { cards: said('.watch-card__link'), suggestions: said('.watch-suggestion--title') };
+  },
+
   // More titles match than the answer holds; a category named in full adds its own.
   async someOfMany() {
     const p = load(ADMIN);

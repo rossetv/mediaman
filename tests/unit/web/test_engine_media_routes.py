@@ -3,13 +3,22 @@ and the numbering review."""
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 from mediaman.domain.engine import config_store as cs
-from mediaman.domain.engine.library import store
-from mediaman.web.routes.settings import router
+from mediaman.domain.engine import current
+from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.importing.mover import Mover
+from mediaman.domain.engine.importing.transfer import Failed, Failure, transfer
+from mediaman.domain.engine.library import namesakes, store
+from mediaman.domain.engine.live.engine import LiveEngine
+from mediaman.domain.engine.live.runtime import RuntimeParts
+from mediaman.domain.eviction.playing import PlayingNow
+from mediaman.web.routes.settings import engine_media, router
 
 NOW = "2026-01-01T12:00:00+00:00"
 PROFILE = {
@@ -276,136 +285,108 @@ def test_an_episode_noted_for_review_is_listed_and_can_be_settled(api, conn):
 # --- files of another show ---
 
 
-@pytest.fixture
-def others(conn):
-    """The files of a show's first episodes, each another show's of the same name, or maybe."""
-    series = store.add_series(conn, tmdb_id=1, title="Harbour Lights (2005)", now=NOW)
-    found = []
-    for n, how in enumerate(
-        ("replace", "lacks", "length", "runs", "unsure", "double", "outside", "taken"), 1
-    ):
-        episode = store.add_episode(conn, series, 1, n, title=f"Part {n}")
-        file = store.add_episode_file(conn, [episode], f"{n}.mkv", NOW)
-        conn.execute(
-            "UPDATE engine_episode_files SET other_show = ?, other_show_state = ? WHERE id = ?",
-            (f"Harbour Lights (200{n})", how, file),
-        )
-        found.append(file)
-    conn.commit()
-    return found
-
-
-def test_an_admin_sees_which_files_are_another_shows_and_what_is_done(api, others):
-    rows = api.get("/api/engine/numbering-review").json()["others"]
-    assert [r["file_id"] for r in rows] == others
-    assert rows[0]["reason"] == (
-        "This is Harbour Lights (2001), not Harbour Lights. Looking for the right one. It replaces"
-        " this file once it is in."
-    )
-    assert [r["asks"] for r in rows] == [False] + [True] * 7
-    # Each doubt is told apart.
-    assert len({r["reason"] for r in rows}) == 8
+REVIEW = "/api/engine/numbering-review"
 
 
 def _answer(api, file, *, replace, kind="shows"):
     """The answer to the row of *file*, as the page sends it."""
-    rows = api.get("/api/engine/numbering-review").json()["others"]
+    rows = api.get(REVIEW).json()["others"]
     shown = next((r["shown"] for r in rows if r["file_id"] == file), "")
     return api.post(f"/api/engine/other-{kind}/{file}", json={"replace": replace, "shown": shown})
 
 
-def test_an_admin_settles_what_is_done_with_a_file_in_doubt(api, conn, others):
-    _, lacks, length, *_ = others
-    assert _answer(api, lacks, replace=True).status_code == 200
-    assert _answer(api, length, replace=False).status_code == 200
-    assert [store.get_episode_file(conn, f)["other_show_state"] for f in (lacks, length)] == [
+def _say(api, answer, **more):
+    """The answer to the one question about a show, as the page sends it."""
+    [asked] = api.get(REVIEW).json()["shows"]
+    body = {"answer": answer, "shown": asked["shown"], **more}
+    return api.post(f"/api/engine/mixed-shows/{asked['file_id']}", json=body)
+
+
+def _files(conn, *files, title="Harbour Lights", year=None):
+    """A show with a file for each (season, number, state) of *files*."""
+    series = store.add_series(conn, tmdb_id=1, title=title, now=NOW, year=year)
+    return series, [
+        store.add_episode_file(
+            conn, [store.add_episode(conn, series, season, number)], f"{season}-{number}.mkv", NOW,
+            other_show="Harbour Lights (2024)", other_show_state=how,
+        )
+        for season, number, how in files
+    ]  # fmt: skip
+
+
+def test_a_show_is_one_question_told_by_season_and_what_is_replaced_stays_a_row(api, conn):
+    _files(
+        conn, (1, 1, "lacks"), (1, 2, "lacks"), (1, 3, "unsure"), (1, 4, "replace"),
+        (2, 1, "taken"), (0, 1, "outside"), year=2005,
+    )  # fmt: skip
+    got = api.get(REVIEW).json()
+    [asked] = got["shows"]
+    assert (asked["title"], asked["other"]) == ("Harbour Lights (2005)", "Harbour Lights (2024)")
+    assert (asked["state"], asked["files"], asked["theirs"], asked["untold"]) == ("asks", 6, 4, 2)
+    assert asked["reason"] == (
+        "4 files here are Harbour Lights (2024), and mediaman can’t tell which show 2 are from."
+    )
+    assert [(s["name"], s["theirs_which"], s["untold_which"]) for s in asked["seasons"]] == [
+        ("Season 1", "1–2 and 4", "3"),
+        ("Season 2", "", "1"),
+        ("Specials", "1", ""),
+    ]
+    assert [w["reason"] for s in asked["seasons"] for w in s["why"]] == ["unsure", "taken"]
+    assert asked["move"] is None and asked["keep"] == {"files": 6}
+    assert {k: v["files"] for k, v in asked["replace"].items() if k != "may_remove"} == {
+        "theirs": 4, "untold": 2,
+    }  # fmt: skip
+    # Not even a file the other show has itself is replaced before a person says so.
+    assert got["others"] == []
+    [row] = _say(api, "replace", of="theirs").json()["others"][:1]
+    assert "Looking for the right" in row["reason"] and not row["asks"]
+    assert row["series_title"] == "Harbour Lights (2005)"
+
+
+def test_a_question_says_how_many_files_it_is_about_and_none_of_another_question(api, conn):
+    series, _ = _files(conn, (1, 1, "lacks"), (1, 2, "lacks"), (1, 3, "torn"), (1, 4, "beside"))
+    conn.execute(
+        "UPDATE engine_episode_files SET other_show = 'Harbour Lights (2015)'"
+        " WHERE series_id = ? AND other_show_state = 'torn'",
+        (series,),
+    )
+    conn.commit()
+    asked = {q["other"]: q for q in api.get(REVIEW).json()["shows"]}
+    third, main = asked["Harbour Lights (2015)"], asked["Harbour Lights (2024)"]
+    assert third["reason"] == (
+        "1 file here may be Harbour Lights (2015), and mediaman can’t tell for sure."
+    )
+    assert (third["files"], third["untold"], third["keep"]["files"]) == (1, 1, 1)
+    assert (main["files"], main["theirs"], main["untold"]) == (3, 2, 1)
+    assert [w["text"] for q in (third, main) for s in q["seasons"] for w in s["why"]] == [
+        "The name has signs of Harbour Lights and of Harbour Lights (2015).",
+        "Most of this season is Harbour Lights (2024), and nothing shows this is Harbour Lights.",
+    ]
+
+
+def test_a_part_of_a_show_is_replaced_and_the_rest_kept(api, conn):
+    _, [sure, unsure] = _files(conn, (1, 1, "lacks"), (1, 2, "unsure"))
+    # The answer is for the very files that were shown.
+    stale = _say(api, "keep", shown="0123456789abcdef")
+    assert (stale.status_code, stale.json()["error"]) == (409, "changed")
+    # A question about a show is not answered a file at a time.
+    old = api.post(f"/api/engine/other-shows/{sure}", json={"replace": True, "shown": ""})
+    assert old.status_code == 404
+
+    # No one press replaces what cannot be told with the rest.
+    assert _say(api, "replace").status_code == 404
+    got = _say(api, "replace", of="theirs").json()
+    assert [r["file_id"] for r in got["others"]] == [sure]
+    assert [s["file_id"] for s in got["shows"]] == [unsure]
+    got = _say(api, "keep").json()
+    assert (got["shows"], got["moves"]) == ([], [])
+    assert [store.get_episode_file(conn, f)["other_show_state"] for f in (sure, unsure)] == [
         "asked",
         "kept",
     ]
-    rows = api.get("/api/engine/numbering-review").json()["others"]
-    assert [(r["file_id"], r["asks"]) for r in rows[:2]] == [(others[0], False), (lacks, False)]
-    assert length not in {r["file_id"] for r in rows}
-    assert _answer(api, length, replace=True).status_code == 404
-
-
-def test_the_episodes_in_doubt_over_one_show_are_one_question_with_how_many_they_are(api, conn):
-    series = store.add_series(conn, tmdb_id=1, title="Harbour Lights", now=NOW)
-    for season, number in [(1, 1), (1, 2), (1, 3), (1, 5), (2, 1)]:
-        episode = store.add_episode(conn, series, season, number)
-        store.add_episode_file(
-            conn, [episode], f"{season}-{number}.mkv", NOW, other_show="Harbour Lights (2024)",
-            other_show_state="taken",
-        )  # fmt: skip
-    [row] = api.get("/api/engine/numbering-review").json()["others"]
-    assert (row["episodes"], row["which"]) == (5, "Season 1: 1–3 and 5; Season 2: 1")
-    assert "5 episodes may be from another show of the same name" in row["reason"]
-    # The answer is for the very files that were shown.
-    url = f"/api/engine/other-shows/{row['file_id']}"
-    stale = api.post(url, json={"replace": True, "shown": "0123456789abcdef"})
-    assert (stale.status_code, stale.json()["error"]) == (409, "changed")
-    assert api.get("/api/engine/numbering-review").json()["others"] == [row]
-    assert _answer(api, row["file_id"], replace=False).status_code == 200
-    assert api.get("/api/engine/numbering-review").json()["others"] == []
-
-
-def test_two_questions_of_one_show_each_say_why_and_are_one_title_to_check(api, conn):
-    series = store.add_series(conn, tmdb_id=1, title="Harbour Lights", now=NOW)
-    for n, how in enumerate(("taken", "taken", "lacks", "lacks"), 1):
-        episode = store.add_episode(conn, series, 1, n)
-        store.add_episode_file(
-            conn, [episode], f"{n}.mkv", NOW, other_show="Harbour Lights (2024)",
-            other_show_state=how,
-        )  # fmt: skip
-    plain, against = api.get("/api/engine/numbering-review").json()["others"]
-    assert (plain["which"], against["which"]) == ("Season 1: 1–2", "Season 1: 3–4")
-    assert "Keep also settles it for later episodes" in plain["reason"]
-    assert against["reason"] == (
-        "2 episodes are Harbour Lights (2024), not Harbour Lights. Harbour Lights (2024) has no"
-        " files of them. Replace them all, or keep them?"
-    )
-    assert plain["title_id"] == against["title_id"] == series
-
-
-def test_a_show_told_from_another_of_its_name_has_its_year_as_the_other_has(api, conn):
-    series = store.add_series(conn, tmdb_id=1, title="Harbour Lights", now=NOW, year=2005)
-    for season, numbers in ((1, (1,)), (2, (1, 2))):
-        for number in numbers:
-            episode = store.add_episode(conn, series, season, number)
-            store.add_episode_file(
-                conn, [episode], f"{season}-{number}.mkv", NOW, other_show="Harbour Lights (2024)",
-                other_show_state="replace" if season == 2 else "lacks",
-            )  # fmt: skip
-    said = [r["reason"] for r in api.get("/api/engine/numbering-review").json()["others"]]
-    assert any(
-        s.startswith("These are Harbour Lights (2024), not Harbour Lights (2005).") for s in said
-    )
-    assert any(
-        s.startswith("This is Harbour Lights (2024), not Harbour Lights (2005).") for s in said
-    )
-
-
-def test_what_is_replaced_still_says_what_is_known_of_it_and_what_keep_then_settles(api, conn):
-    series = store.add_series(conn, tmdb_id=1, title="Harbour Lights", now=NOW)
-    for n, how in enumerate(("taken", "taken", "lacks", "asked"), 1):
-        episode = store.add_episode(conn, series, 1, n)
-        store.add_episode_file(
-            conn, [episode], f"{n}.mkv", NOW, other_show="Harbour Lights (2024)",
-            other_show_state=how,
-        )  # fmt: skip
-    for row in api.get("/api/engine/numbering-review").json()["others"]:
-        if row["asks"]:
-            assert _answer(api, row["file_id"], replace=True).status_code == 200
-    rows = api.get("/api/engine/numbering-review").json()["others"]
-    looking = "Looking for the right one. It replaces this file once it is in."
-    assert {r["which"] or f"{r['episode_number']}": r["reason"] for r in rows} == {
-        "Season 1: 1–2": "2 episodes may be from another show of the same name, Harbour Lights"
-        " (2024). Looking for the right ones. Each replaces its file once it is in. Keep also"
-        " settles it for later episodes.",
-        "3": "This is Harbour Lights (2024), not Harbour Lights. Harbour Lights (2024) has no file"
-        f" of this episode. {looking}",
-        # One a person had replaced before what was known of it was kept.
-        "4": looking,
-    }
+    # What is being replaced can still be kept.
+    assert _answer(api, sure, replace=False).status_code == 200
+    assert api.get(REVIEW).json()["others"] == []
 
 
 @pytest.mark.parametrize(
@@ -420,14 +401,278 @@ def test_what_is_replaced_still_says_what_is_known_of_it_and_what_keep_then_sett
     ],
 )
 def test_a_question_says_titles_may_be_removed_only_where_they_may(api, conn, year, how, may):
-    series = store.add_series(conn, tmdb_id=1, title="Harbour Lights", now=NOW, year=year)
-    episode = store.add_episode(conn, series, 1, 1)
-    store.add_episode_file(
-        conn, [episode], "1.mkv", NOW, other_show="Harbour Lights (2024)", other_show_state=how
+    _files(conn, (1, 1, how), year=year)
+    [asked] = api.get(REVIEW).json()["shows"]
+    assert asked["replace"]["may_remove"] is may
+
+
+@pytest.fixture
+def two_shows(conn, tmp_path):
+    """Three files of the newer of two shows lie under the older."""
+    root = store.add_root_folder(conn, "tv", str(tmp_path), NOW)
+    held = {}
+    for tmdb, year, minutes in ((1, 2005, 23), (2, 2024, 55)):
+        series = store.add_series(
+            conn, tmdb_id=tmdb, title="Harbour Lights", now=NOW, year=year, runtime_minutes=minutes,
+            root_folder_id=root, path=f"Harbour Lights ({year})",
+        )  # fmt: skip
+        held[year] = [store.add_episode(conn, series, 1, n, title=f"{year}-{n}") for n in (1, 2, 3)]
+    folder = tmp_path / "Harbour Lights (2005)"
+    folder.mkdir()
+    for n, episode in enumerate(held[2005], 1):
+        (folder / f"{n}.mkv").write_bytes(b"v" * 5500)
+        store.add_episode_file(conn, [episode], f"{n}.mkv", NOW, size_bytes=5500)
+    conn.commit()
+    namesakes.look_over(conn, read=lambda _path: 3300.0)
+    return folder
+
+
+def test_a_question_says_what_a_title_is_a_sign_of_and_where_a_file_goes_under_another_number(
+    api, conn, two_shows
+):
+    def titles(older, newer):
+        for show, called in ((1, older), (2, newer)):
+            conn.executemany(
+                "UPDATE engine_episodes SET title = ? WHERE episode_number = ? AND series_id ="
+                " (SELECT id FROM engine_series WHERE tmdb_id = ?)",
+                [(title, n, show) for n, title in enumerate(called, 1)],
+            )
+
+    titles(["Episode 1", "Episode 2", "Lost Oar"], ["Salt Lantern", "Copper Tide", "Grey Anchor"])
+    for n, name in enumerate(
+        ("S01E01.Salt.Lantern", "S01E02.Copper.Tide", "S01E02.Grey.Anchor"), 1
+    ):
+        conn.execute(
+            "UPDATE engine_episode_files SET release_title = ? WHERE relative_path = ?",
+            (f"Harbour.Lights.{name}.1080p.WEB-GRP", f"{n}.mkv"),
+        )
+    conn.commit()
+    namesakes.look_over(conn, read=lambda _path: 3300.0)
+    [asked] = api.get(REVIEW).json()["shows"]
+    assert asked["reason"] == (
+        "3 files here seem to be Harbour Lights (2024): 2 names carry titles of its episodes."
     )
-    [row] = api.get("/api/engine/numbering-review").json()["others"]
-    assert row["asks"]
-    assert ("Titles may be removed to make room for the new copy." in row["reason"]) is may
+    assert asked["seasons"][0]["goes_in_as"] == []
+
+    titles(["Lost Oar"], ["Salt Lantern"])
+    conn.execute(
+        "UPDATE engine_episode_files SET release_title = 'Harbour.Lights.S01E03.Copper.Tide.WEB-GRP'"
+        " WHERE relative_path = '3.mkv'"
+    )
+    conn.execute(
+        "UPDATE engine_episode_files SET release_title = 'Harbour.Lights.S01E02.WEB-GRP'"
+        " WHERE relative_path = '2.mkv'"
+    )
+    conn.execute("UPDATE engine_episodes SET season_number = 2 WHERE title = 'Salt Lantern'")
+    conn.commit()
+    [asked] = api.get(REVIEW).json()["shows"]
+    assert asked["reason"] == "3 files here are Harbour Lights (2024)."
+    [season] = asked["seasons"]
+    assert season["goes_in_as"] == [{"which": "1", "as": "episode 1 of Season 2"}]
+
+
+@pytest.mark.parametrize("known", [(), (1,), (1, 2, 3)])
+def test_a_file_being_replaced_for_a_title_it_carries_is_not_said_to_be_the_other_shows(
+    api, conn, two_shows, known
+):
+    """The guide here has titles of its own for those that are *known*."""
+    names = ["Salt Lantern", "Copper Tide", "Grey Anchor"]
+    for n, name in enumerate(names, 1):
+        here = f"Lost Oar {n}00" if n in known else f"Episode {n}"
+        for tmdb, title in ((1, here), (2, name)):
+            conn.execute(
+                "UPDATE engine_episodes SET title = ? WHERE episode_number = ? AND series_id ="
+                " (SELECT id FROM engine_series WHERE tmdb_id = ?)",
+                (title, n, tmdb),
+            )
+        conn.execute(
+            "UPDATE engine_episode_files SET release_title = ? WHERE relative_path = ?",
+            (f"Harbour.Lights.S01E0{n}.{name.replace(' ', '.')}.1080p.WEB-GRP", f"{n}.mkv"),
+        )
+    conn.commit()
+    namesakes.look_over(conn, read=lambda _path: 3300.0)
+    [row] = _say(api, "replace", of="theirs").json()["others"]
+    told = {
+        0: "These 3 episodes seem to be Harbour Lights (2024): their names carry titles of its episodes.",
+        1: "These 3 episodes seem to be Harbour Lights (2024): 2 names carry titles of its episodes.",
+        3: "3 episodes are Harbour Lights (2024), not Harbour Lights (2005).",
+    }
+    assert row["reason"].startswith(told[len(known)])
+
+    # One alone.
+    conn.execute("UPDATE engine_episode_files SET other_show_state = NULL WHERE id > 1")
+    conn.commit()
+    [row] = api.get(REVIEW).json()["others"]
+    said = "seems to be Harbour Lights (2024): its name carries the title of one of its episodes."
+    fact = "is Harbour Lights (2024), not Harbour Lights (2005)."
+    assert row["reason"].startswith(f"This {fact if known else said}")
+
+
+def _moving(api):
+    [move] = api.get(REVIEW).json()["moves"]
+    return move
+
+
+def test_the_files_of_the_other_show_are_moved_there_and_the_missing_ones_fetched_only_when_asked(
+    api, conn, two_shows, monkeypatch
+):
+    engine = MagicMock()
+    monkeypatch.setattr(current, "engine", lambda: engine)
+    [asked] = api.get(REVIEW).json()["shows"]
+    assert asked["move"] == {
+        "files": 3, "bytes": 16500, "adds_show": False, "copies": 0, "stays": [],
+    }  # fmt: skip
+    assert asked["replace"]["theirs"] == {"files": 3, "downloads": 3, "bytes": 6900}
+    got = _say(api, "move").json()
+    assert got["shows"] == []
+    body = {"answer": "move", "shown": asked["shown"]}
+    again = api.post(f"/api/engine/mixed-shows/{asked['file_id']}", json=body)
+    assert (again.status_code, len(again.json()["moves"])) == (200, 1)
+    move = _moving(api)
+    assert (move["state"], move["to_go"], move["presses"]) == ("moving", 3, ["stop"])
+    assert (move["stuck"], move["bare"], move["waiting"]) == ([], [], None)
+    closed = api.post(f"/api/engine/show-moves/{move['id']}", json={"press": "close"})
+    assert (closed.status_code, closed.json()["error"]) == (409, "not_now")
+
+    nobody = PlayingNow(frozenset(), frozenset(), readable=True)
+    now = [datetime(2026, 1, 1, 12, tzinfo=UTC)]
+    mover = Mover(
+        lambda: conn, add_show=MagicMock(), playing=lambda _c: nobody, request_scan=MagicMock(),
+        clock=lambda: now[0].isoformat(),
+    )  # fmt: skip
+    now[0] += timedelta(minutes=6)
+    mover.run()
+    move = _moving(api)
+    assert (move["state"], move["moved"], move["left_files"]) == ("moved", 3, [])
+    assert move["lacks"] == {
+        "episodes": 3, "which": "Season 1: 1–3", "not_wanted": 3, "bytes": 6900,
+    }  # fmt: skip
+    assert move["presses"] == ["move_back", "get_missing", "close"]
+    engine.set_episodes_wanted.assert_not_called()
+
+    url = f"/api/engine/show-moves/{move['id']}"
+    assert api.post(url, json={"press": "get_missing"}).status_code == 200
+    [key, episodes, wanted] = engine.set_episodes_wanted.call_args.args
+    assert (key.tmdb_id, len(episodes), wanted) == (1, 3, True)
+    assert api.post(url, json={"press": "stop"}).json()["error"] == "not_now"
+    assert api.post(url, json={"press": "close"}).json()["moves"] == []
+    assert api.post(url, json={"press": "move_back"}).status_code == 404
+
+
+def test_only_what_was_shown_is_moved(api, conn, two_shows, monkeypatch):
+    monkeypatch.setattr(current, "engine", MagicMock)
+    theirs = store.list_episodes(conn, 2)[0]["id"]
+    in_the_way = store.add_episode_file(conn, [theirs], "own.mkv", NOW)
+    [asked] = api.get(REVIEW).json()["shows"]
+    assert (asked["move"]["files"], asked["move"]["stays"][0]["reason"]) == (2, "has_file")
+    conn.execute("UPDATE engine_episodes SET file_id = NULL WHERE file_id = ?", (in_the_way,))
+    conn.commit()
+    body = {"answer": "move", "shown": asked["shown"]}
+    stale = api.post(f"/api/engine/mixed-shows/{asked['file_id']}", json=body)
+    assert (stale.status_code, stale.json()["error"]) == (409, "changed")
+    assert api.get(REVIEW).json()["moves"] == []
+    # Where a file would go changes nothing for one that stays.
+    assert (
+        api.post(
+            f"/api/engine/mixed-shows/{asked['file_id']}", json={**body, "answer": "keep"}
+        ).json()["shows"]
+        == []
+    )
+
+
+def test_where_the_other_show_has_a_file_of_each_the_question_says_so(api, conn, two_shows):
+    for n, episode in enumerate(store.list_episodes(conn, 2)):
+        store.add_episode_file(conn, [episode["id"]], f"own {n}.mkv", NOW)
+    [asked] = api.get(REVIEW).json()["shows"]
+    assert asked["move"]["files"] == 0
+    assert asked["move"]["stays"] == [
+        {
+            "reason": "has_file", "files": 3,
+            "text": "Harbour Lights (2024) has a file of this episode already.",
+        }
+    ]  # fmt: skip
+
+
+def _live(monkeypatch):
+    """The real engine over the test's database, with no indexer and no download client."""
+    pressed = []
+    parts = RuntimeParts(
+        mode="on", connect=lambda: engine_media.get_db(), runner=SimpleNamespace(press=pressed.append),
+        grabber=None, watcher=None, workers=None, client_for=lambda: None, mapper=PathMapper([]),
+        slots={},
+    )  # fmt: skip
+    monkeypatch.setattr(current, "engine", lambda: LiveEngine(parts))
+    return pressed
+
+
+def test_files_that_are_stuck_and_what_was_left_beside_one_are_said_and_the_missing_wanted(
+    api, conn, two_shows, monkeypatch
+):
+    pressed = _live(monkeypatch)
+    for n in (1, 2):
+        (two_shows / f"{n}.en.srt").write_text("words")
+    assert _say(api, "move").status_code == 200
+    nobody = PlayingNow(frozenset(), frozenset(), readable=True)
+    now = [datetime(2026, 1, 1, 12, tzinfo=UTC)]
+
+    def no_subtitles(src, dest, **kw):
+        if src.endswith(".srt"):
+            return Failed(Failure.PERMISSION_DENIED, "no")
+        return transfer(src, dest, **kw)
+
+    mover = Mover(
+        lambda: conn, add_show=MagicMock(), playing=lambda _c: nobody, request_scan=MagicMock(),
+        clock=lambda: now[0].isoformat(), move=no_subtitles,
+    )  # fmt: skip
+    now[0] += timedelta(minutes=6)
+    mover.run()
+    move = _moving(api)
+    # Their videos are over there, so they count as moved; only what lies beside them waits.
+    assert (move["state"], move["moved"], move["to_go"]) == ("moving", 3, 0)
+    assert [s["which"] for s in move["stuck"]] == ["Season 1: 1", "Season 1: 2"]
+    assert {s["reason"] for s in move["stuck"]} == {"trailing"}
+    assert move["waiting"] == {k: move["stuck"][0][k] for k in ("reason", "text")}
+
+    for _ in range(5):
+        now[0] += timedelta(hours=2)
+        mover.run()
+    move = _moving(api)
+    assert (move["state"], move["stuck"]) == ("moved", [])
+    assert move["bare"] == ["Season 1: 1", "Season 1: 2"]
+    assert (pressed, move["lacks"]["not_wanted"]) == ([], 3)
+
+    url = f"/api/engine/show-moves/{move['id']}"
+    [move] = api.post(url, json={"press": "get_missing"}).json()["moves"]
+    assert (move["lacks"]["episodes"], move["lacks"]["not_wanted"]) == (3, 0)
+    assert "get_missing" not in move["presses"]
+    assert [(u.kind, u.title_id, u.season) for u in pressed] == [("tv", 1, 1)]
+
+
+def test_nothing_is_moved_while_downloads_are_not_running_or_the_show_is_being_read(
+    api, conn, two_shows
+):
+    [asked] = api.get(REVIEW).json()["shows"]
+    assert _say(api, "move").status_code == 503
+    assert api.get(REVIEW).json()["shows"] == [asked]
+
+    conn.execute(
+        "UPDATE engine_meta SET value = json_remove(value, '$.read_through')"
+        " WHERE key LIKE 'namesakes:%'"
+    )
+    conn.commit()
+    [reading] = api.get(REVIEW).json()["shows"]
+    assert (reading["state"], reading["reading"]) == ("reading", {"read": 3, "of": 3})
+    assert _say(api, "keep").json()["error"] == "reading"
+
+
+def test_a_viewer_is_neither_asked_nor_heard(app_factory, viewer_client, conn, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    _files(conn, (1, 1, "lacks"))
+    client = viewer_client(app_factory(router, conn=conn), conn)
+    answer, press = {"answer": "keep", "shown": "x"}, {"press": "stop"}
+    assert client.get(REVIEW).status_code == 403
+    assert client.post("/api/engine/mixed-shows/1", json=answer).status_code == 403
+    assert client.post("/api/engine/show-moves/1", json=press).status_code == 403
 
 
 def test_an_admin_sees_a_film_that_may_be_another_and_says_what_is_done(api, conn):

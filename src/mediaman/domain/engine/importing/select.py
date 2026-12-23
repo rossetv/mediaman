@@ -46,9 +46,11 @@ from mediaman.domain.engine.decide.whose import (
     Told,
     Whose,
     fits,
+    goes_by_own_name,
     places_in,
     runs_as,
     same_words,
+    together,
     twice,
     whose_name,
 )
@@ -561,6 +563,9 @@ class Elsewhere:
     lengths: Callable[[VideoFile, tuple[int, ...]], Iterable[float]] = lambda _file, _ids: ()
     #: Of another episode of the show; None for a film, or where nothing tells.
     usual: Callable[[], float | None] = lambda: None
+    #: Whether a video of the episodes at those places, which runs as the other show does and so
+    #: many seconds, runs as the show itself does (runs_so_itself).
+    itself: Callable[[Collection[Place], Show, float], bool] = lambda *_: False
 
 
 NOWHERE = Elsewhere()
@@ -617,27 +622,47 @@ class Videos:
         """*file* as left out, when it is another show's of the same name or may well be: by its
         own name or, where that says nothing, by the release's, and by how long it runs. A length
         alone says nothing while another video, of an episode of the grab, runs as this show's
-        does."""
+        does, or where the show's own files of the season run so. One that goes by the show's own
+        name is a person's to judge by its length, and never refused."""
         ours = self._grab.show
         if ours is None:
             return None
         said = self.whose(file)
-        if said.says is Says.OURS:
-            return None
         runs = f"it runs {round((self.length(file) or 0) / 60)} minutes"
+        if said.says is Says.OURS:
+            for lacking in said.among:
+                if self._runs_as(file, ours, lacking) is Says.OTHER:
+                    why = f"its name says {ours.label}, but {runs}, as {lacking.label} does"
+                    return Left(file, Reason.WHOSE, why)
+            return None
         if said.says is Says.OTHER and (other := said.other):
             by_length = self._runs_as(file, ours, other, named=True)
-            if by_length is Says.OTHER:
+            if (said.loose or said.common) and by_length is Says.OURS:
+                return None
+            if said.titled or (by_length is Says.OTHER and not said.sign):
                 return Left(file, Reason.OTHER_SHOW, f"{other.label}, not {ours.label}")
-            told = (
-                f"but {runs}, as this does" if by_length is Says.OURS else "and nothing else tells"
-            )
+            told = "and nothing else tells"
+            if by_length is not Says.NOTHING:
+                told = f"but {runs}, as this does" if by_length is Says.OURS else f"and {runs}"
             return Left(file, Reason.WHOSE, f"its name says {other.label}, {told}")
+        if said.torn and (
+            said.titled or self._runs_as(file, ours, said.torn, named=True) is not Says.OURS
+        ):
+            why = f"its name has signs of {said.torn.label} and of {ours.label}"
+            return Left(file, Reason.WHOSE, why)
+        length, (mine, _) = self.length(file), self._places(file, said.other or ours)
+        if said.other and length and mine and not fits(length, ours, mine):
+            # The name has a title of that show, though this one gives it an episode as well.
+            return Left(file, Reason.WHOSE, f"its name may say {said.other.label}, and {runs}")
         beside = [f for f in self.files if f != file and self.episodes(f)]
         for other in said.among:
             if any(self._runs_as(f, ours, other) is Says.OURS for f in beside):
                 continue
+            if self._runs_itself(file, other):
+                continue
             if self._runs_as(file, ours, other) is Says.OTHER:
+                if self._by_own_name(other):
+                    return Left(file, Reason.WHOSE, f"{runs}, as {other.label} does")
                 return Left(file, Reason.OTHER_SHOW, f"{other.label}, not {ours.label}")
             mine, theirs = self._places(file, other)
             if twice(self.length(file), ours, mine) and fits(self.length(file), other, theirs):
@@ -647,11 +672,39 @@ class Videos:
 
     def unproved(self, file: VideoFile) -> bool:
         """Whether neither the names nor the length show *file* to be this show's, where another
-        has its name."""
+        has its name. That the season runs so itself shows nothing: the other show may as well. Nor
+        does a length where the names contradict themselves."""
         ours, said = self._grab.show, self.whose(file)
+        if said.torn is not None:
+            return True
         return ours is not None and not all(
             self._runs_as(file, ours, other) is Says.OURS for other in said.among
         )
+
+    def runs_as_named(self, file: VideoFile) -> bool:
+        """Whether *file* goes by the show's own name and runs as its season does, or its length
+        settles what its names contradict: enough to ask no person about one that takes no file's
+        place."""
+        ours, said = self._grab.show, self.whose(file)
+        if said.says is Says.OURS:
+            return True
+        if ours is not None and said.torn is not None:
+            return self._runs_as(file, ours, said.torn, named=True) is Says.OURS
+        return all(
+            self._by_own_name(other) and self._runs_itself(file, other) for other in said.among
+        )
+
+    def _by_own_name(self, other: Show) -> bool:
+        """Whether the release goes by the show's own name, and *other* only by it as well."""
+        ours, release = self._grab.show, self._series(self._grab.release_title)
+        return ours is not None and not ours.film and goes_by_own_name(release.title, ours, other)
+
+    def _runs_itself(self, file: VideoFile, other: Show) -> bool:
+        """Whether *file* runs as the show's own files of its season do, whatever the guide says."""
+        length, (mine, _) = self.length(file), self._places(file, other)
+        if not length or not mine or self._kind == "movie":
+            return False
+        return self._elsewhere.itself(mine, other, length)
 
     def _places(self, file: VideoFile, other: Show) -> tuple[list[Place], Collection[Place]]:
         """Where the episodes *file* is taken to hold are in the show, and where *other* has
@@ -676,9 +729,7 @@ class Videos:
             said = whose_name(release, ours, places, others)
         named = self._series(file.path.name)
         if not named.unparsed:
-            own = whose_name(named, ours, places, others)
-            if own.says in (Says.OURS, Says.OTHER):
-                return own
+            said = together(said, whose_name(named, ours, places, others))
         return said
 
     def _runs_as(self, file: VideoFile, ours: Show, other: Show, *, named: bool = False) -> Says:
