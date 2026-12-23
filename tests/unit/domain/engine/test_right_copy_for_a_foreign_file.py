@@ -17,6 +17,7 @@ from mediaman.domain.engine.clients.base import DownloadJob, JobStatus
 from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.decide.candidate import build_candidate
 from mediaman.domain.engine.grab.grabber import Grabber
+from mediaman.domain.engine.grab.nzb_fetch import HostPacer
 from mediaman.domain.engine.importing.run import Importer
 from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
@@ -88,6 +89,7 @@ class _Whole(_Dubs):
             self.status,
             connect=lambda: self.conn,
             clock=self.now,
+            pacer=HostPacer(clock=lambda: 0.0, sleep=lambda _s: None),
         )
         self.searcher = SearchRunner([self.slot], self.status, self.grabber, clock=self.now)
         self.searcher.start()
@@ -588,7 +590,7 @@ def _whole_show(show, seasons, marked):
     return at[:marked], at[-1]
 
 
-@pytest.mark.parametrize(("seasons", "marked"), [(2, 10)])
+@pytest.mark.parametrize(("seasons", "marked"), [(2, 10), (11, 70)])
 def test_a_show_of_wrong_files_gets_every_right_copy_five_at_a_time(show, seasons, marked):
     """A right copy is on offer for a third of them, behind a wrong one for half of those, six wrong
     ones for a third and none for the rest."""
@@ -609,7 +611,7 @@ def test_a_show_of_wrong_files_gets_every_right_copy_five_at_a_time(show, season
     show.offer(*minutes, minutes=minutes)
 
     most, here = 0, set()
-    for look in range(12 * 10):
+    for look in range(12 * 4):
         show.at += 120 * MINUTE
         show.tick()
         most = max(most, show.go_on_once())
