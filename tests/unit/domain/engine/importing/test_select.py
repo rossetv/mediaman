@@ -466,6 +466,29 @@ def test_a_long_video_in_a_folder_of_extras_is_not_taken_for_a_film_that_runs_sh
     assert _taken(lone, _film(minutes=100))[0] == {"Other/x81hd.mkv"}
 
 
+@pytest.mark.parametrize(
+    ("name", "title", "taken"),
+    [
+        ("Making.Of", "The Storm", False),
+        ("Making.Of.1080p.WEB-DL-GRP", None, False),
+        ("Behind.The.Scenes", "TBA", False),
+        ("Deleted.Scenes", "Episode 2", False),
+        ("Making.Of.The.Storm", "The Storm", False),
+        ("The.Making.Of", "The Making Of", True),
+        ("The.Making.Of.Harbour.Lights", "The Making of Harbour Lights", True),
+        ("The.Making.Of.Harbour.Lights", None, True),
+        ("The.Interview", "The Storm", True),
+        ("1080p.Incl.Extras", "The Storm", True),
+    ],
+)
+def test_an_extra_that_numbers_its_episode_is_not_the_episode(name, title, taken):
+    file = f"Show.S01E02.{name}.mkv"
+    grab = _tv("Show.S01E02-GRP", _eps((1, 2), minutes=44, e0={"title": title}))
+    found, selection = _taken({file: (3000, 35), "a8f3k2.mkv": (20, 0.9)}, grab)
+    assert found == ({file} if taken else set())
+    assert taken or "extra" in {f.file.relative: f.detail for f in selection.flagged}[file]
+
+
 def test_what_names_a_wanted_episode_is_no_extra_beside_a_larger_other_one():
     files = {
         "Show.S01E01.mkv": (2000, 90),

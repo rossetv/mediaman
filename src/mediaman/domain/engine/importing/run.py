@@ -1521,6 +1521,14 @@ class Importer:
         current = step["step"]
         episode_ids = items.get(src, ())
         if (
+            current == "transferring"
+            and copied is None
+            and (fault := _root_fault(conn, title.root))
+        ):
+            # Whether its file is in place already cannot be seen: it goes on from here once the
+            # disk is back, and is never taken for one that only waits.
+            raise _Hold(fault)
+        if (
             current in ("planned", "transferring")
             and copied is None
             # One a crash left aside is at no name to be watched by: the new one takes it at once.

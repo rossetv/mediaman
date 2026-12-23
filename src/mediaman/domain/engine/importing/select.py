@@ -58,6 +58,7 @@ from mediaman.domain.engine.importing.named import (
     episode_in,
     film_named,
     is_pack,
+    is_titled,
     show_named,
     titled_as,
 )
@@ -80,7 +81,7 @@ from mediaman.domain.engine.library.namesakes import (
     numbers_of,
 )
 from mediaman.domain.engine.release.parse_tv import ParsedSeries, parse_series
-from mediaman.domain.engine.release.parsed import ParsedRelease, parse_release
+from mediaman.domain.engine.release.parsed import ParsedRelease, names_an_extra, parse_release
 from mediaman.domain.engine.release.quality import Kind, rank
 
 VIDEO_EXTENSIONS = frozenset(
@@ -758,6 +759,10 @@ class Videos:
         ):
             return Left(file, Reason.NOT_MAIN, f"its name says {said.title}", in_doubt=True)
         ids, parsed = self.episodes(file), self._series(file.path.stem)
+        titles = [e.title or "" for e in self._grab.episodes if e.id in ids]
+        own = " ".join(filter(is_titled, titles))
+        if ids and self.claim(file) is not None and names_an_extra(parsed, own):
+            return Left(file, Reason.NOT_MAIN, "its name says it is an extra of the episode")
         # Words the release has too were judged when it was fetched.
         if not ids or says_the_same(parsed, self._series(self._grab.release_title)):
             return None

@@ -15,6 +15,7 @@ from mediaman.domain.engine.release.language import (
 from mediaman.domain.engine.release.parse_movie import ParsedMovie, parse_movie
 from mediaman.domain.engine.release.parse_tv import (
     BESIDE,
+    EXTRAS_OF_ONE,
     MAX_NAME_LENGTH,
     ParsedSeries,
     parse_series,
@@ -127,6 +128,19 @@ def _is_extras(tail: str) -> bool:
     return extra is not None and not (
         BESIDE.search(tail, 0, extra.start()) or _INCLUDED.match(tail, extra.end())
     )
+
+
+def names_an_extra(episode: ParsedSeries, title: str) -> bool:
+    """Whether the name of an *episode* says that it is an extra of it, such as its making of, by
+    words its *title* does not have. With no title known, words that go on may be the title."""
+    tail = _after_title(episode.after, 0, episode.release_group)
+    tag = EXTRAS_OF_ONE.search(tail)
+    if tag is None or not _is_extras(tail):
+        return False
+    if title:
+        said, own = (re.sub(r"[\W_]+", "", text).lower() for text in (tag[0], title))
+        return said not in own
+    return not _in_episode_title(tail, tag, may_end_one=False)
 
 
 def _unfit(tail: str, series: ParsedSeries | None) -> str | None:

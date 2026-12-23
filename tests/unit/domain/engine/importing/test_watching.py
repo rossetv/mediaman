@@ -12,7 +12,7 @@ import pytest
 
 from mediaman.domain.engine import state
 from mediaman.domain.engine.clients.base import DownloadJob, JobStatus
-from mediaman.domain.engine.importing.run import Importer, Result
+from mediaman.domain.engine.importing.run import ROOT_MARKER, Importer, Result
 from mediaman.domain.engine.importing.transfer import Failed, Failure, transfer
 from mediaman.domain.engine.library import store, wanted
 from mediaman.domain.eviction.playing import playing_now
@@ -278,6 +278,39 @@ def test_a_copy_in_place_as_mediaman_stopped_is_taken_in_and_never_left_behind(h
     file = store.get_episode_file(home.conn, store.get_episode(home.conn, home.eps[0])["file_id"])
     assert file["relative_path"].endswith(placed.name) and home.old(1).exists()
     assert not state.import_waits(home.conn, home.grab)
+
+
+def test_a_copy_in_place_on_a_disk_that_is_away_is_not_stopped_unseen_and_goes_on_once_it_is_back(
+    home, tmp_path
+):
+    def copies(src, dest, **_kw):
+        shutil.copy(src, dest)
+        raise KeyboardInterrupt
+
+    importer = home.importer(move=copies)
+    home.later(hours=1)
+    with pytest.raises(KeyboardInterrupt):
+        importer.import_job(JOB, str(home.job))
+    root, away = home.season.parents[1], tmp_path / "away"
+    away.mkdir()
+    for name in (home.season.parent.name, ROOT_MARKER):
+        (root / name).rename(away / name)
+    home.watched = ["e1", "e2"]
+
+    importer = home.importer()
+    home.later(hours=1)
+    importer.resume(home.grab)
+
+    steps = "SELECT step FROM engine_import_steps ORDER BY id"
+    assert home.conn.execute(steps).fetchone()[0] == "transferring"
+    assert not state.import_waits(home.conn, home.grab)
+
+    for name in (home.season.parent.name, ROOT_MARKER):
+        (away / name).rename(root / name)
+    home.watched = []
+    home.later(minutes=1)
+    assert importer.import_job(JOB, str(home.job)).result is Result.IMPORTED
+    assert len(home.new(1)) == 1 and home.new(2) and not home.old(1).exists()
 
 
 def test_the_hours_of_a_wait_end_with_the_download_being_held(home):

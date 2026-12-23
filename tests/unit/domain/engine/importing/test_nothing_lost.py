@@ -324,10 +324,11 @@ class _World:
             unreadable()
         named = all(name.startswith(base) for name, _size, _kw in put)
         told = known or had or (style == "whole" and had is None)
-        if rng.random() < 0.3 and named and told and title not in self.low:
-            # An extra outside any folder of extras, whose name states the better quality; alone
-            # it could not be told from an episode without its adverts, nor beside the film where
-            # the stored runtime, or the half the library has, is as short.
+        told = (told and title not in self.low) or title != "film"
+        if rng.random() < 0.3 and named and told:
+            # An extra outside any folder of extras, whose name states the better quality; an
+            # episode's is told by its name, but a film's could not be, alone or beside the film
+            # where the stored runtime, or the half the library has, is as short.
             length = self.length(holds) * rng.uniform(0.5, 0.85)
             put.append((f"{base}.Making.Of.2160p.BluRay-GRP.mkv", 300,
                         {"length": length, "holds": "something else", "worthless": True}))  # fmt: skip
