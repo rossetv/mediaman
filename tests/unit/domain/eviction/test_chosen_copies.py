@@ -25,7 +25,8 @@ from mediaman.domain.engine.api import (
     TitleKey,
 )
 from mediaman.domain.engine.clients.path_mapping import PathMapper
-from mediaman.domain.engine.decide import search_state
+from mediaman.domain.engine.decide import planner, search_state
+from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.indexers.newznab import (
     NewznabError,
     NewznabIndexerError,
@@ -871,3 +872,51 @@ def test_a_choice_for_a_film_with_no_file_ends_after_a_day_and_is_looked_for_aga
     chosen.indexer.offered = {"small": 1}
     assert chosen.hunt.search() == "grabbed"
     assert chosen.indexer.fetched == ["small"]
+
+
+@pytest.mark.parametrize("reason", ["backlog", "press", "retry"])
+def test_nothing_else_is_fetched_for_a_film_while_the_choice_of_a_copy_waits(chosen, reason):
+    world = chosen.world  # noqa: F811
+    _without_a_file(chosen)
+    ref = _choose(chosen)
+    chosen.indexer.offered = {"small": 1}
+
+    chosen.hunt.search(reason)
+
+    assert chosen.indexer.fetched == []
+    assert Unit("movie", chosen.film) not in {
+        u.unit for u in planner.wanted_lists(world.conn, world.now).missing
+    }
+    assert [q.ref for q in chosen.engine().queue() if q.unfetched] == [ref]
+    # Once the day is over, it is a title like any other.
+    world.now += timedelta(hours=25)
+    assert chosen.hunt.search(reason) == "grabbed"
+
+
+def test_no_title_goes_for_the_automatic_wish_while_a_chosen_copy_waits(chosen):
+    world = chosen.world  # noqa: F811
+    _without_a_file(chosen)
+    assert chosen.hunt.search() == "no_space"
+    assert len(world.engine.wishes()) == 1
+
+    ref = _choose(chosen)
+
+    assert [landing.ref for landing, _ in world.engine.wishes()] == [ref]
+
+
+def test_nothing_else_is_fetched_for_a_season_while_the_choice_of_a_pack_waits(
+    world,  # noqa: F811
+    search,  # noqa: F811
+):
+    offers = _Episodes({"S01": 14})
+    with _Hunt(world, ["", ""], offers, _Sent(world)) as hunt:
+        world.set_free(11)
+        engine = _live(world, hunt)
+        [pack] = engine.search_releases(TitleKey("tv", 900), 1)
+        engine.grab(pack, picked=True, waits=True)
+        offers.offered = {"S01E01": 1}
+
+        hunt.search()
+
+        assert offers.fetched == []
+        assert planner.wanted_lists(world.conn, world.now).missing == ()

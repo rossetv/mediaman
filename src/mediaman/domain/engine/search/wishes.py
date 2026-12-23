@@ -163,9 +163,20 @@ def waiting(
     conn: sqlite3.Connection, now: datetime, may_fetch: MayFetch | None = None
 ) -> list[Wish]:
     """Every release that waits for room and would be taken now if there were, the longest waiting
-    first. What a person said is the title's waits by itself, and nothing else for the same."""
-    found = said_yes(conn, now, may_fetch)
-    held = {(w.unit.kind, w.unit.title_id, slot) for w in found for slot in w.slots}
+    first. What a person said is the title's waits by itself, and nothing else for the same; nothing
+    else at all waits for what a chosen copy does."""
+    theirs = {
+        (one.kind, one.title_id, slot)
+        for one in state.waiting_choices(conn, now).values()
+        if one.picked
+        for slot in one.slots
+    }
+    found = [
+        wish
+        for wish in said_yes(conn, now, may_fetch)
+        if theirs.isdisjoint((wish.unit.kind, wish.unit.title_id, slot) for slot in wish.slots)
+    ]
+    held = theirs | {(w.unit.kind, w.unit.title_id, slot) for w in found for slot in w.slots}
     for row in conn.execute(
         _WAITING, (search_state.NO_SPACE, search_state.UNSURE_NO_SPACE, now.isoformat())
     ).fetchall():

@@ -1079,7 +1079,7 @@ class SearchRunner:
         seasons = sorted({e.season for e in release.episodes})
         unit = unit_for(conn, release.key, seasons[0] if len(seasons) == 1 else None)
         try:
-            ctx = load_context(conn, unit, now)
+            ctx = load_context(conn, unit, now, holds_waiting=False)
         except NoProfile as exc:
             raise EngineUnavailable(str(exc)) from exc
         wanted = frozenset(posts or [(release.indexer_id, release.guid)])

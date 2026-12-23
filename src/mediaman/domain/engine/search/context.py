@@ -61,17 +61,30 @@ def unit_for(conn: sqlite3.Connection, key: TitleKey, season: int | None = None)
 
 
 def load_context(
-    conn: sqlite3.Connection, unit: Unit, now: datetime, library: _Known | None = None
+    conn: sqlite3.Connection,
+    unit: Unit,
+    now: datetime,
+    library: _Known | None = None,
+    *,
+    holds_waiting: bool = True,
 ) -> TitleContext:
     """The context of *unit*'s title as the store has it at *now*. *library* is what
-    ``titles_known_by`` gives for its aliases, where several titles' are read at once.
+    ``titles_known_by`` gives for its aliases, where several titles' are read at once. What a
+    chosen copy waits for room for is ``active``, as if on its way, unless *holds_waiting* is off:
+    a person's own choice may take its place.
 
     Raises ``UnknownTitle`` when the title is gone, ``NoProfile`` when it has no profile, and
     ``ValueError`` when its profile or overrides cannot be read.
     """
-    if unit.kind == "movie":
-        return _movie(conn, unit, library)
-    return _series(conn, unit, now, library)
+    ctx = _movie(conn, unit, library) if unit.kind == "movie" else _series(conn, unit, now, library)
+    if not holds_waiting:
+        return ctx
+    held = (
+        one.slots
+        for one in state.waiting_choices(conn, now).values()
+        if one.picked and (one.kind, one.title_id) == (unit.kind, unit.title_id)
+    )
+    return replace(ctx, active=ctx.active.union(*held))
 
 
 def still_wanted(
