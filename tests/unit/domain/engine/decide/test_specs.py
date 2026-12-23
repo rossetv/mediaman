@@ -312,7 +312,7 @@ def test_an_anime_v2_replaces_only_its_own_groups_file(file_group, taken) -> Non
         series_type="anime",
         episodes=(Episode(117, 1, 17, absolute=17),),
         wanted=frozenset({117}),
-        standings={117: Standing(q.HDTV_1080P, release_group=file_group)},
+        standings={117: Standing(q.WEBDL_1080P, release_group=file_group)},
     )
     assert _judge("[Grp] Example Show - 17v2 [1080p]", ctx).accepted is taken
 
