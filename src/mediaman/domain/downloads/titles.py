@@ -12,10 +12,11 @@ import json
 import sqlite3
 import threading
 import time
+from bisect import bisect_left
 from collections import defaultdict
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any, Literal, NotRequired, TypedDict, cast, get_args
 
 from mediaman.domain.downloads.queue import (
@@ -320,7 +321,7 @@ class Part:
     size: Size | None = None
     added: float = 0.0
     #: Of a show something of which has landed lately: since when it has been looked for, though a
-    #: download of it was taken only later; None where not known.
+    #: download of it was taken only later; None where not known, or for another copy.
     wanted: float | None = None
     stuck: Stuck | None = None
     why: str = ""
@@ -682,9 +683,13 @@ def _tell_all(
     at nothing once it is found. By the first to land alone it would start over at each one."""
     downloads = [p for p in parts if p.download is not None]
     sought = [p for p in parts if p.search is not None]
-    # One found long after the rest landed was looked for all the while: it is of the same go.
+    # One found long after the rest landed was looked for all the while: it is of the same go. What
+    # else is still looked for says so of itself alone, so only where nothing downloads.
     start = min(
-        (p.added if p.wanted is None else min(p.added, p.wanted) for p in downloads + sought),
+        (
+            p.added if p.wanted is None or p.replaces else min(p.added, p.wanted)
+            for p in downloads or sought
+        ),
         default=0.0,
     )
     far: dict[EpisodeRef, int] = {}
@@ -861,7 +866,10 @@ def _asking(engine: Engine, row: Row, waits: Sequence[QueueItem], *, evicts: boo
     if short := {e for p in row.parts if p.stuck == "room" for e in p.episodes}:  # none of a film
         item["room_for"] = _part_name(tuple(short))
     if paused := {e for p in row.parts if p.stuck == "paused" for e in p.episodes}:
-        item["paused"] = _part_name(tuple(paused))
+        # Not by the season, more of which may go on.
+        item["paused"] = (
+            _part_name(tuple(paused)) if len(paused) == 1 else f"{len(paused)} episodes"
+        )
     if item["state"] not in _MOVES:
         item["state"] = "needs_attention"
         if not row.parts or item["kind"] == "film":
@@ -1396,52 +1404,72 @@ def _there(
 
 
 def _wanted(
-    conn: sqlite3.Connection,
-    engine: Engine,
-    response: DownloadsResponse,
-    landed: Sequence[Event],
+    conn: sqlite3.Connection, response: DownloadsResponse, landed: Sequence[Event]
 ) -> dict[str, float]:
-    """By ref, since when each download or search of a show something of which has *landed* has
-    been looked for: since the first search of its season, but for an episode that aired later."""
+    """By ref, since when what each download or search of a show is for has been looked for, where
+    something of the show has *landed*: since the first search of its season that can have been
+    for that very episode, one after it aired, last landed or was last deleted. None of what is
+    to take the place of a file."""
     hero = response["hero"]
     came = {event.key for event in landed if event.key.kind == "tv"}
     queue = [
         q
         for card in [*([hero] if hero else []), *response["queue"]]
         for q in cast("tuple[QueueItem, ...]", card.get("q", ()))
-        if q.key in came
+        if q.key in came and not q.replaces_existing
     ]
     shows = {q.key for q in queue}
     if not shows:
         return {}
-    first: dict[tuple[int, int | None], float] = {}
-    # rationale: only "?" placeholders are interpolated; every value is bound
+    from mediaman.domain.engine.decide import planner
+
+    ids = [show.tmdb_id for show in shows]
+    marks = ",".join("?" * len(ids))
+    searched: defaultdict[tuple[int, int | None], list[str]] = defaultdict(list)
+    # rationale: only "?" placeholders are interpolated, in each of these; every value is bound
     for tmdb_id, season, at in conn.execute(
-        "SELECT s.tmdb_id, j.season_number, MIN(j.created_at) FROM engine_search_jobs j"  # nosec B608
-        " JOIN engine_series s ON s.id = j.title_id WHERE j.kind = 'tv'"
-        f" AND s.tmdb_id IN ({','.join('?' * len(shows))}) GROUP BY 1, 2",
-        [show.tmdb_id for show in shows],
+        "SELECT s.tmdb_id, j.season_number, j.created_at FROM engine_search_jobs j"  # nosec B608
+        " JOIN engine_series s ON s.id = j.title_id"
+        f" WHERE j.kind = 'tv' AND j.reason != 'cutoff' AND s.tmdb_id IN ({marks})"
+        " ORDER BY j.created_at",
+        ids,
     ):
-        first[tmdb_id, season] = _epoch(parse_iso_utc(at))
+        searched[tmdb_id, season].append(at)
+    # What a search has to come after to have been for an episode: it is out, and last landed.
+    after: dict[tuple[int, int, int | None], str] = {}
+    for tmdb_id, season, number, air, at in conn.execute(
+        "SELECT s.tmdb_id, e.season_number, e.episode_number, e.air_date_utc,"  # nosec B608
+        " MAX(CASE WHEN g.state = 'imported' THEN g.state_since END)"
+        " FROM engine_series s JOIN engine_episodes e ON e.series_id = s.id"
+        " LEFT JOIN engine_grab_items i ON i.episode_id = e.id"
+        " LEFT JOIN engine_grabs g ON g.id = i.grab_id"
+        f" WHERE s.tmdb_id IN ({marks}) GROUP BY e.id",
+        ids,
+    ):
+        out = planner.may_air_at(air)
+        after[tmdb_id, season, number] = max(out.isoformat() if out else "", at or "")
+    for tmdb_id, season, at in conn.execute(
+        "SELECT d.tmdb_id, d.season_number, MAX(a.created_at) FROM deleted_media d"  # nosec B608
+        " JOIN audit_log a ON a.id = d.audit_id"
+        f" WHERE d.media_type != 'movie' AND d.tmdb_id IN ({marks}) GROUP BY 1, 2",
+        ids,
+    ):
+        if season is not None and (deleted := parse_iso_utc(at)):
+            after[tmdb_id, season, None] = deleted.isoformat()
+
+    def since(show: TitleKey, e: EpisodeRef) -> str | None:
+        """When *e* was first looked for, as stored: such times sort as they are written."""
+        bound = max(after.get((show.tmdb_id, e.season, n), "") for n in (e.number, None))
+        firsts = []
+        for season in (e.season, None):  # a search for all of the show has none
+            times = searched[show.tmdb_id, season]
+            firsts += times[bisect_left(times, bound) :][:1]
+        return min(firsts, default=None)
+
     found: dict[str, float] = {}
-    for show in shows:
-        try:
-            aired = {e.episode: e.air_date for e in engine.episodes(show)}
-        except (UnknownTitle, ValueError):
-            continue  # dropped since the queue was read
-        for q in (q for q in queue if q.key == show):
-            since = []
-            for e in q.episodes:
-                # A search for all of the show has no season.
-                asks = [
-                    first[k] for k in ((show.tmdb_id, e.season), (show.tmdb_id, None)) if k in first
-                ]
-                if asks:
-                    day = aired.get(e)
-                    out = datetime(day.year, day.month, day.day, tzinfo=UTC) if day else None
-                    since.append(max(min(asks), _epoch(out)))
-            if since:
-                found[q.ref] = min(since)
+    for q in queue:
+        if times := [at for e in q.episodes if (at := since(q.key, e))]:
+            found[q.ref] = _epoch(parse_iso_utc(min(times)))
     return found
 
 
@@ -1525,7 +1553,7 @@ def _gathered(conn: sqlite3.Connection) -> Built:
             there=_there(engine, response, kept),
             landed=landed,
             betters=_unasked(conn, now - _LANDED_FOR),
-            wanted=_wanted(conn, engine, response, landed),
+            wanted=_wanted(conn, response, landed),
         )
     except EngineError:
         return Built(response, outage="engine")

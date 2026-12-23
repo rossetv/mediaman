@@ -1439,13 +1439,16 @@ def test_the_chip_says_when_the_very_next_one_of_any_title_lands(conn, people, f
 
 
 def test_a_held_show_names_the_part_of_it_that_is_paused(conn, people, fake):
-    held, paused, *_ = _busy(fake)
+    held, paused, another, *_ = _busy(fake)
     fake.fail_in_doubt(held, "a.mkv", "its name says another country")
     assert "paused" not in _busy_row(conn)
 
     fake.pause(paused)
-
     assert _busy_row(conn)["paused"] == "Episode 2"
+
+    # Not all of the season: the others go on.
+    fake.pause(another)
+    assert _busy_row(conn)["paused"] == "2 episodes"
 
 
 def test_the_chip_tells_when_the_next_one_lands_and_when_all_are_in(conn, people, fake):
