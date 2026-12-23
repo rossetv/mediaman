@@ -304,6 +304,8 @@ def test_no_title_goes_for_a_waiting_copy_nobody_picked_once_its_file_is_marked_
     assert len(world.engine.wishes()) == 1
     world.conn.execute("UPDATE engine_movie_files SET other_show_state = 'again'")
     world.conn.commit()
+    [waits] = [item for item in chosen.engine().queue() if item.unfetched]
+    assert waits.costs_none is not picked
 
     if picked:
         assert world.evicts() == 10

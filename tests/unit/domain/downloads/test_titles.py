@@ -650,6 +650,18 @@ def test_a_chosen_copy_that_waits_for_room_can_be_stopped_and_has_no_smaller_one
     assert row.item["can"] == ["room", "stop"]
 
 
+def test_a_chosen_copy_no_title_goes_for_offers_no_make_room_and_only_waits():
+    held = _queued(
+        "needs_attention", 1, attention=NO_ROOM, replaces_existing=True, asked=True,
+        unfetched=True, costs_none=True,
+    )  # fmt: skip
+    (row,) = _gathered(held, room={held.ref: (False, {"need": 5})}, makes_room=True)
+
+    item = row.item
+    assert (item["state"], item["can"]) == ("waiting_for_space", ["stop"])
+    assert "stuck" not in item
+
+
 @pytest.mark.parametrize("doubted", [True, False])
 @pytest.mark.parametrize("marked", [True, False])
 def test_make_room_is_offered_where_a_title_may_go_for_any_part(doubted, marked):

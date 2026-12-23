@@ -327,6 +327,7 @@ class LiveEngine:
                     asked=True,
                     attention=NO_ROOM,
                     unfetched=True,
+                    costs_none=wish.spared,
                 )
             )
         return items

@@ -418,6 +418,7 @@ def _download_part(
         here=here,
         room=needed if waiting or stuck == "room" else None,
         download=q,
+        costs_none=q.costs_none,
     )
 
 

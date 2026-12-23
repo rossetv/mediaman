@@ -397,6 +397,9 @@ class QueueItem:
     waits: bool = False
     #: A copy a person chose that is not fetched yet: it is once there is room for it.
     unfetched: bool = False
+    #: Of an unfetched one: no title goes for it, as it would replace a file marked for
+    #: replacement and nobody picked it.
+    costs_none: bool = False
     #: Of a kept download, what a person has to say of it; None where it is no other title that it
     #: may be. While searching, the first such of what is searched for.
     kept: KeptCopy | None = None
