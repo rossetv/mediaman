@@ -170,7 +170,8 @@ class DownloadClient(Protocol):
         ...
 
     def started_at(self) -> int:
-        """When the client itself last started, by its own clock. Raises DownloadClientError."""
+        """When the client itself last started, by its own clock; 0 where it does not say. Raises
+        DownloadClientError."""
         ...
 
     def finish_again(self, job: DownloadJob) -> None:

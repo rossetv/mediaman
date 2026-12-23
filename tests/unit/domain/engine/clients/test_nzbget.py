@@ -798,6 +798,9 @@ def test_when_nzbget_started_and_ended_a_job_are_told_by_its_own_clock(client, r
     rpc.results["history"] = [hist(HistoryTime=4900)]
     assert client.started_at() == 4940
     assert client.history()[0].ended_at == 4900
+    # Half an answer would make it look started just now.
+    rpc.results["status"] = {"ServerTime": 5000}
+    assert client.started_at() == 0
 
 
 @pytest.mark.parametrize(

@@ -536,8 +536,8 @@ class NzbgetClient:
             raise DownloadClientError(f"NZBGet call '{method}' failed") from exc
 
     def started_at(self) -> int:
-        status = self.status()
-        return _count(status.get("ServerTime")) - _count(status.get("UpTimeSec"))
+        now, up = map(self.status().get, ("ServerTime", "UpTimeSec"))
+        return now - up if isinstance(now, int) and isinstance(up, int) else 0
 
     def pauses(self) -> tuple[bool, bool]:
         """Whether all downloading is paused, and whether post-processing is."""
