@@ -190,7 +190,7 @@ def test_a_copy_with_no_room_yet_is_said_to_wait_and_one_without_any_is_refused(
     home.indexer(post(WEB))
     monkeypatch.setattr(unwritten, "free_on", lambda _folder: 0)
     most = [10**15]
-    monkeypatch.setattr(allowance, "room_after_removals", lambda *_args: most[0])
+    monkeypatch.setattr(allowance, "room_after_removals", lambda *_args: lambda _slots: most[0])
 
     (listed,) = _copies(_look(admin, key)).values()
     took = _take(admin, key, listed["id"])

@@ -82,10 +82,10 @@ def short_of_room(conn: sqlite3.Connection, unit: Unit, size: int) -> str | None
 
 
 def room_after_removals(
-    conn: sqlite3.Connection, unit: Unit, key: TitleKey, slots: Collection[int]
-) -> int:
-    """The largest copy for *slots* of the title there can be room for once older titles are
-    removed, the files it replaces gone too; -1 where none may be removed."""
+    conn: sqlite3.Connection, unit: Unit, key: TitleKey
+) -> Callable[[Collection[int]], int]:
+    """Tells the largest copy for some of the title's episodes, or the film, there can be room for
+    once older titles are removed; -1 where none may be removed."""
     # Imported here: what these read through leads back to the search queue, which imports this.
     from mediaman.domain.engine.search.space import _ROOT_OF, Rooms
     from mediaman.domain.eviction.line import line_for
@@ -94,7 +94,7 @@ def room_after_removals(
     cfg = read_eviction_config(conn)
     row = conn.execute(_ROOT_OF[unit.kind], (unit.title_id,)).fetchone()
     if cfg.mode != "on" or row is None or library_still_in_arr(conn):
-        return -1
+        return lambda _slots: -1
     rooms = Rooms(conn)
     ways = rooms.ways(row["path"], row["kind"])
     disk = _by_path(f"{row['path']}/-", library_disks(conn))
@@ -107,7 +107,7 @@ def room_after_removals(
     )
     spare = rooms.free_in(row["path"])
     if not ways or disk is None or not disk.trusted or disk.pooled or stopped or spare is None:
-        return -1
+        return lambda _slots: -1
     own = {
         found[0]
         for found in conn.execute("SELECT id FROM media_items WHERE tmdb_id = ?", (key.tmdb_id,))
@@ -121,26 +121,37 @@ def room_after_removals(
         if one.evictable and one.media_item_id not in own
     )
     if not goes:
-        return -1
-    marks = ", ".join("?" for _ in slots)
-    old = (
-        "SELECT f.size_bytes FROM engine_movies t JOIN engine_movie_files f ON f.id = t.file_id"
-        " WHERE t.id IN"
-        if unit.kind == "movie"
-        else "SELECT f.size_bytes FROM engine_episode_files f WHERE f.id IN"
-        " (SELECT file_id FROM engine_episodes WHERE id IN"
-    )
-    closed = ")" if unit.kind == "tv" else ""
-    replaced = sum(
-        found[0] or 0
-        # rationale: only "?" placeholders are interpolated; every value is bound
-        for found in conn.execute(f"{old} ({marks}){closed}", (*slots,))  # nosec B608
-    )
+        return lambda _slots: -1
     way = ways[0]
     keep = max(cfg.keep_free_gb * GB, MIN_FREE_AFTER_BYTES)
-    most = (spare + goes + replaced - keep - way.margin) // way.times
+    # An old file goes only once the new one is in: until then that one is written beside it.
+    beside = (spare + goes - way.margin) // way.times - MIN_FREE_AFTER_BYTES
     apart = rooms.most_apart(ways)
-    return most if apart is None else min(most, apart)
+
+    def most(slots: Collection[int]) -> int:
+        marks = ", ".join("?" for _ in slots)
+        if unit.kind == "movie":
+            sql = (
+                "SELECT f.size_bytes FROM engine_movies t JOIN engine_movie_files f"
+                f" ON f.id = t.file_id WHERE t.id IN ({marks})"  # nosec B608
+            )
+            values = (*slots,)
+        else:
+            # A file that also holds an episode that stays is not given back.
+            sql = (
+                "SELECT f.size_bytes FROM engine_episode_files f WHERE f.id IN"  # nosec B608
+                f" (SELECT file_id FROM engine_episodes WHERE id IN ({marks})) AND NOT EXISTS"
+                " (SELECT 1 FROM engine_episodes o WHERE o.file_id = f.id"
+                f" AND o.id NOT IN ({marks}))"
+            )
+            values = (*slots, *slots)
+        # rationale: only "?" placeholders are interpolated; every value is bound
+        replaced = sum(found[0] or 0 for found in conn.execute(sql, values))
+        end = (spare + goes + replaced - keep - way.margin) // way.times
+        found = min(end, beside)
+        return found if apart is None else min(found, apart)
+
+    return most
 
 
 def spare_room(conn: sqlite3.Connection, unit: Unit) -> int | None:

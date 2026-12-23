@@ -1263,13 +1263,18 @@ class SearchRunner:
         slots = [e.id for e in ctx.episodes if season is None or e.season == season]
         if episode is not None:
             slots = [e.id for e in ctx.episodes if (e.season, e.number) == (season, episode)]
-        most = allowance.room_after_removals(conn, ctx.unit, key, slots or [ctx.unit.title_id])
+        most = allowance.room_after_removals(conn, ctx.unit, key)
         told: dict[Release, Release] = {}
         for release in lacking:
             said = tuple(r for r in release.rejections if r.reason is not Reason.NO_SPACE)
             waits = False
             if not has_room(free, release.size_bytes):
-                if release.size_bytes > most:
+                its = [
+                    e.id
+                    for e in ctx.episodes
+                    if e.id in slots and EpisodeRef(e.season, e.number) in release.episodes
+                ]
+                if release.size_bytes > most(its or slots or [ctx.unit.title_id]):
                     why = "no room can be made for it"
                     said = (*said, Rejection(RejectionKind.ROOM, why, Reason.NO_ROOM))
                 else:

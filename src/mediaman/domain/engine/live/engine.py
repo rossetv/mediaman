@@ -544,7 +544,7 @@ class LiveEngine:
                     picked=True, by_hand=True,
                 )  # fmt: skip
             except LacksRoom:
-                if release.size_bytes > allowance.room_after_removals(conn, ctx.unit, key, its):
+                if release.size_bytes > allowance.room_after_removals(conn, ctx.unit, key)(its):
                     raise api.NoRoom from None
                 ref = wishes.keep(
                     conn, ctx.unit, verdict.candidate, self._clock(), picked=True, by_hand=True

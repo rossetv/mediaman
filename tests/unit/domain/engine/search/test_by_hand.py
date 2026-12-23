@@ -107,7 +107,7 @@ def _full(monkeypatch, *, removable: bool):
     """The disk has no room; older titles can make some, or cannot."""
     monkeypatch.setattr(unwritten, "free_on", lambda _folder: 0)
     most = 10**15 if removable else -1
-    monkeypatch.setattr(allowance, "room_after_removals", lambda *_args: most)
+    monkeypatch.setattr(allowance, "room_after_removals", lambda *_args: lambda _slots: most)
 
 
 def _freed(monkeypatch):
