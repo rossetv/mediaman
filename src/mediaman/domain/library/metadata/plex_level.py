@@ -64,6 +64,8 @@ class Levelled:
     data: bytes
     #: The segment's last input frames, the warm-up for the segment after it.
     tail: tuple[bytes, ...]
+    #: Given back as it was, its turn not having come.
+    waited_out: bool = False
 
 
 @dataclass(eq=False)
@@ -107,7 +109,7 @@ class Leveller:
         with self._turn(hold) as came:
             if not came:
                 logger.info("plex_level: too many segments at once; one plays unlevelled")
-                return Levelled(segment, adts.frames[-WARM_UP_FRAMES:])
+                return Levelled(segment, adts.frames[-WARM_UP_FRAMES:], waited_out=True)
             data = self._level_segment(segment, source, warm, hold)
         try:
             out = ts_audio.parse(data)

@@ -301,6 +301,7 @@ def test_a_segment_whose_turn_does_not_come_in_time_is_given_back_as_it_is(busy,
     out = leveller.level(SOURCE)
 
     assert (out.data, out.tail) == (SOURCE, tuple(SOURCE_FRAMES))
+    assert out.waited_out
     assert len(_calls(log)) == 2
 
 

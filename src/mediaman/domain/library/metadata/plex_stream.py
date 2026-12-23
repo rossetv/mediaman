@@ -1358,7 +1358,8 @@ class StreamManager:
                 self._levelled.notify_all()
         with self._levelled:
             if stream.loud == "on":
-                stream.level_failures = 0
+                if not levelled.waited_out:
+                    stream.level_failures = 0
                 self._keep_tail(stream, read, number, levelled.tail)
         return levelled.data
 

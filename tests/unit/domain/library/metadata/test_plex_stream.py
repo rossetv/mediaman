@@ -2776,6 +2776,11 @@ def test_the_reaper_puts_the_selection_back_again_when_plex_selects_its_track_on
     assert manager._adding == {}
 
 
+def _tail(segment: bytes) -> tuple[bytes, ...]:
+    # A few bytes, as the real warm-up is, so that keeping it costs the test nothing.
+    return (b"tail of " + segment[:64],)
+
+
 class FakeLeveller:
     """Levels a segment by marking it; *on_level* runs inside each levelling."""
 
@@ -2783,6 +2788,7 @@ class FakeLeveller:
         self.calls: list[tuple[bytes, tuple[bytes, ...]]] = []
         self.on_level = None
         self.fails = False
+        self.waits_out = False
 
     def level(self, segment, warm_up=(), hold=None):
         self.calls.append((segment, tuple(warm_up)))
@@ -2790,7 +2796,9 @@ class FakeLeveller:
             self.on_level(segment, hold)
         if self.fails:
             raise LevelError("exit", 234)
-        return Levelled(b"levelled " + segment, (b"tail of " + segment,))
+        if self.waits_out:
+            return Levelled(segment, _tail(segment), waited_out=True)
+        return Levelled(b"levelled " + segment, _tail(segment))
 
 
 @pytest.fixture
@@ -2898,6 +2906,21 @@ def test_a_levelling_that_works_starts_the_count_of_failures_again(levelling, le
         _segment(levelling, stream_id, "alice", f"0000{number}.ts")
 
     assert levelling.get(stream_id, "alice").loud == "on"
+
+
+def test_a_segment_whose_turn_never_came_leaves_the_count_of_failures_alone(levelling, leveller):
+    stream_id = _start(levelling, level=True)
+    leveller.fails = True
+    for number in range(2):
+        _segment(levelling, stream_id, "alice", f"0000{number}.ts")
+    leveller.fails, leveller.waits_out = False, True
+    _segment(levelling, stream_id, "alice", "00002.ts")
+    assert levelling.get(stream_id, "alice").loud == "on"
+
+    leveller.fails, leveller.waits_out = True, False
+    _segment(levelling, stream_id, "alice", "00003.ts")
+
+    assert levelling.get(stream_id, "alice").loud == "failed"
 
 
 def test_two_levellings_failing_at_once_are_logged_once(levelling, leveller, caplog):
