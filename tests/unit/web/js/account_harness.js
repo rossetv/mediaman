@@ -106,7 +106,7 @@ function page(api, { ai = false, yes = true, tvs = '', changed = '', tiles = '',
   const told = [];
   const session = { 'mm.watch.ask': 'a question', other: 'x' };
   doc.dispatchEvent = (e) => { told.push(e.type); };
-  const ctx = vm.createContext({ document: doc, MM, UIFeedback, setTimeout, clearTimeout() {}, TextEncoder, window: page.window = { MM, innerWidth: 390, resized: [], scrolled: [], scrollTo() { this.scrolled.push('scrollTo'); }, scrollBy() { this.scrolled.push('scrollBy'); }, scroll() { this.scrolled.push('scroll'); }, get scrollY() { this.scrolled.push('scrollY'); return 0; }, addEventListener(type, fn) { if (type === 'resize') this.resized.push(fn); }, matchMedia: () => ({ matches: true }), sessionStorage: { removeItem: (k) => { delete session[k]; } } }, Date: FixedDate, Event, getComputedStyle });
+  const ctx = vm.createContext({ document: doc, MM, UIFeedback, setTimeout, clearTimeout() {}, TextEncoder, window: page.window = { MM, performance, innerWidth: 390, resized: [], scrolled: [], scrollTo() { this.scrolled.push('scrollTo'); }, scrollBy() { this.scrolled.push('scrollBy'); }, scroll() { this.scrolled.push('scroll'); }, get scrollY() { this.scrolled.push('scrollY'); return 0; }, addEventListener(type, fn) { if (type === 'resize') this.resized.push(fn); }, matchMedia: () => ({ matches: true }), sessionStorage: { removeItem: (k) => { delete session[k]; } } }, Date: FixedDate, Event, getComputedStyle });
   const run = (f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx);
   ['core/dom.js', 'settings/rows.js', ...scripts, 'account.js'].forEach(run);
   return {

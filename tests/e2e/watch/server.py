@@ -827,11 +827,14 @@ def _forget(app: FastAPI) -> None:
     """Drop what the app holds of the state before, so the next page reads it as it now is."""
     from mediaman.domain.downloads import coming_up, strip, titles
     from mediaman.domain.library.activity.sampler import SAMPLER
+    from mediaman.platform.rate_limit import reset_all_limiters
     from mediaman.web.routes.download.status import _reset_status_cache_for_tests
     from mediaman.web.routes.search.download import _reset_download_dedup_for_tests
 
     _reset_status_cache_for_tests()
     _reset_download_dedup_for_tests()
+    # The sign-ins one test had refused are not the next one's.
+    reset_all_limiters()
     strip.shared.clear()
     titles.forget_built()
     coming_up.forget()

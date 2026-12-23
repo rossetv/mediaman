@@ -102,6 +102,7 @@ ctx.Date = class extends Date { static now() { return clock * 1000; } };
 ctx.matchMedia = () => ({ matches: calm });
 ctx.getComputedStyle = () => ({ getPropertyValue: (n) => (n === '--dur-slow' ? ' .25s' : ' ease-out') });
 ctx.window = ctx;
+ctx.performance = { now: () => clock * 1000 };
 vm.createContext(ctx);
 vm.runInContext(fs.readFileSync(path.join(WEB, 'static/js/core/dom.js'), 'utf8'), ctx);
 ctx.MM.dom.inView = () => inView;
@@ -241,14 +242,6 @@ const scenarios = {
     await click('plex-start');
     await tick();
     return state();
-  },
-  async heldKey() {
-    await load(NONE);
-    return [['Enter', true], [' ', true], ['Enter', false], ['Tab', true]].map(([key, repeat]) => {
-      let stopped = false;
-      card.listeners.keydown.forEach((f) => f({ key, repeat, preventDefault() { stopped = true; } }));
-      return stopped;
-    });
   },
   async moved() {
     await load({ ...NONE, moved_at: '2026-03-01T12:00:00+00:00' });

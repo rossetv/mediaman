@@ -197,15 +197,12 @@
   }
 
   function copyView(m) {
-    var since = Date.now();
-    /* A second press meant for the row that was here is not a yes. */
-    function meant() { return Date.now() - since >= 300; }
     function press(label, cls, run) {
       var b = button(cls + ' lp-wide', label);
       b.setAttribute('data-k', 'copy-press');
       b.addEventListener('click', function (e) {
         e.stopPropagation();
-        if (meant()) run();
+        run();
       });
       return b;
     }
