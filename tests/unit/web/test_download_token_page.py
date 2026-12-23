@@ -13,7 +13,6 @@ from fastapi.testclient import TestClient
 from mediaman.domain.downloads.notifications import record_download_notification
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import Release, TitleKey
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library.metadata import item_enrichment
 from mediaman.platform.crypto import generate_download_token
 from mediaman.shared.deleted_media import record_deleted_media
@@ -28,6 +27,7 @@ from tests.helpers.factories import (
     insert_suggestion,
     insert_user_pick,
 )
+from tests.helpers.fake_engine import FakeEngine
 
 
 @pytest.fixture(autouse=True)

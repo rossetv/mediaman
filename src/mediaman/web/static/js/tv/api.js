@@ -2,9 +2,10 @@
  * The TV app's talk with mediaman: /api/tv/device/* with the TV's token alone, as tv.js does.
  *
  * TV.api.get(path, done) and TV.api.post(path, body, done, waitMs): `path` is under /api/tv/device/,
- * and `done(status, answer)` is given 0 where nothing came back, or where a proxy's own page did; the
+ * and `done(status, answer)` is given 0 where nothing came back, or where a proxy's own page did (a
+ * 500 stays one: mediaman's own crash says nothing more); the
  * answer is {error: 'timeout'} where mediaman took longer than WAIT_MS, or `waitMs` where given, so
- * as to say it is slow rather than out of reach.
+ * as to say it is slow rather than out of reach; a 429's answer has its Retry-After as retry_after.
  * Each ask says the screen's width (X-TV-Width), which the pictures mediaman gives are sized to;
  * TV.api.width() is that width.
  * Only tv.js's poll decides that the TV is unpaired: a 404 here never forgets the token. A 409
@@ -52,8 +53,12 @@
       clearTimeout(late);
       var got = null;
       try { got = JSON.parse(xhr.responseText); } catch (e) { got = null; }
-      if (!got || typeof got !== 'object') answer(0, {});
-      else answer(xhr.status, got);
+      // mediaman's own crash is bare words, and still an answer from it.
+      if (!got || typeof got !== 'object') answer(xhr.status === 500 ? 500 : 0, {});
+      else {
+        if (xhr.status === 429) got.retry_after = Number(xhr.getResponseHeader('Retry-After')) || 0;
+        answer(xhr.status, got);
+      }
     };
     xhr.open(method, BASE + path, true);
     xhr.setRequestHeader('X-TV-Token', token() || '');

@@ -10,7 +10,6 @@ from fastapi.testclient import TestClient
 
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EpisodeRef, Release, TitleKey
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.platform.crypto import generate_download_token, validate_poll_token
 from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.shared.time import now_utc
@@ -21,6 +20,7 @@ from mediaman.web.routes.download import (
 )
 from mediaman.web.routes.download import router as download_router
 from tests.helpers.factories import insert_audit_log
+from tests.helpers.fake_engine import FakeEngine
 
 NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
 PAST = NOW.date() - timedelta(days=30)

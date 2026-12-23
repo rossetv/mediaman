@@ -44,6 +44,7 @@ from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.engine.reasons import plain_reason
 from mediaman.platform.storage import disk_reads
 from tests.helpers.factories import insert_media_item
+from tests.helpers.import_steps import begin_step
 
 START = datetime(2026, 1, 1, 12, 0, tzinfo=UTC).timestamp()
 NOW = datetime.fromtimestamp(START, UTC).isoformat()
@@ -613,6 +614,21 @@ def test_an_imported_download_leaves_a_folder_another_job_shares(conn, lib, clie
     assert folder.exists() and client.removed == [mine]
 
 
+def test_a_finished_download_goes_from_a_category_the_client_writes_in_capitals(
+    conn, lib, client, imports, make
+):
+    _, folder = lib
+    client.categories = lambda: [ClientCategory("MM-TV", client.dest)]
+    gid = _grab(conn)
+    _at(conn, gid, "downloading")
+    client.finished = [_done()]
+    w = make()
+    w.poll()
+    _imported(imports)
+    w.poll()
+    assert not folder.exists() and client.removed == client.finished
+
+
 def test_a_failed_download_outside_its_category_keeps_its_folder_and_history_entry(
     conn, lib, client, make
 ):
@@ -693,9 +709,8 @@ def test_a_job_the_client_keeps_lacking_holds_its_grab_instead_of_grabbing_again
     w.clock[0] += watcher.VANISHED_SECONDS
     w.poll()
     assert _state(conn, gid) == "held"
-    assert failures.held_problems(conn) == (
-        "Example.Movie is held: The download disappeared from NZBGet and its files weren’t found",
-    )
+    why = plain_reason(state.get_grab(conn, gid)["last_error"])
+    assert why == "The download disappeared from NZBGet and its files weren’t found"
 
 
 def test_a_grab_held_for_a_missing_job_goes_on_when_the_client_lists_it_again(conn, client, make):
@@ -737,7 +752,11 @@ def test_a_job_gone_from_the_client_with_its_folder_on_disk_is_imported_from_the
     assert not folder.exists() and client.removed == []
 
 
-@pytest.mark.parametrize("category", ["films", "mm-movies"], ids=["named now", "sent before"])
+@pytest.mark.parametrize(
+    "category",
+    ["films", "mm-movies", "MM-Movies"],
+    ids=["named now", "sent before", "in capitals"],
+)
 def test_a_folder_is_found_and_cleaned_up_whether_or_not_it_was_sent_to_the_named_category(
     conn, lib, client, imports, make, category
 ):
@@ -747,7 +766,7 @@ def test_a_folder_is_found_and_cleaned_up_whether_or_not_it_was_sent_to_the_name
     client.queued = [_job(tracking="someone-elses")]
     client.categories = lambda: [
         ClientCategory(name, f"/downloads/.mediaman-incoming/{name}")
-        for name in ("films", "mm-movies")
+        for name in {"films", category}
     ]
     gid = _grab(conn)
     _at(conn, gid, "downloading")
@@ -889,7 +908,7 @@ def test_an_import_left_without_its_job_or_its_import_is_held_once_the_job_is_go
     assert _state(conn, gid) == "importing"
     w.clock[0] += 1
     w.poll()
-    assert _state(conn, gid) == "held" and failures.held_problems(conn)
+    assert _state(conn, gid) == "held"
 
 
 # --- after the import -------------------------------------------------------------
@@ -931,7 +950,7 @@ def test_an_import_with_its_file_in_place_goes_on_though_the_client_forgets_the_
     w = _handed_over(conn, client, imports, make)
     gid = conn.execute("SELECT id FROM engine_grabs").fetchone()[0]
     state.set_grab_state(conn, gid, "importing", NOW)
-    step = state.begin_import_step(conn, gid, "/in/a.mkv", NOW, target_path="/lib/a.mkv")
+    step = begin_step(conn, gid, "/in/a.mkv", NOW, target_path="/lib/a.mkv")
     for to in ("transferring", "verified", "recorded"):
         state.advance_import_step(conn, step, to, NOW)
     imports.futures[0].set_result(ImportResult(Result.WATCHED, gid))
@@ -1187,7 +1206,7 @@ def _with_open_step(conn, at, tmdb_id):
     _at(conn, gid, "completed")
     state.set_grab_state(conn, gid, "importing", NOW)
     state.set_grab_state(conn, gid, at, NOW)
-    state.begin_import_step(conn, gid, "/downloads/x.mkv", NOW, target_path="/library/x.mkv")
+    begin_step(conn, gid, "/downloads/x.mkv", NOW, target_path="/library/x.mkv")
     return gid
 
 
@@ -1982,7 +2001,7 @@ def _held_for_room(conn, lib, tmdb_id=21, error="no_room: 9 bytes needed, 1 free
     gid = _ended_grab(
         conn, "trk-full", tmdb_id, "completed", "importing", "held", error=error, our_fault=True
     )
-    step = state.begin_import_step(
+    step = begin_step(
         conn,
         gid,
         str(folder / "Example.Show.S01E01.mkv"),
@@ -2168,7 +2187,7 @@ def _held_film_for_room(conn, root, monkeypatch, *, free=10**12):
     gid = _ended_grab(
         conn, "trk-full", 21, "completed", "importing", "held", error=error, our_fault=True
     )
-    step = state.begin_import_step(
+    step = begin_step(
         conn, gid, str(source), NOW, target_path=str(root / "Another Film" / "film.mkv")
     )
     state.advance_import_step(conn, step, state.IMPORT_FAILED, NOW, error=error)
@@ -2213,7 +2232,7 @@ def test_a_download_held_for_room_with_one_of_its_files_deleted_is_imported_with
 ):
     root = lib[0]
     gid, folder, _ = _held_film_for_room(conn, root, monkeypatch)
-    step = state.begin_import_step(
+    step = begin_step(
         conn, gid, str(folder / "extra.mkv"), NOW, target_path=str(root / "Another Film" / "x.mkv")
     )
     state.advance_import_step(conn, step, state.IMPORT_FAILED, NOW, error="no_room: 1 free")
@@ -2810,16 +2829,15 @@ def _two_lost(conn, lib, client, make):
     return w, bad, good
 
 
-def test_a_download_folder_that_cannot_be_read_is_shown_and_stops_no_other(
+def test_a_download_folder_that_cannot_be_read_holds_its_own_and_stops_no_other(
     conn, lib, client, imports, make, monkeypatch
 ):
     w, bad, good = _two_lost(conn, lib, client, make)
     readable = _unplugged(monkeypatch, lib[1].parent.parent / "mm-movies" / "Bad")
     w.poll()
     assert [job.tracking_id for job, _ in imports.calls] == ["trk-good"]
-    assert failures.held_problems(conn) == (
-        "Bad is held: mediaman can’t read the download’s folder",
-    )
+    why = plain_reason(state.get_grab(conn, bad)["last_error"])
+    assert why == "mediaman can’t read the download’s folder"
     readable()
     w.clock[0] += watcher.HISTORY_SECONDS
     w.poll()

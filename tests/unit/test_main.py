@@ -196,6 +196,12 @@ def serve(app, **kwargs):
     thread = threading.Thread(target=fail, name="worker")
     thread.start()
     thread.join()
+
+    class Leaves:
+        def __del__(self):
+            raise ValueError("api_key='made-up-five'")
+
+    Leaves()
     raise RuntimeError("secret=made-up-four")
 
 uvicorn.run = serve
@@ -226,6 +232,8 @@ def test_every_line_of_a_start_has_its_time_once_and_no_credential(tmp_path):
     ]
     assert bare == []
     assert out.count("follows a pattern") == 1
+    assert out.count("Exception ignored") == 1
+    assert "ERROR mediaman.main: Exception ignored" in out
     for said in (
         "Application startup complete.",
         "Exception in ASGI application",

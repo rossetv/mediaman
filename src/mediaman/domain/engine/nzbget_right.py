@@ -27,7 +27,7 @@ import requests
 
 from mediaman.domain.engine import config_store, news_server, read_cache
 from mediaman.domain.engine.clients import nzbget_setup
-from mediaman.domain.engine.clients.base import DownloadClientError
+from mediaman.domain.engine.clients.base import DownloadClientError, same_category
 from mediaman.domain.engine.clients.nzbget import NzbgetClient, NzbgetConfig
 from mediaman.domain.engine.decide.search_state import enqueue
 from mediaman.domain.engine.gate import engine_mode
@@ -232,15 +232,16 @@ def _look(conn: sqlite3.Connection, secret_key: str) -> bool:
     names = nzbget_setup.known_names(conn, row["id"])
     if not names.whole:
         return False  # a disk does not answer, and nothing is written on a guess
-    # Two libraries may share a category, which NZBGet takes without its case: the first counts.
-    folders: dict[str, tuple[str, str]] = {}
+    # Two libraries may share a category: the first counts.
+    folders: dict[str, str] = {}
     for library in found.libraries:
-        if library.fact.folder is not None:
-            category = library.category
-            folders.setdefault(category.lower(), (category, library.fact.folder))
+        if library.fact.folder is not None and not any(
+            same_category(library.category, name) for name in folders
+        ):
+            folders[library.category] = library.fact.folder
     wanted = {
         category: nzbget_setup.incoming_dest(folder, category, names.pairs)
-        for category, folder in folders.values()
+        for category, folder in folders.items()
     }
     login = config_store.changed_at(conn, "client", row["id"], "login_changed")
     key = (row["id"], row["url"], login, *wanted.items())
@@ -261,9 +262,10 @@ def _look(conn: sqlite3.Connection, secret_key: str) -> bool:
     # One that has none of them has filed nothing yet. Any other goes on as it did.
     new = bool(wanted) and len(runs.missing) == len(wanted)
     change = (*lacks.missing, *lacks.moved)
-    ours = {name.lower() for name in change}
     kinds = tuple(
-        x.fact.kind for x in found.libraries if x.fact.folder and x.category.lower() in ours
+        x.fact.kind
+        for x in found.libraries
+        if x.fact.folder and any(same_category(x.category, name) for name in change)
     )
 
     def tell(
@@ -284,7 +286,7 @@ def _look(conn: sqlite3.Connection, secret_key: str) -> bool:
     elif unknown := [name for name in lacks.missing if name not in todo]:
         left = (
             _UNKNOWN,
-            f"mediaman does not know what NZBGet calls {folders[unknown[0].lower()][1]}. In NZBGet under "
+            f"mediaman does not know what NZBGet calls {folders[unknown[0]]}. In NZBGet under "
             f"Settings, Categories, add {unknown[0]} with that folder.",
         )
     for name in [n for n in todo if not nzbget_setup.writable(n, todo[n])]:
@@ -295,7 +297,7 @@ def _look(conn: sqlite3.Connection, secret_key: str) -> bool:
     blind = None
     try:
         for name in [n for n in todo if n in (*file.missing, *file.moved)]:
-            folder = folders[name.lower()][1]
+            folder = folders[name]
             answer = _asks(conn, client, folder, name, todo[name])
             if not answer:
                 return False

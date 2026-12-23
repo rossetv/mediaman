@@ -15,6 +15,9 @@ pytestmark = [pytest.mark.e2e, pytest.mark.usefixtures("watch_state")]
 
 FILM = "/movie/copper-lane-2021-1021"  # in the library, so its languages are read
 HELD_MS = 1500
+# Milliseconds. Playwright looks at each frame drawn unless told, and WebKit at times draws none for a
+# while.
+_NOW_AND_THEN = 100
 
 
 def test_a_long_unbroken_word_in_a_film_s_overview_stays_within_a_phone_s_width(
@@ -48,20 +51,21 @@ def test_a_long_unbroken_word_in_a_film_s_overview_stays_within_a_phone_s_width(
         context.close()
 
 
+# Puts every motion with an end at its end. The end is not waited for: WebKit at times draws no
+# frame for a while and settles no promise of an animation's end, and a script in the page has no
+# time limit, so that such a wait held a whole run.
+_AT_THE_END = """() => document.getAnimations()
+  .filter((a) => Number.isFinite(a.effect.getComputedTiming().endTime)).forEach((a) => a.finish())"""
 # How far the title and the lines under it sit below the kind line above the title, once what
 # moves them has finished: the kind line rises as it fades in. The head's own foot moves with
 # what else fills in, so only these distances say whether the title's placeholder kept the room
 # of its line.
-_BELOW_KIND = """async () => {
+_BELOW_KIND = f"""() => {{
   const parts = ['.ttl__kind', '.ttl__title', '.ttl__tagline', '.ttl__meta'].map((s) => document.querySelector(s));
-  const moving = document.getAnimations().filter((a) => {
-    const t = a.effect && a.effect.target;
-    return t && parts.some((p) => t === p || t.contains(p));
-  });
-  await Promise.all(moving.map((a) => a.finished.catch(() => null)));
+  ({_AT_THE_END})();
   const top = (n) => n.getBoundingClientRect().top;
   return parts.slice(1).map((n) => top(n) - top(parts[0]));
-}"""
+}}"""
 
 
 @pytest.mark.parametrize("width", [390, 1280, 1920])
@@ -83,7 +87,11 @@ def test_a_deep_linked_title_s_placeholder_takes_the_room_of_its_one_line(
         before = page.evaluate(_BELOW_KIND)
 
         held[0].continue_()
-        page.wait_for_function("() => !document.querySelector('.ttl__title-skel')", timeout=5_000)
+        page.wait_for_function(
+            "() => !document.querySelector('.ttl__title-skel')",
+            polling=_NOW_AND_THEN,
+            timeout=5_000,
+        )
         after = page.evaluate(_BELOW_KIND)
 
         assert max(abs(a - b) for a, b in zip(after, before, strict=True)) <= 0.5, (before, after)
@@ -96,12 +104,8 @@ _BUTTONS_FOOT = """() => document.querySelector('.ttl__actions').getBoundingClie
   - document.querySelector('.ttl__kind').getBoundingClientRect().top"""
 # The same once every motion with an end has ended: what comes in rises 4px as it fades in, and a
 # slow machine may not have played a frame of that rise for a while.
-_BUTTONS_FOOT_AT_REST = f"""async () => {{
-  const moving = () => document.getAnimations().filter((a) =>
-    a.playState !== 'finished' && Number.isFinite(a.effect.getComputedTiming().endTime));
-  for (let now = moving(); now.length; now = moving()) {{
-    await Promise.all(now.map((a) => a.finished.catch(() => null)));
-  }}
+_BUTTONS_FOOT_AT_REST = f"""() => {{
+  ({_AT_THE_END})();
   return ({_BUTTONS_FOOT})();
 }}"""
 _BUTTONS_CAME = """() => document.querySelector('.ttl__actions .watch-btn--play')
@@ -142,7 +146,7 @@ def test_a_deep_linked_film_s_button_placeholders_take_the_room_of_its_buttons(
 
         real = held[0].fetch()
         held[0].fulfill(response=real, json={**real.json(), "trailer_key": trailer})
-        page.wait_for_function(_BUTTONS_CAME, timeout=5_000)
+        page.wait_for_function(_BUTTONS_CAME, polling=_NOW_AND_THEN, timeout=5_000)
         after = page.evaluate(_BUTTONS_FOOT_AT_REST)
 
         assert abs(after - before) <= 1, (before, after)
@@ -171,14 +175,16 @@ def test_a_film_asked_for_ahead_keeps_room_for_a_trailer_only_if_it_has_one(
     page = context.new_page()
     try:
         page.goto(f"{watch_app.url}/")
-        page.wait_for_function("() => window.MMWatch && window.MMWatch.detail", timeout=10_000)
+        page.wait_for_function(
+            "() => window.MMWatch && window.MMWatch.detail", polling=_NOW_AND_THEN, timeout=10_000
+        )
         page.evaluate("(ref) => window.MMWatch.detail.ahead(ref).promise", "movie-1021")
         # Its placeholders are drawn as it opens, before its reply is taken in.
         before = page.evaluate(
             f"(ref) => {{ window.MMWatch.detail.open(ref); return ({_BUTTONS_FOOT})(); }}",
             "movie-1021",
         )
-        page.wait_for_function(_BUTTONS_CAME, timeout=5_000)
+        page.wait_for_function(_BUTTONS_CAME, polling=_NOW_AND_THEN, timeout=5_000)
         after = page.evaluate(_BUTTONS_FOOT_AT_REST)
 
         assert (page.locator(".ttl__actions .ttl__trailer").count() == 1) == bool(trailer)

@@ -17,7 +17,8 @@ async function person(answer, wraps) {
   });
   t.answers.poll = () => ready({ play: null });
   t.answers['app/home'] = { rows: [] };
-  t.answers['app/person/7'] = { ok: true, tmdb_configured: true, person: { name: 'Ana Lund', job: 'Acting' }, ...answer };
+  t.answers['app/person/7'] = Array.isArray(answer) ? answer
+    : { ok: true, tmdb_configured: true, person: { name: 'Ana Lund', job: 'Acting' }, ...answer };
   t.run();
   await t.step(50);
   t.win.TV.screen.push('person', { id: 7, name: 'Ana Lund' });
@@ -26,11 +27,15 @@ async function person(answer, wraps) {
   t.appDoc.querySelectorAll('.tvt-sec').forEach((sec) => {
     rows[sec.querySelector('.tvt-h').textContent] = sec.querySelectorAll('.tvt-card .tvt-cap').map((c) => c.textContent);
   });
+  const why = t.appDoc.querySelector('.tvt-fail p');
+  if (why) return { why: why.textContent, errors: t.errors };
   const name = t.appDoc.querySelector('.tvt-name');
   return { rows, kick: t.appDoc.querySelector('.tvt-kick').textContent, name: name.className, errors: t.errors };
 }
 
 const SCENARIOS = {
+  // mediaman's own crash: a 500 that says nothing.
+  crashed: () => person([500, {}]),
   // A title Plex has, one downloaded and not yet in Plex, one part held, and ones nobody has.
   held: () => person({
     total: 5,

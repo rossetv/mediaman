@@ -76,10 +76,11 @@
 /* What Plex has wrong takes several lines, and a show's head has room for them only without its story. */
 .tvt-top.is-told:not(.is-film) .tvt-ov { display: none; }
 .tvt-top .tvt-bone { margin-bottom: 22px; }
-.tvt-top .tvt-btns { position: absolute; left: 96px; bottom: 0; height: 76px; margin: 0; -webkit-flex-wrap: nowrap; flex-wrap: nowrap; }
+.tvt-top > .tvt-btns { position: absolute; left: 96px; bottom: 0; height: 76px; margin: 0; -webkit-flex-wrap: nowrap; flex-wrap: nowrap; }
 .tva .tvt-top .tvt-btn { height: 76px; min-width: 330px; margin: 0 24px 0 0; padding: 0 38px; font-size: 30px; font-weight: 700;
   -webkit-box-sizing: border-box; box-sizing: border-box; background: #37373d; color: #fff; }
 .tva .tvt-top .tvt-btn.is-f { background: #fff; color: #000; }
+.tva .tvt-top .tvt-btn.is-quiet:not(.is-f) { background: transparent; color: rgba(255, 255, 255, .72); font-weight: 500; }
 .tva .tvt-top .tvt-btn.is-busy { opacity: .7; }
 .tva .tvt-top .tvt-btn.is-off { opacity: .55; }
 /* The one button: how far a download is fills it, in place. */
@@ -130,7 +131,7 @@
 
 .tvt-sec.is-tiles { margin-top: 34px; }
 .is-tiles .tvt-strip { padding-top: 16px; padding-bottom: 8px; margin: 0; }
-.tva .tvt-tile { display: inline-block; vertical-align: top; width: 262px; height: 100px; margin-right: 20px; padding: 0 22px; border-radius: 26px;
+.tva .tvt-tile { display: inline-block; vertical-align: top; width: 270px; height: 100px; margin-right: 20px; padding: 0 18px; border-radius: 26px;
   text-align: left; white-space: normal; background: rgba(255, 255, 255, .1); color: #fff; }
 .tvt-tile b { display: block; font-size: 28px; font-weight: 700; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tvt-tile small { display: block; font-size: 24px; line-height: 1.3; color: rgba(255, 255, 255, .74); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

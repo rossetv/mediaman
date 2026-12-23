@@ -623,9 +623,7 @@ def test_an_ended_series_with_nothing_recent_is_not_refreshed_again_soon(conn):
 
 
 @pytest.mark.parametrize("source", ["tmdb", "frozen"])
-def test_an_episode_tmdb_no_longer_lists_is_looked_for_and_a_short_answer_changes_nothing(
-    conn, source
-):
+def test_only_a_show_with_its_own_numbers_looks_for_what_tmdb_no_longer_lists(conn, source):
     series = _series(conn, numbering_source=source)
     for n in (1, 2, 3):
         store.add_episode(conn, series, 1, n, tmdb_episode_id=100 + n, air_date_utc="2020-01-01")
@@ -637,8 +635,12 @@ def test_an_episode_tmdb_no_longer_lists_is_looked_for_and_a_short_answer_change
         sources.tmdb.infos[1] = answer
         refresh_title(conn, "series", series, NOW + timedelta(days=day), sources)
         looked_for = wanted.wanted_episodes(conn, lambda *_a: False)
-        assert [r["episode_number"] for r in looked_for] == [1, 2, 3]
-        assert sum(r["gone_from_source_at"] is not None for r in looked_for) == gone
+        listed = [1, 2, 3][: 3 - gone]
+        assert [r["episode_number"] for r in looked_for] == (
+            [1, 2, 3] if source == "frozen" else listed
+        )
+        rows = store.list_episodes(conn, series)
+        assert [r["episode_number"] for r in rows if not r["gone_from_source_at"]] == listed
 
 
 def test_no_stored_episode_is_found_gone_while_an_id_of_tmdbs_is_still_to_be_read(

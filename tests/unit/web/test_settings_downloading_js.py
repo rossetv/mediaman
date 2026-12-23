@@ -52,6 +52,25 @@ def test_a_pause_for_want_of_room_ends_by_itself_so_nothing_is_offered(seen) -> 
     assert (text, todo, acts) == ("It goes on by itself once there is room.", "", [])
 
 
+def test_nzbget_is_said_to_be_running_only_where_the_login_has_worked(seen) -> None:
+    never, before = (text for _title, text in seen["unsure"]["login"])
+    assert "running" not in never and "address" in never
+    assert "NZBGet itself is running" in before
+
+
+def test_a_refused_key_that_never_worked_does_not_clear_the_address(seen) -> None:
+    for _title, text in seen["unsure"]["key"]:
+        assert "address is right" not in text
+    assert "address" in seen["unsure"]["key"][0][1]
+
+
+def test_a_new_indexer_that_answers_with_an_error_is_not_said_to_be_silent(seen) -> None:
+    assert seen["unsure"]["never"][0].startswith("Nothing answers")
+    for title, _text in seen["unsure"]["erring"]:
+        assert "trouble of its own" in title
+    assert "never answered" not in seen["unsure"]["row"][1]
+
+
 def test_the_groups_are_not_drawn_before_it_is_known_what_they_hold(seen) -> None:
     assert seen["first"] == {"groups": [], "card": True}
 

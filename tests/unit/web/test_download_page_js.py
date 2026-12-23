@@ -297,7 +297,7 @@ def test_a_folder_that_waits_is_said_as_the_other_places_say_it(
     states: dict, name: str, pill: str
 ) -> None:
     assert states[name]["pill"] == pill
-    assert "The films folder is empty. It waits for an admin." in states[name]["line"]
+    assert "An admin has to look at the library first." in states[name]["line"]
 
 
 def test_a_title_that_is_not_coming_soon_says_when_it_might(states: dict) -> None:

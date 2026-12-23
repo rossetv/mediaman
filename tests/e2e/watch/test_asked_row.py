@@ -39,23 +39,15 @@ def test_arrived_13_days_ago_shows_whole(
         context.close()
 
 
-@pytest.mark.parametrize(
-    ("note", "shown"),
-    [
-        ("10 of 12 episodes are ready", "10 of 12 ready"),
-        ("12 episodes are still missing", "12 still missing"),
-    ],
-    ids=["count", "missing"],
-)
 def test_what_is_there_of_a_show_shows_whole_on_the_narrowest_card(
-    browser: Any, watch_state: WatchApp, note: str, shown: str
+    browser: Any, watch_state: WatchApp
 ) -> None:
     def partly_there(route: Any) -> None:
         answer = route.fetch()
         said = answer.json()
         for item in said["items"]:
             if item["state"] == "ready":
-                item["ready_note"] = note
+                item["ready_note"] = "10 of 12 episodes are ready"
         route.fulfill(response=answer, json=said)
 
     context = browser.new_context(viewport={"width": 390, "height": 900})
@@ -67,7 +59,7 @@ def test_what_is_there_of_a_show_shows_whole_on_the_narrowest_card(
         page.route("**/api/watch/asked", partly_there)
         page.goto(f"{watch_state.url}/")
         capture.settle(page)
-        line = page.locator(".asked-state__text", has_text=shown).first
+        line = page.locator(".asked-state__text", has_text="10 of 12 ready").first
         assert line.evaluate("e => e.scrollWidth <= e.clientWidth")
     finally:
         context.close()

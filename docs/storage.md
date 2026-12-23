@@ -20,7 +20,7 @@ Nothing is deleted on a calendar. Titles go only when a download needs the room.
 |---|---|
 | Automatic eviction | off |
 | Keep free on each disk | 20 GB |
-| Most to evict in a day, per disk | 250 GB |
+| Most per disk each day | 250 GB |
 | Only evict what can be downloaded again | on |
 
 ![The storage panel: 1.17 TB available of 1.6 TB, split into what stays, what is reclaimable and what is free, for each library.](images/storage.webp)

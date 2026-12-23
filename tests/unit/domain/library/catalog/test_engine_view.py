@@ -13,16 +13,15 @@ from mediaman.domain.auth.password_hash import create_user
 from mediaman.domain.downloads import requested
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EngineUnavailable, EpisodeRef, Release, TitleKey
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.library import on_disk, presence, store
 from mediaman.domain.library import catalog
 from mediaman.domain.library.catalog import _engine_view
 from mediaman.domain.library.scanner.repository.media_items import upsert_media_item
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.seen_titles import PersonMarks
-from mediaman.web.routes import tv_app
 from mediaman.web.routes.watch import all_titles, explore_api, next_api
 from tests.helpers.factories import insert_settings
+from tests.helpers.fake_engine import FakeEngine
 
 NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
 TODAY = NOW.date()
@@ -414,9 +413,8 @@ def test_no_disk_is_looked_at_for_the_cards_of_titles_the_library_holds(fake, co
     ]
 
     [card] = explore_api._held_cards(conn, None, "boss", items)  # type: ignore[arg-type]
-    told = tv_app._says(None)(("tmdb-movie-501", "movie-9"))
 
-    assert ("download_says" in card, told, disk.looks) == (False, None, [])
+    assert ("download_says" in card, disk.looks) == (False, [])
 
 
 def test_a_file_the_disk_cannot_read_is_not_said_to_be_lost(fake, conn, monkeypatch):

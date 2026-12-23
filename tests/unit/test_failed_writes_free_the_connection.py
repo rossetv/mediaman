@@ -24,7 +24,6 @@ from mediaman.domain.downloads._notification_claims import (
 )
 from mediaman.domain.downloads.notifications import check_download_notifications
 from mediaman.domain.engine import current
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.web.repository.download import (
     claim_download_token,
     purge_expired_download_tokens,
@@ -36,6 +35,7 @@ from tests.helpers.factories import (
     insert_download_notification,
     insert_settings,
 )
+from tests.helpers.fake_engine import FakeEngine
 
 _OLD = "2000-01-01T00:00:00+00:00"
 

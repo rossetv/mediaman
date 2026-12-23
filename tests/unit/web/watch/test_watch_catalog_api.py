@@ -17,7 +17,6 @@ from fastapi.testclient import TestClient
 from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EngineUnavailable, EpisodeRef, Release, TitleKey
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library import catalog as catalog
 from mediaman.domain.library.catalog import _discover, _library, _season
 from mediaman.domain.library.metadata.plex_watch import PlexUnavailable
@@ -45,6 +44,7 @@ from tests.helpers.factories import (
     insert_suggestion,
     insert_user_pick,
 )
+from tests.helpers.fake_engine import FakeEngine
 from tests.unit.web.watch.test_watch_pages import FakePlex
 
 ADMIN_KEYS = {"size", "size_bytes", "deletion", "actions"}

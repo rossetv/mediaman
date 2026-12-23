@@ -37,6 +37,7 @@ from .base import (
     DownloadLoginError,
     DownloadNoAnswerError,
     DownloadRefusedError,
+    same_category,
 )
 from .nzbget import RENAME_OPTION, NzbgetClient, renames
 from .path_mapping import PathMapper
@@ -297,14 +298,14 @@ def _needs(
     values = {name.lower(): value for name, value in options}
     moved = []
     for name, folder in wanted.items():
-        if move and folder is not None and name.lower() in there:
-            now = values.get(f"category{there[name.lower()][1]}.destdir", "")
+        if move and folder is not None and (n := _number(there, name)):
+            now = values.get(f"category{n}.destdir", "")
             now = now.replace("${MainDir}", values.get("maindir", "")).rstrip("/\\")
             if f"/{INCOMING}/" in now.replace("\\", "/") and now != folder.rstrip("/\\"):
                 moved.append(name)
     said = values.get(RENAME_OPTION.lower())
     return Needs(
-        tuple(name for name in wanted if name.lower() not in there),
+        tuple(name for name in wanted if not _number(there, name)),
         tuple(moved),
         by_itself if said is None else renames({RENAME_OPTION: said}),
     )
@@ -395,7 +396,7 @@ def set_right(
 
 def _fixed(options: list[Option], wanted: Mapping[str, str], needs: Needs) -> list[Option]:
     there = _categories(options)[0]
-    new = {f"category{there[n.lower()][1]}.destdir": wanted[n] for n in needs.moved}
+    new = {f"category{_number(there, n)}.destdir": wanted[n] for n in needs.moved}
     if needs.renaming:
         new[RENAME_OPTION.lower()] = "no"
     fixed = [(name, new.pop(name.lower(), value)) for name, value in options]
@@ -522,16 +523,21 @@ def _holds_non_ascii(client: NzbgetClient) -> bool:
     return not reply.isascii() or b"u" in re.findall(rb"\\(.)", reply)
 
 
-def _categories(options: list[Option]) -> tuple[dict[str, tuple[str, int]], int]:
-    """The categories NZBGet reads from *options*, by name in lower case, each with its name and
-    number; and the first number with no line, where it stops reading."""
+def _number(there: list[tuple[str, int]], name: str) -> int | None:
+    """The number of the category *name*, which counts from 1."""
+    return next((n for theirs, n in there if same_category(theirs, name)), None)
+
+
+def _categories(options: list[Option]) -> tuple[list[tuple[str, int]], int]:
+    """The categories NZBGet reads from *options*, each with its name and number; and the first
+    number with no line, where it stops reading."""
     values = {name.lower(): value for name, value in options}
     used = {int(m[1]) for name, _ in options if (m := _CATEGORY_LINE.match(name))}
-    found: dict[str, tuple[str, int]] = {}
+    found: list[tuple[str, int]] = []
     n = 1
     while n in used:
         if name := values.get(f"category{n}.name"):
-            found.setdefault(name.lower(), (name, n))
+            found.append((name, n))
         n += 1
     return found, n
 

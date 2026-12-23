@@ -15,10 +15,9 @@
   of a deletion: its grab is held for a time, and what it was for is then fetched again.
 
 After ``FAILURE_CAP`` counted failures a season or movie gives up: nothing is
-grabbed in the failed one's place, the planner searches it only weekly, and its requesters are owed the
-"couldn't find it" mail. A successful import, or a person asking for it again, resets the
-count. Each decision is written in one transaction before anything follows from it, so a
-crash never counts a failure twice or loses one; the mail and the next grab come after.
+grabbed in the failed one's place, and the planner searches it only weekly. A successful import,
+or a person asking for it again, resets the count. Each decision is written in one transaction before anything follows from it, so a
+crash never counts a failure twice or loses one; the next grab comes after.
 
 Adapted from Sonarr (https://github.com/Sonarr/Sonarr) and Radarr (https://github.com/Radarr/Radarr),
 Download/FailedDownloadService.cs and Download/RedownloadFailedDownloadService.cs, Copyright (c)
@@ -147,9 +146,8 @@ def release_failed(
     it never arrived (*dead*, or it stood still), then
     hand each season or movie that has not given up to *next_release* (a retry search is
     queued for it without one, or when it raises), flag the failed event as retrying when
-    another grab now holds what this one held, and owe the requesters of each that just
-    gave up their mail. Returns the seasons (-1 for a movie) that gave up; None when the
-    grab could not fail from where it is, and then nothing follows."""
+    another grab now holds what this one held. Returns the seasons (-1 for a movie) that gave up;
+    None when the grab could not fail from where it is, and then nothing follows."""
     grab = state.get_grab(conn, grab_id)
     if grab is None:
         return None
@@ -167,8 +165,6 @@ def release_failed(
         return None
     done = "failed and was blocklisted" if blamed else "failed"
     logger.info("the download of %s %s: %s", grab["release_title"], done, reason)
-    if gave_up:
-        _mail_given_up(conn, grab["kind"], grab["title_id"], gave_up)
     stopped: list[Unit] = []
     try:
         stopped = _stop_those_like(conn, grab, reason, now)
@@ -193,7 +189,8 @@ def release_failed(
 def lift_refusals(conn: sqlite3.Connection, now: str) -> int:
     """Take off the blocklist what was refused for the good file there alone, where that file is gone
     or being replaced since and so counts as none; no longer count those failures, and have what they
-    were for searched for again. Returns how many downloads that was.
+    were for searched for again. Returns how many downloads that was. So are those refused for their
+    length alone that agree on it, each once (``_free_for_their_length``).
 
     None is lifted while any file of what it was for still counts, so it cannot be refused so again
     and lifted again."""
@@ -211,10 +208,48 @@ def lift_refusals(conn: sqlite3.Connection, now: str) -> int:
                 state.forget_failure(conn, grab)
                 units.update(state.grab_units(conn, grab["id"]))
                 lifted += 1
+    for grab in _free_for_their_length(conn):
+        units.update(state.grab_units(conn, grab["id"]))
+        lifted += 1
     for kind, title_id, season in sorted(units):
         if not _given_up(conn, kind, title_id, season):
             _next(conn, Unit(kind, title_id, None if kind == "movie" else season), now, None)  # type: ignore[arg-type]
     return lifted
+
+
+def _free_for_their_length(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    """Take off the blocklist the releases refused for their length alone that run as long as another
+    of the title does, where no file there counts: what is listed is wrong then. Returns the
+    downloads they were refused as."""
+    # Imported here: these lead back to this module.
+    from mediaman.domain.engine.importing.select import agree
+    from mediaman.domain.engine.library.namesakes import films, namesakes
+
+    freed = []
+    for grab in conn.execute(
+        "SELECT * FROM engine_grabs g WHERE g.state = 'failed' AND g.ran IS NOT NULL AND EXISTS ("
+        "SELECT 1 FROM engine_blocklist b WHERE b.kind = g.kind AND b.title_id = g.title_id"
+        " AND b.release_title = g.release_title AND b.reason LIKE ?)",
+        (f"{NOTHING_TO_IMPORT}%",),
+    ).fetchall():
+        kind, title_id = grab["kind"], grab["title_id"]
+        kept = state.kept_lengths(conn, kind, title_id)
+        own = next(ran for grab_id, _, ran in kept if grab_id == grab["id"])
+        alike = any(
+            mine.items == theirs.items
+            and agree(mine.seconds, theirs.seconds)
+            and are_independent(kind, (grab["release_title"], mine.size), (release, theirs.size))
+            for _, release, ran in kept
+            for theirs in ran
+            for mine in own
+        )
+        # Where another show or film has the name, it does not say which of them it is.
+        shared = namesakes(conn, title_id) if kind == "tv" else films(conn, title_id)[1:]
+        if not alike or shared:
+            continue
+        if not any(_files_there(conn, grab)) and state.free_length(conn, grab["id"]):
+            freed.append(grab)
+    return freed
 
 
 def _files_there(conn: sqlite3.Connection, grab: sqlite3.Row) -> list[bool]:
@@ -298,6 +333,18 @@ def _ended_so_before(conn: sqlite3.Connection, grab: sqlite3.Row, reason: str, n
     )
 
 
+def another_stood_still(conn: sqlite3.Connection, release: str) -> bool:
+    """Whether a download of another release than *release*, of any title, stood still and none was
+    imported since."""
+    found = conn.execute(
+        "SELECT 1 FROM engine_grabs WHERE state = 'failed' AND last_error = ?"
+        " AND release_title != ? AND state_since > COALESCE("
+        "(SELECT MAX(state_since) FROM engine_grabs WHERE state = 'imported'), '') LIMIT 1",
+        (STOOD_STILL, release),
+    ).fetchone()
+    return found is not None
+
+
 def one_name(count: int) -> str:
     """Why a pack failed whose *count* videos NZBGet renamed to one name, each over the last."""
     return f"{_ONE_NAME}{count} videos: it gave them all one name"
@@ -354,10 +401,10 @@ def skipped(
         grab_next(conn, grab_id, now=now, next_release=next_release)
 
 
-def next_waits(conn: sqlite3.Connection, grab_id: int, *, now: str) -> bool:
-    """Whether the grab is to end later, as too many in a row that the client had of the film, or of
-    an episode it is for, ended with nothing blamed (``blameless``) and the wait since the last is
-    not over. One of it that is imported, or a person asking for it again, begins the count anew."""
+def _blameless_so_far(conn: sqlite3.Connection, grab_id: int) -> tuple[int, str]:
+    """How many in a row that the client had of the film, or of an episode the grab is for, ended
+    with nothing blamed (``blameless``), and when the last did. One of it that is imported, or a
+    person asking for it again, begins the count anew."""
     row = conn.execute(
         "SELECT COUNT(*), MAX(g.state_since) FROM engine_grab_items own"
         " JOIN engine_grab_items i ON i.episode_id = own.episode_id OR i.movie_id = own.movie_id"
@@ -374,12 +421,24 @@ def next_waits(conn: sqlite3.Connection, grab_id: int, *, now: str) -> bool:
         " GROUP BY own.rowid ORDER BY 1 DESC, 2 DESC LIMIT 1",
         (grab_id, SKIPPED, SET_ASIDE),
     ).fetchone()
-    over = -1 if row is None else row[0] + 1 - BLAMELESS_IN_A_ROW
+    return (0, "") if row is None else (row[0], row[1])
+
+
+def may_stand(conn: sqlite3.Connection, grab_id: int) -> bool:
+    """Whether the grab, should it come to a stop, may be left as it is for days (``next_waits``)."""
+    return _blameless_so_far(conn, grab_id)[0] + 1 >= BLAMELESS_IN_A_ROW
+
+
+def next_waits(conn: sqlite3.Connection, grab_id: int, *, now: str) -> bool:
+    """Whether the grab is to end later, as too many in a row ended with nothing blamed
+    (``_blameless_so_far``) and the wait since the last is not over."""
+    ended, last = _blameless_so_far(conn, grab_id)
+    over = ended + 1 - BLAMELESS_IN_A_ROW
     if over < 0:
         return False
     wait = min(BLAMELESS_WAIT * 2 ** min(over, 10), BLAMELESS_WAIT_MAX)
     # One that ended in what is the future now was taken before the clock was set back.
-    since = datetime.fromisoformat(now) - datetime.fromisoformat(row[1])
+    since = datetime.fromisoformat(now) - datetime.fromisoformat(last)
     return timedelta(0) <= since < wait
 
 
@@ -450,27 +509,6 @@ def deleted_by_hand(conn: sqlite3.Connection, kind: str, title_id: int, release:
         if name_key(name) == key:
             return bool(how == "cancelled" and error == DELETED_BY_HAND)
     return False
-
-
-def held_problems(conn: sqlite3.Connection) -> tuple[str, ...]:
-    """Each grab that waits for a fix (run.WAITS_FOR_A_FIX_SQL), in plain words for the admin,
-    as health reports."""
-    from mediaman.domain.engine.importing.run import WAITS_FOR_A_FIX_SQL
-
-    rows = conn.execute(
-        "SELECT release_title, last_error, kind, title_id FROM engine_grabs g"
-        f" WHERE {WAITS_FOR_A_FIX_SQL} ORDER BY state_since, id"
-    ).fetchall()
-    # Imported where used: it reads the importer, which imports this module.
-    from mediaman.domain.engine.library import asking
-
-    waiting = asking.titles(conn) if rows else {}
-    lines = []
-    for r in rows:
-        error = r["last_error"] or "no reason given"
-        why = asking.held_reason(waiting, r["kind"], r["title_id"], error)
-        lines.append(f"{r['release_title']} is held: {why}")
-    return tuple(lines)
 
 
 def bad_uploads(conn: sqlite3.Connection, kind: str, title_id: int) -> BadUploads:
@@ -771,6 +809,17 @@ def _packs_untold(conn: sqlite3.Connection, episode_ids: tuple[int, ...]) -> int
     return int(row[0])
 
 
+def are_independent(kind: str, one: tuple[str, int], other: tuple[str, int]) -> bool:
+    """Whether two videos, each its release and size, were made apart, so that one can vouch for the
+    other: by two groups, and no file of one posted anew under the other's name, which has the very
+    same size. Where one names no group its size has to be clearly another."""
+    (name, size), (others, theirs) = one, other
+    groups = [parse_release(n, kind).release_group for n in (name, others)]  # type: ignore[arg-type]
+    if groups[0] and groups[1]:
+        return size != theirs and groups[0].casefold() != groups[1].casefold()
+    return release_key(name) != release_key(others) and not is_same_upload(size, theirs)
+
+
 def is_same_upload(size: int, other: int) -> bool:
     """Whether two files are so much of a size that they may be one, whoever posted them."""
     return abs(size - other) <= _SAME_UPLOAD_SIZE * max(size, other)
@@ -863,42 +912,3 @@ def _candidate(entry: dict[str, object], kind: str) -> Candidate:
         parsed=parse_release(title, kind),  # type: ignore[arg-type]
         published_at=entry.get("published_at"),  # type: ignore[arg-type]
     )
-
-
-def _mail_given_up(conn: sqlite3.Connection, kind: str, title_id: int, seasons: list[int]) -> None:
-    """Owe the waiting requesters of what just gave up their "couldn't find it" mail."""
-    # Imported here so the engine loads none of the mail code until a title gives up.
-    from mediaman.domain.downloads.request_updates import close_given_up
-
-    try:
-        if kind == "movie":
-            movie = conn.execute(
-                "SELECT tmdb_id FROM engine_movies WHERE id = ?", (title_id,)
-            ).fetchone()
-            if movie is not None:
-                close_given_up(conn, {"kind": "movie", "tmdb_id": movie["tmdb_id"]}, None)
-            return
-        series = conn.execute(
-            "SELECT tmdb_id, tvdb_id FROM engine_series WHERE id = ?", (title_id,)
-        ).fetchone()
-        if series is None:
-            return
-        rows = conn.execute(
-            "SELECT season_number, monitored, evicted_at FROM engine_seasons WHERE series_id = ?",
-            (title_id,),
-        ).fetchall()
-        card = {
-            "kind": "tv",
-            "tmdb_id": series["tmdb_id"],
-            "tvdb_id": series["tvdb_id"],
-            "stuck_seasons": [
-                {
-                    "number": r["season_number"],
-                    "monitored": bool(r["monitored"]) and r["evicted_at"] is None,
-                }
-                for r in rows
-            ],
-        }
-        close_given_up(conn, card, seasons)
-    except Exception:  # rationale: the give-up is recorded; the mail must not undo it
-        logger.exception("owing the requesters of a title that gave up their mail failed")

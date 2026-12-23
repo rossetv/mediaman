@@ -22,7 +22,7 @@ _WHOLE = {
     "the download holds no readable video": _BROKEN,
     "no file's runtime could be read": "The file couldn’t be read. It may be broken or not a video",
     "the download's file was cut short as the disk was full": (
-        "The file was cut short: the disk was full as NZBGet moved it"
+        "The file was cut short: NZBGet’s disk was full"
     ),
     "the download holds nothing to import": "The download has nothing to add to the library",
     "NZBGet did not unpack this download": "NZBGet didn’t unpack the download",

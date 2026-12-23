@@ -12,10 +12,10 @@ from mediaman.domain.engine import config_store, health_check, nzbget_right
 from mediaman.domain.engine.clients import checks as client_checks
 from mediaman.domain.engine.clients import nzbget
 from mediaman.domain.engine.clients.base import ClientCategory
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.mail import indexer_expiry
 from mediaman.platform.db import get_db
 from mediaman.web.routes.settings import engine_clients, engine_indexers
+from tests.helpers.fake_engine import FakeEngine
 from tests.unit.domain.engine.clients.test_checks import StubNzbget
 from tests.unit.web.test_engine_downloading_routes import StandIns
 

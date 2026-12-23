@@ -9,6 +9,5 @@ CSS = Path(__file__).resolve().parents[3] / "src/mediaman/web/static/css/_watch.
 
 def test_a_title_asked_for_that_can_be_played_takes_the_empty_library_notice_away() -> None:
     assert (
-        ".watch-rows:has(.asked-row :is(.is-playable, "
-        '[data-asked-state="new"], [data-asked-state="ready"])) > .watch-empty { display: none; }'
+        ".watch-rows:has(.asked-row .is-playable) > .watch-empty { display: none; }"
     ) in CSS.read_text(encoding="utf-8")

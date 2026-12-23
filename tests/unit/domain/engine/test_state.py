@@ -9,6 +9,7 @@ import pytest
 
 from mediaman.domain.engine import state
 from mediaman.domain.engine.library import store
+from tests.helpers.import_steps import begin_step
 
 NOW = "2026-01-01T12:00:00+00:00"
 LATER = "2026-01-02T12:00:00+00:00"
@@ -146,7 +147,7 @@ def test_unknown_values_are_refused(conn, eps):
 
 def test_import_steps_only_go_forward_or_to_failed(conn, eps):
     gid = _grab(conn, episodes=eps)
-    sid = state.begin_import_step(conn, gid, "/dl/a.mkv", NOW, target_path="/tv/a.mkv")
+    sid = begin_step(conn, gid, "/dl/a.mkv", NOW, target_path="/tv/a.mkv")
     step = lambda: conn.execute(  # noqa: E731
         "SELECT step FROM engine_import_steps WHERE id = ?", (sid,)
     ).fetchone()[0]
@@ -162,7 +163,7 @@ def test_import_steps_only_go_forward_or_to_failed(conn, eps):
 
 def test_an_import_step_cannot_be_skipped_and_done_cannot_fail(conn, eps):
     gid = _grab(conn, episodes=eps)
-    sid = state.begin_import_step(conn, gid, "/dl/a.mkv", NOW)
+    sid = begin_step(conn, gid, "/dl/a.mkv", NOW)
     with pytest.raises(ValueError):
         state.advance_import_step(conn, sid, "verified", LATER)
     for step in state.IMPORT_STEPS[1:]:
@@ -326,12 +327,11 @@ _WRITES = {
     "fail_release": lambda c: state.fail_release(c, 1, NOW, error="x"),
     "take_back_grab": lambda c: state.take_back_grab(c, 1, NOW, client_job_id="7"),
     "keep_lengths": lambda c: state.keep_lengths(c, 1, []),
-    "free_lengths": lambda c: state.free_lengths(c, [1]),
+    "free_length": lambda c: state.free_length(c, 1),
     "fail_kept": lambda c: state.fail_kept(c, NOW),
     "refuse_file": lambda c: state.refuse_file(c, "tv", 1, "r", NOW),
     "cancel_grab": lambda c: state.cancel_grab(c, 1, NOW, error="x"),
     "mark_retrying": lambda c: state.mark_retrying(c, 1),
-    "begin_import_step": lambda c: state.begin_import_step(c, 1, "/dl/a", NOW),
     "advance_import_step": lambda c: state.advance_import_step(c, 1, "transferring", NOW),
     "wait_import_step": lambda c: state.wait_import_step(c, 1),
     "cancel_waiting_import": lambda c: state.cancel_waiting_import(c, 1, NOW, error="x"),
@@ -507,7 +507,7 @@ def test_an_import_that_took_the_place_of_a_file_is_a_replacement(conn, eps):
     gid = _grab(conn, "t1", episodes=eps)
     for step in ("completed", "importing"):
         state.set_grab_state(conn, gid, step, NOW)
-    state.begin_import_step(conn, gid, "/dl/a.mkv", NOW, old_file_id=7)
+    begin_step(conn, gid, "/dl/a.mkv", NOW, old_file_id=7)
     state.set_grab_state(conn, gid, "imported", LATER)
     assert conn.execute("SELECT replaced FROM engine_events WHERE kind = 'imported'").fetchone()[0]
 

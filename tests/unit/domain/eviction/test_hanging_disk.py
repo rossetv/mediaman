@@ -17,7 +17,6 @@ import pytest
 
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import TitleKey
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.eviction import aside, removed, removing, run
 from mediaman.domain.eviction import disks as disks_module
 from mediaman.domain.eviction.disks import NO_ANSWER
@@ -30,6 +29,7 @@ from mediaman.platform.db import open_thread_connection
 from mediaman.platform.storage import deletion, disk_reads
 from mediaman.platform.storage.deletion import ASIDE
 from tests.helpers.factories import insert_media_item, insert_settings
+from tests.helpers.fake_engine import FakeEngine
 from tests.helpers.mountinfo import container_mounts
 
 NOW = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)

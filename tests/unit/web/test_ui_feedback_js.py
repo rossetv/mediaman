@@ -248,3 +248,7 @@ def test_a_toast_pushed_out_by_the_height_budget_leaves_the_flow_and_nothing_is_
     assert out["live"] == ["b", "c"]
     assert out["leavingPinned"] == "absolute"
     assert out["display"] == ["", ""] and out["host"] == ""
+
+
+def test_back_closes_a_sheet_opened_under_a_toast_and_no_entry_is_left_behind() -> None:
+    assert _run("sheetUnderToast") == {"byBack": {"closed": True, "at": 0}, "byButton": {"at": 0}}

@@ -4,9 +4,9 @@ Each import is a job on a thread of its own, which the page polls. The other app
 are held by the job, in memory, for as long as it needs them and no longer; they are never put
 in an answer, a log line, an audit row or a setting. A job is bound to the session that started
 it, and only one runs at a time. It goes on when the tab is closed or the setup's password
-window ends: starting, applying and choosing ask for a recent password, polling and stopping
-only for the same session. A restart loses the job; what it brought in is kept, each title
-whole.
+window ends: starting and choosing ask for a recent password, polling and stopping only for the
+same session. A restart loses the job; what it brought in is kept, each title whole, and the
+page is told that it was cut short.
 
 It is offered on first run: once setup has finished nothing new starts here, though a job
 already running can still be watched and stopped. One thing may still start then: the reading
@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import math
 import secrets
 import threading
 import time
@@ -35,14 +36,19 @@ from starlette.responses import Response
 from mediaman.domain.auth._token_hashing import hash_token
 from mediaman.domain.auth.middleware import get_current_admin
 from mediaman.domain.auth.reauth import has_recent_reauth
-from mediaman.domain.engine import current
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.library.metadata.build import build_plex_from_db, plex_connector
 from mediaman.domain.setup import plex_server
 from mediaman.domain.setup.progress import PENDING, SOURCE_KEY, read_progress
 from mediaman.platform.db import get_db, open_thread_connection, write_transaction
 from mediaman.platform.rate_limit import RateLimiter, get_client_ip
-from mediaman.shared.arr_move import has_titles_from, library_still_in_arr
+from mediaman.shared.arr_move import (
+    MOVE_APPLIED,
+    MOVE_STARTED,
+    _detail,
+    has_titles_from,
+    library_still_in_arr,
+)
 from mediaman.shared.settings_reader import get_string_setting
 from mediaman.shared.time import now_iso
 from mediaman.web.cookies import read_session_token
@@ -62,8 +68,8 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-#: How long a finished dry run keeps the keys, waiting to be applied.
-_READY_SECONDS = 1800.0
+#: How long a move that a folder or a disk stopped keeps the keys, to be tried again.
+_HELD_SECONDS = 1800.0
 #: How long an ended job can still be polled, so a page opened again finds how it went.
 _KEEP_SECONDS = 3600.0
 _MAX_JOBS = 50
@@ -71,7 +77,8 @@ _START_LIMITER = RateLimiter(max_attempts=30, window_seconds=3600, key="actor")
 _POLL_LIMITER = RateLimiter(max_attempts=60, window_seconds=60, key="actor")
 
 Kind = Literal["arr", "plex", "scan"]
-State = Literal["running", "ready", "applying", "done", "failed"]
+#: An import is ``running`` until its first write and ``applying`` from then on.
+State = Literal["running", "applying", "done", "failed"]
 
 _FAILED = {
     "code": "failed",
@@ -83,15 +90,19 @@ _CANCELLED = {
     "message": "Stopped. Anything already brought in is kept, each title whole; run it again"
     " to bring in the rest.",
 }
-_EXPIRED = {
-    "code": "expired",
-    "message": "This import is no longer held here, so its keys are gone. Start it again.",
-}
+_EXPIRED = "This import is no longer held here, so its keys are gone. Start it again."
 _NO_PLEX = {"code": "no_plex", "message": "Connect Plex first, in the Plex step."}
 _NO_FOLDERS = {"code": "bad_choice", "message": "Give at least one library its folder first."}
 _PLEX_UNREADABLE = {
     "code": "unreachable",
     "message": "Plex could not be read. Check that it is running, then try again.",
+}
+#: The audit event of a reading of Plex that ended.
+_PLEX_READ = "setup.plex_adopted"
+_TOO_LATE = {
+    "code": "failed",
+    "message": "Setup finished before mediaman found every folder of your other app, so the"
+    " import ended.",
 }
 _SETUP_DONE = "Setup has finished, so this can no longer be done from here."
 
@@ -104,15 +115,12 @@ class _Stopped(Exception):
 class _Job:
     username: str
     kind: Kind
-    # The keys live here and in ``given``, and only while the job runs, waits to be applied or
-    # is held.
+    # The keys live here and in ``given``, and only while the job runs or is held.
     targets: tuple[ArrTarget | None, ArrTarget | None] | None = field(default=None, repr=False)
     #: Addresses typed without saying which app each is, until the job has asked.
     given: list[ArrTarget] = field(default_factory=list, repr=False)
-    # The apps' folders as mediaman sees them, for the dry run and the apply alike.
+    #: The apps' folders a person said the place of here.
     root_map: RootMap = field(default_factory=list)
-    #: The folders the summary was made with.
-    checked_map: RootMap = field(default_factory=list)
     id: str = field(default_factory=lambda: secrets.token_urlsafe(16))
     state: State = "running"
     phase: str = ""
@@ -125,6 +133,8 @@ class _Job:
     again: bool = False
     #: Failed, with its keys kept a while to try again.
     held: bool = False
+    #: An import that began to write, so that something may have come.
+    begun: bool = False
     #: A reading whose next one, if any, is seen to by whoever started it.
     followed: bool = False
     ended_at: float | None = None
@@ -142,6 +152,13 @@ class _Job:
             raise _Stopped
         self.phase, self.done, self.total = phase, done, total
 
+    def begin(self) -> None:
+        """From here on an import writes."""
+        with self.lock:
+            if self.stop:
+                raise _Stopped
+            self.state, self.begun = "applying", True
+
     def ask_to_stop(self) -> None:
         with self.lock:
             self.stop = True
@@ -156,18 +173,18 @@ _reserved = False
 
 
 def _in_the_way(job: _Job) -> bool:
-    """Whether *job* must end before another may bring titles in, or check a move.
+    """Whether *job* must end before another may bring titles in.
 
-    Neither a scan nor a check asked to stop must: a move and a reading both begin with the
-    same scan and take over what one before them read, and a check writes only to a copy."""
+    Neither a scan nor an import asked to stop before it wrote must: an import and a reading
+    both begin with the same scan and take over what one before them read."""
     return job.state == "applying" or (
         job.state == "running" and job.kind != "scan" and not (job.kind == "arr" and job.stop)
     )
 
 
 def _busy_now() -> bool:
-    """Whether a job is bringing titles in or checking a move, or the libraries are being
-    written; hold ``_jobs_lock``."""
+    """Whether a job is bringing titles in, or the libraries are being written; hold
+    ``_jobs_lock``."""
     return _reserved or any(_in_the_way(job) for job in _jobs.values())
 
 
@@ -185,10 +202,8 @@ def _keep_locked(session: str, job: _Job) -> str | None:
         return "too_many_requests"
     if not _START_LIMITER.check(job.username):
         return "too_many_requests"
-    # A move that waits to be applied, or still holds its keys, is not to be scanned over.
-    if job.kind == "scan" and any(
-        j.kind == "arr" and not j.stop and (j.state == "ready" or j.held) for j in _jobs.values()
-    ):
+    # A move that still holds its keys is not to be scanned over.
+    if job.kind == "scan" and any(j.held and not j.stop for j in _jobs.values()):
         return "busy"
     # Another reading answers for the ended one mediaman started, which every admin still saw.
     own = _jobs.get(_session(None))
@@ -208,12 +223,13 @@ def _keep(session: str, job: _Job) -> str | None:
 
 def _find(session: str, username: str, job_id: str | None = None) -> _Job | None:
     """The job of *session* that *username* started, else one mediaman started by itself, which
-    is every admin's; one of those at work comes before an ended one of the session's."""
+    is every admin's; one of those at work comes first, then the one that ended last."""
     with _jobs_lock:
         mine, own = _jobs.get(session), _jobs.get(_session(None))
     if mine is not None and mine.username != username:
         mine = None
     found = [job for job in (mine, own) if job is not None and job_id in (None, job.id)]
+    found.sort(key=lambda job: job.ended_at or math.inf, reverse=True)
     at_work = [job for job in found if _in_the_way(job)]
     return next(iter(at_work or found), None)
 
@@ -237,20 +253,15 @@ def _unexpected(job: _Job, exc: Exception) -> None:
 def _migration_error(exc: Exception) -> dict[str, Any]:
     """The page's error for a migration that refused or stopped; its text never holds a key."""
     from mediaman.domain.engine.migrate import service
+    from mediaman.domain.engine.migrate.arr_read import as_the_app_writes_it
 
     if isinstance(exc, service.NotIdentified):
         return {"code": "not_identified", "message": str(exc), "at": exc.at, "field": exc.field}
     if isinstance(exc, service.MissingRootsError):
-        return {"code": "missing_roots", "message": str(exc), "paths": list(exc.paths)}
-    for cls, code in (
-        (service.ArrUnreachable, "unreachable"),
-        (service.ArrAddressRefused, "bad_url"),
-        (service.NoRoomForCopy, "no_room"),
-        (service.SchemaTooOld, "schema"),
-    ):
-        if isinstance(exc, cls):
-            return {"code": code, "message": str(exc)}
-    return {"code": "failed", "message": str(exc)}
+        folders = [{"path": as_the_app_writes_it(path), "app": app} for path, app in exc.folders]
+        return {"code": "missing_roots", "message": str(exc), "folders": folders}
+    code = "unreachable" if isinstance(exc, service.ArrUnreachable) else "failed"
+    return {"code": code, "message": str(exc)}
 
 
 def _mark(
@@ -266,23 +277,10 @@ def _mark(
     )
 
 
-def _carry_out(job: _Job, db_path: str, secret_key: str) -> None:
-    """Dry run, wait to be applied or tried again with folders, apply."""
+def _bring_over(job: _Job, db_path: str, secret_key: str) -> None:
     from mediaman.domain.engine.migrate import service
 
     assert job.targets is not None
-    while job.state == "running":
-        _check(job, db_path, secret_key)
-        job.go.wait(_READY_SECONDS)
-        with job.lock:
-            if job.stop:
-                raise _Stopped
-            if not job.go.is_set():  # set only with a state to go on in
-                _fail(job, _EXPIRED)
-                return
-    assert job.summary is not None
-    if unseen := service.unseen_roots(job.summary):
-        raise service.MissingRootsError(unseen)
     conn = open_thread_connection(db_path)
     try:
         known = _root_folders(conn)
@@ -293,6 +291,7 @@ def _carry_out(job: _Job, db_path: str, secret_key: str) -> None:
             job.note,
             actor=job.username,
             root_map=job.root_map,
+            begin=job.begin,
         )
         # Under the lock ``start_reading`` takes, so it writes over no finished move.
         with _jobs_lock:
@@ -301,7 +300,6 @@ def _carry_out(job: _Job, db_path: str, secret_key: str) -> None:
         mark_roots(conn, _root_folders(conn) - known)
         with _jobs_lock:
             job.state = "done"
-        current.carry_over()
     finally:
         # Setup may have finished while this import was being applied.
         look_again_if_no_import_can_follow(conn)
@@ -309,13 +307,16 @@ def _carry_out(job: _Job, db_path: str, secret_key: str) -> None:
 
 
 def look_again_if_no_import_can_follow(conn: sqlite3.Connection) -> None:
-    """Once setup has finished, want again the episodes an import left out because it did not
-    find their files: one that stopped partway can no longer be run again. Not while an import
-    is being applied, which may yet find them."""
+    """Once setup has finished, let go of an import that waits to be tried again, and want again
+    the episodes one left out because it did not find their files: one that stopped partway can
+    no longer be run again. Not while an import is being applied, which may yet find them."""
     from mediaman.domain.engine.migrate.adopt_titles import want_left_out
 
     try:
-        if read_progress(conn)["finished"] and not library_still_in_arr(conn):
+        if not read_progress(conn)["finished"]:
+            return
+        let_waiting_moves_go()
+        if not library_still_in_arr(conn):
             with write_transaction(conn):
                 want_left_out(conn)
     except Exception as exc:  # rationale: the import or setup that is ending keeps its own result.
@@ -332,16 +333,31 @@ def _a_disk_may_mend(exc: Exception) -> bool:
     return isinstance(exc, lacking) or isinstance(exc.__cause__, on_disk.DiskSilent)
 
 
-def _wait_to_try_again(job: _Job, error: dict[str, Any]) -> bool:
-    """Say why the move failed and keep its keys ``_READY_SECONDS``: True once another try is
-    asked for, False once that time is up."""
+def _setup_finished(db_path: str) -> bool:
+    conn = open_thread_connection(db_path)
+    try:
+        return bool(read_progress(conn)["finished"])
+    finally:
+        conn.close()
+
+
+def _wait_to_try_again(job: _Job, error: dict[str, Any], db_path: str) -> bool:
+    """Say why the move failed and keep its keys ``_HELD_SECONDS``: True once another try is
+    asked for, False once that time is up, or at once where setup has finished meanwhile, as no
+    import can be tried again then."""
     with job.lock:
         if job.stop:
             raise _Stopped
         job.go.clear()
         _fail(job, error)
         job.held = True
-    job.go.wait(_READY_SECONDS)
+    # Looked at only now: setup lets go of every move held as it finishes.
+    if _setup_finished(db_path):
+        with job.lock:
+            job.held = False
+            _fail(job, _TOO_LATE if error["code"] == "missing_roots" else error)
+        return False
+    job.go.wait(_HELD_SECONDS)
     with job.lock:
         if job.stop:
             raise _Stopped
@@ -349,12 +365,14 @@ def _wait_to_try_again(job: _Job, error: dict[str, Any]) -> bool:
         return job.go.is_set()
 
 
-def _run_arr(job: _Job, db_path: str, secret_key: str) -> None:
+def _run_arr(job: _Job, app: FastAPI, ip: str) -> None:
     """Carry a move through, holding it for another try where a disk stopped it; the keys go
-    when this ends, however it ends."""
+    when this ends, however it ends. Where setup finished meanwhile, what is owed of Plex is
+    read then: finishing starts no reading beside a move."""
     from mediaman.domain.engine.migrate import service
     from mediaman.domain.engine.migrate.reroot import RootMapRefused
 
+    db_path, secret_key = app.state.db_path, app.state.config.secret_key
     try:
         if job.given:
             job.note("Connecting", 0, 0)
@@ -364,54 +382,32 @@ def _run_arr(job: _Job, db_path: str, secret_key: str) -> None:
         _sync_first(job, db_path, secret_key)
         while True:
             try:
-                _carry_out(job, db_path, secret_key)
+                _bring_over(job, db_path, secret_key)
                 break
             except service.MigrationError as exc:
                 if not _a_disk_may_mend(exc):
                     raise
-                if not _wait_to_try_again(job, _migration_error(exc)):
+                if isinstance(exc, service.MissingRootsError):
+                    # A place that was wrong is not tried again.
+                    job.root_map = [
+                        pair for pair in job.root_map if (pair[0], pair[2]) not in exc.folders
+                    ]
+                if not _wait_to_try_again(job, _migration_error(exc), db_path):
                     break
     except _Stopped:
-        _fail(job, _CANCELLED)
+        _fail(job, {**_CANCELLED, "begun": job.begun})
     except service.MigrationError as exc:
         _fail(job, _migration_error(exc))
     except RootMapRefused as exc:
-        _fail(job, _refused_map(exc))
+        _fail(job, {"code": "bad_root_map", "message": str(exc)})
     except Exception as exc:  # rationale: a job's last guard; the page must hear it ended.
         _unexpected(job, exc)
     finally:
         _end(job)
-
-
-def _refused_map(exc: Exception) -> dict[str, Any]:
-    return {"code": "bad_root_map", "message": str(exc)}
-
-
-def _check(job: _Job, db_path: str, secret_key: str) -> None:
-    """Try the move on a copy, then leave the job ready to be applied. Folders given for
-    another try that the library refuses are let go of: the job is ready as it was before them,
-    with the reason, so they can be typed again without the keys."""
-    from mediaman.domain.engine.migrate import service
-    from mediaman.domain.engine.migrate.reroot import RootMapRefused
-
-    assert job.targets is not None
-    given = job.root_map
-    refused = None
     try:
-        job.summary = service.dry_run(db_path, secret_key, *job.targets, job.note, root_map=given)
-    except RootMapRefused as exc:
-        if job.summary is None:
-            raise
-        refused = _refused_map(exc)
-    with job.lock:
-        if job.stop:
-            raise _Stopped
-        if refused is None:
-            job.checked_map = given
-        else:
-            job.root_map, job.error = job.checked_map, refused
-        job.go.clear()
-        job.state = "ready"
+        read_if_owed(app, job.username, ip)
+    except Exception:  # rationale: the Overview still offers the reading.
+        logger.exception("the owed reading of Plex did not start")
 
 
 def _source_after_move(
@@ -537,13 +533,14 @@ def _run_plex(job: _Job, app: FastAPI, ip: str, choices: list[dict[str, Any]] | 
                 secret_key,
                 "plex" if tmdb and not summary["owed_total"] else PENDING,
                 {
-                    "event": "setup.plex_adopted",
+                    "event": _PLEX_READ,
                     "actor": job.username,
                     "ip": ip,
                     "detail": {
                         "series": summary["series"],
                         "movies": summary["movies"],
                         "skipped": summary["skipped_total"],
+                        "skipped_libraries": summary.get("skipped_libraries", 0),
                     },
                 },
             )
@@ -605,13 +602,12 @@ def _start(work: Any, *args: Any) -> None:
 
 def _let_waiting_moves_go() -> None:
     for job in _jobs.values():
-        if job.kind == "arr" and (job.held or job.state in ("running", "ready")):
+        if job.held:
             job.ask_to_stop()
 
 
 def let_waiting_moves_go() -> None:
-    """Stop every move still being checked, or waiting to be applied, and let its keys go:
-    nothing of it was written."""
+    """Stop every move that waits to be tried again, and let its keys go."""
     with _jobs_lock:
         _let_waiting_moves_go()
 
@@ -622,11 +618,11 @@ def start_reading(
     """Read the chosen Plex libraries into the engine as setup finishes: the job's id, for the
     page of *session* (the session token) to poll, or None where no reading starts now.
 
-    Waiting moves are let go. ``setup_source`` is ``plex_pending`` before the reading starts, so
-    one that a restart, a Plex that is off or a missing TMDB token cuts short is known to be
-    owed. A move being applied goes on and no reading starts beside it. Plex is only asked in
-    the job, never here, as it may take long not to answer. The caller has checked that *admin*
-    may do this, and calls it with no write open on the thread's connection.
+    Moves that wait to be tried again are let go. ``setup_source`` is ``plex_pending`` before the
+    reading starts, so one that a restart, a Plex that is off or a missing TMDB token cuts short
+    is known to be owed. A move at work goes on and no reading starts beside it. Plex is only
+    asked in the job, never here, as it may take long not to answer. The caller has checked that
+    *admin* may do this, and calls it with no write open on the thread's connection.
     """
     secret_key = app.state.config.secret_key
     key = _session(session)
@@ -782,7 +778,7 @@ def _session(session_token: str | None) -> str:
 def _refused_start(
     admin: str, session_token: str | None, *, reading: bool = False
 ) -> Response | None:
-    """Why *admin* may not start, apply or choose now, or None: these need a recent password
+    """Why *admin* may not start or choose now, or None: these need a recent password
     and an unfinished setup, or for a *reading* of Plex that one is owed or files were not
     found. Only what really starts is counted against the hourly limit."""
     conn = get_db()
@@ -824,7 +820,7 @@ def _refusal(code: str) -> Response:
 
 
 def _expired() -> Response:
-    return respond_err("expired", status=404, message=_EXPIRED["message"])
+    return respond_err("expired", status=404, message=_EXPIRED)
 
 
 class _Arr(BaseModel):
@@ -837,14 +833,20 @@ class _ArrBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     # One or two: the job asks each what it is.
     apps: Annotated[list[_Arr], Field(min_length=1, max_length=2)]
-    # One ARR=MEDIAMAN pair a line, for apps that see the library under other folders.
-    root_map: Annotated[str, Field(max_length=4096)] = ""
+
+
+class _Place(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    # One of theirs as its app writes it, and whose it is, as ``missing_roots`` told them.
+    path: Annotated[str, Field(max_length=4096)]
+    app: Literal["sonarr", "radarr"] | None = None
+    here: Annotated[str, Field(max_length=4096)]
 
 
 class _MapBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    #: Empty to try again with the folders as they are.
-    root_map: Annotated[str, Field(max_length=4096)]
+    #: Where the folders not found are; empty to look for them again.
+    folders: Annotated[list[_Place], Field(max_length=100)]
 
 
 class _Choice(BaseModel):
@@ -866,7 +868,8 @@ def current_import(
     session_token: str | None = Depends(read_session_token),
 ) -> Response:
     """This session's import, so a page opened again picks it up; ``job`` is null when none.
-    ``elsewhere`` is one another sign-in has at work, for which a start here is refused."""
+    ``elsewhere`` is one another sign-in has at work, for which a start here is refused, and
+    ``last`` what is known of the imports and readings whose jobs are gone."""
     if not _POLL_LIMITER.check(admin):
         return respond_err("too_many_requests", status=429)
     session = _session(session_token)
@@ -880,27 +883,66 @@ def current_import(
             ),
             None,
         )
-    return respond_ok({"job": None if job is None else _view(job), "elsewhere": elsewhere})
+    last = _last_import(get_db()) if job is None and elsewhere is None else None
+    return respond_ok(
+        {"job": None if job is None else _view(job), "elsewhere": elsewhere, "last": last}
+    )
 
 
-def _typed_map(text: str) -> RootMap | Response:
-    """The folders typed, one ARR=MEDIAMAN pair a line, or the refusal."""
-    from mediaman.domain.engine.migrate.reroot import RootMapRefused, parse_root_map
+def _last_import(conn: sqlite3.Connection) -> dict[str, object]:
+    """``cut_short``: the last import from another app began to write and never ended, as a
+    restart leaves it; ``stopped``: it ended before all had come. ``moved``: what the last import
+    of films and the last of series left out, as their summary names it. ``read``: the same of
+    the last reading of Plex."""
+    cut_short = stopped = False
+    left: dict[str, tuple[int, str | None, int]] = {}
+    read = {"skipped_total": 0, "skipped_libraries": 0}
+    for action, line in conn.execute(
+        "SELECT action, detail FROM audit_log WHERE action IN (?, ?, ?) ORDER BY id",
+        (f"sec:{MOVE_STARTED}", f"sec:{MOVE_APPLIED}", f"sec:{_PLEX_READ}"),
+    ):
+        # Any: a line's detail is JSON.
+        detail: dict[str, Any] = _detail(line or "")
+        if action == f"sec:{_PLEX_READ}":
+            read = {
+                "skipped_total": int(detail.get("skipped") or 0),
+                "skipped_libraries": int(detail.get("skipped_libraries") or 0),
+            }
+            continue
+        cut_short, stopped = action == f"sec:{MOVE_STARTED}", bool(detail.get("failed"))
+        incomplete = detail.get("incomplete") or {}
+        for kind in ("series", "movie"):
+            if isinstance(counted := detail.get(kind), dict):
+                count = int(counted.get("unresolved") or 0)
+                left[kind] = (count, detail.get("why"), int(incomplete.get(kind) or 0))
+    whys = {why for count, why, _ in left.values() if count}
+    moved = {
+        "skipped_total": sum(count for count, *_ in left.values()),
+        "skipped_why": whys.pop() if len(whys) == 1 else None,
+        "partial_total": sum(partial for *_, partial in left.values()),
+    }
+    return {"cut_short": cut_short, "stopped": stopped, "moved": moved, "read": read}
+
+
+def _typed_map(places: list[_Place]) -> RootMap | Response:
+    """The folders typed as pairs, or the refusal."""
+    from mediaman.domain.engine.migrate.reroot import RootMapRefused, pair_of
 
     try:
-        return parse_root_map(line for line in text.splitlines() if line.strip())
+        return [pair_of(place.path, place.here, place.app) for place in places]
     except RootMapRefused as exc:
         return respond_err("bad_root_map", message=str(exc))
 
 
-@router.post("/api/setup/import/arr/dry-run")
+@router.post("/api/setup/import/app")
 def start_arr_import(
     request: Request,
     body: _ArrBody,
     admin: str = Depends(get_current_admin),
     session_token: str | None = Depends(read_session_token),
 ) -> Response:
-    """Read one app or two and try the move on a copy; the page polls ``id``."""
+    """Bring in the library of one app or two; the page polls ``id``. It stops, holding its
+    keys, where a folder of theirs is not found here: ``missing_roots``, with their ``folders``."""
     refused = _refused_start(admin, session_token)
     if refused is not None:
         return refused
@@ -911,15 +953,12 @@ def start_arr_import(
         why = validate_arr_url(target.url)
         if why is not None:
             return respond_err("bad_url", message=why, at=at)
-    root_map = _typed_map(body.root_map)
-    if isinstance(root_map, Response):
-        return root_map
-    job = _Job(username=admin, kind="arr", given=given, root_map=root_map)
+    job = _Job(username=admin, kind="arr", given=given)
     code = _keep(_session(session_token), job)
     if code is not None:
         job.targets, job.given = None, []
         return _refusal(code)
-    _start(_run_arr, job, request.app.state.db_path, request.app.state.config.secret_key)
+    _start(_run_arr, job, request.app, get_client_ip(request))
     return respond_ok({"id": job.id}, status=202)
 
 
@@ -930,17 +969,33 @@ def map_folders(
     admin: str = Depends(get_current_admin),
     session_token: str | None = Depends(read_session_token),
 ) -> Response:
-    """Try a move again with these folders too, on the keys it still holds, whether it waits
-    or a disk stopped it: a pair given before stays unless it is given again. The same job then
-    reports ``running``, and ``ready`` once more, with ``error`` where the library refused the
-    folders."""
+    """Try a move that a folder or a disk stopped again, on the keys it still holds, with these
+    folders too: a pair given before stays unless it is given again. The same job then reports
+    ``running``."""
     refused = _refused_start(admin, session_token)
     if refused is not None:
         return refused
-    pairs = _typed_map(body.root_map)
+    pairs = _typed_map(body.folders)
     if isinstance(pairs, Response):
         return pairs
-    return _go_on(_find(_session(session_token), admin, job_id[:64]), admin, "running", pairs)
+    job = _find(_session(session_token), admin, job_id[:64])
+    if job is None:
+        return _expired()
+    with _jobs_lock:
+        if _busy_now():
+            return _refusal("busy")
+        with job.lock:
+            if not job.held or job.stop:
+                return _expired()
+            over = _over_limit(admin)
+            if over is not None:
+                return over
+            given = {(theirs, whose) for theirs, _, whose in pairs}
+            job.root_map = [p for p in job.root_map if (p[0], p[2]) not in given] + pairs
+            job.error, job.held = None, False
+            job.state, job.phase, job.done, job.total = "running", "", 0, 0
+            job.go.set()
+    return respond_ok({"id": job.id}, status=202)
 
 
 @router.post("/api/setup/import/plex")
@@ -1007,56 +1062,13 @@ def poll_import(
     return _expired() if job is None else respond_ok(_view(job))
 
 
-@router.post("/api/setup/import/{job_id}/apply")
-def apply_import(
-    job_id: str,
-    admin: str = Depends(get_current_admin),
-    session_token: str | None = Depends(read_session_token),
-) -> Response:
-    """Do for real what the dry run tried; the same job then reports ``applying``."""
-    # Only a move from the apps ever waits to be applied.
-    refused = _refused_start(admin, session_token)
-    if refused is not None:
-        return refused
-    return _go_on(_find(_session(session_token), admin, job_id[:64]), admin, "applying")
-
-
-def _go_on(
-    job: _Job | None,
-    admin: str,
-    state: Literal["running", "applying"],
-    pairs: RootMap | None = None,
-) -> Response:
-    """Send a waiting move on: to be applied, or tried again with *pairs* added to its folders,
-    as a held one may be too."""
-    if job is None:
-        return _expired()
-    with _jobs_lock:
-        if _busy_now():
-            return _refusal("busy")
-        with job.lock:
-            held = job.held and state == "running"
-            if not (job.state == "ready" or held) or job.stop:
-                return _expired()
-            over = _over_limit(admin)
-            if over is not None:
-                return over
-            if pairs is not None:
-                whole = {**dict(job.root_map), **dict(pairs)}
-                job.root_map = sorted(whole.items(), key=lambda pair: len(pair[0]), reverse=True)
-            job.error, job.held = None, False
-            job.state, job.phase, job.done, job.total = state, "", 0, 0
-            job.go.set()
-    return respond_ok({"id": job.id}, status=202)
-
-
 @router.post("/api/setup/import/{job_id}/cancel")
 def cancel_import(
     job_id: str,
     admin: str = Depends(get_current_admin),
     session_token: str | None = Depends(read_session_token),
 ) -> Response:
-    """Ask the import to stop: a waiting one lets go of its keys now, a running one at its next
+    """Ask the import to stop: a held one lets go of its keys now, a running one at its next
     step (a Plex adoption at its next title or library), keeping what it committed. It is not
     rate-limited: it only ever stops this session's own job."""
     job = _find(_session(session_token), admin, job_id[:64])

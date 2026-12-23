@@ -13,11 +13,11 @@ from mediaman.domain.downloads.strip import Answer, Strip
 from mediaman.domain.downloads.titles import forget_built
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import NO_ROOM, Release, TitleKey
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.downloads import router as downloads_router
 from tests.helpers.factories import insert_admin_user
+from tests.helpers.fake_engine import FakeEngine
 
 
 @pytest.fixture

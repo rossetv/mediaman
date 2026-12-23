@@ -19,10 +19,6 @@ the engine's root folders already adopted are renamed too, which is all it does 
 app is given. ``--refresh`` makes each title already adopted what the apps hold now (its
 files, episodes and what is wanted), until the engine is first switched on.
 The map is remembered, and a later run that reads the apps must give the same.
-``--undo-rekey`` turns the rows the engine carried over to its own ids at its first start
-switched on back to the apps' ids, for a rollback to the apps without restoring the
-database, and lets ``--refresh`` run again before the next switch; ``--apply`` needs the
-engine not switched on. Each is a dry run without ``--apply``.
 
 Exit status: 0 when done, or for a dry run; 1 on bad input or a failure, an applied run
 included when a title could not be adopted or refreshed for a reason that can be fixed;
@@ -44,10 +40,8 @@ from pathlib import Path
 from typing import NoReturn
 
 from mediaman.config import ConfigError, load_config
-from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.engine.library import on_disk
 from mediaman.domain.engine.migrate.arr_read import ArrReader, ArrReadError
-from mediaman.domain.engine.migrate.rekey import ENGINE_ON, RekeyRefused, undo_rekey
 from mediaman.domain.engine.migrate.report import MigrationReport
 from mediaman.domain.engine.migrate.reroot import (
     RootMap,
@@ -186,60 +180,6 @@ def _reroot_only(db_path: Path, pairs: RootMap, *, apply: bool) -> None:
     print("Applied." if apply else "Dry run: nothing was changed. Run again with --apply.")
 
 
-def _undo_rekey(db_path: Path, *, apply: bool) -> None:
-    with _open(db_path, apply=apply) as conn:
-        try:
-            done = undo_rekey(conn, refuse_on=apply)
-        except RekeyRefused as exc:
-            _fail(f"{exc}. Nothing was changed.")
-        except sqlite3.Error as exc:
-            _fail(f"the rows could not be turned back ({exc}). Nothing was changed.")
-        if apply and (done.rows or done.switch_cleared):
-            try:
-                with write_transaction(conn):
-                    security_event_or_raise(
-                        conn,
-                        event="migrate.rekey_undone",
-                        actor="cli",
-                        detail={**done.rows, "switch_cleared": done.switch_cleared},
-                    )
-            except sqlite3.Error as exc:
-                _fail(
-                    f"the rows were turned back, but the audit entry could not be written ({exc})."
-                )
-    if done.not_rekeyed:
-        print("The rows were never carried over to the engine's ids.")
-    for table, count in done.rows.items():
-        print(f"{table}: {count} rows keyed by the old apps' ids again")
-    for line in done.unmatched:
-        print(f"No old id for {line}; kept, naming nothing.")
-    if done.retried:
-        print(
-            f"{len(done.retried)} swaps the engine was downloading for are tried again through"
-            f" the other apps: {', '.join(done.retried)}."
-        )
-    if done.downloads:
-        print(
-            "The engine's own downloads for them are still going. Cancel each in NZBGet, or in"
-            " the engine's downloads, before switching the engine on again, which would import"
-            " it as well:"
-        )
-        for line in done.downloads:
-            print(f"  {line}")
-    if done.switch_cleared:
-        print(
-            "The engine no longer counts as switched on: --refresh may run before the next switch."
-        )
-    if not done.rows and not done.switch_cleared:
-        print("Nothing was changed.")
-    elif apply:
-        print("Applied.")
-    else:
-        if engine_mode() == "on":
-            print(f"--apply is refused while {ENGINE_ON}.")
-        print("Dry run: nothing was changed. Run again with --apply.")
-
-
 def migrate_arr_cli() -> None:
     """CLI entry point. Exits 1 on bad input or any failure, saying what was kept, and 3
     when applied with only titles left out that can never be adopted."""
@@ -277,12 +217,6 @@ def migrate_arr_cli() -> None:
         help="make the titles already adopted what the apps hold now; only before the"
         " engine is first switched on",
     )
-    parser.add_argument(
-        "--undo-rekey",
-        action="store_true",
-        help="turn the rows carried over to the engine's ids back to the apps' ids, for a"
-        " rollback; the engine must not be switched on",
-    )
     parser.add_argument("--apply", action="store_true", help="make the changes (default: dry run)")
     parser.add_argument(
         "--report-file",
@@ -293,11 +227,9 @@ def migrate_arr_cli() -> None:
     apps = bool(args.url)
     if len(args.url) > len(_KEY_ENVS):
         _fail("give --url twice at most.")
-    if args.undo_rekey and (apps or args.root_map or args.refresh):
-        _fail("--undo-rekey goes alone, with --apply or without.")
     if args.refresh and not apps:
         _fail("--refresh reads the apps: give --url.")
-    if not apps and not args.root_map and not args.undo_rekey:
+    if not apps and not args.root_map:
         _fail("give --url.")
     try:
         pairs = parse_root_map(args.root_map)
@@ -311,9 +243,6 @@ def migrate_arr_cli() -> None:
     db_path = Path(config.data_dir) / "mediaman.db"
     if not db_path.is_file():
         _fail(f"no database at {db_path}. Check MEDIAMAN_DATA_DIR.")
-    if args.undo_rekey:
-        _undo_rekey(db_path, apply=args.apply)
-        return
     if not apps:
         _reroot_only(db_path, pairs, apply=args.apply)
         return

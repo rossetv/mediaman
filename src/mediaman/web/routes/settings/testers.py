@@ -103,7 +103,6 @@ def _failure(code: str, message: str) -> JSONResponse:
 _REJECTED = "The service rejected the credentials."
 _TIMED_OUT = "The service didn’t answer in time."
 _UNREACHABLE = "Couldn’t reach the service."
-_BAD_REPLY = "The service sent a reply that wasn’t recognised."
 _BAD_KEY_CHARS = "The key contains characters that aren’t allowed."
 
 

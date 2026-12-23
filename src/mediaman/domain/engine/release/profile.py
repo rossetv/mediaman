@@ -267,11 +267,6 @@ _OPTIONAL = frozenset({"preferred_language", "min_mb_per_minute", "max_mb_per_mi
 _OVERRIDABLE = frozenset(f.name for f in fields(QualityProfile) if f.name != "kind")
 
 
-def validate_override(profile: QualityProfile, override: Mapping[str, Any]) -> None:
-    """Raise ValueError when ``override`` cannot be laid over ``profile``."""
-    profile.merged(override)
-
-
 def _alike(code: str | None) -> frozenset[str]:
     """The codes that stand for the language of *code*, none for None."""
     if code is None:

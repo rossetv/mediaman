@@ -48,6 +48,10 @@ def test_every_state_answers_when_it_can_be_watched() -> None:
     }
 
 
+def test_a_search_a_librarys_disk_holds_up_is_on_hold() -> None:
+    assert _run("diskAway") == "On hold"
+
+
 def test_the_line_under_the_name_says_what_kind_of_thing_and_how_far() -> None:
     subs = {key: told["say"]["sub"] for key, told in _run("admin").items()}
     assert subs["movie-512"] == "Film · 63%"
@@ -145,12 +149,8 @@ def test_a_viewer_is_told_nothing_of_an_admin_s() -> None:
     assert _run("made")["viewerNoneTaken"] == "No good copy is out there yet."
 
 
-def test_a_search_held_back_by_another_show_s_copies_says_why_to_an_admin_alone() -> None:
+def test_a_search_for_a_copy_that_may_be_another_title_s_says_why_no_room_is_made() -> None:
     made = _run("made")
-    assert made["anothers"] == [
-        "The copies found so far were of another show. It goes on looking.",
-        "No good copy is out there yet.",
-    ]
     assert made["unsureRoom"] == (
         "A copy was found that may be another title’s, so nothing is removed to make room for it."
         " It goes on once there is room."
@@ -465,9 +465,9 @@ def test_a_title_of_an_empty_folder_waits_for_a_yes_and_not_for_an_absent_disk()
     told = _run("emptyFolder")
     words = "The films folder is empty. Say whether its disk is connected."
     assert (told["sub"], told["facts"]) == (words, words)
-    assert told["viewers"] == "The anime folder is empty. It waits for an admin."
+    theirs = "An admin has to look at the library first."
+    assert (told["viewers"], told["viewersUnwritable"]) == (theirs, theirs)
     assert told["unwritable"] == "mediaman can’t write to the films folder. Check its permissions."
-    assert told["notes"] == ["A library folder is empty. Say whether its disk is connected."]
 
 
 def test_a_size_under_a_gigabyte_is_said_in_megabytes() -> None:

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock
 
@@ -20,7 +19,6 @@ from mediaman.domain.engine.api import (
     TitleStatus,
 )
 from mediaman.domain.engine.config_store import add_client, add_indexer
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.library.store import add_movie
 from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.domain.library.scanner.repository.media_items import upsert_media_item
@@ -31,6 +29,7 @@ from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.web.repository import asked
 from mediaman.web.repository.delete_intents import _record_delete_intent
 from tests.helpers.factories import insert_audit_log, insert_media_item
+from tests.helpers.fake_engine import FakeEngine
 
 _KEY = "a" * 64
 NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
@@ -680,51 +679,6 @@ def test_a_missing_tmdb_key_does_not_hold_back_a_title_already_tracked(conn, use
     conn.commit()
     result = _again(conn, tmdb_id=FILM.tmdb_id)
     assert (result.ok, result.setup) == (True, None)
-
-
-# --- episodes that wait for a check ----------------------------------------------------------
-
-
-def _held_for_review(monkeypatch, fake, season: int) -> None:
-    """One wanted episode of the season waits for a check, as the engine would say."""
-    states = fake.states
-
-    def held(keys):
-        return {
-            key: replace(
-                state,
-                seasons=tuple(
-                    replace(s, held=1) if s.number == season else s for s in state.seasons
-                ),
-            )
-            for key, state in states(keys).items()
-        }
-
-    monkeypatch.setattr(fake, "states", held)
-
-
-@pytest.mark.parametrize("picks", [SeasonPicks(search_seasons=[1]), None])
-def test_asking_for_what_is_here_but_for_a_held_episode_says_so(
-    conn, users, fake, monkeypatch, picks
-):
-    fake.add_title(SHOW, frozenset({1}))
-    _arrive(fake, SHOW, EpisodeRef(1, 1))
-    if picks is None:
-        for season in (2, 3):
-            fake.add_title(SHOW, frozenset({season}))
-            _arrive(fake, SHOW, EpisodeRef(season, 1))
-    _held_for_review(monkeypatch, fake, 1)
-    message = _show(conn, picks, user="guest").message
-    assert "1 episode is still missing" in message
-    assert "already" not in message
-
-
-def test_a_fresh_copy_of_a_season_with_a_held_episode_says_so(conn, users, fake, monkeypatch):
-    fake.add_title(SHOW, frozenset({1}))
-    _arrive(fake, SHOW, EpisodeRef(1, 1))
-    _held_for_review(monkeypatch, fake, 1)
-    result = _again(conn, tvdb_id=9701, season_number=1)
-    assert "1 episode is still missing" in result.message
 
 
 # --- an ask a read did not see to its end ----------------------------------------------------

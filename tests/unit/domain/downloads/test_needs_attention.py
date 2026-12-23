@@ -11,8 +11,8 @@ from mediaman.domain.downloads.queue import build_downloads_response
 from mediaman.domain.downloads.strip import Answer, Strip, collect, payload
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import Release, TitleKey
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.platform.db import init_db
+from tests.helpers.fake_engine import FakeEngine
 
 _NOW = datetime(2026, 5, 4, 12, 0, tzinfo=UTC)
 

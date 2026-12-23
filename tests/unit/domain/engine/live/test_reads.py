@@ -15,7 +15,7 @@ from mediaman.domain.engine.api import (
     UnknownTitle,
 )
 from mediaman.domain.engine.decide import planner
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library import store, wanted
 from mediaman.domain.engine.live import reads
 from mediaman.domain.library import catalog
 
@@ -327,11 +327,58 @@ def _unlisted(conn, show, *numbers, season=1):
     conn.commit()
 
 
+@pytest.mark.parametrize("guide_lists_season", [True, False])
+@pytest.mark.parametrize("settled", [True, False])
+@pytest.mark.parametrize("own_numbers", [True, False])
+@pytest.mark.parametrize("air", ["2025-01-08", "2026-03-05", "2999-01-01"])
+def test_what_is_told_as_looked_for_is_what_is_searched_for(
+    conn, tv_root, air, own_numbers, settled, guide_lists_season
+):
+    sid = store.add_series(conn, tmdb_id=11, title="Example Show", now=STAMP)
+    store.set_title_path(conn, "series", sid, tv_root, "Example Show")
+    listed = store.add_episode(conn, sid, 1, 1, air_date_utc="2025-01-01")
+    dropped = store.add_episode(conn, sid, 1, 2, air_date_utc=air)
+    if own_numbers:
+        conn.execute("UPDATE engine_series SET numbering_source = 'frozen'")
+    conn.execute(
+        "UPDATE engine_episodes SET gone_from_source_at = ?, numbering_settled = ? WHERE id = ?",
+        (STAMP, settled, dropped),
+    )
+    if not guide_lists_season:
+        conn.execute(
+            "UPDATE engine_episodes SET gone_from_source_at = ? WHERE id = ?", (STAMP, listed)
+        )
+
+    def on_calendar():
+        return reads.calendar(conn, date(2000, 1, 1), date(2999, 1, 1))
+
+    def both():
+        searched = wanted.wanted_episodes(conn, lambda file_row, profile: False)
+        return [r["id"] for r in searched], reads.states(conn, [SHOW], NOW)[SHOW].seasons[0]
+
+    searched, season = both()
+    aired = [i for i in searched if i == listed or air != "2999-01-01"]
+    assert season.missing + season.sought == len(aired)
+    # Nothing is counted as out that is neither here nor missing.
+    assert season.aired == season.missing
+    assert len(on_calendar()) == len(searched)
+
+    conn.execute("UPDATE engine_episodes SET monitored = 0 WHERE id = ?", (listed,))
+    searched, season = both()
+    assert (season.active or season.sought > 0) == bool(searched)
+
+    # One that is here stays on the calendar, looked for or not.
+    store.add_episode_file(conn, dropped, "S01E02.mkv", STAMP)
+    assert EpisodeRef(1, 2) in [e.episode for e in on_calendar()]
+
+
 def test_a_season_is_judged_by_what_the_source_lists_and_the_rest_is_told_apart(conn, show):
     old = store.add_episode(conn, show, 1, 4, air_date_utc="2025-06-01")
     unwanted = store.add_episode(conn, show, 1, 5, air_date_utc="2025-06-08", monitored=0)
     undated = store.add_episode(conn, show, 1, 6)
     conn.execute("DELETE FROM engine_episodes WHERE episode_number IN (2, 3)")
+    # One with its own numbers, which the source need not list.
+    conn.execute("UPDATE engine_series SET numbering_source = 'frozen'")
     _unlisted(conn, show, 4, 5, 6)
 
     state = reads.states(conn, [SHOW], NOW)[SHOW]
@@ -354,7 +401,10 @@ def test_a_season_is_judged_by_what_the_source_lists_and_the_rest_is_told_apart(
         ("2026-04-01", 0, 0),  # still to air
     ],
 )
-def test_an_unlisted_episode_of_late_counts_as_any_other(conn, show, air, missing, unlisted):
+def test_an_unlisted_episode_of_late_of_a_show_with_its_own_numbers_counts_as_any_other(
+    conn, show, air, missing, unlisted
+):
+    conn.execute("UPDATE engine_series SET numbering_source = 'frozen'")
     conn.execute("UPDATE engine_episodes SET air_date_utc = ? WHERE episode_number = 2", (air,))
     _unlisted(conn, show, 2)
     season = reads.states(conn, [SHOW], NOW)[SHOW].seasons[0]

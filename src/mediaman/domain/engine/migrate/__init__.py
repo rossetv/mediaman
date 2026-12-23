@@ -1,7 +1,6 @@
 """One-off move from Sonarr and Radarr into the engine's own library.
 
-``service`` runs it, for the ``mediaman-migrate-arr`` command and for the setup page:
-``service.dry_run`` on a copy of the database, ``service.apply`` on the real one. It reads
+``service`` runs it, for the ``mediaman-migrate-arr`` command and for the setup page. It reads
 both apps with GET requests only (``arr_read``), then runs the adopters in this order, each
 committed on its own:
 

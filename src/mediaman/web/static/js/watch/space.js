@@ -49,7 +49,7 @@
   var INK_W = 100; // the width the tab's pill is scaled from
   var LIVE_MS = 2000; // how often to ask while room is made or a title comes back
   var IDLE_MS = 15000; // and otherwise, while the panel is open
-  var MISSED_MS = [5000, 15000, 60000]; // from one failed ask for the meter's first figures to the next
+  var AGAIN_MS = [2000, 5000, 15000, 60000]; // while the meter has no figures, or newer ones are read
   var DONE_MS = 150; // keeps and deletes that end within this of each other ask for the figures once
   var AGAIN_FAST_MS = 5 * 60 * 1000; // how long a title asked for again is asked after often: one may never come
   var PLAY_MS = 1300; // from Ready to Play
@@ -76,7 +76,7 @@
   var newCount = 0; // evictions come since the Evicted tab was last looked at
   var knownEvicted = null; // the evicted rows' ids already seen
   var pollTimer = null;
-  var misses = 0; // failed asks in a row for the meter's first figures
+  var asks = 0; // asks in a row that did not bring the newest figures
 
   /* ── Small things ── */
 
@@ -387,19 +387,23 @@
   var keepGen = 0;
   var refreshSeq = 0;
   var refreshWaiting = false;
+  var listsAsked = 0; // when the open panel's lists were last asked for
 
   function get(url) {
-    return MM.api.get(url).then(function (data) { return { data: data }; }, function () { return { error: true }; });
+    return MM.api.get(url).then(function (data) { return { data: data }; }, function (err) { return { error: true, silent: err.status === 503 }; });
   }
 
   /* Ask again for everything that is, or will be, on show. Resolves true when the page shows the
-     server's latest, false when a newer refresh does; rejects when it could not be had. */
-  function refresh() {
+     server's latest, false when a newer refresh does; rejects when it could not be had.
+     *figures*: for the figures alone, the lists left as they are. */
+  function refresh(figures) {
     if (keepsInFlight > 0) { refreshWaiting = true; return Promise.resolve(false); }
     refreshWaiting = false;
     var seq = ++refreshSeq;
     var gen = keepGen;
-    var lists = isOpen;
+    var lists = isOpen && !figures;
+    clearTimeout(pollTimer); // or it would cut this one short
+    if (lists) listsAsked = Date.now();
     return Promise.all([
       get('/api/dashboard/stats'),
       lists ? get('/api/dashboard/reclaimable?limit=' + (SHOW + 1)) : null,
@@ -407,7 +411,8 @@
     ]).then(whenLanded).then(function (got) {
       if (seq !== refreshSeq) return false;
       if (gen !== keepGen) return refresh();
-      failed.stats = got[0].error && !stats;
+      // Told that there are none, the figures from before are shown no longer.
+      failed.stats = got[0].error && (!stats || got[0].silent || failed.stats);
       if (got[0].data) stats = got[0].data;
       if (got[1]) {
         failed.recl = got[1].error && !recl;
@@ -425,31 +430,37 @@
     });
   }
 
-  function refreshQuietly() { refresh().catch(function () {}); }
+  function refreshQuietly(figures) { refresh(figures).catch(function () {}); }
 
-  /* The meter's figures that did not come, asked for again once somebody can see them. */
+  function behind() { return !stats || failed.stats || stats.reading; }
+
+  /* The meter's figures that did not come, or are not the newest, asked for again once somebody
+     can see them. */
   function askWhenSeen() {
     if (document.visibilityState !== 'hidden') { refreshQuietly(); return; }
-    document.addEventListener('visibilitychange', function () { if (!stats) refreshQuietly(); }, { once: true });
+    document.addEventListener('visibilitychange', function () { if (behind()) refreshQuietly(); }, { once: true });
   }
 
   /* While open, the panel follows the server: often while room is made or a title comes back.
-     Closed, it asks only until the meter has its first figures. */
+     Closed, it asks only until the meter has the newest figures. */
   function schedule() {
     clearTimeout(pollTimer);
-    if (stats) misses = 0;
+    if (!behind()) asks = 0;
     if (!isOpen) {
-      if (!stats) pollTimer = setTimeout(MM.api.poll(askWhenSeen), MISSED_MS[Math.min(misses++, MISSED_MS.length - 1)]);
+      if (behind()) pollTimer = setTimeout(MM.api.poll(askWhenSeen), AGAIN_MS[Math.min(asks++, AGAIN_MS.length - 1)]);
       return;
     }
     var now = Date.now();
     var coming = Object.keys(again).filter(function (id) { return !again[id].done; });
     var busy = stats && stats.notices.some(function (n) { return n.kind === 'making_room'; }) ||
       coming.some(function (id) { return now - again[id].since < AGAIN_FAST_MS; });
+    // Newer figures on their way are asked for alone: each list reads the disks anew.
+    var reading = !!stats && stats.reading;
+    var figures = !busy && reading && now - listsAsked < IDLE_MS;
     pollTimer = setTimeout(MM.api.poll(function () {
       if (coming.length) followDownloads();
-      refreshQuietly();
-    }), busy ? LIVE_MS : IDLE_MS);
+      refreshQuietly(figures);
+    }), busy || reading ? LIVE_MS : IDLE_MS);
   }
 
   function heavyUrl(k) {
@@ -510,6 +521,8 @@
   function cutting(k) { return drill === k && LISTED.indexOf(k) >= 0 && (pinned === 'stays' || pinned === 'room'); }
 
   function render() {
+    // Figures from before the person's own press are drawn dim, until those that show it come.
+    document.documentElement.classList.toggle('has-old-figures', !failed.stats && !!stats && !!stats.outdated);
     renderMeters();
     if (!isOpen) return;
     renderFoot();
@@ -571,14 +584,14 @@
   function meterLabel() {
     var s = stats.storage;
     return 'Storage: ' + size(s.available_bytes) + ' available of ' + size(s.total_bytes) + ': ' +
-      size(s.free_bytes) + ' free and ' + size(counted()) + ' reclaimable';
+      size(s.free_bytes) + ' free and ' + size(counted()) + ' reclaimable' + (stats.outdated ? ', being read again' : '');
   }
 
   function renderMeters() {
     toArray(document.querySelectorAll('.space-meter')).forEach(function (b) {
       if (!stats && !failed.stats) return; // still loading
       b.removeAttribute('aria-busy');
-      var s = stats && stats.storage;
+      var s = !failed.stats && stats && stats.storage;
       if (!s || !s.readable || !s.total_bytes) {
         b.textContent = '';
         b.className = 'space-meter';
@@ -1352,8 +1365,6 @@
       head: newer ? 'mediaman kept the old cop' + (one ? 'y' : 'ies') + ' of ' + whose + ' apart.' : 'mediaman holds the only copy of ' + whose + '.',
       rest: newer
         ? ' A newer copy is in the library, so ' + (one ? 'it wasn’t' : 'they weren’t') + ' put back. Delete ' + (one ? 'it' : 'them') + ' if you don’t need ' + (one ? 'it' : 'them') + ': ' + paths
-        : kind === 'held_waiting'
-          ? ' A swap for another copy hasn’t finished, so ' + (one ? 'it isn’t' : 'they aren’t') + ' back in the library yet. ' + (one ? 'It is' : 'They are') + ' at ' + paths
           : ' It couldn’t put ' + (one ? 'it' : 'them') + ' back in the library. Move ' + (one ? 'it' : 'each') + ' back by hand from ' + paths };
   }
 
@@ -1425,7 +1436,6 @@
         return { look: 'warn', icon: 'i-triangle-exclamation', head: 'mediaman can’t tell if ' + (title || 'a download') + ' fits.',
           rest: n.detail ? ' ' + n.detail : '' };
       case 'held_file':
-      case 'held_waiting':
       case 'held_newer':
         return heldNotice(n.kind, n.files || []);
       case 'downloads_off':
@@ -1493,6 +1503,7 @@
     stats.notices.forEach(function (n) {
       if ((n.tabs || ['storage']).indexOf(where) < 0) return;
       var key = n.kind + ':' + (n.disk || '');
+      if (stats.outdated && told[key]) return; // the notice from before the press it answers
       keys[key] = true;
       if (n.kind === 'making_room') making[key] = n;
       if (told[key] === 'gone') return;
@@ -1614,7 +1625,7 @@
     }
     if (!n) { done(); return; }
     var url = what === 'allow' ? '/api/eviction/allow' : '/api/eviction/check-again';
-    MM.api.post(url, { disk_key: n.disk }).then(function (data) {
+    MM.api.post(url, { disk_key: n.disk, seen: n.seen }).then(function (data) {
       // The notice answered is gone from the server: one like it that comes after is new.
       stats.notices = stats.notices.filter(function (x) { return x.kind + ':' + (x.disk || '') !== key; });
       told[key] = what === 'allow'
@@ -1627,6 +1638,20 @@
       refreshQuietly();
     }, function (err) {
       done();
+      if (err && err.error === 'limit_changed') {
+        if (err.data.held) {
+          var gb = err.data.seen.allow_gb;
+          Object.assign(n, { seen: err.data.seen, allow_gb: gb, allow_bytes: gb * GIB });
+          core.toast(err.message, { variant: 'info' });
+        } else {
+          stats.notices = stats.notices.filter(function (x) { return x.kind + ':' + (x.disk || '') !== key; });
+          told[key] = { look: 'ok', icon: 'i-circle-check', head: (n.name || n.disk) + ' is not held any more.', rest: ' ' + err.message };
+          live.textContent = told[key].head;
+        }
+        renderNotices();
+        refreshQuietly();
+        return;
+      }
       if (err && err.status === 409) {
         core.toast(what === 'allow' ? 'The daily limit is off, so nothing needs allowing.' : (n.name || n.disk) + ' is not stopped any more.', { variant: 'info' });
         refreshQuietly();
@@ -1653,7 +1678,7 @@
 
   function renderStorage() {
     var pane = panes.storage;
-    if (!stats) {
+    if (!stats || failed.stats) {
       if (!failed.stats || storageShape === 'failed') return;
       storageShape = 'failed';
       redraw(pane, function () { pane.append(failure('Couldn’t load storage.', tryAgain)); });
@@ -2651,7 +2676,8 @@
     if (noFree && pinned === 'free') { pinned = ''; lightPart(''); }
     st.free.box.classList.toggle('is-none', !!k || noFree);
     setStat(st.free, k ? null : s.free_bytes, swap);
-    put(st.free.cap, k ? 'not part of it' : 'empty now', swap);
+    // What was removed and is still on the disk is in none of the three.
+    put(st.free.cap, k ? 'not part of it' : s.leaving_bytes ? size(s.leaving_bytes) + ' more on its way' : 'empty now', swap);
     // The bar: each kind's share, its hatched part what is reclaimable.
     var total = s.total_bytes || 1;
     Z.segs.forEach(function (b) {

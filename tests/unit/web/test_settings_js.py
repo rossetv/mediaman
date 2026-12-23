@@ -1342,6 +1342,11 @@ def test_overviews_storage_card_names_what_makes_up_the_available_figure() -> No
         assert out[case]["sum"] == "", case
 
 
+def test_removed_files_still_on_the_disk_are_said_with_what_makes_up_the_figure() -> None:
+    out = _run("storageFigures")["leaving"]
+    assert "12 GB of removed files is still on its way." in _plain(out["sum"])
+
+
 def test_the_storage_note_does_not_say_titles_are_evicted_while_something_holds_it() -> None:
     (off,) = _run("storageFigures")["held"]
     assert off["note"] == "Downloads are switched off on this server, so nothing is evicted."
@@ -1349,12 +1354,6 @@ def test_the_storage_note_does_not_say_titles_are_evicted_while_something_holds_
 
 def test_cleanups_strip_draws_the_storage_panels_parts_and_their_key() -> None:
     out = _run("storageFigures")["on"]
-    words = _plain(out["words"])
-    # the amounts add up to what is available: 300 + 45 - 40 = 305
-    assert words == (
-        "305 GB available of 0.98 TB: 300 GB reclaimable and 45 GB free, "
-        "less the 40 GB the disk keeps free. Open the storage panel"
-    )
     # the panel's own parts, sized by share of the whole, the round ends on the outer two
     assert out["strip"] == [
         ["space-seg space-seg--first", "655", "", []],
@@ -1383,21 +1382,20 @@ def test_cleanups_strip_leaves_out_a_part_with_nothing_in_it() -> None:
     # an empty part is said in words, never as "0 GB": the key leaves it out
     assert [_plain(t) for _, t in out["noRoom"]["nowKey"]] == ["Stays 955 GB", "Free 45 GB"]
     assert [_plain(t) for _, t in out["allFree"]["nowKey"]] == ["Free 0.98 TB"]
-    assert _plain(out["noRoom"]["words"]).startswith(
-        "5 GB available of 0.98 TB: 45 GB free, less the 40 GB the disk keeps free; "
-        "nothing is reclaimable."
+    assert _plain(out["noRoom"]["sum"]).startswith(
+        "Available: 45 GB free, less the 40 GB the disk keeps free; nothing is reclaimable."
     )
 
 
-def test_cleanups_strip_names_a_disk_under_its_mark_by_more_than_it_can_reclaim() -> None:
+def test_the_available_sum_names_a_disk_under_its_mark_by_more_than_it_can_reclaim() -> None:
     out = _run("storageFigures")
     # A: 5 GB free of a 20 GB mark with 10 GB to reclaim counts nothing; B: 40 GB free counts 20 GB
-    assert _plain(out["underUncovered"]["words"]).startswith(
-        "20 GB available of 0.98 TB: 10 GB reclaimable and 45 GB free, less the 40 GB the disks "
+    assert _plain(out["underUncovered"]["sum"]).startswith(
+        "Available: 10 GB reclaimable and 45 GB free, less the 40 GB the disks "
         "keep free. A disk is 15 GB under what it keeps free, more than it can reclaim."
     )
-    assert _plain(out["underNothing"]["words"]).startswith(
-        "20 GB available of 0.98 TB: 45 GB free, less the 40 GB the disks keep free; nothing is "
+    assert _plain(out["underNothing"]["sum"]).startswith(
+        "Available: 45 GB free, less the 40 GB the disks keep free; nothing is "
         "reclaimable. A disk is 15 GB under what it keeps free, more than it can reclaim."
     )
 
@@ -1406,38 +1404,40 @@ def test_the_storage_card_and_cleanups_strip_keep_the_room_they_were_served_with
     assert _run("storageKeepsRoom") == ["356px", "113px"]
 
 
-def test_cleanups_strip_counts_several_disks_under_their_marks_between_them() -> None:
-    words = _plain(_run("storageFigures")["twoUnder"]["words"])
+def test_the_available_sum_counts_several_disks_under_their_marks_between_them() -> None:
+    words = _plain(_run("storageFigures")["twoUnder"]["sum"])
     assert words.startswith(
-        "75 GB available of 0.98 TB: 100 GB reclaimable and 15 GB free, less the 40 GB the disks "
+        "Available: 100 GB reclaimable and 15 GB free, less the 40 GB the disks "
         "keep free. 2 disks are 25 GB under what they keep free, between them."
     )
 
 
-def test_cleanups_strip_says_in_few_words_that_one_of_several_disks_cannot_cover_its_gap() -> None:
-    words = _plain(_run("storageFigures")["mixedUnder"]["words"])
+def test_the_available_sum_says_in_few_words_that_one_of_several_disks_cannot_cover_its_gap() -> (
+    None
+):
+    words = _plain(_run("storageFigures")["mixedUnder"]["sum"])
     assert (
         "3 disks are 45 GB under what they keep free; one cannot reclaim enough to cover it."
         in words
     )
 
 
-def test_cleanups_strip_does_not_call_a_disk_it_cannot_read_under_its_mark() -> None:
-    words = _plain(_run("storageFigures")["unreadableMark"]["words"])
+def test_the_available_sum_does_not_call_a_disk_it_cannot_read_under_its_mark() -> None:
+    words = _plain(_run("storageFigures")["unreadableMark"]["sum"])
     assert "under what" not in words
     # the unreadable disk's free space is not counted, so neither is what it keeps free
     assert "45 GB free, less the 40 GB the disk keeps free" in words
 
 
-def test_cleanups_strip_says_petabytes_past_a_thousand_terabytes() -> None:
+def test_the_storage_card_says_petabytes_past_a_thousand_terabytes() -> None:
     out = _run("storageFigures")["petabytes"]
     assert _plain(out["big"]).startswith("4.54 PB available")
 
 
-def test_cleanups_strip_says_when_a_disk_is_under_what_it_keeps_free() -> None:
-    words = _plain(_run("storageFigures")["short"]["words"])
+def test_the_available_sum_says_when_a_disk_is_under_what_it_keeps_free() -> None:
+    words = _plain(_run("storageFigures")["short"]["sum"])
     assert words.startswith(
-        "25 GB available of 0.98 TB: 40 GB reclaimable and 5 GB free, less the 20 GB the disk "
+        "Available: 40 GB reclaimable and 5 GB free, less the 20 GB the disk "
         "keeps free. The disk is 15 GB under what it keeps free."
     )
 
@@ -1446,7 +1446,6 @@ def test_off_says_would_be_reclaimable_and_counts_only_free_space() -> None:
     out = _run("storageFigures")["off"]
     assert _plain(out["big"]) == "45 GB available of 0.98 TB"
     assert out["key"][1] == "Would be reclaimable"
-    assert _plain(out["words"]).startswith("45 GB available of 0.98 TB: only what is free")
     assert _plain(out["nowKey"][1][1]) == "Would be reclaimable 300 GB"
     assert out["idle"] is True
 
@@ -1456,18 +1455,35 @@ def test_the_storage_figures_come_from_the_dashboards_one_source() -> None:
     assert _run("storageFigures")["asked"] == ["/api/dashboard/stats (or a recent read)"]
 
 
+def test_overview_and_the_strip_ask_again_until_the_newest_figures_are_in_and_only_when_seen():
+    got = _run("storageFollows")
+    steps = [[s[0].replace("\u00a0", " "), *s[1:]] for s in got["out"]]
+    assert steps == [
+        ["100 GB available of 900 GB", False, [True, True], 1, [2000]],
+        ["Couldn’t read the disks.", True, [False, False], 2, [5000]],
+        ["200 GB available of 900 GB", False, [False, False], 3, [15000]],
+        # an ask that fails otherwise takes nothing off the page
+        ["200 GB available of 900 GB", False, [False, False], 4, [60000]],
+        ["300 GB available of 900 GB", False, [False, False], 5, []],
+        ["400 GB available of 900 GB", False, [False, False], 6, []],
+    ]
+    assert got["unseen"] == 1
+    assert got["asked"] == ["recent", "new", "new", "new", "new", "recent"]
+    assert not got["watching"]
+
+
 def test_the_storage_figures_say_when_no_disk_is_set_up_or_cannot_be_read() -> None:
     out = _run("storageFigures")
     assert out["none"]["big"] == "Not set up" and out["none"]["segments"] == []
     assert out["none"]["strip"] == [] and out["none"]["nowKey"] is None
     for case in ("unreadable", "failed"):
         assert "Couldn’t read the disks" in out[case]["big"], case
-        assert "Couldn’t read the disks" in out[case]["words"], case
+        assert out[case]["words"].startswith("The disks can’t be read."), case
     # with no folder per library the media folder is shown, and nothing is said to be reclaimable
     folder = out["folder"]
     assert _plain(folder["big"]) == "45 GB available of 0.98 TB"
     assert folder["key"][1] == "Reclaimable" and "Whole media folder" in folder["note"]
-    assert "all of it free space" in folder["words"]
+    assert "Give each library a folder" in folder["words"]
     # nothing can be told reclaimable without a folder, so the key does not offer "0 GB"
     assert [t.split(" ")[0] for _, t in folder["nowKey"]] == ["Stays", "Free"]
 
@@ -1475,7 +1491,7 @@ def test_the_storage_figures_say_when_no_disk_is_set_up_or_cannot_be_read() -> N
 def test_storage_figures_that_did_not_come_can_be_asked_for_again() -> None:
     out = _run("storageTriedAgain")
     assert out["failed"][:2] == ["Couldn’t read the disks.", True]
-    assert out["failed"][2] == "Couldn’t read the disks. Try again" and out["cards"] == [
+    assert out["failed"][2] == "The disks can’t be read. Try again" and out["cards"] == [
         "Try again"
     ]
     # pressed: loading again on both, until the figures come; and nothing asks by itself
@@ -1493,36 +1509,48 @@ def test_the_side_list_line_follows_the_eviction_switch_and_discard() -> None:
     }
 
 
-def test_the_right_now_card_follows_the_eviction_switch_and_discard() -> None:
-    out = _run("nowFollowsSwitch")
-    assert "plus" not in out["turnedOff"]
-    assert "only what is free" in out["turnedOff"] and out["turnedOffIdle"] is True
-    assert out["turnedOff"].startswith("45\u00a0GB available")
-    assert out["discarded"] == out["start"] and "reclaimable" in out["start"]
-
-
-def test_the_right_now_card_switched_on_unsaved_counts_what_eviction_would_free() -> None:
-    out = _run("nowFollowsSwitchOn")
-    assert "only what is free" in out["start"] and out["startIdle"] is True
-    assert "only what is free" not in out["turnedOn"] and out["turnedOnIdle"] is False
-    # 25 GB above keep-free on one disk, plus that disk's 300 GB less the 5 GB the other is short.
-    turned_on = _plain(out["turnedOn"])
-    assert turned_on.startswith(
-        "320 GB available of 0.98 TB: 300 GB reclaimable and 60 GB free, "
-        "less the 40 GB the disks keep free. A disk is 5 GB under what it keeps free."
-    ), turned_on
-
-
-def test_the_cleanup_settings_are_sent_as_changed_and_the_limit_follows_its_switch() -> None:
-    out = _run("evictionSave")
-    assert out["edited"] == {"eviction_mode": "off", "keep_free_gb": 30}
-    # the day's limit cannot be typed over while it is off, and the switch is saved as it is drawn
-    assert out["switchedOff"] == {
-        "disabled": True,
-        "value": "false",
-        "sent": {"daily_limit_on": "false"},
+def test_cleanups_line_says_how_the_disks_stand_one_state_at_a_time() -> None:
+    out = _run("cleanupLines")
+    assert {name: case["line"] for name, case in out.items()} == {
+        "well": "All disks have room.",
+        "short": "Disk 2 is short of room. See why in Storage.",
+        "two": "2 disks are short of room. See why in Storage.",
+        "limitIdle": "All disks have room.",
+        "limitWaits": "Disk 2 is short of room. See why in Storage.",
+        "offShort": "Disk 2 is short of room, and eviction is off.",
+        "offWell": "All disks have room.",
+        "downloadsOff": "Downloads are off, so nothing is evicted.",
+        "unread": "Disk 2 can’t be read.",
+        "none": "The disks can’t be read. Try again",
+        "turnedOff": "Disk 2 is short of room, and eviction is off.",
+        "turnedOn": "Disk 2 is short of room. See why in Storage.",
     }
-    assert out["switchedOn"] == {"disabled": False, "value": "true"}
+    # a press on the line opens Storage; with no disk read there is no bar to open it from
+    assert out["well"]["opens"] == "storage" and out["unread"]["bar"] is True
+    assert out["none"]["bar"] is False and out["none"]["opens"] is None
+    assert out["turnedOff"]["idle"] is True and out["turnedOn"]["idle"] is False
+
+
+def test_cleanups_rows_follow_their_switches_and_a_save_sends_only_what_was_changed() -> None:
+    out = _run("cleanupRows")
+    off = out["off"]
+    assert off["shown"] == [] and off["sent"] == {"eviction_mode": "off"}
+    assert off["values"] == ["20", "true", "true", "250"]
+    assert "eviction_mode unless" in off["said"] and "eviction_mode while" not in off["said"]
+    assert out["back"] == [
+        "keep_free_gb",
+        "evict_only_recoverable",
+        "daily_limit_on",
+        "daily_limit_gb",
+    ]
+    limit = out["noLimit"]
+    assert limit["shown"] == ["keep_free_gb", "evict_only_recoverable", "daily_limit_on"]
+    assert limit["value"] == "250" and limit["sent"] == {"daily_limit_on": "false"}
+    assert "daily_limit_on unless" in limit["said"]
+    assert out["anyCopy"]["sent"] == {"evict_only_recoverable": "false"}
+    assert "evict_only_recoverable unless" in out["anyCopy"]["said"]
+    assert out["typed"] == {"eviction_mode": "off", "keep_free_gb": 30, "daily_limit_gb": 400}
+    assert out["wrong"] == ["keep_free_gb"]
 
 
 def test_each_library_card_says_which_libraries_share_its_disk() -> None:

@@ -68,8 +68,6 @@ def test_a_title_looked_for_says_in_one_line_how_that_stands_and_when_it_looks_a
         "past": "Not available yet",
         "looking": "Looking for a copy",
         "room": "There’s no room for it yet. It goes on once there is.",
-        "others": "The copies found so far were of another show. It goes on looking."
-        " Looks again at 00:00.",
         "show": "Not available yet. Looks again at 00:00.",
         "viewer": "Not available yet. Looks again at 00:00.",
         "setup": "Not looking yet. Add an indexer in Settings and it starts looking.",

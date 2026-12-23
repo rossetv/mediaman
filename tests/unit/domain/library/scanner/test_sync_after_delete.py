@@ -10,11 +10,11 @@ import pytest
 import requests
 
 from mediaman.domain.engine import current
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.media_actions.deletion import DeletePlan, delete_confirm
 from mediaman.platform.db import init_db
 from mediaman.shared.audit import log_audit
 from tests.helpers.factories import insert_settings
+from tests.helpers.fake_engine import FakeEngine
 from tests.unit.domain.library.scanner.test_sync_incremental import (
     OLD,
     T0,
