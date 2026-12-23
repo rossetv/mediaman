@@ -105,7 +105,8 @@ function build(pollGet) {
     timers: [], MM: {}, MM_API: pollGet, reduce: false,
     matchMedia: () => ({ matches: ctx.reduce }),
   };
-  ctx.window = ctx; ctx.MM.api = { get: pollGet };
+  ctx.window = ctx;
+  ctx.performance = ctx.performance || performance; ctx.MM.api = { get: pollGet };
   vm.createContext(ctx);
   const load = (f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx);
   return { ctx, doc, root, load, listeners, fire: (t, e) => (listeners[t] || []).forEach((f) => f({ preventDefault() {}, ...e })) };

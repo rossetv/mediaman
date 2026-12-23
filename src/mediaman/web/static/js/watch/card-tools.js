@@ -368,6 +368,7 @@
     place(open);
     void over.offsetWidth; // so that it rises
     set.node.classList.add('is-open');
+    MM.dom.placed(set.node);
     measure();
     open.thumb.setAttribute('aria-expanded', 'true');
     if (focus) set.enter();

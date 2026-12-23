@@ -1,0 +1,53 @@
+# Downloads
+
+You need NZBGet, a Newznab indexer and a free TMDB token. There are no torrents.
+
+![NZBGet unpacks a film into the incoming folder of its category. mediaman renames it into its own folder in the library, tells Plex and empties the incoming folder.](images/folders.svg)
+
+## 1. Set up NZBGet
+
+| Setting | Value |
+|---|---|
+| Login | the control or restricted one, not add-only |
+| `KeepHistory` | above 0 |
+| Unpacking | on |
+| `RenameAfterUnpack` | off, or season packs can lose episodes |
+| Categories | `mm-movies`, `mm-tv`, `mm-anime` |
+| Each category's `DestDir` | `<library folder>/.mediaman-incoming/<category>` |
+
+On NZBGet 25.4 or newer, Settings → Downloading offers to do the last three for you.
+
+NZBGet sees another path? Give both under Settings → Quality & Files → Finished downloads.
+
+## 2. Tell mediaman
+
+1. **Settings → Downloading**: connect NZBGet and add each indexer by URL and API key. With an expiry date, admins get an email 30, 14 and 7 days before.
+2. **Settings → Quality & Files**: for each library, choose the folder for new titles, the lowest and highest quality, and where upgrades stop. Nothing downloads for a library until you do.
+3. Press **Try a real download** to prove the whole way.
+
+![The Downloads panel: Marrow at 40 percent, Tallow Hill at 72 percent, and Windward up next.](images/downloads.webp)
+
+"This folder is empty. Is its disk connected?" means nothing downloads there until you say yes. Check first: an unplugged disk leaves an empty folder behind.
+
+A download that says it waits for space is explained in [Storage](storage.md#make-room-by-hand).
+
+## Moving from Sonarr or Radarr
+
+mediaman replaces them, and Prowlarr. It copies your titles, wanted list, folders, quality profiles and blocked releases. It moves no files and changes nothing in the apps.
+
+1. Stop the apps searching, and let NZBGet's queue empty.
+2. On the setup page, open **Coming from Sonarr or Radarr?** and choose **Yes, bring it all over**.
+3. Add your indexers and NZBGet, and check the quality rules: custom formats do not come over.
+
+From the command line, once TMDB is connected:
+
+```bash
+read -rs MEDIAMAN_MIGRATE_SONARR_KEY; export MEDIAMAN_MIGRATE_SONARR_KEY
+read -rs MEDIAMAN_MIGRATE_RADARR_KEY; export MEDIAMAN_MIGRATE_RADARR_KEY
+docker compose exec -e MEDIAMAN_MIGRATE_SONARR_KEY -e MEDIAMAN_MIGRATE_RADARR_KEY mediaman \
+  mediaman-migrate-arr --sonarr-url http://sonarr:8989 --radarr-url http://radarr:7878
+```
+
+This only reports; add `--apply` to do it. If the apps see a folder elsewhere, add `--root-map /tv=/media/tv` for each.
+
+To look around before anything downloads, start with `MEDIAMAN_ENGINE: shadow`. Run the command with `--refresh` just before you switch to `on`.

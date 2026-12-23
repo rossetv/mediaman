@@ -165,6 +165,7 @@ def _twice(page: Any, button: Any, gap: int) -> None:
     box = button.bounding_box()
     at = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
     touch = page.evaluate("() => matchMedia('(pointer: coarse)').matches || innerWidth < 700")
+    page.wait_for_timeout(450)  # a person's next press
     for n in range(2):
         (page.touchscreen.tap if touch else page.mouse.click)(*at)
         if not n:

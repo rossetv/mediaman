@@ -1861,6 +1861,8 @@ html.has-player:not(.player-menu-open, .player-av-open) .ui-toast-host:has(.play
 .player-av { overflow: hidden; }
 .player-av.lp-pin-foot { justify-content: flex-end; }
 .lp-view { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+/* A view that filled the glass would leave nothing for flex-end to push down, and its foot would drop as the glass lets go. */
+.lp-pin-foot > .lp-view { flex-grow: 0; }
 .lp-view.is-out { position: absolute; left: 6px; right: 6px; pointer-events: none; }
 .lp-menu { flex: 0 1 auto; }
 /* A view with a list keeps one height, so the list, not the glass, moves as it narrows. */
