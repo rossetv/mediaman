@@ -740,8 +740,9 @@ def test_dolby_vision_alone_never_replaces_a_file() -> None:
     alone = "Example.Show.S01E02.1080p.DV.WEB-DL-GRP"
     there = {"standings": {102: Standing(q.WEBDL_720P)}}
     assert _sized(alone, 2000).accepted
-    for here in (there, {"dubbed": frozenset({102})}):
-        assert not _sized(alone, 2000, **here).accepted, here
+    assert not _sized(alone, 2000, **there).accepted
+    # A dub is not watched at all, so wrong colours are still better.
+    assert _sized(alone, 2000, dubbed=frozenset({102})).accepted
     assert _sized("Example.Show.S01E02.1080p.DV.HDR.WEB-DL-GRP", 2000, **there).accepted
     # A person may still have it.
     assert _as_release(_sized(alone, 2000, **there)).takeable(replace_existing=True)

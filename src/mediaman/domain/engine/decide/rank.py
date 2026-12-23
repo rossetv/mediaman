@@ -228,11 +228,11 @@ def _record(c: Candidate, ctx: TitleContext) -> GroupRecord | None:
 
 
 def picture(c: Candidate, ctx: TitleContext) -> int:
-    """1 for Dolby Vision with a picture behind it, -1 for it alone, which a screen without it
-    shows in wrong colours, 0 for the rest."""
+    """2 for Dolby Vision with a picture behind it, 1 for HDR without it, -1 for Dolby Vision
+    alone, which a screen without it shows in wrong colours, 0 for the rest."""
     if not (c.dolby_vision and ctx.merged.dolby_vision_allowed):
-        return 0
-    return 1 if c.parsed.hdr or c.quality.source is Source.BLURAY else -1
+        return int(c.parsed.hdr)
+    return 2 if c.parsed.hdr or c.quality.source is Source.BLURAY else -1
 
 
 def _key(
@@ -254,7 +254,8 @@ def _key(
         # The language comes before the picture: a dub is not watched however sharp it is.
         ctx.merged.sound(languages, ctx.original_language),
         ctx.merged.is_third(languages, ctx.original_language),
-        bool(awkward(c, ctx)),
+        # Wrong colours beat a dub, but not any other copy that replaces one.
+        bool(awkward(c, ctx)) or (picture(c, ctx) < 0 and not ctx.dubbed.isdisjoint(c.episode_ids)),
         _mostly_dead(c, ctx),
         -(quality if quality is not None else -1),
         _failed_here(c, ctx),

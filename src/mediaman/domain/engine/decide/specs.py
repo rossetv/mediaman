@@ -725,11 +725,8 @@ def _against_the_file(
         if _is_of_the_file(candidate, ctx, slot):
             why = "it is the release of the very file that is to be replaced"
             yield Reason.SAME_RELEASE, why
-        if slot in ctx.dubbed:
-            if wrong_colours:
-                yield Reason.LESSER_COPY, f"{wrong_colours}{_STAYS}"
-            if _cannot_tell(candidate, ctx):
-                yield Reason.MAY_BE_ANOTHER, untold
+        if slot in ctx.dubbed and _cannot_tell(candidate, ctx):
+            yield Reason.MAY_BE_ANOTHER, untold
         return
     if current.left_alone:
         yield Reason.FILE_KEPT, "a person keeps the file there"
