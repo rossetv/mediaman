@@ -402,7 +402,8 @@ def calendar(conn: sqlite3.Connection, start: date, end: date) -> tuple[Calendar
         "FROM engine_episodes e JOIN engine_series t ON t.id = e.series_id "
         "JOIN engine_seasons s ON s.series_id = e.series_id AND s.season_number = e.season_number "
         "WHERE t.monitored = 1 AND s.monitored = 1 AND e.monitored = 1 "
-        f"AND {_NOT_SHADOWED} AND e.air_date_utc >= ? AND e.air_date_utc < ?",
+        f"AND {_NOT_SHADOWED} AND (e.file_id IS NOT NULL OR {LOOKED_FOR}) "
+        "AND e.air_date_utc >= ? AND e.air_date_utc < ?",
         (lo, after),
     ).fetchall()
     movies = conn.execute(

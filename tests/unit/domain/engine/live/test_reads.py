@@ -309,6 +309,9 @@ def test_what_is_told_as_looked_for_is_what_is_searched_for(
             "UPDATE engine_episodes SET gone_from_source_at = ? WHERE id = ?", (STAMP, listed)
         )
 
+    def on_calendar():
+        return reads.calendar(conn, date(2000, 1, 1), date(2999, 1, 1))
+
     def both():
         searched = wanted.wanted_episodes(conn, lambda file_row, profile: False)
         return [r["id"] for r in searched], reads.states(conn, [SHOW], NOW)[SHOW].seasons[0]
@@ -319,10 +322,15 @@ def test_what_is_told_as_looked_for_is_what_is_searched_for(
     assert adopt_run._count_wanted(conn) == len(aired)
     # Nothing is counted as out that is neither here nor missing.
     assert season.aired == season.missing
+    assert len(on_calendar()) == len(searched)
 
     conn.execute("UPDATE engine_episodes SET monitored = 0 WHERE id = ?", (listed,))
     searched, season = both()
     assert (season.active or season.sought > 0) == bool(searched)
+
+    # One that is here stays on the calendar, looked for or not.
+    store.add_episode_file(conn, dropped, "S01E02.mkv", STAMP)
+    assert EpisodeRef(1, 2) in [e.episode for e in on_calendar()]
 
 
 def test_a_season_is_judged_by_what_the_source_lists_and_the_rest_is_told_apart(conn, show):
