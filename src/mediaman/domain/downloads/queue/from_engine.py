@@ -190,7 +190,8 @@ def _searching_card(key: TitleKey, searches: Sequence[QueueItem], now: float) ->
         kind=_media_type(key),
     )
     if kept := next((q.kept for q in searches if q.kept), None):
-        text = f"{kept.file}: {kept.why or 'it may be another title’s'}"
+        why = kept.why or "it may be another title’s"
+        text = f"mediaman isn’t sure that {kept.file} is this title: {why}"
         if kept.found:
             item["offers"] = text
         else:

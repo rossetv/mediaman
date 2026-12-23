@@ -462,18 +462,21 @@ def fail_sending_grab(
 _UNSAID = "picked = CASE WHEN used THEN 0 ELSE picked END, used = 0"
 
 
-def use_kept(conn: sqlite3.Connection, grab_id: int, now: str, *, why: str, replace: bool) -> bool:
-    """A person said that this download kept in doubt is the title's: it waits with *why* to be
-    imported, and holds again what no other download is for. False when it is no longer kept."""
+def use_kept(
+    conn: sqlite3.Connection, grab_id: int, now: str, *, why: str, replace: Collection[int]
+) -> bool:
+    """A person said that this download kept in doubt is the title's, told that it takes the place of
+    the files *replace*: it waits with *why* to be imported, and holds again what no other download
+    is for. False when it is no longer kept."""
     from mediaman.domain.engine.importing.run import KEPT_SQL
 
     with own_transaction(conn):
         moved = conn.execute(
             "UPDATE engine_grabs AS g SET last_error = ?, state_since = ?, updated_at = ?,"
-            " picked = 1, asked = 1, used = ?,"
-            " kept_file = json_set(COALESCE(kept_file, '{}'), '$.held_as', last_error)"
+            " picked = 1, asked = 1, used = 1, kept_file = json_set(COALESCE(kept_file, '{}'),"
+            "  '$.held_as', last_error, '$.replaces', json(?))"
             f" WHERE g.id = ? AND g.in_doubt = 1 AND {KEPT_SQL}",
-            (why, now, now, 2 if replace else 1, grab_id),
+            (why, now, now, json.dumps(sorted(replace)), grab_id),
         ).rowcount
         if moved:
             conn.execute(
@@ -986,12 +989,18 @@ _CHOSEN = "chosen:"
 
 def chosen_releases(conn: sqlite3.Connection, kind: str, title_id: int) -> list[dict[str, Any]]:
     """The releases a person said are the title's, each as its ``season`` (of the search that found
-    it) and ``copies``, the (indexer id, guid) of each post of it."""
+    it), the ``episodes`` it holds and ``copies``, the (indexer id, guid) of each post of it."""
     row = _one(conn, "SELECT value FROM engine_meta WHERE key = ?", f"{_CHOSEN}{kind}:{title_id}")
     return [
-        {"season": one["season"], "copies": [(i, g) for i, g in one["copies"]]}
+        {**one, "copies": [(i, g) for i, g in one["copies"]]}
         for one in json.loads(row["value"] if row else "[]")
     ]
+
+
+def titles_chosen_for(conn: sqlite3.Connection) -> list[tuple[str, int]]:
+    """The kind and id of each title a person chose a release for."""
+    rows = conn.execute("SELECT key FROM engine_meta WHERE key LIKE ?", (f"{_CHOSEN}%",)).fetchall()
+    return [(kind, int(title_id)) for r in rows for _, kind, title_id in [r["key"].split(":")]]
 
 
 def choose_release(conn: sqlite3.Connection, job_id: int, rank: int, *, outcome: str) -> None:
@@ -1003,10 +1012,11 @@ def choose_release(conn: sqlite3.Connection, job_id: int, rank: int, *, outcome:
         if job is None or not copies:
             return
         posts = [(c["indexer_id"], c["guid"]) for c in copies]
+        episodes = json.loads(copies[0]["parsed"] or "{}").get("episode_ids") or []
         others = _without(chosen_releases(conn, job["kind"], job["title_id"]), posts)
         _set_chosen(
             conn, job["kind"], job["title_id"],
-            [*others, {"season": job["season_number"], "copies": posts}],
+            [*others, {"season": job["season_number"], "episodes": episodes, "copies": posts}],
         )  # fmt: skip
         conn.execute(
             "UPDATE engine_release_candidates SET parsed = json_set(parsed, '$.unsure', json('false'))"
@@ -1052,7 +1062,8 @@ def forget_chosen(
 
 def _copies(conn: sqlite3.Connection, job_id: int, rank: int) -> list[sqlite3.Row]:
     return conn.execute(
-        "SELECT indexer_id, guid FROM engine_release_candidates WHERE search_job_id = ? AND rank = ?",
+        "SELECT indexer_id, guid, parsed FROM engine_release_candidates"
+        " WHERE search_job_id = ? AND rank = ?",
         (job_id, rank),
     ).fetchall()
 

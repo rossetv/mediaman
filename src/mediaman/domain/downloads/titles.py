@@ -114,6 +114,7 @@ _TOLD = {
         "no_space",
         "unsure_no_space",
         "chosen_gone",
+        "chosen_over",
         "daily_limit",
         "unavailable",
         "client_busy",
@@ -185,8 +186,8 @@ class Kept(TypedDict):
     videos: int
     bytes: int
     why: str
-    #: Using it takes the place of a copy that is there.
-    replaces: bool
+    #: Which copies that are there using it takes the place of.
+    replaces: list[int]
     #: How many more of the title wait after this one.
     more: int
     #: Only found, and not downloaded: titles may go to make room for it.
@@ -565,17 +566,29 @@ def _doubted(kept: Sequence[Mapping[str, object]]) -> dict[TitleKey, list[QueueI
     return dict(found)
 
 
-def _asking(row: Row, waits: Sequence[QueueItem]) -> Row:
+def _with_year(engine: Engine, row: Row) -> str:
+    """The title of a row that asks, with its year: which one of the name it is, is the question."""
+    title, media = row.item["title"], row.media
+    known = media and engine.title_for(media.kind, tmdb_id=media.tmdb_id)
+    if not known or not known.year or title.endswith(f"({known.year})"):
+        return title
+    return f"{title} ({known.year})"
+
+
+def _asking(engine: Engine, row: Row, waits: Sequence[QueueItem]) -> Row:
     """*row* with the first of *waits*, or else of the releases found for it, put to an admin, unless
     something else of it is stuck: that comes first."""
     if not waits:
         waits = [q for q in row.searches if q.kept is not None and q.kept.found]
     if not waits or "stuck" in row.item:
         return row
+    # The one just chosen would seem to be what the next question is about.
+    if any(q.status is QueueStatus.IMPORTING and not q.finishing for q in row.downloads):
+        return row
     first = waits[0].kept
     assert first is not None  # _doubted gives no other
     item = cast(Item, dict(row.item))
-    item["group"], item["stuck"] = "needs", "doubt"
+    item["group"], item["stuck"], item["title"] = "needs", "doubt", _with_year(engine, row)
     if item["state"] not in _MOVES:
         item["state"], item["percent"] = "needs_attention", None
     item["can"] = [*item["can"], *(["use"] if first.videos else []), "remove"]  # type: ignore[list-item]
@@ -585,7 +598,7 @@ def _asking(row: Row, waits: Sequence[QueueItem]) -> Row:
         "videos": first.videos,
         "bytes": first.size_bytes,
         "why": first.why,
-        "replaces": first.replaces,
+        "replaces": list(first.replaces),
         "more": len(waits) - 1,
         "found": first.found,
     }
@@ -994,8 +1007,11 @@ def _build(conn: sqlite3.Connection, secret_key: str) -> Built:
         )
         rows = _dress(conn, secret_key, engine, rows, now.date())
         doubted = {f"{m.kind}-{m.tmdb_id}": waits for m, waits in _doubted(kept).items()}
-        rows = [_asking(r, doubted.get(r.item["key"], ())) for r in rows]
-        rows = _ordered(_labelled(conn, engine, rows))
+        rows = [
+            _asking(engine, r, doubted.get(r.item["key"], ()))
+            for r in _labelled(conn, engine, rows)
+        ]
+        rows = _ordered(rows)
     except EngineError:
         return Built(response, outage="engine")
     return Built(response, tuple(rows), outage)

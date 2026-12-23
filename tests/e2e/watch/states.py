@@ -2250,6 +2250,8 @@ def download(
         from mediaman.domain.downloads import requested
 
         # Bob asked for it, and the copy that came says another film's year.
+        # Each time another copy, though all have one name here.
+        world.engine.unblock(_track(world.engine, title)[0])
         ref = _download(world.engine, title, size, 1.0)
         file = f"{title.replace(' ', '.')}.1998.2160p.WEB-DL.H.265-GRP.mkv"
         world.engine.fail_in_doubt(

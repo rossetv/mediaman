@@ -2219,14 +2219,12 @@ def _old_files(
 
 
 def _new_files(conn: sqlite3.Connection, grab: GrabMatch, episode_ids: Sequence[int]) -> list[int]:
-    """The files that a download a person said is the title's would replace, where they were not told
-    of any."""
+    """The files that a download a person said is the title's would replace, and they were not told
+    of."""
     fetched = state.get_grab(conn, grab.grab_id)
-    if fetched is None or fetched["used"] != 1:
-        return []
-    old = _old_files(conn, grab, tuple(episode_ids))
-    away = namesakes.marked(conn, films=grab.kind == "movie")
-    return [f for f in old if away.get(f) not in namesakes.NOT_THERE]
+    told = json.loads((fetched["kept_file"] if fetched else None) or "{}").get("replaces", ())
+    known = {*told, *namesakes.given_up(conn, films=grab.kind == "movie")}
+    return [f for f in _old_files(conn, grab, tuple(episode_ids)) if f not in known]
 
 
 def _file_row(conn: sqlite3.Connection, grab_kind: str, file_id: int) -> sqlite3.Row | None:

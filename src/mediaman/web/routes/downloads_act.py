@@ -62,8 +62,8 @@ class RemoveBody(BaseModel):
 
 class UseBody(BaseModel):
     download: str = Field(max_length=200)
-    #: The page said that it takes the place of a copy that is there.
-    replaces: bool = False
+    #: The copies that are there which the page said it takes the place of.
+    replaces: list[int] = Field(default_factory=list, max_length=1000)
 
 
 def _press(

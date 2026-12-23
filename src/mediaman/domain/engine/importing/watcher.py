@@ -1236,12 +1236,6 @@ class Watcher:
         self._disk_tries[tracking] = (tries + 1, self._clock() + wait)
         self._hand_over_again(job)
 
-    def use(self, tracking: str) -> None:
-        """A person said that a kept download is its title's: import it in the next round, now."""
-        self._disk_tries.pop(tracking, None)
-        self._failed.pop(tracking, None)
-        self.wake()
-
     def disk_missing(self, conn: sqlite3.Connection, tracking: str) -> str | None:
         """For a person who asks for a download held for a disk, from any thread: the reason
         it still cannot be imported, or "" when all it needs is there; None where that cannot

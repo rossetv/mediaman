@@ -19,6 +19,7 @@ from mediaman.domain.engine import current, state
 from mediaman.domain.engine.api import (
     NO_ROOM,
     AddOutcome,
+    AlreadyImporting,
     EngineError,
     EpisodeRef,
     QueueStatus,
@@ -468,7 +469,9 @@ def test_use_it_replaces_a_copy_only_where_the_page_said_so(fake, admin):
     assert _refused(_press(admin, "movie-501", "use", download=ref)) == (409, "changed")
     assert len(fake.kept_downloads()) == 1
 
-    reply = _press(admin, "movie-501", "use", download=ref, replaces=True)
+    (kept,) = fake.kept_downloads()
+    told = list(kept.kept.replaces)
+    reply = _press(admin, "movie-501", "use", download=ref, replaces=[*told, 7])
     assert reply.status_code == 200 and fake.kept_downloads() == ()
 
 
@@ -484,6 +487,49 @@ def test_an_answer_is_for_the_copy_the_page_showed_and_the_next_is_asked_about_t
     assert (row["kept"]["download"], row["kept"]["more"]) == (second, 0)
     # The title is wanted and looked for as before.
     assert (FILM, QueueStatus.SEARCHING) in [(q.key, q.status) for q in fake.queue()]
+
+
+def test_no_other_copy_is_asked_about_while_the_one_just_chosen_is_put_in_its_place(fake, admin):
+    fake.add_title(FILM)
+    first, second = _in_doubt(fake), _in_doubt(fake, name="two")
+
+    row = _row(_press(admin, "movie-501", "use", download=first), "movie-501")
+
+    assert row["state"] == "almost_ready" and "kept" not in row and "use" not in row["can"]
+    assert _refused(_press(admin, "movie-501", "use", download=second)) == (409, "changed")
+    # The page's list may be older than the press: the engine keeps to the first as well.
+    with pytest.raises(AlreadyImporting):
+        fake.use_kept(second)
+
+
+@pytest.mark.parametrize("asks", ["found", "kept", "kept in place of a file"])
+def test_a_title_stopped_asks_about_no_copy_any_more(fake, admin, asks):
+    fake.add_title(FILM)
+    if asks == "kept in place of a file":
+        fake.finish(_downloading(fake, _release(FILM, "here")))
+        for name in ("one", "two"):
+            fake.offer(_release(FILM, name))
+            ref = fake.grab(_release(FILM, name), replace_existing=True)
+            if name == "one":
+                fake.fail_in_doubt(ref, "one.mkv", "")
+    elif asks == "found":
+        fake.find_in_doubt(FILM, "one", "")
+    else:
+        _in_doubt(fake)
+
+    rows = _press(admin, "movie-501", "stop").json()["items"]
+
+    assert not any("kept" in row or row["state"] == "kept" for row in rows)
+    assert fake.kept_downloads() == ()
+
+
+def test_a_season_stopped_leaves_the_question_about_another(fake, admin):
+    fake.add_title(SHOW, frozenset({1, 2}))
+    _in_doubt(fake, key=SHOW, episodes=(EpisodeRef(1, 1),))
+    ref = _in_doubt(fake, key=SHOW, name="two", episodes=(EpisodeRef(2, 1),))
+    reply = _press(admin, "tv-601", "stop", seasons=[1])
+    assert reply.status_code == 200, reply.text
+    assert [kept.ref for kept in fake.kept_downloads()] == [ref]
 
 
 def test_a_copy_nothing_of_which_could_be_placed_can_only_be_removed(fake, admin):

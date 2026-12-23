@@ -173,13 +173,13 @@ def unsure(candidate: Candidate, ctx: TitleContext) -> bool:
 
 
 def doubt_of(candidate: Candidate, ctx: TitleContext) -> str:
-    """Why the release's name leaves open that it is another title's, as the end of a sentence; empty
-    where it does not."""
+    """Why the release's name leaves open that it is another title's, as a person is told after
+    being asked whether it is this one; empty where it does not."""
     if among := candidate.whose.among:
         labels = list(dict.fromkeys(show.label for show in among))
         told = labels[:2] + (["another of the name"] if len(labels) > 2 else [])
         return f"its name could also mean {' or '.join(told)}"
-    return "only its indexer says that it is this title" if by_id_alone(candidate, ctx) else ""
+    return "only the download site says so" if by_id_alone(candidate, ctx) else ""
 
 
 def _is_an_episode(candidate: Candidate, ctx: TitleContext) -> bool:

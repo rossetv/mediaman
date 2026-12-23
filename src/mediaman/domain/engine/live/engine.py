@@ -76,7 +76,13 @@ FOLDERS_KEPT_S = 300.0
 NO_FOLDERS_KEPT_S = 60.0
 #: The outcomes of a search that looked and took nothing. One that could not look is made
 #: again at the next press, as is one whose download is gone: cancelled, say.
-_LOOKED = ("none_found", "grab_failed", search_state.UNNAMED_PACKS, search_state.CHOSEN_GONE)
+_LOOKED = (
+    "none_found",
+    "grab_failed",
+    search_state.UNNAMED_PACKS,
+    search_state.CHOSEN_GONE,
+    search_state.CHOSEN_OVER,
+)
 
 _ACTIVE = tuple(sorted(GRAB_STATES - {"imported", "failed", "cancelled"}))
 _TITLES = {"movie": "engine_movies", "tv": "engine_series"}
@@ -474,7 +480,7 @@ class LiveEngine:
             mapper=self._parts.mapper,
         )
 
-    def use_kept(self, ref: str, *, replace: bool = False) -> None:
+    def use_kept(self, ref: str, *, replace: Collection[int] = ()) -> None:
         actions.use_kept(
             self._conn(),
             self._parts.mode,
@@ -485,7 +491,7 @@ class LiveEngine:
             mapper=self._parts.mapper,
         )
         if self._parts.watcher is not None:
-            self._parts.watcher.use(ref)
+            self._parts.watcher.wake()  # its next round imports it
 
     def answer_found(self, ref: str, *, use: bool) -> None:
         _require_on(self._parts.mode)
@@ -802,7 +808,7 @@ def _in_question(
     """The same with the first release found that waits for a person's word before room is made."""
     found: dict[tuple[str, int, EpisodeRef | None], api.KeptCopy] = {}
     for wish in wishes.in_question(conn, now):
-        kept = api.KeptCopy(wish.ref, wish.name, 1, wish.size, wish.doubt, False, found=True)
+        kept = api.KeptCopy(wish.ref, wish.name, 1, wish.size, wish.doubt, found=True)
         slots: list[EpisodeRef | None] = [None]
         if wish.unit.kind == "tv":
             slots = [

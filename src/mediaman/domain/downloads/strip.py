@@ -35,7 +35,7 @@ MAX_ITEMS = 20
 STUCK_AFTER_SEARCHES = 9
 
 #: What a viewer is told of one whose copy only an admin can say is this title's.
-ASKS_AN_ADMIN = "An admin has to look at it first"
+ASKS_AN_ADMIN = "A copy was found that may be another title’s. An admin has to look at it first"
 STALE_LINE = "Can’t check downloads"
 
 State = Literal[

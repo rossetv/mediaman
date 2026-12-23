@@ -3392,7 +3392,7 @@ def test_a_kept_copy_an_admin_uses_is_handed_over_after_a_restart_and_once_its_d
     make().poll()
     assert imports.calls == []
 
-    assert state.use_kept(conn, gid, NOW, why=USED, replace=False)
+    assert state.use_kept(conn, gid, NOW, why=USED, replace=[])
     elsewhere = folder.with_name("elsewhere")
     if away:
         folder.rename(elsewhere)

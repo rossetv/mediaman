@@ -77,6 +77,7 @@ html.has-you .dlp { z-index: calc(var(--z-modal) + 1); }
 .dlp-row__text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .dlp-row__name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: break-word; font-size: 15px; font-weight: 600; line-height: 1.25; letter-spacing: -.01em; }
 .dlp-row__sub { font-size: 13px; line-height: 1.35; color: var(--t3); overflow-wrap: break-word; font-variant-numeric: tabular-nums; }
+.dlp-row__file { font-size: 12px; line-height: 1.4; color: var(--t3); overflow-wrap: anywhere; }
 .dlp-row__why { margin-top: 2px; font-size: 14px; line-height: 1.4; overflow-wrap: anywhere; }
 .dlp-row__bar { position: relative; display: block; height: 4px; margin-top: 5px; overflow: hidden; border-radius: var(--r-xxs); background: var(--s4); }
 .dlp-row__bar i { position: absolute; inset: 0; border-radius: inherit; background: var(--accent); transform-origin: 0 50%; transition: transform var(--dur-draw) var(--ease-out); }
@@ -98,6 +99,11 @@ html.has-you .dlp { z-index: calc(var(--z-modal) + 1); }
 .dlp-row.is-needs .dlp-row__top { align-items: flex-start; }
 .dlp-row.is-needs .dlp-row__main { align-items: flex-start; min-height: 0; padding: 12px 12px 8px; }
 .dlp-row.is-needs .dlp-play { margin-top: 12px; }
+/* A question has the row's whole width: only the title gives way to Play. */
+.dlp-row.is-asking.can-play .dlp-row__top { position: relative; }
+.dlp-row.is-asking.can-play .dlp-row__main { width: 100%; }
+.dlp-row.is-asking.can-play .dlp-row__go { position: absolute; top: 0; right: 0; }
+.dlp-row.is-asking.can-play :is(.dlp-row__name, .dlp-row__sub) { padding-right: 92px; }
 .dlp-row__help { display: flex; flex-direction: column; gap: 10px; padding: 3px 12px 14px 70px; }
 .dlp-row__fold { display: grid; grid-template-rows: 0fr; visibility: hidden; opacity: 0; transition: grid-template-rows var(--dur-slow) var(--ease-push), opacity var(--dur-fast) var(--ease-out), visibility 0s linear var(--dur-slow); }
 .dlp-row.is-open .dlp-row__fold { grid-template-rows: 1fr; visibility: visible; opacity: 1; transition: grid-template-rows var(--dur-slow) var(--ease-push), opacity var(--dur) var(--ease-out), visibility 0s; }

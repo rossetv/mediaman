@@ -1043,13 +1043,22 @@ def test_a_release_that_never_reached_the_client_does_not_start_the_searches_afr
     assert not world.conn.execute("SELECT 1 FROM engine_wanted_attempts").fetchone()
 
 
-def test_a_release_a_person_chose_before_is_sent_as_picked_and_the_choice_is_then_used_up(world):
+@pytest.mark.parametrize("by_its_twin", [False, True])
+def test_a_release_a_person_chose_before_is_sent_as_picked_and_the_choice_is_then_used_up(
+    world, by_its_twin
+):
     ctx = world.tv()
-    release = world.release(ctx)
-    release = replace(release, whose=Whose(among=(Show("Example Show", 2009),)))
-    post = (release.indexer_id, release.guid)
+    twin = world.release(ctx, on=1)
+    release = replace(
+        world.release(ctx), whose=Whose(among=(Show("Example Show", 2009),)), fallbacks=(twin,)
+    )
+    post = (twin if by_its_twin else release).item
+    post = (post.indexer_id, post.guid)
     state._set_chosen(
-        world.conn, ctx.unit.kind, ctx.unit.title_id, [{"season": 1, "copies": [post]}]
+        world.conn,
+        ctx.unit.kind,
+        ctx.unit.title_id,
+        [{"season": 1, "episodes": [], "copies": [post]}],
     )
     world.conn.commit()
     ctx = replace(ctx, chosen=frozenset({post}))

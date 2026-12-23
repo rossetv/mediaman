@@ -179,9 +179,15 @@ def test_a_copy_only_an_admin_can_say_of_is_told_whole_to_them_and_to_a_viewer_a
         item = _by_title(_get(viewer).json()["items"])["Ember Coast"]
         return item["state"], item["attention"]
 
-    assert told() == ("needs_attention", "An admin has to look at it first")
+    assert told() == (
+        "needs_attention",
+        "A copy was found that may be another title’s. An admin has to look at it first",
+    )
     _as_admin(conn, asked=True)
-    assert told() == ("needs_attention", "a.mkv: its name says Ember Coast (1998)")
+    assert told() == (
+        "needs_attention",
+        "mediaman isn’t sure that a.mkv is this title: its name says Ember Coast (1998)",
+    )
 
 
 def test_a_release_found_in_doubt_is_an_admins_to_say_of_and_for_a_viewer_still_looked_for(
@@ -198,7 +204,10 @@ def test_a_release_found_in_doubt_is_an_admins_to_say_of_and_for_a_viewer_still_
 
     assert told() == ("searching", "")
     _as_admin(conn, asked=True)
-    assert told() == ("needs_attention", "Ember.Coast.1080p: its name could also mean another")
+    assert told() == (
+        "needs_attention",
+        "mediaman isn’t sure that Ember.Coast.1080p is this title: its name could also mean another",
+    )
 
 
 def test_the_strip_says_how_many_titles_are_coming_soon(engine, viewer):

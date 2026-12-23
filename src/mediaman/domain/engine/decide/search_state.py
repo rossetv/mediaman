@@ -55,6 +55,8 @@ NO_SPACE = "no_space"
 UNSURE_NO_SPACE = "unsure_no_space"
 #: How a search ends that brought nothing and showed that the release a person chose is gone.
 CHOSEN_GONE = "chosen_gone"
+#: The same of one that can be taken no more, as what it was for came another way, say.
+CHOSEN_OVER = "chosen_over"
 #: The ``engine_meta`` key of the turns the indexers owe, as [indexer id, unit, since when].
 _OWED_KEY = "owed_searches"
 #: What the ``engine_meta`` keys of the backlog's last ask by a name start with, one a unit.
@@ -126,6 +128,18 @@ def enqueue(
                 (reason, priority, requested_by, row["id"]),
             )
         return int(row["id"])
+
+
+def end_wait(conn: sqlite3.Connection, unit: Unit, outcome: str) -> None:
+    """The last search of the unit, which found something that waited for room, ended as *outcome*
+    after all."""
+    with own_transaction(conn):
+        conn.execute(
+            "UPDATE engine_search_jobs SET outcome = ? WHERE outcome = ? AND id = (SELECT MAX(id)"
+            " FROM engine_search_jobs WHERE kind = ? AND title_id = ? AND season_number IS ?"
+            " AND finished_at IS NOT NULL)",
+            (outcome, NO_SPACE, unit.kind, unit.title_id, _season_param(unit)),
+        )
 
 
 def is_wanted(conn: sqlite3.Connection, unit: Unit) -> bool:

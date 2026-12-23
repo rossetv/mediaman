@@ -162,6 +162,8 @@ _NOT_AIRED = Refusal(
 )
 #: How a search ends that looked and found nothing it would take.
 _NOTHING_TAKEN = ("none_found", "none_taken", search_state.UNNAMED_PACKS)
+#: Why one a person chose is not taken now and may be later.
+_PASSES = frozenset({Reason.NO_SPACE, Reason.QUEUED, Reason.NOT_AIRED})
 #: The searches that keep to an even spread over the day.
 _SPREAD = frozenset({"backlog", "cutoff"})
 #: The grab origin of a search's reason; one replacing a file is stored as an upgrade.
@@ -372,7 +374,12 @@ class SearchRunner:
         no indexer left to ask. Else it was, and the indexers the limit kept out owe it a
         turn."""
         asked, missed = self._turns.get(job["id"], (frozenset[int](), frozenset[int]()))
-        nothing = (*_NOTHING_TAKEN, search_state.CHOSEN_GONE, "unavailable")
+        nothing = (
+            *_NOTHING_TAKEN,
+            search_state.CHOSEN_GONE,
+            search_state.CHOSEN_OVER,
+            "unavailable",
+        )
         if outcome not in nothing:
             missed = frozenset()
         unit = Unit(job["kind"], job["title_id"], job["season_number"])
@@ -474,10 +481,11 @@ class SearchRunner:
             )  # fmt: skip
         finally:
             self._settle(found.rests)
-        if outcome in (*_NOTHING_TAKEN, "grab_failed") and _chosen_gone(
-            conn, unit, found, answered - found.limited
-        ):
-            return search_state.CHOSEN_GONE
+        waits = (search_state.NO_SPACE, search_state.UNSURE_NO_SPACE)
+        if outcome in (*_NOTHING_TAKEN, "grab_failed", *waits):
+            ended = _end_choices(conn, job, found, answered - found.limited)
+            # What waits for room now is told of before what waited.
+            outcome = ended if ended and outcome not in waits else outcome
         if left_out and outcome == "grabbed":
             self._start_now(self._queue_retry(unit, now, frozenset(), asked=asked, rest=True))
         return outcome
@@ -1480,26 +1488,38 @@ def _kept_for_chosen(verdicts: Iterable[Verdict], ctx: TitleContext) -> frozense
     )
 
 
-def _chosen_gone(
-    conn: sqlite3.Connection, unit: Unit, found: _Found, asked: frozenset[int]
-) -> bool:
-    """Whether a release a person chose for *unit* is offered no more, by what the indexers *asked*
-    answered: their choice then stands no longer."""
+def _end_choices(
+    conn: sqlite3.Connection, job: sqlite3.Row, found: _Found, asked: frozenset[int]
+) -> str:
+    """End each choice of a release a person made for the job's unit that this search, by what the
+    indexers *asked* answered, showed to be gone or to be taken no more; how the search ended then,
+    or ""."""
     offered = {_hit_key(h) for h in found.hits}
-    gone = [
-        post
-        for one in state.chosen_releases(conn, unit.kind, unit.title_id)
-        if one["season"] == unit.season
-        and all(
-            found_gone(conn, unit.kind, guid)
-            or (indexer in asked and (indexer, guid) not in offered)
-            for indexer, guid in one["copies"]
+    said = {
+        (r["indexer_id"], r["guid"]): {one["reason"] for one in json.loads(r["rejection"] or "[]")}
+        for r in conn.execute(
+            "SELECT indexer_id, guid, rejection FROM engine_release_candidates"
+            " WHERE search_job_id = ?",
+            (job["id"],),
         )
-        for post in one["copies"]
-    ]
-    if gone:
-        state.forget_chosen(conn, unit.kind, unit.title_id, gone)
-    return bool(gone)
+    }
+    ended = ""
+    for one in state.chosen_releases(conn, job["kind"], job["title_id"]):
+        posts = one["copies"]
+        if one["season"] != job["season_number"]:
+            continue
+        gone = all(
+            found_gone(conn, job["kind"], guid)
+            or (indexer in asked and (indexer, guid) not in offered)
+            for indexer, guid in posts
+        )
+        # With nothing said against it, it was not taken all the same: the grab was refused.
+        against = [said[post] for post in posts if post in said]
+        over = bool(against) and all(not whys or whys - _PASSES for whys in against)
+        if gone or over:
+            state.forget_chosen(conn, job["kind"], job["title_id"], posts)
+            ended = search_state.CHOSEN_GONE if gone else ended or search_state.CHOSEN_OVER
+    return ended
 
 
 def _still_tried(

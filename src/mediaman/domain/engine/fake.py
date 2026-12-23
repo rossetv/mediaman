@@ -13,6 +13,7 @@ from __future__ import annotations
 import dataclasses
 import itertools
 import re
+import zlib
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
@@ -317,9 +318,10 @@ class FakeEngine:
         self._kept[ref] = replace(self._kept[ref], doubt=(file, videos, why))
 
     def _kept_copy(self, grab: _Grab) -> KeptCopy | None:
-        if grab.doubt is None:
+        tracked = self._titles[grab.release.key]
+        if grab.doubt is None or not any(self._wants(tracked, s) for s in grab.slots):
             return None
-        there = self._titles[grab.release.key].files
+        there = tracked.files
         file, videos, why = grab.doubt
         return KeptCopy(
             grab.ref,
@@ -327,7 +329,7 @@ class FakeEngine:
             videos,
             grab.release.size_bytes,
             why,
-            any(s in there for s in grab.slots),
+            tuple(sorted({zlib.crc32(there[s].path.encode()) for s in grab.slots if s in there})),
         )
 
     def find_in_doubt(
@@ -337,7 +339,7 @@ class FakeEngine:
         self.searched(key, season, outcome="unsure_no_space")
         ref = f"wish-{next(self._ids)}"
         search = self._titles[key].searches[season]
-        search.asks = KeptCopy(ref, name, 1, size, why, False, found=True)
+        search.asks = KeptCopy(ref, name, 1, size, why, found=True)
         return ref
 
     def block(self, key: TitleKey, release_name: str, reason: str = "") -> int:
@@ -492,14 +494,19 @@ class FakeEngine:
     def kept_downloads(self) -> tuple[QueueItem, ...]:
         return tuple(self._items(self._kept))
 
-    def use_kept(self, ref: str, *, replace: bool = False) -> None:
+    def use_kept(self, ref: str, *, replace: Collection[int] = ()) -> None:
         self._answering()
         grab = self._kept.get(ref)
         kept = None if grab is None else self._kept_copy(grab)
         if grab is None or kept is None or not kept.videos:
             raise UnknownDownload(f"no download {ref}")
-        if kept.replaces and not replace:
+        if not set(kept.replaces) <= set(replace):
             raise TakesAFilesPlace(f"the title of {ref} has a file")
+        if any(
+            g.status is QueueStatus.IMPORTING and any(s in g.slots for s in grab.slots)
+            for g in self._grabs.values() if g.release.key == grab.release.key
+        ):  # fmt: skip
+            raise AlreadyImporting(f"another copy than {ref} is being imported")
         del self._kept[ref]
         self._grabs[ref] = dataclasses.replace(
             grab, status=QueueStatus.IMPORTING, attention="", doubt=None,

@@ -8,6 +8,7 @@ Admin. Each item carries a ``job_ref``, an opaque string only this module makes 
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import json
 import logging
@@ -651,13 +652,15 @@ def stop_title(
     any are given, so that later episodes still come. A film stops being wanted, as does a show
     none of which is here when all it lists is picked. A search for another copy is ended. A
     copy on its way to take the place of one that is here is dropped alone, and not at all
-    without *copies*. The library's files stay."""
+    without *copies*. A kept copy *row* asks about goes too: nobody is asked about what they
+    stopped. The library's files stay."""
     key = row.media
     if key is None:
         raise JobError("changed", _CHANGED)
     engine = _engine()
     looking_again = _looks_again(row)
     try:
+        asked = _asked_about(engine, key, seasons) if copies and "kept" in row.item else []
         if looking_again:
             stopped: Sequence[QueueItem] = ()
         elif key.kind == "tv":
@@ -668,6 +671,10 @@ def stop_title(
         else:
             engine.set_wanted(key, False)
             stopped = row.downloads
+        for ref in asked:
+            # Most went with what they were for.
+            with contextlib.suppress(UnknownDownload):
+                engine.remove_kept(ref)
     except EngineError as exc:
         raise _engine_error(exc) from exc
     except ValueError as exc:
@@ -687,6 +694,18 @@ def stop_title(
     for download in stopped:
         if download.stoppable:
             swaps.stopped_by_a_person(conn, download.ref)
+
+
+def _asked_about(engine: Engine, key: TitleKey, seasons: Collection[int]) -> list[str]:
+    """The kept copies of the title that wait for a person's word, of *seasons* alone where any are
+    given."""
+    return [
+        download.ref
+        for download in engine.kept_downloads()
+        if download.key == key
+        and download.kept is not None
+        and (not seasons or {e.season for e in download.episodes} <= set(seasons))
+    ]
 
 
 def _drop_copies(engine: Engine, downloads: Sequence[QueueItem]) -> None:
@@ -844,11 +863,11 @@ def _kept_shown(row: Row, press: Press, download: str) -> Kept:
     return kept
 
 
-def use_row(row: Row, download: str, *, replaces: bool) -> None:
+def use_row(row: Row, download: str, *, replaces: Collection[int]) -> None:
     """Put the kept copy *download* in its title's place, as an admin said that it is the title's.
-    *replaces* says that the page told them it takes the place of a copy that is there."""
+    *replaces* holds the copies that the page told them it takes the place of."""
     kept = _kept_shown(row, "use", download)
-    if kept["replaces"] and not replaces:
+    if not set(kept["replaces"]) <= set(replaces):
         raise JobError("changed", _HAS_A_COPY)
     if kept["found"]:
         _answer_found(download, use=True)

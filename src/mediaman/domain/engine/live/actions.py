@@ -262,7 +262,7 @@ def use_kept(
     mode: EngineMode,
     ref: str,
     *,
-    replace: bool,
+    replace: Collection[int],
     now: datetime,
     client: DownloadClient | None,
     mapper: PathMapper,
@@ -271,25 +271,26 @@ def use_kept(
     is on its way for no more than it holds is stopped first."""
     _require_on(mode)
     row = _download(conn, ref, kept=True)
-    kept = reads.kept_copy(conn, row)
-    if kept is None or not kept.videos:
-        raise UnknownDownload(f"nothing of {ref} can be used")
     slots = state.grab_slots(conn, row["id"])
     film = row["kind"] == "movie"
     if store.is_evicted(
         conn, episode_ids=() if film else slots, movie_id=row["title_id"] if film else None
     ):
         raise Evicted(f"the title of {ref} was evicted")
-    if kept.replaces and not replace:
-        raise TakesAFilesPlace(f"the title of {ref} has a file")
+    kept = reads.kept_copy(conn, row)
+    if kept is None or not kept.videos:
+        raise UnknownDownload(f"nothing of {ref} can be used")
+    if not set(kept.replaces) <= set(replace):
+        raise TakesAFilesPlace(f"the title of {ref} has a file nobody was told of")
     marks = ", ".join("?" for _ in slots)
     others = conn.execute(
-        "SELECT DISTINCT g.id, g.state FROM engine_grab_items i JOIN engine_grabs g"
+        "SELECT DISTINCT g.id, g.state, g.used FROM engine_grab_items i JOIN engine_grabs g"
         " ON g.id = i.grab_id WHERE i.active = 1 AND g.id != ? AND g.kind = ?"
         f" AND COALESCE(i.movie_id, i.episode_id) IN ({marks})",
         (row["id"], row["kind"], *slots),
     ).fetchall()
-    if any(other["state"] == "importing" for other in others):
+    # One that a person chose before is theirs, though its disk may be away and nothing begun.
+    if any(other["state"] == "importing" or other["used"] for other in others):
         raise AlreadyImporting(f"another copy than {ref} is being imported")
     stop = [o["id"] for o in others if state.grab_slots(conn, o["id"]) <= slots]
     if _stop_grabs(conn, stop, now.isoformat(), STOPPED, client=client, mapper=mapper):

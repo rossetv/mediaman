@@ -14,7 +14,7 @@ import posixpath
 import sqlite3
 from collections.abc import Callable, Collection
 from datetime import datetime, timedelta
-from typing import NamedTuple
+from typing import NamedTuple, cast
 
 from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.api import DiskUse, Kind, Landing, TitleKey, UnknownDownload
@@ -36,7 +36,7 @@ from mediaman.domain.eviction.config import read_eviction_config
 #: day, when the daily eviction limit begins again.
 KEPT = timedelta(days=1)
 #: The blocklist's reason for one a person said is not the title's.
-REFUSED = "an admin said it isn’t this title"
+REFUSED = f"{state.MAYBE_OTHER_SHOW}an admin said it isn’t this title"
 
 # That a release was kept out for want of room.
 _LACKED_ROOM = 'c.rejection LIKE \'%"reason": "no_space"%\''
@@ -211,6 +211,8 @@ def _is_taken(
         return False
     if kind == "movie" or not _own_files(conn, held):
         return True
+    if json.loads(row["parsed"] or "{}").get("doubt"):
+        return False  # none that may be another title's takes a file's place, chosen or not
     if theirs:
         return allowance.kept_enough(conn, unit).isdisjoint(held)
     return pressed or not allowance.held_back(
@@ -301,9 +303,30 @@ def with_room_now(conn: sqlite3.Connection, unit: Unit, job_id: int) -> frozense
     )
 
 
+def _end_choices(conn: sqlite3.Connection, now: datetime) -> None:
+    """End each choice of a release for what has come another way, or is not wanted any more, and
+    look at once for what of it is still missing."""
+    for kind, title_id in state.titles_chosen_for(conn):
+        for one in state.chosen_releases(conn, kind, title_id):
+            unit = Unit(cast(Kind, kind), title_id, one["season"])
+            if kind == "movie":
+                sql = "SELECT 1 FROM engine_movies WHERE id = ? AND file_id IS NOT NULL"
+                came = conn.execute(sql, (title_id,)).fetchone() is not None
+            else:
+                came = _own_files(conn, one["episodes"])
+            wanted = search_state.is_wanted(conn, unit)
+            if wanted and not came:
+                continue
+            state.forget_chosen(conn, kind, title_id, one["copies"])
+            if wanted:
+                search_state.end_wait(conn, unit, search_state.CHOSEN_OVER)
+                search_state.enqueue(conn, unit, "backlog", now.isoformat())
+
+
 def search_again(conn: sqlite3.Connection, now: datetime) -> int:
     """Queue again, as it was asked for, each search whose release there is room for by now;
     returns how many."""
+    _end_choices(conn, now)
     found = waiting(conn, now)
     rooms = Rooms(conn) if found else None
     ready = {}

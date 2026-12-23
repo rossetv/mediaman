@@ -5,9 +5,9 @@
  *   MM.downloads.list(box, home).draw(view, quiet)
  *
  * *box* is a <ul>; *home* takes the keyboard where its row has gone; *quiet* draws with no motion.
- * *view*: {items, admin, outage, stops, setup, asOf, loading, open, pressed, plans, busy, errors, all}, the
- * items as GET /api/downloads gives them, in its order; open and pressed an item key, plans, busy
- * and errors by item key, all by group. The open and the pressed row show however long their group.
+ * *view*: {items, admin, outage, stops, setup, asOf, loading, open, pressed, plans, busy, errors, answered, all}, the
+ * items as GET /api/downloads gives them, in its order; open and pressed an item key, plans, busy,
+ * errors and answered by item key, all by group. The open and the pressed row show however long their group.
  * Needs core/dom.js and downloads/say.js.
  */
 (function () {
@@ -60,13 +60,16 @@
     build().forEach(function (kid) { if (kid) node.appendChild(kid); });
   }
 
-  function button(act, look, busy, label) {
+  function button(act, look, busy, label, meanwhile) {
     var words = BUTTONS[act] || [];
+    var now = meanwhile || words[1];
     var b = el('button', 'btn btn--sm ' + look, null, { type: 'button', 'data-act': act, 'aria-busy': busy ? 'true' : null });
     if (busy) b.appendChild(el('span', 'btn-spinner', null, { 'aria-hidden': 'true' }));
-    b.appendChild(document.createTextNode(busy && words[1] ? words[1] : label || words[0]));
+    b.appendChild(document.createTextNode(busy && now ? now : label || words[0]));
     return b;
   }
+
+  function partId(item, part) { return 'dlp-' + part + '-' + item.key.replace(/[^\w-]/g, '-'); }
 
   function alertLine(words) { return words ? el('p', 'dlp-error', words, { role: 'alert' }) : null; }
   function fact(words) { return words ? el('p', 'dlp-fact', words) : null; }
@@ -97,8 +100,7 @@
     if (href) out.push(el('a', 'btn btn--sm btn--secondary', 'Open title', { href: href, 'data-act': 'open' }));
     if (can('clear')) add('clear', 'btn--secondary');
     if (can('stop')) {
-      var searched = item.group === 'looking' || item.group === 'coming' || item.state === 'searching';
-      add('stop', 'dlp-quiet', searched ? 'Stop looking' : '');
+      add('stop', 'dlp-quiet', D.searched(item) ? 'Stop looking' : '');
     }
     if (can('forget')) add('forget', 'dlp-quiet');
     return out.length ? el('div', 'dlp-acts', out) : null;
@@ -141,7 +143,11 @@
       buttons = el('div', 'dlp-acts', [make, button('room-no', 'dlp-quiet', false, 'Not now')]);
     } else if (item.kept) {
       buttons = el('div', 'dlp-acts', ['use', 'remove'].filter(function (a) { return item.can.indexOf(a) >= 0; }).map(function (a) {
-        return button(a, a === 'use' ? 'btn--primary' : 'btn--secondary', busy === a);
+        var no = a === 'remove' && item.kept.found; // nothing is there to remove
+        var b = button(a, a === 'use' ? 'btn--primary' : 'btn--secondary', busy === a, no ? 'Not this one' : '', no ? 'One moment…' : '');
+        b.disabled = !!busy && busy !== a;
+        b.setAttribute('aria-describedby', partId(item, 'file') + ' ' + partId(item, 'why'));
+        return b;
       }));
     } else if (fix) {
       buttons = el('div', 'dlp-acts', [button(fix, 'btn--primary', busy === fix)]);
@@ -184,7 +190,7 @@
     var main = el('button', 'dlp-row__main', [
       el('span', 'dlp-row__art'),
       el('span', 'dlp-row__text', [
-        el('span', 'dlp-row__name'), el('span', 'dlp-row__sub'), el('span', 'dlp-row__why'),
+        el('span', 'dlp-row__name'), el('span', 'dlp-row__sub'), el('span', 'dlp-row__file'), el('span', 'dlp-row__why'),
         el('span', 'dlp-row__bar', el('i'), { 'aria-hidden': 'true' })
       ]),
       el('span', 'dlp-row__when')
@@ -205,15 +211,24 @@
     row.classList.toggle('is-needs', needs);
     row.classList.toggle('is-open', open);
     row.classList.toggle('can-play', !!play);
+    row.classList.toggle('is-asking', needs && !!item.kept);
+    // The question that takes another's place is not the one a finger already on its way meant.
+    var asks = needs && item.kept ? item.kept.download : '';
+    row._next = !!asks && row._asks !== undefined && row._asks !== asks;
+    if (row._next) row._moved = Date.now();
+    row._asks = asks;
     part('main').setAttribute('aria-expanded', String(open));
     put(part('art'), [item.title, item.kind, item.poster_url], function () {
       return [poster(item.title, item.kind, item.poster_url, 'dlp-poster')];
     });
     text(part('name'), item.title);
     text(part('sub'), s.sub);
-    var why = D.why(item);
-    part('why').hidden = !why;
-    text(part('why'), why);
+    [['file', needs ? D.copyOf(item, view.answered[item.key] || 0) : ''], ['why', D.why(item)]].forEach(function (said) {
+      var node = part(said[0]);
+      node.id = partId(item, said[0]);
+      node.hidden = !said[1];
+      text(node, said[1]);
+    });
     var bar = part('bar');
     bar.hidden = s.pct == null;
     bar.classList.toggle('is-live', s.live);
@@ -406,8 +421,10 @@
         if (!had || (document.activeElement === had.node && !(had.row && had.row._gone))) return;
         // A row that was moved, or a part of one that was built anew, has dropped the keyboard.
         var row = had.row && had.row.parentNode && !had.row._gone ? had.row : null;
+        // Nor is a second Enter an answer to it.
+        var act = row && row._next ? 'fold' : had.act;
         var back = had.node.isConnected && row && row.contains(had.node) ? had.node
-          : row && (row.querySelector('[data-act="' + had.act + '"]') || row.querySelector('[data-act="fold"]'));
+          : row && (row.querySelector('[data-act="' + act + '"]') || row.querySelector('[data-act="fold"]'));
         (back || home).focus({ preventScroll: true });
       }
     };

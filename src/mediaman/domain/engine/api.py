@@ -292,8 +292,8 @@ class KeptCopy:
     size_bytes: int
     #: Why it is in doubt, as the end of a sentence; may be empty.
     why: str
-    #: Using it takes the place of a file the title has.
-    replaces: bool
+    #: The ids of the title's files that using it takes the place of.
+    replaces: tuple[int, ...] = ()
     #: It is a release that was only found, and not downloaded for want of room: titles go to make
     #: room for it once a person says that it is this one's.
     found: bool = False
@@ -677,12 +677,12 @@ class Engine(Protocol):
         ``landing_by_disk`` leave them out."""
         ...
 
-    def use_kept(self, ref: str, *, replace: bool = False) -> None:
+    def use_kept(self, ref: str, *, replace: Collection[int] = ()) -> None:
         """A person says that this download, kept as it may be another title's, is its title's: it is
         put in its place, now or once its disk is there, and never asked about again. What else is on
-        its way for the same is stopped. *replace* says they know that it takes the place of a file.
+        its way for the same is stopped. *replace* holds the files they were told it takes the place of.
 
-        Raises ``TakesAFilesPlace`` when it would and they do not, ``Evicted``, ``AlreadyImporting``
+        Raises ``TakesAFilesPlace`` when there is another, ``Evicted``, ``AlreadyImporting``
         while another copy is being put there, and ``UnknownDownload`` when it is no longer kept, or
         nothing in it could be placed."""
         ...

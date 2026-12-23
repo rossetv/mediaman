@@ -42,7 +42,7 @@ from mediaman.domain.engine.importing.watcher import (
 from mediaman.domain.engine.indexers.newznab import NewznabItem, NewznabNotNzbError
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
-from mediaman.domain.engine.library import presence, store
+from mediaman.domain.engine.library import namesakes, presence, store
 from mediaman.domain.engine.live import reads, unwritten
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
@@ -1528,7 +1528,7 @@ def test_room_is_made_for_a_release_in_doubt_once_a_person_says_that_very_one_is
     world, in_doubt
 ):
     asked = _asks(world)
-    assert (asked.file, asked.found, asked.replaces) == (OFFERED, True, False)
+    assert (asked.file, asked.found, asked.replaces) == (OFFERED, True, ())
     assert "Glass Harbour (2021)" in asked.why
 
     wishes.answer(world.conn, asked.ref, NOW, use=True)
@@ -1559,6 +1559,13 @@ def test_a_release_an_admin_refuses_is_asked_about_no_more_and_the_next_one_is(w
     assert _asks(world) is None and world.evicts() == 0
     with pytest.raises(UnknownDownload):
         wishes.answer(world.conn, asked.ref, NOW, use=False)
+    # For the film it may really be of, it is as good as before.
+    films = world.conn.execute("SELECT tmdb_id, id FROM engine_movies WHERE tmdb_id IN (77, 78)")
+    blocked = {
+        tmdb_id: state.is_blocklisted(world.conn, "movie", OFFERED, guid="g", title_id=film)
+        for tmdb_id, film in films.fetchall()
+    }
+    assert blocked == {77: True, 78: False}
     assert in_doubt({OFFERED: LARGE}) == "none_taken"
     assert in_doubt({OFFERED: LARGE, BETTER: LARGE}) == "unsure_no_space"
     assert _asks(world).file == BETTER
@@ -1572,6 +1579,29 @@ def test_a_chosen_release_that_is_gone_is_told_of_once_and_no_other_counts_as_ch
     assert in_doubt({}) == "none_found"
     assert in_doubt({BETTER: LARGE}) == "unsure_no_space"
     assert world.evicts() == 0
+
+
+@pytest.mark.parametrize("why", ["its indexer was not asked for all", "of another season"])
+def test_a_choice_stands_where_the_search_does_not_show_that_it_is_gone(
+    world, in_doubt, monkeypatch, why
+):
+    wishes.answer(world.conn, _asks(world).ref, NOW, use=True)
+    ((film,),) = world.conn.execute("SELECT id FROM engine_movies WHERE tmdb_id = 77").fetchall()
+    if why == "of another season":
+        (one,) = state.chosen_releases(world.conn, "movie", film)
+        state._set_chosen(world.conn, "movie", film, [{**one, "season": 4}])
+        world.conn.commit()
+    else:
+        monkeypatch.setattr(SearchRunner, "_limited", lambda *a, **k: frozenset({1}))
+    assert in_doubt({}) == "none_found"
+    assert len(state.chosen_releases(world.conn, "movie", film)) == 1
+
+
+def test_a_choice_that_cannot_be_taken_any_more_ends_with_a_word(world, in_doubt):
+    wishes.answer(world.conn, _asks(world).ref, NOW, use=True)
+    state.add_blocklist(world.conn, "movie", 0, OFFERED, ISO, guid="g", indexer_id=1)
+    assert in_doubt({OFFERED: LARGE}) == "chosen_over"
+    assert state.titles_chosen_for(world.conn) == []
 
 
 def test_with_eviction_off_nobody_is_asked_as_nothing_would_go(world, in_doubt, monkeypatch):
@@ -2036,6 +2066,36 @@ def test_no_title_goes_for_a_dead_release_beside_a_right_copy_held_for_room(worl
         assert hunt.search() == "no_space"
 
         assert world.evicts() == 0 and _asked_again(world) == 0
+
+
+@pytest.mark.parametrize("told_by", ["the next round", "the next search"])
+def test_a_choice_ends_and_no_title_goes_for_it_once_part_of_it_came_another_way(
+    world, search, told_by
+):
+    conn = world.conn
+    with _Hunt(world, ["", ""], _Episodes({"S01": 23}), _Sent(world)) as hunt:
+        store.add_series(conn, tmdb_id=901, title="Quiet Engines", year=2024, now=ISO)
+        namesakes.link(conn)
+        conn.commit()
+        # The titles there are make its room.
+        world.set_free(22)
+        assert hunt.search("press") == "unsure_no_space"
+        (asked,) = wishes.in_question(conn, world.now)
+        wishes.answer(conn, asked.ref, world.now, use=True)
+        assert world.engine.wishes() != ()
+
+        episode = store.list_episodes(conn, hunt.unit.title_id)[0]["id"]
+        store.record_episode_file(conn, (episode,), "1.mkv", ISO, size_bytes=UNIT)
+        assert world.evicts() == 0
+        if told_by == "the next round":
+            _asked_again(world)
+            last = "SELECT outcome FROM engine_search_jobs WHERE outcome IS NOT NULL"
+            assert [row[0] for row in conn.execute(last)] == ["chosen_over"]
+            # What of it is still missing is looked for.
+            assert search_state.waiting_units(conn) == {hunt.unit}
+        else:
+            assert hunt.search() == "chosen_over"
+        assert state.titles_chosen_for(conn) == []
 
 
 def test_a_missing_episode_gets_its_room_beside_a_right_copy_held_for_room(world, search):

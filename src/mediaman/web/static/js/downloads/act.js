@@ -5,8 +5,8 @@
  *   MM.downloads.press(act, item, host)   *act* is the button's data-act (list.js)
  *   MM.downloads.visible(items)           the items as drawn while something waits to be sent
  *
- * *host* is the panel: {state: {open, pressed, busy, errors, plans}, redraw(),
- * take(answer, key), reread(), hurry(key, act), refocus(key)}. Needs core/api.js, dom.js, later.js,
+ * *host* is the panel: {state: {open, pressed, busy, errors, lost, answered, plans}, redraw(),
+ * take(answer, key), reread(), hurry(key, act), refocus(key), shows(key), say(words)}. Needs core/api.js, dom.js, later.js,
  * reauth.js and ui-feedback.js.
  */
 (function () {
@@ -35,6 +35,8 @@
 
   function refused(key, err, host, item) {
     host.state.errors[key] = window.MM.api.messageOf(err, FAILED);
+    // Said until the server answers again (panel.js).
+    host.state.lost[key] = !!err && err.status === 0;
     // What is asked now is another question than the one answered.
     if (err && (err.error === 'gone' || (err.error === 'changed' && item && item.kept))) host.reread();
   }
@@ -55,6 +57,7 @@
       delete state.busy[key];
       delete state.plans[key];
       if (state.open === key && D.holds(item)) state.open = null;
+      if (item.kept) answered(act, item, host);
       host.take(answer, key);
       if (act === 'look' || act === 'another' || act === 'smaller') host.hurry(key, act);
     }, function (err) {
@@ -65,10 +68,21 @@
         if (err.error === 'changed' && err.data.room) state.plans[key] = err.data.room;
         else delete state.plans[key];
         refused(key, err, host, item);
-        if (act === 'remove' || act === 'use') tell(item, host);
       }
       host.redraw();
+      // A row in sight says it itself.
+      if (state.errors[key] && (act === 'remove' || act === 'use') && !(item.kept && host.shows(key))) tell(item, host);
     });
+  }
+
+  /* What became of a copy that was asked about, for who cannot see the row change. */
+  function answered(act, item, host) {
+    var kept = item.kept;
+    host.state.answered[item.key] = act === 'remove' && kept.more ? (host.state.answered[item.key] || 0) + 1 : 0;
+    var words = act === 'use' ? (kept.found ? 'Room is made for ' + item.title + '.' : item.title + ' is being put in its place.')
+      : act === 'remove' ? (kept.found ? 'Looking for another copy of ' + item.title + '.' : 'The download is removed.') + (kept.more ? ' Another copy is asked about.' : '')
+      : '';
+    if (words) host.say(words);
   }
 
   /* Out of the list at once, sent when the message with Undo goes. */
@@ -113,12 +127,12 @@
   function stop(item, picked, host) {
     var seasons = picked && picked.length < item.seasons.length ? picked : null;
     var all = named(item, picked);
-    var searched = item.group === 'looking' || item.group === 'coming' || item.state === 'searching';
     var message;
     if (seasons) message = 'Not looking for ' + seasonsSaid(seasons) + ' of ' + item.title + ' any more';
-    else if (searched) message = 'Not looking for ' + item.title + ' any more';
+    else if (D.searched(item)) message = 'Not looking for ' + item.title + ' any more';
     // A show with episodes in the library stays followed.
     else message = item.title + ' stopped' + (item.kind === 'show' && item.ready > 0 ? '. Any new episodes still come.' : '');
+    if (item.kept && !item.kept.found) message += message.slice(-1) === '.' ? ' The copy kept for it goes too.' : ', and the copy kept for it goes too';
     late(item, message, '/stop', all.length ? { seasons: all } : {}, seasons, host);
   }
 
@@ -203,10 +217,15 @@
         });
         return;
       case 'use':
-        if (!item.kept.replaces) { use(item, host); return; }
-        window.UIFeedback.confirm({
+        if (!item.kept.replaces.length && !item.kept.found) { use(item, host); return; }
+        window.UIFeedback.confirm(item.kept.found ? {
+          title: 'Make room and use it?',
+          body: 'Titles nobody has kept may be removed to make room for ' + item.title + '.',
+          confirmLabel: 'Make room',
+          confirmVariant: 'danger'
+        } : {
           title: 'Replace the copy you have?',
-          body: item.kept.file + ' takes the place of what is in your library now, which is deleted.',
+          body: item.kept.file + ' takes the place of the copy of ' + item.title + ' in your library, which is deleted.',
           confirmLabel: 'Replace it',
           confirmVariant: 'danger'
         }).then(function (yes) { if (yes && !state.busy[key]) use(item, host); });
@@ -217,7 +236,9 @@
         var bytes = item.kept ? item.kept.bytes : item.size && item.size.total;
         window.UIFeedback.confirm({
           title: 'Remove this download?',
-          body: 'It deletes the ' + (bytes ? D.gb(bytes) + ' ' : '') + 'video that was kept. You can’t get it back.',
+          body: item.kept
+            ? 'It deletes ' + item.kept.file + (bytes ? ' (' + D.gb(bytes) + ')' : '') + ', kept for ' + item.title + '. You can’t get it back.'
+            : 'It deletes the ' + (bytes ? D.gb(bytes) + ' ' : '') + 'video that was kept for ' + item.title + '. You can’t get it back.',
           confirmLabel: 'Remove',
           confirmVariant: 'danger'
         }).then(function (yes) {

@@ -202,7 +202,8 @@ def test_stopping_a_show_of_several_seasons_asks_which_and_names_them() -> None:
 def test_removing_a_leftover_asks_first() -> None:
     out = _run("remove")
     assert (
-        out["asked"]["body"] == "It deletes the 3.1 GB video that was kept. You can’t get it back."
+        out["asked"]["body"]
+        == "It deletes the 3.1 GB video that was kept for Nine Stairs. You can’t get it back."
     )
     assert out["asked"]["confirmVariant"] == "danger"
     assert (out["before"], out["no"]) == (0, 0)
@@ -212,26 +213,61 @@ def test_removing_a_leftover_asks_first() -> None:
 def test_a_copy_in_doubt_is_asked_about_in_its_row_and_replaces_nothing_unsaid() -> None:
     out = _run("kept")
     asked = out["asked"]
-    assert asked["why"] == "A.Winter.Post.mkv: its name says A Winter Post (1998)."
+    question = (
+        "Is this A Winter Post (2021)? mediaman isn’t sure: its name says A Winter Post (1998)."
+    )
+    assert (asked["file"], asked["why"]) == ("Copy 1 of 2 · A.Winter.Post.mkv", question)
+    assert out["about"] == [asked["file"], question]
     assert asked["help"] == ["Use it", "Remove"]
     assert asked["inside"] == ["Look now", "Open title", "Stop"]
-    use = "/api/downloads/movie-502/use"
-    assert out["used"] == [[use, {"download": "ref-1", "replaces": False}]]
-    assert out["remove"].startswith("It deletes the 3 GB video")
-    assert out["removed"] == ["/api/downloads/movie-502/remove", {"download": "ref-1"}]
+    use, remove = "/api/downloads/movie-502/use", "/api/downloads/movie-502/remove"
+    assert out["meanwhile"] == [False, True]
+    assert out["used"] == [[use, {"download": "ref-1", "replaces": []}]]
+    assert out["said"] == "A Winter Post (2021) is being put in its place."
+    assert out["remove"].startswith(
+        "It deletes A.Winter.Post.mkv (3 GB), kept for A Winter Post (2021)"
+    )
+    assert out["removed"] == [remove, {"download": "ref-1"}]
+    assert out["second"].startswith("Copy 2 of 2 · ")
+    assert out["stopped"] == "A Winter Post (2021) stopped, and the copy kept for it goes too"
+
+    # A refusal is said once, in the row, and that nothing answered goes once something does.
+    assert out["lost"] == [["Couldn’t reach mediaman."], []] and out["back"] == []
+
+    # The rest of a double press is no answer to the next question, nor is a second Enter.
+    assert (out["soon"], out["later"]) == (["ref-1"], ["ref-1", "ref-2"])
+    assert out["onFold"] == "fold"
 
     assert out["replaces"].endswith(" Using it replaces the copy you have.")
-    assert out["before"] == 0 and "which is deleted" in out["confirm"]["body"]
-    assert out["replaced"] == [use, {"download": "ref-1", "replaces": True}]
+    assert out["before"] == 0
+    assert (
+        "the copy of A Winter Post (2021) in your library, which is deleted"
+        in out["confirm"]["body"]
+    )
+    assert out["replaced"] == [use, {"download": "ref-1", "replaces": [12]}]
 
     assert out["unplaced"]["help"] == ["Remove"]
     assert "can only be removed" in out["unplaced"]["why"]
 
-    # What goes for it is said before the press, and nothing is deleted by refusing it.
+
+def test_a_copy_only_found_says_and_asks_first_that_titles_may_go_and_refusing_it_deletes_none() -> (
+    None
+):
+    out = _run("kept")
     assert "using it may remove titles" in out["found"]
-    assert "Remove refuses this copy" in out["facts"]
+    assert "It isn’t downloaded yet" in out["facts"]
     remove = "/api/downloads/movie-502/remove"
-    assert out["refused"] == {"posted": [[remove, {"download": "ref-1"}]], "asked": 0}
+    assert out["refused"] == {
+        "posted": [[remove, {"download": "ref-1"}]],
+        "asked": 0,
+        "said": "Looking for another copy of A Winter Post (2021).",
+    }
+    assert out["room"]["title"] == "Make room and use it?"
+    assert "Titles nobody has kept may be removed" in out["room"]["body"]
+    assert out["picked"] == [
+        "/api/downloads/movie-502/use",
+        {"download": "ref-1", "replaces": []},
+    ]
 
 
 def test_make_room_shows_the_titles_first_and_removes_only_what_was_shown() -> None:

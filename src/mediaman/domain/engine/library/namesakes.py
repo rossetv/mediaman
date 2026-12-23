@@ -673,6 +673,12 @@ def _note(conn: sqlite3.Connection, file_id: int, show: str | None, how: str | N
         )
 
 
+def given_up(conn: sqlite3.Connection, *, films: bool) -> set[int]:
+    """The files of episodes, or of films, that a person has had replaced: they go for any right
+    copy."""
+    return {f for f, how in marked(conn, films=films).items() if how in (ASKED, AGAIN)}
+
+
 def marked(conn: sqlite3.Connection, *, films: bool = False) -> dict[int, str]:
     """What is known of each file of an episode, or of a film, that is another title's, or may be,
     by its id."""

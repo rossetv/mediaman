@@ -42,6 +42,7 @@
     no_space: NO_ROOM,
     unsure_no_space: 'A copy was found that may be another title’s, so nothing is removed to make room for it. It goes on once there is room.',
     chosen_gone: 'The copy that was chosen isn’t offered any more. mediaman keeps looking by itself.',
+    chosen_over: 'The copy that was chosen can’t be used any more. mediaman keeps looking by itself.',
     daily_limit: 'The indexers are at their daily limit. It goes on after midnight UTC.',
     unavailable: 'No indexer answered.',
     client_busy: 'The download program was busy. It tries again by itself.',
@@ -249,18 +250,31 @@
     return parts.join(' ');
   }
 
-  /* What a kept copy leaves in doubt, and what using it would do. */
-  function doubtOf(kept) {
-    var text = kept.file + (kept.videos > 1 ? ', ' + kept.videos + ' videos' : '') + ': ' +
-      (kept.why || 'it may be another title’s') + '.';
+  /* What is asked of a copy that may be another title's, and what using it would do. */
+  function doubtOf(item) {
+    var kept = item.kept;
+    var text = 'Is this ' + item.title + '? mediaman isn’t sure: ' + (kept.why || 'it may be another title’s') + '.';
     if (kept.found) return text + ' There’s no room for it, so using it may remove titles.';
-    if (!kept.videos) return text + ' mediaman can’t tell where it goes, so it can only be removed.';
-    return text + (kept.replaces ? ' Using it replaces the copy you have.' : '');
+    if (!kept.videos) return text + ' Nothing in it can be put in its place, so it can only be removed.';
+    return text + (kept.replaces.length ? ' Using it replaces the copy you have.' : '');
   }
+
+  /* The very copy a row asks about; *answered* is how many of the title's were just answered for. */
+  D.copyOf = function (item, answered) {
+    var kept = item.kept;
+    if (!kept) return '';
+    var of = answered + 1 + kept.more;
+    return line(of > 1 ? 'Copy ' + (answered + 1) + ' of ' + of : '', kept.file, kept.videos > 1 ? kept.videos + ' videos' : '');
+  };
+
+  /* Whether a Stop only ends a search. */
+  D.searched = function (item) {
+    return item.group === 'looking' || item.group === 'coming' || item.state === 'searching' || !!(item.kept && item.kept.found);
+  };
 
   D.why = function (item) {
     if (!D.holds(item)) return '';
-    if (item.stuck === 'doubt') return doubtOf(item.kept);
+    if (item.stuck === 'doubt') return doubtOf(item);
     var room = item.room || {};
     var disk = room.disk || 'the disk';
     var text;
@@ -281,18 +295,14 @@
     return (item.can || []).some(function (c) { return c !== 'forget'; });
   }
 
-  function waiting(kept) {
-    var more = kept.more;
-    var next = more ? (more === 1 ? ' Another copy waits after this one.' : ' ' + more + ' more copies wait after this one.') : '';
-    return (kept.found ? 'It isn’t downloaded yet. Remove refuses this copy, and mediaman looks for another.'
-      : 'Remove deletes this download and nothing else.') + next;
-  }
-
   function factsOf(item, outage) {
     var admin = isAdmins(item);
     if (isStuck(item)) {
       if (!D.holds(item)) return ['You don’t need to do anything.'];
-      if (item.stuck === 'doubt') return [waiting(item.kept)];
+      if (item.stuck === 'doubt') {
+        return [item.kept.found ? 'It isn’t downloaded yet. If it’s not the one, mediaman looks for another copy.'
+          : 'Remove deletes this download and nothing else.'];
+      }
       var next = item.stuck === 'paused' ? 'It stays where it stopped until someone resumes it.'
         : item.stuck === 'other' && item.can.indexOf('another') >= 0 ? 'This copy won’t be tried again. You can allow it on the title’s page.' : '';
       return [next, sizeOf(item)];
