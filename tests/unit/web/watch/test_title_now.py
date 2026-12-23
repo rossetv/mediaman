@@ -79,7 +79,7 @@ ITEM = {
 VIEWER = {
     "now": {
         "ok", "library_ref", "tracked", "follows", "setup", "outage", "mail", "mailed", "item",
-        "copy", "evicted", "airs", "seasons", "plex",
+        "copy", "evicted", "airs", "at_home", "seasons", "plex",
     },
     # "making" only picks between "Making room" and "Waiting for space", as a viewer's cards say.
     "item": ITEM
@@ -259,6 +259,26 @@ def test_a_film_that_is_not_out_says_when_it_is_whether_asked_for_or_not(client,
     _not_out(fake)
 
     assert _film(client)["airs"] == SOON.isoformat()
+
+
+def test_the_day_is_the_one_it_can_be_had_at_home_where_that_is_known(
+    client, fake, conn, monkeypatch
+):
+    held = {"title": "Quarry", "release_date": SOON.isoformat()}
+    monkeypatch.setitem(HELD, ("movie", 501), held)
+    assert (_film(client)["airs"], _film(client)["at_home"]) == (SOON.isoformat(), False)
+
+    home = SOON + timedelta(days=60)
+    held["home_date"] = home.isoformat()
+    assert (_film(client)["airs"], _film(client)["at_home"]) == (home.isoformat(), True)
+
+    # Asked for, the engine holds that day, and says which of the two it is.
+    fake.know_movie(FILM.tmdb_id, "Quarry", year=SOON.year, release_date=home)
+    fake.add_title(FILM)
+    movie = store.add_movie(conn, tmdb_id=FILM.tmdb_id, title="Quarry", now=NOW.isoformat())
+    conn.execute("INSERT INTO engine_meta (key, value) VALUES (?, '1')", (f"home_release:{movie}",))
+    conn.commit()
+    assert (_film(client)["airs"], _film(client)["at_home"]) == (home.isoformat(), True)
 
 
 def test_a_film_already_out_has_no_day_to_wait_for(client, fake):
