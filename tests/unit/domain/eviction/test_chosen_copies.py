@@ -841,3 +841,33 @@ def test_a_choice_for_a_film_with_no_file_ends_once_another_copy_is_there_or_com
     assert not any(q.unfetched for q in chosen.engine().queue())
     [end] = [e for e in chosen.engine().events() if e.ref == ref]
     assert (end.kind, end.reason) == (EventKind.CANCELLED, ANOTHER_COPY)
+
+
+def _history(world) -> list[dict]:  # noqa: F811
+    world.conn.execute(
+        "INSERT INTO admin_users (username, password_hash, role, created_at)"
+        " VALUES ('alex', 'x', 'admin', '2026-01-01')"
+    )
+    world.conn.commit()
+    page = history_page(world.conn, viewer_for(world.conn, "alex"), Filters(action="downloads"))
+    return [_build_item(entry) for entry in page.entries]
+
+
+def test_a_choice_for_a_film_with_no_file_ends_after_a_day_and_is_looked_for_again(chosen):
+    world = chosen.world  # noqa: F811
+    _without_a_file(chosen, units=40)
+    ref = _choose(chosen)
+    world.now += timedelta(hours=23)
+    chosen.look()
+    assert [q.ref for q in chosen.engine().queue() if q.unfetched] == [ref]
+
+    world.now += timedelta(hours=2)
+    chosen.look()
+
+    assert not any(q.unfetched for q in chosen.engine().queue())
+    [line] = _history(world)
+    assert "Glass.Harbour.2020.1080p.BluRay.x264-GRP" in line["detail"]
+    assert "no room for it in a day" in line["detail"]
+    chosen.indexer.offered = {"small": 1}
+    assert chosen.hunt.search() == "grabbed"
+    assert chosen.indexer.fetched == ["small"]

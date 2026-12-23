@@ -52,10 +52,10 @@ from mediaman.shared.time import parse_iso_utc
 #: How long what such a search found is kept, and room is made for it: past the start of the next
 #: day, when the daily eviction limit begins again.
 KEPT = timedelta(days=1)
-#: The same of a copy a person chose: no search looks for it again.
+#: The same of a copy a person chose in place of a file: no search looks for it again.
 CHOSEN_KEPT = timedelta(days=7)
-#: What such a copy is kept under in place of the reason of a search.
-CHOSEN = "chosen"
+#: The same where something of what was chosen has no file: nothing is there to play meanwhile.
+CHOSEN_KEPT_EMPTY = timedelta(days=1)
 # That a release was kept out for want of room.
 _LACKED_ROOM = 'c.rejection LIKE \'%"reason": "no_space"%\''
 # How a search ends that was not made to its end, or could not send what it found.
@@ -74,7 +74,7 @@ _WAITING = (
     "SELECT j.*, c.rank, MAX(c.size_bytes) AS size, c.parsed, c.release_title FROM engine_search_jobs j"
     " JOIN engine_release_candidates c ON c.search_job_id = j.id"
     # Nothing goes for a better copy nobody asked for.
-    f" WHERE j.outcome IN (?, ?) AND j.reason NOT IN ('cutoff', '{CHOSEN}')"
+    f" WHERE j.outcome IN (?, ?) AND j.reason NOT IN ('cutoff', '{state.CHOSEN_COPY}')"
     " AND c.rank IS NOT NULL AND c.expires_at > ?"
     # Nor for one there was room for: it was not taken for something else.
     f" AND {_LACKED_ROOM}"
@@ -92,7 +92,7 @@ _CHOSEN = (
     # The first post of it stands for them all.
     " JOIN engine_release_candidates c ON c.id ="
     " (SELECT MIN(p.id) FROM engine_release_candidates p WHERE p.search_job_id = j.id)"
-    f" WHERE j.reason = '{CHOSEN}' ORDER BY j.id"
+    f" WHERE j.reason = '{state.CHOSEN_COPY}' ORDER BY j.id"
 )
 _NOT_COMING = "NOT EXISTS (SELECT 1 FROM engine_grab_items i WHERE i.active = 1 AND "
 
@@ -388,7 +388,7 @@ def _is_over(conn: sqlite3.Connection, row: sqlite3.Row, now: datetime) -> str:
         return ANOTHER_COPY
     if not files.keys() <= there.keys():
         return "the file it was to replace is gone"
-    return NO_ROOM_CAME if kept["until"] <= now.isoformat() else ""
+    return "" if row["id"] in state.waiting_choices(conn, now) else NO_ROOM_CAME
 
 
 def _files_there(
@@ -419,6 +419,11 @@ def _is_coming(conn: sqlite3.Connection, kind: str, slots: Collection[int]) -> b
     return row is not None
 
 
+def _kept_for(files: Collection[str], slots: Collection[int]) -> timedelta:
+    """How long a chosen copy of *slots* waits, of which those of *files* have one."""
+    return CHOSEN_KEPT if len(files) >= len(slots) else CHOSEN_KEPT_EMPTY
+
+
 def keep(
     conn: sqlite3.Connection,
     unit: Unit,
@@ -443,14 +448,15 @@ def keep(
             for wish in chosen(conn, now)
         ):
             raise GrabRefused(f"{candidate.name}: another copy already waits for room")
+        files = _files_there(conn, unit.kind, unit.title_id, candidate.episode_ids)
         kept = {
             "quality": candidate.quality.name,
             "episode_ids": list(candidate.episode_ids),
-            "files": _files_there(conn, unit.kind, unit.title_id, candidate.episode_ids),
+            "files": files,
             "ref": ref,
             "picked": picked,
             "by_hand": by_hand,
-            "until": (now + CHOSEN_KEPT).isoformat(),
+            "until": (now + _kept_for(files, slots)).isoformat(),
             "tries": 0,
             "after": "",
         }
@@ -458,7 +464,15 @@ def keep(
             # Never started, it is no search of the title.
             "INSERT INTO engine_search_jobs (kind, title_id, season_number, reason, created_at,"
             " finished_at, outcome) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (unit.kind, unit.title_id, unit.season, CHOSEN, at, at, search_state.NO_SPACE),
+            (
+                unit.kind,
+                unit.title_id,
+                unit.season,
+                state.CHOSEN_COPY,
+                at,
+                at,
+                search_state.NO_SPACE,
+            ),
         ).lastrowid
         conn.executemany(
             "INSERT INTO engine_release_candidates (search_job_id, guid, indexer_id,"
@@ -610,11 +624,12 @@ def _is_bad(conn: sqlite3.Connection, row: sqlite3.Row) -> bool:
     return all(whys) or any(why - {GONE, SUSPECT} for why in whys)
 
 
-#: What History says of why nothing waits for a copy any more.
-_SAID = {
-    ANOTHER_COPY: "Another copy came first",
-    NO_ROOM_CAME: f"There was no room for it in {CHOSEN_KEPT.days} days",
-}
+def _said(why: str, files: Collection[str], slots: Collection[int]) -> str:
+    """What History says of why nothing waits for a copy any more."""
+    if why == NO_ROOM_CAME:
+        days = _kept_for(files, slots).days
+        return f"There was no room for it in {'a day' if days == 1 else f'{days} days'}"
+    return "Another copy came first" if why == ANOTHER_COPY else ""
 
 
 def tidy(conn: sqlite3.Connection, now: datetime) -> None:
@@ -627,7 +642,8 @@ def tidy(conn: sqlite3.Connection, now: datetime) -> None:
         if _is_fetched(conn, ref):
             is_sent(conn, ref)
         elif why := _is_over(conn, row, now):
-            said = _SAID.get(why, "")
+            slots = [row["title_id"]] if row["kind"] == "movie" else kept["episode_ids"]
+            said = _said(why, kept["files"], slots)
             end(conn, ref, now, why, stopped=why != NO_ROOM_CAME, said=said)
         elif not _chosen_title(conn, row, kept):
             end(conn, ref, now, "what it was to replace is gone")
@@ -679,7 +695,7 @@ def _is_taken(
     from a grab since it was found: nothing goes for one that stays where it is. *posts* are those
     of the release, where the search that found them does not hold them."""
     kind, title_id = row["kind"], row["title_id"]
-    chosen = row["reason"] == CHOSEN
+    chosen = row["reason"] == state.CHOSEN_COPY
     pressed = chosen or row["reason"] == "press"
     unit = Unit(kind, title_id, row["season_number"])
     copies = (
@@ -904,7 +920,7 @@ def size_found(conn: sqlite3.Connection, unit: Unit) -> int:
         "SELECT c.size_bytes FROM engine_search_jobs j"
         " JOIN engine_release_candidates c ON c.search_job_id = j.id"
         " WHERE j.kind = ? AND j.title_id = ? AND (j.season_number IS ? OR j.season_number IS NULL)"
-        f" AND j.outcome = ? AND j.reason != '{CHOSEN}' AND (c.rank IS NOT NULL"
+        f" AND j.outcome = ? AND j.reason != '{state.CHOSEN_COPY}' AND (c.rank IS NOT NULL"
         f' OR (({_LACKED_ROOM} OR c.rejection LIKE \'%"reason": "no_spare_room"%\')'
         "  AND json_array_length(c.rejection) = 1))"
         " ORDER BY j.id DESC, c.rank IS NULL, c.rank, c.size_bytes LIMIT 1",

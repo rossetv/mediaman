@@ -1092,6 +1092,44 @@ def unblock_reason(conn: sqlite3.Connection, kind: str, title_id: int, reason: s
         )
 
 
+# === Copies a person chose that wait for room ===
+
+#: What such a copy is kept under in place of the reason of a search.
+CHOSEN_COPY = "chosen"
+
+
+class WaitingChoice(NamedTuple):
+    kind: str
+    title_id: int
+    #: The episodes, or the film.
+    slots: frozenset[int]
+    #: A person chose that very release, and not only that another be fetched.
+    picked: bool
+
+
+def waiting_choices(conn: sqlite3.Connection, now: datetime) -> dict[int, WaitingChoice]:
+    """The copies people chose that still wait for room, by the search job each is kept under. One
+    waits until the end kept with it, or until it is a download."""
+    rows = conn.execute(
+        "SELECT j.id, j.kind, j.title_id, c.parsed FROM engine_search_jobs j"
+        " JOIN engine_release_candidates c ON c.id ="
+        " (SELECT MIN(p.id) FROM engine_release_candidates p WHERE p.search_job_id = j.id)"
+        " WHERE j.reason = ?",
+        (CHOSEN_COPY,),
+    ).fetchall()
+    found = {}
+    for row in rows:
+        kept = json.loads(row["parsed"])
+        sent = "SELECT 1 FROM engine_grabs WHERE tracking_id = ?"
+        if kept["until"] <= now.isoformat() or _one(conn, sent, kept["ref"]):
+            continue
+        slots = [row["title_id"]] if row["kind"] == "movie" else kept["episode_ids"]
+        found[row["id"]] = WaitingChoice(
+            row["kind"], row["title_id"], frozenset(slots), kept["picked"]
+        )
+    return found
+
+
 # === Releases a person chose before they were downloaded ===
 
 #: What the ``engine_meta`` keys of a title's choices start with. One stands until its release goes
