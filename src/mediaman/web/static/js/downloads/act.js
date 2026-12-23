@@ -268,7 +268,7 @@
           title: 'Remove ' + all.downloads.length + ' downloads?',
           body: 'It deletes ' + all.downloads.length + ' copies of ' + all.show + (all.bytes ? ' (' + D.gb(all.bytes) + ')' : '') + ', kept for ' + item.title + '. '
             + all.show + ' has a file of each already, which stays. You can’t get the copies back.',
-          confirmLabel: 'Remove all ' + all.downloads.length,
+          confirmLabel: D.clears(all),
           confirmVariant: 'danger'
         }).then(function (yes) {
           if (yes && !state.busy[key]) send(act, item, '/clear-others', { downloads: all.downloads }, host);

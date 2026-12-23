@@ -518,6 +518,10 @@ const scenarios = {
     out.said = said(p);
     out.after = p.told('movie-502').help;
 
+    p.server.answer = asks({ more: 2, others: { ...others, downloads: ['ref-2', 'ref-3'] } }, 'clear_others');
+    await p.advance(31000);
+    out.two = p.told('movie-502').help;
+
     const give = async (evicts) => {
       const q = page({ answer: asks({ more: 0, give: { show: 'Ember Coast (1998)', evicts } }, 'give') });
       await q.open();

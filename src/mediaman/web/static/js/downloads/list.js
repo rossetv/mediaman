@@ -178,7 +178,7 @@
   function othersOf(item, others, busy) {
     var said = fact(D.othersSay(others));
     said.id = partId(item, 'others');
-    var b = button('clear_others', 'btn--secondary', busy === 'clear_others', 'Remove all ' + others.downloads.length);
+    var b = button('clear_others', 'btn--secondary', busy === 'clear_others', D.clears(others));
     b.disabled = !!busy && busy !== 'clear_others';
     b.setAttribute('aria-describedby', said.id);
     return [said, el('div', 'dlp-acts', [b])];

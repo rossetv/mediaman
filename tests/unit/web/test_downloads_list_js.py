@@ -274,6 +274,7 @@ def test_the_copies_another_show_has_already_go_with_one_yes_that_says_how_many_
     assert out["sent"] == [1, "/api/downloads/movie-502/clear-others", 77]
     assert out["said"] == "76 downloads are removed. One stays, as that has changed."
     assert out["after"] == ["Use it", "Remove"]
+    assert out["two"] == ["Use it", "Remove", "Remove both"]
 
 
 def test_a_copy_the_other_show_lacks_is_first_of_all_offered_to_that_show() -> None:

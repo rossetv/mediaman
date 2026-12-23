@@ -349,6 +349,11 @@
     return text + (kept.evicts ? room : '') + (ends.length ? ' Using it ' + ends.join(' and ') + '.' : '');
   }
 
+  /* The button of the one answer that clears *others*. */
+  D.clears = function (others) {
+    return 'Remove ' + (others.downloads.length === 2 ? 'both' : 'all ' + others.downloads.length);
+  };
+
   /* What is said of the copies one answer clears. */
   D.othersSay = function (others) {
     return others.downloads.length + ' of the copies kept for you are ' + others.show + ', which has those episodes already.';
