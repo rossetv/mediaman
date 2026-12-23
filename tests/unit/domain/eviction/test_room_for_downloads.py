@@ -2126,18 +2126,28 @@ def test_a_missing_episode_gets_its_room_beside_a_right_copy_held_for_room(world
     assert indexer.fetched == ["S01E02"]
 
 
-@pytest.mark.parametrize("last", ["", "asked"])
 @pytest.mark.parametrize("single", [True, False])
 def test_a_pack_that_also_brings_right_copies_is_taken_only_where_no_single_does(
-    world, search, single, last
+    world, search, single
 ):
     indexer = _Episodes({"S01": 12} | ({"S01E03": 4} if single else {}))
-    with _Hunt(world, ["again", "again", last], indexer, _Sent(world)) as hunt:
+    with _Hunt(world, ["again", "again", ""], indexer, _Sent(world)) as hunt:
         world.set_free(14)
         assert hunt.search() == "grabbed"
 
     assert indexer.fetched == ["S01E03" if single else "S01"]
     assert (world.evicts() == 0) is single
+
+
+def test_a_pack_that_brings_nothing_but_right_copies_waits_and_no_title_goes_for_it(world, search):
+    indexer = _Episodes({"S01": 12})
+    with _Hunt(world, ["again", "again", "asked"], indexer, _Sent(world)) as hunt:
+        world.set_free(14)
+        assert hunt.search() == "no_space"
+        assert world.evicts() == 0
+        world.set_free(60)
+        assert hunt.search() == "grabbed"
+    assert world.evicts() == 0
 
 
 class _Hidden(_Episodes):
