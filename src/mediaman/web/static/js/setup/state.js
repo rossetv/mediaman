@@ -126,7 +126,7 @@
      then 'bad' with `warns`, its name; or 'wait' where it passes by itself, as the line says. */
   function connected(title, line, downloading, about, waits) {
     var p = part(title, line, 'ok', true);
-    var warned = downloading.state !== 'trial' && problems(downloading, about, ['warn']).filter(function (x) {
+    var warned = problems(downloading, about, ['warn']).filter(function (x) {
       return x.code !== 'may_not_delete'; // has a row of its own
     })[0];
     if (warned) p.warns = MM.settings.downloadingWords.problem(warned, downloading).title;
@@ -203,8 +203,6 @@
       if (was && more.busy && more.busy[name]) parts[name] = part(was.title, CHECKING[name], 'now', was.ok);
     });
     parts.missing = ['plex', 'tmdb', 'nzbget', 'indexer'].filter(function (name) {
-      /* On trial nothing is downloaded, so no downloader is wanted. */
-      if (name === 'nzbget' && s.mode === 'shadow') return false;
       return parts[name] && !parts[name].ok;
     });
     return parts;
@@ -216,7 +214,6 @@
     var fix = parts.plex.fix || parts.library.fix || (parts.nzbget && parts.nzbget.fix);
     if (fix) return ['One thing to fix', fix];
     if (s.mode === 'off') return ['You can watch what you have', 'Downloading is switched off.'];
-    if (s.mode === 'shadow') return ['Everything is connected', 'On trial: mediaman searches but downloads nothing.'];
     if (phase === 'ready') return ['Everything works', first.title + ' is in your library.'];
     if (phase === 'none') return ['Not found yet', 'Another title may be quicker.'];
     if (phase === 'failed') return ['One thing to fix', 'Everything is connected, but the first download failed.'];

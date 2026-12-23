@@ -23,7 +23,6 @@ def test_files_has_every_part_of_the_page_to_show(watch_app: WatchApp) -> None:
     assert [lib["plex_library_id"] for lib in body["libraries"]] == ["1", "2", "3"]
     assert all(root["exists"] for root in body["roots"])
     assert [m["exists"] for m in body["mappings"]] == [True]
-    assert body["trial"] is False
     # Files for every library, some below what its rules ask.
     wanted = {row["library"]: 0 for row in body["stock"]}
     for row in body["stock"]:
@@ -63,15 +62,6 @@ def test_files_long_has_names_and_paths_that_must_wrap(watch_app: WatchApp) -> N
 
     assert max(len(root["path"]) for root in body["roots"]) > 80
     assert body["mappings"][0]["remote_prefix"].startswith("D:\\")
-
-
-def test_files_trial_is_the_engine_on_trial_and_the_next_state_is_not(
-    watch_app: WatchApp,
-) -> None:
-    assert _read(watch_app, "files_trial")["trial"] is True
-
-    body = _read(watch_app, "files")
-    assert body["trial"] is False
 
 
 def test_a_state_after_files_starts_with_none_of_its_rules_or_titles(watch_app: WatchApp) -> None:

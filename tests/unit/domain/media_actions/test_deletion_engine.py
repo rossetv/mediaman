@@ -199,7 +199,7 @@ def _intent(conn):
 
 @pytest.mark.parametrize(
     ("mode", "why"),
-    [("on", current.STARTING), ("off", current.DOWNLOADS_OFF), ("shadow", current.DOWNLOADS_OFF)],
+    [("on", current.STARTING), ("off", current.DOWNLOADS_OFF)],
 )
 def test_while_the_engine_cannot_be_asked_a_delete_says_why_and_removes_nothing(
     conn, root, monkeypatch, mode, why

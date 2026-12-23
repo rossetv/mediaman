@@ -58,7 +58,7 @@
   function none(body) {
     return {
       title: 'Your first title',
-      lead: body.ctx.state.mode === 'shadow' ? 'On trial: mediaman searches but downloads nothing.' : 'Downloading is switched off.',
+      lead: 'Downloading is switched off.',
     };
   }
 

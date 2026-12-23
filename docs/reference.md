@@ -22,7 +22,7 @@
 | Variable | Default | What it does |
 |---|---|---|
 | `MEDIAMAN_DELETE_ROOTS` | none | Folders it may delete from, `:` between them |
-| `MEDIAMAN_ENGINE` | `on` | `off` stops downloads; `shadow` only records what it would grab. Neither deletes anything |
+| `MEDIAMAN_ENGINE` | `on` | `off` stops downloads, and then nothing is deleted |
 | `MEDIAMAN_FORCE_SECURE_COOKIES` | on | `false` allows sign-in over plain http |
 | `MEDIAMAN_TRUSTED_PROXIES` | none | Your reverse proxy's address; commas between several |
 | `MEDIAMAN_ALLOWED_HOSTS` | any | Names mediaman answers to |

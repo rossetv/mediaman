@@ -693,39 +693,6 @@ def test_every_release_seen_is_kept_for_six_hours_with_its_rejections_and_withou
     assert not any(KEY in str(tuple(r)) for r in rows.values())
 
 
-def test_in_shadow_mode_the_search_decides_and_grabs_nothing(world, monkeypatch):
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
-    grabber = _Grabber()
-    runner = world.runner(world.slots(_Indexer(PACK)), grabber, **FAST)
-    world.queue()
-
-    assert runner.run_next() == "shadow"
-    assert grabber.calls == []
-
-
-def test_in_shadow_mode_the_pick_is_kept_once_however_often_it_is_decided(world, monkeypatch):
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
-    old = (NOW - timedelta(days=31)).isoformat()
-    world.conn.execute(
-        "INSERT INTO engine_shadow_decisions (kind, title_id, title, release_title, guid,"
-        " indexer_id, quality, size_bytes, reason, origin, first_decided_at, decided_at)"
-        " VALUES ('movie', 9, 'Old', 'Old.Film', 'g', 1, 'DVD', 1, 'r', 'rss', ?, ?)",
-        (old, old),
-    )
-    runner = world.runner(world.slots(_Indexer(PACK)), _Grabber(), **FAST)
-    for _ in range(2):
-        world.queue()
-        assert runner.run_next() == "shadow"
-
-    rows = world.conn.execute("SELECT * FROM engine_shadow_decisions").fetchall()
-    assert len(rows) == 1
-    (row,) = rows
-    assert (row["release_title"], row["tvdb_id"], row["season_number"]) == (PACK, 4242, 1)
-    assert json.loads(row["episodes"])[0] == [1, 1]
-    assert (row["quality"], row["release_group"], row["origin"]) == ("WEBDL-1080p", "GRP", "search")
-    assert row["reason"]
-
-
 def test_a_search_nobody_pressed_for_leaves_a_fifth_of_the_daily_queries_for_presses(world):
     indexer = _Indexer(PACK)
     slots = world.slots(indexer, daily_query_limit=10)
@@ -888,10 +855,6 @@ def test_a_retry_does_not_take_a_pack_that_also_covers_a_season_that_gave_up(wor
     grabber = _Grabber()
     runner = world.runner(world.slots(_Indexer(PACK)), grabber, **FAST)
     unit = Unit("tv", world.series, 1)
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
-    world.queue()
-    assert runner.run_next() == "shadow"
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
     for _ in range(state.FAILURE_CAP):
         state.record_failure(world.conn, "tv", world.series, ISO, season_number=2)
 
@@ -1722,16 +1685,6 @@ def test_a_search_waits_unused_until_there_is_an_indexer_and_a_download_client(w
         world.conn.execute(f"UPDATE {table} SET enabled = 1")
     world.conn.commit()
     assert restarted.run_next() == "grabbed"
-
-
-def test_a_trial_run_searches_with_no_download_client(world, monkeypatch):
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
-    world.conn.execute("DELETE FROM engine_download_clients")
-    world.conn.commit()
-    runner = world.runner(world.slots(_Indexer(PACK)), _Grabber(), **FAST)
-    world.queue()
-
-    assert runner.run_next() == "shadow"
 
 
 @pytest.mark.parametrize(

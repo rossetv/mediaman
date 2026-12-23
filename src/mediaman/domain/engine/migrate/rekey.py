@@ -228,7 +228,7 @@ class Unkeyed:
     downloads: list[str] = field(default_factory=list)
 
 
-ENGINE_ON = "the engine is switched on; set MEDIAMAN_ENGINE to shadow or off and restart first"
+ENGINE_ON = "the engine is switched on; set MEDIAMAN_ENGINE to off and restart first"
 
 
 def undo_rekey(conn: sqlite3.Connection, *, refuse_on: bool = True) -> Unkeyed:

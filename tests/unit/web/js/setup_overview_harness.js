@@ -22,7 +22,6 @@ function words() {
     nzbgetAway: answer(made(), nzbget([down('nzbget_down', 'nzbget')])),
     nzbgetPaused: answer(made(), nzbget([down('nzbget_paused', 'nzbget')])),
     diskAway: answer(made(), nzbget([{ code: 'folder_missing', level: 'stop', about: 'folder', what: 'away', kinds: ['movie'], text: 'x' }])),
-    trial: answer(made({ mode: 'shadow' }), nzbget([])),
     lost: answer(made({ library: { state: 'reading', open: true, apps: [], came: 0, unfound: 2 } }), nzbget([])),
   };
 }

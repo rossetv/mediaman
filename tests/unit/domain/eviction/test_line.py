@@ -736,7 +736,7 @@ def test_a_title_whose_path_goes_round_in_a_loop_of_links_holds_back_only_itself
     }
 
 
-@pytest.mark.parametrize("mode", ["off", "shadow"])
+@pytest.mark.parametrize("mode", ["off"])
 def test_with_downloads_off_no_disk_has_anything_reclaimable(mixed, monkeypatch, mode):
     monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
     disk = _storage(mixed).disks[0]

@@ -23,7 +23,7 @@ than an hour's share covers, so the rest is never over an hour (longer only wher
 the limit is under one query an hour) and a long one cannot bring a backlog that keeps it long.
 While searches of the backlog wait for the indexer's queries, its feed rests twice as long after
 a read of one page; a busier one needs its share to keep up. The thread is built with the loop and
-started only by ``start``. In shadow mode nothing is grabbed.
+started only by ``start``.
 """
 
 from __future__ import annotations
@@ -40,7 +40,7 @@ from datetime import datetime, timedelta
 from functools import partial
 from typing import Protocol, cast
 
-from mediaman.domain.engine import failures, shadow, state
+from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.api import EngineError, Kind, UnknownTitle
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.candidate import build_candidate
@@ -76,7 +76,6 @@ from mediaman.domain.engine.library.wanted import (
     _MOVIES_WHERE,
 )
 from mediaman.domain.engine.release.parsed import parse_release
-from mediaman.domain.engine.search import turned_down
 from mediaman.domain.engine.search.context import (
     NoProfile,
     aired_ids,
@@ -402,8 +401,7 @@ class RssLoop:
     def poll(self) -> int:
         """Read every feed once and grab what is wanted; returns the grabs made. No feed is
         read while setup is under way."""
-        mode = engine_mode()
-        if mode == "off":
+        if engine_mode() == "off":
             return 0
         conn = self._connect()
         if setup_under_way(conn):
@@ -419,7 +417,7 @@ class RssLoop:
             lists = planner.wanted_lists(conn, now)
             for since in gaps:
                 self._requeue(conn, lists, since, now)
-        grabs = self._take(conn, fetched, now, grab=mode == "on")
+        grabs = self._take(conn, fetched, now)
         for f in fetched:
             if f.cursor is not None:
                 _save_cursor(conn, f.slot.id, f.cursor)
@@ -539,9 +537,7 @@ class RssLoop:
             new = aired is not None and now - aired < planner.NEW_EPISODE_FOR
             search_state.enqueue(conn, w.unit, "new_episode" if new else "backlog", now.isoformat())
 
-    def _take(
-        self, conn: sqlite3.Connection, fetched: list[_Fetched], now: datetime, *, grab: bool
-    ) -> int:
+    def _take(self, conn: sqlite3.Connection, fetched: list[_Fetched], now: datetime) -> int:
         """The grabs made. A post or a title that fails in an unforeseen way is logged by the
         error's type alone, which carries no link, and the rest are dealt with."""
         slots = {f.slot.id: f.slot for f in fetched}
@@ -579,7 +575,7 @@ class RssLoop:
             extra = tuple(dict.fromkeys(a for *_, a in members if a and a not in ctx.aliases))
             ctx = replace(ctx, aliases=ctx.aliases + extra)
             try:
-                grabs += self._grab_for(conn, ctx, members, now, grab=grab)
+                grabs += self._grab_for(conn, ctx, members, now)
             except Exception as exc:
                 logger.warning(
                     "RSS: %s %s could not be judged: %s",
@@ -595,14 +591,11 @@ class RssLoop:
         ctx: TitleContext,
         members: list[tuple[NewznabItem, IndexerSlot, str | None]],
         now: datetime,
-        *,
-        grab: bool,
     ) -> int:
         free = free_bytes_for(conn, ctx.unit)
         room = allowance.room_for(conn, ctx, free)
         aired = aired_ids(conn, ctx.unit, now)
         accepted: list[Candidate] = []
-        verdicts: list[Verdict] = []
         bad = failures.bad_uploads(conn, ctx.unit.kind, ctx.unit.title_id)
         for item, slot, _ in members:
             try:
@@ -611,7 +604,6 @@ class RssLoop:
                 verdict = evaluate(
                     candidate, ctx, blocklisted=blocklisted, free_bytes=room(candidate)
                 )
-                verdicts.append(verdict)
                 if verdict.accepted and a_surer_may_come(candidate, ctx):
                     logger.info(
                         "RSS: %s is left to a search: its name does not say whose it is", item.title
@@ -629,7 +621,6 @@ class RssLoop:
                 raise
             except Exception as exc:
                 logger.warning("RSS: %s could not be judged: %s", item.title, type(exc).__name__)
-        turned_down.note(conn, verdicts, ctx, now)
         grabs = 0
         ranked = rank(accepted, ctx, now=now)
         for candidate in best_set(ranked, ctx):
@@ -638,10 +629,6 @@ class RssLoop:
                 logger.info(
                     "RSS: %s waits: every indexer offering it is at its share", candidate.name
                 )
-                continue
-            if not grab:
-                logger.info("shadow: would grab %s", offered.name)
-                shadow.record(conn, [offered], ranked, ctx, origin="rss", now=now)
                 continue
             if not has_room(free, offered.size_bytes):
                 logger.info("RSS: %s waits: the picks before it leave no room", offered.name)

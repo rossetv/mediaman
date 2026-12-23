@@ -86,7 +86,7 @@ def _status(engine: FakeEngine, key: TitleKey) -> TitleStatus | None:
 # --- the emailed link -----------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("mode", ["off", "shadow"])
+@pytest.mark.parametrize("mode", ["off"])
 def test_with_downloads_off_the_link_says_so_and_stays_usable(
     app_factory, conn, secret_key, monkeypatch, mode
 ):
