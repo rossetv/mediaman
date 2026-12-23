@@ -14,10 +14,10 @@
 {% endblock %}
 
 {% block head %}
-<link rel="stylesheet" href="/static/css/_watch_page.css?v={{ static_v }}">
-<link rel="stylesheet" href="/static/css/_watch_detail.css?v={{ static_v }}">
-<link rel="stylesheet" href="/static/css/_watch_cast.css?v={{ static_v }}">
-<link rel="stylesheet" href="/static/css/_share.css?v={{ static_v }}">
+<link rel="stylesheet" href="/static/css/_watch_page.css?v={{ asset_v('css/_watch_page.css') }}">
+<link rel="stylesheet" href="/static/css/_watch_detail.css?v={{ asset_v('css/_watch_detail.css') }}">
+<link rel="stylesheet" href="/static/css/_watch_cast.css?v={{ asset_v('css/_watch_cast.css') }}">
+<link rel="stylesheet" href="/static/css/_share.css?v={{ asset_v('css/_share.css') }}">
 {% if state == "confirm" %}
 <meta property="og:site_name" content="mediaman">
 <meta property="og:type" content="website">
@@ -134,13 +134,13 @@
   "watch_href": (watch_href or "/"),
   "notify_by_email": (item.notify_by_email or false)
 } | tojson }}</script>
-<script src="/static/js/downloads/say.js?v={{ static_v }}" defer></script>
-<script src="/static/js/download.js?v={{ static_v }}" defer></script>
-{% if item.trailer_key %}<script src="/static/js/share.js?v={{ static_v }}" defer></script>{% endif %}
+<script src="/static/js/downloads/say.js?v={{ asset_v('js/downloads/say.js') }}" defer></script>
+<script src="/static/js/download.js?v={{ asset_v('js/download.js') }}" defer></script>
+{% if item.trailer_key %}<script src="/static/js/share.js?v={{ asset_v('js/share.js') }}" defer></script>{% endif %}
 
 {% elif state == "limited" %}
 {{ share.limited() }}
-<script src="/static/js/share.js?v={{ static_v }}" defer></script>
+<script src="/static/js/share.js?v={{ asset_v('js/share.js') }}" defer></script>
 
 {% elif state == "expired" %}
 {{ share.notice("clock", "This link does not work any more", "Links in our emails work for 14 days.") }}

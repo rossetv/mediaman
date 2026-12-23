@@ -26,7 +26,7 @@ from tests.helpers.factories import insert_settings
 from tests.helpers.templates import with_app_globals
 
 _TEMPLATES = with_app_globals(Jinja2Templates(directory=str(_TEMPLATE_DIR)))
-_TEMPLATES.env.globals["static_v"] = "v123"
+_TEMPLATES.env.globals["asset_v"] = lambda path: "v123"
 _SRC = Path(__file__).parents[3] / "src" / "mediaman"
 _ORIGIN = {"origin": "http://testserver"}
 _NAVIGATE = {"sec-fetch-mode": "navigate"}
@@ -308,7 +308,7 @@ def test_pane_1_answers_a_fragment_of_views_that_no_one_stores(admin, path, grou
     assert resp.text.lstrip().startswith("<div data-you-group")
 
 
-def test_a_fragment_names_its_assets_by_the_static_version_and_carries_no_script_tag(admin):
+def test_a_fragment_names_its_assets_by_their_digest_and_carries_no_script_tag(admin):
     for path in ("/account?pane=1", "/history?pane=1", "/settings?pane=1"):
         html = admin.get(path).text
         root = _fragment(html).root

@@ -15,10 +15,10 @@
 
 {% block head %}
 {# Not deferred: they mark a page opened straight after signing in before the first paint. #}
-<script src="/static/js/fade-in.js?v={{ static_v }}" data-on-request></script>
-<script src="/static/js/watch/arrive.js?v={{ static_v }}"></script>
-<link rel="stylesheet" href="/static/bundle/watch.css?v={{ static_v }}">
-{% if is_admin %}<link rel="stylesheet" href="/static/bundle/watch-admin.css?v={{ static_v }}">{% endif %}
+<script src="/static/js/fade-in.js?v={{ asset_v('js/fade-in.js') }}" data-on-request></script>
+<script src="/static/js/watch/arrive.js?v={{ asset_v('js/watch/arrive.js') }}"></script>
+<link rel="stylesheet" href="/static/bundle/watch.css?v={{ asset_v('bundle/watch.css') }}">
+{% if is_admin %}<link rel="stylesheet" href="/static/bundle/watch-admin.css?v={{ asset_v('bundle/watch-admin.css') }}">{% endif %}
 {% endblock %}
 
 {% macro row_section(row) -%}
@@ -176,9 +176,9 @@
 </div>
 
 <script type="application/json" id="watch-page-data">{{ page_data | tojson }}</script>
-<script src="/static/bundle/watch.js?v={{ static_v }}" defer></script>
-{% if is_admin %}<script src="/static/bundle/watch-admin.js?v={{ static_v }}" defer></script>{% endif %}
-<script src="/static/bundle/watch-start.js?v={{ static_v }}" defer></script>
+<script src="/static/bundle/watch.js?v={{ asset_v('bundle/watch.js') }}" defer></script>
+{% if is_admin %}<script src="/static/bundle/watch-admin.js?v={{ asset_v('bundle/watch-admin.js') }}" defer></script>{% endif %}
+<script src="/static/bundle/watch-start.js?v={{ asset_v('bundle/watch-start.js') }}" defer></script>
 {% endblock %}
 
 {% block overlays %}{# The sign-in page's two lights: the frame the two pages meet on, as one signs in or out. #}
