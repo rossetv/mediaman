@@ -180,7 +180,7 @@ def test_a_copy_that_may_be_another_titles_is_the_titles_one_row_and_asks_an_adm
     assert item["kept"] == {
         "download": ref, "file": "Ember.Coast.mkv", "videos": 1, "bytes": 4000,
         "why": "its name says Ember Coast (1998)", "replaces": [], "more": 0, "found": False,
-        "stops_pick": False, "evicts": False,
+        "stops_pick": False, "pick": "", "evicts": False,
     }  # fmt: skip
     assert item["can"][-2:] == ["use", "remove"] and item["href"]
     # Which one it is about is the question: its year is told though no other has its name.
@@ -227,6 +227,44 @@ def test_the_question_says_whether_a_yes_may_remove_titles_by_itself(conn, peopl
     asked.append(titles.one(conn, titles.standing(conn), "movie-601", "alex", admin=True))
 
     assert [item["kept"]["evicts"] for item in asked] == [mode == "on"] * 3
+
+
+def test_a_kept_copy_is_asked_about_while_another_release_waits_for_room(conn, people, fake):
+    ref = _asks(fake)
+    fake.searched(FILM, outcome="no_space")
+
+    item = _one(conn)
+    assert (item["stuck"], item["kept"]["download"]) == ("doubt", ref)
+    assert {"use", "remove"} <= set(item["can"])
+
+
+def test_each_season_in_question_is_asked_about_until_its_own_answer(conn, people, fake):
+    fake.add_title(SHOW)
+    first = fake.find_in_doubt(SHOW, "One", "", 1)
+    second = fake.find_in_doubt(SHOW, "Two", "", 2)
+    item = _one(conn)
+    assert (item["kept"]["download"], item["kept"]["more"]) == (first, 1)
+
+    fake.answer_found(first, use=True)
+    titles.forget_built()
+    item = _one(conn)
+    assert (item["stuck"], item["kept"]["download"], item["kept"]["more"]) == ("doubt", second, 0)
+
+    fake.answer_found(second, use=True)
+    titles.forget_built()
+    assert "kept" not in _one(conn)
+
+
+@pytest.mark.parametrize(
+    ("mode", "room", "evicts"), [("on", 10, True), ("on", None, False), ("off", 10, False)]
+)
+def test_the_question_of_a_download_says_whether_a_yes_may_remove_titles(
+    conn, people, fake, mode, room, evicts
+):
+    insert_settings(conn, eviction_mode=mode)
+    _asks(fake)
+    fake.make_room(room)
+    assert _one(conn)["kept"]["evicts"] is evicts
 
 
 def test_what_else_of_the_title_moves_or_is_stuck_keeps_its_say(conn, people, fake):

@@ -443,26 +443,29 @@ def kept_copy(conn: sqlite3.Connection, grab: sqlite3.Row) -> KeptCopy | None:
         size_bytes=usable.get("bytes", 0),
         why=str(grab["last_error"] or "").partition("): ")[2],
         replaces=tuple(sorted(there)),
-        stops_pick=_stops_pick(conn, grab),
+        pick=_pick_ended(conn, grab),
     )
 
 
-def _stops_pick(conn: sqlite3.Connection, grab: sqlite3.Row) -> bool:
-    """Whether a yes to the kept *grab* ends a picked copy, as ``actions.use_kept`` ends what is
-    on its way for no more than it holds and only waits, or one that waits to be fetched."""
+def _pick_ended(conn: sqlite3.Connection, grab: sqlite3.Row) -> str:
+    """The name of the picked copy a yes to the kept *grab* ends, as ``actions.use_kept`` ends what
+    is on its way for no more than it holds and only waits, or one that waits to be fetched; "" for
+    none."""
     # Imported here: that module reads this one.
     from mediaman.domain.engine.search import wishes
 
     slots = state.grab_slots(conn, grab["id"])
     rows = conn.execute(
-        "SELECT g.id FROM engine_grabs g WHERE g.picked AND NOT g.used AND g.kind = ?"
+        "SELECT g.id, g.release_title FROM engine_grabs g WHERE g.picked AND NOT g.used"
+        " AND g.kind = ?"
         f" AND {state.IMPORT_WAITS_SQL} AND EXISTS (SELECT 1 FROM engine_grab_items i"
         " WHERE i.grab_id = g.id AND i.active = 1)",
         (grab["kind"],),
     )
-    if any(state.grab_slots(conn, row["id"]) <= slots for row in rows):
-        return True
-    return wishes.ends_a_pick(conn, grab["kind"], slots)
+    for row in rows:
+        if state.grab_slots(conn, row["id"]) <= slots:
+            return str(row["release_title"])
+    return wishes.pick_ended(conn, grab["kind"], slots)
 
 
 def _is_wanted(conn: sqlite3.Connection, grab_id: int) -> bool:

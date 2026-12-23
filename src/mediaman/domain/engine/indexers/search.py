@@ -9,6 +9,7 @@ is not sent at all.
 
 from __future__ import annotations
 
+import json
 import logging
 import threading
 import time
@@ -88,6 +89,12 @@ class SearchRequest:
     limit: int = 100
     offset: int = 0
 
+    @property
+    def way(self) -> str:
+        """What is asked, whichever page of it: the same for every search that asks it again."""
+        ids = sorted((self.ids or {}).items())
+        return json.dumps([self.kind.value, ids, self.season, self.episode, self.query])
+
 
 #: A query, and the indexer it is for.
 type SearchCall = tuple[SearchRequest, IndexerSlot]
@@ -98,6 +105,8 @@ class SearchHit:
     item: NewznabItem
     indexer_id: int
     priority: int  # tie-break: the lower number wins
+    #: ``SearchRequest.way`` of the query that brought it.
+    way: str = ""
 
 
 @dataclass(frozen=True)
@@ -114,6 +123,8 @@ class IndexerOutcome:
     next_offset: int | None = None
     #: Whether the indexer was asked by one of the title's ids, not by its name.
     by_id: bool = False
+    #: ``SearchRequest.way`` of the query, where it was answered.
+    way: str = ""
 
 
 @dataclass(frozen=True)
@@ -330,7 +341,7 @@ def _settle(
         return IndexerOutcome(slot.id, slot.name, "error", error=reason)
     if status is not None:
         _guarded(status.record_success, None, slot.id)
-    hits[call] = [SearchHit(item, slot.id, slot.priority) for item in items]
+    hits[call] = [SearchHit(item, slot.id, slot.priority, request.way) for item in items]
     if isinstance(items, NewznabPage):
         next_offset, by_id = items.next_offset, items.by_id
     else:
@@ -344,4 +355,5 @@ def _settle(
         count=len(items),
         next_offset=next_offset,
         by_id=by_id,
+        way=request.way,
     )

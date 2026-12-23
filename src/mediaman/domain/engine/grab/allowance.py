@@ -84,6 +84,12 @@ def spare_room(conn: sqlite3.Connection, unit: Unit) -> int | None:
     return _rooms(conn).for_title(unit)
 
 
+def left_beside_kept(conn: sqlite3.Connection, root: str) -> tuple[int, int | None]:
+    """What must stay free on the disk of the library folder *root*, and what is left there beside
+    that for a download that is wanted; None where the disk does not answer."""
+    return _stays_free(conn), _rooms(conn, upgrade=False).left_on(root)
+
+
 def room_for(
     conn: sqlite3.Connection, ctx: TitleContext, free: int | None
 ) -> Callable[[Candidate], int | None]:
@@ -182,22 +188,25 @@ def _failing_seasons(conn: sqlite3.Connection, unit: Unit, now: datetime) -> set
     return {row[0] for row in rows}
 
 
-def _rooms(conn: sqlite3.Connection) -> Rooms:
+def _stays_free(conn: sqlite3.Connection) -> int:
+    cfg = read_eviction_config(conn)
+    return cfg.keep_free_gb * GB if cfg.mode == "on" else MIN_FREE_AFTER_BYTES
+
+
+def _rooms(conn: sqlite3.Connection, *, upgrade: bool = True) -> Rooms:
     """What an upgrade may still take on each disk its download goes through, beyond what must
     stay free there: what eviction keeps, so that an upgrade never has a title evicted for it."""
     # Imported here: what this reads through leads back to the search queue, which imports this.
     from mediaman.domain.engine.search.space import Rooms
 
-    cfg = read_eviction_config(conn)
-    evicts = cfg.mode == "on"
-    keep = cfg.keep_free_gb * GB if evicts else MIN_FREE_AFTER_BYTES
+    evicts, keep = read_eviction_config(conn).mode == "on", _stays_free(conn)
     disks = library_disks(conn) if evicts else []
 
     def kept(folder: str) -> int | None:
         disk = _by_path(f"{folder}/-", disks)
         return keep if disk is None or disk.trusted else None
 
-    return Rooms(conn, kept=kept, upgrade=True)
+    return Rooms(conn, kept=kept, upgrade=upgrade)
 
 
 def take_back(conn: sqlite3.Connection, ref: str, now: datetime) -> bool:

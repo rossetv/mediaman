@@ -92,7 +92,9 @@ _WAITING = (
 _CHOSEN = (
     "SELECT j.*, c.rank, c.size_bytes AS size, c.parsed, c.guid, c.indexer_id, c.release_title,"
     " c.published_at, c.expires_at, c.id AS candidate FROM engine_search_jobs j"
-    " JOIN engine_release_candidates c ON c.search_job_id = j.id"
+    # The first post of it stands for them all.
+    " JOIN engine_release_candidates c ON c.id ="
+    " (SELECT MIN(p.id) FROM engine_release_candidates p WHERE p.search_job_id = j.id)"
     f" WHERE j.reason = '{CHOSEN}' ORDER BY j.id"
 )
 _NOT_COMING = "NOT EXISTS (SELECT 1 FROM engine_grab_items i WHERE i.active = 1 AND "
@@ -115,6 +117,8 @@ class Chosen:
     #: How often it could not be fetched though there was room, and until when it is let be.
     tries: int = 0
     after: str = ""
+    #: The posts of it that may still be had, as (indexer id, guid).
+    posts: tuple[tuple[int, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -222,8 +226,9 @@ def _chosen(conn: sqlite3.Connection, now: datetime) -> list[tuple[Wish, sqlite3
         )
         titles = tuple(e["title"] or "" for e in episodes)
         about = Chosen(
-            release, titles, kept["picked"], row["created_at"], kept["tries"], kept["after"]
-        )
+            release, titles, kept["picked"], row["created_at"], kept["tries"], kept["after"],
+            tuple(p for p, why in _posts(conn, row) if p[0] is not None and not why),
+        )  # fmt: skip
         found.append((_wish(row, title, kept["ref"], about), row))
     return found
 
@@ -252,6 +257,28 @@ def _to_be_replaced(
     return found
 
 
+def _posts(
+    conn: sqlite3.Connection, row: sqlite3.Row
+) -> list[tuple[tuple[int, str], frozenset[str]]]:
+    """Each post of the chosen copy kept as *row*, as (indexer id, guid), and why it is blocklisted."""
+    return [
+        (
+            (post["indexer_id"], post["guid"]),
+            frozenset(
+                state.block_reasons(
+                    conn, row["kind"], post["release_title"], guid=post["guid"],
+                    indexer_id=post["indexer_id"], published_at=post["published_at"],
+                    title_id=row["title_id"],
+                )
+            ),
+        )
+        for post in conn.execute(
+            "SELECT * FROM engine_release_candidates WHERE search_job_id = ? ORDER BY id",
+            (row["id"],),
+        ).fetchall()
+    ]  # fmt: skip
+
+
 def _is_fetched(conn: sqlite3.Connection, ref: str) -> bool:
     row = conn.execute("SELECT 1 FROM engine_grabs WHERE tracking_id = ?", (ref,)).fetchone()
     return row is not None
@@ -272,9 +299,10 @@ def _is_over(conn: sqlite3.Connection, row: sqlite3.Row, now: datetime) -> str:
     return NO_ROOM_CAME if kept["until"] <= now.isoformat() else ""
 
 
-def ends_a_pick(conn: sqlite3.Connection, kind: str, slots: Collection[int]) -> bool:
-    """Whether a download of the episodes *slots*, or of the film, would end the wait for room of a
-    copy a person picked, as that then has one on its way for a file it was to replace."""
+def pick_ended(conn: sqlite3.Connection, kind: str, slots: Collection[int]) -> str:
+    """The name of the copy a person picked whose wait for room a download of the episodes *slots*,
+    or of the film, would end, as that then has one on its way for a file it was to replace; "" for
+    none."""
     for row in conn.execute(_CHOSEN).fetchall():
         kept = json.loads(row["parsed"])
         if (
@@ -282,8 +310,8 @@ def ends_a_pick(conn: sqlite3.Connection, kind: str, slots: Collection[int]) -> 
             and kept["picked"]
             and not set(map(int, kept["files"])).isdisjoint(slots)
         ):
-            return True
-    return False
+            return str(row["release_title"])
+    return ""
 
 
 def _files_there(
@@ -347,22 +375,25 @@ def keep(
             " finished_at, outcome) VALUES (?, ?, ?, ?, ?, ?, ?)",
             (unit.kind, unit.title_id, unit.season, CHOSEN, at, at, search_state.NO_SPACE),
         ).lastrowid
-        conn.execute(
+        conn.executemany(
             "INSERT INTO engine_release_candidates (search_job_id, guid, indexer_id,"
             " release_title, size_bytes, published_at, parsed, rank, rejection, expires_at)"
             " VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)",
-            (
-                job,
-                candidate.guid,
-                candidate.indexer_id,
-                candidate.name,
-                candidate.size_bytes,
-                candidate.published_at,
-                json.dumps(kept),
-                json.dumps([refusal]),
-                # Past the time it waits, so that its end is told and not only forgotten.
-                (now + 2 * CHOSEN_KEPT).isoformat(),
-            ),
+            [
+                (
+                    job,
+                    post.guid,
+                    post.indexer_id,
+                    post.name,
+                    post.size_bytes,
+                    post.published_at,
+                    json.dumps(kept),
+                    json.dumps([refusal]),
+                    # Past the time it waits, so that its end is told and not only forgotten.
+                    (now + 2 * CHOSEN_KEPT).isoformat(),
+                )
+                for post in (candidate, *candidate.fallbacks)
+            ],
         )
     return ref
 
@@ -484,6 +515,16 @@ def put_off(conn: sqlite3.Connection, ref: str, now: datetime) -> None:
         )
 
 
+def _is_bad(conn: sqlite3.Connection, row: sqlite3.Row) -> bool:
+    """Whether the chosen copy kept as *row* is to be had no more: a post of it is blocklisted for
+    what is in it, which the others hold too, or each as its indexer has it no longer."""
+    # Imported here: the grabber leads back to this module.
+    from mediaman.domain.engine.grab.grabber import GONE, SUSPECT
+
+    whys = [why for _, why in _posts(conn, row)]
+    return all(whys) or any(why - {GONE, SUSPECT} for why in whys)
+
+
 #: What History says of why nothing waits for a copy any more.
 _SAID = {
     ANOTHER_COPY: "Another copy came first",
@@ -505,11 +546,7 @@ def tidy(conn: sqlite3.Connection, now: datetime) -> None:
             end(conn, ref, now, why, stopped=why != NO_ROOM_CAME, said=said)
         elif not _to_be_replaced(conn, row["kind"], row["title_id"], kept["episode_ids"]):
             end(conn, ref, now, "what it was to replace is gone")
-        elif state.is_blocklisted(
-            conn, row["kind"], row["release_title"], guid=row["guid"],
-            indexer_id=row["indexer_id"], published_at=row["published_at"],
-            title_id=row["title_id"],
-        ):  # fmt: skip
+        elif _is_bad(conn, row):
             why = "a download of it failed before"
             end(conn, ref, now, why, stopped=False, said="A download of it failed before")
 
@@ -679,24 +716,28 @@ def claims(
             if not way.apart
         )
         if uses and not uses[0].passing:
-            uses = _beside_old_files(conn, wish, uses)
+            uses = beside_old_files(conn, wish.unit, wish.slots, wish.root, uses)
         out.append((Landing(wish.ref, wish.key, wish.title, wish.folder, wish.size), uses))
     return tuple(out)
 
 
-def _beside_old_files(
-    conn: sqlite3.Connection, wish: Wish, uses: tuple[DiskUse, ...]
+def beside_old_files(
+    conn: sqlite3.Connection,
+    unit: Unit,
+    slots: Collection[int],
+    root: str,
+    uses: tuple[DiskUse, ...],
 ) -> tuple[DiskUse, ...]:
-    """*uses* with the files the release takes the place of: they give back their room."""
-    if wish.unit.kind == "movie":
+    """*uses* with the files that a copy of *slots* takes the place of: they give back their room."""
+    if unit.kind == "movie":
         old = conn.execute(
             "SELECT r.path || '/' || t.path || '/' || f.relative_path, 0 FROM engine_movies t"
             " JOIN engine_movie_files f ON f.id = t.file_id"
             " JOIN engine_root_folders r ON r.id = t.root_folder_id WHERE t.id = ?",
-            (wish.unit.title_id,),
+            (unit.title_id,),
         ).fetchall()
     else:
-        marks = ", ".join("?" for _ in wish.slots)
+        marks = ", ".join("?" for _ in slots)
         old = conn.execute(
             # rationale: only "?" placeholders are interpolated; every value is bound
             "SELECT DISTINCT r.path || '/' || t.path || '/' || f.relative_path,"  # nosec B608
@@ -704,11 +745,11 @@ def _beside_old_files(
             " FROM engine_episodes e JOIN engine_episode_files f ON f.id = e.file_id"
             " JOIN engine_series t ON t.id = e.series_id"
             f" JOIN engine_root_folders r ON r.id = t.root_folder_id WHERE e.id IN ({marks})",
-            (*wish.slots, *wish.slots),
+            (*slots, *slots),
         ).fetchall()
     paths = [(posixpath.normpath(path), bool(shared)) for path, shared in old if path is not None]
     try:
-        return unwritten._replacing(lambda: uses, paths, wish.root, ())
+        return unwritten._replacing(lambda: uses, paths, root, ())
     except OSError:
         return uses
 

@@ -1063,7 +1063,8 @@ _CHOSEN = "chosen:"
 
 def chosen_releases(conn: sqlite3.Connection, kind: str, title_id: int) -> list[dict[str, Any]]:
     """The releases a person said are the title's, each as its ``season`` (of the search that found
-    it), the ``episodes`` it holds and ``copies``, the (indexer id, guid) of each post of it."""
+    it), the ``episodes`` it holds, ``copies``, the (indexer id, guid) of each post of it, and
+    ``ways``, of each the queries that brought it."""
     row = _one(conn, "SELECT value FROM engine_meta WHERE key = ?", f"{_CHOSEN}{kind}:{title_id}")
     return [
         {**one, "copies": [(i, g) for i, g in one["copies"]]}
@@ -1086,11 +1087,14 @@ def choose_release(conn: sqlite3.Connection, job_id: int, rank: int, *, outcome:
         if job is None or not copies:
             return
         posts = [(c["indexer_id"], c["guid"]) for c in copies]
-        episodes = json.loads(copies[0]["parsed"] or "{}").get("episode_ids") or []
+        kept = [json.loads(c["parsed"] or "{}") for c in copies]
+        episodes = kept[0].get("episode_ids") or []
+        ways = [one.get("ways") or [] for one in kept]
         others = _without(chosen_releases(conn, job["kind"], job["title_id"]), posts)
         _set_chosen(
             conn, job["kind"], job["title_id"],
-            [*others, {"season": job["season_number"], "episodes": episodes, "copies": posts}],
+            [*others, {"season": job["season_number"], "episodes": episodes, "copies": posts,
+                       "ways": ways}],
         )  # fmt: skip
         conn.execute(
             "UPDATE engine_release_candidates SET parsed = json_set(parsed, '$.unsure', json('false'))"

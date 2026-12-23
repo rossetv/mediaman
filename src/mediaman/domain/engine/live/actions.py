@@ -13,6 +13,7 @@ import functools
 import json
 import logging
 import os
+import posixpath
 import sqlite3
 from collections.abc import Callable, Collection, Mapping
 from datetime import datetime
@@ -31,6 +32,7 @@ from mediaman.domain.engine.api import (
     Kind,
     MediaFile,
     Overrides,
+    RoomLeft,
     TakesAFilesPlace,
     TitleKey,
     UnknownDownload,
@@ -46,11 +48,12 @@ from mediaman.domain.engine.importing.run import (
     USED,
     folder_owners,
     is_not_placed,
+    kept_folders,
     waits_for_disk,
 )
 from mediaman.domain.engine.library import store, wanted
 from mediaman.domain.engine.library.namesakes import FILMS_NOT_THERE_SQL, NOT_THERE_SQL
-from mediaman.domain.engine.live import reads
+from mediaman.domain.engine.live import reads, unwritten
 from mediaman.domain.engine.metadata.tmdb import TmdbError, TmdbNotFoundError
 from mediaman.domain.engine.reasons import plain_reason
 from mediaman.platform.db import write_transaction
@@ -307,6 +310,37 @@ def use_kept(
         raise AlreadyImporting(f"another copy than {ref} is being imported")
     if not state.use_kept(conn, row["id"], now.isoformat(), why=USED, replace=replace):
         raise UnknownDownload(f"no download {ref}")
+
+
+def room_for_kept(conn: sqlite3.Connection, ref: str) -> RoomLeft:
+    """``Engine.room_for_kept``, reckoned as the evictor does once it is used."""
+    # Imported here: what they read leads back to this module.
+    from mediaman.domain.engine.grab import allowance
+    from mediaman.domain.engine.search import wishes
+
+    grab = _download(conn, ref, kept=True)
+    unit = Unit(grab["kind"], grab["title_id"])
+    table = "engine_movies" if unit.kind == "movie" else "engine_series"
+    title = conn.execute(
+        f"SELECT r.path AS root, t.path FROM {table} t"  # nosec B608
+        " JOIN engine_root_folders r ON r.id = t.root_folder_id WHERE t.id = ?",
+        (unit.title_id,),
+    ).fetchone()
+    if title is None:
+        return "short"
+    root, into = title["root"], posixpath.join(title["root"], title["path"] or "")
+    came = next((at for at, by in kept_folders(conn).items() if ref in by.get("by", ())), None)
+    if came is not None and unwritten.is_moved(came, into):
+        return "enough"
+    size = json.loads(grab["kept_file"] or "{}").get("bytes") or grab["size_bytes"] or 0
+    uses = (unwritten.to_copy(root, size),)
+    slots = state.grab_slots(conn, grab["id"])
+    use = wishes.beside_old_files(conn, unit, slots, root, uses)[0]
+    stays_free, left = allowance.left_beside_kept(conn, root)
+    if left is None or use.at_once > left + stays_free:
+        return "short"
+    gives = sum(old.bytes for old in use.replaces if not old.doubt)
+    return "tight" if size - gives > left else "enough"
 
 
 def remove_kept(

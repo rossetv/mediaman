@@ -54,6 +54,7 @@ from mediaman.domain.engine.api import (
     RejectionKind,
     Release,
     ReleaseGone,
+    RoomLeft,
     SeasonState,
     TakenOut,
     TakesAFilesPlace,
@@ -521,6 +522,12 @@ class FakeEngine:
             grab, status=QueueStatus.IMPORTING, attention="", doubt=None,
             replace_existing=True, asked=True,
         )  # fmt: skip
+
+    def room_for_kept(self, ref: str) -> RoomLeft:
+        if ref not in self._kept:
+            raise UnknownDownload(f"no download {ref}")
+        size = self._kept[ref].release.size_bytes
+        return "enough" if self._room is None or size <= self._room else "short"
 
     def answer_found(self, ref: str, *, use: bool) -> None:
         for key, tracked in self._titles.items():

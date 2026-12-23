@@ -609,6 +609,7 @@ def retry(
 _NOT_LISTED = "It’s no longer listed."
 _CHANGED = "It has changed since you looked."
 _NOT_STUCK = "It isn’t stuck any more."
+_MAY_EVICT = "Titles may now be deleted to make room for it. Look again before you use it."
 _HAS_A_COPY = "It has a copy now, which this one would replace. Look again before you use it."
 
 
@@ -881,16 +882,20 @@ def _kept_shown(row: Row, press: Press, download: str) -> Kept:
     return kept
 
 
-def use_row(row: Row, download: str, *, replaces: Collection[int]) -> None:
-    """Put the kept copy *download* in its title's place, as an admin said that it is the title's.
-    *replaces* holds the copies that the page told them it takes the place of."""
+def use_row(row: Row, download: str, *, replaces: Collection[int], evicts: bool) -> bool:
+    """Put the kept copy *download* in its title's place, as an admin said that it is the title's;
+    whether it waits for room first. *replaces* holds the copies that the page told them it takes
+    the place of, and *evicts* says that it told them titles may be deleted to make room."""
     kept = _kept_shown(row, "use", download)
     if not set(kept["replaces"]) <= set(replaces):
         raise JobError("changed", _HAS_A_COPY)
+    if kept["evicts"] and not evicts:
+        raise JobError("changed", _MAY_EVICT)
     if kept["found"]:
         _answer_found(download, use=True)
-        return
+        return True
     try:
+        waits = _engine().room_for_kept(download) == "short"
         _engine().use_kept(download, replace=replaces)
     except TakesAFilesPlace as exc:
         raise JobError("changed", _HAS_A_COPY) from exc
@@ -904,6 +909,7 @@ def use_row(row: Row, download: str, *, replaces: Collection[int]) -> None:
         raise _engine_error(exc) from exc
     finally:
         forget_built()
+    return waits
 
 
 def _answer_found(download: str, *, use: bool) -> None:

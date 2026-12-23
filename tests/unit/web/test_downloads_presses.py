@@ -49,7 +49,7 @@ from mediaman.web.repository import asked
 from mediaman.web.routes import downloads_act
 from mediaman.web.routes.download import reset_used_tokens, submit
 from mediaman.web.routes.watch import manage_api
-from tests.helpers.factories import insert_download_notification
+from tests.helpers.factories import insert_download_notification, insert_settings
 from tests.helpers.node_batch import run_node
 
 LIST_PAGE = Path(__file__).parent / "js" / "downloads_list_harness.js"
@@ -546,6 +546,34 @@ def test_a_season_stopped_leaves_the_question_about_another(fake, admin):
     reply = _press(admin, "tv-601", "stop", seasons=[1])
     assert reply.status_code == 200, reply.text
     assert [kept.ref for kept in fake.kept_downloads()] == [ref]
+
+
+@pytest.mark.parametrize("found", [True, False], ids=["found", "downloaded"])
+def test_a_yes_is_asked_again_where_titles_may_go_for_it_by_now(fake, admin, conn, found):
+    """Eviction was off as the page was loaded, and is on by the time of the press."""
+    fake.add_title(FILM)
+    ref = fake.find_in_doubt(FILM, "one", "") if found else _in_doubt(fake)
+    fake.make_room(1)
+    insert_settings(conn, eviction_mode="on")
+
+    assert _refused(_press(admin, "movie-501", "use", download=ref, evicts=False)) == (
+        409,
+        "changed",
+    )
+    assert _refused(_press(admin, "movie-501", "use", download=ref)) == (409, "changed")
+    asked = next(q.kept for q in (*fake.queue(), *fake.kept_downloads()) if q.kept is not None)
+    assert asked.ref == ref, "nothing was done"
+
+    assert _press(admin, "movie-501", "use", download=ref, evicts=True).status_code == 200
+
+
+@pytest.mark.parametrize("room", [None, 1])
+def test_a_yes_answers_whether_the_copy_waits_for_room(fake, admin, room):
+    fake.add_title(FILM)
+    ref = _in_doubt(fake)
+    fake.make_room(room)
+    reply = _press(admin, "movie-501", "use", download=ref)
+    assert (reply.status_code, reply.json()["waits"]) == (200, room is not None)
 
 
 def test_a_copy_nothing_of_which_could_be_placed_can_only_be_removed(fake, admin):

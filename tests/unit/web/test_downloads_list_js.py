@@ -305,6 +305,13 @@ def test_with_eviction_off_a_yes_promises_to_remove_nothing() -> None:
     assert out["said"] == "A Winter Post (2021) waits for room."
 
 
+def test_a_yes_to_a_downloaded_copy_says_whether_it_goes_in_or_waits_for_room() -> None:
+    assert _run("kept")["goesIn"] == [
+        "A Winter Post (2021) is being put in its place.",
+        "A Winter Post (2021) waits for room.",
+    ]
+
+
 def test_a_yes_that_stops_a_picked_copy_says_so_and_asks_first() -> None:
     found, off, downloaded = _run("kept")["ends"]
     for one in (found, off, downloaded):

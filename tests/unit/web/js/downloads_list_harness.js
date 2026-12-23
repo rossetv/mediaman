@@ -552,8 +552,19 @@ const scenarios = {
     const o = page({ answer: asks({ found: true, more: 0, evicts: false }) });
     await o.open();
     const why = o.told('movie-502').why;
+    o.server.post = () => Promise.resolve({ ...asks({ found: true, more: 0 }), waits: true });
     await o.act('movie-502', 'use');
     out.noEviction = { why, asked: o.sent.confirms.length, posted: o.sent.posted, said: said(o) };
+
+    // One that is downloaded goes in, or waits for room: the answer to the yes says which.
+    out.goesIn = [];
+    for (const waits of [false, true]) {
+      const g = page({ answer: asks({ more: 0 }) });
+      await g.open();
+      g.server.post = () => Promise.resolve({ ...asks({ more: 0 }), waits });
+      await g.act('movie-502', 'use');
+      out.goesIn.push(said(g));
+    }
 
     // A picked copy waits for room while another is asked about.
     const both = asks({ more: 0 });

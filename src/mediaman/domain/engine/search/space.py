@@ -142,8 +142,12 @@ class Rooms:
     def free_in(self, root: str) -> int | None:
         """What is left for *root* of its own disk, or of the one the client downloads to first
         where that has less; None where its disk does not answer."""
-        spare = self._spare(self._disk(root))
+        spare = self.left_on(root)
         return spare if spare is None or self._temp is None else min(spare, self._temp)
+
+    def left_on(self, root: str) -> int | None:
+        """What is left on the disk of the library folder *root*; None where it does not answer."""
+        return self._spare(self._disk(root))
 
     def ways(self, root: str, kind: str) -> tuple[Way, ...] | None:
         """The disks a download for *root* goes through, None where it is not to be taken: they

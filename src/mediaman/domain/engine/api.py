@@ -303,8 +303,13 @@ class KeptCopy:
     #: It is a release that was only found, and not downloaded for want of room: titles go to make
     #: room for it once a person says that it is this one's.
     found: bool = False
-    #: Using it also stops a copy a person picked, downloaded and waiting only for who watches.
-    stops_pick: bool = False
+    #: The name of the copy a person picked that using it ends, one that waits for room or only for
+    #: who watches; "" for none.
+    pick: str = ""
+
+    @property
+    def stops_pick(self) -> bool:
+        return bool(self.pick)
 
 
 @dataclass(frozen=True)
@@ -452,6 +457,10 @@ class OldFile:
     #: Why it may stay, or give no space back; "" where it goes.
     doubt: str = ""
 
+
+#: The room on a disk for a copy: enough beside what is to stay free there, "tight" where it takes some
+#: of that, which eviction then makes up for, or too little to write it at all.
+RoomLeft = Literal["enough", "tight", "short"]
 
 #: What became of a stopped download's files: the client has yet to remove them, has, or answers
 #: and does not.
@@ -708,6 +717,11 @@ class Engine(Protocol):
         Raises ``TakesAFilesPlace`` when there is another, ``Evicted``, ``AlreadyImporting``
         while another copy is being put there, and ``UnknownDownload`` when it is no longer kept, or
         nothing in it could be placed."""
+        ...
+
+    def room_for_kept(self, ref: str) -> RoomLeft:
+        """Whether what using this kept download would write to its library's disk fits there now.
+        "short" for a disk that does not answer. Raises ``UnknownDownload``."""
         ...
 
     def answer_found(self, ref: str, *, use: bool) -> None:

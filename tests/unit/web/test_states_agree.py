@@ -572,6 +572,12 @@ def _copy_in_doubt(w: World) -> str:
     return ref
 
 
+def _copy_in_doubt_beside_a_pick(w: World) -> None:
+    """The same while a copy an admin picked waits for room."""
+    _copy_in_doubt(w)
+    _chosen(w)
+
+
 def _used(w: World) -> str:
     """An admin said to use it: it is being put in its place."""
     ref = _copy_in_doubt(w)
@@ -603,6 +609,7 @@ COPIES = {
     "release-said-to-be-it": (_release_said_to_be_it, NEEDS, SPACE, SPACE, SPACE),
     "release-in-doubt-asks": (_release_in_doubt, NEEDS, LOOKED, NEEDS, LOOKED),
     "copy-in-doubt-asks": (_copy_in_doubt, NEEDS, LATE, NEEDS, LATE),
+    "copy-in-doubt-beside-a-pick": (_copy_in_doubt_beside_a_pick, NEEDS, SPACE, NEEDS, SPACE),
     "used-copy-waits-for-room": (_used_no_room, NEEDS, SPACE, SPACE, SPACE),
     "used-copy-waits-for-a-viewer": (_used_watched, NEARLY, NEARLY, NEARLY, NEARLY),
     "used-copy-goes-in": (_used, NEARLY, NEARLY, NEARLY, NEARLY),

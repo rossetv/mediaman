@@ -51,7 +51,7 @@ import sqlite3
 import threading
 import time
 from collections import OrderedDict, deque
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
@@ -73,7 +73,7 @@ from mediaman.domain.engine.api import (
 from mediaman.domain.engine.daemon_pool import DaemonPool
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.candidate import build_candidate
-from mediaman.domain.engine.decide.rank import best_set, rank
+from mediaman.domain.engine.decide.rank import best_set, merge_twins, name_key, rank
 from mediaman.domain.engine.decide.specs import chosen, doubt_of, evaluate, in_doubt, unsure
 from mediaman.domain.engine.decide.types import (
     Candidate,
@@ -194,6 +194,8 @@ class _Found:
     rests: tuple[IndexerOutcome, ...] = ()
     #: The indexers that left a later question without an answer.
     unheard: frozenset[int] = frozenset()
+    #: Each query read to its last page, as the indexer and the ``way`` it was asked.
+    read: frozenset[tuple[int, str]] = frozenset()
 
     @property
     def heard(self) -> frozenset[int]:
@@ -201,6 +203,14 @@ class _Found:
         silent = {o.indexer_id for o in self.outcomes if o.status != "ok"}
         asked = {o.indexer_id for o in self.outcomes}
         return frozenset(asked) - silent - self.limited - self.unheard
+
+
+def _read(outcomes: Iterable[IndexerOutcome]) -> frozenset[tuple[int, str]]:
+    """The queries of *outcomes* that have no page more. A page is asked for only after the one
+    before it was read."""
+    return frozenset(
+        (o.indexer_id, o.way) for o in outcomes if o.status == "ok" and o.next_offset is None
+    )
 
 
 def searches_wait(conn: sqlite3.Connection) -> bool:
@@ -499,6 +509,7 @@ class SearchRunner:
                     limited=found.limited | (more.limited - resting),
                     rests=found.rests,
                     unheard=found.unheard,
+                    read=found.read | more.read,
                 )
         answered = frozenset(o.indexer_id for o in found.outcomes if o.status == "ok")
         self._turns[job["id"]] = answered, frozenset() if asked else found.limited
@@ -518,7 +529,7 @@ class SearchRunner:
             return search_state.UNHEARD
         waits = (search_state.NO_SPACE, search_state.UNSURE_NO_SPACE)
         if outcome in (*_NOTHING, "grab_failed", *waits):
-            ended = _end_choices(conn, job, found, found.heard)
+            ended = _end_choices(conn, job, found)
             # What waits for room now is told of before what waited.
             outcome = ended if ended and outcome not in waits else outcome
         if left_out and outcome == "grabbed":
@@ -562,12 +573,16 @@ class SearchRunner:
         # What only want of room kept out is kept for longer: room is made for it, where what is
         # taken before it is held for room too.
         short = _short_of_room(conn, tried, ctx, aired, now)
+        ways: dict[tuple[int, str], set[str]] = {}
+        for hit in hits:
+            ways.setdefault(_hit_key(hit), set()).add(hit.way)
         self._record(
             conn,
             job["id"],
             ctx,
             verdicts,
             [*ranked, *short],
+            ways,
             now,
             wishes.KEPT if short else CANDIDATES_KEPT,
         )
@@ -928,13 +943,18 @@ class SearchRunner:
     # --- A release a person picked --------------------------------------------
 
     def verdict_for(
-        self, release: Release, *, replace_existing: bool = False
+        self,
+        release: Release,
+        *,
+        replace_existing: bool = False,
+        posts: Collection[tuple[int, str]] = (),
     ) -> tuple[Verdict, TitleContext]:
         """*release* judged now for its title, and the context it was judged in, as a grab of
         it takes them. It is found among what searches kept, else looked for again, in every way
         it can have been found. Without
         *replace_existing* it holds only the episodes with no file, when it has any of them:
-        the grab fills those and leaves the files there alone.
+        the grab fills those and leaves the files there alone. Its other posts follow it, for when
+        one is gone: *posts* are those known of it, as (indexer id, guid), any of which will do.
 
         Raises ``UnknownTitle`` when the title is not tracked, ``ReleaseGone`` when no indexer
         offers the release, and ``EngineUnavailable`` when none answered, or not its own.
@@ -949,9 +969,8 @@ class SearchRunner:
             ctx = load_context(conn, unit, now)
         except NoProfile as exc:
             raise EngineUnavailable(str(exc)) from exc
-        wanted = (release.indexer_id, release.guid)
-        hit = next((h for h in self._kept_hits(unit, now) if _hit_key(h) == wanted), None)
-        if hit is None:
+        wanted = frozenset(posts or [(release.indexer_id, release.guid)])
+        if not any(_hit_key(h) in wanted for h in self._kept_hits(unit, now)):
             if unit.kind == "movie":
                 requests = [movie_query(ctx)]
                 episodes: list[Episode] = []
@@ -959,14 +978,13 @@ class SearchRunner:
                 held = set(release.episodes)
                 episodes = [e for e in ctx.episodes if EpisodeRef(e.season, e.number) in held]
                 requests = episode_queries(ctx, episodes) or season_queries(ctx, ctx.episodes)
-            hit = self._find(conn, ctx, requests, episodes, wanted, now)
-            if hit is None:
+            if not self._find(conn, ctx, requests, episodes, wanted, now):
                 raise ReleaseGone(f"{release.name} is no longer offered")
         # A person's pick may be for what is not wanted; eviction and downloads under way
         # still count.
         slots = [e.id for e in ctx.episodes] if unit.kind == "tv" else [unit.title_id]
         picked = replace(ctx, wanted=frozenset(slots), awaiting_xem=frozenset())
-        candidate = build_candidate(hit.item, picked, indexer_priority=hit.priority)
+        candidate = self._with_twins(conn, picked, wanted, now)
         empty = tuple(i for i in candidate.episode_ids if i not in ctx.standings)
         if unit.kind == "tv" and not replace_existing and empty:
             candidate = replace(candidate, episode_ids=empty)
@@ -975,18 +993,44 @@ class SearchRunner:
         free = free_bytes_for(conn, unit)
         return self._verdict(conn, candidate, picked, aired, free, bad), ctx
 
+    def _with_twins(
+        self,
+        conn: sqlite3.Connection,
+        ctx: TitleContext,
+        wanted: Collection[tuple[int, str]],
+        now: datetime,
+    ) -> Candidate:
+        """The release of the posts *wanted*, of which a search kept one, with its other posts that
+        may still be had as fallbacks."""
+        hits = {_hit_key(h): h for h in self._kept_hits(ctx.unit, now)}
+        name = name_key(next(h.item.title for key, h in hits.items() if key in wanted))
+        posts = [
+            build_candidate(h.item, ctx, indexer_priority=h.priority)
+            for h in hits.values()
+            if name_key(h.item.title) == name
+        ]
+        bad = failures.bad_uploads(conn, ctx.unit.kind, ctx.unit.title_id)
+        posts.sort(key=lambda c: failures.is_blocked(conn, ctx, c, bad))
+        lead = next(c for c in posts if _key(c) in wanted)
+        fit = [c for c in posts if c is not lead and not failures.is_blocked(conn, ctx, c, bad)]
+        same = next(
+            g for g in merge_twins([lead, *fit]) if _key(lead) in map(_key, (g, *g.fallbacks))
+        )
+        rest = (replace(c, fallbacks=()) for c in (same, *same.fallbacks) if _key(c) != _key(lead))
+        return replace(lead, fallbacks=tuple(rest))
+
     def _find(
         self,
         conn: sqlite3.Connection,
         ctx: TitleContext,
         requests: list[SearchRequest],
         episodes: Sequence[Episode],
-        wanted: tuple[int, str],
+        wanted: Collection[tuple[int, str]],
         now: datetime,
-    ) -> SearchHit | None:
-        """The release *wanted*, asked for by *requests* and then by every way it can have been
-        found; None where its indexer has it no more. Raises EngineUnavailable where that one does
-        not answer."""
+    ) -> bool:
+        """Whether an indexer offers any of the posts *wanted*, asked for by *requests* and then by
+        every way it can have been found; what is found is kept. Raises EngineUnavailable where one
+        that had it does not answer."""
         found = self._answered(requests)
         slots = frozenset(e.id for e in episodes) or frozenset({ctx.unit.title_id})
         found, more = self._look_further(
@@ -995,15 +1039,15 @@ class SearchRunner:
         )  # fmt: skip
         self._settle(found.rests)
         self._keep(ctx.unit, found.hits, now)
-        hit = next((h for h in found.hits if _hit_key(h) == wanted), None)
+        there = any(_hit_key(h) in wanted for h in found.hits)
         again = yearless_movie_query(ctx) if ctx.unit.kind == "movie" else None
-        if hit is None and again is not None:
+        if not there and again is not None:
             others = self._answered([again]).hits
             self._keep(ctx.unit, others, now)
-            hit = next((h for h in others if _hit_key(h) == wanted), None)
-        if hit is None and (more or wanted[0] not in found.heard):
+            there = any(_hit_key(h) in wanted for h in others)
+        if not there and (more or not {indexer for indexer, _ in wanted} <= found.heard):
             raise EngineUnavailable("the indexer that has it did not answer")
-        return hit
+        return there
 
     def take_chosen(self, wish: Wish) -> None:
         """Fetch the copy a person chose that waited for room, as there is some now. One that
@@ -1012,7 +1056,9 @@ class SearchRunner:
         conn, now, chosen = self._connect(), self._clock(), wish.chosen
         assert chosen is not None  # only such a one is taken by itself
         try:
-            verdict, ctx = self.verdict_for(chosen.release, replace_existing=True)
+            verdict, ctx = self.verdict_for(
+                chosen.release, replace_existing=True, posts=chosen.posts
+            )
             self._grabber.grab(
                 verdict, ctx, origin="press", replace_existing=True, pressed=True,
                 picked=chosen.picked, ref=wish.ref,
@@ -1222,6 +1268,7 @@ class SearchRunner:
             outcomes=result.outcomes,
             ends=ends,
             limited=kept_out | self._limited(calls, result.outcomes, pressed=pressed),
+            read=_read(result.outcomes),
         )
 
     def _send(self, calls: list[SearchCall], *, pressed: bool, deadline_s: float) -> SearchResult:
@@ -1248,7 +1295,7 @@ class SearchRunner:
         parts: bool = False,
         backlog: bool = False,
         roomy: frozenset[int] = frozenset(),
-        wanted: tuple[int, str] | None = None,
+        wanted: Collection[tuple[int, str]] = (),
     ) -> tuple[_Found, bool]:
         """*found* with what further queries bring for what has no file and no release to take
         yet: of *episodes*, or the film. Better copies of files there are not looked for further.
@@ -1256,7 +1303,7 @@ class SearchRunner:
         A search a person waits for keeps to about its own time. With *parts* it stops as soon
         as there is anything to take, and the second value says whether there was more to ask.
         For any of *roomy*, found before and with room only now, every way is asked at once. Of the
-        one release *wanted* no other is taken for enough."""
+        one release whose posts are *wanted* no other is taken for enough."""
         slots = {e.id for e in episodes} if ctx.unit.kind == "tv" else {ctx.unit.title_id}
         needed = {
             s
@@ -1282,7 +1329,7 @@ class SearchRunner:
         )  # fmt: skip
         fresh = found.hits
         while plan.calls([e for e in episodes if e.id in needed]):
-            if wanted and any(_hit_key(h) == wanted for h in fresh):
+            if wanted and any(_hit_key(h) in wanted for h in fresh):
                 return found, False
             takes = (
                 set()
@@ -1303,7 +1350,7 @@ class SearchRunner:
                 return found, bool(calls)
             time_left = ends - time.monotonic() if asked else self._deadline_s
             if time_left < 1:  # too short for an answer, and the query would still count
-                return found, wanted is not None
+                return found, bool(wanted)
             result = self._send(calls, pressed=asked, deadline_s=time_left)
             plan.heard(calls, result)
             fresh = result.hits
@@ -1315,6 +1362,7 @@ class SearchRunner:
                 limited=found.limited | self._limited(calls, result.outcomes, pressed=asked),
                 rests=(*found.rests, *rests),
                 unheard=found.unheard | {o.indexer_id for o in result.outcomes if o.status != "ok"},
+                read=found.read | _read(result.outcomes),
             )
         return found, False
 
@@ -1515,11 +1563,12 @@ class SearchRunner:
         ctx: TitleContext,
         verdicts: list[Verdict],
         ranked: list[Candidate],
+        ways: Mapping[tuple[int, str], Collection[str]],
         now: datetime,
         kept: timedelta,
     ) -> None:
         """Keep every release the search saw for *kept*, with its place among those it would
-        take."""
+        take, and of one in doubt the *ways* it was found, for when a person chooses it."""
         places = {_key(x): i for i, c in enumerate(ranked) for x in (c, *c.fallbacks)}
         doubted = {_key(x) for c in ranked if unsure(c, ctx) for x in (c, *c.fallbacks)}
         state.purge_expired_candidates(conn, now.isoformat())
@@ -1537,7 +1586,12 @@ class SearchRunner:
                     | {
                         "unsure": _key(v.candidate) in doubted,
                         "doubt": doubt_of(v.candidate, ctx),
-                    },
+                    }
+                    | (
+                        {"ways": sorted(ways.get(_key(v.candidate), ()))}
+                        if _key(v.candidate) in doubted
+                        else {}
+                    ),
                     "rank": places.get(_key(v.candidate)),
                     "rejection": json.dumps(
                         [
@@ -1596,12 +1650,11 @@ def _kept_for_chosen(verdicts: Iterable[Verdict], ctx: TitleContext) -> frozense
     )
 
 
-def _end_choices(
-    conn: sqlite3.Connection, job: sqlite3.Row, found: _Found, asked: frozenset[int]
-) -> str:
-    """End each choice of a release a person made for the job's unit that this search, by what the
-    indexers *asked* answered, showed to be gone or to be taken no more; how the search ended then,
-    or "". One stands while any post of it may still be had."""
+def _end_choices(conn: sqlite3.Connection, job: sqlite3.Row, found: _Found) -> str:
+    """End each choice of a release a person made for the job's unit that this search showed to be
+    gone or to be taken no more; how the search ended then, or "". One stands while any post of it
+    may still be had: only a search that asked for a post in a way that brought it before, and read
+    all of the answer, tells that it is gone."""
     there = {row[0] for row in conn.execute("SELECT id FROM engine_indexers")}
     offered = {_hit_key(h) for h in found.hits}
     said = {
@@ -1619,10 +1672,13 @@ def _end_choices(
             continue
         left = [
             (indexer, guid)
-            for indexer, guid in posts
+            # A choice an earlier version kept does not say how its posts were found.
+            for (indexer, guid), ways in zip(
+                posts, one.get("ways") or [()] * len(posts), strict=True
+            )
             if indexer in there
             and not found_gone(conn, job["kind"], guid)
-            and not (indexer in asked and (indexer, guid) not in offered)
+            and ((indexer, guid) in offered or all((indexer, w) not in found.read for w in ways))
         ]
         # With nothing said against it, it was not taken all the same: the grab was refused.
         if all(post in said and (not said[post] or said[post] - _PASSES) for post in left):

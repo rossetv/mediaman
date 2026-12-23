@@ -64,7 +64,7 @@
       delete state.busy[key];
       delete state.plans[key];
       if (state.open === key && D.holds(item)) state.open = null;
-      if (item.kept && (act === 'use' || act === 'remove')) answered(act, item, host);
+      if (item.kept && (act === 'use' || act === 'remove')) answered(act, item, host, answer);
       took(answer, host, key);
       if (act === 'look' || act === 'another' || act === 'smaller') host.hurry(key, act);
     }, function (err) {
@@ -83,11 +83,11 @@
   }
 
   /* What became of a copy that was asked about, for who cannot see the row change. */
-  function answered(act, item, host) {
+  function answered(act, item, host, answer) {
     var kept = item.kept;
     host.state.answered[item.key] = act === 'remove' && kept.more ? (host.state.answered[item.key] || 0) + 1 : 0;
     var words = act === 'use' ? (kept.evicts ? 'Room is made for ' + item.title + '.'
-        : item.title + (kept.found ? ' waits for room.' : ' is being put in its place.'))
+        : item.title + (answer.waits ? ' waits for room.' : ' is being put in its place.'))
       : act === 'remove' ? (kept.found ? 'Looking for another copy of ' + item.title + '.' : 'The download is removed.') + (kept.more ? ' Another copy is asked about.' : '')
       : '';
     if (words) host.say(words);

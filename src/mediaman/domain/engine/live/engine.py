@@ -564,6 +564,9 @@ class LiveEngine:
         if self._parts.watcher is not None:
             self._parts.watcher.wake()  # its next round imports it
 
+    def room_for_kept(self, ref: str) -> api.RoomLeft:
+        return actions.room_for_kept(self._conn(), ref)
+
     def answer_found(self, ref: str, *, use: bool) -> None:
         _require_on(self._parts.mode)
         wish = wishes.answer(self._conn(), ref, self._clock(), use=use)
@@ -892,7 +895,8 @@ def _in_question(
     """The same with the first release found that waits for a person's word before room is made."""
     found: dict[tuple[str, int, EpisodeRef | None], api.KeptCopy] = {}
     for wish in wishes.in_question(conn, now):
-        kept = api.KeptCopy(wish.ref, wish.name, 1, wish.size, wish.doubt, found=True)
+        pick = wishes.pick_ended(conn, wish.unit.kind, wish.slots)
+        kept = api.KeptCopy(wish.ref, wish.name, 1, wish.size, wish.doubt, found=True, pick=pick)
         slots: list[EpisodeRef | None] = [None]
         if wish.unit.kind == "tv":
             slots = [

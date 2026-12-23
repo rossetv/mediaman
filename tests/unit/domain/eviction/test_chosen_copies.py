@@ -26,11 +26,12 @@ from mediaman.domain.engine.api import (
 )
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide import search_state
+from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.grab.grabber import GONE
 from mediaman.domain.engine.importing.run import not_placed_reason
-from mediaman.domain.engine.indexers.newznab import NewznabError
-from mediaman.domain.engine.library import store
-from mediaman.domain.engine.live import actions, reads
+from mediaman.domain.engine.indexers.newznab import NewznabError, NewznabIndexerError
+from mediaman.domain.engine.library import namesakes, store
+from mediaman.domain.engine.live import actions, reads, unwritten
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.engine.search import wishes
@@ -468,27 +469,55 @@ def test_make_room_is_offered_only_on_a_row_a_title_may_go_for(
 # --- a copy or a release in doubt that an admin says is the title's, and room for it ---------------
 
 
-def test_room_is_made_for_a_copy_kept_in_doubt_once_an_admin_says_to_use_it(world):  # noqa: F811
-    """It was fetched as one that may be another film's, for which nothing goes."""
+@pytest.mark.parametrize(
+    ("free", "old", "goes", "left"),
+    [
+        (KEEP + 3, 0, 5, "short"),
+        (KEEP + 7, 0, 1, "tight"),
+        (KEEP + 8, 0, 0, "enough"),
+        # What it takes the place of gives its room back, but only once the copy is written.
+        (KEEP + 7, 6, 0, "enough"),
+        (KEEP + 1, 6, 6, "short"),
+    ],
+)
+def test_room_is_made_for_a_copy_kept_in_doubt_once_an_admin_says_to_use_it(
+    world,  # noqa: F811
+    monkeypatch,
+    free,
+    old,
+    goes,
+    left,
+):
+    """It was fetched as one that may be another film's, for which nothing goes. What they are told
+    before they say so is what then happens."""
     conn = world.conn
+    monkeypatch.setattr(downloads_space, "GB", UNIT)
+    monkeypatch.setattr(allowance, "MIN_FREE_AFTER_BYTES", 0)
+    monkeypatch.setattr(unwritten, "free_on", world.free)
     for _ in range(12):
         world.title()
     grab = world.download("Amber", 8, copied=True)
+    if old:
+        world.has_file("Amber", old)
     conn.execute("UPDATE engine_grabs SET unsure = 1, state = 'failed' WHERE id = ?", (grab,))
     conn.commit()
     assert state.hold_failed_grab(
         conn, grab, ISO, error=not_placed_reason(8 * UNIT, "it may be another film's"),
         in_doubt=True, kept_file=json.dumps({"file": "a.mkv", "videos": 1, "bytes": 8 * UNIT}),
     )  # fmt: skip
-    world.set_free(KEEP + 3)
+    world.set_free(free)
     assert world.evicts() == 0
+    assert _live(world).room_for_kept("Amber") == left
 
-    actions.use_kept(conn, "on", "Amber", replace=(), now=NOW, client=None, mapper=PathMapper([]))
+    there = reads.kept_copy(conn, state.get_grab(conn, grab)).replaces
+    actions.use_kept(
+        conn, "on", "Amber", replace=there, now=NOW, client=None, mapper=PathMapper([])
+    )
     world.imports("Amber", [8], error=NO_ROOM_LEFT)
 
     [(landing,)] = world.engine.landing_by_disk().values()
     assert (landing.unasked, landing.bytes) == (False, 8 * UNIT)
-    assert world.evicts() == 5
+    assert world.evicts() == goes
     assert world.evicts() == 0
 
 
@@ -556,9 +585,8 @@ def test_an_admins_yes_stands_while_only_the_indexer_that_has_the_release_is_sil
     assert two.indexer.fetched == ["g"] and world.evicts() == 0
 
 
-@pytest.mark.parametrize("then", ["has it no more", "is removed"])
-def test_an_admins_yes_ends_only_once_every_post_of_the_release_is_seen_gone(two, then):
-    conn, runner = two.world.conn, two.hunt.runner
+def _second_indexer(conn, runner, client):
+    """A second indexer beside the runner's own."""
     conn.execute(
         "INSERT INTO engine_indexers (id, name, base_url, api_key, added_at)"
         " VALUES (2, 'two', 'https://two.example.invalid', 'x', ?)",
@@ -566,11 +594,142 @@ def test_an_admins_yes_ends_only_once_every_post_of_the_release_is_seen_gone(two
     )
     conn.commit()
     [first] = runner._indexers
+    second = replace(first, id=2, name="two", client=client)
+    runner.set_indexers([first, second])
+    return second
+
+
+@pytest.mark.parametrize("gone", ["from its indexer", "as it is fetched"])
+def test_a_picked_copy_is_fetched_from_another_indexer_once_its_first_post_is_gone(chosen, gone):
+    world, runner = chosen.world, chosen.hunt.runner  # noqa: F811
+    [post] = chosen.indexer.search("movie")
+    twin = replace(post, guid="twin", indexer_id=2, link="https://two.example.invalid/twin")
+    other = _Offers(14)
+    other.search = lambda *_, **__: [twin]
+    second = _second_indexer(world.conn, runner, other)
+    runner._grabber._indexers[2] = second
+    [release] = chosen.engine().search_releases(FILM)
+    assert release.guid == "g"
+    chosen.engine().grab(release, replace_existing=True, picked=True, waits=True)
+    assert world.evicts() == 10
+
+    if gone == "from its indexer":
+        chosen.indexer.search = lambda *_, **__: []
+        chosen.hunt.restart()
+        runner = chosen.hunt.runner
+        runner.set_indexers([slot for slot in runner._indexers if slot.id == 1] + [second])
+        world.now += timedelta(hours=7)
+    else:
+
+        def is_gone(url):
+            raise NewznabIndexerError(300, "no such item")
+
+        chosen.indexer.fetch_nzb = is_gone
+        other.down = True
+        other.fetch_nzb = lambda url: (_ for _ in ()).throw(NewznabError("no answer"))
+        chosen.look()
+        # The one post is gone and the other did not answer: it goes on waiting.
+        assert [q.unfetched for q in chosen.engine().queue()] == [True]
+        del other.fetch_nzb
+        world.now += timedelta(hours=1)
+        assert world.engine.wishes() != ()
+    chosen.look()
+
+    assert other.fetched == ["twin"]
+    assert [(q.status, q.unfetched) for q in chosen.engine().queue()] == [
+        (QueueStatus.QUEUED, False)
+    ]
+
+
+def test_a_picked_copy_whose_download_failed_is_not_tried_from_another_indexer(chosen):
+    world = chosen.world  # noqa: F811
+    [post] = chosen.indexer.search("movie")
+    twin = replace(post, guid="twin", indexer_id=2)
+    client = SimpleNamespace(search=lambda *_, **__: [twin])
+    _second_indexer(world.conn, chosen.hunt.runner, client)
+    chosen.pick()
+    state.add_blocklist(
+        world.conn, "movie", chosen.film, post.title, ISO, guid="g", indexer_id=1, reason="bad"
+    )
+    chosen.look()
+    assert chosen.engine().queue() == () and world.engine.wishes() == ()
+
+
+def _another_quiet_engines(conn) -> None:
+    store.add_series(conn, tmdb_id=901, title="Quiet Engines", year=2024, now=ISO)
+    namesakes.link(conn)
+    conn.commit()
+
+
+@pytest.mark.parametrize("page", [False, True], ids=["by its name", "on a later page"])
+def test_an_admins_yes_outlasts_the_searches_that_do_not_ask_as_the_release_was_found(
+    world,  # noqa: F811
+    search,  # noqa: F811
+    page,
+):
+    conn = world.conn
+    had = _Hidden("Quiet Engines", "S01E01", page=page)
+    with _Hunt(world, [""], had, _Sent(world)) as hunt:
+        conn.execute("UPDATE engine_series SET tvdb_id = 4242")
+        _another_quiet_engines(conn)
+        had.posted = True
+        world.set_free(10)
+        while hunt.search() != "unsure_no_space":
+            world.now += timedelta(hours=3)
+        (asked,) = wishes.in_question(conn, world.now)
+        wishes.answer(conn, asked.ref, world.now, use=True)
+
+        for _ in range(8):
+            world.now += timedelta(hours=9)
+            assert hunt.search() in ("none_found", "none_taken", "no_space")
+            assert wishes.in_question(conn, world.now) == [], "the same is not asked twice"
+        assert state.titles_chosen_for(conn) == [("tv", hunt.unit.title_id)]
+
+        had.posted, ended = False, []
+        for _ in range(8):
+            world.now += timedelta(hours=9)
+            ended.append(hunt.search())
+        assert ended.count("chosen_gone") == 1 and state.titles_chosen_for(conn) == []
+
+
+@pytest.mark.parametrize("pack", ["S01", "S01E01"])
+def test_the_question_of_a_release_found_names_the_picked_copy_a_yes_ends(
+    world,  # noqa: F811
+    search,  # noqa: F811
+    pack,
+):
+    """The first episode is missing, and another copy picked for the second one's file."""
+    conn = world.conn
+    with _Hunt(world, ["", "again"], _Episodes({"S01E02": 14}), _Sent(world)) as hunt:
+        _another_quiet_engines(conn)
+        world.set_free(11)
+        [release] = _live(world, hunt).search_releases(TitleKey("tv", 900), 1)
+        ref = _live(world, hunt).grab(release, replace_existing=True, picked=True, waits=True)
+        hunt.indexer.offered = {pack: 14}
+        hunt.restart()
+        assert hunt.search() == "unsure_no_space"
+        engine = _live(world, hunt)
+        kept = next(q.kept for q in engine.queue() if q.kept is not None)
+
+        engine.answer_found(kept.ref, use=True)
+        world.set_free(60)
+        assert hunt.search() == "grabbed"
+        wishes.tidy(conn, world.now)
+
+        waits = ref in [q.ref for q in engine.queue()]
+        assert (kept.pick, kept.stops_pick, waits) == (
+            (release.name, True, False) if pack == "S01" else ("", False, True)
+        )
+
+
+@pytest.mark.parametrize("then", ["has it no more", "is removed"])
+def test_an_admins_yes_ends_only_once_every_post_of_the_release_is_seen_gone(two, then):
+    conn, runner = two.world.conn, two.hunt.runner
+    [first] = runner._indexers
     [post] = two.indexer.search("movie")
     offers = [replace(post, guid="other", indexer_id=2)]
     client = SimpleNamespace(search=lambda *_, **__: list(offers))
-    second = replace(first, id=2, name="two", client=client)
-    runner.set_indexers([first, second])
+    second = _second_indexer(conn, runner, client)
     assert two.hunt.search() == "unsure_no_space"
     _yes(two)
     [one] = state.chosen_releases(conn, "movie", two.film)

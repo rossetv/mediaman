@@ -1584,18 +1584,12 @@ def test_a_chosen_release_that_is_gone_is_told_of_once_and_no_other_counts_as_ch
     assert world.evicts() == 0
 
 
-@pytest.mark.parametrize("why", ["its indexer was not asked for all", "of another season"])
-def test_a_choice_stands_where_the_search_does_not_show_that_it_is_gone(
-    world, in_doubt, monkeypatch, why
-):
+def test_a_choice_of_another_season_is_not_ended_by_a_search(world, in_doubt):
     wishes.answer(world.conn, _asks(world).ref, NOW, use=True)
     ((film,),) = world.conn.execute("SELECT id FROM engine_movies WHERE tmdb_id = 77").fetchall()
-    if why == "of another season":
-        (one,) = state.chosen_releases(world.conn, "movie", film)
-        state._set_chosen(world.conn, "movie", film, [{**one, "season": 4}])
-        world.conn.commit()
-    else:
-        monkeypatch.setattr(SearchRunner, "_limited", lambda *a, **k: frozenset({1}))
+    (one,) = state.chosen_releases(world.conn, "movie", film)
+    state._set_chosen(world.conn, "movie", film, [{**one, "season": 4}])
+    world.conn.commit()
     assert in_doubt({}) == "none_found"
     assert len(state.chosen_releases(world.conn, "movie", film)) == 1
 

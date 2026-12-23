@@ -34,10 +34,12 @@ from mediaman.domain.engine.api import (
     EpisodeRef,
     Event,
     EventKind,
+    KeptCopy,
     QueueItem,
     QueueStatus,
     TitleKey,
     TitleStatus,
+    UnknownDownload,
 )
 from mediaman.domain.engine.current import DOWNLOADS_OFF, STARTING
 from mediaman.domain.engine.gate import engine_mode
@@ -193,13 +195,14 @@ class Kept(TypedDict):
     why: str
     #: Which copies that are there using it takes the place of.
     replaces: list[int]
-    #: Using it also stops a copy a person picked.
+    #: Using it also stops a copy a person picked, and which: "" for none.
     stops_pick: bool
+    pick: str
     #: How many more of the title wait after this one.
     more: int
     #: Only found, and not downloaded: it waits for room.
     found: bool
-    #: Titles may go for it after a yes with no further press, as eviction is on.
+    #: A yes may have other titles deleted to make room for it, with no further press.
     evicts: bool
 
 
@@ -638,28 +641,34 @@ def _with_year(engine: Engine, row: Row) -> str:
     return f"{title} ({known.year})"
 
 
+def _lacks_room(engine: Engine, kept: KeptCopy) -> bool:
+    """Whether room has to be made for *kept* once it is used. One only found waits for just that."""
+    try:
+        return kept.found or engine.room_for_kept(kept.ref) != "enough"
+    except UnknownDownload:
+        return True  # gone since the list was read, and a press on it says so
+
+
 def _asking(engine: Engine, row: Row, waits: Sequence[QueueItem], *, evicts: bool) -> Row:
-    """*row* with the first of *waits*, or else of the releases found for it, put to an admin, unless
-    something else of it is stuck: that comes first, but for a picked copy that only waits for room
-    to be fetched, which could take days."""
-    if not waits:
-        waits = [q for q in row.searches if q.kept is not None and q.kept.found]
-    if not waits or (
-        "stuck" in row.item
-        and any(
-            p.stuck and not (p.stuck == "room" and p.download and p.download.unfetched)
-            for p in row.parts
-        )
-    ):
+    """*row* with the first of *waits*, and then of the releases found for it, put to an admin,
+    unless something else of it is stuck: that comes first, but for want of room, which could take
+    days."""
+    # A release found may be for several seasons, each searched for.
+    asked: dict[str, list[QueueItem]] = {}
+    for q in [*waits, *(q for q in row.searches if q.kept is not None and q.kept.found)]:
+        if q.kept is not None:
+            asked.setdefault(q.kept.ref, []).append(q)
+    if not asked or ("stuck" in row.item and any(p.stuck not in (None, "room") for p in row.parts)):
         return row
     # The one just chosen would seem to be what the next question is about.
     if any(q.status is QueueStatus.IMPORTING and not q.finishing for q in row.downloads):
         return row
-    first = waits[0].kept
-    assert first is not None  # _doubted gives no other
+    about = next(iter(asked.values()))
+    first = about[0].kept
+    assert first is not None  # none other is among them
     item = cast(Item, dict(row.item))
     item["group"], item["stuck"], item["title"] = "needs", "doubt", _with_year(engine, row)
-    item.pop("part", None)  # that was of the picked copy
+    item.pop("part", None)  # that was of what waits for room
     if item["state"] not in _MOVES:
         item["state"], item["percent"] = "needs_attention", None
     item["can"] = [*item["can"], *(["use"] if first.videos else []), "remove"]  # type: ignore[list-item]
@@ -671,15 +680,16 @@ def _asking(engine: Engine, row: Row, waits: Sequence[QueueItem], *, evicts: boo
         "why": first.why,
         "replaces": list(first.replaces),
         "stops_pick": first.stops_pick,
-        "more": len(waits) - 1,
+        "pick": first.pick,
+        "more": len(asked) - 1,
         "found": first.found,
-        "evicts": evicts,
+        "evicts": evicts and _lacks_room(engine, first),
     }
     return replace(
         row,
         item=item,
         for_viewers=row.item if first.found else None,
-        asks_in=frozenset(e.season for e in waits[0].episodes),
+        asks_in=frozenset(e.season for q in about for e in q.episodes),
     )
 
 
@@ -1528,6 +1538,9 @@ def one(
     row = _row_of(found, key)
     if row is None:
         return None
+    if username is None and row.for_viewers is not None:
+        # Of a release found an admin alone is asked: for the others it is looked for.
+        row = replace(row, item=cast(Item, {**row.for_viewers, "title": row.item["title"]}))
     names = _names(row, _asked(conn))
     if username and username not in names:
         names = _asked_by_mail(row, names, username, list_keys(conn, username, {key}))
