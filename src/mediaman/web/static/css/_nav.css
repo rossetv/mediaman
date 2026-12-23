@@ -290,7 +290,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  flex: none;
+  /* In a row too narrow for it, its word is cut; the profile button keeps its place. */
+  flex: 0 1 auto;
   min-width: 44px;
   min-height: 44px;
   padding: 0 9px;
@@ -313,8 +314,9 @@
   .dl-chip:hover::before,
   .dl-chip:focus-visible::before { opacity: 1; }
 }
-.dl-chip__mark { position: relative; display: grid; place-items: center; flex: none; width: 26px; height: 26px; font-size: 15px; }
+.dl-chip__mark { position: relative; display: grid; place-items: center; flex: none; width: 26px; height: 26px; }
 .dl-chip__mark > * { grid-area: 1 / 1; }
+.dl-chip__mark > .ico { font-size: 15px; }
 .dl-chip__ring { width: 26px; height: 26px; transform: rotate(-90deg); }
 .dl-chip__ring circle { fill: none; stroke: transparent; stroke-width: 2.2; }
 .dl-chip__ring .dl-chip__fill {
@@ -323,20 +325,32 @@
   stroke-dashoffset: calc(100 - var(--dl-p, 0));
   transition: stroke-dashoffset var(--dur-draw) var(--ease-out);
 }
-.dl-chip:is(.is-on, .is-ready) .dl-chip__mark { font-size: 11px; }
+.dl-chip:is(.is-on, .is-ready) .dl-chip__mark > .ico { font-size: 11px; }
 .dl-chip.is-on .dl-chip__ring circle { stroke: var(--s5); }
 .dl-chip.is-on .dl-chip__ring .dl-chip__fill { stroke: var(--accent-text); }
 .dl-chip.is-wait .dl-chip__ring .dl-chip__fill { stroke: transparent; }
 .dl-chip.is-ready .dl-chip__ring circle { stroke: var(--success); }
 .dl-chip.is-ready .dl-chip__mark { color: var(--success); }
-.dl-chip:is(.is-stopped, .is-off) .dl-chip__mark { font-size: 16px; color: var(--g-warning-text); }
+.dl-chip:is(.is-stopped, .is-off) .dl-chip__mark { color: var(--g-warning-text); }
+.dl-chip:is(.is-stopped, .is-off) .dl-chip__mark > .ico { font-size: 16px; }
 .dl-chip.is-off .dl-chip__mark { color: var(--t3); }
-.dl-chip__say { overflow: hidden; width: 0; transition: width var(--dur-slow) var(--ease-out), margin var(--dur-slow) var(--ease-out); }
-.dl-chip__say > span { display: inline-block; }
-.dl-chip.has-say .dl-chip__say { margin-left: 8px; }
-.dl-chip__n { min-width: 18px; margin-left: 8px; padding: 0 5px; border-radius: var(--r-pill); font-size: calc(11rem / 17); line-height: 1.65; text-align: center; background: var(--s4); }
+.dl-chip__say { display: none; }
+.dl-chip.has-say .dl-chip__say { display: block; min-width: 0; margin-left: 8px; }
+.dl-chip__say > span { display: block; overflow: hidden; text-overflow: ellipsis; }
+.dl-chip__n { flex: none; min-width: 18px; margin-left: 8px; padding: 0 5px; border-radius: var(--r-pill); font-size: calc(11rem / 17); line-height: 1.65; text-align: center; background: var(--s4); }
 .dl-chip__n[hidden] { display: none; }
 @media (max-width: 420px) { .dl-chip:is(.is-on, .is-ready, .is-stopped, .is-off) { padding-right: 10px; } }
+/* On a phone the storage meter gives way while the control has something to say. */
+@media (max-width: 699.98px) {
+  .nav-end:has(> .dl-chip.has-say) > .space-meter { display: none; }
+  .nav-end:has(> .dl-chip.has-say) { min-width: 0; }
+}
+/* Narrower still, the count goes, and on the narrowest the word too: the ring alone says it. */
+@media (max-width: 359.98px) { .dl-chip__n { display: none; } }
+@media (max-width: 339.98px) {
+  .dl-chip.has-say .dl-chip__say { display: none; }
+  .dl-chip:is(.is-on, .is-ready, .is-stopped, .is-off) { padding: 0 9px; }
+}
 
 /* The AI budget's warning: a red dot on the way into Settings (_components.html ai_dot). It sits
    after the words it marks, and on the avatar's shoulder, as the download pill's does. */
@@ -520,8 +534,7 @@
   .nav-back > .ico { transition: none; }
   .dl-chip,
   .dl-chip:active { transform: none; }
-  .dl-chip__ring .dl-chip__fill,
-  .dl-chip__say { transition: none; }
+  .dl-chip__ring .dl-chip__fill { transition: none; }
   .nav-glass .brand { transition: none; }
   /* The item still lights, but nothing grows. */
   .profile-btn:focus-visible .profile-ava { transform: none; }

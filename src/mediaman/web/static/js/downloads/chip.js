@@ -81,13 +81,11 @@
       chip.querySelector('.dl-chip__mark > .ico').replaceWith(window.MM.dom.icon(icon));
     }
     var word = now.word;
+    chip.classList.toggle('has-say', !!word);
     if (word === was) return;
     var turned = !!was && !!word && /(min|h \d\d)$/.test(was) !== /(min|h \d\d)$/.test(word);
     was = word;
-    if (word) words.textContent = word;
-    // Sized to its words, so the bar beside it eases aside; where nothing is laid out yet there is no width to take.
-    say.style.width = !word ? '0' : words.offsetWidth ? words.offsetWidth + 'px' : 'auto';
-    chip.classList.toggle('has-say', !!word);
+    words.textContent = word;
     if (turned && words.animate && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       words.animate({ opacity: [0, 1], transform: ['translateY(4px)', 'none'] }, { duration: 200, easing: 'ease-out' });
     }
