@@ -208,7 +208,10 @@ def settings_page(request: Request) -> Response:
             "engine_settings": engine_settings_shown(),
             "engine_on": engine_mode() == "on",
             "files_to_check": _to_check(conn),
-            "setup_state": _sent_with_pane("setup", partial(state.admin_state, conn, username)),
+            # Neither waits on a disk or on NZBGet: the page reads the rest.
+            "setup_state": _sent_with_pane(
+                "setup", partial(state.admin_state, conn, username, look=False)
+            ),
             "downloading_known": _sent_with_pane("downloading", partial(known_body, request))
             if engine_settings_shown()
             else None,

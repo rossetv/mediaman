@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from mediaman.app import _TEMPLATE_DIR
 from mediaman.domain.engine.library import store
+from mediaman.platform.storage.disk_reads import DiskReads
 from mediaman.web.routes.settings import router as settings_router
 from mediaman.web.routes.watch import pages as watch_pages
 from tests.helpers.templates import with_app_globals
@@ -101,6 +102,21 @@ def test_the_pane_still_opens_when_the_state_of_setup_cannot_be_read(admin, monk
 
     assert response.status_code == 200
     assert _state(response.text) is None
+
+
+def test_the_pane_waits_on_no_disk(admin, monkeypatch, conn, tmp_path):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    store.add_root_folder(conn, "movie", str(tmp_path), _NOW)
+    conn.commit()
+    looked: list[object] = []
+    for name in ("read", "read_all"):
+        real = getattr(DiskReads, name)
+        monkeypatch.setattr(DiskReads, name, lambda *a, real=real: looked.append(a[1]) or real(*a))
+
+    html = admin.get("/settings?pane=1").text
+
+    assert _state(html) is not None and _known(html) is not None
+    assert looked == []
 
 
 @pytest.mark.parametrize("mode", ["shadow", "on"])

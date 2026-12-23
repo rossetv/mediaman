@@ -425,7 +425,7 @@ def _read(request: Request, *, probe: bool = True) -> tuple[dict[str, Any], Foun
     )
     keyed = keyed_ids(conn, "engine_indexers", "api_key")
     run = test_run.current()
-    told = _with_disks_away(conn, found.problems) if mode == "on" else found.problems
+    told = _with_disks_away(conn, found.problems) if mode == "on" and probe else found.problems
     answer = {
         "mode": mode,
         "state": problems.state(found.facts, told),

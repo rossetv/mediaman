@@ -24,6 +24,7 @@ from mediaman.domain.engine.indexers.status import IndexerStatusService
 from mediaman.domain.engine.library import presence, store
 from mediaman.domain.engine.live.config import DbStatusStore
 from mediaman.platform.storage import disk_reads
+from mediaman.platform.storage.disk_reads import DiskReads
 from mediaman.web.routes.settings import engine_downloading
 from mediaman.web.routes.settings import router as settings_router
 from tests.helpers.factories import insert_settings
@@ -938,6 +939,40 @@ def test_what_is_known_is_answered_without_asking_nzbget(api, working, net):
     # Nothing is made of folders that were not looked at, or of categories NZBGet was not asked for.
     assert {lib["state"] for lib in body["libraries"] if lib["folder"]} == {"unknown"}
     assert "checking" not in _read(api)
+
+
+def _known(api):
+    return api.get("/api/engine/downloading", params={"known": "true"}).json()
+
+
+def test_what_is_known_tells_of_what_nzbget_last_answered(api, working, net):
+    net.broken = requests.ConnectionError("refused")
+    asked = _codes(_read(api))
+    net.asked.clear()
+
+    known = _codes(_known(api))
+
+    assert net.asked == []
+    assert "nzbget_never" in asked and "nzbget_never" in known
+
+
+def test_an_answer_to_another_login_is_not_told_as_known(api, working, net, conn, secret_key):
+    net.broken = requests.ConnectionError("refused")
+    _read(api)
+    config_store.update_client(conn, secret_key, working["client"], password="another one")
+
+    assert "nzbget_never" not in _codes(_known(api))
+
+
+def test_what_is_known_waits_on_no_disk(api, working, net, monkeypatch):
+    looked: list[object] = []
+    for name in ("read", "read_all"):
+        real = getattr(DiskReads, name)
+        monkeypatch.setattr(DiskReads, name, lambda *a, real=real: looked.append(a[1]) or real(*a))
+
+    _known(api)
+
+    assert looked == []
 
 
 def test_an_emptied_library_is_told_once_though_its_folder_is_still_there(

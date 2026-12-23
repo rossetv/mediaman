@@ -219,17 +219,22 @@ def asks(conn: sqlite3.Connection) -> list[dict[str, Any]]:
     ]
 
 
-def admin_state(conn: sqlite3.Connection, username: str) -> dict[str, Any]:
+def admin_state(conn: sqlite3.Connection, username: str, *, look: bool = True) -> dict[str, Any]:
     """What an admin is told of the parts of setup; ``source`` is how the library question was
-    answered (``arr``, ``plex``, ``plex_pending``, ``empty`` or None).
+    answered (``arr``, ``plex``, ``plex_pending``, ``empty`` or None). Without *look* no disk is
+    waited for, as ``read_state`` says.
     """
     source = get_string_setting(conn, SOURCE_KEY) or None
-    return {**read_state(conn, username, source), "admin": True, "source": source}
+    state = read_state(conn, username, source, look=look)
+    return {**state, "admin": True, "source": source}
 
 
-def read_state(conn: sqlite3.Connection, username: str, source: str | None) -> dict[str, Any]:
+def read_state(
+    conn: sqlite3.Connection, username: str, source: str | None, *, look: bool = True
+) -> dict[str, Any]:
     """Everything the page shows the admin *username*; *source* is how the library question was
-    answered, or None.
+    answered, or None. Without *look* no disk is waited for, and ``asks``, which needs one, is
+    left empty.
     """
     progress = read_progress(conn)
     hidden = get_setting(conn, "overview_hidden", default=[])
@@ -250,6 +255,6 @@ def read_state(conn: sqlite3.Connection, username: str, source: str | None) -> d
         "email": _email(conn),
         "address": get_string_setting(conn, "base_url") or None,
         "delete": _delete(conn),
-        "asks": asks(conn),
+        "asks": asks(conn) if look else [],
         "hidden": [k for k in HIDEABLE if isinstance(hidden, list) and k in hidden],
     }
