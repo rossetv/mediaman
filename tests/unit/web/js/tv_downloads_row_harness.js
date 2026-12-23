@@ -11,11 +11,11 @@ const card = (n, state) => ({ ref: 'movie-' + n, rating_key: null, title: 'Title
   download: ROWS[n - 1] && { group: 'way', kind: 'film', title: 'Title ' + n, percent: null, minutes: null, season: null, ready: 0, of: 0, play: null, ...ROWS[n - 1] } });
 const cards = () => STATES.map((state, i) => card(i + 1, state));
 
-function opened() {
+function opened(items = cards()) {
   const t = tv({ kept: 'tok', app: { script: "TV.screen.add('title', { draw: function () {} });" } });
   t.answers.poll = () => ready({ play: null });
   t.answers.me = { ok: true, capabilities: { ai: false } };
-  t.answers['app/home'] = { hero: card(2, 'importing'), rows: [{ id: 'downloads', title: 'Downloads', items: cards(), after: null }] };
+  t.answers['app/home'] = { hero: card(2, 'importing'), rows: [{ id: 'downloads', title: 'Downloads', items, after: null }] };
   t.run();
   return t;
 }
@@ -23,6 +23,14 @@ function opened() {
 const said = (nodes, sel) => nodes.map((c) => { const st = c.querySelector(sel); return st ? st.textContent : null; });
 
 const SCENARIOS = {
+  // A search that ended with a library's disk away, and one not yet looked for while nothing is filed.
+  async stopped() {
+    const away = card(5, 'searching');
+    Object.assign(away.download, { looking: false, sought: true, told: 'library_away' });
+    const t = opened([away, { ...card(6, 'wanted'), outage: 'filing' }]);
+    await t.step(50);
+    return { said: said(t.appDoc.querySelectorAll('.tvr-trk')[0].children, '.tvc-st'), errors: t.errors };
+  },
   async home() {
     const t = opened();
     await t.step(50);

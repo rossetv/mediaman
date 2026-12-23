@@ -312,7 +312,7 @@
         if (looking) {
           return said('Looking', item.told === 'another' || copy ? 'Finding another copy' : line(kind, who), { live: true });
         }
-        if (item.told === 'news_server') return said('On hold', line(copy || kind, who));
+        if (item.told === 'news_server' || item.told === 'library_away') return said('On hold', line(copy || kind, who));
         if (item.told === 'no_space' || item.told === 'unsure_no_space') return said(D.space(item), line(copy || kind, who));
         // Of a title that is here nothing is lacking.
         if (copy) return said('No other copy yet', line(kind, item.since ? 'since ' + since(item.since) : '', who));

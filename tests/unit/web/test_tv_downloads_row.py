@@ -93,6 +93,10 @@ def test_homes_hero_says_what_the_focused_title_on_its_way_is_doing() -> None:
     assert [h.removeprefix("2024Film") or None for h in heroes] == _SAID
 
 
+def test_a_title_a_librarys_disk_holds_up_is_on_hold() -> None:
+    assert _js("stopped")["said"][0] == "On hold"
+
+
 def test_a_cards_words_on_its_way_sit_on_one_line_within_the_picture() -> None:
     pill = style(".tvc-st", "tv-rows.css")
     picture = style(".tvc-pic", "tv-rows.css")

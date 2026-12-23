@@ -34,6 +34,7 @@ const scenarios = {
     try { acorn.parse(SOURCE, { ecmaVersion: 5 }); return 'ES5'; } catch (e) { return e.message; }
   },
   admin: () => all('admin'),
+  diskAway: () => D.say({ ...find('admin', 'movie-505'), looking: false, sought: true, told: 'library_away' }).when,
   viewer: () => all('viewer'),
   client: () => all('admin', 'client'),
   unreached: () => all('admin', 'unreached'),
