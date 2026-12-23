@@ -383,3 +383,14 @@ def test_a_raw_anime_copy_goes_after_a_subtitled_one_of_a_lower_quality() -> Non
     raw = _cand("[Someone-Raws] Example Show - 02 [1080p][WEB-DL]", ctx=ctx)
     subbed = _cand("[Someone] Example Show - 02 [720p][WEB-DL]", ctx=ctx)
     assert _order([raw, subbed], ctx) == [subbed.name, raw.name]
+
+
+@pytest.mark.parametrize("prefer_original", [False, True], ids=["language", "language or original"])
+def test_an_untagged_copy_goes_before_a_third_language_where_no_original_is_known(prefer_original):
+    profile = PROFILE.merged(
+        {"preferred_language": "fr", "prefer_original_language": prefer_original}
+    )
+    ctx = _ctx(profile=profile, merged=profile)
+    plain = _cand("Example.Show.S01E02.720p.WEB-DL-GRP", ctx=ctx)
+    german = _cand("Example.Show.S01E02.GERMAN.1080p.WEB-DL-GRP", posted=NOW, ctx=ctx)
+    assert _order([german, plain], ctx) == [plain.name, german.name]
