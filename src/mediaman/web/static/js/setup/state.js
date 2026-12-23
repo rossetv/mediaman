@@ -173,6 +173,8 @@
     if (bad.length) {
       var code = bad[0].code;
       /* Folders come from Plex's libraries: NZBGet has nothing to put right yet. */
+      var off = bad.filter(function (p) { return p.code === 'nzbget_off'; })[0];
+      if (off) return part('Downloads', MM.settings.downloadingWords.problem(off, downloading).title, 'bad', false);
       if (bad.every(function (p) { return p.code === 'no_folders'; })) return part('Downloads', 'Waiting for Plex’s folders', '', false);
       return part('Downloads', code === 'nzbget_no_news' ? 'NZBGet has no news server yet'
         : code === 'nzbget_down' || code === 'nzbget_paused' ? MM.settings.downloadingWords.problem(bad[0], downloading).title

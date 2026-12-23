@@ -23,6 +23,7 @@ function words() {
     plexRefuses: answer(made(), nzbget([]), { libraries: { error: 'plex_refused' } }),
     plexAsked: answer(made(), nzbget([]), { libraries: null }),
     nzbgetAway: answer(made(), nzbget([down('nzbget_down', 'nzbget')])),
+    nzbgetOff: answer(made(), { ...nzbget([down('nzbget_off', 'nzbget')]), nzbget: { id: 1, enabled: false } }),
     nzbgetPaused: answer(made(), nzbget([down('nzbget_paused', 'nzbget')])),
     diskAway: answer(made(), nzbget([{ code: 'folder_missing', level: 'stop', about: 'folder', what: 'away', kinds: ['movie'], text: 'x' }])),
     trial: answer(made({ mode: 'shadow' }), nzbget([])),

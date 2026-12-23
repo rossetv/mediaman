@@ -188,13 +188,12 @@
      not the service's own. One mediaman can do without is `optional`: left unset it reads as not
      set up, quietly, and is never counted as a problem. */
   var AUTO_CHECKS = [
+    { service: 'tmdb',    name: 'TMDB',   fields: ['tmdb_read_token'], optional: true },
+    { service: 'omdb',    name: 'OMDb',   fields: ['omdb_api_key'], optional: true },
     { service: 'docker',  name: 'Docker', fields: ['docker_proxy_url'], optional: true },
     { service: 'ai',      name: 'AI',     fields: function (valueOf) { return [aiProvider(valueOf) + '_api_key']; }, also: ['ai_provider'], test: aiProvider, optional: true },
-    { service: 'omdb',    name: 'OMDb',   fields: ['omdb_api_key'], optional: true },
-    // After those Overview has a tile for.
     { service: 'email',   name: 'Email',  fields: mailCheckFields, also: MAIL_KEYS },
-    // Last, as Overview reads both by itself (setup/overview.js) and then neither is tested.
-    { service: 'tmdb',    name: 'TMDB',   fields: ['tmdb_read_token'], optional: true },
+    // Last, as Overview reads Plex by itself (setup/overview.js), and then it is not tested.
     { service: 'plex',    name: 'Plex',   fields: ['plex_url', 'plex_token'] },
   ];
 

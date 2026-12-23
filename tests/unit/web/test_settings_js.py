@@ -1101,7 +1101,7 @@ def test_a_save_checks_again_only_the_services_it_changed() -> None:
     out = _run("recheck")
     failed = ["err", "Not answering"]
     assert out["written"] == [
-        ["docker?auto=1", "tmdb?auto=1"],
+        ["tmdb?auto=1", "docker?auto=1"],
         ["ok", "Connected"],
         failed,
         failed,
@@ -1113,7 +1113,7 @@ def test_a_save_checks_again_only_the_services_it_changed() -> None:
 
 def test_only_checks_nobody_pressed_are_marked_automatic() -> None:
     out = _run("recheck")
-    assert out["atLoad"] == ["docker?auto=1", "tmdb?auto=1", "plex?auto=1"]
+    assert out["atLoad"] == ["tmdb?auto=1", "docker?auto=1", "plex?auto=1"]
     assert out["pressed"] == ["plex"]
 
 

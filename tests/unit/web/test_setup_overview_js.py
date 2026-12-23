@@ -27,6 +27,7 @@ def test_the_line_over_overview_says_the_first_thing_that_is_wrong_or_that_all_i
     assert said["plexRefuses"] == ["warn", "Plex refused the token, so nothing plays"]
     assert said["plexAsked"] == ["checking", "Checking Plex…"]
     assert said["nzbgetAway"] == ["warn", "Downloads wait: NZBGet isn’t answering"]
+    assert said["nzbgetOff"] == ["warn", "Downloads wait: NZBGet is switched off here"]
     assert said["nzbgetPaused"] == ["warn", "Downloads wait: NZBGet is paused"]
     assert said["trial"] == ["ok", "On trial: mediaman searches but downloads nothing."]
     assert said["lost"][0] == "warn" and "2 files" in said["lost"][1]
