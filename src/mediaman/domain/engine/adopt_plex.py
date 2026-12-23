@@ -91,6 +91,9 @@ class AdoptSummary:
     owed: list[Skipped] = field(default_factory=list)
     #: Specials left out, as nothing shows which of TMDB's each one is.
     specials: int = 0
+    #: The titles in *owed* because a download of them kept starting; another reading soon
+    #: after may take them.
+    late: int = 0
 
 
 class _Lost(str):
@@ -159,6 +162,8 @@ def _listed(listing: Callable[[str], list[Any]], library: str) -> list[Any]:
 _Found = tuple[str, int, list[str]]
 
 ALREADY = "already tracked"
+#: How often downloads are stopped for one write, as one may start between the two.
+TRIES = 3
 #: How long what is missing is waited for, from one reading to another.
 _GIVE_UP_AFTER = timedelta(days=7)
 #: No reading was made before this year: a clock that says so is wrong.
@@ -871,14 +876,19 @@ def _want_no_more(
     conn: sqlite3.Connection, now: str, series_id: int, episode_ids: set[int]
 ) -> set[int]:
     """Want these episodes no more: Plex has them, in a folder that is not their show's.
-    Returns those whose download began too late to be stopped here."""
+    Returns those whose download kept starting, and was not stopped."""
+    late: set[int] = set()
     if not episode_ids:
-        return set()
-    stop_downloads(conn, now, episode_ids=sorted(episode_ids))
-    with write_transaction(conn):
-        still = episode_ids & episodes_lacking_files(conn, series_id)
-        store.set_episodes_monitored(conn, still, False)
-        return (episode_ids & episodes_lacking_files(conn, series_id, idle=False)) - still
+        return late
+    for _ in range(TRIES):
+        stop_downloads(conn, now, episode_ids=sorted(episode_ids))
+        with write_transaction(conn):
+            still = episode_ids & episodes_lacking_files(conn, series_id)
+            store.set_episodes_monitored(conn, still, False)
+            late = (episode_ids & episodes_lacking_files(conn, series_id, idle=False)) - still
+        if not late:
+            break
+    return late
 
 
 def _movie_file(conn: sqlite3.Connection, movie_id: int) -> str | None:
@@ -902,10 +912,11 @@ def _put_off(lib: _Library, title: str, files: int) -> None:
 
 
 def _owe(lib: _Library, title: str) -> None:
-    """Leave the title for another reading, which stops the download first: it began after this
-    one had stopped those under way."""
-    why = "a download of it began while Plex was read; it is stopped when Plex is read again"
+    """Leave the title for another reading: a download of it started again each time those
+    under way were stopped."""
+    why = "a download of it kept starting while Plex was read; Plex is read again for it"
     lib.summary.owed.append(Skipped(title, why))
+    lib.summary.late += 1
 
 
 def _another_copy(lib: _Library) -> str:
@@ -920,24 +931,33 @@ def _fill_movie(
     if not size and not movie_lacks_file(conn, row["id"]):
         _put_off(lib, row["title"], 1)
         return ALREADY
-    stopped = stop_downloads(conn, lib.now, movie_id=row["id"])
-    with _atomic(conn):
-        if being_imported(conn, "movie", row["id"]):
-            return ALREADY
-        if not movie_lacks_file(conn, row["id"]):
-            if not movie_lacks_file(conn, row["id"], idle=False):
+    stopped: Stopped = {}
+    for _ in range(TRIES):
+        stopped |= stop_downloads(conn, lib.now, movie_id=row["id"])
+        with _atomic(conn):
+            if being_imported(conn, "movie", row["id"]):
                 return ALREADY
-            if not size:
-                _put_off(lib, row["title"], 1)
-                return ALREADY
-            _owe(lib, row["title"])
-            return None
-        _place(conn, "engine_movies", row, lib, _folders(parts[:-1]))
-        if lib.settings["monitor_new"] != "all":
-            conn.execute("UPDATE engine_movies SET monitored = 0 WHERE id = ?", (row["id"],))
-        store.add_movie_file(
-            conn, row["id"], parts[-1], _added(item, lib.now), **_file_fields(path, size, "movie")
-        )
+            if not movie_lacks_file(conn, row["id"]):
+                if not movie_lacks_file(conn, row["id"], idle=False):
+                    return ALREADY
+                if not size:
+                    _put_off(lib, row["title"], 1)
+                    return ALREADY
+                continue  # a download has started since they were stopped
+            _place(conn, "engine_movies", row, lib, _folders(parts[:-1]))
+            if lib.settings["monitor_new"] != "all":
+                conn.execute("UPDATE engine_movies SET monitored = 0 WHERE id = ?", (row["id"],))
+            store.add_movie_file(
+                conn,
+                row["id"],
+                parts[-1],
+                _added(item, lib.now),
+                **_file_fields(path, size, "movie"),
+            )
+        break
+    else:
+        _owe(lib, row["title"])
+        return None
     if worse := worse_than_stopped(conn, stopped):
         lib.summary.partial.append(Skipped(row["title"], worse))
     return Adopted(row["title"], "movie", 1)
@@ -1023,36 +1043,43 @@ def _fill_series(
         _owe(lib, row["title"])
         return None
     assert home is not None
-    stopped = stop_downloads(conn, now, episode_ids=[i for ids in fits.values() for i in ids])
-    with _atomic(conn):
-        lacking = episodes_lacking_files(conn, series_id)
-        kept = {path: [i for i in ids if i in lacking] for path, ids in fits.items()}
-        still = {path: ids for path, ids in kept.items() if ids}
-        if being_imported(conn, "tv", series_id):
-            return ALREADY
-        # Those of *fits* left out for a download alone.
-        met = episodes_lacking_files(conn, series_id, idle=False) - lacking
-        missed = [path for path, ids in fits.items() if met.intersection(ids)]
-        if unsized := sum(not held[path][0] for path in missed):
-            _put_off(lib, row["title"], unsized)
-        if owed := bool(late) or len(missed) > unsized:
-            _owe(lib, row["title"])
-        if not still:
-            return None if owed else ALREADY
-        if empty:
-            _place(conn, "engine_series", row, lib, _folders(home))
-        for path, still_lacking in still.items():
-            size, parts, places = held[path]
-            record_file(
-                conn,
-                series_id,
-                still_lacking,
-                _folders(parts[len(home) :]),
-                min((added[s] for s, _, _ in places), default=now),
-                **_file_fields(path, size, "tv"),
-            )
-        if lib.settings["monitor_new"] != "all":
-            store.set_episodes_monitored(conn, [i for ids in still.values() for i in ids], False)
+    stopped: Stopped = {}
+    for tries_left in reversed(range(TRIES)):
+        stopped |= stop_downloads(conn, now, episode_ids=[i for ids in fits.values() for i in ids])
+        with _atomic(conn):
+            lacking = episodes_lacking_files(conn, series_id)
+            kept = {path: [i for i in ids if i in lacking] for path, ids in fits.items()}
+            still = {path: ids for path, ids in kept.items() if ids}
+            if being_imported(conn, "tv", series_id):
+                return ALREADY
+            # Those of *fits* left out for a download alone.
+            met = episodes_lacking_files(conn, series_id, idle=False) - lacking
+            missed = [path for path, ids in fits.items() if met.intersection(ids)]
+            unsized = sum(not held[path][0] for path in missed)
+            if tries_left and len(missed) > unsized:
+                continue
+            if unsized:
+                _put_off(lib, row["title"], unsized)
+            if owed := bool(late) or len(missed) > unsized:
+                _owe(lib, row["title"])
+            if not still:
+                return None if owed else ALREADY
+            if empty:
+                _place(conn, "engine_series", row, lib, _folders(home))
+            for path, still_lacking in still.items():
+                size, parts, places = held[path]
+                record_file(
+                    conn,
+                    series_id,
+                    still_lacking,
+                    _folders(parts[len(home) :]),
+                    min((added[s] for s, _, _ in places), default=now),
+                    **_file_fields(path, size, "tv"),
+                )
+            if lib.settings["monitor_new"] != "all":
+                kept_ids = [i for ids in still.values() for i in ids]
+                store.set_episodes_monitored(conn, kept_ids, False)
+        break
     if worse := worse_than_stopped(conn, stopped):
         lib.summary.partial.append(Skipped(row["title"], worse))
     return Adopted(row["title"], "series", len(still))
