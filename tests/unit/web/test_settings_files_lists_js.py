@@ -10,9 +10,9 @@ from pathlib import Path
 HARNESS = Path(__file__).parent / "js" / "settings_files_lists_harness.js"
 
 
-def _run(scenario: str):
+def _run(*scenario: str):
     result = subprocess.run(
-        ["node", str(HARNESS), scenario], capture_output=True, text=True, check=False, timeout=30
+        ["node", str(HARNESS), *scenario], capture_output=True, text=True, check=False, timeout=30
     )
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout)
@@ -174,6 +174,17 @@ def test_the_titles_with_their_own_quality_show_eight_and_all_on_asking() -> Non
 
     assert got["none"] == {"before": 0, "more": False, "after": 0, "choose": 1, "named": False}
     assert got["many"] == {"before": 8, "more": True, "after": 10, "choose": 1, "named": False}
+
+
+def test_a_set_unknown_to_an_open_page_is_read_before_the_ladder_opens() -> None:
+    got = _run("newerSet", "told")
+    # Its own set has Dolby Vision off, the library's on.
+    assert (got["on"], got["unread"], got["unsaved"], got["sent"]) == ("false", False, False, 0)
+
+
+def test_a_set_that_stays_unknown_opens_no_ladder_and_stores_nothing() -> None:
+    got = _run("newerSet", "untold")
+    assert (got["ladder"], got["unread"], got["unsaved"], got["sent"]) == (0, True, False, 0)
 
 
 def test_a_title_goes_back_to_what_its_library_gets_and_undo_gives_it_its_own_again() -> None:

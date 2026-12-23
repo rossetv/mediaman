@@ -2,8 +2,9 @@
  * settings/files/titles.js — the titles with a quality of their own: their rows on the first view,
  * the search that chooses a title, and a title's ladder.
  *
- * A title's own quality is rules of its own (`profile_id`), given to it as its own page does. Rules
- * that others follow too are never changed from here: the title gets a copy.
+ * A title's own quality is rules of its own (`profile_id`), given to it as its own page does, and
+ * what is laid over its rules (`overrides`). Rules that others follow too are never changed from
+ * here: the title gets a copy, as one with overrides does, which then holds what they said.
  *
  *   F.titles.group(all) → the first view's group, as markup; F.titles.dress(node) draws its posters
  */
@@ -14,12 +15,13 @@
   var LISTED = 8;
   var TYPED_MS = 200; // the pause after typing that asks
   var NO_ANSWER = 'mediaman didn’t answer. Try again.';
+  var UNREAD = 'This title’s quality couldn’t be read. Try again.';
 
   var chosen = {}; // what a search or a press told of a title the read does not list, by its arg
 
   function arg(t) { return t.ref.replace(/^tmdb-/, ''); }
 
-  /* The title an address names: {ref, kind, name, year, library, profile_id}, or null. */
+  /* The title an address names: {ref, kind, name, year, library, profile_id, overrides}, or null. */
   function info(at) {
     return F.data.own.filter(function (t) { return arg(t) === at; })[0] || chosen[at] || null;
   }
@@ -52,8 +54,10 @@
   }
 
   function ownRow(t) {
-    var rules = F.profile(t.profile_id);
-    if (!rules) return '';
+    var library = libraryOf(t);
+    var set = F.profile(t.profile_id || (library && library.profile_id));
+    if (!set) return '';
+    var rules = Object.assign({}, set, t.overrides);
     var list = F.data.qualities[t.kind];
     return titleRow(t, 'data-you-go="settings/files/title-' + F.esc(arg(t)) + '"', F.esc(F.bars.word(rules, list)), F.bars.mini(rules, list));
   }
@@ -130,25 +134,31 @@
     return rules.titles.length === 1 && !F.rules.isDefault(rules) && !F.saved.libraries.some(uses) && !F.draft.libraries.some(uses);
   }
 
-  /* The rules the view changes: the title's own where no other follows them, else new ones that
-     start at what it gets today and are not stored unless changed. */
+  /* The rules the view changes: the title's own where no other follows them and nothing is laid
+     over them, else new ones that start at what it gets today and are not stored unless changed. */
   function rulesFor(t) {
     var own = t.profile_id && F.profile(t.profile_id);
-    if (own && alone(own)) return own.id;
+    if (own && !t.overrides && alone(own)) return own.id;
     var draft = F.draft.profiles.filter(function (p) { return p._title && p._title.ref === t.ref; })[0];
     if (draft) return draft.id;
     var library = libraryOf(t);
     var today = saved('profiles', 'id', t.profile_id || (library && library.profile_id));
     var fields = today ? F.rules.fieldsOf(today) : F.rules.starting(t.kind);
-    return F.addProfile(Object.assign(fields, { kind: t.kind, name: F.freeName(t.name), _title: { ref: t.ref, name: t.name } }));
+    return F.addProfile(Object.assign(fields, t.overrides, { kind: t.kind, name: F.freeName(t.name),
+      _title: { ref: t.ref, name: t.name, overridden: !!t.overrides } }));
   }
 
   function without(pid) {
     F.draft.profiles = F.draft.profiles.filter(function (p) { return p.id !== pid; });
   }
 
-  function give(ref, id) {
-    return MM.api.post(F.manage(ref), { profile_id: id }).then(F.reload);
+  /* What the title's address takes; overrides only where they are to change. */
+  function choice(id, overrides) {
+    return overrides ? { profile_id: id, overrides: overrides } : { profile_id: id };
+  }
+
+  function give(ref, id, overrides) {
+    return MM.api.post(F.manage(ref), choice(id, overrides)).then(F.reload);
   }
 
   function failed(err) { window.UIFeedback.error(MM.api.messageOf(err, NO_ANSWER)); }
@@ -157,19 +167,20 @@
   function takeBack(v, button) {
     var t = info(v.arg);
     var was = t.profile_id;
+    var over = t.overrides;
     var library = F.libraryName(t.library);
     button.disabled = true;
     var rules = F.profile(v.pid);
     if (rules._title) without(v.pid);
     else Object.assign(rules, F.rules.fieldsOf(saved('profiles', 'id', v.pid)));
     F.changed();
-    chosen[v.arg] = Object.assign({}, t, { profile_id: null });
-    MM.api.post(F.manage(t.ref), { profile_id: null }).then(function () {
+    chosen[v.arg] = Object.assign({}, t, { profile_id: null, overrides: null });
+    MM.api.post(F.manage(t.ref), choice(null, over && {})).then(function () {
       F.up();
       F.reload();
       window.UIFeedback.toast(t.name + ' gets the same as ' + library + ' now', {
         variant: 'success',
-        action: { label: 'Undo', onClick: function () { give(t.ref, was).catch(failed); } }
+        action: { label: 'Undo', onClick: function () { give(t.ref, was, over).catch(failed); } }
       });
     }, function (err) {
       button.disabled = false;
@@ -180,30 +191,50 @@
   function back(v) {
     var t = info(v.arg);
     var library = libraryOf(t);
-    v.body.querySelector('[data-back]').innerHTML = t.profile_id && library && library.profile_id
+    v.body.querySelector('[data-back]').innerHTML = (t.profile_id || t.overrides) && library && library.profile_id
       ? '<button type="button" class="btn yo-wide-btn" data-same-as>Same as ' + F.esc(F.libraryName(t.library)) + '</button>' : '';
+  }
+
+  /* Given a set since this page was read, on another device say. */
+  function unknown(t) { return !!t.profile_id && !F.profile(t.profile_id); }
+
+  function ladder(v) {
+    v.pid = rulesFor(info(v.arg));
+    v.body.innerHTML = F.head(v) + '<div data-rules></div><div data-back></div>';
+    v.card = F.rulesCard({ pid: function () { return v.pid; } });
+    v.body.querySelector('[data-rules]').replaceWith(v.card.el);
+    v.body.querySelector('[data-back]').addEventListener('click', function (e) {
+      var button = e.target.closest('[data-same-as]');
+      if (button) takeBack(v, button);
+    });
+    back(v);
+  }
+
+  /* No ladder: it would start from rules the title does not have, and Save would store them. */
+  function unread(v) {
+    v.card = null;
+    v.body.innerHTML = F.head(v) + '<p class="stxf-foot" role="status">' + UNREAD + '</p>';
   }
 
   F.register('title', {
     title: function (v) { var t = F.data && info(v.arg); return t ? t.name : 'Title'; },
     exists: function (v) { return !!info(v.arg); },
     draw: function (v) {
-      v.pid = rulesFor(info(v.arg));
-      v.body.innerHTML = F.head(v) + '<div data-rules></div><div data-back></div>';
-      v.card = F.rulesCard({ pid: function () { return v.pid; } });
-      v.body.querySelector('[data-rules]').replaceWith(v.card.el);
-      v.body.querySelector('[data-back]').addEventListener('click', function (e) {
-        var button = e.target.closest('[data-same-as]');
-        if (button) takeBack(v, button);
+      v.card = null;
+      if (!unknown(info(v.arg))) { ladder(v); return; }
+      v.body.innerHTML = F.head(v);
+      F.reload().then(function () {
+        if (!v.card && info(v.arg) && unknown(info(v.arg))) unread(v);
       });
-      back(v);
     },
     redraw: function (v, why, ids) {
+      var t = info(v.arg);
+      if (unknown(t)) { unread(v); return; }
+      if (!v.card) { ladder(v); return; }
       if (ids && ids[v.pid] !== undefined) v.pid = ids[v.pid];
       // Discarded, or given other rules elsewhere since.
-      var t = info(v.arg);
       var rules = F.profile(v.pid);
-      if (!rules || (!rules._title && String(t.profile_id) !== String(v.pid))) v.pid = rulesFor(t);
+      if (!rules || (!rules._title && (t.overrides || String(t.profile_id) !== String(v.pid)))) v.pid = rulesFor(t);
       v.card.sync();
       back(v);
     },

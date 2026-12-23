@@ -121,9 +121,9 @@ def _stored(conn):
     }
 
 
-def _open_every_view(api, change=""):
+def _open_every_view(api, change="", scenario="stored", fail_once=None):
     process = subprocess.Popen(
-        ["node", str(HARNESS), "stored", change],
+        ["node", str(HARNESS), scenario, change],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -139,9 +139,14 @@ def _open_every_view(api, change=""):
         ask = json.loads(line[1:])
         if ask["method"] != "GET":
             written.append((ask["method"], ask["url"]))
-        got = api.request(ask["method"], ask["url"], json=ask.get("body"))
+        if ask["method"] == "POST" and fail_once == ask["url"]:
+            fail_once = None
+            reply = {"status": 503, "body": {"error": "engine_unavailable"}}
+        else:
+            got = api.request(ask["method"], ask["url"], json=ask.get("body"))
+            reply = {"status": got.status_code, "body": got.json()}
         try:
-            process.stdin.write(json.dumps({"status": got.status_code, "body": got.json()}) + "\n")
+            process.stdin.write(json.dumps(reply) + "\n")
             process.stdin.flush()
         except BrokenPipeError:
             break  # the script has ended: what it said of why is told below
@@ -202,3 +207,72 @@ def test_a_title_sharing_rules_gets_a_copy_and_the_other_keeps_them(api, conn, l
     assert (out["left"], out["errors"]) == (False, [])
     assert [method for method, _ in written] == ["POST", "POST"]
     assert after == before
+
+
+def _swapped(conn) -> tuple[int, str]:
+    """Movie 4 as a swap away from a Dolby Vision copy leaves it: its library's rules, with
+    that alone laid over them."""
+    (movie,) = conn.execute("SELECT id FROM engine_movies WHERE tmdb_id = 4").fetchone()
+    laid = '{"dolby_vision_allowed": false}'
+    store.set_title_profile(conn, "movie", movie, None, laid)
+    conn.commit()
+    return movie, laid
+
+
+def test_a_title_that_differs_by_its_overrides_shows_what_it_gets_and_stores_nothing(
+    api, conn, library
+) -> None:
+    _swapped(conn)
+    before = _stored(conn)
+
+    out, written = _open_every_view(api, scenario="swapped")
+
+    assert out == {"rows": 4, "on": "false", "errors": []}
+    assert written == []
+    assert _stored(conn) == before
+
+
+def test_turning_back_on_what_a_title_s_overrides_turned_off_is_saved(api, conn, library) -> None:
+    movie, _ = _swapped(conn)
+    before = _stored(conn)
+
+    _open_every_view(api, "on", scenario="swapped")
+
+    after = _stored(conn)
+    title = after["engine_movies"][movie]
+    assert title["profile_overrides"] is None
+    assert after["engine_quality_profiles"][title["profile_id"]]["dolby_vision_allowed"] == 1
+    for rules, row in before["engine_quality_profiles"].items():
+        assert after["engine_quality_profiles"][rules] == row
+
+
+def test_same_as_the_library_clears_a_title_s_overrides(api, conn, library) -> None:
+    movie, _ = _swapped(conn)
+
+    _open_every_view(api, "same", scenario="swapped")
+
+    title = _stored(conn)["engine_movies"][movie]
+    assert (title["profile_id"], title["profile_overrides"]) == (None, None)
+
+
+def test_undo_of_same_as_puts_the_overrides_back(api, conn, library) -> None:
+    _swapped(conn)
+    before = _stored(conn)
+
+    _, written = _open_every_view(api, "undo", scenario="swapped")
+
+    assert len(written) == 2
+    assert _stored(conn) == before
+
+
+def test_a_save_tried_again_gives_the_title_the_set_already_made(api, conn, library) -> None:
+    before = _stored(conn)
+
+    out, _ = _open_every_view(
+        api, scenario="retried", fail_once="/api/watch/manage/tmdb-movie-2/profile"
+    )
+
+    after = _stored(conn)
+    (new,) = set(after["engine_quality_profiles"]) - set(before["engine_quality_profiles"])
+    assert (out["unsaved"], out["left"]) == (True, False)
+    assert new in {m["profile_id"] for m in after["engine_movies"].values()}

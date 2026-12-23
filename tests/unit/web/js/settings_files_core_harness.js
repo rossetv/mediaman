@@ -207,8 +207,8 @@ const scenarios = {
     let tries = 0;
     const made = (names) => answer({ profiles: [rules(7)].concat(names.map((name, i) => rules(20 + i, { kind: 'movie', name }))) });
     const p = await page({
-      [READ]: () => made(['Comet', 'Comet 2'].slice(0, saves)),
-      [SAVE]: () => { saves += 1; return made(['Comet', 'Comet 2'].slice(0, saves)); },
+      [READ]: () => made(['Comet'].slice(0, saves)),
+      [SAVE]: () => { saves += 1; return made(['Comet']); },
       [MANAGE]: () => (tries++ ? { ok: true } : { ok: false, error: 'engine_unavailable', status: 503, message: 'Still starting.' }),
     });
     const id = p.F.addProfile({ kind: 'movie', name: 'Comet', max_quality: 'WEBDL-1080p', _title: { ref: 'tmdb-movie-1', name: 'Comet' } });
@@ -216,7 +216,7 @@ const scenarios = {
     const first = await p.F.save();
     const bar = p.said();
     const second = await p.F.save();
-    return { first, bar, second, names: p.saves().filter((b) => b.profiles).map((b) => b.profiles[0].name),
+    return { first, bar, second, sets: p.saves().filter((b) => b.profiles).map((b) => b.profiles[0].key),
       given: p.saves().filter((b) => !b.profiles).map((b) => b.profile_id), dirty: p.F.isDirty() };
   },
 

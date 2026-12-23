@@ -186,6 +186,16 @@ function folderView(p) {
   return () => block;
 }
 
+/* Until nothing is asked of the real server any more, and what the last answer set off has run. */
+function quiet() {
+  return async () => {
+    for (let calm = 0; calm < 3; calm = waiting.length ? 0 : calm + 1) {
+      await settle();
+      await new Promise((done) => setTimeout(done, 2));
+    }
+  };
+}
+
 /* ── The scenarios ── */
 
 const scenarios = {
@@ -526,13 +536,7 @@ const scenarios = {
   async stored() {
     const change = process.argv[3];
     const p = await page('settings/files', {}, {}, true, server);
-    // Until nothing is asked any more, and what the last answer set off has run.
-    const idle = async () => {
-      for (let quiet = 0; quiet < 3; quiet = waiting.length ? 0 : quiet + 1) {
-        await settle();
-        await new Promise((done) => setTimeout(done, 2));
-      }
-    };
+    const idle = quiet();
     const go = async (view) => { await p.go(view); await idle(); };
     const press = async (el) => { await p.press(el); await idle(); };
     await idle();
@@ -563,6 +567,62 @@ const scenarios = {
     return out;
   },
 
+  /* A title that differs by its overrides alone, over a real server: looked at, then as asked. */
+  async swapped() {
+    const what = process.argv[3];
+    const p = await page('settings/files', {}, {}, true, server);
+    const idle = quiet();
+    await idle();
+    const rows = p.text('.stxf-title').length;
+    await p.go('settings/files/title-movie-4');
+    await idle();
+    const dv = () => p.top().querySelector('[data-tog="dolby_vision_allowed"]');
+    const out = { rows, on: dv().getAttribute('aria-checked') };
+    if (what === 'on') {
+      await p.press(dv());
+      await p.press(p.doc.getElementById('setg-files-bar').querySelector('[data-save]'));
+    } else if (what) {
+      await p.press(p.top().querySelector('[data-same-as]'));
+      await idle();
+      if (what === 'undo') await p.undo();
+    }
+    await idle();
+    out.errors = p.errors;
+    return out;
+  },
+
+  /* A save whose set is stored and then not given to the title, pressed again. */
+  async retried() {
+    const p = await page('settings/files', {}, {}, true, server);
+    const idle = quiet();
+    await idle();
+    await p.go('settings/files/title-movie-2');
+    await idle();
+    const save = async () => { await p.press(p.doc.getElementById('setg-files-bar').querySelector('[data-save]')); await idle(); };
+    await p.press(p.top().querySelector('[data-tog="dolby_vision_allowed"]'));
+    await save();
+    const unsaved = p.F.isDirty();
+    await save();
+    return { unsaved, left: p.F.isDirty() };
+  },
+
+  /* A title given a set since the page was read: "read" says whether reading again tells of it. */
+  async newerSet() {
+    const told = process.argv[3] === 'told';
+    const rules = (id) => ({ id, name: 'R' + id, kind: 'movie', min_quality: 'SDTV', cutoff_quality: 'SDTV', max_quality: 'SDTV',
+      upgrades_allowed: true, upgrade_revisions: true, dolby_vision_allowed: true, preferred_language: null, prefer_original_language: false,
+      refuse_without_preferred: false, refused_terms: [], min_mb_per_min: null, max_mb_per_min: null, libraries: [], titles: [] });
+    let reads = 0;
+    const p = await page('settings/files', {}, { 'GET /api/engine/quality-files': () => ({ roots: [], stock: [], mappings: [], client: null,
+      own: [{ ref: 'tmdb-movie-1', kind: 'movie', name: 'Comet', library: '1', profile_id: 9 }],
+      libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 7 }], qualities: { movie: [{ name: 'SDTV', tier: 1, mb_min: [6, 14] }], tv: [] },
+      profiles: told && (reads += 1) > 1 ? [rules(7), Object.assign(rules(9), { dolby_vision_allowed: false })] : [rules(7)] }) }, true);
+    await p.go('settings/files/title-movie-1');
+    const dv = p.top().querySelector('[data-tog="dolby_vision_allowed"]');
+    return { ladder: p.count('[data-tog="dolby_vision_allowed"]'), on: dv && dv.getAttribute('aria-checked'), unread: p.top().textContent.includes('couldn’t be read'),
+      unsaved: p.F.isDirty(), sent: p.calls.filter((c) => c[0] === 'POST').length };
+  },
+
   // Back to what the library gets, and Undo of it.
   async titleTakenBack() {
     const rules = (id) => ({ id, name: 'R' + id, kind: 'movie', min_quality: 'SDTV', cutoff_quality: 'SDTV', max_quality: 'SDTV',
@@ -583,8 +643,8 @@ const scenarios = {
 };
 
 const scenario = scenarios[process.argv[2]];
-// After the requests of "stored", its outcome is a line of its own kind.
-scenario().then((got) => { process.stdout.write((process.argv[2] === 'stored' ? '=' : '') + JSON.stringify(got)); lines.close(); }).catch((e) => {
+// After the requests of a scenario over the real server, its outcome is a line of its own kind.
+scenario().then((got) => { process.stdout.write((['stored', 'swapped', 'retried'].includes(process.argv[2]) ? '=' : '') + JSON.stringify(got)); lines.close(); }).catch((e) => {
   process.stderr.write(String(e && e.stack || e));
   process.exit(1);
 });

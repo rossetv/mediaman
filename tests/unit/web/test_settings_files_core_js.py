@@ -157,10 +157,10 @@ def test_a_save_that_hangs_says_saving_at_once_and_later_that_it_takes_longer() 
     assert got["later"][0] == "Saving…" and "longer" in got["later"][1]
 
 
-def test_new_rules_a_title_did_not_get_are_said_and_the_next_try_takes_another_name() -> None:
+def test_new_rules_a_title_did_not_get_are_said_and_the_next_try_gives_it_those() -> None:
     got = _run("titleNotGiven")
 
     assert (got["first"], got["second"]) == (False, True)
     assert got["bar"][:2] == ["Not saved", "Still starting."]
-    assert got["names"] == ["Comet", "Comet 2"]
-    assert got["given"] == [20, 21] and got["dirty"] is False
+    assert got["sets"] == ["new-1", "20"]
+    assert got["given"] == [20, 20] and got["dirty"] is False

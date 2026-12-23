@@ -7,6 +7,7 @@ most. A save is one transaction: a refusal stores nothing.
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import sqlite3
@@ -364,24 +365,43 @@ def read(conn: sqlite3.Connection) -> dict[str, Any]:
     }
 
 
+def _laid_over(raw: str | None) -> dict[str, Any]:
+    """What a title's overrides say: the two fields anything writes there."""
+    try:
+        changes = json.loads(raw or "{}")
+    except ValueError:
+        return {}
+    if not isinstance(changes, dict):
+        return {}
+    return {k: changes[k] for k in ("refused_terms", "dolby_vision_allowed") if k in changes}
+
+
 def titles(conn: sqlite3.Connection, term: str | None = None) -> list[dict[str, Any]]:
-    """The titles with rules that are not their library's; with *term*, instead, up to twenty of
-    all the titles whose name holds it, those that start with it first. ``profile_id`` is None for
-    a title that follows its library."""
+    """The titles whose rules, or what is laid over them, are not their library's; with *term*,
+    instead, up to twenty of all the titles whose name holds it, those that start with it first.
+    ``profile_id`` is None for a title that follows its library, ``overrides`` for one with
+    nothing laid over."""
     libraries = {
         s["plex_library_id"]: s["profile_id"] for s in config_store.list_library_settings(conn)
     }
+    rules = {p["id"]: p for p in config_store.list_profiles(conn)}
     wanted_name = (term or "").casefold()
     out = []
     for row in conn.execute(
-        "SELECT 'tv' AS kind, tmdb_id, title, year, plex_library_id, profile_id FROM engine_series"
-        " UNION ALL SELECT 'movie', tmdb_id, title, year, plex_library_id, profile_id"
-        " FROM engine_movies"
+        "SELECT 'tv' AS kind, tmdb_id, title, year, plex_library_id, profile_id, profile_overrides"
+        " FROM engine_series UNION ALL SELECT 'movie', tmdb_id, title, year, plex_library_id,"
+        " profile_id, profile_overrides FROM engine_movies"
     ):
+        followed = libraries.get(row["plex_library_id"])
         own = row["profile_id"]
-        if own == libraries.get(row["plex_library_id"]):
+        if own == followed:
             own = None
-        if (own is None) if term is None else (wanted_name not in row["title"].casefold()):
+        overrides = _laid_over(row["profile_overrides"])
+        library = rules.get(followed)
+        differs = own is not None or (
+            library is not None and any(library[k] != v for k, v in overrides.items())
+        )
+        if not differs if term is None else wanted_name not in row["title"].casefold():
             continue
         out.append(
             {
@@ -391,6 +411,7 @@ def titles(conn: sqlite3.Connection, term: str | None = None) -> list[dict[str, 
                 "year": row["year"],
                 "library": row["plex_library_id"],
                 "profile_id": own,
+                "overrides": overrides or None,
             }
         )
     out.sort(key=lambda t: (not t["name"].casefold().startswith(wanted_name), t["name"].casefold()))

@@ -51,6 +51,7 @@
 
   var fresh = {}; // new rules as they were added, by id
   var added = 0;
+  var kept = {}; // sets a save stored and could not give to their title: id by the new rules' own
   var ready = false; // init found the section and its bar
   var loading = null;
   var saving = false;
@@ -315,7 +316,9 @@
   /* Gives each title its new rules, and reads again so that the page says who has which. */
   function assign(made, ids) {
     return Promise.all(made.map(function (p) {
-      return MM.api.post(manage(p._title.ref), { profile_id: ids[p.id] });
+      var choice = { profile_id: ids[p.id] };
+      if (p._title.overridden) choice.overrides = {}; // the new rules hold what they said
+      return MM.api.post(manage(p._title.ref), choice);
     })).then(function () { return MM.api.get(API); });
   }
 
@@ -325,24 +328,30 @@
       var no = F.checks[i]();
       if (no) { fail(no.message, bar.label(), no.at); return Promise.resolve(false); }
     }
-    // A set stored by a try that got no further has taken the name since.
+    // Rules made since, from elsewhere, have taken the name.
     F.draft.profiles.forEach(function (p) {
-      var taken = p._title && !untouched(p) && F.saved.profiles.some(function (q) { return q.name === p.name; });
+      var taken = p._title && !kept[p.id] && !untouched(p) && F.saved.profiles.some(function (q) { return q.name === p.name; });
       if (taken) p.name = free(p._title.name);
     });
     var sent = clone(F.draft);
     var body = changes(F.saved, sent);
     if (!body.profiles.length && !body.libraries.length) { changed(); return Promise.resolve(true); }
+    // A set a try has made is changed where it is, never made again.
+    body.profiles = body.profiles.map(function (change) {
+      var was = profileIn(F.saved.profiles, kept[change.key]);
+      return was ? Object.assign({ key: String(was.id) }, fieldsOf(profileIn(sent.profiles, change.key), was)) : change;
+    });
     var setup = isSetup(body);
     var half = false; // the rules are stored, and no title has them yet
     saving = true;
     bar.saving(setup ? 'Ready to set up' : 'Unsaved changes');
     var slow = setTimeout(function () { bar.say('Saving…', 'This is taking longer than usual.'); }, SLOW_MS);
     return MM.reauth.run(function () { return MM.api.post(API, body); }, { title: 'Confirm it’s you' }).then(function (answer) {
-      var ids = idsOf(sent, answer);
+      var ids = Object.assign(idsOf(sent, answer), kept);
       var made = sent.profiles.filter(function (p) { return p._title && ids[p.id] !== undefined; });
       if (!made.length) return stored(answer, ids);
       half = true;
+      made.forEach(function (p) { kept[p.id] = ids[p.id]; });
       return assign(made, ids).then(function (now) {
         now.said = answer.said;
         return stored(now, ids);

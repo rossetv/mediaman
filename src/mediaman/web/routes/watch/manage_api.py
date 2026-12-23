@@ -11,9 +11,10 @@ from __future__ import annotations
 import posixpath
 import sqlite3
 from dataclasses import replace
+from typing import Annotated
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from starlette.responses import Response
 
 from mediaman.domain.auth.middleware import get_current_admin
@@ -139,17 +140,30 @@ def manage_files(
     )
 
 
+class _Laid(BaseModel):
+    """What a title's overrides say, all of it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    refused_terms: list[Annotated[str, Field(max_length=100)]] = Field(
+        default_factory=list, max_length=100
+    )
+    dolby_vision_allowed: bool | None = None
+
+
 class _Profile(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     #: None: the library's profile.
     profile_id: int | None
+    #: None: what its overrides say stays.
+    overrides: _Laid | None = None
 
 
 @router.post("/api/watch/manage/{ref}/profile")
 def manage_profile(ref: str, body: _Profile, admin: str = Depends(get_current_admin)) -> Response:
     """Fetch the title, from now on, by this profile, or by its library's; what else its
-    overrides say stays."""
+    overrides say stays unless it is given."""
     from mediaman.domain.engine import config_store
 
     opened = _write(admin, ref)
@@ -160,10 +174,15 @@ def manage_profile(ref: str, body: _Profile, admin: str = Depends(get_current_ad
         profile = config_store.get_profile(conn, body.profile_id)
         if profile is None or profile["kind"] != title.key.kind:
             return respond_err("unknown_profile", message="Those quality rules are not there.")
-    try:
-        engine.set_overrides(
-            title.key, replace(title.overrides, quality_profile_id=body.profile_id)
+    overrides = replace(title.overrides, quality_profile_id=body.profile_id)
+    if body.overrides is not None:
+        overrides = replace(
+            overrides,
+            refused_terms=tuple(body.overrides.refused_terms),
+            dolby_vision_allowed=body.overrides.dolby_vision_allowed,
         )
+    try:
+        engine.set_overrides(title.key, overrides)
     except UnknownTitle:
         return not_found()
     except EngineUnavailable as exc:
