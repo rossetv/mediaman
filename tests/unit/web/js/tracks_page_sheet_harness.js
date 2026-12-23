@@ -11,6 +11,7 @@ function load() {
   const doc = makeDocument();
   const timers = [];
   const window = {
+    performance,
     matchMedia: () => ({ matches: false }),
     getComputedStyle: () => ({ borderTopLeftRadius: '0px', getPropertyValue: () => '' }),
   };

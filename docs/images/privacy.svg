@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="830" height="517" viewBox="0 0 830 517" role="img" aria-labelledby="t d">
+<title id="t">What stays home, and what leaves</title>
+<desc id="d">Your films and shows, passwords, your Plex token and the secret key stay at home, and Plex is never told what you watch in mediaman. With an AI key, what you ask, watch and rate goes to OpenAI or Anthropic. With email set up, your provider gets each email and who it is for. With Chromecast on, Google gets the film’s title and your internet address. TMDB, TVmaze and XEM are asked about titles, and your indexers are asked for the title you want.</desc>
+<style>
+svg{--bg:#ffffff;--card:#f7f8fa;--line:#d9dee4;--ink:#1d1d1f;--soft:#5b6470;--arrow:#8b95a1;--blue:#0071e3;--tint:#e9f3ff;--bluet:#0058b0;--green:#1f9d4d;--gtint:#e8f7ed;--greent:#17753a;--amber:#d98200;--atint:#fff5e2;--ambert:#8f5600;--red:#d93a30;--rtint:#fdecea;--redt:#b42a21;--rail:#e3e7ec;--white:#ffffff}
+@media (prefers-color-scheme:dark){svg{--bg:#0d1117;--card:#161b22;--line:#30363d;--ink:#f0f3f6;--soft:#a3adb8;--arrow:#768390;--blue:#409cff;--tint:#12253d;--bluet:#79b8ff;--green:#3fcf6e;--gtint:#10291a;--greent:#5fdd8a;--amber:#ffb340;--atint:#2e2310;--ambert:#ffc766;--red:#ff6961;--rtint:#331614;--redt:#ff9a94;--rail:#2b323a;--white:#0d1117}}
+.h{font:700 20px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.sub{font:400 14px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.n{font:600 15px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.s{font:400 13.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.l{font:500 12.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.b{font:600 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.m{font:500 12.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;fill:var(--ink)}
+.mb{font:600 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;fill:var(--ink)}
+.big{font:700 30px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.num{font:600 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.x{font:500 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.s,.x,.l{fill:var(--soft)}.q{fill:var(--soft)}.ink{fill:var(--ink)}.bt{fill:var(--bluet)}.gt{fill:var(--greent)}.at{fill:var(--ambert)}.rt{fill:var(--redt)}.on{fill:#fff}
+.bg{fill:var(--bg);stroke:var(--line)}.card{fill:var(--card);stroke:var(--line)}.plain{fill:var(--bg);stroke:var(--line)}.some{fill:var(--bg);stroke:var(--arrow);stroke-dasharray:5 4}.core{fill:var(--tint);stroke:var(--blue);stroke-width:1.5}.good{fill:var(--gtint);stroke:var(--green)}.warn{fill:var(--atint);stroke:var(--amber)}.bad{fill:var(--rtint);stroke:var(--red)}.house{fill:none;stroke:var(--line);stroke-width:1.5}
+.tag{fill:var(--bg);stroke:var(--line)}.tagt{fill:var(--soft)}.tagb{fill:var(--tint);stroke:var(--blue)}.tagbt{fill:var(--bluet)}.tagg{fill:var(--gtint);stroke:var(--green)}.taggt{fill:var(--greent)}.taga{fill:var(--atint);stroke:var(--amber)}.tagat{fill:var(--ambert)}.tagr{fill:var(--rtint);stroke:var(--red)}.tagrt{fill:var(--redt)}.btn{fill:#0071e3}.btnt{fill:#fff}
+.line{fill:none;stroke:var(--arrow);stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}.dash{stroke-dasharray:5 5}
+.ic,.bdgi,.bdgbi,.bdggi,.bdgai,.icb,.icg,.ics,.icr{fill:none;stroke:var(--soft);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}.bdg{fill:var(--bg);stroke:var(--line)}.bdgb{fill:var(--tint);stroke:var(--blue)}.bdgbi,.icb{stroke:var(--blue)}.bdgg{fill:var(--gtint);stroke:var(--green)}.bdggi,.icg{stroke:var(--green)}.bdga{fill:var(--atint);stroke:var(--amber)}.bdgai{stroke:var(--amber)}.icr{stroke:var(--red)}.ics{stroke:#fff}
+.rail{fill:var(--rail)}.fblue{fill:var(--blue)}.fgreen{fill:var(--green)}.famber{fill:var(--amber)}.screen{fill:#10131a;stroke:var(--line)}
+.dot{fill:var(--blue);opacity:0}.ring{fill:none;stroke:var(--blue);stroke-width:2;opacity:0}
+
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+<rect class="bg" x=".5" y=".5" width="829" height="516" rx="16"/>
+<text class="h " x="32" y="44" textLength="323.9" lengthAdjust="spacingAndGlyphs">What stays home, and what leaves</text>
+<text class="sub q" x="32" y="68" textLength="306.2" lengthAdjust="spacingAndGlyphs">The dashed ones are off until you turn them on.</text>
+<rect class="core" x="32" y="96" width="300" height="389" rx="16"/>
+<path class="icb" transform="translate(52 114) scale(1)" d="M6 11h12v9H6zM8.500 11V8a3.500 3.500 0 0 1 7 0v3"/>
+<text class="n " x="86" y="132" textLength="139.6" lengthAdjust="spacingAndGlyphs">Stays in your house</text>
+<path class="icg" transform="translate(52 160) scale(0.8333333333333334)" d="M5 12.500l4.500 4.500L19 7.500"/>
+<text class="s ink" x="84" y="175" textLength="132.0" lengthAdjust="spacingAndGlyphs">Your films and shows</text>
+<path class="icg" transform="translate(52 216) scale(0.8333333333333334)" d="M5 12.500l4.500 4.500L19 7.500"/>
+<text class="s ink" x="84" y="231" textLength="67.0" lengthAdjust="spacingAndGlyphs">Passwords</text>
+<path class="icg" transform="translate(52 272) scale(0.8333333333333334)" d="M5 12.500l4.500 4.500L19 7.500"/>
+<text class="s ink" x="84" y="287" textLength="96.5" lengthAdjust="spacingAndGlyphs">Your Plex token</text>
+<path class="icg" transform="translate(52 328) scale(0.8333333333333334)" d="M5 12.500l4.500 4.500L19 7.500"/>
+<text class="s ink" x="84" y="343" textLength="92.0" lengthAdjust="spacingAndGlyphs">The secret key</text>
+<path class="line" d="M52 396 H312"/>
+<text class="b " x="52" y="430" textLength="107.4" lengthAdjust="spacingAndGlyphs">Plex is never told</text>
+<text class="s " x="52" y="452" textLength="184.7" lengthAdjust="spacingAndGlyphs">what you watch in mediaman.</text>
+<rect class="some" x="412" y="96" width="386" height="65" rx="12"/>
+<path class="ic" transform="translate(432 117) scale(1)" d="M12 4c.8 4.800 3.200 7.200 8 8-4.800.8-7.200 3.200-8 8-.8-4.800-3.200-7.200-8-8 4.800-.8 7.200-3.200 8-8z"/>
+<text class="n " x="472" y="124" textLength="146.0" lengthAdjust="spacingAndGlyphs">OpenAI or Anthropic</text>
+<text class="s " x="472" y="145" textLength="182.1" lengthAdjust="spacingAndGlyphs">what you ask, watch and rate</text>
+<rect class="tag" x="682.0" y="85" width="100.0" height="22" rx="11"/>
+<text class="x tagt" x="732" y="100.5" text-anchor="middle" textLength="80.0" lengthAdjust="spacingAndGlyphs">with an AI key</text>
+<path class="line dash " d="M332,128 L412,128"/>
+<path class="line " d="M406.6,123.5 L412,128 L406.6,132.5"/>
+<rect class="some" x="412" y="177" width="386" height="65" rx="12"/>
+<path class="ic" transform="translate(432 198) scale(1)" d="M3.500 6h17v12h-17zM3.500 7l8.500 6 8.500-6"/>
+<text class="n " x="472" y="205" textLength="138.4" lengthAdjust="spacingAndGlyphs">Your email provider</text>
+<text class="s " x="472" y="226" textLength="174.2" lengthAdjust="spacingAndGlyphs">each email, and who it is for</text>
+<rect class="tag" x="703.5" y="166" width="78.5" height="22" rx="11"/>
+<text class="x tagt" x="742.7" y="181.5" text-anchor="middle" textLength="58.5" lengthAdjust="spacingAndGlyphs">with email</text>
+<path class="line dash " d="M332,209 L412,209"/>
+<path class="line " d="M406.6,204.5 L412,209 L406.6,213.5"/>
+<rect class="some" x="412" y="258" width="386" height="65" rx="12"/>
+<path class="ic" transform="translate(432 279) scale(1)" d="M3.500 5.500h17v11.500h-17zM8.500 20.500h7"/>
+<text class="n " x="472" y="286" textLength="50.8" lengthAdjust="spacingAndGlyphs">Google</text>
+<text class="s " x="472" y="307" textLength="225.3" lengthAdjust="spacingAndGlyphs">the film’s title, your internet address</text>
+<rect class="tag" x="664.2" y="247" width="117.8" height="22" rx="11"/>
+<text class="x tagt" x="723.1" y="262.5" text-anchor="middle" textLength="97.8" lengthAdjust="spacingAndGlyphs">with Chromecast</text>
+<path class="line dash " d="M332,290 L412,290"/>
+<path class="line " d="M406.6,285.5 L412,290 L406.6,294.5"/>
+<rect class="card" x="412" y="339" width="386" height="65" rx="12"/>
+<path class="ic" transform="translate(432 360) scale(1)" d="M4 5h16v14H4zM8 5v14M16 5v14M4 9.700h4M4 14.300h4M16 9.700h4M16 14.300h4"/>
+<text class="n " x="472" y="367" textLength="151.0" lengthAdjust="spacingAndGlyphs">TMDB, TVmaze, XEM</text>
+<text class="s " x="472" y="388" textLength="129.8" lengthAdjust="spacingAndGlyphs">which title to look up</text>
+<path class="line  " d="M332,371 L412,371"/>
+<path class="line " d="M406.6,366.5 L412,371 L406.6,375.5"/>
+<rect class="card" x="412" y="420" width="386" height="65" rx="12"/>
+<path class="ic" transform="translate(432 441) scale(1)" d="M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM15.5 15.5 20 20"/>
+<text class="n " x="472" y="448" textLength="97.2" lengthAdjust="spacingAndGlyphs">Your indexers</text>
+<text class="s " x="472" y="469" textLength="107.6" lengthAdjust="spacingAndGlyphs">the title you want</text>
+<path class="line  " d="M332,452 L412,452"/>
+<path class="line " d="M406.6,447.5 L412,452 L406.6,456.5"/>
+</svg>

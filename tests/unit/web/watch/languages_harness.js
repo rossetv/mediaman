@@ -5,7 +5,7 @@
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
-const { makeDocument, settle } = require('../js/fake_dom.js');
+const { makeDocument, click, settle } = require('../js/fake_dom.js');
 
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
 
@@ -15,7 +15,7 @@ function page(gets) {
   const doc = makeDocument();
   const host = doc.body.appendChild(doc.createElement('div'));
   const ctx = {
-    document: doc, Promise, Array, Object, String, Math, encodeURIComponent,
+    document: doc, performance, Promise, Array, Object, String, Math, encodeURIComponent,
     setTimeout: () => 0, clearTimeout: () => {}, requestAnimationFrame: () => 0,
   };
   ctx.window = ctx;
@@ -41,7 +41,9 @@ function page(gets) {
   return { doc, host, langs, views };
 }
 
-const press = (b) => b.listeners.click.forEach((fn) => fn({ stopPropagation() {} }));
+// A key's press, which acts at once, and a finger's.
+const press = (b) => click(b.ownerDocument, b, { detail: 0 });
+const tap = (b) => click(b.ownerDocument, b, { detail: 1 });
 
 /* What the language list shows: the skeleton, the failure with its buttons, or the languages. */
 function listShows(p) {
@@ -77,7 +79,7 @@ function titlePage({ info = HOUSE, found = {}, asked = {}, season = null } = {})
   const told = [];
   doc.dispatchEvent = (e) => told.push(e.type);
   const ctx = {
-    document: doc, Promise, Array, Object, String, Math, Date: { now: () => clock }, encodeURIComponent,
+    document: doc, Promise, Array, Object, String, Math, Date: { now: () => clock }, performance: { now: () => clock }, encodeURIComponent,
     setTimeout: () => 0, clearTimeout: () => {}, requestAnimationFrame: () => 0,
     CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail; } },
   };
@@ -105,7 +107,7 @@ function titlePage({ info = HOUSE, found = {}, asked = {}, season = null } = {})
   vm.runInContext(fs.readFileSync(path.join(JS, 'watch/languages.js'), 'utf8'), ctx);
   const stack = [];
   let changed = 0;
-  const show = () => { host.textContent = ''; host.appendChild(stack[stack.length - 1].el); };
+  const show = () => { host.textContent = ''; host.appendChild(stack[stack.length - 1].el); ctx.MM.dom.placed(host); };
   const langs = ctx.MM.languages.create({
     key: '42',
     state: () => ({ series: !!season, wholeSeason: season, audio_tracks: [{ language: 'en' }, { language: 'fr' }], subtitle_tracks: [{ language: 'en', id: '1' }] }),
@@ -159,7 +161,7 @@ const scenarios = {
       listed: p.host.querySelectorAll('.lp-opt').length,
     };
     const yes = () => p.host.querySelector('.lp-wide');
-    press(yes());
+    tap(yes());
     const tooSoon = p.sent.length;
     if (pick) {
       press(p.host.querySelector('.lp-show'));
@@ -205,6 +207,7 @@ const scenarios = {
     await settle();
     const added = { said: p.said('pl'), row: p.rows().find((r) => r[0] === 'pl'), changes: p.changes(), sent: p.sent.slice() };
     press(p.host.querySelectorAll('.lp-link').find((b) => !b.hidden));
+    p.wait();
     press(p.host.querySelectorAll('.lp-opt')[1]);
     await settle();
     return { added, sent: p.sent, searches: p.searched.filter((u) => u.includes('/subtitles?')).length };

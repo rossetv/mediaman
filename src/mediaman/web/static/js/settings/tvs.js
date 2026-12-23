@@ -256,6 +256,7 @@
       box.appendChild(save);
       box.appendChild(status);
       line.replaceChildren(ico, box);
+      MM.dom.placed(line);
       input.focus();
       input.select();
     }
@@ -309,6 +310,7 @@
         if (e.key === 'Escape') { e.preventDefault(); cancel(); }
       });
       li.appendChild(sure);
+      MM.dom.placed(sure);
       no.focus();
     }
 

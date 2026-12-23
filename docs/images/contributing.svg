@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="830" height="284" viewBox="0 0 830 284" role="img" aria-labelledby="t d">
+<title id="t">From your branch to everyone</title>
+<desc id="d">Branch from main, run make check, which runs the same checks as CI, and open a pull request. If CI is red, fix it and push again. Merging to main publishes a new latest image.</desc>
+<style>
+svg{--bg:#ffffff;--card:#f7f8fa;--line:#d9dee4;--ink:#1d1d1f;--soft:#5b6470;--arrow:#8b95a1;--blue:#0071e3;--tint:#e9f3ff;--bluet:#0058b0;--green:#1f9d4d;--gtint:#e8f7ed;--greent:#17753a;--amber:#d98200;--atint:#fff5e2;--ambert:#8f5600;--red:#d93a30;--rtint:#fdecea;--redt:#b42a21;--rail:#e3e7ec;--white:#ffffff}
+@media (prefers-color-scheme:dark){svg{--bg:#0d1117;--card:#161b22;--line:#30363d;--ink:#f0f3f6;--soft:#a3adb8;--arrow:#768390;--blue:#409cff;--tint:#12253d;--bluet:#79b8ff;--green:#3fcf6e;--gtint:#10291a;--greent:#5fdd8a;--amber:#ffb340;--atint:#2e2310;--ambert:#ffc766;--red:#ff6961;--rtint:#331614;--redt:#ff9a94;--rail:#2b323a;--white:#0d1117}}
+.h{font:700 20px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.sub{font:400 14px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.n{font:600 15px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.s{font:400 13.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.l{font:500 12.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.b{font:600 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.m{font:500 12.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;fill:var(--ink)}
+.mb{font:600 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;fill:var(--ink)}
+.big{font:700 30px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.num{font:600 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.x{font:500 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.s,.x,.l{fill:var(--soft)}.q{fill:var(--soft)}.ink{fill:var(--ink)}.bt{fill:var(--bluet)}.gt{fill:var(--greent)}.at{fill:var(--ambert)}.rt{fill:var(--redt)}.on{fill:#fff}
+.bg{fill:var(--bg);stroke:var(--line)}.card{fill:var(--card);stroke:var(--line)}.plain{fill:var(--bg);stroke:var(--line)}.some{fill:var(--bg);stroke:var(--arrow);stroke-dasharray:5 4}.core{fill:var(--tint);stroke:var(--blue);stroke-width:1.5}.good{fill:var(--gtint);stroke:var(--green)}.warn{fill:var(--atint);stroke:var(--amber)}.bad{fill:var(--rtint);stroke:var(--red)}.house{fill:none;stroke:var(--line);stroke-width:1.5}
+.tag{fill:var(--bg);stroke:var(--line)}.tagt{fill:var(--soft)}.tagb{fill:var(--tint);stroke:var(--blue)}.tagbt{fill:var(--bluet)}.tagg{fill:var(--gtint);stroke:var(--green)}.taggt{fill:var(--greent)}.taga{fill:var(--atint);stroke:var(--amber)}.tagat{fill:var(--ambert)}.tagr{fill:var(--rtint);stroke:var(--red)}.tagrt{fill:var(--redt)}.btn{fill:#0071e3}.btnt{fill:#fff}
+.line{fill:none;stroke:var(--arrow);stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}.dash{stroke-dasharray:5 5}
+.ic,.bdgi,.bdgbi,.bdggi,.bdgai,.icb,.icg,.ics,.icr{fill:none;stroke:var(--soft);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}.bdg{fill:var(--bg);stroke:var(--line)}.bdgb{fill:var(--tint);stroke:var(--blue)}.bdgbi,.icb{stroke:var(--blue)}.bdgg{fill:var(--gtint);stroke:var(--green)}.bdggi,.icg{stroke:var(--green)}.bdga{fill:var(--atint);stroke:var(--amber)}.bdgai{stroke:var(--amber)}.icr{stroke:var(--red)}.ics{stroke:#fff}
+.rail{fill:var(--rail)}.fblue{fill:var(--blue)}.fgreen{fill:var(--green)}.famber{fill:var(--amber)}.screen{fill:#10131a;stroke:var(--line)}
+.dot{fill:var(--blue);opacity:0}.ring{fill:none;stroke:var(--blue);stroke-width:2;opacity:0}
+@keyframes g0{0%,0.00%{opacity:0}2.92%,18.75%{opacity:1}21.67%,100%{opacity:0}}.g0{animation:g0 12s ease-in-out infinite}
+@keyframes d1{0%,19.92%{opacity:0;transform:translate(201px,152px)}20.00%{opacity:1;transform:translate(201px,152px)}25.83%{opacity:1;transform:translate(231px,152px)}27.08%,100%{opacity:0;transform:translate(231px,152px)}}.d1{animation:d1 12s linear infinite}
+@keyframes g2{0%,25.00%{opacity:0}27.92%,43.75%{opacity:1}46.67%,100%{opacity:0}}.g2{animation:g2 12s ease-in-out infinite}
+@keyframes d3{0%,44.92%{opacity:0;transform:translate(400px,152px)}45.00%{opacity:1;transform:translate(400px,152px)}50.83%{opacity:1;transform:translate(430px,152px)}52.08%,100%{opacity:0;transform:translate(430px,152px)}}.d3{animation:d3 12s linear infinite}
+@keyframes g4{0%,50.00%{opacity:0}52.92%,68.75%{opacity:1}71.67%,100%{opacity:0}}.g4{animation:g4 12s ease-in-out infinite}
+@keyframes d5{0%,69.92%{opacity:0;transform:translate(599px,152px)}70.00%{opacity:1;transform:translate(599px,152px)}75.83%{opacity:1;transform:translate(629px,152px)}77.08%,100%{opacity:0;transform:translate(629px,152px)}}.d5{animation:d5 12s linear infinite}
+@keyframes g6{0%,75.00%{opacity:0}77.92%,93.75%{opacity:1}96.67%,100%{opacity:0}}.g6{animation:g6 12s ease-in-out infinite}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+<rect class="bg" x=".5" y=".5" width="829" height="283" rx="16"/>
+<text class="h " x="32" y="44" textLength="280.5" lengthAdjust="spacingAndGlyphs">From your branch to everyone</text>
+<text class="sub q" x="32" y="68" textLength="408.8" lengthAdjust="spacingAndGlyphs">Every merge to main is a release: there are no version numbers.</text>
+<rect class="card" x="32" y="96" width="169" height="112" rx="12"/>
+<rect class="ring g0" x="32" y="96" width="169" height="112" rx="12"/>
+<path class="ic" transform="translate(48 112) scale(1)" d="M7 7.500v9M7 7.500a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM7 20.500a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM17 9.500a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM17 9.500c0 4-6 3.500-9.200 7.200"/>
+<text class="n " x="50" y="162" textLength="50.8" lengthAdjust="spacingAndGlyphs">Branch</text>
+<text class="s " x="50" y="185" textLength="87.9" lengthAdjust="spacingAndGlyphs">fix/… or feat/…</text>
+<path class="line  " d="M201,152 L231,152"/>
+<path class="line " d="M225.6,147.5 L231,152 L225.6,156.5"/>
+<circle class="dot d1" r="5"/>
+<rect class="card" x="231" y="96" width="169" height="112" rx="12"/>
+<rect class="ring g2" x="231" y="96" width="169" height="112" rx="12"/>
+<path class="ic" transform="translate(247 112) scale(1)" d="M5 12.500l4.500 4.500L19 7.500"/>
+<text class="mb " x="249" y="162" textLength="78.3" lengthAdjust="spacingAndGlyphs">make check</text>
+<text class="s " x="249" y="185" textLength="92.1" lengthAdjust="spacingAndGlyphs">the same as CI</text>
+<path class="line  " d="M400,152 L430,152"/>
+<path class="line " d="M424.6,147.5 L430,152 L424.6,156.5"/>
+<circle class="dot d3" r="5"/>
+<rect class="card" x="430" y="96" width="169" height="112" rx="12"/>
+<rect class="ring g4" x="430" y="96" width="169" height="112" rx="12"/>
+<path class="ic" transform="translate(446 112) scale(1)" d="M7 7.500v9M7 7.500a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM7 20.500a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM17 20.500a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM17 16.500V9a2.500 2.500 0 0 0-2.500-2.500H12M14.500 4 12 6.500 14.500 9"/>
+<text class="n " x="448" y="162" textLength="85.4" lengthAdjust="spacingAndGlyphs">Pull request</text>
+<text class="s " x="448" y="185" textLength="73.6" lengthAdjust="spacingAndGlyphs">CI runs it all</text>
+<path class="line  " d="M599,152 L629,152"/>
+<path class="line " d="M623.6,147.5 L629,152 L623.6,156.5"/>
+<circle class="dot d5" r="5"/>
+<rect class="good" x="629" y="96" width="169" height="112" rx="12"/>
+<rect class="ring g6" x="629" y="96" width="169" height="112" rx="12"/>
+<path class="icg" transform="translate(645 112) scale(1)" d="M12 3.500l8 4.300v8.400l-8 4.300-8-4.300V7.800zM4 7.800l8 4.200 8-4.200M12 12v8.500"/>
+<text class="n " x="647" y="162" textLength="102.3" lengthAdjust="spacingAndGlyphs">Merge to main</text>
+<text class="s " x="647" y="185" textLength="116.6" lengthAdjust="spacingAndGlyphs">a new latest image</text>
+<path class="line dash " d="M514,208 L514,227 Q514,236 505,236 L324,236 Q315,236 315,227 L315,208"/>
+<path class="line " d="M310.5,213.4 L315,208 L319.5,213.4"/>
+<text class="l " x="414" y="257" text-anchor="middle" textLength="149.9" lengthAdjust="spacingAndGlyphs">red? fix it and push again</text>
+</svg>

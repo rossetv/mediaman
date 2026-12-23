@@ -834,17 +834,17 @@ def _forget(app: FastAPI) -> None:
     """Drop what the app holds of the state before, so the next page reads it as it now is."""
     from mediaman.domain.downloads import coming_up, strip, titles
     from mediaman.domain.library.activity.sampler import SAMPLER
-    from mediaman.web.routes import newsletter
+    from mediaman.platform.rate_limit import reset_all_limiters
     from mediaman.web.routes.download.status import _reset_status_cache_for_tests
     from mediaman.web.routes.search.download import _reset_download_dedup_for_tests
 
     _reset_status_cache_for_tests()
     _reset_download_dedup_for_tests()
+    # What one test used up, sign-ins refused or a mail link's presses, is not the next one's.
+    reset_all_limiters()
     strip.shared.clear()
     titles.forget_built()
     coming_up.forget()
-    # Every test presses from one address, and each state is a new start.
-    newsletter._UNSUB_LIMITER.reset()
     # Its last reading of Plex's sessions is kept for a while; the state's is read afresh.
     SAMPLER._last = None
     app.state.downloads_built = None

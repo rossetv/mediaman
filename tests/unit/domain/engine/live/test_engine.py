@@ -21,13 +21,14 @@ from mediaman.domain.engine.api import (
     QueueStatus,
     TitleKey,
 )
-from mediaman.domain.engine.clients.base import DownloadJob, JobStatus
+from mediaman.domain.engine.clients.base import ClientCategory, DownloadJob, JobStatus
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.importing.run import not_placed_reason
 from mediaman.domain.engine.importing.watcher import MISSING
 from mediaman.domain.engine.library import presence, store
+from mediaman.domain.engine.live import unwritten
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.engine.migrate import rekey
@@ -180,6 +181,20 @@ def test_the_client_is_known_once_it_answers_and_has_dealt_with_what_was_stopped
     engine = LiveEngine(parts, clock=lambda: NOW)
     monkeypatch.setattr(engine, "_folders", lambda: object() if answers else None)
     assert engine.client_known() is known
+
+
+def test_the_room_for_an_anime_is_looked_for_with_tv_where_no_anime_library_is_set_up(
+    conn, tmp_path, monkeypatch
+):
+    incoming = tmp_path / ".mediaman-incoming" / "mm-tv"
+    incoming.mkdir(parents=True)
+    engine = _on_engine(conn)
+    folders = unwritten.ClientFolders([ClientCategory("mm-tv", str(incoming))], "", {})
+    monkeypatch.setattr(engine, "_folders", lambda: folders)
+
+    ways = engine.way_in(str(tmp_path), "anime")
+
+    assert ways and ways == engine.way_in(str(tmp_path), "tv")
 
 
 def _at(hours_ago: float) -> str:
