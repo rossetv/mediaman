@@ -24,6 +24,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import Engine, EngineUnavailable, QueueItem, QueueStatus, TitleKey
 from mediaman.domain.engine.gate import engine_mode
+from mediaman.domain.eviction import aside
 from mediaman.domain.eviction.config import EvictionConfig, read_eviction_config
 from mediaman.domain.eviction.copies import (
     as_title,
@@ -35,11 +36,13 @@ from mediaman.domain.eviction.copies import (
 from mediaman.domain.eviction.disks import (
     LibraryDisk,
     answering_roots,
+    disk_of_path,
     library_disks,
     linked_titles,
 )
 from mediaman.domain.eviction.kept import a_keep_could_reach, kept_under_another_key
 from mediaman.domain.eviction.playing import PlayingNow
+from mediaman.domain.eviction.removed import removals
 from mediaman.domain.library.scanner.repository._protection import (
     fetch_kept_show_keys,
     fetch_protected_media_ids,
@@ -50,7 +53,7 @@ from mediaman.domain.library.scanner.repository.scheduled_actions import (
 )
 from mediaman.domain.library.scanner.repository.settings import read_delete_allowed_roots_setting
 from mediaman.domain.media_actions.swap import UNDER_WAY
-from mediaman.platform.storage.deletion import paths_deletable
+from mediaman.platform.storage.deletion import ASIDE, paths_deletable
 from mediaman.shared.arr_move import library_still_in_arr
 from mediaman.shared.evicted import not_evicted
 from mediaman.shared.format import normalise_media_type
@@ -556,6 +559,7 @@ def _figures(
     line: list[Candidate],
     cfg: EvictionConfig,
     now: datetime,
+    leaving: int = 0,
 ) -> DiskFigures:
     if not disk.trusted:
         held_by: str | None = "untrusted"
@@ -578,7 +582,8 @@ def _figures(
         freed = 0 if held_by else sum(c.size_bytes for c in titles if c.evictable)
         by_kind[kind] = KindFigures(size, freed)
     reclaimable = sum(k.reclaimable_bytes for k in by_kind.values())
-    used = max(disk.total_bytes - disk.free_bytes, 0)
+    # Deleted already, so neither some title's nor to stay.
+    used = max(disk.total_bytes - disk.free_bytes - leaving, 0)
     other = max(used - sum(k.size_bytes for k in by_kind.values()), 0)
     by_kind["other"] = KindFigures(other, 0)
     keep_free = cfg.keep_free_gb * GB
@@ -600,6 +605,20 @@ def _figures(
     )
 
 
+def _leaving(
+    conn: sqlite3.Connection, disks: Sequence[LibraryDisk], now: datetime
+) -> dict[str, int]:
+    """By disk, the bytes of the deleted files a slow disk has yet to give back."""
+    # No folder is looked in unless a removal from one was noted lately, as each is before it goes.
+    if not any(f"/{ASIDE}/" in one.path and one.is_recent(now) for one in removals(conn)):
+        return {}
+    files: dict[str, dict[str, int]] = {}
+    for folder in aside.folders(conn):
+        if on := disk_of_path(folder, list(disks)):
+            files.setdefault(on.disk_key, {}).update(aside.waiting(folder) or {})
+    return {key: sum(sizes.values()) for key, sizes in files.items()}
+
+
 def reclaimable_by_disk(
     conn: sqlite3.Connection,
     disks: Sequence[LibraryDisk],
@@ -613,6 +632,7 @@ def reclaimable_by_disk(
     cfg = cfg or read_eviction_config(conn)
     now = now or now_utc()
     could_reach = a_keep_could_reach(conn)
+    leaving = _leaving(conn, disks, now)
     return [
         _figures(
             conn,
@@ -628,6 +648,7 @@ def reclaimable_by_disk(
             ),
             cfg,
             now,
+            leaving.get(disk.disk_key, 0),
         )
         for disk in disks
     ]

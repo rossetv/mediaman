@@ -26,6 +26,7 @@ from mediaman.domain.eviction.line import (
     scan_zone,
 )
 from mediaman.domain.eviction.playing import PlayingNow
+from mediaman.domain.eviction.removed import note_removal
 from mediaman.platform.storage import deletion, mounts
 from tests.helpers.factories import (
     insert_admin_user,
@@ -716,6 +717,19 @@ def test_a_disk_that_cannot_be_read_has_its_available_worked_from_the_mark_it_re
     figures = _figures(conn, disk, [], ON, NOW)
     assert figures.keep_free_bytes == 20 * GB
     assert figures.available_bytes == figures.free_bytes - figures.keep_free_bytes
+
+
+def test_files_a_slow_disk_has_yet_to_give_back_are_not_other(conn, root):
+    disk = _disk()
+    other = available(conn, disks=[disk], playing=NOBODY, cfg=ON, now=NOW).other_bytes
+    waiting = root / deletion.ASIDE / ("0" * 32)
+    waiting.parent.mkdir()
+    waiting.write_bytes(b"x" * 1000)
+    note_removal(conn, str(waiting), 1000, at=NOW)
+
+    storage = available(conn, disks=[disk], playing=NOBODY, cfg=ON, now=NOW)
+
+    assert storage.other_bytes == other - 1000
 
 
 def _track(conn, media_id, *paths):
