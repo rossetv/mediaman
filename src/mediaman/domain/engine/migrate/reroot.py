@@ -366,14 +366,15 @@ def find_folders(
             if not titles:
                 continue
             said = _match(theirs, pairs, app)
-            others = [
-                row["path"]
-                for row in ours
-                if _APP_OF_KIND[row["kind"]] == app and row["path"] != named
-            ]
+            of_kind = [row["path"] for row in ours if _APP_OF_KIND[row["kind"]] == app]
+            others = [path for path in of_kind if path != named]
             if said is not None and said[0] == theirs:
                 others = []
-            home = _home(_some_files(data, app, titles, theirs), named, others)
+            at = [f"{named}{_below(posixpath.normpath(t['path']), theirs)}" for t in titles]
+            # A folder that overlaps ours is no root of its own: its titles must lie in ours.
+            usable = _is_free(named, ours) or all(any(_below(p, o) for o in of_kind) for p in at)
+            files = _some_files(data, app, titles, theirs)
+            home = _home(files, named, others, named_usable=usable)
             if home is None:
                 # Where the outer folder is may tell where this one is, so that one is asked for.
                 if not any(_below(theirs, outer) and of == app for outer, of in lost):
@@ -396,6 +397,14 @@ def _titles_in(
         if folder is not None:
             held[folder].append(title)
     return held
+
+
+def _is_free(folder: str, ours: list[sqlite3.Row]) -> bool:
+    """Whether *folder* neither is, holds nor lies in one of *ours*."""
+    return not any(
+        _below(folder, row["path"]) is not None or _below(row["path"], folder) is not None
+        for row in ours
+    )
 
 
 def _some_files(
@@ -429,11 +438,15 @@ def _files_of(data: Mapping[str, Any], app: str, title: dict[str, Any]) -> list[
     return (data.get("sonarr_episodefiles") or {}).get(title.get("id")) or []
 
 
-def _home(files: dict[str, int], named: str, others: list[str]) -> str | None:
-    """Which of *named* and *others* holds *files*, or None where that cannot be told. Raises
-    DiskSilent where one that may be it does not answer: another may hold copies of them."""
+def _home(
+    files: dict[str, int], named: str, others: list[str], *, named_usable: bool
+) -> str | None:
+    """Which of *named* and *others* holds *files*, or None where that cannot be told. Without
+    files *named* is taken for being here, if it is *named_usable*. Raises DiskSilent where one
+    that may be it does not answer: another may hold copies of them."""
     if not files:
-        here, silent = on_disk.folders_and_silent([named, *others])
+        asked = [named, *others] if named_usable else others
+        here, silent = on_disk.folders_and_silent(asked)
         if named in here:
             return named
         if silent:

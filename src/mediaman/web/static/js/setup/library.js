@@ -419,7 +419,7 @@
           (BRINGS[f.app] ? '<small>Your ' + BRINGS[f.app] + '</small>' : '') + '</span></div>' +
           '<div class="fs-line fs-line--f">' + ui.field({
             name: 'map' + i, label: 'Where is it here?', value: said, placeholder: example(f), mono: true,
-            help: 'The same folder, as set where mediaman runs.', error: said && said === triedFolders[keys[i]] ? 'Its files aren’t there either.' : '',
+            help: 'The same folder, as set where mediaman runs.', error: said && said === triedFolders[keys[i]] ? 'Its files aren’t there, or it’s another library’s folder.' : '',
           }) + '</div>';
       }).join('') + '</div>' + LINE,
       acts: main('Look again') + other('Not now', 'data-drop'),

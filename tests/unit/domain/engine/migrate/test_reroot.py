@@ -310,3 +310,57 @@ def test_the_sample_is_taken_from_all_over_a_small_library_too(conn, tmp_path):
     _, lost = reroot.find_folders(conn, _films(30), [])
 
     assert lost == []
+
+
+def _nothing_downloaded(root: str, *folders: str) -> dict:
+    """What a series app answers that has titles and no file yet."""
+    return {
+        "sonarr_rootfolders": [{"path": root}],
+        "sonarr_series": [
+            {"id": n, "path": f"{root}/{folder}", "statistics": {"episodeFileCount": 0}}
+            for n, folder in enumerate(folders or ("Show 1", "Show 2"), 1)
+        ],
+    }
+
+
+def test_with_nothing_downloaded_a_folder_around_ours_is_not_taken_for_ours(conn, tmp_path):
+    _library(tmp_path, conn, tv="tv", films="movie")
+
+    found = reroot.find_folders(conn, _nothing_downloaded(str(tmp_path)), [])
+
+    assert found == ([(str(tmp_path), str(tmp_path / "tv"), "sonarr")], [])
+
+
+def test_with_nothing_downloaded_the_films_folder_is_not_taken_when_typed_for_the_series(
+    conn, tmp_path
+):
+    _library(tmp_path, conn, tv="tv", films="movie")
+    typed = [("/media", str(tmp_path / "films"), "sonarr")]
+
+    _, lost = reroot.find_folders(conn, _nothing_downloaded("/media"), typed)
+
+    assert lost == [("/media", "sonarr")]
+
+
+def test_with_nothing_downloaded_a_pair_remembered_of_the_films_is_not_taken_for_the_series(
+    conn, tmp_path
+):
+    _library(tmp_path, conn, tv="tv", films="movie")
+    reroot.keep_root_map(conn, [("/media", str(tmp_path / "films"), None)])
+
+    found = reroot.find_folders(conn, _nothing_downloaded("/media"), [])
+
+    assert found == ([("/media", str(tmp_path / "tv"), "sonarr")], [])
+
+
+@pytest.mark.parametrize(
+    ("root", "folders"), [("tv/anime", ()), ("", ("tv/Show 1", "tv/Show 2"))], ids=["in", "around"]
+)
+def test_with_nothing_downloaded_a_folder_whose_titles_lie_in_ours_is_as_it_is_named(
+    conn, tmp_path, root, folders
+):
+    _library(tmp_path, conn, tv="tv", films="movie")
+    (tmp_path / "tv" / "anime").mkdir()
+    named = str(tmp_path / root).rstrip("/")
+
+    assert reroot.find_folders(conn, _nothing_downloaded(named, *folders), []) == ([], [])
