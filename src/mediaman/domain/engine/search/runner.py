@@ -106,6 +106,7 @@ from mediaman.domain.engine.indexers.search import (
     search_calls,
 )
 from mediaman.domain.engine.indexers.status import IndexerStatusService
+from mediaman.domain.engine.library.namesakes import waits_for_another
 from mediaman.domain.engine.release.quality import UNKNOWN
 from mediaman.domain.engine.release.upgrade import gives_up_language
 from mediaman.domain.engine.search import turned_down, wishes
@@ -128,7 +129,6 @@ from mediaman.domain.engine.search.queries import (
 )
 from mediaman.domain.engine.search.space import free_bytes_for, has_room
 from mediaman.domain.engine.search.wishes import Wish
-from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.setup.progress import download_gaps
 from mediaman.platform.db import get_db
 from mediaman.shared.time import now_utc
@@ -1602,7 +1602,9 @@ def _end_choices(
 ) -> str:
     """End each choice of a release a person made for the job's unit that this search, by what the
     indexers *asked* answered, showed to be gone or to be taken no more; how the search ended then,
-    or ""."""
+    or "". One stands while any post of it may still be had, or the file it takes the place of stays
+    until another disk is back."""
+    there = {row[0] for row in conn.execute("SELECT id FROM engine_indexers")}
     offered = {_hit_key(h) for h in found.hits}
     said = {
         (r["indexer_id"], r["guid"]): {one["reason"] for one in json.loads(r["rejection"] or "[]")}
@@ -1615,19 +1617,21 @@ def _end_choices(
     ended = ""
     for one in state.chosen_releases(conn, job["kind"], job["title_id"]):
         posts = one["copies"]
-        if one["season"] != job["season_number"]:
+        if one["season"] != job["season_number"] or waits_for_another(
+            conn, job["kind"], job["title_id"], one["episodes"]
+        ):
             continue
-        gone = all(
-            found_gone(conn, job["kind"], guid)
-            or (indexer in asked and (indexer, guid) not in offered)
+        left = [
+            (indexer, guid)
             for indexer, guid in posts
-        )
+            if indexer in there
+            and not found_gone(conn, job["kind"], guid)
+            and not (indexer in asked and (indexer, guid) not in offered)
+        ]
         # With nothing said against it, it was not taken all the same: the grab was refused.
-        against = [said[post] for post in posts if post in said]
-        over = bool(against) and all(not whys or whys - _PASSES for whys in against)
-        if gone or over:
+        if all(post in said and (not said[post] or said[post] - _PASSES) for post in left):
             state.forget_chosen(conn, job["kind"], job["title_id"], posts)
-            ended = search_state.CHOSEN_GONE if gone else ended or search_state.CHOSEN_OVER
+            ended = ended or search_state.CHOSEN_OVER if left else search_state.CHOSEN_GONE
     return ended
 
 
@@ -1659,8 +1663,7 @@ def _none_taken(
         if v.rejections and all(r.reason is Reason.NO_SPACE for r in v.rejections)
     ]
     if full:
-        evicts = read_eviction_config(conn).mode == "on"
-        spared = evicts and all(unsure(c, ctx) for c in full)
+        spared = all(unsure(c, ctx) for c in full)
         return search_state.UNSURE_NO_SPACE if spared else search_state.NO_SPACE
     only = _only_unnamed_packs(conn, ctx, verdicts)
     return search_state.UNNAMED_PACKS if only else "none_taken"

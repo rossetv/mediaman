@@ -13,7 +13,7 @@ import pytest
 
 from mediaman.domain.downloads import space as downloads_space
 from mediaman.domain.downloads import titles
-from mediaman.domain.engine import current, state
+from mediaman.domain.engine import config_store, current, state
 from mediaman.domain.engine.api import (
     ANOTHER_COPY,
     NO_ROOM,
@@ -26,9 +26,10 @@ from mediaman.domain.engine.api import (
 )
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide import search_state
+from mediaman.domain.engine.grab.grabber import GONE
 from mediaman.domain.engine.importing.run import not_placed_reason
 from mediaman.domain.engine.indexers.newznab import NewznabError
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library import namesakes, store
 from mediaman.domain.engine.live import actions
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
@@ -534,6 +535,78 @@ def test_an_admins_yes_stands_while_only_the_indexer_that_has_the_release_is_sil
     world.now += timedelta(hours=1)
     assert two.hunt.search() == "grabbed"
     assert two.indexer.fetched == ["g"] and world.evicts() == 0
+
+
+@pytest.mark.parametrize("then", ["has it no more", "is removed"])
+def test_an_admins_yes_ends_only_once_every_post_of_the_release_is_seen_gone(two, then):
+    conn, runner = two.world.conn, two.hunt.runner
+    conn.execute(
+        "INSERT INTO engine_indexers (id, name, base_url, api_key, added_at)"
+        " VALUES (2, 'two', 'https://two.example.invalid', 'x', ?)",
+        (ISO,),
+    )
+    conn.commit()
+    [first] = runner._indexers
+    [post] = two.indexer.search("movie")
+    offers = [replace(post, guid="other", indexer_id=2)]
+    client = SimpleNamespace(search=lambda *_, **__: list(offers))
+    second = replace(first, id=2, name="two", client=client)
+    runner.set_indexers([first, second])
+    assert two.hunt.search() == "unsure_no_space"
+    _yes(two)
+    [one] = state.chosen_releases(conn, "movie", two.film)
+    assert sorted(one["copies"]) == [(1, "g"), (2, "other")]
+
+    # The first still lists what it said is gone, and the second may be asked no more today.
+    state.add_blocklist(
+        conn, "movie", two.film, post.title, ISO, guid="g", indexer_id=1, reason=GONE
+    )
+    runner.set_indexers([first, replace(second, daily_query_limit=1)])
+    assert two.hunt.search() == "none_taken"
+    assert state.titles_chosen_for(conn) == [("movie", two.film)]
+
+    if then == "is removed":
+        config_store.delete_indexer(conn, 2)
+        runner.set_indexers([first])
+    else:
+        offers.clear()
+        runner.set_indexers([first, second])
+    assert two.hunt.search() == "chosen_gone"
+    assert state.titles_chosen_for(conn) == []
+
+
+def test_an_admins_yes_stands_while_the_disk_of_the_show_whose_file_is_there_is_away(
+    world,  # noqa: F811
+    search,  # noqa: F811
+    tmp_path,
+):
+    """Its release would take the place of a file that is another show's, which stays until then."""
+    conn, away = world.conn, tmp_path / "away"
+    (away / "Quiet Engines (2024)").mkdir(parents=True)
+    with _Hunt(world, ["replace", ""], _Episodes({"S01": 14}), _Sent(world)) as hunt:
+        other = store.add_series(conn, tmdb_id=901, title="Quiet Engines", year=2024, now=ISO)
+        root = store.add_root_folder(conn, "tv", str(away), ISO)
+        store.set_title_path(conn, "series", other, root, "Quiet Engines (2024)")
+        namesakes.link(conn)
+        [show] = namesakes.namesakes(conn, hunt.unit.title_id)
+        conn.execute("UPDATE engine_episode_files SET other_show = ?", (show.label,))
+        conn.commit()
+        world.set_free(13)
+        assert hunt.search() == "unsure_no_space"
+        (asked,) = wishes.in_question(conn, world.now)
+        wishes.answer(conn, asked.ref, world.now, use=True)
+        world.set_free(30)
+
+        away.rename(tmp_path / "elsewhere")
+        assert hunt.search() == "grab_failed"
+        assert state.titles_chosen_for(conn) == [("tv", hunt.unit.title_id)]
+
+        (tmp_path / "elsewhere").rename(away)
+        assert hunt.search() == "grabbed"
+
+
+def test_with_eviction_off_a_release_in_doubt_does_not_pass_for_one_room_can_be_made_for(two, home):  # noqa: F811
+    assert two.hunt.search() == "unsure_no_space"
 
 
 def test_a_yes_that_ends_leaves_the_copy_chosen_for_another_episode_waiting(world, search):  # noqa: F811
