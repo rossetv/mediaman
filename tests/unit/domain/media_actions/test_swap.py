@@ -33,6 +33,7 @@ from mediaman.domain.engine.api import (
     Release,
     TitleKey,
 )
+from mediaman.domain.engine.decide.rank import name_key
 from mediaman.domain.engine.decide.types import Verdict
 from mediaman.domain.engine.failures import NOTHING_TO_IMPORT
 from mediaman.domain.engine.fake import FakeEngine
@@ -570,6 +571,19 @@ def test_the_release_the_file_came_from_is_not_grabbed_again_under_another_spell
     assert run(conn, follow=False).release == "Film.2020.2160p.WEB-OTHER"
     # A file that did not fail for its Dolby Vision leaves the title as it was.
     assert fake.title_for("movie", tmdb_id=603).overrides.dolby_vision_allowed is not False
+
+
+def test_the_release_of_a_file_a_person_asked_another_copy_for_is_refused_for_the_title(
+    monkeypatch, conn, plex
+):
+    """Else a press on the second copy brings the first one again."""
+    fake = plain_film_engine()
+    [there] = fake.files_of(FILM)
+    pressed_film(monkeypatch, conn, plex, fake, dolby_vision=False)
+    run(conn, follow=False)
+    title = fake.ids_of(FILM).title
+    refused = engine_state.refused(conn, "movie", title)
+    assert there.release_name and refused == {name_key(there.release_name)}
 
 
 def _failed_then(fake: FakeEngine, then: Release):

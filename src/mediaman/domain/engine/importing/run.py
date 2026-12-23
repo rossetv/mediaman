@@ -674,7 +674,7 @@ class Importer:
         except (JobTooLarge, UnsafeJobPath, OSError, _Hold) as exc:
             logger.info("the lengths of %s are not known: %s", grab.release_title, exc)
             return
-        if not ran or grab.namesakes:
+        if not ran:
             return
         state.keep_lengths(conn, grab.grab_id, ran)
         alike = [
@@ -828,8 +828,6 @@ class Importer:
                 yield had
             elif not set(_old_files(conn, grab, ids)) <= replaced():
                 return
-            if grab.namesakes:
-                return  # it would not show which of the shows it is
             for _, ran in others():
                 # The same bytes are the same upload, whoever posted them.
                 if (
@@ -1814,7 +1812,10 @@ def _move_grab(
 
 def _refused(conn: sqlite3.Connection, grab: GrabMatch) -> list[tuple[int, state.Ran]]:
     """The videos of the title that were refused for their length alone, with the download each was
-    of: those of other releases than the one of *grab*."""
+    of: those of other releases than the one of *grab*. None where another title has the name, as it
+    would not show which of them it is."""
+    if grab.namesakes:
+        return []
     return [
         (grab_id, ran)
         for grab_id, release, videos in state.kept_lengths(conn, grab.kind, grab.title_id)
