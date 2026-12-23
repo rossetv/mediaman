@@ -12,7 +12,6 @@ from mediaman.domain.downloads.notifications import record_download_notification
 from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.types import Unit
-from mediaman.domain.engine.importing.run import not_placed_reason
 from mediaman.domain.engine.library import store
 from mediaman.shared.time import parse_iso_utc
 
@@ -208,12 +207,6 @@ def test_a_fault_of_ours_holds_without_blocklist_or_count_and_tells_once(conn, s
     assert failures.held_problems(conn) == (f"{RELEASE} is held: the disk is full",)
 
 
-def _kept_for_its_video(conn, series, episodes, *, origin="press"):
-    gid = _grab(conn, series, episodes, origin=origin)
-    state.fail_release(conn, gid, NOW, error=failures.NOTHING_TO_IMPORT)
-    assert state.hold_failed_grab(conn, gid, NOW, error=not_placed_reason(SIZE))
-
-
 def _import_another_copy(conn, series, episodes):
     gid = _grab(conn, series, episodes, guid="g-two", n=1)
     state.set_grab_state(conn, gid, "completed", NOW)
@@ -221,40 +214,6 @@ def _import_another_copy(conn, series, episodes):
     for episode in episodes:
         store.record_episode_file(conn, [episode], f"{episode}.mkv", NOW)
     state.set_grab_state(conn, gid, "imported", NOW)
-
-
-def test_a_download_kept_for_its_video_is_listed_until_all_it_was_for_is_here(conn, show):
-    series, eps = show
-    _kept_for_its_video(conn, series, [eps[(1, 1)], eps[(1, 2)]])
-
-    store.record_episode_file(conn, [eps[(1, 1)]], "one.mkv", NOW)
-    assert len(failures.held_problems(conn)) == 1
-
-    store.record_episode_file(conn, [eps[(1, 2)]], "two.mkv", NOW)
-    assert failures.held_problems(conn) == ()
-
-    conn.execute("UPDATE engine_episode_files SET other_show_state = 'asked'")
-    assert len(failures.held_problems(conn)) == 1
-
-
-def test_a_download_kept_for_its_video_is_not_listed_once_nobody_wants_it(conn, show):
-    series, eps = show
-    _kept_for_its_video(conn, series, [eps[(1, 1)]])
-
-    store.set_episodes_monitored(conn, [eps[(1, 1)]], False)
-
-    assert failures.held_problems(conn) == ()
-
-
-def test_a_kept_better_copy_is_listed_until_another_one_is_imported(conn, show):
-    series, eps = show
-    store.record_episode_file(conn, [eps[(1, 1)]], "old.mkv", NOW)
-    _kept_for_its_video(conn, series, [eps[(1, 1)]], origin="upgrade")
-    assert len(failures.held_problems(conn)) == 1
-
-    _import_another_copy(conn, series, [eps[(1, 1)]])
-
-    assert failures.held_problems(conn) == ()
 
 
 def test_a_queued_grab_can_be_held(conn, show):

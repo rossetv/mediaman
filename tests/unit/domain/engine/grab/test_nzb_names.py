@@ -6,7 +6,7 @@ import tracemalloc
 
 import pytest
 
-from mediaman.domain.engine import failures, state
+from mediaman.domain.engine import failures
 from mediaman.domain.engine.api import NamesNoEpisode
 from mediaman.domain.engine.decide.types import Verdict
 from mediaman.domain.engine.grab.nzb_names import names_no_episode
@@ -182,22 +182,3 @@ def test_any_other_release_is_sent(world, name, listed):  # type: ignore[no-unty
     _, grab = _grab(world, name, _nzb(*listed))
     grab()
     assert len(world.client.adds) == 1
-
-
-def test_no_third_pack_is_taken_while_two_are_held_for_their_names_but_an_episode_is(world):  # type: ignore[no-untyped-def]
-    ctx = world.tv()
-    pack = world.release(ctx, name="Example.Show.S01.1080p.WEB-DL-NEW")
-    for n in range(failures.PACKS_KEPT):
-        assert not failures.is_blocked(world.conn, ctx, pack, {})
-        grab = state.begin_grab(
-            world.conn, tracking_id=f"t{n}", kind="tv", title_id=world.series, origin="retry",
-            release_title=f"Example.Show.S01-{n}", now=world.now.isoformat(),
-            episode_ids=world.episodes,
-        )  # fmt: skip
-        for to in ("queued", "downloading", "completed", "importing"):
-            state.set_grab_state(world.conn, grab, to, world.now.isoformat())
-        failures.set_aside(
-            world.conn, grab, failures.one_name(10), now=world.now.isoformat(), keep=True
-        )
-    assert failures.is_blocked(world.conn, ctx, pack, {})
-    assert not failures.is_blocked(world.conn, ctx, world.release(ctx), {})

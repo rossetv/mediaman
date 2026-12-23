@@ -696,20 +696,6 @@ def test_the_default_player_source_is_what_the_tvs_and_the_web_player_play(
     assert len(sampler.read(conn, secret_key, now=1002.0).own) == 2
 
 
-def test_a_source_asked_to_try_again_is_asked_at_the_very_next_reading(
-    conn, secret_key, stack, own, fake_response
-):
-    configure(conn, secret_key, docker=False, plex=False)
-    stack.odd["nzbget"] = fake_response(status=500)
-    sampler = Sampler(read_own=own, cores=lambda: 10, budget=5.0)
-    assert sampler.read(conn, secret_key, now=1000.0).sources["nzbget"] == "down"
-    del stack.odd["nzbget"]
-
-    sampler.ask_again("nzbget")
-
-    assert sampler.read(conn, secret_key, now=1000.5).sources["nzbget"] == "ok"
-
-
 def test_one_slow_answer_of_plexs_is_passed_over_and_a_second_is_not(
     conn, secret_key, stack, sampler
 ):

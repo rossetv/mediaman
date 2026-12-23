@@ -73,8 +73,6 @@ UNNAMED_PACKS = "Only packs whose videos’ names don’t say their episodes wer
 #: What the ``attention`` of a season still searched for says when so many copies of it were another
 #: show's that only one that says it is this show's is taken.
 ANOTHERS = "The copies found were, or may be, another show’s, so only one that says it’s this show is taken"
-#: What the ``attention`` of what is still searched for says when copies of it wait for an admin.
-MAYBE_ANOTHER = "A copy was found that may be another title. An admin has to say"
 #: The reason of a ``CANCELLED`` event of a download stopped as its title, or what it was for of
 #: it, is no longer wanted.
 UNWANTED = "no longer wanted"
@@ -137,10 +135,6 @@ class ReleaseGone(EngineError):
 class Evicted(EngineError):
     """Part of what the grab covers was evicted. Only a person's ``set_wanted(..., True)``
     makes it wanted again."""
-
-
-class TakesAFilesPlace(EngineError):
-    """A kept download would take the place of a file, which the person was not told of."""
 
 
 class GrabRefused(EngineError):
@@ -305,51 +299,6 @@ class Asks:
 
 
 @dataclass(frozen=True)
-class KeptCopy:
-    """A finished download kept as it may be another title's, or such a release found, for a person
-    to say whether it is this one's."""
-
-    ref: str
-    #: The name of its video, or of the release where several would be used.
-    file: str
-    #: How many videos would be used; 0 where none could be put in its place.
-    videos: int
-    size_bytes: int
-    #: Why it is in doubt, as the end of a sentence; may be empty.
-    why: str
-    #: The ids of the title's files that using it takes the place of.
-    replaces: tuple[int, ...] = ()
-    #: It is a release that was only found, and not downloaded for want of room: titles go to make
-    #: room for it once a person says that it is this one's.
-    found: bool = False
-    #: The name of the copy a person picked that using it ends, one that waits for room or only for
-    #: who watches; "" for none.
-    pick: str = ""
-    #: The other show of the library that it is of by its name, where it is certain which of that
-    #: one's episodes it holds and either it has a file of each already or it lacks them all.
-    other: str = ""
-    #: Of that show: whether it has them already. Where it does not, the download can go to it.
-    other_has: bool = False
-
-    @property
-    def stops_pick(self) -> bool:
-        return bool(self.pick)
-
-
-@dataclass(frozen=True)
-class PastFolders:
-    """The folders of downloads that are over, kept as they hold videos the library lacks."""
-
-    #: Stands for just these, with what they hold.
-    ref: str
-    #: Their names, the largest first.
-    names: tuple[str, ...]
-    size_bytes: int
-    #: Why each that could not be removed stays, by its name.
-    stays: Mapping[str, str] = field(default_factory=dict)
-
-
-@dataclass(frozen=True)
 class QueueItem:
     """A download, or what is still searched for of one movie or one season: each season of a
     show is searched for, and listed, on its own."""
@@ -405,9 +354,6 @@ class QueueItem:
     #: Of an unfetched one: no title goes for it, as it would replace a file marked for
     #: replacement and nobody picked it.
     costs_none: bool = False
-    #: Of a kept download, what a person has to say of it; None where it is no other title that it
-    #: may be. While searching, the first such of what is searched for.
-    kept: KeptCopy | None = None
 
     @property
     def stoppable(self) -> bool:
@@ -500,11 +446,6 @@ class OldFile:
     #: Why it may stay, or give no space back; "" where it goes.
     doubt: str = ""
 
-
-#: The room on a disk for a copy: enough beside what is to stay free there, "tight" where it takes some
-#: of that, which eviction then makes up for, or too little to write it at all; "unknown" where the
-#: disk does not answer.
-RoomLeft = Literal["enough", "tight", "short", "unknown"]
 
 #: What became of a stopped download's files: the client has yet to remove them, has, or answers
 #: and does not.
@@ -754,62 +695,6 @@ class Engine(Protocol):
 
     def queue(self) -> tuple[QueueItem, ...]:
         """Every download not yet imported, and every wanted title still being searched for."""
-        ...
-
-    def kept_downloads(self) -> tuple[QueueItem, ...]:
-        """The failed downloads kept only for a video nobody could place, for an admin to look
-        at; ``attention`` says so. Nothing more comes of one, so ``queue``, ``states`` and
-        ``landing_by_disk`` leave them out."""
-        ...
-
-    def use_kept(self, ref: str, *, replace: Collection[int] = ()) -> bool:
-        """A person says that this download, kept as it may be another title's, is its title's: it is
-        put in its place, now or once its disk is there, and never asked about again. What else is on
-        its way for the same is stopped. *replace* holds the files they were told it takes the place of.
-        Returns whether it waits for room first.
-
-        Raises ``TakesAFilesPlace`` when there is another, ``Evicted``, ``AlreadyImporting``
-        while another copy is being put there, and ``UnknownDownload`` when it is no longer kept, or
-        nothing in it could be placed."""
-        ...
-
-    def room_for_kept(self, ref: str, *, given: bool = False) -> RoomLeft:
-        """Whether what using this kept download would write to its library's disk fits there now;
-        with *given*, to that of the show ``give_kept`` puts it in. Raises ``UnknownDownload``."""
-        ...
-
-    def give_kept(self, ref: str) -> bool:
-        """A person says that this kept download is of the show that ``KeptCopy.other`` names, which
-        has no file of it: it is put in its place there, as ``use_kept`` does. Returns, and raises,
-        the same, ``UnknownDownload`` too when that show does not lack it any more."""
-        ...
-
-    def remove_others(self, refs: Collection[str]) -> int:
-        """Drop those of these kept downloads that another show of the library has a file of each
-        of, as they and its disk are now; how many went. The rest stay as they are. Their folders
-        go by themselves soon after."""
-        ...
-
-    def answer_found(self, ref: str, *, use: bool) -> None:
-        """A person says whether the release found that ``QueueItem.kept`` asks of as *ref* is its
-        title's. With *use* that very release is taken as one they picked, and room made for it by
-        the usual rules; else it is refused, and the title searched for at once. Raises
-        ``UnknownDownload`` when it is no longer asked."""
-        ...
-
-    def remove_kept(self, ref: str) -> bool:
-        """Drop this kept download with its folder, and nothing else: nothing is searched for,
-        blocked or stopped for it. Raises ``UnknownDownload``."""
-        ...
-
-    def past_folders(self) -> PastFolders | None:
-        """The folders kept of downloads that are over, which nothing else tells of; None where there
-        are none."""
-        ...
-
-    def clear_past_folders(self, ref: str) -> None:
-        """A person says that the folders ``past_folders`` told of as *ref* may go: they are deleted
-        soon after. Raises ``UnknownDownload`` where they are others by now."""
         ...
 
     def events(

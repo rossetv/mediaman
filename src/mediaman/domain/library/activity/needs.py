@@ -413,11 +413,6 @@ def _stuck_entry(stuck: Sequence[Row]) -> list[Entry]:
     one = len(stuck) == 1
     title = f"{names[0]} is stuck" if one else f"{len(stuck)} downloads are stuck"
     why = stuck[0].item.get("why", "") if one else _named(names)
-    if one and (kept := stuck[0].item.get("kept")):
-        copies = kept["more"] + 1
-        some = f"{copies} copies" if copies > 1 else "A copy"
-        title = f"{some} of {names[0]} may be another title’s"
-        why = "Say which of them are its own" if copies > 1 else "Say whether it is its own"
     entry = _entry(
         "stuck",
         "stuck",
