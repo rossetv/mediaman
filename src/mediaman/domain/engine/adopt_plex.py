@@ -5,6 +5,7 @@ would fetch what Plex already holds. This reads each Plex library whose engine s
 root folder and records its titles and files, so the engine owns them and never grabs them
 again. What is wanted of the rest follows the library's ``monitor_new``: a movie is monitored
 only under ``all``, and an episode as ``refresh_episodes`` monitors a new one.
+A show Plex's record has as anime is taken as anime, whatever its library's series type.
 
 It is safe to run again: a title the engine already tracks, by TMDB id, is left as it is, but
 for the files it lacks. A movie or episode tracked with no file, such as one asked for before
@@ -1279,7 +1280,7 @@ def _series(
     home = _show_folder(lib, show, held, [*titles, info.title, *(a.title for a in info.alt_titles)])
     if home is None:
         return "mediaman cannot tell which folder is the show's own, so it is left as it is"
-    series_type = lib.settings["series_type_default"]
+    series_type = "anime" if first.get("is_anime") else lib.settings["series_type_default"]
     plan = plan_refresh(info, "tmdb", series_type=series_type)
     attached = missed = 0
     with _atomic(conn):

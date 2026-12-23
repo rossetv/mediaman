@@ -24,7 +24,7 @@ from datetime import UTC, date, datetime
 from functools import partial
 from typing import TYPE_CHECKING
 
-from mediaman.domain.engine import api
+from mediaman.domain.engine import api, config_store
 from mediaman.domain.engine.api import (
     EVENTS_KEPT,
     MAYBE_ANOTHER,
@@ -354,7 +354,7 @@ class LiveEngine:
         )
 
     def way_in(self, root: str, kind: str) -> tuple[api.Way, ...] | None:
-        category = self._parts.categories[kind]
+        category = self._parts.categories[config_store.download_kind(self._conn(), kind)]
         return unwritten.way_in(self._conn(), self._folders(), self._parts.mapper, root, category)
 
     def temp_room(self) -> int | None:

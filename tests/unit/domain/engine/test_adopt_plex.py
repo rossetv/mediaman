@@ -313,6 +313,15 @@ def _show_plex(*extra):
     return FakePlex(seasons=[_season(1, [(1, EP1), (2, EP2)]), *extra])
 
 
+def test_a_show_plex_has_as_anime_is_taken_as_anime_in_a_tv_library(conn, libs):
+    _tv(conn, libs)
+    season = _season(1, [(1, EP1), (2, EP2)]) | {"is_anime": True}
+
+    adopt_from_plex(conn, FakePlex(seasons=[season]), FakeTmdb(_info()), now=NOW)
+
+    assert conn.execute("SELECT series_type FROM engine_series").fetchone()[0] == "anime"
+
+
 def test_a_show_gets_its_episodes_from_tmdb_and_its_files_attached(conn, libs):
     _tv(conn, libs)
     summary = adopt_from_plex(conn, _show_plex(), FakeTmdb(_info()), now=NOW)
