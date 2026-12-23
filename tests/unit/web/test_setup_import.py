@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 
 from mediaman.domain.auth.reauth import grant_recent_reauth, revoke_reauth
 from mediaman.domain.auth.session_store import create_session
-from mediaman.domain.engine import config_store, current
+from mediaman.domain.engine import adopt_plex, config_store, current, state
 from mediaman.domain.engine.library import on_disk, presence, store, wanted
 from mediaman.domain.engine.migrate import service
 from mediaman.domain.setup import adopt_run
@@ -1760,6 +1760,68 @@ def test_a_reading_at_a_start_is_tried_again_a_few_times_while_plex_is_not_up(
     setup_import._read_at_start(app)
 
     assert len(ran) == tries
+
+
+def _readings_with_a_download_slipping_in(conn, tmp_path, monkeypatch, times):
+    """An owed reading under which a film's download starts again after each of the first
+    *times* stoppings; holds the film, the grabs and the readings run."""
+    _owed(conn, tmp_path, monkeypatch, tmdb_read_token="t")
+    monkeypatch.setattr(service, "tmdb_client", lambda *_: plex_fakes.FakeTmdb({}))
+    # With a size, Plex's file is known to be whole, so a download of the film is stopped.
+    setup_import.build_plex_from_db().movies["1"][0]["tracked_files"][0]["size"] = 1
+    (root,) = [r["id"] for r in store.list_root_folders(conn) if r["path"].endswith("films1")]
+    film = store.add_movie(
+        conn, tmdb_id=1, title="Film 1", now="2026-03-01", root_folder_id=root, path="Film 1"
+    )
+    conn.commit()
+    stop, grabs, read = adopt_plex.stop_downloads, [], []
+
+    def stop_then_press(own, now, **items):
+        stopped = stop(own, now, **items)
+        if len(grabs) < times:
+            grab = state.begin_grab(
+                own, tracking_id=f"late{len(grabs)}", kind="movie", title_id=film,
+                release_title="R", origin="press", now=now, movie_id=film,
+            )  # fmt: skip
+            grabs.append(grab)
+        return stopped
+
+    run = setup_import._run_plex
+    monkeypatch.setattr(adopt_plex, "stop_downloads", stop_then_press)
+    monkeypatch.setattr(setup_import, "_run_plex", lambda *args: (read.append(1), run(*args)))
+    monkeypatch.setattr(setup_import, "_start", lambda work, *args: work(*args))
+    monkeypatch.setattr(setup_import, "_AGAIN_AFTER", (0, 0, 0))
+    return film, grabs, read
+
+
+@pytest.mark.parametrize("at_a_start", [False, True])
+def test_a_title_owed_for_a_download_gets_a_reading_of_its_own(
+    app, conn, tmp_path, monkeypatch, at_a_start
+):
+    film, grabs, read = _readings_with_a_download_slipping_in(
+        conn, tmp_path, monkeypatch, adopt_plex.TRIES
+    )
+
+    if at_a_start:
+        setup_import._read_at_start(app)
+    else:
+        setup_import.read_if_owed(app, "amy", "")
+
+    assert len(read) == 2
+    assert store.get_movie(conn, film)["file_id"] is not None
+    assert {state.get_grab(conn, g)["state"] for g in grabs} == {"cancelled"}
+    assert _setting(conn, "setup_source") == "plex"
+
+
+def test_a_download_that_never_stops_slipping_in_is_read_for_only_a_few_times(
+    app, conn, tmp_path, monkeypatch
+):
+    _, _, read = _readings_with_a_download_slipping_in(conn, tmp_path, monkeypatch, 99)
+
+    setup_import.read_if_owed(app, "amy", "")
+
+    assert len(read) == 1 + len(setup_import._AGAIN_AFTER)
+    assert _setting(conn, "setup_source") == "plex_pending"  # so the next start reads it
 
 
 def test_a_reading_mediaman_started_is_the_admins_own_and_not_another_sign_ins(

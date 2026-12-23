@@ -123,6 +123,8 @@ class _Job:
     again: bool = False
     #: Failed, with its keys kept a while to try again.
     held: bool = False
+    #: A reading whose next one, if any, is seen to by whoever started it.
+    followed: bool = False
     ended_at: float | None = None
     go: threading.Event = field(default_factory=threading.Event, repr=False)
     lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
@@ -463,14 +465,13 @@ def _run_scan(job: _Job, db_path: str, secret_key: str) -> None:
         _end(job)
 
 
-def _run_plex(
-    job: _Job, db_path: str, secret_key: str, ip: str, choices: list[dict[str, Any]] | None
-) -> None:
+def _run_plex(job: _Job, app: FastAPI, ip: str, choices: list[dict[str, Any]] | None) -> None:
     """Adopt the titles of the libraries as they are set up, or as *choices* set them up first."""
     from mediaman.domain.engine.config_store import list_library_settings
     from mediaman.domain.engine.migrate.service import tmdb_client
     from mediaman.domain.setup import adopt_run
 
+    db_path, secret_key = app.state.db_path, app.state.config.secret_key
     try:
         conn = open_thread_connection(db_path)
         try:
@@ -530,6 +531,13 @@ def _run_plex(
         _unexpected(job, exc)
     finally:
         _end(job)
+    if _left_late(job) and not job.followed:
+        _start(_read_again, app)
+
+
+def _left_late(job: _Job) -> bool:
+    """Whether the reading left titles owed because downloads of them kept starting."""
+    return bool(job.summary and job.summary.get("late_total"))
 
 
 def mark_roots(conn: sqlite3.Connection) -> None:
@@ -560,7 +568,9 @@ def let_waiting_moves_go() -> None:
         _let_waiting_moves_go()
 
 
-def start_reading(app: FastAPI, admin: str, session: str | None, ip: str) -> str | None:
+def start_reading(
+    app: FastAPI, admin: str, session: str | None, ip: str, *, followed: bool = False
+) -> str | None:
     """Read the chosen Plex libraries into the engine as setup finishes: the job's id, for the
     page of *session* (the session token) to poll, or None where no reading starts now.
 
@@ -578,14 +588,14 @@ def start_reading(app: FastAPI, admin: str, session: str | None, ip: str) -> str
         running = _jobs.get(key)
         if running is not None and running.kind == "plex" and running.state == "running":
             return running.id
-        job = _Job(username=admin, kind="plex")
+        job = _Job(username=admin, kind="plex", followed=followed)
         if _keep_locked(key, job) is not None:
             return None
-    _start(_run_plex, job, app.state.db_path, secret_key, ip, None)
+    _start(_run_plex, job, app, ip, None)
     return job.id
 
 
-def read_if_owed(app: FastAPI, actor: str, ip: str) -> _Job | None:
+def read_if_owed(app: FastAPI, actor: str, ip: str, *, followed: bool = False) -> _Job | None:
     """Start the reading of Plex that setup, now finished, still owes, once TMDB is connected:
     at a start, as a restart cuts one short, and when the token is saved. Only the database is
     read here; the reading is a job of its own, which every admin sees as theirs. A move that
@@ -606,12 +616,12 @@ def read_if_owed(app: FastAPI, actor: str, ip: str) -> _Job | None:
         )
         if waiting or _busy_now():
             return None
-    job_id = start_reading(app, actor, None, ip)
+    job_id = start_reading(app, actor, None, ip, followed=followed)
     return None if job_id is None else _find(_session(None), actor, job_id)
 
 
-#: How long a reading started with mediaman waits before each further try where it failed: after
-#: a host restarts, Plex may come up later than mediaman does.
+#: How long mediaman waits before each further reading of its own, where one failed (after a
+#: host restarts, Plex may come up later than mediaman does) or left titles owed for downloads.
 _AGAIN_AFTER = (30.0, 120.0, 600.0)
 
 
@@ -623,16 +633,27 @@ def read_at_start(app: FastAPI) -> None:
 
 
 def _read_at_start(app: FastAPI) -> None:
+    _read_while_owed(app, (0.0, *_AGAIN_AFTER))
+
+
+def _read_again(app: FastAPI) -> None:
+    _read_while_owed(app, _AGAIN_AFTER)
+
+
+def _read_while_owed(app: FastAPI, waits: tuple[float, ...]) -> None:
+    """Read what is owed after each of *waits* in turn, until a reading neither fails nor
+    leaves titles for downloads. What is still owed then is read at the next start."""
     try:
-        for wait in (0.0, *_AGAIN_AFTER):
+        for wait in waits:
             time.sleep(wait)
-            job = read_if_owed(app, "mediaman", "")
+            job = read_if_owed(app, "mediaman", "", followed=True)
             if job is None:
-                return
+                continue  # nothing may start just now
             while job.ended_at is None:
                 time.sleep(1.0)
             # One a person stopped stays stopped.
-            if job.state != "failed" or job.error == _CANCELLED:
+            failed = job.state == "failed" and job.error != _CANCELLED
+            if not (failed or _left_late(job)):
                 return
     # rationale: nothing waits on this thread; the Overview still offers the reading.
     except Exception:
@@ -944,7 +965,7 @@ def start_plex_adoption(
     choices = None
     if body.choices is not None:
         choices = [choice.model_dump() for choice in body.choices]
-    _start(_run_plex, job, request.app.state.db_path, secret_key, get_client_ip(request), choices)
+    _start(_run_plex, job, request.app, get_client_ip(request), choices)
     return respond_ok({"id": job.id}, status=202)
 
 
