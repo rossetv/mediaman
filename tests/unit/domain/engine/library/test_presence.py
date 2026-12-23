@@ -792,3 +792,28 @@ def test_a_wrong_yes_given_while_two_paths_were_apart_ends_as_they_meet_again(co
     presence.note_seen(conn, mark_root)
 
     assert presence.away(conn) == [str(library), str(linked)]
+
+
+def test_another_librarys_disk_that_hangs_holds_up_no_yes(conn, library, monkeypatch):
+    hung = library.with_name("films")
+    hung.mkdir()
+    store.add_root_folder(conn, "movie", str(hung), ISO)
+    conn.execute(
+        "INSERT INTO engine_meta (key, value) VALUES (?, 'yes:of-its-disk')",
+        (f"library_seen:{hung}",),
+    )
+    awake, stat = threading.Event(), presence.os.stat
+
+    def stat_but_the_hung(path, *args, **kwargs):
+        if str(path) == str(hung):
+            awake.wait(5)
+        return stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(presence.os, "stat", stat_but_the_hung)
+    monkeypatch.setattr(disk_reads, "_DEADLINE_SECONDS", 0.5)
+
+    try:
+        assert presence.say_connected(conn, str(library), mark_root) is True
+    finally:
+        awake.set()
+        _finish_disk_reads()

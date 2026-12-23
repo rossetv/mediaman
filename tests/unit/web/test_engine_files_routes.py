@@ -10,7 +10,7 @@ import pytest
 
 from mediaman.domain.engine import config_store as cs
 from mediaman.domain.engine import quality_files
-from mediaman.domain.engine.library import store, wanted
+from mediaman.domain.engine.library import presence, store, wanted
 from mediaman.domain.engine.migrate import config as migrate_config
 from mediaman.platform.db.engine_schema import DEFAULT_PROFILE_NAMES
 from mediaman.platform.rate_limit.instances import SETTINGS_WRITE_LIMITER
@@ -537,3 +537,31 @@ def test_a_yes_that_another_path_of_the_folder_contradicts_is_answered_with_why(
 
     assert (said.status_code, said.json()["error"]) == (409, "said_elsewhere")
     assert str(linked) in said.json()["message"]
+
+
+def test_a_yes_to_a_disk_always_slow_to_write_is_kept_and_lands_late(
+    api, conn, tmp_path, monkeypatch
+):
+    from mediaman.domain.engine.importing import run
+
+    films = tmp_path / "films"
+    films.mkdir()
+    root = store.add_root_folder(conn, "movie", str(films), NOW)
+    written, write = threading.Event(), run.mark_root
+
+    def slow(folder):
+        written.wait(5)
+        return write(folder)
+
+    monkeypatch.setattr(run, "mark_root", slow)
+    monkeypatch.setattr(disk_reads, "_DEADLINE_SECONDS", 0.5)
+
+    said = api.post(f"/api/engine/roots/{root}/connected")
+
+    assert (said.status_code, said.json()["error"]) == (409, "disk_silent")
+    assert "Try again in a moment" in said.json()["message"]
+    assert presence.waiting(conn) == [str(films)]  # nothing matches until it lands
+    written.set()
+    for read in [t for t in threading.enumerate() if t.name == "disk-read"]:
+        read.join(5)
+    assert (presence.away(conn), presence.waiting(conn)) == ([], [])

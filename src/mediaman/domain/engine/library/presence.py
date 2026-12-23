@@ -36,6 +36,7 @@ from __future__ import annotations
 import os
 import secrets
 import sqlite3
+import threading
 import time
 from collections.abc import Callable, Iterable, Sequence
 from typing import NamedTuple
@@ -360,13 +361,39 @@ def say_connected(
 ) -> bool | None:
     """Take a person's word that the disk of the empty library *folder* is connected: have *mark*
     leave the marker in it, and leave this yes's own mark there. Returns whether both are written,
-    None where the disk is too slow to tell. Raises SaidElsewhere, and forgets those yeses, where
-    another path of the folder was said of something that is not in it."""
-    others = [(other, _noted(conn, other) or "") for other in _folders(conn) if other != folder]
+    None where the disk is too slow to tell: a write that ends late still counts. Raises
+    SaidElsewhere, and forgets those yeses, where another path of the folder was said of something
+    that is not in it."""
+    others = [other for other in _folders(conn) if other != folder]
+    # Looked at before the yes's own wait: a path that does not answer is not the same directory.
+    looks = _looks.read_all(others, look)
+    theirs = [
+        (other, _noted(conn, other) or "", found.ident)
+        for other, found in looks.items()
+        if found is not None
+    ]
     said = secrets.token_hex(16)
-    done = _yeses.read(folder, lambda root: _write_yes(root, mark, said, others))
+    began = threading.Event()
+
+    def write(root: str) -> Said:
+        began.set()
+        done = _write_yes(root, mark, said, theirs)
+        if done.mark:
+            # What was read of these before the mark was written tells nothing of this yes.
+            for path in (root, *(other for other, _, _ in theirs)):
+                _looks.forget(path)
+        return done
+
+    done = _yeses.read(folder, write)
+    if done is None:
+        # The write may still land, and a disk always slow to write would else take no yes.
+        # Nothing matches a mark that never does.
+        if began.is_set():
+            with conn:
+                _note(conn, folder, f"{_YES}{said}")
+        return None
     # Another press's read, still in flight as this one came, wrote another mark.
-    if done is None or done.mark not in ("", said):
+    if done.mark not in ("", said):
         return None
     if done.elsewhere:
         with conn:
@@ -375,21 +402,27 @@ def say_connected(
         raise SaidElsewhere
     with conn:
         _note(conn, folder, f"{_YES}{said}" if done.mark else _SAID_NOT_MARKED)
-    for path in (folder, *(other for other, _ in others)):
-        _looks.forget(path)
     return bool(done.mark)
 
 
 def _write_yes(
-    folder: str, mark: Callable[[str], bool], said: str, others: Sequence[tuple[str, str]]
+    folder: str,
+    mark: Callable[[str], bool],
+    said: str,
+    others: Sequence[tuple[str, str, tuple[int, int] | None]],
 ) -> Said:
-    """Write the mark *said* into *folder*, unless one of *others*, ``(path, note)``, that is the
-    same directory keeps a yes whose mark is not in it."""
+    """Write the mark *said* into *folder*, unless one of *others*, ``(path, note, ident)``, that
+    is the same directory keeps a yes whose mark is not in it."""
     held = f"{_YES}{_read_yes(folder)}"
+    try:
+        info = os.stat(folder)
+    except OSError:
+        return Said("")
+    here = (info.st_dev, info.st_ino)
     elsewhere = tuple(
         other
-        for other, noted in others
-        if noted.startswith(_YES) and noted != held and _same_directory(folder, other)
+        for other, noted, ident in others
+        if noted.startswith(_YES) and noted != held and ident == here
     )
     if elsewhere or not mark(folder):
         return Said("", elsewhere)
@@ -400,13 +433,6 @@ def _write_yes(
     except OSError:
         return Said("")
     return Said(said if _read_yes(folder) == said else "")
-
-
-def _same_directory(folder: str, other: str) -> bool:
-    try:
-        return os.path.samefile(folder, other)
-    except OSError:
-        return False
 
 
 def _note(conn: sqlite3.Connection, folder: str, value: str) -> None:
