@@ -28,8 +28,9 @@ same one may be fetched again, after a wait that grows once several of a title i
 A job of ours found paused by itself is resumed, unless too much of it is missing, and then it has
 failed. One of which only repair files are left that the client never began to unpack is resumed
 after ``REPAIR_SECONDS``: it fetches them, and that ends the download. One that still stands with
-nothing in its way is removed after ``PATIENCE_SECONDS`` and fetched again, and blamed the second
-time. The whole queue is resumed only where the client paused it for want of room.
+nothing in its way is removed after ``PATIENCE_SECONDS``, and the client's own delay for new posts,
+and fetched again, and blamed the second time within a week. The whole queue is resumed only where
+the client's log says that it paused it itself, for want of room; any other pause is a person's.
 
 The first round that reads the client's history also sees to what earlier processes left. Their
 failed downloads are removed from the client, those an earlier version held for a person among
@@ -178,7 +179,7 @@ TIDY_SECONDS = 3600.0
 PATIENCE_SECONDS = 1800.0
 #: How long a download may stand with only repair files left before it is resumed: each does for a
 #: moment before the client unpacks it.
-REPAIR_SECONDS = 120.0
+REPAIR_SECONDS = 10.0
 #: How often an import may raise, some half an hour in all, before it is held as any that fails.
 IMPORT_TRIES = 10
 #: How the reason started in an earlier version of a download waiting for room that the client no
@@ -193,6 +194,9 @@ _OPEN_STEPS = tuple(state.IMPORT_STEPS[:-1])
 _PAST_TRANSFER = frozenset(state.IMPORT_STEPS[state.IMPORT_STEPS.index("recorded") :])
 _NO_ROOM = f"{Failure.NO_ROOM}:%"
 _LOST = (MISSING, REMOVED_BEFORE_IMPORT)
+#: The key in engine_meta: when the client's queue was last known to run, as a pause or the end of one
+#: was first seen, so that who paused it can be told after a restart too.
+_RAN_KEY = "client_queue_ran"
 # By database, whether the client paused itself for want of room; None or absent where that is not
 # known yet. The watcher finds it out as it sees the pause, and until it is over the answer stays.
 _PAUSED_ITSELF: dict[str, bool | None] = {}
@@ -214,6 +218,19 @@ def paused_for_room(conn: sqlite3.Connection) -> bool:
     """Whether the client's pause of all downloading is its own, for want of room: the watcher
     ends it once there is enough. Any other is a person's."""
     return bool(_PAUSED_ITSELF.get(_database(conn)))
+
+
+def _keep_ran(conn: sqlite3.Connection, at: float) -> None:
+    with state.own_transaction(conn):
+        conn.execute(
+            "INSERT OR REPLACE INTO engine_meta (key, value) VALUES (?, ?)", (_RAN_KEY, _iso(at))
+        )
+
+
+def _last_ran(conn: sqlite3.Connection) -> float | None:
+    row = conn.execute("SELECT value FROM engine_meta WHERE key = ?", (_RAN_KEY,)).fetchone()
+    at = None if row is None else parse_iso_utc(row[0])
+    return None if at is None else at.timestamp()
 
 
 def _iso(seconds: float) -> str:
@@ -301,8 +318,9 @@ class Watcher:
         # how long of that nothing else moved either, for which it may have waited.
         self._read_at: float | None = None
         self._standing: dict[str, tuple[float, float]] = {}
-        # When the whole client was last seen not paused; when its room was last asked for; and
-        # when it was last resumed with nothing seen to be full since.
+        # When the whole client was last seen not paused, None from when it is paused and before it
+        # is first seen (_RAN_KEY has it then); when its room was last asked for; and when it was
+        # last resumed with nothing seen to be full since.
         self._open_at: float | None = None
         self._room_asked_at = -math.inf
         self._resumed_at = -math.inf
@@ -706,25 +724,31 @@ class Watcher:
         return queue, history
 
     def _watch_pause(self, client: DownloadClient, jobs: Sequence[DownloadJob], at: float) -> None:
-        """Resume the whole client once there is room, where it was want of room that paused it,
-        which it never ends itself. One that was paused before this process saw it running, with
-        room there, was paused by a person, and stays so, as any they pause."""
-        database = _database(self._connect())
+        """Resume the whole client once there is room, where its log says that it paused itself
+        since it last ran, which it never ends itself. Any other pause is a person's, and stays: a
+        full disk alone proves nothing, as it may be why they paused."""
+        conn = self._connect()
+        database = _database(conn)
         if not (jobs and jobs[0].client_paused):
-            self._open_at = at if jobs else self._open_at  # it says so only with a job
+            if jobs:  # it says so only with a job
+                if self._open_at is None:
+                    _keep_ran(conn, at)
+                self._open_at = at
             _PAUSED_ITSELF.pop(database, None)
             return
+        if self._open_at is not None:
+            _keep_ran(conn, self._open_at)
+            self._open_at = None
         itself = _PAUSED_ITSELF.get(database)
         if itself is False or 0 <= at - self._room_asked_at < HISTORY_SECONDS:
             return
         self._room_asked_at = at
         try:
-            spare = client.spare_room()
             if itself is None:
-                itself = _PAUSED_ITSELF[database] = (spare is not None and spare < 0) or (
-                    self._open_at is not None and client.paused_for_room(self._open_at)
-                )
-            if spare is None or not itself:
+                ran = _last_ran(conn)
+                itself = ran is not None and client.paused_for_room(ran)
+                _PAUSED_ITSELF[database] = itself
+            if not itself or (spare := client.spare_room()) is None:
                 return
             if spare < ROOM_MARGIN:
                 self._resumed_at = -math.inf
@@ -840,7 +864,7 @@ class Watcher:
         if job.in_history or job.status is JobStatus.FAILED:
             return self._finished(conn, grab, job)
         still, alone = self._standing.get(tracking, (0.0, 0.0))
-        if alone >= PATIENCE_SECONDS and self._stood_still(conn, grab, job, alone):
+        if alone >= PATIENCE_SECONDS and self._stood_still(conn, grab, job, still, alone):
             return self._state_of(conn, grab)
         paused = job.status is JobStatus.PAUSED and job.remaining_bytes and not job.client_paused
         if paused or (job.only_repair_left and still >= REPAIR_SECONDS):
@@ -855,15 +879,25 @@ class Watcher:
         return self._move(conn, grab, target, client_job_id=job.client_id)
 
     def _stood_still(
-        self, conn: sqlite3.Connection, grab: sqlite3.Row, job: DownloadJob, seconds: float
+        self,
+        conn: sqlite3.Connection,
+        grab: sqlite3.Row,
+        job: DownloadJob,
+        still: float,
+        seconds: float,
     ) -> bool:
-        """End *grab*, whose *job* stood for *seconds* and was not waiting for another, unless the
-        client says what keeps it. The others begin their time again: one goes at a time, should
-        it be something nobody sees that holds all of them."""
+        """End *grab*, whose *job* stood for *still* seconds, and for *seconds* of them was not
+        waiting for another, unless the client says what keeps it, or may hold it back. The others
+        begin their time again: one goes at a time, should it be something nobody sees that holds
+        all of them."""
         self._standing = {tracking: (still, 0.0) for tracking, (still, _) in self._standing.items()}
         client, now = self._client_for(), self._clock()
         try:
             if client is None or news_server.problems(conn) or not client.is_free(now - seconds):
+                return False
+            # It may hold a new post back, which it says nowhere of the download itself.
+            paused = job.status is JobStatus.PAUSED
+            if not paused and still < PATIENCE_SECONDS + client.propagation_delay():
                 return False
         except DownloadClientError as exc:
             logger.warning("the download client's state not read: %s", exc)

@@ -62,6 +62,8 @@ CUT_SHORT = "the download's file was cut short as the disk was full"
 STOOD_STILL = "NZBGet stopped working on the download"
 #: The reasons that say nothing against a release the first time: it is only blocked for a second.
 _FORGIVEN_ONCE = (CUT_SHORT, STOOD_STILL)
+#: How soon after the first the second must come to say something: months apart they are chance.
+AGAIN_WITHIN = timedelta(days=7)
 #: Why a grab failed that NZBGet turned away as one it has or had already, with no files of it left.
 SKIPPED = "NZBGet skipped it as one it had before"
 #: Why a grab failed whose download's videos are not what it is for, or only a part of it.
@@ -135,7 +137,7 @@ def release_failed(
     if grab is None:
         return None
     # Once is the disk's or the client's doing; again, it was posted so.
-    blamed = reason not in _FORGIVEN_ONCE or _ended_so_before(conn, grab, reason)
+    blamed = reason not in _FORGIVEN_ONCE or _ended_so_before(conn, grab, reason, now)
     gave_up = state.fail_release(
         conn,
         grab_id,
@@ -170,13 +172,15 @@ def release_failed(
     return gave_up
 
 
-def _ended_so_before(conn: sqlite3.Connection, grab: sqlite3.Row, reason: str) -> bool:
-    """Whether another download of the same release for the title failed for *reason*."""
+def _ended_so_before(conn: sqlite3.Connection, grab: sqlite3.Row, reason: str, now: str) -> bool:
+    """Whether another download of the same release for the title failed for *reason* within
+    ``AGAIN_WITHIN``."""
+    since = (datetime.fromisoformat(now) - AGAIN_WITHIN).isoformat()
     return (
         conn.execute(
             "SELECT 1 FROM engine_grabs WHERE kind = ? AND title_id = ? AND release_title = ?"
-            " AND id != ? AND last_error = ? LIMIT 1",
-            (grab["kind"], grab["title_id"], grab["release_title"], grab["id"], reason),
+            " AND id != ? AND last_error = ? AND state_since > ? LIMIT 1",
+            (grab["kind"], grab["title_id"], grab["release_title"], grab["id"], reason, since),
         ).fetchone()
         is not None
     )
@@ -226,7 +230,7 @@ def skipped(
     grab = state.get_grab(conn, grab_id)
     if grab is None:
         return
-    if not _ended_so_before(conn, grab, SKIPPED):
+    if not _ended_so_before(conn, grab, SKIPPED, now):
         blameless(conn, grab_id, SKIPPED, now=now, next_release=next_release)
     elif set_aside(conn, grab_id, SKIPPED, now=now):
         grab_next(conn, grab_id, now=now, next_release=next_release)

@@ -460,6 +460,8 @@ class TestIsFree:
                 {"NewsServers": [{"Active": True, "QuotaReached": q} for q in (True, False)]},
                 True,
             ),
+            ({"NewsServers": [{"Active": False, "QuotaReached": False}]}, False),
+            ({"NewsServers": []}, True),
         ],
     )
     def test_nzbget_is_free_to_download_unless_it_says_what_keeps_it(
@@ -472,6 +474,18 @@ class TestIsFree:
         said = {"Kind": "ERROR", "Time": 5, "Text": "Connection to news.example.invalid failed"}
         rpc.results |= {"status": {}, "log": [said]}
         assert client.is_free(0) is False
+
+
+class TestPropagationDelay:
+    def test_it_is_given_in_seconds(self, client, rpc):
+        rpc.results["config"] = [{"Name": "PropagationDelay", "Value": "45"}]
+        assert client.propagation_delay() == 45 * 60
+
+    @pytest.mark.parametrize("config", [[], [{"Name": "PropagationDelay", "Value": "soon"}]])
+    def test_one_that_cannot_be_read_is_not_taken_for_none(self, client, rpc, config):
+        rpc.results["config"] = config
+        with pytest.raises(DownloadClientError):
+            client.propagation_delay()
 
 
 class TestNewsServerFails:

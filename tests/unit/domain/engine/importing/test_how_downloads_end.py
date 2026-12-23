@@ -210,9 +210,9 @@ TABLE = [
     Row(("ParStatus",), _nzbget(ParStatus="MANUAL"), NOW_NEXT),
     Row(("UnpackStatus",), _nzbget(UnpackStatus="PASSWORD"), NOW_NEXT),
     Row(("UnpackStatus",), _nzbget(UnpackStatus="FAILURE"), NOW_NEXT),
-    Row(("UnpackStatus", "self._why_unfinished(job)", "why"), _no_room_at_nzbget, GOES_ON),
+    Row(("UnpackStatus",), _no_room_at_nzbget, GOES_ON),
     Row(("MoveStatus",), _nzbget(MoveStatus="FAILURE"), LATER_AGAIN),
-    Row(("MoveStatus", "self._why_unfinished(job)"), _disk_away, GOES_ON),
+    Row(("MoveStatus", "FINISH_AWAY"), _disk_away, GOES_ON),
     Row(("ScriptStatus",), _nzbget(ScriptStatus="FAILURE", seen=True), "imported"),
     Row(("MarkStatus",), _nzbget(MarkStatus="BAD"), NOW_NEXT),
     *(
@@ -228,25 +228,25 @@ TABLE = [
     Row(("paused",), _paused(client_paused=True), GOES_ON),
     Row(("only_repair_left",), _stands(status=JobStatus.PAUSED, remaining_bytes=0), "imported"),
     Row((failures.STOOD_STILL,), _stands(), LATER_AGAIN),
-    Row(("MISSING", "lost"), _gone, LATER_AGAIN),
+    Row(("MISSING",), _gone, LATER_AGAIN),
     Row(("REMOVED_BEFORE_IMPORT",), _finished_and_gone, LATER_AGAIN),
     Row(("NO_FOLDER",), _finishes_as(output_path=None), LATER_NEXT),
     Row(("UNUSABLE",), _finishes_as(output_path="/films/../elsewhere"), GOES_ON),
-    Row(("unreadable_reason(conn, exc.path, exc.error)",), _unreadable, LATER_AGAIN),
-    Row(("cleanup.SHARED", "why"), _shared, LATER_AGAIN),
+    Row(("CANNOT_READ",), _unreadable, LATER_AGAIN),
+    Row(("cleanup.SHARED",), _shared, LATER_AGAIN),
     Row(("IMPORT_RAISES",), lambda home: setattr(home, "fault", ValueError("x")), LATER_AGAIN),
     # What stops an import.
-    Row(("gone", "missing"), _import(f"{run.NOT_AT}/x"), LATER_AGAIN),
-    Row(("DISK_AWAY", "gone", "missing"), _import(run.DISK_AWAY), GOES_ON),
-    Row(("fault",), _import("the root folder /x is not mounted"), GOES_ON),
-    Row(("fault",), _import(f"the root folder /x {run.CANNOT_MARK}"), GOES_ON),
+    Row(("NOT_AT",), _import(f"{run.NOT_AT}/x"), LATER_AGAIN),
+    Row(("DISK_AWAY",), _import(run.DISK_AWAY), GOES_ON),
+    Row(("the root folder ",), _import("the root folder /x is not mounted"), GOES_ON),
+    Row(("the root folder ",), _import(f"the root folder /x {run.CANNOT_MARK}"), GOES_ON),
     Row(
-        ("unreadable_reason(conn, local_path, exc)",),
+        ("CANNOT_READ",),
         _import(_errno(errno.EIO, f"{run.CANNOT_READ}: ")),
         LATER_AGAIN,
     ),
     Row(
-        ("unreadable_reason(conn, local_path, exc)",),
+        ("CANNOT_READ",),
         _import(_errno(errno.EACCES, f"{run.CANNOT_READ}: ")),
         GOES_ON,
     ),
@@ -274,10 +274,10 @@ TABLE = [
     Row(("_PLACED_GONE",), _import("the placed file is gone: x"), LATER_AGAIN),
     Row(("NO_MOVIE",), _import(run.NO_MOVIE), NOW_NEXT),
     Row(("_NO_EPISODES",), _import(f"{run._NO_EPISODES}x cannot be told"), NOW_NEXT),
-    Row(("str(exc)",), _import(_errno(errno.EIO)), LATER_AGAIN),
-    Row(("str(exc)",), _import(_errno(errno.ENOSPC)), GOES_ON),
-    Row(("left",), _import("no file of the download was planned"), LATER_AGAIN),
-    Row(("left",), _import("x was not imported"), LATER_AGAIN),
+    Row(("exc",), _import(_errno(errno.EIO)), LATER_AGAIN),
+    Row(("exc",), _import(_errno(errno.ENOSPC)), GOES_ON),
+    Row(("_NONE_PLANNED",), _import("no file of the download was planned"), LATER_AGAIN),
+    Row(("left[0]['source_path']",), _import("x was not imported"), LATER_AGAIN),
     Row((Failure.NO_ROOM,), _import("no_room: x"), GOES_ON),
     Row((Failure.PERMISSION_DENIED,), _import("permission_denied: x"), GOES_ON),
     Row((Failure.NOT_A_FILE,), _import("not_a_file: x"), NOW_NEXT),
@@ -328,7 +328,8 @@ def test_a_stopped_download_ends_or_goes_on_by_itself(home, monkeypatch, row):
 
 def _reasons() -> set[str]:
     """Every reason for which the code stops a download: each it gives where it holds one, each way
-    a file can fail to be placed, and each status and pause of NZBGet's."""
+    a file can fail to be placed, and each status and pause of NZBGet's. One handed on in a
+    variable, or by a function, of the importer or the watcher is followed to where it is written."""
     found = {str(failure) for failure in Failure}
     found |= {name for name in nzbget._HISTORY_FIELDS if name.endswith("Status")}
     found |= {*nzbget._DELETE_FAILED, *nzbget._DELETE_DUPLICATE}
@@ -340,34 +341,93 @@ def _reasons() -> set[str]:
         if name.startswith("only_")
     }
     at = {"_Hold": 0, "_held": 2, "_hold": 2, "_say": 2}
-    for module in (run, watcher):
-        for call in ast.walk(ast.parse(inspect.getsource(module))):
-            # Of several files' reasons the first is kept.
-            if isinstance(call, ast.Assign) and ast.unparse(call).startswith("held = held or "):
-                found |= _said(call.value.values[-1])  # type: ignore[attr-defined]
-            if not isinstance(call, ast.Call):
-                continue
-            name = getattr(call.func, "id", getattr(call.func, "attr", ""))
-            if name not in at or len(call.args) <= at[name]:
-                continue
-            found |= _said(call.args[at[name]])
-    return found
+    code = _Code(run, watcher)
+    for function in code.functions:
+        for call in code.of(function, ast.Call):
+            where = at.get(_called(call))
+            if where is not None and len(call.args) > where:
+                found |= code.said(call.args[where], function)
+    return found - {""}
 
 
-def _said(node: ast.expr) -> set[str]:
-    if isinstance(node, ast.IfExp):
-        return _said(node.body) | _said(node.orelse)
-    if isinstance(node, ast.JoinedStr):
-        start = node.values[0]
-        return _said(start.value if isinstance(start, ast.FormattedValue) else start)
-    return {node.value if isinstance(node, ast.Constant) else ast.unparse(node)}
+def _called(call: ast.Call) -> str:
+    return str(getattr(call.func, "id", getattr(call.func, "attr", "")))
+
+
+class _Code:
+    """The functions of some modules, and what a string in one of them can be."""
+
+    def __init__(self, *modules: object) -> None:
+        trees = [ast.parse(inspect.getsource(module)) for module in modules]  # type: ignore[arg-type]
+        self.functions = [n for t in trees for n in ast.walk(t) if isinstance(n, ast.FunctionDef)]
+        self._followed: set[tuple[str, str]] = set()
+
+    def of[N: ast.AST](self, function: ast.FunctionDef, kind: type[N]) -> list[N]:
+        """The nodes of *kind* in *function*, but not those of a function within it."""
+        found, left = [], list(ast.iter_child_nodes(function))
+        while left:
+            node = left.pop()
+            if isinstance(node, kind):
+                found.append(node)
+            if not isinstance(node, ast.FunctionDef):
+                left += ast.iter_child_nodes(node)
+        return found
+
+    def said(self, node: ast.expr, function: ast.FunctionDef) -> set[str]:
+        """The reasons *node* of *function* can be, each by its constant or how it starts."""
+        if isinstance(node, ast.JoinedStr):
+            node = node.values[0]
+        if isinstance(node, ast.FormattedValue):
+            node = node.value
+        if isinstance(node, ast.Constant):
+            return {str(node.value or "")}
+        values: list[tuple[ast.expr | None, ast.FunctionDef]] = []
+        if isinstance(node, ast.IfExp):
+            values = [(node.body, function), (node.orelse, function)]
+        elif isinstance(node, ast.BoolOp):
+            values = [(value, function) for value in node.values]
+        elif isinstance(node, ast.Call) and _called(node) == "str":
+            values = [(node.args[0], function)]
+        elif isinstance(node, ast.Call):
+            made_by = [f for f in self.functions if f.name == _called(node)]
+            values = [(r.value, f) for f in made_by for r in self.of(f, ast.Return)]
+        elif isinstance(node, ast.Name) and not node.id.isupper():
+            values = self._given(node.id, function)
+        elif isinstance(node, ast.Attribute) and ast.unparse(node.value) == "Failure":
+            return {str(Failure[node.attr])}
+        if not values:
+            return {ast.unparse(node)}
+        if (function.name, ast.unparse(node)) in self._followed:
+            return set()
+        self._followed.add((function.name, ast.unparse(node)))
+        return set().union(*(self.said(value, f) for value, f in values if value is not None))
+
+    def _given(
+        self, name: str, function: ast.FunctionDef
+    ) -> list[tuple[ast.expr | None, ast.FunctionDef]]:
+        """All that *function* puts into its variable *name*, or is called with for it."""
+        given: list[tuple[ast.expr | None, ast.FunctionDef]] = [
+            (n.value, function) for n in self.of(function, ast.NamedExpr) if n.target.id == name
+        ]
+        for assigned in self.of(function, ast.Assign):
+            names = {t.id for t in assigned.targets if isinstance(t, ast.Name)}
+            given += [(assigned.value, function)] if name in names else []
+        order = [a.arg for a in function.args.args if a.arg != "self"]
+        if name in order + [a.arg for a in function.args.kwonlyargs]:
+            for caller in self.functions:
+                for call in self.of(caller, ast.Call):
+                    if _called(call) != function.name:
+                        continue
+                    by_place = dict(zip(order, call.args, strict=False))
+                    by_name = {k.arg: k.value for k in call.keywords}
+                    given.append(({**by_place, **by_name}.get(name), caller))
+        return given
 
 
 def test_every_reason_in_the_code_has_a_row():
     rows = {str(name) for row in TABLE for name in row.of}
     # These only pass on a reason that has a row of its own.
-    passed_on = {"reason", "outcome.failure", "str(hold)", "held", "detail"}
-    assert _reasons() - passed_on == rows - passed_on
+    assert _reasons() - {"hold", "outcome.failure", "left[0]['error']"} == rows
 
 
 def _past_health_in_the_queue(home: _Home) -> None:
@@ -582,39 +642,64 @@ def test_a_paused_download_of_ours_is_resumed_and_no_other(home):
     assert home.client.resumed == [ours]
 
 
-def test_a_queue_paused_with_room_there_is_left_alone(home):
-    home.client.finished = []
-    home.client.queued = [_job("trk-f", client_paused=True)]
+@pytest.mark.parametrize("spare", [-1, 10**12], ids=["a full disk", "room"])
+@pytest.mark.parametrize("seen_running", [True, False])
+def test_a_queue_a_person_paused_is_left_alone_however_full_the_disk(home, spare, seen_running):
+    client: _Client = home.client
+    client.finished, client.queued = [], [_job("trk-f", client_paused=True)]
+    if seen_running:
+        client.queued = [_job("trk-f")]
+        client.paused_itself_at = home.clock[0] - 60  # that one was over before
+        home.rounds(1)
+        client.queued = [_job("trk-f", client_paused=True)]
+    client.spare = spare
     home.rounds(5)
-    home.client.spare = -1  # the disk fills only after that
+    home.watcher = home.restart()
     home.rounds(5)
-    home.client.spare = 10**12
+    client.spare = 10**12
     home.rounds(5)
-    assert home.client.resumed == []
+    assert client.resumed == []
 
 
-@pytest.mark.parametrize("told_by", ["the space", "the log"])
-def test_a_queue_nzbget_paused_as_its_disk_was_full_goes_on_once_there_is_room(home, told_by):
+@pytest.mark.parametrize("restarts", ["never", "while it is paused", "as it is paused"])
+def test_a_queue_nzbget_paused_as_its_disk_was_full_goes_on_once_there_is_room(home, restarts):
     client: _Client = home.client
     client.finished, client.queued = [], [_job("trk-f")]
     home.rounds(1)
     client.queued = [_job("trk-f", client_paused=True)]
-    if told_by == "the space":
-        client.spare = -1
-    else:
-        client.spare, client.paused_itself = watcher.ROOM_MARGIN - 1, True
-    home.rounds(3)
+    client.spare, client.paused_itself_at = watcher.ROOM_MARGIN - 1, home.clock[0] + 1
+    if restarts != "as it is paused":
+        home.rounds(3)
     assert client.resumed == []
+    if restarts != "never":
+        home.watcher = home.restart()
     client.spare = watcher.ROOM_MARGIN
     home.rounds(1)
     assert client.resumed == [None]
+
+
+def test_a_pause_of_nzbgets_own_that_is_over_does_not_make_the_next_one_its_own(home):
+    client: _Client = home.client
+    client.finished, client.queued = [], [_job("trk-f")]
+    home.rounds(1)
+    client.queued = [_job("trk-f", client_paused=True)]
+    client.spare, client.paused_itself_at = -1, home.clock[0] + 1
+    home.rounds(1)
+    client.queued = [_job("trk-f")]
+    home.rounds(1)
+    client.queued = [_job("trk-f", client_paused=True)]  # by a person
+    client.spare = 10**12
+    home.watcher = home.restart()
+    home.rounds(2)
+    assert client.resumed == []
 
 
 def test_a_client_that_pauses_itself_again_with_room_there_is_not_resumed_each_round(home):
     client: _Client = home.client
     client.finished, client.queued = [], [_job("trk-f")]
     home.rounds(1)
-    client.queued, client.paused_itself = [_job("trk-f", client_paused=True)], True
+    client.queued = [_job("trk-f", client_paused=True)]
+    client.paused_itself_at = home.clock[0] + 1
     home.rounds(20)
     assert client.resumed == [None]
 
@@ -641,19 +726,19 @@ def _progress(home: _Home, minutes: int, **fields: object) -> None:
         home.rounds(1, after=30)
 
 
-def test_repair_files_left_over_are_not_fetched_until_the_download_has_stood_for_two_minutes(home):
+def test_repair_files_left_over_are_not_fetched_before_the_download_has_stood_for_a_moment(home):
     left = _job("trk-f", status=JobStatus.PAUSED, remaining_bytes=0)
     home.client.finished, home.client.queued = [], [left]
-    home.rounds(4, after=30)
+    home.rounds(4, after=watcher.REPAIR_SECONDS / 4)
     assert home.client.resumed == []
-    home.rounds(1, after=30)
+    home.rounds(1, after=watcher.REPAIR_SECONDS / 4)
     assert home.client.resumed == [left]
 
 
 def test_repair_files_left_over_are_fetched_though_another_download_goes_on(home):
     home.client.finished = []
     home.client.queued = [_job("trk-f", status=JobStatus.PAUSED, remaining_bytes=0)]
-    _progress(home, 3, status=JobStatus.DOWNLOADING)
+    _progress(home, 1, status=JobStatus.DOWNLOADING)
     assert len(home.client.resumed) == 1
 
 
@@ -681,13 +766,15 @@ def test_a_download_the_client_says_it_cannot_go_on_with_is_left_to_wait(home):
     assert _state(home.conn, home.gid) == "downloading" and home.searched == []
 
 
-def test_a_release_that_stands_still_twice_is_blocked_the_second_time(home):
+@pytest.mark.parametrize("apart", [0, 90 * DAY], ids=["soon after", "months apart"])
+def test_a_release_that_stands_still_twice_within_a_week_is_blocked(home, apart):
     _stands()(home)
     title, blocked = state.get_grab(home.conn, home.gid)["title_id"], []
     for number in range(2):
         assert HALF_AN_HOUR <= home.until_over(2 * HALF_AN_HOUR) < HALF_AN_HOUR + 200
         assert home.client.queued == []  # it is taken out of the client
         blocked.append(home.blocked())
+        home.clock[0] += apart
         home.gid = state.begin_grab(
             home.conn, tracking_id=f"trk-{number}", kind="movie", title_id=title,
             release_title="Film.2020", origin="retry", now=watcher._iso(home.clock[0]),
@@ -695,7 +782,28 @@ def test_a_release_that_stands_still_twice_is_blocked_the_second_time(home):
         )  # fmt: skip
         _at(home.conn, home.gid, "downloading")
         home.client.queued = [_job(f"trk-{number}")]
-    assert blocked == [0, 1]
+    assert blocked == ([0, 0] if apart else [0, 1])
+
+
+def test_a_post_nzbget_holds_back_for_a_time_does_not_stand_still(home):
+    _stands()(home)
+    home.client.delay = 2 * HALF_AN_HOUR
+    assert home.until_over(5 * HALF_AN_HOUR) >= 3 * HALF_AN_HOUR
+    assert _state(home.conn, home.gid) == "failed"
+
+
+def test_nothing_is_removed_while_nzbget_does_not_say_how_long_it_holds_posts_back(home):
+    _stands()(home)
+    home.client.delay = None
+    home.until_over(4 * HALF_AN_HOUR)
+    assert _state(home.conn, home.gid) == "downloading" and home.searched == []
+
+
+def test_a_finished_download_nzbget_never_unpacks_ends_though_it_holds_new_posts_back(home):
+    _stands(status=JobStatus.PAUSED, remaining_bytes=0)(home)
+    home.client.resume = home.client.resumed.append
+    home.client.delay = 10 * HALF_AN_HOUR
+    assert home.until_over(2 * HALF_AN_HOUR) < HALF_AN_HOUR + 200
 
 
 def test_of_several_downloads_that_stand_still_only_one_goes_at_a_time(home):
@@ -718,8 +826,11 @@ def _told(home: _Home) -> str | None:
 @pytest.mark.parametrize("who", ["a full disk", "a person"])
 def test_the_health_check_says_of_a_pause_what_the_watcher_makes_of_it(home, who):
     client: _Client = home.client
-    client.finished, client.queued = [], [_job("trk-f", client_paused=True)]
-    client.spare = -1 if who == "a full disk" else 10**12
+    client.finished, client.queued = [], [_job("trk-f")]
+    home.rounds(1)
+    client.queued, client.spare = [_job("trk-f", client_paused=True)], -1
+    if who == "a full disk":
+        client.paused_itself_at = home.clock[0] + 1
     home.rounds(1)
     itself = "space" if who == "a full disk" else None
     assert _told(home) == itself

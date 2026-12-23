@@ -110,7 +110,9 @@ _JOB_LOG_ENTRIES = 2000
 
 
 #: What it says as it pauses all downloading by itself: under its DiskSpace, or unable to write.
-_PAUSED_FOR_ROOM = re.compile(r"Low disk space on .*|Could not write to disk\. Pausing download")
+_PAUSED_FOR_ROOM = re.compile(
+    r"(?:Low disk space on .*|Could not write to disk)\. Pausing download"
+)
 #: The health, in thousandths, under which it gives a download up that has no repair files it
 #: knows of, though it then gives 1000 as the critical one.
 _CRITICAL_UNKNOWN = 850
@@ -613,10 +615,20 @@ class NzbgetClient:
         if status.get("DownloadPaused") or status.get("QuotaReached") or status.get("PostJobCount"):
             return False
         listed = status.get("NewsServers")
-        servers = [s for s in listed if s.get("Active")] if isinstance(listed, list) else []
-        if servers and all(server.get("QuotaReached") for server in servers):
+        # None of them switched on is as much as all of them over their quota.
+        if (
+            isinstance(listed, list)
+            and listed
+            and all(server.get("QuotaReached") for server in listed if server.get("Active"))
+        ):
             return False
         return not self.news_server_fails(since)
+
+    def propagation_delay(self) -> float:
+        try:
+            return int(self._config()["PropagationDelay"]) * 60.0
+        except (KeyError, ValueError) as exc:
+            raise DownloadClientError("NZBGet PropagationDelay is not a number") from exc
 
     def news_server_fails(self, since: float) -> bool:
         status = self.call("status")

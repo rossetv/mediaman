@@ -201,8 +201,13 @@ class DownloadClient(Protocol):
 
     def is_free(self, since: float) -> bool:
         """Whether the client could download now for all it says: it is not paused or over a quota,
-        does not work on what it downloaded, and no news server failed since *since* (a time
-        stamp). Raises DownloadClientError."""
+        does not work on what it downloaded, has a news server switched on, and none failed since
+        *since* (a time stamp). Raises DownloadClientError."""
+        ...
+
+    def propagation_delay(self) -> float:
+        """For how many seconds after it was posted the client holds a download back. Raises
+        DownloadClientError where it cannot be told."""
         ...
 
     def renamed_alike(self, job: DownloadJob) -> int | None:
