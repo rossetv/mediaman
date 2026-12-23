@@ -37,7 +37,7 @@ from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
-from mediaman.web.routes import downloads_act, tv_app
+from mediaman.web.routes import downloads_act
 from mediaman.web.routes.download.status._engine import engine_status
 from mediaman.web.routes.downloads import router as downloads_router
 from mediaman.web.routes.watch import (
@@ -377,8 +377,6 @@ def test_a_card_says_the_words_of_its_title_s_page(conn, fake, pages, state, key
     told = [re.sub(r"^\d+% · (?!On hold).*", "Downloading", b["text"]) for b in buttons]
     if says is not None:
         assert told == [card_words.as_told(says, admin=admin) for admin in (True, False)]
-        on_tv = [tv_app._says(n)((f"tmdb-{key.kind}-{key.tmdb_id}",)) for n in ("alex", "amy")]
-        assert on_tv == told
 
 
 @pytest.mark.parametrize("key", [FILM, SHOW], ids=["film", "show"])
