@@ -687,7 +687,8 @@ def _kept_answer(conn: sqlite3.Connection, client_id: int) -> Asked | None:
     """What the client last said to the login it has now; None where it said nothing to it."""
     kept = kept_json(conn, f"client_answer:{client_id}")
     login = config_store.changed_at(conn, "client", client_id, "login_changed")
-    if kept.pop("login", None) != login:
+    # One written by another version may not have these fields: it is as none kept.
+    if kept.pop("login", None) != login or set(kept) != set(Asked._fields):
         return None
     return Asked(**{**kept, "categories": ()})
 

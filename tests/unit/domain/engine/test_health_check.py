@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import threading
 import time
@@ -76,6 +77,19 @@ def _known_codes(conn, secret_key):
     """The problems the read that asks nothing tells of."""
     found = health_check.find(conn, secret_key, [], mode="on", now=NOON, probe=False)
     return [p.code for p in found.problems]
+
+
+@pytest.mark.parametrize(
+    "kept",
+    [{"answer": "silent", "added_later": 1}, {"answer": "silent"}, {"news": True}],
+    ids=["a field more", "fields fewer", "no answer"],
+)
+def test_a_kept_answer_of_another_version_is_as_none_kept(conn, secret_key, kept):
+    client = _nzbget(conn, secret_key)
+    login = config_store.changed_at(conn, "client", client, "login_changed")
+    health_check.keep(conn, f"client_answer:{client}", json.dumps({**kept, "login": login}))
+
+    assert not {"nzbget_never", "nzbget_down"} & set(_known_codes(conn, secret_key))
 
 
 def test_an_answer_that_cannot_be_written_costs_the_read_nothing_and_is_kept_by_the_next(
