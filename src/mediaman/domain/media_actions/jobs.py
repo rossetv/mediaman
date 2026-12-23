@@ -733,8 +733,7 @@ def _asked_about(engine: Engine, key: TitleKey, seasons: Collection[int]) -> lis
 
 
 def _drop_copies(engine: Engine, downloads: Sequence[QueueItem]) -> None:
-    """Drop these downloads, whose release is not to be taken again, leaving what they are for
-    as wanted as it was."""
+    """Drop these downloads, leaving what they are for as wanted as it was."""
     for download in downloads:
         if download.stoppable:
             engine.retry(download.ref, fetch_next=False)

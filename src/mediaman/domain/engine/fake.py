@@ -820,12 +820,10 @@ class FakeEngine:
         self._answering()
         grab = self._stoppable(ref)
         del self._grabs[ref]
-        key = grab.release.key
         if not fetch_next:
-            if all(slot in self._titles[key].files for slot in grab.slots):
-                self._block_release(grab.release, STOPPED)
             self._emit(EventKind.CANCELLED, grab, reason=STOPPED)
             return None
+        key = grab.release.key
         self._block_release(grab.release, "tried another release")
         self._emit(EventKind.CANCELLED, grab, reason="tried again with another release")
         if grab.replace_existing:

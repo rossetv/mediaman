@@ -287,7 +287,7 @@ def test_stop_of_a_copy_of_what_a_show_has_drops_it_and_keeps_those_wanted(fake,
 
     assert fake.queue() == ()
     assert [(e.has_file, e.wanted) for e in fake.episodes(SHOW, 1)] == [(True, True)] * 2
-    assert [b.release_name for b in fake.blocklist(SHOW)] == ["again"]
+    assert fake.blocklist(SHOW) == ()
 
 
 def test_stop_of_a_show_with_a_copy_on_its_way_stops_only_what_is_not_here(fake, admin):
@@ -317,22 +317,6 @@ def test_stop_of_a_pack_that_also_brings_what_is_missing_refuses_no_release(fake
     assert fake.blocklist(SHOW) == ()
 
 
-def test_a_copy_of_a_film_stopped_is_offered_again_once_the_film_is_wanted_again(
-    fake, admin, conn, app_factory
-):
-    fake.add_title(FILM)
-    fake.finish(_downloading(fake, _release(FILM, "one")))
-    release = _release(FILM, "two")
-    fake.offer(release)
-    fake.grab(release, replace_existing=True)
-    _keys(_press(admin, "movie-501", "stop"))
-    assert [b.release_name for b in fake.blocklist(FILM)] == ["two"]
-
-    _want(app_factory, conn, "movie")
-
-    assert fake.blocklist(FILM) == ()
-
-
 def test_stop_of_another_copy_of_a_film_keeps_the_film_wanted(fake, admin):
     fake.add_title(FILM)
     fake.finish(_downloading(fake, _release(FILM, "one")))
@@ -344,6 +328,7 @@ def test_stop_of_another_copy_of_a_film_keeps_the_film_wanted(fake, admin):
 
     assert fake.queue() == ()
     assert _still_wanted(fake)
+    assert fake.blocklist(FILM) == ()
 
 
 def _still_wanted(engine: FakeEngine) -> bool:

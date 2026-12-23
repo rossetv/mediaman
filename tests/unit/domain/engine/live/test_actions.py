@@ -25,6 +25,7 @@ from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.candidate import build_candidate
 from mediaman.domain.engine.decide.specs import evaluate
 from mediaman.domain.engine.decide.types import Reason, Unit
+from mediaman.domain.engine.failures import NO_VIDEO
 from mediaman.domain.engine.importing.run import DISK_AWAY, NOT_AT, not_placed_reason
 from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.library import store, wanted
@@ -1010,22 +1011,29 @@ def test_a_download_dropped_with_nothing_to_follow_leaves_the_film_wanted_with_i
     assert movie["monitored"] == 1 and movie["file_id"] is not None
     assert _state(conn, gid) == "cancelled" and client.removed == ["t1"]
     assert state.get_grab(conn, gid)["last_error"] == "stopped by request"
-    assert state.is_blocklisted(conn, "movie", "Rel.1", guid="g-t1")
+    # No other copy of the file is fetched by itself till one is asked for.
+    assert store.get_movie_file(conn, movie["file_id"])["upgrades_stopped"] == 1
     assert conn.execute("SELECT COUNT(*) FROM engine_search_jobs").fetchone()[0] == 0
 
 
-def test_a_dropped_download_that_brings_something_missing_is_not_blocklisted(conn, film):
-    _grab(conn, "movie", film, "t1", origin="upgrade")
+@pytest.mark.parametrize("has_file", [False, True])
+@pytest.mark.parametrize("held_as", [None, NO_VIDEO])
+def test_a_stop_blocks_no_release_but_one_that_failed(conn, film, has_file, held_as):
+    if has_file:
+        store.add_movie_file(conn, film, "f.mkv", STAMP)
+    gid = _grab(conn, "movie", film, "t1", origin="upgrade")
+    if held_as:
+        state.set_grab_state(conn, gid, "held", STAMP, error=held_as, our_fault=True)
 
     actions.retry(conn, "on", "t1", now=NOW, client=None, mapper=MAPPER, next_release=None)
 
-    assert not state.is_blocklisted(conn, "movie", "Rel.1", guid="g-t1")
+    assert state.is_blocklisted(conn, "movie", "Rel.1", guid="g-t1") is bool(held_as)
 
 
 def test_wanting_a_title_again_lifts_what_a_stop_blocklisted_and_nothing_else(conn, film, press):
-    store.add_movie_file(conn, film, "f.mkv", STAMP)
-    _grab(conn, "movie", film, "t1", origin="upgrade")
-    actions.retry(conn, "on", "t1", now=NOW, client=None, mapper=MAPPER, next_release=None)
+    # As a stop once did.
+    reason = "stopped by request"
+    state.add_blocklist(conn, "movie", film, "Rel.1", STAMP, guid="g-t1", reason=reason)
     state.add_blocklist(conn, "movie", film, "Bad.1", STAMP, guid="g-bad", reason="it failed")
 
     actions.set_wanted(conn, "on", FILM, True, now=NOW, press=press, client=None, mapper=MAPPER)
