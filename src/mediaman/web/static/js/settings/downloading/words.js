@@ -432,11 +432,17 @@
             acts: [check('all', 'Check again')]
           });
       }
-      return folder(p, 'mediaman can’t write to ' + (p.path || 'the library folder'),
-        'So finished downloads don’t get into the library there.', {
-          todo: 'Check the disk and the folder’s permissions.',
-          acts: [check('all', 'Check again')]
-        });
+      if (p.what === 'not_writable') {
+        return folder(p, 'mediaman can’t write to ' + (p.path || 'the library folder'),
+          'So finished downloads don’t get into the library there.', {
+            todo: 'Check the disk and the folder’s permissions.',
+            acts: [check('all', 'Check again')]
+          });
+      }
+      return folder(p, 'Finished downloads can’t be put in the library', 'Nothing new gets into the library.', {
+        todo: 'Check the library’s disk, and the folder NZBGet and mediaman share.',
+        acts: [check('all', 'Check again')]
+      });
     },
     folder_slow: function (p) {
       var folders = (p.kinds || []).length > 1 ? ' folders' : ' folder';

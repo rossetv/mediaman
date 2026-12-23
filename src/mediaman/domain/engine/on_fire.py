@@ -37,6 +37,8 @@ _FOLDER = {
     " the library. Check NZBGet’s category folders and that the disk is connected.",
     "not_unpacked": "NZBGet doesn’t unpack what it downloads, so nothing gets into the library."
     " Switch Unpack on in NZBGet, under Settings, Unpack.",
+    "not_filed": "Finished downloads can’t be put in the library. Check the library’s disk, and the"
+    " folder NZBGet and mediaman share.",
     "not_writable": "mediaman can’t write to {path}, so finished downloads don’t get into the"
     " library there. Check the disk and the folder’s permissions.",
 }
@@ -109,10 +111,12 @@ def worst(found: Iterable[Problem], silent: set[str]) -> Call | None:
         )
     gone = next((p for p in found if p.code in _FOLDER_AWAY), None) if "folders" in silent else None
     if folder := first.get("cannot_file") or first.get("not_writable") or gone:
-        what = "no_folder" if folder is gone else folder.what or "not_writable"
+        what = {"not_writable": "not_writable", "cannot_file": folder.what or ""}.get(
+            folder.code, "no_folder"
+        )
         kind = folder.kinds[0] if folder.kinds else ""
         return Call(
-            _FOLDER.get(what, _FOLDER["not_writable"]).format(
+            _FOLDER.get(what, _FOLDER["not_filed"]).format(
                 path=folder.path or "the library folder"
             ),
             f"{_DOWNLOADING_AT}/library-{kind}" if kind else _DOWNLOADING_AT,

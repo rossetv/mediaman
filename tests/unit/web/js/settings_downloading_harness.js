@@ -154,7 +154,7 @@ const scenarios = {
     const said = (code, more) => { const w = p.W.problem(problem(code, more), body([])); return [w.title, w.text, w.todo || '', (w.acts || []).map((a) => a[0])]; };
     return {
       codes: p.W.codes,
-      cannotFile: ['no_folder', 'not_unpacked', 'not_writable'].map((what) => said('cannot_file', { what, path: what === 'not_writable' ? '/shows' : null })),
+      cannotFile: ['no_folder', 'not_unpacked', 'not_writable', 'not_filed', 'brand_new'].map((what) => said('cannot_file', { what, path: what === 'not_writable' ? '/shows' : null })),
       noSpace: said('nzbget_paused', { what: 'space' }),
     };
   },

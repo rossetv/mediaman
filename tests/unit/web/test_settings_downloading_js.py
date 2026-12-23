@@ -38,11 +38,13 @@ def test_the_page_has_words_for_every_code_the_server_gives(seen) -> None:
 
 
 def test_what_keeps_downloads_out_of_the_library_says_its_cause_and_what_to_do(seen) -> None:
-    folder, unpack, write = seen["words"]["cannotFile"]
+    folder, unpack, write, other, unknown = seen["words"]["cannotFile"]
     assert "category folders" in folder[2]
     assert "Unpack" in unpack[2]
     assert "/shows" in write[0] and "permissions" in write[2]
-    assert all("check:all" in acts for *_, acts in (folder, unpack, write))
+    assert all("check:all" in acts for *_, acts in (folder, unpack, write, other))
+    # A cause not known here is not said to be one that is.
+    assert "the folder NZBGet and mediaman share" in other[2] and unknown == other
 
 
 def test_a_pause_for_want_of_room_ends_by_itself_so_nothing_is_offered(seen) -> None:
