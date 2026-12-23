@@ -481,6 +481,9 @@ const scenarios = {
   deleteOfOneAlreadyDeleted: () => deleteAnswered((api) => Promise.reject(
     new api.APIError('already_deleted', 'It is already deleted.', 409)), ROWS.slice(1)),
 
+  deleteOfOneNoLongerThere: () => deleteAnswered((api) => Promise.reject(
+    new api.APIError('not_in_library', 'This item is no longer in the library. Refresh the page.', 403)), ROWS.slice(1)),
+
   deleteOfOneBeingDeleted: () => deleteAnswered((api) => Promise.reject(
     new api.APIError('already_deleting', 'It is already being deleted.', 409)), ROWS),
 

@@ -430,6 +430,15 @@ def lift_stop(engine: Engine, key: TitleKey, episode: EpisodeRef | None) -> None
         logger.warning("swap: %s could not be wanted again", key, exc_info=True)
 
 
+def copies_stopped(conn: sqlite3.Connection, kind: Kind, title: int, episodes: set[int]) -> bool:
+    """Whether a person stopped another copy of the film's file, or of the file of any of these
+    episodes, by the engine's row ids."""
+    # Imported here: the engine's modules are loaded only when a swap needs them.
+    from mediaman.domain.engine.library import wanted
+
+    return wanted.copies_stopped(conn, kind, title, episodes)
+
+
 def press(conn: sqlite3.Connection, asked: Pressed) -> tuple[Swap, bool]:
     """Start the swap the press asks for: the swap to tell of then, and whether it was started.
     None is started once the file has had the most replacements, nor while a swap of the film,
@@ -1031,6 +1040,10 @@ def _look_engine(
             old_size=file.size,
             episode_ids=file.episode_ids or swap.episode_ids,
         )
+    if copies_stopped(conn, key.kind, ids.title, set(swap.episode_ids)):
+        # Its press wanted the file replaced, so a person stopped that since.
+        _cancel(conn, engine, swap)
+        return _close_stopped(conn, swap)
     # The episodes of the file are known now: a swap of another of them may share it.
     if (stopped := _stop(conn, swap, partial(_cancel, conn, engine))) is not None:
         return stopped

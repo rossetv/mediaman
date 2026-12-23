@@ -17,21 +17,29 @@ import pytest
 
 from mediaman.domain.downloads.queue.from_engine import engine_queue
 from mediaman.domain.engine import current, state
+from mediaman.domain.engine.api import NO_ROOM as DISK_FULL
 from mediaman.domain.engine.api import TitleKey, Way
-from mediaman.domain.engine.clients.base import ClientCategory, DownloadJob, JobStatus
+from mediaman.domain.engine.clients.base import (
+    ClientCategory,
+    DownloadJob,
+    DownloadRefusedError,
+    JobStatus,
+)
 from mediaman.domain.engine.clients.path_mapping import PathMapper
-from mediaman.domain.engine.decide import search_state, specs
+from mediaman.domain.engine.decide import planner, search_state, specs
 from mediaman.domain.engine.decide.types import Unit
-from mediaman.domain.engine.failures import UNREAD_RUNTIME
+from mediaman.domain.engine.failures import DELETED_BY_HAND, UNREAD_RUNTIME
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.grab import allowance
+from mediaman.domain.engine.grab.grabber import Grabber
+from mediaman.domain.engine.grab.nzb_fetch import HostPacer
 from mediaman.domain.engine.importing.run import NOT_PLACED, Importer
 from mediaman.domain.engine.importing.watcher import (
     MISSING,
     NOT_FINISHED,
     REMOVED_BEFORE_IMPORT,
 )
-from mediaman.domain.engine.indexers.newznab import NewznabItem
+from mediaman.domain.engine.indexers.newznab import NewznabItem, NewznabNotNzbError
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
 from mediaman.domain.engine.library import presence, store
@@ -45,6 +53,7 @@ from mediaman.domain.eviction.config import EvictionConfig
 from mediaman.domain.eviction.copies import CopyResult
 from mediaman.domain.eviction.disks import NO_ANSWER, LibraryDisk
 from mediaman.domain.eviction.playing import PlayingNow
+from mediaman.domain.eviction.removed import WAITS_FOR
 from mediaman.domain.library.scanner import deletions, removal
 from mediaman.domain.library.scanner.repository.scheduled_actions import schedule_eviction
 from mediaman.platform.storage import disk_reads
@@ -89,13 +98,14 @@ class _Engine(FakeEngine):
         return allowance.take_back(self.world.conn, ref, self.world.now)
 
     def taken_out(self, ref):
-        cancelled = self.world.conn.execute(
-            "SELECT 1 FROM engine_grabs WHERE tracking_id = ? AND state = 'cancelled'", (ref,)
+        stopped = self.world.conn.execute(
+            "SELECT 1 FROM engine_grabs WHERE tracking_id = ? AND state IN ('cancelled', 'failed')",
+            (ref,),
         ).fetchone()
-        return self.world.taken_out.get(ref, "not yet") if cancelled else "gone"
+        return self.world.taken_out.get(ref, "not yet" if stopped else "gone")
 
     def wishes(self):
-        return wishes.claims(self.world.conn, self.world.now)
+        return wishes.claims(self.world.conn, self.world.now, self.world.may_fetch)
 
 
 class _Client:
@@ -156,8 +166,10 @@ class World:
         self.plex = {"1": "movie", "2": "movie"}
         self.now = NOW
         self.downloads: dict[str, int] = {}
-        #: What became of the client's job of each cancelled download, where that is known.
+        #: What became of the client's job of each download that is over, where that is known.
         self.taken_out: dict[str, str] = {}
+        #: Whether the grabber would ask any of these indexers for a release of a title now.
+        self.may_fetch = lambda unit, indexers: True
 
     def disk_of(self, path) -> Path:
         path = str(path)
@@ -983,6 +995,8 @@ def test_a_better_copy_that_fails_gives_nothing_back(world):
     # 4 more are to come and one is spare, for which 0 are free.
     assert world.evicts() == 5
     world.to("Amber", "failed")
+    # What it had written stays too.
+    world.taken_out["Amber"] = "refused"
     write(world.library / "other.bin", 4)
     world.now += timedelta(minutes=10)
     assert world.evicts() == 1
@@ -1495,20 +1509,22 @@ def test_no_title_goes_for_a_film_that_room_would_not_bring(world, search, why):
 
 
 @pytest.mark.parametrize(
-    ("reason", "third_airs", "others"),
+    ("reason", "third_airs", "others", "failed"),
     [
-        ("cutoff", ISO, False),
-        ("retry", (NOW + timedelta(days=9)).isoformat(), False),
-        ("backlog", (NOW + timedelta(days=9)).isoformat(), True),
+        ("cutoff", ISO, False, 0),
+        ("retry", (NOW + timedelta(days=9)).isoformat(), False, 0),
+        ("backlog", (NOW + timedelta(days=9)).isoformat(), True, 0),
+        ("backlog", ISO, False, 3),
     ],
     ids=[
         "a sweep for better copies",
         "a pack whose missing episode has not aired",
         "the right copies of files that are another show's",
+        "a pack held back as better copies of the season failed lately",
     ],
 )
-def test_no_title_goes_for_what_only_takes_the_place_of_files(
-    world, search, reason, third_airs, others
+def test_no_title_goes_for_what_only_takes_the_place_of_files_or_is_held_back(
+    world, search, reason, third_airs, others, failed
 ):
     for _ in range(12):
         world.title()
@@ -1533,6 +1549,13 @@ def test_no_title_goes_for_what_only_takes_the_place_of_files(
     if others:
         conn.execute("UPDATE engine_episode_files SET other_show_state = 'replace'")
         conn.commit()
+    for n in range(failed):
+        grab = state.begin_grab(
+            conn, tracking_id=f"bad {n}", kind="tv", title_id=show, release_title=f"Bad.{n}",
+            origin="upgrade", now=ISO, episode_ids=episodes[:1], size_bytes=UNIT,
+        )  # fmt: skip
+        state.set_grab_state(conn, grab, "queued", ISO, client_job_id="1")
+        state.set_grab_state(conn, grab, "failed", ISO, our_fault=False)
     job = search_state.enqueue(conn, Unit("tv", show, 1), reason, ISO)
     conn.execute(
         "UPDATE engine_search_jobs SET started_at = ?, finished_at = ?, outcome = 'no_space'",
@@ -1541,6 +1564,7 @@ def test_no_title_goes_for_what_only_takes_the_place_of_files(
     conn.commit()
     pack = {"guid": "g", "release_title": "Show.S01", "size_bytes": 8 * UNIT, "rank": 0}
     pack["parsed"] = {"episode_ids": episodes}
+    pack["rejection"] = json.dumps([{"kind": "other", "reason": "no_space", "text": "no room"}])
     state.record_candidates(conn, job, [pack], (NOW + timedelta(days=1)).isoformat())
 
     assert wishes.waiting(conn, NOW) == [] and world.evicts() == 0
@@ -1570,6 +1594,7 @@ def _states(world) -> dict[str, str]:
         ("queued", False),
         ("begun", False),
         ("begun here", False),
+        ("of files that are another show's", False),
         ("being unpacked", True),
         ("asked for", True),
     ],
@@ -1591,6 +1616,10 @@ def test_no_title_goes_while_a_better_copy_nobody_asked_for_can_give_up_its_room
     elif how == "asked for":
         world.conn.execute("UPDATE engine_grabs SET asked = 1")
         world.conn.commit()
+    elif "another show" in how:
+        # Such a file counts as none for the search, so the right copy is no upgrade to it.
+        world.conn.execute("UPDATE engine_grabs SET origin = 'backlog'")
+        world.conn.commit()
     world.set_free(KEEP + 8)
     world.run_pass()
     assert "cancelled" not in _states(world).values(), "nothing else wants the room"
@@ -1606,6 +1635,390 @@ def test_no_title_goes_while_a_better_copy_nobody_asked_for_can_give_up_its_room
     film = store.add_movie(world.conn, tmdb_id=555, title="Other", now=ISO)
     store.set_title_path(world.conn, "movie", film, world.root[world.library], "Other")
     assert allowance._rooms(world.conn).for_title(Unit("movie", film)) < 8 * UNIT
+
+
+class _Episodes:
+    """Offers releases of a show, by what follows its name and how many units each is, and says
+    which were fetched; those *gone* it no longer has."""
+
+    def __init__(self, offered: dict[str, int], gone: tuple[str, ...] = ()) -> None:
+        self.offered, self.gone = offered, gone
+        self.fetched: list[str] = []
+
+    def search(self, kind, **_):
+        [film] = _Indexer(1).search(kind)
+        return [
+            replace(
+                film,
+                title=f"Quiet.Engines.{of}.1080p.WEB-DL.H.264-GRP",
+                guid=of,
+                link=f"https://dl.example.invalid/{of}",
+                size=units * UNIT,
+            )
+            for of, units in self.offered.items()
+        ]
+
+    def fetch_nzb(self, url):
+        of = url.rpartition("/")[2]
+        if of in self.gone:
+            raise NewznabNotNzbError("no NZB")
+        self.fetched.append(of)
+        return b"<nzb/>"
+
+
+class _Sent:
+    """The download client as the grabber sends to it, which *refuses* some."""
+
+    def __init__(self, world: World, refuses: tuple[str, ...] = ()) -> None:
+        self.world, self.refuses = world, refuses
+
+    def add_nzb(self, content, name, category, priority, tracking_id):
+        if any(f".{of}." in name for of in self.refuses):
+            raise DownloadRefusedError("no")
+        ((size,),) = self.world.conn.execute(
+            "SELECT size_bytes FROM engine_grabs WHERE tracking_id = ?", (tracking_id,)
+        ).fetchall()
+        self.world.jobs[tracking_id] = DownloadJob(
+            client_id="1", tracking_id=tracking_id, name=name, status=JobStatus.DOWNLOADING,
+            category=category, total_bytes=size, remaining_bytes=size, in_history=False,
+        )  # fmt: skip
+        return "1"
+
+
+class _Hunt:
+    """A show, or with no *files* the film, looked for by the real search and grabber, beside 12 titles that may go and *keep*
+    units to keep free. Of each episode, *files* says whose file it has: none (""), or another show's,
+    in the state given."""
+
+    def __init__(
+        self, world: World, files: list[str], indexer: _Episodes, client: _Sent, *, keep: int = 10
+    ) -> None:
+        self.world, self.indexer, conn = world, indexer, world.conn
+        for _ in range(12):
+            world.title()
+        profile = conn.execute(
+            "INSERT INTO engine_quality_profiles (name, kind, min_quality, cutoff_quality,"
+            " max_quality) VALUES ('Shows', 'tv', 'HDTV-720p', 'WEBDL-1080p', 'Bluray-1080p')"
+        ).lastrowid
+        show = store.add_series(
+            conn, tmdb_id=900, title="Quiet Engines", now=ISO, profile_id=profile
+        )
+        conn.execute(
+            "UPDATE engine_series SET root_folder_id = ?, path = 'Quiet Engines'",
+            (world.root[world.library],),
+        )
+        conn.commit()
+        aired = (NOW - timedelta(days=400)).isoformat()
+        listed = [
+            {"tmdb_episode_id": n, "season_number": 1, "episode_number": n, "air_date_utc": aired}
+            for n in range(1, len(files) + 1)
+        ]
+        store.refresh_episodes(conn, show, listed, ISO)
+        for episode, whose in zip(store.list_episodes(conn, show), files, strict=True):
+            if whose:
+                name = f"wrong {episode['episode_number']}.mkv"
+                file = store.record_episode_file(conn, (episode["id"],), name, ISO, size_bytes=UNIT)
+                world.listed(world.library / "Quiet Engines" / name, 1)
+                conn.execute(
+                    "UPDATE engine_episode_files SET other_show_state = ? WHERE id = ?",
+                    (whose, file),
+                )
+                conn.commit()
+        if files:  # only the show is looked for
+            conn.execute("UPDATE engine_movies SET monitored = 0")
+        conn.execute("UPDATE settings SET value = ? WHERE key = 'keep_free_gb'", (str(keep),))
+        conn.commit()
+        ((film,),) = conn.execute("SELECT id FROM engine_movies WHERE tmdb_id = 77").fetchall()
+        self.unit = Unit("tv", show, 1) if files else Unit("movie", film)
+        status = IndexerStatusService(InMemoryStatusStore(), clock=lambda: world.now)
+        slots = [IndexerSlot(id=1, name="one", client=indexer)]
+        grabber = Grabber(
+            client, {1: slots[0]}, status, clock=lambda: world.now,
+            categories={"tv": "mm-movies", "movie": "mm-movies"},
+            pacer=HostPacer(clock=lambda: 0.0, sleep=lambda _: None),
+        )  # fmt: skip
+        world.may_fetch = grabber.may_fetch
+        self.new_runner = lambda: SearchRunner(slots, status, grabber, clock=lambda: world.now)
+        self.runner = self.new_runner()
+
+    def restart(self) -> None:
+        """What the runner holds in memory is gone."""
+        self.runner.stop()
+        self.runner = self.new_runner()
+        self.runner.start()
+
+    def __enter__(self) -> _Hunt:
+        self.runner.start()
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.runner.stop()
+
+    def search(self, reason: str = "backlog") -> str | None:
+        now = self.world.now.isoformat()
+        return self.runner.run_job(search_state.enqueue(self.world.conn, self.unit, reason, now))
+
+
+class _Film(_Indexer):
+    """Offers a 5-unit release of the film, and says how often it was fetched."""
+
+    fetched = 0
+
+    def fetch_nzb(self, url):
+        self.fetched += 1
+        return b"<nzb/>"
+
+
+@pytest.mark.parametrize(
+    ("why", "since"),
+    [
+        ("nothing", ""),
+        ("given up on, and another copy asked for", ""),
+        ("given up on, and another copy asked for", "since it was found"),
+        ("deleted by hand", ""),
+        ("deleted by hand", "since it was found"),
+        ("blocklisted", "since it was found"),
+        ("its indexer is at its daily limit", "since it was found"),
+        ("its indexer is switched off", "since it was found"),
+        ("its indexer is removed", "since it was found"),
+    ],
+)
+def test_no_title_goes_for_a_release_that_would_not_be_taken_once_there_is_room(
+    world, search, why, since
+):
+    for _ in range(12):
+        world.title()
+    conn = world.conn
+    ((film,),) = conn.execute(
+        "SELECT id FROM engine_movies WHERE title = 'Glass Harbour'"
+    ).fetchall()
+    status = IndexerStatusService(InMemoryStatusStore(), clock=lambda: world.now)
+    indexer = _Film(5)
+    slots = [IndexerSlot(id=1, name="one", client=indexer, daily_grab_limit=1)]
+    indexers = {1: slots[0]}
+    grabber = Grabber(
+        _Sent(world), indexers, status, clock=lambda: world.now,
+        categories={"movie": "mm-movies"}, pacer=HostPacer(clock=lambda: 0.0, sleep=lambda _: None),
+    )  # fmt: skip
+    world.may_fetch = grabber.may_fetch
+    runner = SearchRunner(slots, status, grabber, clock=lambda: world.now)
+
+    def happens() -> None:
+        if why == "blocklisted":
+            state.add_blocklist(conn, "movie", film, OFFERED, ISO, guid="g", indexer_id=1)
+        elif why == "its indexer is switched off":
+            indexers[1] = replace(slots[0], enabled=False)
+        elif why == "its indexer is removed":
+            del indexers[1]
+        elif why.startswith("its indexer"):
+            status.record_grab(1)
+        elif why != "nothing":
+            error = DELETED_BY_HAND if "hand" in why else state.TRIED_ANOTHER
+            name = OFFERED if "hand" in why else "Glass.Harbour.2020.720p.WEB-DL.x264-OLD"
+            grab = state.begin_grab(
+                conn, tracking_id="first", kind="movie", title_id=film, movie_id=film,
+                release_title=name, origin="backlog", now=ISO, size_bytes=UNIT,
+            )  # fmt: skip
+            world.taken_out["first"] = "gone"
+            state.cancel_grab(conn, grab, ISO, error=error)
+        if why.startswith("given up"):
+            conn.execute(
+                "INSERT INTO engine_wanted_attempts (kind, title_id, failures, gave_up_at)"
+                " VALUES ('movie', ?, ?, ?)",
+                (film, state.FAILURE_CAP, ISO),
+            )
+            conn.commit()
+
+    def go(reason: str) -> str | None:
+        return runner.run_job(
+            search_state.enqueue(conn, Unit("movie", film), reason, world.now.isoformat())
+        )
+
+    reason = "retry" if why.startswith("given up") else "backlog"
+    world.set_free(KEEP + 1)
+    runner.start()
+    try:
+        if not since:
+            happens()
+        found = go(reason)
+        if since:
+            happens()
+        went = world.evicts()
+        world.now += timedelta(minutes=1)
+        if wishes.search_again(conn, world.now):
+            go(reason)
+    finally:
+        runner.stop()
+    taken = why == "nothing"
+    assert (went, indexer.fetched) == ((4, 1) if taken else (0, 0))
+    # Its row says that it waits for room only where room gets it fetched.
+    assert found == ("no_space" if taken or since else "none_taken")
+
+
+@pytest.mark.parametrize("spare", [0, 3, 8])
+def test_the_right_copy_of_another_shows_file_waits_for_room_and_is_fetched_once(
+    world, search, spare
+):
+    """Fetched into the room that is kept free, it would be stopped before a title goes, and
+    fetched again."""
+    conn = world.conn
+    indexer = _Episodes({"S01E01": 5})
+    hunt = _Hunt(world, ["replace"], indexer, _Sent(world))
+    world.set_free(10 + spare)
+    parts = RuntimeParts(
+        mode="on", connect=lambda: conn, runner=None, grabber=None, watcher=None,
+        workers=None, client_for=lambda: None, mapper=PathMapper([]), slots={},
+    )  # fmt: skip
+    engine = LiveEngine(parts, clock=lambda: world.now)
+    searched = 0
+
+    def go_on(hours: int) -> None:
+        nonlocal searched
+        for _ in range(hours * 12):
+            world.now += timedelta(minutes=5)
+            for due in planner.due_searches(conn, world.now):
+                searched += 1
+                hunt.search(due.reason)
+            assert world.evicts() == 0
+
+    with hunt:
+        go_on(4)
+        assert len(indexer.fetched) == (spare > 5)
+        assert searched <= 6
+        if spare < 5:
+            [row] = [q for q in engine.queue() if q.title == "Quiet Engines"]
+            assert row.attention == DISK_FULL
+            world.set_free(18)
+            go_on(9)
+    assert len(indexer.fetched) == 1 and list(_states(world).values()) == ["queued"]
+
+
+@pytest.mark.parametrize("dead", ["gone", "refused"])
+def test_no_title_goes_for_a_dead_release_beside_a_right_copy_held_for_room(world, search, dead):
+    second = ("S01E02",)
+    indexer = _Episodes({"S01E01": 5, "S01E02": 5}, gone=second if dead == "gone" else ())
+    client = _Sent(world, refuses=second if dead == "refused" else ())
+    with _Hunt(world, ["replace", ""], indexer, client) as hunt:
+        world.set_free(10)
+        assert hunt.search() == "no_space"
+
+        assert world.evicts() == 0 and _asked_again(world) == 0
+
+
+def test_a_missing_episode_gets_its_room_beside_a_right_copy_held_for_room(world, search):
+    indexer = _Episodes({"S01E01": 5, "S01E02": 12})
+    with _Hunt(world, ["replace", ""], indexer, _Sent(world)) as hunt:
+        world.set_free(10)
+        assert hunt.search() == "no_space"
+
+        assert world.evicts() > 0 and _asked_again(world) == 1
+        assert hunt.search() == "grabbed"
+    assert indexer.fetched == ["S01E02"]
+
+
+@pytest.mark.parametrize("last", ["", "asked"])
+@pytest.mark.parametrize("single", [True, False])
+def test_a_pack_that_also_brings_right_copies_is_taken_only_where_no_single_does(
+    world, search, single, last
+):
+    indexer = _Episodes({"S01": 12} | ({"S01E03": 4} if single else {}))
+    with _Hunt(world, ["replace", "replace", last], indexer, _Sent(world)) as hunt:
+        world.set_free(14)
+        assert hunt.search() == "grabbed"
+
+    assert indexer.fetched == ["S01E03" if single else "S01"]
+    assert (world.evicts() == 0) is single
+
+
+class _Hidden(_Episodes):
+    """Has one release of 12 units, which an ordinary search by the title's ids does not bring:
+    it carries none, and the *name* it is asked by, or it is on the third page."""
+
+    def __init__(self, name: str, of: str, *, page: bool) -> None:
+        super().__init__({of: 12})
+        self.name, self.page = name, page
+        self.asked: list[tuple[str, int]] = []
+        self.posted = False
+
+    def search(self, kind, *, ids=None, query=None, offset=0, **_):
+        self.asked.append(("id" if ids else str(query), offset))
+        [film] = _Indexer(12).search(kind)
+        if self.page and ids and offset < 200:
+            return [
+                replace(film, title=f"Other.Film.{offset + n}.1999.1080p", guid=f"{offset + n}")
+                for n in range(100)
+            ]
+        named = str(query).startswith(self.name)
+        if not self.posted or (not ids or offset != 200 if self.page else ids or not named):
+            return []
+        [of] = self.offered
+        title = f"{self.name.replace(' ', '.')}.{of}.1080p.WEB-DL.H.264-GRP"
+        return [replace(film, title=title, guid=of, link=f"https://dl.example.invalid/{of}")]
+
+
+@pytest.mark.parametrize(
+    ("what", "name", "page"),
+    [
+        ("an episode", "Quiet Engines", False),
+        ("an episode", "Silent Motors", False),
+        ("an episode", "Quiet Engines", True),
+        ("the film", "Silent Bay", False),
+        ("the film", "Glass Harbour", True),
+    ],
+)
+def test_what_room_was_made_for_is_asked_for_as_it_was_found(world, search, what, name, page):
+    film = what == "the film"
+    indexer = _Hidden(name, "2020" if film else "S01E01", page=page)
+    conn = world.conn
+    with _Hunt(world, [] if film else [""], indexer, _Sent(world)) as hunt:
+        conn.execute("UPDATE engine_series SET tvdb_id = 4242")
+        conn.commit()
+        table = "movie" if film else "series"
+        store.add_alias(conn, table, hunt.unit.title_id, name, "xem")
+        world.set_free(10)
+        for _ in range(8):
+            world.now += timedelta(hours=1)
+            if hunt.search() == "no_space":
+                break
+            indexer.posted = True
+        # While there is still no room, it is looked for as ever.
+        ordinary = len(indexer.asked)
+        assert _asked_again(world) == 0
+
+        assert world.evicts() == 12 and _asked_again(world) == 1
+        hunt.restart()
+        assert hunt.search() == "grabbed"
+    assert len(indexer.asked) - ordinary <= 6
+
+
+def test_without_room_a_title_is_asked_for_no_more_than_ever(world, search):
+    indexer = _Hidden("Quiet Engines", "S01E01", page=False)
+    indexer.posted = True
+    with _Hunt(world, [""], indexer, _Sent(world)) as hunt:
+        world.conn.execute("UPDATE engine_series SET tvdb_id = 4242")
+        world.conn.commit()
+        world.set_free(10)
+        while hunt.search() != "no_space":
+            world.now += timedelta(hours=1)
+        indexer.asked.clear()
+        world.now += timedelta(hours=1)
+
+        assert hunt.search() == "none_found" and [how for how, _ in indexer.asked] == ["id"]
+
+
+@pytest.mark.parametrize("last", ["", "asked"])
+@pytest.mark.parametrize("single", [True, False])
+def test_room_is_made_for_a_pack_that_also_brings_right_copies_only_where_no_single_does(
+    world, search, single, last
+):
+    indexer = _Episodes({"S01": 9} | ({"S01E03": 4} if single else {}))
+    with _Hunt(world, ["replace", "replace", last], indexer, _Sent(world), keep=1) as hunt:
+        # Neither fits.
+        world.set_free(3)
+        assert hunt.search() == "no_space"
+
+        # An episode that is missing is what room is made for: a file is there of the asked one.
+        assert world.evicts() == (0 if last else 2 if single else 7)
 
 
 def _stopped(world, *, archives: Path | None = None, library: Path | None = None) -> Path:
@@ -1729,8 +2142,8 @@ def test_what_a_download_a_person_cancelled_has_is_waited_for_too(world):
 
 
 @pytest.mark.parametrize("client", ["removes it at once", "removes it later", "is down"])
-@pytest.mark.parametrize("by", ["a person", "its title being evicted"])
-def test_a_restart_just_after_a_download_is_cancelled_still_waits_for_what_it_has(
+@pytest.mark.parametrize("by", ["a person", "its title being evicted", "failing"])
+def test_a_restart_just_after_a_download_is_stopped_still_waits_for_what_it_has(
     world, search, client, by
 ):
     for _ in range(14):
@@ -1752,6 +2165,8 @@ def test_a_restart_just_after_a_download_is_cancelled_still_waits_for_what_it_ha
 
     if by == "a person":
         state.cancel_grab(world.conn, world.downloads["Mine"], ISO, error="stopped")
+    elif by == "failing":
+        state.fail_release(world.conn, world.downloads["Mine"], ISO, error="unpack FAILURE")
     else:
         state.set_grab_state(world.conn, world.downloads["Mine"], "cancelled", ISO)
     world.jobs.pop("Mine")
@@ -1766,8 +2181,169 @@ def test_a_restart_just_after_a_download_is_cancelled_still_waits_for_what_it_ha
         assert world.evicts() == 0
 
 
+def _being_fetched(world, ref: str, units: int, got: int) -> Path:
+    """A download of *units* whose archives, *got* of them so far, lie on the library's disk."""
+    inter = world.library / ".inter"
+    inter.mkdir(exist_ok=True)
+    world.client.inter = str(inter)
+    number = world.download(ref, units, got=got)
+    archives = inter / f"{ref}.1080p-GRP.#{number}" / "film.rar"
+    write(archives, got)
+    return archives
+
+
+@pytest.mark.parametrize("seen", ["before", "never"])
+def test_what_a_download_wrote_since_the_last_pass_is_waited_for_once_it_is_stopped(
+    world, search, seen
+):
+    for _ in range(14):
+        world.title()
+    world.set_free(KEEP + 12)
+    if seen == "never":
+        assert world.evicts() == 0
+    archives = _being_fetched(world, "Mine", 8, got=1)
+    if seen == "before":
+        assert world.evicts() == 0
+    write(archives, 4)
+    world.jobs["Mine"] = replace(world.jobs["Mine"], remaining_bytes=3 * UNIT)
+    state.cancel_grab(world.conn, world.downloads["Mine"], ISO, error="stopped")
+    world.jobs.pop("Mine")
+
+    # Beside its archives 7 need 14 at once, for which what is free and the 5 are enough.
+    world.set_free(9)
+    assert search(7) == "no_space"
+    assert world.evicts() == 0
+
+
+def test_the_source_of_a_copy_just_imported_is_waited_for_until_it_is_removed(world):
+    for _ in range(3):
+        world.title()
+    world.set_free(1000, world.second)
+    world.download("Film", 5, library=world.second)
+    (target,) = world.imports("Film", [5], into=world.second / "Film", came=world.inside)
+    write(target, 5)
+    world.set_free(0)
+    assert world.evicts() == 0
+    world.conn.execute("UPDATE engine_import_steps SET step = 'done'")
+    world.conn.commit()
+
+    world.taken_out["Film"] = "not yet"
+    state.set_grab_state(world.conn, world.downloads["Film"], "imported", ISO)
+    assert [one.held_for for one in removed.removals(world.conn)] == ["Film"]
+    assert world.evicts() == 0
+    world.taken_out["Film"] = "refused"
+    assert world.evicts() == KEEP
+
+
+def test_what_an_import_put_in_the_library_is_not_waited_for(world):
+    for _ in range(3):
+        world.title()
+    world.download("Film", 5, copied=True)
+    (target,) = world.imports("Film", [5])
+    write(target.parent / PART, 4)
+    world.set_free(KEEP + 1)
+    assert world.evicts() == 0
+    (target.parent / PART).rename(target)
+    write(target, 1)
+
+    world.taken_out["Film"] = "not yet"
+    state.set_grab_state(world.conn, world.downloads["Film"], "imported", ISO)
+    world.set_free(0)
+    assert world.evicts() == KEEP
+
+
+@pytest.mark.parametrize("client", ["answers", "is down"])
+def test_a_finished_download_that_turns_out_bad_is_waited_for(world, client):
+    for _ in range(3):
+        world.title()
+    world.download("Film", 5, got=5)
+    write(world.folder("Film") / "film.mkv", 5)
+    world.set_free(KEEP)
+    assert world.evicts() == 0
+    world.to("Film", "importing")
+    if client == "is down":
+        world.run_pass()
+        world.client = None
+
+    state.fail_release(world.conn, world.downloads["Film"], ISO, error="no video")
+    world.set_free(0)
+    assert world.evicts() == 0
+    world.taken_out["Film"] = "refused"
+    assert world.evicts() == KEEP
+
+
+def _waits(world) -> set[str]:
+    """What the notices say making room waits for."""
+    rows = world.conn.execute("SELECT detail FROM eviction_notices")
+    return {WAITS_FOR[detail] for (detail,) in rows if detail in WAITS_FOR}
+
+
+def test_that_nothing_goes_until_the_client_first_answers_is_told_until_it_does(world, monkeypatch):
+    world.title(3)
+    world.set_free(0)
+    client, world.client = world.client, None
+    monkeypatch.setattr(world.engine, "client_known", lambda: world.client is not None)
+    for _ in range(2):
+        assert world.evicts() == 0
+        assert _waits(world) == {"Making room waits for NZBGet to answer."}
+
+    world.client = client
+    assert world.evicts() == 3
+    assert not _waits(world)
+
+
+@pytest.mark.parametrize("asked", ["each minute", "in between"])
+def test_that_a_disk_counts_on_what_a_silent_client_has_there_is_told_until_it_answers(
+    world, monkeypatch, asked
+):
+    world.title(3)
+    archives = _being_fetched(world, "Film", 6, got=6)
+    write(world.folder("Film") / "_unpack" / "film.mkv", 6)
+    world.set_free(0)
+    assert world.evicts() == 0 and not _waits(world)
+    client, world.client = world.client, None
+    if asked == "in between":
+        # A pass that has nothing to do is cut short.
+        monkeypatch.setattr(run, "_last_in_full", world.now)
+        run.run_eviction(world.conn, "secret", now=world.now)
+    else:
+        assert world.evicts() == 0
+    assert _waits(world) == {"Making room waits for NZBGet to answer."}
+
+    world.client = client
+    archives.unlink()
+    assert world.evicts() == 0
+    assert not _waits(world)
+
+
+def test_that_a_disk_waits_for_a_stopped_downloads_files_is_told_until_they_are_gone(world):
+    world.title(3)
+    archives = _being_fetched(world, "Film", 8, got=5)
+    world.set_free(9)
+    assert world.evicts() == 0
+    world.set_free(0)
+    state.cancel_grab(world.conn, world.downloads["Film"], ISO, error="stopped")
+    world.jobs.pop("Film")
+    assert world.evicts() == 0
+    assert _waits(world) == {
+        "Making room waits for NZBGet to remove the files of a download that is over."
+    }
+
+    archives.unlink()
+    world.taken_out["Film"] = "gone"
+    assert world.evicts() == 0
+    assert not _waits(world)
+
+
 @pytest.mark.parametrize(
-    "kept", ["as it was", "nothing", "something unreadable", "of before eviction was off"]
+    "kept",
+    [
+        "as it was",
+        "nothing",
+        "something unreadable",
+        "an infinite number",
+        "of before eviction was off",
+    ],
 )
 def test_a_restart_while_the_client_is_down_takes_no_title_for_what_archives_give_back(
     world, monkeypatch, kept
@@ -1792,6 +2368,9 @@ def test_a_restart_while_the_client_is_down_takes_no_title_for_what_archives_giv
         world.conn.execute("DELETE FROM eviction_meta WHERE key = 'there'")
     elif kept == "something unreadable":
         world.conn.execute("UPDATE eviction_meta SET value = '{\"Film\": 3' WHERE key = 'there'")
+    elif kept == "an infinite number":
+        endless = json.dumps({"Film": {str(world.library): [float("inf"), 0]}})
+        world.conn.execute("UPDATE eviction_meta SET value = ? WHERE key = 'there'", (endless,))
     world.conn.commit()
 
     forget_the_process()
@@ -2237,7 +2816,7 @@ class Simulation:
     def cancel(self) -> None:
         if self.on:
             going = self.dice.choice(list(self.on.values()))
-            self.world.to(going.ref, "cancelled")
+            self.world.to(going.ref, self.dice.choice(["cancelled", "failed"]))
             self._stop(going)
 
     def take_back(self, ref: str) -> bool:

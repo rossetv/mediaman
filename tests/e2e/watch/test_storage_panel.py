@@ -1352,6 +1352,33 @@ def test_storage_delete_asks_first_then_the_title_leaves_its_kind(
         capture.close(page)
 
 
+def test_storage_a_list_at_its_end_stays_whole_above_the_toast_of_a_delete(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _open(browser, watch_state, "390")
+    try:
+        _gone_on_delete(page)
+        _movies(page)
+        pane = "document.querySelector('.space-pane.is-on')"
+        page.evaluate(f"() => {{ const p = {pane}; p.scrollTop = p.scrollHeight; }}")
+        page.locator(f"{_MOVIES} .space-heavy__del").last.click()
+        page.wait_for_selector(".ui-confirm-card")
+        page.wait_for_timeout(350)
+        page.click(".ui-confirm-card .btn--danger")
+        page.wait_for_selector(".ui-toast.is-visible")
+        capture.settle(page)
+        # Nothing of the list is behind the toast or faded under the pane's end.
+        assert (
+            page.evaluate(f"() => {pane}.scrollHeight - {pane}.clientHeight - {pane}.scrollTop")
+            <= 1
+        )
+        assert page.evaluate(
+            f"() => getComputedStyle({pane}).getPropertyValue('--space-fade')"
+        ) == ("0px")
+    finally:
+        capture.close(page)
+
+
 def test_storage_a_delete_the_server_refuses_leaves_the_title_where_it_was(
     browser: Any, watch_state: WatchApp
 ) -> None:

@@ -16,7 +16,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
-from mediaman.domain.eviction.disks import LibraryDisk
+from mediaman.domain.eviction.disks import LibraryDisk, disk_of_path
 from mediaman.domain.eviction.removed import There
 
 if TYPE_CHECKING:
@@ -66,6 +66,8 @@ class Incoming:
 
     landings: tuple[Landing, ...] = ()
     leaving: int = 0
+    #: What of ``leaving`` is only known from before, as the download client is silent.
+    unsure: int = 0
     replaces: tuple[engine_api.OldFile, ...] = ()
     #: What each download has there now, by its id: what goes by itself, and what stays.
     there: Mapping[str, tuple[int, int]] = field(default_factory=dict)
@@ -172,19 +174,33 @@ def foresee_engine(
     disk misses, until that has long been away. One never measured may have all of it anywhere."""
     landings: dict[str, list[Landing]] = {}
     leaving: dict[str, int] = {}
+    unsure: dict[str, int] = {}
     there: dict[str, dict[str, tuple[int, int]]] = {}
     replaces: dict[str, list[engine_api.OldFile]] = {}
     cannot: list[CannotTell] = []
+
+    def on(use: engine_api.DiskUse, home: LibraryDisk | None) -> LibraryDisk | None:
+        disk = _by_path(f"{use.folder}/-", disks) if use.passing else home
+        return disk if disk is not None and disk.trusted and not disk.pooled else None
+
     fetched = [(item, uses.get(item.ref, ())) for items in by_root.values() for item in items]
     for item, found, wish in [
         *((*one, False) for one in fetched),
         *((*one, True) for one in wishes),
     ]:
+        home = _by_path(item.folder, disks)
+        silent = found is None or all(u.guessed and not (u.left or u.leaving) for u in found)
+        for use in found or ():
+            if silent or wish or (disk := on(use, home)) is None:
+                continue
+            goes, stays = there.setdefault(disk.disk_key, {}).get(item.ref, (0, 0))
+            # What passes through is all counted as leaving.
+            stays += 0 if use.passing else max(item.bytes - use.left, 0)
+            there[disk.disk_key][item.ref] = goes + use.leaving, stays
         if found is not None and not any(
             u.left or u.leaving or u.guessed or u.replaces for u in found
         ):
             continue
-        home = _by_path(item.folder, disks)
         why = _untold(home, found)
         if why and wish:
             continue  # nothing goes for it, and it is told as having no room
@@ -193,27 +209,25 @@ def foresee_engine(
         away = home is not None and not home.trusted
         if home is not None and home.long_away:
             continue
-        if found is None or all(u.guessed and not (u.left or u.leaving) for u in found):
+        if silent:
             held = (known or {}).get(item.ref)
             if held is None and away:
                 held = {d.disk_key: (item.bytes, 0) for d in disks if d.trusted and not d.pooled}
-            for key, (going, _) in (held or {}).items():
-                leaving[key] = leaving.get(key, 0) + going
-            measured = False
-        else:
-            measured = not wish
+                # Kept as well, for when it is stopped before anything can be told.
+                for key, guess in held.items():
+                    there.setdefault(key, {})[item.ref] = guess
+            for folder, (going, _) in (held or {}).items():
+                # The disk may go by another of its folders since; one not told may be any.
+                at = disk_of_path(folder, list(disks))
+                for key in [at.disk_key] if at else [each.disk_key for each in disks]:
+                    leaving[key] = leaving.get(key, 0) + going
+                    # Of one whose own disk is away that is told, and not the client's silence.
+                    unsure[key] = unsure.get(key, 0) + (0 if away else going)
         for use in found or ():
-            disk = _by_path(f"{use.folder}/-", disks) if use.passing else home
-            if disk is None or not disk.trusted or disk.pooled:
+            if (disk := on(use, home)) is None:
                 continue
             key = disk.disk_key
             leaving[key] = leaving.get(key, 0) + use.leaving
-            written = max(item.bytes - use.left, 0)
-            if measured:
-                goes, stays = there.setdefault(key, {}).get(item.ref, (0, 0))
-                # What passes through is all counted as leaving.
-                stays += 0 if use.passing else written
-                there[key][item.ref] = goes + use.leaving, stays
             if away:
                 continue
             if use.left:
@@ -225,7 +239,7 @@ def foresee_engine(
                         notice_key(item.key),
                         passing=use.passing,
                         at_once=use.at_once,
-                        written=written,
+                        written=max(item.bytes - use.left, 0),
                         waits=use.waits,
                         yields=item.unasked and not use.fetched,
                         wish=wish,
@@ -239,10 +253,11 @@ def foresee_engine(
             key: Incoming(
                 tuple(sorted(landings.get(key, ()), key=lambda one: (one.wish, not one.written))),
                 leaving.get(key, 0),
+                unsure.get(key, 0),
                 tuple(replaces.get(key, ())),
                 there.get(key, {}),
             )
-            for key in leaving
+            for key in leaving.keys() | there.keys()
         },
         tuple(cannot),
     )

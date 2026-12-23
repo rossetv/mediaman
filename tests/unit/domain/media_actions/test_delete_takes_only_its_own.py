@@ -14,10 +14,11 @@ from unittest.mock import patch
 
 import pytest
 
+from mediaman.domain.downloads import requested
 from mediaman.domain.engine import current, state
 from mediaman.domain.engine.api import EngineError, TitleKey
 from mediaman.domain.engine.clients.path_mapping import PathMapper
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library import store, wanted
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.eviction import removing
@@ -33,6 +34,7 @@ from mediaman.domain.media_actions.deletion import (
     delete_confirm,
 )
 from mediaman.platform.storage import deletion as storage
+from mediaman.shared.audit import log_audit
 from mediaman.shared.time import now_iso
 from mediaman.web.repository.dashboard import sum_reclaimed_bytes
 from mediaman.web.repository.delete_intents import (
@@ -457,6 +459,100 @@ def _cut_short_with_one_left(world, monkeypatch) -> tuple[str, str]:
     [left] = [path for path in files if os.path.exists(path)]
     [gone] = [path for path in files if path != left]
     return left, gone
+
+
+@pytest.mark.parametrize("gone", [0, 1])
+def test_the_start_finishes_every_season_of_a_delete_cut_short(world, monkeypatch, gone):
+    _two_seasons(world)
+    files = [*world.held(1), *world.held(2)]
+    with monkeypatch.context() as dying:
+        _dies_after(dying, gone)
+        with pytest.raises(_Stopped):
+            press(world.conn, "s1", "s2", whole_show=True)
+    world.conn.rollback()
+
+    _restart(world)
+
+    assert not any(map(os.path.exists, files))
+    assert world.booked() == 2 and world.listed("s2") is None
+    store.add_season(world.conn, 1, 3, now=STAMP)
+    assert not _third(world).wanted
+
+
+@pytest.mark.parametrize("by", ["a request", "one more ask", "the title page"])
+def test_the_start_leaves_a_show_wanted_that_was_asked_for_since_its_delete_was_cut_short(
+    world, monkeypatch, by
+):
+    show = _two_seasons(world)
+    with monkeypatch.context() as dying:
+        _dies_after(dying, 1)
+        with pytest.raises(_Stopped):
+            press(world.conn, "s1", "s2", whole_show=True)
+    world.conn.rollback()
+    world.conn.execute("UPDATE delete_intents SET started_at = '2026-03-05T00:00:00+00:00'")
+    store.add_season(world.conn, show, 3, now=STAMP)
+    store.add_episode(world.conn, show, 3, 1, monitored=1)
+    if by == "a request":
+        world.conn.execute(
+            "INSERT INTO admin_users (username, password_hash, created_at, role)"
+            " VALUES ('aoife', 'x', '2020', 'viewer')"
+        )
+        requested.record(world.conn, "aoife", "tv", SHOW.tmdb_id, NOW, asked_for=frozenset({3}))
+    elif by == "one more ask":  # of somebody whose request was open already
+        log_audit(world.conn, f"tvdb:{SHOW.tmdb_id + 9000}:s3", "downloaded", "x", actor="aoife")
+    else:
+        world.conn.commit()
+        wanted.redownload_series(world.conn, show, {3}, STAMP)
+    world.conn.commit()
+
+    _restart(world)
+
+    assert world.booked() == 2
+    assert _third(world).wanted and not _third(world).evicted
+
+
+def test_the_start_keeps_a_season_kept_since_the_delete_of_several_was_cut_short(
+    world, monkeypatch
+):
+    _two_seasons(world)
+    [second] = world.held(2)
+    with monkeypatch.context() as dying:
+        _dies_after(dying, 0)
+        with pytest.raises(_Stopped):
+            press(world.conn, "s1", "s2")
+    insert_scheduled_action(world.conn, media_item_id="s2", action="protected_forever", token="t")
+
+    _restart(world)
+
+    assert os.path.exists(second) and world.booked() == 1
+    assert "kept" in world.history("delete_failed")[0]
+
+
+def test_the_seasons_a_failed_delete_never_came_to_are_not_deleted_later(world, monkeypatch):
+    _two_seasons(world)
+    [first], [second] = world.held(1), world.held(2)
+    with monkeypatch.context() as locked:
+        _refuse_unlink_of(locked, first)
+        press(world.conn, "s1", "s2")
+
+    _restart(world)
+
+    assert os.path.exists(first) and os.path.exists(second)
+    assert world.booked() == 0
+
+
+def test_a_season_cut_short_before_is_still_finished_after_a_press_that_failed_ahead_of_it(
+    world, monkeypatch
+):
+    left, _ = _cut_short_with_one_left(world, monkeypatch)
+    world.item("s2", [world.episode(1, 2, 1)], tmdb=11, season=2)
+    with monkeypatch.context() as locked:
+        _refuse_unlink_of(locked, world.held(2)[0])
+        press(world.conn, "s2", "s1")
+
+    _restart(world)
+
+    assert not os.path.exists(left) and world.listed("s1") is None
 
 
 def test_the_start_removes_no_file_put_there_since_the_delete_was_cut_short(world, monkeypatch):

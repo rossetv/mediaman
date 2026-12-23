@@ -225,6 +225,8 @@ class LiveEngine:
         wanted: bool,
         *,
         search: bool = True,
+        copies: bool = True,
+        for_season: bool = False,
     ) -> None:
         actions.set_episodes_wanted(
             self._conn(),
@@ -237,6 +239,8 @@ class LiveEngine:
             client=self._client(),
             mapper=self._parts.mapper,
             search=search,
+            copies=copies,
+            for_season=for_season,
         )
 
     def ids_of(self, key: TitleKey) -> api.TitleIds:
@@ -315,7 +319,9 @@ class LiveEngine:
         )
 
     def wishes(self) -> tuple[tuple[api.Landing, tuple[api.DiskUse, ...]], ...]:
-        return wishes.claims(self._conn(), self._clock())
+        grabber = self._parts.grabber
+        may_fetch = None if grabber is None else grabber.may_fetch
+        return wishes.claims(self._conn(), self._clock(), may_fetch)
 
     def health(self) -> api.Health:
         from mediaman.domain.engine import health_check

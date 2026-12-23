@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Collection
 from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -165,11 +166,17 @@ def reclaimable_lines(
 
 
 def heaviest(
-    conn: sqlite3.Connection, st: Storage, kind: str, limit: int, part: str | None = None
+    conn: sqlite3.Connection,
+    st: Storage,
+    kind: str,
+    limit: int,
+    part: str | None = None,
+    also: Collection[str] = (),
 ) -> dict[str, Any]:
     """The titles of *kind* that take most room, each tagged kept, reclaimable, arrived_today
     or not_reclaimable; a show is one title with all its seasons. *part* "room" keeps only the
-    titles with some of them reclaimable, "stays" only those with some of them staying."""
+    titles with some of them reclaimable, "stays" only those with some of them staying. A
+    title holding an id of *also* is listed however little room it takes."""
     held = {d.disk.disk_key for d in st.disks if d.held_by}
     disk_of = {c.media_item_id: d.disk.disk_key for d in st.disks for c in d.line}
 
@@ -184,9 +191,12 @@ def heaviest(
     elif part == "stays":
         of_kind = [t for t in of_kind if room(t.members) < sum(c.size_bytes for c in t.members)]
     of_kind.sort(key=lambda t: (-sum(c.size_bytes for c in t.members), t.key))
-    facts = fetch_title_facts(conn, [c.media_item_id for t in of_kind[:limit] for c in t.members])
+    shown = of_kind[:limit] + [
+        t for t in of_kind[limit:] if any(c.media_item_id in also for c in t.members)
+    ]
+    facts = fetch_title_facts(conn, [c.media_item_id for t in shown for c in t.members])
     items = []
-    for t in of_kind[:limit]:
+    for t in shown:
         first = t.members[0]
         show = first.season_number is not None
         size = sum(c.size_bytes for c in t.members)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import json
 import os
 from datetime import UTC, datetime, timedelta
 from functools import partial
@@ -134,3 +135,30 @@ def test_every_delete_of_library_files_tells_of_them():
             }:
                 untold.append(f"{path.name}:{node.lineno}")
     assert untold == []
+
+
+@pytest.mark.parametrize("number", [float("inf"), float("nan"), "a"])
+def test_a_kept_number_that_is_none_is_taken_as_nothing_kept(conn, number):
+    removed.note_removal(conn, "/media/film.mkv", 7, at=NOW)
+    removed.save_there(conn, {"Film": {"/media": (5, 0)}})
+    removed.save_watch(conn, "/media", removed.Watch(NOW, 9, {"Film": 3}, gone=4))
+    conn.execute(
+        "UPDATE eviction_meta SET value = ? WHERE key = 'removed:/media/film.mkv'",
+        (json.dumps({"bytes": number, "at": NOW.isoformat()}),),
+    )
+    conn.execute(
+        "UPDATE eviction_meta SET value = ? WHERE key = 'there'",
+        (json.dumps({"Film": {"/media": [5, number]}}),),
+    )
+    conn.execute(
+        "UPDATE eviction_meta SET value = json_set(value, '$.gone', 'x') WHERE key = 'space:/media'"
+    )
+    text = conn.execute("SELECT value FROM eviction_meta WHERE key = 'space:/media'").fetchone()[0]
+    conn.execute(
+        "UPDATE eviction_meta SET value = ? WHERE key = 'space:/media'",
+        (text.replace('"x"', json.dumps(number)),),
+    )
+
+    assert removed.removals(conn) == []
+    assert removed.read_there(conn) is None
+    assert removed.read_watch(conn, "/media") is None

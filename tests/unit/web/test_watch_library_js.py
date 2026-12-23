@@ -105,6 +105,12 @@ def test_a_title_already_deleted_leaves_as_a_deleted_one_does_and_is_no_error() 
     assert (out["errors"], out["keys"]) == ([], ["id:m2", "show:77", "id:m3"])
 
 
+def test_a_title_no_longer_in_the_library_leaves_as_a_deleted_one_does_and_is_no_error() -> None:
+    out = _run("deleteOfOneNoLongerThere")
+    assert out["said"] == ["Copperline is no longer in the library."]
+    assert (out["errors"], out["keys"]) == ([], ["id:m2", "show:77", "id:m3"])
+
+
 def test_a_title_being_deleted_is_said_to_be_and_is_no_error() -> None:
     out = _run("deleteOfOneBeingDeleted")
     assert out["said"] == ["Copperline is being deleted."]

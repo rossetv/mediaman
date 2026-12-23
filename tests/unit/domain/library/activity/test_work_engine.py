@@ -23,6 +23,7 @@ from mediaman.domain.engine.api import (
 )
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.problems import Problem
+from mediaman.domain.eviction import removed
 from mediaman.domain.eviction import run as eviction_run
 from mediaman.domain.eviction.disks import LibraryDisk, remember_disks
 from mediaman.domain.eviction.incoming import foresee_engine
@@ -239,6 +240,20 @@ def test_what_eviction_is_at_is_listed_and_a_row_that_needs_an_admin_leads_to_wh
     assert (said["line"], said["needs_you"], said.get("to")) == (line, needs_you, to)
     # What is done by hand is said with where.
     assert kind != "waiting" or "Kept" in said["why"]
+
+
+@pytest.mark.parametrize("disk", ["/media", "client"])
+def test_making_room_that_waits_for_the_client_says_so_and_not_that_titles_go(conn, fake, disk):
+    _eviction(conn, "making_room")
+    conn.execute(
+        "UPDATE eviction_notices SET detail = ?, disk_key = ?", (removed.CLIENT_SILENT, disk)
+    )
+    conn.commit()
+
+    [said] = _work(conn)["care"]
+
+    assert said["line"] == "Making room waits for NZBGet to answer" and not said["needs_you"]
+    assert "Evicting" not in said["why"]
 
 
 def test_a_notice_left_from_before_eviction_was_switched_off_is_not_listed(conn, fake):

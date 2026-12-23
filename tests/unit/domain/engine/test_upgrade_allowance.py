@@ -19,10 +19,12 @@ from mediaman.domain.engine.decide.types import Unit, Verdict
 from mediaman.domain.engine.decide.whose import Says, Show, Whose
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.grab import allowance
+from mediaman.domain.engine.grab.grabber import HeldBack
 from mediaman.domain.engine.importing.run import not_placed_reason
 from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
 from mediaman.domain.engine.library import presence, store
 from mediaman.domain.engine.live import reads, unwritten
+from mediaman.domain.engine.live.reads import unasked_upgrades
 from mediaman.domain.engine.release import quality as q
 from mediaman.domain.engine.release.upgrade import Standing
 from mediaman.domain.eviction.disks import LibraryDisk
@@ -284,6 +286,53 @@ def test_what_a_person_asks_for_and_what_is_missing_go_to_a_full_disk(world):
         _take(world, films[2])
 
     assert world.grabs() == 3
+
+
+def _another_shows(world: Disks, *numbers: int, how: str = "replace") -> None:
+    """The show's episodes *numbers* each have a file that is another show's."""
+    for number in numbers:
+        file = store.record_episode_file(
+            world.conn, (world.episodes[number - 1],), f"{number}.mkv", ISO
+        )
+        world.conn.execute(
+            "UPDATE engine_episode_files SET other_show_state = ? WHERE id = ?", (how, file)
+        )
+    world.conn.commit()
+
+
+@pytest.mark.parametrize("only_way", [False, True])
+def test_the_right_copy_of_another_shows_file_is_not_sent_into_the_kept_space(world, only_way):
+    _another_shows(world, 1)
+    episode = _episode(world, 1, 30, on_disk=False)
+    world.free["/media/movies"] = (KEEP_GB + 29) * GB
+    with pytest.raises(HeldBack) as held:
+        _take(world, episode, only_way=only_way)
+    assert held.value.for_room
+
+    world.free["/media/movies"] = (KEEP_GB + 30) * GB
+    _take(world, episode, only_way=only_way)
+
+
+def test_the_right_copy_goes_to_a_full_disk_where_asked_or_the_only_way_to_a_missing_episode(world):
+    world.free["/media/movies"] = 40 * GB
+    _another_shows(world, 1)
+    _take(world, _episode(world, 1, 30, on_disk=False), origin="retry", asked=True)
+    _fails(world, world.conn.execute("SELECT tracking_id FROM engine_grabs").fetchone()[0])
+
+    ctx = world.tv()
+    pack = ctx, _sized(world.release(ctx, name="Example.Show.S01.1080p.WEB-DL-GRP"), 30)
+    with pytest.raises(HeldBack):
+        _take(world, pack)
+    _take(world, pack, only_way=True)
+    assert world.grabs() == 2
+
+
+def test_the_right_copy_a_person_wants_in_place_of_the_file_goes_to_a_full_disk(world):
+    _another_shows(world, 1, how="asked")
+    world.free["/media/movies"] = 40 * GB
+    ref = _take(world, _episode(world, 1, 30, on_disk=False))
+
+    assert ref not in [held for _, held in unasked_upgrades(world.conn)]
 
 
 def test_an_upgrade_waits_while_its_size_or_the_free_space_is_not_known(world):
