@@ -2694,6 +2694,8 @@ def test_the_record_of_kept_folders_keeps_what_an_earlier_process_wrote(
     gone = lib[0] / ".mediaman-incoming" / "mm-movies" / "trk-gone"
     for folder in (earlier, away, gone):
         watcher._keep_folder(conn, str(folder), {"videos": [], "bytes": 5, "by": [folder.name]})
+    listed = [*client.categories(), ClientCategory("mm-away", "/downloads/not mounted")]
+    client.categories = lambda: listed
     # An import resumed at the start ends before the client answers for the first time.
     client.down = True
     client.finished = [_done()]
@@ -3586,6 +3588,170 @@ def test_a_past_folder_stays_for_a_download_known_to_lie_in_it_whatever_its_name
         watcher._keep_folder(conn, str(folder), {**kept, "by": ["one", "waits"]})
     w._clear_past(conn)
     assert folder.exists() and kept_folders(conn)[str(folder)]["stays"] == watcher._NEEDED
+
+
+@pytest.mark.parametrize("name", ["One: Another", "Wholly.Different"])
+@pytest.mark.parametrize(
+    "stale",
+    [
+        "a step",
+        "a step seen by its old mapping too",
+        "a step of what has gone",
+        "a record",
+        "a record beside this one",
+    ],
+)
+def test_a_past_folder_stays_for_a_copy_whose_other_known_place_is_no_longer_one(
+    conn, lib, client, make, tmp_path, stale, name
+):
+    folder = _past(conn, lib, client, "One_ Another")
+    gid = _waiting(conn, name)
+    old = str(tmp_path / "old" / ".mediaman-incoming" / "mm-movies" / "One_ Another")
+    if "too" in stale:
+        Path(old).mkdir(parents=True)
+        (Path(old) / "waits.mkv").write_bytes(b"the one copy there is")
+    if "step" in stale:
+        at = folder.with_name("gone") if "gone" in stale else old
+        state.begin_import_step(conn, gid, f"{at}/waits.mkv", NOW, target_path="/films/waits.mkv")
+    w = make()
+    w.poll()
+    copy = folder / "waits.mkv"
+    copy.write_bytes(b"the one copy there is")
+    record = {"videos": watcher._videos_in(str(folder)), "bytes": 5, "by": ["One_ Another"]}
+    watcher._keep_folder(conn, str(folder), record)
+    _let_go(conn)
+    if stale == "a record beside this one":
+        record = {**record, "by": ["One_ Another", "waits"], "clear": True}
+        watcher._keep_folder(conn, str(folder), record)
+    if "record" in stale:
+        watcher._keep_folder(conn, old, {"videos": [["x.mkv", 1]], "bytes": 1, "by": ["waits"]})
+
+    w.poll()
+
+    found = f"{name}’s files can’t be found, so they may be in here"
+    lies = name == "One: Another" or stale == "a record beside this one"
+    assert copy.exists()
+    assert kept_folders(conn)[str(folder)]["stays"] == (watcher._NEEDED if lies else found)
+
+
+@pytest.fixture
+def unplugged(conn, lib, tmp_path):
+    """Takes away the disk of the library, which mediaman has seen there, and leaves *bare* of it;
+    what it answers puts the disk back."""
+    root, away = lib[0], tmp_path / "unplugged"
+    (root / "Some Film").mkdir()
+    store.add_root_folder(conn, "movie", str(root), NOW)
+    presence.note_seen(conn, mark_root)
+
+    def unplug(bare):
+        root.rename(away)
+        if bare != "nothing":
+            (root / ".mediaman-incoming" / "mm-movies" if bare == "its folders" else root).mkdir(
+                parents=True
+            )
+
+        def plug():
+            shutil.rmtree(root, ignore_errors=True)
+            away.rename(root)
+
+        return plug
+
+    return unplug
+
+
+@pytest.mark.parametrize("bare", ["nothing", "an empty folder", "its folders"])
+def test_a_past_folder_on_a_disk_that_is_away_goes_once_the_disk_is_back(
+    conn, lib, client, make, unplugged, bare
+):
+    folder = _past(conn, lib, client, "one")
+    w = make()
+    w.poll()
+    _let_go(conn)
+    plug = unplugged(bare)
+    for _ in range(watcher.SLOW_TRIES + 1):
+        w.poll()
+        w.clock[0] += watcher.IDLE_SECONDS
+    [kept] = kept_folders(conn).values()
+    assert kept["clear"] and "stays" not in kept and client.removed == []
+
+    plug()
+    w.poll()
+    assert not folder.exists() and kept_folders(conn) == {}
+
+
+def test_a_past_folder_whose_category_folder_is_missing_is_told_of_as_not_found(
+    conn, lib, client, make
+):
+    folder = _past(conn, lib, client, "one")
+    w = make()
+    w.poll()
+    _let_go(conn)
+    folder.parent.rename(lib[0] / "moved")
+    w.poll()
+    assert kept_folders(conn)[str(folder)]["stays"] == "its folder can’t be found"
+
+
+def test_a_copy_kept_for_a_person_stays_kept_over_the_bare_mount_point_of_its_disk(
+    conn, lib, client, make, unplugged
+):
+    gid, folder = _unasked(conn, lib, client)
+    w = make()
+    [grab] = conn.execute("SELECT * FROM engine_grabs WHERE id = ?", (gid,)).fetchall()
+    watcher._keep_folder(conn, str(folder), {"videos": [["film.mkv", 5]], "by": [folder.name]})
+    unplugged("its folders")
+    [job] = client.finished
+    w._remove_kept(conn, grab, job, str(folder), (client, [job]))
+    assert _state(conn, gid) == "held" and str(folder) in kept_folders(conn)
+
+
+def test_what_is_kept_is_not_forgotten_for_the_bare_mount_point_of_a_disk_that_is_away(
+    conn, lib, client, make, unplugged
+):
+    folder = _past(conn, lib, client, "one")
+    client.finished = []
+    unplugged("its folders")
+    make().poll()
+    assert set(kept_folders(conn)) == {str(folder)}
+
+
+@pytest.mark.parametrize("told_at", ["a start", "a press"])
+def test_a_record_of_a_folder_from_before_the_mapping_changed_is_dropped(
+    conn, lib, client, make, told_at
+):
+    folder = _past(conn, lib, client, "one")
+    w = make()
+    w.poll()
+    old = "/old/.mediaman-incoming/mm-movies/one"
+    watcher._keep_folder(conn, old, kept_folders(conn)[str(folder)])
+    if told_at == "a start":
+        make().poll()
+        assert set(run.past_folders(conn)) == {str(folder)}
+        return
+    _let_go(conn)
+    w.poll()
+    assert kept_folders(conn) == {} and not folder.exists()
+
+
+@pytest.mark.parametrize("why", ["its disk is away", "NZBGet does not answer", "it is mapped"])
+def test_a_record_whose_place_is_missing_stays_while_that_may_be_back(
+    conn, lib, client, make, tmp_path, why
+):
+    old = tmp_path / "films" / ".mediaman-incoming" / "mm-old" / "one"
+    folder = _past(conn, lib, client, "one")
+    watcher._keep_folder(conn, str(old), kept_folders(conn)[str(folder)])
+    if why == "its disk is away":
+        store.add_root_folder(conn, "movie", str(tmp_path / "films"), NOW)
+    elif why == "NZBGet does not answer":
+        client.categories = _raises
+    else:
+        client.categories = lambda: [ClientCategory("mm-old", str(old.parent))]
+    w = make()
+    w._forget_gone(conn)
+    assert str(old) in kept_folders(conn)
+
+
+def _raises():
+    raise DownloadClientError("no answer")
 
 
 def test_a_past_folder_somebody_deleted_by_hand_is_told_of_no_more(conn, lib, client, make):
