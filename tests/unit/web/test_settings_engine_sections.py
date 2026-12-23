@@ -164,6 +164,21 @@ def test_the_storage_key_holds_the_room_of_the_word_it_will_show(admin, conn, ev
     assert ("Would be reclaimable" in card) is would_be
 
 
+def test_the_storage_figures_are_answered_where_the_note_of_them_cannot_be_written(
+    monkeypatch, conn, secret_key
+):
+    disk = {"total_bytes": 100, "used_bytes": 40, "free_bytes": 60}
+    monkeypatch.setattr(dashboard_data, "get_aggregate_disk_usage", lambda _path: disk)
+    monkeypatch.setattr(dashboard_data, "_disk_usage_cache", {})
+    conn.execute("PRAGMA query_only = ON")
+    try:
+        stats = dashboard_data.space_stats(conn, secret_key)
+    finally:
+        conn.execute("PRAGMA query_only = OFF")
+
+    assert stats["storage"]["readable"] is True
+
+
 def test_library_folders_or_a_media_folder_once_read_get_the_whole_card(admin, monkeypatch, conn):
     read = {dashboard_data._get_media_path(): (0.0, {"total_bytes": 1})}
     monkeypatch.setattr(dashboard_data, "_disk_usage_cache", read)

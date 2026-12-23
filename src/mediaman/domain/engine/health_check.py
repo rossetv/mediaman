@@ -1,8 +1,9 @@
 """What stands between mediaman and a download: the facts, read from the settings, the download
 client and the library folders, and the problems they make (``problems.judge``).
 
-``find`` only reads and looks. It asks the download client for its status and settings, each
-waited for ``PROBE_SECONDS`` at most, and no indexer.
+``find`` reads and looks. It asks the download client for its status and settings, each
+waited for ``PROBE_SECONDS`` at most, and no indexer. The one thing it writes is what the client
+answered, for a read that asks nothing; a database that cannot take it costs the read nothing.
 """
 
 from __future__ import annotations
@@ -43,7 +44,7 @@ from mediaman.domain.engine.live.config import DbStatusStore
 from mediaman.domain.engine.migrate import rekey
 from mediaman.domain.setup.progress import download_gaps
 from mediaman.platform.crypto import CryptoInputError
-from mediaman.platform.db import write_transaction
+from mediaman.platform.db import note_in_passing, write_transaction
 from mediaman.platform.db.engine_schema import DEFAULT_CATEGORIES
 from mediaman.platform.http import SSRFRefused
 from mediaman.platform.storage.deletion import delete_state
@@ -679,10 +680,7 @@ def _keep_answer(conn: sqlite3.Connection, client_id: int, asked: Asked) -> None
     restart too; its folders are not among it."""
     login = config_store.changed_at(conn, "client", client_id, "login_changed")
     value = json.dumps({**asked._asdict(), "categories": [], "login": login}, sort_keys=True)
-    key = f"client_answer:{client_id}"
-    # Read at every look, so written only when it says something new.
-    if _kept(conn, key) != value:
-        keep(conn, key, value)
+    note_in_passing(conn, f"client_answer:{client_id}", value)
 
 
 def _kept_answer(conn: sqlite3.Connection, client_id: int) -> Asked | None:

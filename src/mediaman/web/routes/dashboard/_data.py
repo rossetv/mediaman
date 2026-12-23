@@ -42,7 +42,7 @@ from mediaman.domain.library.activity import SAMPLER
 from mediaman.domain.library.activity.sources import PlexSession
 from mediaman.domain.media_actions.swap import held_apart
 from mediaman.domain.setup import plex_server
-from mediaman.platform.db.connection import write_transaction
+from mediaman.platform.db import note_in_passing
 from mediaman.platform.storage import get_aggregate_disk_usage
 from mediaman.platform.storage.disk_reads import media_root_reads
 from mediaman.shared.arr_move import library_still_in_arr
@@ -303,12 +303,8 @@ _MEDIA_READ = "media_root_read"
 
 def _keep_media_read(conn: sqlite3.Connection, path: str) -> None:
     """Note that the media folder *path* was read, or, with "" that it could not be."""
-    if path == _media_read(conn):
-        return
-    with write_transaction(conn):
-        conn.execute(
-            "INSERT OR REPLACE INTO engine_meta (key, value) VALUES (?, ?)", (_MEDIA_READ, path)
-        )
+    if path != _media_read(conn):
+        note_in_passing(conn, _MEDIA_READ, path)
 
 
 def _media_read(conn: sqlite3.Connection) -> str:
