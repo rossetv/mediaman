@@ -209,6 +209,9 @@
   --g-thin:      rgb(var(--g-tint) / var(--g-a));
   --g-regular:   rgb(var(--g-tint) / var(--g-a));
   --g-thick:     rgb(var(--g-tint) / var(--g-a-thick));
+  /* A question and the dialogs it opens over: glass, and solid enough that their words read over a
+     list where a browser says it blurs what is behind and does not. */
+  --g-dialog:    rgb(var(--g-tint) / max(.86, var(--g-a)));
   --g-player:    rgb(var(--g-tint) / var(--g-a-player));
   --g-player-hover: rgb(var(--g-tint) / var(--g-a-player-hover));
   /* A menu that opens on glass: solid, so no more than two blurred layers stack. */
@@ -280,7 +283,7 @@
 }
 @media (forced-colors: active) {
   :root {
-    --g-thin: Canvas; --g-regular: Canvas; --g-thick: Canvas; --g-player: Canvas; --g-player-hover: Canvas; --g-solid: Canvas; --g-opaque: Canvas;
+    --g-thin: Canvas; --g-regular: Canvas; --g-thick: Canvas; --g-dialog: Canvas; --g-player: Canvas; --g-player-hover: Canvas; --g-solid: Canvas; --g-opaque: Canvas;
     --g-filter: none; --g-dim-blur: none; --g-stuck: Canvas;
     --g-edge: CanvasText; --g-lit: CanvasText; --g-field-edge: CanvasText;
     --g-inset: 0 0 0 transparent; --g-shadow: 0 0 0 transparent;
