@@ -24,6 +24,7 @@ from mediaman.shared.format import format_bytes
 from mediaman.shared.time import now_utc
 from mediaman.web.repository.dashboard import (
     StorageMark,
+    fetch_delete_question,
     fetch_notices,
     fetch_reclaimed_chart,
     last_press,
@@ -38,7 +39,7 @@ from mediaman.web.routes.dashboard._data import (
     what_plays,
 )
 from mediaman.web.routes.dashboard._lists import evicted_list, heaviest, reclaimable_lines
-from mediaman.web.routes.dashboard._one_read import KeptRead
+from mediaman.web.routes.dashboard._one_read import KeptRead, StillReading
 
 logger = logging.getLogger(__name__)
 
@@ -46,14 +47,12 @@ router = APIRouter()
 router.include_router(eviction.router)
 
 
-#: A kept reading's mark: that of what it was made from, and what played (None once let go).
-_Mark = tuple[StorageMark, Plays | None]
 _making = threading.Lock()
 
 
-def _without_lines(mark: _Mark, found: Reading) -> tuple[_Mark, Reading]:
+def _without_lines(found: Reading) -> Reading:
     """What stays of a reading nobody asks after: the figures every page shows."""
-    return (mark[0], None), found._replace(lines=None)
+    return found._replace(lines=None)
 
 
 def _storage_mark(conn: sqlite3.Connection) -> StorageMark:
@@ -64,7 +63,7 @@ def _storage_mark(conn: sqlite3.Connection) -> StorageMark:
 def _kept_reading(
     request: Request, username: str, plays: Plays | None = None
 ) -> tuple[Reading, bool, bool]:
-    """The one reading of the disks every storage route answers from (``KeptRead``). For show
+    """The one reading of the disks the figures and lists answer from (``KeptRead``). For show
     only: whatever deletes, evicts or asks before a delete reads for itself.
 
     With *plays*, what plays now, the answer is for a list: its lines show that, the titles that
@@ -73,29 +72,28 @@ def _kept_reading(
     conn, state = get_db(), request.app.state
     secret_key = state.config.secret_key
 
-    def read() -> tuple[_Mark, Reading]:
+    def read() -> tuple[StorageMark, Plays, Reading]:
         with contextlib.closing(open_thread_connection(state.db_path)) as own:
             mark = _storage_mark(own)
             found = space_reading(own, secret_key)
-            return (mark, found.plays), found
+            return mark, found.plays, found
 
     with _making:
         if getattr(state, "storage_answer", None) is None:
             state.storage_answer = KeptRead(_without_lines)
-    kept_read: KeptRead[_Mark, Reading] = state.storage_answer
+    kept_read: KeptRead[StorageMark, Reading] = state.storage_answer
     now, pressed = _storage_mark(conn), last_press(conn, username)
 
-    def current(kept: _Mark) -> bool:
-        return kept[0] == now and plays in (None, kept[1])
-
-    def shows(kept: _Mark) -> bool:
-        mark, had = kept
+    def shows(mark: StorageMark) -> bool:
         if mark.settings != now.settings or mark.last_line < pressed:
             return False
-        return plays is None or (had == plays and mark.arrived == now.arrived)
+        return plays is None or mark.arrived == now.arrived
 
     try:
-        return kept_read.get(current, shows, read, must=plays is not None)
+        return kept_read.get(now, shows, read, plays=plays)
+    except StillReading as exc:
+        # Told apart from a reading that failed: the page goes on showing that it loads.
+        raise HTTPException(503, {"reading": True}) from exc
     except TimeoutError as exc:
         raise HTTPException(503, DISKS_SILENT) from exc
 
@@ -150,6 +148,18 @@ def api_dashboard_heaviest(
     st, reading = _lines(request, username)
     titles = heaviest(get_db(), st, kind, limit, part, also or ())
     return JSONResponse({**titles, "reading": reading})
+
+
+@router.get("/api/dashboard/delete-question")
+def api_dashboard_delete_question(
+    media_id: Annotated[str | None, Query(max_length=256)] = None,
+    show: Annotated[str | None, Query(max_length=256)] = None,
+    username: str = Depends(get_current_admin),
+) -> JSONResponse:
+    """What a Delete of a film (*media_id*) or a *show* in the panel would take, read for the
+    press that asks and never from the kept reading: none once it has left the library."""
+    items = fetch_delete_question(get_db(), media_id, show)
+    return JSONResponse({"items": [item._asdict() for item in items]})
 
 
 @router.get("/api/dashboard/evicted")

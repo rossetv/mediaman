@@ -1337,11 +1337,11 @@ class TestOneReadingForTheWholePanel:
         ask("stats")
         kept = app.state.storage_answer
         for _ in range(1000):
-            if kept._kept[3].lines is None:
+            if kept._kept[4].lines is None:
                 break
             time.sleep(0.005)
 
-        assert kept._kept[3].lines is None
+        assert kept._kept[4].lines is None
         ask("stats")
         assert readings.n == 1
         assert self.line(ask) == ["old-film", "new-film"]
@@ -1350,7 +1350,7 @@ class TestOneReadingForTheWholePanel:
     def test_no_titles_files_are_kept(self, app, ask, films):
         ask("stats")
 
-        disks = app.state.storage_answer._kept[3].lines.disks
+        disks = app.state.storage_answer._kept[4].lines.disks
         assert {c.paths for d in disks for c in d.line} == {()}
 
     def test_a_reading_that_hangs_ends_the_other_asks_with_the_error(
@@ -1362,6 +1362,46 @@ class TestOneReadingForTheWholePanel:
         codes = [client.get(path).status_code for path in PATHS[:3]]
 
         assert (codes, readings.n) == ([503, 503, 503], 1)
+
+
+class TestTheQuestionBeforeADelete:
+    @staticmethod
+    def season(conn, world, number: int, gb: int):
+        _season(conn, world, "Dockside", number, gb)
+
+    def test_it_counts_what_the_library_holds_now_whatever_the_panel_keeps(
+        self, client, conn, world
+    ):
+        self.season(conn, world, 1, 5)
+        assert client.get("/api/dashboard/stats").status_code == 200
+        self.season(conn, world, 2, 7)
+        conn.execute("UPDATE media_items SET file_size_bytes = 9 WHERE season_number = 1")
+        conn.commit()
+
+        (show,) = conn.execute("SELECT DISTINCT show_rating_key FROM media_items").fetchone()
+        items = client.get(f"/api/dashboard/delete-question?show={show}").json()["items"]
+
+        assert [(i["season"], i["bytes"]) for i in items] == [(1, 9), (2, 7 * GB)]
+
+    def test_what_has_left_the_library_is_not_counted(self, get, conn, world):
+        _film(conn, world, "evicted", 5)
+        _film(conn, world, "unlisted", 5)
+        _film(conn, world, "here", 5)
+        insert_audit_log(conn, media_item_id="evicted", action="evicted")
+        conn.execute("UPDATE media_items SET unlisted = 1 WHERE id = 'unlisted'")
+        conn.commit()
+
+        left = {
+            media_id: len(get(f"/api/dashboard/delete-question?media_id={media_id}")["items"])
+            for media_id in ("evicted", "unlisted", "never-there", "here")
+        }
+
+        assert left == {"evicted": 0, "unlisted": 0, "never-there": 0, "here": 1}
+
+    def test_a_viewer_is_not_told(self, app, viewer_client, conn, world):
+        resp = viewer_client(app, conn).get("/api/dashboard/delete-question?media_id=a-film")
+
+        assert resp.status_code == 403
 
 
 def test_the_figures_answer_changes_when_a_line_does_though_no_figure_moves(conn, world, get):

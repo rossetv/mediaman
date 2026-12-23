@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import threading
+import time
+import tracemalloc
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -58,10 +62,71 @@ def disks(app_factory, authed_client, conn, db_path, monkeypatch):
             assert kept._changed.wait_for(lambda: kept._began is None, 10)
 
     state.answer, state.ended = answer, ended
+    state.reclaimable = lambda: client.get("/api/dashboard/reclaimable")
     yield state
     go.set()
     if hasattr(app.state, "storage_answer"):
         ended()
+
+
+def test_asks_of_a_reading_that_hangs_hold_nothing_each_and_one_waiting_still_gets_its_own(
+    monkeypatch,
+):
+    go = threading.Event()
+    plays = iter(["a film", "a show"])
+
+    def read() -> tuple[str, frozenset[str], str]:
+        assert go.wait(10)
+        playing = next(plays)
+        return "now", frozenset([playing]), playing
+
+    kept: _one_read.KeptRead[str, str] = _one_read.KeptRead(lambda answer: answer)
+
+    def ask(mark: str = "now", playing: str | None = None):
+        # what plays is a new object at each ask, as it is from a page's
+        what = None if playing is None else frozenset([playing])
+        return kept.get(mark, lambda _mark: True, read, plays=what)
+
+    def joined() -> bool:
+        with kept._changed:  # free only once the asker waits
+            return kept._next is not None
+
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(ask)
+        while not kept._began and not first.done():
+            time.sleep(0.001)
+        waiting = pool.submit(ask, playing="a show")
+        while not joined() and not waiting.done():
+            time.sleep(0.001)
+        monkeypatch.setattr(_one_read, "WAIT_S", 0)
+        tracemalloc.start()
+        before = tracemalloc.get_traced_memory()[0]
+        for n in range(3000):
+            with contextlib.suppress(TimeoutError):
+                # marks that move on meanwhile, and the figures' asks among the lists'
+                ask(f"mark {n}", ("a show", None)[n % 2])
+        with contextlib.suppress(TimeoutError):
+            ask()  # a figures ask last, with nothing playing and the mark of the reading
+        grown = tracemalloc.get_traced_memory()[0] - before
+        tracemalloc.stop()
+        go.set()
+
+        assert waiting.result(10)[0] == "a show"
+    assert grown < 100_000
+
+
+def test_a_list_is_told_apart_from_a_failed_reading_while_one_is_under_way(disks, monkeypatch):
+    monkeypatch.setattr(_one_read, "WAIT_S", 0.01)
+    disks.go.clear()
+    under_way = disks.reclaimable()
+    disks.fails = True
+    monkeypatch.setattr(_one_read, "WAIT_S", 5.0)
+    disks.go.set()
+    disks.ended()
+    failed = disks.reclaimable()
+
+    assert under_way.json()["detail"] == {"reading": True}
+    assert failed.status_code == 503 and isinstance(failed.json()["detail"], str)
 
 
 def _me(conn) -> str:
@@ -146,7 +211,8 @@ def test_figures_no_reading_renews_are_told_for_a_minute_and_then_no_more(disks,
     disks.fails = False
     disks.go.set()
     disks.ended()
-    assert disks.answer()[0] == len(disks.reads)
+    # one read since, not the one they were lost from; yet another may be under way by now
+    assert disks.answer()[0] > 1
 
 
 def test_a_failure_long_past_does_not_take_the_kept_figures_from_the_next_who_asks(disks, clock):

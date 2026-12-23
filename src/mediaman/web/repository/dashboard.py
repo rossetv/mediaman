@@ -16,6 +16,7 @@ from datetime import date, timedelta
 from typing import NamedTuple
 
 from mediaman.domain.eviction.line import ARRIVED_TODAY_FOR
+from mediaman.shared.evicted import not_evicted
 from mediaman.shared.time import now_utc, parse_iso_utc
 from mediaman.web.repository.watch_progress import set_aside_film_watches
 
@@ -197,6 +198,29 @@ def _latest(*stamps: str | None) -> str | None:
     return best
 
 
+class Held(NamedTuple):
+    """An item as the question before a delete names it: a season, or a film with no season."""
+
+    id: str
+    season: int | None
+    bytes: int
+
+
+def fetch_delete_question(
+    conn: sqlite3.Connection, media_id: str | None, show_rating_key: str | None
+) -> list[Held]:
+    """Return the seasons the library holds of a show, or, with no *show_rating_key*, the item
+    *media_id*; none of what has left."""
+    column, value = ("show_rating_key", show_rating_key) if show_rating_key else ("id", media_id)
+    # rationale: *column* is one of two names written here; the value is bound
+    rows = conn.execute(  # nosec B608
+        "SELECT id, season_number, file_size_bytes FROM media_items"
+        f" WHERE {column} = ? AND unlisted = 0 AND {not_evicted()} ORDER BY season_number",
+        (value,),
+    )
+    return [Held(r["id"], r["season_number"], r["file_size_bytes"] or 0) for r in rows]
+
+
 def fetch_pruned_places(
     conn: sqlite3.Connection, media_ids: Sequence[str], username: str
 ) -> dict[str, PrunedPlace]:
@@ -376,12 +400,14 @@ def fetch_reclaimed_chart(conn: sqlite3.Connection, *, limit: int) -> list[Recla
 
 __all__ = [
     "EvictedRow",
+    "Held",
     "NoticeRow",
     "PrunedPlace",
     "ReclaimedWeek",
     "RedownloadAuditRow",
     "StorageMark",
     "TitleFacts",
+    "fetch_delete_question",
     "fetch_deletions_called_off",
     "fetch_evicted",
     "fetch_evicted_progress",

@@ -204,6 +204,7 @@ def heaviest(
             {
                 "media_item_id": first.media_item_id,
                 "media_ids": [c.media_item_id for c in t.members],
+                "show_rating_key": first.show_rating_key,
                 "ref": _ref(first),
                 "title": (first.show_title or first.title) if show else first.title,
                 "kind": kind,
