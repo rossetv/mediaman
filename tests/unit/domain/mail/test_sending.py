@@ -7,7 +7,7 @@ import ssl
 
 import pytest
 
-from mediaman.domain.mail.sending import MailTransportError, describe_refusal
+from mediaman.domain.mail.sending import MailTransportError, describe_refusal, may_have_gone
 from mediaman.platform.http import SafeHTTPError
 
 
@@ -85,3 +85,18 @@ def test_a_failure_without_a_reply_keeps_its_words_and_names_the_server(cause, s
     exc = MailTransportError(type(cause).__name__, server="smtp.example.com:587")
     exc.__cause__ = cause
     assert describe_refusal(exc) == said
+
+
+@pytest.mark.parametrize(
+    ("status", "maybe"),
+    [(400, False), (429, False), (500, False), (502, True), (503, False), (504, True)],
+)
+def test_a_gateway_that_lost_the_answer_leaves_a_mail_that_may_be_out(status, maybe):
+    """A 500 or 503 is the provider's own refusal: were it taken for sent, an outage would lose
+    every mail."""
+    assert may_have_gone(SafeHTTPError(status, "", "https://x/")) is maybe
+
+
+def test_a_failure_nobody_foresaw_says_nothing_of_the_mail():
+    assert may_have_gone(RuntimeError("cut off"))
+    assert not may_have_gone(ValueError("no address"))

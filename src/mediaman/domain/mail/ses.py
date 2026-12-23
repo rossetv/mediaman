@@ -29,8 +29,9 @@ ACCESS_KEY_ID_RE = re.compile(r"[A-Z0-9]{16,128}")
 _PATH = "/v2/email/outbound-emails"
 _CONTENT_TYPE = "application/json"
 
-# Only a 429 is retried: SES refused the message outright. A 5xx can follow a message SES
-# already accepted, and a send has no idempotency key, so repeating it could deliver twice.
+# Only a 429 is retried at once. After a 502 or 504 a gateway may have lost the answer to a message
+# SES took, and a send has no idempotency key, so repeating it could deliver twice. A 500 or 503
+# is SES's own refusal: whoever sends tries again later, not within the outage.
 _RETRYABLE_POST_STATUSES = frozenset({429})
 
 # SES takes a header's value only as printable ASCII: at most 995 characters, and name and

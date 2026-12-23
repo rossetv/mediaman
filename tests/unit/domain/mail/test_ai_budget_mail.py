@@ -11,6 +11,7 @@ import pytest
 
 from mediaman.domain.ai import budget
 from mediaman.domain.mail import ai_budget, provider
+from mediaman.domain.mail.sending import MailTransportError
 from mediaman.platform.db import init_db
 from tests.helpers.factories import insert_settings
 
@@ -184,7 +185,7 @@ def test_a_month_whose_every_send_failed_is_tried_again_an_hour_later_and_then_s
     working = mailer.send
 
     def refuse(**kwargs):
-        raise OSError("provider down")
+        raise MailTransportError("provider down")
 
     mailer.send = refuse
     assert _send(conn) == 0
@@ -200,7 +201,7 @@ def test_a_refused_mail_is_not_retried_within_the_hour_and_gives_up_after_three_
 
     def refuse(**kwargs):
         attempts.append(kwargs["to"])
-        raise OSError("provider down")
+        raise MailTransportError("provider down")
 
     mailer.send = refuse
     for minutes in (0, 10, 59, 60, 70, 120, 180, 600):
@@ -213,7 +214,7 @@ def test_the_cap_mail_failing_leaves_no_warning_row_so_a_raised_cap_still_mails(
     working = mailer.send
 
     def refuse(**kwargs):
-        raise OSError("provider down")
+        raise MailTransportError("provider down")
 
     mailer.send = refuse
     assert _send(conn) == 0
@@ -228,7 +229,7 @@ def test_a_month_where_one_send_went_through_is_not_sent_again(conn, mailer):
 
     def refuse_amy(**kwargs):
         if kwargs["to"].startswith("amy"):
-            raise OSError("mailbox full")
+            raise MailTransportError("mailbox full")
         working(**kwargs)
 
     mailer.send = refuse_amy

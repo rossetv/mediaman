@@ -108,14 +108,18 @@ def request_never_left(exc: Exception) -> bool:
 
 def may_have_gone(exc: BaseException) -> bool:
     """True when a send failed with no word on the message, which the provider may have taken: it
-    left and no answer came, or a gateway gave up waiting for one. Another try could deliver it
-    twice."""
+    left and no answer came, or a gateway lost the answer (502, 504), or nobody foresaw the
+    failure. Another try could deliver it twice. A 500 or 503 is the provider's own refusal, to
+    be tried again: were it taken for sent, an outage would lose every mail."""
     if isinstance(exc, MailTransportError):
         return exc.maybe_sent
     if isinstance(exc, SafeHTTPError):
         if exc.status_code == 0:
             return exc.__cause__ is not None and may_have_gone(exc.__cause__)
-        return exc.status_code == 504 or 200 <= exc.status_code < 300
+        return exc.status_code in (502, 504) or 200 <= exc.status_code < 300
+    if not isinstance(exc, requests.RequestException):
+        # The clients turn down an address or a header with a ValueError, before anything goes.
+        return not isinstance(exc, ValueError)
     if isinstance(exc, requests.exceptions.SSLError | requests.exceptions.ProxyError):
         return False
     return isinstance(
