@@ -65,6 +65,7 @@ function page({ phone = false, answer = answers.admin } = {}) {
     setTimeout: (fn, ms) => { timers.push({ fn, at: clock + ms, ms }); return timers.length; },
     clearTimeout: (id) => { if (id) timers[id - 1] = null; },
     addEventListener() {},
+    history: { state: null },
     location: { assign: (to) => sent.got.push('assign ' + to) },
   };
   const refusal = (r) => Object.assign(new Error(r.message), r);

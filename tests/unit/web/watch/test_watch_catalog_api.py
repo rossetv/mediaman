@@ -825,7 +825,8 @@ class TestLibraryTitle:
         specials = viewer.get("/api/watch/title/show-500/season/0").json()
 
         assert [(s["number"], s["key"]) for s in show["seasons"]] == [(1, "501"), (0, "509")]
-        assert (show["season_count"], show["play"]["label"]) == (1, "Play S1 · E1")
+        # The page lists seasons 1 and 2, which only the scan has, beside the specials.
+        assert (show["season_count"], show["play"]["label"]) == (2, "Play S1 · E1")
         assert specials["episodes"][0]["href"].startswith("/watch/play/591")
         assert specials["missing"] == []
 

@@ -19,17 +19,22 @@ router = APIRouter()
 
 
 @router.get("/api/activity")
-def api_activity(request: Request, username: str = Depends(get_current_admin)) -> JSONResponse:
+def api_activity(
+    request: Request, known: bool = False, username: str = Depends(get_current_admin)
+) -> JSONResponse:
+    """The server now; with *known*, what needs no wait for a source or the engine."""
     watch_activity()
     conn = get_db()
-    reading = SAMPLER.read(
-        conn, request.app.state.config.secret_key, max_age=LIVE_EVERY * 0.75, now=time.time()
-    )
+    secret_key = request.app.state.config.secret_key
+    if known:
+        reading = SAMPLER.known(conn, secret_key, now=time.time())
+    else:
+        reading = SAMPLER.read(conn, secret_key, max_age=LIVE_EVERY * 0.75, now=time.time())
     live = SAMPLER.recent()
     # A tab just opened has seconds of its own: the minute before comes from the history.
     first = float(live[0]["at"]) if live else reading.at  # type: ignore[arg-type]
     kept = history.rows(conn, 0, reading.at - LIVE_SECONDS, first - history.STEP / 2)
-    return JSONResponse(live_payload(conn, reading, kept + live))
+    return JSONResponse(live_payload(conn, reading, kept + live, engine=not known))
 
 
 @router.get("/api/activity/history")

@@ -39,6 +39,8 @@ async function page(answers = {}) {
   const all = { [READ]: read('http://one.example'), ...answers };
   const call = (method) => (url, body) => {
     const key = method + ' ' + url;
+    // The quick read beside the first one is not what these scenarios follow.
+    if (url.endsWith('?known=true')) return Promise.resolve({});
     sent.push(body === undefined ? key : [key, body]);
     const answer = typeof all[key] === 'function' ? all[key]() : all[key];
     if (answer && answer.then) return answer;

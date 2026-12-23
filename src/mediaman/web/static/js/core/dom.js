@@ -80,8 +80,8 @@
  *     element with its reason into view.
  *
  *   MM.dom.holdPage()
- *     For a dialog that stops the page scrolling: keeps the room of the page's
- *     scrollbar. Returns the function that lets go.
+ *     For a dialog that stops the page scrolling behind it. Returns the function
+ *     that lets go.
  *
  *   MM.dom.placed(el, how)
  *     el was drawn just now, maybe under a finger that is still tapping. *how*
@@ -388,8 +388,8 @@
     /**
      * The page stops scrolling behind an open dialog (html.page-held, for the
      * rule in _ui_feedback.css), which takes its scrollbar away: a page that had one
-     * is marked (html.page-bar, with the bar's width in --page-bar) so the
-     * styles keep that room and nothing moves sideways. It is measured by
+     * is marked (html.page-bar, with the bar's width in --page-bar) so that a
+     * browser without scrollbar-gutter keeps the page's width. It is measured by
      * the first holder, before the bar goes, and stays until the last has
      * let go.
      */

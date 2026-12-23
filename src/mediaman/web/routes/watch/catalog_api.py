@@ -108,6 +108,8 @@ from mediaman.web.routes.watch.pages import (
 from mediaman.web.routes.watch.title_seasons import (
     fill_seasons_request,
     missing_seasons,
+    seasons_on_card,
+    seasons_shown,
 )
 
 logger = logging.getLogger(__name__)
@@ -298,7 +300,9 @@ def api_watch_similar(
         ref = card["library_ref"]
         if isinstance(ref, str) and ref.startswith("show-"):
             show = lib.find_show(conn, libraries, ref.removeprefix("show-"))
-            card["season_count"] = (show.season_count or None) if show else None
+            card["season_count"] = (
+                seasons_on_card(show.seasons, show.tmdb_id) or None if show else None
+            )
     return respond_ok(
         {
             "tmdb_configured": True,
@@ -1213,6 +1217,7 @@ def api_watch_title(
         at = title.get("library_ref") or title.get("tmdb_ref") or ref
         secret = request.app.state.config.secret_key
         title["now"] = title_now.build(conn, secret, username, at) or title_now.NOTHING
+        title["season_count"] = seasons_shown(title, title["now"])
         return respond_ok(title)
 
     def without_tmdb(otherwise: JSONResponse) -> JSONResponse:

@@ -463,6 +463,25 @@ def test_the_queue_searches_what_the_planner_counts_missing(conn):
     assert sorted(map(place, items)) == sorted(expected) and len(items) == 4
 
 
+def test_the_queue_tells_no_search_for_what_the_source_lists_no_longer(conn):
+    show = store.add_series(conn, tmdb_id=800, title="Example Show", now=_at(900))
+    there, gone, late = (
+        store.add_episode(conn, show, 1, n, air_date_utc=_at(24 * days))
+        for n, days in ((1, 800), (2, 793), (3, 10))
+    )
+    store.add_episode_file(conn, there, "e1.mkv", _at(700))
+    conn.execute(
+        "UPDATE engine_episodes SET gone_from_source_at = ? WHERE id != ?", (_at(5), there)
+    )
+    conn.commit()
+    engine = _on_engine(conn)
+
+    [item] = engine.queue()
+    assert item.episodes == (EpisodeRef(1, 3),)
+    store.add_episode_file(conn, late, "e3.mkv", _at(1))
+    assert engine.queue() == ()
+
+
 class _Client:
     """The download client as a health check asks it: whether its downloads are paused."""
 

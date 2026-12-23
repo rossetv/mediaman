@@ -1551,6 +1551,15 @@ const scenarios = {
     };
   },
 
+  // A title whose file is here and does not play: its cards are told that, not that it can be got.
+  async aHeldFileTellsCards() {
+    const p = load({ routes: { '/api/watch/title/rec-5': Object.assign({}, REC_DL, { now: nowOf({ plex: { note: 'N', badge: 'Needs you' } }) }) } });
+    p.run();
+    p.ctx.MMWatch.detail.open('rec-5', {});
+    await settle();
+    return p.events.map((e) => [e.download_state, e.download_says.text]);
+  },
+
   // Titles there is nothing to press for: a film with no way to download it, and library titles
   // Plex cannot give.
   async nothingToPress() {

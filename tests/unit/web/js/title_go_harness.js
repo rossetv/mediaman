@@ -119,6 +119,7 @@ const SCENARIOS = {
     for (const name of ['ttl_coming', 'ttl_lost', 'ttl_soon_asked', 'ttl_here', 'ttl_none', 'ttl_off', 'ttl_mixed']) {
       out[name] = watching(TITLES[name].now).next();
     }
+    out.plexToPutRight = watching({ ...TITLES.ttl_none.now, plex: { note: 'N', badge: 'B' } }).next();
     return out;
   },
   async starting() {

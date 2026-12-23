@@ -201,6 +201,8 @@
 
   function standing(d, now, admin) {
     if (d.play && d.in_library) return shown('play', d.play.label || 'Play', 'i-play', { href: d.play.href });
+    // Its files are here already: asking would fetch them a second time.
+    if (now.plex) return shown('none', '', null);
     if (now.item) {
       if (d.kind === 'movie' && now.airs && AWAITED[now.item.state]) return shown('way', 'Out ' + day(now.airs, true), 'i-clock');
       return onItsWay(now.item, now, admin);
@@ -443,6 +445,9 @@
     var outage = now.outage;
     if (!playing) {
       if (d.in_library && PLEX_SAYS[d.plex_error]) return say(PLEX_SAYS[d.plex_error]);
+    }
+    if (now.plex) return say(now.plex.note);
+    if (!playing) {
       if (now.setup) return say(now.setup);
       if (outage === 'off') {
         return admin ? say('Not here, and downloading is switched off.', { link: { act: 'settings', text: 'Turn it on' } })
@@ -559,6 +564,15 @@
     r.text += (r.text ? ' · ' : '') + (none ? s.checks === 1 ? 'Waits for a check' : 'All wait for a check'
       : s.checks + (s.checks === 1 ? ' waits' : ' wait') + ' for a check');
     return r;
+  };
+
+  /* Said apart of the episodes the guide lists no longer: the season is whole without them. */
+  W.unlisted = function (s, now) {
+    if (!s || !now || !s.unlisted || s.refusal || s.evicted) return '';
+    var one = s.unlisted === 1;
+    var sought = now.setup || !W.takes(now) ? 0 : s.sought;
+    return s.unlisted + ' more ' + (one ? 'is' : 'are') + ' no longer in the episode guide.' +
+      (sought ? ' mediaman still looks for ' + (one ? 'it' : sought < s.unlisted ? sought + ' of them' : 'them') + '.' : '');
   };
 
   /* What is said of a copy that is to take the place of the season's; '' where none is. */

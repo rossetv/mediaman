@@ -178,3 +178,23 @@ def test_the_servers_size_is_shown_with_the_reading_as_docker_tells_it(
     configure(conn, secret_key, plex=False, nzbget=False)
     body = authed_client(app_factory(router, conn=conn), conn).get("/api/activity").json()
     assert (body["cores"], body["mem_total"]) == (10, 64 * 2**30)
+
+
+def test_what_is_known_is_answered_without_asking_a_source_or_the_engine(
+    app_factory, authed_client, conn, secret_key, stack, fake_http, monkeypatch
+):
+    configure(conn, secret_key)
+    asked = []
+    fake_http.handler(
+        lambda method, url, **kwargs: asked.append(url) or stack(method, url, **kwargs)
+    )
+    monkeypatch.setattr(current, "engine", lambda: pytest.fail("the engine was read"))
+    history.store(conn, {"down": 5.0}, time.time() - 20)
+    client = authed_client(app_factory(router, conn=conn), conn)
+
+    body = client.get("/api/activity?known=true").json()
+
+    assert asked == []
+    assert body["sources"] == {"plex": "wait", "nzbget": "wait", "docker": "wait"}
+    assert body["work"]["care"] is None and body["downloads"] is None
+    assert [p["down"] for p in body["live"]] == [5.0]

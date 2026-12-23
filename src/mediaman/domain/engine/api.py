@@ -256,6 +256,10 @@ class SeasonState:
     #: Of a wanted season: aired, wanted episodes without a file that wait for a person's check
     #: of their numbers. Nothing searches for them, so they keep nothing from being ready.
     held: int = 0
+    #: Not counted above: aired a while ago, without a file, and no longer listed by the source.
+    unlisted: int = 0
+    #: Those of them that are searched for all the same.
+    sought: int = 0
 
 
 @dataclass(frozen=True)

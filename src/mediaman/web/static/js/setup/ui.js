@@ -319,14 +319,17 @@
         work.then(ended, ended);
         return work;
       },
-      reload: function () {
+      /* *fresh*: not an answer already in, as when something ended that no write tells of. */
+      reload: function (fresh) {
         var turn = ++asked;
         return MM.api.get('/api/setup/state').then(function (state) {
           if (!state.admin) return [state, null, null];
           /* With downloading switched off there is no such address to ask. A failed read keeps the
              last answer: the row would otherwise say a connected part is not. */
           var downloading = state.mode === 'off' ? null
-            : MM.api.get('/api/engine/downloading').catch(function () { return ctx.downloading; });
+            // Shared with what else on the page asks as it opens (the entry in Settings' list).
+            : MM.api.get('/api/engine/downloading', fresh ? undefined : { recent: true })
+              .catch(function () { return ctx.downloading; });
           return Promise.all([state, downloading, MM.api.get('/api/setup/import').catch(function () { return ctx.job; })]);
         }).then(function (got) {
           /* An older read that answers late says nothing. */
@@ -366,7 +369,7 @@
         if (document.hidden) { follow(); return; }
         MM.api.get('/api/setup/import').then(function (answer) {
           ctx.job = answer;
-          if (!running(answer)) return ctx.reload();
+          if (!running(answer)) return ctx.reload(true);
           ctx.emit();
           follow();
         }).catch(follow);

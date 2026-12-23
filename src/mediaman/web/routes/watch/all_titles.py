@@ -39,6 +39,7 @@ from mediaman.web.repository.library_query import (
 )
 from mediaman.web.repository.watch_progress import later, set_aside_film_watches
 from mediaman.web.routes.watch.library_order import library_page
+from mediaman.web.routes.watch.title_seasons import seasons_on_card
 
 logger = logging.getLogger(__name__)
 
@@ -225,6 +226,9 @@ def _show_tmdb_id(e: lib.Evicted, view: DownloadView | None) -> int | None:
 def _step_of(e: lib.Evicted, view: DownloadView | None) -> tuple[AgainStep, int | None]:
     if view is None:
         return again_step(e.asked, None, None)
+    if view.off:
+        # Asked for or not, as its title's page says.
+        return "evicted", None
     if e.season_number is None:
         state, pct = view.state("movie", e.tmdb_id) if e.tmdb_id else (None, None)
         asked = e.asked and not _tracked(view, "movie", e.tmdb_id)
@@ -556,7 +560,7 @@ def _evicted_cards(
             ref = None
         kind = _KINDS.get(g["kind"], "TV" if show else "Movie")
         if show:
-            count = held.season_count if held is not None else len(g["seasons"])
+            count = seasons_on_card(held.seasons if held is not None else g["seasons"], tmdb_id)
             subtitle = f"{kind} · {count} season{'' if count == 1 else 's'}" if count else kind
         else:
             year = years.get(g["media_key"])

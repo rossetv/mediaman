@@ -171,6 +171,16 @@ const scenarios = {
     await t.strip([own(2, 'downloading', { percent: 50, minutes: 9, fill: 44, ready: 3, of: 8, play: '/watch/play/5511?resume=1' })]);
     return { lines: t.lines(), fills: t.fills(), greys: t.greys(), plays: t.plays() };
   },
+  async part_there() {
+    const notes = ['3 of 10 episodes are ready; 2 episodes are still missing and wait for a check',
+      '1 of 3 episodes is ready', '1 episode is still missing and waits for a check'];
+    const t = load({ items: notes.map((n, i) => ready(i + 1, 1, { ready_note: n })) });
+    await settle();
+    const read = (c) => c.querySelector('.sr-only');
+    return { lines: t.lines(), shown: t.row().querySelectorAll('.asked-state__text').map((n) => n.getAttribute('aria-hidden')),
+      read: t.row().querySelectorAll('.asked-state').map((n) => read(n) && read(n).textContent) };
+  },
+
   async several_seasons() {
     const t = load({ items: [item(2, 'downloading', { kind: 'show', download_state: 'downloading' })] });
     await settle();
