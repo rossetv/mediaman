@@ -811,6 +811,7 @@ _DEAD = "deleted HEALTH"
 
 
 def _fail(home, name: str, reason: str = _DEAD) -> None:
+    _hold(home)  # one connection serves every thread here, so none may search on its own
     home.now += timedelta(minutes=1)
     grab = _latest_grab(home, name)["id"]
     state.set_grab_state(home.conn, grab, "downloading", home.now.isoformat())
