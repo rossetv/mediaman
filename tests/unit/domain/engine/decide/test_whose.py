@@ -61,8 +61,6 @@ def _whose(name: str, ours: Show = OLD, *others: Show, places=None, posted=None)
         "Harbour.Lights.S02E01.Somewhere.Safe.2160p.NF.WEB-DL.H.265-GRP",
         "Harbour.Lights.S01E04.REPACK.Into.the.Dark.1080p.WEBRip-GRP",
         "Harbour.Lights.S01E04.Dans.le.Noir.2024.1080p.WEBRip-GRP",
-        # The title of that very episode, whatever year it comes with.
-        "Harbour.Lights.S01E04.Into.the.Dark.2005.1080p.WEBRip-GRP",
     ],
 )
 def test_a_name_that_proves_the_other_show_is_the_others(name):
@@ -108,6 +106,8 @@ def test_a_name_that_proves_this_show_is_its_own(name):
         "Harbour.Lights.S02.2160p.NF.WEB-DL.DV.HDR.H.265-GRP",
         # A group, not the other show's title.
         "Harbour.Lights.S01E08-LEGENDS",
+        # The year says one, the title the other.
+        "Harbour.Lights.S01E04.Into.the.Dark.2005.1080p.WEBRip-GRP",
     ],
 )
 def test_a_name_that_does_not_tell_is_left_open(name):

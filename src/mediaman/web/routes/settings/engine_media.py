@@ -406,6 +406,8 @@ def _known(line: Line, year: int | None) -> str:
         namesakes.OUTSIDE: f"{count} episodes seem to be {other}, which isn’t in the library.",
         namesakes.RUNS: f"The names of {count} episodes say {show}, but they run as long as those of {other} do.",
         namesakes.UNSURE: f"The names of {count} episodes say {other}, and their lengths don’t tell.",
+        namesakes.TORN: f"The names of {count} episodes have signs of {show} and of {other}.",
+        namesakes.BESIDE: f"Most of their season is {other}, and nothing shows that {count} episodes are {ours}.",
         namesakes.LACKS: f"{count} episodes are {other}, not {ours}. {other} has no files of them.",
     }.get(line.against, "")
 
@@ -442,6 +444,8 @@ def _one_file(row: sqlite3.Row, kind: str, ours: str) -> str:
         namesakes.OUTSIDE: f"This seems to be {other}, which isn’t in the library.",
         namesakes.RUNS: f"Its name says {show}, but it runs as long as {other} does.",
         namesakes.UNSURE: f"Its name says {other}, and its length doesn’t tell.",
+        namesakes.TORN: f"Its name has signs of {show} and of {other}.",
+        namesakes.BESIDE: f"Most of its season is {other}, and nothing shows that this is {ours}.",
         namesakes.DOUBLE: f"It runs as long as two episodes. It may hold two, or be {other}.",
         namesakes.LACKS: f"This is {other}, not {ours}. {other} has no file of this episode.",
     }.get(row["why"], "")

@@ -114,7 +114,11 @@ def _question(asked: Mixed, title: str) -> dict[str, Any]:
         "other_in_library": asked.other is not None and asked.other.series_id is not None,
         "state": "asks",
         "reading": None,
-        "reason": _reason(line.other, counts[mixed.THEIRS], counts[mixed.UNTOLD]),
+        "reason": _reason(
+            line.other,
+            counts[mixed.THEIRS],
+            counts[mixed.UNTOLD] if counts[mixed.THEIRS] else len(line.files),
+        ),
         "files": sum(counts.values()),
         **counts,
         "seasons": [_season(season, title, line.other, kinds) for season in asked.seasons],
@@ -170,12 +174,13 @@ def _untold(why: str, title: str, other: str | None) -> str:
         namesakes.LENGTH: f"The name says {other}, but it runs as long as {title}.",
         namesakes.RUNS: f"The name says {title}, but it runs as long as {other}.",
         namesakes.UNSURE: f"The name says {other}, and the length doesn’t tell.",
+        namesakes.TORN: f"The name has signs of {title} and of {other}.",
+        namesakes.BESIDE: f"Most of this season is {other}, and nothing shows this is {title}.",
         namesakes.DOUBLE: f"It runs as long as two episodes. It may hold two, or be {other}.",
         namesakes.TAKEN: "Neither its name nor its length says which show it is.",
         mixed.ALIKE: "Both shows’ episodes run about as long, and the name doesn’t say which it is.",
         mixed.NOT_READ: "How long it runs could not be read.",
         mixed.NEITHER: "It runs as long as neither show’s episode.",
-        mixed.ANOTHER: "It may be of a third show of the name.",
     }.get(why, "")
 
 

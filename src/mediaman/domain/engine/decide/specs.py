@@ -482,6 +482,8 @@ def _cannot_tell(candidate: Candidate, ctx: TitleContext) -> bool:
         return True
     if ctx.show is None or not candidate.whose.among:
         return False
+    if candidate.whose.torn:
+        return True
     if all(ctx.in_doubt.get(s, 0) >= MOST_IN_DOUBT for s in _slots(candidate, ctx)):
         return True
     places = [(e.season, e.number) for e in ctx.episodes if e.id in candidate.episode_ids]

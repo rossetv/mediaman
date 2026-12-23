@@ -27,9 +27,9 @@ import posixpath
 import re
 import sqlite3
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +40,7 @@ from mediaman.domain.engine.decide.whose import (
     Says,
     Show,
     Told,
+    Whose,
     dated_name,
     fits,
     forms_of,
@@ -47,6 +48,7 @@ from mediaman.domain.engine.decide.whose import (
     places_in,
     places_titled,
     runs_as,
+    together,
     twice,
     whose_name,
 )
@@ -98,6 +100,10 @@ LENGTH = "length"
 RUNS = "runs"
 #: Its name says another show, and its length says nothing.
 UNSURE = "unsure"
+#: Its names have signs of this show and of another.
+TORN = "torn"
+#: Nothing tells whose it is, among files of its season that are mostly the other show's.
+BESIDE = "beside"
 #: It runs as long as two episodes of this show, and as one of the other.
 DOUBLE = "double"
 #: It was fetched for want of a file, and nothing showed whose it is; the only one a film's file
@@ -112,7 +118,7 @@ NOT_THERE = (ASKED, AGAIN)
 NOT_THERE_SQL = "SELECT id FROM engine_episode_files WHERE other_show_state IN ('asked', 'again')"
 FILMS_NOT_THERE_SQL = "SELECT id FROM engine_movie_files WHERE other_show_state = 'again'"
 #: Those with something against them, each a question of its own.
-AGAINST = (HAS_OWN, LACKS, OUTSIDE, LENGTH, RUNS, UNSURE)
+AGAINST = (HAS_OWN, LACKS, OUTSIDE, LENGTH, RUNS, UNSURE, TORN, BESIDE)
 #: Those that nothing tells apart from the other show's.
 ALIKE = (DOUBLE, TAKEN)
 #: Of a file f: what is known of it, by the word of its state, whatever a person has said since.
@@ -121,7 +127,7 @@ _WHY_SQL = "COALESCE(f.other_show_why, f.other_show_state) AS why"
 SURE = (HAS_OWN, LACKS, OUTSIDE)
 #: Those a person decides on.
 IN_DOUBT = (*AGAINST, *ALIKE)
-_SHOWN_SQL = "other_show_state IN ('replace', 'asked', 'lacks', 'outside', 'length', 'runs', 'unsure', 'double', 'taken', 'again')"
+_SHOWN_SQL = "other_show_state IN ('replace', 'asked', 'lacks', 'outside', 'length', 'runs', 'unsure', 'torn', 'beside', 'double', 'taken', 'again')"
 
 
 # --- Which shows are namesakes --------------------------------------------
@@ -373,6 +379,8 @@ class File:
     titled: bool = False
     #: The one of *among* whose episode a name has the title of, though this show gives it another.
     leans: Show | None = None
+    #: Its names say as much against the one *named* as for it. With *titled* no length settles it.
+    torn: bool = False
 
     @property
     def said(self) -> bool:
@@ -383,7 +391,7 @@ class File:
     def length_tells(self) -> bool:
         """Whether how long it runs may show it to be another's, or must clear it of that."""
         if self.titled:
-            return False
+            return False  # nor does one settle what its names contradict
         return self.named is not None or any(_differ(self, other) for other in self.among)
 
     def theirs(self, other: Show) -> Collection[Place]:
@@ -423,6 +431,57 @@ def look_over(
     del files
     for series_id in _suspects(conn) & set(shows) - away:
         new += _read_through(conn, series_id, away, read, should_stop)
+        new += _judge_beside(conn, series_id)
+    return new
+
+
+def _is_foreign(file: File) -> bool:
+    """Whether it is surely another show's."""
+    if file.row["other_show_state"] in SURE:
+        return True
+    return file.titled and file.named is not None and not file.torn
+
+
+def _mostly_foreign(files: Iterable[File], season: int) -> bool:
+    """Whether most of the *files* of the season are surely another show's."""
+    each = [_is_foreign(f) for f in files if any(s == season for s, _ in f.places)]
+    return sum(each) * 2 > len(each)
+
+
+def _judge_beside(conn: sqlite3.Connection, series_id: int) -> int:
+    """Mark the files nothing tells the show of in a season whose files are mostly another's, and take
+    that off one that is told since. It stays when the others have gone: it is no more this show's
+    for that. Returns how many are new."""
+    files, new = files_of(conn, series_id), 0
+    others = {o.label: o for o in namesakes(conn, series_id)}
+    foreign: dict[int, Counter[str]] = defaultdict(Counter)
+    for file in files:
+        if _is_foreign(file) and file.row["other_show"]:
+            foreign[min(file.places)[0]][file.row["other_show"]] += 1
+    whose = {
+        season: labels.most_common(1)[0][0]
+        for season, labels in foreign.items()
+        if _mostly_foreign(files, season)
+    }
+    for file in files:
+        state = file.row["other_show_state"]
+        if file.said or state not in (None, BESIDE):
+            continue
+        label = file.row["other_show"] if state else whose.get(min(file.places)[0])
+        if label is None:
+            continue
+        other, length = others.get(label), file.row["length_seconds"]
+        ours = other is None or file.proved
+        if other is not None and not ours and file.length_tells:
+            if length is None:
+                continue
+            theirs = file.theirs(other)
+            ours = runs_as(length, file.ours, file.places, other, theirs) is Says.OURS
+        if ours and state:
+            _note(conn, file.row, None, None)
+        elif not ours and not state:
+            _note(conn, file.row, label, BESIDE)
+            new += 1
     return new
 
 
@@ -507,8 +566,8 @@ def _judge_all(
             if should_stop():
                 break  # perhaps before all was read that speaks
         label = None if other is None else other.label
-        if was == TAKEN and now not in AGAINST:
-            continue  # as little tells of it as when it came
+        if was in (TAKEN, BESIDE) and now not in AGAINST:
+            continue  # as little tells of it as when it came, or what is beside it is judged after
         if (now, label) != (was, file.row["other_show"]):
             _note(conn, file.row, label, now)
             if was is None:
@@ -530,7 +589,8 @@ def runs_so_itself(
     """Whether a file at *places* that runs *length*, which alone speaks for *other*, runs as the
     show itself does, though its guide says otherwise: most of the files of its season nearest to
     it that are surely the show's run so, and two at least. *show* is its other files."""
-    [(season, number), *_] = sorted(places)
+    show, [(season, number), *_] = list(show), sorted(places)
+    foreign = _mostly_foreign(show, season)
     beside = []
     for file in show:
         if file.named is None and len(file.places) == 1:
@@ -542,7 +602,8 @@ def runs_so_itself(
     found = _read_lengths(conn, unread, read, should_stop)
     runs = [(f, f.row["length_seconds"] or found.get(f.row["id"])) for f in near]
     # Its name says so, the guide is right about it, or the other show has no such episode and will
-    # have none; one with a title of the other's says nothing, whatever its number.
+    # have none; one with a title of the other's says nothing, whatever its number, and nor does
+    # one among files that are mostly not the show's.
     sure = [
         seconds
         for f, seconds in runs
@@ -550,7 +611,8 @@ def runs_so_itself(
         and (
             f.titled
             or (
-                (fits(seconds, f.ours, f.places) or other.never_has(f.places))
+                not foreign
+                and (fits(seconds, f.ours, f.places) or other.never_has(f.places))
                 and not any(places_titled(name, other) for name in f.names)
             )
         )
@@ -577,9 +639,22 @@ def _files_in_question(conn: sqlite3.Connection, series_id: int) -> list[File]:
             _note(conn, row, None, None)
         if file.length_tells or (file.titled and file.named is not None):
             found.append(file)
-        elif row["other_show_state"] not in (None, TAKEN):
+        elif row["other_show_state"] not in (None, TAKEN, BESIDE):
             _note(conn, row, None, None)
     return found
+
+
+def _of_name(
+    name: str, parsed: ParsedSeries, ours: Show, places: Collection[Place], others: Sequence[Show]
+) -> Whose:
+    """What *name* says of whose the file is. One it was given when it was filed has the title and
+    the year of what it was filed as, whatever it is."""
+    if not _FILED.search(name):
+        return whose_name(parsed, ours, places, others)
+    said = whose_name(
+        replace(parsed, year=None) if parsed.year == ours.year else parsed, ours, places, others
+    )
+    return replace(said, titled=False) if said.says is Says.OURS else said
 
 
 def files_of(conn: sqlite3.Connection, series_id: int) -> list[File]:
@@ -603,7 +678,6 @@ def files_of(conn: sqlite3.Connection, series_id: int) -> list[File]:
     found = []
     for row, at in held.values():
         places = frozenset(at)
-        named, proved = None, False
         release, own = _said_by(row, read)
         # A file nobody knows the release of is named by this show's title when it is filed.
         by = ours.title if release is None or release.unparsed else release.title
@@ -612,36 +686,25 @@ def files_of(conn: sqlite3.Connection, series_id: int) -> list[File]:
             for o in (going_by((by,), ours, others) if release is not None else ())
             if o.may_have(o.night(release.air_date) if release and release.air_date else places)
         )
-        titled, leans = False, None
+        said = Whose(Says.NOTHING)
         known = release is not None and not release.unparsed
         if release is not None and known:
-            said = whose_name(release, ours, places, others)
-            named = said.other if said.says is Says.OTHER else None
-            proved, titled = said.says is Says.OURS, said.titled
-            leans = said.other if said.says is Says.NOTHING else None
-            if titled and named is None and _FILED.search(row["release_title"]):
-                titled = False
+            said = _of_name(row["release_title"], release, ours, places, others)
         if own is not None and not own.unparsed:
-            said = whose_name(own, ours, places, others)
-            theirs = said.other if said.says is Says.OTHER else None
-            given = _FILED.search(posixpath.basename(row["relative_path"])) is not None
-            if said.titled and titled:
-                if theirs != named and not (given and theirs is None):
-                    # Two names with two shows' titles leave it open.
-                    named, titled = named or theirs, False
-            elif said.titled and theirs is not None:
-                named, titled = theirs, True
-            elif said.titled and not given:
-                named, proved, titled = None, True, True
-            elif said.titled and not known:
-                proved = True
-            elif theirs is not None and named is None and not titled:
-                named = theirs
-            elif said.says is Says.NOTHING:
-                leans = leans or said.other
+            name = posixpath.basename(row["relative_path"])
+            by_own = _of_name(name, own, ours, places, others)
+            # That it is this show's may be no more than how it was filed.
+            if by_own.says is not Says.OURS or by_own.titled or not known:
+                said = together(said, by_own)
+        named = said.torn or (said.other if said.says is Says.OTHER else None)
+        proved = said.says is Says.OURS
+        leans = said.other if named is None else None
         path = Path(folder, row["relative_path"])
         names = tuple(name for name in (release, own) if name is not None)
-        found.append(File(row, path, ours, places, names, named, among, proved, titled, leans))
+        torn = said.torn is not None
+        found.append(
+            File(row, path, ours, places, names, named, among, proved, said.titled, leans, torn)
+        )
     return found
 
 
@@ -759,8 +822,10 @@ def _judge(conn: sqlite3.Connection, file: File, length: float) -> tuple[Show | 
 
     if file.named is not None:
         if file.titled:
-            return known(file.named)
+            return (file.named, TORN) if file.torn else known(file.named)
         says = by_length(file.named, named=True)
+        if file.torn:
+            return (None, None) if says is Says.OURS else (file.named, TORN)
         if says is Says.OTHER:
             return known(file.named)
         return file.named, LENGTH if says is Says.OURS else UNSURE
@@ -927,16 +992,16 @@ def asks(conn: sqlite3.Connection, line: Line) -> bool:
 
 def problems(conn: sqlite3.Connection) -> list[str]:
     """What a person has to settle, in a line for each show."""
-    shows: dict[tuple[str, int], int] = defaultdict(int)
-    for line in lines(conn):
-        if not line.film and asks(conn, line):
-            shows[dated_name(line.title, line.year), line.title_id] += len(line.files)
+    shows = {
+        (dated_name(line.title, line.year), line.title_id)
+        for line in lines(conn)
+        if not line.film and asks(conn, line)
+    }
     say = "Say in Settings, under Quality & Files, what is to be done."
     return [
         *(
-            f"{'One file' if count == 1 else f'{count} files'} of {title} may be of another show of"
-            f" that name. {say}"
-            for (title, _), count in sorted(shows.items())
+            f"Files of {title} may be of another show of that name. {say}"
+            for title, _ in sorted(shows)
         ),
         *(
             f"The file of {dated_name(film['title'], film['year'])} may be another film. {say}"

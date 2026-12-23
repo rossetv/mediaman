@@ -31,8 +31,6 @@ ALIKE = "alike"
 NOT_READ = "not_read"
 #: It runs as long as neither show's episode.
 NEITHER = "neither"
-#: It seems to be of a third show of the name.
-ANOTHER = "another"
 
 # Why a file that is the other show's stays where it is.
 HAS_FILE, NO_EPISODE, TWO_FILES = "has_file", "no_episode", "two_files"
@@ -101,8 +99,19 @@ def look(conn: sqlite3.Connection, line: Line) -> Mixed:
     others = namesakes.namesakes(conn, line.title_id)
     other = next((o for o in others if o.label == line.other), None)
     seasons: dict[int, Season] = {}
+    sure = [f for f in files if _is_sure(f, line.other)]
+    #: Files asked about as another show's have a question of their own.
+    apart = {
+        f.row["id"]
+        for f in files
+        if f.row["other_show_state"] in namesakes.IN_DOUBT and f.row["other_show"] != line.other
+    }
     for file in files or _bare(line):
-        kind, why = _told(file, other, line.other)
+        kind, why = _told(file, other)
+        if file.row["id"] in apart or (
+            apart and not sure and kind == UNTOLD and file.row["other_show_state"] is None
+        ):
+            continue
         for number in sorted({season for season, _ in file.places}):
             season = seasons.setdefault(number, Season(number))
             season.episodes[kind] += [n for s, n in file.places if s == number]
@@ -111,7 +120,6 @@ def look(conn: sqlite3.Connection, line: Line) -> Mixed:
         first.files[kind] += 1
         if why is not None:
             first.why[why] += 1
-    sure = [f for f in files if _is_sure(f, line.other)]
     plan = None if other is None or not sure else plan_of(conn, sure, other)
     going = [f for f in sure if plan is not None and f.row["id"] in plan.goes]
     wanted = {row["file_id"] for row in line.rows if row["wanted"]}
@@ -157,7 +165,7 @@ def _is_sure(file: File, label: str | None) -> bool:
     return row["other_show_state"] in namesakes.SURE and row["other_show"] == label
 
 
-def _told(file: File, other: Show | None, label: str | None) -> tuple[str, str | None]:
+def _told(file: File, other: Show | None) -> tuple[str, str | None]:
     """Whose the file is as far as anyone can tell, and for one that cannot be told why."""
     state = file.row["other_show_state"]
     if state == namesakes.KEPT:
@@ -165,8 +173,6 @@ def _told(file: File, other: Show | None, label: str | None) -> tuple[str, str |
     if state in namesakes.NOT_THERE:
         return REPLACING, None
     if state is not None:
-        if file.row["other_show"] != label:
-            return UNTOLD, ANOTHER
         return (THEIRS, None) if state in namesakes.SURE else (UNTOLD, state)
     may_be = {o.label for o in (*file.among, file.named) if o is not None}
     if file.said or file.proved or other is None or other.label not in may_be:

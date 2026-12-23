@@ -343,6 +343,27 @@ def test_a_show_is_one_question_told_by_season_and_what_is_replaced_stays_a_row(
     assert row["series_title"] == "Harbour Lights (2005)"
 
 
+def test_a_question_says_how_many_files_it_is_about_and_none_of_another_question(api, conn):
+    series, _ = _files(conn, (1, 1, "lacks"), (1, 2, "lacks"), (1, 3, "torn"), (1, 4, "beside"))
+    conn.execute(
+        "UPDATE engine_episode_files SET other_show = 'Harbour Lights (2015)'"
+        " WHERE series_id = ? AND other_show_state = 'torn'",
+        (series,),
+    )
+    conn.commit()
+    asked = {q["other"]: q for q in api.get(REVIEW).json()["shows"]}
+    third, main = asked["Harbour Lights (2015)"], asked["Harbour Lights (2024)"]
+    assert third["reason"] == (
+        "1 file here may be Harbour Lights (2015), and mediaman can’t tell for sure."
+    )
+    assert (third["files"], third["untold"], third["keep"]["files"]) == (1, 1, 1)
+    assert (main["files"], main["theirs"], main["untold"]) == (3, 2, 1)
+    assert [w["text"] for q in (third, main) for s in q["seasons"] for w in s["why"]] == [
+        "The name has signs of Harbour Lights and of Harbour Lights (2015).",
+        "Most of this season is Harbour Lights (2024), and nothing shows this is Harbour Lights.",
+    ]
+
+
 def test_a_part_of_a_show_is_replaced_and_the_rest_kept(api, conn):
     _, [sure, unsure] = _files(conn, (1, 1, "lacks"), (1, 2, "unsure"))
     # The answer is for the very files that were shown.
