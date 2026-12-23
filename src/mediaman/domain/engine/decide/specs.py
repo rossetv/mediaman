@@ -371,11 +371,13 @@ def _title_matches(candidate: Candidate, ctx: TitleContext) -> bool:
 
 def _mark_unsaid(alias: str, titles: Iterable[str]) -> bool:
     """Whether *alias* ends in the American mark where one of *titles* writes it as the word
-    "Us": capital and small letter, in a name not all in lower case."""
+    "Us", capital and small letter, in a name not all in lower case, and has no "US" besides."""
     if not alias.endswith("(US)"):
         return False
     rests = (re.subn(r"\bUs\b", "", t) for t in titles)
-    return any(said and rest != rest.lower() for rest, said in rests)
+    return any(
+        said and rest != rest.lower() and not re.search(r"\bUS\b", rest) for rest, said in rests
+    )
 
 
 def _names_the_film(parsed: ParsedMovie, ctx: TitleContext) -> bool:
