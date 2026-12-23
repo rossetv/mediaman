@@ -18,7 +18,11 @@ from mediaman.domain.engine.clients.base import DownloadClientError
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.decide.types import Unit
-from mediaman.domain.engine.indexers.newznab import NewznabCredentialsError, NewznabIndexerError
+from mediaman.domain.engine.indexers.newznab import (
+    NewznabCredentialsError,
+    NewznabIndexerError,
+    NewznabNotNzbError,
+)
 from mediaman.domain.engine.library import namesakes, store
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
@@ -411,6 +415,25 @@ def test_half_of_the_daily_downloads_is_kept_for_presses(home, limit, unasked):
 
     assert by_itself == unasked
     assert len(home.client.sent) == unasked + 1
+
+
+def test_a_fetch_the_indexer_never_served_is_no_download_of_its_day(home):
+    indexer = home.indexer(
+        *(post(f"Missing.Film.{n}.2019.1080p.WEB-DL.x264-ALPHA", gb=8) for n in range(6)),
+        daily_grab_limit=4,
+    )
+    for n in range(6):
+        home.film(f"Missing Film {n}")
+    indexer.nzb_error = NewznabNotNzbError("not an NZB")
+    home.search_due()
+    assert home.client.sent == []
+
+    indexer.nzb_error = None
+    home.status.clear(indexer.id)
+    home.now += timedelta(hours=6)
+    home.search_due()
+
+    assert len(home.client.sent) == 2
 
 
 def test_an_expired_account_is_left_alone_while_the_others_go_on(home):

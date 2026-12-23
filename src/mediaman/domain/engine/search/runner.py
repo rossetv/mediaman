@@ -2168,7 +2168,7 @@ def _spares_a_download(conn: sqlite3.Connection, slot: IndexerSlot | None, day: 
     # Not the shared count, which holds what people pressed for too.
     (taken,) = conn.execute(
         "SELECT COUNT(*) FROM engine_grabs WHERE indexer_id = ? AND asked = 0"
-        " AND origin != 'press' AND created_at >= ?",
+        " AND origin != 'press' AND attempt > 0 AND created_at >= ?",
         (slot.id, day.isoformat()),
     ).fetchone()
     return bool(taken < int(slot.daily_grab_limit * AUTOMATIC_SHARE))
