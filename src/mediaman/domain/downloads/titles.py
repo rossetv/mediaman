@@ -1474,7 +1474,9 @@ def _tell(
         seen["group"] = "way"
     if "stuck" in item and "part" not in item:
         seen["stuck"] = item["stuck"] if item["stuck"] in ("room", "disk") else "admin"
-    done = item["state"] in ("almost_ready", "ready") or "arriving" in item
+    # What an admin could no longer stop, nobody can.
+    late = item["state"] == "almost_ready" and "stop" not in item["can"]
+    done = late or item["state"] == "ready" or "arriving" in item
     seen["can"] = ["forget"] if mine and not done else []
     return cast(Item, seen)
 

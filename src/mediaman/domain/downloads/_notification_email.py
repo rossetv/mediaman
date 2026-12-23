@@ -32,7 +32,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-MailKind = Literal["ready", "looking", "not_found"]
+MailKind = Literal["ready", "looking"]
 
 #: The most titles one mail draws; the rest are counted. Gmail cuts a mail at 102 KB.
 TITLES_MOST = 24
@@ -66,12 +66,10 @@ class News:
     row: ClaimedNotificationRow
     #: The seasons it is about; none for a film or a whole show.
     seasons: tuple[int, ...] = ()
-    #: Of a ready title some of which was stopped or waits: what is there.
+    #: Of a title only some of which is there: how much, and what waits.
     note: str = ""
     #: How many episodes of the season are there; 0 when that is not said.
     episodes: int = 0
-    #: Of one given up: whether other seasons of the request are still looked for.
-    others_carry_on: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,7 +89,6 @@ class MailTitle:
     band: str
     play_url: str
     title_url: str
-    others_carry_on: bool
 
 
 # Module-cached Jinja templates: a tick with many mails walks the folder and compiles once.
@@ -283,7 +280,6 @@ def by_title(news: Iterable[News]) -> list[News]:
             # A row with no season is of the whole title, which covers any season beside it.
             seasons=() if whole else tuple(sorted({*one.seasons, *other.seasons})),
             episodes=episodes,
-            others_carry_on=one.others_carry_on or other.others_carry_on,
         )
     return found
 
@@ -343,19 +339,16 @@ def _mail_title(
         else PLAIN_BAND,
         play_url=f"{site}/watch/play/{key}" if key else "",
         title_url=_watch_url(row, site, meta.year),
-        others_carry_on=news.others_carry_on,
     )
 
 
 _TEMPLATES: dict[MailKind, str] = {
     "ready": "download_ready.html",
     "looking": "still_looking.html",
-    "not_found": "not_found.html",
 }
 _NEWS: dict[MailKind, str] = {
     "ready": "Ready",
     "looking": "Still looking",
-    "not_found": "Couldn’t find",
 }
 _IS_READY = re.compile(r"^(\d+ of \d+ episodes) (?:is|are) ready")
 
@@ -363,7 +356,8 @@ _IS_READY = re.compile(r"^(\d+ of \d+ episodes) (?:is|are) ready")
 def _parted(note: str) -> tuple[str, str]:
     """*note* as the headline, which is only how much is ready, and what waits beside it."""
     part, _, waits = note.partition("; ")
-    return (part, waits) if _IS_READY.match(part) else ("", note)
+    part, waits = (re.sub(r" and waits? for a check$", "", said) for said in (part, waits))
+    return (part, waits) if _IS_READY.match(part) else ("", part)
 
 
 def subject_of(mail: MailKind, titles: Sequence[News]) -> str:
@@ -376,25 +370,29 @@ def subject_of(mail: MailKind, titles: Sequence[News]) -> str:
         return f"{_NEWS[mail]}: {name} and {len(titles) - 1} more"
     label = seasons_label(first.seasons)
     what = f"{name}, {label[0].lower()}{label[1:]}" if label else name
-    part = _IS_READY.match(first.note)
+    part = _IS_READY.match(first.note) if mail == "ready" else None
     return f"{part.group(1)} ready: {what}" if part else f"{_NEWS[mail]}: {what}"
 
 
 _COUNTS = ("three", "four", "five", "six", "seven", "eight", "nine", "ten")
 
 
-def _preview(mail: MailKind, count: int, facts: str) -> str:
+def _preview(mail: MailKind, drawn: Sequence[MailTitle], count: int, ready_mail: bool) -> str:
     if mail == "ready":
         if count == 1:
-            return ". ".join(filter(None, (facts, "Play it any time.")))
+            play = "Play it any time." if drawn[0].play_url else ""
+            return ". ".join(filter(None, (drawn[0].facts, play)))
         said = "Both" if count == 2 else f"All {_COUNTS[count - 3] if count <= 10 else count}"
-        return f"{said} you asked for can be played."
-    many = count > 1
-    if mail == "looking":
-        copies = "No copies are" if many else "No copy is"
-        return f"{copies} out there yet. mediaman keeps looking by itself."
-    copies = "No good copies" if many else "No good copy"
-    return f"{copies} turned up. mediaman has stopped looking."
+        return f"{said} you asked for are here."
+    return looking_line(drawn[0].note if count == 1 else "", ready_mail)
+
+
+def looking_line(note: str, ready_mail: bool) -> str:
+    """What is told of what is still looked for, *note* being how much of it is ready."""
+    if note:
+        rest = "We’ll keep looking for the rest"
+        return f"{note}. {rest}{' and tell you' if ready_mail else ''}."
+    return f"Not available yet. We’ll keep looking{' and tell you' if ready_mail else ''}."
 
 
 def build_request_mail(
@@ -411,15 +409,16 @@ def build_request_mail(
     subject = subject_of(mail, titles)
     site = site_of(desk.base_url)
     choices = user_choices(desk.conn, username) if username else None
+    ready_mail = choices is None or choices["ready"]
     stop = stop_url(email, "asked", desk.base_url, desk.secret_key) if username else ""
     html = get_notification_template(_TEMPLATES[mail]).render(
         subject=subject,
-        preview=_preview(mail, count, drawn[0].facts),
+        preview=_preview(mail, drawn, count, ready_mail),
         site=site,
         titles=drawn,
         count=count,
         more=count - len(drawn),
-        ready_mail=choices is None or choices["ready"],
+        looking=looking_line(drawn[0].note if count == 1 else "", ready_mail),
         home_url=f"{site}/" if site else "",
         settings_url=settings_url(desk.base_url) if username else "",
         stop_url=stop,

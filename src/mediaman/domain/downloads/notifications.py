@@ -217,7 +217,7 @@ def reopen_stopped(
     """What was stopped of the title, or of these *seasons*, is wanted again: open the asks the
     last stop of it closed, but for those their person has made again since. Does not commit."""
     stopped = (
-        "notified = 1 AND claimed_at IS NOT NULL AND ready_sent_at IS NULL AND gave_up_at IS NULL"
+        "notified = 1 AND claimed_at IS NOT NULL AND ready_sent_at IS NULL"
         " AND (media_type = 'movie') = (:kind = 'movie') AND tmdb_id = :tmdb"
         " AND (:seasons IS NULL OR season_number IS NULL"
         " OR season_number IN (SELECT value FROM json_each(:seasons)))"

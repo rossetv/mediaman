@@ -99,7 +99,11 @@ def _titles(monkeypatch, conn, kind, *news, **kwargs):
             "Ready: Salt Road, season 2",
         ),
         ("looking", [News(_show(), (1,))], "Still looking: Salt Road, season 1"),
-        ("not_found", [News(_show(), (1, 2, 3))], "Couldn’t find: Salt Road, seasons 1, 2 and 3"),
+        (
+            "looking",
+            [News(_show(), (1,), "5 of 6 episodes are ready")],
+            "Still looking: Salt Road, season 1",
+        ),
         ("looking", [News(_film()), News(_show(), (1,))], "Still looking: Paper Lanterns and 1 more"),
         ("ready", [News(_film(title="Paper\r\nLan\x00terns"))], "Ready: Paper Lan terns"),
     ],
@@ -111,7 +115,7 @@ def test_the_subject_says_the_news_first(conn, kind, news, subject):
     validate_header_value(said, "subject")
 
 
-@pytest.mark.parametrize("kind", ["ready", "looking", "not_found"])
+@pytest.mark.parametrize("kind", ["ready", "looking"])
 @pytest.mark.parametrize("count", [1, 2])
 def test_no_text_from_outside_is_taken_for_html(conn, kind, count):
     evil = "<script>alert(1)</script>"
@@ -124,7 +128,7 @@ def test_no_text_from_outside_is_taken_for_html(conn, kind, count):
     assert "&lt;script&gt;" in html
 
 
-@pytest.mark.parametrize("kind", ["ready", "looking", "not_found"])
+@pytest.mark.parametrize("kind", ["ready", "looking"])
 @pytest.mark.parametrize("site", ["", "javascript:alert(1)//", "media.example.com"])
 def test_with_no_web_address_there_is_no_link_no_button_and_no_picture_of_the_site(
     conn, kind, site
@@ -135,12 +139,10 @@ def test_with_no_web_address_there_is_no_link_no_button_and_no_picture_of_the_si
     assert stop == ""
 
 
-def test_still_looking_opens_the_title_and_couldnt_find_asks_again_there(conn):
-    page = f"{SITE}/movie/paper-lanterns-tmdb42"
+def test_still_looking_opens_the_title(conn):
+    text = html_to_text(_mail(conn, "looking", News(_film()))[1])
 
-    for kind, label in (("looking", "Open the page of"), ("not_found", "Ask again for")):
-        text = html_to_text(_mail(conn, kind, News(_film()))[1])
-        assert f"{label} Paper Lanterns ({page})" in text
+    assert f"Open the page of Paper Lanterns ({SITE}/movie/paper-lanterns-tmdb42)" in text
 
 
 def test_a_title_s_address_is_one_watch_knows_and_sign_in_leads_back_to(conn, monkeypatch):
@@ -255,7 +257,7 @@ def test_still_looking_promises_a_mail_only_where_one_will_come(conn, choice, us
 
     html = _mail(conn, "looking", News(_film()), username=username)[1]
 
-    assert ("you get a mail when" in html) is promised
+    assert ("and tell you" in html) is promised
 
 
 class TestFacts:
@@ -266,12 +268,12 @@ class TestFacts:
             (
                 "6 of 8 episodes are ready; 2 episodes are still missing and wait for a check",
                 "6 of 8 episodes are ready",
-                "2 episodes are still missing and wait for a check",
+                "2 episodes are still missing",
             ),
             (
                 "1 episode is still missing and waits for a check",
                 "",
-                "1 episode is still missing and waits for a check",
+                "1 episode is still missing",
             ),
         ],
     )
