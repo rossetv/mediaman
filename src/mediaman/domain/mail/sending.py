@@ -23,12 +23,16 @@ class MailSender(Protocol):
 
 class MailTransportError(Exception):
     """A send or check through a mail server failed; a later try may work. *server* is the
-    host and port it was sent to, when that is not an HTTP API.
+    host and port it was sent to, when that is not an HTTP API. *maybe_sent* is for a message
+    given whole to a server that then said nothing.
     """
 
-    def __init__(self, message: str = "", *, server: str | None = None) -> None:
+    def __init__(
+        self, message: str = "", *, server: str | None = None, maybe_sent: bool = False
+    ) -> None:
         super().__init__(message)
         self.server = server
+        self.maybe_sent = maybe_sent
 
 
 def _said(reply: bytes | str) -> str:
@@ -100,3 +104,23 @@ def request_never_left(exc: Exception) -> bool:
         reason = getattr(exc.args[0], "reason", None)
         return isinstance(reason, NewConnectionError)
     return False
+
+
+def may_have_gone(exc: BaseException) -> bool:
+    """True when a send failed with no word on the message, which the provider may have taken: it
+    left and no answer came, or a gateway gave up waiting for one. Another try could deliver it
+    twice."""
+    if isinstance(exc, MailTransportError):
+        return exc.maybe_sent
+    if isinstance(exc, SafeHTTPError):
+        if exc.status_code == 0:
+            return exc.__cause__ is not None and may_have_gone(exc.__cause__)
+        return exc.status_code == 504 or 200 <= exc.status_code < 300
+    if isinstance(exc, requests.exceptions.SSLError | requests.exceptions.ProxyError):
+        return False
+    return isinstance(
+        exc,
+        requests.exceptions.ConnectionError
+        | requests.exceptions.Timeout
+        | requests.exceptions.ChunkedEncodingError,
+    ) and not request_never_left(exc)

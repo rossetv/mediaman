@@ -39,7 +39,7 @@ import threading
 import time
 from collections.abc import Mapping
 from datetime import datetime, timedelta
-from typing import NotRequired, TypedDict, cast
+from typing import Literal, NotRequired, TypedDict, cast
 
 from ._keyring import previous_token_key
 
@@ -78,9 +78,15 @@ class DownloadTokenPayload(TypedDict):
     """UNIX timestamp at which the token expires."""
 
 
+#: What a stop link stops: the weekly mail, or the mails about what the person asked for.
+UnsubscribeKind = Literal["weekly", "asked"]
+
+
 class UnsubscribeTokenPayload(TypedDict):
     email: str
     """Lower-cased email address to unsubscribe."""
+    what: NotRequired[UnsubscribeKind]
+    """Absent on links minted when only the weekly mail could be stopped so."""
     exp: int | float
     """UNIX timestamp at which the token expires."""
 
@@ -509,10 +515,11 @@ def generate_unsubscribe_token(
     *,
     email: str,
     secret_key: str,
+    what: UnsubscribeKind = "weekly",
     ttl_days: int = 180,
 ) -> str:
     exp = int(time.time()) + ttl_days * 86400
-    payload = {"email": email.lower(), "exp": exp}
+    payload = {"email": email.lower(), "what": what, "exp": exp}
     return _encode_signed(payload, secret_key, _TOKEN_PURPOSE_UNSUBSCRIBE)
 
 
@@ -524,7 +531,9 @@ def validate_unsubscribe_token(token: str, secret_key: str) -> UnsubscribeTokenP
     that ``payload["email"]`` matches the expected address.
     """
     result = _validate_signed(token, secret_key, _TOKEN_PURPOSE_UNSUBSCRIBE)
-    return cast(UnsubscribeTokenPayload, result) if result is not None else None
+    if result is None or result.get("what", "weekly") not in ("weekly", "asked"):
+        return None
+    return cast(UnsubscribeTokenPayload, result)
 
 
 def generate_poster_token(

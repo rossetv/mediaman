@@ -902,4 +902,4 @@ def test_an_ask_cut_short_long_ago_is_not_tried_and_its_person_is_told(
     send_request_updates(conn, _KEY, [], now=NOW.timestamp())
     (mail,) = mailer.send.call_args_list
     assert mail.kwargs["to"] == "guest@example.com"
-    assert mail.kwargs["subject"].startswith("Couldn't find") and "2" in mail.kwargs["subject"]
+    assert mail.kwargs["subject"].startswith("Couldn’t find") and "2" in mail.kwargs["subject"]

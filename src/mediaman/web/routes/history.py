@@ -263,6 +263,7 @@ SECURITY_EVENT_LABELS = {
     "subscriber.added": "Subscriber added",
     "subscriber.removed": "Subscriber removed",
     "subscriber.opted_out": "Subscriber opted out",
+    "subscriber.opted_in": "Subscriber opted in again",
     "aes.canary_failed": "Encryption check failed",
     "auto_abandon.fired": "Download abandoned automatically",
     "password.change_failed": "Password change failed",

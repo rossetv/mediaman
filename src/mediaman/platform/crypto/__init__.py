@@ -28,6 +28,7 @@ from .aes import (
 from .rotation import RotationError, RotationReport, reencrypt_settings
 from .tokens import (
     EmailChangeTokenPayload,
+    UnsubscribeKind,
     device_token_is_of,
     download_token_expired,
     email_change_token_is_from,
@@ -63,6 +64,7 @@ __all__ = [
     "EmailChangeTokenPayload",
     "RotationError",
     "RotationReport",
+    "UnsubscribeKind",
     "decrypt_value",
     "device_token_is_of",
     "download_token_expired",

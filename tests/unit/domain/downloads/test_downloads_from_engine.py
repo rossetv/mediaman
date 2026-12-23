@@ -575,7 +575,7 @@ def mailed(conn, monkeypatch):
     )
     sent: list[str] = []
     mailgun = MagicMock()
-    mailgun.send.side_effect = lambda to, subject, html: sent.append(to)
+    mailgun.send.side_effect = lambda to, subject, html, **_: sent.append(to)
     monkeypatch.setattr("mediaman.domain.mail.mailgun.MailgunClient", lambda *a, **k: mailgun)
     return sent
 

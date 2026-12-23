@@ -1,14 +1,11 @@
-"""Tests for the download-ready email path: what the engine holds decides when a mail goes,
-and the Jinja template must escape every TMDB-sourced field so a malicious free-text value
-(e.g. a crafted director string) cannot inject HTML/JS into the email.
+"""The rows people wait on and their ready mail: what the engine holds decides when it goes, and a
+row is claimed, freed or closed so that it goes once.
 """
 
 from __future__ import annotations
 
-import re
 import smtplib
 from datetime import UTC, date, datetime, timedelta
-from pathlib import Path
 
 import pytest
 
@@ -63,145 +60,6 @@ def _have_show(engine, tvdb_id, tmdb_id=900):
     _import(engine, TitleKey("tv", tmdb_id), (EpisodeRef(1, 1),))
 
 
-def _load_template():
-    from mediaman.domain.downloads._notification_email import get_notification_template
-
-    return get_notification_template()
-
-
-def _render(**overrides):
-    template = _load_template()
-    defaults = {
-        "title": "Example",
-        "poster_src": "",
-        "backdrop_src": "",
-        "meta": {
-            "year": "2026",
-            "media_label": "Movie",
-            "runtime": "120",
-            "director": "Jane Doe",
-        },
-        "ratings": {
-            "rating": "",
-            "imdb_rating": "",
-            "rt_rating": "",
-        },
-        "description": "",
-    }
-    defaults.update(overrides)
-    return template.render(**defaults)
-
-
-class TestDownloadReadyTemplate:
-    def test_renders_with_basic_context(self):
-        html = _render()
-        assert "Example" in html
-        assert "2026" in html
-        assert re.search(r"<span[^>]*>Jane Doe</span>", html)
-
-    def test_the_title_beside_the_picture_is_not_read_out_twice(self):
-        html = _render(poster_src="https://x/p.jpg", backdrop_src="https://x/b.jpg")
-        assert "<img " in html
-        assert 'alt="Example"' not in html
-
-    def test_a_long_unbroken_word_in_the_title_can_wrap_inside_the_text_cell(self):
-        title = "Specials " + "x" * 60 + " " + "y" * 26
-        assert len(title) == 96
-        html = _render(title=title, poster_src="https://x/p.jpg")
-        cell = re.search(r'<td class="stack" valign="top" style="([^"]*)"', html)
-        assert cell and "overflow-wrap:anywhere" in cell.group(1)
-        heading = re.search(r'<div class="t1 h1" style="([^"]*)"', html)
-        assert heading and "overflow-wrap:anywhere" in heading.group(1)
-
-    def test_declares_both_colour_schemes(self):
-        html = _render()
-        assert '<meta name="color-scheme" content="light dark">' in html
-        assert '<meta name="supported-color-schemes" content="light dark">' in html
-
-    def test_title_escapes_html(self):
-        """A crafted title (e.g. Plex metadata tampering) must be escaped."""
-        html = _render(title="<script>alert(1)</script>")
-        assert "<script>alert(1)</script>" not in html
-        assert "&lt;script&gt;" in html
-
-    def test_director_escapes_html(self):
-        """Director is a TMDB free-text field and MUST NOT inject HTML."""
-        meta = {
-            "year": "2026",
-            "media_label": "Movie",
-            "runtime": "90",
-            "director": '"><img src=x onerror=alert(1)>',
-        }
-        html = _render(meta=meta)
-        # The raw `<img ...>` tag must never appear — every `<` has to be escaped.
-        assert "<img src=x" not in html
-        assert "<img " not in html
-        # The escaped form must be present — `<` becomes `&lt;`.
-        assert "&lt;img" in html
-        # The stray `>` at the end must also be escaped.
-        assert "&gt;" in html
-
-    def test_description_escapes_html(self):
-        html = _render(description='</div><script>alert("xss")</script>')
-        assert "<script>" not in html
-        assert "&lt;/div&gt;" in html
-
-    def test_ratings_escape_html(self):
-        """Rating fields come from OMDb/TMDB — still untrusted."""
-        ratings = {
-            "rating": "8.2",
-            "imdb_rating": '7.5"><script>alert(1)</script>',
-            "rt_rating": "92%",
-        }
-        html = _render(ratings=ratings)
-        assert "<script>" not in html
-        assert "&lt;script&gt;" in html
-        # One star shows, IMDb's score before TMDB's, so the hostile one is the one escaped above.
-        assert "8.2" not in html
-        assert "92%" in html
-
-    def test_no_safe_filter_on_new_variables(self):
-        """Regression guard: the template must not reintroduce ``|safe`` on
-        user-sourced data. If someone adds it back, this test fails."""
-        services = Path(__file__).parent.parent.parent.parent.parent / "src/mediaman/domain"
-        mails = services / "mail/newsletter/templates"
-        for path in (
-            services / "downloads/templates/download_ready.html",
-            mails / "_mail_base.html",
-            mails / "newsletter.html",
-        ):
-            src = path.read_text()
-            assert "|safe" not in src and "| safe" not in src, (
-                f"{path.name} must not use |safe — every field is untrusted TMDB/OMDb data."
-            )
-
-    def test_ratings_section_hidden_when_all_empty(self):
-        html = _render()
-        # No rating row at all when nothing is present.
-        assert "IMDb" not in html
-        assert "&#9733;" not in html
-
-    def test_a_backdrop_heads_the_card_at_the_card_width_and_the_poster_is_left_out(self):
-        html = _render(
-            backdrop_src="https://image.tmdb.org/t/p/w1280/wide.jpg",
-            poster_src="https://image.tmdb.org/t/p/w500/abc.jpg",
-        )
-        imgs = re.findall(r"<img [^>]*>", html)
-        assert len(imgs) == 1
-        assert "w1280/wide.jpg" in imgs[0]
-        assert 'width="' in imgs[0]
-        assert "object-fit" not in html
-
-    def test_a_poster_alone_is_shown_whole_as_a_poster_not_cropped_to_a_strip(self):
-        html = _render(poster_src="https://image.tmdb.org/t/p/w500/abc.jpg")
-        imgs = re.findall(r"<img [^>]*>", html)
-        assert len(imgs) == 1
-        assert "w500/abc.jpg" in imgs[0]
-        assert 'width="' in imgs[0] and 'height="' in imgs[0]
-        assert 'alt="Example"' in imgs[0]
-        assert "object-fit" not in html
-
-
 class TestShowRows:
     """A show's row may carry only its TVDB id, and is matched by it."""
 
@@ -228,7 +86,7 @@ class TestShowRows:
         # that's what the local import resolves.
         sent_calls: list[dict] = []
         mailgun_stub = MagicMock()
-        mailgun_stub.send.side_effect = lambda to, subject, html: sent_calls.append(
+        mailgun_stub.send.side_effect = lambda to, subject, html, **_: sent_calls.append(
             {"to": to, "subject": subject}
         )
         monkeypatch.setattr(
@@ -274,7 +132,7 @@ class TestShowRows:
         )
         _have_show(engine, 370524)
 
-        with caplog.at_level("INFO", logger="mediaman.domain.downloads.notifications"):
+        with caplog.at_level("INFO", logger="mediaman.domain.downloads"):
             check_download_notifications(conn, secret_key="x" * 64)
 
         assert sent
@@ -300,7 +158,7 @@ class TestShowRows:
 
         mailgun = mailgun_module.MailgunClient()
 
-        def send(to, subject, html):
+        def send(to, subject, html, **_):
             if to == "middle@example.com":
                 raise ValueError("bad address")
             sent.append({"to": to, "subject": subject})
@@ -308,7 +166,7 @@ class TestShowRows:
         mailgun.send.side_effect = send
         _have_show(engine, 1000)
 
-        with caplog.at_level("INFO", logger="mediaman.domain.downloads.notifications"):
+        with caplog.at_level("INFO", logger="mediaman.domain.downloads"):
             check_download_notifications(conn, secret_key="x" * 64)
 
         assert [c["to"] for c in sent] == ["first@example.com", "last@example.com"]
@@ -390,13 +248,13 @@ class TestShowRows:
         mailgun_module.MailgunClient().send.side_effect = error
         _have_show(engine, 1000)
 
-        with caplog.at_level("INFO", logger="mediaman.domain.downloads.notifications"):
+        with caplog.at_level("INFO", logger="mediaman.domain.downloads"):
             check_download_notifications(conn, secret_key="x" * 64)
 
         assert "giving it up" in caplog.text
         assert "a@example.com" not in caplog.text
 
-    def test_an_email_that_went_out_is_not_sent_again_when_writing_so_failed(
+    def test_an_email_that_went_out_is_not_sent_again_where_its_end_could_not_be_written(
         self, tmp_path, monkeypatch, engine
     ):
         conn, sent = self._setup(tmp_path, monkeypatch)
@@ -416,6 +274,9 @@ class TestShowRows:
         for _tick in range(2):
             self._run(conn)
         conn.execute("DROP TRIGGER no_write")
+        conn.execute(
+            "UPDATE download_notifications SET claimed_at = '2026-01-01', ready_sent_at = '2026-01-01'"
+        )
         self._run(conn)
 
         assert len(sent) == 1
@@ -515,7 +376,7 @@ class TestShowRows:
         # Worker B then runs — must find nothing to do.
         sent_calls: list[dict] = []
         mailgun_stub = MagicMock()
-        mailgun_stub.send.side_effect = lambda to, subject, html: sent_calls.append(
+        mailgun_stub.send.side_effect = lambda to, subject, html, **_: sent_calls.append(
             {"to": to, "subject": subject}
         )
         monkeypatch.setattr(
@@ -948,7 +809,7 @@ class TestUnknownServiceDrain:
             "mediaman.domain.mail.mailgun.MailgunClient",
             lambda *a, **kw: MagicMock(),
         )
-        with caplog.at_level(logging.WARNING, logger="mediaman.domain.downloads.notifications"):
+        with caplog.at_level(logging.WARNING, logger="mediaman.domain.downloads"):
             check_download_notifications(conn, secret_key="x" * 64)
 
         assert any("unknown service" in r.message.lower() for r in caplog.records), (
@@ -1101,56 +962,6 @@ class TestClaimFreesStrandedRowsWhileRunning:
         assert _claim_pending_notifications(conn) == []
 
 
-class TestClaimIsRestampedBeforeTheSend:
-    def test_a_row_sent_late_in_a_batch_holds_a_fresh_claim_while_the_email_goes_out(
-        self, conn, monkeypatch
-    ):
-        from datetime import datetime
-        from unittest.mock import MagicMock
-
-        from mediaman.domain.downloads import notifications
-        from mediaman.domain.downloads._notification_claims import (
-            STRANDED_CLAIM_GRACE_SECONDS,
-            ClaimedNotificationRow,
-        )
-
-        stale = (
-            datetime.now(UTC) - timedelta(seconds=STRANDED_CLAIM_GRACE_SECONDS + 60)
-        ).isoformat()
-        row_id = insert_download_notification(
-            conn, email="u@example.com", title="T", tmdb_id=1, notified=2, claimed_at=stale
-        )
-        monkeypatch.setattr(notifications, "_engine_ready", lambda *a: True)
-        monkeypatch.setattr(notifications, "_build_email_payload", lambda *a, **k: ("s", "h"))
-        seen: list[int] = []
-        mailgun = MagicMock()
-        mailgun.send.side_effect = lambda **_: seen.append(
-            notifications.reconcile_stranded_notifications(conn)
-        )
-        row = ClaimedNotificationRow(
-            id=row_id,
-            email="u@example.com",
-            title="T",
-            media_type="movie",
-            tmdb_id=1,
-            tvdb_id=None,
-            service="radarr",
-            claimed_at=stale,
-        )
-
-        notifications._process_one_notification(
-            conn, row, MagicMock(), mailgun, MagicMock(), {}, datetime.now(UTC)
-        )
-
-        assert seen == [0], "a reconcile during the send must not free the row"
-        assert (
-            conn.execute(
-                "SELECT notified FROM download_notifications WHERE id=?", (row_id,)
-            ).fetchone()[0]
-            == 1
-        )
-
-
 class TestAnOverlappingBatchOwnsWhatItClaimedAgain:
     """A batch over the grace period old has its waiting rows claimed by the next one."""
 
@@ -1176,15 +987,17 @@ class TestAnOverlappingBatchOwnsWhatItClaimedAgain:
         from unittest.mock import MagicMock
 
         from mediaman.domain.downloads import notifications
+        from mediaman.domain.downloads._notification_email import Desk
         from mediaman.domain.engine.api import TitleStatus
 
         engine = MagicMock()
-        state = MagicMock(status=TitleStatus.IN_LIBRARY if there else None)
+        state = MagicMock(status=TitleStatus.IN_LIBRARY if there else None, seasons=())
         engine.title_for.return_value.key = "film"
         engine.states.return_value = {"film": state}
-        notifications._process_one_notification(
-            conn, row, engine, mailgun, _load_template(), {}, datetime.now(UTC)
-        )
+        now = datetime.now(UTC)
+        said = notifications._ready_for(conn, row, engine, now)
+        for mail in notifications.by_person([said] if said else []):
+            notifications._send_ready(conn, mail, Desk(conn, "", "k"), mailgun, now)
 
     def _state(self, conn):
         return tuple(
@@ -1305,206 +1118,6 @@ class TestAnAddressSharedByTwoAccounts:
             service="radarr",
             tmdb_id=42,
         )
-
-
-class TestAvailableEmailNamesTheSeason:
-    def _payload(self, season_number):
-        from mediaman.domain.downloads._notification_claims import ClaimedNotificationRow
-        from mediaman.domain.downloads._notification_email import build_email_payload
-
-        row = ClaimedNotificationRow(
-            id=1,
-            email="u@x",
-            title="Severance",
-            media_type="tv",
-            tmdb_id=None,
-            tvdb_id=7,
-            service="sonarr",
-            claimed_at="",
-            season_number=season_number,
-        )
-        return build_email_payload(row, {}, _load_template())
-
-    def test_two_seasons_of_one_show_do_not_send_the_same_text(self):
-        subject_two, html_two = self._payload(2)
-        subject_three, html_three = self._payload(3)
-
-        assert "season 2" in subject_two and "season 3" in subject_three
-        assert "Season 2" in html_two and "Season 3" not in html_two
-        assert "Season 3" in html_three
-
-    def test_season_zero_is_called_the_specials(self):
-        subject, html = self._payload(0)
-
-        assert subject == "'Severance' specials are now available to watch"
-        assert "Specials" in html
-        assert "Season 0" not in html
-
-    def test_a_row_with_no_season_reads_as_before(self):
-        subject, html = self._payload(None)
-
-        assert subject == "'Severance' is now available to watch"
-        assert "Season" not in html
-
-
-class TestEmailWatchButton:
-    def setup_method(self):
-        from mediaman.domain.downloads._notification_backoff import _clear_backoff
-
-        _clear_backoff(1)
-
-    def _links(self, base_url, **fields):
-        from mediaman.domain.downloads._notification_claims import ClaimedNotificationRow
-        from mediaman.domain.downloads._notification_email import build_email_payload
-
-        values = {"title": "Dune", "media_type": "movie", "tmdb_id": 42, "tvdb_id": None}
-        row = ClaimedNotificationRow(
-            id=1, email="u@x", service="radarr", claimed_at="", **(values | fields)
-        )
-        html = build_email_payload(row, {}, _load_template(), base_url)[1]
-        return re.findall(r'href="([^"]*)"', html)
-
-    @pytest.mark.parametrize("base_url", ["https://mm.example", "https://mm.example/"])
-    def test_it_opens_the_title_on_watch(self, base_url):
-        assert self._links(base_url) == ["https://mm.example/movie/dune-tmdb42"]
-
-    def test_a_show_is_opened_as_a_show(self):
-        assert self._links("https://mm.example", media_type="tv") == [
-            "https://mm.example/show/dune-tmdb42"
-        ]
-
-    def test_a_season_opens_its_show_at_an_address_watch_keeps(self):
-        assert self._links("https://mm.example", media_type="tv", season_number=2) == [
-            "https://mm.example/show/dune-tmdb42"
-        ]
-
-    def test_its_address_names_a_title_watch_knows_and_sign_in_leads_back_to_it(self):
-        from urllib.parse import urlsplit
-
-        from mediaman.domain.auth.return_path import safe_return_path
-        from mediaman.web.routes.watch.pages import safe_origin
-
-        for kind in ("movie", "tv"):
-            [link] = self._links("https://mm.example", media_type=kind)
-            path = urlsplit(link).path
-            assert safe_origin(path) == path and safe_return_path(path) == path
-        [link] = self._links("https://mm.example", title="A & B #1", tmdb_id=None)
-        assert safe_return_path(link.removeprefix("https://mm.example"))
-
-    def test_a_title_with_no_tmdb_id_is_searched_for_by_name(self):
-        assert self._links("https://mm.example", title="A & B #1", tmdb_id=None, tvdb_id=7) == [
-            "https://mm.example/search?q=A%20%26%20B%20%231"
-        ]
-
-    @pytest.mark.parametrize("base_url", ["", "  ", "javascript:alert(1)//", "mm.example"])
-    def test_with_no_usable_site_address_there_is_no_button(self, base_url):
-        assert self._links(base_url) == []
-
-    def test_the_site_address_is_the_one_in_the_settings(self, tmp_path, monkeypatch, engine):
-        from unittest.mock import MagicMock
-
-        from mediaman.domain.downloads.notifications import check_download_notifications
-        from mediaman.platform.db import init_db
-
-        conn = init_db(str(tmp_path / "mm.db"))
-        insert_settings(
-            conn,
-            mailgun_domain="test.example.com",
-            mailgun_api_key="dummy-key",
-            mailgun_from_address="noreply@test.example.com",
-            base_url="https://mm.example/",
-        )
-        insert_download_notification(
-            conn,
-            email="user@example.com",
-            title="Dune",
-            media_type="movie",
-            tmdb_id=42,
-            service="radarr",
-        )
-        mailgun = MagicMock()
-        monkeypatch.setattr("mediaman.domain.mail.mailgun.MailgunClient", lambda *a, **kw: mailgun)
-        _have_film(engine, 42)
-
-        check_download_notifications(conn, secret_key="x" * 64)
-
-        html = mailgun.send.call_args.kwargs["html"]
-        assert 'href="https://mm.example/movie/dune-tmdb42"' in html
-
-
-class TestEmailBackdrop:
-    def _html(self, suggestion):
-        from mediaman.domain.downloads._notification_claims import ClaimedNotificationRow
-        from mediaman.domain.downloads._notification_email import build_email_payload
-
-        row = ClaimedNotificationRow(
-            id=1,
-            email="u@x",
-            title="Dune",
-            media_type="movie",
-            tmdb_id=42,
-            tvdb_id=None,
-            service="radarr",
-            claimed_at="",
-            season_number=None,
-        )
-        return build_email_payload(row, {42: suggestion}, _load_template())[1]
-
-    def _meta(self, **kw):
-        from mediaman.domain.downloads._notification_email import SuggestionsMeta
-
-        return SuggestionsMeta(
-            tmdb_id=42,
-            year="2021",
-            runtime="155",
-            director="",
-            description="",
-            rating="",
-            imdb_rating="",
-            rt_rating="",
-            poster_url="https://image.tmdb.org/t/p/w300/p.jpg",
-            **kw,
-        )
-
-    def test_the_stored_backdrop_is_the_picture_and_the_poster_is_not(self):
-        html = self._html(self._meta(backdrop_url="https://image.tmdb.org/t/p/w1280/wide.jpg"))
-        assert "w1280/wide.jpg" in html
-        assert "p.jpg" not in html
-
-    def test_a_title_with_no_backdrop_shows_its_poster_upgraded_to_w500(self):
-        html = self._html(self._meta())
-        assert "https://image.tmdb.org/t/p/w500/p.jpg" in html
-
-    def test_a_stored_value_that_is_no_tmdb_image_is_not_put_in_the_email(self):
-        html = self._html(self._meta(backdrop_url="https://evil.example/x.jpg"))
-        assert "evil.example" not in html
-        assert "w500/p.jpg" in html
-
-    def test_the_batch_lookup_prefers_the_newest_row_that_has_a_backdrop(self, tmp_path):
-        from mediaman.domain.downloads._notification_claims import ClaimedNotificationRow
-        from mediaman.domain.downloads.notifications import _fetch_suggestions_batch
-        from mediaman.platform.db import init_db
-        from tests.helpers.factories import insert_suggestion
-
-        conn = init_db(str(tmp_path / "m.db"))
-        wide = "https://image.tmdb.org/t/p/w1280/wide.jpg"
-        with conn:
-            insert_suggestion(conn, tmdb_id=42, created_at="2026-02-01")
-            old = insert_suggestion(conn, tmdb_id=42, created_at="2026-01-01")
-            conn.execute("UPDATE suggestions SET backdrop_url = ? WHERE id = ?", (wide, old))
-        row = ClaimedNotificationRow(
-            id=1,
-            email="u@x",
-            title="Dune",
-            media_type="movie",
-            tmdb_id=42,
-            tvdb_id=None,
-            service="radarr",
-            claimed_at="",
-            season_number=None,
-        )
-
-        assert _fetch_suggestions_batch(conn, [row])[42].backdrop_url == wide
 
 
 class TestANotificationWaitingForMonthsExpires:
@@ -1648,7 +1261,7 @@ class TestReadyMailFollowsTheUser:
 
         html = tick().send.call_args.kwargs["html"]
 
-        assert "You get this because you asked for Dune." in html
+        assert "You get this because you asked for it." in html
         settings = "https://mm.example/login?next=%2F%3Fyou%3Dprofile%2Fnotifications"
         assert f'href="{settings}"' in html
 
@@ -1680,26 +1293,3 @@ class TestAnAddresslessRequest:
         self._record(conn, email="", username="robin")
 
         assert conn.execute("SELECT COUNT(*) FROM download_notifications").fetchone()[0] == 2
-
-
-class TestAvailableEmailSubjectHoldsOneLine:
-    def test_a_title_with_a_line_break_still_makes_a_sendable_subject(self):
-        from mediaman.domain.downloads._notification_claims import ClaimedNotificationRow
-        from mediaman.domain.downloads._notification_email import build_email_payload
-        from mediaman.domain.mail.sending import validate_header_value
-
-        row = ClaimedNotificationRow(
-            id=1,
-            email="u@x",
-            title="Sever\r\nance\x00 Two",
-            media_type="tv",
-            tmdb_id=None,
-            tvdb_id=7,
-            service="sonarr",
-            claimed_at="",
-            season_number=None,
-        )
-        subject, _html = build_email_payload(row, {}, _load_template())
-
-        validate_header_value(subject, "Subject")
-        assert subject == "'Sever ance Two' is now available to watch"

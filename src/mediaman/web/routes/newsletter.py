@@ -1,5 +1,5 @@
-"""The newsletter: who gets it and Send now for the Settings page (admin only), and the
-unsubscribe link in each copy.
+"""The newsletter: who gets it and Send now for the Settings page (admin only), and the page
+that stops it, or the mails about what a person asked for, opened from the mail itself.
 """
 
 from __future__ import annotations
@@ -9,7 +9,8 @@ import re
 import secrets
 import sqlite3
 import threading
-from typing import cast
+from collections.abc import Sequence
+from typing import Literal, cast
 
 import requests
 from fastapi import APIRouter, Depends, Form, Query, Request
@@ -19,10 +20,15 @@ from pydantic import BaseModel
 
 from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.domain.auth.middleware import get_current_admin
-from mediaman.domain.mail.choices import apply_choices, user_choices, weekly_recipients
+from mediaman.domain.mail.choices import (
+    ChoiceName,
+    apply_choices,
+    choices_at,
+    weekly_recipients,
+)
 from mediaman.domain.mail.newsletter import NewsletterConfigError
 from mediaman.domain.mail.provider import load_mailer
-from mediaman.platform.crypto import validate_unsubscribe_token
+from mediaman.platform.crypto import UnsubscribeKind, validate_unsubscribe_token
 from mediaman.platform.db import get_db, open_thread_connection
 from mediaman.platform.http import SafeHTTPError
 from mediaman.platform.rate_limit import RateLimiter, get_client_ip
@@ -32,7 +38,7 @@ from mediaman.platform.rate_limit.instances import (
 from mediaman.shared.audit import security_event, security_event_or_raise
 from mediaman.shared.format import mask_email
 from mediaman.shared.settings_reader import get_string_setting
-from mediaman.web.repository.newsletter import find_user_by_email, list_turned_off_users
+from mediaman.web.repository.newsletter import list_turned_off_users
 from mediaman.web.responses import respond_err, respond_ok
 from mediaman.web.routes.users.rate_limits import too_many
 
@@ -44,12 +50,6 @@ class _SendNewsletterBody(BaseModel):
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
-
-#: Uniform confirmation message returned for both the "getting it",
-#: "already off", and "not found" cases, so the endpoint cannot be used
-#: as a membership oracle.
-_UNSUB_CONFIRMATION_MSG = "If that address was subscribed, it has now been removed."
-_UNSUB_ALREADY_MSG = "This address is already unsubscribed."
 
 _EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$")
 
@@ -337,110 +337,126 @@ def api_send_newsletter_status(
     return JSONResponse({"status": "idle"})
 
 
-def _render_result(
-    request: Request, message: str, *, success: bool, status_code: int = 200
+_StopState = Literal["ask", "done", "on", "already", "old", "failed", "many"]
+_STOP_STATUS: dict[_StopState, int] = {"failed": 503, "many": 429}
+
+#: The switches a stop link turns off, by what it stops.
+_STOPS: dict[UnsubscribeKind, tuple[ChoiceName, ...]] = {
+    "weekly": ("weekly",),
+    "asked": ("ready", "updates"),
+}
+
+
+def _stop_page(
+    request: Request,
+    state: _StopState,
+    link: tuple[str, UnsubscribeKind] = ("", "weekly"),
+    *,
+    token: str = "",
+    back: Sequence[ChoiceName] = (),
+    do: str = "",
 ) -> HTMLResponse:
+    """The stop page in *state*, for the address and the mails of *link*. *back* names the
+    switches a press turns on again."""
     templates = cast(Jinja2Templates, request.app.state.templates)
+    gone = state == "old" and request.method == "POST"
     return templates.TemplateResponse(
         request,
-        "subscribers/unsubscribe_result.html",
-        {"message": message, "success": success, "limited": status_code == 429},
-        status_code=status_code,
-        headers={"Retry-After": "60"} if status_code == 429 else None,
+        "subscribers/unsubscribe.html",
+        {
+            "state": state,
+            "what": link[1],
+            "email": link[0],
+            "token": token,
+            "back": ",".join(back),
+            "do": do,
+        },
+        status_code=410 if gone else _STOP_STATUS.get(state, 200),
+        headers={"Retry-After": "60"} if state == "many" else None,
     )
 
 
-def _generic_invalid_response(request: Request) -> HTMLResponse:
-    return _render_result(request, "This unsubscribe link is no longer valid.", success=False)
+def _open_stop_link(request: Request, token: str) -> HTMLResponse | tuple[str, UnsubscribeKind]:
+    """The address of the link and what it stops, or the page that says why it cannot be used."""
+    if not _UNSUB_LIMITER.check(get_client_ip(request)):
+        return _stop_page(request, "many")
+    if not token or len(token) > 4096:
+        return _stop_page(request, "old")
+    payload = validate_unsubscribe_token(token, request.app.state.config.secret_key)
+    email = payload.get("email", "").lower() if payload is not None else ""
+    if payload is None or not email:
+        return _stop_page(request, "old")
+    return email, payload.get("what", "weekly")
 
 
 @router.get("/unsubscribe", response_class=HTMLResponse)
 def unsubscribe_page(request: Request, token: str = "") -> HTMLResponse:
-    """Show the unsubscribe confirmation page. Accepts token= only; the email address is
-    derived from the validated token payload.
+    """Ask before the mails of the link are stopped. Opening it changes nothing, since mail
+    scanners open links. Accepts token= only; the address is derived from the validated token.
     """
-    config = request.app.state.config
-
-    if not _UNSUB_LIMITER.check(get_client_ip(request)):
-        return _render_result(
-            request, "Too many requests. Try again later.", success=False, status_code=429
-        )
-
-    if not token or len(token) > 4096:
-        return _generic_invalid_response(request)
-
-    payload = validate_unsubscribe_token(token, config.secret_key)
-    if payload is None:
-        return _generic_invalid_response(request)
-
-    email_from_token = payload.get("email", "").lower()
-    if not email_from_token:
-        return _generic_invalid_response(request)
-
-    conn = get_db()
-    owner = find_user_by_email(conn, email_from_token)
-    choices = user_choices(conn, owner) if owner is not None else None
-    # An unknown address gets the same page, so the link is no oracle for who is listed.
-    if choices is None or not choices["weekly"]:
-        return _render_result(request, _UNSUB_ALREADY_MSG, success=True)
-
-    templates = cast(Jinja2Templates, request.app.state.templates)
-    return templates.TemplateResponse(
-        request,
-        "subscribers/unsubscribe_confirm.html",
-        {"email": email_from_token, "token": token},
-    )
+    link = _open_stop_link(request, token)
+    if isinstance(link, HTMLResponse):
+        return link
+    email, what = link
+    held = choices_at(get_db(), email)
+    if any(choices[name] for choices in held.values() for name in _STOPS[what]):
+        return _stop_page(request, "ask", link, token=token)
+    # An address no account has gets the same page, so the link is no oracle for who has one.
+    return _stop_page(request, "already", link, token=token, back=_STOPS[what])
 
 
 @router.post("/unsubscribe", response_class=HTMLResponse)
 def unsubscribe_confirm(
     request: Request,
     token: str = Form(default=""),
+    do: str = Form(default="stop"),
+    back: str = Form(default=""),
     one_click: str = Form(default="", alias="List-Unsubscribe"),
     query_token: str = Query(default="", alias="token"),
 ) -> HTMLResponse:
-    """Process the unsubscribe after confirmation. CSRF-exempt: the route is
-    HMAC-token-authenticated (the token rides in the form body) and submitted from email
-    clients whose Origin is whichever webmail host the recipient uses.
+    """Stop the mails of the link, or with *do* "on" turn those named in *back* on again.
+    CSRF-exempt: the route is HMAC-token-authenticated (the token rides in the form body) and
+    submitted from email clients whose Origin is whichever webmail host the recipient uses.
 
     A mail client's one-click unsubscribe posts ``List-Unsubscribe=One-Click`` to the link in
     the header, where the token is in the query string, so only then is the query token read.
     """
-    config = request.app.state.config
-    if not token and one_click == "One-Click":
-        token = query_token
-
-    if not _UNSUB_LIMITER.check(get_client_ip(request)):
-        return _render_result(
-            request, "Too many requests. Try again later.", success=False, status_code=429
-        )
-
-    if not token or len(token) > 4096:
-        return _generic_invalid_response(request)
-
-    payload = validate_unsubscribe_token(token, config.secret_key)
-    if payload is None:
-        return _generic_invalid_response(request)
-
-    email_from_token = payload.get("email", "").lower()
-    if not email_from_token:
-        return _generic_invalid_response(request)
-
+    if one_click == "One-Click":
+        token, do = token or query_token, "stop"
+    link = _open_stop_link(request, token)
+    if isinstance(link, HTMLResponse):
+        return link
+    email, what = link
     conn = get_db()
-    owner = find_user_by_email(conn, email_from_token)
-    if owner is None:
-        # An address nobody holds, such as one from a list since removed: the same page.
-        logger.info("Unsubscribe link used for unknown email: %s", mask_email(email_from_token))
-        return _render_result(request, _UNSUB_CONFIRMATION_MSG, success=True)
-
-    with conn:
-        apply_choices(conn, owner, weekly=False)
-        security_event_or_raise(
-            conn,
-            event="subscriber.opted_out",
-            actor=email_from_token,
-            ip=get_client_ip(request),
-            detail={"user": owner},
-        )
-    logger.info("Unsubscribed via link: %s", mask_email(email_from_token))
-    return _render_result(request, _UNSUB_CONFIRMATION_MSG, success=True)
+    on = do == "on"
+    held = choices_at(conn, email)
+    if on and not held:
+        return _stop_page(request, "old", ("", what))
+    if on:
+        # Those the stop turned off, so that one that was off before it stays so.
+        changed = [n for n in _STOPS[what] if n in back.split(",")] or list(_STOPS[what])
+    else:
+        changed = [n for n in _STOPS[what] if any(c[n] for c in held.values())]
+    if not changed:
+        return _stop_page(request, "already", link, token=token, back=_STOPS[what])
+    try:
+        with conn:
+            for username in held:
+                apply_choices(conn, username, **dict.fromkeys(changed, on))
+            security_event_or_raise(
+                conn,
+                event="subscriber.opted_in" if on else "subscriber.opted_out",
+                actor=email,
+                ip=get_client_ip(request),
+                detail={
+                    "user": ", ".join(held),
+                    "mails": "the weekly mail" if what == "weekly" else "what they ask for",
+                },
+            )
+    except sqlite3.Error:
+        logger.exception("The mails of a stop link could not be changed")
+        return _stop_page(request, "failed", link, token=token, back=changed if on else (), do=do)
+    logger.info("%s mails turned %s via link: %s", what, "on" if on else "off", mask_email(email))
+    return _stop_page(
+        request, "on" if on else "done", link, token=token, back=() if on else changed
+    )
