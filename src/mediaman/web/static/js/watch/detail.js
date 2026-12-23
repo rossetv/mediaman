@@ -2294,9 +2294,9 @@
     var state = !item ? null : item.state === 'downloading' || item.state === 'almost_ready' ? 'downloading'
       : item.state === 'needs_attention' || item.state === 'waiting_for_space' ? item.state : 'queued';
     var pct = state !== 'downloading' ? null : item.state === 'almost_ready' ? 100 : Math.floor(item.percent || 0);
-    // Its cards say it as its button does; how far a download is has a number of its own.
+    // Its cards say it as its button does, or shorter; how far a download is has a number of its own.
     var stand = window.MM.title.words.stand(d, d.now, isAdmin);
-    var says = state && (state !== 'downloading' || pct === 100) ? { text: stand.text, icon: stand.icon } : null;
+    var says = state && (state !== 'downloading' || pct === 100) ? { text: stand.badge || stand.text, icon: stand.icon } : null;
     // Its files are here and do not play: no card of it may say Ready, or offer to get it.
     if (d.now.plex && d.now.plex.badge) {
       state = 'in_library';

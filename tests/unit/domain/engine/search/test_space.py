@@ -10,10 +10,10 @@ import pytest
 from mediaman.domain.engine import state
 from mediaman.domain.engine.api import DiskUse, Way
 from mediaman.domain.engine.decide.types import Unit
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.live import unwritten
 from mediaman.domain.engine.search import space
+from tests.helpers.fake_engine import FakeEngine
 
 GB = 1024**3
 NOW = "2026-03-01T12:00:00+00:00"

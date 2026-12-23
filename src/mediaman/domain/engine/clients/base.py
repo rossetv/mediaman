@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Literal, Protocol
@@ -123,6 +124,16 @@ class ClientCategory:
     dest_dir: str
 
 
+def same_category(one: str, other: str) -> bool:
+    """Whether two names are of one category: the client does not mind capital letters in them."""
+    return one.lower() == other.lower()
+
+
+def category_folder(categories: Iterable[ClientCategory], name: str) -> str | None:
+    """The client's folder for the category *name*, as it sees it; None where it has none."""
+    return next((c.dest_dir for c in categories if same_category(c.name, name)), None)
+
+
 class DownloadClient(Protocol):
     #: Whether the whole client was paused as ``queue`` last read it, which no job of an empty queue
     #: can say.
@@ -159,7 +170,8 @@ class DownloadClient(Protocol):
         ...
 
     def started_at(self) -> int:
-        """When the client itself last started, by its own clock. Raises DownloadClientError."""
+        """When the client itself last started, by its own clock; 0 where it does not say. Raises
+        DownloadClientError."""
         ...
 
     def finish_again(self, job: DownloadJob) -> None:

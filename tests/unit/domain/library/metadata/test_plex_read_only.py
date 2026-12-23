@@ -1,7 +1,8 @@
 """mediaman only reads from Plex: every request its Plex clients send is checked against what reads look like.
 
 The one write allowed is selecting the audio and subtitle tracks of a part, which a stream start
-does for the moment Plex decides and then puts back.
+does for the moment Plex decides and then puts back. The match of an item Plex has under another title
+is changed by the library sync's mending alone, which none of these does.
 """
 
 from __future__ import annotations

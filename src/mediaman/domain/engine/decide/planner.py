@@ -39,7 +39,7 @@ from mediaman.domain.engine.decide.profiles import below_cutoff
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.library import namesakes, wanted
-from mediaman.domain.engine.state import GAVE_UP_SQL, TRIED_ANOTHER
+from mediaman.domain.engine.state import GAVE_UP_SQL, TRIED_ANOTHER, waiting_choices
 from mediaman.shared.time import parse_iso_utc
 
 # Past the first day too: an evening show airs after its date has ended in UTC.
@@ -86,14 +86,17 @@ class DueSearch:
     reason: str
 
 
-def _active_slots(conn: sqlite3.Connection) -> tuple[set[int], set[int]]:
+def _active_slots(conn: sqlite3.Connection, now: datetime) -> tuple[set[int], set[int]]:
+    """The episodes and films on their way, or waiting for room as a person chose a copy."""
     rows = conn.execute(
         "SELECT episode_id, movie_id FROM engine_grab_items WHERE active = 1"
     ).fetchall()
-    return (
-        {r["episode_id"] for r in rows if r["episode_id"] is not None},
-        {r["movie_id"] for r in rows if r["movie_id"] is not None},
-    )
+    episodes = {r["episode_id"] for r in rows if r["episode_id"] is not None}
+    movies = {r["movie_id"] for r in rows if r["movie_id"] is not None}
+    for one in waiting_choices(conn, now).values():
+        if one.picked:
+            (episodes if one.kind == "tv" else movies).update(one.slots)
+    return episodes, movies
 
 
 def aired_at(value: str | None) -> datetime | None:
@@ -124,7 +127,7 @@ def wanted_lists(conn: sqlite3.Connection, now: datetime) -> WantedLists:
     file may be another's, or that a person keeps, is in neither.
     An episode that has not aired by ``now``, or has no air date, is not missing yet.
     """
-    episodes_active, movies_active = _active_slots(conn)
+    episodes_active, movies_active = _active_slots(conn, now)
     missing: dict[Unit, list[int]] = {}
     aired: dict[Unit, datetime] = {}
     out: dict[Unit, datetime | None] = {}
@@ -339,7 +342,12 @@ def _cutoff_due(
             ready.append((last, item.unit))
     ready.sort(key=_oldest_first)
     passes_over = allowance.sweep_passes_over(conn, now)
-    due = (DueSearch(unit, "cutoff") for _, unit in ready if not passes_over(unit))
+    full = search_state.full_titles(conn)
+    due = (
+        DueSearch(unit, "cutoff")
+        for _, unit in ready
+        if (unit.kind, unit.title_id) not in full and not passes_over(unit)
+    )
     return list(islice(due, room))
 
 

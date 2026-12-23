@@ -9,7 +9,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from mediaman.domain.engine import current
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.main import create_app
 from mediaman.platform.db import init_db, set_connection
 from mediaman.web.cookies import HOST_SESSION_COOKIE
@@ -18,6 +17,7 @@ from mediaman.web.routes.search import (
     _DOWNLOAD_IP_LIMITER,
     _download_dedup,
 )
+from tests.helpers.fake_engine import FakeEngine
 
 # NOTE: this file deliberately keeps its own ``app`` / ``authed_client``
 # fixtures rather than adopting the shared ``app_factory`` / ``authed_client``

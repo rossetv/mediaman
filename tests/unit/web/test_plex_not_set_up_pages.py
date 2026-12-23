@@ -18,18 +18,22 @@ _CONNECT = "Connect Plex to get started"
 
 
 @pytest.fixture
-def get(app_factory, authed_client, conn):
+def get(app_factory, authed_client, conn, db_path):
     app = app_factory(
         dashboard_router,
         watch_pages.router,
         list_page.router,
         conn=conn,
-        state_extras={"templates": Jinja2Templates(directory=str(_TEMPLATE_DIR))},
+        state_extras={
+            "templates": Jinja2Templates(directory=str(_TEMPLATE_DIR)),
+            "db_path": str(db_path),
+        },
     )
     client = authed_client(app, conn)
 
     def _get(path: str):
         conn.commit()
+        app.state.storage_answer = None  # what the test changed since is read, not the kept
         resp = client.get(path)
         assert resp.status_code == 200
         return resp
@@ -138,3 +142,14 @@ class TestAllTitles:
         html = page("/watch?all=library&type=kept")
         assert "Nothing is kept" in html
         assert "Show all titles" in html
+
+
+class TestEmptyHome:
+    def test_with_no_downloading_set_up_the_owner_is_led_to_set_it_up(
+        self, page, conn, monkeypatch
+    ):
+        monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+        _plex(conn)
+        html = page("/")
+        assert 'href="/settings/downloading">Set up downloading</a>' in html
+        assert "something to download" not in html

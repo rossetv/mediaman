@@ -8,11 +8,11 @@ from datetime import UTC, datetime
 import pytest
 
 from mediaman.domain.engine import current
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library.scanner.deletions import DeletionExecutor
 from mediaman.domain.library.scanner.repository.scheduled_actions import schedule_eviction
 from mediaman.web.repository.library_api import apply_keep_in_tx
 from tests.helpers.factories import insert_kept_show, insert_media_item, insert_settings
+from tests.helpers.fake_engine import FakeEngine
 
 NOW = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
 

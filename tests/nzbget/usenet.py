@@ -23,6 +23,9 @@ from urllib.parse import parse_qs, urlsplit
 from xml.sax.saxutils import quoteattr
 
 ARTICLE_BYTES = 20_000
+#: What the indexer says each post holds beside its files. Those are small, to be quick, and mediaman
+#: takes no release that is too small for how long it runs.
+STATED_BYTES = 2 * 1024**3
 API_KEY = "made-up-indexer-key"
 
 _YENC = bytes((n + 42) % 256 for n in range(256))
@@ -83,12 +86,11 @@ class Post:
     slow: float = 0.0
     #: Every so many articles, one is not there: 1 for none at all.
     missing_every: int = 0
-    #: The size the indexer gives, where that is not the files' own.
-    size: int = 0
     posted: datetime = field(default_factory=lambda: datetime.now(UTC) - timedelta(days=2))
 
     def bytes(self) -> int:
-        return self.size or sum(map(len, self.files.values()))
+        """The size the indexer gives."""
+        return STATED_BYTES + sum(map(len, self.files.values()))
 
 
 class Usenet:

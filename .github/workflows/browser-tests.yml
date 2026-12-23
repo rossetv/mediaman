@@ -27,6 +27,8 @@ jobs:
   e2e:
     name: Browser tests (${{ matrix.shard }}/${{ strategy.job-total }})
     runs-on: ubuntu-latest
+    # Twice what a slice takes. A script a test runs in a page has no limit of its own.
+    timeout-minutes: 35
     # Playwright's image holds the browsers and every library they need, so no step waits on an
     # apt mirror. Its tag and the playwright pin below are one version: the package drives only
     # the browsers of its own release. Noble's Python is the project's 3.12.
@@ -50,7 +52,8 @@ jobs:
           python3 -m pip install -e ".[dev,e2e]" "playwright==1.66.0"
 
       - name: Run browser tests
-        # One test at a time: the tests that sample frames miss them on a busy machine.
+        # One test at a time: the tests that sample frames miss them on a busy machine. The test
+        # that stands still for five minutes is told by where each of its threads is.
         env:
           MARKS: ${{ inputs.frames && 'e2e' || 'e2e and not frames' }}
           SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
@@ -58,4 +61,4 @@ jobs:
         shell: bash
         run: |
           read -ra tests <<< "$TESTS"
-          python3 -m pytest -m "$MARKS" "${tests[@]}" --shard "$SHARD"
+          python3 -m pytest -m "$MARKS" -o faulthandler_timeout=300 "${tests[@]}" --shard "$SHARD"

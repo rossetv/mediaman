@@ -6,8 +6,8 @@ from __future__ import annotations
 
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import Release, TitleKey
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.shared.time import now_utc
+from tests.helpers.fake_engine import FakeEngine
 from tests.unit.web.test_tv_app_routes import (  # noqa: F401 - fixtures
     _DUNE,
     amy,

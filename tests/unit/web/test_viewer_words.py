@@ -22,13 +22,13 @@ from mediaman.domain.engine.api import (
     Release,
     TitleKey,
 )
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.problems import Problem
 from mediaman.domain.library.catalog import clear_library_index
 from mediaman.main import create_app
 from mediaman.platform.db import set_connection
 from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
+from tests.helpers.fake_engine import FakeEngine
 from tests.unit.web.test_viewer_route_enumeration import _VIEWER_MAY_REACH
 
 FILM, SHOW = TitleKey("movie", 501), TitleKey("tv", 601)

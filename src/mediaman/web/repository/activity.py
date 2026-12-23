@@ -1,7 +1,7 @@
 """What was done over the last 30 days, for Activity: facts alone, each told once it is over.
 
-An admin is told what came in, was replaced, was removed or could not be got, and who asked for
-what. Anyone else is told the same of what they asked for, and what they themselves watched,
+An admin is told what came in, was replaced, was removed, could not be got or was put right in
+Plex, and who asked for what. Anyone else is told the same of what they asked for, and what they themselves watched,
 kept and took away.
 """
 
@@ -16,7 +16,7 @@ from datetime import UTC, datetime, timedelta, tzinfo
 from typing import NamedTuple
 
 from mediaman.domain.downloads.requested import TO_COME
-from mediaman.domain.engine.api import EventKind
+from mediaman.domain.engine.api import CHOICE_TAG, EventKind
 from mediaman.domain.library.scanner.repository.audit import _FILTER_MAP
 from mediaman.shared.format import format_bytes
 from mediaman.shared.time import parse_iso_utc
@@ -30,8 +30,11 @@ _DEEDS = {
     "downloaded": "asked",
     "re_downloaded": "asked",
     "download_cancelled": "cancelled",
+    "copy_given_up": "given_up",
+    "copy_chosen": "chose",
     "deleted": "removed",
     "evicted": "removed",
+    "plex_match_mended": "mended",
 }
 _KEEPS = _FILTER_MAP["kept"]
 _SEASON_ID = re.compile(r"(?:tmdb|tvdb):\d+:s(\d+)")
@@ -47,8 +50,16 @@ _WORDS: dict[str, tuple[tuple[str, str], tuple[str, str]]] = {
     "asked": (("{who} asked for", ""), ("", "was asked for")),
     "another": (("{who} asked for another copy of", ""), ("Another copy of", "was asked for")),
     "cancelled": (("{who} cancelled", ""), ("", "was cancelled")),
+    "given_up": (("Stopped waiting for a copy of", ""),) * 2,
     "removed": (("{who} removed", ""), ("", "was removed")),
+    "chose": (("{who} chose a copy of", ""), ("A copy was chosen of", "")),
+    "chosen_bad": (("The chosen copy of", "was no good, so another was fetched"),) * 2,
+    "chosen_failed": (("The chosen copy of", "was no good"),) * 2,
+    "chosen_again": (("The chosen copy of", "didn’t arrive, so it was fetched again"),) * 2,
+    "chosen_moved": (("The chosen copy of", "didn’t arrive, so another was fetched"),) * 2,
+    "chosen_cut": (("The chosen copy of", "didn’t arrive"),) * 2,
     "kept": (("{who} kept", ""), ("", "was kept")),
+    "mended": (("Plex had", "under another title. Put right."),) * 2,
     "watched": (("{who} watched", ""),) * 2,
     "started": (("{who} started", ""),) * 2,
 }
@@ -66,6 +77,8 @@ class Fact:
     seasons: dict[int, frozenset[int]] = field(default_factory=dict)
     to_make_room: bool = False
     freed_bytes: int = 0
+    #: Why mediaman stopped waiting for a chosen copy.
+    why: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,10 +141,16 @@ def _deeds(conn: sqlite3.Connection, viewer: repo.Viewer, since: datetime) -> It
             if at is None or not title:
                 continue
             of = _SEASON_ID.fullmatch(row["media_item_id"])
-            season = int(of[1]) if of else row["season"]
             what = _DEEDS.get(row["action"], "kept")
+            season = int(of[1]) if of else None if what == "mended" else row["season"]
             if what == "asked" and (row["detail"] or "").startswith(_ANOTHER_COPY):
                 what = "another"
+            detail = row["detail"] or ""
+            tag = CHOICE_TAG.search(detail) if what == "chose" else None
+            release = ""
+            if tag:
+                release = detail[: tag.start()].partition("': ")[2].removesuffix(".")
+                yield from _no_good(conn, tag["ref"], _clean(title), _clean(release))
             yield Fact(
                 at,
                 what,
@@ -140,7 +159,39 @@ def _deeds(conn: sqlite3.Connection, viewer: repo.Viewer, since: datetime) -> It
                 {} if season is None else {season: frozenset()},
                 to_make_room=row["action"] == "evicted",
                 freed_bytes=(row["freed"] or 0) if what == "removed" else 0,
+                # The stored text ends in the reason, after the release's name.
+                why=_clean(detail.rstrip(".").rpartition(". ")[2])
+                if what == "given_up"
+                else _clean(release),
             )
+
+
+def _no_good(conn: sqlite3.Connection, ref: str, title: str, release: str) -> Iterator[Fact]:
+    """That the copy chosen, downloaded as *ref*, failed, and what was fetched since; the same
+    of each further try of that copy."""
+    while ref:
+        again = conn.execute(
+            "SELECT value FROM engine_meta WHERE key = ?", (f"again:{ref}",)
+        ).fetchone()
+        # A choice that only waited has no grab: how it ended is told as given up.
+        for at, reason, retrying, ours, error in conn.execute(
+            "SELECT e.at, e.reason, e.retrying, g.our_fault, g.last_error"
+            " FROM engine_events e JOIN engine_grabs g ON g.tracking_id = e.ref"
+            " WHERE e.ref = ? AND e.kind = 'failed'",
+            (ref,),
+        ):
+            # Imported here: a server with downloads off loads none of the engine's own code.
+            from mediaman.domain.engine.failures import FORGIVEN_ONCE
+
+            if when := parse_iso_utc(at):
+                if again:
+                    what = "chosen_again"
+                elif ours or error in FORGIVEN_ONCE:
+                    what = "chosen_moved" if retrying else "chosen_cut"
+                else:
+                    what = "chosen_bad" if retrying else "chosen_failed"
+                yield Fact(when, what, title, why=f"{release}: {_clean(reason)}")
+        ref = again[0] if again else ""
 
 
 def _ended(conn: sqlite3.Connection, viewer: repo.Viewer, since: datetime) -> Iterator[Fact]:
@@ -238,7 +289,7 @@ def _joined(facts: Iterable[Fact], zone: tzinfo) -> list[Fact]:
     out: dict[tuple[object, ...], Fact] = {}
     for fact in sorted(facts, key=lambda f: f.at, reverse=True):
         day = fact.at.astimezone(zone).date()
-        key = (day, fact.what, fact.title, fact.who, fact.to_make_room)
+        key = (day, fact.what, fact.title, fact.who, fact.to_make_room, fact.why)
         newest = out.get(key)
         if newest is None:
             out[key] = fact
@@ -256,6 +307,7 @@ def _line(fact: Fact, at: datetime, reader: str) -> Line:
     who = "You" if fact.who == reader else fact.who
     more = [
         _part(fact.seasons),
+        fact.why,
         "To make room" if fact.to_make_room else "",
         f"{format_bytes(fact.freed_bytes).replace('.0 ', ' ')} freed" if fact.freed_bytes else "",
     ]

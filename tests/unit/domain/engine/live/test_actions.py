@@ -34,6 +34,7 @@ from mediaman.domain.engine.metadata.tmdb import TmdbError, TmdbNotFoundError
 from mediaman.domain.engine.metadata.types import MovieInfo, SeriesInfo
 from mediaman.domain.engine.search.context import load_context
 from tests.helpers.factories import insert_media_item
+from tests.helpers.import_steps import begin_step
 
 STAMP = "2026-03-01T12:00:00+00:00"
 NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
@@ -704,7 +705,7 @@ def test_a_cancelled_download_leaves_its_folder_only_while_a_held_grab_uses_it(
 @pytest.mark.parametrize("press", ["stop", "another copy"])
 def test_an_import_that_only_waits_can_be_stopped(conn, film, press):
     gid = _grab(conn, "movie", film, "t1", "importing")
-    step = state.begin_import_step(conn, gid, "/in/a.mkv", "2026-01-01", target_path="/lib/a.mkv")
+    step = begin_step(conn, gid, "/in/a.mkv", "2026-01-01", target_path="/lib/a.mkv")
     client = Client([_job("t1")])
 
     if press == "stop":
@@ -729,7 +730,7 @@ def test_an_import_that_waits_with_a_file_of_it_in_place_cannot_be_stopped(conn,
         ("/in/a.mkv", ["transferring", "verified", "recorded"]),
         ("/in/b.mkv", []),
     ):
-        step = state.begin_import_step(conn, gid, source, "2026-01-01", target_path=source)
+        step = begin_step(conn, gid, source, "2026-01-01", target_path=source)
         for to in steps:
             state.advance_import_step(conn, step, to, "2026-01-01")
     with pytest.raises(AlreadyImporting):
@@ -860,7 +861,7 @@ def test_another_copy_of_a_swap_partly_in_replaces_what_is_still_on_its_old_file
     old = store.add_episode_file(conn, first, "old1.mkv", "2026-01-01T00:00:00+00:00")
     store.add_episode_file(conn, last, "old2.mkv", "2026-01-01T00:00:00+00:00")
     gid = _grab(conn, "tv", show, "t1", origin="upgrade")
-    step = state.begin_import_step(
+    step = begin_step(
         conn, gid, "/dl/new1.mkv", STAMP, target_path="/media/tv/Harbour Lights/new1.mkv",
         old_file_id=old if had_a_file else None,
     )  # fmt: skip
@@ -1052,7 +1053,7 @@ def test_no_search_fetches_another_copy_after_a_stop_until_a_person_asks_again(
     assert _swept(conn) and not _better_copy(conn)
 
     _stop_copy(conn, film)
-    assert not _swept(conn) and _better_copy(conn) == {Reason.NOT_AN_UPGRADE}
+    assert not _swept(conn) and _better_copy(conn) == {Reason.COPY_STOPPED}
 
     if by == "a new ask":
         _add(conn, FILM, press=press)
@@ -1173,7 +1174,7 @@ def test_no_better_copy_is_looked_for_of_a_file_a_person_keeps(conn, film):
     _upgradable(conn, film)
     conn.execute("UPDATE engine_movie_files SET other_show_state = 'kept'")
     conn.commit()
-    assert not _swept(conn) and _better_copy(conn) == {Reason.NOT_AN_UPGRADE}
+    assert not _swept(conn) and _better_copy(conn) == {Reason.FILE_KEPT}
 
 
 @pytest.mark.parametrize("copies", [True, False], ids=["an admin", "a viewer"])

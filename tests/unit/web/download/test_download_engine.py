@@ -10,7 +10,6 @@ from fastapi.testclient import TestClient
 
 from mediaman.domain.engine import current, news_server
 from mediaman.domain.engine.api import EngineError, EpisodeRef, Release, TitleKey, TitleStatus
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.platform.crypto import generate_download_token
 from mediaman.platform.db import get_db
 from mediaman.shared.audit import log_audit
@@ -21,6 +20,7 @@ from mediaman.web.routes.download.confirm import router as confirm_router
 from mediaman.web.routes.download.submit import _DOWNLOAD_LIMITER_POST
 from mediaman.web.routes.download.submit import router as submit_router
 from tests.helpers.factories import insert_settings
+from tests.helpers.fake_engine import FakeEngine
 from tests.unit.web.download.test_status_api import _authed_client
 from tests.unit.web.test_download_token_page import _app_with_real_templates
 

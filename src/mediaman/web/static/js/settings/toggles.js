@@ -30,12 +30,6 @@
     }
   }
 
-  // A switch with `data-enables` leaves the field it names usable only while it is on.
-  function enable(node, on) {
-    var field = document.getElementById(node.getAttribute('data-enables'));
-    if (field) field.disabled = !on;
-  }
-
   // The side list's line about the switch follows it, as it is turned and as Discard puts it back.
   function paintSideLine() {
     if (MM.settings.overview && MM.settings.overview.paintSideLine) MM.settings.overview.paintSideLine();
@@ -46,7 +40,6 @@
       var on = !node.classList.contains('on');
       node.classList.toggle('on', on);
       node.setAttribute('aria-checked', on ? 'true' : 'false');
-      enable(node, on);
       var target = node.getAttribute('data-target');
       if (target) {
         var input = document.getElementById(target);
@@ -90,7 +83,6 @@
       var on = input.value === (node.getAttribute('data-on-value') || 'true');
       node.classList.toggle('on', on);
       node.setAttribute('aria-checked', on ? 'true' : 'false');
-      enable(node, on);
     });
     paintSideLine();
   }

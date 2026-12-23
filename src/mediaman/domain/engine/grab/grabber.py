@@ -38,12 +38,15 @@ from typing import NamedTuple, Protocol
 
 from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.api import (
+    HOME_RULES,
     Asks,
+    ChoiceWaits,
     EngineError,
     EngineUnavailable,
     Evicted,
     GrabRefused,
     NamesNoEpisode,
+    Reason,
     RejectionKind,
     ReleaseGone,
     TooManyGone,
@@ -133,7 +136,7 @@ class LibraryWaking(LibraryAway):
     """That disk has not answered yet, and may only be waking."""
 
 
-class LibraryAsks(LibraryAway):
+class LibraryShut(LibraryAway):
     """mediaman could not write to that folder when it was chosen."""
 
     def __init__(self, message: str, asks: Asks) -> None:
@@ -282,6 +285,7 @@ class Grabber:
         pressed: bool = False,
         picked: bool = False,
         spared: bool = False,
+        by_hand: bool = False,
         ref: str | None = None,
         still_wanted: Callable[[sqlite3.Connection], bool] | None = None,
     ) -> str:
@@ -297,7 +301,9 @@ class Grabber:
         for is asked for however many of the title's are gone, and though its indexer is backing
         off. *picked* says the same, and that a person chose this very release; any other takes the
         place of a file only where it is surely the title's, whoever asked. One a
-        person chose before counts as picked too, but for taking a file's place. *spared* says that
+        person chose before counts as picked too, but for taking a file's place. *by_hand*, with
+        *picked*, says they chose it from every copy on offer: ``HOME_RULES`` do not refuse it.
+        *spared* says that
         no title goes for it all the same: it takes only room that none would go for.
         *still_wanted* is asked last, under the write lock the grab is stored with: where it says
         no, as when a file was recorded since the release was judged, nothing is sent.
@@ -322,13 +328,17 @@ class Grabber:
             for r in verdict.rejections
             if not (replace_existing and r.kind is RejectionKind.EXISTING_FILE)
             and not (picked and r.kind is RejectionKind.GROUP)
+            and not (by_hand and r.reason in HOME_RULES)
         ]
         if any(r.kind is not RejectionKind.ROOM for r in refused):
             if found_gone(conn, unit.kind, candidate.guid):
                 raise ReleaseGone(f"{candidate.name}: {GONE}")
             if untold := _held_untold(conn, unit, candidate):
                 raise NamesNoEpisode(untold)
-            raise GrabRefused("; ".join(r.text for r in verdict.rejections))
+            said = "; ".join(r.text for r in (refused if by_hand else verdict.rejections))
+            if any(r.reason is Reason.CHOICE_WAITS for r in refused):
+                raise ChoiceWaits(said)
+            raise GrabRefused(said)
         if not picked and in_doubt(candidate, ctx):
             raise GrabRefused(f"{candidate.name}: it may be another title's than the file there")
         if origin != "press" and failures.deleted_by_hand(
@@ -359,7 +369,7 @@ class Grabber:
             if presence.waking(folder):
                 raise LibraryWaking(presence.WAKING.format(folder=folder))
             if asks := asking.pages(conn).get(folder):
-                raise LibraryAsks(presence.why_away(conn, folder), asks)
+                raise LibraryShut(presence.why_away(conn, folder), asks)
             raise LibraryAway(presence.why_away(conn, folder))
 
         asked = asked or picked or origin == "press"

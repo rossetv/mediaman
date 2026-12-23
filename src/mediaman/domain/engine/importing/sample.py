@@ -17,6 +17,7 @@ Such a file is never more than unchecked: a header and a size do not make a vide
 
 from __future__ import annotations
 
+import errno
 import logging
 import os
 import re
@@ -198,17 +199,24 @@ def _can_be_judged(path: Path) -> bool:
     try:
         with path.open("rb", buffering=0) as file:
             head = file.read(16)
-            if not head or _OTHER_CONTAINERS.match(head):
-                return False
-            size = file.seek(0, os.SEEK_END)
-            for offset in _parts(size):
-                file.seek(offset)
-                if len(file.read(_PART_BYTES)) != min(_PART_BYTES, size - offset):
-                    return False
+        if not head or _OTHER_CONTAINERS.match(head):
+            return False
+        read_parts(path)
     except OSError as exc:
         logger.warning("%s could not be read: %s", path, exc)
         return False
     return True
+
+
+def read_parts(path: Path) -> None:
+    """Read the start, the end and parts between of the file at *path*. Raises OSError where its
+    disk does not give them."""
+    with path.open("rb", buffering=0) as file:
+        size = file.seek(0, os.SEEK_END)
+        for offset in _parts(size):
+            file.seek(offset)
+            if len(file.read(_PART_BYTES)) != min(_PART_BYTES, size - offset):
+                raise OSError(errno.EIO, os.strerror(errno.EIO), str(path))
 
 
 def _parts(size: int) -> list[int]:

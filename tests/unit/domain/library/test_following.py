@@ -8,10 +8,10 @@ import pytest
 
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EpisodeRef, MediaFile, Release, TitleKey
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library.following import NOT_KNOWN, missing_after
 from mediaman.shared.time import now_utc
 from tests.helpers.factories import insert_media_item
+from tests.helpers.fake_engine import FakeEngine
 
 SHOW = TitleKey("tv", 601)
 AIRED, UNAIRED = date(2020, 1, 1), date(2999, 1, 1)

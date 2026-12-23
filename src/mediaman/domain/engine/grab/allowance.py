@@ -17,6 +17,8 @@ from collections.abc import Callable, Collection, Iterable
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
+from mediaman.domain.engine import current
+from mediaman.domain.engine.api import TitleKey
 from mediaman.domain.engine.decide.specs import MIN_FREE_AFTER_BYTES, unsure
 from mediaman.domain.engine.decide.types import Candidate, TitleContext, Unit
 from mediaman.domain.engine.library import presence
@@ -25,6 +27,7 @@ from mediaman.domain.engine.state import TRIED_ANOTHER, cancel_grab
 from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.eviction.disks import library_disks
 from mediaman.domain.eviction.incoming import _by_path
+from mediaman.shared.arr_move import library_still_in_arr
 
 if TYPE_CHECKING:
     from mediaman.domain.engine.search.space import Rooms
@@ -76,6 +79,79 @@ def short_of_room(conn: sqlite3.Connection, unit: Unit, size: int) -> str | None
     if size > (spare_room(conn, unit) or 0):
         return NO_SPARE_ROOM
     return None
+
+
+def room_after_removals(
+    conn: sqlite3.Connection, unit: Unit, key: TitleKey
+) -> Callable[[Collection[int]], int]:
+    """Tells the largest copy for some of the title's episodes, or the film, there can be room for
+    once older titles are removed; -1 where none may be removed."""
+    # Imported here: what these read through leads back to the search queue, which imports this.
+    from mediaman.domain.engine.search.space import _ROOT_OF, Rooms
+    from mediaman.domain.eviction.line import line_for
+    from mediaman.domain.eviction.playing import PlayingNow
+
+    cfg = read_eviction_config(conn)
+    row = conn.execute(_ROOT_OF[unit.kind], (unit.title_id,)).fetchone()
+    if cfg.mode != "on" or row is None or library_still_in_arr(conn):
+        return lambda _slots: -1
+    rooms = Rooms(conn)
+    ways = rooms.ways(row["path"], row["kind"])
+    disk = _by_path(f"{row['path']}/-", library_disks(conn))
+    stopped = (
+        disk
+        and conn.execute(
+            "SELECT 1 FROM eviction_notices WHERE disk_key = ? AND kind = 'stopped'",
+            (disk.disk_key,),
+        ).fetchone()
+    )
+    spare = rooms.free_in(row["path"])
+    if not ways or disk is None or not disk.trusted or disk.pooled or stopped or spare is None:
+        return lambda _slots: -1
+    own = {
+        found[0]
+        for found in conn.execute("SELECT id FROM media_items WHERE tmdb_id = ?", (key.tmdb_id,))
+    }
+    queue = current.engine().queue()
+    # An estimate: what plays is not read, and the evictor itself leaves it.
+    playing = PlayingNow(frozenset(), frozenset(), False)
+    goes = sum(
+        one.size_bytes
+        for one in line_for(conn, disk, playing=playing, queue=queue, cfg=cfg)
+        if one.evictable and one.media_item_id not in own
+    )
+    if not goes:
+        return lambda _slots: -1
+    way = ways[0]
+    keep = max(cfg.keep_free_gb * GB, MIN_FREE_AFTER_BYTES)
+    # An old file goes only once the new one is in: until then that one is written beside it.
+    beside = (spare + goes - way.margin) // way.times - MIN_FREE_AFTER_BYTES
+    apart = rooms.most_apart(ways)
+
+    def most(slots: Collection[int]) -> int:
+        marks = ", ".join("?" for _ in slots)
+        if unit.kind == "movie":
+            sql = (
+                "SELECT f.size_bytes FROM engine_movies t JOIN engine_movie_files f"
+                f" ON f.id = t.file_id WHERE t.id IN ({marks})"  # nosec B608
+            )
+            values = (*slots,)
+        else:
+            # A file that also holds an episode that stays is not given back.
+            sql = (
+                "SELECT f.size_bytes FROM engine_episode_files f WHERE f.id IN"  # nosec B608
+                f" (SELECT file_id FROM engine_episodes WHERE id IN ({marks})) AND NOT EXISTS"
+                " (SELECT 1 FROM engine_episodes o WHERE o.file_id = f.id"
+                f" AND o.id NOT IN ({marks}))"
+            )
+            values = (*slots, *slots)
+        # rationale: only "?" placeholders are interpolated; every value is bound
+        replaced = sum(found[0] or 0 for found in conn.execute(sql, values))
+        end = (spare + goes + replaced - keep - way.margin) // way.times
+        found = min(end, beside)
+        return found if apart is None else min(found, apart)
+
+    return most
 
 
 def spare_room(conn: sqlite3.Connection, unit: Unit) -> int | None:

@@ -22,7 +22,6 @@ from mediaman.domain.engine.indexers.newznab import NewznabCredentialsError, New
 from mediaman.domain.engine.library import namesakes, store
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
-from mediaman.domain.engine.migrate.rekey import REKEYED_KEY
 from mediaman.domain.media_actions import jobs, swap
 
 from .everyday_home import NOW, Home, Post, post
@@ -202,8 +201,7 @@ JOBS = [
     ), [E1, BRAVO], ends=("Unpack failed: wrong password",))),
     _job("missing articles: another group", Job(_show(), ((
         post(E1, gb=2), post(E1, gb=1.9, hours=5), post(BRAVO, hours=8),
-    ),), [E1, BRAVO], ends=("Health check failed",)),
-        _xfail("a repost by the group that just failed goes before another group's copy")),
+    ),), [E1, BRAVO], ends=("Health check failed",))),
     _job("fake post: block it, also under another name", Job(_show(year=2024), ((
         post(E1, gb=2), post("Example.Show.2024.S01E01.1080p.WEB-DL.x264-ALPHA", gb=2, hours=40),
         post(BRAVO),
@@ -302,11 +300,10 @@ JOBS = [
         (post(E1, gb=2), post(BRAVO)),
         *((post(E1, gb=2),),) * 4,
     ), [E1, BRAVO], ends=("Health check failed",))),
-    _job("the same dead post posted again: another group after two", Job(_show(), ((
+    _job("the same dead post posted again: another group goes first", Job(_show(), ((
         post(E1, gb=2), post(E1, gb=1.9, hours=27), post(E1, gb=1.8, hours=51),
         post(BRAVO, hours=80),
-    ),), [E1, E1, BRAVO], ends=("Health check failed",) * 2),
-        _xfail("every repost of the dead group is tried before another group's copy")),
+    ),), [E1, BRAVO], ends=("Health check failed",))),
 ]  # fmt: skip
 
 
@@ -470,8 +467,6 @@ def test_a_copy_that_will_not_play_never_comes_back(home, monkeypatch):
         " ?, ?, '/m', 1)",
         (tmdb_id, NOW.isoformat()),
     )
-    # Swaps wait until the rows kept from before the engine are moved over to it.
-    home.conn.execute("INSERT INTO engine_meta (key, value) VALUES (?, 'x')", (REKEYED_KEY,))
     home.conn.commit()
     ticks = itertools.count()
     monkeypatch.setattr(swap, "now_utc", lambda: NOW + timedelta(seconds=next(ticks)))
@@ -559,3 +554,40 @@ def test_a_file_at_the_installed_cutoff_goes_for_its_language_only_where_that_is
     home.poll()
 
     assert home.client.sent == ([untagged] if sent else [])
+
+
+@pytest.mark.parametrize(
+    ("title", "file", "stored", "offered", "sent"),
+    [
+        ("Learning German", "Learning.German.1080p", "[]", "1080p", False),
+        ("Learning German", "Learning.German.1080p", '["de"]', "1080p", False),
+        ("Pilot", "1080p", '["de"]', "1080p", False),
+        ("Learning German", "Learning.German.720p", "[]", "Learning.German.1080p", True),
+        ("Pilot", "FRENCH.1080p", "[]", "1080p", True),
+    ],
+    ids=[
+        "title read as a language",
+        "title stored as a language",
+        "stored language the name does not say",
+        "title, better picture",
+        "truly foreign",
+    ],
+)
+def test_an_episode_goes_for_its_language_only_where_its_name_and_not_its_title_says_so(
+    home, title, file, stored, offered, sent
+):
+    home.show(
+        have={1: f"Example.Show.S01E01.{file}.WEB-DL.x264-ALPHA"},
+        episode={"title": title},
+        original_language="en",
+        # The file is below the cutoff: at it, none is replaced for its language.
+        profile_id=home.profile("tv", "Bluray-1080p"),
+    )
+    home.conn.execute("UPDATE engine_episode_files SET languages = ?", (stored,))
+    home.conn.commit()
+    copy = f"Example.Show.S01E01.{offered}.WEB-DL.x265-BRAVO"
+    home.indexer(post(copy, gb=0.7))
+
+    home.poll()
+
+    assert home.client.sent == ([copy] if sent else [])

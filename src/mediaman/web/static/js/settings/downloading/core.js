@@ -255,6 +255,7 @@
     removed: removed,
     init: init,
     reload: load,
+    why: why,
     act: act,
     asksFor: asksFor,
     edit: edit,

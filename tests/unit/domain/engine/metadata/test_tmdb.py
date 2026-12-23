@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import date
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -378,25 +377,6 @@ def test_find_by_tvdb_id_with_no_match_is_empty_not_an_error() -> None:
     assert (found.series_tmdb_id, found.episodes) == (None, ())
 
 
-def test_changed_ids_reads_every_page_and_sends_the_dates() -> None:
-    pages = {
-        1: {"results": [{"id": 3}, {"id": 4}], "total_pages": 2},
-        2: {"results": [{"id": 9, "adult": False}], "total_pages": 2},
-    }
-    client, http = _client(lambda path, params: pages[params["page"]])
-
-    assert client.changed_ids("tv", date(2026, 12, 1), date(2026, 12, 3)) == (3, 4, 9)
-    first = http.get.call_args_list[0]
-    assert first.args[0] == "/tv/changes"
-    assert first.kwargs["params"]["start_date"] == "2026-12-01"
-    assert first.kwargs["params"]["end_date"] == "2026-12-03"
-
-
-def test_changed_ids_refuses_a_kind_it_does_not_know() -> None:
-    with pytest.raises(ValueError):
-        _client(lambda p, q: {})[0].changed_ids("person", date(2026, 12, 1), date(2026, 12, 2))
-
-
 @pytest.mark.parametrize(
     ("raised", "expected"),
     [
@@ -614,3 +594,47 @@ def test_the_country_names_cost_no_call_in_the_namesake_lookup() -> None:
     _of_one_name(client.series(42), lambda name: asked.append(name) or (), name_of)
 
     assert asked == ["Harbour Lights"]
+
+
+@pytest.mark.parametrize(
+    ("name", "language", "spelt"),
+    [
+        ("Die Möwenbrücke", "de", ["Die Moewenbruecke"]),
+        ("Möwenbrücke", "sv", []),
+        ("M*A*S*H", "en", ["MASH"]),
+        ("Harbour Lights", "de", []),
+    ],
+)
+def test_a_show_is_also_known_as_posts_write_its_name(name, language, spelt) -> None:
+    route = _series_route({1: 1})
+    record = {"name": name, "original_name": name, "original_language": language}
+    record["alternative_titles"] = {}
+    client, _ = _client(
+        lambda path, params: {} if path == "/search/tv" else {**route(path, params), **record}
+    )
+
+    assert [a.title for a in client.series(42).alt_titles if a.source == "tmdb"] == spelt
+
+
+def test_a_german_original_title_is_also_known_with_its_umlauts_written_out() -> None:
+    record = {"title": "Gull Bridge", "original_title": "Möwenbrücke", "original_language": "de"}
+    client, _ = _client(
+        lambda path, params: {} if path == "/search/movie" else {**_movie([]), **record}
+    )
+
+    assert "Moewenbruecke" in [a.title for a in client.movie(77).alt_titles]
+
+
+@pytest.mark.parametrize(
+    ("others", "spelt"),
+    [([], ["Die Moewenbruecke"]), ([{"id": 2, "title": "Die Moewenbruecke"}], [])],
+)
+def test_a_films_written_out_spelling_is_left_to_another_film_that_is_named_so(others, spelt):
+    record = {"title": "Die Möwenbrücke", "original_language": "de", "release_date": "2019-05-01"}
+    record["alternative_titles"] = {}
+    found = {"results": [{**o, "release_date": "2019-03-01"} for o in others]}
+    client, _ = _client(
+        lambda path, params: found if path == "/search/movie" else {**_movie([]), **record}
+    )
+
+    assert [a.title for a in client.movie(77).alt_titles if a.source == "tmdb"] == spelt

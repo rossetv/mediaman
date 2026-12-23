@@ -26,7 +26,7 @@ from tests.e2e.watch.library import GB
 
 if TYPE_CHECKING:
     from mediaman.domain.engine.api import TitleKey
-    from mediaman.domain.engine.fake import FakeEngine
+    from tests.helpers.fake_engine import FakeEngine
 
 PLEX = "http://plex.test:32400"
 NZBGET = "http://nzbget.test:6789"
@@ -555,15 +555,11 @@ def _settings(conn: sqlite3.Connection, secret_key: str) -> None:
 
 def _download_client(conn: sqlite3.Connection, secret_key: str, *, on: bool) -> None:
     """The engine set up as an install that downloads has it, with an indexer and its NZBGet
-    the stand-in's, or with *on* False neither; and nothing kept from before the engine left to move over."""
+    the stand-in's, or with *on* False neither."""
     from mediaman.domain.engine import config_store
-    from mediaman.domain.engine.migrate.rekey import REKEYED_KEY
 
     conn.execute("DELETE FROM engine_download_clients")
     conn.execute("DELETE FROM engine_indexers")
-    conn.execute(
-        "INSERT OR IGNORE INTO engine_meta (key, value) VALUES (?, ?)", (REKEYED_KEY, lib.NOW)
-    )
     conn.commit()
     if on:
         config_store.add_client(
@@ -821,7 +817,7 @@ def _library_engine(world: World) -> FakeEngine:
     """The engine as the deletion pass leaves it: the library with its files, and each evicted
     film and season tracked, evicted and not wanted."""
     from mediaman.domain.engine.api import TitleKey
-    from mediaman.domain.engine.fake import FakeEngine
+    from tests.helpers.fake_engine import FakeEngine
 
     engine = FakeEngine(
         now=world.now() - _SEEDED,
@@ -1981,8 +1977,8 @@ _ADDS.update({n: (lambda c, w: None) for n in states_setup.STATES})
 def apply(conn: sqlite3.Connection, world: World, name: str, secret_key: str) -> None:
     """Put the app in state *name*, from nothing."""
     from mediaman.domain.engine import current
-    from mediaman.domain.engine.fake import FakeEngine
     from mediaman.domain.eviction.disks import library_disks, remember_disks
+    from tests.helpers.fake_engine import FakeEngine
 
     if name not in _ADDS:
         raise ValueError(f"no state {name!r}; there are {', '.join(STATES)}")

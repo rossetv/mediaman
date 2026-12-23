@@ -408,8 +408,7 @@ def _part_of(
             for s in state.seasons
             if s.number and (s.wanted or s.with_file or s.number in stopped)
         ]
-    # One whose number is in doubt is out and not here, and is counted apart.
-    out = sum(s.aired + s.held for s in asked)
+    out = sum(s.aired for s in asked)
     here = sum(
         s.aired - s.stopped - s.missing if s.wanted else min(s.with_file, s.aired) for s in asked
     )

@@ -11,7 +11,6 @@ from unittest.mock import MagicMock
 import pytest
 
 from mediaman.domain.engine import current
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library.scanner import deletions
 from mediaman.domain.library.scanner.deletions import DeletionExecutor, recover_stuck_deletions
 from mediaman.domain.library.scanner.engine import ScanEngine
@@ -30,6 +29,7 @@ from mediaman.web.repository.library_api import (
     finalise_delete_in_tx,
 )
 from tests.helpers.factories import insert_kept_show, insert_media_item, insert_scheduled_action
+from tests.helpers.fake_engine import FakeEngine
 from tests.helpers.plex_library import PlexLibrary
 
 _ADDED = datetime(2020, 1, 1, tzinfo=UTC)

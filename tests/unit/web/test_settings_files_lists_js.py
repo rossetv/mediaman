@@ -10,9 +10,9 @@ from pathlib import Path
 HARNESS = Path(__file__).parent / "js" / "settings_files_lists_harness.js"
 
 
-def _run(scenario: str):
+def _run(*scenario: str):
     result = subprocess.run(
-        ["node", str(HARNESS), scenario], capture_output=True, text=True, check=False, timeout=30
+        ["node", str(HARNESS), *scenario], capture_output=True, text=True, check=False, timeout=30
     )
     assert result.returncode == 0, result.stderr
     return json.loads(result.stdout)
@@ -20,37 +20,6 @@ def _run(scenario: str):
 
 def test_the_first_view_is_drawn_from_a_read_that_asks_nothing_of_a_person() -> None:
     assert _run("firstView") == {"groups": ["Libraries"], "nav": "How good, and where it goes"}
-
-
-def test_removing_a_folder_needs_the_password_first_and_undo_keeps_it() -> None:
-    got = _run("pathsRemove")
-    assert got["cancelled"] == {"rows": 1, "toasts": 0}
-    assert got["gone"] == {"rows": 0, "deletes": 0}
-    assert got["back"] == 1
-    assert got["asked"] == 2  # backed out, then given: the third removal asks no more
-    assert got["deletes"] == [["DELETE", "/api/engine/path-mappings/3", "keepalive"]]
-    assert got["mappings"] == 0
-
-
-def test_a_password_given_a_moment_ago_is_not_asked_for_again() -> None:
-    assert _run("pathsRemoveUnlocked") == {"asked": 0, "rows": 0}
-
-
-def test_a_password_the_server_no_longer_takes_is_asked_for_before_the_row_goes() -> None:
-    assert _run("pathsRemoveRefused") == {"asked": 2, "rows": 1, "toasts": 1}
-
-
-def test_a_folder_is_added_only_as_whole_paths_the_server_can_find() -> None:
-    got = _run("pathsAdd")
-    assert got["relative"]["posts"] == 0 and "slash" in got["relative"]["said"]
-    assert got["missing"]["rows"] == 0 and "can’t find that folder" in got["missing"]["said"]
-    assert got["found"] == {"said": "", "posts": 2, "rows": 1}
-    assert got["sent"] == {
-        "client_id": 1,
-        "remote_prefix": "/downloads/done",
-        "local_prefix": "/data/done",
-    }
-    assert got["left"] == ""
 
 
 def test_a_typed_folder_is_taken_only_once_the_server_finds_it() -> None:
@@ -74,14 +43,7 @@ def test_a_size_that_is_no_size_keeps_the_limit_there_was_and_says_so() -> None:
 
 
 def test_checking_again_says_when_a_folder_is_still_missing() -> None:
-    assert _run("checkAgain") == {
-        "folder": ["/media/films still can’t be found"],
-        "mapping": ["/data/done still can’t be found"],
-    }
-
-
-def test_with_no_download_client_there_is_a_way_to_add_one_and_no_form() -> None:
-    assert _run("pathsNoClient") == {"forms": 0, "to": "settings/downloading"}
+    assert _run("checkAgain") == ["/media/films still can’t be found"]
 
 
 def test_a_folder_that_takes_no_writing_or_is_away_is_said_in_the_list() -> None:
@@ -164,7 +126,7 @@ def test_a_saved_folder_that_takes_no_writing_is_confirmed_only_by_choosing_it_a
         "urls": ["/api/engine/roots/5/connected"],
         "errors": ["It can’t be written to."],
     }
-    assert got["shut"] == ["It still can’t be written to."]
+    assert got["shut"] == [["It still can’t be written to.", "Try again"]]
     assert got["sent"] == [{"plex_library_id": "1", "root_folder_id": 5}]
     assert got["told"] == ["mediaman uses /media/shut again."] and got["state"] == ""
 
@@ -176,5 +138,75 @@ def test_a_note_a_save_brings_comes_into_sight() -> None:
     assert got["inSight"] == ["stxf-note is-warn"]
 
 
-def test_a_folder_pair_saved_with_a_note_says_it_and_is_not_marked_as_found() -> None:
-    assert _run("pathsNote") == {"told": ["Not made."], "found": False}
+def test_finished_downloads_is_asked_about_only_while_the_folder_cannot_be_found() -> None:
+    assert _run("finishedRow") == {"fine": 0, "entry": 1, "unseen": 1, "other": 0}
+
+
+def test_the_one_field_replaces_a_saved_entry_that_points_nowhere() -> None:
+    got = _run("finishedMend")
+
+    assert got["label"] == "What mediaman calls /downloads/done" and got["filled"] == "/data/gone"
+    assert got["relative"]["posts"] == 0 and "slash" in got["relative"]["said"]
+    assert got["cancelled"] == {"said": 0, "shown": True}
+    entry = {"client_id": 1, "remote_prefix": "/downloads/done", "local_prefix": "/data/done"}
+    # Added first: the old one is gone only once the new one is in.
+    assert got["calls"] == [
+        ["POST", "/api/engine/path-mappings", entry],
+        ["DELETE", "/api/engine/path-mappings/3"],
+    ]
+    # What is still wrong is never said as good news.
+    assert (got["errors"], got["good"]) == (["Not made."], 0)
+
+
+def test_a_folder_nzbget_finishes_in_that_mediaman_cannot_see_is_asked_for() -> None:
+    assert _run("finishedUnseen") == {"fields": 1, "label": "What mediaman calls /nzb/done"}
+
+
+def test_a_saved_entry_is_still_read_and_nothing_asked_while_all_is_found() -> None:
+    got = _run("finishedSaved")
+
+    assert got["fields"] == 0
+    assert "/downloads/done" in got["words"] and "/data/done" in got["words"]
+
+
+def test_the_titles_with_their_own_quality_show_eight_and_all_on_asking() -> None:
+    got = _run("titleRows")
+
+    assert got["none"] == {"before": 0, "more": False, "after": 0, "choose": 1, "named": False}
+    assert got["many"] == {"before": 8, "more": True, "after": 10, "choose": 1, "named": False}
+
+
+def test_a_set_unknown_to_an_open_page_is_read_before_the_ladder_opens() -> None:
+    got = _run("newerSet", "told")
+    # Its own set has Dolby Vision off, the library's on.
+    assert (got["on"], got["unread"], got["unsaved"], got["sent"]) == ("false", False, False, 0)
+
+
+def test_a_set_that_stays_unknown_opens_no_ladder_and_stores_nothing() -> None:
+    got = _run("newerSet", "untold")
+    assert (got["ladder"], got["unread"], got["unsaved"], got["sent"]) == (0, True, False, 0)
+
+
+def test_a_title_goes_back_to_what_its_library_gets_and_undo_gives_it_its_own_again() -> None:
+    got = _run("titleTakenBack")
+
+    url = "/api/watch/manage/tmdb-movie-1/profile"
+    assert got["words"] == "Same as Films" and len(got["told"]) == 1
+    assert got["sent"] == [[url, {"profile_id": None}], [url, {"profile_id": 9}]]
+
+
+def test_the_missing_titles_are_counted_again_with_each_new_read() -> None:
+    assert _run("countedAgain") == [1, 2]
+
+
+def test_a_title_s_line_says_what_it_takes_that_its_library_does_not() -> None:
+    assert _run("ownLines") == ["“dubbed” allowed", "Dolby Vision off", "any size"]
+
+
+def test_a_saved_folder_that_is_not_there_is_said_to_be_missing() -> None:
+    (said,) = _run("savedGone")[-1:]
+    assert "can’t find /media/gone" in said and " here" not in said
+
+
+def test_the_ladder_of_a_title_picked_from_the_search_has_the_focus_on_its_heading() -> None:
+    assert _run("chosenHeading") == "Comet"

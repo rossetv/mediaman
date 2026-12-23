@@ -19,12 +19,12 @@ from mediaman.domain.auth.middleware import get_current_admin, get_current_user
 from mediaman.domain.auth.password_hash import create_user, set_user_email
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import TitleKey
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.platform.db import set_connection
 from mediaman.web.routes.recommended.api import (
     router as rec_router,
 )
 from tests.helpers.factories import insert_suggestion
+from tests.helpers.fake_engine import FakeEngine
 
 _SECRET = "a" * 64
 _FILM = 27205

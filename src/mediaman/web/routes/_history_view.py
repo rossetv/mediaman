@@ -457,6 +457,8 @@ def _media_summary(
         if reason.startswith("its disk limit"):
             return "Check its disk limit in Settings"
         return reason[:1].upper() + reason[1:]
+    if action == "plex_match_mended":
+        return _clean_text(detail)
     if space_impact:
         return space_impact
     if kept := _KEPT_RE.match(detail):

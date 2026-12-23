@@ -11,8 +11,8 @@ import pytest
 
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EngineError, EpisodeRef, QueueStatus, Release, TitleKey
-from mediaman.domain.engine.fake import FakeEngine
 from tests.helpers.factories import insert_download_notification, insert_settings
+from tests.helpers.fake_engine import FakeEngine
 
 
 @pytest.fixture

@@ -14,20 +14,17 @@ from mediaman.domain.engine.library import presence, store
 from mediaman.domain.engine.reasons import plain_reason
 
 _FOLDERS = {"movie": "films", "tv": "TV", "anime": "anime"}
+#: What is said of such a folder where a member may read it: no cause.
+TO_A_MEMBER = "An admin has to look at the library first."
 
 
 def words(asks: Asks) -> str:
-    """What an admin is told of a waiting folder."""
+    """What an admin is told of such a folder."""
     return f"mediaman can’t write to the {asks.folder} folder. Check its permissions."
 
 
-def viewer_words(folder: str) -> str:
-    """The same as whoever cannot mend it is told it."""
-    return f"mediaman can’t write to the {folder} folder. An admin has to look at it."
-
-
 def pages(conn: sqlite3.Connection) -> dict[str, Asks]:
-    """By path, each library folder that waits."""
+    """By path, each library folder that could not be written to when it was chosen."""
     waiting = set(presence.unmarked(conn))
     if not waiting:
         return {}
@@ -41,12 +38,13 @@ def pages(conn: sqlite3.Connection) -> dict[str, Asks]:
         first = min(users, key=lambda s: s["kind"] == "anime", default=None)
         page = f"settings/files/library-{first['plex_library_id']}" if first else "settings/files"
         folder = _FOLDERS[(first or root)["kind"]]
+        # downloads/say.js still reads `unwritable`, which is true of every one.
         found[root["path"]] = Asks(folder, page, unwritable=True)
     return found
 
 
 def titles(conn: sqlite3.Connection) -> dict[tuple[str, int], Asks]:
-    """The titles, as (``movie`` or ``tv``, id), whose library folder waits."""
+    """The titles, as (``movie`` or ``tv``, id), in one of those folders."""
     found = pages(conn)
     if not found:
         return {}

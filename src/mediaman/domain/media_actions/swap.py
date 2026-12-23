@@ -39,6 +39,7 @@ from mediaman.domain.engine.api import (
     ANOTHER_COPY,
     DELETED_BY_HAND,
     NO_ROOM_CAME,
+    NOT_FETCHED,
     STOPPED,
     UNWANTED,
     AlreadyImporting,
@@ -255,7 +256,9 @@ def state(swap: Swap) -> dict[str, object]:
     # One a person stopped, or that mediaman gave up on, is told as none under way: nothing
     # tries it again by itself, so a press is offered.
     over = swap.step == "not_in_arr"
-    gave_up = over and any(said in (swap.reason or "") for said in (_GAVE_UP, _NO_ROOM_CAME))
+    gave_up = over and any(
+        said in (swap.reason or "") for said in (_GAVE_UP, _NO_ROOM_CAME, _NOT_FETCHED)
+    )
     stopped = over and (swap.reason or "").startswith(_STOPPED)
     said: dict[str, object] = {
         "step": None if gave_up or stopped else swap.step,
@@ -834,12 +837,6 @@ def _wait_for_plex(conn: sqlite3.Connection, secret_key: str, swap: Swap, file: 
     )
 
 
-#: Told while the swaps and language copies kept from before the engine still name titles by
-#: Radarr's and Sonarr's ids: they are moved over at a start switched on.
-NOT_READY = (
-    "This isn’t ready yet: the download engine is still setting up. Nothing changed. Try again"
-    " later."
-)
 _NO_SEARCH = "mediaman couldn’t search for a copy just now."
 _DISK_AWAY = "The disk this title is on isn’t connected. Ask again once it’s back."
 _DISK_WAKING = "The disk this title is on isn’t answering yet. Try again in a minute."
@@ -855,6 +852,7 @@ _GAVE_UP = "mediaman got three copies it couldn’t use, so it stopped looking."
 _NO_ROOM_CAME = (
     "In a week there was no room for the copy that was found, so mediaman stopped waiting."
 )
+_NOT_FETCHED = "The copy that was found could not be fetched, so mediaman stopped waiting."
 _ENDS = (EventKind.IMPORTED, EventKind.FAILED, EventKind.CANCELLED)
 # A sample or an extra is named for its title and is no copy of it.
 _NOT_THE_TITLE = re.compile(
@@ -862,16 +860,6 @@ _NOT_THE_TITLE = re.compile(
     r"\.[^.]+$",
     re.IGNORECASE,
 )
-
-
-def engine_ready(conn: sqlite3.Connection) -> bool:
-    """Whether the rows kept from before the engine name titles by its ids. Until a start
-    switched on has moved them over they hold Radarr's and Sonarr's, which name other titles
-    to the engine."""
-    from mediaman.domain.engine.migrate.rekey import REKEYED_KEY
-
-    found = conn.execute("SELECT 1 FROM engine_meta WHERE key = ?", (REKEYED_KEY,)).fetchone()
-    return found is not None
 
 
 def not_tracked_reason(kind: Kind) -> str:
@@ -1117,14 +1105,14 @@ def _why_not_grabbed(exc: EngineError) -> str:
     """What a person is told of a grab that could not be made."""
     # Imported where used: with downloads off no engine code is loaded.
     from mediaman.domain.engine import news_server
-    from mediaman.domain.engine.grab.grabber import LibraryAsks, LibraryAway, LibraryWaking
+    from mediaman.domain.engine.grab.grabber import LibraryAway, LibraryShut, LibraryWaking
     from mediaman.domain.engine.library import asking
 
     if isinstance(exc, LibraryWaking):
         return _DISK_WAKING
-    if isinstance(exc, LibraryAsks):
+    if isinstance(exc, LibraryShut):
         # Kept with the swap, so whoever opens the title reads it.
-        return asking.viewer_words(exc.asks.folder)
+        return asking.TO_A_MEMBER
     if isinstance(exc, LibraryAway):
         return _DISK_AWAY
     if isinstance(exc, TooManyGone):
@@ -1226,6 +1214,8 @@ def _follow_engine(
                 )  # fmt: skip
             if end is not None and end.reason == NO_ROOM_CAME:
                 return _close_stopped(conn, swap, _NO_ROOM_CAME)
+            if end is not None and end.reason == NOT_FETCHED:
+                return _close_stopped(conn, swap, _NOT_FETCHED)
             if end is not None and end.kind is EventKind.FAILED and _out_of_tries(conn, swap):
                 _cancel_retry(conn, engine, swap, key, end)
                 return _give_up(conn, swap)
@@ -1341,8 +1331,7 @@ def run(conn: sqlite3.Connection, secret_key: str, rating_key: str, *, follow: b
 def _carry(conn: sqlite3.Connection, secret_key: str, rating_key: str, *, follow: bool) -> None:
     """Carry the title's swap on as far as it goes now: from a look again, or from where it is;
     and mark the title where its mark is pending. Not *follow*: it stops at its download. Left
-    as it is while downloads are off or the engine is starting, and while the rows kept from
-    before it are not yet moved over to its ids."""
+    as it is while downloads are off or the engine is starting."""
     swap = load(conn, rating_key)
     if swap is None:
         return
@@ -1352,8 +1341,6 @@ def _carry(conn: sqlite3.Connection, secret_key: str, rating_key: str, *, follow
     try:
         engine = current.engine()
     except EngineUnavailable:
-        return
-    if not engine_ready(conn):
         return
     if not over and _stop(conn, swap, partial(_cancel, conn, engine)) is not None:
         return
@@ -1450,20 +1437,6 @@ def _safety_folders(roots: list[str]) -> list[str]:
     return found
 
 
-def give_back_held(conn: sqlite3.Connection) -> list[tuple[str | None, str]]:
-    """For the re-key once no app will finish them: settle the link of each swap that holds one,
-    as ``_hand_back`` does. Returns the library section and folder of each file put back."""
-    back = []
-    for row in conn.execute(_SELECT + " WHERE s.safety_link IS NOT NULL").fetchall():
-        held = _from_row(row)
-        gone = not _there(held.old_path)
-        if changes := _hand_back(conn, held):
-            _save(conn, held, **changes)
-        if gone and held.old_path and _there(held.old_path):
-            back.append((held.section_id, os.path.dirname(held.old_path)))
-    return back
-
-
 def scan_folders(
     conn: sqlite3.Connection, secret_key: str, folders: Sequence[tuple[str | None, str]]
 ) -> None:
@@ -1472,20 +1445,19 @@ def scan_folders(
         _scan(conn, secret_key, section_id, folder)
 
 
-HeldWhy = Literal["newer", "waiting", "failed"]
+HeldWhy = Literal["newer", "failed"]
 
 
 def held_apart(conn: sqlite3.Connection) -> list[tuple[str, str, HeldWhy]]:
     """The name and safety link of each swap whose old file is only in the safety folder, its
-    library name empty, and why it is there: a newer copy took its place; no one has tried to
-    put it back, as its swap is unfinished; or putting it back failed."""
+    library name empty, and why it is there: a newer copy took its place, or putting it back
+    failed."""
     held = []
-    tried_all = engine_ready(conn)
     for row in conn.execute(_SELECT + " WHERE s.safety_link IS NOT NULL ORDER BY s.name"):
         swap = _from_row(row)
         if not swap.safety_link or not _there(swap.safety_link) or _there(swap.old_path):
             continue
-        why: HeldWhy = "failed" if tried_all or swap.step not in _NOT_OVER else "waiting"
+        why: HeldWhy = "failed"
         if swap.old_path and _newer_copy(swap.old_path, _kind(swap), swap.pressed_at):
             why = "newer"
         held.append((swap.name, swap.safety_link, why))
@@ -1614,13 +1586,10 @@ def look_again(conn: sqlite3.Connection, secret_key: str) -> None:
     coming is handed to a follower of its own, so that no download holds the look up. The
     safety links no swap holds are settled first, but for those of a swap that runs, which may
     be making one; none starts meanwhile. Nothing is done while downloads are off or the engine
-    is starting, nor while the rows kept from before it are not yet moved over to its ids."""
+    is starting."""
     try:
         current.engine()
     except EngineUnavailable:
-        return
-    if not engine_ready(conn):
-        logger.info("swap: the daily look waits until the swaps are moved over to the engine")
         return
     with _running_lock:
         back = _let_go_of_spare_links(conn, set(_running))

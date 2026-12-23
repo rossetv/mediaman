@@ -24,7 +24,6 @@ from mediaman.domain.engine.api import (
     Release,
     TitleKey,
 )
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.problems import Problem
 from mediaman.domain.eviction.disks import LibraryDisk
 from mediaman.domain.media_actions import jobs
@@ -34,6 +33,7 @@ from tests.helpers.factories import (
     insert_media_item,
     insert_settings,
 )
+from tests.helpers.fake_engine import FakeEngine
 
 NOW = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
 # Searched for long enough that Abandon is offered.
@@ -745,14 +745,14 @@ def test_on_a_folder_that_keeps_everything_from_arriving_is_told_as_an_outage(
     assert build_downloads_response(conn)["outage"] == (problem.text if out else "")
 
 
-def test_on_an_empty_folder_waiting_for_a_yes_is_named_apart_from_one_that_is_away(
+def test_on_a_folder_that_takes_no_writing_is_named_apart_from_one_that_is_away(
     conn, fake, monkeypatch
 ):
     page = "settings/files/library-7"
-    problem = Problem("library_away", "stop", "file", "folder", "Empty.", asks=Asks("films", page))
+    problem = Problem("library_away", "stop", "file", "folder", "Shut.", asks=Asks("films", page))
     monkeypatch.setattr(fake, "health", lambda: Health((problem.text,), (problem,)))
 
-    assert build_downloads_response(conn)["stops"] == ["library_empty"]
+    assert build_downloads_response(conn)["stops"] == ["library_unwritable"]
 
 
 def test_a_show_that_arrived_and_lacks_only_a_special_is_ready_not_partly(conn, fake, monkeypatch):

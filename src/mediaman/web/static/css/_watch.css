@@ -800,7 +800,7 @@ html:is(.has-space, .has-ttl) .watch-keep-menu {
 .watch-empty__text { color: var(--t2); text-wrap: balance; }
 .watch-empty .watch-actions { justify-content: center; margin-top: 10px; }
 /* The page was drawn with nothing in it; the row of what was asked for hears of an arrival after. */
-.watch-rows:has(.asked-row :is(.is-playable, [data-asked-state="new"], [data-asked-state="ready"])) > .watch-empty { display: none; }
+.watch-rows:has(.asked-row .is-playable) > .watch-empty { display: none; }
 
 /* Show and movie pages */
 /* A page shorter than the glow draws it to its own foot, where it has faded out, not cut off. */

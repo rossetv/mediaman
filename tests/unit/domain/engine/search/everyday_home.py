@@ -298,6 +298,29 @@ class Home:
             self.now += step
         return made
 
+    def arrive(self, most: int = 1) -> int:
+        """The oldest downloads under way, *most* at once, come and are filed, and then the
+        waiting searches run; how many came."""
+        grabs = self.conn.execute(
+            "SELECT id, release_title FROM engine_grabs"
+            " WHERE state IN ('sending', 'queued', 'downloading') ORDER BY id LIMIT ?",
+            (most,),
+        ).fetchall()
+        for grab in grabs:
+            self.now += timedelta(minutes=1)
+            now, name = self.now.isoformat(), grab["release_title"]
+            for step in ("downloading", "completed", "importing"):
+                state.set_grab_state(self.conn, grab["id"], step, now)
+            for (episode,) in self.conn.execute(
+                "SELECT episode_id FROM engine_grab_items WHERE grab_id = ?", (grab["id"],)
+            ).fetchall():
+                path = f"{name} {episode}.mkv"
+                store.add_episode_file(self.conn, episode, path, now, **_file(name))
+            state.set_grab_state(self.conn, grab["id"], "imported", now)
+        self.conn.commit()
+        self.run_waiting()
+        return len(grabs)
+
     def fail(self, reason: str = "the download failed") -> None:
         """The download sent last comes to nothing, as the watcher or the importer reports it."""
         grab = self.conn.execute(

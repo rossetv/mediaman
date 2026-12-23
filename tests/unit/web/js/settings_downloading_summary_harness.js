@@ -153,6 +153,27 @@ const scenarios = {
     return out;
   },
 
+  // A library that is away may show the disk under its empty mount point as full.
+  async awayOnAFullDisk() {
+    const libraries = [{ kind: 'movie', folder: '/media/films', state: 'folder_missing', full: true }];
+    const p = page(() => read('ready', [], { libraries }));
+    await p.open('settings');
+    return p.entry();
+  },
+
+  // Overview's line beside a full disk.
+  async fullDiskLine() {
+    const libraries = [{ kind: 'movie', folder: '/media/films', state: 'ok', full: true }];
+    const out = {};
+    for (const [name, data] of [['warned', read('care', [renames], { libraries })],
+      ['stopped', read('stop', [down], { libraries })]]) {
+      const p = page(() => data, 'ok');
+      await p.open('settings/overview');
+      out[name] = p.line()[1];
+    }
+    return out;
+  },
+
   // When it reads: as the list or Overview is shown, once from another section, never for
   // Downloading, which reads for itself.
   async reads() {

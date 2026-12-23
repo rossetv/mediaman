@@ -6,6 +6,7 @@ import contextlib
 import importlib
 import socket
 import sys
+import threading
 
 import pytest
 
@@ -31,6 +32,20 @@ def test_a_connection_out_is_refused_and_noted_even_when_swallowed(_no_network, 
         getattr(client, how)((host, 443))
     assert _no_network == [(host, 443)]
     _no_network.clear()
+
+
+def test_a_refused_connection_names_its_thread_and_the_test_that_started_it(_no_network):
+    def reach() -> None:
+        with socket.socket() as client, contextlib.suppress(OSError):
+            client.connect(("192.0.2.1", 443))
+
+    thread = threading.Thread(target=reach, name="left-over")
+    thread.start()
+    thread.join()
+
+    said = repr(_no_network)
+    _no_network.clear()
+    assert "'left-over' started at " in said and "test_a_refused_connection_names" in said
 
 
 @pytest.mark.parametrize(

@@ -31,7 +31,6 @@ from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide import planner, search_state, specs
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.failures import DELETED_BY_HAND, UNREAD_RUNTIME
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.grab.grabber import Grabber
 from mediaman.domain.engine.grab.nzb_fetch import HostPacer
@@ -62,6 +61,7 @@ from mediaman.platform.db import open_thread_connection
 from mediaman.platform.storage import disk_reads
 from mediaman.platform.storage.deletion import delete_tracked_files
 from tests.helpers.factories import insert_media_item, insert_settings
+from tests.helpers.fake_engine import FakeEngine
 from tests.helpers.mountinfo import container_mounts
 
 NOW = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)

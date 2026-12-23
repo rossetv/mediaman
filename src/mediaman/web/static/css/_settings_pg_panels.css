@@ -81,13 +81,21 @@
 /* Cleanup's strip: the same figures above the settings that govern them, drawn with the storage
    panel's bar and swatches (_watch_space.css) so the two read as one. */
 .setg-pg .set-now {
-  display: flex; flex-direction: column; gap: 9px; margin: 0 0 14px; padding: 13px 16px 12px;
+  position: relative; display: flex; flex-direction: column; gap: 9px; margin: 0 0 14px; padding: 13px 16px 12px;
   border-radius: var(--r-lg); background: var(--s2); font-size: calc(13rem / 17); line-height: 1.45; color: var(--t2);
 }
 .setg-pg .set-now p { margin: 0; text-wrap: pretty; }
 .setg-pg .set-now b { font-weight: 600; color: var(--t1); }
-.setg-pg .set-now :is(a, button) { color: var(--accent-text); white-space: nowrap; }
-.setg-pg .set-now button { background: none; border: 0; padding: 0; font: inherit; cursor: pointer; }
+.setg-pg .set-now button { background: none; border: 0; padding: 0; font: inherit; color: var(--accent-text); white-space: nowrap; cursor: pointer; }
+/* The line is the way into Storage, and its press covers the strip. */
+.setg-pg .set-now button.set-now__open { color: inherit; white-space: normal; text-align: left; }
+.setg-pg .set-now__open::before { content: ""; position: absolute; inset: 0; z-index: 1; border-radius: var(--r-lg); }
+.setg-pg .set-now__open::after { content: " ›"; color: var(--t3); }
+.setg-pg .set-now__open:focus-visible { outline: none; }
+.setg-pg .set-now__open:focus-visible::before { outline: 2px solid var(--g-focus); outline-offset: -2px; }
+@media (hover: hover) {
+  .setg-pg .set-now:has(.set-now__open:hover) { background: var(--s3); }
+}
 /* The panel's 22px parts drawn 14px tall: its parts size themselves from --k. */
 .setg-pg .set-now__bar { flex: none; height: 14px; border-radius: 7px; }
 .setg-pg .set-now__bar[hidden] { display: none; }
@@ -99,7 +107,14 @@
 .setg-pg .set-now__key[hidden] { display: none; }
 .setg-pg .set-now__key > span { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
 .setg-pg .set-now.is-loading { opacity: .6; }
-.setg-pg .set-now.is-loading :is(.set-now__key, .set-now__hold) { visibility: hidden; }
+.setg-pg :is(.ov-storage, .set-now).is-outdated { opacity: .5; }
+.setg-pg .set-now.is-loading .set-now__key { visibility: hidden; }
+/* A switch's two wordings hold one place, so its row is as tall in either position. */
+.setg-pg .set-words { display: grid; }
+.setg-pg .set-words > * { grid-area: 1 / 1; }
+.setg-pg .set-words > [data-away] { visibility: hidden; }
+/* Where the line can take two, it holds two, so the switch under it stays put. */
+@media (max-width: 559.98px) { .setg-pg #set-now-words { min-height: 2lh; } }
 /* Columns set by the card's width alone, so the figures arriving never re-wrap the legend. */
 .setg-pg .ov-storage .chips {
   display: grid; grid-template-columns: repeat(auto-fill, minmax(min(170px, 100%), 1fr)); gap: 8px 20px;
