@@ -1105,6 +1105,69 @@ def test_a_show_that_would_stay_followed_is_not_deleted_on_the_promise_that_it_e
         assert kept is not None and _third(world).wanted
 
 
+def _announced(world, tmdb: int = 11) -> int:
+    """A followed show with a third season that has not aired."""
+    show = world.show(tmdb, "Salt Road")
+    store.add_episode(world.conn, show, 3, 1, monitored=1, air_date_utc="2027-01-01T00:00:00Z")
+    return show
+
+
+def _elsewhere(world, name: str) -> str:
+    return world.write(world.tv / name / "Season 01" / "Salt Road S01E01.mkv", 100)
+
+
+def test_a_show_the_engine_holds_in_another_folder_is_followed_no_more_and_keeps_its_files(world):
+    show = _announced(world)
+    other = world.episode(show, 1, 1)
+    world.item("s1", [_elsewhere(world, "Elsewhere")], tmdb=11, season=1)
+
+    press(world.conn, "s1", whole_show=True, ends_following=True)
+
+    assert not _third(world).wanted
+    assert Path(other).exists()
+    assert [file.path for file in world.engine.files_of(SHOW)] == [other]
+
+
+def test_another_show_whose_folder_holds_the_files_stays_followed(world):
+    _announced(world, 22)
+    world.item("s1", [_elsewhere(world, "Salt Road")], tmdb=11, season=1)
+
+    press(world.conn, "s1", whole_show=True)
+
+    key = TitleKey("tv", 22)
+    assert [s.wanted for s in world.engine.states([key])[key].seasons] == [True]
+
+
+def test_a_season_the_library_cannot_number_does_not_hold_up_the_promise(world):
+    show = _announced(world)
+    world.item("s1", [world.episode(show, 1, 1)], tmdb=11, season=1)
+    insert_media_item(
+        world.conn, id="unnumbered", title="Salt Road", media_type="tv_season", season_number=None,
+        plex_rating_key="unnumbered", file_path=_elsewhere(world, "Elsewhere"),
+        show_rating_key="show", file_size_bytes=100,
+    )  # fmt: skip
+
+    said = press(world.conn, "s1", whole_show=True, ends_following=True)
+
+    assert not said.startswith("plan_changed"), said
+    assert not _third(world).wanted
+
+
+def test_a_promised_end_is_not_deleted_on_while_the_engine_cannot_say(world):
+    show = _announced(world)
+    path = world.episode(show, 1, 1)
+    world.item("s1", [path], tmdb=11, season=1)
+
+    with (
+        patch.object(world.engine, "states", side_effect=EngineError("not answering")),
+        pytest.raises(DeleteRefused) as refused,
+    ):
+        _confirm(world.conn, "s1", whole_show=True, ends_following=True)
+
+    assert (refused.value.status, refused.value.error) == (502, "upstream_check_failed")
+    assert Path(path).exists()
+
+
 def _admin(world, app_factory, authed_client):
     """An admin signed in where a title's page is read and deleted from."""
     routers = (library_api.router, title_admin.router)

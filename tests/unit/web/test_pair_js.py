@@ -129,7 +129,10 @@ def test_a_repeat_is_said_once_and_spaces_do_not_hide_it() -> None:
 
 def test_the_hint_keeps_two_lines_of_room_and_the_chosen_pill_shows_in_forced_colours() -> None:
     css = (HARNESS.parents[4] / "src/mediaman/web/static/css/_pair.css").read_text()
-    assert re.search(r"#pair-name-why \{ min-height: 36px; line-height: 18px;", css)
+    assert re.search(
+        r"#pair-name-why \{ min-height: (36px|calc\(36rem / 17\)); line-height: (18px|calc\(18rem / 17\));",
+        css,
+    )
     forced = css.split("@media (forced-colors: active)")[-1]
     assert "background: Highlight" in forced and "color: HighlightText" in forced
 

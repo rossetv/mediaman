@@ -5,6 +5,7 @@ import re
 
 import pytest
 
+from tests.unit.web._css import at_default
 from tests.unit.web.test_watch_css import SHEET, _of
 
 CSS = SHEET.parent
@@ -29,7 +30,7 @@ def _px(value: str, insets: dict[str, int], **vars_: float) -> float:
         lambda m: str(vars_.get(m[1].replace("-", "_"), m[2] or "")),
         value,
     )
-    value = value.replace("calc", "").replace("px", "")
+    value = at_default(value).replace("calc", "").replace("px", "")
     return float(eval(value, {"__builtins__": {}}, {"max": max, "min": min}))
 
 

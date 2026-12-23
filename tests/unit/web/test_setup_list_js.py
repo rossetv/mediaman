@@ -195,7 +195,8 @@ def test_the_setup_page_sizes_its_words_by_the_browsers_text_size():
         fixed = re.findall(r"(?<![-\w])(?:font(?:-size)?|line-height):[^;{}]*?\dpx", text)
         assert fixed == [], name
     # Without this the product's own 17px stands at the root, and every rem with it.
-    assert re.search(r"(?m)^html \{ font-size: [\d.]+%; \}", (css / "_setup_list.css").read_text())
+    roots = (css / "_setup_list.css").read_text() + (css / "_base.css").read_text()
+    assert re.search(r"(?m)^html \{ font-size: [\d.]+%; \}", roots)
 
 
 def test_a_reading_that_brought_in_nothing_is_not_ticked():

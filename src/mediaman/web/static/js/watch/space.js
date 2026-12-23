@@ -1120,7 +1120,7 @@
     var t = tabButton(tab);
     if (!t.offsetWidth) return;
     var was = getComputedStyle(ink).transform;
-    var to = 'translateX(' + t.offsetLeft + 'px) scaleX(' + t.offsetWidth / INK_W + ')';
+    var to = 'translate(' + t.offsetLeft + 'px, ' + (t.offsetTop || 0) + 'px) scaleX(' + t.offsetWidth / INK_W + ')';
     ink.style.transform = to;
     if (move) anim(ink, [{ transform: was }, { transform: to }], dur());
   }

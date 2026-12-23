@@ -1034,3 +1034,8 @@ html.has-ttl:not(.has-player, .has-tv-rem) .ui-toast--error:not(.is-leaving, :ha
   .ttl .watch-eprow:hover,
   .ttl .watch-eprow:hover .watch-ep__thumb > img { transform: none; }
 }
+
+/* Text that is big for the screen, as at a large text size on a phone. */
+@media (max-width: 19.9em) {
+  .ttl__season-line { flex-wrap: wrap; }
+}

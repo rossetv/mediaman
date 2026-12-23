@@ -332,8 +332,8 @@
   top: 4px;
   display: grid;
   place-items: center;
-  width: 16px;
-  height: 16px;
+  width: calc(16rem / 17);
+  height: calc(16rem / 17);
   border-radius: 50%;
   font-size: 11px;
   line-height: 1;

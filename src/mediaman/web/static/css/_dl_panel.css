@@ -14,7 +14,7 @@ html.has-you .dlp { z-index: calc(var(--z-modal) + 1); }
   right: var(--pad);
   display: flex;
   flex-direction: column;
-  width: 440px;
+  width: min(calc(440rem / 17), calc(100vw - var(--pad) - 12px));
   max-height: min(760px, calc(100dvh - var(--nav-h) - 20px));
   overflow: hidden;
   border: 1px solid var(--g-edge);

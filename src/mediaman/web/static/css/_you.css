@@ -1,9 +1,9 @@
 /* The pane over Watch that holds Profile, History and Settings (templates/_you.html, watch/you.js).
    A panel at the side from 700 px, a sheet pulled down by its handle or its bar below. */
 .you {
-  --you-narrow: 440px;
-  --you-wide: 880px;
-  --you-wider: 1100px;
+  --you-narrow: calc(440rem / 17);
+  --you-wide: calc(880rem / 17);
+  --you-wider: calc(1100rem / 17);
   /* Its right edge is the top bar's, so the pane stands under the profile button it opened from. */
   --you-room: calc(var(--pad) + 12px + env(safe-area-inset-left, 0px));
   /* The top is thicker, so the bar's lit button behind it does not show through as a smear. The
@@ -357,4 +357,11 @@ html.taste-moved #account-row-taste::after {
 html.taste-moved #account-row-taste .yo-row__chev { order: 1; }
 @media (forced-colors: active) {
   .profile-ava > .taste-dot, html.taste-moved #account-row-taste::after { background: Mark; forced-color-adjust: none; }
+}
+
+/* Text that is big for the screen, as at a large text size on a phone. */
+@media (max-width: 19.9em) {
+  .you__bar { grid-template-columns: minmax(44px, auto) minmax(0, 1fr) 44px; }
+  .you__back-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .you__title { white-space: normal; line-height: 1.2; text-wrap: balance; overflow-wrap: anywhere; }
 }

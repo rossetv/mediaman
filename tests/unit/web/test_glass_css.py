@@ -13,6 +13,7 @@ import pytest
 from tests.unit.web._css import (
     CSS_DIR,
     _top_level,
+    at_default,
     contrast,
     medias,
     px,
@@ -1036,6 +1037,7 @@ def _length(value: str, w: int, scope: dict[str, str]) -> float:
             lambda m: scope.get(m[1], m[2] or ""),
             value,
         )
+    value = at_default(value)
     value = value.replace("100vw", f"{w}px").replace("100%", f"{w}px").replace("calc", "")
     value = value.replace("px", "")
     # Numbers, signs, brackets and min/max alone are left by now: anything else is not a length.

@@ -27,9 +27,11 @@ def test_a_narrow_screen_slides_the_section_in_over_the_list() -> None:
 
 def test_a_wide_screen_keeps_the_list_beside_the_section_at_the_width_the_script_reads() -> None:
     wide = _block(WIDE)
-    assert re.search(r"\.stx__nav \{[^}]*width: 340px", wide)
+    # 340px at the default text size, and wider with the text as far as the panel has room.
+    nav = r"clamp\(340px, 36%, calc\(340rem / 17\)\)"
+    assert re.search(rf"\.stx__nav \{{[^}}]*width: {nav}", wide)
     assert re.search(
-        r"\.stx__body, \.stx\.is-in > \.stx__body \{[^}]*left: 340px[^}]*visibility: visible",
+        rf"\.stx__body, \.stx\.is-in > \.stx__body \{{[^}}]*left: {nav}[^}}]*visibility: visible",
         wide,
     )
     assert "'(min-width: 1000px)'" in (ROOT / "js/settings/sections.js").read_text()

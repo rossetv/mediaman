@@ -10,6 +10,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from tests.unit.web._css import SIZE_16
+
 CSS_DIR = Path(__file__).resolve().parents[3] / "src" / "mediaman" / "web" / "static" / "css"
 
 
@@ -30,7 +32,7 @@ def test_fields_are_16px_on_touch_screens_whatever_their_width() -> None:
         ("_password.css", ".pwd--auth .pwd-box > .inp"),
     ):
         touch = [b for head, b in _blocks(sheet) if "(pointer: coarse)" in head]
-        assert any(selector in b and "font-size: 16px" in b for b in touch), sheet
+        assert any(selector in b and re.search(f"font-size: {SIZE_16}", b) for b in touch), sheet
 
 
 def test_player_keeps_the_mute_on_touch_and_leaves_its_room_to_be_measured() -> None:

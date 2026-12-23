@@ -118,9 +118,26 @@ def token(name: str) -> str:
 
 
 def px(value: str) -> float:
-    found = re.fullmatch(r"(-?[\d.]+)px", value.strip())
+    """A length in px at the browser's default text size, where the root is 17px: from px, from
+    rem, from calc(13rem / 17), or a px floor under one of those, as max(16px, calc(16rem / 17))."""
+    floored = re.fullmatch(r"max\((-?[\d.]+px), (.+)\)", value.strip())
+    if floored:
+        return max(px(floored[1]), px(floored[2]))
+    found = re.fullmatch(r"calc\((-?[\d.]+)rem / 17\)", value.strip())
+    if found:
+        return float(found[1])
+    found = re.fullmatch(r"(-?[\d.]+)(px|rem)", value.strip())
     assert found, value
-    return float(found[1])
+    return float(found[1]) * (17 if found[2] == "rem" else 1)
+
+
+def at_default(value: str) -> str:
+    """*value* with each calc(13rem / 17) in it written as the 13px it is at the default text size."""
+    return re.sub(r"calc\((-?[\d.]+)rem / 17\)", r"\1px", value)
+
+
+# A declaration's 16px in a sheet's text: as itself, or as the floor under its rem.
+SIZE_16 = r"(?:16px|max\(16px, calc\(16rem / 17\)\))"
 
 
 def rgb(value: str) -> tuple[float, ...]:

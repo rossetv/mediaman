@@ -57,7 +57,7 @@
 }
 [aria-checked="true"] > .ai2-radio { background: var(--accent-cta); box-shadow: inset 0 0 0 1.5px var(--accent-cta); }
 [aria-checked="true"] > .ai2-radio svg { stroke-dashoffset: 0; }
-@container (max-width: 519.98px) {
+@container (max-width: 30.58rem) {
   .ai2-provs--2 .ai2-prov { grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto auto; row-gap: 2px; padding: 12px; }
   .ai2-provs--2 .ai2-prov-logo { grid-row: 1; grid-column: 1; margin-bottom: 8px; }
   .ai2-provs--2 .ai2-radio { grid-row: 1; grid-column: 2; align-self: start; }
@@ -113,7 +113,7 @@
 .ai2-row-m { grid-area: m; align-self: start; justify-self: end; font-size: 12px; color: var(--t3); font-variant-numeric: tabular-nums; }
 .ai2-row-c { grid-area: c; width: 16px; height: 16px; color: var(--t3); transition: transform var(--dur) var(--ease-out); }
 .ai2-row-v.is-new, .ai2-row-m.is-new { animation: ai2-fade-in var(--dur-slow) var(--ease-out) both; }
-@container (max-width: 519.98px) {
+@container (max-width: 30.58rem) {
   .ai2 .ai2-row { grid-template-columns: minmax(0, 1fr) 16px; grid-template-areas: "k c" "v c" "m c"; row-gap: 2px; padding-block: 12px; }
   .ai2-row-u { display: none; }
   .ai2-row-k { font-size: 13px; font-weight: 500; color: var(--t2); letter-spacing: 0; }
@@ -128,7 +128,7 @@
 .ai2-row--more .ai2-row-k { align-self: center; font-size: 14px; font-weight: 500; color: var(--t2); }
 .ai2-row--more .ai2-row-v { align-self: center; font-size: 12.5px; color: var(--t3); }
 .ai2-row--more[aria-expanded="true"] .ai2-row-c { transform: rotate(180deg); }
-@container (max-width: 519.98px) {
+@container (max-width: 30.58rem) {
   .ai2 .ai2-row--more { grid-template-areas: "k c" "v c"; }
   .ai2-row--more .ai2-row-v { font-size: 12.5px; }
 }
@@ -150,7 +150,7 @@
 .setg-pg .ai2-opt .setg-refused { grid-column: 1 / -1; grid-row: auto; }
 .setg-pg .ai2-opt .btn-test { position: relative; min-height: 36px; padding: 0 16px; font-size: 13px; border-color: transparent; background: var(--s4); }
 .setg-pg .ai2-opt .btn-test[aria-disabled="true"] { opacity: .45; cursor: default; }
-@container (max-width: 519.98px) {
+@container (max-width: 30.58rem) {
   .setg-pg .ai2-opt .btn-test, .setg-pg .ai2-opt .inp--num { min-height: 44px; }
 }
 .ai2-usage { margin: -8px 2px 0; font-size: 12px; color: var(--t3); font-variant-numeric: tabular-nums; }
@@ -261,4 +261,13 @@
 @media (forced-colors: active) {
   .ai2-provs .ai2-prov[aria-checked="true"], .ai2-dlg .ai2-model[aria-checked="true"] { outline: 2px solid Highlight; }
   .ai2-seg-thumb { background: Highlight; }
+}
+
+/* Text that is big for the screen, as at a large text size on a phone. */
+@media (max-width: 19.9em) {
+  .ai2-prov-name small { display: block; margin-left: 0; }
+  .ai2-prov-name, .setg-pg .ai-using { white-space: normal; }
+  .ai2-key-row { flex-wrap: wrap; }
+  .setg-pg .ai2-key-row .inp-wrap { flex-basis: 100%; }
+  .ai2-note a { overflow-wrap: anywhere; }
 }

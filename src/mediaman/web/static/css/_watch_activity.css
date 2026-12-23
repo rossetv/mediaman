@@ -200,3 +200,11 @@ a.act-row__in:focus-visible { outline-offset: -2px; border-radius: 14px; }
   .act-seg__thumb { display: none; }
   .act-seg button[aria-checked="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; }
 }
+
+/* Text that is big for the screen, as at a large text size on a phone. */
+@media (max-width: 19.9em) {
+  .act-row { flex-wrap: wrap; }
+  .act-row:has(> .act-row__b) > .act-row__in { flex-basis: 100%; }
+  .act-row__b { margin-left: auto; padding-bottom: 8px; }
+  .act-text > * { -webkit-line-clamp: 6; line-clamp: 6; }
+}
