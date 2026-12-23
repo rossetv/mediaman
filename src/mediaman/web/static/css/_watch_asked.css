@@ -4,98 +4,19 @@
 .asked-row .watch-row__scroll { padding-top: 20px; margin-top: -20px; }
 .asked-row .watch-row__arrow { margin-top: 14px; }
 
-/* When it can be watched, over the caption. Its letters shrink with a narrow card, so that
-   "Arrived 13 days ago" is whole beside its dot, in the widest of the system fonts too. */
-.watch-card--asked .watch-card__link { container-type: inline-size; }
-.asked-state {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  margin-bottom: -3px;
-  font-size: min(calc(13rem / 17), calc((100cqi - 18px) / 10));
-  font-weight: 600;
-  line-height: 1.3;
-  color: var(--t1);
-  font-variant-numeric: tabular-nums;
-}
-.asked-state__text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.asked-state__dot { flex: none; width: 6px; height: 6px; margin: 0 3px; border-radius: 50%; background: var(--success); box-shadow: var(--glow-success); }
-.watch-card--asked.is-soft .asked-state { font-weight: 500; color: var(--t2); }
-/* The card's buttons stay level with the caption, a line further down. */
-.watch-card--asked > .card-tools { margin-top: calc(150% + 20px); }
+/* The line under the poster says what the title's row in Downloads says. */
+.watch-card--asked .watch-card__sub { font-variant-numeric: tabular-nums; }
+.watch-card--asked[data-asked-state]:not([data-asked-state="ready"]) .watch-card__sub { color: var(--t1); }
 
-/* What the line under the poster already says. */
+/* What that line already says. */
 .watch-card--asked .watch-badge--state { display: none; }
 
-/* The poster is the progress: grey, its colour rising from the foot as the title arrives. */
-.asked-grey { filter: grayscale(.85) brightness(.5) contrast(.95); }
-.watch-card--asked .asked-colour { clip-path: inset(calc(100% - var(--fill, 100) * 1%) 0 0); transition: clip-path calc(var(--dur-slow) * 2.8) var(--ease-out), opacity var(--dur) var(--ease-out); }
-.watch-card--asked.is-filling .asked-colour { transition: clip-path calc(var(--dur-slow) * 2) var(--ease-out), opacity var(--dur) var(--ease-out); }
-.asked-edge { position: absolute; z-index: 1; inset: 0; opacity: 0; transform: translateY(calc(var(--fill, 100) * -1%)); transition: transform calc(var(--dur-slow) * 2) var(--ease-out), opacity var(--dur-slow) var(--ease-out); pointer-events: none; }
-.asked-edge::after { content: ""; position: absolute; right: 0; bottom: 0; left: 0; height: 2px; background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--t1) 85%, transparent) 18% 82%, transparent); }
-.watch-card--asked:not(.is-filling) .asked-edge { transition: transform calc(var(--dur-slow) * 2.8) var(--ease-out), opacity var(--dur-slow) var(--ease-out); }
-.watch-card--asked.is-going .asked-edge { opacity: 1; }
-/* No line over an empty card: it waits for the picture, or the stand-in for one. */
-.has-poster-fade .watch-card--asked .watch-card__poster:not([data-noart]) > .asked-colour:not(.is-loaded) ~ .asked-edge { opacity: 0; }
-/* With no picture it is the stand-in that fills: grey, under its own tint. */
-.watch-card--asked.is-filling .watch-card__poster[data-noart] { background: var(--glyph) 50% 30% / 38% auto no-repeat, linear-gradient(165deg, var(--s3), var(--s1) 75%); box-shadow: none; }
-.watch-card--asked.is-filling .watch-card__poster[data-noart]::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background:
-    var(--glyph) 50% 30% / 38% auto no-repeat,
-    radial-gradient(120% 70% at 20% 0%, color-mix(in srgb, var(--tint) 60%, transparent), transparent 70%),
-    linear-gradient(165deg, color-mix(in srgb, var(--tint) 82%, var(--s3)), color-mix(in srgb, var(--tint) 52%, var(--s1)) 75%);
-  clip-path: inset(calc(100% - var(--fill, 100) * 1%) 0 0);
-  transition: clip-path calc(var(--dur-slow) * 2) var(--ease-out);
-}
-
-/* Play, at the poster's foot: the card's width gives the poster's height at every size. */
-.asked-play {
-  position: absolute;
-  z-index: 3;
-  top: 0;
-  right: 8px;
-  display: grid;
-  place-items: center;
-  width: 34px;
-  height: 34px;
-  margin-top: calc(150% - 42px);
-  border-radius: 50%;
-  background: var(--t1);
-  color: var(--bg);
-  font-size: calc(13rem / 17);
-  box-shadow: var(--shadow-card);
-  transition: transform var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
-}
-.asked-play::after { content: ""; position: absolute; inset: -5px; }
-.asked-play:active { transform: scale(.94); }
-.asked-play:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
-@media (hover: hover) { .asked-play:hover { background: color-mix(in srgb, var(--t1) 84%, var(--bg)); transform: scale(1.06); } }
-.asked-play.is-new { animation: asked-play var(--dur-slow) var(--ease-out) backwards; }
-@keyframes asked-play { from { opacity: 0; transform: translateY(8px) scale(.6); } }
-.watch-card--asked.is-playable .watch-card__title { padding-right: 36px; }
-
-/* Just arrived: a lit edge round the poster, and the word. */
-.asked-new {
-  left: 8px;
-  font-weight: 700;
-  color: var(--scrim);
-  background: var(--success);
-}
-.watch-card--asked[data-asked-state="new"] .watch-card__poster::before {
-  content: "";
-  position: absolute;
-  z-index: 2;
-  inset: 0;
-  border: 2px solid color-mix(in srgb, var(--success) 70%, transparent);
-  border-radius: inherit;
-  --lit: color-mix(in srgb, var(--success) 14%, transparent), transparent 16px;
-  background: linear-gradient(var(--lit)), linear-gradient(0deg, var(--lit)), linear-gradient(90deg, var(--lit)), linear-gradient(270deg, var(--lit));
-  pointer-events: none;
-}
+/* The panel's bar, along the poster's foot. */
+.watch-card__poster > .asked-bar { border-radius: var(--r-pill); }
+.asked-bar::-webkit-progress-value { transition: width .5s linear; }
+.asked-bar.is-still::-webkit-progress-value { background: var(--t3); }
+.asked-bar.is-still::-moz-progress-bar { background: var(--t3); }
+.asked-bar.is-placing { animation: loading-pulse 1.6s ease-in-out infinite; }
 
 /* A title that comes while the page is open: light goes once over its poster. */
 .asked-arriving .watch-card__poster { animation: asked-arrive 1000ms var(--ease-out); }
@@ -107,7 +28,7 @@
   animation: asked-sweep 1000ms var(--ease-out) both;
   pointer-events: none;
 }
-.asked-arriving .asked-state { animation: asked-rise 400ms var(--ease-out) 250ms both; }
+.asked-arriving .watch-card__sub { animation: asked-rise 400ms var(--ease-out) 250ms both; }
 @keyframes asked-arrive {
   0% { transform: scale(.94); outline: 3px solid transparent; outline-offset: -1px; }
   45% { transform: scale(1.04); outline: 3px solid color-mix(in srgb, var(--success) 60%, transparent); outline-offset: -1px; box-shadow: 0 0 18px color-mix(in srgb, var(--success) 45%, transparent); }
@@ -126,34 +47,15 @@
 .asked-skel .watch-card--skel .skel--line { font-size: calc(12rem / 17); margin-block: calc((1lh - 10px) / 2); }
 .asked-skel .watch-card--skel::after { content: ""; width: 78%; height: 10px; margin-block: 0 3px; border-radius: var(--r-xxs); background: var(--s2); }
 
-@media (max-width: 1279.98px) {
-  .asked-state { gap: 4px; font-size: min(calc(12rem / 17), calc((100cqi - 10px) / 10)); letter-spacing: -.02em; }
-  .asked-state__dot { margin: 0; }
-}
 @media (max-width: 599.98px) {
-  .asked-new { left: 6px; }
-  .asked-play { right: 6px; width: 30px; height: 30px; margin-top: calc(150% - 36px); font-size: calc(11rem / 17); }
-  .asked-play::after { inset: -7px; }
-  .watch-card--asked.is-playable .watch-card__title { padding-right: 30px; }
   .asked-skel .watch-row__title-skel { font-size: 1rem; }
   .asked-skel .watch-card--skel::after { margin-bottom: 1px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .asked-arriving .watch-card__poster,
-  .asked-arriving .asked-state,
-  .asked-play.is-new,
+  .asked-arriving .watch-card__sub,
+  .asked-bar.is-placing,
   .asked-sweep { animation: none; }
-  .watch-card--asked .asked-colour,
-  .watch-card--asked .watch-card__poster::before,
-  .asked-edge { transition: none !important; }
-  .asked-play:active { transform: none; }
-}
-@media (prefers-reduced-motion: reduce) and (hover: hover) { .asked-play:hover { transform: none; } }
-@media (forced-colors: active) {
-  .asked-new { color: CanvasText; background: Canvas; outline: 1px solid CanvasText; outline-offset: -1px; }
-  .watch-card--asked[data-asked-state="new"] .watch-card__poster::before { outline: 2px solid Highlight; outline-offset: -2px; }
-  .asked-play { border: 1px solid ButtonText; }
-  .asked-edge::after { background: Highlight; }
-  .asked-state__dot { background: CanvasText; }
+  .asked-bar::-webkit-progress-value { transition: none; }
 }

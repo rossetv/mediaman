@@ -24,118 +24,72 @@ def _run(scenario: str) -> dict:
     return json.loads(result.stdout)
 
 
-def test_each_title_asked_for_has_a_card_saying_when_it_can_be_watched() -> None:
+def test_each_card_says_what_the_panel_says_of_the_title_and_shows_its_bar() -> None:
     out = _run("drawn")
-    ready = [
-        "Arrived today",
-        "Arrived yesterday",
-        "Arrived 3 days ago",
-        "Ready to watch",
-        "Arrived 2 days ago",
-        "Started",
-    ]
+    ready = ["Ready"] * 6
     # Before the strip has answered, nothing is claimed that the row's own answer cannot tell.
-    assert out["before"] == [
-        "Nearly there",
-        "Downloading",
-        "Looking",
-        "Out 14\xa0Dec",
-        "Out 1\xa0Mar 2027",
-        "Coming",
-        "Getting it",
-    ]
+    assert out["before"] == ready + [""] * 7
     assert out["lines"] == [
         *ready,
-        "Nearly there",
-        "9 min left",
-        "Looking",
-        "Out 14\xa0Dec",
-        "Out 1\xa0Mar 2027",
-        "Coming",
+        "Almost ready",
+        "9 min",
+        "Still looking",
+        "Out 14 December",
+        "Finding…",
+        "",
         "Getting it",
     ]
-    assert out["news"] == [True, True, True, False, True] + [False] * 8
-    assert (out["skeleton"], out["after"]) == (False, "next")
-    assert (out["title"], out["above"]) == ("You asked for", 0)
+    assert out["bars"] == [None] * 6 + [100, 38, None, None, None, None, 12]
+    assert out["read"] == ["9 minutes"]
+    assert (out["skeleton"], out["after"], out["title"]) == (False, "next", "You asked for")
 
 
-def test_a_poster_has_a_second_picture_only_while_something_is_to_come() -> None:
-    out = _run("drawn")
-    assert out["fills"] == ["100"] * 7 + ["38", "0", "0", "0", "0", "12"]
-    assert out["greys"] == [False] * 7 + [True] * 6
+def test_what_was_just_asked_for_stands_first_at_once() -> None:
+    # Not after the pause between two askings that anything else waits for.
+    assert _run("asked_now") == {"keys": ["movie-2", "movie-1"], "gets": 2}
 
 
-def test_a_film_that_is_there_is_played_from_its_poster() -> None:
-    out = _run("drawn")
-    assert out["plays"][:6] == [f"/watch/play/{n}?resume=1" for n in (1, 2, 3, 4, 5, 12)]
-    assert out["plays"][6:] == [None] * 7
-    assert out["playName"] == "Play Film 1"
-
-
-def test_a_show_there_plays_from_its_poster_whether_or_not_the_strip_offers_it() -> None:
-    assert _run("ready_show") == {"unheard": ["/watch/play/21"], "heard": ["/watch/play/21"]}
-
-
-def test_a_poster_fills_as_the_strip_says_and_the_card_keeps_its_place_and_focus() -> None:
+def test_a_card_follows_the_strip_and_keeps_its_place_and_focus() -> None:
     out = _run("filling")
     assert (out["same"], out["focused"]) == (True, True)
-    assert (out["lines"], out["fills"], out["greys"]) == (["3 min left"], ["80"], [True])
+    assert (out["lines"], out["bars"]) == (["3 min"], [80])
     # Asked once for the change, and on no timer of its own.
     assert (out["gets"], out["polls"]) == (2, 0)
 
 
-def test_what_is_not_searched_yet_says_it_is_being_looked_for_as_the_list_does() -> None:
-    assert _run("just_asked") == {"lines": ["Looking", "Not available yet", "On hold"]}
+def test_a_card_of_something_ready_plays_and_one_still_to_come_opens_downloads_at_it() -> None:
+    out = _run("press")
+    # One with nothing to play, and a press for a new tab, go where the link leads.
+    assert out["taken"] == [True, True, False, False]
+    assert out["went"] == [
+        "/watch/play/1?resume=1",
+        {"admin": True, "key": "movie-2", "from": "watch-card__link"},
+    ]
+    assert out["hrefs"][0] == "/watch/play/1?resume=1"
+
+
+def test_a_season_says_how_many_play_and_is_ready_with_what_is_there_once_stopped() -> None:
+    out = _run("partly")
+    assert out["some"]["lines"] == ["3 ready · 25 min"]
+    assert out["some"]["went"][0]["key"] == "movie-2"
+    assert out["stopped"] == {"lines": ["Ready"], "bars": [None], "hrefs": ["/watch/play/21"]}
 
 
 def test_a_title_the_strip_does_not_list_is_never_guessed_to_be_on_its_way() -> None:
-    assert _run("unlisted") == ["Looking", "Not available yet", "On hold", "Looking"]
-
-
-def test_a_show_partly_there_shows_its_count_and_reads_out_the_whole_sentence() -> None:
-    out = _run("part_there")
-    assert out["lines"] == ["3 of 10 ready", "1 of 3 ready", "1 still missing"]
-    assert out["shown"] == ["true", "true", "true"]
-    assert out["read"] == [
-        "3 of 10 episodes are ready; 2 episodes are still missing",
-        "1 of 3 episodes is ready",
-        "1 episode is still missing",
-    ]
-
-
-def test_a_show_with_several_seasons_coming_counts_no_one_of_them_as_the_whole() -> None:
-    assert _run("several_seasons") == {"words": ["Some ready", "Some ready"]}
-
-
-def test_a_show_with_episodes_there_says_how_many_and_plays_while_the_rest_come() -> None:
-    out = _run("partly")
-    assert out == {
-        "lines": ["3 of 8 ready"],
-        "fills": ["44"],
-        "greys": [True],
-        "plays": ["/watch/play/5511?resume=1"],
-    }
+    assert _run("unlisted") == ["Looking for a copy", "Not available yet", ""]
 
 
 def test_what_cannot_move_says_it_is_on_hold_and_a_lost_strip_changes_nothing() -> None:
     out = _run("outage")
-    assert out["held"] == ["On hold"] and out["lost"] == out["unfiled"]
+    assert out["held"] == {"lines": ["On hold"], "bars": [38], "still": True}
     # Still fetched where it is only the filing that stopped.
-    assert "On hold" not in out["unfiled"][0]
+    assert out["unfiled"] == out["lost"] == ["9 min"]
 
 
-def test_while_setup_is_not_done_nothing_is_said_to_be_looked_for() -> None:
-    assert _run("setup")["lines"] == ["Not looking yet"]
-
-
-def test_a_day_is_a_day_of_the_persons_own_calendar() -> None:
-    assert _run("late_evening")["lines"] == ["Arrived yesterday"]
-
-
-def test_a_title_and_a_date_are_never_markup() -> None:
+def test_a_title_and_what_the_server_says_are_never_markup() -> None:
     out = _run("text")
     assert (out["tags"], out["title"]) == (0, "<img src=x onerror=alert(1)>")
-    assert out["lines"] == ["Arrived today", "Coming"]
+    assert out["lines"] == ["Ready", "<b>x</b>"]
 
 
 def test_with_nothing_to_show_there_is_no_row_and_no_hole() -> None:
@@ -175,26 +129,16 @@ def test_an_answer_from_before_an_undo_does_not_take_the_card_away() -> None:
     assert _run("undone_in_flight") == {"early": stays, "late": stays, "shown": stays}
 
 
-def test_a_title_that_arrives_shows_at_once_lit_said_and_playable_where_it_stands() -> None:
+def test_a_title_that_arrives_is_lit_said_and_playable() -> None:
     out = _run("arrives")
-    assert out["keys"] == ["movie-1", "movie-2"]
-    assert (out["lines"][1], out["fills"][1]) == ("Ready to watch", "100")
-    assert (out["plays"][1], out["lit"]) == ("/watch/play/2?resume=1", ["movie-2"])
-    assert out["said"] == "Film 2 is ready to watch."
-    # The grey picture stays while the colour runs up over it, and goes then.
-    assert (out["greys"], out["filled"]) == ([False, True], [False, False])
-    assert out["asked"] == 1
-    assert out["then"] == {
-        "keys": ["movie-2", "movie-1"],
-        "greys": [False, False],
-        "lines": ["Arrived today", "Arrived 3 days ago"],
-        "focused": True,
-    }
-    assert out["after"] == [1, 0, 0]
+    assert (out["asked"], out["keys"], out["focused"]) == (1, ["movie-2", "movie-1"], True)
+    assert (out["lines"], out["bars"]) == (["Ready", "Ready"], [None, None])
+    assert (out["hrefs"][0], out["lit"]) == ("/watch/play/2?resume=1", ["movie-2"])
+    assert (out["said"], out["after"]) == ("Film 2 is ready to watch.", [0, 0])
 
 
 def test_under_reduced_motion_it_comes_without_the_light() -> None:
-    assert _run("calm") == {"lines": ["Ready to watch"], "greys": [False], "lit": 0}
+    assert _run("calm") == {"lines": ["Ready"], "lit": 0}
 
 
 def test_the_row_asks_on_no_timer_of_its_own() -> None:
@@ -229,7 +173,7 @@ def test_a_title_in_continue_watching_is_not_repeated_and_not_counted() -> None:
     out = _run("continued")
     assert (out["keys"], out["total"], out["grid"]) == (["movie-1"], "1", 1)
     # Dismissed there, it comes here; with its Undo it goes again at once.
-    assert out["dismissed"] == [["movie-1", "movie-2"], ["Arrived today", "Started"]]
+    assert out["dismissed"] == [["movie-1", "movie-2"], ["Ready", "Ready"]]
     assert out["undone"] == [["movie-1"], "1", 2]
 
 
