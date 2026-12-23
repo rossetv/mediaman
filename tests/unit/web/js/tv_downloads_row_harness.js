@@ -31,6 +31,13 @@ const SCENARIOS = {
     await t.step(50);
     return { said: said(t.appDoc.querySelectorAll('.tvr-trk')[0].children, '.tvc-st'), errors: t.errors };
   },
+  // Which words stand with downloads off.
+  async dates() {
+    const t = opened();
+    await t.step(50);
+    const words = ['Home 14\u00a0Dec', 'Cinema 14\u00a0Dec', 'Home 14\u00a0Dec 2028', 'Home videos'];
+    return words.map((w) => t.win.TV.rows.told(w, 'off'));
+  },
   async home() {
     const t = opened();
     await t.step(50);

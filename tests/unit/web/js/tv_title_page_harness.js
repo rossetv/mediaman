@@ -172,6 +172,13 @@ const SCENARIOS = {
     return out;
   },
 
+  // A film here whose other copy is all downloaded.
+  async copyNearly() {
+    const f = fixture('ttl_here');
+    f.now.copy = { ...fixture('ttl_coming').now.item, copy: 'another', state: 'almost_ready' };
+    const t = await titled(f);
+    return { line: t.line(), errors: t.errors };
+  },
   async words(name, who, outage) {
     const f = fixture(name);
     if (outage) f.now.outage = outage;
@@ -215,6 +222,9 @@ const SCENARIOS = {
     const f = fixture('ttl_none');
     f.d.cast = FACES;
     const t = await titled(f);
+    // What Home is told of each press that went through.
+    const due = [];
+    t.win.TV.homeDue = (refs, got) => due.push([refs.indexOf(t.ref) >= 0, got]);
     t.answers['app/request'] = () => {
       f.now = { ...fixture('ttl_coming').now, library_ref: null, stop: 'movie-501' };
       return [200, { ok: true, outcome: 'queued' }];
@@ -243,8 +253,41 @@ const SCENARIOS = {
     await t.step(600);
     await t.press(OK, 40);
     out.later = t.sentTo('app/request').length;
+    out.due = due;
     out.errors = t.errors;
     return out;
+  },
+  // Stop on a show partly here, its season's episodes shown: they are read again.
+  async stopEpisodes() {
+    const f = fixture('ttl_mixed');
+    f.now.stop = 'show-501';
+    const looked = copy(FIXTURES.season.missing[0]);
+    f.missing = [looked];
+    const t = await titled(f);
+    await t.press(DOWN, 400);
+    t.win.TV.focus.to(t.all('.tvt-tile')[2]);
+    await t.step(400);
+    await t.press(UP, 400);
+    await t.press(RIGHT, 400);
+    const said = () => t.all('.is-eps .tvt-miss').map((n) => n.textContent);
+    const card = () => t.all('.is-eps .tvt-card')[0];
+    const row = () => t.screen().querySelector('.is-eps .tvt-track').parentNode.style.transform;
+    const read = () => t.paths(t.path + '/season/3').length;
+    const was = { said: said(), read: read(), card: card(), row: row() };
+    t.answers['app/stop'] = () => {
+      f.now = copy(f.now);
+      f.now.stop = null;
+      Object.assign(f.now.seasons.find((n) => n.number === 3), { asked: false, part: null, coming: [] });
+      f.missing = [{ ...looked, state: 'stopped', wanted: false }];
+      return [200, { ok: true, outcome: 'stopped' }];
+    };
+    const at = t.at();
+    await t.press(OK, 1000);
+    await t.step(60000);
+    return {
+      at, after: t.at(), said: [was.said, said()], reads: read() - was.read,
+      same: card() === was.card, row: [was.row, row()], errors: t.errors,
+    };
   },
   // Only the season that is not out yet has been asked for.
   async askedNotOut() {
@@ -337,6 +380,15 @@ const SCENARIOS = {
     }
     out.errors = t.errors;
     return out;
+  },
+  // A season evicted on a day written out: its tile, and the line under it with the focus there.
+  async evictedOn(said) {
+    const f = fixture('ttl_mixed');
+    f.now.seasons.find((s) => s.number === 1).evicted.said = said;
+    const t = await titled(f);
+    await t.press(DOWN, 400);
+    for (let i = 0; i < 4; i += 1) await t.press(LEFT, 500);
+    return { tile: new Map(t.tiles()).get('Season 1'), at: t.at(), line: t.all('.tvt-none').filter((n) => !n.hasAttribute('hidden')).map((n) => n.textContent)[0] || '', errors: t.errors };
   },
   // A season an admin deleted, as an admin sees it with the focus on its tile.
   async removed() {

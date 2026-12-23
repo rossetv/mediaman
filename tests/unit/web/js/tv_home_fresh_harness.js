@@ -143,6 +143,30 @@ const SCENARIOS = {
       films: t.find('.tvr-trk')[2].children.length, errors: t.errors,
     };
   },
+  // Back on Home after a Get (`how`: 'listed' at once, 'late' only a moment later, 'never', 'first'
+  // for the first download there is) or with nothing asked ('none'): the Downloads row's reads.
+  async due(how) {
+    const home = HOME();
+    if (how === 'first') home.rows.splice(1, 1);
+    const t = await opened({ answer: home });
+    const row = 'app/row/downloads';
+    const downloads = (got) => ({ items: (how === 'first' ? [] : HOME().rows[1].items).concat(got ? [card('tmdb-movie-9', { state: 'queued' })] : []), after: null });
+    await t.go(...(how === 'first' ? [DOWN, RIGHT] : [RIGHT]));
+    t.answers[row] = downloads(how === 'listed' || how === 'first');
+    t.win.TV.screen.push('title', { ref: 'c2' });
+    await t.step(100);
+    if (how !== 'none') t.win.TV.homeDue(['tmdb-movie-9'], true);
+    const under = t.paths(row).length;
+    t.win.TV.screen.pop();
+    await t.step(100);
+    const atOnce = t.paths(row).length;
+    if (how === 'late') t.answers[row] = downloads(true);
+    await t.step(60 * 1000);
+    return {
+      under, atOnce, later: t.paths(row).length, homes: t.homes(), heads: t.heads(), focused: t.focused(),
+      downloads: t.find('.tvr-trk')[1].children.map((c) => c.mmCard.ref), errors: t.errors,
+    };
+  },
   // Home read again while mediaman cannot say all that is ready: the tab keeps its count.
   async countKept() {
     const t = await opened({ answer: { ...HOME(), ready: 2, ready_complete: true } });
