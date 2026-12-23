@@ -225,6 +225,7 @@ def test_an_unlisted_episode_nobody_has_or_wants_holds_no_season_pack_back(conn)
 
 def test_an_unlisted_episode_with_no_air_date_does_not_count_a_season_as_unaired(conn):
     sid, ep = _show(conn, profile_id=_profile(conn))
+    conn.execute("UPDATE engine_series SET numbering_source = 'frozen'")
     conn.execute(
         "UPDATE engine_episodes SET air_date_utc = NULL, gone_from_source_at = ? WHERE id = ?",
         (ISO, ep[1, 3]),

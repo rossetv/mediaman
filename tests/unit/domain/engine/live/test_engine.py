@@ -751,6 +751,8 @@ def test_the_queue_tells_no_search_for_what_the_source_lists_no_longer(conn):
         "UPDATE engine_episodes SET gone_from_source_at = ? WHERE id != ?", (_at(5), there)
     )
     conn.commit()
+    conn.execute("UPDATE engine_series SET numbering_source = 'frozen'")
+    conn.commit()
     engine = _on_engine(conn)
 
     [item] = engine.queue()
