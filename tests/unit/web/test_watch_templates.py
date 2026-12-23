@@ -1185,13 +1185,20 @@ def test_an_evicted_card_writes_no_style_the_page_s_policy_would_refuse() -> Non
 @pytest.mark.parametrize(
     ("state", "pct", "said"),
     [
-        ("waiting_for_space", None, "Waiting for space"),
+        ("waiting_for_space", None, "Making room"),
         ("needs_attention", None, "Needs attention"),
         ("searching", None, "Looking for a copy"),
-        ("downloading", 100, "Importing"),
+        ("downloading", 100, "Nearly there"),
     ],
 )
 def test_a_card_the_server_draws_words_a_download_as_the_script_s_does(state, pct, said) -> None:
     badge = _grid(_evicted(state, pct)).split("watch-badge--state", 1)[1].split("</span>", 1)[0]
 
     assert badge.endswith(f"</svg>{said}")
+
+
+def test_a_card_the_server_draws_says_that_a_download_stands_still() -> None:
+    held = {**_evicted("downloading", 34), "download_says": {"text": "On hold", "icon": "i-clock"}}
+    badge = _grid(held).split("watch-badge--state", 1)[1].split("</span>", 1)[0]
+
+    assert badge.endswith("</svg>34% · On hold")

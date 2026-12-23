@@ -48,7 +48,7 @@ def test_a_card_pointed_at_grows_into_its_preview_after_a_breath_and_closes_when
     out = _run("hover")
     assert (out["before"], out["open"], out["left"]) == (False, True, False)
     assert (out["title"], out["why"], out["rank"]) == ("Pick 2", "Because 2", "Number 2")
-    assert out["buttons"] == ["Download", "More info about Pick 2", "Mark as watched"]
+    assert out["buttons"] == ["Get", "More info about Pick 2", "Mark as watched"]
     # The preview's picture is the backdrop at the smaller size, not the full one.
     assert out["art"] == "/api/watch/img/tmdb/w780/w2.jpg"
 
@@ -57,9 +57,9 @@ def test_the_keyboard_opens_a_preview_and_moves_down_into_its_buttons_and_back()
     out = _run("keys")
     assert out == {
         "open": True,
-        "down": "Download",
+        "down": "Get",
         "right": "More info about Pick 1",
-        "left": "Download",
+        "left": "Get",
         "up": True,
         "stillOpen": True,
         "escaped": False,

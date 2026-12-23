@@ -1,31 +1,37 @@
-"""What each page says of one title as it goes through its states: its card, its title page, the
-asked row, Downloads, the header's chip, the TV and the emailed link's status never tell two
-different things."""
+"""What each page says of one title as it goes through its states: its card, its title page and
+the `now` that page reads again, the asked row, Downloads, the header's chip, the TV and the
+emailed link's status never tell two different things."""
 
 # ruff: noqa: F811 - the fixtures shared from the TV's and Watch's tests are taken as arguments
 
 from __future__ import annotations
 
+import json
+import re
 from collections.abc import Callable
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
 from mediaman.domain.auth.session_store import create_session
-from mediaman.domain.downloads import strip
+from mediaman.domain.downloads import card_words, strip, titles
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import NO_ROOM, EpisodeRef, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
+from mediaman.domain.engine.importing.run import DISK_AWAY
 from mediaman.domain.library import catalog
 from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
+from mediaman.web.routes import downloads_act, tv_app
 from mediaman.web.routes.download.status._engine import engine_status
 from mediaman.web.routes.downloads import router as downloads_router
-from mediaman.web.routes.watch import asked_api, catalog_api
+from mediaman.web.routes.watch import asked_api, catalog_api, manage_api, title_now
 from tests.helpers.factories import insert_admin_user, insert_download_notification
+from tests.helpers.node_batch import run_node
 from tests.unit.web.test_tv_app_routes import (  # noqa: F401 - fixtures
     amy,
     app,
@@ -108,6 +114,10 @@ def _held(w: World) -> None:
     w.fake.hold(w.grab(), "NZBGet did not unpack this download")
 
 
+def _disk_away(w: World) -> None:
+    w.fake.hold(w.grab(), DISK_AWAY)
+
+
 def _paused(w: World) -> None:
     w.fake.pause(w.grab())
 
@@ -187,6 +197,7 @@ STATES = {
     "waiting-for-room": (_no_room, "no room"),
     "held": (_held, "stuck"),
     "paused": (_paused, "waits"),
+    "disk-away": (_disk_away, "stuck"),
     "failed": (_failed, "waits"),
     "given-up": (_given_up, "off"),
     "in-library": (_in_library, "here"),
@@ -236,7 +247,8 @@ def pages(app_factory, conn, home, amy):
     """A client of the web's pages as the admin, and as amy, whose request it is."""
     insert_admin_user(conn, username="alex", role="admin")
     web = app_factory(
-        catalog_api.router, asked_api.router, downloads_router, conn=conn
+        catalog_api.router, title_now.router, asked_api.router, downloads_router,
+        downloads_act.router, manage_api.router, conn=conn,
     )  # fmt: skip
 
     def client(name: str) -> TestClient:
@@ -247,14 +259,18 @@ def pages(app_factory, conn, home, amy):
     return client
 
 
-def _of_title(body: dict, kind: str) -> str | None:
-    """What a title page's data says of the film, or of the show's one season."""
+def _of_now(now: dict, kind: str) -> str | None:
+    """What `now` says of the film, or of the show's one season."""
     if kind == "movie":
-        evicted = body.get("evicted")
-        return evicted["step"] if evicted else (body.get("download") or {}).get("state")
-    for gone in body.get("evicted_seasons") or []:
-        return gone["step"]
-    (season,) = [s for s in [*body["seasons"], *body["more_seasons"]] if s["number"] == 1]
+        item = now["item"]
+        if item:
+            return "arriving" if item.get("arriving") else item["state"]
+        return "evicted" if now["evicted"] else None
+    (season,) = [s for s in now["seasons"] if s["number"] == 1]
+    if season["evicted"]:
+        return "evicted"
+    if season["part"]:
+        return season["part"]["state"]
     if season["status"] == "partly_held":
         return "asked" if season["asked"] else "held"
     return season["status"]
@@ -266,23 +282,34 @@ def _said(conn, fake, pages, tv, key: TitleKey, season: int | None) -> dict[str,
     ref = f"tmdb-{key.kind}-{key.tmdb_id}"
     page = pages("amy").get(f"/api/watch/title/{ref}").json()
     tv_title = tv.get(f"app/title/{ref}").json()
+    nows = {
+        "now": pages("alex").get(f"/api/watch/title/{ref}/now").json(),
+        "a viewer's now": pages("amy").get(f"/api/watch/title/{ref}/now").json(),
+        "the TV's now": tv.get(f"app/title/{ref}/now").json(),
+    }
     rows = pages("alex").get("/api/downloads").json()["items"]
     asked = pages("amy").get("/api/watch/asked").json()["items"]
     view = catalog.download_view()
     said: dict[str, str | None] = {
-        "title page": _of_title(page, key.kind),
-        "TV": _of_title(tv_title, key.kind),
+        "title page": _of_now(page["now"], key.kind),
+        "TV": _of_now(tv_title["now"], key.kind),
         "status page": engine_status(conn, fake, key, season)["state"],
         "asked row": (asked[0]["download_state"] or asked[0]["state"]) if asked else None,
+        **{place: _of_now(now, key.kind) for place, now in nows.items()},
     }
-    if not (page.get("evicted") or page.get("evicted_seasons")):
-        # An evicted title's card goes by its step, which is the title page's.
+    now = page["now"]
+    if not (now["evicted"] or any(season["evicted"] for season in now["seasons"])):
+        # An evicted title's card goes by its step, not by the queue.
         said["card"] = view.state(key.kind, key.tmdb_id)[0]
     if status := said["status page"]:
         said["status page"] = {"almost_ready": "waiting_for_space"}.get(status, status)
     for row in rows:
         if row["key"] == f"{key.kind}-{key.tmdb_id}":
             said["Downloads"] = "arriving" if row.get("arriving") else row["state"]
+            # How far it is and how long it takes are one number everywhere too.
+            for now in nows.values():
+                if item := now["item"]:
+                    assert (item["percent"], item["minutes"]) == (row["percent"], row["minutes"])
     return {place: MEANS[word] for place, word in said.items()}
 
 
@@ -308,6 +335,77 @@ def test_no_two_places_disagree_on_a_title(conn, fake, pages, tv, of, state):
     assert {p: w for p, w in said.items() if w not in (word, None)} == {}
     # Where something is on its way or stuck, Downloads lists it.
     assert "Downloads" in said or word in ("off", "here")
+
+
+def _failed_search(w: World) -> None:
+    w.fake.searched(w.key, 1 if w.key.kind == "tv" else None)
+
+
+@pytest.mark.parametrize("key", [FILM, SHOW], ids=["film", "show"])
+@pytest.mark.parametrize("state", [*STATES, "not-found"])
+def test_a_card_says_the_words_of_its_title_s_page(conn, fake, pages, state, key):
+    go = _failed_search if state == "not-found" else STATES[state][0]
+    go(World(conn, fake, key))
+    conn.commit()
+    harness = Path(__file__).parent / "js" / "title_words_harness.js"
+    calls = []
+    for name in ("alex", "amy"):
+        d = pages(name).get(f"/api/watch/title/tmdb-{key.kind}-{key.tmdb_id}").json()
+        calls.append(["stand", d, d["now"], name == "alex"])
+    ran = run_node(harness, json.dumps(calls))
+    assert ran.returncode == 0, ran.stderr
+    buttons = [b for b in json.loads(ran.stdout) if b["mode"] in ("way", "stuck")]
+
+    says = catalog.download_view().says(key.kind, key.tmdb_id)
+
+    assert (says is None) == (state == "given-up")
+    # The page adds how far a download is.
+    told = [re.sub(r"^\d+% · (?!On hold).*", "Downloading", b["text"]) for b in buttons]
+    if says is not None:
+        assert told == [card_words.as_told(says, admin=admin) for admin in (True, False)]
+        on_tv = [tv_app._says(n)((f"tmdb-{key.kind}-{key.tmdb_id}",)) for n in ("alex", "amy")]
+        assert on_tv == told
+
+
+@pytest.mark.parametrize("press", ["stop", "resume", "look", "switch-off", "switch-on"])
+def test_a_press_is_told_by_the_page_and_the_list_at_once(conn, fake, pages, monkeypatch, press):
+    # One build is held for everybody, and only a press ends it here.
+    monkeypatch.setattr(titles, "HOLD_S", 3600.0)
+    world = World(conn, fake, FILM)
+    if press == "resume":
+        _paused(world)
+    elif press == "switch-on":
+        fake.set_wanted(FILM, False)
+    elif press != "look":
+        _downloading(world)
+    conn.commit()
+    alex = pages("alex")
+
+    def told() -> tuple[dict | None, dict | None]:
+        listed = [i for i in alex.get("/api/downloads").json()["items"] if i["key"] == "movie-501"]
+        item = alex.get("/api/watch/title/tmdb-movie-501/now").json()["item"]
+        # A search adds to the page's alone when it was last looked for.
+        return listed[0] if listed else None, item
+
+    before, build = told(), titles.built_generation()
+    manage = "/api/watch/manage/tmdb-movie-501"
+    url, body = {
+        "stop": ("/api/downloads/movie-501/stop", {}),
+        "resume": ("/api/downloads/movie-501/resume", {}),
+        "look": (f"{manage}/search", {}),
+        "switch-off": (f"{manage}/wanted", {"wanted": False}),
+        "switch-on": (f"{manage}/wanted", {"wanted": True}),
+    }[press]
+    assert alex.post(url, json=body).status_code == 200
+
+    listed, item = told()
+    assert titles.built_generation() != build
+    # The stand-in starts no search of its own.
+    assert (listed, item) != before or press == "look"
+    if press in ("stop", "switch-off"):
+        assert (listed, item) == (None, None)
+    else:
+        assert {k: item[k] for k in listed} == listed
 
 
 def test_a_paused_download_is_told_as_paused_before_one_that_only_waits(conn, fake):

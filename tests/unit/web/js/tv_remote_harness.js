@@ -312,6 +312,8 @@ async function page(opts = {}) {
     setInterval: (fn, ms) => { timers.push({ id: ++ids, at: clock + ms, fn, every: ms }); return ids; },
   });
   vm.runInContext(fs.readFileSync(path.join(JS, 'core/dom.js'), 'utf8'), ctx);
+  ctx.CustomEvent = ctx.CustomEvent || class { constructor(type, init) { this.type = type; this.detail = init.detail; } };
+  ctx.document.dispatchEvent = ctx.document.dispatchEvent || (() => {});
   vm.runInContext(fs.readFileSync(path.join(JS, 'watch/another-copy.js'), 'utf8'), ctx);
   const seek = $('[data-seek]');
   seek.getBoundingClientRect = () => ({ left: 0, right: 1000, width: 1000, top: 0, bottom: 44 });

@@ -41,6 +41,7 @@ from mediaman.web.repository import seen_titles
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.watch_progress import get_progress, show_progress
 from mediaman.web.responses import not_found, respond_err, respond_ok
+from mediaman.web.routes.watch import title_now
 from mediaman.web.routes.watch.catalog_api import (
     REF_RE,
     _fill_fields,
@@ -48,7 +49,6 @@ from mediaman.web.routes.watch.catalog_api import (
     _payload,
     _title_of_fields,
     _tmdb_client,
-    fill_evicted,
 )
 from mediaman.web.routes.watch.pages import (
     _primary_episode,
@@ -81,14 +81,11 @@ _FIELDS = (
     "reason",
     "why",
     "play",
-    "evicted",
-    "evicted_seasons",
-    "download_again",
-    "seasons",
+    "plex_error",
+    "seasons_request",
     "download",
 )
-_SEASON_FIELDS = ("number", "in_library")
-_DOWNLOAD_FIELDS = ("state", "pct", "request")
+_SEASON_FIELDS = ("number", "name", "in_library")
 
 # Apart from the query limit, so resting on cards cannot use up anyone's searches.
 _LIMITER = RateLimiter(max_attempts=40, window_seconds=60, max_per_day=2000, key="actor")
@@ -153,16 +150,6 @@ def _library_title(
     out.update(in_library=True, library_ref=ref, title=listed.title)
     if show:
         out["season_count"] = show.season_count or None
-        fill_evicted(
-            out,
-            conn,
-            libraries,
-            None,
-            kind="tv",
-            tmdb_id=show.tmdb_id,
-            tvdb_id=show.tvdb_id,
-            admin=is_admin,
-        )
 
     known = False
     tmdb_id = _tmdb_id(conn, client, libraries, ref, listed) if client else None
@@ -342,11 +329,10 @@ def _stored_pick(ref: str, rec: SuggestionDetail) -> dict[str, Any]:
 def _trimmed(out: dict[str, Any]) -> dict[str, Any]:
     """Only what the preview shows."""
     trimmed = {f: out[f] for f in _FIELDS}
-    trimmed["seasons"] = [{f: s[f] for f in _SEASON_FIELDS} for s in out["seasons"]]
+    for seasons in ("seasons", "more_seasons"):
+        trimmed[seasons] = [{f: s[f] for f in _SEASON_FIELDS} for s in out[seasons]]
     if out["download"] is not None:
-        trimmed["download"] = {f: out["download"][f] for f in _DOWNLOAD_FIELDS}
-    if "show_tracked" in out:
-        trimmed["show_tracked"] = out["show_tracked"]
+        trimmed["download"] = {"request": out["download"]["request"]}
     return trimmed
 
 
@@ -378,7 +364,12 @@ def api_watch_preview(
         return respond_err("tmdb_request_failed", status=502)
     except _OutsideLibraries:
         return not_found()
-    return respond_ok(_trimmed(out)) if out is not None else not_found()
+    if out is None:
+        return not_found()
+    # At the ref the page reads it again by.
+    at = out["library_ref"] or out["tmdb_ref"] or ref
+    now = title_now.build(conn, request.app.state.config.secret_key, username, at)
+    return respond_ok({**_trimmed(out), "now": now or title_now.NOTHING})
 
 
 def _other_title(

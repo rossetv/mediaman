@@ -198,11 +198,27 @@ def test_a_long_delete_error_leaves_keep_and_delete_on_a_title_clear(
     )
     try:
         page.goto(f"{watch_state.url}/movie/copper-lane-2021-1021")
-        delete = page.locator("[data-ttl-act='admin-delete']")
-        delete.wait_for()
+        page.wait_for_selector(".adm-side :is([data-k='manage'], [data-k='delete']):visible")
         capture.settle(page)
+        # A message with an Undo is up already, about to be pressed.
+        page.evaluate(
+            "() => UIFeedback.toast('Kept for 30 days', { action: { label: 'Undo', onClick() {} } })"
+        )
+        page.wait_for_selector(".ui-toast--undo.is-visible")
+        page.wait_for_timeout(500)
+        undo = "() => document.querySelector('.ui-toast__action').getBoundingClientRect().top"
+        stood = page.evaluate(undo)
+        # On a phone the button is a row's sheet away.
+        phone = page.locator(".adm-one").is_visible()
+        if phone:
+            page.locator(".adm-one").click()
+        delete = page.locator(
+            "#title-sheet [data-k='delete']" if phone else ".adm-card [data-k='delete']"
+        )
         # At the foot of the screen, as a person scrolling down to the button leaves it.
-        delete.evaluate("b => b.scrollIntoView({block: 'end'})")
+        if not phone:
+            delete.evaluate("b => b.scrollIntoView({block: 'end'})")
+        page.wait_for_timeout(500)
         delete.click()
         page.wait_for_selector(".ui-confirm-card")
         page.wait_for_timeout(350)
@@ -212,13 +228,18 @@ def test_a_long_delete_error_leaves_keep_and_delete_on_a_title_clear(
         covered = page.evaluate(
             """() => {
               const toast = document.querySelector('.ui-toast--error').getBoundingClientRect();
-              const card = document.querySelector("[data-ttl-act='admin-delete']").parentElement;
-              return [...card.querySelectorAll(':scope > button, :scope > div > button')].filter(b => {
+              return [...document.querySelectorAll('.adm-side button')].filter(b => {
                 const r = b.getBoundingClientRect();
                 return r.top < toast.bottom && r.bottom > toast.top && r.left < toast.right && r.right > toast.left;
               }).map(b => b.textContent.trim());
             }"""
         )
         assert covered == []
+        assert page.evaluate(undo) == pytest.approx(stood, abs=0.5)
+
+        # Pressed again, the error is done with, and lies over nothing that opens.
+        if phone:
+            page.locator(".adm-one").click()
+            page.wait_for_selector(".ui-toast--error", state="detached")
     finally:
         capture.close(page)

@@ -34,3 +34,7 @@ def test_the_words_carried_into_the_sheet_have_a_thumb_mask_of_their_own() -> No
     out = _run("ghostMask")
     assert len(set(out["ids"])) == len(out["ids"]) == 2
     assert out["ref"] == f"url(#{out['own']})"
+
+
+def test_the_admins_card_and_the_cards_line_are_carried_with_the_rest() -> None:
+    assert _run("adminCard") == {"aside": True, "line": True}

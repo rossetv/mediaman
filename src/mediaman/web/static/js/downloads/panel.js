@@ -390,6 +390,10 @@
     e.preventDefault();
     stops[at].focus();
   }, true);
+  // Something was pressed elsewhere on the page.
+  document.addEventListener('mediaman:poll:now', function (e) {
+    if (isOpen() && (e.detail || {}).by !== 'panel') ask();
+  });
   document.addEventListener('visibilitychange', function () {
     if (!isOpen()) return;
     if (document.hidden) schedule();

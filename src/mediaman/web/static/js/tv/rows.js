@@ -32,8 +32,10 @@
   // As tv-rows.css draws them: a card's width, and the space to the next.
   var CARD = { poster: 240, wide: 420 }, SPACE = 28;
   var HEIGHT = { poster: 540, wide: 420 };
-  // What a card on its way says it is doing, by its state.
-  var COMING = { downloading: 'Downloading', importing: 'Importing', queued: 'Queued', needs_attention: 'Needs attention', waiting_for_space: 'Waiting for space', searching: 'Looking for a copy', stuck: 'Looking for a copy', wanted: 'Wanted' };
+  // What a card on its way says it is doing where the server gives no words of its page, by its state.
+  var COMING = { downloading: 'Downloading', importing: 'Nearly there', queued: 'Up next', needs_attention: 'Delayed', waiting_for_space: 'Making room', searching: 'Looking for a copy', stuck: 'Looking for a copy', wanted: 'Wanted' };
+
+  function coming(card) { return COMING[card.state] ? card.says || COMING[card.state] : ''; }
 
   function element(tag, className, text) {
     var node = document.createElement(tag);
@@ -121,7 +123,7 @@
       img.src = String(data.poster);
       pic.appendChild(img);
     }
-    if (COMING[data.state]) pic.appendChild(element('span', 'tvc-st', COMING[data.state]));
+    if (COMING[data.state]) pic.appendChild(element('span', 'tvc-st', coming(data)));
     if (typeof data.progress === 'number' && data.progress > 0) {
       var bar = pic.appendChild(element('span', 'tvc-bar'));
       bar.appendChild(element('i')).style.width = Math.round(Math.min(1, data.progress) * 100) + '%';
@@ -247,7 +249,7 @@
   TV.rows = {
     standIn: standIn,
     withMark: withMark,
-    coming: function (card) { return COMING[card.state] || ''; },
+    coming: coming,
     make: function (row, opts) {
       opts = opts || {};
       var section = element('section', 'tvr' + (opts.wide ? ' tvr-w' : ''));

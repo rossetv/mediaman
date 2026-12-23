@@ -1,4 +1,4 @@
-"""An evicted film's title says where the person asking left it, so that its way back can say
+"""An evicted film's `now` says where the person asking left it, so that its way back can say
 their place is kept."""
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.shared.time import now_utc
 from mediaman.web.repository.watch_progress import save_progress
-from mediaman.web.routes.watch.catalog_api import fill_evicted
+from mediaman.web.routes.watch import title_now
 from tests.helpers.factories import insert_settings
 
 
@@ -50,10 +50,8 @@ def _left_at(conn, username: str, position_s: float) -> None:
     )
 
 
-def _place(conn, username: str | None = "amy") -> Any:
-    out: dict[str, Any] = {"evicted": None, "evicted_seasons": []}
-    fill_evicted(out, conn, ["1"], None, kind="movie", tmdb_id=77, username=username)
-    return out["evicted"]["kept_place"]
+def _place(conn) -> Any:
+    return title_now._evicted_film(conn, "amy", 77, admin=False)["kept_place"]
 
 
 def test_an_evicted_film_says_where_the_person_left_it(conn):
@@ -79,14 +77,12 @@ def test_a_place_set_aside_as_the_film_left_the_library_is_still_said(conn):
     assert _place(conn) == 2460
 
 
-@pytest.mark.parametrize("how", ["not begun", "watched", "someone else's", "nobody asking"])
+@pytest.mark.parametrize("how", ["not begun", "watched", "someone else's"])
 def test_no_place_is_said_where_the_person_has_none_to_go_back_to(conn, how):
     _evict(conn)
     if how == "watched":
         _left_at(conn, "amy", 5990)
     elif how == "someone else's":
         _left_at(conn, "bob", 600)
-    elif how == "nobody asking":
-        _left_at(conn, "amy", 2460)
 
-    assert _place(conn, None if how == "nobody asking" else "amy") is None
+    assert _place(conn) is None

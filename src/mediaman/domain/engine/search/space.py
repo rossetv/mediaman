@@ -33,6 +33,12 @@ def free_bytes_for(conn: sqlite3.Connection, unit: Unit) -> int | None:
     return Rooms(conn).for_title(unit)
 
 
+def room_in(conn: sqlite3.Connection, root: str) -> int | None:
+    """What is free for the library whose folder *root* is, to tell a person; None when its disk
+    does not answer."""
+    return Rooms(conn).free_in(root)
+
+
 class Rooms:
     """The room on every disk, read once however many titles are asked about.
 
@@ -106,6 +112,12 @@ class Rooms:
         if self._temp is not None:
             rooms.append(self._temp)
         return min(rooms) if ways else 0
+
+    def free_in(self, root: str) -> int | None:
+        """What is left for *root* of its own disk, or of the one the client downloads to first
+        where that has less; None where its disk does not answer."""
+        spare = self._spare(self._disk(root))
+        return spare if spare is None or self._temp is None else min(spare, self._temp)
 
     def ways(self, root: str, kind: str) -> tuple[Way, ...] | None:
         """The disks a download for *root* goes through, None where it is not to be taken: they

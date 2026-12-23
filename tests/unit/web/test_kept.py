@@ -440,6 +440,20 @@ class TestKeepShowSnoozed:
         assert sa["action"] == "snoozed"
         assert sa["snooze_duration"] == "30 days"
 
+    def test_a_show_of_sixty_seasons_can_be_kept(self, app_factory, authed_client, conn):
+        ids = [f"m-{n}" for n in range(1, 61)]
+        for n, season_id in enumerate(ids, 1):
+            _insert_season(conn, season_id, "rk-show-L", "The Long Tide", season=n)
+        client = authed_client(app_factory(kept_router, conn=conn), conn)
+
+        resp = client.post(
+            "/api/show/rk-show-L/keep", json={"duration": "30 days", "season_ids": ids}
+        )
+
+        assert resp.status_code == 200
+        kept = conn.execute("SELECT COUNT(*) FROM scheduled_actions WHERE action = 'snoozed'")
+        assert kept.fetchone()[0] == 60
+
     def test_keep_show_reads_the_seasons_rows_inside_its_transaction(
         self, app_factory, authed_client, conn, monkeypatch
     ):

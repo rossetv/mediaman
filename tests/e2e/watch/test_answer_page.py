@@ -143,9 +143,19 @@ def _preview(route: Any) -> None:
         body=json.dumps(
             {
                 "ref": ref,
+                "kind": "movie",
                 "in_library": False,
-                "download": {"state": None, "request": {"url": "/api/watch/download", "body": {}}},
+                "download": {"request": {"url": "/api/watch/download", "body": {}}},
                 "seasons": [],
+                "now": {
+                    "setup": "",
+                    "outage": None,
+                    "item": None,
+                    "copy": None,
+                    "evicted": None,
+                    "airs": None,
+                    "seasons": [],
+                },
             }
         ),
     )
@@ -216,9 +226,9 @@ def test_the_answer_draws_its_top_picks_over_a_row_for_each_style(
             "Harbour Lights",
             "Lantern Season",
         ]
-        # A title the library holds offers Play; the others, Download.
+        # A title the library holds offers Play; the others, Get.
         shown = page.locator(".ask .rec-spot__slide.is-on")
-        assert shown.locator(".rec-spot__get").inner_text().strip() == "Download"
+        assert shown.locator(".rec-spot__get").inner_text().strip() == "Get this film"
         page.locator(".ask .rec-spot__tab").nth(1).click()
         play = page.locator(".ask .rec-spot__slide.is-on .rec-spot__get")
         assert play.inner_text().strip() == "Play"

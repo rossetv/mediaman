@@ -1118,6 +1118,8 @@ class FakeEngine:
                 self._now,
                 () if slot is None else (slot,),
                 release.name,
+                grabbed=True,
+                indexer=release.indexer,
             )
             self._disk.add(new.path)
             tracked.files[slot] = new

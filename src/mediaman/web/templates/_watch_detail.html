@@ -28,20 +28,3 @@
 </div>
 {# Beside the title, not in it, so that a preview's picture can lie between the two. #}
 <div class="ttl__dim"></div>
-{% if manage %}
-{# The frame of a title's Manage dialog, for an admin while the download engine is on;
-   watch/manage.js fills it. #}
-<div class="keep-dialog-overlay wl-dialog" id="manage-overlay" role="dialog" aria-modal="true" aria-labelledby="manage-title" aria-hidden="true">
-  <div class="keep-dialog mg">
-    <h3 id="manage-title" tabindex="-1" data-modal-focus>Manage downloads</h3>
-    <p class="mg__name" data-mg="name"></p>
-    <div class="mg__body" data-mg="body"></div>
-    <p class="sr-only" role="status" data-mg="status"></p>
-    <div class="keep-dialog-actions">
-      <button type="button" class="btn btn--primary btn--sm" data-mg="search" hidden>Search now</button>
-      <div class="u-flex-1"></div>
-      <button type="button" class="btn btn--ghost btn--sm" data-action="close-manage">Close</button>
-    </div>
-  </div>
-</div>
-{% endif %}

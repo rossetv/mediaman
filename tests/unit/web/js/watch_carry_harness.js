@@ -5,7 +5,7 @@ const path = require('path');
 const vm = require('vm');
 
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
-const { makeDocument, build } = require('./fake_dom');
+const { Node, makeDocument, build } = require('./fake_dom');
 
 function load() {
   const doc = makeDocument();
@@ -42,6 +42,22 @@ const scenarios = {
       threw, carried: root.classList.contains('is-carried'), cardCarried: h.card.classList.contains('is-carried'),
       ghost: left('.cry-ghost'), plate: left('.cry-plate'), shade: left('.cry-shade'), title: title.textContent, words: title.querySelectorAll('.cry-word').length,
     };
+  },
+
+  // The admin's card beside the text comes with the page, and the card's line goes.
+  async adminCard() {
+    const h = load();
+    const at = { left: 0, top: 0, right: 100, bottom: 20, width: 100, height: 20 };
+    Node.prototype.getBoundingClientRect = () => at;
+    Node.prototype.getClientRects = () => [at];
+    const sheet = h.doc.querySelector('.ttl__sheet');
+    const aside = sheet.appendChild(build(h.doc, ['div', { class: 'ttl__head' }, ['div', { class: 'ttl__lead' }, ['aside']]])).querySelector('aside');
+    h.body.appendChild(build(h.doc, ['p', { class: 'pv__line' }, 'Not looking yet']));
+    Object.defineProperty(sheet.querySelector('.ttl__hero'), 'firstChild', { get: () => null });
+    const stage = h.ctx.MMWatch.carry.stage(h.p);
+    stage.draw(0);
+    const line = h.doc.querySelector('.cry-ghost .pv__line');
+    return { aside: /translate\(40px/.test(aside.style.transform), line: line.style.opacity !== undefined && line.classList.contains('cry-move') };
   },
 
   // The words carried over in the sheet hold a copy of the preview's thumb: its mask is its own.
