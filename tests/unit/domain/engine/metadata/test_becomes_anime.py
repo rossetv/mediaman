@@ -280,7 +280,6 @@ def _stays(conn, series: int, sources: Sources) -> None:
     assert refresh_title(conn, "series", series, NOW, sources.given()) is not None
     assert _type(conn, series) == "standard"
     assert (_held(conn, series), _numbers(conn, series)) == (before, numbers)
-    assert not any(e["numbering_review"] for e in store.list_episodes(conn, series))
     assert store.get_series(conn, series)["last_refreshed_at"] == NOW.isoformat()
 
 
@@ -391,7 +390,7 @@ def test_a_special_that_holds_the_next_number_does_not_hold_back_the_next_episod
     later = Sources(_seasons(4, specials=1))
     refresh_title(conn, "series", series, NOW + timedelta(days=1), later.given())
     [new] = [e for e in store.list_episodes(conn, series) if e["episode_number"] == 4]
-    assert (new["absolute_number"], new["numbering_review"]) == (4, 0)
+    assert new["absolute_number"] == 4
     ctx = load_context(conn, Unit("tv", series), NOW)
     assert build_candidate(_post("[Kite] Lantern Tide - 04 [1080p]"), ctx).episode_ids == (
         new["id"],

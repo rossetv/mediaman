@@ -244,6 +244,14 @@ const scenarios = {
     return p.title();
   },
 
+  // The limit set below what was already used today.
+  async lowered() {
+    const spent = problem('indexer_used_up', { what: 'searches' });
+    const row = Object.assign({}, INDEXER, { state: 'indexer_used_up', daily_query_limit: 1, used: { searches: 23, downloads: 0 } });
+    const p = await page(INDEXER_PAGE, body({ problems: [spent], indexers: [row] }));
+    return p.top().textContent;
+  },
+
   // A folder still being checked is asked about for a minute, then left.
   async gaveUp() {
     const checking = body({

@@ -262,20 +262,6 @@ def test_each_view_without_a_number_has_a_path_and_no_other_address_does(admin, 
     assert admin.get("/settings/downloading/nzbget").status_code == 404
 
 
-def test_the_entry_says_how_many_episodes_wait_to_be_checked(admin, conn, monkeypatch):
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
-    assert "to check" not in admin.get("/settings?pane=1").text
-    series = store.add_series(conn, tmdb_id=1, title="Harbour Lights", now=_NOW)
-    for number in (1, 2):
-        store.add_episode(conn, series, 1, number)
-    conn.execute("UPDATE engine_episodes SET numbering_review = 1, monitored = 1")
-    conn.commit()
-
-    html = admin.get("/settings?pane=1").text
-
-    assert '<span class="stx-link__sub is-warn">2 episodes to check</span>' in html
-
-
 def test_a_viewer_is_kept_from_an_engine_section_with_the_engine_on(
     app, viewer_client, conn, monkeypatch
 ):
