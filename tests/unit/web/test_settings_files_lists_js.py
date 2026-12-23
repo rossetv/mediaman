@@ -259,3 +259,102 @@ def test_checking_again_says_when_a_folder_is_still_missing() -> None:
 
 def test_with_no_download_client_there_is_a_way_to_add_one_and_no_form() -> None:
     assert _run("pathsNoClient") == {"forms": 0, "to": "settings/downloading"}
+
+
+def test_a_show_of_two_is_answered_once_and_its_move_is_then_shown() -> None:
+    got = _run("mixedMove")
+
+    assert got["offered"] == [
+        "Move 22 files",
+        "Replace 24 files",
+        "Keep 25 files",
+        "Keep it",
+        "Replace it",
+    ]
+    assert got["nav"] == "1 title to check"
+    assert got["posted"] == [
+        ["POST", "/api/engine/mixed-shows/812", {"answer": "move", "of": "all", "shown": "digest"}]
+    ]
+    # Only what the move's state takes, and it is read again soon.
+    assert got["buttons"] == ["Stop"]
+    assert got["status"] == ["Moving files to Harbour Lights (2024)."]
+    assert got["waits"] == [5000]
+    assert got["focus"] == "m|4"
+    assert "to check" not in got["after"]
+
+
+def test_replacing_a_show_s_files_says_the_figures_first_and_may_be_backed_out() -> None:
+    got = _run("mixedReplace")
+
+    assert got["backedOut"] == 0
+    for said in (
+        "24 new copies",
+        "18 GB",
+        "deleted once its new copy is in",
+        "removed to make room",
+    ):
+        assert said in got["said"]
+    assert got["sent"] == {"answer": "replace", "of": "theirs", "shown": "digest"}
+    assert (got["left"], got["done"]) == (0, 1)
+
+
+def test_an_answer_that_has_nothing_to_act_on_is_left_out() -> None:
+    got = _run("mixedLeftOut")
+
+    nameless, doubtful, reading = got["offered"]
+    assert nameless == ["replace theirs"]
+    assert doubtful == ["replace all", "keep all"]
+    assert reading == []
+    # Nothing is wanted, so nothing is downloaded, deleted or given a size.
+    assert "no new copy is downloaded" in got["words"][0]
+    assert "deleted" not in got["words"][0]
+    assert "0 B" not in "".join(got["words"])
+    assert "4 of 9" in got["words"][2]
+    assert got["waits"] == [30000]
+
+
+def test_a_refused_answer_is_said_on_the_card_which_answers_by_what_is_read_anew() -> None:
+    got = _run("mixedChanged")
+
+    assert got["said"] == ["Other files than were shown; nothing was done."]
+    assert got["toasts"] == []
+    assert got["sent"] == ["first", "second"]
+
+
+def test_a_refusal_for_a_question_that_has_gone_is_still_said() -> None:
+    got = _run("mixedGone")
+
+    assert got == {"toasts": ["Dealt with already."], "left": 0, "done": 1}
+
+
+def test_a_read_while_files_move_shuts_no_season_and_keeps_the_focus() -> None:
+    got = _run("mixedReadAgain")
+
+    assert got["read"] == {"progress": "12", "open": "true", "focus": "stop", "waits": [5000]}
+    assert got["sent"] == ["POST", "/api/engine/show-moves/4", {"press": "stop"}]
+    assert got["presses"] == ["close", "move_back", "go_on"]
+    assert got["waits"] == []
+
+
+def test_a_finished_move_says_what_stayed_and_what_is_now_missing() -> None:
+    got = _run("mixedMoved")
+
+    assert got["presses"] == ["close", "move_back", "get_missing"]
+    # Why is said once for the files it kept.
+    assert got["words"].count("The other show has no such episode.") == 1
+    for said in ("Season 2: 4; Season 2: 9", "22 episodes", "Season 2: 1–19", "about 16.5 GB"):
+        assert said in got["words"]
+    assert got["waits"] == []
+    assert "to check" not in got["nav"]
+
+
+def test_stuck_files_say_why_once_and_what_was_left_behind_is_said() -> None:
+    got = _run("mixedStuck")
+
+    assert got["words"].count(got["text"]) == 1
+    for said in (
+        "Season 2: 7; Season 2: 8",
+        "subtitles and pictures could not be moved",
+        "Season 1: 11",
+    ):
+        assert said in got["words"]

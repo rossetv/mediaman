@@ -9,7 +9,7 @@ const { Node, makeDocument, build, click, fire, settle } = require('./fake_dom.j
 
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
 const SCRIPTS = ['core/reauth.js', 'core/later.js', 'settings/views.js', 'settings/files/core.js', 'settings/files/effect.js',
-  'settings/files/meter.js', 'settings/files/rules.js', 'settings/files/home.js', 'settings/files/folders.js', 'settings/files/doubts.js', 'settings/files/turned.js',
+  'settings/files/meter.js', 'settings/files/rules.js', 'settings/files/home.js', 'settings/files/folders.js', 'settings/files/mixed.js', 'settings/files/doubts.js', 'settings/files/turned.js',
   'settings/files/paths.js'];
 const SETTLE = '/api/engine/numbering-review/settle';
 
@@ -73,6 +73,7 @@ async function page(view, data, answers, realHome) {
   const errors = [];
   const dialogs = [];
   const onWindow = {};
+  const timers = []; // the waits that have a length, which a scenario ends itself
   const all = Object.assign({
     'GET /api/engine/quality-files': Object.assign({ profiles: [], libraries: [], roots: [], mappings: [], client: null,
       doubts: { episodes: 0, shows: [], show_count: 0 }, turned_down: 0 }, data),
@@ -88,7 +89,8 @@ async function page(view, data, answers, realHome) {
   };
   const ctx = {
     document: doc, console,
-    setTimeout: (f, ms) => { if (!ms) setImmediate(f); }, clearTimeout() {},
+    setTimeout: (f, ms) => { if (!ms) setImmediate(f); else return timers.push({ f, ms }); },
+    clearTimeout: (id) => { if (id) timers[id - 1] = null; },
     matchMedia: (query) => ({ matches: query.includes('reduced-motion') }),
     requestAnimationFrame: (f) => f(),
     addEventListener: (type, fn) => { (onWindow[type] = onWindow[type] || []).push(fn); },
@@ -113,12 +115,12 @@ async function page(view, data, answers, realHome) {
       confirm: () => Promise.resolve(true),
     },
     MM: {
-      api: { get: call('GET'), post: call('POST'), delete: call('DELETE'), APIError,
+      api: { get: call('GET'), post: call('POST'), delete: call('DELETE'), APIError, poll: (ask) => ask,
         messageOf: (e, words) => (e.data && e.data.message) || words },
       settings: { rows: { bytes: (n) => n / 1e9 + ' GB' } },
       you: {
         go: (to) => doc.listeners['mm:you-shown'].forEach((f) => f({ detail: { group: 'settings', view: to } })),
-        retitle() {}, up() {},
+        retitle() {}, up() {}, shown: () => true,
       },
     },
     MMWatch: { core: { tint: () => '2' } },
@@ -139,7 +141,9 @@ async function page(view, data, answers, realHome) {
   const top = () => doc.querySelectorAll('[data-files]').pop();
   const buttons = () => top().querySelectorAll('button');
   const seen = {
-    doc, F, MM: ctx.MM, calls, toasts, errors, dialogs, onWindow, opened: [], top,
+    doc, F, MM: ctx.MM, calls, toasts, errors, dialogs, onWindow, opened: [], top, feedback: ctx.UIFeedback,
+    waits: () => timers.filter(Boolean).map((t) => t.ms),
+    waited: async () => { const last = timers.filter(Boolean).pop(); timers.fill(null); last.f(); await settle(); },
     go: async (to) => { ctx.MM.you.go(to); await settle(); },
     button: (words) => buttons().find((b) => b.textContent === words),
     press: async (el) => { click(doc, el); await settle(); },
@@ -192,6 +196,36 @@ async function doneAsShown(p) {
   await p.toastGoes();
   return { shown, sent: p.calls[p.calls.length - 1][2].shows[0].answers };
 }
+
+/* ── A show of two ── */
+
+function aQuestion(more) {
+  return Object.assign({
+    file_id: 812, shown: 'digest', series_id: 31, title: 'Harbour Lights (2005)', other: 'Harbour Lights (2024)', other_in_library: false,
+    state: 'asks', reading: null, reason: 'Some files here are Harbour Lights (2024).', files: 51, ours: 24, theirs: 24, untold: 3, kept: 0, replacing: 0,
+    seasons: [{ season: 1, name: 'Season 1', files: 13, ours: 9, theirs: 3, untold: 1, kept: 0, replacing: 0, ours_which: '1–9', theirs_which: '10–12', untold_which: '13', why: [] }],
+    move: { files: 22, bytes: 41e9, adds_show: true, copies: 0, stays: [{ reason: 'no_episode', files: 2, text: 'The other show has no such episode.' }] },
+    replace: { theirs: { files: 24, downloads: 24, bytes: 18e9 }, untold: { files: 1, downloads: 1, bytes: 8e8 }, all: { files: 25, downloads: 25, bytes: 18.8e9 }, may_remove: true },
+    keep: { files: 25 },
+  }, more);
+}
+
+function aMove(state, more) {
+  return Object.assign({
+    id: 4, series_id: 31, title: 'Harbour Lights (2005)', other: 'Harbour Lights (2024)', state, waiting: null,
+    files: 22, moved: 9, left: 1, to_go: 12, left_files: [], stuck: [], bare: [], lacks: null, presses: state === 'stopped' ? ['go_on', 'move_back', 'close'] : ['stop'],
+  }, more);
+}
+
+/* To check, with only what *now* gives of the shows' questions and moves. */
+function mixedPage(now, answers) {
+  const doubts = { episodes: 0, shows: [], show_count: 0, other_files: 1, files_to_check: 0 };
+  return page('settings/files/doubts', { doubts }, Object.assign({
+    'GET /api/engine/numbering-review': () => Object.assign({ episodes: [], others: [], shows: [], moves: [] }, now()),
+  }, answers));
+}
+
+const answers = (p) => p.top().querySelectorAll('[data-mix] button[data-answer], [data-mix] button[data-press]').map((b) => b.textContent);
 
 /* ── The scenarios ── */
 
@@ -625,6 +659,126 @@ const scenarios = {
     const missing = await add('/downloads/done', '/nowhere');
     const found = await add(' /downloads/done ', '/data/done');
     return { relative, missing, found, sent: p.calls[1][2], left: inputs[1].value };
+  },
+
+  /* A show's one question: which answers it offers, what each would do, and what is sent. */
+  async mixedMove() {
+    let answered = false;
+    const p = await mixedPage(() => (answered ? { shows: [], moves: [aMove('moving')] } : { shows: [aQuestion()] }), {
+      'POST /api/engine/mixed-shows/812': () => { answered = true; return { ok: true, others: [], shows: [], moves: [aMove('moving')] }; },
+    });
+    const offered = answers(p);
+    const nav = p.nav();
+    p.top().querySelector('[data-answer="move"]').focus();
+    await p.press(p.top().querySelector('[data-answer="move"]'));
+    return {
+      offered, nav, posted: p.calls, buttons: answers(p), status: p.text('.stxl-show__t small'), waits: p.waits(),
+      focus: p.doc.activeElement.getAttribute('data-mix'), after: p.nav(),
+    };
+  },
+
+  async mixedReplace() {
+    const p = await mixedPage(() => ({ shows: [aQuestion()] }), {
+      'POST /api/engine/mixed-shows/812': { ok: true, others: [], shows: [], moves: [] },
+    });
+    const asked = [];
+    let yes = false;
+    p.feedback.confirm = (how) => { asked.push(how); return Promise.resolve(yes); };
+    await p.press(p.top().querySelector('[data-k="replace"]'));
+    const backedOut = p.calls.length;
+    yes = true;
+    await p.press(p.top().querySelector('[data-k="replace"]'));
+    return { backedOut, said: asked[0].body, sent: p.calls[p.calls.length - 1][2], left: p.count('[data-mix]'), done: p.count('.stxl-done') };
+  },
+
+  async mixedLeftOut() {
+    const none = aQuestion({
+      other: null, move: null, untold: 0,
+      replace: { theirs: { files: 2, downloads: 0, bytes: 0 }, untold: { files: 0, downloads: 0, bytes: 0 }, all: { files: 2, downloads: 0, bytes: 0 }, may_remove: false },
+      keep: { files: 0 },
+    });
+    const doubtfulOnly = aQuestion({
+      file_id: 813, series_id: 32, move: null,
+      theirs: 0,
+      replace: { theirs: { files: 0, downloads: 0, bytes: 0 }, untold: { files: 1, downloads: 1, bytes: 0 }, all: { files: 1, downloads: 1, bytes: 0 }, may_remove: false },
+    });
+    const reading = aQuestion({ file_id: 814, series_id: 33, state: 'reading', reading: { read: 4, of: 9 }, seasons: [], move: null, replace: null, keep: null });
+    const p = await mixedPage(() => ({ shows: [none, doubtfulOnly, reading] }), {});
+    const cards = p.top().querySelectorAll('[data-mix]');
+    return {
+      offered: cards.map((c) => c.querySelectorAll('[data-answer]').map((b) => b.getAttribute('data-answer') + ' ' + (b.getAttribute('data-of') || ''))),
+      words: cards.map((c) => c.textContent),
+      waits: p.waits(),
+    };
+  },
+
+  /* Refused as the files had changed: said on the card, which is read anew and answers by it. */
+  async mixedChanged() {
+    let shown = 'first';
+    let refuse = true;
+    const p = await mixedPage(() => ({ shows: [aQuestion({ shown })] }), {
+      'POST /api/engine/mixed-shows/812': () => {
+        if (!refuse) return { ok: true, others: [], shows: [], moves: [] };
+        refuse = false;
+        shown = 'second';
+        return new APIError('changed', '', 409, null, { message: 'Other files than were shown; nothing was done.' });
+      },
+    });
+    await p.press(p.top().querySelector('[data-answer="keep"]'));
+    const said = p.text('[role="alert"]');
+    await p.press(p.top().querySelector('[data-answer="keep"]'));
+    return { said, toasts: p.errors, sent: p.calls.filter((c) => c[0] === 'POST').map((c) => c[2].shown) };
+  },
+
+  async mixedGone() {
+    let there = true;
+    const p = await mixedPage(() => ({ shows: there ? [aQuestion()] : [] }), {
+      'POST /api/engine/mixed-shows/812': () => { there = false; return new APIError('not_found', '', 404, null, { message: 'Dealt with already.' }); },
+    });
+    await p.press(p.top().querySelector('[data-answer="keep"]'));
+    return { toasts: p.errors, left: p.count('[data-mix]'), done: p.count('.stxl-done') };
+  },
+
+  /* A read while a season is open and a button has the focus. */
+  async mixedReadAgain() {
+    let moved = 9;
+    let state = 'moving';
+    const p = await mixedPage(() => ({ shows: [aQuestion({ series_id: 44, file_id: 900, reason: moved + ' looked at.' })], moves: [aMove(state, { moved, to_go: 21 - moved })] }), {
+      'POST /api/engine/show-moves/4': () => { state = 'stopped'; return { ok: true, others: [], shows: [], moves: [aMove(state)] }; },
+    });
+    const card = () => p.top().querySelectorAll('[data-mix]')[1];
+    await p.press(card().querySelector('[data-open="s1"]'));
+    const stop = () => p.top().querySelector('[data-press="stop"]');
+    stop().focus();
+    moved = 12;
+    await p.waited();
+    const read = {
+      progress: p.top().querySelector('progress').getAttribute('value'),
+      open: card().querySelector('[data-open="s1"]').getAttribute('aria-expanded'),
+      focus: p.doc.activeElement.getAttribute('data-press'),
+      waits: p.waits(),
+    };
+    await p.press(stop());
+    return { read, sent: p.calls[p.calls.length - 1], presses: p.top().querySelectorAll('[data-press]').map((b) => b.getAttribute('data-press')), waits: p.waits() };
+  },
+
+  async mixedStuck() {
+    const text = 'It can’t be moved now: the other disk has too little room. mediaman tries again.';
+    const p = await mixedPage(() => ({ moves: [aMove('moving', {
+      moved: 20, left: 0, to_go: 2, waiting: { reason: 'room', text },
+      stuck: ['Season 2: 7', 'Season 2: 8'].map((which) => ({ which, reason: 'room', text })), bare: ['Season 1: 11'],
+    })] }), {});
+    return { words: p.top().querySelector('[data-mix]').textContent, text };
+  },
+
+  async mixedMoved() {
+    const lacks = { episodes: 22, which: 'Season 1: 10–12; Season 2: 1–19', not_wanted: 22, bytes: 16.5e9 };
+    const left = ['Season 2: 4', 'Season 2: 9'].map((which) => ({ which, reason: 'no_episode', text: 'The other show has no such episode.' }));
+    const p = await mixedPage(() => ({ moves: [aMove('moved', { moved: 20, left: 2, to_go: 0, left_files: left, lacks, presses: ['move_back', 'get_missing', 'close'] })] }), {});
+    return {
+      presses: p.top().querySelectorAll('[data-press]').map((b) => b.getAttribute('data-press')),
+      words: p.top().querySelector('[data-mix]').textContent, waits: p.waits(), nav: p.nav(),
+    };
   },
 
   async pathsNoClient() {
