@@ -196,7 +196,7 @@ def _ended(conn: sqlite3.Connection, viewer: repo.Viewer, since: datetime) -> It
         film = event.key.kind == "movie"
         keys = {(event.key.kind, event.key.tmdb_id, *part) for part in parts}
         # A pack that replaced one file may have brought the others.
-        better = event.replaced and (len(parts) == 1 or _swapped(conn, event.ref) >= len(parts))
+        better = event.replaced and (len(parts) == 1 or _only_replaced(conn, event.ref))
         if asks is not None:
             own = [
                 ask
@@ -221,14 +221,16 @@ def _ended(conn: sqlite3.Connection, viewer: repo.Viewer, since: datetime) -> It
             yield Fact(event.at, what, _clean(event.title), seasons=seasons)
 
 
-def _swapped(conn: sqlite3.Connection, ref: str) -> int:
-    """How many of the files imported for the grab *ref* took an old one's place."""
+def _only_replaced(conn: sqlite3.Connection, ref: str) -> bool:
+    """Whether every new file imported for the grab *ref* took an old one's place."""
+    # A step without a target only removes a further old file of another step's new one.
     row = conn.execute(
-        "SELECT COUNT(*) FROM engine_grabs g JOIN engine_import_steps s ON s.grab_id = g.id"
-        " WHERE g.tracking_id = ? AND s.old_file_id IS NOT NULL",
+        "SELECT MIN(s.old_file_id IS NOT NULL) FROM engine_grabs g"
+        " JOIN engine_import_steps s ON s.grab_id = g.id"
+        " WHERE g.tracking_id = ? AND s.target_path IS NOT NULL",
         (ref,),
     ).fetchone()
-    return int(row[0])
+    return bool(row[0])
 
 
 class _Ask(NamedTuple):
@@ -311,8 +313,10 @@ def _line(fact: Fact, at: datetime, reader: str) -> Line:
 
 def _part(seasons: dict[int, frozenset[int]]) -> str:
     """The seasons and episodes in words: "Season 2, episodes 1 to 8", "Seasons 1, 2 and 4"."""
-    if len(seasons) > 1 and not all(seasons.values()):
-        return f"Seasons {_numbers(seasons)}"
+    if len(seasons) > 3 or (len(seasons) > 1 and not all(seasons.values())):
+        numbered = [season for season in seasons if season]
+        named = f"season{'s' if len(numbered) > 1 else ''} {_numbers(numbered)}"
+        return f"Specials and {named}" if 0 in seasons else named.capitalize()
     return "; ".join(_season(season, episodes) for season, episodes in sorted(seasons.items()))
 
 

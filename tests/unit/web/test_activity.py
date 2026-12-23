@@ -55,19 +55,20 @@ def _event(
     conn.commit()
 
 
-def _swapped(conn, files, ref="r"):
-    """The grab *ref*, *files* of whose imported files took an old one's place."""
+def _swapped(conn, files, ref="r", *, of=None):
+    """The grab *ref*, which imported *of* files, *files* of them taking an old one's place."""
     conn.execute(
         "INSERT INTO engine_grabs (tracking_id, kind, title_id, release_title, origin, state_since,"
         " created_at, updated_at) VALUES (?, 'tv', 1, 'Pack', 'search', '', '', '')",
         (ref,),
     )
     grab = conn.execute("SELECT id FROM engine_grabs WHERE tracking_id = ?", (ref,)).fetchone()[0]
-    for n in range(files):
+    for n in range(of or files):
         conn.execute(
-            "INSERT INTO engine_import_steps (grab_id, source_path, old_file_id, step, updated_at)"
-            " VALUES (?, ?, ?, 'done', '')",
-            (grab, f"/in/{n}", n + 1),
+            "INSERT INTO engine_import_steps"
+            " (grab_id, source_path, target_path, old_file_id, step, updated_at)"
+            " VALUES (?, ?, ?, ?, 'done', '')",
+            (grab, f"/in/{n}", f"/tv/{n}", n + 1 if n < files else None),
         )
     conn.commit()
 
@@ -154,9 +155,36 @@ def test_a_pack_that_swapped_only_some_files_is_not_said_to_replace_the_season(p
     season = [[1, n] for n in range(1, 7)]
     _event(people, "imported", "Night Ferry", hours=24 * 40, tmdb_id=9, episodes=season)
     _event(people, "imported", "Night Ferry", hours=2, tmdb_id=9, episodes=season, replaced=True)
-    _swapped(people, files)
+    _swapped(people, files, of=6)
 
     assert _came(people, "root") == [("came in", "Season 1, episodes 1 to 6")]
+
+
+@pytest.mark.parametrize(("episodes", "files"), [(2, 1), (8, 7)])
+def test_episodes_replaced_by_a_double_file_are_said_to_be(people, episodes, files):
+    season = [[1, n] for n in range(1, episodes + 1)]
+    _event(people, "imported", "Night Ferry", tmdb_id=9, episodes=season, replaced=True)
+    _swapped(people, files)
+
+    assert _came(people, "root")[0][0] == "replaced the old one"
+
+
+@pytest.mark.parametrize(
+    ("seasons", "said"),
+    [
+        (
+            range(1, 4),
+            "Season 1, episodes 1 and 2; Season 2, episodes 1 and 2; Season 3, episodes 1 and 2",
+        ),
+        (range(1, 9), "Seasons 1 to 8"),
+        (range(0, 4), "Specials and seasons 1 to 3"),
+    ],
+)
+def test_more_than_three_seasons_are_named_without_their_episodes(people, seasons, said):
+    episodes = [[season, n] for season in seasons for n in (1, 2)]
+    _event(people, "imported", "Night Ferry", tmdb_id=9, episodes=episodes)
+
+    assert _came(people, "root") == [("came in", said)]
 
 
 @pytest.mark.parametrize("name", ["root", "ana"])
