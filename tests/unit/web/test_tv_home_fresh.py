@@ -183,7 +183,8 @@ def test_home_read_again_lowers_no_count_it_cannot_tell_whole() -> None:
 
 
 @pytest.mark.parametrize(
-    ("how", "reads"), [("listed", 1), ("late", 2), ("never", 2), ("first", 1), ("none", 0)]
+    ("how", "reads"),
+    [("listed", 1), ("late", 2), ("never", 2), ("first", 1), ("busy", 2), ("none", 0)],
 )
 def test_back_on_home_after_a_get_the_downloads_row_alone_is_read_at_once(how, reads) -> None:
     out = _run("due", how)

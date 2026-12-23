@@ -548,7 +548,8 @@
     var turn = ++h.asks;
     TV.api.get('app/row/downloads', function (status, got) {
       if (h.gone) return;
-      if (status === 200 && got && Array.isArray(got.items)) downloadsCame(h, got.items, turn);
+      // A row marked pending could not be made yet: what shows is kept.
+      if (status === 200 && got && Array.isArray(got.items) && got.pending !== true) downloadsCame(h, got.items, turn);
       if (then) then();
     });
   }

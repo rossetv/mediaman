@@ -393,6 +393,17 @@ def test_a_slow_row_never_holds_up_home_and_comes_later_from_app_row(
     assert tv.get("app/row/recommended").json() == {"ok": True, "items": [], "after": None}
 
 
+def test_a_downloads_row_the_server_cannot_make_yet_is_sent_as_pending(tv, home, monkeypatch):
+    def busy(*args, **kwargs):
+        raise strip.Unavailable
+
+    monkeypatch.setattr(downloads_strip, "current", busy)
+    pending = {"items": [], "after": None, "pending": True}
+    assert tv.get("app/row/downloads").json() == {"ok": True, **pending}
+    rows = {row["id"]: row for row in tv.get("app/home").json()["rows"]}
+    assert rows["downloads"] == {"id": "downloads", "title": "Downloads", **pending}
+
+
 def test_a_row_still_being_made_is_not_begun_again_by_the_next_home(tv, home, library, monkeypatch):
     release = threading.Event()
     began: list[int] = []

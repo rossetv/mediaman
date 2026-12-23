@@ -144,7 +144,8 @@ const SCENARIOS = {
     };
   },
   // Back on Home after a Get (`how`: 'listed' at once, 'late' only a moment later, 'never', 'first'
-  // for the first download there is) or with nothing asked ('none'): the Downloads row's reads.
+  // for the first download there is, 'busy' where the server cannot make the row) or with nothing
+  // asked ('none'): the Downloads row's reads.
   async due(how) {
     const home = HOME();
     if (how === 'first') home.rows.splice(1, 1);
@@ -152,7 +153,7 @@ const SCENARIOS = {
     const row = 'app/row/downloads';
     const downloads = (got) => ({ items: (how === 'first' ? [] : HOME().rows[1].items).concat(got ? [card('tmdb-movie-9', { state: 'queued' })] : []), after: null });
     await t.go(...(how === 'first' ? [DOWN, RIGHT] : [RIGHT]));
-    t.answers[row] = downloads(how === 'listed' || how === 'first');
+    t.answers[row] = how === 'busy' ? { items: [], after: null, pending: true } : downloads(how === 'listed' || how === 'first');
     t.win.TV.screen.push('title', { ref: 'c2' });
     await t.step(100);
     if (how !== 'none') t.win.TV.homeDue(['tmdb-movie-9'], true);
