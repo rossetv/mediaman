@@ -252,6 +252,37 @@ const scenarios = {
       again: await paste('d', { inputType: 'insertFromPaste' }), typed: await paste('e', { inputType: 'insertText', data: 'e' }) };
   },
 
+  // A second token pasted while the first is being checked, whose answer is late: refused,
+  // taken, or taken and the save of it under way.
+  async pastedWhileChecking() {
+    const old = 'eyJ' + 'o'.repeat(100), token = 'eyJ' + 'n'.repeat(100);
+    const run = async (late, during) => {
+      let answer;
+      const held = new Promise((ok, no) => { answer = late === 'refused' ? () => no(refusal('auth_failed', 'Rejected.').fail) : () => ok({ ok: true }); });
+      const t = await open('tmdb', { answers: {
+        'POST /api/settings/test/tmdb': (body) => (during === 'test' && body.tmdb_read_token === old ? held : { ok: true }),
+        'PUT /api/settings': (body) => (during === 'save' && body.tmdb_read_token === old ? held : { ok: true }),
+      } });
+      const field = t.q('[name="tok"]');
+      const paste = async (value) => {
+        // A browser puts nothing into a read-only field.
+        if (field.readOnly) return;
+        field.value = value;
+        t.page.fire(t.page.doc, field, 'input', { inputType: 'insertFromPaste' });
+        await t.tick();
+      };
+      await paste(old);
+      await paste(token);
+      answer();
+      await t.tick();
+      await t.tick();
+      const sent = (method, url) => t.sent(method, url).map((b) => (b.tmdb_read_token === old ? 'old' : 'new'));
+      return { checked: sent('POST', '/api/settings/test/tmdb'), saved: sent('PUT', '/api/settings'),
+        invalid: t.invalid('tok'), said: t.help('tok'), left: field.value, done: t.done.length };
+    };
+    return { refused: await run('refused', 'test'), taken: await run('taken', 'test'), saving: await run('taken', 'save') };
+  },
+
   async typedToken() {
     const t = await open('tmdb', { answers: { 'POST /api/settings/test/tmdb': { ok: true }, 'PUT /api/settings': { ok: true } } });
     const token = 'eyJ' + 'c'.repeat(60);

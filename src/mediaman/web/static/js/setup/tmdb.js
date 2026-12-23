@@ -28,11 +28,11 @@
       var box = form.querySelector('[data-field="tok"]');
       var help = box.querySelector('.fs-help');
       var forget = ui.draft(form, 'tmdb');
-      var length = input.value.length, tried = '', busy = false;
+      var length = input.value.length, tried = '', busy = false, again = false, unasked = help.textContent;
 
       check = function (asked) {
         var token = input.value.trim();
-        if (busy) return;
+        if (busy) { again = true; return; }
         if (!token) {
           if (asked) ui.refuse(form, 'tok', 'Paste the token first.');
           return;
@@ -47,16 +47,29 @@
       function send(token) {
         var live = body.live(), typed = { tmdb_read_token: token };
         busy = true;
+        again = false;
         box.classList.add('is-busy');
-        input.readOnly = true;
         input.removeAttribute('aria-invalid');
         help.classList.remove('is-bad');
         help.textContent = 'Checking with TMDB…';
+        function replaced() { return input.value.trim() !== token; }
+        function over() {
+          busy = false;
+          box.classList.remove('is-busy');
+        }
+        /* The field holds another token by now: this answer is not shown. */
+        function drop() {
+          over();
+          help.textContent = unasked;
+          if (again) check(true);
+        }
         MM.reauth.run(function () { return MM.api.post('/api/settings/test/tmdb', typed); })
-          .then(function () { return MM.reauth.run(function () { return MM.api.put('/api/settings', typed); }); })
+          .then(function () { if (!replaced()) return MM.reauth.run(function () { return MM.api.put('/api/settings', typed); }); })
           .then(function () {
+            if (replaced()) { drop(); return; }
             forget();
             input.value = '';
+            input.readOnly = true;
             input.setAttribute('placeholder', 'Saved');
             box.classList.remove('is-busy');
             box.classList.add('is-ok');
@@ -65,9 +78,8 @@
             if (live()) body.after(450, function () { body.done('Titles and posters are ready'); });
             else body.ctx.reload().catch(function () {});
           }, function (err) {
-            busy = false;
-            box.classList.remove('is-busy');
-            input.readOnly = false;
+            if (replaced()) { drop(); return; }
+            over();
             if (live()) ui.refuse(form, 'tok', why(err));
           });
       }
