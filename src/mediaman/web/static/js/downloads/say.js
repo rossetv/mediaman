@@ -253,7 +253,7 @@
   function doubtOf(kept) {
     var text = kept.file + (kept.videos > 1 ? ', ' + kept.videos + ' videos' : '') + ': ' +
       (kept.why || 'it may be another title’s') + '.';
-    if (kept.found) return text + ' There’s no room for it: Use it may remove titles to make some.';
+    if (kept.found) return text + ' There’s no room for it, so using it may remove titles.';
     if (!kept.videos) return text + ' mediaman can’t tell where it goes, so it can only be removed.';
     return text + (kept.replaces ? ' Using it replaces the copy you have.' : '');
   }

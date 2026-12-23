@@ -131,7 +131,7 @@ def test_a_copy_only_found_says_that_titles_may_go_for_it_and_a_viewer_reads_tha
             assert "nothing is removed to make room for it" in row.inner_text()
             assert row.locator("[data-act=use], [data-act=remove]").count() == 0
             return
-        assert "Use it may remove titles to make some." in row.inner_text()
+        assert "using it may remove titles." in row.inner_text()
         row.locator("[data-act=use]").click()
         page.wait_for_function("() => !document.querySelector('.dlp-row [data-act=use]')")
         capture.settle(page)

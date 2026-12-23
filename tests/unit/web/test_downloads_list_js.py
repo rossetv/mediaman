@@ -228,7 +228,7 @@ def test_a_copy_in_doubt_is_asked_about_in_its_row_and_replaces_nothing_unsaid()
     assert "can only be removed" in out["unplaced"]["why"]
 
     # What goes for it is said before the press, and nothing is deleted by refusing it.
-    assert "may remove titles to make some" in out["found"]
+    assert "using it may remove titles" in out["found"]
     assert "Remove refuses this copy" in out["facts"]
     remove = "/api/downloads/movie-502/remove"
     assert out["refused"] == {"posted": [[remove, {"download": "ref-1"}]], "asked": 0}
