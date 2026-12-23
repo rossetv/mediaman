@@ -59,3 +59,21 @@ def test_another_read_does_not_take_the_place_of_a_pressed_test(out, when) -> No
 
 def test_another_read_is_shown_once_a_test_of_the_saved_values_is_over(out) -> None:
     assert "ok" in out["afterSaved"].split()
+
+
+def test_a_service_that_goes_on_failing_is_asked_less_and_less_often(out) -> None:
+    assert out["failing"] == [0, 1, 3, 8, 18, 28, 38]
+
+
+def test_a_success_brings_the_next_failure_s_test_back_to_a_minute(out) -> None:
+    assert out["mended"] == [0, 1, 3, 8, 60, 61, 63]
+
+
+def test_the_page_s_own_test_that_is_rate_limited_keeps_what_is_shown(out) -> None:
+    assert "err" in out["limitedFailing"].split()
+    assert out["limitedHealthy"]["autos"] == [0, 60]
+    assert "ok" in out["limitedHealthy"]["pill"].split()
+
+
+def test_a_pressed_test_that_is_rate_limited_says_so(out) -> None:
+    assert "warn" in out["limitedPress"].split()

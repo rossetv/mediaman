@@ -379,8 +379,10 @@
       if (!q) { look(); return; }
       if (!isNewest(q.service, q.run)) { next(); return; }
       function heard(answer) {
-        // mediaman itself not answering says nothing new of the service.
-        var silent = answer.error === 'network_error' && standing[q.service].tone !== 'untested';
+        // mediaman itself not answering, or turning its own test down, says nothing new of the service.
+        var silent = (answer.error === 'network_error' || answer.status === 429) && standing[q.service].tone !== 'untested';
+        // One that reached the service or was turned down counts towards asking less often.
+        if (!answer.ok && answer.error !== 'network_error' && isNewest(q.service, q.run)) putBack(q.service);
         if (isNewest(q.service, q.run) && !silent) {
           paintAnswer(q.service, answer);
           tell(q.service, answer);
@@ -403,11 +405,23 @@
 
   /* ── When a service is tested again ── */
 
-  /* While Settings is looked at, a service that failed is tested again each minute, so that its
-     fault goes by itself once it is mended, and the others each hour. */
+  /* While Settings is looked at, a service that failed is tested again, so that its fault goes by
+     itself once it is mended: after a minute, then less often while it goes on failing, as each test
+     counts towards the day's limit. The others are tested each hour. */
+  var WAIT_MINUTES = [1, 2, 5, 10];
   var MINUTE_MS = 60000;
   var HOUR_MS = 3600000;
   var again = null, lookedAt = 0, allAt = 0;
+
+  /* By service, its failures in a row and the time before which it is not tested again. */
+  var missed = {};
+
+  function putBack(service) {
+    var times = (missed[service] || {}).times || 0;
+    missed[service] = { times: times + 1, until: Date.now() + WAIT_MINUTES[Math.min(times, WAIT_MINUTES.length - 1)] * MINUTE_MS };
+  }
+
+  function until(c) { return (missed[c.service] || {}).until || 0; }
 
   function hasFailed(c) {
     var tone = (standing[c.service] || {}).tone;
@@ -418,15 +432,16 @@
     clearTimeout(again);
     if (document.hidden || (MM.you && !MM.you.shown('settings'))) return;
     var now = Date.now(), all = now - allAt >= HOUR_MS;
-    if (!all && !AUTO_CHECKS.some(hasFailed)) return;
-    var wait = lookedAt + MINUTE_MS - now;
+    var failed = AUTO_CHECKS.filter(hasFailed);
+    if (!all && !failed.length) return;
+    var wait = Math.max(lookedAt + MINUTE_MS, all ? 0 : Math.min.apply(null, failed.map(until))) - now;
     if (wait > 0) { again = setTimeout(look, wait); return; }
     lookedAt = now;
     if (all) allAt = now;
     ask(AUTO_CHECKS.filter(function (c) {
       var s = standing[c.service] || {};
       // One being tested, or that tells of typed values, is the person's own.
-      return isSet(c, savedField) && !s.typed && s.tone !== 'untested' && (all || hasFailed(c));
+      return isSet(c, savedField) && !s.typed && s.tone !== 'untested' && (all || (hasFailed(c) && until(c) <= now));
     }), savedField);
   }
 
@@ -536,6 +551,7 @@
       var word = days ? short + ' ' + days + (days === 1 ? ' day ago' : ' days ago') : short;
       var optional = isOptional(service);
       standing[service] = { tone: tone, word: word, typed: !!typed };
+      if (tone === 'ok') delete missed[service];
       document.querySelectorAll('[data-conn="' + service + '"]').forEach(function (el) {
         el.classList.remove('ok', 'warn', 'err', 'off', 'untested', 'is-refused');
         if (tone === 'refused') el.classList.add('err', 'is-refused');
