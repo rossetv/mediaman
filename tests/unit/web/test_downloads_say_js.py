@@ -464,3 +464,11 @@ def test_a_title_of_an_empty_folder_waits_for_a_yes_and_not_for_an_absent_disk()
     assert told["viewers"] == "The anime folder is empty. It waits for an admin."
     assert told["unwritable"] == "mediaman can’t write to the films folder. Check its permissions."
     assert told["notes"] == ["A library folder is empty. Say whether its disk is connected."]
+
+
+def test_a_size_under_a_gigabyte_is_said_in_megabytes() -> None:
+    small, mixed, large, edge = _run("small")
+    assert small.endswith("100 MB of 400 MB.")
+    assert mixed.endswith("500 MB of 4 GB.")
+    assert large.endswith("1.5 of 4 GB.")
+    assert edge == "1 GB"

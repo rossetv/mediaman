@@ -987,9 +987,9 @@ def test_a_copy_a_person_picked_is_taken_as_picked_by_hand(alice, engine, monkey
 
 @pytest.mark.parametrize(
     ("role", "said"),
-    [("admin", "Say whether its disk is connected."), ("viewer", "It waits for an admin.")],
+    [("admin", "Check its permissions."), ("viewer", "An admin has to look at it.")],
 )
-def test_a_copy_asked_while_the_titles_folder_waits_for_a_yes_says_that(
+def test_a_copy_asked_while_the_titles_folder_takes_no_writing_says_that(
     alice, engine, conn, monkeypatch, role, said
 ):
     def refuse(*args, **kwargs):
@@ -1002,4 +1002,4 @@ def test_a_copy_asked_while_the_titles_folder_waits_for_a_yes_says_that(
 
     message = _ask(alice).json()["message"]
 
-    assert message == f"The films folder is empty. {said} Nothing was asked for."
+    assert message == (f"mediaman can’t write to the films folder. {said} Nothing was asked for.")

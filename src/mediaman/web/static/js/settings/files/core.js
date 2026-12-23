@@ -197,13 +197,15 @@
     var sub = document.querySelector('.setg-pg .stx-link[data-sec="files"] .stx-link__sub');
     if (!sub || !F.data) return;
     var lost = F.data.roots.filter(function (r) { return r.exists === false && r.libraries.length; })[0];
-    var empty = F.data.roots.filter(function (r) { return r.asks && r.libraries.length; })[0];
+    var shut = F.data.roots.filter(function (r) { return r.unmarked && r.libraries.length; })[0];
+    var away = F.data.roots.filter(function (r) { return r.away && r.libraries.length; })[0];
     var unset = !F.saved.libraries.length && F.plex && F.plex.libraries.length;
     sub.textContent = lost ? lost.path + ' can’t be found'
-      : empty ? (empty.unmarked ? 'Can’t write to ' + empty.path : empty.path + ' is empty')
+      : shut ? 'Can’t write to ' + shut.path
+      : away ? away.path + ' isn’t connected'
       : unset ? 'Not set up yet' : 'How good, and where it goes';
     sub.classList.toggle('is-bad', !!lost);
-    sub.classList.toggle('is-warn', !lost && !!empty);
+    sub.classList.toggle('is-warn', !lost && !!(shut || away));
   }
 
   /* ── The save bar ── */
@@ -257,6 +259,17 @@
     return underWay;
   }
 
+  /* The lines of a save's answer that add to what the page shows: one about a folder that has a
+     note here says what the note says, and sends the person to this page. */
+  function news(answer) {
+    var noted = answer.roots.filter(function (r) { return r.away || r.unmarked; });
+    return (answer.said || []).filter(function (line) {
+      return !noted.some(function (r) {
+        return line.indexOf('folder ' + r.path + ' ') !== -1 || line.indexOf('folder ' + r.path + ',') !== -1;
+      });
+    });
+  }
+
   function send(fromKeyboard) {
     if (!F.saved) return Promise.resolve(false);
     for (var i = 0; i < F.checks.length; i++) {
@@ -280,6 +293,8 @@
       nav();
       if (isDirty()) { changed(); return true; }
       bar.saved('Saved', 'Counts from the next search.', fromKeyboard);
+      var said = news(answer);
+      if (said.length) window.UIFeedback.toast(said.join(' '));
       return true;
     }).catch(function (err) {
       var wait = err && err.status === 429 && err.data && err.data.retry_after;
@@ -306,6 +321,35 @@
     });
   }
 
+  /* Names the folder a library is saved with once more, in a save of its own: the server takes that
+     as the word that it is right as it is. What else is unsaved stays so. */
+  function chooseAgain(id) {
+    if (saving) return underWay;
+    var was = libraryIn(F.saved.libraries, id);
+    var body = { profiles: [], libraries: [{ plex_library_id: was.plex_library_id, root_folder_id: was.root_folder_id }] };
+    saving = true;
+    underWay = MM.reauth.run(function () { return MM.api.post(API, body); }, { title: 'Confirm it’s you' }).then(function (answer) {
+      saving = false;
+      take(answer);
+      frame.renderAll('data');
+      nav();
+      changed();
+      var root = answer.roots.filter(function (r) { return r.id === was.root_folder_id; })[0];
+      var said = news(answer);
+      if (root && root.away) window.UIFeedback.error(root.path + ' still isn’t connected');
+      else if (root && root.unmarked) window.UIFeedback.error(answer.said.join(' '));
+      else if (root && root.exists) window.UIFeedback.success(['mediaman uses ' + root.path + ' again.'].concat(said).join(' '));
+      else if (said.length) window.UIFeedback.toast(said.join(' '));
+      return false; // nothing of the draft was stored
+    }, function (err) {
+      saving = false;
+      changed();
+      window.UIFeedback.error(MM.api.messageOf(err, 'mediaman didn’t answer. Try again.'));
+      return false;
+    });
+    return underWay;
+  }
+
   function discard() {
     if (saving || !F.saved) return;
     F.draft = clone(F.saved);
@@ -328,6 +372,14 @@
     return draft;
   }
 
+  /* What the server holds now, under what is unsaved. */
+  function take(data) {
+    var next = picked(data);
+    F.draft = F.saved ? stillThere(rebase(F.saved, F.draft, next), next, data.roots) : clone(next);
+    F.saved = next;
+    F.data = data;
+  }
+
   /* Settles once the views have redrawn, or the read has failed; the one under way serves them all. */
   function load() {
     if (loading) return loading;
@@ -340,10 +392,7 @@
       MM.api.get('/api/engine/libraries').catch(function () { return { libraries: [], plex_available: false }; })
     ]).then(function (got) {
       loading = null;
-      var next = picked(got[0]);
-      F.draft = F.saved ? stillThere(rebase(F.saved, F.draft, next), next, got[0].roots) : clone(next);
-      F.saved = next;
-      F.data = got[0];
+      take(got[0]);
       F.plex = got[1];
       frame.renderAll('data');
       nav();
@@ -378,6 +427,7 @@
     discard: discard,
     reload: load,
     save: save,
+    chooseAgain: chooseAgain,
     pending: function () { return changedNames(changes(F.saved, F.draft)); },
     addProfile: addProfile,
     profile: function (id) { return profileIn(F.draft.profiles, id); },

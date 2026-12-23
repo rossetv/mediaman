@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 from mediaman.domain.engine import config_store, quality_files
 from mediaman.domain.engine.adopt_plex import ALREADY, AdoptSummary, Skipped, adopt_from_plex
 from mediaman.domain.engine.library import on_disk, plex_paths, store
+from mediaman.domain.engine.library.wanted import LOOKED_FOR
 from mediaman.domain.setup import plex_server
 from mediaman.domain.setup.plex_server import store_setting
 from mediaman.platform.db import write_transaction
@@ -549,7 +550,7 @@ def _count_wanted(conn: sqlite3.Connection) -> int:
         " JOIN engine_seasons n ON n.series_id = e.series_id AND n.season_number = e.season_number"
         " WHERE s.monitored = 1 AND n.monitored = 1 AND n.evicted_at IS NULL"
         " AND e.monitored = 1 AND e.numbering_review = 0 AND e.file_id IS NULL"
-        " AND e.air_date_utc <= ?",
+        f" AND e.air_date_utc <= ? AND {LOOKED_FOR}",
         (now_iso(),),
     ).fetchone()
     return int(movies + episodes)

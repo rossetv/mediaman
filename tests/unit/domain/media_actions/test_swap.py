@@ -1313,8 +1313,8 @@ def test_a_press_is_not_stopped_by_an_indexer_that_is_resting(monkeypatch, conn,
         (LibraryAway("/media/films is not there"), "The disk this title is on isn’t connected."),
         (LibraryWaking("/media/films is slow"), "The disk this title is on isn’t answering yet."),
         (
-            LibraryAsks("/media/anime is empty", Asks("anime", "settings")),
-            "The anime folder is empty. It waits",
+            LibraryAsks("/media/anime takes no writing", Asks("anime", "settings")),
+            "mediaman can’t write to the anime folder.",
         ),
         # A viewer may read it, so it names no indexer.
         (

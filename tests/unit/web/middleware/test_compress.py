@@ -142,7 +142,7 @@ def test_a_real_page_leaves_the_app_compressed(conn, secret_key):
 
 def test_a_bundle_is_not_compressed_twice():
     app = create_app()
-    version = app.state.templates.env.globals["static_v"]
+    version = app.state.templates.env.globals["asset_v"]("bundle/tv.js")
     resp = TestClient(app).get(
         f"/static/bundle/tv.js?v={version}", headers={"Accept-Encoding": "br"}
     )

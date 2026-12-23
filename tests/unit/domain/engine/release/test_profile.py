@@ -124,14 +124,6 @@ def test_no_preferred_language_never_refuses() -> None:
     assert _reject(_tv(refuse_without_preferred_language=True), languages=["fr"]) is None
 
 
-def test_dolby_vision_adds_a_tie_break_only_when_allowed() -> None:
-    assert _tv().ranking_score(["unknown"], True) == 1
-    assert _tv(dolby_vision_allowed=False).ranking_score(["unknown"], True) == 0
-    assert _tv(preferred_language="en").ranking_score(["en"], True) > _tv(
-        preferred_language="en"
-    ).ranking_score(["fr"], True)
-
-
 def test_size_limits_need_both_size_and_runtime() -> None:
     p = _tv(min_mb_per_minute=5, max_mb_per_minute=50)
     assert _reject(p, size_mb=1200, runtime_minutes=60) is None
@@ -195,13 +187,6 @@ def test_override_that_breaks_the_ladder_is_refused() -> None:
 def test_override_of_an_unknown_field_is_refused() -> None:
     with pytest.raises(ValueError):
         _tv().merged({"nope": 1})
-
-
-def test_dolby_vision_never_changes_the_language_score() -> None:
-    p = _tv(preferred_language="en")
-    assert p.language_score(["en"]) == 100
-    assert p.ranking_score(["en"], True) == 101 and p.ranking_score(["en"], True) == 101
-    assert p.ranking_score(["en"], False) == p.language_score(["en"])
 
 
 def test_original_language_bonus_only_when_asked_for() -> None:

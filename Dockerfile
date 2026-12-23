@@ -79,6 +79,9 @@ ENV PYTHONUNBUFFERED=1
 # glibc makes one malloc arena per thread (up to 8 per core); with many pool threads that fragments
 # and holds memory the process never gives back, so cap them at two.
 ENV MALLOC_ARENA_MAX=2
+# Blocks of 128 KiB and up go back to the system when freed. Set here, the two also stop glibc
+# from raising them by itself, after which it keeps what a film's segments took.
+ENV MALLOC_MMAP_THRESHOLD_=131072 MALLOC_TRIM_THRESHOLD_=131072
 
 # Create a fixed UID/GID 1000:1000 so the container always owns /data
 # with a predictable numeric identity. The compose file does not need to

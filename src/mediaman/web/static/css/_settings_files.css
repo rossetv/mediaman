@@ -129,8 +129,7 @@
 .stxf-addf { display: flex; gap: 8px; margin: 0 -16px; padding: 12px 16px; border-top: 1px solid var(--hair); }
 .setg-pg .stxf-addf .inp { flex: 1; min-height: 40px; }
 .stxf-addf + .stxf-err { padding-top: 0; }
-.stxf-ask:focus { outline: 0; }
-.stxf-note { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin: 0 0 12px; padding: 12px; border-radius: 10px; font-size: calc(13.5rem / 17); line-height: 1.45; color: var(--t2); }
+.stxf-note { scroll-margin-block: 64px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin: 0 0 12px; padding: 12px; border-radius: 10px; font-size: calc(13.5rem / 17); line-height: 1.45; color: var(--t2); }
 .stxf-note p { flex: 1 1 240px; min-width: 0; }
 .stxf-note b { font-weight: 600; color: var(--t1); }
 .stxf-note code { font: calc(12.5rem / 17)/1.4 'SF Mono', Menlo, Consolas, monospace; color: var(--t1); overflow-wrap: anywhere; }

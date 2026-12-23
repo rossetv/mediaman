@@ -4,10 +4,10 @@
 {% from "_components.html" import icon %}
 
 {# The styles and the script, for the page's head. #}
-{% macro head(static_v) -%}
-<link rel="stylesheet" href="/static/css/_share.css?v={{ static_v }}">
-<link rel="stylesheet" href="/static/css/_link.css?v={{ static_v }}">
-<script src="/static/js/link-page.js?v={{ static_v }}" defer></script>
+{% macro head() -%}
+<link rel="stylesheet" href="/static/css/_share.css?v={{ asset_v('css/_share.css') }}">
+<link rel="stylesheet" href="/static/css/_link.css?v={{ asset_v('css/_link.css') }}">
+<script src="/static/js/link-page.js?v={{ asset_v('js/link-page.js') }}" defer></script>
 {%- endmacro %}
 
 {# *text* may hold the bold of an address. The caller draws the pill; *under* is a quiet press

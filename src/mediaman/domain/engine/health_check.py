@@ -12,6 +12,7 @@ import contextlib
 import json
 import logging
 import os
+import shutil
 import sqlite3
 import threading
 import time
@@ -36,6 +37,7 @@ from mediaman.domain.engine.clients.base import (
 )
 from mediaman.domain.engine.clients.checks import CheckResult, Level
 from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.decide.specs import MIN_FREE_AFTER_BYTES
 from mediaman.domain.engine.importing import run, watcher
 from mediaman.domain.engine.indexers.newznab import failure_code, plain_failure
 from mediaman.domain.engine.indexers.status import IndexerStatus, IndexerStatusService
@@ -64,7 +66,7 @@ _KIND_WORDS = {"movie": "movies", "tv": "TV shows", "anime": "anime"}
 SECOND_LOOK_S = 5.0
 # Whether each folder is there, may be written in and may be deleted from. A look that hangs
 # keeps its thread, so there are enough that a dead disk never takes a healthy disk's turn.
-_folder_reads: DiskReads[tuple[bool, bool, bool]] = DiskReads(64)
+_folder_reads: DiskReads[tuple[bool, bool, bool, bool]] = DiskReads(64)
 #: How long a look at a folder may go unanswered before its disk is called slow; until then
 #: the folder is still being checked, as a hard disk can take a while to wake.
 SLOW_AFTER_S = 30.0
@@ -213,6 +215,8 @@ class Library(NamedTuple):
     category: str
     own: bool
     fact: problems.LibraryFacts
+    #: Whether what new titles go to is on a full disk.
+    full: bool
 
 
 class Found(NamedTuple):
@@ -455,18 +459,26 @@ def _answered_since(
 # === Libraries ===
 
 
-def _look(delete_roots: list[str], path: str) -> tuple[bool, bool, bool]:
+def _look(delete_roots: list[str], path: str) -> tuple[bool, bool, bool, bool]:
+    there = os.path.isdir(path)
+    full = False
+    if there:
+        with contextlib.suppress(OSError):
+            full = shutil.disk_usage(path).free < MIN_FREE_AFTER_BYTES
     return (
-        os.path.isdir(path),
+        there,
         os.access(path, os.W_OK | os.X_OK),
         delete_state(path, delete_roots) == "yes",
+        full,
     )
 
 
-def _looks(paths: list[str], delete_roots: list[str]) -> dict[str, tuple[bool, bool, bool] | None]:
+def _looks(
+    paths: list[str], delete_roots: list[str]
+) -> dict[str, tuple[bool, bool, bool, bool] | None]:
     """A look at each of *paths*; None for one whose disk has not answered a second look."""
 
-    def reader(path: str) -> tuple[bool, bool, bool]:
+    def reader(path: str) -> tuple[bool, bool, bool, bool]:
         try:
             return _look(delete_roots, path)
         finally:
@@ -539,7 +551,9 @@ def _libraries(
 
     every = [r["path"] for r in roots]
     paths = [*every, *ours.values()]
-    looks = _looks(paths, delete_roots) if probe else dict.fromkeys(paths, (True, True, True))
+    looks = (
+        _looks(paths, delete_roots) if probe else dict.fromkeys(paths, (True, True, True, False))
+    )
 
     # A disk that does not answer in time leaves a folder unknown: neither there nor missing.
     def gone(path: str) -> bool:
@@ -595,7 +609,9 @@ def _libraries(
                 why = presence.why_away(conn, path)
         fact = problems.LibraryFacts(kind, own[0] if own else None, trouble, path, why, other)
         typed = bool(client and client[f"category_{kind}"])
-        libraries.append(Library(own, names[kind], typed, fact))
+        first = looks[own[0]] if own else None
+        full = first is not None and first[3]
+        libraries.append(Library(own, names[kind], typed, fact, full))
     may_not_delete = [
         (r["kind"], r["path"])
         for r in roots

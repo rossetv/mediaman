@@ -16,7 +16,7 @@ from mediaman.web.routes.settings import router as settings_router
 from mediaman.web.routes.watch import pages as watch_pages
 
 _TEMPLATES = Jinja2Templates(directory=str(_TEMPLATE_DIR))
-_TEMPLATES.env.globals["static_v"] = "v1"
+_TEMPLATES.env.globals["asset_v"] = lambda path: "v1"
 
 
 @pytest.fixture

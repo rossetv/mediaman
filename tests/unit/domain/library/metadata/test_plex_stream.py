@@ -9,6 +9,7 @@ import socket
 import ssl
 import threading
 import time
+import tracemalloc
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -37,6 +38,7 @@ from mediaman.domain.library.metadata.plex_stream import (
     StreamGone,
     StreamManager,
     StreamReplaced,
+    StreamStopped,
     TooManyReads,
     TooManyStarts,
     TooManyStreams,
@@ -2774,6 +2776,11 @@ def test_the_reaper_puts_the_selection_back_again_when_plex_selects_its_track_on
     assert manager._adding == {}
 
 
+def _tail(segment: bytes) -> tuple[bytes, ...]:
+    # A few bytes, as the real warm-up is, so that keeping it costs the test nothing.
+    return (b"tail of " + segment[:64],)
+
+
 class FakeLeveller:
     """Levels a segment by marking it; *on_level* runs inside each levelling."""
 
@@ -2781,14 +2788,19 @@ class FakeLeveller:
         self.calls: list[tuple[bytes, tuple[bytes, ...]]] = []
         self.on_level = None
         self.fails = False
+        self.waits_out = False
 
-    def level(self, segment, warm_up=(), hold=None):
+    def level(self, segment, warm_up=(), hold=None, heard=None):
         self.calls.append((segment, tuple(warm_up)))
+        if heard:
+            heard(_tail(segment))
         if self.on_level:
             self.on_level(segment, hold)
         if self.fails:
             raise LevelError("exit", 234)
-        return Levelled(b"levelled " + segment, (b"tail of " + segment,))
+        if self.waits_out:
+            return Levelled(segment, _tail(segment), waited_out=True)
+        return Levelled(b"levelled " + segment, _tail(segment))
 
 
 @pytest.fixture
@@ -2898,6 +2910,21 @@ def test_a_levelling_that_works_starts_the_count_of_failures_again(levelling, le
     assert levelling.get(stream_id, "alice").loud == "on"
 
 
+def test_a_segment_whose_turn_never_came_leaves_the_count_of_failures_alone(levelling, leveller):
+    stream_id = _start(levelling, level=True)
+    leveller.fails = True
+    for number in range(2):
+        _segment(levelling, stream_id, "alice", f"0000{number}.ts")
+    leveller.fails, leveller.waits_out = False, True
+    _segment(levelling, stream_id, "alice", "00002.ts")
+    assert levelling.get(stream_id, "alice").loud == "on"
+
+    leveller.fails, leveller.waits_out = True, False
+    _segment(levelling, stream_id, "alice", "00003.ts")
+
+    assert levelling.get(stream_id, "alice").loud == "failed"
+
+
 def test_two_levellings_failing_at_once_are_logged_once(levelling, leveller, caplog):
     stream_id = _start(levelling, level=True)
     leveller.fails = True
@@ -2988,6 +3015,40 @@ class FakeProcess:
         self.killed = True
 
 
+@pytest.mark.parametrize(
+    ("drop", "told"),
+    [
+        (_stop, StreamStopped),
+        (_reap, StreamGone),
+        (_replace, StreamReplaced),
+        (_stop_all, StreamGone),
+    ],
+)
+def test_a_stream_that_ends_cancels_its_own_reads_and_no_other(
+    levelling, leveller, clock, drop, told
+):
+    stream_id = _start(levelling, level=True)
+    others = _start(levelling, "bob", level=True)
+    read, bystander = SegmentRead(stream_id, "alice"), SegmentRead(others, "bob")
+    levelling.claim_read(bystander)
+    levelling.claim_read(read)
+    process = FakeProcess()
+
+    def ended_while_levelling(segment, hold):
+        hold(process)
+        # Only the first viewer's stream is to be idle when the reaper comes.
+        levelling._streams[others].last_access += plex_stream.IDLE_TIMEOUT_SECONDS + 1
+        drop(levelling, stream_id, clock)
+        assert process.killed
+        raise LevelError("exit", -9)
+
+    leveller.on_level = ended_while_levelling
+    with pytest.raises(told):
+        _whole(levelling, read, "00000.ts")
+
+    assert bystander.unwanted is (drop is _stop_all)
+
+
 @pytest.mark.parametrize("cancel_first", [False, True])
 def test_cancelling_a_read_kills_its_ffmpeg_and_does_not_count_as_a_failure(
     levelling, leveller, cancel_first
@@ -3048,7 +3109,9 @@ def test_a_segment_waits_for_the_one_before_it_to_be_levelled_and_warms_up_from_
     assert leveller.calls[1] == (b"segment 00001.ts", (b"tail of segment 00000.ts",))
 
 
-def test_a_segment_waits_only_so_long_for_the_one_before_it(levelling, leveller, monkeypatch):
+def test_a_segment_done_waiting_for_the_one_before_it_still_warms_up_from_it(
+    levelling, leveller, monkeypatch
+):
     monkeypatch.setattr(plex_stream, "WARM_UP_WAIT_SECONDS", 0.05)
     stream_id = _start(levelling, level=True)
     release, first = _level_in_turn(levelling, leveller, stream_id)
@@ -3058,7 +3121,7 @@ def test_a_segment_waits_only_so_long_for_the_one_before_it(levelling, leveller,
     first.join(5)
 
     assert body == b"levelled segment 00001.ts"
-    assert leveller.calls[1] == (b"segment 00001.ts", ())
+    assert leveller.calls[1] == (b"segment 00001.ts", (b"tail of segment 00000.ts",))
 
 
 def test_two_reads_levelling_one_segment_keep_the_next_segment_waiting_until_both_finish(
@@ -3069,13 +3132,13 @@ def test_two_reads_levelling_one_segment_keep_the_next_segment_waiting_until_bot
     counter, counter_lock = [0], threading.Lock()
 
     class GatedLeveller(FakeLeveller):
-        def level(self, segment, warm_up=(), hold=None):
+        def level(self, segment, warm_up=(), hold=None, heard=None):
             with counter_lock:
                 at = counter[0]
                 counter[0] += 1
             entered[at].set()
             assert release[at].wait(5)
-            return super().level(segment, warm_up, hold)
+            return super().level(segment, warm_up, hold, heard)
 
     leveller = GatedLeveller()
     manager = StreamManager(lambda: (PLEX_URL, TOKEN), session=plex, clock=clock, leveller=leveller)
@@ -3236,6 +3299,108 @@ def test_a_segment_too_big_to_level_that_did_not_say_so_plays_unlevelled_whole(
     assert _segment(levelling, stream_id, "alice", "00001.ts")[0] == b"1234567890ab"
     said = [r for r in caplog.records if "could not be levelled (too_big)" in r.getMessage()]
     assert len(said) == 1
+
+
+def test_a_segment_is_held_once_while_it_is_levelled_and_sent_whole(
+    levelling, leveller, plex, monkeypatch
+):
+    piece, pieces = plex_stream._SEGMENT_CHUNK_BYTES, 32
+    stream_id = _start(levelling, level=True)
+    levelling.playlist(stream_id, "alice")
+    answer = _Chunked([], length=piece * pieces)
+    answer.chunks = (bytes([i]) * piece for i in range(pieces))
+    _segments_are(plex, monkeypatch, answer)
+    held: list[int] = []
+    leveller.on_level = lambda *_: held.append(tracemalloc.get_traced_memory()[0])
+
+    tracemalloc.start()
+    try:
+        segment = levelling.segment(SegmentRead(stream_id, "alice"), "00000.ts")
+    finally:
+        tracemalloc.stop()
+    sent = list(segment.chunks)
+
+    assert held[0] < piece * pieces * 1.5
+    assert len(sent) == 1
+    # Compared outside the assertion: pytest would spell out how megabytes differ.
+    same = sent[0] == b"levelled " + b"".join(bytes([i]) * piece for i in range(pieces))
+    assert same
+
+
+def _held_after(leave) -> int:
+    """The memory still taken once *leave* is over, while what it gives back is kept."""
+    tracemalloc.start()
+    try:
+        kept = leave()
+        held = tracemalloc.get_traced_memory()[0]
+        del kept
+        return held
+    finally:
+        tracemalloc.stop()
+
+
+def test_a_whole_segment_is_let_go_of_though_what_was_sent_is_still_referred_to(
+    levelling, leveller, plex, monkeypatch
+):
+    stream_id = _start(levelling, level=True)
+    levelling.playlist(stream_id, "alice")
+    answer = _Chunked([], length=8 << 20)
+    answer.chunks = (bytes(1 << 18) for _ in range(32))
+    _segments_are(plex, monkeypatch, answer)
+
+    def leave_half_way():
+        segment = levelling.segment(SegmentRead(stream_id, "alice"), "00000.ts")
+        sent = next(segment.chunks)
+        assert len(sent) > 8 << 20
+        segment.close()
+        segment.drop()
+        leveller.calls.clear()
+        # Kept, as the frames of a cancelled send keep it until the cycle collector runs.
+        return sent
+
+    assert _held_after(leave_half_way) < 1 << 20
+
+
+def test_a_segment_can_be_dropped_while_the_server_still_sends_its_end(levelling):
+    stream_id = _start(levelling, level=True)
+    levelling.playlist(stream_id, "alice")
+    segment = levelling.segment(SegmentRead(stream_id, "alice"), "00000.ts")
+
+    with memoryview(next(segment.chunks)) as sending:
+        segment.drop()
+
+        assert sending == b"levelled segment 00000.ts"
+
+
+@pytest.mark.parametrize("levelled", [True, False], ids=["while levelled", "while Plex sends"])
+def test_a_client_that_leaves_before_the_first_byte_leaves_nothing_of_the_segment_in_memory(
+    levelling, leveller, plex, monkeypatch, levelled
+):
+    stream_id = _start(levelling, level=True)
+    levelling.playlist(stream_id, "alice")
+    read = SegmentRead(stream_id, "alice")
+    answer = _Chunked([], length=8 << 20)
+
+    def chunks():
+        for _ in range(32):
+            yield bytes(1 << 18)
+        if not levelled:
+            read.cancel()
+            yield b"more"
+
+    answer.chunks = chunks()
+    _segments_are(plex, monkeypatch, answer)
+    leveller.on_level = lambda *_: read.cancel()
+    leveller.fails = True
+
+    def leave():
+        with pytest.raises(StreamGone) as gone:
+            levelling.segment(read, "00000.ts")
+        leveller.calls.clear()
+        # Kept, as a cycle keeps it until the cycle collector runs.
+        return gone
+
+    assert _held_after(leave) < 1 << 20
 
 
 def test_a_levelled_originals_room_is_held_until_its_segment_is_sent(levelling, plex, monkeypatch):

@@ -36,7 +36,7 @@ NEW_S1 = ("Finn", "Keepers", "The Rock", "Into the Dark")
 #: What the names of the other show's releases of S01E01 or S01E04 prove it by.
 YEAR_AFTER = "Harbour.Lights.S01E01.2024.2160p.NF.WEB-DL.DDP5.1.H.265-GRP"
 OTHER_TITLE = "Harbour.Lights.S01E04.Into.the.Dark.2160p.NF.WEB-DL.H.265-GRP"
-SILENT = "Harbour.Lights.S01E01.2160p.NF.WEB-DL.DV.H.265-GRP"
+SILENT = "Harbour.Lights.S01E01.2160p.NF.WEB-DL.HDR.H.265-GRP"
 PACK_WITH_YEAR = "Harbour.Lights.S01.2024.2160p.NF.WEB-DL.H.265-GRP"
 SILENT_PACK = "Harbour.Lights.S01.2160p.NF.WEB-DL.H.265-GRP"
 RIGHT = "Harbour.Lights.S01E01.The.Boy.on.the.Pier.1080p.WEB-DL.x264-GRP"
@@ -282,6 +282,8 @@ def test_an_episode_by_the_shows_name_goes_before_a_season_as_good_known_by_its_
     world, quality, taken
 ):
     world.tags = {"tvdbid": 7901}
+    if quality == "2160p":
+        world.tags["size"] = 8 * 1024**3  # no thin 4K copy
     season = f"BBC.Harbour.Lights.S01.{quality}.WEB-DL.x264-GRP"
     assert world.search(season, RIGHT) == [RIGHT if taken == "episode" else season]
 

@@ -826,6 +826,7 @@ class LiveEngine:
         # One looked for with room for it says how that search ended.
         said = _by_slot(conn, (w for w in wishes.said_yes(conn, now) if not w.after))
         records = planner.attempts(conn)
+        asked_at = planner.asked_times(conn, missing)
         another = _turned_down(conn, [u for u in missing if progresses[u].retrying])
         waiting = asking.titles(conn) if self._parts.mode == "on" else {}
         items = []
@@ -880,6 +881,10 @@ class LiveEngine:
                         gave_up_at=gave_up_at,
                         not_before=parse_iso_utc(record["next_search_at"]) if record else None,
                         out_at=dates.get(unit) if unit.kind == "movie" else None,
+                        unit=unit,
+                        asked_at=asked_at(unit),
+                        unanswered=progress.unanswered,
+                        counted_from=progress.counted_from,
                     ),
                     gave_up=gave_up_at is not None,
                 )

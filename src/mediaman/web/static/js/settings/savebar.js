@@ -456,27 +456,27 @@
     settings_decrypt_failed: 'Saved secrets couldn’t be read — check the secret key.',
   };
 
-  // Plain endings for what the server says about one field, matched on its
-  // message; the field's label from the page goes in front.
+  // What to do about one field, matched on what the server says of it; the field's
+  // name from the page goes in front, and {unit} is the one that name ends in.
   var FIELD_ERROR_WORDS = [
-    [/scheme must be http or https/i, 'must start with http:// or https://.'],
-    [/must include a host/i, 'needs a server name after http:// or https://.'],
-    [/invalid URL/i, 'is not a valid address.'],
-    [/must not exceed|at most \d+ characters|too long/i, 'is too long.'],
-    [/start or end with \*{4}/, 'can’t start or end with ****.'],
-    [/CR, LF, or NUL|ASCII printable/i, 'has characters that are not allowed.'],
-    [/must be between (\d+) and (\d+)( \w+)?/i, 'must be between $1 and $2$3.'],
-    [/must be at least (\d+)( \w+)?/i, 'must be at least $1$2.'],
-    [/must be at most (\d+)( \w+)?/i, 'must be at most $1$2.'],
-    [/integer/i, 'must be a whole number.'],
-    [/timezone/i, 'is not a time zone mediaman knows.'],
-    [/must be one of/i, 'is not one of the choices offered.'],
-    [/must be a number from (\d+) to (\d+)/i, 'must be a number from $1 to $2.'],
-    [/must be an AWS region, such as ([\w-]+)/i, 'must be an AWS region, such as $1.'],
-    [/host name or an IP address/i, 'must be a host name or an IP address.'],
-    [/must be an email address/i, 'must be an email address.'],
-    [/must be capital letters and digits/i, 'must be capital letters and digits.'],
-    [/must be ASCII letters, digits and symbols/i, 'must be ASCII letters, digits and symbols.'],
+    [/scheme must be http or https/i, 'enter an address that starts with http:// or https://.'],
+    [/must include a host/i, 'add a server name after http:// or https://.'],
+    [/invalid URL/i, 'enter a valid address.'],
+    [/must not exceed|at most \d+ characters|too long/i, 'this is too long.'],
+    [/start or end with \*{4}/, 'it can’t start or end with ****.'],
+    [/CR, LF, or NUL|ASCII printable/i, 'remove the characters that are not allowed.'],
+    [/must be between (\d+) and (\d+)( \w+)?/i, 'enter a number from $1 to $2$3.'],
+    [/must be at least (\d+)( \w+)?/i, 'enter at least $1$2.'],
+    [/must be at most (\d+)( \w+)?/i, 'enter at most $1$2.'],
+    [/integer/i, 'enter a whole number{unit}.'],
+    [/timezone/i, 'choose a time zone mediaman knows.'],
+    [/must be one of/i, 'choose one of the options offered.'],
+    [/must be a number from (\d+) to (\d+)/i, 'enter a number from $1 to $2.'],
+    [/must be an AWS region, such as ([\w-]+)/i, 'enter an AWS region, such as $1.'],
+    [/host name or an IP address/i, 'enter a host name or an IP address.'],
+    [/must be an email address/i, 'enter an email address.'],
+    [/must be capital letters and digits/i, 'use capital letters and digits only.'],
+    [/must be ASCII letters, digits and symbols/i, 'use plain letters, digits and symbols only.'],
   ];
 
   function inWords(names) {
@@ -493,18 +493,20 @@
   }
 
   function fieldError(key, msg) {
+    // "Keep free on each disk, in GB": the unit is said with the number, not the name.
+    var named = /^(.*?)(?:,? in (\w+))?$/.exec(fieldLabel(key));
+    var label = named[1], unit = named[2];
     for (var i = 0; i < FIELD_ERROR_WORDS.length; i++) {
       var m = msg.match(FIELD_ERROR_WORDS[i][0]);
       if (m) {
-        var words = FIELD_ERROR_WORDS[i][1].replace(/\$(\d)/g, function (_, n) { return m[n] || ''; });
-        var label = fieldLabel(key);
-        // "Space to keep free on each disk, in GB" ends in the unit the words end in: it is said once, at the end.
-        var unit = / (\w+)\.$/.exec(words);
-        var named = unit && label.match(new RegExp('^(.+) in ' + unit[1] + '$', 'i'));
-        return (named ? named[1] : label) + ' ' + words;
+        var words = FIELD_ERROR_WORDS[i][1]
+          .replace('{unit}', unit ? ' of ' + unit : '')
+          .replace(/\$(\d)/g, function (_, n) { return m[n] || ''; });
+        if (unit) words = words.replace(/(\d)\.$/, '$1 ' + unit + '.');
+        return label + ': ' + words;
       }
     }
-    return fieldLabel(key) + ' is not valid.';
+    return label + ': that value can’t be saved.';
   }
 
   var NO_ADMIN = 'You no longer have admin access. Reload the page.';
@@ -608,7 +610,7 @@
         var low = min !== null && min !== '' && !(n >= Number(min));
         var high = max !== null && max !== '' && !(n <= Number(max));
         if (!low && !high) return null;
-        // "Space to keep free on each disk, in GB" gives the unit the reason ends in.
+        // "Keep free on each disk, in GB" gives the unit the reason ends in.
         var unit = /\sin (\w+)$/.exec(fieldLabel(el.id));
         var range = min !== null && max !== null ? 'must be between ' + min + ' and ' + max
           : low ? 'must be at least ' + min : 'must be at most ' + max;

@@ -238,6 +238,24 @@ def test_a_film_is_forgotten_by_the_engine_and_its_files_removed(conn, root, mon
     assert confirmed is not None
 
 
+def test_a_file_with_another_link_is_deleted_and_counts_as_no_room(
+    conn, root, tmp_path, monkeypatch
+):
+    engine = _engine(root)
+    paths = _film(engine)
+    os.link(paths[0], tmp_path / "other-link.mkv")
+    _switch_on(monkeypatch, engine)
+    _item(conn, "m1", paths)
+
+    _delete(conn, "m1")
+
+    assert not os.path.exists(paths[0])
+    booked = conn.execute(
+        "SELECT space_reclaimed_bytes FROM audit_log WHERE action = 'deleted'"
+    ).fetchone()
+    assert not booked[0]
+
+
 def test_a_seasons_files_the_engine_gives_back_go_even_where_plex_lists_fewer(
     conn, root, monkeypatch
 ):

@@ -48,6 +48,7 @@ import logging
 import os
 import posixpath
 import re
+import secrets
 import sqlite3
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
@@ -613,7 +614,9 @@ def _write_marker(root: str) -> bool:
     except OSError as exc:
         logger.warning("the marker of the root folder %s was not written: %s", root, exc)
         return False
-    os.close(fd)
+    # A word of its own tells it from the marker of a mount point below; a full disk goes without.
+    with contextlib.suppress(OSError), os.fdopen(fd, "w") as file:
+        file.write(secrets.token_hex(8))
     return True
 
 
@@ -1245,6 +1248,8 @@ class Importer:
             quality=file_quality(fields),
             revision=Revision(fields["revision_real"], fields["revision_version"]),
             score=ctx.merged.language_score(list(parsed.languages), ctx.original_language),
+            sound=ctx.merged.sound(list(parsed.languages), ctx.original_language),
+            third=ctx.merged.is_third(list(parsed.languages), ctx.original_language),
             release_group=parsed.release_group,
         )
         return all(

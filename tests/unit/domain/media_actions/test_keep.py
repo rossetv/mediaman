@@ -43,6 +43,13 @@ def test_keep_forever_has_no_end_and_a_later_keep_replaces_it(conn, movie):
     assert (row["action"], row["snooze_duration"]) == ("snoozed", "90 days")
 
 
+def test_a_keep_for_ever_is_recorded_in_good_english(conn, movie):
+    _keep(conn, "forever")
+
+    detail = conn.execute("SELECT detail FROM audit_log").fetchone()["detail"]
+    assert detail == "Kept forever by admin (boss)"
+
+
 def test_the_door_it_came_through_is_in_the_history_line(conn, movie):
     _keep(conn, via="Claude (an app)")
 

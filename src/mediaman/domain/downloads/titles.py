@@ -211,7 +211,7 @@ class Item(TypedDict):
     can: list[Press]
     stuck: NotRequired[Stuck]
     why: NotRequired[str]
-    #: ``Asks`` of its library's empty folder; a viewer's has "" for the page.
+    #: ``Asks`` of its library's folder; a viewer's has "" for the page.
     asks: NotRequired[dict[str, str]]
     part: NotRequired[str]
     room: NotRequired[dict[str, object]]
@@ -304,7 +304,7 @@ class Part:
     stuck: Stuck | None = None
     why: str = ""
     told: str = ""
-    #: Set where its library's empty folder waits for a yes.
+    #: Set where mediaman could not write to its library's folder when it was chosen.
     asks: Asks | None = None
     another: bool = False
     #: It is to take the place of a file that is there, which plays meanwhile.

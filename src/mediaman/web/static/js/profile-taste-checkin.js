@@ -116,7 +116,7 @@
 
   function poster(a) {
     a = a || {};
-    if (a.poster) return '<span class="ck-pp" title="' + esc(a.title) + '"><img src="' + esc(a.poster) + '" alt="" decoding="async"></span>';
+    if (a.poster) return '<span class="ck-pp" title="' + esc(a.title) + '"><img src="' + esc(a.poster) + '" alt="" decoding="async" data-broken-on-error></span>';
     return '<span class="ck-pp" data-noart title="' + esc(a.title) + '"><span class="ck-pp__name">' + esc(a.title) + '</span></span>';
   }
   function anchorsOf(st) { return st && st.anchors && st.anchors.length ? st.anchors : [{ title: st ? st.name : '', poster: null }]; }

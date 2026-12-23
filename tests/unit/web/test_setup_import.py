@@ -443,7 +443,7 @@ def test_adopting_from_plex_prepares_the_choices_then_records_the_answer(
     assert _setting(conn, "setup_source") == "plex"
 
 
-def test_an_empty_folder_set_up_from_plex_waits_for_a_yes_without_a_restart(
+def test_an_empty_folder_set_up_from_plex_is_used_at_once(
     client_for, plex_set_up, conn, tmp_path, monkeypatch
 ):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
@@ -463,8 +463,8 @@ def test_an_empty_folder_set_up_from_plex_waits_for_a_yes_without_a_restart(
     resp = client.post("/api/setup/import/plex", json={"choices": [choice]})
     _until(_job(resp.json()["id"]), "done")
 
-    assert presence.waiting(conn) == [str(tmp_path / "films")]
-    assert not (tmp_path / "films" / ".mediaman-root").exists()
+    assert presence.away(conn) == []
+    assert (tmp_path / "films" / ".mediaman-root").is_file()
 
 
 def test_a_plex_choice_the_engine_would_refuse_ends_the_job_in_its_words_and_frees_the_slot(
@@ -772,7 +772,7 @@ def _finish_setup(conn: sqlite3.Connection) -> None:
     conn.commit()
 
 
-def test_an_empty_folder_moved_in_from_the_apps_waits_for_a_yes(
+def test_an_empty_folder_moved_in_from_the_apps_is_used_at_once(
     client_for, conn, monkeypatch, tmp_path
 ):
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
@@ -792,8 +792,8 @@ def test_an_empty_folder_moved_in_from_the_apps_waits_for_a_yes(
     client.post(f"/api/setup/import/{job_id}/apply")
     _until(_job(job_id), "done")
 
-    assert presence.away(conn) == [str(folder)]
-    assert not (folder / ".mediaman-root").exists()
+    assert presence.away(conn) == []
+    assert (folder / ".mediaman-root").is_file()
 
 
 @pytest.mark.parametrize("which", range(3))

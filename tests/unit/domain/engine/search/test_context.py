@@ -225,6 +225,7 @@ def test_an_unlisted_episode_nobody_has_or_wants_holds_no_season_pack_back(conn)
 
 def test_an_unlisted_episode_with_no_air_date_does_not_count_a_season_as_unaired(conn):
     sid, ep = _show(conn, profile_id=_profile(conn))
+    conn.execute("UPDATE engine_series SET numbering_source = 'frozen'")
     conn.execute(
         "UPDATE engine_episodes SET air_date_utc = NULL, gone_from_source_at = ? WHERE id = ?",
         (ISO, ep[1, 3]),
@@ -392,3 +393,19 @@ def test_a_name_is_shared_with_a_title_that_only_adds_its_year_or_country(
 
     assert ctx.known_as == (() if shared else ("Former Title",))
     assert set(ctx.shared) == ({"Former Title"} if shared else set())
+
+
+def test_the_original_name_is_asked_by_after_the_folders_and_a_country_mark_never(conn):
+    root = store.add_root_folder(conn, "tv", "/library", ISO)
+    title = store.add_series(
+        conn, tmdb_id=801, title="Example Title", now=ISO, year=2019, root_folder_id=root,
+        path="Example Title (UK)", profile_id=_profile(conn),
+    )  # fmt: skip
+    for alias, source in (
+        ("Titre Exemple", "original"),
+        ("Example Title (UK)", "country"),
+        ("Foreign", "tmdb"),
+    ):
+        store.add_alias(conn, "series", title, alias, source)
+
+    assert load_context(conn, Unit("tv", title), NOW).known_as == ("Titre Exemple",)

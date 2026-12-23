@@ -23,8 +23,13 @@ from mediaman.domain.engine.decide.specs import year_fits
 from mediaman.domain.engine.decide.types import Episode, TitleContext
 from mediaman.domain.engine.indexers.newznab import SearchKind
 from mediaman.domain.engine.indexers.search import SearchRequest
+from mediaman.domain.engine.release.parse_movie import LATIN_SPELT
 
 EPISODE_QUERY_CAP = 4
+
+_APOSTROPHES = str.maketrans("", "", "'’‘`´ʼ")
+#: A number written in groups of three, which posts write as one.
+_GROUPED = re.compile(r"(?<![\d.,])\d{1,3}(?:[,.]\d{3})+(?!\d)")
 
 
 def searched_episodes(ctx: TitleContext, aired: Collection[int]) -> list[Episode]:
@@ -162,7 +167,7 @@ def other_name_queries(ctx: TitleContext, episodes: Iterable[Episode]) -> list[S
     own = _words(_name(ctx))
     # Releases are named in Latin letters, and a name that holds every word of the title's own
     # finds nothing that one does not.
-    other = next((a for a in ctx.known_as if _is_latin(a) and not own <= _words(a)), None)
+    other = next((a for a in ctx.known_as if _is_latin(a) and not own <= _words(_sent(a))), None)
     if other is None:
         return []
     ctx = replace(ctx, names=(other,))
@@ -176,16 +181,32 @@ def _plain(name: str) -> str:
     return "".join(c for c in unicodedata.normalize("NFKD", name) if not unicodedata.combining(c))
 
 
+def _sent(name: str) -> str:
+    """*name* as an indexer is asked for it: indexers match words as written, and post names
+    carry no accents or punctuation."""
+    text = unicodedata.normalize("NFC", name).translate(_APOSTROPHES).replace("&", " and ")
+    text = _GROUPED.sub(lambda n: re.sub(r"[,.]", "", n[0]), text)
+    # Letter by letter: decomposing the whole name would split Hangul and unvoice kana.
+    spelt = (
+        c if not (b := _plain(c).translate(LATIN_SPELT)) or not b.isascii() else b for c in text
+    )
+    kept = "".join(
+        c if unicodedata.category(c)[0] in "LMN" or c in "\u200c\u200d" else " "
+        for c in "".join(spelt)
+    )
+    return " ".join(kept.split()) or name.strip()
+
+
 def _words(name: str) -> set[str]:
     return set(re.findall(r"[^\W_]+", _plain(name).casefold()))
 
 
 def _is_latin(name: str) -> bool:
-    return not any(c.isalpha() and not c.isascii() for c in _plain(name))
+    return not any(c.isalpha() and not c.isascii() for c in _sent(name))
 
 
 def _name(ctx: TitleContext) -> str:
-    return ctx.names[0].strip() if ctx.names else ""
+    return _sent(ctx.names[0]) if ctx.names else ""
 
 
 def _ids(ctx: TitleContext, kinds: tuple[str, ...]) -> dict[str, int | str]:

@@ -1184,7 +1184,7 @@ def _movie(
         if info is not None:
             store.set_title_runtime(conn, "movie", movie_id, info.runtime_minutes)
             for alt in info.alt_titles:
-                store.add_alias(conn, "movie", movie_id, alt.title, "tmdb", alt.season_number)
+                store.add_alias(conn, "movie", movie_id, alt.title, alt.source, alt.season_number)
         store.add_movie_file(
             conn, movie_id, parts[-1], _added(item, lib.now), **_file_fields(path, size, "movie")
         )
@@ -1303,7 +1303,7 @@ def _series(
             path=_folders(home),
         )
         for alt in info.alt_titles:
-            store.add_alias(conn, "series", series_id, alt.title, "tmdb", alt.season_number)
+            store.add_alias(conn, "series", series_id, alt.title, alt.source, alt.season_number)
         store.refresh_episodes(conn, series_id, plan.episodes, lib.now)
         # So it is refreshed next, which makes it an anime where it is one and its files fit.
         conn.execute("UPDATE engine_series SET last_refreshed_at = NULL WHERE id = ?", (series_id,))

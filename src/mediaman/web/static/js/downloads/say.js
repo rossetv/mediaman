@@ -15,7 +15,7 @@
  *   outage(code, admin, asOf) {title, line, retry, link, tone} of the note over the list
  *   notes(outage, stops, admin, asOf)  those notes: what stops all downloading (*stops*, problem
  *                             codes), a note for each heading, else the outage's own
- *   gb(bytes)                 "4.4 GB"
+ *   gb(bytes)                 "4.4 GB", "300 MB" below one
  *   time(minutes)             "<1 min", "12 min", "1 h 5 min", "21 h"
  *
  * *outage* is the answer's, or "unreached" where mediaman itself does not answer and
@@ -92,7 +92,8 @@
     var n = bytes / 1073741824;
     return n >= 10 ? String(Math.round(n)) : n.toFixed(1).replace(/\.0$/, '');
   }
-  D.gb = function (bytes) { return gbs(bytes) + ' GB'; };
+  /* In MB below a GB, where GB would round to nothing. */
+  D.gb = function (bytes) { var mb = Math.round(bytes / 1048576); return mb < 1024 ? mb + ' MB' : gbs(bytes) + ' GB'; };
   function duration(minutes) {
     if (minutes < 1) return '<1 min';
     if (minutes >= 600) return Math.round(minutes / 60) + ' h';
@@ -182,7 +183,7 @@
 
   function sizeOf(item) {
     var size = item.size || {};
-    return known(size.done) && known(size.total) ? gbs(size.done) + ' of ' + D.gb(size.total) + '.' : '';
+    return known(size.done) && known(size.total) ? D.gb(size.done).replace(' GB', '') + ' of ' + D.gb(size.total) + '.' : '';
   }
 
   function said(when, sub, more) {

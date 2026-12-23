@@ -750,6 +750,8 @@ def test_the_queue_tells_no_search_for_what_the_source_lists_no_longer(conn):
         "UPDATE engine_episodes SET gone_from_source_at = ? WHERE id != ?", (_at(5), there)
     )
     conn.commit()
+    conn.execute("UPDATE engine_series SET numbering_source = 'frozen'")
+    conn.commit()
     engine = _on_engine(conn)
 
     [item] = engine.queue()
@@ -818,9 +820,7 @@ def test_health_says_once_that_the_disk_of_a_chosen_library_is_away(conn, tmp_pa
     assert codes.count("library_away") == 1 and "folder_missing" not in codes
 
 
-def test_health_says_a_library_folder_that_was_never_there_cannot_be_found(
-    conn, tmp_path, monkeypatch
-):
+def test_health_says_a_library_folder_that_was_never_there_is_away(conn, tmp_path, monkeypatch):
     folder = tmp_path / "tv"
     # Else the folder is also told of as one nothing may be deleted from.
     monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(tmp_path))
@@ -829,18 +829,18 @@ def test_health_says_a_library_folder_that_was_never_there_cannot_be_found(
 
     said = [p for p in engine.health().problems if str(folder) in p]
 
-    assert said == [presence.NOT_FOUND.format(folder=folder)]
+    assert said == [presence.AWAY.format(folder=folder)]
 
 
 def test_health_names_a_new_library_folder_mediaman_cannot_write_to(conn, tmp_path):
     folder = tmp_path / "tv"
     folder.mkdir()
     store.add_root_folder(conn, "tv", str(folder), NOW.isoformat())
-    presence.say_connected(conn, str(folder), lambda _: False)
+    presence.choose(conn, lambda _: False, [str(folder)])
 
     problems = _on(conn, _Client()).health().problems
 
-    assert presence.SAID_UNMARKED.format(folder=folder) in problems
+    assert presence.UNMARKED.format(folder=folder) in problems
 
 
 def test_health_asks_the_client_nothing_when_the_watcher_read_it_just_now(conn):
@@ -1201,11 +1201,11 @@ def test_a_title_of_an_empty_library_waiting_for_a_yes_is_told_as_that_and_not_a
         (f"the root folder {folder} is not mounted",),
     )
     conn.commit()
-    presence.note_seen(conn, lambda _: True)
+    presence.choose(conn, lambda _: False, [str(folder)])
     engine = _on(conn, _Client())
-    words = "The films folder is empty. Say whether its disk is connected."
+    words = "mediaman can’t write to the films folder. Check its permissions."
     page = "settings/files/library-7"
-    asks = Asks("films", page)
+    asks = Asks("films", page, unwritable=True)
 
     by_tmdb = {item.key.tmdb_id: item for item in engine.queue()}
     health = engine.health()
@@ -1214,7 +1214,8 @@ def test_a_title_of_an_empty_library_waiting_for_a_yes_is_told_as_that_and_not_a
     assert (by_tmdb[902].asks, by_tmdb[902].attention) == (asks, words)
     assert [p.asks for p in health.found if p.code == "library_away"] == [asks]
 
-    # Something is recorded there: now its disk is away, and a yes would not help.
+    # Another folder whose disk is away is told of as that.
+    conn.execute("DELETE FROM engine_meta")
     store.add_movie_file(conn, movie, "Example.mkv", NOW.isoformat())
     by_tmdb = {item.key.tmdb_id: item for item in engine.queue()}
 
