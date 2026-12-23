@@ -1174,7 +1174,7 @@
      no longer the season named. *all* is given where they are all there is of the show here: the
      numbers of its seasons still on their way, which stay. With none, the show is meant, not its seasons,
      and none that comes later is fetched. */
-  function deleteSeasons(showRk, title, seasons, opener, all, working) {
+  function deleteSeasons(showRk, title, seasons, opener, all, working, say) {
     var whole = !!all && !all.length;
     var ids = seasons.map(function (s) { return String(s.id); });
     var names = seasonNames(seasons.map(function (s) { return s.number; }));
@@ -1194,8 +1194,11 @@
       giveBack(opener);
       return out;
     }
+    function refused(why) {
+      if (!say || !say(why)) window.UIFeedback.error(why);
+    }
     function changed(why) {
-      window.UIFeedback.error(why);
+      refused(why);
       emit('done', Object.assign({}, detail, { action: 'changed' }));
       return done(REFUSED);
     }
@@ -1203,6 +1206,7 @@
     ids.forEach(function (id) { _busy[id] = 'delete'; });
     /* *items*: the seasons as they are shown in this question. */
     function ask(items, again) {
+      core.clearErrors();
       return window.UIFeedback.confirm({
         title: 'Delete ' + names + ' of ' + title + '?',
         body: (again ? CHANGED_SINCE + ' ' : '') + goesBody(items.reduce(function (sum, i) { return sum + i.bytes; }, 0), items.length > 1, all),
@@ -1235,9 +1239,9 @@
     }
     function failed(err) {
       var unknown = err.error === 'network_error' || (err.status >= 500 && !(err.data && err.data.message));
-      if (unknown) window.UIFeedback.error('mediaman didn’t answer, so ' + names + ' may or may not be gone. Look at what is here before you try again.');
+      if (unknown) refused('mediaman didn’t answer, so ' + names + ' may or may not be gone. Look at what is here before you try again.');
       // Of several, the server's words name the season they are about.
-      else core.sayNotDeleted(ids.length > 1 ? title : names + ' of ' + title, err, ids.length);
+      else core.sayNotDeleted(ids.length > 1 ? title : names + ' of ' + title, err, ids.length, say);
       /* Some of it may be gone: the title is read again. */
       emit('done', detail);
       return done(err.error === 'already_deleted' && ids.length === 1 ? DONE : REFUSED);
@@ -1326,8 +1330,9 @@
     });
   }
 
-  /* opts: {kind: 'movie'|'season', size, showRk, started, body, number, bytes}, started being called
-     once the person has confirmed, and body the question's words in place of kind's and size's. With
+  /* opts: {kind: 'movie'|'season', size, showRk, started, body, number, bytes, say}, started being
+     called once the person has confirmed, body the question's words in place of kind's and size's,
+     and say writing why it was refused in place of a message (false where it cannot). With
      bytes, the size they are shown, and number, a season's, it is deleted only while it still is
      that; else they are asked anew. Resolves true once the item is gone. */
   function confirmDelete(mediaId, title, opts) {
@@ -1340,6 +1345,7 @@
     }
     var detail = { action: 'delete', id: id, showRk: opts.showRk || '' };
     function ask(items, body) {
+      core.clearErrors();
       return window.UIFeedback.confirm({
         title: 'Delete ' + (title || 'this item') + '?',
         body: body,
@@ -1365,11 +1371,12 @@
           if (code === 'plan_changed') {
             return readAgain(items, opts.showRk).then(function (now) {
               if (now) return ask(now, CHANGED_SINCE + ' ' + goesBody(now[0].bytes));
-              window.UIFeedback.error(CHANGED_SINCE + ' Look at ' + (title || 'the item') + ' again.');
+              var why = CHANGED_SINCE + ' Look at ' + (title || 'the item') + ' again.';
+              if (!opts.say || !opts.say(why)) window.UIFeedback.error(why);
               return false;
             });
           }
-          if (!backedOut(err)) core.sayNotDeleted(title || 'the item', err);
+          if (!backedOut(err)) core.sayNotDeleted(title || 'the item', err, undefined, opts.say);
           return gone;
         });
       });
