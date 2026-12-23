@@ -646,12 +646,13 @@ def test_one_title_on_many_files_does_not_make_a_season_anothers(untitled):
 def test_a_title_with_other_words_after_it_only_leans(
     alike, minutes, older, newer, how, folder, ours
 ):
-    """The words may be this show's title, which its guide has otherwise."""
+    """The words may be this show's title, which its guide has otherwise. Where that has none for the
+    episode, no such release is fetched; a file by one is judged all the same."""
     alike.lengths(older, newer)
     _call(alike, alike.new, 2, "Into the Dark")
     _call(alike, alike.old, 2, ours)
     release = "Harbour.Lights.S02E02.Into.the.Dark.Wood.1080p.WEB-GRP"
-    assert _taken(alike, release) == [release]
+    assert _taken(alike, release) == ([] if ours == "Episode 2" else [release])
     done, _ = alike.download(release, "a.mkv", episodes=[_second(alike, 2)], minutes=minutes)
     assert done.result is (Result.FAILED if how else Result.IMPORTED)
     assert folder is None or done.folder is folder

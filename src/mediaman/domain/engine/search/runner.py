@@ -1376,7 +1376,10 @@ class SearchRunner:
                     and self._may_take(conn, v, ctx, aired, replacing)
                     and (parts or not self._deleted(conn, v.candidate, ctx))
                 ):
-                    found_for = doubtful if says_not(v.candidate, ctx) else takes
+                    film = v.candidate.parsed.movie
+                    # The year is all that a name can say of which film it is.
+                    unsaid = says_not(v.candidate, ctx) and not (film and film.year)
+                    found_for = doubtful if unsaid else takes
                     found_for.update(_slots(v.candidate, ctx))
             needed -= takes
             calls = more() if needed else []

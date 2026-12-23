@@ -129,6 +129,7 @@ def test_the_word_of_a_language_in_an_episodes_title_makes_no_dub_of_it(duel):
         (1, "Fish.Supper", True),
         (3, "Auditions.3", True),
         (4, "Grand.Final.Part.1", True),
+        (2, "Just.for.Fun", True),
         # Another episode's title is not this one's.
         (2, "Nine.Cooks.Compete.Part.1", True),
     ],

@@ -536,6 +536,12 @@ _SMALL = frozenset(
     {"for", "with", "from", "der", "die", "das", "den", "des", "und", "les", "los"}
     | {"las", "una", "uno", "del", "von", "que"}
 )
+#: The same of an episode's title.
+_LITTLE = _SMALL | frozenset(
+    {"this", "that", "these", "those", "what", "when", "where", "who", "why", "how", "you", "your"}
+    | {"our", "his", "her", "its", "their", "they", "them", "she", "was", "are", "were", "has"}
+    | {"have", "not", "all", "but", "into", "onto", "over", "out", "off", "too", "very"}
+)
 _COUNTRIES = frozenset({"us", "usa", "uk", "au", "nz", "ca"})
 #: Who a title is posted with the name of before it, and no other title by itself.
 _MAKERS = frozenset(
@@ -699,7 +705,7 @@ def _telling(words: Iterable[str], names: Collection[str]) -> frozenset[str]:
         w
         for w in words
         if len(w) > 2
-        and not (w[0].isdigit() or w in _SMALL or w in _DATED or w in _NUMBERS or w in names)
+        and not (w[0].isdigit() or w in _LITTLE or w in _DATED or w in _NUMBERS or w in names)
         and not (_COMMON_TITLE.fullmatch(w) or _COMMON_TITLE.fullmatch(f"{w} final"))
     )
 
