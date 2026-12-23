@@ -726,7 +726,7 @@ def delete_scheduled_action(conn: sqlite3.Connection, action_id: int) -> None:
 
 # eviction_meta key of a deletion row lined up by the evictor; its value names what the room is for.
 _EVICTION_KEY = "evicting:"
-# After that key, the one of the admin who pressed for it.
+# After that key, the admin it was lined up for, in a row from a version that let one press for it.
 _PRESSED_BY = ":by"
 
 
@@ -735,15 +735,12 @@ def schedule_eviction(
     media_item_id: str,
     detail: str,
     now_iso: str,
-    *,
-    by: str | None = None,
 ) -> int:
     """Line up the title's removal as an eviction due now; return its row's id.
 
     An active deletion of the title, such as one an earlier eviction left part done,
     is taken rather than a second one added beside it. Its removal is booked as
-    ``evicted`` with *detail*, what the room is for, and as the doing of *by*, the admin who
-    pressed for it, where one did. Does not commit.
+    ``evicted`` with *detail*, what the room is for. Does not commit.
     """
     found = conn.execute(
         "SELECT id FROM scheduled_actions WHERE media_item_id = ? AND action = ? "
@@ -768,11 +765,6 @@ def schedule_eviction(
         "INSERT OR REPLACE INTO eviction_meta (key, value) VALUES (?, ?)",
         (f"{_EVICTION_KEY}{action_id}", detail),
     )
-    if by is not None:
-        conn.execute(
-            "INSERT OR REPLACE INTO eviction_meta (key, value) VALUES (?, ?)",
-            (f"{_EVICTION_KEY}{action_id}{_PRESSED_BY}", by),
-        )
     return action_id
 
 

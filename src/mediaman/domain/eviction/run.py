@@ -515,15 +515,11 @@ class _Pass:
     may: dict[str, bool] = field(default_factory=dict)
     #: The titles passed over as a file of theirs is not of the size on record.
     changed: set[str] = field(default_factory=set)
-    #: The admin for whose press titles go now, None while they go by the evictor's own rules.
-    by: str | None = None
-    #: Whether it only works out what would go, and so keeps nothing of what it reads.
-    looks_only: bool = False
 
     @property
     def keep_free(self) -> int:
-        """The bytes that must stay free on each disk, none while eviction is off."""
-        return self.cfg.keep_free_gb * GB if self.cfg.mode == "on" else 0
+        """The bytes that must stay free on each disk."""
+        return self.cfg.keep_free_gb * GB
 
     def queue(self) -> list[QueueItem]:
         """What is on its way, and what waits only for room to be fetched: what is there of a
@@ -608,7 +604,7 @@ class _Pass:
         return said, watch.title
 
     def _incoming(self, disk: LibraryDisk) -> Incoming:
-        report = _foresee(self.conn, self.engine, self.disks, keep=not self.looks_only)
+        report = _foresee(self.conn, self.engine, self.disks)
         return report.by_disk.get(disk.disk_key, Incoming()).counting(self._goes)
 
     def _goes(self, old: OldFile) -> bool:
@@ -833,7 +829,7 @@ class _Pass:
         if self.guards is None:
             return None
         noted = set(removals(conn))
-        action_id = schedule_eviction(conn, candidate.media_item_id, detail, now_iso(), by=self.by)
+        action_id = schedule_eviction(conn, candidate.media_item_id, detail, now_iso())
         conn.commit()
         result = self.execute({action_id}, disk)
         drop_unstarted_eviction(conn, action_id)
@@ -919,11 +915,9 @@ class _Room:
 
     def _comes_back(self, candidate: Candidate) -> bool:
         """Whether a copy of *candidate* could be found, asked afresh, once a pass, as a stored
-        answer may be old; one of which none is found stays. A pass that only looks asks nothing,
-        as that takes minutes."""
+        answer may be old; one of which none is found stays."""
         media_id = candidate.media_item_id
-        asks = self.run.cfg.evict_only_recoverable and not self.run.looks_only
-        if asks and media_id not in self.found:
+        if self.run.cfg.evict_only_recoverable and media_id not in self.found:
             self.found[media_id] = check_now(self.run.conn, media_id).found
             if not self.found[media_id]:
                 logger.info("eviction: no copy of %s can be found; it stays", candidate.title)
@@ -1000,17 +994,14 @@ def _plan(
 
 
 def _foresee(
-    conn: sqlite3.Connection, engine: Engine, disks: Sequence[LibraryDisk], *, keep: bool = True
+    conn: sqlite3.Connection, engine: Engine, disks: Sequence[LibraryDisk]
 ) -> IncomingReport:
     """What the downloads still do to each disk, with what each has there kept for when nothing
-    else tells it, where *keep*. Until that was kept once, which takes the client's answer,
-    nothing is."""
+    else tells it. Until that was kept once, which takes the client's answer, nothing is."""
     before = read_there(conn)
     may_begin = before is not None or engine.client_known()
     landing, uses = engine.landing_by_disk(), engine.still_to_write()
     report = foresee_engine(landing, disks, uses, engine.wishes(), before)
-    if not keep:
-        return report
     follow_stopped(conn, engine.taken_out)
     now = {ref: held for ref, held in (before or {}).items() if ref in uses} | report.there()
     # What ends it counts what it has; this is for one that ended as that was being measured.
@@ -1042,12 +1033,9 @@ def measure_again(conn: sqlite3.Connection, ref: str) -> None:
         logger.info("eviction: what a download has on the disks is not measured: %s", exc)
 
 
-def _take_back(
-    run: _Pass, look: _Look, short: Callable[[_Look], int], *, looks_only: bool = False
-) -> _Look:
+def _take_back(run: _Pass, look: _Look, short: Callable[[_Look], int]) -> _Look:
     """Stop better copies nobody asked for, as few as it takes, before a title goes for want of
-    the room they hold, by what the disk is *short* of; the disk as it then is. With *looks_only*
-    none is stopped, and it is told as it would be."""
+    the room they hold, by what the disk is *short* of; the disk as it then is."""
     past: set[str] = set()
     while need := short(look):
         may = [
@@ -1061,9 +1049,8 @@ def _take_back(
         if one is None or left >= need:
             break
         past.add(one.download_id)
-        if looks_only or run.engine.take_back(one.download_id):
-            if not looks_only:
-                logger.info("eviction: the better copy of %s gives up its room", one.title)
+        if run.engine.take_back(one.download_id):
+            logger.info("eviction: the better copy of %s gives up its room", one.title)
             look = look.without(one)
     return look
 

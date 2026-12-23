@@ -20,7 +20,6 @@ from mediaman.domain.eviction.disks import (
     frees_now,
     library_disks,
     linked_titles,
-    stamps_now,
 )
 from mediaman.domain.eviction.line import line_for
 from mediaman.domain.eviction.playing import PlayingNow
@@ -616,8 +615,7 @@ def test_a_mount_point_holding_only_what_mediaman_made_is_untrusted_where_titles
     assert not disk.trusted and disk.reason == "the folder is empty"
 
 
-@pytest.mark.parametrize("read", [frees_now, stamps_now])
-def test_what_is_read_of_a_disk_is_of_the_files_asked_about(tmp_path, monkeypatch, read):
+def test_what_is_read_of_a_disk_is_of_the_files_asked_about(tmp_path, monkeypatch):
     ours, theirs = tmp_path / "ours", tmp_path / "theirs"
     ours.write_bytes(b"x")
     theirs.write_bytes(b"xxx")
@@ -631,14 +629,13 @@ def test_what_is_read_of_a_disk_is_of_the_files_asked_about(tmp_path, monkeypatc
         return real(path, **where)
 
     monkeypatch.setattr(os, "lstat", slow)
-    other = threading.Thread(target=lambda: read("d", [str(theirs)]))
+    other = threading.Thread(target=lambda: frees_now("d", [str(theirs)]))
     other.start()
     assert began.wait(5)
     threading.Timer(0.05, go_on.set).start()
-    found = read("d", [str(ours)])
+    found = frees_now("d", [str(ours)])
     other.join()
-    size = found if read is frees_now else found[0][1][0]
-    assert size == 1
+    assert found == 1
 
 
 def test_that_anothers_files_cannot_be_read_says_nothing_of_ones_own(tmp_path, monkeypatch):
