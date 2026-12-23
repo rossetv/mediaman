@@ -34,6 +34,17 @@ def kept_under_another_key(
 
 def a_keep_could_reach(conn: sqlite3.Connection) -> set[str]:
     """The ids of the titles a live keep could make ``is_kept_under_another_key`` say yes to."""
+    if conn.in_transaction:
+        return _reached(conn)
+    # One state of the library for every select: a scan between two could move a kept title.
+    conn.execute("BEGIN")
+    try:
+        return _reached(conn)
+    finally:
+        conn.rollback()
+
+
+def _reached(conn: sqlite3.Connection) -> set[str]:
     now = now_iso()
     kept = {
         r[0]
