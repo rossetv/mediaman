@@ -111,7 +111,7 @@
       {% if dl_open %}<noscript><section class="dl-noscript" aria-labelledby="dl-noscript-title">
         <h2 class="watch-row__title" id="dl-noscript-title">Downloading</h2>
         {% set dl_says = {'ready': 'Ready to watch', 'almost_ready': 'Almost ready', 'needs_attention': 'Needs attention',
-          'queued': 'Getting it', 'stuck': 'Not available yet', 'searching': 'Looking for a copy'} %}
+          'queued': 'Waiting its turn', 'stuck': 'Still looking', 'searching': 'Still looking'} %}
         {% if not downloads_on %}
         <p>Downloads aren’t set up.</p>
         {% elif downloading %}

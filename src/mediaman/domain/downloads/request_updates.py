@@ -2,7 +2,8 @@
 
 One mail, "still looking", goes to the people waiting on a request row once the title has been
 searched for an hour and the row is an hour old, or at once when the engine has given it up for
-a while: it is still looked for then, only seldom. The row stays open, for the ready mail.
+a while, or all it finds is of release groups that are left out. It is still looked for, and the
+row stays open, for the ready mail.
 
 A person hears of every row due in one pass in one mail. It goes once per row: ``looking_sent_at``
 is stamped before the send, and the stamp is taken back when the send fails so a later pass tries
@@ -34,6 +35,7 @@ from mediaman.domain.downloads._notification_send import (
 )
 from mediaman.domain.downloads.notifications import _fetch_suggestions_batch, _give_up
 from mediaman.domain.downloads.queue.from_engine import not_out_yet
+from mediaman.domain.downloads.titles import IN_LINE
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
     Engine,
@@ -50,6 +52,8 @@ logger = logging.getLogger(__name__)
 #: How long a title is searched for, and a request waits, before its requester hears it is
 #: still being looked for: one not found within the hour rarely is.
 STILL_LOOKING_AFTER_SECONDS = 3600
+#: How long before its request row is written the search of a press may have started.
+_PRESS_LEAD_SECONDS = 60
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,6 +65,8 @@ class Sought:
     season: int | None = None
     tvdb_id: int | None = None
     gave_up: bool = False
+    #: When the last search started, where all it found is of release groups that are left out.
+    left_out_at: float | None = None
     #: Of a show, its wanted seasons, and those with a download under way.
     seasons: tuple[SeasonState, ...] = ()
     coming: frozenset[int] = frozenset()
@@ -74,7 +80,11 @@ def sought(engine: Engine, today: date) -> list[Sought]:
     searches = [
         q
         for q in queue
-        if q.status is QueueStatus.SEARCHING and q.searching_since and q.key not in not_out
+        if q.status is QueueStatus.SEARCHING
+        and q.searching_since
+        and q.key not in not_out
+        # Found, and only waits its turn behind the title's other downloads.
+        and q.outcome != IN_LINE
     ]
     shows = {q.key for q in searches if q.key.kind == "tv"}
     states = engine.states(shows)
@@ -87,8 +97,10 @@ def sought(engine: Engine, today: date) -> list[Sought]:
     for q in searches:
         assert q.searching_since is not None  # asked above
         since = q.searching_since.timestamp()
+        searched = q.last_searched_at if q.all_left_out and not q.looking else None
+        left_out_at = searched.timestamp() if searched else None
         if q.key.kind == "movie":
-            found.append(Sought(q.key, since, gave_up=q.gave_up))
+            found.append(Sought(q.key, since, gave_up=q.gave_up, left_out_at=left_out_at))
             continue
         title, state = ids[q.key], states.get(q.key)
         found += [
@@ -98,6 +110,7 @@ def sought(engine: Engine, today: date) -> list[Sought]:
                 season,
                 title.tvdb_id if title else None,
                 q.gave_up,
+                left_out_at,
                 tuple(s for s in state.seasons if s.wanted) if state else (),
                 frozenset(coming[q.key]),
             )
@@ -134,10 +147,14 @@ def _due(conn: sqlite3.Connection, searched: Sequence[Sought], now: float) -> li
         if found["unread_ask"] is not None and not mine:
             # The engine has yet to take the ask, which is tried again and again.
             if now - waited >= STILL_LOOKING_AFTER_SECONDS:
-                due.append(News(row, seasons=seasons))
+                due.append(News(row, seasons=seasons, searched=False))
             continue
+        # With only posts that never arrive on offer there is no hour to wait out, once a
+        # search made for this ask has found so.
         if not any(
-            one.gave_up or now - max(one.since, waited) >= STILL_LOOKING_AFTER_SECONDS
+            one.gave_up
+            or (one.left_out_at or 0) >= waited - _PRESS_LEAD_SECONDS
+            or now - max(one.since, waited) >= STILL_LOOKING_AFTER_SECONDS
             for one in mine
         ):
             continue

@@ -9,7 +9,6 @@ import pytest
 
 from tests.e2e.watch import capture
 from tests.e2e.watch.app import WatchApp
-from tests.e2e.watch.arriving import row, stand_in
 
 pytestmark = pytest.mark.e2e
 
@@ -173,50 +172,6 @@ def test_a_double_tap_on_devices_signs_out_nobody(
         page.clock.run_for(450)
         assert others == []
         with page.expect_request("**/api/users/sessions/revoke-others"):
-            page.touchscreen.tap(*where)
-    finally:
-        capture.close(page)
-
-
-@both_motions
-def test_the_second_tap_on_cancel_does_not_cancel_the_row_that_slid_under_it(
-    browser: Any, watch_state: WatchApp, still: bool
-) -> None:
-    page = _phone(browser, watch_state, still)
-    # So many that the sheet is full: a short one hangs from its foot, and the rows below stay put.
-    rows = [row(501 + n, f"Film {n}") for n in range(14)]
-    asked: list[str] = []
-
-    def cancelled(route: Any) -> None:
-        key = route.request.url.split("/")[-2]
-        asked.append(key)
-        rows[:] = [r for r in rows if r["key"] != key]
-        route.fulfill(json={"ok": True, "arrived": 0, "all": False, "again": [{}], "items": []})
-
-    try:
-        stand_in(page, rows)
-        page.route("**/api/downloads/*/stop", cancelled)
-        page.goto(f"{watch_state.url}/?dl=1")
-        first = page.locator("[data-k='movie-501'] [data-act='cancel']")
-        first.wait_for()
-        capture.settle(page)
-        where = _middle(first)
-
-        _hold_clock(page)
-        page.touchscreen.tap(*where)
-        page.locator("[data-k='movie-501']").wait_for(state="detached")
-        page.wait_for_function(
-            "() => !document.querySelector('.dlp__list').getAnimations({subtree: true})"
-            ".some((a) => a.playState === 'running' && isFinite(a.effect.getComputedTiming().endTime))"
-        )
-        following = page.locator("[data-k='movie-502'] [data-act='cancel']")
-        assert _middle(following) == pytest.approx(where, abs=2)
-        page.clock.run_for(250)
-        page.touchscreen.tap(*where)
-        page.clock.run_for(450)
-        assert asked == ["movie-501"]
-
-        with page.expect_request("**/api/downloads/movie-502/stop"):
             page.touchscreen.tap(*where)
     finally:
         capture.close(page)

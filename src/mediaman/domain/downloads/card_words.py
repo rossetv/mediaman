@@ -1,12 +1,11 @@
 """What a card says of its title while something brings it: what the button of the title's own page
-says (``static/js/downloads/say.js`` and ``title/words.js``), but for how far it is and, of a film
-not out yet, in fewer words."""
+says (``static/js/downloads/say.js`` and ``title/words.js``), but for how far it is."""
 
 from __future__ import annotations
 
 import sqlite3
 from collections.abc import Mapping
-from datetime import datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Final, TypedDict
 
 from mediaman.domain.downloads import titles
@@ -23,57 +22,77 @@ class Says(TypedDict):
     arriving: bool
 
 
+_ELEVEN_MONTHS: Final = timedelta(days=334)
 _SEARCHED: Final = frozenset({"searching", "stuck", "given_up"})
 _STANDS_STILL: Final = frozenset({"downloading", "almost_ready", "queued", "waiting_for_space"})
+# The word for where a title stands (``waiting.WaitState``), as the list's rows have it
+# (``say.js``, ``tell``).
+_WAIT: Final[Mapping[str, str]] = {
+    "finding": "Finding it…",
+    "waiting": "Waiting its turn",
+    "getting": "Getting it",
+    "placing": "Almost ready",
+    "looking": "Still looking",
+}
 _WORDS: Final[Mapping[str, tuple[str, str]]] = {
     "downloading": ("Downloading", "i-arrow-down"),
-    "almost_ready": ("Nearly there", "i-check"),
+    "almost_ready": (_WAIT["placing"], "i-check"),
     "waiting_for_space": (label(False), "i-hard-drive"),
-    "queued": ("Getting it", "i-download"),
+    "queued": (_WAIT["waiting"], "i-clock"),
     "paused": ("On hold", "i-clock"),
 }
 
 
 def _search_words(item: titles.Item) -> str:
     told = item.get("told", "")
+    word = _WAIT["finding" if item.get("wait") == "finding" else "looking"]
     if item.get("looking") or told in ("another", "turn"):
-        return "Looking for a copy"
+        return word
     # One whose folder takes no writing is not looked for, whatever the last search said.
     if told in ("news_server", "library_away") or item.get("asks"):
         return "On hold"
     if told in ("no_space", "unsure_no_space"):
         return label(False)
-    return "Not available yet" if item.get("sought") else "Looking for a copy"
+    return word
 
 
-def _out(day: str | None, *, film: bool, at_home: bool) -> str:
-    """When a title comes out, in the few words a poster has room for: "Home 1 Jun" or "Cinema
-    1 Jun" of a film, "Out 25 Dec" of a show."""
+def date_words(kind: str, day: str | date | None, *, at_home: bool, short: bool = False) -> str:
+    """When a title comes out, the same wherever it is said: "At home from 14 Dec" of a film
+    (*kind* "movie" or "film") where *day* is its home date, "In cinemas from 14 Dec" where only
+    its cinema date is known, "Out 14 Dec" of a show. *short*, for the narrow poster of a card,
+    says "Home 14 Dec" and "Cinema 14 Dec". The year only where the day is not in the coming
+    eleven months, as without it the date would read as another one."""
     if day is None:
         return "Not out yet"
-    said = format_day_month(datetime.fromisoformat(day))
-    said = said.removesuffix(f" {now_utc().year}")
-    if not film:
-        return f"Out {said.replace(' ', chr(0xA0), 1)}"
+    on = date.fromisoformat(day) if isinstance(day, str) else day
+    number, month, year = format_day_month(datetime(on.year, on.month, on.day, tzinfo=UTC)).split()
+    today = now_utc().date()
     # The date never breaks, so a narrow poster takes two lines at most.
-    return f"{'Home' if at_home else 'Cinema'} {said.replace(' ', chr(0xA0))}"
+    said = f"{number}\xa0{month}"
+    if not today <= on < today + _ELEVEN_MONTHS:
+        said += f"\xa0{year}"
+    if kind not in ("movie", "film"):
+        return f"Out {said}"
+    if short:
+        return f"{'Home' if at_home else 'Cinema'} {said}"
+    return f"{'At home from' if at_home else 'In cinemas from'} {said}"
 
 
 def _said(row: titles.Row, outage: str, setup: str, home: set[int]) -> Says | None:
     item, state = row.item, row.item["state"]
-    if row.is_arrival:
-        return {"text": "Nearly there", "icon": "i-check", "arriving": True}
+    if row.is_arrival and row.arrived_at and now_utc() - row.arrived_at <= titles.LISTED_WITHIN:
+        return {"text": _WAIT["placing"], "icon": "i-check", "arriving": True}
     if state == "needs_attention":
         # Held for a reason of its own, it is tried again, and then another copy is taken.
-        text, icon = _WORDS["queued"]
+        text, icon = _WAIT["getting"], "i-download"
         if item.get("stuck") == "room":
             text, icon = _WORDS["waiting_for_space"]
         elif item.get("stuck") == "disk":
             text, icon = _WORDS["paused"]
         return {"text": text, "icon": icon, "arriving": False}
     if state == "coming":
-        kind, _, number = item["key"].partition("-")
-        text = _out(item.get("day"), film=kind == "movie", at_home=_tmdb_id(number) in home)
+        at_home = row.media is not None and row.media.tmdb_id in home
+        text = date_words(item["kind"], item.get("day"), at_home=at_home, short=True)
         return {"text": text, "icon": "i-clock", "arriving": False}
     if state in _SEARCHED:
         if item.get("copy") and not (item.get("looking") or item.get("told") == "another"):
@@ -83,6 +102,9 @@ def _said(row: titles.Row, outage: str, setup: str, home: set[int]) -> Says | No
             text, icon = "Not looking yet", "i-clock"
     elif state in _WORDS:
         text, icon = _WORDS[state]
+        # A download paused by itself is queued, and is being got all the same.
+        if state == "queued" and item.get("wait") == "getting":
+            text, icon = _WAIT["getting"], "i-download"
         if item.get("making"):
             text = label(True)
         if (outage and state in _STANDS_STILL) or (state == "downloading" and item.get("told")):
@@ -90,10 +112,6 @@ def _said(row: titles.Row, outage: str, setup: str, home: set[int]) -> Says | No
     else:
         return None
     return {"text": text, "icon": icon, "arriving": False}
-
-
-def _tmdb_id(number: str) -> int | None:
-    return int(number) if number.isdecimal() else None
 
 
 def as_told(says: Says, *, admin: bool) -> str:
@@ -107,8 +125,8 @@ def of_titles(conn: sqlite3.Connection) -> dict[str, Says]:
     from mediaman.domain.engine.metadata.refresh import home_dated_films
 
     found = titles.standing(conn)
-    setup = setup_note(conn, "viewer") or ""
     home = home_dated_films(conn)
+    setup = setup_note(conn, "viewer") or ""
     said = {
         row.item["key"]: _said(row, found.outage, setup, home) for row in found.rows if row.media
     }

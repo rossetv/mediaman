@@ -145,7 +145,7 @@ async function failed() {
     'POST /api/downloads/movie-501/another': () => listed([item({ state: 'searching', looking: true })]),
     'POST /api/downloads/movie-501/forget': () => { t.world.state.first = null; return {}; },
   });
-  t.world.downloads = listed([item({ group: 'needs', state: 'needs_attention', can: ['another', 'stop'] })]);
+  t.world.downloads = listed([item({ stuck: 'other', state: 'needs_attention', can: ['another', 'stop'] })]);
   await t.tick();
   const out = { before: t.shows() };
   await t.press('[data-again]');

@@ -37,7 +37,7 @@
     if (window.MM.downloading.importing(state, pct)) {
       look = 'i-arrow-down';
       kind = 'downloading';
-      text = 'Nearly there';
+      text = 'Almost ready';
     } else if (state === 'downloading') {
       look = 'i-arrow-down';
       kind = 'downloading';

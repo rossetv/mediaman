@@ -203,8 +203,9 @@ def test_stop_reaches_what_the_download_program_still_unpacks(fake, admin):
 
 
 def _cancel_and_undo(conn, page: TestClient, name: str, key: str) -> dict:
-    """*name* presses Cancel on the row *key* of the panel and then Undo: each request is made by the
-    page's own script and answered by the app's own route. Returns what the cancel answered."""
+    """*name* presses Stop or Take back on the row *key* of the panel and then Undo: each request
+    is made by the page's own script and answered by the app's own route. Returns what the press
+    answered."""
 
     def script(answer: dict) -> list:
         ran = run_node(LIST_PAGE, "undo", json.dumps(row), json.dumps(answer))
@@ -212,8 +213,8 @@ def _cancel_and_undo(conn, page: TestClient, name: str, key: str) -> dict:
         return json.loads(ran.stdout)
 
     titles.forget_built()
-    seen = titles.glance(conn, "0" * 64, name, admin=name == "alex")
-    row = next(i for i in (*seen["arriving"], *seen["looked"]) if i["key"] == key)
+    seen = titles.glance(conn, "0" * 64, name, admin=name == "alex", panel=True)
+    row = next(i for i in seen["rows"] if i["key"] == key)
     ((url, body), *_) = script({})
     reply = page.post(url, json=body)
     assert key not in _keys(reply)
@@ -288,6 +289,7 @@ def test_a_cancel_says_what_had_arrived_and_asks_again_for_the_rest_alone(fake, 
 
 @pytest.mark.parametrize("filed", [False, True], ids=["being put in its place", "in its place"])
 def test_a_cancel_that_comes_too_late_says_it_is_all_here(fake, admin, filed):
+    fake.advance(timedelta(hours=1))  # it lands now: Plex is yet to list it
     fake.add_title(FILM)
     ref = _downloading(fake, _release(FILM, "one"))
     (fake.finish if filed else fake.downloaded)(ref)
@@ -563,7 +565,7 @@ def _wants(conn) -> list[int]:
 def _looked(conn, name: str) -> dict[str, dict]:
     titles.forget_built()
     seen = titles.glance(conn, "0" * 64, name, admin=name == "alex")
-    return {row["key"]: row for row in seen["looked"]}
+    return {row["key"]: row for row in seen["rows"]}
 
 
 @pytest.mark.parametrize("found_nothing", [False, True], ids=["never searched", "found nothing"])
@@ -581,7 +583,7 @@ def test_stop_looking_ends_it_at_the_press_and_undo_looks_for_the_same_again(
         for season in [1, 2] if show else [None]:
             fake.searched(media, season)
     before = _looked(conn, name)[key]
-    assert before["cancel"] == ("stop" if name == "alex" else "forget")
+    assert before["press"] == ("stop" if name == "alex" else "forget")
     wanted = _seasons_wanted(fake) if show else None
 
     said = _cancel_and_undo(conn, page(name), name, key)
@@ -739,8 +741,8 @@ def test_a_request_cancelled_while_it_unpacks_ends_it_at_the_first_press(fake, c
     _add(conn, "sam")
     fake.unpacking(_downloading(fake, _release(FILM, "one")))
     titles.forget_built()
-    (row,) = titles.glance(conn, "0" * 64, "sam", admin=False)["arriving"]
-    assert row["cancel"] == "forget"
+    (row,) = titles.glance(conn, "0" * 64, "sam", admin=False)["rows"]
+    assert row["press"] == "forget"
 
     first = _press(client("sam"), "movie-501", "forget")
     second = _press(client("sam"), "movie-501", "forget")
@@ -754,6 +756,7 @@ def test_a_request_cancelled_while_it_unpacks_ends_it_at_the_first_press(fake, c
 
 @pytest.mark.parametrize("filed", [False, True], ids=["being put in its place", "in its place"])
 def test_a_request_cancelled_too_late_ends_and_the_film_stays(fake, client, conn, filed):
+    fake.advance(timedelta(hours=1))  # it lands now: Plex is yet to list it
     _add(conn, "sam")
     ref = _downloading(fake, _release(FILM, "one"))
     (fake.finish if filed else fake.downloaded)(ref)

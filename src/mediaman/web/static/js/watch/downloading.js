@@ -27,7 +27,7 @@
     if (isReady(item)) return 'ready';
     var row = listed(item);
     if (row.state === 'downloading' && !(row.percent >= 100) && !row.outage && row.told !== 'news_server') return 'downloading';
-    return row.group === 'back' || row.group === 'needs' ? 'way' : row.group;
+    return row.group === 'back' ? 'way' : row.group;
   }
 
   /* *items* under their headings, as [{key, title, items}], each title once as Downloads lists

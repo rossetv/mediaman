@@ -101,6 +101,8 @@ def test_the_download_chip_and_what_it_opens_come_with_every_signed_in_page(sign
     wanted = ("core/later", "core/reauth", "downloads/say", "downloads/panel", "downloads/chip")
     assert all(files.count(f"js/{name}.js") == 1 for name in wanted), files
     assert "css/_dl_panel.css" in files
+    # The panel is the app's pane, which every page that opens it has to carry.
+    assert "css/_you.css" in files
 
 
 def test_an_admins_watch_page_keeps_each_id_once(signed_in):

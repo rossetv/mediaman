@@ -47,8 +47,9 @@ def _at_rest(page: Any, until: str) -> dict[str, Any]:
 def _upgrading(app: WatchApp, ref: str) -> None:
     """Give the title *ref* a quality that may be bettered, as a library's title has: its open
     season then offers to fetch better copies."""
-    _, body = app.get(f"/api/watch/admin/title/{ref}", who="amy")
-    profile = next(p for p in json.loads(body)["engine"]["profiles"] if p["upgrades"])
+    _, body = app.get("/api/engine/quality-files", who="amy")
+    rules = json.loads(body)["profiles"]
+    profile = next(p for p in rules if p["kind"] == "tv" and p["upgrades_allowed"])
     status, _ = app.post(
         f"/api/watch/manage/{ref}/profile", {"profile_id": profile["id"]}, who="amy"
     )

@@ -142,6 +142,15 @@ _FIELD = """sel => { const s = getComputedStyle(document.querySelector(sel));
           document.querySelector(sel).getBoundingClientRect().height]; }"""
 
 
+def _finished_unseen(route: Any) -> None:
+    """Downloading as it is, but for the folder of finished downloads, which mediaman cannot find."""
+    body = route.fetch().json()
+    problem = {"code": "folder_unseen", "level": "stop", "about": "folder", "text": "Away.",
+               "kinds": [], "path": "/downloads/done", "id": None}  # fmt: skip
+    body |= {"nzbget": {**(body["nzbget"] or {}), "id": 1}, "problems": [problem]}
+    route.fulfill(json=body)
+
+
 @pytest.mark.parametrize("viewport", ["390", "1280"])
 def test_every_path_field_is_drawn_in_one_style(
     browser: Any, watch_state: WatchApp, viewport: str
@@ -151,6 +160,7 @@ def test_every_path_field_is_drawn_in_one_style(
         page.wait_for_selector("#disk-threshold-rows input[data-field='path']")
         library = page.evaluate(_FIELD, "#disk-threshold-rows input[data-field='path']")
         assert "monospace" in library[0]
+        page.route("**/api/engine/downloading", _finished_unseen)
         page.goto(f"{watch_state.url}/?you=settings/files/paths")
         page.wait_for_selector("[data-files] input.inp--mono")
         capture.settle(page)

@@ -199,8 +199,8 @@ def test_the_download_chip_is_always_there_named_by_its_label(role):
     assert "tabindex" not in opening
     assert 'aria-haspopup="dialog"' in opening and 'aria-label="Downloads"' in opening
     assert ("data-admin" in opening) is (role == "admin")
-    # Its mark's "!" is its only text; the words beside it are the script's.
-    assert re.sub(r"<[^>]+>", "", chip.group(1)).split() == ["!"]
+    # It comes with no text of its own: its words and count are the script's.
+    assert re.sub(r"<[^>]+>", "", chip.group(1)).split() == []
     assert "profile-ring" not in html and "profile-count" not in html
 
 

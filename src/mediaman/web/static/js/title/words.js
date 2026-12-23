@@ -49,7 +49,7 @@
     news: 'The download program gets nothing just now. It goes on by itself.',
     room: 'It carries on by itself as soon as there is room.'
   };
-  var NOT_YET = 'Not available yet';
+  var NOT_YET = 'Still looking';
   var MAILED = 'You’ll get an email when it’s ready.';
   // The press for what is held and its file lost.
   var AGAIN = W.again = 'Get it again';
@@ -65,19 +65,19 @@
   function plural(n, one, many) { return n + ' ' + (n === 1 ? one : many || one + 's'); }
   function stopped(text) { return /[.!?]$/.test(text) ? text : text + '.'; }
 
-  /* "14 March", or "14 Mar" where *short*; with its year when that is another one. */
+  /* "14 March", or "14 Mar" where *short*; with its year when that is another one, but a short
+   * day to come only where it is not in the coming eleven months. */
   function day(iso, short) {
     var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || '');
     if (!m) return '';
     var month = MONTHS[Number(m[2]) - 1];
-    var year = Number(m[1]) === new Date(Date.now()).getFullYear() ? '' : ' ' + m[1];
+    var now = new Date(Date.now());
+    var ahead = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) - new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    var near = short && ahead >= 0 ? ahead < 334 * 864e5 : Number(m[1]) === now.getFullYear();
+    var year = near ? '' : ' ' + m[1];
     return Number(m[3]) + (short ? '\u00a0' + month.slice(0, 3) : ' ' + month) + year;
   }
 
-  /* A film's day to come, named: when it can be had at home, or only when the cinemas have it. */
-  function comes(now) { return (now.at_home ? 'At home from ' : 'In cinemas from ') + day(now.airs); }
-  // The same on a poster, which has room for few words; the date never breaks.
-  function comesShort(now) { return (now.at_home ? 'Home ' : 'Cinema ') + day(now.airs, true).replace(/ /g, '\u00a0'); }
 
   function nameOf(d, number) {
     var all = (d.seasons || []).concat(d.more_seasons || []);
@@ -111,10 +111,19 @@
     return !isLooking(x) && x.sought ? 'none' : '';
   }
 
+  /* Of one looked for: whether it was only just asked. */
+  function looked(x) { return D().word(x.wait === 'finding' ? 'finding' : 'looking'); }
+
   function heldText(x, why) { return why === 'room' ? D().space(x) : why === 'none' ? NOT_YET : 'On hold'; }
 
   /* "We'll keep looking", with the mail only where one is to come. */
   function keepLooking(now, mine) { return now.mail === 'on' && now.mailed && mine ? 'We’ll keep looking and tell you.' : 'We’ll keep looking.'; }
+
+  /* Under a button that only says it is still looking: that none has been found of what is out. */
+  function notYet(now, mine) {
+    var since = now.out_since ? 'Out since ' + day(now.out_since, true) + '. ' : '';
+    return since + 'No copy found yet. ' + keepLooking(now, mine);
+  }
 
   /* "Looks again at 00:00.", of one that waits for its next search; '' where nothing says when, or
    * that time has passed. */
@@ -186,7 +195,10 @@
 
   /* One that waits for its turn, or is tried again after a hitch, is on its way like any other. */
   function wayText(x, now, p) {
-    return x.state === 'needs_attention' || (x.state === 'queued' && !stalled(x.state, now.outage)) ? 'Getting it' : SEARCHED[x.state] ? 'Looking for a copy' : p.text;
+    // A download paused by itself is queued, and is being got all the same.
+    if (x.state === 'needs_attention' || (x.wait === 'getting' && !stalled(x.state, now.outage))) return D().word('getting');
+    if (x.state === 'queued' && !stalled(x.state, now.outage)) return D().word('waiting');
+    return SEARCHED[x.state] ? looked(x) : p.text;
   }
 
   /* Whether asking works at all just now. */
@@ -243,7 +255,7 @@
       return now.plex.request && W.takes(now) ? shown('get', AGAIN, 'i-download') : shown('none', '', null);
     }
     if (now.item) {
-      if (d.kind === 'movie' && now.airs && AWAITED[now.item.state]) return shown('way', comes(now), 'i-clock', { badge: comesShort(now) });
+      if (d.kind === 'movie' && now.airs && AWAITED[now.item.state]) return shown('way', now.comes, 'i-clock', { badge: now.comes_short });
       return onItsWay(now.item, now);
     }
     var lead = leading(now.seasons);
@@ -312,7 +324,7 @@
     var it = asItem(copy, now);
     it.play = null;
     it.episodes = [];
-    return name + ': ' + wayText(copy, now, D().pill(it, now.outage, { percent: true })).replace('Getting it', 'on its way');
+    return name + ': ' + wayText(copy, now, D().pill(it, now.outage, { percent: true })).replace(D().word('waiting'), 'on its way').replace(D().word('getting'), 'on its way');
   }
 
   function copyLine(d, copy, now) {
@@ -338,7 +350,7 @@
       if (gone) return say(gone.said + (gone.kept_place ? ' ' + placeKept(gone.kept_place) : ''));
       // Held by the library, with no Play to show: there is nothing to ask for.
       if (d.in_library) return null;
-      if (now.airs) return withMail(comes(now) + '.', mailOf(now, false));
+      if (now.airs) return withMail(now.comes + '.', mailOf(now, false));
       var room = admin && size ? W.room(size) : '';
       if (room) return say(room);
       return withMail('', mailOf(now, false));
@@ -346,7 +358,7 @@
     var mail = mailOf(now, true, item.mine);
     if (item.state === 'coming' || (now.airs && AWAITED[item.state])) return withMail('It’s looked for by itself once it’s out.', mail);
     var why = held(item);
-    if (why) return why === 'none' ? say(keepLooking(now, item.mine)) : HELD_UP[why] ? say(HELD_UP[why]) : null;
+    if (why) return why === 'none' ? say(notYet(now, item.mine)) : HELD_UP[why] ? say(HELD_UP[why]) : null;
     if (item.state === 'downloading') {
       var got = item.size || {};
       return withMail(known(got.done) && known(got.total) ? D().gb(got.done).replace(' GB', '') + ' of ' + D().gb(got.total) + '.' : '', mail);
@@ -394,17 +406,21 @@
         return copyLine(d, asCopy(job), now);
       }
       var why = held(job.part);
+      var also = seasons.filter(function (s) { return s !== job && !!s.part && SEARCHED[s.part.state] && !isWhole(s); }).length;
+      var named = also && SEARCHED[job.part.state] ? name + ' and ' + also + ' more' : '';
       if (why && !stalled(job.part.state, now.outage)) {
         var said = why === 'none' ? keepLooking(now, !now.item || now.item.mine) : HELD_UP[why] || '';
+        if (!have && why === 'none') said = notYet(now, !now.item || now.item.mine);
         if (!have) return said ? say(said) : null;
-        return say(name + (why === 'none' ? (job.number ? ' isn’t' : ' aren’t') + ' available yet. ' : (job.number ? ' is ' : ' are ') + (why === 'room' ? 'waiting for space. ' : 'on hold. ')) + said);
+        return say(why === 'none' && named ? named + ' aren’t here yet. ' + said : name + (why === 'none' ? (job.number ? ' isn’t' : ' aren’t') + ' here yet. ' : (job.number ? ' is ' : ' are ') + (why === 'room' ? 'waiting for space. ' : 'on hold. ')) + said);
       }
       if (!have) {
         var more = seasons.some(function (s) { return s !== job && !!s.part; });
         return withMail(looksAgain(job.part) || (job.number && more ? name + ' comes first.' : ''), mailOf(now, true, !now.item || now.item.mine));
       }
-      if (SEARCHED[job.part.state]) return say(is + ' being looked for.' + (outageNote(now, admin) || (looksAgain(job.part) && ' ' + looksAgain(job.part))));
+      if (SEARCHED[job.part.state]) return say((named ? named + ' are' : is) + ' being looked for.' + (outageNote(now, admin) || (looksAgain(job.part) && ' ' + looksAgain(job.part))));
       if (stalled(job.part.state, now.outage)) return say(is + ' on hold.' + outageNote(now, admin));
+      if (job.part.told === 'in_line') return say(is + ' waiting ' + (job.number === 0 ? 'their' : 'its') + ' turn.');
       var one = lone(job);
       var far = job.part.state !== 'downloading' ? ''
         : known(job.part.several) && !known(job.part.left) ? ': ' + Math.floor(job.part.percent) + '%' +
@@ -522,17 +538,17 @@
       case 'downloading':
         return row('dl', which + pill(p, now).text, { pct: come(s, s.all || s.out) });
       case 'almost_ready':
-        return row('dl', which + (halted ? 'On hold' : 'Nearly there'), { pct: which || known(p.several) ? come(s, s.all || s.out) : 100 });
+        return row('dl', which + (halted ? 'On hold' : D().word('placing')), { pct: which || known(p.several) ? come(s, s.all || s.out) : 100 });
       case 'queued':
-        return row('wait', halted ? 'On hold' : 'Getting it');
+        return row('wait', halted ? 'On hold' : D().word(p.wait === 'getting' ? 'getting' : 'waiting'));
       case 'needs_attention':
-        return row('wait', 'Getting it');
+        return row('wait', D().word('getting'));
       case 'waiting_for_space':
         return row('wait', 'On hold');
       case 'coming':
         return row('wait', p.day ? 'Out ' + day(p.day, true) : 'Not out yet');
       default:
-        return row('look', 'Looking for a copy');
+        return row('look', looked(p));
     }
   }
 
@@ -550,12 +566,13 @@
     if (p) {
       if (stalled(p.state, now.outage)) return theRest(s) + ' on hold';
       var why = held(p);
-      if (why) return why === 'room' && p.making ? 'Making room for the rest' : theRest(s) + (why === 'room' ? ' waiting for space' : why === 'none' ? ' not available yet' : ' on hold');
+      if (why) return why === 'room' && p.making ? 'Making room for the rest' : theRest(s) + (why === 'room' ? ' waiting for space' : why === 'none' ? ' not found yet' : ' on hold');
       var coming = s.coming || [];
       if (coming.length > 1) return coming.length + ' episodes are coming';
       if (coming.length) return 'Episode ' + coming[0].n + ' is coming' + (known(coming[0].percent) ? ', ' + Math.floor(coming[0].percent) + '%' : '');
       if (p.state === 'downloading') return theRest(s) + ' coming' + (known(p.percent) ? ', ' + Math.floor(p.percent) + '%' : '');
       if (p.state === 'almost_ready') return theRest(s) + ' nearly there';
+      if (p.told === 'in_line') return theRest(s) + ' waiting ' + (/^The|^One/.test(theRest(s)) ? 'its' : 'their') + ' turn';
       if (p.state === 'queued' || p.state === 'needs_attention') return theRest(s) + ' coming';
       if (p.state === 'coming') return next;
       return now.setup ? '' : theRest(s) + ' looked for';
@@ -625,7 +642,7 @@
       var when = s.airs ? 'Out ' + day(s.airs, true) : 'Not out yet';
       return s.asked ? row('wait', when) : row('off', when, { press: get('Get it then') });
     }
-    if (s.status === 'queued' || s.status === 'needs_attention') return row('wait', 'Getting it');
+    if (s.status === 'queued' || s.status === 'needs_attention') return row('wait', D().word(s.status === 'queued' ? 'waiting' : 'getting'));
     if (s.status === 'downloading') return row('dl', 'Downloading');
     if (s.status === 'waiting_for_space') return row('room', D().space(s) + '. It carries on by itself');
     if (s.status === 'asked') return row('wait', 'Asked for');
@@ -640,7 +657,7 @@
       if (s.part.state === 'coming') return 'Not out yet';
       if (now.setup && SEARCHED[s.part.state]) return 'Not looking yet';
       var why = held(s.part);
-      return why ? heldText(s.part, why) : SEARCHED[s.part.state] ? 'Looking for a copy' : 'On their way';
+      return why ? heldText(s.part, why) : SEARCHED[s.part.state] ? looked(s.part) : s.part.state === 'queued' ? 'Waiting their turn' : 'On their way';
     }
     if (s.refusal === 'removed') return deletedSaid(admin);
     if (s.refusal === 'leaving') return 'About to be evicted';
@@ -669,9 +686,9 @@
         return Math.floor(coming[i].percent) + '% · ' + (stalled('downloading', now.outage) ? 'on hold' : 'on its way');
       }
     }
-    // Of a season nobody asked for, the day it was on says more than that it is not here.
-    if (m.state === 'stopped') return s.asked || !m.day ? 'Not fetched' : day(m.day, true);
-    if (m.state === 'landed') return 'Nearly there';
+    // Of a season nobody asked for and none of which is here, the day it was on says more.
+    if (m.state === 'stopped') return s.asked ? 'Not fetched' : s.have ? 'Not asked for' : m.day ? day(m.day, true) : 'Not fetched';
+    if (m.state === 'landed') return D().word('placing');
     if (m.state === 'later') return m.day ? 'Out ' + day(m.day, true) : 'Not out yet';
     if (m.state === 'moving') {
       if (stalled('downloading', now.outage)) return 'On hold';

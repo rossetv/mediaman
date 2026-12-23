@@ -813,7 +813,7 @@
     "mailed": true,
     "item": {
      "key": "movie-501",
-     "group": "needs",
+     "group": "way",
      "state": "needs_attention",
      "kind": "movie",
      "title": "Quarry",

@@ -1,0 +1,2883 @@
+{
+ "now": "2026-01-05T18:10:00+00:00",
+ "moments": {
+  "one": {
+   "admin": {
+    "rows": [
+     {
+      "key": "movie-101",
+      "kind": "film",
+      "title": "The Lantern Coast",
+      "year": 2025,
+      "href": "/movie/the-lantern-coast-2025-tmdb101",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-101.jpg",
+      "mine": true,
+      "who": [
+       "Mia"
+      ],
+      "state": "downloading",
+      "percent": 34,
+      "left": 720,
+      "size": {
+       "done": 2856000000,
+       "total": 8400000000
+      },
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": null,
+      "next_look": null,
+      "out": null,
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "stop",
+      "look": false,
+      "copies": true
+     }
+    ],
+    "quiet": []
+   },
+   "member": {
+    "rows": [
+     {
+      "key": "movie-101",
+      "kind": "film",
+      "title": "The Lantern Coast",
+      "year": 2025,
+      "href": "/movie/the-lantern-coast-2025-tmdb101",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-101.jpg",
+      "mine": true,
+      "who": [],
+      "state": "downloading",
+      "percent": 34,
+      "left": 720,
+      "size": null,
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": null,
+      "next_look": null,
+      "out": null,
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "forget",
+      "look": false,
+      "copies": false
+     }
+    ]
+   }
+  },
+  "quick": {
+   "admin": {
+    "rows": [
+     {
+      "key": "movie-106",
+      "kind": "film",
+      "title": "Tin Rivers",
+      "year": 2026,
+      "href": "/movie/tin-rivers-2026-tmdb106",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-106.jpg",
+      "mine": true,
+      "who": [],
+      "state": "finding",
+      "percent": 0,
+      "left": null,
+      "size": {
+       "done": 0,
+       "total": 2100000000
+      },
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": null,
+      "next_look": null,
+      "out": null,
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "stop",
+      "look": false,
+      "copies": true
+     }
+    ],
+    "quiet": []
+   },
+   "member": {
+    "rows": [
+     {
+      "key": "movie-106",
+      "kind": "film",
+      "title": "Tin Rivers",
+      "year": 2026,
+      "href": "/movie/tin-rivers-2026-tmdb106",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-106.jpg",
+      "mine": true,
+      "who": [],
+      "state": "finding",
+      "percent": 0,
+      "left": null,
+      "size": null,
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": null,
+      "next_look": null,
+      "out": null,
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "forget",
+      "look": false,
+      "copies": false
+     }
+    ]
+   }
+  },
+  "fix": {
+   "admin": {
+    "rows": [],
+    "quiet": [
+     {
+      "key": "tv-202:copy",
+      "title": "Harbour Lights",
+      "kind": "show",
+      "parts": [
+       {
+        "season": 2,
+        "n": 5,
+        "name": "Salt"
+       }
+      ],
+      "percent": 61,
+      "left": 95
+     }
+    ]
+   },
+   "member": {
+    "rows": []
+   }
+  },
+  "season": {
+   "admin": {
+    "rows": [
+     {
+      "key": "tv-201",
+      "kind": "show",
+      "title": "Northern Desk",
+      "year": 2025,
+      "href": "/show/northern-desk-tmdb201",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-201.jpg",
+      "mine": false,
+      "who": [
+       "Mia"
+      ],
+      "state": "downloading",
+      "percent": 8,
+      "left": 2400,
+      "size": {
+       "done": 1120000000,
+       "total": 14000000000
+      },
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": null,
+      "next_look": null,
+      "out": null,
+      "season": 1,
+      "ready": 3,
+      "of": 9,
+      "seasons": [
+       1
+      ],
+      "play": "/watch/play/9000?resume=1",
+      "press": "stop",
+      "look": false,
+      "copies": true,
+      "eps": [
+       {
+        "season": 1,
+        "n": 1,
+        "name": "Day One",
+        "state": "there",
+        "play": "/watch/play/9000?resume=1"
+       },
+       {
+        "season": 1,
+        "n": 2,
+        "name": "The Quiet Phone",
+        "state": "there",
+        "play": "/watch/play/9001?resume=1"
+       },
+       {
+        "season": 1,
+        "n": 3,
+        "name": "Carbon Copy",
+        "state": "there",
+        "play": "/watch/play/9002?resume=1"
+       },
+       {
+        "season": 1,
+        "n": 4,
+        "name": "Overtime",
+        "state": "arriving",
+        "play": null
+       },
+       {
+        "season": 1,
+        "n": 5,
+        "name": "Snow Line",
+        "state": "arriving",
+        "play": null
+       },
+       {
+        "season": 1,
+        "n": 6,
+        "name": "The Late Edition",
+        "state": "arriving",
+        "play": null
+       },
+       {
+        "season": 1,
+        "n": 7,
+        "name": "Off the Record",
+        "state": "arriving",
+        "play": null
+       },
+       {
+        "season": 1,
+        "n": 8,
+        "name": "Two Sources",
+        "state": "arriving",
+        "play": null
+       },
+       {
+        "season": 1,
+        "n": 9,
+        "name": "Lights Out",
+        "state": "arriving",
+        "play": null
+       }
+      ]
+     }
+    ],
+    "quiet": []
+   },
+   "member": {
+    "rows": [
+     {
+      "key": "tv-201",
+      "kind": "show",
+      "title": "Northern Desk",
+      "year": 2025,
+      "href": "/show/northern-desk-tmdb201",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-201.jpg",
+      "mine": true,
+      "who": [],
+      "state": "downloading",
+      "percent": 8,
+      "left": 2400,
+      "size": null,
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": null,
+      "next_look": null,
+      "out": null,
+      "season": 1,
+      "ready": 3,
+      "of": 9,
+      "seasons": [
+       1
+      ],
+      "play": "/watch/play/9000?resume=1",
+      "press": "forget",
+      "look": false,
+      "copies": false,
+      "eps": [
+       {
+        "season": 1,
+        "n": 1,
+        "name": "Day One",
+        "state": "there",
+        "play": "/watch/play/9000?resume=1"
+       },
+       {
+        "season": 1,
+        "n": 2,
+        "name": "The Quiet Phone",
+        "state": "there",
+        "play": "/watch/play/9001?resume=1"
+       },
+       {
+        "season": 1,
+        "n": 3,
+        "name": "Carbon Copy",
+        "state": "there",
+        "play": "/watch/play/9002?resume=1"
+       },
+       {
+        "season": 1,
+        "n": 4,
+        "name": "Overtime",
+        "state": "arriving",
+        "play": null
+       },
+       {
+        "season": 1,
+        "n": 5,
+        "name": "Snow Line",
+        "state": "arriving",
+        "play": null
+       },
+       {
+        "season": 1,
+        "n": 6,
+        "name": "The Late Edition",
+        "state": "arriving",
+        "play": null
+       },
+       {
+        "season": 1,
+        "n": 7,
+        "name": "Off the Record",
+        "state": "arriving",
+        "play": null
+       },
+       {
+        "season": 1,
+        "n": 8,
+        "name": "Two Sources",
+        "state": "arriving",
+        "play": null
+       },
+       {
+        "season": 1,
+        "n": 9,
+        "name": "Lights Out",
+        "state": "arriving",
+        "play": null
+       }
+      ]
+     }
+    ]
+   }
+  },
+  "three": {
+   "admin": {
+    "rows": [
+     {
+      "key": "movie-107",
+      "kind": "film",
+      "title": "Paper Kites",
+      "year": 2019,
+      "href": "/movie/paper-kites-2019-tmdb107",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-107.jpg",
+      "mine": false,
+      "who": [
+       "Mia"
+      ],
+      "state": "placing",
+      "percent": 100,
+      "left": null,
+      "size": {
+       "done": 4700000000,
+       "total": 4700000000
+      },
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": null,
+      "next_look": null,
+      "out": null,
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "",
+      "look": false,
+      "copies": false
+     },
+     {
+      "key": "tv-201",
+      "kind": "show",
+      "title": "Northern Desk",
+      "year": 2025,
+      "href": "/show/northern-desk-tmdb201",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-201.jpg",
+      "mine": false,
+      "who": [
+       "Leo"
+      ],
+      "state": "downloading",
+      "percent": 48,
+      "left": 1500,
+      "size": {
+       "done": 6720000000,
+       "total": 14000000000
+      },
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": "2026-01-02T08:00:00+00:00",
+      "next_look": "2026-01-06T09:10:00+00:00",
+      "out": null,
+      "season": 1,
+      "ready": 2,
+      "of": 6,
+      "seasons": [
+       1
+      ],
+      "play": "/watch/play/9000?resume=1",
+      "press": "stop",
+      "look": false,
+      "copies": true,
+      "eps": [
+       {
+        "season": 1,
+        "n": 1,
+        "name": "Day One",
+        "state": "there",
+        "play": "/watch/play/9000?resume=1"
+       },
+       {
+        "season": 1,
+        "n": 2,
+        "name": "The Quiet Phone",
+        "state": "there",
+        "play": "/watch/play/9001?resume=1"
+       },
+       {
+        "season": 1,
+        "n": 3,
+        "name": "Carbon Copy",
+        "state": "arriving",
+        "play": null
+       },
+       {
+        "season": 1,
+        "n": 4,
+        "name": "Overtime",
+        "state": "arriving",
+        "play": null
+       },
+       {
+        "season": 1,
+        "n": 5,
+        "name": "Snow Line",
+        "state": "arriving",
+        "play": null
+       },
+       {
+        "season": 1,
+        "n": 6,
+        "name": "The Late Edition",
+        "state": "missing",
+        "play": null
+       }
+      ]
+     },
+     {
+      "key": "movie-108",
+      "kind": "film",
+      "title": "A Very Long Winter in the Valley of the Seven Mills",
+      "year": 2024,
+      "href": "/movie/a-very-long-winter-in-the-valley-of-the-seven-mills-2024-tmdb108",
+      "poster_url": "",
+      "mine": false,
+      "who": [
+       "Mia",
+       "Leo"
+      ],
+      "state": "waiting",
+      "percent": 0,
+      "left": null,
+      "size": null,
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": null,
+      "next_look": null,
+      "out": null,
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "stop",
+      "look": false,
+      "copies": true
+     }
+    ],
+    "quiet": [
+     {
+      "key": "tv-202:copy",
+      "title": "Harbour Lights",
+      "kind": "show",
+      "parts": [
+       {
+        "season": 2,
+        "n": 5,
+        "name": "Salt"
+       }
+      ],
+      "percent": 61,
+      "left": 95
+     }
+    ]
+   },
+   "member": {
+    "rows": [
+     {
+      "key": "movie-107",
+      "kind": "film",
+      "title": "Paper Kites",
+      "year": 2019,
+      "href": "/movie/paper-kites-2019-tmdb107",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-107.jpg",
+      "mine": true,
+      "who": [],
+      "state": "placing",
+      "percent": 100,
+      "left": null,
+      "size": null,
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": null,
+      "next_look": null,
+      "out": null,
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "",
+      "look": false,
+      "copies": false
+     },
+     {
+      "key": "movie-108",
+      "kind": "film",
+      "title": "A Very Long Winter in the Valley of the Seven Mills",
+      "year": 2024,
+      "href": "/movie/a-very-long-winter-in-the-valley-of-the-seven-mills-2024-tmdb108",
+      "poster_url": "",
+      "mine": true,
+      "who": [],
+      "state": "waiting",
+      "percent": 0,
+      "left": null,
+      "size": null,
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": null,
+      "next_look": null,
+      "out": null,
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "forget",
+      "look": false,
+      "copies": false
+     }
+    ]
+   }
+  },
+  "busy": {
+   "admin": {
+    "rows": [
+     {
+      "key": "movie-300",
+      "kind": "film",
+      "title": "Tin Rivers",
+      "year": 2020,
+      "href": "/movie/tin-rivers-2020-tmdb300",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-300.jpg",
+      "mine": false,
+      "who": [
+       "Mia"
+      ],
+      "state": "downloading",
+      "percent": 82,
+      "left": 95,
+      "size": {
+       "done": 2460000000,
+       "total": 3000000000
+      },
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": null,
+      "next_look": null,
+      "out": null,
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "stop",
+      "look": false,
+      "copies": true
+     },
+     {
+      "key": "movie-301",
+      "kind": "film",
+      "title": "Ember Street",
+      "year": 2021,
+      "href": "/movie/ember-street-2021-tmdb301",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-301.jpg",
+      "mine": false,
+      "who": [
+       "Leo"
+      ],
+      "state": "downloading",
+      "percent": 44,
+      "left": 260,
+      "size": {
+       "done": 1760000000,
+       "total": 4000000000
+      },
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": null,
+      "next_look": null,
+      "out": null,
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "stop",
+      "look": false,
+      "copies": true
+     },
+     {
+      "key": "movie-101",
+      "kind": "film",
+      "title": "The Lantern Coast",
+      "year": 2025,
+      "href": "/movie/the-lantern-coast-2025-tmdb101",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-101.jpg",
+      "mine": true,
+      "who": [
+       "Mia"
+      ],
+      "state": "downloading",
+      "percent": 34,
+      "left": 720,
+      "size": {
+       "done": 2856000000,
+       "total": 8400000000
+      },
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": null,
+      "next_look": null,
+      "out": null,
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "stop",
+      "look": false,
+      "copies": true
+     },
+     {
+      "key": "movie-302",
+      "kind": "film",
+      "title": "The Pine Letters",
+      "year": 2022,
+      "href": "/movie/the-pine-letters-2022-tmdb302",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-302.jpg",
+      "mine": false,
+      "who": [
+       "Leo"
+      ],
+      "state": "downloading",
+      "percent": 12,
+      "left": 840,
+      "size": {
+       "done": 600000000,
+       "total": 5000000000
+      },
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": null,
+      "next_look": null,
+      "out": null,
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "stop",
+      "look": false,
+      "copies": true
+     },
+     {
+      "key": "tv-201",
+      "kind": "show",
+      "title": "Northern Desk",
+      "year": 2025,
+      "href": "/show/northern-desk-tmdb201",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-201.jpg",
+      "mine": false,
+      "who": [
+       "Leo"
+      ],
+      "state": "downloading",
+      "percent": 8,
+      "left": 2400,
+      "size": {
+       "done": 1120000000,
+       "total": 14000000000
+      },
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": null,
+      "next_look": null,
+      "out": null,
+      "season": 1,
+      "ready": 3,
+      "of": 9,
+      "seasons": [
+       1
+      ],
+      "play": "/watch/play/9000?resume=1",
+      "press": "stop",
+      "look": false,
+      "copies": true,
+      "eps": [
+       {
+        "season": 1,
+        "n": 1,
+        "name": "Day One",
+        "state": "there",
+        "play": "/watch/play/9000?resume=1"
+       },
+       {
+        "season": 1,
+        "n": 2,
+        "name": "The Quiet Phone",
+        "state": "there",
+        "play": "/watch/play/9001?resume=1"
+       },
+       {
+        "season": 1,
+        "n": 3,
+        "name": "Carbon Copy",
+        "state": "there",
+        "play": "/watch/play/9002?resume=1"
+       },
+       {
+        "season": 1,
+        "n": 4,
+        "name": "Overtime",
+        "state": "arriving",
+        "play": null
+       },
+       {
+        "season": 1,
+        "n": 5,
+        "name": "Snow Line",
+        "state": "arriving",
+        "play": null
+       },
+       {
+        "season": 1,
+        "n": 6,
+        "name": "The Late Edition",
+        "state": "arriving",
+        "play": null
+       },
+       {
+        "season": 1,
+        "n": 7,
+        "name": "Off the Record",
+        "state": "arriving",
+        "play": null
+       },
+       {
+        "season": 1,
+        "n": 8,
+        "name": "Two Sources",
+        "state": "arriving",
+        "play": null
+       },
+       {
+        "season": 1,
+        "n": 9,
+        "name": "Lights Out",
+        "state": "arriving",
+        "play": null
+       }
+      ]
+     },
+     {
+      "key": "movie-303",
+      "kind": "film",
+      "title": "Second Moon",
+      "year": 2023,
+      "href": "/movie/second-moon-2023-tmdb303",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-303.jpg",
+      "mine": false,
+      "who": [
+       "Mia"
+      ],
+      "state": "waiting",
+      "percent": 0,
+      "left": null,
+      "size": {
+       "done": 0,
+       "total": 6000000000
+      },
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": null,
+      "next_look": null,
+      "out": null,
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "stop",
+      "look": false,
+      "copies": true
+     },
+     {
+      "key": "movie-304",
+      "kind": "film",
+      "title": "A House of Dunes",
+      "year": 2024,
+      "href": "/movie/a-house-of-dunes-2024-tmdb304",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-304.jpg",
+      "mine": false,
+      "who": [
+       "Leo"
+      ],
+      "state": "waiting",
+      "percent": 0,
+      "left": null,
+      "size": {
+       "done": 0,
+       "total": 7000000000
+      },
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": null,
+      "next_look": null,
+      "out": null,
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "stop",
+      "look": false,
+      "copies": true
+     },
+     {
+      "key": "movie-305",
+      "kind": "film",
+      "title": "Red Quarter",
+      "year": 2025,
+      "href": "/movie/red-quarter-2025-tmdb305",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-305.jpg",
+      "mine": false,
+      "who": [
+       "Leo"
+      ],
+      "state": "waiting",
+      "percent": 0,
+      "left": null,
+      "size": {
+       "done": 0,
+       "total": 8000000000
+      },
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": null,
+      "next_look": null,
+      "out": null,
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "stop",
+      "look": false,
+      "copies": true
+     },
+     {
+      "key": "movie-306",
+      "kind": "film",
+      "title": "The Kite Maker’s Daughter",
+      "year": 2020,
+      "href": "/movie/the-kite-maker-s-daughter-2020-tmdb306",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-306.jpg",
+      "mine": false,
+      "who": [
+       "Mia"
+      ],
+      "state": "waiting",
+      "percent": 0,
+      "left": null,
+      "size": {
+       "done": 0,
+       "total": 9000000000
+      },
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": null,
+      "next_look": null,
+      "out": null,
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "stop",
+      "look": false,
+      "copies": true
+     },
+     {
+      "key": "movie-307",
+      "kind": "film",
+      "title": "Quiet Engines",
+      "year": 2021,
+      "href": "/movie/quiet-engines-2021-tmdb307",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-307.jpg",
+      "mine": false,
+      "who": [
+       "Leo"
+      ],
+      "state": "waiting",
+      "percent": 0,
+      "left": null,
+      "size": {
+       "done": 0,
+       "total": 3000000000
+      },
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": null,
+      "next_look": null,
+      "out": null,
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "stop",
+      "look": false,
+      "copies": true
+     },
+     {
+      "key": "movie-308",
+      "kind": "film",
+      "title": "Icebound",
+      "year": 2022,
+      "href": "/movie/icebound-2022-tmdb308",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-308.jpg",
+      "mine": false,
+      "who": [
+       "Leo"
+      ],
+      "state": "waiting",
+      "percent": 0,
+      "left": null,
+      "size": {
+       "done": 0,
+       "total": 4000000000
+      },
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": null,
+      "next_look": null,
+      "out": null,
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "stop",
+      "look": false,
+      "copies": true
+     },
+     {
+      "key": "movie-309",
+      "kind": "film",
+      "title": "A Very Long Winter in the Valley of the Seven Mills",
+      "year": 2023,
+      "href": "/movie/a-very-long-winter-in-the-valley-of-the-seven-mills-2023-tmdb309",
+      "poster_url": "",
+      "mine": false,
+      "who": [
+       "Mia"
+      ],
+      "state": "waiting",
+      "percent": 0,
+      "left": null,
+      "size": {
+       "done": 0,
+       "total": 5000000000
+      },
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": null,
+      "next_look": null,
+      "out": null,
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "stop",
+      "look": false,
+      "copies": true
+     },
+     {
+      "key": "movie-310",
+      "kind": "film",
+      "title": "Oar",
+      "year": 2024,
+      "href": "/movie/oar-2024-tmdb310",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-310.jpg",
+      "mine": false,
+      "who": [
+       "Leo"
+      ],
+      "state": "waiting",
+      "percent": 0,
+      "left": null,
+      "size": {
+       "done": 0,
+       "total": 6000000000
+      },
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": null,
+      "next_look": null,
+      "out": null,
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "stop",
+      "look": false,
+      "copies": true
+     },
+     {
+      "key": "movie-311",
+      "kind": "film",
+      "title": "Lamplighters",
+      "year": 2025,
+      "href": "/movie/lamplighters-2025-tmdb311",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-311.jpg",
+      "mine": false,
+      "who": [
+       "Leo"
+      ],
+      "state": "waiting",
+      "percent": 0,
+      "left": null,
+      "size": {
+       "done": 0,
+       "total": 7000000000
+      },
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": null,
+      "next_look": null,
+      "out": null,
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "stop",
+      "look": false,
+      "copies": true
+     },
+     {
+      "key": "movie-312",
+      "kind": "film",
+      "title": "The Last Harvest",
+      "year": 2020,
+      "href": "/movie/the-last-harvest-2020-tmdb312",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-312.jpg",
+      "mine": false,
+      "who": [
+       "Mia"
+      ],
+      "state": "waiting",
+      "percent": 0,
+      "left": null,
+      "size": {
+       "done": 0,
+       "total": 8000000000
+      },
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": null,
+      "next_look": null,
+      "out": null,
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "stop",
+      "look": false,
+      "copies": true
+     },
+     {
+      "key": "movie-313",
+      "kind": "film",
+      "title": "Blue Hour",
+      "year": 2021,
+      "href": "/movie/blue-hour-2021-tmdb313",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-313.jpg",
+      "mine": false,
+      "who": [
+       "Leo"
+      ],
+      "state": "waiting",
+      "percent": 0,
+      "left": null,
+      "size": {
+       "done": 0,
+       "total": 9000000000
+      },
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": null,
+      "next_look": null,
+      "out": null,
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "stop",
+      "look": false,
+      "copies": true
+     },
+     {
+      "key": "movie-314",
+      "kind": "film",
+      "title": "Far Shore",
+      "year": 2022,
+      "href": "/movie/far-shore-2022-tmdb314",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-314.jpg",
+      "mine": false,
+      "who": [
+       "Leo"
+      ],
+      "state": "waiting",
+      "percent": 0,
+      "left": null,
+      "size": {
+       "done": 0,
+       "total": 3000000000
+      },
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": null,
+      "next_look": null,
+      "out": null,
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "stop",
+      "look": false,
+      "copies": true
+     },
+     {
+      "key": "movie-315",
+      "kind": "film",
+      "title": "Grove",
+      "year": 2023,
+      "href": "/movie/grove-2023-tmdb315",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-315.jpg",
+      "mine": false,
+      "who": [
+       "Mia"
+      ],
+      "state": "waiting",
+      "percent": 0,
+      "left": null,
+      "size": {
+       "done": 0,
+       "total": 4000000000
+      },
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": null,
+      "next_look": null,
+      "out": null,
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "stop",
+      "look": false,
+      "copies": true
+     },
+     {
+      "key": "movie-316",
+      "kind": "film",
+      "title": "Ash and Honey",
+      "year": 2024,
+      "href": "/movie/ash-and-honey-2024-tmdb316",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-316.jpg",
+      "mine": false,
+      "who": [
+       "Leo"
+      ],
+      "state": "waiting",
+      "percent": 0,
+      "left": null,
+      "size": {
+       "done": 0,
+       "total": 5000000000
+      },
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": null,
+      "next_look": null,
+      "out": null,
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "stop",
+      "look": false,
+      "copies": true
+     },
+     {
+      "key": "tv-203",
+      "kind": "show",
+      "title": "Night Ferry",
+      "year": 2023,
+      "href": "/show/night-ferry-tmdb203",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-203.jpg",
+      "mine": false,
+      "who": [
+       "Mia"
+      ],
+      "state": "waiting",
+      "percent": 0,
+      "left": null,
+      "size": null,
+      "room_bytes": null,
+      "why": "new_ep",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": null,
+      "next_look": null,
+      "out": null,
+      "season": 3,
+      "ready": 7,
+      "of": 8,
+      "seasons": [
+       3
+      ],
+      "play": "/watch/play/9000?resume=1",
+      "press": "stop",
+      "look": false,
+      "copies": true,
+      "eps": [
+       {
+        "season": 3,
+        "n": 1,
+        "name": "",
+        "state": "there",
+        "play": "/watch/play/9000?resume=1"
+       },
+       {
+        "season": 3,
+        "n": 2,
+        "name": "",
+        "state": "there",
+        "play": "/watch/play/9001?resume=1"
+       },
+       {
+        "season": 3,
+        "n": 3,
+        "name": "",
+        "state": "there",
+        "play": "/watch/play/9002?resume=1"
+       },
+       {
+        "season": 3,
+        "n": 4,
+        "name": "",
+        "state": "there",
+        "play": "/watch/play/9003?resume=1"
+       },
+       {
+        "season": 3,
+        "n": 5,
+        "name": "",
+        "state": "there",
+        "play": "/watch/play/9004?resume=1"
+       },
+       {
+        "season": 3,
+        "n": 6,
+        "name": "",
+        "state": "there",
+        "play": "/watch/play/9005?resume=1"
+       },
+       {
+        "season": 3,
+        "n": 7,
+        "name": "",
+        "state": "there",
+        "play": "/watch/play/9006?resume=1"
+       },
+       {
+        "season": 3,
+        "n": 8,
+        "name": "",
+        "state": "waiting",
+        "play": null
+       }
+      ]
+     }
+    ],
+    "quiet": [
+     {
+      "key": "tv-202:copy",
+      "title": "Harbour Lights",
+      "kind": "show",
+      "parts": [
+       {
+        "season": 2,
+        "n": 5,
+        "name": "Salt"
+       }
+      ],
+      "percent": 61,
+      "left": 95
+     }
+    ]
+   },
+   "member": {
+    "rows": [
+     {
+      "key": "movie-300",
+      "kind": "film",
+      "title": "Tin Rivers",
+      "year": 2020,
+      "href": "/movie/tin-rivers-2020-tmdb300",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-300.jpg",
+      "mine": true,
+      "who": [],
+      "state": "downloading",
+      "percent": 82,
+      "left": 95,
+      "size": null,
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": null,
+      "next_look": null,
+      "out": null,
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "forget",
+      "look": false,
+      "copies": false
+     },
+     {
+      "key": "movie-101",
+      "kind": "film",
+      "title": "The Lantern Coast",
+      "year": 2025,
+      "href": "/movie/the-lantern-coast-2025-tmdb101",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-101.jpg",
+      "mine": true,
+      "who": [],
+      "state": "downloading",
+      "percent": 34,
+      "left": 720,
+      "size": null,
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": null,
+      "next_look": null,
+      "out": null,
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "forget",
+      "look": false,
+      "copies": false
+     },
+     {
+      "key": "movie-303",
+      "kind": "film",
+      "title": "Second Moon",
+      "year": 2023,
+      "href": "/movie/second-moon-2023-tmdb303",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-303.jpg",
+      "mine": true,
+      "who": [],
+      "state": "waiting",
+      "percent": 0,
+      "left": null,
+      "size": null,
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": null,
+      "next_look": null,
+      "out": null,
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "forget",
+      "look": false,
+      "copies": false
+     },
+     {
+      "key": "movie-306",
+      "kind": "film",
+      "title": "The Kite Maker’s Daughter",
+      "year": 2020,
+      "href": "/movie/the-kite-maker-s-daughter-2020-tmdb306",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-306.jpg",
+      "mine": true,
+      "who": [],
+      "state": "waiting",
+      "percent": 0,
+      "left": null,
+      "size": null,
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": null,
+      "next_look": null,
+      "out": null,
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "forget",
+      "look": false,
+      "copies": false
+     },
+     {
+      "key": "movie-309",
+      "kind": "film",
+      "title": "A Very Long Winter in the Valley of the Seven Mills",
+      "year": 2023,
+      "href": "/movie/a-very-long-winter-in-the-valley-of-the-seven-mills-2023-tmdb309",
+      "poster_url": "",
+      "mine": true,
+      "who": [],
+      "state": "waiting",
+      "percent": 0,
+      "left": null,
+      "size": null,
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": null,
+      "next_look": null,
+      "out": null,
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "forget",
+      "look": false,
+      "copies": false
+     },
+     {
+      "key": "movie-312",
+      "kind": "film",
+      "title": "The Last Harvest",
+      "year": 2020,
+      "href": "/movie/the-last-harvest-2020-tmdb312",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-312.jpg",
+      "mine": true,
+      "who": [],
+      "state": "waiting",
+      "percent": 0,
+      "left": null,
+      "size": null,
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": null,
+      "next_look": null,
+      "out": null,
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "forget",
+      "look": false,
+      "copies": false
+     },
+     {
+      "key": "movie-315",
+      "kind": "film",
+      "title": "Grove",
+      "year": 2023,
+      "href": "/movie/grove-2023-tmdb315",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-315.jpg",
+      "mine": true,
+      "who": [],
+      "state": "waiting",
+      "percent": 0,
+      "left": null,
+      "size": null,
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": null,
+      "next_look": null,
+      "out": null,
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "forget",
+      "look": false,
+      "copies": false
+     },
+     {
+      "key": "tv-203",
+      "kind": "show",
+      "title": "Night Ferry",
+      "year": 2023,
+      "href": "/show/night-ferry-tmdb203",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-203.jpg",
+      "mine": true,
+      "who": [],
+      "state": "waiting",
+      "percent": 0,
+      "left": null,
+      "size": null,
+      "room_bytes": null,
+      "why": "new_ep",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": null,
+      "next_look": null,
+      "out": null,
+      "season": 3,
+      "ready": 7,
+      "of": 8,
+      "seasons": [
+       3
+      ],
+      "play": "/watch/play/9000?resume=1",
+      "press": "forget",
+      "look": false,
+      "copies": false,
+      "eps": [
+       {
+        "season": 3,
+        "n": 1,
+        "name": "",
+        "state": "there",
+        "play": "/watch/play/9000?resume=1"
+       },
+       {
+        "season": 3,
+        "n": 2,
+        "name": "",
+        "state": "there",
+        "play": "/watch/play/9001?resume=1"
+       },
+       {
+        "season": 3,
+        "n": 3,
+        "name": "",
+        "state": "there",
+        "play": "/watch/play/9002?resume=1"
+       },
+       {
+        "season": 3,
+        "n": 4,
+        "name": "",
+        "state": "there",
+        "play": "/watch/play/9003?resume=1"
+       },
+       {
+        "season": 3,
+        "n": 5,
+        "name": "",
+        "state": "there",
+        "play": "/watch/play/9004?resume=1"
+       },
+       {
+        "season": 3,
+        "n": 6,
+        "name": "",
+        "state": "there",
+        "play": "/watch/play/9005?resume=1"
+       },
+       {
+        "season": 3,
+        "n": 7,
+        "name": "",
+        "state": "there",
+        "play": "/watch/play/9006?resume=1"
+       },
+       {
+        "season": 3,
+        "n": 8,
+        "name": "",
+        "state": "waiting",
+        "play": null
+       }
+      ]
+     }
+    ]
+   }
+  },
+  "looking": {
+   "admin": {
+    "rows": [
+     {
+      "key": "movie-102",
+      "kind": "film",
+      "title": "Copper Orchard",
+      "year": 2016,
+      "href": "/movie/copper-orchard-2016-tmdb102",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-102.jpg",
+      "mine": true,
+      "who": [],
+      "state": "looking",
+      "percent": 0,
+      "left": null,
+      "size": null,
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "rules",
+      "since": "2026-01-02T08:00:00+00:00",
+      "next_look": "2026-01-06T16:10:00+00:00",
+      "out": null,
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "stop",
+      "look": true,
+      "copies": true
+     },
+     {
+      "key": "movie-103",
+      "kind": "film",
+      "title": "The Salt Train",
+      "year": 1998,
+      "href": "/movie/the-salt-train-1998-tmdb103",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-103.jpg",
+      "mine": false,
+      "who": [
+       "Mia"
+      ],
+      "state": "looking",
+      "percent": 0,
+      "left": null,
+      "size": null,
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "rules",
+      "since": "2025-12-02T08:00:00+00:00",
+      "next_look": "2026-01-06T03:30:00+00:00",
+      "out": null,
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "stop",
+      "look": true,
+      "copies": true
+     },
+     {
+      "key": "movie-104",
+      "kind": "film",
+      "title": "Glass Meridian",
+      "year": 2026,
+      "href": "/movie/glass-meridian-2026-tmdb104",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-104.jpg",
+      "mine": false,
+      "who": [
+       "Mia"
+      ],
+      "state": "looking",
+      "percent": 0,
+      "left": null,
+      "size": null,
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "nothing",
+      "since": "2026-01-04T08:00:00+00:00",
+      "next_look": "2026-01-06T06:30:00+00:00",
+      "out": null,
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "stop",
+      "look": true,
+      "copies": true
+     },
+     {
+      "key": "movie-105",
+      "kind": "film",
+      "title": "Winter Parcel",
+      "year": 2026,
+      "href": "/movie/winter-parcel-2026-tmdb105",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-105.jpg",
+      "mine": false,
+      "who": [
+       "Mia"
+      ],
+      "state": "later",
+      "percent": 0,
+      "left": null,
+      "size": null,
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": null,
+      "next_look": null,
+      "out": "2026-01-14",
+      "comes": "At home from 14 Jan",
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "stop",
+      "look": false,
+      "copies": false
+     }
+    ],
+    "quiet": []
+   },
+   "member": {
+    "rows": [
+     {
+      "key": "movie-103",
+      "kind": "film",
+      "title": "The Salt Train",
+      "year": 1998,
+      "href": "/movie/the-salt-train-1998-tmdb103",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-103.jpg",
+      "mine": true,
+      "who": [],
+      "state": "looking",
+      "percent": 0,
+      "left": null,
+      "size": null,
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "rules",
+      "since": "2025-12-02T08:00:00+00:00",
+      "next_look": "2026-01-06T03:30:00+00:00",
+      "out": null,
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "forget",
+      "look": false,
+      "copies": false
+     },
+     {
+      "key": "movie-104",
+      "kind": "film",
+      "title": "Glass Meridian",
+      "year": 2026,
+      "href": "/movie/glass-meridian-2026-tmdb104",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-104.jpg",
+      "mine": true,
+      "who": [],
+      "state": "looking",
+      "percent": 0,
+      "left": null,
+      "size": null,
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "nothing",
+      "since": "2026-01-04T08:00:00+00:00",
+      "next_look": "2026-01-06T06:30:00+00:00",
+      "out": null,
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "forget",
+      "look": false,
+      "copies": false
+     },
+     {
+      "key": "movie-105",
+      "kind": "film",
+      "title": "Winter Parcel",
+      "year": 2026,
+      "href": "/movie/winter-parcel-2026-tmdb105",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-105.jpg",
+      "mine": true,
+      "who": [],
+      "state": "later",
+      "percent": 0,
+      "left": null,
+      "size": null,
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": null,
+      "next_look": null,
+      "out": "2026-01-14",
+      "comes": "At home from 14 Jan",
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "forget",
+      "look": false,
+      "copies": false
+     }
+    ]
+   }
+  },
+  "mixed": {
+   "admin": {
+    "rows": [
+     {
+      "key": "movie-101",
+      "kind": "film",
+      "title": "The Lantern Coast",
+      "year": 2025,
+      "href": "/movie/the-lantern-coast-2025-tmdb101",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-101.jpg",
+      "mine": true,
+      "who": [
+       "Mia"
+      ],
+      "state": "downloading",
+      "percent": 34,
+      "left": 720,
+      "size": {
+       "done": 2856000000,
+       "total": 8400000000
+      },
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": null,
+      "next_look": null,
+      "out": null,
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "stop",
+      "look": false,
+      "copies": true
+     },
+     {
+      "key": "tv-201",
+      "kind": "show",
+      "title": "Northern Desk",
+      "year": 2025,
+      "href": "/show/northern-desk-tmdb201",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-201.jpg",
+      "mine": false,
+      "who": [
+       "Mia"
+      ],
+      "state": "downloading",
+      "percent": 48,
+      "left": 1500,
+      "size": {
+       "done": 6720000000,
+       "total": 14000000000
+      },
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": "2026-01-02T08:00:00+00:00",
+      "next_look": "2026-01-06T09:10:00+00:00",
+      "out": null,
+      "season": 1,
+      "ready": 2,
+      "of": 6,
+      "seasons": [
+       1
+      ],
+      "play": "/watch/play/9000?resume=1",
+      "press": "stop",
+      "look": false,
+      "copies": true,
+      "eps": [
+       {
+        "season": 1,
+        "n": 1,
+        "name": "Day One",
+        "state": "there",
+        "play": "/watch/play/9000?resume=1"
+       },
+       {
+        "season": 1,
+        "n": 2,
+        "name": "The Quiet Phone",
+        "state": "there",
+        "play": "/watch/play/9001?resume=1"
+       },
+       {
+        "season": 1,
+        "n": 3,
+        "name": "Carbon Copy",
+        "state": "arriving",
+        "play": null
+       },
+       {
+        "season": 1,
+        "n": 4,
+        "name": "Overtime",
+        "state": "arriving",
+        "play": null
+       },
+       {
+        "season": 1,
+        "n": 5,
+        "name": "Snow Line",
+        "state": "arriving",
+        "play": null
+       },
+       {
+        "season": 1,
+        "n": 6,
+        "name": "The Late Edition",
+        "state": "missing",
+        "play": null
+       }
+      ]
+     },
+     {
+      "key": "movie-102",
+      "kind": "film",
+      "title": "Copper Orchard",
+      "year": 2016,
+      "href": "/movie/copper-orchard-2016-tmdb102",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-102.jpg",
+      "mine": true,
+      "who": [],
+      "state": "looking",
+      "percent": 0,
+      "left": null,
+      "size": null,
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "rules",
+      "since": "2026-01-02T08:00:00+00:00",
+      "next_look": "2026-01-06T16:10:00+00:00",
+      "out": null,
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "stop",
+      "look": true,
+      "copies": true
+     }
+    ],
+    "quiet": [
+     {
+      "key": "tv-202:copy",
+      "title": "Harbour Lights",
+      "kind": "show",
+      "parts": [
+       {
+        "season": 2,
+        "n": 5,
+        "name": "Salt"
+       }
+      ],
+      "percent": 61,
+      "left": 95
+     }
+    ]
+   },
+   "member": {
+    "rows": [
+     {
+      "key": "movie-101",
+      "kind": "film",
+      "title": "The Lantern Coast",
+      "year": 2025,
+      "href": "/movie/the-lantern-coast-2025-tmdb101",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-101.jpg",
+      "mine": true,
+      "who": [],
+      "state": "downloading",
+      "percent": 34,
+      "left": 720,
+      "size": null,
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": null,
+      "next_look": null,
+      "out": null,
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "forget",
+      "look": false,
+      "copies": false
+     },
+     {
+      "key": "tv-201",
+      "kind": "show",
+      "title": "Northern Desk",
+      "year": 2025,
+      "href": "/show/northern-desk-tmdb201",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-201.jpg",
+      "mine": true,
+      "who": [],
+      "state": "downloading",
+      "percent": 48,
+      "left": 1500,
+      "size": null,
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": "2026-01-02T08:00:00+00:00",
+      "next_look": "2026-01-06T09:10:00+00:00",
+      "out": null,
+      "season": 1,
+      "ready": 2,
+      "of": 6,
+      "seasons": [
+       1
+      ],
+      "play": "/watch/play/9000?resume=1",
+      "press": "forget",
+      "look": false,
+      "copies": false,
+      "eps": [
+       {
+        "season": 1,
+        "n": 1,
+        "name": "Day One",
+        "state": "there",
+        "play": "/watch/play/9000?resume=1"
+       },
+       {
+        "season": 1,
+        "n": 2,
+        "name": "The Quiet Phone",
+        "state": "there",
+        "play": "/watch/play/9001?resume=1"
+       },
+       {
+        "season": 1,
+        "n": 3,
+        "name": "Carbon Copy",
+        "state": "arriving",
+        "play": null
+       },
+       {
+        "season": 1,
+        "n": 4,
+        "name": "Overtime",
+        "state": "arriving",
+        "play": null
+       },
+       {
+        "season": 1,
+        "n": 5,
+        "name": "Snow Line",
+        "state": "arriving",
+        "play": null
+       },
+       {
+        "season": 1,
+        "n": 6,
+        "name": "The Late Edition",
+        "state": "missing",
+        "play": null
+       }
+      ]
+     }
+    ]
+   }
+  },
+  "broken": {
+   "admin": {
+    "rows": [
+     {
+      "key": "movie-102",
+      "kind": "film",
+      "title": "Copper Orchard",
+      "year": 2016,
+      "href": "/movie/copper-orchard-2016-tmdb102",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-102.jpg",
+      "mine": true,
+      "who": [],
+      "state": "looking",
+      "percent": 0,
+      "left": null,
+      "size": null,
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": true,
+      "none": "rules",
+      "since": "2026-01-02T08:00:00+00:00",
+      "next_look": "2026-01-06T16:10:00+00:00",
+      "out": null,
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "stop",
+      "look": true,
+      "copies": true
+     }
+    ],
+    "quiet": []
+   },
+   "member": {
+    "rows": []
+   }
+  },
+  "mend": {
+   "admin": {
+    "rows": [
+     {
+      "key": "movie-109",
+      "kind": "film",
+      "title": "Second Moon",
+      "year": 2024,
+      "href": "/movie/second-moon-2024-tmdb109",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-109.jpg",
+      "mine": false,
+      "who": [
+       "Mia"
+      ],
+      "state": "downloading",
+      "percent": 20,
+      "left": 240,
+      "size": {
+       "done": 1200000000,
+       "total": 6000000000
+      },
+      "room_bytes": null,
+      "why": "person_copy",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": null,
+      "next_look": null,
+      "out": null,
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "stop",
+      "look": false,
+      "copies": true
+     },
+     {
+      "key": "movie-110",
+      "kind": "film",
+      "title": "Red Quarter",
+      "year": 2024,
+      "href": "/movie/red-quarter-2024-tmdb110",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-110.jpg",
+      "mine": false,
+      "who": [
+       "Leo"
+      ],
+      "state": "room",
+      "percent": 0,
+      "left": null,
+      "size": null,
+      "room_bytes": 12000000000,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": null,
+      "next_look": null,
+      "out": null,
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "stop",
+      "look": false,
+      "copies": true
+     }
+    ],
+    "quiet": []
+   },
+   "member": {
+    "rows": [
+     {
+      "key": "movie-109",
+      "kind": "film",
+      "title": "Second Moon",
+      "year": 2024,
+      "href": "/movie/second-moon-2024-tmdb109",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-109.jpg",
+      "mine": true,
+      "who": [],
+      "state": "downloading",
+      "percent": 20,
+      "left": 240,
+      "size": null,
+      "room_bytes": null,
+      "why": "person_copy",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": null,
+      "next_look": null,
+      "out": null,
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "forget",
+      "look": false,
+      "copies": false
+     }
+    ]
+   }
+  },
+  "empty": {
+   "admin": {
+    "rows": [],
+    "quiet": []
+   },
+   "member": {
+    "rows": []
+   }
+  },
+  "disk": {
+   "admin": {
+    "rows": [
+     {
+      "key": "movie-101",
+      "kind": "film",
+      "title": "The Lantern Coast",
+      "year": 2025,
+      "href": "/movie/the-lantern-coast-2025-tmdb101",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-101.jpg",
+      "mine": true,
+      "who": [
+       "Mia"
+      ],
+      "state": "downloading",
+      "percent": 34,
+      "left": 720,
+      "size": {
+       "done": 2856000000,
+       "total": 8400000000
+      },
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": null,
+      "next_look": null,
+      "out": null,
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "stop",
+      "look": false,
+      "copies": true
+     },
+     {
+      "key": "tv-201",
+      "kind": "show",
+      "title": "Northern Desk",
+      "year": 2025,
+      "href": "/show/northern-desk-tmdb201",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-201.jpg",
+      "mine": false,
+      "who": [
+       "Leo"
+      ],
+      "state": "downloading",
+      "percent": 8,
+      "left": 2400,
+      "size": {
+       "done": 1120000000,
+       "total": 14000000000
+      },
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": null,
+      "next_look": null,
+      "out": null,
+      "season": 1,
+      "ready": 3,
+      "of": 9,
+      "seasons": [
+       1
+      ],
+      "play": "/watch/play/9000?resume=1",
+      "press": "stop",
+      "look": false,
+      "copies": true,
+      "eps": [
+       {
+        "season": 1,
+        "n": 1,
+        "name": "Day One",
+        "state": "there",
+        "play": "/watch/play/9000?resume=1"
+       },
+       {
+        "season": 1,
+        "n": 2,
+        "name": "The Quiet Phone",
+        "state": "there",
+        "play": "/watch/play/9001?resume=1"
+       },
+       {
+        "season": 1,
+        "n": 3,
+        "name": "Carbon Copy",
+        "state": "there",
+        "play": "/watch/play/9002?resume=1"
+       },
+       {
+        "season": 1,
+        "n": 4,
+        "name": "Overtime",
+        "state": "arriving",
+        "play": null
+       },
+       {
+        "season": 1,
+        "n": 5,
+        "name": "Snow Line",
+        "state": "arriving",
+        "play": null
+       },
+       {
+        "season": 1,
+        "n": 6,
+        "name": "The Late Edition",
+        "state": "arriving",
+        "play": null
+       },
+       {
+        "season": 1,
+        "n": 7,
+        "name": "Off the Record",
+        "state": "arriving",
+        "play": null
+       },
+       {
+        "season": 1,
+        "n": 8,
+        "name": "Two Sources",
+        "state": "arriving",
+        "play": null
+       },
+       {
+        "season": 1,
+        "n": 9,
+        "name": "Lights Out",
+        "state": "arriving",
+        "play": null
+       }
+      ]
+     }
+    ],
+    "quiet": []
+   },
+   "member": {
+    "rows": [
+     {
+      "key": "movie-101",
+      "kind": "film",
+      "title": "The Lantern Coast",
+      "year": 2025,
+      "href": "/movie/the-lantern-coast-2025-tmdb101",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-101.jpg",
+      "mine": true,
+      "who": [],
+      "state": "downloading",
+      "percent": 34,
+      "left": 720,
+      "size": null,
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": null,
+      "next_look": null,
+      "out": null,
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "forget",
+      "look": false,
+      "copies": false
+     }
+    ]
+   }
+  },
+  "quota": {
+   "admin": {
+    "rows": [
+     {
+      "key": "movie-101",
+      "kind": "film",
+      "title": "The Lantern Coast",
+      "year": 2025,
+      "href": "/movie/the-lantern-coast-2025-tmdb101",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-101.jpg",
+      "mine": true,
+      "who": [
+       "Mia"
+      ],
+      "state": "downloading",
+      "percent": 34,
+      "left": 720,
+      "size": {
+       "done": 2856000000,
+       "total": 8400000000
+      },
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": null,
+      "next_look": null,
+      "out": null,
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "stop",
+      "look": false,
+      "copies": true
+     },
+     {
+      "key": "movie-102",
+      "kind": "film",
+      "title": "Copper Orchard",
+      "year": 2016,
+      "href": "/movie/copper-orchard-2016-tmdb102",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-102.jpg",
+      "mine": true,
+      "who": [],
+      "state": "looking",
+      "percent": 0,
+      "left": null,
+      "size": null,
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "rules",
+      "since": "2026-01-02T08:00:00+00:00",
+      "next_look": "2026-01-06T02:00:00+00:00",
+      "out": null,
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "stop",
+      "look": true,
+      "copies": true
+     }
+    ],
+    "quiet": []
+   },
+   "member": {
+    "rows": [
+     {
+      "key": "movie-101",
+      "kind": "film",
+      "title": "The Lantern Coast",
+      "year": 2025,
+      "href": "/movie/the-lantern-coast-2025-tmdb101",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-101.jpg",
+      "mine": true,
+      "who": [],
+      "state": "downloading",
+      "percent": 34,
+      "left": 720,
+      "size": null,
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": null,
+      "next_look": null,
+      "out": null,
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "forget",
+      "look": false,
+      "copies": false
+     }
+    ]
+   }
+  },
+  "away": {
+   "admin": {
+    "rows": [
+     {
+      "key": "movie-101",
+      "kind": "film",
+      "title": "The Lantern Coast",
+      "year": 2025,
+      "href": "/movie/the-lantern-coast-2025-tmdb101",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-101.jpg",
+      "mine": true,
+      "who": [
+       "Mia"
+      ],
+      "state": "downloading",
+      "percent": 34,
+      "left": 720,
+      "size": {
+       "done": 2856000000,
+       "total": 8400000000
+      },
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": null,
+      "next_look": null,
+      "out": null,
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "stop",
+      "look": false,
+      "copies": true
+     }
+    ],
+    "quiet": []
+   },
+   "member": {
+    "rows": [
+     {
+      "key": "movie-101",
+      "kind": "film",
+      "title": "The Lantern Coast",
+      "year": 2025,
+      "href": "/movie/the-lantern-coast-2025-tmdb101",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-101.jpg",
+      "mine": true,
+      "who": [],
+      "state": "downloading",
+      "percent": 34,
+      "left": 720,
+      "size": null,
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": null,
+      "next_look": null,
+      "out": null,
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "forget",
+      "look": false,
+      "copies": false
+     }
+    ]
+   }
+  },
+  "first": {
+   "admin": {
+    "rows": [
+     {
+      "key": "movie-101",
+      "kind": "film",
+      "title": "The Lantern Coast",
+      "year": 2025,
+      "href": "/movie/the-lantern-coast-2025-tmdb101",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-101.jpg",
+      "mine": true,
+      "who": [
+       "Mia"
+      ],
+      "state": "downloading",
+      "percent": 34,
+      "left": 720,
+      "size": {
+       "done": 2856000000,
+       "total": 8400000000
+      },
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": null,
+      "next_look": null,
+      "out": null,
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "stop",
+      "look": false,
+      "copies": true
+     }
+    ],
+    "quiet": []
+   },
+   "member": {
+    "rows": [
+     {
+      "key": "movie-101",
+      "kind": "film",
+      "title": "The Lantern Coast",
+      "year": 2025,
+      "href": "/movie/the-lantern-coast-2025-tmdb101",
+      "poster_url": "/api/watch/img/tmdb/w185/made-up-101.jpg",
+      "mine": true,
+      "who": [],
+      "state": "downloading",
+      "percent": 34,
+      "left": 720,
+      "size": null,
+      "room_bytes": null,
+      "why": "asked",
+      "hand": false,
+      "hand_broken": false,
+      "none": "",
+      "since": null,
+      "next_look": null,
+      "out": null,
+      "season": null,
+      "ready": 0,
+      "of": 0,
+      "seasons": [],
+      "play": null,
+      "press": "forget",
+      "look": false,
+      "copies": false
+     }
+    ]
+   }
+  },
+  "out": {
+   "admin": {
+    "rows": [],
+    "quiet": []
+   },
+   "member": {
+    "rows": []
+   }
+  }
+ }
+}
