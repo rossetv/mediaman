@@ -317,6 +317,29 @@ def test_a_download_not_yet_filed_keeps_its_place_and_one_held_does_not(home):
     assert len(home.client.sent) == 8
 
 
+@pytest.mark.parametrize(
+    ("steps", "freed"),
+    [(("planned",), 4), (("recorded", "planned"), 4), (("transferring", "planned"), 0)],
+    ids=["waits to go in", "waits to delete the old file", "being copied"],
+)
+def test_an_import_that_waits_for_a_viewer_holds_no_place(home, steps, freed):
+    home.indexer(*_season(1, 12))
+    show = home.show(episodes=_episodes((1, 12)))
+    home.press(Unit("tv", show, 1))
+    now = home.now.isoformat()
+    for (grab,) in home.conn.execute("SELECT id FROM engine_grabs").fetchall():
+        for to in ("downloading", "completed", "importing"):
+            state.set_grab_state(home.conn, grab, to, now)
+        for n, step in enumerate(steps):
+            made = state.begin_import_step(home.conn, grab, f"{grab}-{n}.mkv", now)
+            home.conn.execute("UPDATE engine_import_steps SET step = ? WHERE id = ?", (step, made))
+            home.conn.commit()
+
+    home.run_waiting()
+
+    assert len(home.client.sent) == 4 + freed
+
+
 # --- What a person asked for is not held --------------------------------------
 
 

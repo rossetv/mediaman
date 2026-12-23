@@ -54,6 +54,13 @@ DAILY_LIMIT = "daily_limit"
 IN_LINE = "in_line"
 #: So many downloads of one title are on their way at a time.
 AT_ONCE = 4
+#: A row of ``engine_grabs`` named g whose import waits for a disk or a viewer: none of its files
+#: is on its way in, and one is still to go in or to take an old file's place.
+_IMPORT_STANDS_SQL = (
+    "g.state = 'importing' AND EXISTS (SELECT 1 FROM engine_import_steps s WHERE s.grab_id = g.id"
+    " AND s.step IN ('planned', 'recorded', 'old_removed')) AND NOT EXISTS (SELECT 1"
+    " FROM engine_import_steps s WHERE s.grab_id = g.id AND s.step IN ('transferring', 'verified'))"
+)
 #: How a search ends that found a release only want of room kept out.
 NO_SPACE = "no_space"
 #: The same of one that may be another title's, which no title goes to make room for.
@@ -253,13 +260,14 @@ def held_for_library(conn: sqlite3.Connection) -> list[int]:
 
 def full_titles(conn: sqlite3.Connection) -> set[tuple[str, int]]:
     """The titles so many of whose downloads are on their way, or not yet judged, that the rest
-    waits. Not one held: a disk or a viewer it waits for must not stop the others."""
+    waits. Not one held, nor one whose import waits: a disk or a viewer it waits for must not stop
+    the others."""
     return {
         (row[0], row[1])
         for row in conn.execute(
-            "SELECT kind, title_id FROM engine_grabs"
+            "SELECT kind, title_id FROM engine_grabs g"  # nosec B608
             " WHERE state IN ('sending', 'queued', 'downloading', 'completed', 'importing')"
-            " GROUP BY kind, title_id HAVING COUNT(*) >= ?",
+            f" AND NOT ({_IMPORT_STANDS_SQL}) GROUP BY kind, title_id HAVING COUNT(*) >= ?",
             (AT_ONCE,),
         )
     }
