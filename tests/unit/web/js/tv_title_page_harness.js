@@ -107,8 +107,9 @@ const SCENARIOS = {
     return { button: t.look().button, toast: t.toast(), errors: t.errors };
   },
 
-  async words(name, who) {
+  async words(name, who, outage) {
     const f = fixture(name);
+    if (outage) f.now.outage = outage;
     f.d.admin = who === 'admin';
     const t = await titled(f);
     const W = t.win.MM.title.words;

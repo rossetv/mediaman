@@ -13,7 +13,7 @@ const LONE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?:^|[^\uD800-\uDBFF])[\uDC00-\
 /* One of app/asked's cards, its download standing as `d` says; one of its ready ones. */
 const asked = (title, d, more) => aCard(title, { key: 'movie-' + title, asked_state: 'downloading', release_date: null, ready_note: '', at: null,
   download: d && { key: 'movie-' + title, group: 'way', kind: 'film', title, percent: null, minutes: null, season: null, episode: null, ready: 0, of: 0, mine: true, play: null, ...d }, ...more });
-const come = (title, more) => held(title, { key: 'movie-' + title, asked_state: 'ready', release_date: null, ready_note: '', at: '2026-01-10T08:00:00Z', ...more });
+const come = (title, more) => held(title, { key: 'movie-' + title, asked_state: 'ready', release_date: null, ready_note: '', at: '2026-01-10T08:00:00Z', arrival: title + ' 1', new_season: null, ...more });
 const list = (more) => ({ ready: [], way: [], later: [], gone: [], outage: null, stops: [], setup: '', complete: true, ...more });
 const HALF = { state: 'downloading', percent: 34, minutes: 12 };
 
@@ -87,7 +87,7 @@ const scenarios = {
   },
   // How each title stands: [under its name, its right edge, how much of its poster is dark].
   async stands() {
-    const of = (cards) => cards.map((c, i) => ({ ...c, ref: 'tmdb-movie-' + i, title: 'T' + i }));
+    const of = (cards) => cards.map((c, i) => ({ ...c, ref: 'tmdb-movie-' + i, key: 'movie-' + i, title: 'T' + i }));
     const cards = of([
       aCard('', {}), aCard('', { evicted: true }), aCard('', { release_date: '2026-03-14' }), aCard('', { state: 'wanted' }),
       asked('', HALF), asked('', { state: 'downloading', percent: 52 }), asked('', { state: 'downloading', percent: 9, minutes: 20, season: 4 }, { kind: 'show' }),
@@ -103,7 +103,7 @@ const scenarios = {
     });
     const usual = read();
     // The same with downloads out of reach.
-    t.answers['app/search?q=abcd&only=library'] = t.answers['app/search?q=abcd'] = { library: [], elsewhere: cards.slice(0, 5), outage: 'unavailable' };
+    t.answers['app/search?q=abcd&only=library'] = t.answers['app/search?q=abcd'] = { library: [], elsewhere: cards.slice(0, 5).concat(cards[8], cards[12], cards[13]), outage: 'unavailable' };
     await t.input('abcd');
     await t.step(800);
     return { usual, off: read(), heads: t.seen().filter((x) => x[0] === '#'), errors: t.errors };
@@ -164,6 +164,118 @@ const scenarios = {
     const trying = t.win.TV.focus.current().textContent;
     await t.step(600);
     return { said, on, trying, seen: t.seen(), focused: t.focused(), errors: t.errors };
+  },
+  // The title under the focus arrives, a library title now and in another place: the focus stays on it.
+  async lands(typed) {
+    const kites = come('Kites');
+    const t = await onFind(found('kit', NONE, { library: [], elsewhere: [aCard('Kitchen', { key: 'movie-Kitchen' }), aCard('Kites', { key: 'movie-Kites' })] }), { asked: { way: [asked('Post', { state: 'queued' }), asked('Kites', HALF)] } });
+    if (typed) { await t.input('kit'); await t.step(800); }
+    await t.go(LEFT, DOWN);
+    const was = t.focused();
+    t.s.asked = list({ ready: [kites], way: [asked('Post', { state: 'queued' })] });
+    t.answers['app/search?q=kit'] = { library: [held('Kites', { key: 'movie-Kites' })], elsewhere: [aCard('Kitchen', { key: 'movie-Kitchen' })] };
+    if (typed) { t.key(OK); await t.step(400); t.key(BACK); await t.step(1000); } else await t.step(12000);
+    const node = t.win.TV.focus.current(), out = { was, now: t.focused(), says: node.querySelector('.tv-f-play') !== null, seen: t.seen() };
+    t.key(OK);
+    await t.step(100);
+    return { ...out, plays: t.paths('play').length, errors: t.errors };
+  },
+  // OK twice, `gap` ms apart, as the list moves the focus or turns what the row does: the second
+  // plays nothing; one a while later does.
+  async doubled(how, gap) {
+    const t = await onFind({ play: { ok: true }, ...(how === 'again' ? { 'app/asked': [502, null] } : {}) });
+    if (how !== 'again') {
+      t.s.asked = how === 'turns' ? list({ way: [asked('Kites', HALF)] }) : list({ ready: [come('Foxes'), come('Kites')] });
+      await t.step(31000);
+    }
+    await t.go(LEFT);
+    const first = t.focused();
+    if (how === 'again') {
+      t.answers['app/asked'] = [200, list({ ready: [come('Kites')] }), null, 60];
+      t.key(OK);
+      await t.step(Number(gap));
+    } else {
+      t.s.asked = list({ ready: [come('Kites')] });
+      const seen = () => t.seen().join();
+      const before = seen();
+      while (seen() === before) await t.step(20);
+      await t.step(Number(gap) - 100);
+    }
+    const on = t.focused();
+    t.key(OK);
+    await t.step(30);
+    const soon = t.paths('play').length;
+    await t.step(400);
+    t.key(OK);
+    await t.step(30);
+    return { first, on, soon, later: t.paths('play').length, top: t.top() };
+  },
+  // Quick OKs on Play: one play is asked for, and none of them reaches the film it starts; an OK
+  // pressed by itself later does.
+  async quick(times, gap) {
+    const t = await onFind({}, { asked: { ready: [come('Kites')] } });
+    t.answers.play = () => { t.s.play = film(); return { ok: true }; };
+    await t.go(LEFT);
+    let reached = 0;
+    const own = t.win.document.onkeydown;
+    t.win.document.onkeydown = (e) => { if (e.keyCode === OK) reached += 1; return own(e); };
+    for (let i = 0; i < Number(times); i += 1) { t.key(OK); await t.step(Number(gap)); }
+    await t.step(1500);
+    const quick = { plays: t.paths('play').length, up: t.win.MMTV.mode() !== 'idle', reached };
+    t.key(OK);
+    await t.step(20);
+    return { ...quick, later: reached - quick.reached };
+  },
+  // The title opened from a row leaves the list meanwhile: Back is on the row now in its place.
+  async rowGone() {
+    const t = await onFind({}, { asked: { way: [asked('Kites', HALF), asked('Post', { state: 'queued' }), asked('Moon', { state: 'queued' })] } });
+    await t.go(LEFT, DOWN);
+    // Asked just as the title opens, the list comes with its page over it.
+    t.answers['app/asked'] = () => [200, t.s.asked, null, 600];
+    t.s.asked = list({ way: [asked('Kites', HALF), asked('Moon', { state: 'queued' })] });
+    const reads = t.paths('app/asked').length;
+    while (t.paths('app/asked').length === reads) await t.step(20);
+    t.key(OK);
+    await t.step(1500);
+    const under = t.top();
+    t.key(BACK);
+    const at = [];
+    for (let i = 0; i < 20; i += 1) { await t.step(100); at.push(t.focused()); }
+    return { under, at: [...new Set(at)].filter((x) => x !== 'get'), seen: t.seen(), errors: t.errors };
+  },
+  // Another person is chosen: nothing of the one before shows or is counted from the press on, an
+  // answer asked for them says nothing, and the count keeps its room till theirs is known.
+  async switched() {
+    const t = await onHome();
+    const badge = () => { const n = t.appDoc.querySelector('.tva-n'); return !n ? 'none' : n.classList.contains('is-out') ? 'room' : n.textContent; };
+    t.s.asked = list({ ready: [come('Lanterns')] });
+    await t.step(3000);
+    await t.open();
+    const first = { seen: t.seen(), count: badge() };
+    t.answers.me = { ok: true, capabilities: {}, people: [{ id: 1, name: 'maren' }, { id: 2, name: 'ana' }], viewer: t.s.viewer };
+    t.key(BACK);
+    await t.step(400);
+    // One asked for Maren still on its way as Ana is chosen, and the polls that say who watches slow.
+    t.answers['app/arrived'] = () => [200, { ready: t.s.asked.ready }, null, 1500];
+    t.hide(false);
+    const ana = { id: 2, name: 'ana' };
+    t.answers.viewer = () => { t.s.viewer = ana; t.s.asked = list({ way: [asked('Kites', HALF)] }); return [200, { ok: true, people: [{ id: 1, name: 'maren' }, ana], viewer: ana }, null, 300]; };
+    const poll = t.answers.poll;
+    t.answers.poll = () => { const who = t.s.viewer; return [200, { ...poll(), viewer: who }, null, 900]; };
+    t.answers['app/home'] = () => [200, { rows: [], ready: 0 }, null, 1200];
+    t.answers['app/asked'] = () => [200, t.s.asked, null, 800];
+    t.win.TV.people.menu();
+    await t.step(300);
+    t.appDoc.querySelectorAll('.tvx [data-f]').find((n) => /ana$/.test(n.textContent)).click();
+    // The menu goes, and then the choice is sent.
+    await t.step(40);
+    const count = [badge()];
+    await t.step(400);
+    count.push(badge());
+    await t.open();
+    const lists = [];
+    for (let i = 0; i < 40; i += 1) { await t.step(100); lists.push(t.seen().join(' ')); count.push(badge()); }
+    return { first, lists: [...new Set(lists)], count: [...new Set(count)], errors: t.errors };
   },
   // Nothing found, with and without the AI to ask.
   async nothing(ai) {
@@ -270,7 +382,7 @@ const scenarios = {
   },
   // Opened again another day, it says only what came since; somebody else is told on their own.
   async newsLater(who) {
-    const t = await onHome({}, { store: { 'mm-tv-told-1': JSON.stringify(['movie-Lanterns@2026-01-10T08:00:00Z']) } });
+    const t = await onHome({}, { store: { 'mm-tv-told-1': JSON.stringify(['Lanterns 1']) } });
     t.s.viewer = { id: Number(who), name: 'x' };
     t.s.asked = list({ ready: [come('Lanterns')] });
     await t.step(4000);
@@ -289,6 +401,46 @@ const scenarios = {
     t.s.play = null;
     await t.step(4000);
     return { during, after: t.toast(), errors: t.errors };
+  },
+  // The line, or "Look at your phone", is up as a film starts: it goes in
+  // that moment, and does not come back over it.
+  async lineOverFilm(which) {
+    const t = await onFind({ 'search-ask': { ok: true } });
+    const up = () => /is ready|Look at your phone/.test(t.toast());
+    if (which === 'phone') { t.phone().click(); t.s.search = true; await t.step(1000); } else {
+      t.key(BACK);
+      await t.step(400);
+      t.s.asked = list({ ready: [come('Lanterns')] });
+      for (let i = 0; i < 80 && !up(); i += 1) await t.step(500);
+    }
+    const before = up();
+    // One that a phone sends brings a line of its own in this one's place.
+    t.s.play = film({ via: 'tv', by: 'maren' });
+    const over = [];
+    for (let i = 0; i < 100; i += 1) { await t.step(100); if (t.win.MMTV.mode() !== 'idle') over.push(up()); }
+    return { before, played: over.length > 50, over: over.some(Boolean) };
+  },
+  // A season is named; the same arrival told again under another time is no news, a new one is.
+  async newsSeason() {
+    const t = await onHome();
+    t.s.asked = list({ ready: [come('Harbour', { kind: 'show', key: 'tv-9', arrival: 'a', new_season: 4 })] });
+    const out = { first: await t.hears(4000) };
+    t.s.asked = list({ ready: [come('Harbour', { kind: 'show', key: 'tv-9', arrival: 'a', new_season: 4, at: '2026-01-11T08:00:00Z' })] });
+    await t.step(6500);
+    out.same = await t.hears(32000);
+    t.s.asked = list({ ready: [come('Harbour', { kind: 'show', key: 'tv-9', arrival: 'b', new_season: 0 })] });
+    out.next = await t.hears(32000);
+    await t.open();
+    out.under = t.rows()[0].querySelectorAll('small span').map((n) => n.textContent);
+    return { ...out, errors: t.errors };
+  },
+  // A note takes the lines it is laid out on, and what stands under it starts right after them.
+  async noteRoom(height) {
+    const t = await onFind({}, { asked: { way: [asked('Post', { state: 'waiting_for_space' })] } });
+    const note = t.appDoc.querySelector('.tv-f-note');
+    Object.defineProperty(note, 'offsetHeight', { value: Number(height) });
+    await t.step(31000);
+    return parseInt(t.appDoc.querySelector('.tv-f-list h2').style.top, 10);
   },
   // The list on the screen shows it come; with words typed the line says it, and the focus stays.
   async newsOnFind(typed) {

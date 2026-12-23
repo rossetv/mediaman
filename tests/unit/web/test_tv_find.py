@@ -32,7 +32,7 @@ def test_the_list_holds_what_was_asked_for_and_is_one_press_from_either_side_of_
         "Lanterns [Play]",
         "# On the way",
         "Kites [12 min left]",
-        "Post [Still looking]",
+        "Post [Not found yet]",
         "# Not out yet",
         "Orbit [Coming 14 March 2026]",
         "# Not found",
@@ -68,12 +68,21 @@ def test_the_right_edge_says_how_each_title_stands_and_its_poster_is_dark_where_
         ["Film · 2024", "Waiting for space", 100],
         ["Film · 2024", "!Delayed", 100],
         ["Film · 2024", "Looking for a copy", 100],
-        ["Film · 2024", "Still looking", 100],
+        ["Film · 2024", "Not found yet", 100],
         ["Film · 2024", "Coming 14 March 2026", 100],
         ["Film · 2024", "Coming, no date yet", 100],
     ]
-    # With downloads out of reach nothing can be got, and what comes stands still.
-    assert [end for _, end, _ in out["off"]] == ["", "", "", "On hold", "On hold"]
+    # With downloads off nothing can be got, and all that comes is on hold, as far as it got.
+    assert out["off"] == [
+        ["Film · 2024", "", 0],
+        ["Film · 2024", "", 0],
+        ["Film · 2024 · Out 14 March 2026", "", 0],
+        ["Film · 2024", "On hold", 100],
+        ["Film · 2024 · 34%", "On hold", 66],
+        ["Film · 2024", "On hold", 100],
+        ["Film · 2024", "On hold", 100],
+        ["Film · 2024", "Coming 14 March 2026", 100],
+    ]
     assert out["heads"] == ["# Not here"]
 
 
@@ -91,6 +100,50 @@ def test_the_list_is_read_again_only_while_it_shows_and_what_comes_leaves_the_fo
     assert (out["moving"], out["covered"], out["back"], out["slower"]) == (1, 0, 1, 1)
     assert out["now"]["seen"][:3] == ["# Ready to watch", "Kites [Play]", "# On the way"]
     assert out["was"] == {key: out["now"][key] for key in ("focused", "at")}
+
+
+@pytest.mark.parametrize("typed", ["", "typed"])
+def test_a_title_that_arrives_under_the_focus_keeps_it_and_ok_plays_it(typed) -> None:
+    out = _run("lands", typed)
+    assert (out["was"], out["now"], out["says"], out["plays"]) == ("Kites", "Kites", True, 1)
+
+
+@pytest.mark.parametrize("gap", ["150", "250"])
+@pytest.mark.parametrize("how", ["again", "leaves", "turns"])
+def test_a_doubled_ok_plays_nothing_that_has_only_just_come_under_the_focus(how, gap) -> None:
+    out = _run("doubled", how, gap)
+    assert out["on"] == "Kites" and out["soon"] == 0
+    # A press of its own, a moment later, plays it.
+    assert out["later"] == 1
+
+
+@pytest.mark.parametrize(("times", "gap"), [(3, 130), (5, 90), (4, 250)])
+def test_quick_oks_on_play_ask_for_one_play_and_none_reaches_the_film(times, gap) -> None:
+    assert _run("quick", str(times), str(gap)) == {
+        "plays": 1,
+        "up": True,
+        "reached": 0,
+        "later": 1,
+    }
+
+
+def test_back_to_a_row_that_has_left_is_on_the_row_that_took_its_place() -> None:
+    out = _run("rowGone")
+    assert out["under"] == "title" and out["at"] == ["Moon"]
+    assert out["seen"] == ["# On the way", "Kites [12 min left]", "Moon [Up next]"]
+
+
+def test_nothing_of_the_person_before_shows_or_is_counted_once_another_is_chosen() -> None:
+    out = _run("switched")
+    assert out["first"] == {"seen": ["# Ready to watch", "Lanterns [Play]"], "count": "1"}
+    assert out["lists"] == ["… … …", "# On the way Kites [12 min left]"]
+    # Its room is kept while theirs is not known; they have none.
+    assert out["count"] == ["room", "none"]
+
+
+@pytest.mark.parametrize(("height", "top"), [(46, 96), (82, 132)])
+def test_a_note_takes_only_the_lines_it_is_laid_out_on(height, top) -> None:
+    assert _run("noteRoom", str(height)) == top
 
 
 def test_what_was_asked_for_still_stands_with_a_word_on_it_while_it_cannot_be_read() -> None:
@@ -239,6 +292,18 @@ def test_opened_another_day_the_app_says_only_what_that_person_was_not_told_of()
 def test_nothing_is_asked_or_said_over_a_film_and_what_came_is_said_once_it_is_left() -> None:
     out = _run("newsFilm")
     assert out["during"] == {"toast": "", "asks": 0} and out["after"] == "Lanterns is ready"
+
+
+@pytest.mark.parametrize("which", ["news", "phone"])
+def test_a_line_that_is_up_goes_the_moment_a_film_takes_the_screen(which) -> None:
+    assert _run("lineOverFilm", which) == {"before": True, "played": True, "over": False}
+
+
+def test_the_season_that_came_is_named_and_one_arrival_is_told_once() -> None:
+    out = _run("newsSeason")
+    assert out["first"] == ["Harbour: Season 4 is ready"]
+    assert out["same"] == [] and out["next"] == ["Harbour: Specials are ready"]
+    assert out["under"] == ["Show", "2024", "Specials are new"]
 
 
 def test_the_list_showing_what_came_says_no_more_of_it_and_a_search_over_it_does() -> None:

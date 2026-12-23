@@ -35,12 +35,12 @@
   var FIRST_MS = 2000;     // and first this long after someone is watching, Home's own asks before it
   var AFTER_MS = 1000;     // and after a film, once it has saved where it got to
   var NEWS_MS = 6000;
+  var NEWS = 'is-news', HINT = 'is-hint';  // the lines at the foot that no film is spoken over with
   var TOLD = 'mm-tv-told-';  // in storage, with the viewer's id: the arrivals they were told of
   var TOLD_MOST = 200;
   // Stage pixels, as tv-search.css draws them.
-  var HEAD = 66, ROW = 162, NOTE = 78, LINE = 36, QUIET = 90, GAP = 18, VIEW = 972;
+  var HEAD = 66, ROW = 162, NOTE = 78, NOTE_UNDER = 32, QUIET = 90, GAP = 18, VIEW = 972;
   var NEAR = 1500;         // rows further than this from what shows are not drawn
-  var ONE_LINE = 84;       // letters past which a note takes a second line
   var LONG_NAME = 40;      // letters past which a name is drawn smaller
   var KIND = { movie: 'Film', show: 'Show' };
   var LIBRARY = /^(movie|show)-/;  // a library title's ref
@@ -49,7 +49,9 @@
 
   var can = null;          // what this TV may do (GET me): {ai: bool}, once known
   var now = null;          // the Find screen as it is drawn
-  var viewer = null;       // who watches, by id, as tv.js's poll says
+  var viewer = null;       // who watches, by id, as tv.js's poll says, or people.js as they are chosen
+  var turn = 0;            // which of them it is: an answer asked for in another's turn is dropped
+  var switching = false, chosenAt = 0;  // someone is being chosen; the last poll sent before they were
   var asked = null;        // app/asked's last answer for them, each card's `group` in it
   var missed = 0;          // how many times in a row it has not come since
 
@@ -66,11 +68,15 @@
 
   /* ── how a title stands ── */
 
-  /* The title as what was asked for has it, which is read again while it moves; else as it was found. */
-  function latest(card) {
-    var d = card.download;
-    return asked && (asked.by[card.ref] || (d && asked.by['tmdb-' + d.key])) || card;
+  /* What a title is known by while its ref turns from TMDB's into the library's as it arrives. */
+  function idOf(card) {
+    if (card.key) return card.key;
+    if (/^tmdb-/.test(card.ref)) return card.ref.slice(5);
+    return card.download && card.download.key || inLibrary(card);
   }
+  function inLibrary(card) { return 'library ' + card.ref; }
+  /* The title as what was asked for has it, which is read again while it moves; else as it was found. */
+  function latest(card) { return asked && (asked.by[idOf(card)] || asked.by[inLibrary(card)]) || card; }
 
   /* What brings it, as say.js takes it, with no word of what plays already; null where nothing does,
      or where it only replaces what is here. */
@@ -95,14 +101,13 @@
     if (card.group === 'ready') { out.play = true; out.text = 'Play'; return out; }
     var it = coming(card, from);
     if (it) {
-      out.text = TV.rows.told(window.MM.downloads.pill(it, from.outage).text);
-      var moves = it.state === 'downloading' && !from.outage && it.told !== 'news_server';
-      if (moves && known(it.percent)) {
+      out.text = TV.rows.told(window.MM.downloads.pill(it, from.outage).text, from.outage);
+      if (it.state === 'downloading' && known(it.percent)) {
         out.pct = Math.min(100, Math.max(0, it.percent));
-        if (!known(it.minutes)) out.text = Math.floor(out.pct) + '%';
+        if (out.text === 'Downloading') out.text = Math.floor(out.pct) + '%';
       }
       out.warn = Boolean(it.stuck || it.state === 'needs_attention') && it.stuck !== 'room';
-      out.quiet = !moves && (Boolean(from.outage) || (it.state !== 'almost_ready' && !it.arriving));
+      out.quiet = it.state !== 'downloading' && it.state !== 'almost_ready' && !it.arriving;
       return out;
     }
     if (card.group === 'gone') { out.text = 'Couldn’t find it'; out.quiet = true; return out; }
@@ -132,16 +137,23 @@
     return card.group === 'way' || card.group === 'gone' || (card.state && !LIBRARY.test(card.ref)) ? 0 : 100;
   }
 
+  /* "Season 4 is", "Specials are": of what is new of a show. */
+  function seasonIs(card) { return card.new_season ? 'Season ' + card.new_season + ' is' : 'Specials are'; }
+
   /* What stands under its name. */
   function facts(card, right, from) {
     var it = coming(card, from), out = [KIND[card.kind] || 'Film'];
     if (card.year) out.push(String(card.year));
-    if (card.group === 'ready') { if (card.ready_note) out.push(card.ready_note); return out; }
+    if (card.group === 'ready') {
+      if (known(card.new_season)) out.push(seasonIs(card) + ' new');
+      if (card.ready_note) out.push(card.ready_note);
+      return out;
+    }
     if (it && card.kind === 'show') {
       if (known(it.season)) out.push(it.season ? 'Season ' + it.season : 'Specials');
       else if (it.seasons && it.seasons.length > 1) out.push(it.seasons.length + ' seasons');
     }
-    if (right.pct !== null && known(it.minutes)) out.push(Math.floor(right.pct) + '%');
+    if (right.pct !== null && right.text.slice(-1) !== '%') out.push(Math.floor(right.pct) + '%');
     if (!it && !card.group && card.release_date) out.push('Out ' + TV.rows.day(card.release_date));
     return out;
   }
@@ -173,11 +185,12 @@
     function bones(from, to, ai) { for (var i = from; i < to; i++) out.push({ key: 'bone ' + (ai ? 'ai ' : '') + i, kind: 'bone', ai: ai, h: ROW }); }
     function titles(list, group, from, most) {
       for (var i = 0; i < list.length && i < most; i++) {
-        var ref = list[i] && list[i].ref;
+        if (!list[i] || !list[i].ref) continue;
+        var id = idOf(list[i]);
         // One title stands once: ideas may name what was found.
-        if (!ref || used[ref]) continue;
-        used[ref] = true;
-        out.push({ key: 'title ' + ref, kind: 'title', card: latest(list[i]), group: group, from: from, h: ROW });
+        if (used[id]) continue;
+        used[id] = true;
+        out.push({ key: 'title ' + id, kind: 'title', card: latest(list[i]), group: group, from: from, h: ROW });
       }
     }
     function groups(list, group, text) {
@@ -193,7 +206,7 @@
         return out;
       }
       var note = noteOf();
-      if (note) out.push({ key: 'note', kind: 'note', text: note, h: note.length > ONE_LINE ? NOTE + LINE : NOTE });
+      if (note) out.push({ key: 'note', kind: 'note', text: note, h: NOTE });
       groups(asked.ready, 'ready', 'Ready to watch');
       groups(asked.way, 'way', 'On the way');
       groups(asked.later, 'later', 'Not out yet');
@@ -340,22 +353,21 @@
     pic.insertBefore(img, pic.firstChild);
   }
 
+  function plays(e) { return e.kind === 'title' && e.card.group === 'ready' && Boolean(e.card.rating_key); }
+
   /* The list as it is now. The row under the focus keeps its place on the screen, whatever came or
-     went about it; one that went gives the focus to the row now in its place. */
+     went about it; one that went gives the focus to the row now in its place, and so does the row
+     that Back would come to, under another screen. What the focus is given so, or what its row has
+     come to do, takes no OK for a moment: the press was for what stood there before. */
   function paint(s) {
-    var at = TV.focus.current(), inList = within(at, s.list), was = inList ? at.mmEntry.y : 0, place = inList ? rowsOf(s).indexOf(at) : -1;
+    var under = TV.screen.top() !== 'search';
+    var at = under ? s.on : TV.focus.current(), inList = within(at, s.list), was = inList ? at.mmEntry : null, place = inList ? rowsOf(s).indexOf(at) : -1;
     var all = entries(s), nodes = {}, y = 0, i, node;
-    for (i = 0; i < all.length; i++) {
-      if (all[i].kind === 'head' && i) y += GAP;
-      all[i].y = y;
-      y += all[i].h;
-    }
     for (i = 0; i < all.length; i++) {
       node = s.nodes[all[i].key] || made(s, all[i]);
       nodes[all[i].key] = node;
       all[i].node = node;
       dress(node, all[i]);
-      node.style.top = all[i].y + 'px';
     }
     for (var key in s.nodes) if (s.nodes.hasOwnProperty(key) && !nodes[key]) s.list.removeChild(s.nodes[key]);
     var next = s.list.firstChild;
@@ -363,16 +375,32 @@
       if (all[i].node === next) next = next.nextSibling;
       else s.list.insertBefore(all[i].node, next);
     }
+    for (i = 0; i < all.length; i++) {
+      // A note is as tall as its lines, which its words and the TV's letters decide.
+      if (all[i].kind === 'note' && all[i].node.offsetHeight) all[i].h = all[i].node.offsetHeight + NOTE_UNDER;
+      if (all[i].kind === 'head' && i) y += GAP;
+      all[i].y = y;
+      all[i].node.style.top = y + 'px';
+      y += all[i].h;
+    }
     s.nodes = nodes;
     s.all = all;
     s.total = y;
     if (inList && !within(at, s.list)) {
-      var left = rowsOf(s);
-      TV.focus.to(left[Math.min(place, left.length - 1)] || s.key);
+      var left = rowsOf(s), next = left[Math.min(place, left.length - 1)] || s.key;
+      if (under) {
+        s.on = next;
+        TV.screen.instead(at, next);
+        lift(s, s.up);
+      } else {
+        TV.focus.to(next);
+        TV.screen.hold();
+      }
       return;
     }
-    if (inList) still(s, function () { lift(s, s.up + at.mmEntry.y - was, true); });
+    if (inList) still(s, function () { lift(s, s.up + at.mmEntry.y - was.y, true); });
     else lift(s, wanted(s));
+    if (inList && !under && plays(was) !== plays(at.mmEntry)) TV.screen.hold();
   }
 
   function rowsOf(s) { return Array.prototype.slice.call(s.list.querySelectorAll('[data-f]')); }
@@ -430,7 +458,7 @@
       return;
     }
     var card = e.card;
-    if (card.group === 'ready' && card.rating_key) TV.play(card);
+    if (plays(e)) TV.play(card);
     else TV.screen.push('title', { ref: card.ref, title: card.title, kind: card.kind });
   }
 
@@ -493,9 +521,9 @@
   /* *got* with those that already stood in their old order first: nothing that stands moves. */
   function after(old, got) {
     var by = {}, kept = [], i;
-    for (i = 0; i < got.length; i++) by[got[i].ref] = got[i];
-    for (i = 0; i < old.length; i++) if (by[old[i].ref]) { kept.push(by[old[i].ref]); by[old[i].ref] = null; }
-    for (i = 0; i < got.length; i++) if (by[got[i].ref]) kept.push(got[i]);
+    for (i = 0; i < got.length; i++) by[idOf(got[i])] = got[i];
+    for (i = 0; i < old.length; i++) if (by[idOf(old[i])]) { kept.push(by[idOf(old[i])]); by[idOf(old[i])] = null; }
+    for (i = 0; i < got.length; i++) if (by[idOf(got[i])]) kept.push(got[i]);
     return kept;
   }
 
@@ -565,10 +593,10 @@
   /* ── what was asked for ── */
 
   function readAsked(s) {
-    var who = viewer;
+    var mine = turn;
     clearTimeout(s.tick);
     TV.api.get('app/asked', function (status, got) {
-      if (now !== s || who !== viewer) return;
+      if (now !== s || mine !== turn) return;
       if (status === 200 && Array.isArray(got.way)) takeAsked(got);
       else missed += 1;
       if (!s.q) s.trying = false;
@@ -582,11 +610,11 @@
     for (var g = 0; g < groups.length; g++) {
       var list = (got[groups[g]] || []).filter(function (card) { return card && card.ref; });
       // With downloads out of reach it cannot name them: those it named last stand.
-      if (old && g && !list.length) list = old[groups[g]].filter(function (card) { return !by[card.ref]; });
+      if (old && g && !list.length) list = old[groups[g]].filter(function (card) { return !by[idOf(card)]; });
       got[groups[g]] = list;
       for (var i = 0; i < list.length; i++) {
         list[i].group = groups[g];
-        by[list[i].ref] = by['tmdb-' + list[i].key] = list[i];
+        by[idOf(list[i])] = by[inLibrary(list[i])] = list[i];
       }
     }
     got.by = by;
@@ -688,7 +716,7 @@
     var on = !s.phoneOn;
     var text = unsplit(s.field.value.slice(0, 200));
     // Till the stop is answered, a poll that finds no ask is the stop finishing, not the ask running out.
-    if (!on) { s.stopping = true; clearTimeout(s.tell); TV.hush(); }
+    if (!on) { s.stopping = true; clearTimeout(s.tell); TV.hush(HINT); }
     TV.api.post('search-ask', on ? { on: true, text: text } : { on: false }, function (status) {
       if (!on) s.stopping = false;
       if (now !== s) return;
@@ -696,7 +724,7 @@
       // The phones start from the TV's own words, which stay till a phone types.
       if (on) {
         s.typed = text;
-        TV.toast('Look at your phone, and type it there', false, '', PHONE_MS);
+        if (idle()) TV.toast('Look at your phone, and type it there', false, HINT, PHONE_MS);
       }
       phone(s, on);
     });
@@ -725,13 +753,14 @@
     var s = now;
     if (!answer || answer.state !== 'ready') return;
     var who = answer.viewer ? answer.viewer.id : null;
-    if (who !== viewer) watching(who);
+    // A poll sent before someone was chosen still names whoever watched then.
+    if (who !== viewer && !switching && sent > chosenAt) watching(who);
     if (!s) return;
     if (s.phoneOn && !answer.search_asked) {
       if (s.stopping) return;
       // A poll that was in flight as the ask was made knows nothing of it yet.
       if (!s.phoneSeen) return;
-      TV.toast(s.phoneHeard ? 'Typing on a phone timed out.' : 'No phone answered. Open mediaman on one paired with this TV.', false, '', NEWS_MS);
+      if (idle()) TV.toast(s.phoneHeard ? 'Typing on a phone timed out.' : 'No phone answered. Open mediaman on one paired with this TV.', false, HINT, NEWS_MS);
       phone(s, false);
       return;
     }
@@ -741,7 +770,7 @@
     // A poll sent before the TV's own words were answered may bring the words they replaced.
     if (s.telling || sent <= s.toldAt) return;
     s.typed = text;
-    if (!s.phoneHeard) { TV.hush(); phone(s, true, true); }
+    if (!s.phoneHeard) { TV.hush(HINT); phone(s, true, true); }
     if (text === s.field.value) return;
     s.field.value = text;
     changed(s);
@@ -754,26 +783,45 @@
   /* Someone else watches, or the first one does. */
   function watching(who) {
     viewer = who;
+    clear();
+    if (who !== null) checkIn(FIRST_MS);
+    if (now) returned(now);
+  }
+  /* Nothing of whoever watched before shows any more, nor what is still asked for them. */
+  function clear() {
+    turn += 1;
     asked = null;
     missed = 0;
     count(null);
-    if (who !== null) checkIn(FIRST_MS);
-    if (now) readAsked(now);
+    TV.hush(NEWS);
+    if (now) paint(now);
+  }
+  /* people.js's: someone is being chosen; then who watches, once the server has them. */
+  function change() {
+    switching = true;
+    clear();
+  }
+  function watch(who) {
+    switching = false;
+    chosenAt = window.MMTV.pollsSent();
+    watching(who);
   }
 
-  /* *n* titles are ready to watch; null where that is not known, which shows none. */
+  /* *n* titles are ready to watch. Where that is not known, the count goes but its room stays. */
   function count(n) {
     var tab = document.getElementById('tva-search');
     if (!tab || !(n > 0) && !badge) return;
-    if (!(n > 0)) {
+    if (n > 0) tab.setAttribute('aria-label', 'Find, ' + n + ' ready to watch');
+    else tab.removeAttribute('aria-label');
+    if (!known(n)) { badge.classList.add('is-out'); return; }
+    if (!n) {
       if (badge.parentNode) badge.parentNode.removeChild(badge);
       badge = null;
-      tab.removeAttribute('aria-label');
     } else {
       if (!badge) badge = tab.appendChild(element('span', 'tva-n'));
+      badge.classList.remove('is-out');
       if (badge.textContent === String(n)) return;
       badge.textContent = String(n);
-      tab.setAttribute('aria-label', 'Find, ' + n + ' ready to watch');
     }
     // The shape that draws the focus on the tabs follows this one's size as its class is set.
     tab.className = tab.className;
@@ -785,17 +833,17 @@
   }
   function check() {
     checkIn(CHECK_MS);
-    var who = viewer, top = TV.screen.top();
-    if (who === null || !idle() || !top || top === 'who' || top === 'wait') return;
+    var mine = turn, top = TV.screen.top();
+    if (viewer === null || switching || !idle() || !top || top === 'who' || top === 'wait') return;
     TV.api.get('app/arrived', function (status, got) {
-      if (status !== 200 || who !== viewer || !Array.isArray(got.ready)) return;
+      if (status !== 200 || mine !== turn || !Array.isArray(got.ready)) return;
       count(got.ready.length);
       var news = unsaid(got.ready);
       if (!news.length) return;
       // The list on the screen takes it in first, and may show it.
       if (now && !now.q && TV.screen.top() === 'search') {
         TV.api.get('app/asked', function (code, all) {
-          if (who !== viewer) return;
+          if (mine !== turn) return;
           if (code === 200 && Array.isArray(all.way)) { takeAsked(all); if (now) paint(now); }
           tellNews(news);
         });
@@ -811,10 +859,10 @@
     }
     return told[key];
   }
-  function idOf(card) { return card.key + '@' + card.at; }
+  function arrivalOf(card) { return String(card.arrival); }
   function unsaid(ready) {
     var old = toldOf();
-    return ready.filter(function (card) { return card && old.indexOf(idOf(card)) < 0; });
+    return ready.filter(function (card) { return card && old.indexOf(arrivalOf(card)) < 0; });
   }
 
   /* Each is told of once, on this TV and to this person: never over a film, nor where the screen
@@ -822,7 +870,7 @@
   function tellNews(news) {
     if (!idle()) return;
     var key = TOLD + viewer;
-    told[key] = news.map(idOf).concat(toldOf()).slice(0, TOLD_MOST);
+    told[key] = news.map(arrivalOf).concat(toldOf()).slice(0, TOLD_MOST);
     try { localStorage.setItem(key, JSON.stringify(told[key])); } catch (e) { /* Told again the next time the app opens. */ }
     news = news.filter(function (card) { return !shows(card); });
     if (!news.length) return;
@@ -835,18 +883,19 @@
     }
     icon(line, 'i-check');
     line.appendChild(element('b', '', name.length > 44 ? name.slice(0, 42) + '…' : name));
-    line.appendChild(document.createTextNode(news.length > 1 ? ' and ' + (news.length - 1) + ' more are ready' : ' is ready'));
-    TV.toast(line, false, 'is-news', NEWS_MS);
+    line.appendChild(document.createTextNode(news.length > 1 ? ' and ' + (news.length - 1) + ' more are ready'
+      : known(first.new_season) ? ': ' + seasonIs(first) + ' ready' : ' is ready'));
+    TV.toast(line, false, NEWS, NEWS_MS);
   }
 
   /* Whether the screen shows that *card* is ready: its own page, or the list, with its row in sight. */
   function shows(card) {
     if (TV.screen.top() === 'title') return TV.detail.showing(card.ref) || TV.detail.showing('tmdb-' + card.key);
-    var node = now && TV.screen.top() === 'search' && now.nodes['title ' + card.ref], e = node && node.mmEntry;
+    var node = now && TV.screen.top() === 'search' && now.nodes['title ' + idOf(card)], e = node && node.mmEntry;
     return Boolean(e) && e.y >= now.up && e.y + ROW <= now.up + VIEW;
   }
 
-  TV.asked = { count: count };
+  TV.asked = { count: function (n) { if (!switching) count(n); }, change: change, watch: watch };
 
   /* ── the screen ── */
 
@@ -885,7 +934,7 @@
     var s = { el: el, args: args, q: '', seq: 0, whole: 0, rest: null, slowly: null, tick: null, tell: null, telling: false, toldAt: 0,
       phoneOn: false, phoneSeen: false, phoneHeard: false, stopping: false, typed: null, askNo: 0, ideas: null, fresh: false,
       library: [], more: [], near: 'done', far: 'short', slow: false, status: 0, trying: false, from: { outage: null, setup: '' },
-      nodes: {}, all: [], total: 0, up: 0, held: false, last: null, key: null };
+      nodes: {}, all: [], total: 0, up: 0, held: false, last: null, key: null, on: null };
     now = s;
     // Its own box: the shell moves the screen in by the screen's own class.
     var page = el.appendChild(element('div', 'tv-search'));
@@ -916,6 +965,7 @@
       vertical: true,
       beyond: fromList,
       onFocus: function (item, at, how) {
+        s.on = item;
         s.last = item.mmEntry.key;
         // A list moved under a pointer would bring another row under it.
         s.held = how === 'pointer';
@@ -923,7 +973,7 @@
       },
     });
     left.mmFocused = function (item, how) {
-      s.key = item;
+      s.key = s.on = item;
       if (how !== 'pointer') { s.held = false; lift(s, wanted(s)); }
     };
     var rows = left.querySelectorAll('.tv-row');
@@ -1006,7 +1056,7 @@
       if (!s) return false;
       if (document.activeElement === s.field) { s.field.blur(); return true; }
       if (!s.phoneOn) return false;
-      TV.hush();
+      TV.hush(HINT);
       phone(s, false);
       TV.api.post('search-ask', { on: false });
       return true;
@@ -1042,12 +1092,20 @@
       clearTimeout(s.slowly);
       clearTimeout(s.tell);
       clearTimeout(s.tick);
-      if (s.phoneOn) { TV.hush(); TV.api.post('search-ask', { on: false }); }
+      if (s.phoneOn) { TV.hush(HINT); TV.api.post('search-ask', { on: false }); }
     },
   });
 
   if (window.MMTV && window.MMTV.onPoll) window.MMTV.onPoll(TV.safe(polled));
-  // A film is never spoken over: what came meanwhile is told once it is left.
+  // A film is never spoken over: a line that is up goes as it takes the screen, whoever started it,
+  // and what came meanwhile is told once it is left.
+  if (window.MMTV && window.MMTV.onMode) {
+    window.MMTV.onMode(TV.safe(function (mode) {
+      if (mode === 'idle') return;
+      TV.hush(NEWS, true);
+      TV.hush(HINT, true);
+    }));
+  }
   if (window.MMTV && window.MMTV.onPlayEnd) {
     window.MMTV.onPlayEnd(TV.safe(function () {
       checkIn(AFTER_MS);

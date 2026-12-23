@@ -27,6 +27,8 @@
  *       kept through a reload lands on the very card or button it was on. A screen pushed with
  *       nothing to focus yet holds the focus off the top bar until then, so that OK pressed again
  *       as it loads is not Back; nor is an OK on what it then focuses, for OK_HOLD_MS.
+ *   TV.screen.hold(): what the focus has just been moved to, by no press, takes no OK for OK_HOLD_MS.
+ *   TV.screen.instead(gone, node): Back comes to `node` where it would have come to `gone`.
  *   TV.layer(el, {key}) and TV.close(then): a menu or panel over the screen, as a level of its own.
  *   TV.stopFirst(got, play): the question put before stopping someone else's film to play.
  *   TV.safe(fn): fn, its errors counted towards putting the app away.
@@ -62,6 +64,7 @@
   var BACK_TWICE_MS = 1000;        // a popstate of no Back of the app's this soon after a Back key is that key again
   var QUIET_MS = 30000;            // with no key for this long, and nothing open, a new version may load
   var OK_HOLD_MS = 300;            // an OK this soon on what a pushed screen gave the focus to is the press that opened it, twice
+  var OK_BURST_MS = 400;           // an OK this soon after one the app took, once a film has the screen, is no press on the film
   var CHECK_MS = 20000;            // the page tells mediaman how its load went this long after it began
 
   var failures = [], broken = false, thrown = 0;
@@ -359,6 +362,7 @@
     level.taken = true;
     took = { on: now, at: Date.now() };
   }
+  function hold() { took = { on: TV.focus.current(), at: Date.now() }; }
   function held() {
     return TV.focus.current() === took.on && Date.now() - took.at < OK_HOLD_MS;
   }
@@ -436,6 +440,10 @@
     pop: function () { if (levels.length > 1) goBack(); },
     root: function (name, args) { push(name, args, 'root'); },
     top: function () { var s = topScreen(); return s ? s.name : null; },
+    hold: hold,
+    instead: function (gone, node) {
+      for (var i = 0; i < levels.length; i++) if (levels[i].was === gone) levels[i].was = node;
+    },
     ready: function (el) {
       var top = topScreen();
       if (awaited && awaited.el === el) {
@@ -524,10 +532,11 @@
     // Where it stands stays as it goes: it leaves from there.
     toastTimer = setTimeout(function () { toastNode.className = toastNode.className.replace(' on', ''); }, ms || (long ? 10000 : TOAST_MS));
   };
-  /* The toast goes, whatever it says. */
-  TV.hush = function () {
+  /* The toast goes: any, or one of *kind* alone; *cut* at once, with no fade. */
+  TV.hush = function (kind, cut) {
+    if (!toastNode || (kind && !toastNode.classList.contains(kind))) return;
     clearTimeout(toastTimer);
-    if (toastNode) toastNode.className = toastNode.className.replace(' on', '');
+    toastNode.className = toastNode.className.replace(' on', '') + (cut ? ' is-cut' : '');
   };
 
   /* ── keys ── */
@@ -556,7 +565,21 @@
     return Boolean(node) && /^(INPUT|TEXTAREA)$/.test(node.tagName || '');
   }
 
+  var okAt = -Infinity;
+  /* Whether this OK is one more of a quick run that the app took the first of: it opened a film, or
+     another of tv.js's screens, which the rest of the run is not for. */
+  function burst() {
+    var now = Date.now(), run = now - okAt < OK_BURST_MS;
+    if (on || run) okAt = now;
+    return !on && run;
+  }
+
   function onKey(e) {
+    if (TV.keyOf(e) === 'ok' && burst()) {
+      if (e.stopPropagation) e.stopPropagation();
+      if (e.preventDefault) e.preventDefault();
+      return;
+    }
     if (!on) return;
     stirred();
     // tv.js's idle screen, under the app, is not pressed too.

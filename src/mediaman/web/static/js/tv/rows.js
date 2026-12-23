@@ -18,8 +18,8 @@
  * its element, and so the focus, drawn anew only where what it shows has changed.
  * TV.rows.height(section) is the row's height in stage pixels, as tv-rows.css draws it;
  * TV.rows.shown(section) the place of its first card that shows whole.
- * TV.rows.told(text) is js/downloads/say.js's word for something asked for as the app says it, in
- * Find's list and on the title's page alike, and TV.rows.day(iso) a day, "14 March".
+ * TV.rows.told(text, outage) is js/downloads/say.js's word for something asked for as the app says
+ * it, in Find's list and on the title's page alike; TV.rows.day(iso) is a day, "14 March".
  * TV.rows.veil(box, percent) darkens what has not come of the picture in `box`: its colour comes up
  * from the foot.
  * TV.rows.pager(holder, track, measure, paged) gives the title and person screens' rows the same
@@ -40,10 +40,16 @@
   var COMING = { downloading: 'Downloading', importing: 'Nearly there', queued: 'Up next', needs_attention: 'Delayed', waiting_for_space: 'Waiting for space', searching: 'Looking for a copy', stuck: 'Looking for a copy', wanted: 'Wanted' };
 
   var MONTHS = { Jan: 'January', Feb: 'February', Mar: 'March', Apr: 'April', Jun: 'June', Jul: 'July', Aug: 'August', Sep: 'September', Oct: 'October', Nov: 'November', Dec: 'December' };
-  var TOLD = { 'Not found yet': 'Still looking', Coming: 'Coming, no date yet', 'Not out yet': 'Coming, no date yet' };
+  var TOLD = { Coming: 'Coming, no date yet', 'Not out yet': 'Coming, no date yet' };
 
   function spelt(day) { return day.replace(/\u00a0([A-Z][a-z]{2})/, function (all, month) { return '\u00a0' + (MONTHS[month] || month); }); }
-  function told(text) { return TOLD[text] || (/^Out \d/.test(text) ? 'Coming ' + spelt(text.slice(4)) : text); }
+  // With downloads off or out of reach nothing moves, nor is anything looked for.
+  var STOPPED = { off: 1, engine: 1, unavailable: 1 };
+  function told(text, outage) {
+    if (TOLD[text]) return TOLD[text];
+    if (/^Out \d/.test(text)) return 'Coming ' + spelt(text.slice(4));
+    return STOPPED[outage] && !/^(Couldn’t find it|Delayed)$|On hold$/.test(text) ? 'On hold' : text;
+  }
 
   function coming(card) { return COMING[card.state] ? card.says || COMING[card.state] : ''; }
 

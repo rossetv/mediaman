@@ -606,7 +606,10 @@
 
   /* The one button: the web's, but that something is always there for the focus to stand on. */
   function mainOf(s, stand) {
-    if (stand.mode === 'way') stand.text = TV.rows.told(stand.text);
+    if (stand.mode === 'way') {
+      stand.text = TV.rows.told(stand.text, s.now.outage);
+      if (stand.text === 'On hold') stand.icon = 'i-clock';
+    }
     if (stand.mode !== 'none') return stand;
     // Only Plex not answering can change by asking again.
     if (s.data.in_library && s.data.plex_error === 'unreachable') return { mode: 'retry', text: 'Try again', pct: null };
@@ -940,8 +943,13 @@
     if (row.mark === 'off' && deleted(season)) return 'Deleted';
     if (row.mark === 'off' && n.status !== 'not_out') return W.run([n], s.now).text;
     if (n.status === 'held' && n.airs && n.out) return episodesSaid(n.out);
-    var said = row.text.split(/ · |\. | to make | because /)[0];
-    return n.asked || n.part ? TV.rows.told(said) : said;
+    return toldOf(s, n, row, row.text.split(/ · |\. | to make | because /)[0]);
+  }
+
+  /* *text* of the row of a season asked for, in the words of Find's list. */
+  function toldOf(s, n, row, text) {
+    if (!n.asked && !n.part) return text;
+    return TV.rows.told(text, n.part && /^(look|lost|wait|room)$/.test(row.mark) ? s.now.outage : null);
   }
 
   function tileOf(s, number) {
@@ -1033,7 +1041,7 @@
     var row = W.season(n, !!s.data.admin, s.now), said;
     if (n.evicted && row.mark === 'off') said = n.evicted.said;
     else if (n.status === 'not_asked' && !n.refusal && !n.part) said = 'Not here yet.' + (row.text ? ' ' + dot(row.text) : '');
-    else said = row.text ? dot(n.asked || n.part ? TV.rows.told(row.text) : row.text) : '';
+    else said = row.text ? dot(toldOf(s, n, row, row.text)) : '';
     if (n.part && row.mark === 'lost') said += ' ' + W.told(n.part, !!s.data.admin, s.now.outage);
     var count = countOf(season);
     if (count && !/\bepisodes?\b/.test(said)) said += ' ' + episodesSaid(count) + '.';
