@@ -85,6 +85,13 @@ def test_what_is_known_shows_while_the_sources_are_still_being_asked():
     assert "Asking" not in out["then"]["say"] + out["then"]["downloads"] + out["then"]["watching"]
 
 
+def test_what_is_known_does_not_stay_as_being_asked_once_the_answer_fails():
+    out = _run("knownThenLost")
+    assert "Couldn’t load activity" in out["lost"] and "Asking" not in out["lost"]
+    # and the whole answer, when it comes, takes the notice away
+    assert out["back"] and "Asking" not in out["back"]
+
+
 def test_a_title_on_mediamans_own_player_is_someone_watching():
     out = _run("ownPlayer")
     assert out["say"] == "1 person is watching."

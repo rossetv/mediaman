@@ -303,6 +303,20 @@ const scenarios = {
     return { first, then: seen() };
   },
 
+  // The whole answer keeps failing after what is known was drawn.
+  async knownThenLost() {
+    const nothing = { at: NOW, down: null, up: null, dl: null, watch: null, mm: null, cpu: null, mem_pct: null, plex_mem_pct: null, apps: {} };
+    const p = await page({ known: live({ sources: { plex: 'wait', nzbget: 'wait', docker: 'wait' }, point: nothing, live: [], downloads: null,
+      sessions: [], cores: null, mem_total: null, work: { searching: {}, scanning: false, ai: null, care: null } }) });
+    p.refuse(new Error('down'));
+    await p.open();
+    const lost = p.text('#space-activity');
+    p.refuse(null);
+    p.set({});
+    await p.tick();
+    return { lost, back: p.text('.act-say') };
+  },
+
   async ownPlayer() {
     const own = { user: '', device: 'mediaman', kind: 'web', title: 'Heron Lake', transcode: false, local: true, rate: 0, own: true };
     const p = await page({ live: { sources: { plex: 'ok', nzbget: 'off', docker: 'ok' }, downloads: null, sessions: [own] } });

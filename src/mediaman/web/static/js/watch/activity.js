@@ -44,6 +44,7 @@
 
   var on = false; // the tab is on show
   var data = null; // the newest answer
+  var partial = false; // it is only what was known without asking a source
   var failed = false;
   var signedOff = false; // signed out: nothing is asked again until the tab is opened anew
   var period = PERIODS[0];
@@ -1535,6 +1536,7 @@
         d.live = data.live.filter(function (p) { return p.at < first && p.at >= edge; }).concat(d.live);
       }
       data = d;
+      partial = false;
       failed = false;
       safely(paint);
       paintFoot();
@@ -1543,7 +1545,8 @@
       if (signedOut(err)) return;
       failed = true;
       paintFoot();
-      if (!data) failure();
+      // With no source heard from, nothing on show would ever stop saying it is being asked.
+      if (!data || partial) failure();
     }).then(again, again);
     function again() { if (mine === gen && on) timer = setTimeout(MM.api.poll(tick), EVERY); }
   }
@@ -1594,8 +1597,10 @@
   function showKnown() {
     var mine = gen;
     MM.api.get('/api/activity?known=true').then(function (d) {
-      if (mine !== gen || !on || data) return;
+      // Not over the failure notice, which a whole answer alone takes away.
+      if (mine !== gen || !on || data || failed) return;
       data = d;
+      partial = true;
       safely(paint);
       paintFoot();
     }, function () {});
