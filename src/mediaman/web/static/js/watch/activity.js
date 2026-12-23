@@ -32,7 +32,8 @@
   var REREAD_MS = 10 * 60 * 1000; // the past on show is read anew this often: readings carry it on meanwhile
   var KEEP_S = 30; // seconds between the readings kept to carry the past on
   var DONE_MS = 20000; // how long a press that was taken may be in showing: NZBGet says so some seconds later
-  var MOVED_MS = 350; // a row that has just slid under the finger was not the one meant
+  var SLIDE_MS = 340; // what an answer moves has come to a stop
+  var LIFTED_MS = 100; // the click of a finger comes a little after it has lifted
   var FEW = 5; // lines of what needs an admin, before "Show n more"
   var MIB = 1024 * 1024;
 
@@ -62,6 +63,9 @@
   var timer = null;
   var data = null; // the newest answer
   var cameAt = 0;
+  var touched = false; // a finger or a mouse button is down on it, or was just now
+  var lifting = null;
+  var owing = false; // an answer came meanwhile, and is not drawn yet
   var stepMs = EVERY; // the time between the last two answers
   var fails = 0; // in a row
   var conn = ''; // '', 'lost', 'hung': takes requests and answers none, or 'out': signed out
@@ -187,7 +191,7 @@
       line.label = line.busy ? PRESSES[b.act].doing : b.label;
       if (said[entry.id]) line.why = said[entry.id].text;
     }
-    if (line.way && (!line.act || line.act === 'go')) {
+    if (line.way && !entry.whole && (!line.act || line.act === 'go')) {
       line.whole = false;
       if (its && !its.brief) line.why = firstOf(its.text);
     }
@@ -418,6 +422,7 @@
           el('button', 'btn btn--secondary btn--sm', 'Try again', { type: 'button', 'data-press': 'past' })]);
         // Beside the graph, not in it: a slider holds no button.
         g.node.parentNode.insertBefore(g.fail, g.node.nextSibling);
+        MM.dom.placed(g.fail);
       }
     } else if (g.fail) {
       if (g.fail.contains(document.activeElement)) g.node.focus({ preventScroll: true });
@@ -704,9 +709,50 @@
     return data.verdict;
   }
 
+  /* Nothing moves under a finger or a button that is down: what comes meanwhile is drawn once it is lifted. */
+  function press() {
+    clearTimeout(lifting);
+    lifting = null;
+    touched = true;
+  }
+
+  function lift() {
+    if (!touched || lifting) return;
+    lifting = setTimeout(function () {
+      lifting = null;
+      touched = false;
+      if (!owing) return;
+      owing = false;
+      if (on) paint(false);
+    }, LIFTED_MS);
+  }
+
+  /* *draw* moves what is on show: no press that was not meant for it takes effect. *how*, as for MM.dom.moving. */
+  function moves(how, draw) {
+    var still = MM.dom.moving(how, pane);
+    draw();
+    if (calm()) still(); else setTimeout(still, SLIDE_MS);
+  }
+
+  /* All that takes room, in its order. */
+  function shapeNow() {
+    var of = function (line) { return [line.k, line.title, line.why, line.more]; };
+    return JSON.stringify([verdict(), conn, data && [data.needs.map(function (e) { return of(lineOf(e, true)); }),
+      watchers().map(of), data.now.map(function (e) { return of(lineOf(e, false)); })]]);
+  }
+
   /* *quiet*: as it is, with nothing on the move. */
   function paint(tick, quiet) {
+    if (touched) { owing = true; return; }
     if (!N) build();
+    var drawn = function () { draw(tick, quiet); };
+    if (!data && !conn) { drawn(); return; }
+    var shape = shapeNow();
+    if (quiet || shape === N.shape) drawn(); else moves(undefined, drawn);
+    N.shape = shape;
+  }
+
+  function draw(tick, quiet) {
     var first = quiet || !N.skel.hidden;
     var blank = !data && !conn;
     N.skel.hidden = !blank;
@@ -729,6 +775,8 @@
     text(N.again.firstChild, trying && conn !== 'out' ? PRESSES.retry.doing : v.button || '');
     rest(N.again, trying);
     if (!data || conn === 'out') return;
+    // What has only just come is not what a finger on its way meant.
+    if (first && !quiet) MM.dom.placed(N.body);
     if (first && !quiet && !calm() && N.body.animate) N.body.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200 });
     paintNeeds(first);
     var now = watchers().concat(data.now.map(function (e) { return lineOf(e, false); }));
@@ -943,7 +991,7 @@
         delete busy[id];
         // It may answer now, and have something else against it.
         saySo(id, still.code === 'nzbget_down' ? PRESSES.retry.still : its.title || still.text || 'NZBGet needs a look.');
-        paintNeeds(false);
+        paint(false);
         return;
       }
       busy[id] = Date.now() + DONE_MS;
@@ -959,7 +1007,7 @@
         return;
       }
       saySo(id, err.hung ? 'mediaman isn’t answering. Try again.' : MM.api.messageOf(err, 'That didn’t work. Try again.'));
-      paintNeeds(false);
+      paint(false);
     });
   }
 
@@ -980,25 +1028,29 @@
     });
   }
 
-  // Ahead of whoever would follow it.
-  document.addEventListener('click', function (e) {
-    var li = e.target.closest && e.target.closest('.act-row');
-    if (li && pane.contains(li) && Date.now() - (li._moved || 0) < MOVED_MS) { e.preventDefault(); e.stopPropagation(); }
-  }, true);
+  // A touch is followed to its end by its own events: a scroll ends the pointer's while the finger is still down.
+  pane.addEventListener('touchstart', press, { passive: true });
+  pane.addEventListener('pointerdown', function (e) { if (e.pointerType !== 'touch') press(); });
+  ['touchend', 'touchcancel'].forEach(function (type) {
+    window.addEventListener(type, function (e) { if (!e.touches.length) lift(); }, true);
+  });
+  ['pointerup', 'pointercancel', 'pointermove'].forEach(function (type) {
+    window.addEventListener(type, function (e) { if (e.pointerType !== 'touch' && !e.buttons) lift(); }, true);
+  });
 
   pane.addEventListener('click', function (e) {
     var at = e.target.closest('a, button');
     if (!at || !pane.contains(at)) return;
-    if (at.hasAttribute('data-measure')) { toggle(at.getAttribute('data-measure')); return; }
+    if (at.hasAttribute('data-measure')) { moves('mine', function () { toggle(at.getAttribute('data-measure')); }); return; }
     if (at.hasAttribute('data-period')) {
       choose(PERIODS.filter(function (p) { return p.id === at.getAttribute('data-period'); })[0]);
       return;
     }
-    var press = at.getAttribute('data-press');
-    if (press === 'more') { all = !all; paintNeeds(false); }
-    else if (press === 'again') again();
-    else if (press === 'past') { loadPast(period); paintOpen(false); }
-    else if (press) mend(at.closest('.act-row')._id, press);
+    var does = at.getAttribute('data-press');
+    if (does === 'more') moves('mine', function () { all = !all; paintNeeds(false); });
+    else if (does === 'again') again();
+    else if (does === 'past') { loadPast(period); paintOpen(false); }
+    else if (does) mend(at.closest('.act-row')._id, does);
   });
 
   // The periods, by arrow key as any radio group.

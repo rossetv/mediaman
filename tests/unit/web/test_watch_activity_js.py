@@ -49,6 +49,16 @@ def test_each_line_says_what_and_why_and_its_button_leads_to_where_it_is_mended(
     assert "button" not in told and "to" not in told
 
 
+def test_what_comes_while_a_finger_or_a_button_is_down_is_drawn_once_it_is_lifted():
+    out = _run("held")
+    for how in ("finger", "mouse"):
+        assert out[how] == {"still": 1, "reads": True, "then": 3}, how
+
+
+def test_a_button_that_has_just_slid_under_a_press_does_not_take_it():
+    assert _run("slid") == {"early": 0, "later": 1}
+
+
 def test_who_is_watching_is_said_only_as_far_as_it_is_out_of_the_usual():
     mia, jo, own, downloading, scan = _run("lines")["now"]
     assert (mia["why"], mia.get("value")) == ("Mia · Living room TV", None)
@@ -230,6 +240,12 @@ def test_a_press_that_is_never_answered_gives_its_button_back():
 
 def test_a_past_that_never_comes_is_said_to_have_failed():
     assert _run("pastHangs")["said"].startswith("The past didn’t load.")
+
+
+def test_a_reason_the_server_wants_read_is_whole_beside_its_button_and_others_are_cut():
+    whole, other = _run("whole")
+    assert whole == [True, True]
+    assert other[1] is False
 
 
 def test_what_is_on_hold_has_no_live_mark_and_no_speed():

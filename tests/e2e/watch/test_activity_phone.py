@@ -14,13 +14,14 @@ from tests.e2e.watch.app import WatchApp
 pytestmark = pytest.mark.e2e
 
 
-def _phone(browser: Any, app: WatchApp, width: int) -> Any:
+def _phone(browser: Any, app: WatchApp, width: int, **more: Any) -> Any:
     # With motion the live graphs slide on without end, so the page is never at rest.
     context = browser.new_context(
         viewport={"width": width, "height": 740},
         is_mobile=True,
         has_touch=True,
         reduced_motion="reduce",
+        **more,
     )
     context.add_cookies([{"name": "session_token", "value": app.token("amy"), "url": app.url}])
     return context.new_page()
@@ -30,6 +31,8 @@ def _activity(page: Any, app: WatchApp) -> None:
     page.goto(f"{app.url}/storage/activity")
     page.wait_for_selector("#space-activity .act-m")
     capture.settle(page)
+    # What has only just come takes no press yet.
+    page.wait_for_timeout(450)
 
 
 def _with(page: Any, **over: object) -> None:
@@ -92,6 +95,44 @@ def test_every_press_in_activity_is_a_fingers_size(browser: Any, watch_state: Wa
             )
             == [True] * 3
         ), press.inner_text()
+    page.context.close()
+
+
+def test_back_from_where_a_line_led_the_focus_is_on_that_line_again(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _phone(browser, watch_state, 390)
+    key = {**_entry(0, "An indexer refuses your key"), "to": "settings/downloading"}
+    way = {**_entry(1, "Downloading 2 titles"), "to": "downloads", "button": None}
+    _with(page, needs=[key], now=[way])
+    _activity(page, watch_state)
+    for press, over in ((".act-row .btn", "#you.is-open"), ("a.act-row__in", ".dlp.is-open")):
+        page.click(press)
+        page.wait_for_selector(over)
+        page.wait_for_selector(".space.is-open", state="detached")
+        # One closed as it opened would be a double press, not a person's Back.
+        page.wait_for_timeout(450)
+        page.go_back()
+        page.wait_for_selector(".space.is-open")
+        page.wait_for_function("(q) => document.activeElement.matches(q)", arg=press)
+        assert page.url.endswith("/storage/activity")
+        page.wait_for_timeout(450)
+    page.context.close()
+
+
+def test_the_chosen_period_can_be_read_in_the_systems_own_colours(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    if browser.browser_type.name != "chromium":
+        pytest.skip("only Chromium can be given them")
+    page = _phone(browser, watch_state, 390, forced_colors="active")
+    _activity(page, watch_state)
+    page.click("[data-measure='cpu']")
+    look = """(e) => { const s = getComputedStyle(e); return [s.color, s.backgroundColor]; }"""
+    chosen = page.locator(".act-m.is-open [aria-checked='true']").evaluate(look)
+    other = page.locator(".act-m.is-open [aria-checked='false']").first.evaluate(look)
+    assert chosen[0] != chosen[1]
+    assert chosen[1] != other[1]
     page.context.close()
 
 

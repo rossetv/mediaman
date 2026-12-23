@@ -25,7 +25,12 @@ Object.defineProperty(Node.prototype, 'clientWidth', { get() { return 300; } });
 Object.defineProperty(Node.prototype, 'clientHeight', { get() { return 116; } });
 Object.defineProperty(Node.prototype, 'offsetLeft', { get() { return 0; } });
 Object.defineProperty(Node.prototype, 'lastChild', { get() { return this.childNodes[this.childNodes.length - 1] || null; } });
-Node.prototype.getBoundingClientRect = function () { return { top: 0, bottom: 116, left: 0, right: 300, width: 300, height: 116 }; };
+// Lines stand 60 pixels one under another; all else is at the top.
+Node.prototype.getBoundingClientRect = function () {
+  const li = this.closest('.act-row');
+  const top = li && li.parentNode ? li.parentNode.children.indexOf(li) * 60 : 0;
+  return { top, bottom: top + 116, left: 0, right: 300, width: 300, height: 116 };
+};
 Node.prototype.replaceChildren = function (...kids) { this.textContent = ''; this.append(...kids.filter((k) => k !== '')); };
 Node.prototype.scrollIntoView = function () {};
 Node.prototype.click = function () { click(this.ownerDocument, this); };
@@ -76,6 +81,7 @@ const stuck = entry('stuck', 'stuck', 'Salt Road is stuck', { why: 'The copy is 
 const room = entry('disk:Films is full', 'disk', 'Films is full', { why: 'A Winter Post waits for 24 GB', button: go('Make room'), to: '/storage' });
 const problem = (code, about, button, over) => entry(code, 'problem', null, { button, problems: [{ code, about, level: 'stop', at: 'find', text: '', ...over }] });
 const down = problem('nzbget_down', 'nzbget', { label: 'Try again', act: 'retry' }, { since: '2026-11-28T09:12:00+00:00' });
+const down1 = { ...down, id: 'down1' };
 const paused = problem('nzbget_paused', 'nzbget', { label: 'Resume', act: 'resume' });
 const many = (n) => Array.from({ length: n }, (_, i) => entry('disk:' + i, 'disk', 'Disk ' + i, { button: go('Check it'), to: '/storage' }));
 
@@ -120,6 +126,7 @@ async function page(opts = {}) {
   }
   const copy = (x) => JSON.parse(JSON.stringify(x));
   const ctx = {
+    performance: { now: () => clock.now },
     document: doc, console, Date: Clocked, URL, AbortController, encodeURIComponent,
     setTimeout: (fn, ms) => { timers.push({ fn, at: clock.now + (ms || 0) }); return timers.length; },
     clearTimeout: (id) => { if (timers[id - 1]) timers[id - 1].fn = null; },
@@ -132,6 +139,8 @@ async function page(opts = {}) {
     removeEventListener() {},
     UIFeedback: { dismissConfirm() {} },
   };
+  // The window hears what the page does.
+  ctx.addEventListener = (type, fn) => { if (/^(pointer|touch)/.test(type)) doc.addEventListener(type, fn); };
   ctx.window = ctx;
   const told = [];
   doc.dispatchEvent = (e) => { told.push(e.type); (doc.listeners[e.type] || []).forEach((fn) => fn(e)); };
@@ -531,6 +540,15 @@ const scenarios = {
     const fail = p.one('.act-graph__fail');
     return { said: fail && fail.textContent };
   },
+  async whole() {
+    const text = 'Two films were not found. Look for them in Plex, then bring them in again.';
+    const about = { level: 'wait', text };
+    const p = await page({ needs: [
+      { ...problem('not_moved_over', 'folder', go('See why'), about), to: 'settings/downloading', whole: true },
+      { ...problem('something_new', 'folder', go('Check it'), about), to: 'settings/downloading' }] });
+    await p.open();
+    return p.doc.querySelectorAll('.act-row').map((li) => [li.querySelector('small').textContent === text, li.classList.contains('is-whole')]);
+  },
   async onHold() {
     const p = await page({ now: [entry('on_hold', 'on_hold', '4 titles are on hold', { why: 'A, B and 2 more', to: 'downloads' })] });
     await p.open();
@@ -546,6 +564,46 @@ const scenarios = {
     const on = lists();
     await p.click(p.$('space-tab-storage'));
     return { on, then: lists() };
+  },
+  // What comes while a finger or a button is down on it is drawn once that has lifted.
+  async held() {
+    const p = await page({ needs: [room] });
+    await p.open();
+    await p.click(p.one('[data-measure="cpu"]'));
+    const out = {};
+    for (const [how, down, up] of [['finger', 'touchstart', 'touchend'], ['mouse', 'pointerdown', 'pointerup']]) {
+      const g = p.graph('cpu');
+      const kind = how === 'finger' ? 'touch' : 'mouse';
+      fire(p.doc, g, down, { pointerType: kind, buttons: 1, touches: [{}] });
+      if (kind === 'touch') fire(p.doc, g, 'pointerdown', { pointerType: kind, buttons: 1, clientX: 150 });
+      else fire(p.doc, g, 'pointermove', { pointerType: kind, buttons: 1, clientX: 150 });
+      await p.next({ needs: [down1, room] });
+      await p.next({ needs: [stuck, down1, room] });
+      const still = p.needs().length;
+      const line = p.reads('cpu')[0];
+      fire(p.doc, g, up, { pointerType: kind, buttons: 0, clientX: 150, touches: [] });
+      await p.pass(150);
+      out[how] = { still, reads: line.startsWith('11:'), then: p.needs().length };
+      await p.next({ needs: [room] });
+    }
+    return out;
+  },
+  // A press on its way as a line comes above is not one on the line that slid under it.
+  async slid() {
+    const p = await page({ needs: [paused] });
+    await p.open();
+    const tap = async () => {
+      const b = p.one('[data-press="resume"]');
+      fire(p.doc, b, 'pointerdown', { pointerType: 'mouse', buttons: 1 });
+      fire(p.doc, b, 'pointerup', { pointerType: 'mouse', buttons: 0 });
+      click(p.doc, b, { detail: 1 });
+      await settle();
+      return p.posted.length;
+    };
+    await p.next({ needs: [stuck, paused] });
+    const early = await tap();
+    await p.pass(1000);
+    return { early, later: await tap() };
   },
   // The meter's dot goes by the header's own asking, and outlives the meter's figures being drawn again.
   async dot() {
