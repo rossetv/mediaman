@@ -881,26 +881,6 @@ def doubt_since(conn: sqlite3.Connection, grab_id: int, since: str | None) -> No
         conn.execute("UPDATE engine_grabs SET doubted_since = ? WHERE id = ?", (since, grab_id))
 
 
-def begin_import_step(
-    conn: sqlite3.Connection,
-    grab_id: int,
-    source_path: str,
-    now: str,
-    *,
-    temp_path: str | None = None,
-    target_path: str | None = None,
-    old_file_id: int | None = None,
-) -> int:
-    """Record the plan for one import, before any file is touched."""
-    with own_transaction(conn):
-        cur = conn.execute(
-            "INSERT INTO engine_import_steps (grab_id, source_path, temp_path, target_path,"
-            " old_file_id, step, updated_at) VALUES (?, ?, ?, ?, ?, 'planned', ?)",
-            (grab_id, source_path, temp_path, target_path, old_file_id, now),
-        )
-    return int(cur.lastrowid or 0)
-
-
 def wait_import_step(conn: sqlite3.Connection, step_id: int) -> None:
     """Take a step whose file was not put in place back to planned, to wait there."""
     with own_transaction(conn):

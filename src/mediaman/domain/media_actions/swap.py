@@ -1431,20 +1431,6 @@ def _safety_folders(roots: list[str]) -> list[str]:
     return found
 
 
-def give_back_held(conn: sqlite3.Connection) -> list[tuple[str | None, str]]:
-    """For the re-key once no app will finish them: settle the link of each swap that holds one,
-    as ``_hand_back`` does. Returns the library section and folder of each file put back."""
-    back = []
-    for row in conn.execute(_SELECT + " WHERE s.safety_link IS NOT NULL").fetchall():
-        held = _from_row(row)
-        gone = not _there(held.old_path)
-        if changes := _hand_back(conn, held):
-            _save(conn, held, **changes)
-        if gone and held.old_path and _there(held.old_path):
-            back.append((held.section_id, os.path.dirname(held.old_path)))
-    return back
-
-
 def scan_folders(
     conn: sqlite3.Connection, secret_key: str, folders: Sequence[tuple[str | None, str]]
 ) -> None:

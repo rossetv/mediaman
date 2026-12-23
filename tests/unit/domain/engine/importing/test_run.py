@@ -36,6 +36,7 @@ from mediaman.domain.engine.reasons import plain_reason
 from mediaman.domain.eviction.removed import removals
 from mediaman.platform.storage import TrackedFilesResult, delete_tracked_files
 from tests.helpers.factories import insert_media_item
+from tests.helpers.import_steps import begin_step
 
 NOW = "2026-01-01T12:00:00+00:00"
 RELEASE = "Example.Show.S01E01.1080p.WEB-DL.x264-GRP"
@@ -1133,7 +1134,7 @@ def _left_aside(conn, root, eps, step_reached):
     aside = aside_path(target)
     os.rename(target, aside)
     gid = _grab(conn, [eps[0]])
-    step = state.begin_import_step(
+    step = begin_step(
         conn, gid, "/downloads/x.mkv", NOW, temp_path=aside, target_path=target, old_file_id=old
     )
     path = ["failed"] if step_reached == "failed" else ["transferring", "verified", "recorded"]
@@ -1528,7 +1529,7 @@ def test_a_download_that_failed_part_way_through_its_import_has_its_open_step_cl
     gid = _grab(conn, [eps[0]])
     state.set_grab_state(conn, gid, "importing", NOW)
     target = root / "Example Show" / "Season 1" / "new.mkv"
-    step = state.begin_import_step(conn, gid, str(source), NOW, target_path=str(target))
+    step = begin_step(conn, gid, str(source), NOW, target_path=str(target))
     state.advance_import_step(conn, step, "transferring", NOW)
     target.parent.mkdir(parents=True, exist_ok=True)
     source.rename(target)

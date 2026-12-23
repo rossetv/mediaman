@@ -737,14 +737,14 @@ def test_a_queue_nzbget_paused_as_its_disk_was_full_goes_on_once_there_is_room(h
 
 
 @pytest.mark.parametrize("ran", ["never seen", "by a clock far ahead"])
-def test_a_pause_nzbgets_log_calls_its_own_ends_though_it_was_not_seen_to_begin(home, ran):
+def test_with_no_record_of_the_queue_running_an_old_line_of_the_log_ends_no_pause(home, ran):
     client: _Client = home.client
     if ran != "never seen":
         watcher._keep_ran(home.conn, home.clock[0] + 90 * DAY)
     client.finished, client.queued = [], [_job("trk-f", client_paused=True)]
-    client.paused_itself_at = home.clock[0] - 60
+    client.paused_itself_at = home.clock[0] - 5 * DAY
     home.rounds(1)
-    assert client.resumed == [None]
+    assert client.resumed == []
 
 
 def test_a_pause_of_nzbgets_own_that_is_over_does_not_make_the_next_one_its_own(home):

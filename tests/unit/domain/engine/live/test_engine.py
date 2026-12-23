@@ -32,6 +32,7 @@ from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.shared.deleted_media import record_deleted_media
 from tests.helpers.factories import insert_media_item
+from tests.helpers.import_steps import begin_step
 
 NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
 FILM = TitleKey("movie", 501)
@@ -1103,7 +1104,7 @@ def test_an_import_can_be_stopped_only_while_it_waits(conn, step):
     )  # fmt: skip
     for to in ("downloading", "completed", "importing"):
         state.set_grab_state(conn, grab, to, _at(2))
-    begun = state.begin_import_step(conn, grab, "/in/a.mkv", _at(2), target_path="/lib/a.mkv")
+    begun = begin_step(conn, grab, "/in/a.mkv", _at(2), target_path="/lib/a.mkv")
     if step != "planned":
         state.advance_import_step(conn, begun, step, _at(2))
 

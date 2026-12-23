@@ -44,6 +44,7 @@ from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.engine.reasons import plain_reason
 from mediaman.platform.storage import disk_reads
 from tests.helpers.factories import insert_media_item
+from tests.helpers.import_steps import begin_step
 
 START = datetime(2026, 1, 1, 12, 0, tzinfo=UTC).timestamp()
 NOW = datetime.fromtimestamp(START, UTC).isoformat()
@@ -949,7 +950,7 @@ def test_an_import_with_its_file_in_place_goes_on_though_the_client_forgets_the_
     w = _handed_over(conn, client, imports, make)
     gid = conn.execute("SELECT id FROM engine_grabs").fetchone()[0]
     state.set_grab_state(conn, gid, "importing", NOW)
-    step = state.begin_import_step(conn, gid, "/in/a.mkv", NOW, target_path="/lib/a.mkv")
+    step = begin_step(conn, gid, "/in/a.mkv", NOW, target_path="/lib/a.mkv")
     for to in ("transferring", "verified", "recorded"):
         state.advance_import_step(conn, step, to, NOW)
     imports.futures[0].set_result(ImportResult(Result.WATCHED, gid))
@@ -1205,7 +1206,7 @@ def _with_open_step(conn, at, tmdb_id):
     _at(conn, gid, "completed")
     state.set_grab_state(conn, gid, "importing", NOW)
     state.set_grab_state(conn, gid, at, NOW)
-    state.begin_import_step(conn, gid, "/downloads/x.mkv", NOW, target_path="/library/x.mkv")
+    begin_step(conn, gid, "/downloads/x.mkv", NOW, target_path="/library/x.mkv")
     return gid
 
 
@@ -2000,7 +2001,7 @@ def _held_for_room(conn, lib, tmdb_id=21, error="no_room: 9 bytes needed, 1 free
     gid = _ended_grab(
         conn, "trk-full", tmdb_id, "completed", "importing", "held", error=error, our_fault=True
     )
-    step = state.begin_import_step(
+    step = begin_step(
         conn,
         gid,
         str(folder / "Example.Show.S01E01.mkv"),
@@ -2186,7 +2187,7 @@ def _held_film_for_room(conn, root, monkeypatch, *, free=10**12):
     gid = _ended_grab(
         conn, "trk-full", 21, "completed", "importing", "held", error=error, our_fault=True
     )
-    step = state.begin_import_step(
+    step = begin_step(
         conn, gid, str(source), NOW, target_path=str(root / "Another Film" / "film.mkv")
     )
     state.advance_import_step(conn, step, state.IMPORT_FAILED, NOW, error=error)
@@ -2231,7 +2232,7 @@ def test_a_download_held_for_room_with_one_of_its_files_deleted_is_imported_with
 ):
     root = lib[0]
     gid, folder, _ = _held_film_for_room(conn, root, monkeypatch)
-    step = state.begin_import_step(
+    step = begin_step(
         conn, gid, str(folder / "extra.mkv"), NOW, target_path=str(root / "Another Film" / "x.mkv")
     )
     state.advance_import_step(conn, step, state.IMPORT_FAILED, NOW, error="no_room: 1 free")

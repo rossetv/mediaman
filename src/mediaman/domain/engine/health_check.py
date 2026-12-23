@@ -32,6 +32,7 @@ from mediaman.domain.engine.clients.base import (
     DownloadClientError,
     DownloadLoginError,
     DownloadSlowError,
+    category_folder,
 )
 from mediaman.domain.engine.clients.checks import CheckResult, Level
 from mediaman.domain.engine.clients.path_mapping import PathMapper
@@ -525,11 +526,12 @@ def _libraries(
         for kind in KINDS
     }
     answered = asked is not None and asked.answer == "ok" and client is not None
-    theirs = {c.name: c.dest_dir for c in asked.categories} if answered and asked else {}
+    categories = asked.categories if answered and asked else ()
+    theirs = {kind: category_folder(categories, names[kind]) for kind in KINDS}
     mapper = PathMapper(mappings)
     ours: dict[str, str] = {}
     for kind in KINDS:
-        remote = theirs.get(names[kind], "")
+        remote = theirs[kind] or ""
         if remote.strip():
             # One that cannot be mapped is no folder of ours, and is told as unseen.
             with contextlib.suppress(ValueError):
@@ -568,7 +570,7 @@ def _libraries(
                 trouble, path = "library_away", own[0]
             elif missing := [p for p in near if gone(p)]:
                 trouble, path = "folder_missing", missing[0]
-            elif answered and names[kind] not in theirs:
+            elif answered and theirs[kind] is None:
                 trouble = "category_missing"
             # NZBGet makes a category's folder only when a download lands, so one that is not
             # there yet is fine inside a library folder.
@@ -576,7 +578,7 @@ def _libraries(
                 dest is None
                 or (gone(dest) and not _within(dest, [p for p in every if not gone(p)]))
             ):
-                trouble, path = "folder_unseen", theirs[names[kind]]
+                trouble, path = "folder_unseen", theirs[kind]
             elif shut := [p for p in near if shut_to_us(p)]:
                 trouble, path = "not_writable", shut[0]
             elif dest is not None and there(dest) and shut_to_us(dest):

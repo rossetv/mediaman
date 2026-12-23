@@ -745,8 +745,8 @@ class Watcher:
         try:
             if itself is None:
                 ran = _last_ran(conn)
-                # One still to come was taken by a clock set back since: the log alone says then.
-                itself = client.paused_for_room(ran if ran is not None and ran <= at else 0.0)
+                # With no record, or one still to come, nothing tells whose pause it is.
+                itself = ran is not None and ran <= at and client.paused_for_room(ran)
                 _PAUSED_ITSELF[database] = itself
             if not itself or (spare := client.spare_room()) is None:
                 return

@@ -223,7 +223,7 @@ def _free_for_their_length(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     downloads they were refused as."""
     # Imported here: these lead back to this module.
     from mediaman.domain.engine.importing.select import agree
-    from mediaman.domain.engine.library.namesakes import namesakes
+    from mediaman.domain.engine.library.namesakes import films, namesakes
 
     freed = []
     for grab in conn.execute(
@@ -243,8 +243,9 @@ def _free_for_their_length(conn: sqlite3.Connection) -> list[sqlite3.Row]:
             for theirs in ran
             for mine in own
         )
-        # Where another show has the name, it does not say which of them it is.
-        if not alike or (kind == "tv" and namesakes(conn, title_id)):
+        # Where another show or film has the name, it does not say which of them it is.
+        shared = namesakes(conn, title_id) if kind == "tv" else films(conn, title_id)[1:]
+        if not alike or shared:
             continue
         if not any(_files_there(conn, grab)) and state.free_length(conn, grab["id"]):
             freed.append(grab)

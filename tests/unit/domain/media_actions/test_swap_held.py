@@ -203,9 +203,9 @@ def test_an_old_file_is_not_put_back_beside_a_newer_copy_of_all_it_holds(
     found = {} if imported is None else {str(new): imported}
     monkeypatch.setattr(current, "_published", [SimpleNamespace(imported_at=lambda: found)])
     _holding(conn, (original, link), step="retry")
-    conn.execute("UPDATE title_swaps SET service = ?", (service,))
+    conn.execute("UPDATE title_swaps SET service = ?, download_id = 'd1'", (service,))
 
-    swap.give_back_held(conn)
+    swap.stopped_by_a_person(conn, "d1")
 
     assert original.exists() is put_back and link.exists() is not put_back
     assert swap.held_apart(conn) == ([] if put_back else [("Film", str(link), "newer")])
