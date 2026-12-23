@@ -870,6 +870,54 @@ def test_a_season_names_the_episodes_that_are_not_there_and_where_each_stands(cl
     assert (first["state"], first["wanted"]) == ("stopped", False)
 
 
+def _episode_states(client) -> list[str]:
+    resp = client("mia").get("/api/watch/title/tmdb-tv-601/season/1")
+    return [e["state"] for e in resp.json()["missing"]]
+
+
+@pytest.mark.parametrize(
+    ("why", "state"),
+    [
+        ("plex", "unset"),
+        ("disk", "away"),
+        ("file", "lost"),
+        ("listing", "unlisted"),
+        ("new", "moving"),
+    ],
+)
+def test_a_held_episode_is_on_its_way_only_where_it_has_just_arrived(
+    client, fake, conn, tmp_path, why, state
+):
+    fake._roots["tv"] = str(tmp_path / "shows")
+    if why != "new":
+        fake.advance(timedelta(days=-2))
+    _engine_show(conn, fake)
+    if why in ("disk", "file", "listing"):
+        insert_settings(conn, plex_url="http://plex.example:32400", plex_token="token")
+    if why == "listing":
+        for file in fake.files_of(SHOW, 1):
+            Path(file.path).parent.mkdir(parents=True, exist_ok=True)
+            Path(file.path).write_bytes(b"episode")
+    if why == "file":
+        (tmp_path / "shows" / "other").mkdir(parents=True)
+        conn.execute("UPDATE engine_root_folders SET path = ?", (str(tmp_path / "shows"),))
+        conn.commit()
+
+    assert _episode_states(client) == [state] * 4
+
+
+def test_a_held_episode_plex_files_under_another_show_says_so(client, fake, conn):
+    fake.advance(timedelta(days=-2))
+    _engine_show(conn, fake)
+    _plex_takes_the_episode_for_another(conn)
+    # The fake's path of the first episode is made the one the rows record.
+    files = fake._tracked(SHOW).files
+    slot = next(s for s, f in files.items() if EpisodeRef(1, 1) in f.episodes)
+    files[slot] = replace(files[slot], path=EPISODE_FILE)
+
+    assert _episode_states(client) == ["misfiled", "unset", "unset", "unset"]
+
+
 def test_an_episode_that_waits_for_a_check_is_not_said_to_be_looked_for(client, fake, monkeypatch):
     _mixed(fake)
     states, episodes = fake.states, fake.episodes
@@ -1090,8 +1138,7 @@ def test_a_film_with_no_file_has_nothing_to_say_of_plex(client, fake):
     assert _film(client)["plex"] is None
 
 
-def test_a_show_plex_takes_for_another_says_so_on_its_own_page(client, fake, conn):
-    _engine_show(conn, fake)
+def _plex_takes_the_episode_for_another(conn) -> None:
     upsert_media_item(
         conn,
         item={
@@ -1103,6 +1150,11 @@ def test_a_show_plex_takes_for_another_says_so_on_its_own_page(client, fake, con
         library_id="1", media_type="tv", import_date=NOW.isoformat(),
     )  # fmt: skip
     conn.commit()
+
+
+def test_a_show_plex_takes_for_another_says_so_on_its_own_page(client, fake, conn):
+    _engine_show(conn, fake)
+    _plex_takes_the_episode_for_another(conn)
 
     ours = _now(client, "tmdb-tv-601")
     theirs = _now(client, "show-2000")

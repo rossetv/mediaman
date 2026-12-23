@@ -49,6 +49,14 @@
     room: ['There’s no room for it.', 'There’s no room for any of them.']
   };
   var MAILED = 'You’ll get an email when it’s ready.';
+  // Why an episode that is here does not play.
+  var UNPLAYED = W.unplayed = {
+    unlisted: 'Not listed yet',
+    unset: 'Plex isn’t set up',
+    away: 'Disk isn’t connected',
+    lost: 'File can’t be found',
+    misfiled: 'Filed as another show'
+  };
   // Why a title the library holds has no Play, by what Plex answered.
   var PLEX_SAYS = {
     unreachable: 'Can’t reach Plex right now, so this can’t be played. Check back in a moment.',
@@ -665,6 +673,7 @@
 
   W.episode = function (m, s, now) {
     now = now || {};
+    if (UNPLAYED[m.state]) return UNPLAYED[m.state];
     var p = s.part;
     var coming = s.coming || [];
     for (var i = 0; i < coming.length; i++) {
