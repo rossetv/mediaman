@@ -491,6 +491,11 @@ def _packs_untold(conn: sqlite3.Connection, episode_ids: tuple[int, ...]) -> int
     return int(row[0])
 
 
+def is_same_upload(size: int, other: int) -> bool:
+    """Whether two files are so much of a size that they may be one, whoever posted them."""
+    return abs(size - other) <= _SAME_UPLOAD_SIZE * max(size, other)
+
+
 def is_same_release(one: str, other: str) -> bool:
     """Whether two names are of one release, posted once or again."""
     return _upload_key(one) == _upload_key(other)
