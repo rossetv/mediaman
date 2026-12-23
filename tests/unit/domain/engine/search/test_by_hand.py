@@ -620,3 +620,27 @@ def test_a_chosen_copy_that_fails_has_one_replacement(home, fails):
     assert _places(home.client.sent[before:]) == ["S01E07"]
     _all_arrive(home)
     assert _places(home.client.sent).count("S01E07") == 2
+
+
+@pytest.mark.parametrize(
+    ("unfollowed", "asked", "taken"),
+    [((1,), 2, [2, 3]), ((1, 2, 3), 2, [2]), ((1, 2, 3), None, [1, 2, 3])],
+    ids=["an episode beside it", "the season", "the whole season asked for"],
+)
+def test_a_pack_brings_nothing_unfollowed_that_was_not_asked_for(home, unfollowed, asked, taken):
+    series = home.show(episodes=((1, 1), (1, 2), (1, 3)))
+    home.conn.executemany(
+        "UPDATE engine_episodes SET monitored = 0 WHERE episode_number = ?",
+        [(n,) for n in unfollowed],
+    )
+    home.conn.commit()
+    home.indexer(post(PACK, gb=8))
+    live = _live(home)
+    key = _key(home, "tv", series)
+    (listed,) = live.offers(key, 1, asked).releases
+
+    choice = live.choose(key, listed.id, 1, asked)
+
+    (coming,) = [q for q in live.queue() if q.release_name == PACK]
+    for said in (listed.takes, choice.takes, coming.episodes):
+        assert [e.number for e in said] == taken
