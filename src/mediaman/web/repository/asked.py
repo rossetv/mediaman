@@ -329,6 +329,24 @@ def _body_of(detail: str) -> Mapping[str, object]:
     return body if isinstance(body, dict) else {}
 
 
+def day_out(conn: sqlite3.Connection, kind: Kind, tmdb_id: int, season: int | None) -> str | None:
+    """The day ("2026-01-31") the download engine has on record for the film's release, or for
+    the first episode of the show or of its season *season*; None where it has none. From the
+    database, so it can be read with downloads off."""
+    if kind == "movie":
+        row = conn.execute(
+            "SELECT substr(release_date, 1, 10) FROM engine_movies WHERE tmdb_id = ?", (tmdb_id,)
+        ).fetchone()
+    else:
+        row = conn.execute(
+            "SELECT substr(MIN(e.air_date_utc), 1, 10) FROM engine_episodes e"
+            " JOIN engine_series t ON t.id = e.series_id WHERE t.tmdb_id = :tmdb AND CASE"
+            " WHEN :season IS NULL THEN e.season_number > 0 ELSE e.season_number = :season END",
+            {"tmdb": tmdb_id, "season": season},
+        ).fetchone()
+    return row[0] if row else None
+
+
 def _added_to(name: str, detail: str) -> Kind | None:
     # Stored lines name the app that took the add, not the kind.
     if detail.startswith((f"Added film '{name}' by ", f"Added '{name}' to Radarr")):

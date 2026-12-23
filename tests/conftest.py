@@ -302,6 +302,13 @@ def _rebuild_the_queue_each_poll(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _forget_what_titles_read():
+    """What one test's title read of its Plex answers no other test."""
+    if read := sys.modules.get("mediaman.web.routes.watch.catalog_api"):
+        read._just_read.clear()
+
+
+@pytest.fixture(autouse=True)
 def _reset_download_strips():
     """What one test's downloads read left in the shared strips must not answer the next test's."""
     from mediaman.domain.downloads import strip, titles

@@ -487,6 +487,7 @@ def _asked_card(
         release_date=raw.get("release_date"),
         ready_note=raw.get("ready_note") or "",
         arrival=raw.get("arrival"),
+        arrivals=raw.get("arrivals"),
         new_season=raw.get("new_season"),
     )
     return card
@@ -512,12 +513,13 @@ def _row_card(
     return _asked_card(request, held, raw, here)
 
 
-def _ready(request: Request, viewer: Viewer) -> list[dict[str, Any]]:
-    """What the chosen person asked for that arrived and they have not begun, as cards."""
+def _ready(request: Request, viewer: Viewer) -> tuple[list[dict[str, Any]], bool]:
+    """What the chosen person asked for that arrived and they have not begun, as cards, and
+    whether none was left out, as ``ready_cards`` says."""
     here = cache(lambda: frozenset(repo.people(get_db(), viewer.tv.id)))
-    raws = ready_cards(get_db(), viewer.username)
+    raws, whole = ready_cards(get_db(), viewer.username)
     cards = (_asked_card(request, viewer.tv, raw, here) for raw in raws)
-    return [card for card in cards if card]
+    return [card for card in cards if card], whole
 
 
 def _group(card: Mapping[str, Any]) -> str:
@@ -700,12 +702,14 @@ def app_home(request: Request, viewer: _ReadsViewer) -> Response:
             rows.append({"id": row_id, "title": title, "items": items, "after": after})
     hero = next((row["items"][0] for row in rows if row["items"]), None)
     # Asked here, not of the pool: it reads the database alone, and no row then waits on it.
+    ready: int | None = None
+    whole = True
     try:
-        ready: int | None = len(ready_cards(get_db(), viewer.username))
+        cards, whole = ready_cards(get_db(), viewer.username)
+        ready = len(cards)
     except Exception:
         logger.warning("tv.app.home ready failed", exc_info=True)
-        ready = None
-    return respond_ok({"rows": rows, "hero": hero, "ready": ready})
+    return respond_ok({"rows": rows, "hero": hero, "ready": ready, "ready_complete": whole})
 
 
 @router.get("/api/tv/device/app/asked")
@@ -729,7 +733,7 @@ def app_asked(request: Request, viewer: _ReadsViewer) -> Response:
     }
     order = {key: place for place, key in enumerate(rows)}
     here = cache(lambda: frozenset(repo.people(get_db(), viewer.tv.id)))
-    ready = _ready(request, viewer)
+    ready, whole = _ready(request, viewer)
     for card in ready:
         card["download"] = _download(rows.pop(card["key"], None))
     shown = {card["key"] for card in ready}
@@ -759,7 +763,10 @@ def app_asked(request: Request, viewer: _ReadsViewer) -> Response:
             "outage": listed["outage"],
             "stops": listed["stops"],
             "setup": listed["setup"],
-            "complete": asked["complete"],
+            "complete": asked["complete"] and whole,
+            # False where shows that are ready were left out, so the TV keeps those it lists,
+            # and lowers no count by this answer: so in app/home and app/arrived too.
+            "ready_complete": whole,
         }
     )
 
@@ -770,7 +777,8 @@ def app_arrived(request: Request, viewer: _ReadsViewer) -> Response:
     database and the engine's memory alone."""
     if isinstance(viewer, Response):
         return viewer
-    return respond_ok({"ready": _ready(request, viewer)})
+    ready, whole = _ready(request, viewer)
+    return respond_ok({"ready": ready, "ready_complete": whole})
 
 
 @router.get("/api/tv/device/app/row/{kind}")

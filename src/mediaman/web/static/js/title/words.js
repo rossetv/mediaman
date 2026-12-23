@@ -132,11 +132,15 @@
   /* The same as a viewer is told it: whether it goes on by itself, or waits for an admin. */
   function stuckTold(x, admin) { return admin ? whyStuck(x) : D().say(asItem(x, {}, false)).sub; }
 
+  /* Between downloading and being put in its place each episode passes in a moment: the season
+   * told of does not change with it. */
+  function rank(part) { return part.state === 'almost_ready' ? ORDER.indexOf('downloading') : ORDER.indexOf(part.state); }
+
   function leading(seasons) {
     var best = null;
     for (var i = 0; i < seasons.length; i++) {
       var p = seasons[i].part;
-      if (p && (!best || ORDER.indexOf(p.state) < ORDER.indexOf(best.part.state))) best = seasons[i];
+      if (p && (!best || rank(p) < rank(best.part))) best = seasons[i];
     }
     return best;
   }
@@ -505,8 +509,17 @@
 
   /* Whether several of its episodes come each by itself: how far the first is, is the next one's. */
   function severalWays(s) {
-    var coming = (s.coming || []).filter(function (e) { return known(e.percent); });
+    var coming = s.coming || [];
     return coming.some(function (e) { return e.percent !== coming[0].percent; });
+  }
+
+  /* How much of a season nothing of which is here has come, for its bar: of episodes that come each
+     by itself what one has is only its share, or the bar would fall back as that one lands. */
+  function come(s) {
+    var coming = (s.coming || []).filter(function (e) { return known(e.percent); });
+    var all = s.all || s.out;
+    if (!coming.length || !all) return s.part.percent;
+    return coming.reduce(function (sum, e) { return sum + e.percent; }, 0) / Math.max(all, coming.length);
   }
 
   /* A season nothing of which is here, and that something brings. */
@@ -519,9 +532,9 @@
     if (now.setup && SEARCHED[p.state]) return row('wait', 'Not looking yet');
     switch (p.state) {
       case 'downloading':
-        return row('dl', which + pill(p, now, admin).text, { pct: p.percent });
+        return row('dl', which + pill(p, now, admin).text, { pct: come(s) });
       case 'almost_ready':
-        return row('dl', which + (held ? 'On hold' : 'Nearly there'), { pct: 100 });
+        return row('dl', which + (held ? 'On hold' : 'Nearly there'), { pct: which ? come(s) : 100 });
       case 'queued':
         return row('wait', held ? 'On hold' : 'Up next');
       case 'paused':

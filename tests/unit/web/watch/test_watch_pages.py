@@ -144,11 +144,17 @@ class FakePlex:
             raise PlexItemNotFound("Item not found in Plex")
         return self.items[key]
 
-    def get_show(self, key: str) -> PlexShow:
+    def get_show(self, key: str, *, answered=None, last: bool = True) -> PlexShow:
         self._check()
         if key not in self.shows:
             raise PlexItemNotFound("Item not found in Plex")
+        if answered is not None:
+            answered()
         return self.shows[key]
+
+    def with_last_season(self, show: PlexShow) -> PlexShow:
+        self._check()
+        return show
 
     def get_season_episodes(self, season_key: str) -> list[PlexEpisode]:
         self._check()
