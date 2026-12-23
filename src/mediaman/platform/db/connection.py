@@ -314,6 +314,18 @@ END;
 """
 
 
+def _fill_asks(conn: sqlite3.Connection) -> None:
+    """Take over the requests an earlier version noted, but those that do not say which seasons."""
+    conn.execute(
+        "INSERT INTO asks (user_id, media_type, tmdb_id, seasons, asked_at, ended_at)"
+        " SELECT user_id, media_type, tmdb_id, COALESCE(asked_seasons, '[-1]'), requested_at, done_at"
+        " FROM user_download_requests r"
+        " WHERE (asked_seasons IS NOT NULL OR media_type = 'movie') AND NOT EXISTS ("
+        "SELECT 1 FROM asks a WHERE a.user_id = r.user_id AND a.media_type = r.media_type"
+        " AND a.tmdb_id = r.tmdb_id AND a.asked_at >= r.requested_at)"
+    )
+
+
 def _add_missing_columns(conn: sqlite3.Connection) -> None:
     for table, column, sql_type in _ADDED_COLUMNS:
         existing = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
@@ -525,6 +537,7 @@ def init_db(db_path: str) -> sqlite3.Connection:
         _fill_session_ids(conn)
         _fill_last_active(conn)
         _take_over_plays(conn)
+        _fill_asks(conn)
         _drop_guest_list(conn)
         _drop_gone_tables(conn)
         _finish_setup_once(conn)

@@ -12,7 +12,6 @@ import pytest
 from fastapi.templating import Jinja2Templates
 
 from mediaman.domain.downloads import requested
-from mediaman.domain.downloads.notifications import record_download_notification as _record_dn
 from mediaman.web.repository import activity
 from mediaman.web.repository.history import viewer_for
 from mediaman.web.routes.activity import router
@@ -36,14 +35,17 @@ def people(conn):
     return conn
 
 
-def _event(conn, kind, title, *, hours=1.0, tmdb_id=7, episodes=(), replaced=False):
+def _event(
+    conn, kind, title, *, hours=1.0, tmdb_id=7, episodes=(), replaced=False, title_kind="", ref="r"
+):
     conn.execute(
         "INSERT INTO engine_events (at, kind, ref, title_kind, tmdb_id, title, episodes, replaced)"
-        " VALUES (?, ?, 'r', ?, ?, ?, ?, ?)",
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         (
             (NOW - timedelta(hours=hours)).isoformat(),
             kind,
-            "tv" if episodes else "movie",
+            ref,
+            title_kind or ("tv" if episodes else "movie"),
             tmdb_id,
             title,
             json.dumps(episodes),
@@ -166,45 +168,113 @@ def test_anyone_else_is_told_only_what_they_did_and_what_came_of_it(people):
     ]
 
 
-def test_what_came_of_an_ask_is_told_for_as_long_as_the_page_goes_back(people):
-    """A request that is done is forgotten after a day; what came of it is not."""
-    asked = NOW - timedelta(days=9)
-    _record_dn(
-        people, email="", title="Night Ferry", media_type="tv", tmdb_id=9, tvdb_id=90,
-        service="sonarr", username="ana",
-    )  # fmt: skip
-    people.execute("UPDATE download_notifications SET created_at = ?", (asked.isoformat(),))
-    _deed(people, "re_downloaded", "Re-downloaded 'Old Tide' by ana", hours=24 * 9,
-          media_item_id="tmdb:8", actor="ana")  # fmt: skip
-    for title, tmdb_id in (("Paper Boats", 4), ("Taken Back", 5)):
-        detail = f"Added film '{title}' by ana [tmdb:{tmdb_id}]"
-        _deed(people, "downloaded", detail, hours=24 * 9, actor="ana")
-    for kind, tmdb_id in (("tv", 9), ("movie", 8), ("movie", 5)):
-        requested.record(people, "ana", kind, tmdb_id, asked)
-    people.execute(
-        "INSERT INTO cancelled_requests (user_id, media_type, tmdb_id, cancelled_at)"
-        " SELECT id, 'movie', 5, ? FROM admin_users WHERE username = 'ana'",
-        ((NOW - timedelta(days=8)).isoformat(),),
-    )
-    people.commit()
-    _event(people, "imported", "Night Ferry", hours=24 * 7, tmdb_id=9, episodes=[[1, 1]])
-    _event(people, "imported", "Old Tide", hours=24 * 7, tmdb_id=8)
-    _event(people, "imported", "A Show Of That Number", hours=24 * 7, tmdb_id=8, episodes=[[1, 1]])
-    _event(people, "imported", "Paper Boats", hours=24 * 7, tmdb_id=4)
-    _event(people, "imported", "Taken Back", hours=24 * 7, tmdb_id=5)
-    _event(people, "imported", "Not Theirs", hours=24 * 7, tmdb_id=6)
-    requested.settle(people, (), NOW - timedelta(days=6))
+def _ask(conn, name, seasons=None, *, hours, kind="tv", tmdb_id=9):
+    asked_for = None if seasons is None else frozenset(seasons)
+    at = NOW - timedelta(hours=hours)
+    requested.record(conn, name, kind, tmdb_id, at, asked_for=asked_for)
+
+
+def _came(conn, name):
+    """What *name* is told came in or could not be got, with its part, the oldest first."""
+    return [
+        (line.after, line.more)
+        for day in reversed(activity.days(conn, viewer_for(conn, name), NOW, UTC))
+        for line in reversed(day.lines)
+        if line.what in ("came_in", "not_got", "replaced")
+    ]
+
+
+def _night_ferry(conn, *episodes, hours, kind="imported", **more):
+    _event(conn, kind, "Night Ferry", hours=hours, tmdb_id=9, episodes=list(episodes), **more)
+
+
+def test_what_came_of_an_ask_is_told_after_its_request_is_forgotten(people):
+    _ask(people, "ana", [1], hours=240)
+    _night_ferry(people, [1, 1], hours=200)
+    requested.settle(people, (), NOW - timedelta(hours=190))
     requested.settle(people, (), NOW)
     assert not people.execute("SELECT 1 FROM user_download_requests").fetchone()
 
-    lines = [line for _, day in _told(people, "ana") for line in day]
+    assert _came(people, "ana") == [("came in", "Season 1, episode 1")]
+    assert _came(people, "bob") == []
 
-    assert sorted(line for line in lines if line.endswith("came in")) == [
-        "Night Ferry came in",
-        "Old Tide came in",
-        "Paper Boats came in",
+
+def test_a_season_somebody_else_asked_for_is_not_told(people):
+    _ask(people, "ana", [1], hours=50)
+    _ask(people, "bob", [4], hours=40)
+    _night_ferry(people, [1, 1], hours=30)
+    _night_ferry(people, [4, 1], [4, 2], hours=20)
+
+    assert _came(people, "ana") == [("came in", "Season 1, episode 1")]
+    assert _came(people, "bob") == [("came in", "Season 4, episodes 1 and 2")]
+
+
+def test_two_who_asked_for_the_same_season_are_both_told(people):
+    _ask(people, "ana", [1], hours=50)
+    # On its way already: bob joined.
+    _ask(people, "bob", hours=40)
+    _night_ferry(people, [1, 1], hours=30)
+
+    assert _came(people, "ana") == _came(people, "bob") == [("came in", "Season 1, episode 1")]
+
+
+@pytest.mark.parametrize("settled", [True, False])
+@pytest.mark.parametrize("outcome", ["imported", "gave_up"])
+def test_an_ask_ends_with_its_outcome_and_what_comes_later_is_of_a_later_ask(
+    people, outcome, settled
+):
+    _ask(people, "ana", kind="movie", hours=24 * 60, tmdb_id=7)
+    _event(people, outcome, "Glass Harbour", hours=24 * 59)
+    if settled:
+        requested.settle(people, (), NOW - timedelta(days=58))
+    # An admin has it fetched again.
+    _event(people, "gave_up", "Glass Harbour", hours=30)
+    assert _came(people, "ana") == []
+
+    _ask(people, "ana", kind="movie", hours=20, tmdb_id=7)
+    _event(people, "imported", "Glass Harbour", hours=10)
+    _event(people, "imported", "Glass Harbour", hours=5, replaced=True)
+    assert _came(people, "ana") == [("came in", "")]
+
+
+def test_taking_back_a_later_ask_leaves_what_came_of_the_one_before(people):
+    _ask(people, "ana", [1], hours=50)
+    _night_ferry(people, [1, 1], hours=40)
+    _ask(people, "ana", [2], hours=30)
+    _night_ferry(people, [2, 1], hours=25)
+    requested.forget(people, "ana", "tv", 9, None, NOW - timedelta(hours=20))
+    # Fetched all the same, for somebody else.
+    _night_ferry(people, [2, 2], hours=10)
+
+    assert _came(people, "ana") == [
+        ("came in", "Season 1, episode 1"),
+        ("came in", "Season 2, episode 1"),
     ]
-    assert not [line for _, day in _told(people, "bob") for line in day]
+
+
+def test_an_episode_that_came_for_an_ask_is_not_told_again_when_it_is_fetched_anew(people):
+    _ask(people, "ana", hours=50)
+    _night_ferry(people, [1, 1], [2, 1], hours=30)
+    _night_ferry(people, [1, 1], hours=6)
+    _night_ferry(people, [1, 2], hours=5, replaced=True)
+
+    assert _came(people, "ana") == [("came in", "Seasons 1 and 2")]
+
+
+def test_a_season_that_was_only_searched_for_is_told_to_who_asked_for_it(people):
+    _ask(people, "ana", [1], hours=50)
+    _ask(people, "bob", [2], hours=50)
+    _night_ferry(people, hours=30, kind="gave_up", title_kind="tv", ref="search-tv-9-s2")
+
+    assert _came(people, "ana") == []
+    assert _came(people, "bob") == [("was found", "Season 2")]
+
+
+def test_who_asked_for_another_copy_of_a_film_is_told_it_replaced_the_old_one(people):
+    _ask(people, "ana", [], kind="movie", hours=50, tmdb_id=7)
+    _event(people, "imported", "Glass Harbour", hours=30, replaced=True)
+
+    assert _came(people, "ana") == [("replaced the old one", "")]
 
 
 def test_the_page_holds_facts_alone(app_factory, authed_client, conn):

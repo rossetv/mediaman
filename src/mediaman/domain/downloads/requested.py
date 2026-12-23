@@ -207,6 +207,11 @@ def _record(
                 "UPDATE user_download_requests SET asked_seasons = ? WHERE id = ?",
                 (json.dumps(sorted(every)), row[0]),
             )
+            conn.execute(
+                "INSERT INTO asks (user_id, media_type, tmdb_id, seasons, asked_at)"
+                " SELECT id, ?, ?, ?, ? FROM admin_users WHERE username = ?",
+                (media_type, tmdb_id, json.dumps(sorted(asked_for)), now.isoformat(), username),
+            )
 
 
 def disclaim(
@@ -281,6 +286,11 @@ def forget(
         for row in conn.execute(f"SELECT started, started_seasons{theirs}", (user[0], *title)):
             claim = _join(claim, _claim(*row))
         conn.execute(f"DELETE{theirs}", (user[0], *title))
+        conn.execute(
+            "UPDATE asks SET ended_at = ? WHERE user_id = ? AND media_type = ? AND tmdb_id = ?"
+            " AND ended_at IS NULL",
+            (now.isoformat(), user[0], *title),
+        )
         asked.close_notices(conn, username, media_type, tmdb_id, tvdb_id, now)
         asked.forget_card(username, f"{media_type}-{tmdb_id}")
         conn.execute(
@@ -322,6 +332,10 @@ def withdraw(conn: sqlite3.Connection, media_type: str, tmdb_id: int, at: dateti
         " WHERE media_type = ? AND tmdb_id = ? AND requested_at = ?",
         (media_type, tmdb_id, at.isoformat()),
     )
+    conn.execute(
+        "DELETE FROM asks WHERE media_type = ? AND tmdb_id = ? AND asked_at = ?",
+        (media_type, tmdb_id, at.isoformat()),
+    )
 
 
 def owner_of(conn: sqlite3.Connection, email: str | None) -> str | None:
@@ -361,6 +375,11 @@ def settle(
         ).fetchall()
         done = [(now.isoformat(), r[0]) for r in rows if (r[1], r[2]) not in coming]
         conn.executemany("UPDATE user_download_requests SET done_at = ? WHERE id = ?", done)
+        conn.executemany(
+            "UPDATE asks SET ended_at = ? WHERE ended_at IS NULL AND (user_id, media_type, tmdb_id)"
+            " = (SELECT user_id, media_type, tmdb_id FROM user_download_requests WHERE id = ?)",
+            done,
+        )
         conn.execute(
             "DELETE FROM user_download_requests WHERE done_at < ?",
             ((now - DONE_KEPT).isoformat(),),
