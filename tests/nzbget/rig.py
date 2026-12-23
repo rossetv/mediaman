@@ -205,11 +205,11 @@ class Mediaman:
             "MEDIAMAN_FORCE_SECURE_COOKIES": "false",
             "MEDIAMAN_DELETE_ROOTS": f"{folder}/films:{folder}/tv",
         }
-        self.session = self._first_admin()
+        self.sessions = self._first_people()
         self.start()
 
-    def _first_admin(self) -> str:
-        """An install whose setup is done, with one admin signed in."""
+    def _first_people(self) -> dict[str, str]:
+        """An install whose setup is done; the sessions of Amy, an admin, and of Bob, who is none."""
         from mediaman.domain.auth.password_hash import create_user
         from mediaman.domain.auth.reauth import grant_recent_reauth
         from mediaman.domain.auth.session_store import create_session
@@ -233,12 +233,14 @@ class Mediaman:
                 " VALUES (?, ?, ?, datetime('now'))",
                 settings,
             )
-        create_user(conn, "amy", PASSWORD, enforce_policy=False)
-        session = create_session(conn, "amy")
-        grant_recent_reauth(conn, session, "amy")
+        sessions = {}
+        for name, role in (("amy", "admin"), ("bob", "viewer")):
+            create_user(conn, name, PASSWORD, enforce_policy=False, role=role)
+            sessions[name] = create_session(conn, name)
+        grant_recent_reauth(conn, sessions["amy"], "amy")
         conn.commit()
         conn.close()
-        return session
+        return sessions
 
     def start(self, *how: str, under: Sequence[str] = ()) -> None:
         """Start it, *under* another command where given."""
@@ -277,18 +279,18 @@ class Mediaman:
             ).fetchall()
         return [(path.rpartition("/")[2], size) for path, size in rows]
 
-    def get(self, path: str) -> tuple[int, dict[str, Any]]:
-        return self._ask("GET", path, None)
+    def get(self, path: str, who: str = "amy") -> tuple[int, dict[str, Any]]:
+        return self._ask("GET", path, None, who)
 
-    def post(self, path: str, **body: object) -> tuple[int, dict[str, Any]]:
-        return self._ask("POST", path, body)
+    def post(self, path: str, who: str = "amy", **body: object) -> tuple[int, dict[str, Any]]:
+        return self._ask("POST", path, body, who)
 
     def delete(self, path: str) -> tuple[int, dict[str, Any]]:
-        return self._ask("DELETE", path, None)
+        return self._ask("DELETE", path, None, "amy")
 
-    def _ask(self, method: str, path: str, body: object) -> tuple[int, dict[str, Any]]:
+    def _ask(self, method: str, path: str, body: object, who: str) -> tuple[int, dict[str, Any]]:
         origin = f"http://127.0.0.1:{self.port}"
-        headers = {"Cookie": f"session_token={self.session}", "Origin": origin}
+        headers = {"Cookie": f"session_token={self.sessions[who]}", "Origin": origin}
         return _ask(self.port, method, path, body, headers, 90)
 
 
@@ -353,10 +355,9 @@ class Rig:
 
     # --- what a person asks and sees ---
 
-    def get_film(self, tmdb_id: int, title: str) -> None:
-        self.ok(
-            self.app.post("/api/search/download", media_type="movie", tmdb_id=tmdb_id, title=title)
-        )
+    def get_film(self, tmdb_id: int, title: str, who: str = "amy") -> None:
+        asked = {"media_type": "movie", "tmdb_id": tmdb_id, "title": title}
+        self.ok(self.app.post("/api/search/download", who, **asked))
 
     def get_season(self, tmdb_id: int, title: str, season: int) -> None:
         self.ok(
@@ -366,9 +367,9 @@ class Rig:
             )
         )  # fmt: skip
 
-    def row(self, title: str) -> dict[str, Any] | None:
+    def row(self, title: str, who: str = "amy") -> dict[str, Any] | None:
         """The title's row of Downloads."""
-        items = self.ok(self.app.get("/api/downloads"))["items"]
+        items = self.ok(self.app.get("/api/downloads", who))["items"]
         # A title may be told from another of its name by its year.
         return next((i for i in items if i["title"].partition(" (")[0] == title), None)
 
