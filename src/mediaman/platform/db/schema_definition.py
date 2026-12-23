@@ -1192,8 +1192,9 @@ CREATE TABLE IF NOT EXISTS mcp_confirmations (
     expires_at TEXT NOT NULL,
     used INTEGER NOT NULL DEFAULT 0
 );
--- Nothing reads or writes this table; it is kept for the release before. Not named engine_: the
--- engine's schema drops such a table from a database it has not stamped yet.
+-- A release the quality rules refused, one row a title, episode and quality. season and
+-- episode are -1 for a film, episode alone for a whole season. Not named engine_: the engine's
+-- schema drops such a table from a database it has not stamped yet.
 CREATE TABLE IF NOT EXISTS turned_down (
     kind TEXT NOT NULL,
     title_id INTEGER NOT NULL,
