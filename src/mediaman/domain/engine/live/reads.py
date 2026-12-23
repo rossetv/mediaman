@@ -51,9 +51,13 @@ _AIRED = (
     " THEN datetime(trim(e.air_date_utc), '+1 day') ELSE datetime(e.air_date_utc) END <= ?)"
 )
 _COUNTED = f"NOT {dropped_sql('e')}"
-# An aired episode held for review with no file is not missing: nothing searches for it until
-# a person settles it, so it keeps no season from being finished.
-_NOT_HELD = f"NOT (e.numbering_review AND e.file_id IS NULL AND COALESCE({_AIRED}, 0))"
+# A wanted, aired episode held for review with no file is not missing: nothing searches for it
+# until a person settles it, so it keeps no season from being finished. Nobody is asked about one
+# that is not wanted, so it counts as any other that is not. Of the show t and its season s.
+_HELD = (
+    "(t.monitored AND s.monitored AND e.monitored AND e.numbering_review AND e.file_id IS NULL"
+    f" AND COALESCE({_AIRED}, 0))"
+)
 # Of two episodes at one number, only the one the source lists is shown.
 _NOT_SHADOWED = (
     "(e.gone_from_source_at IS NULL OR NOT EXISTS (SELECT 1 FROM engine_episodes l"
@@ -284,11 +288,11 @@ def _seasons_of(
             "COALESCE(SUM(e.monitored AND e.file_id IS NULL), 0) AS to_come, "
             f"MIN(CASE WHEN NOT {_AIRED} THEN substr(e.air_date_utc, 1, 10) END) AS next_airing, "
             "(SELECT COUNT(*) FROM engine_episodes e WHERE e.series_id = s.series_id "
-            f"AND e.season_number = s.season_number AND {_COUNTED} AND e.monitored "
-            f"AND NOT ({_NOT_HELD})) AS held "
-            "FROM engine_seasons s LEFT JOIN engine_episodes e "
+            f"AND e.season_number = s.season_number AND {_COUNTED} AND {_HELD}) AS held "
+            "FROM engine_seasons s JOIN engine_series t ON t.id = s.series_id "
+            "LEFT JOIN engine_episodes e "
             "ON e.series_id = s.series_id AND e.season_number = s.season_number "
-            f"AND {_COUNTED} AND {_NOT_HELD} "
+            f"AND {_COUNTED} AND NOT {_HELD} "
             f"WHERE s.series_id IN ({marks}) GROUP BY s.series_id, s.season_number "
             "ORDER BY s.series_id, s.season_number",
             (*[now] * 7, *chunk),
@@ -580,7 +584,7 @@ def episodes(
     rows = conn.execute(
         "SELECT e.season_number, e.episode_number, e.title, e.air_date_utc, e.file_id,"
         " t.monitored AND s.monitored AND e.monitored AND s.evicted_at IS NULL AS wanted,"
-        f" s.evicted_at IS NOT NULL AS evicted, f.quality_name, NOT ({_NOT_HELD}) AS held"
+        f" s.evicted_at IS NOT NULL AS evicted, f.quality_name, {_HELD} AS held"
         " FROM engine_episodes e JOIN engine_series t ON t.id = e.series_id"
         " JOIN engine_seasons s ON s.series_id = e.series_id"
         " AND s.season_number = e.season_number"

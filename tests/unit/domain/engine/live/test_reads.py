@@ -312,6 +312,23 @@ def test_an_aired_episode_held_for_review_with_no_file_is_not_missing(conn, show
     assert held == [2]
 
 
+@pytest.mark.parametrize("unwanted", ["engine_episodes", "engine_seasons", "engine_series"])
+def test_an_episode_whose_number_is_in_doubt_and_that_nobody_wants_is_told_as_not_here(
+    conn, show, unwanted
+):
+    conn.execute("UPDATE engine_episodes SET numbering_review = 1 WHERE episode_number = 2")
+    where = " WHERE episode_number = 2" if unwanted == "engine_episodes" else ""
+    conn.execute(f"UPDATE {unwanted} SET monitored = 0{where}")
+    conn.commit()
+
+    season = reads.states(conn, [SHOW], NOW)[SHOW].seasons[0]
+
+    # Nobody is asked about its number, so it is not said to wait for a check.
+    assert (season.aired, season.with_file, season.held) == (2, 1, 0)
+    assert not catalog.season_held(season)
+    assert not any(e.held for e in reads.episodes(conn, SHOW, NOW, 1))
+
+
 def test_a_show_with_an_episode_held_for_review_is_ready_with_a_word_of_what_is_missing(conn, show):
     conn.execute("UPDATE engine_episodes SET numbering_review = 1 WHERE episode_number = 2")
     conn.commit()
