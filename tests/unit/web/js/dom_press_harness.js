@@ -10,7 +10,8 @@ const DOM = path.resolve(__dirname, '../../../../src/mediaman/web/static/js/core
 function page() {
   const doc = makeDocument();
   const clock = { now: 5000 };
-  const ctx = { document: doc, performance: { now: () => clock.now } };
+  const frames = [];
+  const ctx = { document: doc, performance: { now: () => clock.now }, requestAnimationFrame: (fn) => { frames.push(fn); } };
   ctx.window = ctx;
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(DOM, 'utf8'), ctx);
@@ -27,6 +28,8 @@ function page() {
   return {
     doc, clock, dom, button,
     pass: (ms) => { clock.now += ms; },
+    // *ms* later the browser draws the next frame.
+    frame(ms) { clock.now += ms; frames.splice(0).forEach((fn) => fn()); },
     // A press that begins *after* ms from now and lets go 60 ms later. Whether it reached its button.
     tap(target, after, detail = 1) { clock.now += after || 0; fire(doc, target, 'pointerdown'); clock.now += 60; return press(target, { detail }); },
     // Enter on *target*: whether it reached it, by the click a browser makes of a key nobody stopped.
@@ -143,6 +146,24 @@ const scenarios = {
     p.tap(b);
     p.dom.placed(b);
     return [1, 2, 3, 4].map(() => p.tap(b, 290));
+  },
+  /* A view scrolled once and then held where it is for twenty slow frames: a press while it is held, one as it is let
+     go, one soon after the scroll, and one soon after the button jumps again late on. */
+  held() {
+    const scrolled = () => {
+      const p = page();
+      const b = p.button(200);
+      const still = p.dom.moving();
+      b.top = 70;
+      p.frame(16);
+      return { p, b, still };
+    };
+    const hold = (s, frames) => { for (let i = 0; i < frames; i += 1) s.p.frame(70); return s; };
+    const midway = (() => { const s = hold(scrolled(), 6); return s.p.tap(s.b, 100); })();
+    const letGo = (() => { const s = hold(scrolled(), 20); s.still(); return s.p.tap(s.b, 0); })();
+    const soon = (() => { const s = scrolled(); s.p.frame(40); return s.p.tap(s.b, 60); })();
+    const again = (() => { const s = hold(scrolled(), 10); s.b.top = 250; s.p.frame(16); s.b.top = 70; s.p.frame(16); hold(s, 2); s.still(); return s.p.tap(s.b, 0); })();
+    return [midway, letGo, soon, again];
   },
   /* A row unfolded, which slides those below for 340 ms: a button of one pressed, and a row that only unfolds. */
   unfolded() {

@@ -93,6 +93,7 @@
       sub += ' · ' + dur(item.minutes_left) + ' left';
     }
     link.appendChild(core.caption(el('span', 'watch-card__sub'), sub));
+    sayApart(link, item);
     card.appendChild(link);
     core.addMarks(card, poster, item);
     return card;
@@ -141,6 +142,7 @@
     if (badge) poster.appendChild(badge);
     link.appendChild(poster);
     link.appendChild(el('span', 'watch-card__sub', kindLine(item)));
+    sayApart(link, item);
     card.appendChild(link);
     core.addMarks(card, poster, item);
     return card;
@@ -151,6 +153,45 @@
 
   function kindLine(item) {
     return (item.kind === 'show' ? 'TV' : 'Movie') + (item.year ? ' · ' + item.year : '');
+  }
+
+  /* For a screen reader alone, after a title and its line: what sayApart's *item* has that another
+     of the same words lacks (toldApart). */
+  function sayApart(node, item) {
+    if (item.apart) node.appendChild(el('span', 'sr-only', ', ' + item.apart));
+  }
+
+  /* TMDB's code of a language, in words; '' for one the browser has none for. */
+  function languageName(code) {
+    try {
+      return new Intl.DisplayNames(['en'], { type: 'language', fallback: 'none' }).of(code) || '';
+    } catch (e) {
+      return '';
+    }
+  }
+
+  /* What a screen reader adds to each of *items* that is read in the same words as another, a title
+     and its line: its original title, its language where those differ, else which of them it is.
+     '' for the rest. */
+  function toldApart(items) {
+    var keys = items.map(function (item) { return folded(item.title) + '|' + aboutLine(item); });
+    var apart = items.map(function () { return ''; });
+    keys.forEach(function (key, at) {
+      if (keys.indexOf(key) !== at) return;
+      var same = items.map(function (item, i) { return keys[i] === key ? i : -1; }).filter(function (i) { return i >= 0; });
+      if (same.length < 2) return;
+      var languages = new Set(same.map(function (i) { return items[i].language; }));
+      var words = same.map(function (i) {
+        var item = items[i];
+        var language = languages.size > 1 && item.language ? languageName(item.language) : '';
+        return [item.original_title ? 'original title ' + item.original_title : '', language ? 'in ' + language : ''].filter(Boolean).join(', ');
+      });
+      same.forEach(function (i, n) {
+        var alone = words[n] && words.indexOf(words[n]) === words.lastIndexOf(words[n]);
+        apart[i] = alone ? words[n] : [words[n], (n + 1) + ' of ' + same.length + ' with this name'].filter(Boolean).join(', ');
+      });
+    });
+    return apart;
   }
 
   /* What a title is, under its name among the suggestions. */
@@ -1735,7 +1776,9 @@
         update: function (b) {
           b.act = o.act;
           b.querySelector('.watch-suggestion__text b').replaceWith(marked(o.name, o.typed));
-          b.querySelector('.watch-suggestion__text small').textContent = o.sub;
+          var small = b.querySelector('.watch-suggestion__text small');
+          small.textContent = o.sub;
+          sayApart(small, o);
         }
       };
     }
@@ -1799,9 +1842,16 @@
         return personSuggestion(p, [p.job].concat((p.known_for || []).slice(0, 2).join(', ')).filter(Boolean).join(' · '), typed);
       });
       list = lead ? named.concat(list) : list.concat(named);
-      titles(c).filter(function (t) { return t.ref && begins(t.title, typed); }).slice(0, 3).forEach(function (t) {
+      var seen = new Set(); // a title can come from both lists
+      var found = titles(c).filter(function (t) {
+        if (!t.ref || !begins(t.title, typed) || seen.has(t.ref)) return false;
+        seen.add(t.ref);
+        return true;
+      });
+      var apart = toldApart(found);
+      found.slice(0, 3).forEach(function (t, i) {
         list.push(suggestion('t-' + t.ref, 'title', {
-          name: t.title, ref: t.ref, href: t.href, typed: typed,
+          name: t.title, ref: t.ref, href: t.href, typed: typed, apart: apart[i],
           sub: aboutLine(t),
           pic: function () { return small(t.poster_url, t); }
         }));
@@ -2178,6 +2228,10 @@
             if (!item.in_library || folded(item.title).indexOf(folded(c.q)) === -1) total++;
           } else out.push({ item: item, key: key, build: buildTmdbCard });
         });
+      });
+      var both = lib.concat(out);
+      toldApart(both.map(function (x) { return x.item; })).forEach(function (apart, i) {
+        if (apart) both[i].item = Object.assign({}, both[i].item, { apart: apart });
       });
       return { lib: lib, out: out, total: Math.max(total, lib.length) };
     }

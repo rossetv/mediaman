@@ -62,6 +62,7 @@ _VIEWER_MAY_REACH = {
     ("GET", "/api/watch/title/{ref}/season/{number}"),
     ("GET", "/api/watch/title/{ref}/now"),
     ("GET", "/api/watch/title/{ref}/find"),
+    ("POST", "/api/watch/title/{ref}/again"),
     ("GET", "/api/watch/recommended"),
     ("POST", "/api/watch/stream"),
     ("GET", "/api/watch/stream/{stream_id}/index.m3u8"),

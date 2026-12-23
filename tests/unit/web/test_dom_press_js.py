@@ -84,3 +84,12 @@ def test_what_only_unfolds_makes_nobody_wait_but_a_double_tap():
 
 def test_a_click_with_no_press_of_its_own_is_not_dead_for_good():
     assert _out()["reader"] is True
+
+
+def test_a_press_waits_from_when_the_button_last_moved_however_long_the_view_is_held():
+    midway, let_go, soon, again = _out()["held"]
+
+    # A person's press half a second after a scroll is taken, held as the view still is.
+    assert (midway, let_go) == (True, True)
+    # Right after the scroll, or after a jump late on, it is not.
+    assert (soon, again) == (False, False)

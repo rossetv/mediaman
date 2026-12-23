@@ -45,6 +45,19 @@ def test_the_library_group_shows_before_tmdb_answers_and_tmdb_fills_its_own_plac
     )
 
 
+def test_two_titles_read_in_the_same_words_are_told_apart_and_no_other_is_added_to() -> None:
+    out = _run("twoOfAName")
+
+    assert out["cards"] == [
+        ", in English",
+        ", original title La Route, in French",
+        "",
+        ", 1 of 2 with this name",
+        ", 2 of 2 with this name",
+    ]
+    assert out["suggestions"] == out["cards"][:3]
+
+
 def test_a_library_group_that_shows_only_some_of_what_was_found_says_of_how_many() -> None:
     out = _run("someOfMany")
     assert out["count"] == "2 of 297 titles"

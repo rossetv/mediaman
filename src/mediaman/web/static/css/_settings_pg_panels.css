@@ -59,6 +59,10 @@
 .setg-pg .ov-storage .bar span { display: block; height: 100%; }
 /* While the disks are read: filled, as an empty track says all of it is free. */
 .setg-pg .ov-storage .bar.skel { background: var(--s4); box-shadow: none; }
+/* The served stand-ins for what is to be read, holding its room. */
+.setg-pg .ov-storage .bar.skel ~ :is(#ov-storage-sum, #ov-storage-note),
+.setg-pg .ov-storage .bar.skel ~ .chips .chip-note,
+.setg-pg .ov-storage .bar.skel ~ .ov-key b { visibility: hidden; }
 .setg-pg .ov-storage .big { min-height: 1lh; }
 .setg-pg .ov-storage :is(.bar, .ov-key)[hidden] { display: none; }
 .setg-pg .ov-storage .ov-key { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 12px; }
@@ -95,6 +99,7 @@
 .setg-pg .set-now__key[hidden] { display: none; }
 .setg-pg .set-now__key > span { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
 .setg-pg .set-now.is-loading { opacity: .6; }
+.setg-pg .set-now.is-loading :is(.set-now__key, .set-now__hold) { visibility: hidden; }
 /* Columns set by the card's width alone, so the figures arriving never re-wrap the legend. */
 .setg-pg .ov-storage .chips {
   display: grid; grid-template-columns: repeat(auto-fill, minmax(min(170px, 100%), 1fr)); gap: 8px 20px;

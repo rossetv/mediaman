@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 
 import pytest
@@ -10,8 +11,11 @@ from fastapi.testclient import TestClient
 
 from mediaman.app import _TEMPLATE_DIR
 from mediaman.domain.engine.library import store
+from mediaman.platform.storage.disk_reads import DiskReads
+from mediaman.web.routes.dashboard import _data as dashboard_data
 from mediaman.web.routes.settings import router as settings_router
 from mediaman.web.routes.watch import pages as watch_pages
+from tests.helpers.factories import insert_settings
 from tests.helpers.templates import with_app_globals
 
 _TEMPLATES = with_app_globals(Jinja2Templates(directory=str(_TEMPLATE_DIR)))
@@ -47,6 +51,104 @@ def test_with_the_engine_off_settings_has_no_engine_section_link_or_asset(admin,
 
     assert not set(_ENGINE) & set(_sections(html))
     assert "downloading" not in html and "settings/files" not in html
+
+
+def _known(html: str) -> dict | None:
+    sent = re.search(r"data-known='([^']*)'", html)
+    return json.loads(sent.group(1)) if sent else None
+
+
+def test_the_pane_carries_what_is_known_of_downloading(admin, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
+
+    sent = _known(admin.get("/settings?pane=1").text)
+    asked = admin.get("/api/engine/downloading?known=true").json()
+
+    assert sent is not None and sent["checking"] is True
+    assert sent.keys() == asked.keys() - {"ok"}
+
+
+def test_the_pane_still_opens_when_downloading_cannot_be_read(admin, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
+
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("no such table")
+
+    monkeypatch.setattr("mediaman.domain.engine.health_check.find", broken)
+
+    response = admin.get("/settings?pane=1")
+
+    assert response.status_code == 200
+    assert _known(response.text) is None
+
+
+def _state(html: str) -> dict | None:
+    sent = re.search(r"data-state='([^']*)'", html)
+    return json.loads(sent.group(1)) if sent else None
+
+
+def test_the_pane_carries_the_state_of_setup_for_overviews_first_draw(admin):
+    sent = _state(admin.get("/settings?pane=1").text)
+
+    assert sent is not None and sent["admin"] is True
+    assert sent["plex"]["state"] == "none" and sent["tmdb"] is False
+
+
+def test_the_pane_still_opens_when_the_state_of_setup_cannot_be_read(admin, monkeypatch):
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("no such table")
+
+    monkeypatch.setattr("mediaman.domain.setup.state.read_state", broken)
+
+    response = admin.get("/settings?pane=1")
+
+    assert response.status_code == 200
+    assert _state(response.text) is None
+
+
+def test_the_pane_waits_on_no_disk(admin, monkeypatch, conn, tmp_path):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    store.add_root_folder(conn, "movie", str(tmp_path), _NOW)
+    conn.commit()
+    looked: list[object] = []
+    for name in ("read", "read_all"):
+        real = getattr(DiskReads, name)
+        monkeypatch.setattr(DiskReads, name, lambda *a, real=real: looked.append(a[1]) or real(*a))
+
+    html = admin.get("/settings?pane=1").text
+
+    assert _state(html) is not None and _known(html) is not None
+    assert looked == []
+
+
+def _storage_card(html: str) -> str:
+    return html[html.index('class="ov-card ov-storage"') : html.index('class="ov-card ov-scan"')]
+
+
+def test_with_no_storage_set_up_the_pane_comes_with_the_small_card(admin, monkeypatch):
+    monkeypatch.setattr(dashboard_data, "_disk_usage_cache", {})
+
+    card = _storage_card(admin.get("/settings?pane=1").text)
+
+    assert re.search(r'id="ov-storage-bar"[^>]* hidden', card)
+    assert re.search(r'id="ov-storage-key"[^>]* hidden', card)
+    assert "chip-dot--loading" not in card
+
+
+def test_library_folders_or_a_media_folder_once_read_get_the_whole_card(admin, monkeypatch, conn):
+    read = {dashboard_data._get_media_path(): (0.0, {"total_bytes": 1})}
+    monkeypatch.setattr(dashboard_data, "_disk_usage_cache", read)
+    media = _storage_card(admin.get("/settings?pane=1").text)
+    monkeypatch.setattr(dashboard_data, "_disk_usage_cache", {})
+    folders = json.dumps({"1": {"path": "/media/films"}})
+    insert_settings(conn, plex_libraries=json.dumps(["1"]), disk_thresholds=folders)
+    libraries = _storage_card(admin.get("/settings?pane=1").text)
+
+    for card in (media, libraries):
+        assert "chip-dot--loading" in card
+        assert not re.search(r'id="ov-storage-bar"[^>]* hidden', card)
+    assert "Whole media folder" in media
+    assert "Whole media folder" not in libraries
 
 
 @pytest.mark.parametrize("mode", ["shadow", "on"])

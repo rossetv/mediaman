@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -13,7 +13,7 @@ from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.downloads import coming_up, requested, strip, titles
 from mediaman.domain.downloads.queue import _reset_previous_queue
 from mediaman.domain.engine import current, news_server, state
-from mediaman.domain.engine.api import Asks, QueueStatus, Release, TitleKey
+from mediaman.domain.engine.api import Asks, EpisodeRef, QueueStatus, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.library import store
 from mediaman.domain.library.catalog import clear_library_index
@@ -208,6 +208,45 @@ def test_a_try_for_another_copy_that_brought_one_in_doubt_asks_in_the_titles_one
     asks = [row["kept"]["file"] for row in rows if row.get("stuck") == "doubt"]
     # One removed is a try that brought nothing: the row does not vanish with it.
     assert (tried, asks) == ((["none_better"], []) if let_go else ([], ["two.mkv"]))
+
+
+@pytest.mark.parametrize("kept", [1, 3], ids=["another-seasons-copy", "its-own-seasons-copy"])
+def test_a_copy_kept_in_doubt_explains_a_failed_try_of_its_own_season_alone(
+    fake, admin, conn, kept
+):
+    stamp, show = NOW.isoformat(), TitleKey("tv", 700)
+    series = store.add_series(conn, tmdb_id=show.tmdb_id, title="Salt Road", now=stamp)
+    episode = store.add_episode(conn, series, 3, 1)
+    store.add_episode_file(conn, [episode], "three.mkv", stamp)
+    grab = state.begin_grab(
+        conn, tracking_id="t1", kind="tv", title_id=series, release_title="t1",
+        origin="upgrade", now=stamp, episode_ids=[episode],
+    )  # fmt: skip
+    state.set_grab_state(conn, grab, "cancelled", stamp, error=state.TRIED_ANOTHER)
+    conn.execute(
+        "INSERT INTO engine_search_jobs (kind, title_id, season_number, reason, priority,"
+        " created_at, finished_at, outcome)"
+        " VALUES ('tv', ?, 3, 'retry', 1, ?, ?, 'none_taken')",
+        (series, stamp, stamp),
+    )
+    conn.commit()
+    aired = [date(2025, 1, 1)]
+    fake.know_show(show.tmdb_id, "Salt Road", tvdb_id=900, seasons={1: aired, 3: aired})
+    fake.add_title(show, frozenset({kept}))
+    first, second = (
+        replace(_release(show, name), episodes=(EpisodeRef(kept, 1),)) for name in ("one", "two")
+    )
+    fake.offer(first)
+    fake.finish(fake.grab(first))
+    fake.offer(second)
+    ref = fake.grab(second, replace_existing=True)
+    fake.fail_in_doubt(ref, "odd.mkv", "its name says another")
+
+    rows = _rows(admin)
+
+    tried = [row["told"] for row in rows if row["state"] == "tried"]
+    asks = [row["kept"]["file"] for row in rows if row.get("stuck") == "doubt"]
+    assert (tried, asks) == ((["none_better"] if kept == 1 else []), ["odd.mkv"])
 
 
 def test_a_find_the_librarys_absent_disk_holds_up_is_told_as_such(fake, admin):

@@ -36,6 +36,7 @@ from mediaman.domain.engine.decide.types import (
 from mediaman.domain.engine.decide.whose import (
     Says,
     Show,
+    fits,
     length_would_tell,
     names_another,
     same_words,
@@ -44,9 +45,8 @@ from mediaman.domain.engine.release.parse_movie import ParsedMovie, normalise_ti
 from mediaman.domain.engine.release.parse_tv import normalize_title
 from mediaman.domain.engine.release.parsed import unfit_after
 from mediaman.domain.engine.release.profile import PREFERRED_LANGUAGE_SCORE, QualityProfile
-from mediaman.domain.engine.release.quality import UNKNOWN
 from mediaman.domain.engine.release.quality_parse import is_show_disc
-from mediaman.domain.engine.release.upgrade import Standing, gives_up_language, is_upgrade
+from mediaman.domain.engine.release.upgrade import Standing, is_upgrade
 from mediaman.domain.engine.state import MOST_IN_DOUBT
 
 _MB = 1024 * 1024
@@ -136,7 +136,8 @@ def _identity(candidate: Candidate, ctx: TitleContext) -> Refusal | None:
         ids = not _names_another(candidate, ctx)
     if not ids:
         return Refusal(_PROFILE, "it is another title", Reason.WRONG_TITLE)
-    if (other := candidate.whose.other) and ctx.show:
+    # How long it runs may show that one that only starts with the other's title is this one.
+    if (other := candidate.whose.other) and ctx.show and not candidate.whose.loose:
         return Refusal(_PROFILE, f"it is {other.label}, not {ctx.show.label}", Reason.WRONG_TITLE)
     if ctx.unit.kind == "movie":
         return None
@@ -288,7 +289,7 @@ def _is_anothers(
     if meant == {ours.title_id}:
         return False
     # Its episodes may prove it this one's, where they were weighed against each of the others'.
-    proved = candidate.whose.says is Says.OURS and not candidate.whose.among
+    proved = candidate.whose.says is Says.OURS
     weighed = {show.series_id for show in ctx.namesakes}
     return not (proved and meant - {ours.title_id} <= weighed)
 
@@ -442,9 +443,7 @@ def _upgrade(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
             return [Refusal(RejectionKind.EXISTING_FILE, text, Reason.NOT_AN_UPGRADE)]
         own = name_key(current.release_name or "") == name_key(candidate.name)
         stopped = slot in ctx.stopped
-        better = is_upgrade(ctx.merged, current, offered, series_type=ctx.series_type) or (
-            current.doubtful and _as_good(ctx.merged, current, offered)
-        )
+        better = is_upgrade(ctx.merged, current, offered, series_type=ctx.series_type)
         if better and not stopped and not own and not _cannot_tell(candidate, ctx):
             continue
         text = "it is no better than the file already there"
@@ -469,16 +468,6 @@ def _upgrade(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
     return []
 
 
-def _as_good(profile: QualityProfile, current: Standing, offered: Standing) -> bool:
-    """Whether *offered* is no step down from *current*, whose quality is known."""
-    there, new = profile.rank(current.quality), profile.rank(offered.quality)
-    if current.quality == UNKNOWN or there is None or new is None:
-        return False
-    if gives_up_language(current, offered.score):
-        return False
-    return (new, offered.score) >= (there, current.score) and offered.score >= current.score
-
-
 def in_doubt(candidate: Candidate, ctx: TitleContext) -> bool:
     """Whether the release would take the place of a file though nothing would show it to be this
     title's, or though that file is a person's to judge."""
@@ -494,9 +483,21 @@ def _cannot_tell(candidate: Candidate, ctx: TitleContext) -> bool:
         return True
     if ctx.show is None or not candidate.whose.among:
         return False
+    if candidate.whose.torn:
+        return True
     if all(ctx.in_doubt.get(s, 0) >= MOST_IN_DOUBT for s in _slots(candidate, ctx)):
         return True
     places = [(e.season, e.number) for e in ctx.episodes if e.id in candidate.episode_ids]
+    # Whatever the guide says, a file there that runs as the namesake's does shows that none tells.
+    there = (ctx.standings.get(slot) for slot in _slots(candidate, ctx))
+    lengths = [current.length for current in there if current is not None and current.length]
+    if any(
+        fits(length, other, [place])
+        for other in candidate.whose.among
+        for length in lengths
+        for place in places
+    ):
+        return True
     series = candidate.parsed.series
     aired = series.air_date if series else None
     return not length_would_tell(ctx.show, places, candidate.whose.among, aired)

@@ -1207,6 +1207,53 @@ CREATE TABLE IF NOT EXISTS turned_down (
     at TEXT NOT NULL,
     PRIMARY KEY (kind, title_id, season, episode, quality)
 );
+-- The move of files that lie under one show to the other show of its name that they are of. Not
+-- named engine_ either, though its ids are the engine's. state is running, stopped, done or
+-- closed; back is 1 once what was moved goes back; waiting is why it cannot go on now, as JSON;
+-- doubted_since is since when Plex does not say who watches.
+CREATE TABLE IF NOT EXISTS show_moves (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    series_id INTEGER NOT NULL,
+    -- NULL until the other show is in the library.
+    other_id INTEGER,
+    other_tmdb_id INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    other TEXT NOT NULL,
+    state TEXT NOT NULL,
+    back INTEGER NOT NULL DEFAULT 0,
+    waiting TEXT,
+    doubted_since TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_show_moves_open ON show_moves(series_id)
+    WHERE state IN ('running', 'stopped');
+-- One file of a move. Its step goes from planned over moving and recorded to moved, and the same
+-- again with back = 1; or it is left, for the reason. Paths are relative to their show's folder.
+-- from_episodes holds [id, monitored] pairs and to_episodes ids; shown_at is the [season, number]
+-- of each episode it was to be in the other show, as a person was told; marks is what was known of it.
+-- waiting is why it alone cannot go on, as in show_moves, tried so often and again at retry_at.
+-- doubted_since is since when it waits for someone who may only be watching it.
+CREATE TABLE IF NOT EXISTS show_move_files (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    move_id INTEGER NOT NULL REFERENCES show_moves(id) ON DELETE CASCADE,
+    file_id INTEGER NOT NULL,
+    step TEXT NOT NULL DEFAULT 'planned',
+    back INTEGER NOT NULL DEFAULT 0,
+    source_path TEXT NOT NULL,
+    target_path TEXT,
+    size_bytes INTEGER,
+    from_episodes TEXT NOT NULL,
+    to_episodes TEXT,
+    shown_at TEXT NOT NULL,
+    marks TEXT NOT NULL,
+    reason TEXT,
+    waiting TEXT,
+    tries INTEGER NOT NULL DEFAULT 0,
+    retry_at TEXT,
+    doubted_since TEXT,
+    UNIQUE (move_id, file_id)
+);
 CREATE INDEX IF NOT EXISTS idx_mcp_connections_user ON mcp_connections(user_id);
 CREATE INDEX IF NOT EXISTS idx_mcp_connections_prev ON mcp_connections(prev_refresh_hash);
 CREATE INDEX IF NOT EXISTS idx_oauth_access_tokens_connection ON oauth_access_tokens(connection_id);

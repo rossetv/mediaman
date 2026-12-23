@@ -166,7 +166,10 @@
     }
     var active = document.activeElement;
     var had = seasonOf(active);
-    var pressed = had !== null && active.matches('.tl-get, .ttl-link');
+    // Of a press on one episode the focus stays with that episode: never on a press for more.
+    var own = '.sl__row > .tl-get, .sl__row > .ttl-link';
+    var row = had !== null && active.closest('.ep-miss');
+    var after = had !== null && active.matches(own) ? own : row ? '[data-episode="' + row.getAttribute('data-episode') + '"]' : null;
     var numbered = list.filter(function (s) { return s.number; });
     var many = numbered.length > FIND_FROM;
     var head = section.firstChild;
@@ -190,7 +193,7 @@
     if (!found) rows(ul, many ? runs(list) : list.map(function (s) { return [s]; }));
     // A press that took its own button away leaves the focus in the list.
     if (onRest && others.hidden) focus(list[0].number);
-    else if (had !== null && !host.contains(document.activeElement)) focus(had, pressed && '.tl-get, .ttl-link');
+    else if (had !== null && !host.contains(document.activeElement)) focus(had, after);
   }
 
   /* The season of the row that holds *node*, a run's its first; null for none. */
@@ -765,7 +768,7 @@
       }).map(function (run) { return run.querySelector('.sl__open'); }).pop();
     if (!to) return;
     // A row that opens nothing is no button, and takes the focus all the same.
-    if (to.tagName === 'DIV') to.setAttribute('tabindex', '-1');
+    if (to.tagName === 'DIV' || to.tagName === 'LI') to.setAttribute('tabindex', '-1');
     to.focus({ preventScroll: true });
   }
 

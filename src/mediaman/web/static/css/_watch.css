@@ -414,6 +414,9 @@
   .watch-card__link:hover .watch-card__poster { transform: none; }
 }
 .watch-card__poster > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+/* Behind the pane the page was opened at: a lazy picture that is not drawn is not asked for
+   (watch/behind.js). Each fills a box that has its size without it. */
+.watch-page.is-behind :is(.watch-banner, .watch-lead__pic, .watch-card__poster, .watch-door__pics > span) > img { display: none; }
 /* No picture, or one that failed (broken-poster.js marks it): the box is drawn on purpose, a dark
    gradient in one of six tints with a faint glyph of its kind, so it reads as a title with no art
    and not as an error. A failed picture that comes back later fades in over it. */

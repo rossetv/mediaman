@@ -42,6 +42,9 @@
   });
   var D = MM.settings.downloading = frame.page;
   var bar = frame.bar;
+  // Sent with the page, so that the first view and what is said outside it need no wait.
+  var sent = document.querySelector('[data-downloading][data-known]');
+  if (sent) D.known = JSON.parse(sent.getAttribute('data-known'));
 
   // A folder still being checked is asked about again until it answers, for about a minute.
   var AGAIN_MS = 4000;
@@ -110,7 +113,7 @@
       frame.renderAll();
       // The first view need not wait for NZBGet to show what is set up. With no view drawn,
       // as when the read is for the list or Overview, there is none to show it in.
-      if (frame.top()) {
+      if (frame.top() && !D.known) {
         MM.api.get(API + '?known=true').then(function (known) {
           if (mine !== reads || frame.lost || !known.checking) return;
           D.known = known;

@@ -98,6 +98,15 @@ const SCENARIOS = {
     click(w.document, retry);
     return { asked: w.state.asked.length, onButton: w.document.activeElement === w.go.button };
   },
+  /* A lost film got again by somebody else, and only to be listed: the button has nothing to say. */
+  async buttonGone() {
+    const w = paged('ttl_none', false);
+    w.go.button.focus();
+    w.state.now.plex = { note: 'It waits to be listed.', badge: 'B' };
+    w.go.draw();
+    const at = w.document.activeElement;
+    return { hidden: w.go.button.hasAttribute('hidden'), at: at === w.go.under, takes: at.getAttribute('tabindex'), said: at.textContent };
+  },
   /* What is said aloud as it is asked for and lands, with nothing under the button either time. */
   async spoken() {
     const w = paged('ttl_none', false);

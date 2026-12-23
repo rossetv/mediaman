@@ -3,8 +3,8 @@
  * wait, each a row that opens in place. The parts are the setup page's own; email, the web address
  * and the permission to delete are Overview's alone.
  *
- *   MM.setup.overview.answer(parts, state) → [tone, words]: the line over the rows ('ok', 'warn'
- *     or 'off')
+ *   MM.setup.overview.answer(parts, state) → [tone, words]: the line over the rows ('ok', 'warn',
+ *     'off', or 'checking' while NZBGet is asked)
  *   MM.setup.overview.place(name, parts, state) → 'left', 'on', 'more', or null for no row
  *   MM.setup.overview.mount(box)   draws into *box*; done at load for [data-ov-setup]
  *
@@ -22,6 +22,7 @@
   var TILES = { library: 'pair', delete: 'delete' };
   var ACT = { plex: 'Connect', tmdb: 'Connect', library: 'Open', nzbget: 'Connect', indexer: 'Add', email: 'Set up', address: 'Set up', delete: 'Show how' };
   var NO_ANSWER = 'mediaman didn’t answer. Try again.';
+  var UNCHECKED = 'Couldn’t check just now.';
 
   function answer(parts, s) {
     function bad(name) { return parts[name] && parts[name].state === 'bad'; }
@@ -34,6 +35,7 @@
     if (bad('tmdb')) return ['warn', parts.tmdb.line];
     if (parts.library.fix) return ['warn', parts.library.fix];
     if (s.mode === 'shadow') return ['ok', 'On trial: mediaman searches but downloads nothing.'];
+    if (parts.nzbget && parts.nzbget.state === 'now') return ['checking', 'Checking NZBGet…'];
     return ['ok', 'Ready. Ask for anything.'];
   }
 
@@ -147,8 +149,13 @@
   function mount(box) {
     var ctx = setup.context('overview');
     var rows = {}, cards = {}, open = null, wanted = null;
+    /* Where each row has stood since the section was come to, and whether it has been left since. */
+    var stood = {}, gone = false;
 
-    box.innerHTML = '<p class="ov-answer" role="status"><span class="conn-dot"></span><span data-answer>Looking…</span></p>';
+    box.innerHTML = '<p class="ov-answer" role="status"><span class="conn-dot"></span><span data-answer>Looking…</span>' +
+      '<button type="button" data-retry hidden>Try again</button></p>';
+    var retry = box.querySelector('[data-retry]');
+    retry.addEventListener('click', function () { read(); });
     CARDS.forEach(function (c) {
       var card = el('section', 'setg-card ov-rows', null, { 'data-card': c[0] });
       card.innerHTML = '<h3 class="ov-rows__t">' + c[1] + '</h3><div data-rows></div>';
@@ -174,20 +181,31 @@
       rows[name].look();
     }
 
+    /* Downloading as it came with the page, with NZBGet yet to answer. */
+    function unanswered() { return !!(ctx.downloading && ctx.downloading.checking) && !ctx.lost; }
+
     function draw() {
-      var s = ctx.state;
-      var parts = setup.partsOf(s, ctx.downloading, ctx.job, { libraries: ctx.libraries, tmdb: ctx.tmdb, busy: ctx.busy });
-      var said = answer(parts, s);
+      var s = ctx.state, lost = !!ctx.lost, downloading = ctx.downloading;
+      /* Past asking: nothing says it is being checked. */
+      if (lost && downloading) downloading = Object.assign({}, downloading, { checking: false });
+      var parts = setup.partsOf(s, downloading, ctx.job,
+        { libraries: ctx.libraries || (lost ? {} : null), tmdb: ctx.tmdb, busy: ctx.busy });
+      var said = lost ? ['warn lost', UNCHECKED] : answer(parts, s);
       /* Until setup is finished the card above says what waits for it, and nothing here says
          more. */
       var unfinished = !s.finished;
-      box.querySelector('.ov-answer').hidden = unfinished;
-      box.querySelector('.conn-dot').className = 'conn-dot ' + (unfinished ? 'off' : said[0]);
+      box.querySelector('.ov-answer').hidden = unfinished && !lost;
+      box.querySelector('.conn-dot').className = 'conn-dot ' + (unfinished && !lost ? 'off' : said[0]);
       ui.text(box.querySelector('[data-answer]'), said[1]);
+      retry.hidden = !lost;
       var at = document.activeElement, held = box.contains(at);
       var lists = { left: s.mode === 'off' ? [off] : [], on: [], more: [] };
       ORDER.forEach(function (name) {
         var where = place(name, parts, s);
+        /* A fault learned now is said where the row stands: a card coming in above would push what
+           is being read. */
+        if (where === 'left' && stood[name] && stood[name] !== 'left' && name !== open) where = stood[name];
+        if (where) stood[name] = where;
         if (!where) {
           if (rows[name]) {
             if (open === name) shut();
@@ -197,11 +215,17 @@
         }
         var row = rows[name] = rows[name] || new setup.Row({
           name: name, level: 4, tile: ui.tile(TILES[name] || name),
-          onPress: function () { if (open === name) shut(); else show(name); },
+          onPress: function () {
+            if (open === name) shut();
+            else if (name === 'nzbget' && unanswered()) wanted = name;
+            else show(name);
+          },
         });
         var own = OWN[name] && OWN[name](s);
         var p = own ? { title: own[0], line: own[1], state: where === 'on' ? 'ok' : '' } : parts[name];
-        row.set({ title: p.title, line: p.line, state: p.state, bad: p.state === 'bad', act: where === 'on' || p.state ? null : ACT[name] });
+        /* With nothing checked, nothing is ticked. */
+        row.set({ title: p.title, line: p.line, state: lost && p.state === 'ok' ? '' : p.state, bad: p.state === 'bad',
+          act: where === 'on' || p.state ? null : ACT[name] });
         lists[where].push(row.el);
       });
       CARDS.forEach(function (c) {
@@ -216,7 +240,7 @@
       if (held) (box.contains(at) ? at : box.querySelector('[data-card]:not([hidden]) button.fs-item__hd')).focus({ preventScroll: true });
       /* The line on downloading leaves out what a row left to connect now says. */
       if (MM.settings && MM.settings.downloadingSummary) MM.settings.downloadingSummary.paint();
-      if (wanted && rows[wanted] && rows[wanted].el.parentNode) {
+      if (wanted && rows[wanted] && rows[wanted].el.parentNode && !(wanted === 'nzbget' && unanswered())) {
         var name = wanted;
         wanted = null;
         show(name);
@@ -227,7 +251,9 @@
     /* *away*: the person has been somewhere else, as in NZBGet's own settings. */
     function read(away) {
       (away ? ctx.back() : ctx.reload()).catch(function () {
-        if (!ctx.state) ui.text(box.querySelector('[data-answer]'), NO_ANSWER);
+        if (ctx.state) return;
+        ui.text(box.querySelector('[data-answer]'), UNCHECKED);
+        retry.hidden = false;
       });
     }
 
@@ -265,18 +291,46 @@
         if (!at || at.contains(box)) rows[name].hd.focus({ preventScroll: true });
       }
       if (note) window.UIFeedback.toast(note, { variant: 'success' });
+      /* What the person has just done may move any row. */
+      stood = {};
       read();
     };
     ctx.on(draw);
+    /* Drawn at once from what came with the page, so that the reads below push nothing down.
+       Without what is known of downloading there is nothing sure to draw of it. */
+    var sent = box.getAttribute('data-state');
+    if (sent) {
+      var state = JSON.parse(sent);
+      var known = (MM.settings && MM.settings.downloading && MM.settings.downloading.known) || null;
+      if (known || state.mode === 'off') {
+        ctx.state = state;
+        ctx.downloading = known;
+        draw();
+      }
+    }
 
     document.addEventListener('mm:you-shown', function (e) {
       var d = e.detail || {};
       if (d.group !== 'settings') return;
       var at = String(d.view).split('/');
-      if (at[1] && at[1] !== 'overview') return;
+      if (at[1] && at[1] !== 'overview') {
+        gone = true;
+        return;
+      }
       wanted = at[2] || null;
+      /* Come to again, everything stands where it now belongs. */
+      if (gone && ctx.state) {
+        gone = false;
+        stood = {};
+        var alert = document.querySelector('[data-ov-downloading]');
+        if (alert) alert.removeAttribute('data-placed');
+        draw();
+      }
       /* What was connected in another section shows on coming back. */
       read();
+    });
+    document.addEventListener('mm:you-hidden', function (e) {
+      if (e.detail && e.detail.group === 'settings') gone = true;
     });
     document.addEventListener('visibilitychange', function () { if (!document.hidden) read(true); });
     read();

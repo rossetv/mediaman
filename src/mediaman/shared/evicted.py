@@ -27,22 +27,6 @@ def not_evicted(table: str = "media_items") -> str:
 NOT_EVICTED = not_evicted()
 
 
-def count_titles(conn: sqlite3.Connection, *folders: str) -> int:
-    """How many films and shows mediaman records as still there, not evicted, in any of *folders*."""
-    found: set[str] = set()
-    for folder in set(folders):
-        base = folder.rstrip("/")
-        found.update(
-            row[0]
-            for row in conn.execute(
-                "SELECT COALESCE(show_rating_key, show_title, id) FROM media_items"
-                f" WHERE (file_path = ? OR substr(file_path, 1, ?) = ?) AND {not_evicted()}",
-                (folder, len(base) + 1, base + "/"),
-            )
-        )
-    return len(found)
-
-
 def has_titles(conn: sqlite3.Connection, *folders: str) -> bool:
     """Whether mediaman records a title still there, not evicted, stored in any of *folders*."""
     for folder in set(folders):
