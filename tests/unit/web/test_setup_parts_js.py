@@ -137,6 +137,14 @@ def test_the_same_tmdb_token_pasted_twice_or_a_stray_key_keeps_the_good_answer()
         assert (seen[case]["left"], seen[case]["done"]) == ("", 1), case
 
 
+def test_a_click_into_the_field_during_a_check_does_not_join_two_tokens():
+    assert _out()["touchedWhileChecking"]["clicked"] == {"checked": ["old", "new"], "left": ""}
+
+
+def test_a_stray_key_during_a_check_that_fails_does_not_take_the_token_s_place():
+    assert _out()["touchedWhileChecking"]["key"] == {"checked": ["old"], "left": "old"}
+
+
 def test_a_token_typed_by_hand_is_checked_only_once_entered():
     assert _out()["typedToken"] == {"typing": 0, "entered": 1}
 
