@@ -19,7 +19,9 @@ the Plex address, a session URL or the token.
 from __future__ import annotations
 
 import contextlib
+import functools
 import http.client
+import io
 import itertools
 import json
 import logging
@@ -31,6 +33,7 @@ import sqlite3
 import subprocess
 import threading
 import time
+import traceback
 from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any, cast
@@ -96,8 +99,9 @@ _SEGMENT_MAX_BYTES = 32 * 1024 * 1024
 _SEGMENT_CHUNK_BYTES = 256 * 1024
 # Enough of a segment's start for its PAT and program map, which Plex writes first.
 _PICTURE_HEAD_BYTES = 16 * ts_audio.PACKET
-# A levelled original's segment is held twice over, as Plex sent it and as levelled: two at once
-# take 384 MiB, which the container's 1 GiB has room for beside the rest.
+# A levelled original's segment is held twice while it is levelled, as Plex sent it and as
+# levelled, and once while it is sent: two at once take about 384 MiB, which the container's
+# 1 GiB has room for beside the rest.
 MAX_LEVELLED_ORIGINAL_READS = 2
 _PLAYLIST_MAX_BYTES = 4 * 1024 * 1024
 _SUBTITLE_MAX_BYTES = 8 * 1024 * 1024
@@ -639,6 +643,32 @@ class Segment:
     length: int | None
     #: Gives back the room it holds; run once it has been sent or given up.
     close: Callable[[], None] = lambda: None
+    #: Lets go of a body held in memory, which ``chunks`` can then not give; run only once the
+    #: answer is over, as a send that was cancelled leaves a cycle that would hold the body.
+    drop: Callable[[], None] = lambda: None
+
+
+def _whole(body: bytes) -> tuple[Iterator[bytes], Callable[[], None]]:
+    """*body* in one piece, and what lets go of it."""
+    # A view can let go of the body while the cycle a cancelled send leaves still holds the view.
+    view = memoryview(body)
+
+    def drop() -> None:
+        # The server may still be sending the end of it, and lets go of it itself.
+        with contextlib.suppress(BufferError):
+            view.release()
+
+    # The server takes a view as it does bytes.
+    return iter([cast("bytes", view)]), drop
+
+
+def _clear_frames(exc: BaseException) -> None:
+    """Let go of what the calls *exc* came through held: its traceback keeps them for as long as
+    it lives, which may be until the cycle collector runs."""
+    link: BaseException | None = exc
+    while link is not None:
+        traceback.clear_frames(link.__traceback__)
+        link = link.__context__
 
 
 def _length(response: requests.Response) -> int | None:
@@ -1070,6 +1100,7 @@ class StreamManager:
         ids = [sid for sid, s in self._streams.items() if s.item == (user, rating_key)]
         self._replaced.update((sid, (now, (user, rating_key), order)) for sid in ids)
         dropped = [self._streams.pop(sid) for sid in ids]
+        self._cancel_reads(ids)
         self._drop_levelling(dropped)
         return {sid: s.session_id for sid, s in zip(ids, dropped, strict=True)}
 
@@ -1212,6 +1243,7 @@ class StreamManager:
             self._unlevelled(stream, "no_room")
             return passed_on()
         release = _once(self._levelled_originals.release if big else lambda: None)
+        held = io.BytesIO()
         try:
             chunks, declared = opened()
             cap = LEVELLED_SEGMENT_MAX_BYTES if big else _SEGMENT_MAX_BYTES
@@ -1219,21 +1251,25 @@ class StreamManager:
                 release()
                 self._unlevelled(stream, "too_big")
                 return Segment(chunks, content_type, declared)
-            held: list[bytes] = []
-            size = 0
             for chunk in chunks:
-                held.append(chunk)
-                size += len(chunk)
-                if size > cap:
+                if held.tell() + len(chunk) > cap:
                     # What came so far goes first, then the rest as Plex sends it.
                     release()
                     self._unlevelled(stream, "too_big")
-                    return Segment(itertools.chain(held, chunks), content_type, declared)
-            body = self._level(stream, read, int(name[:-3]), b"".join(held))
-        except BaseException:
+                    held.seek(0)
+                    so_far = iter(functools.partial(held.read, _SEGMENT_CHUNK_BYTES), b"")
+                    rest = itertools.chain(so_far, [chunk], chunks)
+                    return Segment(rest, content_type, declared, drop=held.close)
+                held.write(chunk)
+            # getvalue hands over the buffer itself, so the segment is held once.
+            body = self._level(stream, read, int(name[:-3]), held.getvalue())
+        except BaseException as exc:
             release()
+            held.close()
+            _clear_frames(exc)
             raise
-        return Segment(iter([body]), content_type, len(body), release)
+        whole, drop = _whole(body)
+        return Segment(whole, content_type, len(body), release, drop)
 
     def _unlevelled(self, stream: _Stream, kind: str) -> None:
         """Say once of *stream* that a segment of it plays unlevelled, and why."""
@@ -1287,11 +1323,20 @@ class StreamManager:
                 return body
             warm_up = stream.tails.get(number - 1, ())
             stream.levelling[number] = stream.levelling.get(number, 0) + 1
+
+        def heard(tail: tuple[bytes, ...]) -> None:
+            # Kept before the wait for a turn: the next segment may not wait that long for this.
+            with self._levelled:
+                if stream.loud == "on":
+                    self._keep_tail(stream, read, number, tail)
+
         try:
-            levelled = self._leveller.level(body, warm_up, read.hold_process)
+            levelled = self._leveller.level(body, warm_up, read.hold_process, heard)
         # Whatever the leveller raises, the segment plays unlevelled rather than breaking the stream.
         except Exception as exc:
             if read.unwanted:
+                # Says how the stream ended, where it did.
+                self.peek(read.stream_id, read.user)
                 raise StreamGone("the segment is no longer wanted") from None
             kind = getattr(exc, "kind", type(exc).__name__)
             # The next segment warms up from this one as it plays, so its join does not click.
@@ -1332,7 +1377,8 @@ class StreamManager:
                 self._levelled.notify_all()
         with self._levelled:
             if stream.loud == "on":
-                stream.level_failures = 0
+                if not levelled.waited_out:
+                    stream.level_failures = 0
                 self._keep_tail(stream, read, number, levelled.tail)
         return levelled.data
 
@@ -1533,6 +1579,13 @@ class StreamManager:
                 raise StreamGone("stream is gone")
             return self._info(stream, stream.last_access)
 
+    def _cancel_reads(self, ids: Iterable[str]) -> None:
+        """Cancel the reads of the streams *ids*, which ended; the lock must be held."""
+        ended = set(ids)
+        for read in self._reads:
+            if read.stream_id in ended:
+                read.cancel()
+
     def stop(self, stream_id: str, user: str) -> None:
         """Stop the stream, and mark it stopped on purpose; one the reaper stopped is marked too."""
         with self._lock:
@@ -1549,6 +1602,7 @@ class StreamManager:
             if stream is None or stream.user != user:
                 raise StreamGone("stream is gone")
             del self._streams[stream_id]
+            self._cancel_reads([stream_id])
             self._drop_levelling([stream])
             viewing = self._viewings.get(stream.item)
             if viewing is not None:
@@ -1572,6 +1626,7 @@ class StreamManager:
         start of one plays.
         """
         ended = {sid: self._streams.pop(sid) for sid in ids}
+        self._cancel_reads(ended)
         self._drop_levelling(ended.values())
         self._note_unsaved(ended.values())
         for stream in ended.values():
@@ -1699,6 +1754,7 @@ class StreamManager:
         """Stop every live stream on Plex, waiting at most *budget* seconds in all."""
         with self._lock:
             sessions = [s.session_id for s in self._streams.values()]
+            self._cancel_reads(self._streams)
             self._drop_levelling(self._streams.values())
             # A Cast goes on after the restart, and its page may be asleep: its place so far.
             self._note_unsaved(self._streams.values())

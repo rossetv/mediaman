@@ -1,4 +1,4 @@
-"""Anime ID mapping: TVDB and TMDB series ids to AniDB ids, with each one's default season and
+"""Anime ID mapping: TMDB series ids to AniDB ids, with each one's default season and
 episode offset, read from the Anime-Lists project's ``anime-list-master.xml``.
 
 The list has no clear licence, so it is never shipped with mediaman: it is fetched at run time
@@ -70,11 +70,7 @@ def _number(value: str | None) -> int | None:
 class AnimeLookup:
     """The parsed list. An empty one is a valid answer: nothing is mapped."""
 
-    by_tvdb: dict[int, tuple[AnimeEntry, ...]]
     by_tmdb: dict[int, tuple[AnimeEntry, ...]]
-
-    def for_tvdb(self, tvdb_id: int) -> tuple[AnimeEntry, ...]:
-        return self.by_tvdb.get(tvdb_id, ())
 
     def for_tmdb(self, tmdb_id: int) -> tuple[AnimeEntry, ...]:
         return self.by_tmdb.get(tmdb_id, ())
@@ -85,7 +81,6 @@ class _ListReader:
 
     def __init__(self) -> None:
         self.root: str | None = None
-        self.tvdb: dict[int, list[AnimeEntry]] = {}
         self.tmdb: dict[int, list[AnimeEntry]] = {}
 
     def data(self, text: str) -> None:
@@ -100,16 +95,6 @@ class _ListReader:
         anidb_id = _number(attrs.get("anidbid"))
         if anidb_id is None or anidb_id <= 0:
             return
-        tvdb_id = _number(attrs.get("tvdbid"))
-        if tvdb_id is not None and tvdb_id > 0:
-            self.tvdb.setdefault(tvdb_id, []).append(
-                AnimeEntry(
-                    anidb_id,
-                    _number(attrs.get("defaulttvdbseason")),
-                    _number(attrs.get("episodeoffset")) or 0,
-                    attrs.get("defaulttvdbseason") == "a",
-                )
-            )
         tmdb_id = _number(attrs.get("tmdbtv"))
         if tmdb_id is not None and tmdb_id > 0:
             self.tmdb.setdefault(tmdb_id, []).append(
@@ -130,14 +115,12 @@ def parse(source: IO[bytes]) -> AnimeLookup:
         while chunk := source.read(_CHUNK_BYTES):
             parser.feed(chunk)
         parser.close()
-    except (ElementTree.ParseError, DefusedXmlException) as exc:
+    # LookupError: the list declares an encoding Python has no codec for
+    except (ElementTree.ParseError, DefusedXmlException, LookupError) as exc:
         raise ValueError("not a valid anime list") from exc
     if reader.root != "anime-list":
         raise ValueError("not an anime list")
-    return AnimeLookup(
-        {k: tuple(v) for k, v in reader.tvdb.items()},
-        {k: tuple(v) for k, v in reader.tmdb.items()},
-    )
+    return AnimeLookup({k: tuple(v) for k, v in reader.tmdb.items()})
 
 
 class AnimeLists:
@@ -166,10 +149,10 @@ class AnimeLists:
             lookup = self._load()
         except OSError as exc:
             self._warn(f"anime list unavailable ({type(exc).__name__}); anime mapping is empty")
-            return AnimeLookup({}, {})
+            return AnimeLookup({})
         if lookup is None:
             self._warn("anime list unavailable (ValueError); anime mapping is empty")
-            return AnimeLookup({}, {})
+            return AnimeLookup({})
         return lookup
 
     def _load(self) -> AnimeLookup | None:
@@ -227,10 +210,13 @@ class AnimeLists:
                 }
             )
         except SafeHTTPError as exc:
-            if exc.status_code == 304 and have:
+            if exc.status_code != 304 or not have:
+                return self._failed(exc.status_words, now)
+            try:
                 self._write_state({**state, "checked_at": now})
-                return True
-            return self._failed(exc.status_words, now)
+            except OSError as error:
+                return self._failed(type(error).__name__, now)
+            return True
         except (SSRFRefused, requests.RequestException, ValueError, OSError) as exc:
             return self._failed(type(exc).__name__, now)
         return True

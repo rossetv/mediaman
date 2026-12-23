@@ -108,6 +108,7 @@ function page(api, { ai = false, yes = true, tvs = '', changed = '', tiles = '',
   doc.dispatchEvent = (e) => { told.push(e.type); };
   const ctx = vm.createContext({ document: doc, MM, UIFeedback, setTimeout, clearTimeout() {}, TextEncoder, window: page.window = { MM, performance, innerWidth: 390, resized: [], scrolled: [], scrollTo() { this.scrolled.push('scrollTo'); }, scrollBy() { this.scrolled.push('scrollBy'); }, scroll() { this.scrolled.push('scroll'); }, get scrollY() { this.scrolled.push('scrollY'); return 0; }, addEventListener(type, fn) { if (type === 'resize') this.resized.push(fn); }, matchMedia: () => ({ matches: true }), sessionStorage: { removeItem: (k) => { delete session[k]; } } }, Date: FixedDate, Event, getComputedStyle });
   const run = (f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx);
+  page.ctx = ctx;
   ['core/dom.js', 'settings/rows.js', ...scripts, 'account.js'].forEach(run);
   return {
     $, dropped, you, root, doc, run,
@@ -1092,6 +1093,39 @@ const scenarios = {
     p.press('account-email-cancel');
     await settle();
     return { asked, resent, cancelled: { row: row(), focused: p.focused(), toast: p.toasts.slice(-1)[0] }, sent };
+  },
+  // the pane was made with no web address; one is saved in Settings, and the pane is shown again
+  async webAddressSaved() {
+    const p = page({ get: () => Promise.resolve({ sessions: [] }) }, { email: '' });
+    const sub = p.$('account-email-sub');
+    sub.textContent = 'No email can be saved until mediaman has a web address.';
+    sub.removeAttribute('data-live');
+    p.$('account-notify-why').setAttribute('data-no-address', '');
+    let saved = false;
+    let reads = 0;
+    page.window.fetch = () => { reads += 1; return Promise.resolve({ ok: true, redirected: false, text: () => Promise.resolve('') }); };
+    page.ctx.DOMParser = class {
+      parseFromString() {
+        const doc = makeDocument();
+        doc.body.append(
+          build(doc, ['div', { id: 'account-email-sub', ...(saved ? { 'data-live': '' } : {}) }, saved ? 'Add the address you want these sent to.' : 'Still none.']),
+          build(doc, ['p', { id: 'account-notify-why', ...(saved ? {} : { 'data-no-address': '' }) }]));
+        return doc;
+      }
+    };
+    const look = () => [sub.textContent, p.$('account-notify-why').textContent, p.$('account-row-email').textContent, reads];
+    await settle();
+    p.shown('profile/notifications');
+    p.shown('profile/notifications');
+    await settle();
+    const before = look();
+    saved = true;
+    p.shown('profile/notifications');
+    await settle();
+    const after = look();
+    p.shown('profile');
+    await settle();
+    return { before, after, reads };
   },
   // changing an address keeps the switches as they were
   async notifyChangedEmail() {

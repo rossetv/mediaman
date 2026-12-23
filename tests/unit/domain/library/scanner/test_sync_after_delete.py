@@ -9,6 +9,9 @@ from datetime import timedelta
 import pytest
 import requests
 
+from mediaman.domain.engine import current
+from mediaman.domain.engine.fake import FakeEngine
+from mediaman.domain.media_actions.deletion import DeletePlan, delete_confirm
 from mediaman.platform.db import init_db
 from mediaman.shared.audit import log_audit
 from tests.helpers.factories import insert_settings
@@ -33,10 +36,14 @@ def home(tmp_path, freezer):
         conn, disk_thresholds=json.dumps({k: {"path": str(v)} for k, v in folders.items()})
     )
     films = [_movie(key) for key in ("m1", *(f"f{n}" for n in range(6)))]
-    seasons = [_season(show, 1, 2) for show in "ABCDEFG"]
+    seasons = [_season(show, 1, 2) for show in "ABCDEFG"] + [_season("G", 2, 2)]
     for item in (*films, *seasons):
         show = item.get("show_rating_key")
-        folder = folders["2"] / show / "Season 1" if show else folders["1"] / item["title"]
+        folder = (
+            folders["2"] / show / f"Season {item['season_number']}"
+            if show
+            else folders["1"] / item["title"]
+        )
         folder.mkdir(parents=True)
         item["file_path"] = str(folder)
         item["tracked_files"] = [
@@ -58,7 +65,8 @@ class _Home:
     def put(self, *items):
         for item in items:
             for entry in item["tracked_files"]:
-                open(entry["path"], "w").close()
+                with open(entry["path"], "wb") as file:
+                    file.write(b"x" * entry["size"])
 
     def delete(self, *, stored=False):
         """Delete the film m1 and season A1, whose folders stay, empty; *stored*: a sync that ran
@@ -127,6 +135,52 @@ def test_a_title_fetched_again_under_its_key_stays_while_its_file_is_replaced(ho
         shutil.rmtree(item["file_path"])
 
     assert home.sync() == {"m1", "A1"}
+
+
+@pytest.mark.parametrize("before", ["Plex gives it", "mediaman stores it"])
+@pytest.mark.parametrize("ids", [("m1",), ("A1",), ("G1", "G2")], ids=["film", "season", "show"])
+def test_a_title_deleted_while_a_sync_runs_is_in_no_library_after_it(
+    home, monkeypatch, ids, before
+):
+    """The person's own delete, in the middle of a sync that has the title from Plex."""
+    home.sync()
+    monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", ":".join(map(str, home.folders.values())))
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    engine = FakeEngine(now=T0, roots={k: str(home.folders["1"]) for k in ("movie", "tv", "anime")})
+    monkeypatch.setattr(current, "_published", [engine])
+    reads = "read_movies" if ids == ("m1",) else "read_shows"
+    real, pressed = getattr(home.plex, reads), []
+
+    def press():
+        delete_confirm(
+            home.conn, DeletePlan(ids, None, whole_show=len(ids) > 1), user="ann", role="admin",
+            via="web", reauthed=True, even_if_playing=False, secret_key="k",
+        )  # fmt: skip
+        pressed.append(ids)
+
+    def read(library_id, keys):
+        if before == "Plex gives it" and not pressed:
+            press()
+        items = list(real(library_id, keys))
+        if not pressed:
+            press()
+        return items
+
+    monkeypatch.setattr(home.plex, reads, read)
+    home.freezer.tick(timedelta(minutes=1))
+    _sync(home.conn, home.plex, full=True)
+
+    assert pressed == [ids]
+    gone = set(ids)
+    assert not _ids(home.conn) & gone
+    for minutes in (0, 1, 10):
+        home.sync(minutes=minutes)
+        assert not _ids(home.conn) & gone
+    assert (
+        _ids(home.conn)
+        == {"m1", "A1", "G1", "G2", *(f"f{n}" for n in range(6)), *(f"{s}1" for s in "BCDEF")}
+        - gone
+    )
 
 
 @pytest.mark.parametrize("stored", [False, True], ids=["not stored", "stored by a sync meanwhile"])

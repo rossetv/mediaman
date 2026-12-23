@@ -424,3 +424,90 @@ def test_an_unfinished_eviction_holds_back_asking_again_on_its_own_disk_alone(
         "SELECT media_item_id FROM audit_log WHERE action = 'evicted' AND media_item_id = 'older'"
     )
     assert [r[0] for r in rows] == evicted
+
+
+# --- Which title of the engine's a library item is -------------------------------------------
+
+
+def _show_season(conn, number, paths, folder, *, tmdb_id, tvdb_id=9701):
+    key = f"s{number}"
+    insert_media_item(
+        conn,
+        id=key,
+        plex_rating_key=key,
+        title=f"Season {number}",
+        media_type="tv_season",
+        show_title="Salt Road",
+        show_rating_key="show",
+        season_number=number,
+        added_at=(NOW - timedelta(days=100)).isoformat(),
+        file_path=f"{folder}/Season {number}",
+        file_size_bytes=10 * GB,
+    )
+    conn.execute(
+        "UPDATE media_items SET tmdb_id = ?, tvdb_id = ?, tracked_files = ? WHERE id = ?",
+        (tmdb_id, tvdb_id, json.dumps([{"path": p, "size": 10 * GB} for p in paths]), key),
+    )
+    conn.commit()
+
+
+def test_a_show_plex_gives_another_tmdb_id_is_the_engines_by_its_tvdb_id(conn, root, fake):
+    fake.add_title(SHOW)
+    folder = fake.title_for("tv", tmdb_id=SHOW.tmdb_id).folder
+    _show_season(conn, 1, [f"{folder}/Season 1/e1.mkv"], folder, tmdb_id=999)
+
+    assert _status(conn, root)["s1"] == ("unchecked", None)
+
+
+@pytest.mark.parametrize("cfg", [CHECKED, EvictionConfig("on", 20, 250, True, False)])
+def test_a_show_plex_gives_another_tmdb_id_is_held_while_it_downloads(conn, root, fake, cfg):
+    _fetch(fake, _release(SHOW, episodes=(EpisodeRef(1, 1),)), finish=False)
+    folder = fake.title_for("tv", tmdb_id=SHOW.tmdb_id).folder
+    _show_season(conn, 1, [f"{folder}/Season 1/e1.mkv"], folder, tmdb_id=999)
+
+    status = _status(conn, root, queue=fake.queue(), cfg=cfg)
+
+    assert status["s1"] == ("downloading", None)
+
+
+@pytest.mark.parametrize("tmdb_id", [None, OTHER.tmdb_id], ids=["no id", "an id it lacks"])
+def test_a_film_that_only_lies_in_another_films_folder_is_not_that_film(conn, fake, root, tmdb_id):
+    insert_settings(conn, evict_only_recoverable="true")
+    _fetch(fake, _release(FILM))
+    fake.offer(_release(FILM, "g2"))
+    folder = fake.title_for("movie", tmdb_id=FILM.tmdb_id).folder
+    _movie(conn, "stranger", f"{folder}/Stranger.mkv", tmdb_id=tmdb_id)
+
+    assert _status(conn, root)["stranger"] == ("not_reclaimable", "not_tracked")
+    assert check_now(conn, "stranger", now=NOW) == CopyResult(False, "not_tracked")
+
+
+def test_a_film_with_no_id_whose_file_is_on_a_titles_record_is_that_title(conn, fake, root):
+    insert_settings(conn, evict_only_recoverable="true")
+    (path,) = _fetch(fake, _release(FILM))
+    fake.offer(_release(FILM, "g2"))
+    _movie(conn, "film", path, tmdb_id=None)
+
+    assert _status(conn, root)["film"] == ("unchecked", None)
+    assert check_now(conn, "film", now=NOW) == CopyResult(True)
+
+
+def test_a_pass_evicts_the_last_season_of_a_show_plex_gives_another_tmdb_id(
+    conn, root, full_disk, fake
+):
+    conn.execute("UPDATE settings SET value = 'true' WHERE key = 'evict_only_recoverable'")
+    for season in (1, 2):
+        _fetch(fake, _release(SHOW, f"g{season}", episodes=(EpisodeRef(season, 1),)))
+    paths = {s: [f.path for f in fake.files_of(SHOW, s)] for s in (1, 2)}
+    folder = fake.title_for("tv", tmdb_id=SHOW.tmdb_id).folder
+    for season in (1, 2):
+        fake.offer(_release(SHOW, f"again{season}", episodes=(EpisodeRef(season, 1),)))
+        full_disk.update(dict.fromkeys(paths[season], 10 * GB))
+        _show_season(conn, season, paths[season], folder, tmdb_id=999)
+
+    assert _pass(conn)
+
+    assert not any(os.path.exists(p) for p in paths[2])
+    assert all(os.path.exists(p) for p in paths[1])
+    assert fake.files_of(SHOW, 2) == ()
+    assert [f.path for f in fake.files_of(SHOW, 1)] == paths[1]

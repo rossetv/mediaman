@@ -24,26 +24,36 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import Engine, EngineUnavailable, QueueItem, QueueStatus, TitleKey
 from mediaman.domain.engine.gate import engine_mode
+from mediaman.domain.eviction import aside
 from mediaman.domain.eviction.config import EvictionConfig, read_eviction_config
-from mediaman.domain.eviction.copies import hand_picked_ids, is_fresh
+from mediaman.domain.eviction.copies import (
+    as_title,
+    engine_ask,
+    hand_picked_ids,
+    is_fresh,
+    match_found,
+)
 from mediaman.domain.eviction.disks import (
     LibraryDisk,
     answering_roots,
+    disk_of_path,
     library_disks,
     linked_titles,
 )
+from mediaman.domain.eviction.kept import a_keep_could_reach, kept_under_another_key
 from mediaman.domain.eviction.playing import PlayingNow
+from mediaman.domain.eviction.removed import removals
 from mediaman.domain.library.scanner.repository._protection import (
     fetch_kept_show_keys,
     fetch_protected_media_ids,
 )
 from mediaman.domain.library.scanner.repository.media_items import read_history_unread
-from mediaman.domain.library.scanner.repository.rekeyed import is_kept_under_another_key
 from mediaman.domain.library.scanner.repository.scheduled_actions import (
     fetch_ids_without_own_files,
 )
+from mediaman.domain.library.scanner.repository.settings import read_delete_allowed_roots_setting
 from mediaman.domain.media_actions.swap import UNDER_WAY
-from mediaman.platform.storage.deletion import paths_deletable
+from mediaman.platform.storage.deletion import ASIDE, paths_deletable
 from mediaman.shared.arr_move import library_still_in_arr
 from mediaman.shared.evicted import not_evicted
 from mediaman.shared.format import normalise_media_type
@@ -64,12 +74,15 @@ class Candidate:
 
     ``status`` is reclaimable, unchecked (no copy check younger than a week while only
     titles that can come back are evicted), kept, playing, downloading, arrived_today,
-    unreadable, outside_folders or not_reclaimable. ``reason`` is the copy check's reason
+    unreadable, outside_folders (a path lies under none of the delete folders) or
+    not_reclaimable. ``reason`` is the copy check's reason
     (none_found, hand_picked, not_tracked, error) for not_reclaimable, hardlinked
     for a title whose files have other links (removing it frees no space), shared_file for one whose
     every file another item tracks (none would be removed), or later_season_stays for a
     season whose show has a later season that cannot go; queue_unreadable when what
-    downloads could not be read; else None.
+    downloads could not be read; cannot_delete for a title unreadable because a file in the delete
+    folders by name is still refused; dates_unread for a title unreadable only in its watch history
+    or added date; else None.
     ``untouched_at`` is the title's own last touch, None when its dates cannot be read.
     """
 
@@ -217,28 +230,22 @@ def _engine_downloads(
     return whole, seasons
 
 
-def _engine_keys(engine: Engine, rows: Sequence[sqlite3.Row]) -> dict[str, TitleKey | None]:
-    """The engine's key of each of *rows*: from its TMDB id, else the title the engine finds
-    by its other id or its folder; None when the engine holds no title for it."""
-    keys = {r["id"]: _key(r) for r in rows}
-    for r in rows:
-        if keys[r["id"]] is None:
-            found = engine.title_for(_kind(r), tvdb_id=_int(r["tvdb_id"]), path=r["file_path"])
-            keys[r["id"]] = None if found is None else found.key
-    return keys
-
-
-def _engine_tracked(
-    engine: Engine, rows: Sequence[sqlite3.Row], keys: Mapping[str, TitleKey | None]
-) -> set[str]:
-    """The ids of *rows* whose title the engine tracks."""
-    with_tmdb = {r["id"] for r in rows if _key(r) is not None}
-    states = engine.states({key for i in with_tmdb if (key := keys[i]) is not None})
-    return {
-        r["id"]
-        for r in rows
-        if (key := keys[r["id"]]) is not None and (r["id"] not in with_tmdb or key in states)
-    }
+def _engine_keys(
+    engine: Engine, rows: Sequence[sqlite3.Row]
+) -> tuple[dict[str, set[TitleKey]], set[str]]:
+    """Per row, every key a download of it may run under, and the ids of those the engine
+    tracks. A download holds more widely than a title is tracked: in doubt the files stay."""
+    keys: dict[str, set[TitleKey]] = {}
+    tracked: set[str] = set()
+    titles = [as_title(r) for r in rows]
+    found = engine.titles_for([engine_ask(t) for t in titles])
+    for r, title, named in zip(rows, titles, found, strict=True):
+        key, is_it = match_found(engine, title, named)
+        keys[r["id"]] = {k for k in (_key(r), key) if k is not None}
+        # A season with no number is no season the engine can be asked for.
+        if is_it and (r["media_type"] == "movie" or r["season_number"] is not None):
+            tracked.add(r["id"])
+    return keys, tracked
 
 
 def _replacing(conn: sqlite3.Connection) -> set[str]:
@@ -299,6 +306,12 @@ def _within_roots(rows: Sequence[sqlite3.Row], may: Mapping[str, bool]) -> set[s
     }
 
 
+def _under(path: str, folders: Sequence[str]) -> bool:
+    """Whether *path*, as spelt, lies in one of *folders*; no disk is asked."""
+    path = os.path.normpath(path)
+    return any(path.startswith(os.path.join(os.path.normpath(f), "")) for f in folders if f)
+
+
 def _lost(conn: sqlite3.Connection, rows: Sequence[sqlite3.Row]) -> set[str]:
     """The ids of *rows* whose files are not at the paths Plex gives, nor found anywhere else."""
     # Imported where used: an app that starts with downloads off loads no engine code.
@@ -343,11 +356,8 @@ def _on_disk(row: sqlite3.Row, folders: Sequence[str]) -> bool:
     path = row["file_path"]
     if not isinstance(path, str) or not path:
         return False
-    path = os.path.normpath(path)
-    return any(
-        path == os.path.normpath(f) or path.startswith(os.path.join(os.path.normpath(f), ""))
-        for f in folders
-        if f
+    return os.path.normpath(path) in map(os.path.normpath, filter(None, folders)) or _under(
+        path, folders
     )
 
 
@@ -412,6 +422,7 @@ def line_for(
     cfg: EvictionConfig | None = None,
     now: datetime | None = None,
     may: Mapping[str, bool] | None = None,
+    could_reach: set[str] | None = None,
 ) -> list[Candidate]:
     """Every tracked title on *disk*, in the order they would be evicted, each with its status.
 
@@ -420,7 +431,7 @@ def line_for(
     come back are evicted. Titles known to play are held as playing; when Plex
     could not be read none more are, since the figures only estimate and the evictor itself
     stops when sessions cannot be read. *may* is whether mediaman may delete each of ``paths_on``,
-    read now unless given.
+    read now unless given, as is *could_reach*, ``a_keep_could_reach``.
     """
     cfg = cfg or read_eviction_config(conn)
     now = now or now_utc()
@@ -438,20 +449,22 @@ def line_for(
     whole, parts = _engine_downloads(queue or ())
     on = engine_mode() == "on"
     tracked: set[str] | None = None
-    keys: Mapping[str, TitleKey | None] = {r["id"]: _key(r) for r in rows}
+    keys: Mapping[str, set[TitleKey]] = {r["id"]: {k} for r in rows if (k := _key(r))}
     if on and (cfg.evict_only_recoverable or whole or parts):
         try:
             engine = current.engine()
-            keys = _engine_keys(engine, rows)
+            keys, found = _engine_keys(engine, rows)
             if cfg.evict_only_recoverable:
-                tracked = _engine_tracked(engine, rows, keys)
+                tracked = found
         except EngineUnavailable:
             if cfg.evict_only_recoverable:
                 queue = None
     replacing = _replacing(conn)
     if may is None:
         may = paths_deletable((p for r in rows for p in _files(r)), answering_roots(conn))
-    within = _within_roots(rows, may) - _lost(conn, rows)
+    within = _within_roots(rows, may)
+    lost = _lost(conn, rows)
+    roots = read_delete_allowed_roots_setting(conn, quiet=True)
     # An untrusted disk's files are not read: its titles can go nowhere.
     linked = (
         linked_titles(
@@ -464,29 +477,45 @@ def line_for(
     shared = fetch_ids_without_own_files(conn)
     checks = _copy_checks(conn, now)
     hand_picked = hand_picked_ids(conn) if cfg.evict_only_recoverable else set()
+    # One its own keep or its show's holds is not asked about.
+    kept_elsewhere = kept_under_another_key(
+        conn,
+        [r["id"] for r in rows if r["id"] not in kept and r["show_rating_key"] not in kept_shows],
+        could_reach,
+    )
 
     def status(t: _Title, place_readable: bool) -> tuple[str, str | None]:
         r = t.row
         show = r["show_rating_key"]
-        if r["id"] in kept or show in kept_shows or is_kept_under_another_key(conn, r["id"]):
+        if r["id"] in kept or show in kept_shows or r["id"] in kept_elsewhere:
             return "kept", None
         if r["id"] in playing.media_ids or (show and show in playing.show_keys):
             return "playing", None
         if queue is None:
             return "downloading", "queue_unreadable"
-        key = keys.get(r["id"])
-        if r["id"] in replacing or (
-            key is not None and (key in whole or (key, r["season_number"]) in parts)
+        if r["id"] in replacing or any(
+            key in whole or (key, r["season_number"]) in parts for key in keys.get(r["id"], ())
         ):
             return "downloading", None
         if t.added is not None and now - t.added < ARRIVED_TODAY_FOR:
             return "arrived_today", None
-        if not place_readable:
+        if r["id"] in lost:
             return "unreadable", None
         if r["id"] not in within:
-            return "outside_folders", None
+            of_title = _paths(r)
+            if of_title is None or not all(isinstance(p, str) for p in of_title):
+                return "unreadable", None
+            if not all(_under(p, roots) for p in _files(r)):
+                return "outside_folders", None
+            # Inside by name: behind a link, on another disk or in a folder that cannot be used.
+            return "unreadable", "cannot_delete"
         if disk.trusted and linked[r["id"]] is None:
             return "unreadable", None
+        if not place_readable:
+            # What else holds it says more than its dates.
+            if linked.get(r["id"]):
+                return "unreadable", "hardlinked"
+            return "unreadable", "shared_file" if r["id"] in shared else "dates_unread"
         if linked.get(r["id"]):
             return "not_reclaimable", "hardlinked"
         if r["id"] in shared:
@@ -538,6 +567,7 @@ def _figures(
     line: list[Candidate],
     cfg: EvictionConfig,
     now: datetime,
+    leaving: int = 0,
 ) -> DiskFigures:
     if not disk.trusted:
         held_by: str | None = "untrusted"
@@ -560,7 +590,8 @@ def _figures(
         freed = 0 if held_by else sum(c.size_bytes for c in titles if c.evictable)
         by_kind[kind] = KindFigures(size, freed)
     reclaimable = sum(k.reclaimable_bytes for k in by_kind.values())
-    used = max(disk.total_bytes - disk.free_bytes, 0)
+    # Deleted already, so neither some title's nor to stay.
+    used = max(disk.total_bytes - disk.free_bytes - leaving, 0)
     other = max(used - sum(k.size_bytes for k in by_kind.values()), 0)
     by_kind["other"] = KindFigures(other, 0)
     keep_free = cfg.keep_free_gb * GB
@@ -582,6 +613,20 @@ def _figures(
     )
 
 
+def _leaving(
+    conn: sqlite3.Connection, disks: Sequence[LibraryDisk], now: datetime
+) -> dict[str, int]:
+    """By disk, the bytes of the deleted files a slow disk has yet to give back."""
+    # No folder is looked in unless a removal from one was noted lately, as each is before it goes.
+    if not any(f"/{ASIDE}/" in one.path and one.is_recent(now) for one in removals(conn)):
+        return {}
+    files: dict[str, dict[str, int]] = {}
+    for folder in aside.folders(conn):
+        if on := disk_of_path(folder, list(disks)):
+            files.setdefault(on.disk_key, {}).update(aside.waiting(folder) or {})
+    return {key: sum(sizes.values()) for key, sizes in files.items()}
+
+
 def reclaimable_by_disk(
     conn: sqlite3.Connection,
     disks: Sequence[LibraryDisk],
@@ -594,13 +639,24 @@ def reclaimable_by_disk(
     """Each disk's figures and line, as line_for orders it."""
     cfg = cfg or read_eviction_config(conn)
     now = now or now_utc()
+    could_reach = a_keep_could_reach(conn)
+    leaving = _leaving(conn, disks, now)
     return [
         _figures(
             conn,
             disk,
-            line_for(conn, disk, playing=playing, queue=queue, cfg=cfg, now=now),
+            line_for(
+                conn,
+                disk,
+                playing=playing,
+                queue=queue,
+                cfg=cfg,
+                now=now,
+                could_reach=could_reach,
+            ),
             cfg,
             now,
+            leaving.get(disk.disk_key, 0),
         )
         for disk in disks
     ]

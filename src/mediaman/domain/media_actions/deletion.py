@@ -21,6 +21,10 @@ Each item goes through the same two-phase, three-transaction layout, deliberatel
 3. Cleanup transaction: audit row and deleted-media identity, prune scheduled_actions, drop
    the media_items row, mark the intent complete.
 
+A slow disk takes seconds to give back a large file, and nobody waits for that: the files are
+only put aside on their disk, which takes them out of the library at once, and
+``eviction.aside`` removes them behind the answer.
+
 Items are deleted in turn; a failure stops the rest and names the ids already deleted. What
 went of an item that failed half way is taken off its row and off the engine's record.
 """
@@ -53,11 +57,12 @@ from mediaman.domain.engine.api import (
     SeasonState,
     TitleKey,
 )
-from mediaman.domain.eviction import removing
+from mediaman.domain.eviction import aside, removing
 from mediaman.domain.eviction.disks import disk_of_path, library_disks
 from mediaman.domain.eviction.playing import playing_now, plex_sessions
 from mediaman.domain.eviction.removed import note_removal
 from mediaman.domain.eviction.removing import entered, hanging_folders
+from mediaman.domain.library.scanner.deletions import folder_limit
 from mediaman.domain.library.scanner.removal import (
     RemovalItem,
     RemovalPlan,
@@ -315,6 +320,13 @@ def _begin(
         return _record_delete_intent(conn, media_id, "engine", target, files), files
 
 
+def _has_other_links(path: str) -> bool:
+    try:
+        return os.lstat(path).st_nlink > 1
+    except OSError:
+        return False
+
+
 def _run_delete(
     conn: sqlite3.Connection,
     engine: Engine,
@@ -346,8 +358,11 @@ def _run_delete(
     broke: Exception | None = None
     folders, began = _disk_folders(conn, files), time.monotonic()
     noted: dict[str, int] = {}
+    linked: set[str] = set()
     try:
         with entered(folders) as got_on:
+            # Read while the files are there: removing one with other links frees nothing.
+            linked = {path for path in files if _has_other_links(path)}
 
             def note(path: str, size: int) -> None:
                 got_on()
@@ -361,11 +376,12 @@ def _run_delete(
                 sweep_sidecars_of=before,
                 note=note,
                 stamps={path: file.stamp for path, file in files.items()},
+                aside=[*folders, *roots],
             )
             removed, failed = result.removed, dict(result.failed)
             if time.monotonic() - began >= removing.ANSWERS_WITHIN:
                 # Noted before the disk hung, but gone only now, and its space may still be late.
-                for path in result.removed:
+                for path in noted.keys() & set(result.removed):
                     note_removal(conn, path, noted[path])
     # rationale: whatever stopped it, what went must be told and recorded.
     except Exception as exc:
@@ -384,12 +400,12 @@ def _run_delete(
         )
     )
     left = files.keys() - gone
-    freed = sum(files[path].size_bytes for path in gone)
+    freed = sum(files[path].size_bytes for path in gone - linked)
     done = not left and not plan.missing[media_id]
     if done:
         _confirm_delete_intent(conn, intent_id)
         # Only once it is noted: with its folder gone too, nothing tells a file was removed.
-        _remove_bare_folders(sorted(gone), roots, folders)
+        _remove_bare_folders(sorted(gone), snapshot, roots, folders)
     # The engine writes on this thread's connection, so nothing may be left open here.
     conn.commit()
     came: list[str] = []
@@ -433,7 +449,7 @@ def _run_delete(
             actor=username,
             space_bytes=freed or None,
         )
-        _remove_bare_folders(removed, roots, folders)
+        _remove_bare_folders(removed, snapshot, roots, folders)
         if broke is not None and not isinstance(broke, (DeletionRefused, OSError)):
             raise broke
         raise _unconfirmed(f"{said}. Press Delete again.")
@@ -680,15 +696,30 @@ def _drop_unbegun(
         )
 
 
-def _remove_bare_folders(removed: list[str], roots: list[str], folders: Collection[str]) -> None:
-    """Remove the folders *removed* left bare, no higher than each file's own folder; *folders*
-    are the library's on their disk."""
+def _remove_bare_folders(
+    removed: list[str],
+    snapshot: MediaDeleteSnapshot,
+    roots: list[str],
+    folders: Collection[str],
+) -> None:
+    """Remove the folders *removed* left bare, and the show's own once nothing at all is in it but
+    those; never one of *folders*, the library's on their disk."""
+    season = None if snapshot.media_type == "movie" else snapshot.season_number
+    libraries = {os.path.realpath(folder) for folder in folders}
+    removed = [p for p in removed if os.path.realpath(os.path.dirname(p)) not in libraries]
+    own = {os.path.dirname(path) for path in removed}
+
+    def limit(path: str) -> str:
+        folder, highest = os.path.dirname(path), folder_limit(path, season)
+        if highest == folder or os.path.realpath(highest) in libraries:
+            return folder
+        inside = {os.path.join(highest, name) for name in os.listdir(highest)}
+        return highest if inside <= own else folder
+
     try:
         with entered(folders):
             remove_empty_folders(
-                removed,
-                allowed_roots=roots,
-                boundaries={path: os.path.dirname(path) for path in removed},
+                removed, allowed_roots=roots, boundaries={path: limit(path) for path in removed}
             )
     # rationale: the files are gone; a folder left behind must not undo the delete.
     except Exception:
@@ -1126,6 +1157,7 @@ def delete_confirm(
         # The list of downloads is told of what went at once, not at its next build.
         if sent:
             forget_built()
+            aside.free(conn)
         # Titles the delete never reached give their slot back; one that was sent keeps it.
         untouched = sum(1 for group in groups if not any(each in sent for each in group))
         for at in reserved[len(reserved) - untouched :]:

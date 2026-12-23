@@ -10,6 +10,7 @@ import subprocess
 import sys
 import threading
 import time
+import tracemalloc
 from array import array
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -190,6 +191,32 @@ def test_output_that_does_not_match_the_input_raises(tmp_path, served):
         leveller.level(SOURCE)
 
 
+def test_ffmpegs_output_is_held_once(tmp_path):
+    padding = (b"\x47\x1f\xff\x10" + bytes(184)) * 40_000
+    big = SOURCE + padding
+    leveller, _ = _fake(tmp_path)
+
+    tracemalloc.start()
+    try:
+        out = leveller.level(big)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert out.data == big
+    assert peak < len(big) * 1.6
+
+
+def test_the_input_frames_are_heard_before_the_wait_for_a_turn(busy, monkeypatch):
+    monkeypatch.setattr(plex_level, "TURN_WAIT_SECONDS", 0.01)
+    leveller, _, _, _ = busy
+    heard = []
+
+    leveller.level(SOURCE, heard=heard.append)
+
+    assert heard == [tuple(SOURCE_FRAMES)]
+
+
 def _alive(pid: int) -> bool:
     try:
         os.kill(pid, 0)
@@ -284,6 +311,7 @@ def test_a_segment_whose_turn_does_not_come_in_time_is_given_back_as_it_is(busy,
     out = leveller.level(SOURCE)
 
     assert (out.data, out.tail) == (SOURCE, tuple(SOURCE_FRAMES))
+    assert out.waited_out
     assert len(_calls(log)) == 2
 
 

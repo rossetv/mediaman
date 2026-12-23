@@ -74,9 +74,9 @@
       }
       return String(value || '').trim();
     }
-    // The provider's own settings first: the Base URL alone sends nothing.
+    // The provider's own settings first: the Web address alone sends nothing.
     if (!MM.settings.integrations.mailFields(kept).every(kept)) return { to: '#intg-email', say: 'Set up email' };
-    return kept('base_url') ? null : { to: '#setg-general', say: 'Add a Base URL' };
+    return kept('base_url') ? null : { to: '#setg-general', say: 'Add a Web address' };
   }
 
   function paintSchedule() {

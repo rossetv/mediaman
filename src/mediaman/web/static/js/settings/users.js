@@ -619,7 +619,7 @@
         holdFocus(btn);
         window.UIFeedback.confirm({
           title: 'Delete ' + user.username + '?',
-          body: 'Irreversible. All active sessions for this user will be terminated.',
+          body: 'This can’t be undone. They will be signed out everywhere.',
           confirmLabel: 'Delete user',
           confirmVariant: 'danger',
         }).then(function (ok) {

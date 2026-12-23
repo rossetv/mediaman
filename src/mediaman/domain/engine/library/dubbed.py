@@ -71,7 +71,7 @@ def _dubbed(conn: sqlite3.Connection, series_id: int, rows: list[sqlite3.Row]) -
         if row["release_title"]
         and wanted.is_foreign(json.loads(row["languages"]), own)
         # By the very name as well: what another program stored may be only its guess.
-        and wanted.is_foreign(parse_release(row["release_title"], "tv").languages, own)
+        and _says_foreign(wanted, row["release_title"], own)
     }
     show = namesakes.load_show(conn, series_id) if found else None
     if show is None:
@@ -86,6 +86,12 @@ def _dubbed(conn: sqlite3.Connection, series_id: int, rows: list[sqlite3.Row]) -
         places.setdefault(file_id, []).append((season, number))
     # The word may be of the episode's title.
     return {file_id for file_id, at in places.items() if not show.names_a_language(at)}
+
+
+def _says_foreign(wanted: QualityProfile, name: str, own: str | None) -> bool:
+    """A bare "Dubbed" is too little to give up a file for."""
+    parsed = parse_release(name, "tv")
+    return not parsed.bare_dub and wanted.is_foreign(parsed.languages, own)
 
 
 def _wanted(conn: sqlite3.Connection, series_id: int) -> QualityProfile | None:

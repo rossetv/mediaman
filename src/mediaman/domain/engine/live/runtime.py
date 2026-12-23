@@ -397,7 +397,10 @@ class Runtime:
             ticker.queue_due(self._connect(), self._clock())
 
         def lift() -> None:
-            failures.lift_refusals(self._connect(), self._clock().isoformat())
+            conn, now = self._connect(), self._clock().isoformat()
+            failures.recount_give_ups(conn, now)
+            namesakes.replace_wrong(conn, now)
+            failures.lift_refusals(conn, now)
 
         def room() -> None:
             wishes.search_again(self._connect(), self._clock(), runner.take_chosen)

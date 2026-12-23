@@ -7,8 +7,11 @@ stored, and a refusal says in plain words what is in the way.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
+import stat
+from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import requests as _requests
@@ -106,8 +109,8 @@ def add_root(body: _RootNew, admin: str = Depends(get_current_admin)) -> JSONRes
         return respond_err("invalid_root", message=str(exc))
     from mediaman.web.routes import setup_import
 
-    setup_import.mark_roots(conn)  # an empty folder waits for a person's yes
     root = next(r for r in store.list_root_folders(conn) if r["id"] == root_id)
+    setup_import.mark_roots(conn, [root["path"]])
     return respond_ok({"root": _root_out(root)}, status=201)
 
 
@@ -253,17 +256,49 @@ def add_mapping(
     if any(ord(c) < 32 for c in body.remote_prefix + body.local_prefix):
         return respond_err("invalid_mapping", message="A path cannot hold control characters.")
     from mediaman.domain.engine import quality_files
+    from mediaman.domain.engine.importing.cleanup import INCOMING
+    from mediaman.domain.engine.library import presence
 
+    missing: list[Path] = []
     here = quality_files.is_folder(conn, body.local_prefix)
+    note = None
+    if here is False:
+        # NZBGet's category folder is not there before the first download, so make it.
+        typed = Path(body.local_prefix)
+        above = next((p for p in typed.parents if quality_files.is_folder(conn, str(p))), None)
+        parts = typed.parts
+        if above and ".." not in parts and INCOMING in parts[: len(above.parts) + 1]:
+            media = Path(*parts[: parts.index(INCOMING)])
+            missing = [p for p in (typed, *typed.parents) if p.is_relative_to(above)][-2::-1]
+            # A file or a dangling link in the way is not a folder to be made, nothing is made
+            # through a link out of the media folder, nor on what a disk that is away left.
+            with contextlib.suppress(OSError):
+                here = (
+                    not os.path.lexists(missing[0])
+                    and Path(os.path.realpath(above)).is_relative_to(os.path.realpath(media))
+                    and not presence.is_away(conn, str(media), presence.look(str(media)))
+                )
     if here is None:
         return respond_err("disk_silent", message=quality_files.SILENT_DISK)
     if not here:
         return respond_err("not_a_folder", message="mediaman can’t find that folder.")
+    try:
+        for folder in missing:
+            folder.mkdir(exist_ok=True)
+            parent = folder.parent.stat()
+            with contextlib.suppress(OSError):
+                os.chown(folder, -1, parent.st_gid)
+            # After the group: a change of group drops the setgid bit. NZBGet often runs as
+            # another user, and mediaman keeps its own access.
+            with contextlib.suppress(OSError):
+                folder.chmod(stat.S_IMODE(parent.st_mode) | stat.S_IRWXU)
+    except OSError:
+        note = "mediaman can’t make this folder itself; the first download makes the rest."
     mapping_id = config_store.add_path_mapping(
         conn, body.client_id, body.remote_prefix, body.local_prefix
     )
     mapping = next(m for m in config_store.list_path_mappings(conn) if m["id"] == mapping_id)
-    return respond_ok({"mapping": mapping}, status=201)
+    return respond_ok({"mapping": mapping, **({"note": note} if note else {})}, status=201)
 
 
 @router.delete("/path-mappings/{mapping_id}")

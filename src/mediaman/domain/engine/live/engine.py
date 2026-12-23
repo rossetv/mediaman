@@ -23,9 +23,8 @@ from datetime import UTC, date, datetime
 from functools import partial
 from typing import TYPE_CHECKING
 
-from mediaman.domain.engine import api, config_store, failures, state
+from mediaman.domain.engine import api, config_store, state
 from mediaman.domain.engine.api import (
-    ANOTHERS,
     EVENTS_KEPT,
     NO_ROOM,
     STOPPED,
@@ -243,6 +242,11 @@ class LiveEngine:
         path: str | None = None,
     ) -> api.Title | None:
         return reads.title_for(self._conn(), kind, tmdb_id=tmdb_id, tvdb_id=tvdb_id, path=path)
+
+    def titles_for(
+        self, asks: Sequence[tuple[api.Kind, int | None, int | None, str | None]]
+    ) -> tuple[api.Title | None, ...]:
+        return reads.titles_for(self._conn(), asks)
 
     def episodes(self, key: TitleKey, season: int | None = None) -> tuple[api.EpisodeState, ...]:
         return reads.episodes(self._conn(), key, self._clock(), season)
@@ -837,7 +841,7 @@ class LiveEngine:
         # One looked for with room for it says how that search ended.
         said = _by_slot(conn, (w for w in wishes.said_yes(conn, now) if not w.after))
         records = planner.attempts(conn)
-        wary = failures.seasons_with_wrong_copies(conn)
+        asked_at = planner.asked_times(conn, missing)
         another = _turned_down(conn, [u for u in missing if progresses[u].retrying])
         waiting = asking.titles(conn) if self._parts.mode == "on" else {}
         items = []
@@ -869,8 +873,6 @@ class LiveEngine:
                     last_searched_at=progress.last_searched_at,
                     attention=NO_ROOM
                     if no_space
-                    else ANOTHERS
-                    if (unit.title_id, unit.season) in wary and unit.kind == "tv"
                     else UNNAMED_PACKS
                     if progress.unnamed_packs
                     else "",
@@ -894,6 +896,10 @@ class LiveEngine:
                         gave_up_at=gave_up_at,
                         not_before=parse_iso_utc(record["next_search_at"]) if record else None,
                         out_at=dates.get(unit) if unit.kind == "movie" else None,
+                        unit=unit,
+                        asked_at=asked_at(unit),
+                        unanswered=progress.unanswered,
+                        counted_from=progress.counted_from,
                     ),
                     gave_up=gave_up_at is not None,
                 )

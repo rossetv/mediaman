@@ -122,6 +122,8 @@ class ScanSummary(TypedDict, total=False):
     * ``skipped_reason`` — set alone when the scan did not run at all.
     * ``left_out`` — why each library Plex was not read for was left out, by its id;
       absent from what run_scan_from_db returns.
+    * ``unread`` and ``gone`` — of a sync that left libraries out: the names of those Plex lists,
+      and how many it lists no longer.
     * ``left_out_notes`` — the same as a sentence each, set by run_scan_from_db.
     * ``failed_reason`` — set when the scan read none of its libraries.
 
@@ -135,6 +137,8 @@ class ScanSummary(TypedDict, total=False):
     removed: int
     skipped_reason: str
     left_out: dict[str, str]
+    unread: list[str]
+    gone: int
     left_out_notes: list[str]
     failed_reason: str
 
@@ -509,6 +513,13 @@ def run_library_sync(
                 secret_key=secret_key,
             )
             result = engine.sync_library(full=full)
+            if left := engine.left_out:
+                titles = bundle.lib_titles
+                result = {
+                    **result,
+                    "unread": [titles[i] for i in left if i in titles],
+                    "gone": sum(i not in titles for i in left),
+                }
     finally:
         PASS_LOCK.release()
 

@@ -50,7 +50,8 @@ Object.defineProperty(Node.prototype, 'value', {
   get() { return this.typed === undefined ? this.getAttribute('value') || '' : this.typed; },
   set(v) { this.typed = String(v); },
 });
-Node.prototype.scrollIntoView = function () {};
+const scrolled = []; // the class of each element brought into sight
+Node.prototype.scrollIntoView = function () { scrolled.push(this.getAttribute('class') || this.tagName); };
 
 class APIError extends Error {
   constructor(error, message, status, _issues, data) {
@@ -103,7 +104,7 @@ async function page(view, data, answers, realHome) {
     UIFeedback: {
       toast: (message, how) => {
         const node = doc.createElement('div');
-        toasts.push({ message, node, action: how.action });
+        toasts.push({ message, node, action: how && how.action });
         return node;
       },
       success: (message) => { toasts.push({ message }); },
@@ -156,6 +157,16 @@ async function page(view, data, answers, realHome) {
   return seen;
 }
 
+/* The folder of library 1 as its page has it, its warning at the top; returns what gives the block. */
+function folderView(p) {
+  let block;
+  p.F.register('library', { title: () => '', redraw: (v, why) => block.sync(why), draw: (v) => {
+    block = p.F.folderBlock('1', false);
+    v.body.appendChild(block.el);
+  } });
+  return () => block;
+}
+
 /* ── The scenarios ── */
 
 const scenarios = {
@@ -164,15 +175,174 @@ const scenarios = {
     return { groups: p.text('h3'), nav: p.nav() };
   },
 
-  /* What is said of a library whose empty folder waits for a yes, and in the list of sections. */
-  async emptyFolder() {
-    const root = { id: 4, kind: 'movie', path: '/media/films', exists: true, asks: true, deletable: 'no', free_bytes: null, libraries: ['1'] };
-    const libraries = [{ plex_library_id: '1', kind: 'movie', profile_id: 7, root_folder_id: 4 }, { plex_library_id: '3', kind: 'anime', profile_id: 7, root_folder_id: 5 }];
-    const p = await page('settings/files', { libraries, roots: [root, { ...root, id: 5, kind: 'tv', path: '/media/anime', libraries: ['3'] }] });
-    const out = { row: p.F.libs.trouble('1'), anime: p.F.libs.trouble('3'), nav: p.nav() };
-    p.F.data.roots[0].unmarked = true;
-    out.unmarked = p.F.libs.trouble('1');
+  // The folder note of each library, drawn from a read the server really answered with.
+  async served() {
+    const read = JSON.parse(process.argv[3]);
+    const p = await page('settings/files', {}, { 'GET /api/engine/quality-files': read });
+    return Object.fromEntries(read.libraries.map((l) => [l.plex_library_id,
+      p.F.folderBlock(l.plex_library_id, false).el.querySelector('[data-state]').textContent]));
+  },
+
+  /* What is said of a library whose folder takes no writing, or whose disk is away. */
+  async folderShut() {
+    const root = { id: 4, kind: 'movie', path: '/media/films', exists: true, unmarked: true, deletable: 'no', free_bytes: null, libraries: ['1'] };
+    const p = await page('settings/files', { libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 7, root_folder_id: 4 }], roots: [root] });
+    const out = { shut: p.F.libs.trouble('1'), nav: p.nav() };
+    Object.assign(p.F.data.roots[0], { unmarked: false, away: true });
+    out.away = p.F.libs.trouble('1');
+    p.F.nav();
+    out.awayNav = p.nav();
     return out;
+  },
+
+  // A folder whose disk is away: said, checked again, and chosen again from its note.
+  async folderAway() {
+    let away = true;
+    let answers = 0;
+    const films = () => ({ ok: true, profiles: [], mappings: [], client: null, found: [],
+      libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 7, root_folder_id: 4, monitor_new: 'all' }],
+      roots: [{ id: 4, kind: 'movie', path: '/media/films', exists: true, away, unmarked: false, deletable: 'yes',
+        free_bytes: 9e10, total_bytes: 1e11, libraries: ['1'], titles: 0 }] });
+    const p = await page('settings/files', {}, {
+      'GET /api/engine/quality-files': films,
+      // Refused, then stored with the folder still away, then stored and back.
+      'POST /api/engine/quality-files': () => {
+        answers += 1;
+        if (answers === 1) return new APIError('cannot_use', 'no', 409, null, { message: 'Refused.' });
+        away = answers === 2;
+        return Object.assign(films(), { said: away
+          ? ['The library folder /media/films isn’t connected, so choose it in Settings.'] : ['New titles go there.'] });
+      },
+    });
+    const block = folderView(p);
+    await p.go('settings/files/library-1');
+    const state = () => p.top().querySelector('[data-state]').textContent;
+    const row = () => p.press(p.top().querySelector('.yo-pick-row'));
+    const choose = () => p.press(p.top().querySelector('[data-choose]'));
+    const open = () => p.top().querySelector('.stxf-pick').getAttribute('aria-expanded');
+    const posts = () => p.calls.filter((c) => c[0] === 'POST');
+    const bar = () => p.doc.getElementById('setg-files-bar').classList.contains('on');
+    const said = () => ({ errors: p.errors.splice(0), told: p.toasts.splice(0).map((t) => t.message) });
+    const out = { said: state(), room: p.text('[data-space]')[0] };
+    await p.press(p.top().querySelector('[data-again]'));
+    out.checked = p.errors.splice(0);
+    await p.press(p.top().querySelector('.stxf-pick'));
+    const opened = open();
+    await row();
+    out.ticked = { opened, shut: open(), posts: posts().length, bar: bar() };
+    await choose();
+    out.refused = said();
+    await choose();
+    out.still = Object.assign(said(), { state: state() });
+    // Something else changed and not saved.
+    p.F.library('1').monitor_new = 'future';
+    p.F.changed();
+    await choose();
+    out.sent = posts().pop();
+    out.posts = posts().length;
+    out.back = Object.assign(said(), { state: state() });
+    out.kept = { monitor: p.F.library('1').monitor_new, dirty: p.F.isDirty(), bar: bar() };
+    out.focused = p.doc.activeElement === block().el.querySelector('.stxf-pick');
+    return out;
+  },
+
+  // No folder to name once more: one that is gone, and one picked and not saved.
+  async folderNoChoice() {
+    const root = (id, path, more) => Object.assign({ id, kind: 'movie', path, exists: true, away: true, unmarked: false,
+      deletable: 'yes', free_bytes: 9e10, total_bytes: 1e11, libraries: [], titles: 0 }, more);
+    const p = await page('settings/files', { found: [], libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 7, root_folder_id: 4 }],
+      roots: [root(4, '/media/gone', { exists: false }), root(5, '/media/films')] }, {});
+    folderView(p);
+    await p.go('settings/files/library-1');
+    const seen = () => ({ state: p.top().querySelector('[data-state]').textContent, choose: p.count('[data-choose]') });
+    const gone = seen();
+    await p.press(p.top().querySelectorAll('.yo-pick-row')[1]);
+    return { gone, picked: seen() };
+  },
+
+  // A folder that takes no writing: picked, then tried again with each thing that can be found.
+  async folderUnwritable() {
+    let unmarked = true;
+    let away = false;
+    let tries = 0;
+    let saved = 4;
+    const root = (id, path, more) => Object.assign({ id, kind: 'movie', path, exists: true, away: false, unmarked: false,
+      deletable: 'yes', free_bytes: 9e10, total_bytes: 1e11, libraries: [], titles: 0 }, more);
+    const read = () => ({ ok: true, profiles: [], mappings: [], client: null, found: [],
+      roots: [root(4, '/media/films'), root(5, '/media/shut', { unmarked, away })],
+      libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 7, root_folder_id: saved }] });
+    const refusal = (message) => new APIError('cannot_use', 'no', 409, null, { message });
+    const p = await page('settings/files', {}, {
+      'GET /api/engine/quality-files': read,
+      // Still shut, then gone away, then writable.
+      'POST /api/engine/roots/5/connected': () => {
+        tries += 1;
+        if (tries === 1) return refusal('It can’t be written to.');
+        if (tries === 2) { unmarked = false; away = true; return refusal('It isn’t connected.'); }
+        unmarked = away = false;
+        return { ok: true };
+      },
+    });
+    const view = folderView(p);
+    await p.go('settings/files/library-1');
+    const state = () => p.top().querySelector('[data-state]').textContent;
+    const retry = () => p.press(p.top().querySelector('[data-retry]'));
+    const said = () => ({ errors: p.errors.splice(0), told: p.toasts.splice(0).map((t) => t.message) });
+    scrolled.length = 0;
+    await p.press(p.top().querySelectorAll('.yo-pick-row')[1]);
+    await settle();
+    const about = p.top().querySelector('[data-state]');
+    const box = about.parentNode.childNodes;
+    const out = { asked: state(), inSight: scrolled.splice(0),
+      underTheRow: box.indexOf(about) === box.indexOf(p.top().querySelector('.stxf-pick')) + 1 };
+    saved = 5;
+    await retry();
+    out.still = Object.assign(said(), { state: state() });
+    await retry();
+    out.away = Object.assign(said(), { state: state(), choose: p.count('[data-choose]') });
+    unmarked = true;
+    away = false;
+    await p.F.reload();
+    view().sync();
+    await retry();
+    out.tried = Object.assign(said(), { state: state() });
+    scrolled.length = 0;
+    unmarked = true;
+    p.F.data = Object.assign(read(), { said: [] });
+    view().sync('saved');
+    out.saved = { state: state(), inSight: scrolled.splice(0) };
+    return out;
+  },
+
+  // A saved folder that took no writing when chosen, with files recorded in it: trying again writes
+  // nothing. Choosing it again is refused while it is still shut, and taken once mended.
+  async folderMended() {
+    let unmarked = true;
+    let saves = 0;
+    const read = () => ({ ok: true, profiles: [], mappings: [], client: null, found: [], said: [],
+      libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 7, root_folder_id: 5 }],
+      roots: [{ id: 5, kind: 'movie', path: '/media/shut', exists: true, away: false, unmarked, deletable: 'yes',
+        free_bytes: 9e10, total_bytes: 1e11, libraries: ['1'], titles: 2 }] });
+    const p = await page('settings/files', {}, {
+      'GET /api/engine/quality-files': read,
+      'POST /api/engine/roots/5/connected': () => new APIError('cannot_use', 'no', 409, null, { message: 'It can’t be written to.' }),
+      'POST /api/engine/quality-files': () => {
+        saves += 1;
+        unmarked = saves === 1;
+        return Object.assign(read(), { said: unmarked ? ['It still can’t be written to.'] : [] });
+      },
+    });
+    folderView(p);
+    await p.go('settings/files/library-1');
+    const posts = () => p.calls.filter((c) => c[0] === 'POST');
+    const choose = () => p.press(p.top().querySelector('[data-choose]'));
+    await p.press(p.top().querySelector('[data-retry]'));
+    const out = { tried: { urls: posts().map((c) => c[1]), errors: p.errors.splice(0) } };
+    await choose();
+    out.shut = p.errors.splice(0);
+    await choose();
+    return Object.assign(out, { sent: posts().pop()[2].libraries, told: p.toasts.map((t) => t.message),
+      state: p.top().querySelector('[data-state]').textContent });
   },
 
   /* ── The rules card ── */
@@ -315,6 +485,19 @@ const scenarios = {
     const missing = await add('/downloads/done', '/nowhere');
     const found = await add(' /downloads/done ', '/data/done');
     return { relative, missing, found, sent: p.calls[1][2], left: inputs[1].value };
+  },
+
+  // Added, though the folder could not be made.
+  async pathsNote() {
+    const p = await page('settings/files/paths', { client: { id: 1, name: 'NZBGet' } }, {
+      'POST /api/engine/path-mappings': (body) => ({ ok: true, mapping: Object.assign({ id: 5 }, body), note: 'Not made.' }),
+    });
+    const inputs = p.top().querySelectorAll('input');
+    inputs[0].value = '/downloads/done';
+    inputs[1].value = '/data/done';
+    fire(p.doc, p.top().querySelector('form'), 'submit');
+    await settle();
+    return { told: p.toasts.map((t) => t.message), found: p.F.data.mappings[0].exists };
   },
 
   async pathsNoClient() {

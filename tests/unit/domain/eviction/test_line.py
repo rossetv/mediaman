@@ -6,12 +6,15 @@ import json
 import os
 import time
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from types import SimpleNamespace
 
 import pytest
 
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import QueueItem, QueueStatus, TitleKey
+from mediaman.domain.engine.library import store
+from mediaman.domain.engine.live import reads
 from mediaman.domain.eviction.config import EvictionConfig
 from mediaman.domain.eviction.disks import LibraryDisk
 from mediaman.domain.eviction.line import (
@@ -23,6 +26,7 @@ from mediaman.domain.eviction.line import (
     scan_zone,
 )
 from mediaman.domain.eviction.playing import PlayingNow
+from mediaman.domain.eviction.removed import note_removal
 from mediaman.platform.storage import deletion, mounts
 from tests.helpers.factories import (
     insert_admin_user,
@@ -44,8 +48,11 @@ def _ago(days: float) -> str:
 class _HoldsEveryTitle:
     """A running engine that holds every title and downloads nothing."""
 
-    def title_for(self, kind, **_ids):
-        return SimpleNamespace(key=TitleKey(kind, 999_999))
+    def title_for(self, kind, *, tmdb_id=None, tvdb_id=None, path=None):
+        return SimpleNamespace(key=TitleKey(kind, tmdb_id or 999_999), tvdb_id=tvdb_id)
+
+    def titles_for(self, asks):
+        return tuple(self.title_for(kind, tmdb_id=t, tvdb_id=v) for kind, t, v, _ in asks)
 
     def states(self, keys):
         return dict.fromkeys(keys)
@@ -72,6 +79,13 @@ def _disk(free: int = 100 * GB, total: int = 1000 * GB, trusted: bool = True) ->
     return LibraryDisk("/media", ("1",), (FOLDER,), total, free, trusted)
 
 
+def _give_id(conn, media_id):
+    """Plex's id for the title, each its own: with none, only a file on record makes it
+    the engine's."""
+    conn.execute("UPDATE media_items SET tmdb_id = 1000 + rowid WHERE id = ?", (media_id,))
+    conn.commit()
+
+
 def _movie(conn, root, key, *, added=100, watched=None, size=10 * GB, **extra):
     insert_media_item(
         conn,
@@ -84,6 +98,7 @@ def _movie(conn, root, key, *, added=100, watched=None, size=10 * GB, **extra):
         file_size_bytes=size,
         **extra,
     )
+    _give_id(conn, key)
 
 
 def _season(conn, root, show, number, *, added=100, watched=None, size=10 * GB, **extra):
@@ -103,6 +118,7 @@ def _season(conn, root, show, number, *, added=100, watched=None, size=10 * GB, 
         file_size_bytes=size,
         **extra,
     )
+    _give_id(conn, key)
 
 
 def _line(conn, *, playing=NOBODY, queue=(), cfg=ON):
@@ -256,6 +272,41 @@ def test_a_title_whose_dates_cannot_be_read_holds_its_show(conn, root):
         "show-s2",
     }
     assert line[0].media_item_id == "fine"
+
+
+def test_dates_that_cannot_be_read_are_said_only_where_the_files_say_nothing(
+    conn, root, tmp_path_factory, monkeypatch
+):
+    elsewhere = tmp_path_factory.mktemp("elsewhere")
+    monkeypatch.setitem(globals(), "FOLDER", str(elsewhere.parent))
+    _movie(conn, elsewhere, "outside")
+    _movie(conn, root, "inside")
+    conn.execute("UPDATE media_items SET added_at = 'garbage'")
+
+    assert _status(conn) == {
+        "outside": ("outside_folders", None),
+        "inside": ("unreadable", "dates_unread"),
+    }
+
+
+def test_a_season_held_by_a_link_says_so_though_its_show_has_unread_dates(conn, root, tmp_path):
+    _season(conn, root, "show", 1)
+    _season(conn, root, "show", 2)
+    episode = root / "show" / "e1.mkv"
+    episode.parent.mkdir(exist_ok=True)
+    episode.write_bytes(b"x")
+    os.link(episode, tmp_path / "other-link.mkv")
+    _track(conn, "show-s1", str(episode))
+    conn.execute("UPDATE media_items SET added_at = 'garbage' WHERE id = 'show-s2'")
+
+    assert _status(conn)["show-s1"] == ("unreadable", "hardlinked")
+
+
+def test_a_title_whose_file_list_cannot_be_read_is_unreadable(conn, root):
+    _movie(conn, root, "film")
+    conn.execute("UPDATE media_items SET tracked_files = '{'")
+
+    assert _status(conn) == {"film": ("unreadable", None)}
 
 
 def test_a_title_outside_the_delete_folders_is_held(conn, root, tmp_path_factory, monkeypatch):
@@ -668,7 +719,7 @@ def test_a_title_on_another_disk_than_its_delete_root_is_outside_the_folders(
 
     status = _status(conn)
 
-    assert status["mounted"][0] == "outside_folders"
+    assert status["mounted"] == ("unreadable", "cannot_delete")
     assert status["same-disk"][0] == "reclaimable"
 
 
@@ -679,6 +730,19 @@ def test_a_disk_that_cannot_be_read_has_its_available_worked_from_the_mark_it_re
     figures = _figures(conn, disk, [], ON, NOW)
     assert figures.keep_free_bytes == 20 * GB
     assert figures.available_bytes == figures.free_bytes - figures.keep_free_bytes
+
+
+def test_files_a_slow_disk_has_yet_to_give_back_are_not_other(conn, root):
+    disk = _disk()
+    other = available(conn, disks=[disk], playing=NOBODY, cfg=ON, now=NOW).other_bytes
+    waiting = root / deletion.ASIDE / ("0" * 32)
+    waiting.parent.mkdir()
+    waiting.write_bytes(b"x" * 1000)
+    note_removal(conn, str(waiting), 1000, at=NOW)
+
+    storage = available(conn, disks=[disk], playing=NOBODY, cfg=ON, now=NOW)
+
+    assert storage.other_bytes == other - 1000
 
 
 def _track(conn, media_id, *paths):
@@ -730,8 +794,8 @@ def test_a_title_whose_path_goes_round_in_a_loop_of_links_holds_back_only_itself
 
     assert _status(conn) == {
         "kept": ("kept", None),
-        "other": ("outside_folders", None),
-        "inside": ("outside_folders", None),
+        "other": ("unreadable", "cannot_delete"),
+        "inside": ("unreadable", "cannot_delete"),
         "sound": ("reclaimable", None),
     }
 
@@ -745,3 +809,27 @@ def test_with_downloads_off_no_disk_has_anything_reclaimable(mixed, monkeypatch,
         80 * GB,
         "downloads_off",
     )
+
+
+def test_a_reading_of_many_titles_asks_the_engine_for_them_at_once(conn, root, monkeypatch):
+    stamp = _ago(100)
+    folder = store.add_root_folder(conn, "movie", str(root), stamp)
+    for number in range(350):
+        key = f"film-{number}"
+        _movie(conn, root, key)
+        tmdb_id = conn.execute("SELECT tmdb_id FROM media_items WHERE id = ?", (key,)).fetchone()[0]
+        film = store.add_movie(conn, tmdb_id=tmdb_id, title=key, now=stamp)
+        store.set_title_path(conn, "movie", film, folder, key)
+    engine = SimpleNamespace(
+        title_for=partial(reads.title_for, conn),
+        titles_for=lambda asks: reads.titles_for(conn, asks),
+    )
+    monkeypatch.setattr(current, "_published", [engine])
+    statements: list[str] = []
+    conn.set_trace_callback(statements.append)
+
+    line = _line(conn, cfg=CHECKED)
+    conn.set_trace_callback(None)
+
+    assert [c.status for c in line] == ["unchecked"] * 350
+    assert len(statements) <= 60

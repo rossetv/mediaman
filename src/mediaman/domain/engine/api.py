@@ -31,7 +31,7 @@ Rules every implementation keeps, and every caller may rely on:
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from enum import StrEnum
@@ -288,13 +288,13 @@ class QueueStatus(StrEnum):
 
 @dataclass(frozen=True)
 class Asks:
-    """An empty library folder that waits for a person's yes."""
+    """A library folder mediaman could not write to when it was chosen."""
 
     #: What it holds, as said of it: "films", "TV" or "anime".
     folder: str
-    #: The page of Settings that asks.
+    #: The page of Settings where it is chosen again.
     page: str
-    #: The yes was given, and mediaman could not write to the folder.
+    #: Always true: no other folder is told of this way.
     unwritable: bool = False
 
 
@@ -329,7 +329,7 @@ class QueueItem:
     attention: str = ""
     #: Held only while a disk is away: it goes on by itself once that is back.
     disk_away: bool = False
-    #: Set where its library's folder is empty and waits for a person's yes.
+    #: Set where mediaman could not write to its library's folder when it was chosen.
     asks: Asks | None = None
     #: While searching: since when, how many searches found nothing, and the last one.
     searching_since: datetime | None = None
@@ -693,6 +693,12 @@ class Engine(Protocol):
         """The tracked title a library item is: one whose folder holds *path* first (of two
         titles in one folder, the one with an id given), else the one with the id. None when
         none is."""
+        ...
+
+    def titles_for(
+        self, asks: Sequence[tuple[Kind, int | None, int | None, str | None]]
+    ) -> tuple[Title | None, ...]:
+        """``title_for`` of each (kind, tmdb_id, tvdb_id, path), in the order asked."""
         ...
 
     def queue(self) -> tuple[QueueItem, ...]:

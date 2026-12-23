@@ -634,7 +634,8 @@ def test_a_backlog_too_long_for_its_days_gets_to_each_titles_other_name(world, a
     named: set[str] = set()
     world.start(_Known(), limits=(a_day,))
 
-    world.run(days=100, step=timedelta(hours=3))
+    # At six a day a title's turn comes every three weeks or so, its other name after some 100 days.
+    world.run(days=110, step=timedelta(hours=3))
 
     assert sum(q.startswith("Former") for q in named) == 50
     assert sum(q.startswith("Example") for q in named) == 50

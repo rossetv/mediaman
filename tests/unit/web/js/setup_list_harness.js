@@ -61,15 +61,6 @@ function state() {
       of(ready, downloading([{ ...problem('category_missing', 'wait', 'library', 'It is being set up.'), what: 'setting' }])).nzbget),
     none: MM.setup.losses(of(ready, { ...downloading([problem('no_nzbget', 'setup', 'nzbget')]), nzbget: null }), ready, null),
   };
-  // An empty folder that waits for a yes, after a reload.
-  const asking = { ...ready, asks: [{ id: 5, path: '/media/films' }] };
-  const askingParts = of(asking, null);
-  out.asks = {
-    row: [askingParts.plex.state, askingParts.plex.line], heading: MM.setup.heading(askingParts, asking),
-    first: MM.setup.first(askingParts, asking), losses: MM.setup.losses(askingParts, asking, null),
-    // After a "No", a later step goes on to what is still missing.
-    next: MM.setup.next(of({ ...STATE.tmdb_connected, asks: asking.asks }, null), { ...STATE.tmdb_connected, asks: asking.asks }),
-  };
   // A reading that found none of the files is still owed.
   const lost = { ...ready, library: { ...ready.library, state: 'reading', apps: [], unfound: 12 } };
   const lostParts = of(lost, null);

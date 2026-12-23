@@ -14,7 +14,6 @@
  *     nzbget and indexer are null with downloading switched off.
  *   MM.setup.heading(parts, state, first) → [title, lead]; first: {phase, title} of the first title.
  *   MM.setup.next(parts, state) → the part to open next, or null.
- *   MM.setup.first(parts, state) → the part to open as the page opens: a question still open, else next.
  *   MM.setup.losses(parts, state, job) → what finishing now would really lose, a sentence each.
  */
 (function () {
@@ -63,8 +62,6 @@
       return turned;
     }
     if (read && read.error === 'plex_unread') return part(title, aged('Not answering at ' + host(s.plex.url), read.days), 'bad', true);
-    var ask = (s.asks || [])[0];
-    if (ask) return faulty(title, 'An empty folder waits for your yes', true, 'Is the disk of ' + ask.path + ' connected?');
     if (!read) return part(title, 'Checking Plex', 'now', true);
     if (read.unchecked) return unchecked(title, 'Plex');
     var on = (read.libraries || []).filter(function (l) { return l.on; });
@@ -268,8 +265,6 @@
     })[0] || null;
   };
 
-  setup.first = function (parts, s) { return (s.asks || []).length ? 'plex' : setup.next(parts, s); };
-
   setup.losses = function (parts, s, job) {
     var lines = [], m = parts.missing;
     var lacks = parts.nzbget && parts.nzbget.lacks;
@@ -291,10 +286,6 @@
       lines.push('Bringing your library over from another app is only possible before you finish.');
     }
     if (job && job.job && job.job.state === 'ready') lines.push('What you looked at to bring over is dropped.');
-    var asks = (s.asks || []).map(function (a) { return a.path; });
-    if (asks.length) {
-      lines.push('Nothing is downloaded into ' + asks.join(' or ') + ' until you say the disk is connected. Settings keeps the question, under Quality & Files.');
-    }
     return lines;
   };
 })();

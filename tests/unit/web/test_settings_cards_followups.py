@@ -8,6 +8,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 import jinja2
+import pytest
 
 from mediaman.shared.settings_reader import get_setting
 from mediaman.web.routes.settings import router
@@ -89,8 +90,10 @@ def test_each_fold_button_is_described_by_its_cards_subtitle() -> None:
     ids = [el["id"] for el in els if el.get("id")]
     assert len(ids) == len(set(ids))
     subs = {el["id"]: el for el in els if el.get("id") and "sub" in _classes(el)}
+    cards = [el["id"].removeprefix("intg-") for el in els if "intg-card" in _classes(el)]
     folds = [el for el in els if "intg-fold" in _classes(el)]
-    assert len(folds) == 6
+    assert cards
+    assert [fold["aria-controls"] for fold in folds] == [f"intg-body-{card}" for card in cards]
     for fold in folds:
         assert fold["aria-describedby"] in subs
 
@@ -112,10 +115,10 @@ def test_a_save_without_the_tmdb_api_key_keeps_the_one_stored(
 # Sync now's toasts
 
 
-def _sync_toasts(reply: dict | str) -> list[dict]:
+def _sync_toasts(reply: dict | str, *how: str) -> list[dict]:
     harness = Path(__file__).parent / "js/settings_sync_toast_harness.js"
     out = subprocess.run(
-        ["node", str(harness), json.dumps(reply)],
+        ["node", str(harness), json.dumps(reply), *how],
         capture_output=True,
         text=True,
         timeout=30,
@@ -130,10 +133,52 @@ def test_the_toast_that_asks_for_libraries_stays_long_enough_to_act_on() -> None
     assert toast["duration"] >= 8000
 
 
-def test_the_toasts_of_a_failed_sync_stay_long_enough_to_read() -> None:
+def test_the_toasts_of_a_failed_sync_stay_until_closed() -> None:
     (some,) = _sync_toasts({"ok": True, "synced": 3, "errors": 2, "removed": 0})
-    assert some["kind"] == "error" and some["duration"] >= 8000
+    assert some["kind"] == "error" and some["stays"]
+    assert "2 items failed" in some["message"] and "log" not in some["message"]
     (none,) = _sync_toasts({"ok": True, "synced": 0, "errors": 2, "removed": 0})
-    assert none["kind"] == "error" and none["duration"] >= 8000
+    assert none["kind"] == "error" and none["stays"]
     (lost,) = _sync_toasts("reject")
-    assert lost["kind"] == "error" and lost["duration"] >= 8000
+    assert lost["kind"] == "error" and lost["stays"]
+
+
+def test_a_sync_refused_for_too_many_goes_by_itself() -> None:
+    (refused,) = _sync_toasts("reject429")
+    assert refused["kind"] == "error" and not refused["stays"]
+
+
+def test_a_failed_syncs_message_does_not_lie_over_its_button() -> None:
+    assert _sync_toasts("reject", "covered")["scrolled"] == 1
+    assert _sync_toasts("reject", "shown")["scrolled"] == 0
+
+
+def test_a_failed_syncs_message_does_not_stay_over_watch() -> None:
+    assert _sync_toasts("reject", "left")["dismissed"] == 1
+    assert not _sync_toasts("reject", "closed")["stays"]
+
+
+@pytest.mark.parametrize(
+    ("reply", "said"),
+    [
+        (
+            {"errors": 1, "gone": 1},
+            "Plex no longer lists 1 of the libraries you ticked. If you made it again in Plex, "
+            "tick the new one under Libraries & Paths.",
+        ),
+        (
+            {"errors": 1, "unread": ["Films"]},
+            "Couldn’t sync Films, so it stays as it was. Press Sync now again.",
+        ),
+        (
+            {"errors": 4, "unread": ["Films", "Shows"], "gone": 1},
+            "Couldn’t sync Films and Shows, so they stay as they were. "
+            "1 item failed and stays as it was. Press Sync now again. "
+            "Plex no longer lists 1 of the libraries you ticked. If you made it again in Plex, "
+            "tick the new one under Libraries & Paths.",
+        ),
+    ],
+)
+def test_a_library_that_failed_is_said_as_it_is(reply: dict, said: str) -> None:
+    (toast,) = _sync_toasts({"ok": True, "synced": 0, "removed": 0, **reply})
+    assert toast["message"] == f"Nothing synced. {said}"

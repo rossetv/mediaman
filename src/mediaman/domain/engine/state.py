@@ -1411,23 +1411,51 @@ def count_anew(conn: sqlite3.Connection, series_id: int, season: int, now: str) 
     conn.execute(_COUNT_ANEW_SQL, (series_id, season, now))
 
 
-def wrong_copies(
-    conn: sqlite3.Connection, series_id: int | None = None
-) -> dict[tuple[int, int], int]:
-    """How many downloads for each season, by its show's id and its number, were another show's, or
-    may be, since a person last asked for it; of one show, or of all."""
+#: The downloads for a show that were another show's, or may be, since a person last asked for the
+#: season: grabs g for episodes e, by entries b of the blocklist.
+_WRONG_COPIES_SQL = (
+    f"{_BLOCKED_SQL} LEFT JOIN engine_meta m"
+    " ON m.key = 'wrong_from:' || g.title_id || ':' || e.season_number"
+    f" WHERE b.kind = 'tv' AND b.title_id = ? AND {_WRONG_SQL}"
+    f" AND b.reason NOT LIKE '{MAYBE_OTHER_SHOW}{FILE_STAYS}%' AND NOT {_UNLIKE_THE_FILE_SQL}"
+    # Not one a person said is the show's.
+    " AND g.picked = 0 AND g.state != 'imported' AND b.created_at > COALESCE(m.value, '')"
+    # Nor one of a day yet to come, as a clock that was wrong left it.
+    " AND b.created_at <= strftime('%Y-%m-%dT%H:%M:%f', 'now')"
+)
+
+
+def wrong_copies(conn: sqlite3.Connection, series_id: int) -> dict[int, list[str]]:
+    """When each download for an episode of the show that was another show's, or may be, was refused,
+    by the episode's id: those since a person last asked for its season, oldest first."""
+    found: dict[int, list[str]] = {}
+    for episode, at in conn.execute(
+        f"SELECT i.episode_id, MIN(b.created_at) AS at{_WRONG_COPIES_SQL}"
+        " GROUP BY i.episode_id, g.id ORDER BY at",
+        (series_id,),
+    ):
+        found.setdefault(episode, []).append(at)
+    return found
+
+
+def wrong_releases(conn: sqlite3.Connection, series_id: int) -> list[tuple[int, str, str]]:
+    """Each of those downloads once for each season it was for: the season, the release and when it
+    was refused, oldest first."""
     rows = conn.execute(
-        f"SELECT g.title_id, e.season_number, COUNT(DISTINCT g.id){_BLOCKED_SQL}"
-        " LEFT JOIN engine_meta m"
-        " ON m.key = 'wrong_from:' || g.title_id || ':' || e.season_number"
-        f" WHERE b.kind = 'tv' AND (? IS NULL OR b.title_id = ?) AND {_WRONG_SQL}"
-        f" AND b.reason NOT LIKE '{MAYBE_OTHER_SHOW}{FILE_STAYS}%' AND NOT {_UNLIKE_THE_FILE_SQL}"
-        # Not one a person said is the show's.
-        " AND g.picked = 0 AND g.state != 'imported' AND b.created_at > COALESCE(m.value, '')"
-        " GROUP BY g.title_id, e.season_number",
-        (series_id, series_id),
+        f"SELECT e.season_number, g.release_title, MIN(b.created_at) AS at{_WRONG_COPIES_SQL}"
+        " GROUP BY e.season_number, g.id ORDER BY at",
+        (series_id,),
     )
-    return {(row[0], row[1]): row[2] for row in rows}
+    return [tuple(row) for row in rows]
+
+
+def asked_anew(conn: sqlite3.Connection, series_id: int) -> dict[int, str]:
+    """When a person last asked for each season of the show, by its number (``count_anew``)."""
+    start = f"wrong_from:{series_id}:"
+    rows = conn.execute(
+        "SELECT key, value FROM engine_meta WHERE substr(key, 1, ?) = ?", (len(start), start)
+    )
+    return {int(key.removeprefix(start)): value for key, value in rows}
 
 
 def reset_attempts(

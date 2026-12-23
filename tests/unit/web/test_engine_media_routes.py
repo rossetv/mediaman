@@ -3,12 +3,13 @@ and mappings."""
 
 from __future__ import annotations
 
+import os
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 from mediaman.domain.engine import config_store as cs
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library import presence, store
 from mediaman.web.routes.settings import router
 
 NOW = "2026-01-01T12:00:00+00:00"
@@ -193,6 +194,74 @@ def test_a_path_mapping_needs_a_real_client_and_a_local_absolute_path(api, conn)
     assert api.get("/api/engine/path-mappings").json()["mappings"] == []
 
 
+def _map_to(api, conn, local):
+    client_id = cs.add_client(
+        conn, "k" * 64, kind="nzbget", name="Downloader", url="http://dl:6789"
+    )
+    body = {"client_id": client_id, "remote_prefix": "/downloads", "local_prefix": str(local)}
+    return api.post("/api/engine/path-mappings", json=body)
+
+
+def _incoming(media):
+    return media / ".mediaman-incoming" / "mm-movies"
+
+
+def test_the_folder_nzbget_will_download_into_is_made_like_the_one_above(api, conn, tmp_path):
+    media = tmp_path / "films"
+    media.mkdir()
+    media.chmod(0o775)
+    resp = _map_to(api, conn, _incoming(media))
+    assert resp.status_code == 201
+    assert "note" not in resp.json()
+    for made in (media / ".mediaman-incoming", _incoming(media)):
+        assert made.stat().st_mode & 0o777 == 0o775
+        assert made.stat().st_gid == media.stat().st_gid
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root may write anywhere")
+def test_where_mediaman_cannot_make_the_folder_the_name_is_taken_with_a_line(api, conn, tmp_path):
+    media = tmp_path / "films"
+    media.mkdir()
+    media.chmod(0o555)
+    try:
+        resp = _map_to(api, conn, _incoming(media))
+    finally:
+        media.chmod(0o755)
+    assert resp.status_code == 201
+    assert "first download" in resp.json()["note"]
+    assert len(cs.list_path_mappings(conn)) == 1
+    assert list(media.iterdir()) == []
+
+
+@pytest.mark.parametrize("typed", ["wrong/.mediaman-incoming/mm-movies", "films/mm-movies"])
+def test_a_folder_missing_more_than_mediamans_own_part_is_refused(api, conn, tmp_path, typed):
+    media = tmp_path / "media"
+    (media / "films").mkdir(parents=True)
+    resp = _map_to(api, conn, media / typed)
+    assert resp.json()["error"] == "not_a_folder"
+    assert list(media.rglob("*")) == [media / "films"]
+
+
+def test_nothing_is_made_in_a_library_folder_whose_disk_is_away(api, conn, tmp_path):
+    media = tmp_path / "films"
+    media.mkdir()
+    store.add_root_folder(conn, "movie", str(media), NOW)
+    presence.note_seen(conn, lambda _: False)
+    resp = _map_to(api, conn, _incoming(media))
+    assert resp.json()["error"] == "not_a_folder"
+    assert list(media.iterdir()) == []
+
+
+def test_a_link_out_of_the_media_folder_is_not_followed_to_make_folders(api, conn, tmp_path):
+    media, elsewhere = tmp_path / "films", tmp_path / "elsewhere"
+    media.mkdir()
+    elsewhere.mkdir()
+    (media / ".mediaman-incoming").symlink_to(elsewhere)
+    resp = _map_to(api, conn, _incoming(media))
+    assert resp.json()["error"] == "not_a_folder"
+    assert list(elsewhere.iterdir()) == []
+
+
 def test_a_path_mapping_is_added_and_removed_only_after_a_recent_password_check(
     api_no_reauth, conn
 ):
@@ -228,11 +297,11 @@ def test_deleting_rules_is_rate_limited(api, conn):
     assert cs.get_profile(conn, pid) is not None
 
 
-def test_adding_an_empty_root_folder_does_not_mark_it(api, tmp_path):
+def test_adding_an_empty_root_folder_marks_it(api, tmp_path):
     folder = tmp_path / "tv"
     folder.mkdir()
 
     resp = api.post("/api/engine/roots", json={"kind": "tv", "path": str(folder)})
 
     assert resp.status_code == 201
-    assert not (folder / ".mediaman-root").exists()
+    assert (folder / ".mediaman-root").is_file()

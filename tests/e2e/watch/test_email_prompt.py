@@ -84,6 +84,7 @@ def test_save_stores_the_address_and_the_emails_chosen(browser, watch_state, red
     assert watch_state.get_json("/api/users/me/notifications", who="bob") == {
         **chosen,
         "email": None,
+        "mail": "none",
     }
     assert page.errors == []  # type: ignore[attr-defined]
 
@@ -97,4 +98,5 @@ def test_save_stores_the_address_and_the_emails_chosen(browser, watch_state, red
     assert watch_state.get_json("/api/users/me/notifications", who="bob") == {
         **chosen,
         "email": "bob@example.test",
+        "mail": "on",
     }

@@ -85,6 +85,10 @@ _plex_moved = 0.0
 _THUMB_LIMITER = RateLimiter(max_attempts=240, window_seconds=60, key="actor")
 
 
+class _PlexBusy(PlexUnavailable):
+    """No Plex read came free, which says nothing of whether Plex can be reached."""
+
+
 class _KeepBody(BaseModel):
     # Loosely typed: the body is read only to be refused, whatever it holds.
     media_item_id: Any = None
@@ -191,7 +195,9 @@ def thumb_response(request: Request, rating_key: str, username: str, width: int 
     and a browser that sends it back is answered 304. While Plex cannot be reached the answer
     is a 503 to ask again shortly, held only for a few seconds, so an ask soon after it is
     back is answered. A miss that waits too long for one of the few Plex reads allowed at once,
-    or on another ask's fetch of the same picture, is answered 503 the same way. A miss with a wider copy of the picture cached is answered
+    or on another ask's fetch of the same picture, is answered 503 the same way. While Plex cannot
+    be reached, a cached copy at another width, the widest of the narrower ones if need be, is
+    served instead, uncached. A miss with a wider copy of the picture cached is answered
     with that copy, without Plex, uncached so that the next ask gets the sized one, and sized by
     Plex in the background.
     """
@@ -239,8 +245,10 @@ def thumb_response(request: Request, rating_key: str, username: str, width: int 
         )
     except (PlexItemNotFound, PlexNotConfigured):
         return Response(status_code=404)
-    except PlexUnavailable:
-        found = _thumb_at_another_width(plex, rating_key, width, libraries)
+    except PlexUnavailable as exc:
+        found = _thumb_at_another_width(
+            plex, rating_key, width, libraries, narrower=not isinstance(exc, _PlexBusy)
+        )
         if found is None:
             return unreachable_response()
         content, info = found
@@ -272,7 +280,7 @@ def _thumb_fetch(
 
     def fetch() -> disk_cache.Image:
         if not _take_plex_read():
-            raise PlexUnavailable("Plex is busy with other thumbnails")
+            raise _PlexBusy("Plex is busy with other thumbnails")
         try:
             if ref is not None and ref[1] in libraries:
                 thumb, section = ref
@@ -325,14 +333,22 @@ def _plex_moving() -> None:
 
 
 def _thumb_at_another_width(
-    plex: PlexWatch, rating_key: str, width: int | None, libraries: set[str]
+    plex: PlexWatch,
+    rating_key: str,
+    width: int | None,
+    libraries: set[str],
+    *,
+    narrower: bool = False,
 ) -> disk_cache.Image | None:
     """A cached copy of the item's picture wider than *width*, in a scanned library: the
-    narrowest such, else the original; None when none is. A narrower one would draw blurred."""
-    if width is None:
-        return None
-    wider = sorted(w for w in set(POSTER_WIDTHS + ART_WIDTHS) if w > width)
-    others: list[int | None] = [*wider, None]
+    narrowest such, else the original; None when none is. A narrower one would draw blurred,
+    so the widest of those is given only when *narrower* is asked."""
+    widths = set(POSTER_WIDTHS + ART_WIDTHS)
+    others: list[int | None] = []
+    if width is not None:
+        others = [*sorted(w for w in widths if w > width), None]
+    if narrower:
+        others += sorted((w for w in widths if width is None or w < width), reverse=True)
     for other in others:
         try:
             # Taken as fresh until stale, so a copy only looked at is not fetched again.

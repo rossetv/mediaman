@@ -1008,7 +1008,7 @@ def test_a_person_gets_a_release_deleted_by_hand_and_it_is_as_any_other_again(wo
 
 
 def _blocked(world, ctx: TitleContext, release: Candidate) -> bool:  # type: ignore[no-untyped-def]
-    return failures.is_blocked(world.conn, ctx, release, failures.BadUploads({}, frozenset()))
+    return failures.is_blocked(world.conn, ctx, release, failures.BadUploads({}, {}, {}, {}))
 
 
 @pytest.mark.parametrize("code", [404, 410])
@@ -1263,12 +1263,12 @@ def test_a_release_a_person_picked_is_asked_for_however_many_of_the_title_are_go
     assert len(source.links) == 6 and len(world.client.adds) == 1
 
 
-def test_nothing_is_taken_for_an_empty_folder_and_the_refusal_says_it_waits_for_a_yes(
+def test_nothing_is_taken_for_a_folder_that_takes_no_writing_and_the_refusal_says_so(
     world, library
 ):
     world.conn.execute("DELETE FROM media_items")
     world.conn.commit()
-    presence.note_seen(world.conn, lambda _: True)
+    presence.choose(world.conn, lambda _: False, [str(library)])
     ctx = world.tv()
 
     with pytest.raises(LibraryAsks) as refused:

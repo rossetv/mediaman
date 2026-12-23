@@ -39,6 +39,8 @@
     later_season_stays: 'A later season stays', hardlinked: 'Hardlinked: removing it frees no space',
     shared_file: 'Another title uses its files',
     unchecked: 'Not checked yet', not_tracked: 'Can’t be downloaded again',
+    downloading: 'Downloading', queue_unreadable: 'Couldn’t check downloads',
+    unreadable: 'Can’t be read', dates_unread: 'Dates can’t be read', cannot_delete: 'mediaman can’t delete its files', outside_folders: 'In a folder mediaman may not delete from',
     // A copy check saved before an upgrade can still say this, until it is checked again.
     not_in_arr: 'Can’t be downloaded again'
   };

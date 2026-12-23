@@ -29,7 +29,7 @@ import json
 import logging
 import os
 import sqlite3
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Mapping
 from datetime import timedelta
 from typing import TYPE_CHECKING
 from xml.etree.ElementTree import ParseError
@@ -204,7 +204,7 @@ class ScanEngine:
         self._full_walk = False
         # The keys Plex lists in the current run, as far as it has been read.
         self._listed_keys: set[str] = set()
-        # Why each library the current scan could not read from Plex was left out of it.
+        # Why each library the current run could not read from Plex was left out of it.
         self._left_out: dict[str, str] = {}
         # The path and season of each title whose watch history the current run could not read.
         self._unread_places: set[tuple[object, object]] = set()
@@ -238,6 +238,7 @@ class ScanEngine:
         self._started_at = now_iso()
         self._listed_keys = set()
         self._unread_places = set()
+        self._left_out = {}
         summary = {"synced": 0, "errors": 0, "removed": 0}
         try:
             self._sync_libraries(summary)
@@ -259,6 +260,11 @@ class ScanEngine:
             summary["errors"],
         )
         return summary
+
+    @property
+    def left_out(self) -> Mapping[str, str]:
+        """Why each library the last run could not read from Plex was left out, by its id."""
+        return self._left_out
 
     def _place_paths(self) -> None:
         """Learn how the paths Plex gives are mapped, and move the stored ones along.
@@ -308,17 +314,15 @@ class ScanEngine:
         marks = read_marks(self._conn)
         reads: dict[str, LibraryRead] = {}
         for lib_id in self._library_ids:
-            if self._unreadable(lib_id) is not None:
-                summary["errors"] += 1
-                self._unread_library(lib_id)
+            if (reason := self._unreadable(lib_id)) is not None:
+                self._leave_out(lib_id, reason, summary)
                 continue
             try:
                 reads[lib_id] = read_library(self, lib_id, marks.get(lib_id))
             except (*_FETCH_ERRORS, sqlite3.Error):
                 # skip-one-bad-library — a fetch failure must not abort other libraries
                 logger.exception("Library sync failed for library %s", lib_id)
-                summary["errors"] += 1
-                self._unread_library(lib_id)
+                self._leave_out(lib_id, "Plex failed to answer for it", summary)
         for read in reads.values():
             self._listed_keys.update(read.listed)
         self._import_dates.ensure_loaded()
@@ -332,8 +336,7 @@ class ScanEngine:
             except _FETCH_ERRORS:
                 logger.exception("Library sync failed for library %s", lib_id)
                 self._roll_back_failed_run()
-                summary["errors"] += 1
-                self._unread_library(lib_id)
+                self._leave_out(lib_id, "Plex failed to answer for it", summary)
                 continue
             if read.history_read:
                 new_marks[lib_id] = next_mark(self, read, marks.get(lib_id), failed)
