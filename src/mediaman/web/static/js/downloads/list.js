@@ -1,19 +1,17 @@
-/* The rows of the Downloads panel: what is arriving now, each a poster that fills with colour, how
- * long until it is here, and Cancel. A list that is read again keeps its rows, its scroll and the
- * keyboard: what changed is written over, a new one fades in and a gone one folds away. Every
- * button says what it does in data-act, for panel.js to hear.
+/* What the Downloads panel holds: a row for each title that is waited for, which opens in place,
+ * what is not found yet under what comes, and at the foot what mediaman fetches by itself. Every
+ * button says what it does in data-act, for panel.js to hear. A panel that is drawn again keeps
+ * its rows, its scroll and the keyboard: only what changed is written over.
  *
- *   MM.downloads.list(box, home).draw(view, quiet)
+ *   MM.downloads.draw(box, view, quiet)
  *
- * *box* is a <ul>; *home* takes the keyboard where its row has gone; *quiet* draws with no motion.
- * *view*: {rows, looked, setup, admin, outage, stops, asOf, loading, errors}: the rows as
- * downloading.js gives them as `arriving` and `looked`, in the order to show them, and errors by id.
+ * *view*: {come, look, quiet, admin, over, notes, speed, signedOut, loading, open, all, quietOpen,
+ * busy, errors, copies}: the rows of GET /api/downloads/strip in the order to show them, one that
+ * finished under the panel's eyes with state "ready"; *open* is the key of the open row; *busy*
+ * and *errors* are by key. *quiet* draws with no motion.
  *
- *   MM.downloads.flow(box, wants, make, fill, quiet)
- *
- * The moving alone, for another list: *wants* are {k: its key, …} in order, make(want) builds a
- * row and fill(row, want) writes it over. *box* is positioned, and holds no other child.
  *   MM.downloads.poster(title, 'show' | 'film', url, className) is a title's small picture, or its tint.
+ *
  * Needs core/dom.js and downloads/say.js.
  */
 (function () {
@@ -23,6 +21,11 @@
   var D = window.MM.downloads = window.MM.downloads || {};
   var el = window.MM.dom.el;
   var icon = window.MM.dom.icon;
+
+  // Above this many waiting their turn, they fold into one row.
+  var FOLD_OVER = 5;
+  var COUNTS = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine'];
+  var SLIDE_MS = 250;
 
   /* Only an address of this site is linked to. */
   function local(href) {
@@ -44,202 +47,327 @@
     return art;
   }
 
-  function text(node, words) { if (node.textContent !== words) node.textContent = words; }
-
-  /* Builds a part of a row anew only where what it is built from changed. */
-  function put(node, from, build) {
-    var sig = JSON.stringify(from);
-    if (node._sig === sig) return;
-    node._sig = sig;
-    node.textContent = '';
-    build().forEach(function (kid) { if (kid) node.appendChild(kid); });
+  function button(cls, content, attrs) {
+    return el('button', cls, content, Object.assign({ type: 'button' }, attrs));
   }
 
-  /* ── One row ── */
+  function note(words, attrs) { return el('p', 'dl-note', words, attrs); }
 
-  function makeRow(looked) {
-    var press = function (act, words) { return el('button', 'btn btn--sm dlp-cancel', words, { type: 'button', 'data-act': act }); };
-    return el('li', 'dlp-row' + (looked ? ' is-looked' : ''), [
-      el('div', 'dlp-row__main', [
-        el('span', 'dlp-row__art', null, { 'aria-hidden': 'true' }),
-        el('div', 'dlp-row__text', [el('span', 'dlp-row__name'), el('span', 'dlp-row__when'), el('span', 'dlp-row__sub'),
-          looked ? el('div', 'dlp-row__acts', [press('look', 'Look now'), press('cancel', 'Stop looking')]) : null])
-      ]),
-      looked ? null : press('cancel', 'Cancel'),
-      el('p', 'dlp-error', null, { role: 'alert' })
-    ]);
+  function looked(row) { return row.state === 'looking' || row.state === 'later'; }
+
+  /* ── A row ── */
+
+  function episodes(row, state) {
+    return (row.eps || []).filter(function (e) { return e.state === state; });
   }
 
-  function fillRow(row, item, view) {
-    var part = function (name) { return row.querySelector('.dlp-row__' + name); };
-    var looked = !!item.seasons;
-    var says = looked ? D.looked(item, view.outage, view.setup, view.admin) : D.arrival(item, view.outage);
-    put(part('art'), [item.title, item.kind, item.poster_url], function () {
-      return [poster(item.title, item.kind, item.poster_url, 'dlp-poster is-grey'), poster(item.title, item.kind, item.poster_url, 'dlp-poster is-colour')];
+  /* What the poster plays: {href, label}, or null where nothing does. */
+  function playable(row) {
+    var first = episodes(row, 'there').filter(function (e) { return local(e.play); })[0];
+    if (first) return { href: first.play, label: 'Play episode ' + first.n + ', ' + row.title };
+    return local(row.play) ? { href: row.play, label: 'Play ' + row.title } : null;
+  }
+
+  function subLine(row, says, view) {
+    var bits = [D.part(row), D.ready(row)];
+    if (row.kind === 'show' && row.state === 'ready') bits[1] = row.of ? 'All ' + row.of + ' ready' : bits[1];
+    if (looked(row)) {
+      var why = row.state === 'later' || !view.admin ? ''
+        : row.hand_broken ? 'Your copy was broken. ' : row.none === 'rules' ? 'None fits your rules. ' : row.none === 'nothing' ? 'Nobody offers it yet. ' : '';
+      bits.push(why + says.line);
+    } else if (row.why === 'person_copy' && !says.done) bits.push('Another copy. The old one still plays');
+    else if (row.why === 'new_ep') bits.push('New episode');
+    else if (row.hand && view.admin) bits.push('The copy you chose');
+    else if (row.kind !== 'show') bits.push(says.line);
+    return bits.filter(Boolean).join(' · ');
+  }
+
+  function askers(row) {
+    var others = row.who || [];
+    return others.length ? (row.mine ? 'You and ' : '') + others.join(' and ') + ' asked' : '';
+  }
+
+  function sizeOf(row) {
+    var size = row.size;
+    if (!size || row.state !== 'downloading' || !size.done) return '';
+    return D.gb(size.done).replace(' GB', '') + ' of ' + D.gb(size.total);
+  }
+
+  function bar(row, says) {
+    if (!says.bar) return null;
+    var percent = Math.max(0, Math.min(100, row.percent || 0));
+    return el('progress', 'watch-bar dl-bar' + (says.still ? ' is-still' : '') + (row.state === 'placing' && !says.still ? ' is-placing' : ''), null,
+      { max: '100', value: String(percent), 'aria-label': row.title + ', ' + Math.round(percent) + ' percent', 'data-key': 'bar' });
+  }
+
+  /* A season's numbers: white ones play, grey ones are coming, a dashed one is not found yet. */
+  function season(row, number, list) {
+    return el('ul', 'dl-eps', list.map(function (e) {
+      var name = 'Episode ' + e.n + (e.name ? ', ' + e.name : '');
+      var tile = e.state === 'there' && local(e.play)
+        ? el('a', 'dl-ep is-there', [String(e.n), icon('i-play')], { href: e.play, 'data-act': 'open', 'aria-label': 'Play ' + name.charAt(0).toLowerCase() + name.slice(1) })
+        : el('span', 'dl-ep is-' + e.state, [
+          el('span', '', String(e.n), { 'aria-hidden': 'true' }),
+          el('span', 'sr-only', name + ', ' + (e.state === 'there' ? 'ready' : e.state === 'missing' ? 'not found yet' : 'coming'))
+        ], { title: name });
+      return el('li', '', tile, { 'data-key': 'ep' + e.n });
+    }), { 'aria-label': 'Episodes of ' + (number ? 'season ' + number : 'the specials') });
+  }
+
+  function tiles(row) {
+    var all = row.eps || [];
+    if (!all.length) return [];
+    var seasons = all.map(function (e) { return e.season; }).filter(function (n, i, a) { return a.indexOf(n) === i; });
+    var out = [];
+    seasons.forEach(function (number) {
+      if (seasons.length > 1) out.push(note(number ? 'Season ' + number : 'Specials', { 'data-key': 'sn' + number }));
+      var list = season(row, number, all.filter(function (e) { return e.season === number; }));
+      list.setAttribute('data-key', 'eps' + number);
+      out.push(list);
     });
-    part('art').style.setProperty('--fill', String(Math.max(0, Math.min(100, item.percent || 0))));
-    put(part('name'), [item.title, item.href], function () {
-      return [local(item.href) ? el('a', '', item.title, { href: item.href, 'data-act': 'open' }) : el('span', '', item.title)];
-    });
-    text(part('when'), says.when);
-    text(part('sub'), says.sub);
-    var button = function (act, there, name) {
-      var node = row.querySelector('[data-act="' + act + '"]');
-      node.hidden = !there;
-      node.setAttribute('aria-label', name);
+    var missing = episodes(row, 'missing').map(function (e) { return e.n; });
+    if (missing.length && row.state !== 'ready' && seasons.length === 1) {
+      var again = D.when(row.next_look);
+      out.push(note((missing.length === 1 ? 'Episode ' + missing[0] + ' isn’t' : 'Episodes ' + D.numbers(missing) + ' aren’t') +
+        ' out there yet; mediaman ' + (again ? 'looks again ' + again : 'keeps looking') + '.', { 'data-key': 'missing' }));
+    }
+    return out;
+  }
+
+  function actions(row, says, view) {
+    var look = looked(row);
+    var out = [];
+    var add = function (act, words, more) {
+      out.push(button('btn btn--secondary btn--sm', words, Object.assign({ 'data-act': act, 'data-key': act }, more)));
     };
-    button('cancel', item.cancel, (looked ? 'Stop looking for ' : 'Cancel ') + item.title);
-    if (looked) button('look', item.look, 'Look now for ' + item.title);
-    var error = row.querySelector('.dlp-error');
-    text(error, view.errors[item.id] || '');
-    error.hidden = !view.errors[item.id];
+    var play = says.done && playable(row);
+    if (play) out.push(el('a', 'btn btn--sm watch-btn--play la__play', [icon('i-play'), 'Play'], { href: play.href, 'data-act': 'open', 'data-key': 'play' }));
+    if (view.admin && view.copies && row.copies && !says.done) add('copies', look ? 'See the copies' : 'Other copies');
+    if (view.admin && row.look && look) {
+      var busy = view.busy[row.key];
+      add('look', busy ? [el('span', 'btn-spinner', null, { 'aria-hidden': 'true' }), 'Looking…'] : 'Look now', busy ? { 'aria-disabled': 'true' } : {});
+    }
+    if (row.press && !says.done) add('stop', row.press === 'forget' ? 'Take back' : look ? 'Stop looking' : 'Stop');
+    if (local(row.href)) out.push(el('a', 'btn btn--secondary btn--sm', row.kind === 'show' ? 'Open the show' : 'Open the film', { href: row.href, 'data-act': 'open', 'data-key': 'title' }));
+    return el('div', 'la__acts', out, { 'data-key': 'acts' });
   }
 
-  /* ── What the list holds ── */
+  function inside(row, says, view) {
+    var look = looked(row);
+    var out = [];
+    if (look) {
+      // Where the line under the name has said why, only for how long is left to say.
+      var since = view.admin && row.state === 'looking' && !row.hand_broken && row.since;
+      out.push(note(since ? 'Looking since ' + D.since(row.since) + '.' : D.why(row, view.admin), { 'data-key': 'why' }));
+    }
+    out = out.concat(tiles(row));
+    if (!look && !says.done) {
+      var meta = [];
+      if (row.kind === 'show') meta.push(says.line.replace('Ready around', 'All ready around'));
+      if (view.admin) meta.push(askers(row), sizeOf(row));
+      if (!row.press) meta.push('Too late to stop');
+      meta = meta.filter(Boolean).join(' · ');
+      if (meta) out.push(note(meta, { 'data-key': 'meta' }));
+    }
+    out.push(actions(row, says, view));
+    if (view.errors[row.key]) out.push(el('p', 'dl-error', view.errors[row.key], { role: 'alert', 'data-key': 'error' }));
+    return el('div', 'la__body', out);
+  }
 
-  function wantsOf(view) {
-    var wants = D.notes(view.outage, view.stops, view.admin, view.asOf).map(function (note, i) {
-      return { k: 'outage' + (i || ''), t: 'outage', note: note };
-    });
-    if (view.loading) return wants.concat([0, 1].map(function (i) { return { k: 'skel' + i, t: 'skel' }; }));
+  function rowOf(row, view) {
+    var says = D.tell(row, view.over);
+    var open = view.open === row.key;
+    var look = looked(row);
+    var play = playable(row);
+    var pic = el('span', 'la__poster', null);
+    pic.appendChild(poster(row.title, row.kind, row.poster_url, 'la__art'));
+    if (play) pic.appendChild(el('span', 'la__tri', icon('i-play')));
+    var head = [
+      play ? el('a', 'la__pic', pic, { href: play.href, 'data-act': 'open', 'data-key': 'pic-play', 'aria-label': play.label })
+        : el('span', 'la__pic', pic, { 'aria-hidden': 'true', 'data-key': 'pic' }),
+      button('la__row', [
+        el('span', 'la__title', [row.title, row.year ? el('span', 'sr-only', ', ' + row.year) : null]),
+        el('span', 'la__when' + (says.time ? ' is-time' : '') + (says.done ? ' is-ready' : ''), look
+          ? [el('span', 'sr-only', says.big), icon('i-chevron-down', 'la__chev')]
+          : says.time ? [el('span', '', says.big, { 'aria-hidden': 'true' }), el('span', 'sr-only', ', ready in ' + says.said)] : says.big),
+        el('span', 'la__sub', subLine(row, says, view))
+      ], { 'data-act': 'row', 'data-key': 'row', 'aria-expanded': String(open), 'aria-controls': 'dl-f-' + row.key }),
+      bar(row, says)
+    ].filter(Boolean);
+    return el('li', 'la' + (open ? ' is-open' : '') + (says.done ? ' is-done' : ''), [
+      el('div', 'la__head', head, { 'data-key': 'head' }),
+      el('div', 'dl-fold' + (open ? ' is-open' : ''), el('div', 'dl-fold__in', inside(row, says, view)), { id: 'dl-f-' + row.key, 'data-key': 'fold' })
+    ], { 'data-key': row.key });
+  }
+
+  /* ── The parts of the panel ── */
+
+  function moreRow(waiting) {
+    return el('li', 'la-more', button('la-more__b', [
+      el('span', 'la-more__pics', waiting.slice(0, 4).map(function (row) { return poster(row.title, row.kind, row.poster_url, 'la__art'); }), { 'aria-hidden': 'true' }),
+      el('span', '', waiting.length + ' more, waiting their turn'),
+      icon('i-chevron-down')
+    ], { 'data-act': 'all' }), { 'data-key': 'more' });
+  }
+
+  function lists(view) {
+    var out = [];
+    var waiting = view.all ? [] : view.come.filter(function (row) { return row.state === 'waiting'; });
+    var folded = waiting.length > FOLD_OVER;
+    if (folded) waiting = waiting.filter(function (row) { return row.key !== view.open; });
+    var come = view.come.filter(function (row) { return !folded || waiting.indexOf(row) < 0; });
+    var items = come.map(function (row) { return rowOf(row, view); });
+    if (folded) items.push(moreRow(waiting));
+    if (items.length) out.push(el('ul', 'la-list', items, { 'data-key': 'come' }));
+    if (view.look.length) {
+      if (view.come.length || view.look.length > 1) out.push(el('h3', 'yo-group__head', 'Not found yet', { 'data-key': 'looktitle' }));
+      out.push(el('ul', 'la-list', view.look.map(function (row) { return rowOf(row, view); }), { 'data-key': 'look' }));
+    }
+    return out;
+  }
+
+  function noteOver(one, i) {
+    var acts = [];
+    if (one.retry) acts.push(button('btn btn--sm btn--secondary', 'Try again', { 'data-act': 'reach' }));
+    if (one.space) acts.push(button('btn btn--sm btn--secondary', 'Open Storage', { 'data-act': 'space', 'data-space-open': '' }));
+    if (one.link) acts.push(el('a', 'btn btn--sm btn--secondary', one.link.text, { href: one.link.href, 'data-act': 'open' }));
+    return el('section', 'dl-stop', [
+      el('span', 'dl-stop__ico', icon(one.icon || 'i-triangle-exclamation')),
+      el('div', 'dl-stop__text', [el('h3', '', one.title), one.line ? el('p', '', one.line) : null])
+    ].concat(acts), { 'data-key': 'note' + i, role: 'status' });
+  }
+
+  function emptyOf(view) {
+    if (view.signedOut) {
+      return el('div', 'dl-none', [
+        el('h3', '', 'You’re signed out'), el('p', '', 'Sign in to see what is coming.'),
+        el('a', 'btn btn--primary', 'Sign in', { href: '/login', 'data-act': 'open' })
+      ], { 'data-key': 'none' });
+    }
+    return el('div', 'dl-none', [
+      el('h3', '', 'Nothing to wait for'), el('p', '', 'What you ask for shows up here until you can watch it.'),
+      button('btn btn--secondary', [icon('i-magnifying-glass'), 'Find something'], { 'data-act': 'search' })
+    ], { 'data-key': 'none' });
+  }
+
+  function upkeep(view) {
+    var list = view.quiet;
+    var head = list.length === 1 ? 'A better file for ' + list[0].title + ' is coming by itself'
+      : (COUNTS[list.length] || list.length) + ' better files are coming by themselves';
+    return el('section', 'dl-quiet', [
+      button('dl-quiet__head', [el('span', '', head), icon('i-chevron-down')], { 'data-act': 'quiet', 'data-key': 'quiethead', 'aria-expanded': String(view.quietOpen) }),
+      el('div', 'dl-fold' + (view.quietOpen ? ' is-open' : ''), el('div', 'dl-fold__in', list.map(function (one) {
+        var part = one.parts[0];
+        var which = !part ? (list.length > 1 ? one.title + '. ' : '')
+          : (list.length > 1 ? one.title + ', ' : '') + (part.season ? 'Season ' + part.season : 'Specials') + ', episode ' +
+            D.numbers(one.parts.map(function (p) { return p.n; })) + (one.parts.length === 1 && part.name ? ', ' + part.name : '') + '. ';
+        var says = D.tell({ state: 'downloading', percent: one.percent, left: one.left }, view.over);
+        return el('div', 'dl-quiet__row', [
+          el('p', '', which + (says.time ? 'Done in ' + says.said + '. ' : '') + 'The one you have plays until then.'),
+          button('yo-mini', 'Stop', { 'data-act': 'quietstop', 'data-title-key': one.key, 'aria-label': 'Stop the better file for ' + one.title })
+        ], { 'data-key': 'q' + one.key });
+      })), { 'data-key': 'quietfold' })
+    ], { 'data-key': 'quiet' });
+  }
+
+  function nodesOf(view) {
+    if (view.loading) {
+      return [
+        el('div', 'dl-skel', [el('span', 'skel'), el('span', 'skel')], { 'aria-hidden': 'true', 'data-key': 'skel' }),
+        el('p', 'sr-only', 'One moment', { role: 'status', 'data-key': 'wait' })
+      ];
+    }
+    var out = view.notes.map(noteOver);
+    var any = view.come.length || view.look.length;
+    if (any) out = out.concat(lists(view));
     // Under a note that something is out, an invitation to find something would jar.
-    if (!view.rows.length && !view.looked.length) return wants.length ? wants : [{ k: 'none', t: 'none' }];
-    var row = function (item) { return { k: item.id, t: 'row', item: item }; };
-    return wants.concat(view.rows.map(row), view.looked.length ? [{ k: 'still', t: 'still' }] : [], view.looked.map(row));
+    else if (view.signedOut || !out.length) out.push(emptyOf(view));
+    if (view.admin && view.quiet.length) out.push(upkeep(view));
+    if (view.speed) out.push(el('p', 'dl-speed', view.speed, { 'data-key': 'speed' }));
+    return out;
   }
 
-  function make(want) {
-    if (want.t === 'row') return makeRow(!!want.item.seasons);
-    if (want.t === 'still') return el('li', 'dlp-still', el('h3', '', 'Still looking'));
-    if (want.t === 'skel') return el('li', 'dlp-skel', [el('span', 'skel'), el('span', '', [el('span', 'skel skel--line'), el('span', 'skel skel--line')])], { 'aria-hidden': 'true' });
-    return el('li');
-  }
+  /* ── Drawing over what is there ── */
 
-  function fill(node, want, view) {
-    if (want.t === 'row') fillRow(node, want.item, view);
-    else if (want.t === 'none') {
-      put(node, [], function () {
-        return [el('div', 'dlp-empty', [
-          icon('i-film'), el('h3', '', 'Nothing is downloading'), el('p', '', 'What you ask for shows up here while it comes in.'),
-          el('button', 'btn btn--primary', [icon('i-magnifying-glass'), 'Find something'], { type: 'button', 'data-act': 'search' })
-        ])];
-      });
-    } else if (want.t === 'outage') {
-      var o = want.note;
-      put(node, o, function () {
-        return [el('div', 'dlp-outage is-' + o.tone, [
-          icon('i-triangle-exclamation'),
-          el('span', 'dlp-outage__text', [el('b', '', o.title), o.line ? el('span', '', o.line) : null]),
-          o.retry || o.link ? el('span', 'dlp-outage__acts', [
-            o.retry ? el('button', 'btn btn--sm btn--secondary', 'Try again', { type: 'button', 'data-act': 'reach' }) : null,
-            o.link ? el('a', 'btn btn--sm btn--secondary', o.link.text, { href: o.link.href, 'data-act': 'open' }) : null
-          ]) : null
-        ], { role: 'status' })];
-      });
-    }
-  }
+  // What a page adds to a node on its own, which a new drawing knows nothing of.
+  var KEPT = { 'data-in': true, 'data-broken': true };
 
-  /* ── Rows that move ── */
+  function keyOf(node) { return node.nodeType === 1 ? node.getAttribute('data-key') : null; }
 
-  var SLIDE_MS = 320;
-
-  function flow(box, wants, make, fill, quiet) {
-    var have = {};
-    var before = [];
-    Array.prototype.slice.call(box.children).forEach(function (n) {
-      if (n._gone) return;
-      have[n.getAttribute('data-k')] = n;
-      before.push(n.getAttribute('data-k'));
+  function write(from, to, motion) {
+    to.getAttributeNames().forEach(function (name) {
+      if (from.getAttribute(name) !== to.getAttribute(name)) from.setAttribute(name, to.getAttribute(name));
     });
-    var keys = wants.map(function (w) { return w.k; });
-    if (keys.join('\n') === before.join('\n')) {
-      wants.forEach(function (w) { fill(have[w.k], w); });
-      return;
-    }
-    var move = !quiet && !window.matchMedia('(prefers-reduced-motion: reduce)').matches && box.getClientRects().length > 0;
-    var top = move ? box.getBoundingClientRect().top : 0;
-    var height = move ? box.offsetHeight : 0;
-    var was = {};
-    if (move) {
-      before.forEach(function (k) {
-        var r = have[k].getBoundingClientRect();
-        was[k] = { y: r.top - top, x: r.left, h: r.height };
-      });
-    }
-    var gone = before.filter(function (k) { return keys.indexOf(k) < 0; }).map(function (k) { return have[k]; });
-    // The next row's button comes to where the one of a row that goes stood.
-    var pressable = !quiet && gone.some(function (node) { return !!node.querySelector('.dlp-cancel'); });
-    var still = pressable ? window.MM.dom.moving(undefined, box) : null;
-    var at = null;
-    wants.forEach(function (w) {
-      var node = have[w.k];
-      if (!node) {
-        node = make(w);
-        node.setAttribute('data-k', w.k);
-        node._new = true;
-      }
-      fill(node, w);
-      var next = at ? at.nextSibling : box.firstChild;
-      if (node !== next) box.insertBefore(node, next);
-      at = node;
+    from.getAttributeNames().forEach(function (name) {
+      if (!to.hasAttribute(name) && !KEPT[name]) from.removeAttribute(name);
     });
-    gone.forEach(function (node) {
-      if (!move) { node.remove(); return; }
-      var w = was[node.getAttribute('data-k')];
-      node._gone = true;
-      node.inert = true;
-      Object.assign(node.style, { position: 'absolute', left: '0', right: '0', top: w.y + 'px', height: w.h + 'px', overflow: 'hidden' });
-      node.animate({ opacity: [1, 0], transform: ['none', 'scale(.98)'] }, { duration: 140, easing: 'ease-out', fill: 'forwards' })
-        .onfinish = function () { node.remove(); };
-    });
-    var all = Array.prototype.filter.call(box.children, function (n) { return !n._gone; });
-    if (move) slide(box, all, was, height);
-    all.forEach(function (n) { delete n._new; });
-    if (still && move) window.setTimeout(still, SLIDE_MS);
-    else if (still) still();
+    children(from, to, motion);
   }
 
-  function slide(box, nodes, was, height) {
-    var top = box.getBoundingClientRect().top;
-    var push = getComputedStyle(document.documentElement).getPropertyValue('--ease-push').trim() || 'ease-out';
-    var far = null;
-    var most = 90;
-    nodes.forEach(function (node) {
-      if (node._new) {
-        node.animate({ opacity: [0, 1], transform: ['translateY(6px)', 'none'] }, { duration: 220, delay: 60, easing: 'ease-out', fill: 'backwards' });
-        return;
-      }
-      var w = was[node.getAttribute('data-k')];
-      if (!w) return;
-      var r = node.getBoundingClientRect();
-      var dy = w.y - (r.top - top);
-      var dx = w.x - r.left;
-      if (Math.abs(dy) <= 0.5 && Math.abs(dx) <= 0.5) return;
-      if (Math.abs(dy) > most) { most = Math.abs(dy); far = node; }
-      node.animate({ transform: ['translate(' + dx + 'px,' + dy + 'px)', 'none'] }, { duration: SLIDE_MS, easing: push });
-    });
-    // The one that went furthest is lit on its way, so the eye can follow it.
-    if (far) {
-      far.classList.remove('is-travelling');
-      void far.offsetWidth;
-      far.classList.add('is-travelling');
-    }
-    if (Math.abs(box.offsetHeight - height) > 1) box.animate({ height: [height + 'px', box.offsetHeight + 'px'] }, { duration: 300, easing: push });
-  }
-
-  D.flow = flow;
-  D.poster = poster;
-  D.list = function (box, home) {
-    return {
-      draw: function (view, quiet) {
-        var active = document.activeElement;
-        var had = active && box.contains(active) ? { node: active, row: active.closest('[data-k]'), act: active.getAttribute('data-act') } : null;
-        flow(box, wantsOf(view), make, function (node, want) { fill(node, want, view); }, quiet);
-        if (!had || (document.activeElement === had.node && !(had.row && had.row._gone))) return;
-        // A row that was moved, or a part of one that was built anew, has dropped the keyboard.
-        var row = had.row && had.row.parentNode && !had.row._gone ? had.row : null;
-        (row && row.querySelector('[data-act="' + had.act + '"]') || home).focus({ preventScroll: true });
-      }
+  /* The children of *from* become those of *to*: one with the same data-key, or else in the same
+     place and of the same kind, stays and is written over. */
+  function children(from, to, motion) {
+    var keyed = {};
+    Array.prototype.forEach.call(from.childNodes, function (n) { if (keyOf(n) && !n._gone) keyed[keyOf(n)] = n; });
+    var at = from.firstChild;
+    var after = function (node) {
+      var next = node.nextSibling;
+      while (next && next._gone) next = next.nextSibling;
+      return next;
     };
-  };
+    while (at && at._gone) at = at.nextSibling;
+    Array.prototype.slice.call(to.childNodes).forEach(function (node) {
+      var key = keyOf(node);
+      var hit = key ? keyed[key] : at && !keyOf(at) && at.nodeType === node.nodeType && at.tagName === node.tagName ? at : null;
+      if (hit) {
+        if (key) delete keyed[key];
+        if (hit !== at) from.insertBefore(hit, at);
+        else at = after(at);
+        if (node.nodeType === 1) write(hit, node, motion);
+        else if (hit.textContent !== node.textContent) hit.textContent = node.textContent;
+      } else {
+        if (key && motion) node.setAttribute('data-in', '');
+        from.insertBefore(node, at);
+      }
+    });
+    while (at) {
+      var next = after(at);
+      if (!(keyOf(at) && keyed[keyOf(at)])) at.remove();
+      at = next;
+    }
+    Object.keys(keyed).forEach(function (key) { leave(keyed[key], motion); });
+  }
+
+  /* A row that goes folds away; anything else is gone at once. */
+  function leave(node, motion) {
+    if (!motion || !node.classList.contains('la') || !node.animate) { node.remove(); return; }
+    var height = node.offsetHeight;
+    node._gone = true;
+    node.inert = true;
+    node.setAttribute('aria-hidden', 'true');
+    node.style.overflow = 'hidden';
+    node.animate({ height: [height + 'px', '0px'], opacity: [1, 0] }, { duration: SLIDE_MS, easing: 'ease-out', fill: 'forwards' })
+      .onfinish = function () { node.remove(); };
+  }
+
+  function draw(box, view, quiet) {
+    var motion = !quiet && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    var to = el('div', '', nodesOf(view));
+    var keys = function (node) { return Array.prototype.map.call(node.querySelectorAll('.la'), function (li) { return li.getAttribute('data-key'); }); };
+    var next = keys(to);
+    // The next row's button comes to where the one of a row that goes stood.
+    var gone = !quiet && keys(box).some(function (key) { return next.indexOf(key) < 0; });
+    var still = gone ? window.MM.dom.moving(undefined, box) : null;
+    var active = document.activeElement;
+    var had = active && box.contains(active);
+    children(box, to, motion);
+    // A node that was moved has dropped the keyboard.
+    if (had && box.contains(active) && document.activeElement !== active) active.focus({ preventScroll: true });
+    if (still && motion) window.setTimeout(still, SLIDE_MS);
+    else if (still) still();
+    return !had || box.contains(document.activeElement);
+  }
+
+  D.draw = draw;
+  D.poster = poster;
 })();

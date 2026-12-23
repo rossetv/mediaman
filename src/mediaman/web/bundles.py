@@ -41,6 +41,7 @@ _BASE_CSS = (
     "css/_profile_picture.css",
     "css/_ui_feedback.css",
     "css/_watch.css",
+    "css/_you.css",
     "css/_dl_panel.css",
     "css/_dl_copies.css",
     "css/_on_fire.css",
@@ -72,6 +73,7 @@ _BASE_JS = (
 )
 #: The panes over Watch and the downloads the nav's chip opens, which no signed-out page draws.
 _SIGNED_IN_ONLY = {
+    "css/_you.css",
     "css/_search_field.css",
     "css/_modal.css",
     "css/_tiles.css",
@@ -140,7 +142,6 @@ _WATCH_CSS = (
     "css/_watch_preview.css",
     *_TITLE_CSS,
     "css/_watch_next.css",
-    "css/_you.css",
 )
 _WATCH_JS = (
     "js/watch/core.js",

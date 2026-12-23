@@ -64,6 +64,7 @@ const scenarios = {
       noTime: tell({ left: null }),
       long: tell({ left: 3599 }),
       filing: tell({ state: 'placing' }, D.over({ outage: 'filing' })),
+      filingAhead: tell({}, D.over({ outage: 'filing' })),
       spentWhenOver: D.over({ stops: ['used_up 2026-01-05T02:00:00+00:00'] }),
       days: ['2026-01-09T09:00:00Z', '2026-01-20T09:00:00Z', '2026-01-05T18:00:00Z', null].map(D.when),
       numbers: [[1, 2, 3, 5], [7, 8], [4]].map(D.numbers),
@@ -167,14 +168,6 @@ const scenarios = {
     };
   },
   // The rows of Downloads: one time each.
-  arrivals: () => {
-    const row = (more) => ({ kind: 'film', state: 'downloading', percent: 40, minutes: 75, season: null, episodes: [], copy: '', who: [], ...more });
-    const show = { kind: 'show', season: 2, episodes: [[2, 4]] };
-    return [[row()], [row({ minutes: null })], [row(show)], [row({ ...show, season: null, episodes: [[1, 1], [2, 1]] })], [row({ copy: 'another' })],
-      [row({ ...show, copy: 'another' })], [row({ ...show, copy: 'better', episodes: [1, 2, 3, 4].map((n) => [2, n]) })],
-      [row({ ...show, episodes: [[2, 1], [2, 2], [2, 5]] })], [row({ ...show, season: 0, episodes: [[0, 2]] })],
-      [row(), 'client'], [row({ state: 'almost_ready', percent: 100 }), 'filing'], [row({ who: ['mia', 'sam', 'jo'] })]].map((a) => D.arrival(a[0], a[1] || ''));
-  },
   made: () => {
     const show = find('admin', 'tv-601');
     const searching = find('admin', 'movie-503');

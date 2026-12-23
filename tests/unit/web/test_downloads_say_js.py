@@ -157,23 +157,6 @@ def test_a_search_held_back_by_another_show_s_copies_says_why_to_an_admin_alone(
     )
 
 
-def test_a_row_of_downloads_says_one_time_and_what_it_is_of() -> None:
-    assert [(a["when"], a["sub"]) for a in _run("arrivals")] == [
-        ("1 h 15 min left", "Film · 40%"),
-        ("Downloading", "Film · 40%"),
-        ("1 h 15 min left", "S2 E4 · 40%"),
-        ("1 h 15 min left", "Several seasons · 40%"),
-        ("1 h 15 min left", "Another copy · 40%"),
-        ("1 h 15 min left", "Another copy · S2 E4 · 40%"),
-        ("1 h 15 min left", "Better copy · S2 E1–4 · 40%"),
-        ("1 h 15 min left", "S2, 3 episodes · 40%"),
-        ("1 h 15 min left", "Specials E2 · 40%"),
-        ("On hold", "Film · 40%"),
-        ("Can’t be filed yet", "Film"),
-        ("1 h 15 min left", "Film · 40% · for mia and 2 others"),
-    ]
-
-
 def test_no_time_is_told_while_the_download_program_or_mediaman_cannot_be_reached() -> None:
     client, unreached = _run("client"), _run("unreached")
     for key in ("tv-601", "movie-512", "movie-514", "movie-511", "movie-513"):
@@ -551,6 +534,7 @@ def test_the_states_the_moments_do_not_have_and_the_little_words() -> None:
         "noTime": ["34%", "", False],
         "long": ["1 h 00", "Ready around 19:09", False],
         "filing": ["Can’t be filed yet", "", False],
+        "filingAhead": ["34%", "Waits to be put in the library", False],
         "spentWhenOver": {"stopped": False, "unknown": False, "filing": False, "quota": ""},
         "days": ["on Friday", "on 20 January", "", ""],
         "numbers": ["1–3 and 5", "7 and 8", "4"],

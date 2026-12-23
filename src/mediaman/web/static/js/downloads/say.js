@@ -6,7 +6,6 @@
  *                             with no end known, and whether *when* is only a remark
  *   holds(item)               whether an admin has to act on it, wherever the list has it
  *   why(item)                 what holds it up, for an admin, else ""
- *   arrival(row, outage)      {when, sub} of a row of Downloads: one time, and what it is of
  *   facts(item, outage, setup)  the sentences of its opened row, "" where there is nothing to add
  *   episodes(item)            {list: [{n, state, name, play}], note}, or null for fewer than two, or
  *                             where of several seasons one comes whole
@@ -33,6 +32,7 @@
  *   part(row)                 "Season 2", "3 seasons", "Specials", "" for a film
  *   ready(row)                "3 of 9 ready", "All 9 ready", ""
  *   why(row, admin)           why one that is looked for, or not out, is not here
+ *   since(iso)                "today", "Friday", "2 December"
  *   when(iso)                 "at 18:30", "tomorrow at 02:00", "on Friday"; "" for a time gone by
  *   numbers([1, 2, 3, 5])     "1–3 and 5"
  *
@@ -217,40 +217,6 @@
     return last - first === episodes.length - 1 ? name + ' E' + first + '–' + last : name + ', ' + episodes.length + ' episodes';
   }
 
-  D.arrival = function (row, outage) {
-    var held = outage && outage !== 'unreached' && outage !== 'filing';
-    var copy = row.copy === 'better' ? 'Better copy' : row.copy ? 'Another copy' : '';
-    var of = row.kind === 'film' ? (copy ? '' : 'Film') : row.season === null ? 'Several seasons'
-      : row.episodes.length ? numbered(row.season, row.episodes) : seasonName(row.season);
-    return {
-      when: held ? 'On hold' : row.state === 'almost_ready' ? (outage === 'filing' ? UNFILED : 'Nearly there') : row.state === 'queued' ? 'Getting it'
-        : known(row.minutes) ? duration(row.minutes) + ' left' : 'Downloading',
-      sub: line(copy, of, row.percent > 0 && row.percent < 100 ? row.percent + '%' : '', askers({ who: row.who }))
-    };
-  };
-
-  /* A row of what is still looked for, as GET /api/downloads/strip gives it: `when`, the one line of
-     how that stands, and what it is of. */
-  D.looked = function (row, outage, setup, admin) {
-    var stopped = outage && outage !== 'filing' && outage !== 'unreached' && outage !== 'client' && outage !== 'paused' &&
-      outage !== 'waiting' && outage !== 'news_server';
-    var names = row.seasons.map(seasonName);
-    var word = row.looking ? (row.told === 'another' ? 'Looking for another copy' : 'Looking for a copy')
-      : row.sought ? 'Not available yet' : 'Looking for a copy';
-    var next = row.looking || !row.next_look ? '' : nextLook(row.next_look);
-    var told = row.told;
-    return {
-      when: setup ? 'Not looking yet. ' + setup
-        : waitsFor(row) ? waitsFor(row)
-        : stopped ? 'On hold'
-        : told === 'no_space' || told === 'unsure_no_space' ? NO_ROOM
-        : told === 'news_server' || told === 'library_away' || (told === 'anothers' && admin && !row.looking) ? D.toldAs(told, admin) + (told === 'anothers' && next ? ' ' + next : '')
-        : next ? word + '. ' + next : word,
-      sub: line(row.kind === 'film' ? 'Film' : names.length > 3 ? names.length + ' seasons' : names.join(', ') || 'Show',
-        row.since ? 'since ' + since(row.since) : '', askers({ who: row.who }))
-    };
-  };
-
   /* "Searches are used up until 00:00", by an answer's *stops*; '' where they are not. */
   D.usedUp = function (stops) {
     var stop = (stops || []).filter(function (s) { return /^used_up/.test(s); })[0];
@@ -380,6 +346,8 @@
     return d.getDate() + ' ' + MONTHS[d.getMonth()] + year;
   }
 
+  D.since = waitedSince;
+
   function waitedSince(iso) {
     var days = daysAgo(iso);
     return days <= 0 ? 'today' : days === 1 ? 'yesterday' : days < 7 ? weekday(iso) : longDay(iso);
@@ -437,6 +405,8 @@
       case 'hold': return held(row);
       case 'room': return told('Making room', { line: known(row.room_bytes) ? D.gb(row.room_bytes) + ' still to free' : '' });
       case 'downloading': {
+        // Until that is mended nobody can watch it, so no time is promised.
+        if (over && over.filing) return told(percent + '%', { line: 'Waits to be put in the library', bar: true });
         var left = row.left;
         if (!known(left)) return told(percent + '%', { bar: true });
         var time = countdown(left);

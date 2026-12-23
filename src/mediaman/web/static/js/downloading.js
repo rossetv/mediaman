@@ -1,17 +1,17 @@
 /* What is downloading, asked for once per tab for whoever shows it: the
  * Watch page's row and the header's download chip. On MM.downloading:
  *
- *   subscribe(fn)  fn({ summary, items, arriving, looked, setup, rate, chip, own, outage, lost, at })
+ *   subscribe(fn)  fn({ summary, items, rows, quiet, setup, rate, chip, own, outage, lost, at })
  *                  now, when something is known, and on every answer; returns
- *                  what ends it. The first one starts the asking. chip, own and
- *                  the rows of Downloads, arriving and looked, are the answer's, null
- *                  and [] where it has none, each row with an id; at is when it came.
+ *                  what ends it. The first one starts the asking. chip, own, rows
+ *                  (what is waited for) and quiet (the copies fetched by itself) are the
+ *                  answer's, null and [] where it has none; at is when it came.
  *   last()         the same, or null.
  *   now()          ask soon: something was just asked for.
- *   hide(id)       take a row out at once, as it is being cancelled.
- *   look(id)       have a row say at once that it is looked for.
- *   settle(id, went)  the press is answered: where it *went*, the row stays so in
- *                  every answer asked for before that, else it is as it was.
+ *   panel(open)    while the Downloads panel is open, ask for the episodes too.
+ *   hide(key)      take a row (of quiet: "quiet:" and its key) out at once, as it is stopped.
+ *   settle(key, went)  the press is answered: where it *went*, the row stays out of
+ *                  every answer asked for before that, else it is back.
  *
  *   importing(state, percent)   all of it is in and the import is all that is
  *                  left, which every page says as "Importing", with no time left.
@@ -41,9 +41,9 @@
   var failures = 0;
   var eagerUntil = 0;
   var age = 0; // how old the answer was as it came
-  var rows = [[], []]; // arriving and looked, as they were answered
-  var hidden = {}; // by id: from when on an answer may have the row again
-  var pressed = {}; // the same of a row being looked for since a press
+  var answered = { rows: [], quiet: [] }; // as the answer had them
+  var hidden = {}; // by key: from when on an answer may have the row again
+  var withEps = false; // whether the panel is open
   var started = false;
   var ended = false;
 
@@ -57,7 +57,8 @@
     var sum = state.summary;
     return sum.active > 0 || Date.now() < eagerUntil ||
       state.items.some(function (item) { return item.state === 'queued'; }) ||
-      state.arriving.length > 0 ||
+      state.rows.some(function (row) { return row.state !== 'looking' && row.state !== 'later'; }) ||
+      state.quiet.length > 0 ||
       // One of the person's own that the titles and their count leave out.
       state.own.some(function (item) { return item.state === 'downloading'; });
   }
@@ -73,46 +74,42 @@
   function take(data, asked) {
     if (!data || !data.summary || !Array.isArray(data.items)) return false;
     age = data.age_ms || 0;
-    rows = [data.arriving, data.looked].map(function (list) {
-      return (list || []).map(function (row) { return Object.assign({ id: row.key }, row); });
-    });
-    [hidden, pressed].forEach(function (since) {
-      Object.keys(since).forEach(function (id) { if (asked > since[id]) delete since[id]; });
-    });
-    state = { summary: data.summary, items: data.items, chip: data.chip || null, own: data.own || [], arriving: showing(0), looked: showing(1), setup: data.setup || '', rate: data.rate || 0, outage: data.outage || '', soon: data.soon || 0, lost: false, at: Date.now() };
+    answered = { rows: data.rows || [], quiet: data.quiet || [] };
+    Object.keys(hidden).forEach(function (key) { if (asked > hidden[key]) delete hidden[key]; });
+    state = { summary: data.summary, items: data.items, chip: data.chip || null, own: data.own || [], rows: showing('rows', ''), quiet: showing('quiet', 'quiet:'), setup: data.setup || '', rate: data.rate || 0, outage: data.outage || '', soon: data.soon || 0, lost: false, at: Date.now() };
     return true;
   }
 
-  function showing(which) {
-    return rows[which].filter(function (row) { return hidden[row.id] === undefined; }).map(function (row) {
-      return pressed[row.id] === undefined ? row : Object.assign({}, row, { looking: true, look: false });
-    });
+  function showing(which, prefix) {
+    return answered[which].filter(function (row) { return hidden[prefix + row.key] === undefined; });
   }
 
-  function hide(id) {
-    hidden[id] = Infinity;
+  function hide(key) {
+    hidden[key] = Infinity;
     redraw();
   }
 
-  function look(id) {
-    pressed[id] = Infinity;
-    redraw();
-  }
-
-  function settle(id, went) {
-    [hidden, pressed].forEach(function (since) {
-      if (since[id] === undefined) return;
-      if (went) since[id] = Date.now();
-      else delete since[id];
-    });
+  function settle(key, went) {
+    if (hidden[key] !== undefined) {
+      if (went) hidden[key] = Date.now();
+      else delete hidden[key];
+    }
     redraw();
     now();
   }
 
   function redraw() {
     if (!state) return;
-    state = Object.assign({}, state, { arriving: showing(0), looked: showing(1) });
+    state = Object.assign({}, state, { rows: showing('rows', ''), quiet: showing('quiet', 'quiet:') });
     tell();
+  }
+
+  function panel(open) {
+    if (withEps === open) return;
+    withEps = open;
+    if (!open) return;
+    if (inFlight) again = true;
+    else if (started) wait(0);
   }
 
   /* An older answer misses what has started since it was made. */
@@ -150,7 +147,7 @@
       return soon;
     }
     // Signed out, nobody here asked to go to the sign-in page.
-    MM.api.get(URL, { stay: true, hold: true, signal: request.signal }).then(function (data) {
+    MM.api.get(withEps ? URL + '?panel=1' : URL, { stay: true, hold: true, signal: request.signal }).then(function (data) {
       var soon = over();
       if (!take(data, asked)) { failed(null); return; }
       failures = 0;
@@ -215,8 +212,8 @@
     subscribe: subscribe,
     last: function () { return state; },
     now: now,
+    panel: panel,
     hide: hide,
-    look: look,
     settle: settle,
     label: {
       needs_attention: 'Needs attention',

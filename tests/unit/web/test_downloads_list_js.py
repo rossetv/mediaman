@@ -1,5 +1,4 @@
-"""The Downloads panel and the header's chip run under node over the one reader that feeds both:
-what they list and say, and what Cancel does."""
+"""The Downloads panel run under node on the made-up answers of downloads_rows.json."""
 
 from __future__ import annotations
 
@@ -19,167 +18,126 @@ def _run(scenario: str):
     return json.loads(result.stdout)
 
 
-def test_a_row_says_one_time_and_fills_its_poster_as_far_as_the_title_is() -> None:
-    first, show, queued, better = _run("rows")["rows"]
-    assert first == {
-        "name": "Film 1", "when": "12 min left", "sub": "Film · 40% · for mia", "error": "",
-        "fill": "40", "cancel": True,
-    }  # fmt: skip
-    assert (show["when"], show["sub"]) == ("<1 min left", "S1 E1–4 · 7%")
-    assert (queued["when"], queued["sub"]) == ("Getting it", "Film")
-    assert (better["when"], better["sub"], better["cancel"]) == (
-        "Nearly there",
-        "Better copy",
-        False,
+def test_each_moment_stands_as_rows_with_what_is_not_found_under_what_comes() -> None:
+    seen = _run("moments")
+    one = seen["one/admin"]
+    assert one["rows"] == ["The Lantern Coast, 2025|12 min, ready in 12 minutes|Ready around 18:22"]
+    assert one["open"] == ["movie-101"]
+    assert one["buttons"] == ["Stop", "Open the film"]
+    assert seen["looking/admin"]["heads"] == ["Not found yet"]
+    assert seen["looking/admin"]["rows"][0] == (
+        "Copper Orchard, 2016|Still looking|None fits your rules. Looks again tomorrow at 16:10"
     )
+    assert seen["mixed/admin"]["heads"] == ["Not found yet"]
+    assert seen["broken/admin"]["buttons"] == ["Look now", "Stop looking", "Open the film"]
+    assert seen["mend/admin"]["rows"][1] == "Red Quarter, 2024|Making room|11 GB still to free"
+    assert seen["empty/admin"]["empty"] == ["Nothing to wait for"]
+    assert seen["disk/admin"]["notes"] == ["The disk is full"]
+    assert seen["quota/admin"]["notes"] == ["Today’s searches are used up"]
 
 
-def test_the_chip_counts_and_times_the_rows_of_the_panel() -> None:
-    chip = _run("rows")["chip"]
-    assert (chip["word"], chip["ring"], chip["going"]) == ("4 · <1 min", "37", True)
-    assert chip["label"] == "Downloads, 4 arriving, the next one in <1 min"
+def test_a_member_is_told_of_no_copies_no_speed_and_not_what_comes_by_itself() -> None:
+    seen = _run("moments")
+    assert seen["fix/admin"]["quiet"] == ["A better file for Harbour Lights is coming by itself"]
+    assert seen["one/admin"]["speed"] == ["58.2\u00a0MB/s"]
+    for name, told in seen.items():
+        if name.endswith("/member"):
+            assert (told["quiet"], told["speed"]) == ([], []), name
+            assert not {"Stop", "See the copies", "Other copies", "Look now"} & set(told["buttons"])
+    assert seen["one/member"]["buttons"] == ["Take back", "Open the film"]
 
 
-def test_an_open_panel_shows_a_new_download_with_the_chip_and_asks_nothing_itself() -> None:
-    out = _run("oneRead")
-    assert (out["empty"], out["chip"]["word"], out["chip"]["going"]) == (["none"], "", False)
-    assert out["after"] == {"keys": ["movie-1"], "word": "12 min"}
-    assert out["reads"] == 1
+def test_a_row_opens_in_place_one_at_a_time_and_shows_the_season_s_numbers() -> None:
+    seen = _run("inside")
+    assert seen["tiles"] == ["there plays"] * 3 + ["arriving"] * 6
+    assert seen["notes"] == ["All ready around 18:50 · Mia asked · 1 of 13 GB"]
+    assert seen["poster"] == "Play episode 1, Northern Desk"
+    assert (seen["closed"], seen["one"], seen["none"]) == ([], ["tv-201"], [])
+    assert seen["atKey"] == ["movie-102"]
+    # The episodes are asked for only while the panel is open.
+    assert seen["asked"] == "/api/downloads/strip?panel=1"
+    assert seen["shut"] == "/api/downloads/strip"
 
 
-def test_what_is_still_looked_for_stands_under_what_arrives_and_not_on_the_chip() -> None:
-    out = _run("still")
-    assert out["keys"] == ["movie-1", "still", "movie-5:looked", "movie-6:looked"]
-    assert out["chip"]["word"] == "12 min"
-    # With nothing arriving it is all there is, and nobody is told that nothing is on.
-    assert out["alone"] == ["still", "movie-5:looked"]
-    assert (out["quiet"]["word"], out["quiet"]["going"]) == ("", False)
+def test_what_is_under_one_s_eyes_keeps_its_place_and_says_ready_until_the_panel_is_shut() -> None:
+    seen = _run("kept")
+    assert seen["after"] == [*seen["before"], "movie-999"]
+    assert seen["same"] and seen["focus"]
+    assert seen["done"] == ["Ready", "/watch/play/5", ["Play", "Open the film"]]
+    assert seen["before"][0] not in seen["again"]
 
 
-def test_a_title_looked_for_says_in_one_line_how_that_stands_and_when_it_looks_again() -> None:
-    out = _run("still")
-    said = {
-        name: out[name]["when"] for name in out if name not in ("keys", "chip", "alone", "quiet")
-    }
-    assert said == {
-        "found": "Not available yet. Looks again at 00:00.",
-        "never": "Looking for a copy",
-        "spent": "Looking for a copy. Looks again at 00:00.",
-        "past": "Not available yet",
-        "looking": "Looking for a copy",
-        "room": "There’s no room for it yet. It goes on once there is.",
-        "others": "The copies found so far were of another show. It goes on looking."
-        " Looks again at 00:00.",
-        "show": "Not available yet. Looks again at 00:00.",
-        "viewer": "Not available yet. Looks again at 00:00.",
-        "setup": "Not looking yet. Add an indexer in Settings and it starts looking.",
-    }
-    assert out["found"]["sub"] == "Film · since Tuesday"
-    assert out["show"]["sub"] == "Season 2, Season 3 · since Tuesday · for mia"
-    assert (out["found"]["fill"], out["found"]["look"], out["found"]["stop"]) == ("0", True, True)
-    assert (out["viewer"]["look"], out["viewer"]["stop"]) == (False, True)
-
-
-def test_look_now_is_said_at_once_and_never_claimed_with_no_searches_left() -> None:
-    out = _run("lookNow")
-    assert (out["atOnce"], out["again"], out["after"]) == (
-        "Looking for a copy",
-        False,
-        "Looking for a copy",
-    )
-    assert out["sent"] == [["/api/downloads/movie-5/look", {}]]
-    told = ["Searches are used up until 00:00. It goes on by itself."]
-    stands = "Not available yet. Looks again at 00:00."
-    assert out["late"] == [told, stands]
-    assert out["spent"] == [told, [], stands]
-
-
-def test_stop_looking_goes_out_at_the_press_and_its_undo_puts_the_row_where_it_was() -> None:
-    out = _run("stopLooking")
-    assert out["atOnce"] == ["movie-1", "still", "movie-5:looked", "movie-7:looked"]
-    assert out["said"] == ["Film 6 is no longer looked for"]
-    assert out["back"] == ["movie-1", "still", "movie-5:looked", "movie-6:looked", "movie-7:looked"]
-    assert out["toasts"][-1] == "Looking for Film 6 again"
-    assert [url for url, _ in out["sent"]] == [
-        "/api/downloads/movie-6/stop",
-        "/api/watch/manage/tmdb-movie-6/wanted",
+def test_stop_goes_out_at_the_press_and_undo_asks_for_just_what_it_stopped() -> None:
+    seen = _run("stop")
+    film, season, member = seen["film"], seen["season"], seen["member"]
+    assert (film["atOnce"], film["said"]) == (False, ["Stopped The Lantern Coast."])
+    assert film["again"] == [["/api/watch/manage/tmdb-movie-101/wanted", {"wanted": True}]]
+    assert film["back"] == ["movie-101"]
+    assert season["said"] == ["Stopped. The 4 that are ready stay."]
+    assert season["row"] is None
+    assert season["posted"] == [
+        "/api/downloads/tv-201/stop",
+        {"seasons": [1], "episodes": [[1, n] for n in range(4, 10)]},
     ]
-
-
-def test_no_row_changes_places_while_the_panel_is_open() -> None:
-    out = _run("places")
-    assert out["keys"] == ["movie-2", "movie-3", "movie-4"] and out["same"]
-    # One that went and comes back, as by Undo, takes the place it had.
-    assert (out["less"], out["back"]) == (["movie-3", "movie-4"], out["keys"])
-    # Opened again, it has the order the server gives.
-    assert out["again"] == ["movie-4", "movie-3", "movie-2"]
-
-
-def test_cancel_goes_out_at_the_press_and_undo_asks_for_just_what_it_stopped() -> None:
-    out = _run("cancel")
-    assert out["atOnce"] == {"keys": ["movie-1"], "chip": "12 min"}
-    body = {"seasons": [1], "episodes": [[1, 1], [1, 2], [1, 3], [1, 4]]}
-    assert out["posted"] == [["/api/downloads/tv-9/stop", body]]
-    # Nor does an answer from before it bring the row back.
-    assert out["stale"] == ["movie-1"]
-    assert out["said"] == ["Small Hours: 2 arrived, the rest is cancelled"]
-    again = {"wanted": True, "season": 1, "episodes": [3, 4]}
-    assert out["again"] == [["/api/watch/manage/tmdb-tv-9/wanted", again]]
-    assert out["back"] == ["movie-1", "tv-9"]
-
-
-def test_a_cancel_says_what_became_of_it_and_offers_undo_only_where_it_stopped_something() -> None:
-    out = _run("cancelSaid")
-    assert out["film"] == {
-        "said": "Film 1 is cancelled",
-        "again": [["/api/watch/manage/tmdb-movie-1/wanted", {"wanted": True}]],
-    }
-    assert out["here"] == {"said": "Film 1 is already here", "again": []}
-    # Pressed twice, the second has stopped nothing more.
-    assert out["twice"] == {"said": "Film 1 is cancelled", "again": []}
-    assert out["copy"] == {"said": "Film 1 is cancelled", "again": []}
-    assert out["viewer"]["again"] == [
+    assert season["again"] == [
         [
-            "/api/search/download",
-            {"media_type": "tv", "tmdb_id": 9, "title": "Small Hours", "search_seasons": [1]},
+            "/api/watch/manage/tmdb-tv-201/wanted",
+            {"wanted": True, "season": 1, "episodes": [4]},
         ]
     ]
+    assert member["said"] == ["You no longer ask for The Lantern Coast."]
+    assert member["posted"][0] == "/api/downloads/movie-101/forget"
+    assert member["again"][0][0] == "/api/search/download"
 
 
-def test_a_refused_cancel_brings_the_row_back_with_the_reason() -> None:
-    out = _run("refused")
-    assert (out["row"]["error"], out["errors"]) == ("Try again.", [])
-    # With the panel shut it is said over the page.
-    assert out["shut"] == ["Try again."]
+def test_a_stop_that_comes_too_late_says_so() -> None:
+    seen = _run("stop")
+    assert seen["late"]["said"] == ["Too late to stop The Lantern Coast. It is already here."]
+    assert seen["late"]["row"] == "Ready"
+    assert seen["importing"]["said"] == [
+        "Too late to stop The Lantern Coast. It is being put in place."
+    ]
+    assert seen["importing"]["row"] == "12 min, ready in 12 minutes"
 
 
-def test_what_stops_downloads_stands_over_the_list_and_marks_the_chip() -> None:
-    out = _run("outage")
-    assert out["client"]["said"].startswith("Nothing is moving")
-    assert (out["client"]["row"], out["client"]["chip"]["stopped"]) == ("On hold", True)
-    # mediaman answers and NZBGet is out: "Try again" asks it anew.
-    assert out["asked"] == 1
-    # Not set up yet is nothing out of order, and "find something" would jar under it.
-    assert out["unset"]["said"].startswith("Nothing new can be found")
-    assert (out["unset"]["keys"], out["unset"]["stopped"]) == (["outage"], False)
+def test_what_comes_by_itself_is_one_line_that_opens_to_the_episode_and_its_stop() -> None:
+    seen = _run("quiet")
+    assert seen["closed"] == "false"
+    assert seen["lines"] == [
+        "Season 2, episode 5, Salt. Done in 2 minutes. The one you have plays until then."
+    ]
+    assert seen["posted"] == [
+        "/api/downloads/tv-202%3Acopy/stop",
+        {"seasons": [2], "episodes": [[2, 5]]},
+    ]
+    assert seen["said"] == ["Stopped. The one you have stays."]
 
 
-def test_one_failed_read_is_no_news_and_while_mediaman_is_lost_the_rows_stay_as_they_were() -> None:
-    out = _run("outage")
-    assert out["once"] == ""
-    # An error is an answer: mediaman is there.
-    assert out["broken"]["said"].startswith("Downloads aren’t available right now")
-    assert out["lost"]["said"].startswith("Can’t reach mediaman")
-    for one in (out["broken"], out["lost"]):
-        assert (one["keys"], one["word"]) == (["outage", "movie-1"], "")
-    assert out["back"] == {"said": "", "keys": ["movie-1"]}
+def test_many_waiting_their_turn_fold_into_one_row() -> None:
+    seen = _run("fold")
+    assert seen == {"rows": 5, "more": "15 more, waiting their turn", "all": 20}
 
 
-def test_the_keyboard_goes_from_a_cancelled_row_to_the_panel_and_reaches_undo() -> None:
-    out = _run("keyboard")
-    assert (out["gone"], out["undo"], out["round"]) == ("dlp__title", True, "dlp__x")
-    assert out["shut"] == {"open": False, "chip": True}
+def test_look_now_is_pressed_once_and_never_claimed_with_no_searches_left() -> None:
+    seen = _run("look")
+    assert seen["busy"] == "Looking…"
+    assert seen["after"] == ["Look now", ["Looking for Copper Orchard now."], 1]
+    assert seen["spent"] == [["Searches are used up until 02:00. It goes on by itself."], 0]
 
 
-def test_before_the_first_answer_it_is_loading_unless_mediaman_is_lost() -> None:
-    assert _run("loading") == {"before": ["skel0", "skel1"], "lost": ["outage"]}
+def test_the_copies_of_a_title_open_in_the_pane_and_escape_returns_to_its_row() -> None:
+    seen = _run("copies")
+    assert seen["asked"] == ["tv-201", 1, 9]
+    assert (seen["title"], seen["wide"], seen["box"]) == ("Copies", True, True)
+    assert seen["back"] == ["Downloads", False, True, "Other copies", "closed"]
+    assert seen["chosen"] == ["Finding it…", "Downloads"]
+    assert "Other copies" not in seen["without"]
+
+
+def test_unreached_keeps_the_rows_signed_out_drops_them_and_the_first_moment_waits() -> None:
+    seen = _run("unreached")
+    assert seen["lost"] == [["Can’t reach mediaman"], ["movie-101"]]
+    # A server that answers wrongly is not downloads standing still: the row keeps its time.
+    assert seen["broken"][1] == "12 min, ready in 12 minutes"
+    assert seen["signedOut"] == [["You’re signed out"], []]
+    assert seen["first"] == ["One moment"]

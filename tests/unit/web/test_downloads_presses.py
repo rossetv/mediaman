@@ -203,8 +203,9 @@ def test_stop_reaches_what_the_download_program_still_unpacks(fake, admin):
 
 
 def _cancel_and_undo(conn, page: TestClient, name: str, key: str) -> dict:
-    """*name* presses Cancel on the row *key* of the panel and then Undo: each request is made by the
-    page's own script and answered by the app's own route. Returns what the cancel answered."""
+    """*name* presses Stop or Take back on the row *key* of the panel and then Undo: each request
+    is made by the page's own script and answered by the app's own route. Returns what the press
+    answered."""
 
     def script(answer: dict) -> list:
         ran = run_node(LIST_PAGE, "undo", json.dumps(row), json.dumps(answer))
@@ -212,8 +213,8 @@ def _cancel_and_undo(conn, page: TestClient, name: str, key: str) -> dict:
         return json.loads(ran.stdout)
 
     titles.forget_built()
-    seen = titles.glance(conn, "0" * 64, name, admin=name == "alex")
-    row = next(i for i in (*seen["arriving"], *seen["looked"]) if i["key"] == key)
+    seen = titles.glance(conn, "0" * 64, name, admin=name == "alex", panel=True)
+    row = next(i for i in seen["rows"] if i["key"] == key)
     ((url, body), *_) = script({})
     reply = page.post(url, json=body)
     assert key not in _keys(reply)
