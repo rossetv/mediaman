@@ -126,12 +126,53 @@ const scenarios = {
     return p.words('.cp__now');
   },
 
-  // A show the row names no season of is asked for the season its first missing episode is of.
-  async seasonless() {
+  // A show waited for in several seasons: a button for each, and what was found is kept.
+  async seasons() {
     const p = page();
-    await p.open({ key: 'tv-9', kind: 'show', title: 'Small Hours', season: null, copies: true,
-      eps: [{ season: 1, n: 1, state: 'there' }, { season: 2, n: 3, state: 'missing' }] });
-    return { url: p.sent.got[0].url, head: p.words('.cp-head p') };
+    p.server.get = () => found([copy(p.sent.got.length)]);
+    await p.open({ key: 'tv-9', kind: 'show', title: 'Small Hours', season: null, seasons: [0, 1, 2], copies: true,
+      eps: [{ season: 0, n: 1, state: 'there' }, { season: 1, n: 3, state: 'missing' }, { season: 2, n: 1, state: 'missing' }, { season: 2, n: 2, state: 'missing' }] });
+    const shows = () => ({
+      on: p.all('.cp-seasons .fpill').filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.textContent),
+      copy: p.all('.cp').map((li) => li.getAttribute('data-id')), head: p.words('.cp-head p'),
+    });
+    const out = { buttons: p.words('.cp-seasons .fpill'), first: shows() };
+    await p.press(p.byWords('.cp-seasons .fpill', 'Season 2'));
+    out.next = shows();
+    await p.press(p.byWords('.cp-seasons .fpill', 'Season 1'));
+    out.back = shows();
+    out.got = p.sent.got.map((g) => g.url.split('?')[1]);
+    await p.open({ key: 'tv-9', kind: 'show', title: 'Small Hours', season: 1, seasons: [1], copies: true });
+    out.one = p.all('.cp-seasons').length;
+    return out;
+  },
+
+  // Left for another season while it was still looking, it is not asked again on the way back.
+  async stillLooking() {
+    const p = page();
+    const answers = [];
+    p.server.get = () => new Promise((resolve) => { answers.push(resolve); });
+    await p.open({ key: 'tv-9', kind: 'show', title: 'Small Hours', season: null, seasons: [1, 2], copies: true, eps: [] });
+    await p.press(p.byWords('.cp-seasons .fpill', 'Season 2'));
+    await p.press(p.byWords('.cp-seasons .fpill', 'Season 1'));
+    answers[1](found([copy(2)]));
+    await settle();
+    const early = p.all('.cp').length;
+    answers[0](found([copy(1)]));
+    await settle();
+    return { sent: p.sent.got.length, early, copy: p.all('.cp').map((li) => li.getAttribute('data-id')) };
+  },
+
+  // What a whole season's pack says of the episodes already here, before its press.
+  async pack() {
+    const of = async (there, episodes, asked = null) => {
+      const p = page();
+      p.server.get = () => found([copy(1, { pack: true, episodes: episodes.map((n) => ({ season: 1, number: n })) })], { season: 1, episode: asked });
+      const eps = [1, 2, 3].map((n) => ({ season: 1, n, state: n <= there ? 'there' : 'missing' }));
+      await p.open({ key: 'tv-9', kind: 'show', title: 'Small Hours', season: 1, seasons: [1], copies: true, eps });
+      return p.words('.cp__from').filter((words) => words.includes('replaces the'));
+    };
+    return { two: await of(2, [1, 2, 3]), one: await of(2, [2, 3]), unlisted: await of(2, []), none: await of(0, [1, 2, 3]), asked: await of(2, [1, 2, 3], 3) };
   },
 
   async choose() {

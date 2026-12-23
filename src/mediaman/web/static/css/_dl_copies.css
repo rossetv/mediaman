@@ -6,6 +6,9 @@
 .cp-title { font-family: var(--font-display); font-size: calc(22rem / 17); font-weight: 700; line-height: 1.15; letter-spacing: -.02em; overflow-wrap: anywhere; }
 .cp-title:focus { outline: none; }
 .cp-head p { margin-top: 3px; font-size: calc(14rem / 17); color: var(--t2); }
+.cp-seasons { display: flex; flex-wrap: wrap; gap: 2px; margin: 8px -4px 0; }
+.cp-seasons .fpill { min-height: 44px; }
+.cp-seasons .fpill:focus-visible { outline-offset: -3px; }
 .cp-sum { margin: 6px 4px 12px; font-size: calc(14rem / 17); line-height: 1.45; color: var(--t2); text-wrap: pretty; }
 .cp-note { margin: -4px 4px 12px; font-size: calc(13rem / 17); line-height: 1.45; color: var(--t3); overflow-wrap: anywhere; }
 .cp-wait { display: flex; flex-direction: column; gap: 8px; }

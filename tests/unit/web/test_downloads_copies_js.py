@@ -58,10 +58,28 @@ def test_a_copy_that_waits_for_room_is_not_said_to_be_on_its_way() -> None:
     ]
 
 
-def test_a_show_of_several_seasons_is_asked_for_the_first_one_missing() -> None:
-    told = _run("seasonless")
-    assert told["url"] == "/api/downloads/tv-9/copies?season=2"
-    assert told["head"] == ["Season 2"]
+def test_a_show_waited_for_in_several_seasons_reaches_each_and_asks_each_once() -> None:
+    told = _run("seasons")
+    assert told["buttons"] == ["Specials", "Season 1", "Season 2"]
+    assert told["first"] == {"on": ["Season 1"], "copy": ["c1"], "head": ["Episode 3"]}
+    assert told["next"] == {"on": ["Season 2"], "copy": ["c2"], "head": []}
+    assert told["back"] == told["first"]
+    assert told["got"] == ["season=1&episode=3", "season=2"]
+    assert told["one"] == 0
+
+
+def test_a_season_left_while_it_is_searched_is_not_searched_twice() -> None:
+    assert _run("stillLooking") == {"sent": 2, "early": 0, "copy": ["c1"]}
+
+
+def test_a_season_s_pack_says_which_episodes_it_replaces_before_its_press() -> None:
+    assert _run("pack") == {
+        "two": ["It also replaces the 2 episodes that are here."],
+        "one": ["It also replaces the episode that is here."],
+        "unlisted": ["It also replaces the episodes that are here."],
+        "none": [],
+        "asked": [],
+    }
 
 
 def test_only_a_copy_that_can_be_chosen_has_a_press_and_names_are_text() -> None:

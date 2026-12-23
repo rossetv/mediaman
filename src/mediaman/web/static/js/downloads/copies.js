@@ -2,9 +2,9 @@
  * into the box its host gives it and needs nothing else of the page. On MM.downloads.copies:
  *
  *   open(row, host)   *row*: a Downloads row with `copies`; of a show it carries `season`, and
- *                     `episode` where one episode is asked for. *host*: {box, back(), wide(on),
- *                     chosen(answer)}. After a choice the host is told the server's answer, then
- *                     asked to go back.
+ *                     `episode` where one episode is asked for, or else `seasons` and `eps`, for
+ *                     a button to each season. *host*: {box, back(), wide(on), chosen(answer)}.
+ *                     After a choice the host is told the server's answer, then asked to go back.
  *   close()           drops a search still under way
  *
  * Needs core/api.js, core/dom.js, downloads/say.js and ui-feedback.js.
@@ -112,12 +112,14 @@
       c.ref ? el('span', 'cp__now', onItsWay(c, pane.answer)) : null,
       name
     ], function () { toggle(pane, c.id); }, { 'aria-expanded': String(open), 'aria-controls': id, 'data-f': c.id });
+    var also = replaced(c, pane);
     var from = (c.indexer ? 'From ' + c.indexer + '.' : '') + (c.waits_for_room ? ' It waits until there is room for it.' : '');
     var more = el('div', 'cp__more', [
       soft(c.release),
       from ? el('p', 'cp__from', from.trim()) : null,
       !c.can_choose ? el('p', 'cp__from', 'It can’t be chosen.')
         : !c.fits && !c.ref ? el('p', 'cp__from', 'Once it is here, only a copy posted later can replace it by itself.') : null,
+      also ? el('p', 'cp__from', also) : null,
       c.can_choose && !c.ref ? actions(c, pane) : null
     ]);
     return el('li', 'cp' + (open ? ' is-open' : '') + (c.can_choose ? '' : ' is-never'), [
@@ -270,6 +272,30 @@
     if (node) node.focus({ preventScroll: true });
   }
 
+  function seasonName(n) { return n === 0 ? 'Specials' : 'Season ' + n; }
+
+  /* The numbers of *season*'s episodes that are nowhere to be had yet. */
+  function lacking(row, season) {
+    return (row.eps || []).filter(function (e) { return e.season === season && e.state === 'missing'; })
+      .map(function (e) { return e.n; });
+  }
+
+  /* What a season's pack does beside what is asked: the episodes here that it holds are replaced. */
+  function replaced(c, pane) {
+    if (!c.pack || !c.can_choose || c.ref) return '';
+    var asked = pane.answer;
+    var here = (pane.row.eps || []).filter(function (e) {
+      return e.season === asked.season && e.state === 'there' && (asked.episode == null || e.n === asked.episode);
+    }).map(function (e) { return e.n; });
+    var held = (c.episodes || []).map(function (e) { return e.number; });
+    var count = here.filter(function (n) { return held.indexOf(n) >= 0; }).length;
+    var some = 'It also replaces the episodes that are here.';
+    // Without the pack's list, or the row's, how many is not known.
+    if (!pane.row.eps) return pane.row.ready ? some : '';
+    if (!held.length) return here.length ? some : '';
+    return !count ? '' : 'It also replaces the ' + plural(count, 'episode that is', 'episodes that are') + ' here.';
+  }
+
   /* ── The pane ── */
 
   function say(pane, words) {
@@ -327,17 +353,26 @@
     }
   }
 
+  /* Looks again, whatever is known. */
   function search(pane) {
-    drop(pane);
-    var asking = pane.asking = new window.AbortController();
-    var url = pane.url;
-    if (pane.row.kind === 'show' && pane.row.season != null) {
-      url += '?season=' + pane.row.season + (pane.row.episode == null ? '' : '&episode=' + pane.row.episode);
-    }
-    pane.answer = pane.results = pane.failed = pane.open = pane.busy = null;
+    delete pane.found[pane.season];
+    look(pane);
+  }
+
+  /* Shows the copies of the season that is chosen: those known, else it asks for them. */
+  function look(pane) {
+    var season = pane.season;
+    window.clearTimeout(pane.slow);
+    pane.answer = pane.results = pane.failed = pane.open = null;
     pane.why = pane.pic = '';
     pane.max = FIRST;
     pane.dead = false;
+    if (pane.found[season]) return show(pane, pane.found[season]);
+    if (!pane.sent[season]) ask(pane, season);
+    waiting(pane, pane.sent[season]);
+  }
+
+  function waiting(pane, since) {
     pane.body.textContent = '';
     var line = el('p', 'cp-sum', 'Looking for copies…');
     pane.body.appendChild(line);
@@ -348,19 +383,54 @@
     pane.slow = window.setTimeout(function () {
       line.textContent = 'Still looking. It can take up to half a minute.';
       say(pane, line.textContent);
-    }, SLOW_MS);
+    }, Math.max(0, since + SLOW_MS - Date.now()));
+  }
+
+  function ask(pane, season) {
+    var url = pane.url;
+    if (season != null) {
+      var numbers = lacking(pane.row, season);
+      var episode = pane.several ? (numbers.length === 1 ? numbers[0] : null) : pane.row.episode;
+      url += '?season=' + season + (episode == null ? '' : '&episode=' + episode);
+    }
+    var signal = pane.asking.signal;
+    pane.sent[season] = Date.now();
     // Sent once, as each search counts against the day's: a keepalive read is never asked again.
-    window.MM.api.get(url, { signal: asking.signal, limit: LIMIT_MS, keepalive: true }).then(function (answer) {
-      if (asking.signal.aborted) return;
+    window.MM.api.get(url, { signal: signal, limit: LIMIT_MS, keepalive: true }).then(function (answer) {
+      if (signal.aborted) return;
+      delete pane.sent[season];
+      pane.found[season] = answer;
+      if (pane.season !== season) return;
       window.clearTimeout(pane.slow);
       show(pane, answer);
     }, function (err) {
-      if (asking.signal.aborted) return;
+      if (signal.aborted) return;
+      delete pane.sent[season];
+      if (pane.season !== season) return;
       window.clearTimeout(pane.slow);
       var told = advice(err);
       var title = err.error === 'day_used' ? 'Today’s searches are used up' : err.error === 'no_answer' ? 'Nobody answered' : 'The search could not be made';
       none(pane, title, [window.MM.api.messageOf(err, 'No reason came back.'), told.next], told.wait ? '' : 'Try again');
     });
+  }
+
+  /* A button to each season, where more than one is waited for. */
+  function seasonButtons(pane, seasons, head) {
+    var buttons = seasons.map(function (n) {
+      var on = n === pane.season;
+      return button('fpill' + (on ? ' on' : ''), seasonName(n), function (e) {
+        var pressed = e.currentTarget;
+        if (n === pane.season) return;
+        pane.season = n;
+        Array.prototype.forEach.call(pressed.parentNode.children, function (other) {
+          other.classList.toggle('on', other === pressed);
+          other.setAttribute('aria-pressed', String(other === pressed));
+        });
+        head(n);
+        look(pane);
+      }, { 'aria-pressed': String(on) });
+    });
+    return el('div', 'cp-seasons', buttons, { role: 'group', 'aria-label': 'Season' });
   }
 
   function choose(pane, c) {
@@ -379,11 +449,11 @@
       var said = window.MM.api.messageOf(err, 'That didn’t go through.');
       var unchanged = err.status && said.indexOf('Nothing changed') < 0 ? 'Nothing changed.' : '';
       var words = [said, told.next, unchanged].filter(Boolean).join(' ');
+      pane.busy = null;
       if (now !== pane || pane.answer !== answer) {
         window.UIFeedback.error(words);
         return;
       }
-      pane.busy = null;
       pane.failed = { id: c.id, words: words, again: told.again, back: told.back };
       redraw(pane, c);
     });
@@ -400,42 +470,52 @@
     if (held) (fresh.querySelector('.cp__err') || fresh.querySelector('button')).focus({ preventScroll: true });
   }
 
-  function drop(pane) {
-    if (pane.asking) pane.asking.abort();
-    window.clearTimeout(pane.slow);
-  }
-
   function open(shown, host) {
     if (!shown.copies) return;
     close();
-    if (shown.kind === 'show' && shown.season == null) {
-      var lacking = (shown.eps || []).filter(function (e) { return e.state === 'missing'; })[0];
-      if (lacking) shown = Object.assign({}, shown, { season: lacking.season });
-    }
+    var show = shown.kind === 'show';
+    var seasons = show ? shown.seasons || [] : [];
+    var several = seasons.length > 1;
+    var season = !show ? null : !several ? shown.season
+      : seasons.filter(function (n) { return lacking(shown, n).length; }).concat(seasons)[0];
     var title = el('h3', 'cp-title', shown.title, { tabindex: '-1' });
-    var part = shown.kind !== 'show' || shown.season == null ? '' : (shown.season === 0 ? 'Specials' : 'Season ' + shown.season) +
-      (shown.episode == null ? '' : ', episode ' + shown.episode);
+    var part = el('p');
+    function head(n) {
+      var numbers = lacking(shown, n);
+      var episode = several ? (numbers.length === 1 ? numbers[0] : null) : shown.episode;
+      // Where there are buttons, they name the season.
+      part.textContent = !show || n == null ? '' : several ? (episode == null ? '' : 'Episode ' + episode)
+        : seasonName(n) + (episode == null ? '' : ', episode ' + episode);
+      part.hidden = !part.textContent;
+    }
+    head(season);
     var pane = now = {
       row: shown,
       host: host,
       url: '/api/downloads/' + encodeURIComponent(shown.key.replace(/:better$/, '')) + '/copies',
+      season: season,
+      several: several,
+      found: {},
+      sent: {},
+      asking: new window.AbortController(),
       status: el('p', 'sr-only', null, { role: 'status' }),
       body: el('div')
     };
     host.box.textContent = '';
     host.box.appendChild(el('div', 'cp-pane', [
-      el('header', 'cp-head', [title, part ? el('p', '', part) : null]),
+      el('header', 'cp-head', [title, part, several ? seasonButtons(pane, seasons, head) : null]),
       pane.status,
       pane.body
     ]));
     host.wide(true);
     title.focus({ preventScroll: true });
-    search(pane);
+    look(pane);
   }
 
   function close() {
     if (!now) return;
-    drop(now);
+    now.asking.abort();
+    window.clearTimeout(now.slow);
     now = null;
   }
 
