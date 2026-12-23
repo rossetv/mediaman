@@ -40,7 +40,8 @@
 <div class="share-stack">
   <div class="share-row">
     <div class="share-flow" data-flow>
-      {% if state == "queued" %}<div class="share-pill is-queued is-live" tabindex="-1"><span class="share-pill__fill"></span><span class="share-pill__in">On its way</span></div>
+      {% if item.unplayable %}<div class="share-pill is-queued" tabindex="-1"><span class="share-pill__fill"></span><span class="share-pill__in">{{ item.unplayable.badge }}</span></div>
+      {% elif state == "queued" %}<div class="share-pill is-queued is-live" tabindex="-1"><span class="share-pill__fill"></span><span class="share-pill__in">On its way</span></div>
       {% elif state == "in_library" %}<a class="share-pill is-ready" href="{{ watch_href }}"><span class="share-pill__in">{{ icon("i-play") }}Play</span></a>
       {% elif state == "used" %}{% if item.state_unread %}<a class="share-pill is-again" href="" aria-describedby="dl-say"><span class="share-pill__in">{{ icon("i-rotate-right") }}Reload this page</span></a>{% endif %}
       {% elif state != "tracked" %}<button type="button" class="share-pill is-get" id="btn-download" data-dl><span class="share-pill__in">Get it</span></button>
@@ -49,7 +50,8 @@
     {% if item.trailer_key %}{{ trailer_button() }}{% endif %}
   </div>
   <p class="share-say" id="dl-say" data-say>
-    {%- if state == "queued" %}You can close this page. It carries on by itself.{% if item.notify_by_email %} We will send you a mail when it is ready to watch.{% endif %}
+    {%- if item.unplayable %}{{ item.unplayable.note }}
+    {%- elif state == "queued" %}You can close this page. It carries on by itself.{% if item.notify_by_email %} We will send you a mail when it is ready to watch.{% endif %}
     {%- elif state == "in_library" %}Already in the library.
     {%- elif state == "tracked" %}Already on the list. There is nothing to download for it right now.
     {%- elif state == "used" %}This link has been used already. {% if item.state_unread %}Reload the page to see where the download is.{% else %}Nothing is downloading for it now.{% endif %}

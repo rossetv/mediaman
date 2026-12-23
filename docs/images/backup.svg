@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="830" height="328" viewBox="0 0 830 328" role="img" aria-labelledby="t d">
+<title id="t">Two files, two places</title>
+<desc id="d">The /data folder holds mediaman.db and secret.key. Back the database up as mediaman-data.tgz on a backup disk, and the key as mediaman-key.tgz in a password manager. Whoever holds both can read the passwords and tokens entered in Settings.</desc>
+<style>
+svg{--bg:#ffffff;--card:#f7f8fa;--line:#d9dee4;--ink:#1d1d1f;--soft:#5b6470;--arrow:#8b95a1;--blue:#0071e3;--tint:#e9f3ff;--bluet:#0058b0;--green:#1f9d4d;--gtint:#e8f7ed;--greent:#17753a;--amber:#d98200;--atint:#fff5e2;--ambert:#8f5600;--red:#d93a30;--rtint:#fdecea;--redt:#b42a21;--rail:#e3e7ec;--white:#ffffff}
+@media (prefers-color-scheme:dark){svg{--bg:#0d1117;--card:#161b22;--line:#30363d;--ink:#f0f3f6;--soft:#a3adb8;--arrow:#768390;--blue:#409cff;--tint:#12253d;--bluet:#79b8ff;--green:#3fcf6e;--gtint:#10291a;--greent:#5fdd8a;--amber:#ffb340;--atint:#2e2310;--ambert:#ffc766;--red:#ff6961;--rtint:#331614;--redt:#ff9a94;--rail:#2b323a;--white:#0d1117}}
+.h{font:700 20px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.sub{font:400 14px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.n{font:600 15px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.s{font:400 13.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.l{font:500 12.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.b{font:600 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.m{font:500 12.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;fill:var(--ink)}
+.mb{font:600 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;fill:var(--ink)}
+.big{font:700 30px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.num{font:600 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.x{font:500 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;fill:var(--ink)}
+.s,.x,.l{fill:var(--soft)}.q{fill:var(--soft)}.ink{fill:var(--ink)}.bt{fill:var(--bluet)}.gt{fill:var(--greent)}.at{fill:var(--ambert)}.rt{fill:var(--redt)}.on{fill:#fff}
+.bg{fill:var(--bg);stroke:var(--line)}.card{fill:var(--card);stroke:var(--line)}.plain{fill:var(--bg);stroke:var(--line)}.some{fill:var(--bg);stroke:var(--arrow);stroke-dasharray:5 4}.core{fill:var(--tint);stroke:var(--blue);stroke-width:1.5}.good{fill:var(--gtint);stroke:var(--green)}.warn{fill:var(--atint);stroke:var(--amber)}.bad{fill:var(--rtint);stroke:var(--red)}.house{fill:none;stroke:var(--line);stroke-width:1.5}
+.tag{fill:var(--bg);stroke:var(--line)}.tagt{fill:var(--soft)}.tagb{fill:var(--tint);stroke:var(--blue)}.tagbt{fill:var(--bluet)}.tagg{fill:var(--gtint);stroke:var(--green)}.taggt{fill:var(--greent)}.taga{fill:var(--atint);stroke:var(--amber)}.tagat{fill:var(--ambert)}.tagr{fill:var(--rtint);stroke:var(--red)}.tagrt{fill:var(--redt)}.btn{fill:#0071e3}.btnt{fill:#fff}
+.line{fill:none;stroke:var(--arrow);stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}.dash{stroke-dasharray:5 5}
+.ic,.bdgi,.bdgbi,.bdggi,.bdgai,.icb,.icg,.ics,.icr{fill:none;stroke:var(--soft);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}.bdg{fill:var(--bg);stroke:var(--line)}.bdgb{fill:var(--tint);stroke:var(--blue)}.bdgbi,.icb{stroke:var(--blue)}.bdgg{fill:var(--gtint);stroke:var(--green)}.bdggi,.icg{stroke:var(--green)}.bdga{fill:var(--atint);stroke:var(--amber)}.bdgai{stroke:var(--amber)}.icr{stroke:var(--red)}.ics{stroke:#fff}
+.rail{fill:var(--rail)}.fblue{fill:var(--blue)}.fgreen{fill:var(--green)}.famber{fill:var(--amber)}.screen{fill:#10131a;stroke:var(--line)}
+.dot{fill:var(--blue);opacity:0}.ring{fill:none;stroke:var(--blue);stroke-width:2;opacity:0}
+
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+<rect class="bg" x=".5" y=".5" width="829" height="327" rx="16"/>
+<text class="h " x="32" y="44" textLength="195.1" lengthAdjust="spacingAndGlyphs">Two files, two places</text>
+<text class="sub q" x="32" y="68" textLength="518.9" lengthAdjust="spacingAndGlyphs">Whoever holds both can read the passwords and tokens you entered in Settings.</text>
+<rect class="core" x="32" y="130" width="210" height="128" rx="12"/>
+<path class="icb" transform="translate(52 148) scale(1)" d="M3.5 7a1.5 1.5 0 0 1 1.5-1.5h4l2 2.5h8A1.5 1.5 0 0 1 20.500 9.500v8A1.500 1.500 0 0 1 19 19H5a1.500 1.500 0 0 1-1.500-1.500z"/>
+<text class="mb " x="86" y="166" textLength="39.1" lengthAdjust="spacingAndGlyphs">/data</text>
+<text class="m " x="52" y="202" textLength="82.8" lengthAdjust="spacingAndGlyphs">mediaman.db</text>
+<text class="m " x="52" y="228" textLength="75.3" lengthAdjust="spacingAndGlyphs">secret.key</text>
+<rect class="card" x="312" y="92" width="262" height="80" rx="12"/>
+<path class="ic" transform="translate(332 120) scale(1)" d="M4 7.5C4 5.6 7.6 4 12 4s8 1.6 8 3.5S16.4 11 12 11 4 9.4 4 7.5zM4 7.5v9C4 18.4 7.6 20 12 20s8-1.6 8-3.5v-9M4 12c0 1.9 3.6 3.5 8 3.5s8-1.6 8-3.5"/>
+<text class="mb " x="370" y="127" textLength="133.1" lengthAdjust="spacingAndGlyphs">mediaman-data.tgz</text>
+<text class="s " x="370" y="149" textLength="152.3" lengthAdjust="spacingAndGlyphs">Settings, people, history</text>
+<rect class="plain" x="634" y="92" width="164" height="80" rx="12"/>
+<text class="s " x="716" y="127" text-anchor="middle" textLength="56.6" lengthAdjust="spacingAndGlyphs">keep it in</text>
+<text class="b " x="716" y="149" text-anchor="middle" textLength="87.1" lengthAdjust="spacingAndGlyphs">a backup disk</text>
+<path class="line  " d="M574,132 L634,132"/>
+<path class="line " d="M628.6,127.5 L634,132 L628.6,136.5"/>
+<rect class="warn" x="312" y="216" width="262" height="80" rx="12"/>
+<path class="bdgai" transform="translate(332 244) scale(1)" d="M8 16.500a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM12 12.500h8.500M17.500 12.500v3.500"/>
+<text class="mb " x="370" y="251" textLength="125.2" lengthAdjust="spacingAndGlyphs">mediaman-key.tgz</text>
+<text class="s " x="370" y="273" textLength="170.8" lengthAdjust="spacingAndGlyphs">opens what the other holds</text>
+<rect class="plain" x="634" y="216" width="164" height="80" rx="12"/>
+<text class="s " x="716" y="251" text-anchor="middle" textLength="56.6" lengthAdjust="spacingAndGlyphs">keep it in</text>
+<text class="b " x="716" y="273" text-anchor="middle" textLength="130.9" lengthAdjust="spacingAndGlyphs">a password manager</text>
+<path class="line  " d="M574,256 L634,256"/>
+<path class="line " d="M628.6,251.5 L634,256 L628.6,260.5"/>
+<path class="line  " d="M242,168 L268,168 Q277,168 277,159 L277,141 Q277,132 286,132 L312,132"/>
+<path class="line " d="M306.6,127.5 L312,132 L306.6,136.5"/>
+<path class="line  " d="M242,220 L268,220 Q277,220 277,229 L277,247 Q277,256 286,256 L312,256"/>
+<path class="line " d="M306.6,251.5 L312,256 L306.6,260.5"/>
+</svg>

@@ -35,6 +35,7 @@
   var checked = null; // the read a check of everything answered with
   var allIndexers = false;
   var allHeld = false;
+  var typed = null; // {key, value}: typed into the early card's field, until that field is drawn again
 
   /* ── Small parts ── */
 
@@ -290,6 +291,9 @@
     return acts && acts.length ? '<div class="dlg-acts">' + acts.map(function (act) { return actHtml(act, held); }).join('') + '</div>' : '';
   }
 
+  /* What the early card's field takes back when it is drawn again as *key*. */
+  function typedFor(key) { return typed && typed.key === key ? typed.value : ''; }
+
   function paintCard(card, take) {
     var now = part('now');
     var was = now.offsetHeight;
@@ -299,7 +303,15 @@
     if (fresh) {
       now.setAttribute('data-key', card.key);
       now.innerHTML = cardHtml(!!before, routeHtml(), '', '', '', '');
-      if (card.fix) part('fix').appendChild(D.fix(card.fix));
+      if (card.fix) {
+        var form = D.fix(card.fix);
+        if (typedFor(card.key)) {
+          form.querySelector('.inp').value = typed.value;
+          form.querySelector('.inp-wrap').classList.add('is-typed');
+          typed = null;
+        }
+        part('fix').appendChild(form);
+      }
     }
     set(part('head'), card.head);
     setMarks(now.querySelector('.dlg-route'), card.marks || marks(D.data));
@@ -424,7 +436,16 @@
     }) : known);
     var head = card.key !== 'ready' ? card.head : headHtml(null, 'Checking…', []) +
       '<div class="dlg-hold"><p aria-hidden="true">' + esc(card.text) + '</p>' + (client ? '<p>Asking NZBGet.</p>' : '') + '</div>';
-    return cardHtml(false, routeHtml('wait'), head, card.fix ? D.fix(card.fix).outerHTML : '',
+    var form = card.fix && D.fix(card.fix);
+    if (form) {
+      form.setAttribute('data-key', card.key);
+      form.querySelector('.btn').setAttribute('aria-disabled', 'true');
+      var field = form.querySelector('.inp');
+      // The markup carries the attribute alone, not what was set on the field.
+      var value = typedFor(card.key) ? typed.value : field.value;
+      if (value) field.setAttribute('value', value);
+    }
+    return cardHtml(false, routeHtml('wait'), head, form ? form.outerHTML : '',
       actsHtml(card.acts, true), card.rows || '');
   }
 
@@ -695,6 +716,9 @@
     draw: function (v) {
       var waited = !!v.body.querySelector('[aria-busy]');
       var held = waited ? v.body.querySelector('.dlg-now').offsetHeight : 0;
+      // The focus and the caret in the early card's field, for the same field of the card drawn now.
+      var early = waited && v.body.querySelector('.dlg-fix');
+      var on = early && early.contains(document.activeElement) ? document.activeElement : null;
       view = v;
       D.run.changed = function () { paint(); };
       v.body.innerHTML = shell(v);
@@ -704,10 +728,31 @@
         var el = e.target.closest('[data-act]');
         if (el && el.getAttribute('aria-disabled') !== 'true') press(el);
       });
-      paint();
+      paint(!!on);
       if (held) grow(part('now'), held);
+      if (on && part('now').getAttribute('data-key') === early.getAttribute('data-key')) {
+        var again = part('now').querySelector('.dlg-fix .' + on.getAttribute('class').split(' ')[0]);
+        again.focus({ preventScroll: true });
+        if (typeof on.selectionStart === 'number') {
+          // A caret in an empty field would stand before what has filled it since.
+          var end = again.value.length;
+          again.setSelectionRange(on.value ? on.selectionStart : end, on.value ? on.selectionEnd : end);
+        }
+      }
     },
     redraw: function () { paint(); }
+  });
+
+  /* The early card's field has nothing to send to yet: what is typed is kept for the field drawn
+     after it, and a press does nothing, where the browser would load the page anew. */
+  function earlyForm(e) { return e.target.closest && e.target.closest('[aria-busy] .dlg-fix'); }
+
+  document.addEventListener('input', function (e) {
+    var form = earlyForm(e);
+    if (form) typed = { key: form.getAttribute('data-key'), value: e.target.value };
+  });
+  document.addEventListener('submit', function (e) {
+    if (earlyForm(e)) e.preventDefault();
   });
 
   document.addEventListener('mm:you-shown', function (e) {
