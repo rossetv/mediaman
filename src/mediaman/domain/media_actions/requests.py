@@ -418,7 +418,8 @@ def finish_unread_asks(
             (now_iso(), live_since()),
         )
     sql = (
-        "SELECT id, media_type, tmdb_id, title, username, unread_ask FROM download_notifications"
+        "SELECT id, media_type, tmdb_id, title, username, unread_ask, created_at"
+        " FROM download_notifications"
         " WHERE unread_ask IS NOT NULL AND notified = 0"
     )
     params: tuple[object, ...] = ()
@@ -462,12 +463,27 @@ def _carry_out(conn: sqlite3.Connection, engine: Engine, secret_key: str, row: s
             detail = _added_detail(title, kind, username, "web", tmdb_id)
             log_audit(conn, title, "downloaded", detail, actor=username)
     # Such an ask is of a title that was not tracked, though the read it was cut short in may have
-    # tracked it: this ask is what made it wanted all the same.
+    # tracked it: this ask is what made it wanted all the same. One tracked only later is somebody
+    # else's.
     if username:
+        started = added.outcome is not AddOutcome.ALREADY_TRACKED or not _tracked_after(
+            conn, key, row["created_at"]
+        )
         requested.record(
             conn, username, kind, tmdb_id, now_utc(),
-            started=True, seasons=wanted, asked_for=wanted,
+            started=started, seasons=wanted, asked_for=wanted,
         )  # fmt: skip
+
+
+def _tracked_after(conn: sqlite3.Connection, key: TitleKey, asked_at: str) -> bool:
+    """Whether the title came in well after an ask made at *asked_at*, so not by its read, which
+    tracks it at once."""
+    table = "engine_movies" if key.kind == "movie" else "engine_series"
+    row = conn.execute(
+        f"SELECT julianday(added_at) > julianday(?, '+1 minute') FROM {table} WHERE tmdb_id = ?",  # nosec B608
+        (asked_at, key.tmdb_id),
+    ).fetchone()
+    return row is not None and bool(row[0])
 
 
 def _join_ask(

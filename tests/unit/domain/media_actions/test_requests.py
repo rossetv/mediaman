@@ -21,7 +21,7 @@ from mediaman.domain.engine.api import (
 )
 from mediaman.domain.engine.config_store import add_client, add_indexer, set_library_settings
 from mediaman.domain.engine.fake import FakeEngine
-from mediaman.domain.engine.library.store import add_root_folder
+from mediaman.domain.engine.library.store import add_movie, add_root_folder
 from mediaman.domain.media_actions import requests as svc
 from mediaman.domain.media_actions.seasons import SeasonPicks
 from mediaman.shared.audit import log_audit
@@ -832,6 +832,20 @@ def test_a_whole_show_ask_a_restart_cut_short_mid_read_is_still_what_made_it_wan
         "SELECT started, started_seasons, asked_seasons FROM user_download_requests"
     )
     assert [tuple(r) for r in noted] == [(1, None, "[-1]")]
+
+
+@pytest.mark.parametrize(("after", "theirs"), [(timedelta(0), 1), (timedelta(hours=1), 0)])
+def test_a_film_tracked_long_after_the_ask_a_restart_cut_short_is_somebody_elses(
+    conn, users, fake, cut_short, after, theirs
+):
+    cut_short("movie", FILM.tmdb_id, "Paper Lanterns", None)
+    asked_at = conn.execute("SELECT created_at FROM download_notifications").fetchone()[0]
+    tracked = (datetime.fromisoformat(asked_at) + after).isoformat()
+    fake.add_title(FILM)
+    add_movie(conn, tmdb_id=FILM.tmdb_id, title="Paper Lanterns", now=tracked)
+    _sync(conn)
+    noted = conn.execute("SELECT started FROM user_download_requests")
+    assert [tuple(r) for r in noted] == [(theirs,)]
 
 
 def test_a_press_after_a_restart_cut_an_ask_short_leaves_one_note(conn, users, fake, cut_short):
