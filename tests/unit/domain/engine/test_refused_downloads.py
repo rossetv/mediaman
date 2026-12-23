@@ -128,6 +128,17 @@ def test_lengths_that_agree_tell_nothing_where_another_show_has_the_name(two):
     assert _file_of(two) is None
 
 
+def test_copies_cut_short_beside_a_whole_file_do_not_vouch_for_one_another(show):
+    """What the library had showed them to be cut, though it is to be replaced since."""
+    whole = show.tagged(1, languages='["en"]')
+    for size in (1, 2):
+        release = EPISODE.format("ABC"[size])
+        _comes(show, 30, release=release, size=size, there=58, origin="upgrade")
+    _mark(show, whole)
+    assert _comes(show, 30, there=58)[0].result is Result.FAILED
+    assert _file_of(show) == whole
+
+
 def _once_held(show, group, minutes, why="mediaman couldn’t place the video in this download: x"):
     """A download that an earlier version held for a person, and what hands it over again."""
     _, grab = _comes(show, minutes, release=EPISODE.format(group), size=len(group))
