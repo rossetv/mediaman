@@ -964,10 +964,15 @@ class SearchRunner:
                     )
                     self._start_now(job_id)  # the person waits for it as for the press
                     return "grabbed" if grabbed else "out_of_time"
+                slots = _slots(pick, ctx)
+                if pick.season_pack and _on_its_way(self._connect(), ctx.unit, pick) is not None:
+                    if self._add_to_download(pick, ctx, slots):
+                        grabbed += 1
+                        covered.update(slots)
+                    continue
                 if not has_room(free, pick.size_bytes):
                     logger.info("%s was not taken: the picks before it leave no room", pick.name)
                     continue
-                slots = _slots(pick, ctx)
                 missing = any(s not in ctx.standings for s in slots)
                 if not (only_way or missing) and any(
                     set(slots) & set(_slots(h, ctx)) for h in held
@@ -1057,6 +1062,22 @@ class SearchRunner:
             # With something asked for among it and none of that sent, a search for it follows.
             return "none_taken" if unsent else search_state.IN_LINE
         return search_state.HELD_BACK if full else "grab_failed"
+
+    def _add_to_download(self, pack: Candidate, ctx: TitleContext, slots: Sequence[int]) -> bool:
+        """Have the download *pack* is coming by bring *slots* too, where they are still wanted."""
+        conn = self._connect()
+        try:
+            with state.own_transaction(conn):
+                coming = _on_its_way(conn, ctx.unit, pack)
+                if coming is None or not still_wanted(conn, ctx, slots, self._clock()):
+                    return False
+                conn.executemany(
+                    "INSERT INTO engine_grab_items (grab_id, episode_id) VALUES (?, ?)",
+                    [(coming, slot) for slot in slots],
+                )
+        except sqlite3.IntegrityError:
+            return False  # another download holds one of them by now
+        return True
 
     def retry_next(
         self, unit: Unit, replacing: frozenset[int] = frozenset(), *, asked: bool = True
@@ -2251,6 +2272,8 @@ class SearchRunner:
             return verdict
         if all(r.kind is RejectionKind.ROOM for r in verdict.rejections):
             return verdict
+        if _on_its_way(conn, ctx.unit, pack) is not None:
+            free = None  # nothing more would be fetched
         out = ctx.standings.keys() | ctx.active | search_state.stopped_items(conn, ctx.unit)
         gaps = tuple(i for i in pack.episode_ids if i in ctx.wanted and i not in out)
         others = frozenset(pack.episode_ids) - set(gaps)
@@ -2357,6 +2380,20 @@ class SearchRunner:
             ],
             (now + kept).isoformat(),
         )
+
+
+def _on_its_way(conn: sqlite3.Connection, unit: Unit, pack: Candidate) -> int | None:
+    """The title's download that fetches the very release of *pack* and has yet to be looked
+    through."""
+    for post in (pack, *pack.fallbacks):
+        row = conn.execute(
+            "SELECT id FROM engine_grabs WHERE kind = ? AND title_id = ? AND indexer_id = ?"
+            " AND guid = ? AND state IN ('sending', 'queued', 'downloading')",
+            (unit.kind, unit.title_id, post.indexer_id, post.guid),
+        ).fetchone()
+        if row is not None:
+            return int(row[0])
+    return None
 
 
 def _beside_the_others(verdict: Verdict) -> Verdict:

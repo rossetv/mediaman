@@ -6,7 +6,7 @@ from datetime import timedelta
 
 import pytest
 
-from mediaman.domain.engine import state
+from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.api import STOPPED
 from mediaman.domain.engine.clients.base import DownloadJob, JobStatus
 from mediaman.domain.engine.decide.types import Unit
@@ -207,6 +207,41 @@ def test_another_copy_of_a_file_there_still_takes_the_whole_pack(home):
     home.run_waiting()
 
     assert _holds(home, PACK) == [1, 2]
+
+
+def _dies(home, release: str) -> None:
+    """The download of *release* never arrives."""
+    (grab,) = home.conn.execute(
+        "SELECT id FROM engine_grabs WHERE release_title = ?", (release,)
+    ).fetchone()
+    state.set_grab_state(home.conn, grab, "downloading", home.now.isoformat())
+    failures.release_failed(
+        home.conn,
+        grab,
+        "deleted HEALTH",
+        now=home.now.isoformat(),
+        dead=True,
+        next_release=lambda unit: home.parts[0].retry_next(unit, asked=False),
+    )
+    home.run_waiting()
+
+
+# Room for the one download and no more: what joins it takes none.
+@pytest.mark.parametrize("free", [500, 50])
+def test_a_pack_on_its_way_takes_the_episodes_whose_single_ones_die(home, monkeypatch, free):
+    show = _season(home, 6, here={1: "Example.Show.S01E01.1080p.WEB-DL.x264-OLD"})
+    home.indexer(*(post(_single(n)) for n in (2, 3, 4)), post(PACK, gb=40))
+    monkeypatch.setattr(unwritten, "free_on", lambda _folder: free * 1024**3)
+    monkeypatch.setattr(unwritten, "_usage", lambda _path: (10**15, free * 1024**3))
+    home.press(Unit("tv", show, 1))
+
+    for number in (2, 3, 4):
+        _dies(home, _single(number))
+
+    assert home.client.sent.count(PACK) == 1
+    assert _holds(home, PACK) == [2, 3, 4, 5, 6]
+    _arrives(home, PACK, *_season_one(1, 2, 3, 4, 5, 6))
+    assert _brought(home) == set(_season_one(2, 3, 4, 5, 6))
 
 
 @pytest.mark.parametrize(("here", "waits"), [(9, False), (5, True)])
