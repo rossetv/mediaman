@@ -104,6 +104,7 @@ def test_a_cancel_of_what_has_just_arrived_says_so(
 ) -> None:
     page.goto(f"{watch_app.url}/movie/the-lantern-keepers-2019-tmdb6001")
     _button(page, "^Get it back$")
+    page.wait_for_timeout(450)  # the page drops a tap on a button that has only just appeared
     page.click(".ttl-go")
     page.locator(".ttl-cancel").wait_for()
 

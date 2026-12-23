@@ -10,6 +10,8 @@ from mediaman.domain.mail.choices import email_prompt_done, user_choices
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.users import notifications
 from mediaman.web.routes.users import router as users_router
+from mediaman.web.routes.watch import catalog_api
+from tests.helpers.factories import insert_settings
 
 _ORIGIN = {"origin": "http://testserver"}
 
@@ -32,6 +34,7 @@ def test_a_person_reads_their_choices_and_email(client, conn):
         "updates": True,
         "email": "amy@example.com",
         "mail_ready": False,
+        "mail": None,
     }
 
 
@@ -39,6 +42,16 @@ def test_the_answer_says_whether_the_server_can_send_mail(client, monkeypatch):
     monkeypatch.setattr(notifications, "load_mailer", lambda conn, key: object())
 
     assert client.get("/api/users/me/notifications").json()["mail_ready"] is True
+
+
+@pytest.mark.parametrize(("site", "mail"), [("", None), ("https://media.example.com", "none")])
+def test_someone_with_no_email_is_told_of_it_only_where_one_can_be_saved(
+    client, conn, monkeypatch, site, mail
+):
+    monkeypatch.setattr(catalog_api, "load_mailer", lambda conn, key: object())
+    insert_settings(conn, base_url=site)
+
+    assert client.get("/api/users/me/notifications").json()["mail"] == mail
 
 
 def test_a_switch_flipped_is_stored_alone_and_answered(client, conn):

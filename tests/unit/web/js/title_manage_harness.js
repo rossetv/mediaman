@@ -163,10 +163,29 @@ const scenarios = {
     await p.answer(true);
     return { kept: kept.hasAttribute('disabled'), all, go, question, focus, before, sent: p.writes(), toasts: p.toasts(), open: !!p.sheet(), refreshed: p.page.refreshed };
   },
+  async oneKeptSeason() {
+    const p = show();
+    p.page.f = showFacts([season(1, FOREVER)]);
+    p.page.f.engine.stays = [];
+    p.page.changed();
+    const row = p.row('delete').textContent;
+    await p.press(p.row('delete'));
+    return { row, title: p.sheet().querySelector('.tl-sheet__name').textContent, question: p.question(), sent: p.writes() };
+  },
+  async oneSeason() {
+    const p = show();
+    p.page.f = showFacts([season(1)]);
+    p.page.f.engine.stays = [];
+    await p.press(p.row('delete'));
+    const question = p.question();
+    const open = !!p.sheet();
+    await p.answer(true);
+    return { question, open, sent: p.writes() };
+  },
   async sizes() {
     const size = show().win.MMWatch.admin.sizeOf;
     const MB = 1048576;
-    return [350 * MB, 1023.9 * MB, 2.63 * 1024 * MB, 26 * 1024 * MB, 124.4 * 1024 * MB, 1300 * 1024 * MB].map((n) => [size(n), size(n, true)]);
+    return [350 * MB, 1023.9 * MB, 2.63 * 1024 * MB, 26 * 1024 * MB, 124.4 * 1024 * MB, 1300 * 1024 * MB].map(size);
   },
   async everyOneNamed() {
     const p = show();
@@ -317,9 +336,9 @@ const scenarios = {
       await p.tick(key);
       const label = p.row('go', p.sheet()).textContent;
       await p.press(p.row('go', p.sheet()));
-      const question = p.question()[1];
+      const [title, question] = p.question();
       await p.answer(true);
-      return { label, question, sent: p.writes().map(([, body]) => body.whole_show || false), told: p.writes().map(([, body]) => body.ends_following || false) };
+      return { label, title, question, sent: p.writes().map(([, body]) => body.whole_show || false), told: p.writes().map(([, body]) => body.ends_following || false) };
     };
     /* The server refuses the first yes: season 3 was asked for while the question stood. */
     const since = set({ follows: true });

@@ -445,7 +445,7 @@ def test_what_cannot_be_filed_is_said_to_download_still_not_to_be_on_hold() -> N
     [[title, _]] = out["notes"]
     assert title == "Nothing can be filed"
     [[title, line]] = out["viewer"]
-    assert "still download" in line
+    assert "gets into the library" in title and "goes on" in line
 
 
 def test_a_failed_copy_waiting_its_turn_says_it_failed_and_that_another_is_looked_for() -> None:

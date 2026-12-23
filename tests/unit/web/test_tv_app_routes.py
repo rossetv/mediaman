@@ -39,6 +39,7 @@ from tests.helpers.factories import insert_media_item, insert_scheduled_action
 from tests.unit.web.test_tv import clock, lookups, person, plex  # noqa: F401
 from tests.unit.web.test_tv_device_app import App, _with_thumb, amy, bob, home, tv  # noqa: F401
 from tests.unit.web.test_tv_device_app import app as device_app  # noqa: F401
+from tests.unit.web.watch.test_watch_catalog_api import tmdb  # noqa: F401
 
 _ROUTES = [
     ("get", "app/home", None),
@@ -535,6 +536,14 @@ def test_a_search_of_the_library_alone_never_asks_tmdb(tv, home, library, monkey
     assert [c["ref"] for c in found["library"]] == ["movie-101"]
 
 
+def test_a_misspelt_search_lists_each_title_once(tv, home, library, conn, tmdb):
+    conn.execute("UPDATE media_items SET tmdb_id = 11 WHERE id = '101'")
+    conn.commit()
+    found = tv.get("app/search?q=glasshose").json()
+    assert [c["ref"] for c in found["library"]] == ["movie-101"]
+    assert [c["ref"] for c in found["elsewhere"]] == ["tmdb-movie-12"]
+
+
 def test_an_ai_answer_gives_its_titles_as_cards(tv, home, monkeypatch):
     held = {
         "ref": "tmdb-movie-5",
@@ -579,6 +588,17 @@ def test_a_title_comes_with_none_of_the_sites_own_picture_addresses(tv, home, li
     strings = _strings(resp.json())
     assert not [s for s in strings if s.startswith(("/api/poster", "/api/watch/", "/api/img"))]
     assert any(s.startswith(f"/api/tv/device/img/{home}/") for s in strings)
+
+
+@pytest.mark.parametrize(("screen", "width"), [("1920", "480"), ("1280", "300")])
+def test_a_films_poster_is_fetched_at_the_width_its_page_draws_it(
+    tv, home, library, monkeypatch, screen, width
+):
+    shown = tv.client.get(
+        "/api/tv/device/app/title/movie-101",
+        headers={"X-TV-Token": tv.token, "X-TV-Width": screen},
+    ).json()
+    assert _plex_widths(tv, monkeypatch, [shown["poster_url"]]) == [width]
 
 
 def test_a_title_says_whether_an_admin_is_at_the_tv(tv, home, library, conn):

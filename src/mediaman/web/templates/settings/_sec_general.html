@@ -1,4 +1,4 @@
-{# General & Schedule — base URL, the weekly email's day and time, library sync, AI toggle. #}
+{# General & Schedule — web address, the weekly email's day and time, library sync, AI toggle. #}
 {% import "_components.html" as c %}
 
 {# One number of the AI features card: its words, and a stepper − value + with its unit in words,
@@ -26,11 +26,11 @@
   </div>
 {%- endmacro %}
 
-{% call c.setg_block("setg-general", "General & Schedule", "Server URL, the weekly email, sync, and AI recommendations") %}
+{% call c.setg_block("setg-general", "General & Schedule", "Web address, the weekly email, sync, and AI recommendations") %}
 
   {% call c.setg_card(title="Application", sub="Where the links in mediaman’s emails lead.") %}
-    {% call c.setg_row("Base URL", "Used to build the links back to mediaman in the weekly email. Must be reachable from outside your LAN.") %}
-      <input class="inp inp--fluid" type="text" id="base_url" size="36" aria-label="Base URL"
+    {% call c.setg_row("Web address", "Used to build the links back to mediaman in the weekly email. Must be reachable from outside your LAN.") %}
+      <input class="inp inp--fluid" type="text" id="base_url" size="36" aria-label="Web address"
              value="{{ settings.get('base_url', '') }}"
              placeholder="https://mediaman.example.com">
     {% endcall %}

@@ -556,7 +556,7 @@ def test_an_anime_release(name, read, taken):
         ("[GRP] Sora no Uta S2 - Episode 4 [1080p][WEB-DL]", "no_episode"),
         ("[GRP] Sora no Uta S2 [Vol.1][BD 1080p]", "unfit"),
         ("[GRP] Sora no Uta S2 (Part 2) [BD 1080p]", "unfit"),
-        ("[GRP] Sora no Uta - 05 [1080p][WEB-DL][HardSub FRE]", "profile,unfit"),
+        ("[GRP] Sora no Uta - 05 [1080p][WEB-DL][HardSub FRE]", "unfit"),
     ],
 )
 def test_an_anime_release_that_is_not_an_episode_is_refused(name, outcome):

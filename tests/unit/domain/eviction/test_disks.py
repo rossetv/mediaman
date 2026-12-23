@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import shutil
 import threading
 from collections import namedtuple
+from types import SimpleNamespace
 
 import pytest
 
@@ -20,6 +22,8 @@ from mediaman.domain.eviction.disks import (
     linked_titles,
     stamps_now,
 )
+from mediaman.domain.eviction.line import line_for
+from mediaman.domain.eviction.playing import PlayingNow
 from mediaman.platform.storage import disk_reads
 from mediaman.shared.audit import log_audit
 from tests.helpers.factories import insert_media_item
@@ -350,7 +354,7 @@ def test_an_unraid_user_share_is_pooled(conn, folders, mounts):
     assert library_disks(conn)[0].pooled
 
 
-def test_a_titles_links_are_read_once_until_its_files_or_scan_change(tmp_path, monkeypatch):
+def test_a_titles_links_are_read_once_until_its_files_or_stamp_change(tmp_path, monkeypatch):
     one = tmp_path / "a.mkv"
     one.write_bytes(b"x")
     os.link(one, tmp_path / "seed.mkv")
@@ -360,10 +364,102 @@ def test_a_titles_links_are_read_once_until_its_files_or_scan_change(tmp_path, m
 
     first = linked_titles("d", {"t": ([str(one)], "scan1")})
     again = linked_titles("d", {"t": ([str(one)], "scan1")})
-    rescanned = linked_titles("d", {"t": ([str(one)], "scan2")})
+    restamped = linked_titles("d", {"t": ([str(one)], "scan2")})
 
-    assert first == again == rescanned == {"t": True}
+    assert first == again == restamped == {"t": True}
     assert reads == [str(one), str(one)]
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(disks_module, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    return now
+
+
+def test_a_file_that_gained_a_link_is_seen_after_an_hour(tmp_path, clock):
+    one = tmp_path / "a.mkv"
+    one.write_bytes(b"x")
+    asked = {"t": ([str(one)], 1)}
+
+    assert linked_titles("d", asked) == {"t": False}
+    os.link(one, tmp_path / "seed.mkv")
+    clock[0] += 3599
+    assert linked_titles("d", asked) == {"t": False}
+    clock[0] += 2
+    assert linked_titles("d", asked) == {"t": True}
+
+
+def test_a_file_whose_other_link_went_is_seen_after_five_minutes(tmp_path, clock):
+    one = tmp_path / "a.mkv"
+    one.write_bytes(b"x")
+    os.link(one, tmp_path / "seed.mkv")
+    asked = {"t": ([str(one)], 1)}
+
+    assert linked_titles("d", asked) == {"t": True}
+    (tmp_path / "seed.mkv").unlink()
+    clock[0] += 299
+    assert linked_titles("d", asked) == {"t": True}
+    clock[0] += 2
+    assert linked_titles("d", asked) == {"t": False}
+
+
+def test_links_that_could_not_be_read_are_asked_again_and_stop_no_other_title(
+    tmp_path, monkeypatch
+):
+    one, other = tmp_path / "a.mkv", tmp_path / "b.mkv"
+    one.write_bytes(b"x")
+    other.write_bytes(b"x")
+    real = os.lstat
+    fails = [True]
+
+    def lstat(path, **kwargs):
+        if fails[0] and os.fspath(path) == str(one):
+            raise OSError(errno.ESTALE, "stale")
+        return real(path, **kwargs)
+
+    monkeypatch.setattr(os, "lstat", lstat)
+    gone = str(tmp_path / "gone.mkv")
+    asked = {"t": ([str(one)], 1), "u": ([str(other)], 1), "v": ([gone], 1)}
+
+    assert linked_titles("d", asked) == {"t": None, "u": False, "v": False}
+    fails[0] = False
+    assert linked_titles("d", asked) == {"t": False, "u": False, "v": False}
+
+
+def test_a_path_listed_twice_for_a_title_is_looked_at_once(tmp_path, monkeypatch):
+    one = tmp_path / "a.mkv"
+    one.write_bytes(b"x")
+    reads: list[str] = []
+    real = disks_module._has_links
+    monkeypatch.setattr(disks_module, "_has_links", lambda p: reads.append(p) or real(p))
+
+    linked_titles("d", {"t": ([str(one), str(one)], 1)})
+
+    assert reads == [str(one)]
+
+
+def test_a_scan_alone_has_no_file_looked_at_again(conn, tmp_path, monkeypatch):
+    one, other = tmp_path / "a.mkv", tmp_path / "b.mkv"
+    one.write_bytes(b"x")
+    other.write_bytes(b"x")
+    insert_media_item(conn, id="film", file_path=str(one), file_size_bytes=1)
+    disk = LibraryDisk(str(tmp_path), ("1",), (str(tmp_path),), 10, 5, True)
+    reads: list[str] = []
+    real = disks_module._has_links
+    monkeypatch.setattr(disks_module, "_has_links", lambda p: reads.append(p) or real(p))
+
+    def look(change: str, value: object = None) -> list[str]:
+        if change:
+            conn.execute(f"UPDATE media_items SET {change} = ?", (value,))
+        reads.clear()
+        line_for(conn, disk, playing=PlayingNow(frozenset(), frozenset(), True), may={})
+        return list(reads)
+
+    assert look("") == [str(one)]
+    assert look("last_scanned_at", "2030-01-01T00:00:00+00:00") == []
+    assert look("file_size_bytes", 2) == [str(one)]
+    assert look("file_path", str(other)) == [str(other)]
 
 
 def test_links_on_a_mount_that_hangs_are_not_read_in_time_rather_than_none(monkeypatch):

@@ -28,11 +28,12 @@ import time
 from collections import Counter, defaultdict
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from mediaman.domain.engine.decide.reading import read_series
-from mediaman.domain.engine.decide.types import Episode
+from mediaman.domain.engine.decide.types import Episode, Unit
 from mediaman.domain.engine.decide.whose import (
     Place,
     Says,
@@ -55,7 +56,9 @@ from mediaman.domain.engine.metadata.schedule import ENDED
 from mediaman.domain.engine.release.parse_tv import ParsedSeries, parse_series
 from mediaman.domain.engine.state import (
     own_transaction,
+    wrong_copies,
 )
+from mediaman.shared.time import now_iso
 
 logger = logging.getLogger(__name__)
 
@@ -124,8 +127,16 @@ AGAINST = (HAS_OWN, LACKS, OUTSIDE, LENGTH, RUNS, UNSURE, TORN, BESIDE)
 SURE = (HAS_OWN, LACKS, OUTSIDE)
 #: The most episodes of a show whose files are replaced at once, so that a wrong guess shows on few.
 AT_ONCE = 5
+#: How many wrong copies are fetched for an episode that has a file before it is left with that.
+TRIES = 3
+#: How long a file nobody offers the right copy for is left before it is looked for again.
+REST = timedelta(days=7)
+#: The most searches of a season in a day for a file whose turn has come: later ones wait.
+SEARCHES_A_DAY = 3
 #: The key in engine_meta of the episodes of a show whose files were, or are, replaced as wrong.
 _REPLACED = "replaced_files:"
+#: The key of whose turn it is among them: ``turns``.
+_TURNS = "replacing:"
 #: Of a file f: it is the show's own as far as anyone knows, whatever its language.
 OWN_SQL = f"(f.other_show_state IS NULL OR f.other_show_state = '{DUBBED}' OR f.other_show_why = '{DUBBED}')"
 # --- Which shows are namesakes --------------------------------------------
@@ -1058,13 +1069,17 @@ def _said_by(
     return read(row["release_title"] or ""), read(posixpath.basename(row["relative_path"]))
 
 
-def replace_wrong(conn: sqlite3.Connection) -> int:
+def replace_wrong(conn: sqlite3.Connection, now: str | None = None) -> int:
     """Have a few files of each show replaced that are surely another show's, or in a language nobody
-    asked for: each stays until the right one is in. The next few follow once those are in and are no
-    such files again. Not one a person keeps or picked, nor of what is not wanted. Returns how many."""
+    asked for: each stays until the right one is in. A place among the few goes to the next once
+    that is, or once nobody offers it (``_is_over``): that file is left for ``REST``, but for what is
+    posted since. Not one a person keeps or picked, nor of what is not wanted. Returns how many are
+    new."""
+    now = now or now_iso()
     by_show: dict[int, dict[int, list[sqlite3.Row]]] = defaultdict(lambda: defaultdict(list))
     for row in conn.execute(
-        "SELECT e.series_id, e.id AS episode, f.id AS file, f.other_show_state AS state"
+        "SELECT e.series_id, e.id AS episode, e.season_number AS season, f.id AS file,"
+        " f.other_show_state AS state"
         " FROM engine_episodes e JOIN engine_episode_files f ON f.id = e.file_id"
         " JOIN engine_series s ON s.id = e.series_id"
         " JOIN engine_seasons n ON n.series_id = s.id AND n.season_number = e.season_number"
@@ -1076,38 +1091,170 @@ def replace_wrong(conn: sqlite3.Connection) -> int:
         (KEPT,),
     ).fetchall():
         by_show[row["series_id"]][row["file"]].append(row)
-    count = 0
-    for series_id, files in by_show.items():
+    return sum(_give_turns(conn, series_id, files, now) for series_id, files in by_show.items())
+
+
+@dataclass
+class Turn:
+    """Whether the right copy of a file that is wrong is looked for now."""
+
+    #: When it was first seen to be replaced.
+    seen: str
+    #: Since when it has one of the ``AT_ONCE`` places; None while it waits for one.
+    since: str | None = None
+    #: When it last gave its place up.
+    ended: str | None = None
+
+
+def _may_go(turn: Turn, rested: str) -> bool:
+    return turn.since is None and (turn.ended is None or turn.ended <= rested)
+
+
+def turns(conn: sqlite3.Connection, series_id: int) -> dict[int, Turn]:
+    """The turn of each file of the show that is being replaced, by its id."""
+    row = conn.execute(
+        "SELECT value FROM engine_meta WHERE key = ?", (f"{_TURNS}{series_id}",)
+    ).fetchone()
+    return {int(file): Turn(*kept) for file, kept in json.loads(row[0]).items()} if row else {}
+
+
+def _give_turns(
+    conn: sqlite3.Connection, series_id: int, files: dict[int, list[sqlite3.Row]], now: str
+) -> int:
+    # Imported here: it leads back to this module.
+    from mediaman.domain.engine.decide.search_state import enqueue
+
+    going: list[int] = []
+    with own_transaction(conn):
         key = f"{_REPLACED}{series_id}"
         kept = conn.execute("SELECT value FROM engine_meta WHERE key = ?", (key,)).fetchone()
         replaced: list[int] = json.loads(kept[0]) if kept else []
-        rows = [row for each in files.values() for row in each]
-        if any(row["state"] in NOT_THERE or row["episode"] in replaced for row in rows):
-            continue
-        chosen: list[int] = []
-        going: list[int] = []
-        for file_id, each in files.items():
-            if each[0]["state"] in (*SURE, DUBBED) and (
-                not going or len(chosen) + len(each) <= AT_ONCE
+        held = {file: turn for file, turn in turns(conn, series_id).items() if file in files}
+        for file, rows in files.items():
+            if file in held:
+                continue
+            if rows[0]["state"] in NOT_THERE:
+                held[file] = Turn(now)
+            elif any(row["episode"] in replaced for row in rows):
+                held[file] = Turn(now, ended=now)  # what came for it was wrong again
+        rested = (datetime.fromisoformat(now) - REST).isoformat()
+        wrong = wrong_copies(conn, series_id)
+        for file, its in held.items():
+            if its.since and (
+                its.since <= rested or _is_over(conn, series_id, files[file], its.since, wrong)
             ):
-                chosen += [row["episode"] for row in each]
-                going.append(file_id)
-        if not going:
+                its.since, its.ended = None, now
+        waiting = [
+            (turn.ended if turn else None, rows[0]["state"] not in NOT_THERE, file)
+            for file, rows in files.items()
+            if rows[0]["state"] in (*NOT_THERE, *SURE, DUBBED)
+            and ((turn := held.get(file)) is None or _may_go(turn, rested))
+        ]
+        taken = sum(len(files[file]) for file, its in held.items() if its.since)
+        for ended, new, file in sorted(waiting, key=lambda w: (w[0] or "", w[1])):
+            if taken and taken + len(files[file]) > AT_ONCE:
+                continue
+            taken += len(files[file])
+            held[file] = Turn(held[file].seen if file in held else now, now, ended)
+            if new:
+                going.append(file)
+                replaced += [row["episode"] for row in files[file]]
+        conn.executemany(
+            "UPDATE engine_episode_files SET other_show_why = other_show_state,"
+            " other_show_state = ? WHERE id = ? AND other_show_state IS NOT NULL"
+            " AND other_show_state != ?",
+            [(ASKED, file, KEPT) for file in going],
+        )
+        conn.executemany(
+            "INSERT OR REPLACE INTO engine_meta (key, value) VALUES (?, ?)",
+            [
+                (key, json.dumps(replaced)),
+                (
+                    f"{_TURNS}{series_id}",
+                    json.dumps({f: [t.seen, t.since, t.ended] for f, t in held.items()}),
+                ),
+            ],
+        )
+        idle = {
+            row["season"]
+            for file, its in held.items()
+            if its.since
+            for row in files[file]
+            if not _last_try(conn, files[file], its.since)[0]
+            and not _was_searched(conn, series_id, row["season"], files[file], its.since)
+        }
+    day = (datetime.fromisoformat(now) - timedelta(days=1)).isoformat()
+    for season in sorted(idle):
+        [(lately,)] = conn.execute(
+            "SELECT COUNT(*) FROM engine_search_jobs WHERE kind = 'tv' AND title_id = ?"
+            " AND season_number = ? AND started_at > ?",
+            (series_id, season, day),
+        ).fetchall()
+        if lately >= SEARCHES_A_DAY:
             continue
-        with own_transaction(conn):
-            conn.executemany(
-                "UPDATE engine_episode_files SET other_show_why = other_show_state,"
-                " other_show_state = ? WHERE id = ? AND other_show_state IS NOT NULL"
-                " AND other_show_state != ?",
-                [(ASKED, file_id, KEPT) for file_id in going],
-            )
-            conn.execute(
-                "INSERT OR REPLACE INTO engine_meta (key, value) VALUES (?, ?)",
-                (key, json.dumps([*replaced, *chosen])),
-            )
-        count += len(going)
+        enqueue(conn, Unit("tv", series_id, season), "backlog", now)
+    if going:
         logger.info("files of show %s are replaced as they are wrong: %d", series_id, len(going))
-    return count
+    return len(going)
+
+
+def _is_over(
+    conn: sqlite3.Connection,
+    series_id: int,
+    rows: list[sqlite3.Row],
+    since: str,
+    wrong: Mapping[int, Sequence[str]],
+) -> bool:
+    """Whether nobody offers the right copy of the file of *rows*, looked for *since* then: enough
+    that came were wrong, or a search brought nothing for it."""
+    if _last_try(conn, rows, since)[0]:
+        return False
+    return any(
+        sum(at >= since for at in wrong.get(row["episode"], ())) >= TRIES for row in rows
+    ) or all(
+        _was_searched(conn, series_id, season, rows, since, answered=True)
+        for season in {row["season"] for row in rows}
+    )
+
+
+def _last_try(conn: sqlite3.Connection, rows: list[sqlite3.Row], since: str) -> tuple[bool, str]:
+    """Whether a download for any episode of *rows* is under way, and when anything last became of
+    one, or *since* where that is later."""
+    marks = ", ".join("?" for _ in rows)
+    active, last = conn.execute(
+        "SELECT COALESCE(MAX(i.active), 0), COALESCE(MAX(g.state_since), '')"
+        " FROM engine_grab_items i JOIN engine_grabs g ON g.id = i.grab_id"
+        f" WHERE i.episode_id IN ({marks})",
+        [row["episode"] for row in rows],
+    ).fetchone()
+    return bool(active), max(last, since)
+
+
+def _was_searched(
+    conn: sqlite3.Connection,
+    series_id: int,
+    season: int,
+    rows: list[sqlite3.Row],
+    since: str,
+    *,
+    answered: bool = False,
+) -> bool:
+    """Whether a search for the season waits or began after the last try for the file of *rows*, or
+    with *answered* ended so that it says what is offered."""
+    # One closed before it began says nothing.
+    how = (
+        "started_at >= ? AND outcome IN ('grabbed', 'none_found', 'none_taken')"
+        if answered
+        else "(started_at >= ? OR (started_at IS NULL AND finished_at IS NULL))"
+    )
+    return (
+        conn.execute(
+            "SELECT 1 FROM engine_search_jobs WHERE kind = 'tv' AND title_id = ?"
+            f" AND season_number = ? AND {how} LIMIT 1",
+            (series_id, season, _last_try(conn, rows, since)[1]),
+        ).fetchone()
+        is not None
+    )
 
 
 def spared(row: sqlite3.Row, *, asked: bool) -> str | None:

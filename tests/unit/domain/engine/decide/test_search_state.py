@@ -315,3 +315,23 @@ def test_a_sweep_for_a_library_whose_disk_is_away_keeps_no_other_from_its_turn(
 
     assert _claimed_title(conn, T1) is None
     assert not search_state.sweep_waits(conn, T1)
+
+
+def test_pressing_a_title_that_waits_already_keeps_its_place(conn, movies):
+    first, second = (Unit("movie", m) for m in movies[:2])
+    search_state.enqueue(conn, first, "press", "2026-03-01T12:00:00+00:00")
+    search_state.enqueue(conn, second, "press", "2026-03-01T12:01:00+00:00")
+
+    search_state.enqueue(conn, first, "press", "2026-03-01T12:02:00+00:00")
+
+    order = "SELECT title_id FROM engine_search_jobs ORDER BY created_at"
+    assert [r[0] for r in conn.execute(order)] == [first.title_id, second.title_id]
+
+
+def test_a_press_on_a_waiting_retry_keeps_the_moment_it_was_asked_for(conn, movies):
+    search_state.enqueue(conn, Unit("movie", movies[0]), "retry", "2026-03-01T12:00:00+00:00")
+
+    search_state.enqueue(conn, Unit("movie", movies[0]), "press", "2026-03-02T12:00:00+00:00")
+
+    [job] = conn.execute("SELECT reason, created_at FROM engine_search_jobs").fetchall()
+    assert tuple(job) == ("press", "2026-03-01T12:00:00+00:00")

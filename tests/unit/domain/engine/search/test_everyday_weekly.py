@@ -150,6 +150,23 @@ def test_a_search_no_indexer_answered_is_tried_again_soon_and_the_page_says_so(h
     assert planner.due_searches(home.conn, item.next_search_at) != []
 
 
+def test_a_release_that_could_not_be_fetched_is_tried_again_soon_and_then_less_often(
+    home, monkeypatch
+):
+    _old_film(home)
+    home.indexer(post("Example.Film.2019.1080p.WEB-DL.H264-GRP")).nzb_error = NewznabIndexerError(
+        "down"
+    )
+    engine = _engine(home, monkeypatch)
+
+    home.search_due()
+    (item,) = engine.queue()
+
+    assert item.next_search_at == NOW + timedelta(minutes=15)
+    gaps = _gaps(_searched(home, 6))
+    assert gaps == sorted(gaps) and gaps[0] <= 2 * HOUR and gaps[-1] == DAY
+
+
 def test_a_press_that_takes_over_a_waiting_search_starts_a_new_daily_week(home):
     film = _old_film(home)
     home.indexer()

@@ -1892,3 +1892,39 @@ def test_a_good_import_is_not_shown_as_failed_when_looking_again_fails(
     client.post(f"/api/setup/import/{job_id}/apply")
 
     assert _until(_job(job_id), "done", "failed").state == "done"
+
+
+@pytest.mark.parametrize("finished", [True, False])
+def test_a_start_wants_again_what_an_import_left_out_once_setup_is_finished(
+    app, conn, monkeypatch, finished
+):
+    from mediaman import app as app_module
+
+    series = store.add_series(conn, tmdb_id=1, title="Series 1", now="2026-01-01")
+    store.add_season(conn, series, 1)
+    was_wanted, never_wanted, since_come = (
+        store.add_episode(conn, series, 1, number, monitored=False) for number in (1, 2, 3)
+    )
+    store.add_episode_file(conn, since_come, "Season 1/E03.mkv", "2026-01-02")
+    with write_transaction(conn):
+        adopt_titles._keep_left_out(
+            conn, series, {was_wanted: True, never_wanted: False, since_come: True}
+        )
+    if finished:
+        _finish_setup(conn)
+    monkeypatch.setattr(app_module.threading, "Thread", lambda **_: _NoThread())
+    app.state.config = type("Config", (), {"secret_key": "a" * 64})()
+
+    def wanted_now() -> list[bool]:
+        ids = (was_wanted, never_wanted, since_come)
+        return [bool(store.get_episode(conn, e)["monitored"]) for e in ids]
+
+    app_module._run_startup_reconciliation(app)
+
+    assert wanted_now() == [finished, False, False]
+
+    # A person who stops wanting it after that is not overruled by the next start.
+    store.set_episodes_monitored(conn, [was_wanted], False)
+    app_module._run_startup_reconciliation(app)
+
+    assert wanted_now() == [False, False, False]

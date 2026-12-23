@@ -201,6 +201,7 @@ const scenarios = {
       click(doc, doc.querySelector('.play-on [data-key="' + id + '"]'));
       await settle();
       const asked = calls.filter((c) => c[1] === '/api/cast/stream').map((c) => c[2].text_tracks);
+      out.bodies = (out.bodies || []).concat(calls.filter((c) => c[1] === '/api/cast/stream').map((c) => c[2]));
       out[id] = { asked, windowed: opened && opened.text_subtitles_windowed, vtt: opened && opened.subtitle_vtt };
     }
     return out;

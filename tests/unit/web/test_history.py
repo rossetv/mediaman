@@ -219,6 +219,19 @@ class TestDetailControlByteScrubbing:
         assert "\x1b" not in detail
         assert "\x07" not in detail
 
+    def test_a_keep_recorded_in_the_old_words_reads_right(self, app_factory, authed_client, conn):
+        app = app_factory(history_router, conn=conn)
+        client = authed_client(app, conn)
+
+        _insert_audit_full(
+            conn, action="kept", media_item_id="m1", detail="Kept for forever by admin (amy)"
+        )
+
+        (item,) = client.get("/api/history").json()["items"]
+        assert item["summary"] == "Kept forever"
+        assert item["detail"] == "Kept forever by admin (amy)"
+        assert "for forever" not in str(item["fields"])
+
     def test_visible_whitespace_preserved(self, app_factory, authed_client, conn):
         app = app_factory(history_router, conn=conn)
         client = authed_client(app, conn)

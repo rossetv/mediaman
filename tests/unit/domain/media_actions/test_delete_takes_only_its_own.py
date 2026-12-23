@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import threading
+import time
 import unicodedata
 from collections.abc import Callable
 from dataclasses import replace
@@ -23,7 +24,7 @@ from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.library import store, wanted
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
-from mediaman.domain.eviction import removing
+from mediaman.domain.eviction import aside, removing
 from mediaman.domain.eviction.playing import PlayingNow
 from mediaman.domain.library.scanner import deletions
 from mediaman.domain.library.scanner.deletions import DeletionExecutor, recover_stuck_deletions
@@ -232,11 +233,11 @@ def _before_the_removal(monkeypatch, then: Callable[[], object]) -> None:
 def _dies_after(monkeypatch, files: int) -> None:
     real, gone = storage._unlink_regular_file, []
 
-    def unlink(path, roots):
+    def unlink(path, roots, **aside):
         if len(gone) == files:
             raise _Stopped
         gone.append(path)
-        return real(path, roots)
+        return real(path, roots, **aside)
 
     monkeypatch.setattr(storage, "_unlink_regular_file", unlink)
 
@@ -776,10 +777,10 @@ def test_a_film_renamed_by_hand_waits_for_a_scan_and_keeps_its_record(world, del
 def _refuse_unlink_of(monkeypatch, stuck: str) -> None:
     real = storage._unlink_regular_file
 
-    def unlink(path, roots):
+    def unlink(path, roots, **aside):
         if str(path) == stuck:
             raise PermissionError(1, "Operation not permitted", stuck)
-        return real(path, roots)
+        return real(path, roots, **aside)
 
     monkeypatch.setattr(storage, "_unlink_regular_file", unlink)
 
@@ -1283,3 +1284,263 @@ def test_nothing_is_deleted_from_a_disk_an_eviction_hangs_on_and_another_disk_go
     assert "does not answer" in said
     assert Path(film).exists() and not Path(episode).exists()
     assert world.booked() == 1
+
+
+# --- A slow disk ----------------------------------------------------------------------
+
+
+@pytest.fixture
+def slow_disk(world, monkeypatch):
+    """A disk that gives no large file back until it is told to; what it was asked to remove."""
+    gives, asked, real = threading.Event(), [], os.unlink
+
+    def unlink(path, **kwargs):
+        asked.append(path)
+        assert gives.wait(20)
+        real(path, **kwargs)
+
+    monkeypatch.setattr(storage.os, "unlink", unlink)
+    yield SimpleNamespace(gives=gives, asked=asked)
+    gives.set()
+    _freed()
+
+
+def _freed() -> None:
+    """Wait for what frees the space behind the answers."""
+    for thread in threading.enumerate():
+        if thread.name == "delete-aside":
+            thread.join(20)
+
+
+def test_a_season_is_gone_from_everywhere_at_the_answer_however_slow_its_disk(world, slow_disk):
+    show = world.show(11, "Salt Road")
+    paths = [world.episode(show, 1, n) for n in (1, 2, 3)]
+    world.item("s1", paths, tmdb=11, season=1)
+
+    assert "deleted" in press(world.conn, "s1")
+
+    assert world.listed("s1") is None and world.booked() == 1 and world.held() == []
+    assert not slow_disk.gives.is_set()
+
+    slow_disk.gives.set()
+    _freed()
+    assert sorted(p.name for p in world.tv.rglob("*")) == ["keep.txt"]
+
+
+def test_what_a_restart_left_put_aside_is_removed_by_the_next_sync_and_nothing_else(
+    world, monkeypatch
+):
+    film = world.film("glass", 1, "Glass (2020)", "Glass.mkv")
+    other = world.film("lamp", 2, "Lamp (2021)", "Lamp.mkv")
+    with monkeypatch.context() as stopped:
+        stopped.setattr(aside, "free", lambda _conn: None)
+        press(world.conn, "glass")
+    held = [p for p in world.films.rglob("*") if p.is_file()]
+    assert len(held) == 3 and not Path(film).exists()  # the space is not back yet
+
+    reconcile_pending_delete_intents(world.conn)
+    _freed()
+
+    assert sorted(p.name for p in world.films.rglob("*") if p.is_file()) == ["Lamp.mkv", "keep.txt"]
+    assert Path(other).exists() and world.listed("lamp") is not None
+
+
+def test_what_was_put_aside_on_a_disk_that_went_away_is_removed_once_it_is_back(world, monkeypatch):
+    world.film("glass", 1, "Glass (2020)", "Glass.mkv")
+    with monkeypatch.context() as stopped:
+        stopped.setattr(aside, "free", lambda _conn: None)
+        press(world.conn, "glass")
+    away = world.films.with_name("away")
+    world.films.rename(away)
+    world.films.mkdir()
+
+    reconcile_pending_delete_intents(world.conn)
+    _freed()
+    world.films.rmdir()
+    away.rename(world.films)
+    reconcile_pending_delete_intents(world.conn)
+    _freed()
+
+    assert [p.name for p in world.films.rglob("*") if p.is_file()] == ["keep.txt"]
+
+
+def test_a_link_in_place_of_the_folder_files_are_put_aside_in_is_not_followed(world, tmp_path):
+    film = world.film("glass", 1, "Glass (2020)", "Glass.mkv")
+    mine = tmp_path / "mine"
+    precious = world.write(mine / "precious.mkv", 5)
+    (world.films / ".mediaman-deleted").symlink_to(mine)
+
+    press(world.conn, "glass")
+    _freed()
+
+    assert not Path(film).exists() and world.booked() == 1
+    assert os.listdir(mine) == ["precious.mkv"] and Path(precious).exists()
+
+
+def test_what_two_deletes_put_aside_on_one_slow_disk_all_goes(world, slow_disk):
+    world.film("glass", 1, "Glass (2020)", "Glass.mkv")
+    world.film("lamp", 2, "Lamp (2021)", "Lamp.mkv")
+    press(world.conn, "glass")
+    _until(lambda: slow_disk.asked)
+    press(world.conn, "lamp")
+
+    slow_disk.gives.set()
+    _freed()
+
+    assert [p.name for p in world.films.rglob("*")] == ["keep.txt"]
+
+
+def _until(true: Callable[[], object]) -> None:
+    end = time.monotonic() + 5
+    while not true() and time.monotonic() < end:
+        time.sleep(0.01)
+    assert true()
+
+
+def test_a_sync_between_two_files_of_a_delete_leaves_none_of_them_behind(world, monkeypatch):
+    show = world.show(11, "Salt Road")
+    paths = [world.episode(show, 1, n) for n in (1, 2)]
+    world.item("s1", paths, tmdb=11, season=1)
+    real, synced = os.rename, []
+
+    def rename(source, target, **kwargs):
+        real(source, target, **kwargs)
+        if not synced:
+            synced.append(True)
+            reconcile_pending_delete_intents(world.conn, started_before="2000")
+            _freed()
+
+    monkeypatch.setattr(storage.os, "rename", rename)
+
+    press(world.conn, "s1")
+    _freed()
+
+    assert synced and [p.name for p in world.tv.rglob("*")] == ["keep.txt"]
+
+
+def test_a_large_file_somebody_still_reads_stays_whole_for_them(world):
+    size = 5 * 1024**3
+    film = world.film("glass", 1, "Glass (2020)", "Glass.mkv", held=False)
+    os.truncate(film, size)
+    files = json.dumps([{"path": film, "size": size}])
+    world.conn.execute("UPDATE media_items SET tracked_files = ?", (files,))
+    world.conn.commit()
+
+    with open(film, "rb") as reading:
+        press(world.conn, "glass")
+        _freed()
+
+        assert [p.name for p in world.films.rglob("*")] == ["keep.txt"]
+        assert os.fstat(reading.fileno()).st_size == size
+
+
+def test_a_file_that_cannot_go_is_tried_once_a_look_and_holds_up_no_other(world, monkeypatch):
+    show = world.show(11, "Salt Road")
+    world.item("s1", [world.episode(show, 1, n) for n in (1, 2, 3)], tmdb=11, season=1)
+    real, asked, refused = os.unlink, [], []
+
+    def unlink(path, **kwargs):
+        asked.append(path)
+        if not refused or path in refused:
+            refused[:] = [path]
+            raise OSError(5, "Input/output error")
+        real(path, **kwargs)
+
+    with monkeypatch.context() as broken:
+        broken.setattr(storage.os, "unlink", unlink)
+        press(world.conn, "s1")
+        _freed()
+
+        assert len(asked) == 3 and world.booked() == 1
+        assert [p.name for p in world.tv.rglob("*") if p.is_file()].count("keep.txt") == 1
+        assert sum(p.is_file() for p in world.tv.rglob("*")) == 2
+
+    reconcile_pending_delete_intents(world.conn)
+    _freed()
+    assert [p.name for p in world.tv.rglob("*")] == ["keep.txt"]
+
+
+def test_a_disk_that_renames_an_open_file_instead_of_removing_it_is_asked_once(world, monkeypatch):
+    world.film("glass", 1, "Glass (2020)", "Glass.mkv")
+    asked = []
+
+    def unlink(path, *, dir_fd=None):
+        asked.append(path)
+        if len(asked) < 50:
+            os.rename(path, f".fuse_hidden{len(asked):08d}", src_dir_fd=dir_fd, dst_dir_fd=dir_fd)
+
+    monkeypatch.setattr(storage.os, "unlink", unlink)
+
+    press(world.conn, "glass")
+    _freed()
+
+    notes = world.conn.execute("SELECT value FROM eviction_meta WHERE key LIKE 'removed:%'")
+    assert len(asked) == 1
+    assert [json.loads(value)["bytes"] for (value,) in notes] == [100]
+
+
+def test_somebody_elses_file_in_the_folder_of_files_put_aside_stays(world):
+    theirs = world.write(world.films / ".mediaman-deleted" / "notes.txt", 5)
+    world.film("glass", 1, "Glass (2020)", "Glass.mkv")
+
+    press(world.conn, "glass")
+    _freed()
+
+    assert [p.name for p in world.films.rglob("*") if p.is_file()] in (
+        ["keep.txt", "notes.txt"],
+        ["notes.txt", "keep.txt"],
+    )
+    assert Path(theirs).exists()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root may use every folder")
+@pytest.mark.parametrize("mode", [0, 0o500], ids=["not read", "not written"])
+def test_where_files_cannot_be_put_aside_they_are_removed_at_once(world, mode):
+    kept = world.films / ".mediaman-deleted"
+    kept.mkdir()
+    film = world.film("glass", 1, "Glass (2020)", "Glass.mkv")
+    kept.chmod(mode)
+    try:
+        assert "deleted" in press(world.conn, "glass").lower()
+        assert not os.path.exists(film) and not os.path.exists(os.path.dirname(film))
+        kept.chmod(0o700)
+        assert os.listdir(kept) == []
+    finally:
+        if kept.exists():
+            kept.chmod(0o700)
+    _freed()
+    assert world.booked() == 1
+
+
+# --- Its folders ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("beside", [None, "Season 02/Salt Road S02E01.mkv", "poster.jpg"])
+def test_a_shows_folder_goes_with_its_last_file_and_stays_with_anything_in_it(world, beside):
+    show = world.show(11, "Salt Road")
+    world.item("s1", [world.episode(show, 1, 1)], tmdb=11, season=1)
+    if beside:
+        world.write(world.tv / "Salt Road" / beside, 5)
+
+    press(world.conn, "s1")
+
+    assert world.booked() == 1
+    assert (world.tv / "Salt Road").exists() == bool(beside)
+    assert not (world.tv / "Salt Road" / "Season 01").exists()
+
+
+@pytest.mark.parametrize("name", ["Season 01/Salt Road S01E01.mkv", "Salt Road S01E01.mkv"])
+def test_the_librarys_own_folder_stays_though_nothing_is_left_in_it(world, monkeypatch, name):
+    """The delete folder is the one above it, so only the library's setting tells it. No file can be
+    put aside there, which would leave something in it."""
+    monkeypatch.setattr(storage, "_put_aside", lambda _real, _folder: False)
+    monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(world.tv.parent))
+    insert_settings(world.conn, disk_thresholds=json.dumps({"1": {"path": str(world.tv)}}))
+    episode = world.write(world.tv / name, 100)
+    world.item("s1", [episode], tmdb=11, season=1)
+    (world.tv / "keep.txt").unlink()
+
+    press(world.conn, "s1")
+    _freed()
+
+    assert world.booked() == 1 and list(world.tv.iterdir()) == []

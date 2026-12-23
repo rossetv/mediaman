@@ -74,7 +74,7 @@ async function suggestions() {
 
 async function searched() {
   const t = await open({}, {
-    'GET /api/watch/search/tmdb?q=light': { items: [card('movie-8'), card('movie-9', { download_state: 'queued' })], held: [{ ref: 'movie-44', kind: 'movie', title: 'Held', year: 2001 }] },
+    'GET /api/watch/search/tmdb?q=light&every_held=1': { items: [card('movie-8'), card('movie-9', { download_state: 'queued' })], held: [{ ref: 'movie-44', kind: 'movie', title: 'Held', year: 2001 }] },
   });
   t.q('[name="q"]').value = 'light';
   t.fire(t.doc, t.q('[name="q"]'), 'input');
@@ -85,8 +85,8 @@ async function searched() {
 // TMDB goes away between one search and the next.
 async function searchUnanswered() {
   const t = await open({}, {
-    'GET /api/watch/search/tmdb?q=zzz': { items: [], held: [] },
-    'GET /api/watch/search/tmdb?q=light': { fail: { message: 'mediaman didn’t answer. Try again.' } },
+    'GET /api/watch/search/tmdb?q=zzz&every_held=1': { items: [], held: [] },
+    'GET /api/watch/search/tmdb?q=light&every_held=1': { fail: { message: 'mediaman didn’t answer. Try again.' } },
   });
   const search = async (term) => {
     t.q('[name="q"]').value = term;

@@ -50,6 +50,7 @@ def _titles(client, q: str) -> list[str]:
         ("the offices", "The Office"),
         ("greys anatomy", "Grey's Anatomy"),
         ("mission impossibel", "Mission: Impossible"),
+        ("slat and ember", "Salt and Ember"),
     ],
 )
 def test_a_title_is_found_through_a_plural_a_typo_or_an_accent(client, conn, typed, title):
@@ -57,6 +58,13 @@ def test_a_title_is_found_through_a_plural_a_typo_or_an_accent(client, conn, typ
     _show(conn, "2", "Something Else")
 
     assert _titles(client, typed) == [title]
+
+
+def test_a_word_as_typed_ranks_before_one_with_two_letters_swapped(client, conn):
+    _show(conn, "1", "A Form of Hope")
+    _show(conn, "2", "Letters From Home")
+
+    assert _titles(client, "from") == ["Letters From Home", "A Form of Hope"]
 
 
 def test_the_spin_offs_are_found_too(client, conn):
@@ -77,10 +85,13 @@ def test_a_title_holding_what_was_typed_ranks_before_a_forgiven_one(client, conn
     assert _titles(client, "bad hair days") == ["Bad Hair Days", "Bad Hair Day"]
 
 
-@pytest.mark.parametrize("typed", ["dune", "cars"])
+# Another letter, a swap of letters apart, and a swap in a word of three.
+@pytest.mark.parametrize("typed", ["dune", "cars", "tlas", "cta"])
 def test_a_short_word_is_not_stretched_to_another(client, conn, typed):
     _show(conn, "1", "June")
     _show(conn, "2", "Bars")
+    _show(conn, "3", "Salt")
+    _show(conn, "4", "Cat")
 
     assert _titles(client, typed) == []
 
@@ -126,3 +137,29 @@ def test_a_title_with_every_word_in_another_order_is_found_beside_many_phrase_hi
     assert found[:3] == ["The Harbour", "The Harbour Lights", "The Harbour Master"]
     assert "The Northern Harbour" in found
     assert "Harbours Apart" not in found
+
+
+@pytest.mark.parametrize("role", ["admin", "viewer"])
+@pytest.mark.parametrize(
+    ("typed", "titles"),
+    [
+        ("harbour run 2049", ["Harbour Run", "Harbour Run 2049", "Harbour Run Returns"]),
+        ("harbour run 2019", ["Harbour Run Returns", "Harbour Run", "Harbour Run 2049"]),
+        ("harbour run 1999", ["Harbour Run", "Harbour Run 2049", "Harbour Run Returns"]),
+    ],
+    ids=["a year in a title", "a film's year", "no film's year"],
+)
+def test_a_search_ending_in_a_year_lists_the_films_of_that_year_first(
+    app_factory, conn, role, typed, titles
+):
+    insert_settings(conn, plex_libraries='["1"]')
+    insert_admin_user(conn, username="aoife", role=role)
+    person = TestClient(app_factory(browse_api.router, conn=conn))
+    person.cookies.set(HOST_SESSION_COOKIE, create_session(conn, "aoife"))
+    films = [("Harbour Run", 2015), ("Harbour Run 2049", 2017), ("Harbour Run Returns", 2019)]
+    for key, (title, year) in enumerate(films, 1):
+        insert_media_item(conn, id=str(key), plex_rating_key=str(key), title=title)
+        conn.execute("UPDATE media_items SET year = ? WHERE id = ?", (year, str(key)))
+    conn.commit()
+
+    assert _titles(person, typed) == titles

@@ -41,6 +41,7 @@ Invariants
 
 from __future__ import annotations
 
+import io
 import time
 from collections.abc import Callable, Iterator
 
@@ -141,19 +142,18 @@ def _read_capped(
             pass
 
     deadline = None if total_timeout is None else clock() + total_timeout
-    buf = bytearray()
+    body = io.BytesIO()
     for chunk in _chunks(response, timed=deadline is not None):
         if deadline is not None and clock() > deadline:
             raise requests.ReadTimeout("response not read within the total deadline")
         if not chunk:
             continue
-        # Check *before* extending so the buffer never exceeds the cap even
-        # momentarily — the previous extend-then-check left a peak of
-        # ``max_bytes + chunk_size``.
-        if len(buf) + len(chunk) > max_bytes:
+        # Check *before* writing, so the buffer never exceeds the cap even momentarily.
+        if body.tell() + len(chunk) > max_bytes:
             raise _SizeCapExceeded(f"response body exceeded cap of {max_bytes} bytes")
-        buf.extend(chunk)
-    return bytes(buf)
+        body.write(chunk)
+    # CPython hands over the buffer itself here, not a copy of it
+    return body.getvalue()
 
 
 def _read_events(

@@ -264,7 +264,7 @@ def test_download_again_goes_queued_downloading_ready_play_and_the_row_leaves():
         "Play Windward",
     ]
     assert out["asked"] == [["/api/media/redownload", {"title": "Windward", "tmdb_id": 6014}]]
-    assert out["toast"].startswith("Windward is queued.")
+    assert out["toast"] == "Windward is queued."
     assert out["during"] == ["Windward", "Sundial"]
     assert out["after"] == ["Sundial"]
     assert out["followed"] == ["/api/watch/again?movie=6014"]

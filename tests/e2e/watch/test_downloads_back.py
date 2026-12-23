@@ -95,9 +95,9 @@ def test_a_link_that_came_with_the_first_answer_opens_at_the_first_press(
         # With no rows yet it says that nothing is downloading, and has a button of its own.
         _show(page)
         page.locator(".dlp-empty").wait_for()
-        page.unroute("**/api/downloads/strip")
         body = late[0].fetch().json()
         late[0].fulfill(json={**body, "arriving": [row(501, "Salt Lamp")]})
+        page.unroute("**/api/downloads/strip")
 
         page.click('.dlp a[href="/movie/salt-lamp-501"]')
 

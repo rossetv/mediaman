@@ -25,7 +25,7 @@
     no_server: ['This Plex account has no server', 'Sign in as the person who set the server up.'],
     plex_unavailable: ['plex.tv can’t be reached', 'Check mediaman’s internet connection.'],
     signin_rejected: ['Plex didn’t accept the sign-in', 'Sign in again.'],
-    save_failed: ['mediaman couldn’t save your server', 'Sign in again. If it keeps happening, look at mediaman’s log.'],
+    save_failed: ['mediaman couldn’t save your server', 'Sign in again. If it keeps happening, restart mediaman.'],
     busy: ['Too many sign-ins in a row', 'Wait a while, then try again.'],
     stopped: ['The Plex sign-in stopped', 'Sign in again.'],
   };

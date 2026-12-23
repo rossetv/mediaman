@@ -217,14 +217,15 @@
       button.setAttribute('aria-checked', String(wanted));
     }
     function summary() {
-      if (!hasEmail) return 'Add an email';
+      if (!hasEmail) return why.hasAttribute('data-no-address') ? 'No email' : 'Add an email';
       var n = switches.filter(on).length;
       return n === switches.length ? 'All on' : n === 0 ? 'All off' : n + ' of ' + switches.length + ' on';
     }
     function tell() {
       if (row) rowSays(row, summary());
       group.classList.toggle('is-off', !hasEmail);
-      why.textContent = hasEmail ? 'Each one saves as you switch it.' : 'Add an email to get these.';
+      why.textContent = hasEmail ? 'Each one saves as you switch it.' :
+        why.hasAttribute('data-no-address') ? 'These go to your email.' : 'Add an email to get these.';
       if (sub && sub.hasAttribute('data-live')) {
         sub.textContent = hasEmail ? 'Where your emails go.' : 'Add the address you want these sent to.';
       }

@@ -94,7 +94,7 @@ class SearchProgress:
     no_space: bool = False
     #: The latest to finish found only packs left out for their videos' names.
     unnamed_packs: bool = False
-    #: No indexer answered the latest to finish.
+    #: The latest to finish got no answer: from any indexer, or for the release it found.
     unanswered: bool = False
     #: The latest grab or reset of failures, from when these searches count; None before any.
     counted_from: datetime | None = None
@@ -125,7 +125,8 @@ def enqueue(
     season = _season_param(unit)
     with own_transaction(conn):
         row = conn.execute(
-            "SELECT id, priority, outcome FROM engine_search_jobs WHERE kind = ? AND title_id = ?"
+            "SELECT id, priority, reason, outcome FROM engine_search_jobs"
+            " WHERE kind = ? AND title_id = ?"
             " AND season_number IS ? AND started_at IS NULL AND finished_at IS NULL"
             " ORDER BY id LIMIT 1",
             (unit.kind, unit.title_id, season),
@@ -137,15 +138,20 @@ def enqueue(
                 (unit.kind, unit.title_id, season, reason, priority, requested_by, now),
             )
             return int(cur.lastrowid or 0)
-        if reason == "press" or (reason == "retry" and row["outcome"] == IN_LINE):
-            # When it was last asked for is read from here, and so is what was imported since.
-            conn.execute(
-                "UPDATE engine_search_jobs SET created_at = MAX(created_at, ?) WHERE id = ?",
-                (now, row["id"]),
-            )
         if reason == "retry":  # what it is for waits for nothing
+            if row["outcome"] == IN_LINE:  # what was imported since is counted from here
+                conn.execute(
+                    "UPDATE engine_search_jobs SET created_at = MAX(created_at, ?) WHERE id = ?",
+                    (now, row["id"]),
+                )
             conn.execute("UPDATE engine_search_jobs SET outcome = NULL WHERE id = ?", (row["id"],))
         if priority > row["priority"]:
+            # When it was last asked for is read from here. A press that waits keeps its place,
+            # and a retry the moment what has come or been stopped since is counted from.
+            if reason == "press" and row["reason"] != "retry":
+                conn.execute(
+                    "UPDATE engine_search_jobs SET created_at = ? WHERE id = ?", (now, row["id"])
+                )
             conn.execute(
                 "UPDATE engine_search_jobs SET reason = ?, priority = ?,"
                 " requested_by = COALESCE(?, requested_by) WHERE id = ?",
@@ -736,7 +742,7 @@ def progress_of_jobs(
         outcome=IN_LINE if in_line else max(ended)[1] if ended else "",
         no_space=last == NO_SPACE,
         unnamed_packs=last == UNNAMED_PACKS,
-        unanswered=last == UNAVAILABLE,
+        unanswered=last in (UNAVAILABLE, "not_fetched"),
         counted_from=start,
         in_line=in_line,
     )

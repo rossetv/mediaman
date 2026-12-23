@@ -105,16 +105,11 @@ def test_a_refused_delete_of_seasons_says_why_in_its_sheet(
         page.locator(
             "#title-sheet [data-k='delete']" if phone else ".adm-card [data-k='delete']"
         ).click()
-        page.locator("#title-sheet input[type=checkbox]").first.check()
-        page.locator("#title-sheet [data-k='go']").click()
         _yes(page)
-        why = page.locator("#title-sheet .adm-why")
+        why = page.locator("#title-sheet .adm-why" if phone else ".adm-side .adm-why")
         why.wait_for()
         capture.settle(page)
         assert "2 files are still on disk" in why.inner_text()
-        assert (
-            why.bounding_box()["y"] < page.locator("#title-sheet [data-k='go']").bounding_box()["y"]
-        )
         assert page.locator(".ui-toast--error").count() == 0
     finally:
         capture.close(page)

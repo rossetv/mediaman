@@ -286,11 +286,9 @@ def test_a_search_by_date_the_daily_limit_cut_short_was_not_made_and_keeps_its_p
     progress = search_state.search_progress(world.conn, unit)
     # It waits for the limit to start again, so nothing looks meanwhile.
     assert (progress.searches, progress.outcome, progress.looking) == (0, "daily_limit", False)
-    # As the Downloads list counts it: the same, and no search that ended with nothing.
-    assert engine._progress(world.conn, [unit], world.runner.waited_for()) == (
-        {unit: progress},
-        set(),
-    )
+    # As the Downloads list counts it.
+    told, in_vain = engine._progress(world.conn, [unit], world.runner.waited_for())
+    assert (told, in_vain) == ({unit: progress}, set())
 
 
 def test_a_good_copy_behind_a_page_of_bad_ones_is_found(world):

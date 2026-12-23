@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import datetime, timedelta
 from typing import NamedTuple
 
@@ -96,9 +96,11 @@ PACKS_UNTOLD = 2
 #: Once so many of a release group's downloads for a show were another's, or say so inside, no more
 #: of the group's are taken for it, but for one whose own name says it is the show's.
 OTHERS_BY_A_GROUP = 3
-#: Once so many of a season's downloads were another show's, or may be, only a release that says it is
-#: the show's is taken for it, until a person asks for it again.
+#: Once so many wrong copies came in a round (``_round``) for an episode that has no file, only what is
+#: posted since is taken for it; for one that has a file, and for a season's packs, ``namesakes.TRIES``.
 WRONG_CAP = 8
+#: Later than any post: what is not to be taken at all for now.
+_NEVER = "9999-12-31T00:00:00+00:00"
 #: How the reasons of those start.
 _ANOTHERS = (state.OTHER_SHOW, state.MAYBE_OTHER_SHOW)
 
@@ -114,8 +116,12 @@ class BadUploads(NamedTuple):
 
     #: The sizes of the unplayable ones.
     broken: dict[tuple[str, ...], list[int]]
-    #: Those that were another title's, or may be, with any year in the name.
-    others: frozenset[tuple[str, ...]]
+    #: The sizes, where known, of those that were another title's, or may be, with any year in the name.
+    others: dict[tuple[str, ...], list[int]]
+    #: Of a show's episodes ``_shut``.
+    shut: dict[int, str]
+    #: Of its seasons those whose packs are, as ``_shut_packs``.
+    packs: dict[int, str]
 
 
 def articles_missing(job: DownloadJob) -> bool:
@@ -155,7 +161,7 @@ def release_failed(
         now,
         error=reason,
         blocklist=_blocklist_entries(conn, grab) if blamed else (),
-        counted=blamed and not dead and reason != STOOD_STILL,
+        counted=blamed and not dead and reason != STOOD_STILL and _is_counted(conn, grab, reason),
     )
     if gave_up is None:
         return None
@@ -169,7 +175,8 @@ def release_failed(
     except Exception:
         # rationale: what is under way is judged as it comes in too, and the next must follow.
         logger.exception("stopping the others like %s failed", grab["release_title"])
-    grab_next(conn, grab_id, now=now, next_release=next_release)
+    if not _is_left(conn, grab, reason):
+        grab_next(conn, grab_id, now=now, next_release=next_release)
     for unit in stopped:
         if not _given_up(conn, unit.kind, unit.title_id, unit.season or 0):
             _next(conn, unit, now, next_release)
@@ -184,15 +191,12 @@ def release_failed(
 
 
 def lift_refusals(conn: sqlite3.Connection, now: str) -> int:
-    """Take off the blocklist what was refused for the good file there alone, where that file is being
-    replaced since and so counts as none; no longer count those failures, and have what they were
-    for searched for again. Returns how many downloads that was.
+    """Take off the blocklist what was refused for the good file there alone, where that file is gone
+    or being replaced since and so counts as none; no longer count those failures, and have what they
+    were for searched for again. Returns how many downloads that was.
 
     None is lifted while any file of what it was for still counts, so it cannot be refused so again
     and lifted again."""
-    # Imported here: it leads back to this module.
-    from mediaman.domain.engine.library import namesakes, store
-
     lifted = 0
     units: set[tuple[str, int, int]] = set()
     with state.own_transaction(conn):
@@ -203,14 +207,7 @@ def lift_refusals(conn: sqlite3.Connection, now: str) -> int:
             " AND g.last_error = b.reason WHERE g.state = 'failed' AND b.reason LIKE ?",
             (_FOR_THE_FILE,),
         ).fetchall():
-            film = grab["kind"] == "movie"
-            marked = namesakes.marked(conn, films=film)
-            items = [
-                (store.get_movie if film else store.get_episode)(conn, slot)
-                for slot in state.grab_slots(conn, grab["id"])
-            ]
-            files = [item["file_id"] for item in items if item is not None and item["file_id"]]
-            if files and all(marked.get(file) in namesakes.NOT_THERE for file in files):
+            if not any(_files_there(conn, grab)):
                 state.forget_failure(conn, grab)
                 units.update(state.grab_units(conn, grab["id"]))
                 lifted += 1
@@ -218,6 +215,73 @@ def lift_refusals(conn: sqlite3.Connection, now: str) -> int:
         if not _given_up(conn, kind, title_id, season):
             _next(conn, Unit(kind, title_id, None if kind == "movie" else season), now, None)  # type: ignore[arg-type]
     return lifted
+
+
+def _files_there(conn: sqlite3.Connection, grab: sqlite3.Row) -> list[bool]:
+    """Of each file there of what *grab* was for, whether it counts: one being replaced does not."""
+    # Imported here: it leads back to this module.
+    from mediaman.domain.engine.library import namesakes, store
+
+    film = grab["kind"] == "movie"
+    marked = namesakes.marked(conn, films=film)
+    items = [
+        (store.get_movie if film else store.get_episode)(conn, slot)
+        for slot in state.grab_slots(conn, grab["id"])
+    ]
+    return [
+        marked.get(item["file_id"]) not in namesakes.NOT_THERE
+        for item in items
+        if item is not None and item["file_id"] is not None
+    ]
+
+
+def _is_counted(conn: sqlite3.Connection, grab: sqlite3.Row, reason: str) -> bool:
+    """Whether a download that arrived and failed for *reason* counts towards giving up. A wrong copy
+    does not where all it was for has a file that is being replaced: they play on, and are bounded
+    each for itself."""
+    if grab["kind"] == "movie" or not reason.startswith(_ANOTHERS):
+        return True
+    there = _files_there(conn, grab)
+    return any(there) or len(there) < len(state.grab_slots(conn, grab["id"]))
+
+
+def recount_give_ups(conn: sqlite3.Connection, now: str) -> int:
+    """Once: take back each give-up that what arrived and failed since the title was last asked for
+    is too little for, as dead posts were counted before. Returns how many."""
+    with state.own_transaction(conn):
+        if not conn.execute(
+            "INSERT OR IGNORE INTO engine_meta (key, value) VALUES ('give_ups_recounted', ?)",
+            (now,),
+        ).rowcount:
+            return 0
+        back = []
+        for a in conn.execute(
+            f"SELECT * FROM engine_wanted_attempts a WHERE {state.GAVE_UP_SQL}"
+        ).fetchall():
+            unit = (a["kind"], a["title_id"], a["season_number"])
+            failed = conn.execute(
+                "SELECT DISTINCT g.* FROM engine_grabs g JOIN engine_grab_items i ON i.grab_id = g.id"
+                " LEFT JOIN engine_episodes e ON e.id = i.episode_id WHERE g.kind = ?"
+                " AND g.title_id = ? AND COALESCE(e.season_number, -1) = ? AND g.state = 'failed'"
+                " AND NOT g.our_fault AND g.origin != 'upgrade' AND g.state_since >= ?",
+                (*unit, a["reset_at"] or ""),
+            ).fetchall()
+            count = sum(
+                grab["last_error"] != STOOD_STILL
+                and "deleted HEALTH" not in (grab["last_error"] or "").split("; ")
+                and _is_counted(conn, grab, grab["last_error"] or "")
+                for grab in failed
+            )
+            if count < state.FAILURE_CAP:
+                conn.execute(
+                    "UPDATE engine_wanted_attempts SET failures = ?, gave_up_at = NULL"
+                    " WHERE kind = ? AND title_id = ? AND season_number = ?",
+                    (count, *unit),
+                )
+                back.append(unit)
+    for kind, title_id, season in back:
+        _next(conn, Unit(kind, title_id, None if kind == "movie" else season), now, None)
+    return len(back)
 
 
 def _ended_so_before(conn: sqlite3.Connection, grab: sqlite3.Row, reason: str, now: str) -> bool:
@@ -420,12 +484,16 @@ def bad_uploads(conn: sqlite3.Connection, kind: str, title_id: int) -> BadUpload
         (kind, title_id, *PROVED_BAD),
     ):
         broken.setdefault(release_key(title), []).append(size)
-    others = conn.execute(
-        "SELECT DISTINCT release_title FROM engine_blocklist WHERE kind = ? AND title_id = ?"
+    others: dict[tuple[str, ...], list[int]] = {}
+    for title, size in conn.execute(
+        "SELECT release_title, size_bytes FROM engine_blocklist WHERE kind = ? AND title_id = ?"
         " AND (reason LIKE ? OR reason LIKE ?)",
         (kind, title_id, *(f"{start}%" for start in _ANOTHERS)),
-    )
-    return BadUploads(broken, frozenset(release_key(name, with_year=True) for (name,) in others))
+    ):
+        others.setdefault(release_key(title, with_year=True), []).extend([size] if size else [])
+    if kind == "movie":
+        return BadUploads(broken, others, {}, {})
+    return BadUploads(broken, others, _shut(conn, title_id), _shut_packs(conn, title_id))
 
 
 def _names_another(conn: sqlite3.Connection, series_id: int) -> Callable[[str], str | None]:
@@ -453,11 +521,72 @@ def _names_another(conn: sqlite3.Connection, series_id: int) -> Callable[[str], 
 def seasons_with_wrong_copies(
     conn: sqlite3.Connection, series_id: int | None = None
 ) -> frozenset[tuple[int, int]]:
-    """The seasons, each as its show's id and number, ``WRONG_CAP`` of whose downloads were another
-    show's, or may be, whether or not the reason names one that is known; those of one show, or of
-    all."""
-    counts = state.wrong_copies(conn, series_id)
-    return frozenset(at for at, count in counts.items() if count >= WRONG_CAP)
+    """The seasons that only a release that says whose it is is taken for: none, however many wrong
+    copies came. What was wrong teaches of its release group and its name (``groups_of_others``,
+    ``BadUploads``), and each episode has a bound of its own (``_shut``)."""
+    return frozenset()
+
+
+def _round(conn: sqlite3.Connection, series_id: int) -> str:
+    """From when the wrong copies of the show count: ``namesakes.REST`` before its latest search, so
+    that a search a week after them tries again."""
+    # Imported here: it leads back to this module.
+    from mediaman.domain.engine.library import namesakes
+
+    (latest,) = conn.execute(
+        "SELECT MAX(started_at) FROM engine_search_jobs WHERE kind = 'tv' AND title_id = ?",
+        (series_id,),
+    ).fetchone()
+    return (datetime.fromisoformat(latest) - namesakes.REST).isoformat() if latest else ""
+
+
+def _shut_packs(conn: sqlite3.Connection, series_id: int) -> dict[int, str]:
+    """The seasons of which only a pack posted after the time given is taken, as so many of this
+    round were wrong. An episode whose turn has just come opens no season to more of them."""
+    # Imported here: it leads back to this module.
+    from mediaman.domain.engine.library import namesakes
+
+    since, came = "", dict[int, list[str]]()
+    for season, release, at in state.wrong_releases(conn, series_id):
+        since = since or _round(conn, series_id)
+        series = parse_release(release, "tv").series
+        if at >= since and series is not None and series.is_full_season:
+            came.setdefault(season, []).append(at)
+    return {season: at[-1] for season, at in came.items() if len(at) >= namesakes.TRIES}
+
+
+def _shut(conn: sqlite3.Connection, series_id: int) -> dict[int, str]:
+    """The episodes of the show for which only what is posted after the time given is taken: so many
+    copies that came were wrong, or its file waits for its turn to be replaced."""
+    # Imported here: it leads back to this module.
+    from mediaman.domain.engine.library import namesakes
+
+    wrong, turns = state.wrong_copies(conn, series_id), namesakes.turns(conn, series_id)
+    if not wrong and not turns:
+        return {}
+    asked, began = state.asked_anew(conn, series_id), _round(conn, series_id)
+    shut = {}
+    for row in conn.execute(
+        "SELECT e.id, e.season_number, e.file_id, f.added_at, f.other_show_state AS state"
+        " FROM engine_episodes e LEFT JOIN engine_episode_files f ON f.id = e.file_id"
+        " WHERE e.series_id = ?",
+        (series_id,),
+    ):
+        since = began if row["file_id"] is None else row["added_at"]
+        turn = turns.get(row["file_id"]) if row["state"] in namesakes.NOT_THERE else None
+        if turn is not None:
+            waits = turn.ended or _NEVER
+            # A person who asks for the season since does not wait for a turn.
+            if turn.since is None and asked.get(row["season_number"], "") <= (
+                turn.ended or turn.seen
+            ):
+                shut[row["id"]] = waits
+                continue
+            since = turn.since or ""
+        came = [at for at in wrong.get(row["id"], ()) if at >= since]
+        if len(came) >= (WRONG_CAP if row["file_id"] is None else namesakes.TRIES):
+            shut[row["id"]] = came[-1]
+    return shut
 
 
 def groups_of_others(conn: sqlite3.Connection, series_id: int) -> dict[str, str]:
@@ -467,8 +596,9 @@ def groups_of_others(conn: sqlite3.Connection, series_id: int) -> dict[str, str]
     show's, or a person said is."""
     rows = conn.execute(
         "SELECT release_title, reason FROM engine_blocklist WHERE kind = 'tv' AND title_id = ?"
-        " AND (reason LIKE ? OR reason LIKE ?)",
-        (series_id, *(f"{start}%" for start in _ANOTHERS)),
+        # Not those refused for the file there alone, which say nothing of the group.
+        " AND (reason LIKE ? OR reason LIKE ?) AND reason NOT LIKE ?",
+        (series_id, *(f"{start}%" for start in _ANOTHERS), _FOR_THE_FILE),
     ).fetchall()
     if len(rows) < OTHERS_BY_A_GROUP:
         return {}
@@ -549,18 +679,47 @@ def is_blocked(
         return True
     if too_many_untold(conn, candidate) or name_key(candidate.name) in ctx.refused:
         return True
-    if (
-        bad.others
-        and (candidate.indexer_id, candidate.guid) not in ctx.chosen
-        and release_key(candidate.name, with_year=True) in bad.others
-    ):
-        return True
-    size = candidate.size_bytes
-    if not bad.broken or not size or not candidate.parsed.release_group:
+    if (candidate.indexer_id, candidate.guid) not in ctx.chosen:
+        if _is_shut(ctx, candidate, bad):
+            return True
+        sizes = bad.others.get(release_key(candidate.name, with_year=True)) if bad.others else None
+        # Without a group many releases have the one name.
+        if sizes is not None and (
+            candidate.parsed.release_group or _is_near(candidate.size_bytes, sizes)
+        ):
+            return True
+    if not bad.broken or not candidate.parsed.release_group:
         return False
-    return any(
-        abs(size - other) <= other * _SAME_UPLOAD_SIZE
-        for other in bad.broken.get(release_key(candidate.name), ())
+    return _is_near(candidate.size_bytes, bad.broken.get(release_key(candidate.name), ()))
+
+
+def _is_near(size: int | None, sizes: Iterable[int]) -> bool:
+    return bool(size) and any(is_same_upload(size or 0, other) for other in sizes)
+
+
+def _is_left(conn: sqlite3.Connection, grab: sqlite3.Row, reason: str) -> bool:
+    """Whether this was one wrong copy too many for each episode of *grab*, so that none posted by
+    now is taken for them: a search would bring nothing."""
+    if grab["kind"] == "movie" or not reason.startswith(_ANOTHERS):
+        return False
+    return state.grab_slots(conn, grab["id"]) <= _shut(conn, grab["title_id"]).keys()
+
+
+def _is_shut(ctx: TitleContext, candidate: Candidate, bad: BadUploads) -> bool:
+    """Whether *candidate* was posted too early for what it brings (``_shut``): each episode of it
+    that has no file, or one that counts as none; or for a pack of its season (``_shut_packs``)."""
+    shut, held = bad.shut, candidate.episode_ids
+    until = [shut[e] for e in held if e in shut]
+    if any(e not in shut and e not in ctx.standings for e in held):
+        until = []
+    if candidate.season_pack and bad.packs:
+        seasons = {e.season for e in ctx.episodes if e.id in held}
+        until += [bad.packs[s] for s in seasons if s in bad.packs]
+    if not until:
+        return False
+    posted = candidate.published_at
+    return posted is None or datetime.fromisoformat(posted) <= min(
+        map(datetime.fromisoformat, until)
     )
 
 

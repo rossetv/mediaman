@@ -133,6 +133,24 @@ def test_the_word_us_is_not_taken_for_the_american_mark(home):
     assert home.client.sent == []
 
 
+@pytest.mark.parametrize(
+    ("country", "release"),
+    [
+        ("US", "example.show.us.s01e01.1080p.web-dl.h264-grp"),
+        ("US", "example.show.Us.s01e01.1080p.web-dl.h264-grp"),
+        ("GB", "example.show.uk.s01e01.1080p.web-dl.h264-grp"),
+        ("AU", "example.show.au.s01e01.1080p.web-dl.h264-grp"),
+        ("AU", "Example.Show.Au.S01E01.1080p.WEB-DL.H264-GRP"),
+    ],
+)
+def test_a_post_in_lower_case_still_says_its_country(home, country, release):
+    home.indexer(post(release))
+
+    home.press(Unit("tv", _show(home, country)))
+
+    assert home.client.sent == [release]
+
+
 def test_the_mark_is_never_asked_for(home):
     queries = _literal(home)
 

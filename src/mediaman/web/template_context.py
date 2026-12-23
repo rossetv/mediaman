@@ -14,8 +14,10 @@ from mediaman.domain.auth._token_hashing import hash_token
 from mediaman.domain.auth.email_change import pending_email_of
 from mediaman.domain.auth.password_hash import get_user_email
 from mediaman.domain.mail.choices import email_prompt_done
+from mediaman.domain.mail.links import site_of
 from mediaman.domain.mail.provider import load_mailer
 from mediaman.platform.db import get_db
+from mediaman.shared.settings_reader import get_string_setting
 from mediaman.shared.time import now_utc
 from mediaman.web.cookies import read_session_token
 from mediaman.web.repository.avatars import avatar_url
@@ -80,15 +82,18 @@ def _ai_budget(request: Request, conn: sqlite3.Connection) -> dict[str, object] 
 
 
 def _email_prompt(request: Request, conn: sqlite3.Connection, username: str) -> EmailPrompt:
-    """Drawn for someone with no email, on a server that can send mail, on Watch alone, until the
-    session has answered it."""
+    """Drawn for someone with no email, on a server that can send mail and knows its web address,
+    on Watch alone, until the session has answered it."""
     if not _PROMPT_PAGES.fullmatch(request.url.path) or get_user_email(conn, username):
         return None
     if pending_email_of(conn, username):
         return None
     if request.query_params.get("you", "").strip("/") in _OWN_EMAIL_FORMS:
         return None
-    if load_mailer(conn, request.app.state.config.secret_key) is None:
+    secret_key = request.app.state.config.secret_key
+    if load_mailer(conn, secret_key) is None:
+        return None
+    if not site_of(get_string_setting(conn, "base_url", secret_key=secret_key)):
         return None
     token = read_session_token(request)
     return "ask" if token and not email_prompt_done(conn, hash_token(token)) else None

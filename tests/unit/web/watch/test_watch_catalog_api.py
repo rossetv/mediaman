@@ -30,6 +30,7 @@ from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
+from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.watch_progress import MarkTarget, mark_watched
 from mediaman.web.routes import search as search_routes
 from mediaman.web.routes.recommended import api as recommended_api
@@ -402,6 +403,44 @@ class TestSearchTmdb:
         self, viewer, tmdb, arr
     ):
         assert viewer.get("/api/watch/search/tmdb", params={"q": "glass"}).json()["held"] == []
+
+    @pytest.mark.parametrize(
+        ("params", "held"),
+        [
+            ({"q": "glasshose"}, []),
+            ({"q": "glasshose", "every_held": 1}, ["movie-100"]),
+            ({"q": "glasshouse", "every_held": 1}, ["movie-100"]),
+        ],
+        ids=["misspelt", "misspelt, every one asked", "spelt right, every one asked"],
+    )
+    def test_a_title_the_library_search_finds_is_told_again_only_when_every_one_is_asked(
+        self, viewer, library, tmdb, arr, params, held
+    ):
+        found, _ = lib.search_library(library, ["1"], params["q"], 5)
+        assert [t.key for t in found] == ["100"]
+
+        body = viewer.get("/api/watch/search/tmdb", params=params).json()
+
+        assert [h["ref"] for h in body["held"]] == held
+
+    @pytest.mark.parametrize(
+        ("typed", "searches"), [("glass", 0), ("glasshose", 1)], ids=["spelt right", "misspelt"]
+    )
+    def test_the_library_is_searched_again_only_for_a_title_the_words_do_not_hold(
+        self, viewer, tmdb, arr, monkeypatch, typed, searches
+    ):
+        asked = []
+        real = lib.search_library
+
+        def counting(*args):
+            asked.append(args)
+            return real(*args)
+
+        monkeypatch.setattr(lib, "search_library", counting)
+
+        body = viewer.get("/api/watch/search/tmdb", params={"q": typed}).json()
+
+        assert (body["held"], len(asked)) == ([], searches)
 
     def test_a_one_character_title_is_found(self, viewer, tmdb, arr):
         tmdb.search_results = [{"id": 12, "media_type": "movie", "title": "M"}]
@@ -2070,8 +2109,9 @@ class TestTitleDownloadNotify:
     OWN = "viewer@example.com"
 
     @pytest.fixture(autouse=True)
-    def mail_set_up(self, monkeypatch):
+    def mail_set_up(self, monkeypatch, conn):
         """The server can send mail unless a test turns it off."""
+        insert_settings(conn, base_url="https://watch.example.org")
         state = {"on": True}
         monkeypatch.setattr(
             catalog_api, "load_mailer", lambda conn, key: object() if state["on"] else None
@@ -2101,6 +2141,12 @@ class TestTitleDownloadNotify:
 
     def test_mail_is_none_without_an_address(self, viewer, library, tmdb, arr):
         assert self._mail(viewer) == "none"
+
+    def test_mail_invites_nobody_while_no_web_address_is_set(self, viewer, library, tmdb, arr):
+        library.execute("DELETE FROM settings WHERE key = 'base_url'")
+        library.commit()
+
+        assert self._mail(viewer) is None
 
     def test_mail_says_nothing_where_the_server_cannot_send_mail(self, emailed, mail_set_up):
         mail_set_up["on"] = False
