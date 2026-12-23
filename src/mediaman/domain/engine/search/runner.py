@@ -1320,6 +1320,10 @@ class SearchRunner:
                 candidate,
                 episode_ids=tuple(i for i in candidate.episode_ids if i in (taken or asked)),
             )
+        else:
+            # One post is taken whole: what else it holds is asked for with it.
+            asked = [*dict.fromkeys([*asked, *held])]
+            free = [] if coming.intersection(held) else free
         release = self._release(key, candidate, (), numbers, now)
         replaces = any(slot in ctx.standings for slot in _slots(candidate, ctx))
         return ToTake(release, ctx.unit, asked, free, replaces)

@@ -346,6 +346,8 @@ def test_the_stand_in_gives_reasons_a_page_can_be_tested_on():
 
 
 E01 = "Example.Show.S01E01.1080p.WEB-DL.H.264-GRP"
+E01_OTHER = "Example.Show.S01E01.1080p.BluRay.x264-GRP"
+DOUBLE = "Example.Show.S01E01E02.1080p.WEB-DL.H.264-GRP"
 
 
 def test_a_copy_of_an_episode_that_is_there_can_be_chosen_from_its_season(home):
@@ -358,3 +360,19 @@ def test_a_copy_of_an_episode_that_is_there_can_be_chosen_from_its_season(home):
     (coming,) = [q for q in live.queue() if q.release_name == E01]
     assert [e.number for e in coming.episodes] == [1]
     assert coming.replaces_existing
+
+
+@pytest.mark.parametrize(
+    ("first", "then", "episode"),
+    [(E01, E01_OTHER, None), (E01.replace("E01", "E02"), DOUBLE, 1)],
+    ids=["from the season", "a post that also holds the one coming"],
+)
+def test_a_copy_of_what_is_downloading_is_answered_with_that_download(home, first, then, episode):
+    key = _key(home, "tv", home.show(episodes=((1, 1), (1, 2))))
+    home.indexer(post(first), post(then))
+    live = _live(home)
+    releases = {r.name: r for r in live.offers(key, 1).releases}
+    choice = live.choose(key, releases[first].id, 1)
+    with pytest.raises(AlreadyComing) as coming:
+        live.choose(key, releases[then].id, 1, episode)
+    assert coming.value.ref == choice.ref
