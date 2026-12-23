@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 
@@ -18,7 +19,7 @@ from fastapi.testclient import TestClient
 from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.downloads import card_words, strip, titles
 from mediaman.domain.engine import current
-from mediaman.domain.engine.api import NO_ROOM, EpisodeRef, Release, TitleKey
+from mediaman.domain.engine.api import NO_ROOM, Asks, EpisodeRef, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.importing.run import DISK_AWAY
 from mediaman.domain.library import catalog
@@ -453,3 +454,25 @@ def test_a_kept_download_is_an_admins_alone_with_one_way_to_remove_it(conn, fake
 
     assert [r["can"] for r in admins if r["state"] == "kept"] == [["remove"]]
     assert [r for r in viewers if r["state"] == "kept"] == []
+
+
+def test_a_card_of_a_title_that_waits_for_a_yes_is_on_hold_as_its_page_is(
+    conn, fake, pages, monkeypatch
+):
+    monkeypatch.setattr(card_words, "setup_note", lambda *_a, **_k: None)
+    monkeypatch.setattr(title_now, "setup_note", lambda *_a, **_k: None)
+    _searching(World(conn, fake, FILM))
+    fake.searched(FILM, times=3, outcome="none_taken")
+    queue = fake.queue
+    asks = Asks("films", "settings/files/library-7")
+    monkeypatch.setattr(fake, "queue", lambda: tuple(replace(q, asks=asks) for q in queue()))
+    conn.commit()
+    d = pages("amy").get(f"/api/watch/title/tmdb-movie-{FILM.tmdb_id}").json()
+    harness = Path(__file__).parent / "js" / "title_words_harness.js"
+    ran = run_node(harness, json.dumps([["stand", d, d["now"], False]]))
+    assert ran.returncode == 0, ran.stderr
+
+    says = catalog.download_view().says(FILM.kind, FILM.tmdb_id)
+
+    assert says is not None
+    assert (says["text"], json.loads(ran.stdout)[0]["text"]) == ("On hold", "On hold")

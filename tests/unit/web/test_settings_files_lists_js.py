@@ -264,4 +264,8 @@ def test_with_no_download_client_there_is_a_way_to_add_one_and_no_form() -> None
 def test_an_empty_folder_that_waits_for_a_yes_is_said_in_the_list_and_not_as_undeletable() -> None:
     got = _run("emptyFolder")
     assert got["row"] == {"warn": "The films folder is empty. Say whether its disk is connected."}
+    assert got["anime"] == {"warn": "The anime folder is empty. Say whether its disk is connected."}
     assert got["nav"] == "/media/films is empty. Is its disk connected?"
+    assert got["unmarked"] == {
+        "warn": "mediaman can’t write to the films folder. Check its permissions."
+    }

@@ -386,5 +386,6 @@ def test_a_title_of_an_empty_folder_waits_for_a_yes_and_not_for_an_absent_disk()
     told = _run("emptyFolder")
     words = "The films folder is empty. Say whether its disk is connected."
     assert (told["sub"], told["facts"]) == (words, words)
-    assert told["viewers"] == "The films folder is empty. It waits for an admin."
+    assert told["viewers"] == "The anime folder is empty. It waits for an admin."
+    assert told["unwritable"] == "mediaman can’t write to the films folder. Check its permissions."
     assert told["notes"] == ["A library folder is empty. Say whether its disk is connected."]

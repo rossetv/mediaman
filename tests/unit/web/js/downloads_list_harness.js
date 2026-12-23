@@ -168,7 +168,7 @@ const changed = (answer, key, more) => ({ ...answer, items: answer.items.map((i)
 
 const scenarios = {
   async emptyFolder() {
-    const p = page({ answer: changed(answers.admin, 'movie-503', { asks: 'settings/files/library-1' }) });
+    const p = page({ answer: changed(answers.admin, 'movie-503', { asks: { folder: 'films', page: 'settings/files/library-1' } }) });
     await p.open();
     const link = p.row('movie-503').querySelector('.dlp-row__help a');
     return { shown: !p.row('movie-503').querySelector('.dlp-row__help').hidden, link: link && link.getAttribute('href') };

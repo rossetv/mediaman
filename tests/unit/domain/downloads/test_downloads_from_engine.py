@@ -16,6 +16,7 @@ from mediaman.domain.downloads.queue.from_engine import TRY_ANOTHER
 from mediaman.domain.downloads.request_updates import engine_cards
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
+    Asks,
     EngineUnavailable,
     EpisodeRef,
     Health,
@@ -748,7 +749,7 @@ def test_on_an_empty_folder_waiting_for_a_yes_is_named_apart_from_one_that_is_aw
     conn, fake, monkeypatch
 ):
     page = "settings/files/library-7"
-    problem = Problem("library_away", "stop", "file", "folder", "Empty.", asks=page)
+    problem = Problem("library_away", "stop", "file", "folder", "Empty.", asks=Asks("films", page))
     monkeypatch.setattr(fake, "health", lambda: Health((problem.text,), (problem,)))
 
     assert build_downloads_response(conn)["stops"] == ["library_empty"]

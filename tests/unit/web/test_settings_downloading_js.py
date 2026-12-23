@@ -388,5 +388,6 @@ def test_an_empty_folder_that_waits_for_a_yes_leads_to_its_library_and_is_not_ca
     empty = seen["emptyFolder"]
     assert "The films folder is empty. Say whether its disk is connected." in empty["card"]
     assert "can’t reach" not in empty["card"]
+    assert "can’t write to the films folder. Check its permissions." in empty["locked"]
     assert empty["to"] == ["settings/files/library-1"]
     assert empty["file"] == ["Empty. Say whether its disk is connected."]

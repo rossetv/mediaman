@@ -19,6 +19,7 @@ from mediaman.domain.downloads.queue import build_downloads_response
 from mediaman.domain.engine import current, news_server
 from mediaman.domain.engine import state as engine_state
 from mediaman.domain.engine.api import (
+    Asks,
     DailyLimitUsed,
     EngineError,
     EngineUnavailable,
@@ -1257,7 +1258,10 @@ def test_a_press_is_not_stopped_by_an_indexer_that_is_resting(monkeypatch, conn,
         # A viewer may read it, so it names no folder.
         (LibraryAway("/media/films is not there"), "The disk this title is on isn’t connected."),
         (LibraryWaking("/media/films is slow"), "The disk this title is on isn’t answering yet."),
-        (LibraryAsks("/media/films is empty", "movie"), "The films folder is empty. It waits"),
+        (
+            LibraryAsks("/media/anime is empty", Asks("anime", "settings")),
+            "The anime folder is empty. It waits",
+        ),
         # A viewer may read it, so it names no indexer.
         (
             PickNotServed("Alpha did not hand over that copy."),

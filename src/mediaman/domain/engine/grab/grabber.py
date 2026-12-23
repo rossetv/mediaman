@@ -38,6 +38,7 @@ from typing import NamedTuple, Protocol
 
 from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.api import (
+    Asks,
     EngineError,
     EngineUnavailable,
     Evicted,
@@ -66,7 +67,7 @@ from mediaman.domain.engine.grab.nzb_fetch import (
 from mediaman.domain.engine.grab.nzb_names import names_no_episode
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.indexers.status import IndexerStatusService
-from mediaman.domain.engine.library import namesakes, presence
+from mediaman.domain.engine.library import asking, namesakes, presence
 from mediaman.platform.db import get_db
 from mediaman.platform.db.engine_schema import DEFAULT_CATEGORIES
 from mediaman.shared.time import now_utc
@@ -134,10 +135,9 @@ class LibraryWaking(LibraryAway):
 class LibraryAsks(LibraryAway):
     """That folder is empty and waits for a person to say its disk is connected."""
 
-    def __init__(self, message: str, kind: str) -> None:
+    def __init__(self, message: str, asks: Asks) -> None:
         super().__init__(message)
-        #: ``movie`` or ``tv``.
-        self.kind = kind
+        self.asks = asks
 
 
 class HeldBack(GrabRefused):
@@ -342,8 +342,8 @@ class Grabber:
         if folder := presence.library_away(conn, unit.kind, unit.title_id):
             if presence.waking(folder):
                 raise LibraryWaking(presence.WAKING.format(folder=folder))
-            if folder in presence.waiting(conn):
-                raise LibraryAsks(presence.why_away(conn, folder), unit.kind)
+            if asks := asking.pages(conn).get(folder):
+                raise LibraryAsks(presence.why_away(conn, folder), asks)
             raise LibraryAway(presence.why_away(conn, folder))
 
         if namesakes.waits_for_another(conn, unit.kind, unit.title_id, ctx.mistaken & set(slots)):

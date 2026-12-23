@@ -12,6 +12,7 @@ from mediaman.domain.engine import config_store, state
 from mediaman.domain.engine.api import (
     MAYBE_ANOTHER,
     UNNAMED_PACKS,
+    Asks,
     EngineUnavailable,
     EpisodeRef,
     Overrides,
@@ -1035,13 +1036,14 @@ def test_a_title_of_an_empty_library_waiting_for_a_yes_is_told_as_that_and_not_a
     engine = _on(conn, _Client())
     words = "The films folder is empty. Say whether its disk is connected."
     page = "settings/files/library-7"
+    asks = Asks("films", page)
 
     by_tmdb = {item.key.tmdb_id: item for item in engine.queue()}
     health = engine.health()
 
-    assert grab and (by_tmdb[901].asks, by_tmdb[901].looking) == (page, False)
-    assert (by_tmdb[902].asks, by_tmdb[902].attention) == (page, words)
-    assert [p.asks for p in health.found if p.code == "library_away"] == [page]
+    assert grab and (by_tmdb[901].asks, by_tmdb[901].looking) == (asks, False)
+    assert (by_tmdb[902].asks, by_tmdb[902].attention) == (asks, words)
+    assert [p.asks for p in health.found if p.code == "library_away"] == [asks]
     assert f"Rel.1 is held: {words}" in health.problems
 
     # Something is recorded there: now its disk is away, and a yes would not help.

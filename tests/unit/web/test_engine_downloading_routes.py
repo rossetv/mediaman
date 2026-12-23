@@ -932,8 +932,12 @@ def test_an_empty_folder_waiting_for_a_yes_is_told_with_the_page_that_asks(
 
     body = _read(api)
 
-    asks = [p["asks"] for p in body["problems"] if p.get("path") == shows]
-    assert asks and set(asks) == {"settings/files/library-tv"}
+    # Once, though the folder is both missing from the disks and the library's own trouble.
+    [told] = [p for p in body["problems"] if p.get("path") == shows]
+    assert (told["code"], told["asks"]) == (
+        "library_away",
+        {"folder": "TV", "page": "settings/files/library-tv", "unwritable": False},
+    )
     assert [h["reason"] for h in body["held"]] == [
         "The TV folder is empty. Say whether its disk is connected."
     ]

@@ -83,6 +83,7 @@ def _page() -> JSONResponse:
     asks = set(presence.waiting(conn)) if engine_mode() == "on" else set()
     for root in page["roots"]:
         root["asks"] = root["path"] in asks
+        root["unmarked"] = root["asks"] and presence.is_unmarked(conn, root["path"])
     return respond_ok({"trial": engine_mode() == "shadow", **page})
 
 

@@ -329,9 +329,10 @@ def retry(
             return ref
         if waits_for_disk("held", missing):
             words = plain_reason(missing)
-            unit = (row["kind"], row["title_id"])
-            if disk_is_away("held", missing) and unit in asking.titles(conn):
-                words = asking.words(row["kind"])
+            away = disk_is_away("held", missing)
+            asks = asking.titles(conn).get((row["kind"], row["title_id"])) if away else None
+            if asks:
+                words = asking.words(asks)
             elif missing.endswith(CANNOT_MARK):
                 words += ". It’s added by itself once it can"
             elif missing not in (DISK_AWAY, FINISH_AWAY):

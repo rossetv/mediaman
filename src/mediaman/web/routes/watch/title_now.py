@@ -383,7 +383,7 @@ def _part(part: Mapping[str, Any], *, admin: bool) -> dict[str, Any]:
     elif said["stuck"]:
         said["stuck"] = said["stuck"] if said["stuck"] in ("room", "disk") else "admin"
     if "asks" in part:
-        said["asks"] = part["asks"] if admin else ""
+        said["asks"] = part["asks"] if admin else {**part["asks"], "page": ""}
     return said
 
 

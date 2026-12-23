@@ -1218,4 +1218,4 @@ def test_nothing_is_taken_for_an_empty_folder_and_the_refusal_says_it_waits_for_
     with pytest.raises(LibraryAsks) as refused:
         world.grabber().grab(Verdict(world.release(ctx)), ctx, origin="press")
 
-    assert refused.value.kind == "tv"
+    assert refused.value.asks.folder == "TV"

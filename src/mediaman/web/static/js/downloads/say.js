@@ -66,11 +66,13 @@
   D.toldAs = function (word, admin) { return (!admin && VIEWERS[word]) || TOLD[word] || ''; };
 
   /* What is said where the library's folder is empty and waits for a yes, not for a disk; ''
-   * where it does not. *item.asks* is the page an admin says it on, '' to a viewer. */
+   * where it does not. *item.asks* is {folder, page, unwritable}: the page an admin says it on,
+   * '' to a viewer. */
   function waitsFor(item) {
-    if (typeof item.asks !== 'string') return '';
-    return 'The ' + (item.kind === 'show' ? 'TV' : 'films') + ' folder is empty. ' +
-      (item.asks ? 'Say whether its disk is connected.' : 'It waits for an admin.');
+    var asks = item.asks;
+    if (!asks) return '';
+    if (asks.page && asks.unwritable) return 'mediaman can’t write to the ' + asks.folder + ' folder. Check its permissions.';
+    return 'The ' + asks.folder + ' folder is empty. ' + (asks.page ? 'Say whether its disk is connected.' : 'It waits for an admin.');
   }
 
   function known(n) { return typeof n === 'number' && isFinite(n); }
@@ -450,6 +452,7 @@
     folder_missing: [FILE, 'A library folder is missing.'],
     library_away: [FILE, 'A library folder can’t be reached.'],
     library_empty: [FILE, 'A library folder is empty. Say whether its disk is connected.'],
+    library_unwritable: [FILE, 'mediaman can’t write to a library folder. Check its permissions.'],
     folder_slow: [FILE, 'The disks of your libraries are slow to answer.']
   };
   // Not set up yet: nothing is wrong.

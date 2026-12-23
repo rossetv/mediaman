@@ -12,6 +12,7 @@ import pytest
 from mediaman.domain.downloads import titles
 from mediaman.domain.engine import current, news_server
 from mediaman.domain.engine.api import (
+    Asks,
     DailyLimitUsed,
     EngineError,
     EngineUnavailable,
@@ -934,7 +935,7 @@ def test_a_copy_asked_while_the_titles_folder_waits_for_a_yes_says_that(
     alice, engine, conn, monkeypatch, role, said
 ):
     def refuse(*args, **kwargs):
-        raise LibraryAsks("/media/films is empty", "movie")
+        raise LibraryAsks("/media/films is empty", Asks("films", "settings"))
 
     _search(alice)
     monkeypatch.setattr(engine, "grab", refuse)

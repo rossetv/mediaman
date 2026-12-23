@@ -13,7 +13,7 @@ import threading
 import time
 from collections import defaultdict
 from collections.abc import Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import date, datetime, timedelta
 from typing import Any, Literal, NotRequired, TypedDict, cast, get_args
 
@@ -29,6 +29,7 @@ from mediaman.domain.engine.api import (
     CLIENT_PAUSED,
     MAYBE_ANOTHER,
     NO_ROOM,
+    Asks,
     Engine,
     EngineError,
     EpisodeRef,
@@ -197,8 +198,8 @@ class Item(TypedDict):
     can: list[Press]
     stuck: NotRequired[Stuck]
     why: NotRequired[str]
-    #: The page of Settings that asks about its library's empty folder; "" for a viewer.
-    asks: NotRequired[str]
+    #: ``Asks`` of its library's empty folder; a viewer's has "" for the page.
+    asks: NotRequired[dict[str, str]]
     part: NotRequired[str]
     room: NotRequired[dict[str, object]]
     told: NotRequired[str]
@@ -229,8 +230,8 @@ class Part:
     stuck: Stuck | None = None
     why: str = ""
     told: str = ""
-    #: The page that asks about its library's empty folder, where that waits for a yes.
-    asks: str | None = None
+    #: Set where its library's empty folder waits for a yes.
+    asks: Asks | None = None
     another: bool = False
     room: dict[str, object] | None = None
     looking: bool = False
@@ -478,7 +479,7 @@ def _item(
     # Where something is stuck, the row speaks for that.
     spoken = stuck[:1] or lead
     if asks := next((p.asks for p in spoken if p.asks), None):
-        item["asks"] = asks
+        item["asks"] = asdict(asks)
     if state in _SEARCHED:
         item["looking"] = any(p.looking for p in parts)
         # Never searched for yet, and no search of it runs: it waits for its turn.
@@ -1119,7 +1120,7 @@ def _tell(
     seen.update({k: item[k] for k in _VIEWER_MAY if k in item})  # type: ignore[literal-required]
     seen.update(mine=mine, play=play)
     if "asks" in item:
-        seen["asks"] = ""
+        seen["asks"] = {**item["asks"], "page": ""}
     # What only an admin can put right stands among what is on its way.
     if item["group"] == "needs":
         seen["group"] = "way"

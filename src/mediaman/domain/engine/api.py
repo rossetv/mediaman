@@ -278,6 +278,18 @@ class QueueStatus(StrEnum):
 
 
 @dataclass(frozen=True)
+class Asks:
+    """An empty library folder that waits for a person's yes."""
+
+    #: What it holds, as said of it: "films", "TV" or "anime".
+    folder: str
+    #: The page of Settings that asks.
+    page: str
+    #: The yes was given, and mediaman could not write to the folder.
+    unwritable: bool = False
+
+
+@dataclass(frozen=True)
 class QueueItem:
     """A download, or what is still searched for of one movie or one season: each season of a
     show is searched for, and listed, on its own."""
@@ -307,8 +319,8 @@ class QueueItem:
     attention: str = ""
     #: Held only while a disk is away: it goes on by itself once that is back.
     disk_away: bool = False
-    #: Its library's folder is empty and waits for a person's yes: the page of Settings that asks.
-    asks: str | None = None
+    #: Set where its library's folder is empty and waits for a person's yes.
+    asks: Asks | None = None
     #: While searching: since when, how many searches found nothing, and the last one.
     searching_since: datetime | None = None
     searches: int = 0

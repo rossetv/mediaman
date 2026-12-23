@@ -592,8 +592,8 @@ def _why_not_asked(request: Request, exc: EngineError) -> str:
     from mediaman.domain.engine.library import asking
 
     if isinstance(exc, LibraryAsks):
-        say = asking.words if is_admin(request) else asking.viewer_words
-        return f"{say(exc.kind)} Nothing was asked for."
+        said = asking.words(exc.asks) if is_admin(request) else asking.viewer_words(exc.asks.folder)
+        return f"{said} Nothing was asked for."
     if isinstance(exc, LibraryWaking):
         return (
             "The disk this title is on isn’t answering yet. Nothing was asked for; try again in"

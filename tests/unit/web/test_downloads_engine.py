@@ -13,7 +13,7 @@ from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.downloads import coming_up, requested, strip, titles
 from mediaman.domain.downloads.queue import _reset_previous_queue
 from mediaman.domain.engine import current, news_server, state
-from mediaman.domain.engine.api import QueueStatus, Release, TitleKey
+from mediaman.domain.engine.api import Asks, QueueStatus, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.importing.run import not_placed_reason
 from mediaman.domain.engine.library import store
@@ -361,7 +361,9 @@ def test_a_title_of_an_empty_folder_gives_only_an_admin_the_page_that_asks(
     fake.searched(FILM, outcome="library_away")
     queue = fake.queue
     page = "settings/files/library-7"
-    monkeypatch.setattr(fake, "queue", lambda: tuple(replace(q, asks=page) for q in queue()))
+    monkeypatch.setattr(
+        fake, "queue", lambda: tuple(replace(q, asks=Asks("films", page)) for q in queue())
+    )
 
     requested.record(conn, "alex", "movie", FILM.tmdb_id, NOW - timedelta(days=1))
 
@@ -370,4 +372,5 @@ def test_a_title_of_an_empty_folder_gives_only_an_admin_the_page_that_asks(
     conn.commit()
     [theirs] = _rows(admin)
 
-    assert (mine["asks"], theirs["asks"]) == (page, "")
+    assert mine["asks"] == {"folder": "films", "page": page, "unwritable": False}
+    assert theirs["asks"] == {"folder": "films", "page": "", "unwritable": False}

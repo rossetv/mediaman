@@ -487,3 +487,20 @@ def test_a_yes_that_cannot_be_acted_on_says_why(
 
     assert (said.status_code, said.json()["error"]) == (status, code)
     assert str(films) in said.json()["message"]
+
+
+def test_a_folder_the_yes_could_not_mark_is_listed_as_one_that_cannot_be_written_to(
+    api, conn, tmp_path, monkeypatch
+):
+    from mediaman.domain.engine.importing import run
+
+    films = tmp_path / "films"
+    films.mkdir()
+    root = store.add_root_folder(conn, "movie", str(films), NOW)
+    monkeypatch.setattr(run, "mark_root", lambda _: False)
+    [before] = api.get(URL).json()["roots"]
+
+    api.post(f"/api/engine/roots/{root}/connected")
+
+    [after] = api.get(URL).json()["roots"]
+    assert (before["unmarked"], after["unmarked"]) == (False, True)

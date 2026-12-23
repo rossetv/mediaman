@@ -84,7 +84,11 @@
     var root = at.root;
     if (!root) return null;
     if (root.exists === false) return { bad: root.path + ' can’t be found' };
-    if (root.asks) return { warn: 'The ' + (entry.kind === 'movie' ? 'films' : 'TV') + ' folder is empty. Say whether its disk is connected.' };
+    if (root.asks) {
+      var named = 'the ' + ({ movie: 'films', anime: 'anime' }[entry.kind] || 'TV') + ' folder';
+      return { warn: root.unmarked ? 'mediaman can’t write to ' + named + '. Check its permissions.'
+        : 'T' + named.slice(1) + ' is empty. Say whether its disk is connected.' };
+    }
     if (root.free_bytes !== null && root.free_bytes < FULL) return { bad: 'The disk is full' };
     return root.deletable && root.deletable !== 'yes' ? { warn: 'Old copies can’t be deleted' } : null;
   }

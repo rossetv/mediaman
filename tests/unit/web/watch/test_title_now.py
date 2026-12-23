@@ -15,7 +15,7 @@ from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.downloads import titles
 from mediaman.domain.downloads.notifications import has_unsent_notification
 from mediaman.domain.engine import current
-from mediaman.domain.engine.api import EpisodeRef, EpisodeState, Release, TitleKey
+from mediaman.domain.engine.api import Asks, EpisodeRef, EpisodeState, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library import catalog
 from mediaman.domain.library.metadata.tmdb import TmdbClient
@@ -577,10 +577,14 @@ def test_a_season_of_an_empty_folder_gives_only_an_admin_the_page_that_asks(
     fake.add_title(SHOW, frozenset({2}))
     fake.searched(SHOW, 2, outcome="", times=0)
     queue = fake.queue
-    asks = "settings/files/library-7"
+    asks = Asks("anime", "settings/files/library-7")
     monkeypatch.setattr(fake, "queue", lambda: tuple(replace(q, asks=asks) for q in queue()))
 
-    assert _seasons(client, who)[2]["part"]["asks"] == page
+    assert _seasons(client, who)[2]["part"]["asks"] == {
+        "folder": "anime",
+        "page": page,
+        "unwritable": False,
+    }
 
 
 def _engine_rows(conn, *, follows: str = "all") -> None:

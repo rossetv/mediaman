@@ -17,6 +17,7 @@ from mediaman.domain.engine.api import (
     CLIENT_PAUSED,
     DAILY_LIMIT,
     INDEXER_DOWN,
+    Asks,
     IndexerFailure,
 )
 from mediaman.domain.engine.clients.path_mapping import shared_folder
@@ -139,8 +140,8 @@ class Problem:
     days: int | None = None
     #: Each library's own folder, where the problem has several and ``path`` names only one.
     folders: tuple[tuple[str, str], ...] = ()
-    #: The folder is empty and waits for a person's yes: the page of Settings that asks.
-    asks: str | None = None
+    #: Set where the folder is empty and waits for a person's yes.
+    asks: Asks | None = None
 
 
 @dataclass(frozen=True)

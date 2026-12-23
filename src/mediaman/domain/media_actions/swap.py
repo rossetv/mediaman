@@ -1119,7 +1119,7 @@ def _why_not_grabbed(exc: EngineError) -> str:
         return _DISK_WAKING
     if isinstance(exc, LibraryAsks):
         # Kept with the swap, so whoever opens the title reads it.
-        return asking.viewer_words(exc.kind)
+        return asking.viewer_words(exc.asks.folder)
     if isinstance(exc, LibraryAway):
         return _DISK_AWAY
     if isinstance(exc, TooManyGone):

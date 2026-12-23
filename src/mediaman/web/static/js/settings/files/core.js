@@ -202,7 +202,7 @@
     var files = F.data.doubts.files_to_check;
     var unset = !F.saved.libraries.length && F.plex && F.plex.libraries.length;
     sub.textContent = lost ? lost.path + ' can’t be found'
-      : empty ? empty.path + ' is empty. Is its disk connected?'
+      : empty ? (empty.unmarked ? 'mediaman can’t write to ' + empty.path : empty.path + ' is empty. Is its disk connected?')
       : doubts || files ? [doubts && plural(doubts, 'episode'), files && plural(files, 'title')].filter(Boolean).join(' and ') + ' to check'
         : unset ? 'Not set up yet' : 'How good, and where it goes';
     sub.classList.toggle('is-bad', !!lost);
