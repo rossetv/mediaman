@@ -143,6 +143,17 @@ def _resolver() -> Callable[[str], Path]:
     return lambda folder: Path(real(folder))
 
 
+def _listed(folder: str) -> tuple[int, dict[str, os.DirEntry[str]]] | None:
+    """The device of *folder* and its entries by name, or None where they cannot be had."""
+    try:
+        with os.scandir(folder) as found:
+            entries = {entry.name: entry for entry in found}
+        # "folder/." takes the right to search it, as a look at a file in it does.
+        return os.stat(os.path.join(folder, ".")).st_dev, entries
+    except OSError:
+        return None
+
+
 def paths_deletable(
     paths: Iterable[str],
     allowed_roots: list[str],
@@ -154,9 +165,10 @@ def paths_deletable(
     ``path_on_delete_root_device``, by path, for a list of many titles.
 
     The roots and the mount table are read once for all of them, and each folder's links are
-    resolved once, so a library costs one look at each file. A path that cannot be resolved,
-    such as a loop of links, may not go; it stops none of the others. For listing and planning only: a
-    removal judges each path for itself, at that moment.
+    resolved once. A folder holding several of them is listed once; a file asked alone or
+    with one other, or one the listing does not tell of, is looked at. A path that cannot
+    be resolved, such as a loop of links, may not go; it stops none of the others. For
+    listing and planning only: a removal judges each path for itself, at that moment.
 
     Each answer is put in *known* as it is found, and a path already there is not looked at.
     *got_on* is called before each look; what it raises ends them.
@@ -170,6 +182,12 @@ def paths_deletable(
     resolved = _resolver()
     folders: dict[str, tuple[Path, Path | None]] = {}
     devices: dict[Path, int | None] = {}
+    may = {} if known is None else known
+    asked: dict[str, int] = {}
+    for path in wanted:
+        if path not in may:
+            asked[os.path.dirname(path)] = asked.get(os.path.dirname(path), 0) + 1
+    listings: dict[str, tuple[int, dict[str, os.DirEntry[str]]] | None] = {}
 
     def judged(path: str) -> bool:
         above, name = os.path.split(path)
@@ -184,11 +202,20 @@ def paths_deletable(
             folders[above] = folder, pinned
         folder, pinned = folders[above]
         real = os.path.join(folder, name)
+        # For one or two files a listing costs more than it saves.
+        if asked[above] > 2 and above not in listings:
+            listings[above] = _listed(str(folder))
+        listing = listings.get(above)
+        entry = listing[1].get(name) if listing else None
         try:
-            found = os.lstat(real)
+            if listing and entry:
+                link, device = entry.is_symlink(), listing[0]
+            else:
+                found = os.lstat(real)
+                link, device = _stat.S_ISLNK(found.st_mode), found.st_dev
         except OSError:
             return pinned is not None
-        if _stat.S_ISLNK(found.st_mode):
+        if link:
             return _deletable(path, allowed_roots)
         if pinned is None:
             return False
@@ -199,12 +226,11 @@ def paths_deletable(
                 devices[pinned] = None
         if devices[pinned] is None:
             return True
-        if found.st_dev != devices[pinned]:
+        if device != devices[pinned]:
             return False
         here, there = mounts.point_of(real), mounts.point_of(str(pinned))
         return here is None or there is None or here == there
 
-    may = {} if known is None else known
     for path in wanted:
         if path in may:
             continue

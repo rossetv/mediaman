@@ -578,3 +578,89 @@ def test_a_file_on_another_device_than_its_root_may_not_go_judged_alone_or_with_
     assert not path_on_delete_root_device(str(away), roots)
     assert path_on_delete_root_device(str(here), roots)
     assert paths_deletable([str(here), str(away)], roots) == {str(here): True, str(away): False}
+
+
+def test_a_folder_of_episodes_is_listed_once_and_a_lone_film_is_looked_at(tmp_path, monkeypatch):
+    seasons = [tmp_path / "tv" / f"Show {n}" / "Season 01" for n in range(3)]
+    episodes = [str(_write(s / f"e{n:02}.mkv")) for s in seasons for n in range(20)]
+    films = [str(_write(tmp_path / "tv" / f"Film {n}" / "film.mkv")) for n in range(3)]
+    # A disk that tells no letter case apart finds this one, and the listing does not spell it so.
+    other_case = str(seasons[0] / "E00.MKV")
+    looked: list[str] = []
+    listed: list[str] = []
+    lstat, scandir = os.lstat, os.scandir
+
+    def counted_lstat(path, **kwargs):
+        if os.fspath(path).lower().endswith(".mkv"):
+            looked.append(os.fspath(path))
+        return lstat(path, **kwargs)
+
+    monkeypatch.setattr(os, "lstat", counted_lstat)
+    monkeypatch.setattr(os, "scandir", lambda path: listed.append(str(path)) or scandir(path))
+    asked = [*episodes, other_case, *films]
+
+    assert paths_deletable(asked, [str(tmp_path / "tv")]) == dict.fromkeys(asked, True)
+    assert sorted(listed) == sorted(os.path.realpath(season) for season in seasons)
+    assert sorted(looked) == sorted(os.path.realpath(path) for path in [other_case, *films])
+
+
+@pytest.mark.parametrize("mode", [0o755, 0o111, 0o444], ids=["open", "unlistable", "unsearchable"])
+def test_the_answers_for_the_files_of_one_folder(tmp_path, monkeypatch, mode):
+    base = tmp_path.resolve()
+    show, away = base / "tv" / "Show", base / "tv" / "Away"
+    plain = [_write(show / name) for name in ("e01.mkv", "e02.mkv", "Caf\u00e9.mkv")]
+    away_files = [_write(away / f"e0{n}.mkv") for n in range(3)]
+    _write(base / "elsewhere" / "e09.mkv")
+    _write(show / "bound.mkv")
+    (show / "in.mkv").symlink_to(plain[0])
+    (show / "out.mkv").symlink_to(base / "elsewhere" / "e09.mkv")
+    (show / "loop.mkv").symlink_to(show / "loop.mkv")
+    (base / "tv" / "out").symlink_to(base / "elsewhere")
+    (base / "tv" / "alias").symlink_to(show)
+    container_mounts(monkeypatch, base, "31 20 0:52 /x {base}/tv/Show/bound.mkv rw - virtiofs s rw")
+    real_lstat, real_stat = os.lstat, os.stat
+
+    def moved(real):
+        def look(path, **kwargs):
+            found = real(path, **kwargs)
+            if isinstance(path, int) or not os.fspath(path).startswith(str(away)):
+                return found
+            fields = list(found)
+            fields[2] += 1  # st_dev
+            return os.stat_result(fields)
+
+        return look
+
+    monkeypatch.setattr(os, "lstat", moved(real_lstat))
+    monkeypatch.setattr(os, "stat", moved(real_stat))
+    expected = {
+        f"{show}/e01.mkv": True,
+        f"{show}/e02.mkv": False,  # as known
+        f"{show}/Caf\u00e9.mkv": True,
+        f"{show}/Cafe\u0301.mkv": True,
+        f"{show}/gone.mkv": True,
+        f"{show}/in.mkv": True,
+        f"{show}/out.mkv": False,
+        f"{show}/bound.mkv": False,
+        f"{show}/loop.mkv": False,
+        f"{show}/.": True,
+        f"{show}/..": False,
+        f"{base}/tv/alias/e01.mkv": True,
+        f"{base}/tv/out/e09.mkv": False,
+        f"{base}/elsewhere/e09.mkv": False,
+        f"{base}/not-there/e01.mkv": False,
+        "tv/Show/e01.mkv": False,
+        "": False,
+        **{str(path): False for path in away_files},
+    }
+    if mode == 0o444:  # nothing in it can be looked at, so each counts as gone already
+        expected |= dict.fromkeys((f"{show}/{n}.mkv" for n in ("in", "out", "bound", "loop")), True)
+        expected |= {f"{base}/tv/alias/e01.mkv": True, f"{show}/.": True, f"{show}/..": False}
+    known = {f"{show}/e02.mkv": False}
+    show.chmod(mode)
+    try:
+        answers = paths_deletable(expected, [str(base / "tv")], known=known)
+    finally:
+        show.chmod(0o755)
+
+    assert answers == expected

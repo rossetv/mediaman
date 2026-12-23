@@ -9,6 +9,7 @@ import re
 import shutil
 import sqlite3
 import stat
+import time
 from collections.abc import Callable, Hashable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
@@ -49,9 +50,10 @@ class _Reading(NamedTuple):
 _reads: DiskReads[_Reading | str] = DiskReads(16)
 
 
-# Whether a title's files have other links, as last read, with what the answer was read for:
-# the answer holds until the title's files or its last scan change.
-_links: dict[str, tuple[object, bool]] = {}
+# Whether a title's files have other links, as last read, with what the answer was read for and
+# when. A link made or removed changes neither a path nor a size, so the answer also ages out.
+_links: dict[str, tuple[object, float, bool]] = {}
+_LINKS_HOLD_S = 3600
 _link_reads: DiskReads[bool] = DiskReads(4)
 # With each, the paths it is of: another caller may be given the read under way.
 _now_reads: DiskReads[tuple[tuple[str, ...], int | None]] = DiskReads(16, keeps=False)
@@ -84,23 +86,26 @@ def linked_titles(
     The unread titles of a disk are read together under one deadline, and what a read that runs
     late finds is kept for the next pass, so a hung mount costs a pass nothing but those titles.
     """
-    stale = {
-        key: paths
-        for key, (paths, stamp) in titles.items()
-        if _links.get(key, (None, False))[0] != (tuple(paths), stamp)
-    }
+    now = time.monotonic()
+
+    def kept(key: str) -> bool | None:
+        paths, stamp = titles[key]
+        found = _links.get(key)
+        if found is None or found[0] != (tuple(paths), stamp):
+            return None
+        return found[2] if now - found[1] < _LINKS_HOLD_S else None
+
+    stale = {key: paths for key, (paths, _) in titles.items() if kept(key) is None}
     if stale:
 
         def read(_: str) -> bool:
             for key, paths in stale.items():
-                _links[key] = ((tuple(paths), titles[key][1]), _any_linked(paths))
+                asked = (tuple(paths), titles[key][1])
+                _links[key] = (asked, time.monotonic(), _any_linked(paths))
             return True
 
         _link_reads.read(disk_key, read)
-    return {
-        key: found[1] if (found := _links.get(key)) and found[0] == (tuple(paths), stamp) else None
-        for key, (paths, stamp) in titles.items()
-    }
+    return {key: kept(key) for key in titles}
 
 
 def _read_of[T](
