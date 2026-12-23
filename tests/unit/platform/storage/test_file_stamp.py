@@ -66,6 +66,18 @@ def test_a_file_changed_where_it_is_did_not_go(tmp_path):
     assert not saw_it_go(path, stamp, [path])
 
 
+@pytest.mark.parametrize("spelt", ["{folder}//e1.mkv", "{folder}/E1.MKV"], ids=["slash", "case"])
+def test_a_changed_file_did_not_go_however_its_path_is_spelt(tmp_path, spelt):
+    path = _file(tmp_path / "e1.mkv")
+    stamp = file_stamp(path)
+    _file(tmp_path / "e1.mkv", 9)
+    asked = spelt.format(folder=tmp_path)
+    if not os.path.exists(asked):
+        pytest.skip("this disk tells the two spellings apart")
+
+    assert not saw_it_go(asked, stamp, [asked])
+
+
 def test_a_stamp_of_an_earlier_version_still_tells_the_file(tmp_path):
     path = _file(tmp_path / "e1.mkv")
     now, found = file_stamp(path), os.lstat(path)

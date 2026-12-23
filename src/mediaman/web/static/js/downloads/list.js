@@ -5,7 +5,7 @@
  *   MM.downloads.list(box, home).draw(view, quiet)
  *
  * *box* is a <ul>; *home* takes the keyboard where its row has gone; *quiet* draws with no motion.
- * *view*: {items, admin, outage, setup, asOf, loading, open, pressed, plans, busy, errors, all}, the
+ * *view*: {items, admin, outage, stops, setup, asOf, loading, open, pressed, plans, busy, errors, all}, the
  * items as GET /api/downloads gives them, in its order; open and pressed an item key, plans, busy
  * and errors by item key, all by group. The open and the pressed row show however long their group.
  * Needs core/dom.js and downloads/say.js.
@@ -240,11 +240,13 @@
   /* ── What the list holds ── */
 
   function wantsOf(view) {
-    var wants = [];
-    if (view.outage) wants.push({ k: 'outage', t: 'outage' });
+    var wants = D.notes(view.outage, view.stops, view.admin, view.asOf).map(function (note, i) {
+      return { k: 'outage' + (i || ''), t: 'outage', note: note };
+    });
     if (view.loading) return wants.concat([0, 1, 2].map(function (i) { return { k: 'skel' + i, t: 'skel' }; }));
     var items = view.items;
-    if (!items.length) return view.outage ? wants : [{ k: 'none', t: 'none' }];
+    // With the list itself unread, that there is nothing on the way cannot be said.
+    if (!items.length) return view.outage ? wants : wants.concat({ k: 'none', t: 'none' });
     // What an admin has to act on stands under Needs you, a stuck copy from the background too.
     var of = function (group) { return items.filter(function (i) { return (D.holds(i) ? 'needs' : i.group) === group; }); };
     var row = function (item) { wants.push({ k: item.key, t: 'row', item: item }); };
@@ -295,7 +297,7 @@
         ])];
       });
     } else if (want.t === 'outage') {
-      var o = D.outage(view.outage, view.admin, view.asOf);
+      var o = want.note;
       put(node, [o, view.busy.outage], function () {
         return [el('div', 'dlp-outage', [
           icon('i-triangle-exclamation'),

@@ -168,6 +168,9 @@ def writes_direct(client: DownloadClient, job: DownloadJob, mapper: PathMapper) 
         return (Path(mapper.map(job.output_path)) / "_unpack").is_dir()
     except ValueError:
         return False
+    except OSError as exc:
+        logger.warning("the folder of %s was not read: %s", job.name, exc)
+        return True  # it may be: the folder is then left to the others
 
 
 def _folder_key(path: str) -> PurePosixPath:

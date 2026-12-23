@@ -33,7 +33,7 @@ logger = logging.getLogger(__name__)
 # The worker for imports whose root folder is not known or cannot be read; they hold
 # their grab at once, so they never wait long behind each other.
 _NO_DISK = "none"
-# The worker for looks through finished downloads' folders.
+# The worker for looks through finished downloads' folders, one for each library.
 _LOOK_OVER = "look-over"
 # The worker that tidies what crashed imports left.
 _TIDY = "tidy"
@@ -144,9 +144,9 @@ class ImportWorkers:
                 del self._busy[tracking_id]
 
     def _disk(self, tracking_id: str) -> object:
-        if self._importer.is_look_over(tracking_id):
-            return _LOOK_OVER
         root = self._importer.root_for(tracking_id)
+        if self._importer.is_look_over(tracking_id):
+            return _LOOK_OVER, root
         if root is None:
             return _NO_DISK
         # One that does not answer in time keeps its imports to itself, on a worker of its own.

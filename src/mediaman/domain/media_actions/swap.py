@@ -35,6 +35,7 @@ from plexapi.exceptions import NotFound
 from mediaman.domain.downloads import requested
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
+    DELETED_BY_HAND,
     STOPPED,
     UNWANTED,
     AlreadyImporting,
@@ -49,6 +50,7 @@ from mediaman.domain.engine.api import (
     GrabRefused,
     Kind,
     MediaFile,
+    PickNotServed,
     QueueItem,
     QueueStatus,
     Release,
@@ -426,6 +428,15 @@ def lift_stop(engine: Engine, key: TitleKey, episode: EpisodeRef | None) -> None
     except (EngineError, ValueError):
         # The swap goes on, and says what it cannot do.
         logger.warning("swap: %s could not be wanted again", key, exc_info=True)
+
+
+def copies_stopped(conn: sqlite3.Connection, kind: Kind, title: int, episodes: set[int]) -> bool:
+    """Whether a person stopped another copy of the film's file, or of the file of any of these
+    episodes, by the engine's row ids."""
+    # Imported here: the engine's modules are loaded only when a swap needs them.
+    from mediaman.domain.engine.library import wanted
+
+    return wanted.copies_stopped(conn, kind, title, episodes)
 
 
 def press(conn: sqlite3.Connection, asked: Pressed) -> tuple[Swap, bool]:
@@ -833,6 +844,10 @@ _NO_SEARCH = "mediaman couldn’t search for a copy just now."
 _LIMIT_USED = "Every indexer has used up its daily limit."
 _COPIES_GONE = "Several copies were tried and couldn’t be fetched."
 _STOPPED = "The download was stopped."
+#: Said to a viewer of a copy an indexer did not hand over: the engine's words name it.
+NOT_HANDED_OVER = "The indexer didn’t hand over that copy."
+# Said of a grab while NZBGet's news server gives nothing: a viewer may read it.
+_HELD_UP = "An admin has to look at the downloads first."
 # Of ``allowance.FAILED_COPIES`` copies.
 _GAVE_UP = "mediaman got three copies it couldn’t use, so it stopped looking."
 _ENDS = (EventKind.IMPORTED, EventKind.FAILED, EventKind.CANCELLED)
@@ -1025,6 +1040,10 @@ def _look_engine(
             old_size=file.size,
             episode_ids=file.episode_ids or swap.episode_ids,
         )
+    if copies_stopped(conn, key.kind, ids.title, set(swap.episode_ids)):
+        # Its press wanted the file replaced, so a person stopped that since.
+        _cancel(conn, engine, swap)
+        return _close_stopped(conn, swap)
     # The episodes of the file are known now: a swap of another of them may share it.
     if (stopped := _stop(conn, swap, partial(_cancel, conn, engine))) is not None:
         return stopped
@@ -1056,18 +1075,22 @@ def _look_engine(
         # Marked first, so that no pick of the engine's own takes Dolby Vision meanwhile, as one
         # after a failed download would; ``_finish_engine`` marks it again where this failed.
         _mark_engine(conn, engine, key)
+    # A person pressed for a copy, so a resting indexer is asked for it all the same.
+    picked = True
     for release in chosen:
         conn.commit()
         try:
-            ref = engine.grab(release, replace_existing=True)
-        except (GrabRefused, ReleaseGone):
+            ref = engine.grab(release, replace_existing=True, picked=picked)
+        except (GrabRefused, ReleaseGone) as exc:
             logger.info("swap: %s was not taken; the next copy is tried", release.name)
+            # Once an indexer says a copy is gone, the ones after it keep to the usual limits.
+            picked = picked and isinstance(exc, GrabRefused)
             continue
         except Evicted:
             return _close(conn, swap, "not_in_arr", _REMOVED)
         except EngineError as exc:
             logger.warning("swap: the grab could not be sent", exc_info=True)
-            return _retry(conn, swap, _COPIES_GONE if isinstance(exc, TooManyGone) else _NO_SEARCH)
+            return _retry(conn, swap, _why_not_grabbed(exc))
         _note_grab(conn, swap, release.guid)
         return _save(
             conn,
@@ -1080,6 +1103,18 @@ def _look_engine(
             grabbed_at=now_utc().isoformat(),
         )
     return _save(conn, swap, step="waiting", reason=_SAYS["waiting"])
+
+
+def _why_not_grabbed(exc: EngineError) -> str:
+    """What a person is told of a grab that could not be made."""
+    # Imported where used: with downloads off no engine code is loaded.
+    from mediaman.domain.engine import news_server
+
+    if isinstance(exc, TooManyGone):
+        return _COPIES_GONE
+    if isinstance(exc, PickNotServed):
+        return NOT_HANDED_OVER
+    return _HELD_UP if str(exc) == news_server.PROBLEM else _NO_SEARCH
 
 
 def _old_release(engine: Engine, key: TitleKey, ids: TitleIds, swap: Swap) -> str | None:
@@ -1197,7 +1232,7 @@ def _follow_engine(
             if (
                 end is not None
                 and end.kind is EventKind.CANCELLED
-                and end.reason in (UNWANTED, STOPPED)
+                and end.reason in (UNWANTED, STOPPED, DELETED_BY_HAND)
             ):
                 return _close_stopped(conn, swap)
             if end is not None or item is None:

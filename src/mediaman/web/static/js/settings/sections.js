@@ -45,10 +45,12 @@
     nav.animate(into ? under : under.slice().reverse(), how);
   }
 
-  // The weekly email section is now a card in Users, so its old address lands there.
+  // Sections that moved, so that their old addresses land where their settings are now.
+  var MOVED = { newsletter: 'users', indexers: 'downloading', clients: 'downloading', engine: 'downloading' };
+
   function partsOf(to) {
     var parts = String(to || '').split('/');
-    if (parts[1] === 'newsletter') parts[1] = 'users';
+    if (Object.prototype.hasOwnProperty.call(MOVED, parts[1])) parts[1] = MOVED[parts[1]];
     return parts[0] === 'settings' ? parts : null;
   }
 
@@ -122,8 +124,9 @@
   }
 
   function go(to) {
+    // The pane tells of a step once it is taken: one it asks about first may not be.
     if (MM.you && MM.you.go) MM.you.go(to);
-    show(to);
+    else show(to);
   }
 
   // The list's rows, and the old in-page links to a section or a card, step within the pane.

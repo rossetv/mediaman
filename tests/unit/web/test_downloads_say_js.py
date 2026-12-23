@@ -92,6 +92,7 @@ def test_a_viewer_is_told_nothing_of_an_admin_s() -> None:
         "soft": True,
     }
     assert told["movie-501"]["say"]["sub"] == "An admin has to sort this one out."
+    assert "disk isn’t connected" in _run("made")["viewersDisk"]["sub"]
     assert told["movie-501"]["facts"] == "You don’t need to do anything."
     assert told["movie-501"]["pill"]["text"] == "Delayed"
     words = json.dumps(told)
@@ -141,6 +142,7 @@ def test_the_facts_say_when_the_download_ends_and_how_big_it_is() -> None:
     told = _run("made")["told"]
     assert told["daily_limit"].startswith("The indexers are at their daily limit.")
     assert told["unavailable"].startswith("No indexer answered.")
+    assert "disk isn’t connected" in told["library_away"]
 
 
 def test_the_episodes_say_what_is_next_only_as_far_as_it_is_known() -> None:
@@ -201,10 +203,12 @@ def test_an_outage_is_named_and_offers_try_again_only_where_that_can_help() -> N
         "starting": False,
         "engine": True,
         "client": True,
+        "news_server": False,
         "paused": False,
         "unreached": True,
     }
     assert made["outage"]["unreached"]["line"] == "As it was 2 min ago."
+    assert "news server" in made["outage"]["news_server"]["line"]
     assert made["outage"]["paused"]["link"]["href"] == "/settings#setg-downloading"
     assert made["viewerOutage"]["retry"] is False
     assert made["viewerOutage"]["link"] is None
@@ -260,3 +264,24 @@ def test_a_stuck_better_copy_is_an_admin_s_to_act_on_though_it_stays_in_the_back
     assert (better["say"]["when"], better["say"]["sub"]) == ("", "Better copy")
     assert better["facts"].startswith("This copy won’t be tried again")
     assert better["pill"]["text"] == "Needs you"
+
+
+def test_each_thing_that_stops_all_downloading_has_its_note_naming_the_cause() -> None:
+    notes = _run("notes")
+    causes = {code: note[1] for code, note in notes["causes"].items()}
+    # Only a program that does not answer is said not to be answering.
+    assert [code for code, line in causes.items() if "isn’t answering" in line] == ["nzbget_down"]
+    assert "login" in causes["nzbget_login"] and "address" in causes["nzbget_address"]
+    assert "switched off" in causes["nzbget_off"] and "connected" in causes["no_nzbget"]
+    assert all(
+        line and note[2] == "/settings#setg-downloading"
+        for line, note in zip(causes.values(), notes["causes"].values(), strict=True)
+    )
+    assert len(set(causes.values())) == len(causes)
+    # Two indexers out of searches are one thing.
+    assert len(notes["spent"]) == 1
+    assert len(notes["several"]) == 3
+    assert [note[2] for note in notes["viewer"]] == [None]
+    assert notes["none"] == []
+    assert [note[0] for note in notes["lost"]] == ["Can’t reach mediaman"]
+    assert len(notes["engine"]) == 1

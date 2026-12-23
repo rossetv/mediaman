@@ -804,3 +804,11 @@
 @media (pointer: coarse) {
   .setg-pg .tv-ppl__x { width: 44px; height: 44px; margin: -10px -10px -10px -8px; }
 }
+
+/* Overview's line on downloading (settings/downloading/summary.js). */
+.setg-pg .ov-alert { min-height: 60px; margin-bottom: 14px; border-radius: 14px; background: var(--s2); }
+.setg-pg .ov-alert__i { font: 800 14px/1 var(--font-text); }
+.setg-pg .ov-alert__i.is-stop { background: var(--danger-solid); }
+.setg-pg .ov-alert__i.is-warn { background: var(--warning); color: var(--color-on-warning); }
+.setg-pg .ov-alert__i.is-setup { background: var(--success); }
+.setg-pg .ov-alert__i:not(.is-setup) .ico, .setg-pg .ov-alert__i.is-setup b { display: none; }

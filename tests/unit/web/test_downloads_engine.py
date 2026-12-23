@@ -159,6 +159,16 @@ def test_on_a_replacement_asked_for_again_has_a_row_though_nothing_is_missing(
     assert (card["group"], card["state"], card.get("told"), card.get("copy")) == row
 
 
+def test_a_find_the_librarys_absent_disk_holds_up_is_told_as_such(fake, admin):
+    fake.know_movie(FILM.tmdb_id, "Ember Coast", year=2025)
+    fake.add_title(FILM)
+    fake.searched(FILM, outcome="library_away")
+
+    (row,) = _rows(admin)
+
+    assert row["told"] == "library_away"
+
+
 @pytest.mark.parametrize("held", [True, False], ids=["another-copy", "nothing-there"])
 def test_a_find_the_news_server_holds_up_is_told_as_such_and_is_not_over(fake, admin, conn, held):
     stamp = NOW.isoformat()

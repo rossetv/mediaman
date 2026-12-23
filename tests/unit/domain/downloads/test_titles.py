@@ -10,18 +10,20 @@ import pytest
 
 from mediaman.domain.downloads import titles
 from mediaman.domain.downloads.strip import STUCK_AFTER_SEARCHES
-from mediaman.domain.engine import current
+from mediaman.domain.engine import current, news_server
 from mediaman.domain.engine.api import (
     NO_ROOM,
     EpisodeRef,
     Event,
     EventKind,
+    Health,
     QueueItem,
     QueueStatus,
     Release,
     TitleKey,
 )
 from mediaman.domain.engine.fake import FakeEngine
+from mediaman.domain.engine.problems import Problem
 from mediaman.domain.library.catalog import clear_library_index
 from mediaman.shared.title_states import TELLING_ORDER
 from tests.helpers.factories import insert_media_item, insert_settings
@@ -189,6 +191,31 @@ def test_a_viewer_s_chip_asks_nothing_of_them_for_what_only_an_admin_can_fix(con
     _ask(conn, "mia", FILM)
 
     assert titles.glance(conn, KEY, "mia", admin=False)["chip"]["needs"] == 0
+
+
+@pytest.mark.parametrize(("seasons", "several"), [((1,), False), ((1, 2), True)])
+def test_the_home_row_is_told_when_its_counts_are_of_one_season_of_several(
+    conn, people, fake, seasons, several
+):
+    fake.add_title(SHOW, frozenset(seasons))
+    for season in seasons:
+        fake.offer(_release(SHOW, f"S{season}", episodes=[EpisodeRef(season, 1)]))
+    fake.run_searches()
+    _ask(conn, "mia", SHOW)
+
+    (own,) = titles.glance(conn, KEY, "mia", admin=False)["own"]
+
+    assert own["several"] is several
+
+
+def test_the_home_row_is_told_where_a_title_not_yet_searched_for_stands(conn, people, fake):
+    fake.add_title(FILM)
+    _ask(conn, "mia", FILM)
+
+    (own,) = titles.glance(conn, KEY, "mia", admin=False)["own"]
+
+    # by these the card says it is being looked for, not that nothing was found
+    assert (own["state"], own["group"], own["told"]) == ("searching", "way", "")
 
 
 def test_the_chip_follows_what_moves_though_another_episode_of_the_show_is_stuck(
@@ -433,6 +460,20 @@ def test_a_viewers_stuck_title_stands_on_its_way_and_names_no_reason(conn, peopl
     assert "password" not in json.dumps(item)
 
 
+def test_a_download_held_for_an_absent_disk_is_told_as_that_and_offers_no_other_copy(
+    conn, people, fake
+):
+    ref = _download(fake)
+    fake.hold(ref, "the root folder /media/films is not mounted")
+    _ask(conn, "mia", FILM)
+
+    admins, viewers = _one(conn), _one(conn, "mia", admin=False)
+
+    assert (admins["stuck"], viewers["stuck"]) == ("disk", "disk")
+    assert "connected" in admins["why"] and "another" not in admins["can"]
+    assert "/media/films" not in json.dumps(viewers)
+
+
 def _in_plex(conn, key: str, **fields) -> None:
     insert_settings(conn, plex_libraries=json.dumps(["1"]))
     insert_media_item(conn, id=key, plex_rating_key=key, plex_library_id=1, **fields)
@@ -551,6 +592,45 @@ def test_with_downloads_off_the_list_is_empty_and_says_so(
     body = titles.answer(conn, KEY, "alex", admin=admin)
 
     assert (body["outage"], body["items"]) == (outage, [])
+
+
+def test_a_download_program_that_turns_the_login_away_is_an_outage_of_the_list(
+    conn, people, fake, monkeypatch
+):
+    _download(fake)
+    refused = Problem("nzbget_login", "stop", "get", "nzbget", "The login is turned away.")
+    monkeypatch.setattr(fake, "health", lambda: Health((refused.text,), (refused,)))
+
+    assert titles.answer(conn, KEY, "alex", admin=True)["outage"] == "client"
+
+
+def test_a_news_server_that_gives_nothing_is_named_as_why_the_list_stands_still(
+    conn, people, fake, monkeypatch
+):
+    _download(fake)
+    away = Problem("nzbget_news_server", "stop", "get", "nzbget", news_server.PROBLEM)
+    monkeypatch.setattr(fake, "health", lambda: Health((away.text,), (away,)))
+
+    assert titles.answer(conn, KEY, "alex", admin=True)["outage"] == "news_server"
+
+
+def test_what_stops_all_downloading_is_named_to_an_admin_and_to_a_viewer_only_as_being_so(
+    conn, people, fake, monkeypatch
+):
+    _download(fake)
+    found = (
+        Problem("indexers_off", "stop", "find", "indexer", "None is on."),
+        Problem("folder_missing", "stop", "file", "folder", "A folder is gone."),
+        Problem("indexer_key", "warn", "find", "indexer", "One refused its key."),
+        Problem("no_tmdb", "setup", "find", "tmdb", "No key for TMDB."),
+    )
+    monkeypatch.setattr(fake, "health", lambda: Health(tuple(p.text for p in found), found))
+
+    admin = titles.answer(conn, KEY, "alex", admin=True)
+    viewer = titles.answer(conn, KEY, "sam", admin=False)
+
+    assert (admin["stops"], admin["outage"]) == (["indexers_off", "folder_missing"], None)
+    assert (viewer["stops"], viewer["outage"]) == (["unavailable"], None)
 
 
 def test_one_build_serves_every_read_until_something_is_done(conn, people, fake, monkeypatch):

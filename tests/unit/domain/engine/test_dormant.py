@@ -1,8 +1,10 @@
 """With the engine off it does nothing: no thread, no network, no job, no route."""
 
 import importlib
+import os
 import pkgutil
 import socket
+import subprocess
 import sys
 import threading
 
@@ -70,6 +72,24 @@ def _functions_under_engine(functions):
 
 
 def test_a_started_app_with_the_engine_off_loads_and_wires_no_engine_code(db_path):
+    # A fresh interpreter: in this one, earlier tests have loaded the modules that import the
+    # engine, so what they pull in while the app starts would not show.
+    child = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            f"from {__name__} import _start_an_app; _start_an_app({str(db_path)!r})",
+        ],
+        env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)},
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+    assert child.returncode == 0, child.stderr
+
+
+def _start_an_app(db_path):
     from mediaman.bootstrap.scan_jobs import bootstrap_scheduling
     from mediaman.domain.library.scanner import scheduler as sched
     from mediaman.main import create_app
@@ -85,7 +105,7 @@ def test_a_started_app_with_the_engine_off_loads_and_wires_no_engine_code(db_pat
         secret_key = "0123456789abcdef" * 4
 
     stub = _App()
-    stub.state.db = init_db(str(db_path))
+    stub.state.db = init_db(db_path)
     stub.state.canary_ok = True
 
     app = create_app()
@@ -96,10 +116,11 @@ def test_a_started_app_with_the_engine_off_loads_and_wires_no_engine_code(db_pat
         sched.stop_scheduler()
 
     assert jobs
-    assert _engine_extras() == []
+    assert _engine_extras() == [], _engine_extras()
     endpoints = [getattr(route, "endpoint", None) for route in app.routes]
-    assert _functions_under_engine(e for e in endpoints if e is not None) == []
-    assert _functions_under_engine(job.func for job in jobs) == []
+    wired = _functions_under_engine(e for e in endpoints if e is not None)
+    wired += _functions_under_engine(job.func for job in jobs)
+    assert wired == [], wired
 
 
 def test_starting_the_app_s_engine_while_it_is_off_loads_and_starts_nothing():

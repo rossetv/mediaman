@@ -27,6 +27,20 @@ def not_evicted(table: str = "media_items") -> str:
 NOT_EVICTED = not_evicted()
 
 
+def has_titles(conn: sqlite3.Connection, *folders: str) -> bool:
+    """Whether mediaman records a title still there, not evicted, stored in any of *folders*."""
+    for folder in set(folders):
+        base = folder.rstrip("/")
+        found = conn.execute(
+            "SELECT 1 FROM media_items WHERE (file_path = ? OR substr(file_path, 1, ?) = ?) "
+            f"AND {not_evicted()} LIMIT 1",
+            (folder, len(base) + 1, base + "/"),
+        ).fetchone()
+        if found:
+            return True
+    return False
+
+
 def still_evicted(
     conn: sqlite3.Connection, *, movie: bool, tmdb_id: int, season_number: int | None = None
 ) -> bool:

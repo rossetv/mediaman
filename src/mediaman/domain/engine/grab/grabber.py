@@ -16,6 +16,10 @@ unless the client is known to have it, or nothing is sent for its news server's 
 cancelled while it is sent or waits is not sent again, and a send of it that landed is taken
 back out of the client.
 
+That limit counts only while the client answers and the library's disk is there: until then a
+grab keeps its NZB for up to ``KEPT_FOR``, so its release is not fetched again and again. Nothing
+is taken or sent for a library whose disk is away.
+
 The waiting grabs live in memory only: after a restart, a grab still in ``sending`` must be
 looked for by its tracking id in the client, and failed as ours when the client lacks it.
 """
@@ -27,7 +31,7 @@ import logging
 import sqlite3
 import threading
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import NamedTuple, Protocol
@@ -52,10 +56,16 @@ from mediaman.domain.engine.clients.base import (
 )
 from mediaman.domain.engine.decide.types import Candidate, TitleContext, Unit, Verdict
 from mediaman.domain.engine.grab import allowance
-from mediaman.domain.engine.grab.nzb_fetch import HostPacer, blocked_everywhere, fetch_first
+from mediaman.domain.engine.grab.nzb_fetch import (
+    HostPacer,
+    blocked_everywhere,
+    fetch_first,
+    none_may_serve,
+)
 from mediaman.domain.engine.grab.nzb_names import names_no_episode
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.indexers.status import IndexerStatusService
+from mediaman.domain.engine.library import presence
 from mediaman.platform.db import get_db
 from mediaman.platform.db.engine_schema import DEFAULT_CATEGORIES
 from mediaman.shared.time import now_utc
@@ -78,8 +88,13 @@ LOW_PRIORITY = -50
 RESEND_INTERVAL_S = 30.0
 #: The most grabs that wait for the client at once; one more is refused instead.
 WAITING_CAP = 100
+#: No other grab is taken either once the NZBs that wait are this large together.
+WAITING_BYTES = 64 * 1024**2
 #: A grab the client has not taken in this long is failed.
 WAITING_LIMIT = timedelta(hours=1)
+#: How long a grab waits for a client that does not answer, or for its library's disk. What was
+#: posted may be taken down in time, so an older NZB is not worth sending.
+KEPT_FOR = timedelta(days=7)
 #: How long a release its indexer no longer has is blocklisted, as it may be posted back, and one
 #: NZBGet turned away as one it had before, which it forgets in time.
 GONE_FOR = timedelta(days=7)
@@ -107,8 +122,17 @@ class WaitingFull(EngineUnavailable):
     next."""
 
 
+class LibraryAway(WaitingFull):
+    """The disk of the title's library is away: nothing is taken for it until it is back."""
+
+
 class HeldBack(GrabRefused):
-    """The allowance does not let this upgrade be sent now."""
+    """The allowance does not let this upgrade, or right copy of another show's file, be sent now;
+    *for_room* where only room is wanting."""
+
+    def __init__(self, message: str, *, for_room: bool = False) -> None:
+        super().__init__(message)
+        self.for_room = for_room
 
 
 class SendTo(Protocol):
@@ -187,6 +211,10 @@ class Grabber:
         self._waiting: dict[int, _Waiting] = {}
         #: Waiting grabs the client is known to hold, which only their state write is owed.
         self._in_client: set[int] = set()
+        #: When each waiting grab last could not be tried, its client or library's disk away.
+        self._untried: dict[int, datetime] = {}
+        #: The client gave no answer when last asked what it holds.
+        self._silent = False
         #: By indexer, the title of each guid it lately said is gone, and when, since it last
         #: served an NZB.
         self._gone_in_a_row: dict[int, dict[str, tuple[tuple[str, int], datetime]]] = {}
@@ -240,13 +268,15 @@ class Grabber:
         ``upgrade`` (which needs *replace_existing*). With *replace_existing* it is stored
         as ``upgrade``, and a release whose rejections are all ``EXISTING_FILE`` is taken.
         *asked* says a person asked for it, which ``press`` says by itself; unasked, one that
-        replaces files is refused (``HeldBack``) while the allowance holds it back.
-        *only_way* says nothing else brought what is missing of it.
-        A *picked* release is asked for however many of the title's are gone.
+        replaces files, be they another show's, is refused (``HeldBack``) while the allowance
+        holds it back. *only_way* says nothing else brought what is missing of it.
+        A *picked* release is asked for however many of the title's are gone, and though its
+        indexer is backing off.
         A grab the client could not take yet is returned too: it waits for the client.
         A pack whose NZB lists videos nobody could tell apart is not sent (``NamesNoEpisode``).
         Raises ``Evicted``, ``GrabRefused``, ``ReleaseGone`` and ``EngineUnavailable``, the
-        last as ``WaitingFull`` when too many grabs already wait for the client.
+        last as ``WaitingFull`` when too many grabs already wait for the client, or as
+        ``LibraryAway``.
         """
         if origin == "upgrade" and not replace_existing:
             raise ValueError("an upgrade grab replaces a file: pass replace_existing")
@@ -270,12 +300,13 @@ class Grabber:
         ):
             raise GrabRefused(f"{candidate.name}: deleted by hand in the download client")
 
-        if blocked_everywhere(candidate, self._indexers, self._status):
+        if not picked and blocked_everywhere(candidate, self._indexers, self._status):
             raise EngineUnavailable(
                 f"{candidate.name}: every indexer that offers it is backing off or over its"
                 " daily grab limit"
             )
-        if not picked and self._asked_enough(unit, candidate):
+        offered = [c.indexer_id for c in (candidate, *candidate.fallbacks)]
+        if not picked and self._asked_enough(unit, offered):
             raise TooManyGone(
                 f"{candidate.name}: too many releases of the title are gone from its indexers;"
                 " tried again later"
@@ -283,23 +314,36 @@ class Grabber:
 
         with self._lock:
             full = len(self._waiting) >= WAITING_CAP
+            full = full or sum(len(w.nzb) for w in self._waiting.values()) >= WAITING_BYTES
         if full:
             raise WaitingFull(f"{candidate.name}: too many grabs wait for the download client")
+        if folder := presence.library_away(conn, unit.kind, unit.title_id):
+            raise LibraryAway(presence.why_away(conn, folder))
 
         asked = asked or origin == "press"
         priority = _priority(origin, replace_existing=replace_existing, asked=asked)
-        limited = replace_existing and not asked and any(s in ctx.standings for s in slots)
+        upgrades = replace_existing and any(s in ctx.standings for s in slots)
+        others = allowance.with_another_shows_file(conn, candidate.episode_ids)
+        fills = any(s not in ctx.standings and s not in others for s in slots)
+        limited = not asked and (upgrades or bool(others))
         tracking_id = uuid.uuid4().hex
         quality, revision = candidate.quality, candidate.revision
         try:
             # Only these take turns: a person's grab never waits on a disk that hangs.
             with self._record_lock if limited else contextlib.nullcontext():
                 if limited:
-                    why = allowance.held_back(
-                        conn, unit, slots, candidate.size_bytes, self._clock(), only_way=only_way
-                    )
+                    size = candidate.size_bytes
+                    alone = only_way and fills
+                    if upgrades:
+                        why = allowance.held_back(
+                            conn, unit, slots, size, self._clock(), only_way=alone
+                        )
+                    else:
+                        why = None if alone else allowance.short_of_room(conn, unit, size)
                     if why:
-                        raise HeldBack(f"{candidate.name}: {why}")
+                        raise HeldBack(
+                            f"{candidate.name}: {why}", for_room=why == allowance.NO_SPARE_ROOM
+                        )
                 grab_id = state.begin_grab(
                     conn,
                     tracking_id=tracking_id,
@@ -332,8 +376,9 @@ class Grabber:
         gone: list[Candidate] = []
         try:
             fetched = fetch_first(
-                candidate, self._indexers, self._status, self._pacer, on_gone=gone.append
-            )
+                candidate, self._indexers, self._status, self._pacer, on_gone=gone.append,
+                picked=picked,
+            )  # fmt: skip
         except Exception as exc:
             # A link may sit in an error this module did not raise, so only ours are kept.
             error = str(exc) if isinstance(exc, EngineError) else type(exc).__name__
@@ -388,6 +433,7 @@ class Grabber:
         if not waiting:
             return
         conn = self._connect()
+        self._silent = False
         for w in waiting:
             try:
                 self._resend(conn, w)
@@ -408,13 +454,18 @@ class Grabber:
         if row is None or row["state"] != "sending":
             self._forget(w)
             return
-        over = self._clock() - w.since >= WAITING_LIMIT
-        if over and self._kept_back():
+        now = self._clock()
+        if now - w.since >= WAITING_LIMIT and self._kept_back():
+            self._untried[w.grab_id] = now
             return  # nor is the client read for it at each round, however long that lasts
-        self._hand_over(conn, w)
+        away = presence.library_away(conn, row["kind"], row["title_id"]) is not None
+        if not (away or self._silent):  # one client that gives no answer is asked once a round
+            self._hand_over(conn, w)
         with self._lock:
             expirable = w.grab_id in self._waiting and w.grab_id not in self._in_client
-        if expirable and over:
+        if (away or self._silent) and now - w.since < KEPT_FOR:
+            self._untried[w.grab_id] = now
+        elif expirable and now - self._untried.get(w.grab_id, w.since) >= WAITING_LIMIT:
             self._forget(w)
             self._fail(
                 conn, w.grab_id, "the download client did not take it in time", our_fault=True
@@ -549,7 +600,10 @@ class Grabber:
     def _find(self, tracking_id: str, client: DownloadClient) -> DownloadJob | None:
         """The client's job for the grab, in its queue or history; raises
         ``DownloadClientError`` when the client cannot tell."""
-        for job in (*client.queue(), *client.history()):
+        self._silent = True
+        jobs = (*client.queue(), *client.history())
+        self._silent = False
+        for job in jobs:
             if job.tracking_id == tracking_id:
                 return job
         return None
@@ -558,6 +612,7 @@ class Grabber:
         with self._lock:
             self._waiting.pop(w.grab_id, None)
             self._in_client.discard(w.grab_id)
+            self._untried.pop(w.grab_id, None)
 
     def _fail(
         self,
@@ -633,15 +688,21 @@ class Grabber:
         self._gone_in_a_row[indexer_id] = lately
         return lately
 
-    def _asked_enough(self, unit: Unit, candidate: Candidate) -> bool:
-        """Whether every indexer that offers the release has lately said ``GONE_PER_TITLE`` of
+    def may_fetch(self, unit: Unit, offered: Collection[int]) -> bool:
+        """Whether any of the indexers *offered*, which have a release of the title, would be asked
+        for it now."""
+        blocked = none_may_serve(offered, self._indexers, self._status)
+        return not blocked and not self._asked_enough(unit, offered)
+
+    def _asked_enough(self, unit: Unit, offered: Collection[int]) -> bool:
+        """Whether every indexer *offered*, those with the release, has lately said ``GONE_PER_TITLE`` of
         the title's releases are gone."""
         title = (unit.kind, unit.title_id)
         with self._lock:
             return all(
-                [t for t, _ in self._lately_gone(c.indexer_id).values()].count(title)
+                [t for t, _ in self._lately_gone(indexer_id).values()].count(title)
                 >= GONE_PER_TITLE
-                for c in (candidate, *candidate.fallbacks)
+                for indexer_id in offered
             )
 
     def _rest_broken(

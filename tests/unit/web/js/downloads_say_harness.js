@@ -37,6 +37,21 @@ const scenarios = {
   client: () => all('admin', 'client'),
   unreached: () => all('admin', 'unreached'),
   setup: () => all('admin', null, 'Add an indexer in Settings and it starts looking.'),
+  notes: () => {
+    const notes = (outage, stops, admin) => D.notes(outage, stops, admin, NOW).map((n) => [n.title, n.line, n.link && n.link.href]);
+    return {
+      spent: notes('', ['indexer_used_up', 'indexer_limited'], true),
+      causes: Object.fromEntries(['no_nzbget', 'nzbget_off', 'nzbget_down', 'nzbget_address', 'nzbget_login', 'nzbget_never',
+        'nzbget_password_unreadable', 'nzbget_no_history', 'nzbget_paused', 'nzbget_news_server', 'not_started', 'no_indexer',
+        'indexers_off', 'indexer_key', 'no_folders', 'category_missing', 'folder_missing', 'folder_slow', 'folder_unseen',
+        'not_writable'].map((code) => [code, notes('', [code], true)[0]])),
+      several: notes('client', ['nzbget_login', 'indexers_off', 'folder_missing'], true),
+      viewer: notes('', ['indexers_off'], false),
+      none: notes('', [], true),
+      lost: notes('unreached', ['indexers_off'], true),
+      engine: notes('engine', [], true),
+    };
+  },
   made: () => {
     const show = find('admin', 'tv-601');
     const searching = find('admin', 'movie-503');
@@ -61,7 +76,8 @@ const scenarios = {
       long: D.say({ ...find('admin', 'movie-512'), minutes: 1285 }).when,
       short: D.say({ ...find('admin', 'movie-512'), minutes: 0 }).when,
       noTime: D.say({ ...find('admin', 'movie-512'), minutes: null, percent: null }),
-      told: Object.fromEntries(['daily_limit', 'unavailable', 'none_found'].map((told) => [told, D.facts({ ...searching, told })])),
+      told: Object.fromEntries(['daily_limit', 'unavailable', 'none_found', 'library_away'].map((told) => [told, D.facts({ ...searching, told })])),
+      viewersDisk: D.say({ ...find('viewer', 'movie-502'), stuck: 'disk' }),
       viewerNoneTaken: D.facts({ ...find('viewer', 'movie-503'), told: 'none_taken' }),
       plexSilent: D.why({ ...find('admin', 'movie-502'), room: { disk: 'Films', need: 1073741824, said: 'plex' } }),
       nothing: D.pill(null),
@@ -82,7 +98,7 @@ const scenarios = {
       percent: ['movie-512', 'movie-501', 'movie-503', 'tv-601', 'movie-508:better'].map((k) => D.pill(find('admin', k), null, { percent: true }).text),
       percentOnHold: D.pill(find('admin', 'movie-512'), 'client', { percent: true }).text,
       noPercent: D.pill({ ...find('admin', 'movie-512'), percent: null }, null, { percent: true }).text,
-      outage: Object.fromEntries(['off', 'starting', 'engine', 'client', 'paused', 'unreached'].map((c) => [c, D.outage(c, true, NOW - 2 * 60000)])),
+      outage: Object.fromEntries(['off', 'starting', 'engine', 'client', 'news_server', 'paused', 'unreached'].map((c) => [c, D.outage(c, true, NOW - 2 * 60000)])),
       viewerOutage: D.outage('unavailable', false, NOW),
     };
   },
