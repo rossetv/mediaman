@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import os
+from contextlib import contextmanager
 
 import pytest
 
 from mediaman.platform.storage import (
     DeletionRefused,
     delete_tracked_files,
+    mounts,
     path_on_delete_root_device,
     path_within_delete_roots,
     remove_empty_folders,
@@ -595,13 +597,18 @@ def test_a_folder_of_episodes_is_listed_once_and_a_lone_film_is_looked_at(tmp_pa
             looked.append(os.fspath(path))
         return lstat(path, **kwargs)
 
+    alone = {os.path.realpath(path) for path in [other_case, *films]}
+    container_mounts(monkeypatch, tmp_path)
     monkeypatch.setattr(os, "lstat", counted_lstat)
     monkeypatch.setattr(os, "scandir", lambda path: listed.append(str(path)) or scandir(path))
     asked = [*episodes, other_case, *films]
 
     assert paths_deletable(asked, [str(tmp_path / "tv")]) == dict.fromkeys(asked, True)
     assert sorted(listed) == sorted(os.path.realpath(season) for season in seasons)
-    assert sorted(looked) == sorted(os.path.realpath(path) for path in [other_case, *films])
+    assert alone <= set(looked)
+    # And one episode of each season, for the device they are on.
+    assert sorted(os.path.dirname(path) for path in set(looked) - alone) == sorted(listed)
+    assert len(looked) == len(alone) + len(seasons)
 
 
 @pytest.mark.parametrize("mode", [0o755, 0o111, 0o444], ids=["open", "unlistable", "unsearchable"])
@@ -664,3 +671,46 @@ def test_the_answers_for_the_files_of_one_folder(tmp_path, monkeypatch, mode):
         show.chmod(0o755)
 
     assert answers == expected
+
+
+@pytest.mark.parametrize("table", [True, False], ids=["mount table", "no mount table"])
+def test_a_folder_that_reports_another_device_than_its_files_answers_as_each_look(
+    tmp_path, monkeypatch, table
+):
+    # An overlay whose layers lie on different disks does this, as btrfs subvolumes may.
+    base = tmp_path.resolve()
+    show = base / "tv" / "Show"
+    files = [str(_write(show / f"e0{n}.mkv")) for n in range(4)]
+    bound = str(_write(show / "bound.mkv"))
+    plain, away = show / "Extras", show / "Volume"
+    plain.mkdir()
+    away.mkdir()
+    if table:
+        row = "31 20 0:52 /x {base}/tv/Show/bound.mkv rw - virtiofs s rw"
+        container_mounts(monkeypatch, base, row)
+        moved = {*files, str(away)}  # the file mounted over keeps the root's device
+    else:
+        monkeypatch.setattr(mounts, "_MOUNTINFO", str(base / "no-table"))
+        moved = {files[2], str(away)}
+    lstat, scandir = os.lstat, os.scandir
+
+    def on_another_device(path, **kwargs):
+        found = lstat(path, **kwargs)
+        if os.fspath(path) not in moved:
+            return found
+        fields = list(found)
+        fields[2] += 1  # st_dev
+        return os.stat_result(fields)
+
+    @contextmanager
+    def mounted_first(path):
+        with scandir(path) as found:
+            yield sorted(found, key=lambda entry: entry.name != "bound.mkv")
+
+    monkeypatch.setattr(os, "lstat", on_another_device)
+    monkeypatch.setattr(os, "scandir", mounted_first)
+    asked = [*files, bound, str(plain), str(away)]
+
+    answers = paths_deletable(asked, [str(base / "tv")])
+
+    assert answers == {path: path not in moved and not (table and path == bound) for path in asked}

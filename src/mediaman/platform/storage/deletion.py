@@ -143,15 +143,21 @@ def _resolver() -> Callable[[str], Path]:
     return lambda folder: Path(real(folder))
 
 
-def _listed(folder: str) -> tuple[int, dict[str, os.DirEntry[str]]] | None:
-    """The device of *folder* and its entries by name, or None where they cannot be had."""
+def _listed(folder: str, mounts: MountTable) -> tuple[int, dict[str, os.DirEntry[str]]] | None:
+    """The device of the files in *folder* and its entries by name, or None where each file is to
+    be looked at. The device is one file's: a folder need not report the one its files do."""
+    if mounts.point_of(folder) is None:  # no table to tell a file mounted over
+        return None
     try:
         with os.scandir(folder) as found:
             entries = {entry.name: entry for entry in found}
-        # "folder/." takes the right to search it, as a look at a file in it does.
-        return os.stat(os.path.join(folder, ".")).st_dev, entries
+        for entry in entries.values():
+            at = os.path.join(folder, entry.name)
+            if not entry.is_dir(follow_symlinks=False) and mounts.point_of(at) != at:
+                return os.lstat(at).st_dev, entries
     except OSError:
-        return None
+        pass
+    return None
 
 
 def paths_deletable(
@@ -165,8 +171,9 @@ def paths_deletable(
     ``path_on_delete_root_device``, by path, for a list of many titles.
 
     The roots and the mount table are read once for all of them, and each folder's links are
-    resolved once. A folder holding several of them is listed once; a file asked alone or
-    with one other, or one the listing does not tell of, is looked at. A path that cannot
+    resolved once. A folder holding several of them is listed once and one file in it looked
+    at; a file asked alone or with one other, a folder, one the listing does not tell of, and
+    every file where there is no mount table, is looked at itself. A path that cannot
     be resolved, such as a loop of links, may not go; it stops none of the others. For
     listing and planning only: a removal judges each path for itself, at that moment.
 
@@ -204,11 +211,11 @@ def paths_deletable(
         real = os.path.join(folder, name)
         # For one or two files a listing costs more than it saves.
         if asked[above] > 2 and above not in listings:
-            listings[above] = _listed(str(folder))
+            listings[above] = _listed(str(folder), mounts)
         listing = listings.get(above)
         entry = listing[1].get(name) if listing else None
         try:
-            if listing and entry:
+            if listing and entry and not entry.is_dir(follow_symlinks=False):
                 link, device = entry.is_symlink(), listing[0]
             else:
                 found = os.lstat(real)

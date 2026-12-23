@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import shutil
@@ -369,11 +370,16 @@ def test_a_titles_links_are_read_once_until_its_files_or_stamp_change(tmp_path, 
     assert reads == [str(one), str(one)]
 
 
-def test_a_titles_links_are_read_again_after_an_hour(tmp_path, monkeypatch):
+@pytest.fixture
+def clock(monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(disks_module, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    return now
+
+
+def test_a_file_that_gained_a_link_is_seen_after_an_hour(tmp_path, clock):
     one = tmp_path / "a.mkv"
     one.write_bytes(b"x")
-    clock = [100.0]
-    monkeypatch.setattr(disks_module, "time", SimpleNamespace(monotonic=lambda: clock[0]))
     asked = {"t": ([str(one)], 1)}
 
     assert linked_titles("d", asked) == {"t": False}
@@ -382,6 +388,55 @@ def test_a_titles_links_are_read_again_after_an_hour(tmp_path, monkeypatch):
     assert linked_titles("d", asked) == {"t": False}
     clock[0] += 2
     assert linked_titles("d", asked) == {"t": True}
+
+
+def test_a_file_whose_other_link_went_is_seen_after_five_minutes(tmp_path, clock):
+    one = tmp_path / "a.mkv"
+    one.write_bytes(b"x")
+    os.link(one, tmp_path / "seed.mkv")
+    asked = {"t": ([str(one)], 1)}
+
+    assert linked_titles("d", asked) == {"t": True}
+    (tmp_path / "seed.mkv").unlink()
+    clock[0] += 299
+    assert linked_titles("d", asked) == {"t": True}
+    clock[0] += 2
+    assert linked_titles("d", asked) == {"t": False}
+
+
+def test_links_that_could_not_be_read_are_asked_again_and_stop_no_other_title(
+    tmp_path, monkeypatch
+):
+    one, other = tmp_path / "a.mkv", tmp_path / "b.mkv"
+    one.write_bytes(b"x")
+    other.write_bytes(b"x")
+    real = os.lstat
+    fails = [True]
+
+    def lstat(path, **kwargs):
+        if fails[0] and os.fspath(path) == str(one):
+            raise OSError(errno.ESTALE, "stale")
+        return real(path, **kwargs)
+
+    monkeypatch.setattr(os, "lstat", lstat)
+    gone = str(tmp_path / "gone.mkv")
+    asked = {"t": ([str(one)], 1), "u": ([str(other)], 1), "v": ([gone], 1)}
+
+    assert linked_titles("d", asked) == {"t": None, "u": False, "v": False}
+    fails[0] = False
+    assert linked_titles("d", asked) == {"t": False, "u": False, "v": False}
+
+
+def test_a_path_listed_twice_for_a_title_is_looked_at_once(tmp_path, monkeypatch):
+    one = tmp_path / "a.mkv"
+    one.write_bytes(b"x")
+    reads: list[str] = []
+    real = disks_module._has_links
+    monkeypatch.setattr(disks_module, "_has_links", lambda p: reads.append(p) or real(p))
+
+    linked_titles("d", {"t": ([str(one), str(one)], 1)})
+
+    assert reads == [str(one)]
 
 
 def test_a_scan_alone_has_no_file_looked_at_again(conn, tmp_path, monkeypatch):

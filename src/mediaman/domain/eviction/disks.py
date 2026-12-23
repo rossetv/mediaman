@@ -51,9 +51,11 @@ _reads: DiskReads[_Reading | str] = DiskReads(16)
 
 
 # Whether a title's files have other links, as last read, with what the answer was read for and
-# when. A link made or removed changes neither a path nor a size, so the answer also ages out.
+# when. A link made or removed changes neither a path nor a size, so the answer also ages out:
+# "linked" soon, as it holds a title back; a late "not linked" costs nothing, a removal reads anew.
 _links: dict[str, tuple[object, float, bool]] = {}
-_LINKS_HOLD_S = 3600
+_LINKED_HOLD_S = 300
+_UNLINKED_HOLD_S = 3600
 _link_reads: DiskReads[bool] = DiskReads(4)
 # With each, the paths it is of: another caller may be given the read under way.
 _now_reads: DiskReads[tuple[tuple[str, ...], int | None]] = DiskReads(16, keeps=False)
@@ -68,20 +70,21 @@ _root_reads: DiskReads[bool] = DiskReads(16, keeps=False)
 def _has_links(path: str) -> bool:
     try:
         st = os.lstat(path)
-    except OSError:
+    except (FileNotFoundError, NotADirectoryError):
         return False
     return stat.S_ISREG(st.st_mode) and st.st_nlink > 1
 
 
 def _any_linked(paths: Sequence[str]) -> bool:
-    return any(_has_links(p) for p in paths)
+    return any(_has_links(p) for p in dict.fromkeys(paths))
 
 
 def linked_titles(
     disk_key: str, titles: Mapping[str, tuple[Sequence[str], object]]
 ) -> dict[str, bool | None]:
-    """Whether each title's files have other links, as ``{id: linked}``; None for one not read in
-    time. *titles* maps an id to its file paths and a stamp that changes when they may have.
+    """Whether each title's files have other links, as ``{id: linked}``; None for one that could
+    not be read, or not in time. *titles* maps an id to its file paths and a stamp that changes when
+    they may have.
 
     The unread titles of a disk are read together under one deadline, and what a read that runs
     late finds is kept for the next pass, so a hung mount costs a pass nothing but those titles.
@@ -93,7 +96,8 @@ def linked_titles(
         found = _links.get(key)
         if found is None or found[0] != (tuple(paths), stamp):
             return None
-        return found[2] if now - found[1] < _LINKS_HOLD_S else None
+        hold = _LINKED_HOLD_S if found[2] else _UNLINKED_HOLD_S
+        return found[2] if now - found[1] < hold else None
 
     stale = {key: paths for key, (paths, _) in titles.items() if kept(key) is None}
     if stale:
@@ -101,7 +105,11 @@ def linked_titles(
         def read(_: str) -> bool:
             for key, paths in stale.items():
                 asked = (tuple(paths), titles[key][1])
-                _links[key] = (asked, time.monotonic(), _any_linked(paths))
+                try:
+                    linked = _any_linked(paths)
+                except OSError:
+                    continue  # nothing kept: asked again the next time
+                _links[key] = (asked, time.monotonic(), linked)
             return True
 
         _link_reads.read(disk_key, read)
