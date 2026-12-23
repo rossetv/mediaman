@@ -1337,7 +1337,7 @@ const scenarios = {
 
   // A send the server runs in the background is followed to its end, which a toast then tells.
   async newsletterFollows() {
-    const run = async (statuses, started = { ok: true, status: 'started' }) => {
+    const run = async (statuses, started = { ok: true, status: 'started' }, lasts = []) => {
       const h = build();
       h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/integrations.js'); h.load('settings/newsletter.js');
         const toggle = h.add('button', { id: 'btn-send-newsletter' });
@@ -1345,16 +1345,21 @@ const scenarios = {
       h.add('div', { id: 'newsletter-recipient-list' }, panel);
       const confirm = h.add('button', { id: 'btn-confirm-newsletter', textContent: 'Send weekly email' }, panel);
       const status = h.add('span', { id: 'newsletter-send-status' }, panel);
+      const line = h.add('span', { id: 'newsletter-last' }, panel);
       const said = { ok: [], err: [] };
       const reads = [];
       h.ctx.MM.api = { poll: (fn) => fn,
         get: (u) => {
           if (u === '/api/subscribers') return Promise.resolve(people(['a@x']));
+          if (u === '/api/newsletter/last') {
+            const last = lasts.length ? lasts.shift() : null;
+            return last instanceof Error ? Promise.reject(last) : Promise.resolve({ last });
+          }
           reads.push(u);
           const next = statuses.shift();
           return next instanceof Error ? Promise.reject(next) : Promise.resolve(next);
         },
-        post: () => Promise.resolve(started),
+        post: () => (started instanceof Error ? Promise.reject(started) : Promise.resolve(started)),
         messageOf: (e, words) => words,
       };
       Object.assign(h.ctx.UIFeedback, {
@@ -1363,10 +1368,12 @@ const scenarios = {
         error: (m) => said.err.push(m),
         toast: (m) => said.ok.push(m),
       });
+      h.ctx.MM.reach = { DOUBT: 'no answer' };
       h.ctx.MM.settings.newsletter.init();
       await h.flush();
       toggle.fire('click');
       await h.flush();
+      const before = line.textContent;
       confirm.fire('click');
       await h.flush();
       const sending = { disabled: confirm.disabled, told: said.ok.length + said.err.length };
@@ -1375,11 +1382,17 @@ const scenarios = {
         await h.flush();
       }
       return {
-        sending, said, reads: reads.length, urls: reads, disabled: confirm.disabled,
+        sending, said, before, after: line.textContent, reads: reads.length, urls: reads, disabled: confirm.disabled,
         shown: [status.textContent, confirm.textContent].concat(said.ok, said.err).join(' | '),
       };
     };
+    const now = () => ({ at: new Date().toISOString(), to: 2 });
+    const old = { at: '2020-03-06T18:02:00', to: 1 };
     return {
+      line: await run([{ status: 'done', result: { ok: true, sent_to: 2 } }], undefined, [old, now()]),
+      // the server restarted half way; the line is not answered at once
+      halfSent: await run([{ status: 'idle' }], undefined, [old, new Error('down'), now()]),
+      unanswered: await run([], Object.assign(new Error('no answer'), { status: 0 }), [old, now()]),
       sent: await run([{ status: 'running' }, { status: 'done', result: { ok: true, sent_to: 2 } }]),
       partly: await run([{ status: 'done', result: { ok: true, sent_to: 1, failed: 2 } }]),
       failed: await run([{ status: 'done', result: { ok: false, error: 'send_failed', message: 'Mail refused' } }]),

@@ -7,6 +7,7 @@ mediaman.web.routes.newsletter.
 from __future__ import annotations
 
 import threading
+from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -758,3 +759,38 @@ class TestNewsletterAuditEvents:
             "SELECT detail FROM audit_log WHERE action = 'sec:newsletter.sent'"
         ).fetchall()
         assert rows, "audit row missing for sec:newsletter.sent"
+
+
+class TestLastSent:
+    """The line beside the send button: when the last weekly email went, and to how many."""
+
+    @pytest.fixture(autouse=True)
+    def _reset_newsletter_limiter(self):
+        from mediaman.platform.rate_limit.instances import NEWSLETTER_LIMITER
+
+        NEWSLETTER_LIMITER.reset()
+        yield
+        NEWSLETTER_LIMITER.reset()
+
+    def test_there_is_none_before_the_first_one(self, authed_client):
+        assert authed_client.get("/api/newsletter/last").json() == {"last": None}
+
+    def test_a_send_by_hand_is_told_as_a_time_and_a_number_and_no_address(self, authed_client, app):
+        conn = app.state.db
+        _configure_mail(conn)
+        _add_reader(conn, "reader@example.com")
+        insert_media_item(conn, added_at=now_utc().isoformat())
+        before = now_utc()
+
+        with patch("mediaman.domain.mail.mailgun.MailgunClient"):
+            authed_client.post("/api/newsletter/send", json={"recipients": ["reader@example.com"]})
+            assert _finished(authed_client)["sent_to"] == 1
+
+        answer = authed_client.get("/api/newsletter/last")
+        assert answer.json()["last"]["to"] == 1
+        assert datetime.fromisoformat(answer.json()["last"]["at"]) >= before
+        assert "@" not in answer.text
+
+    def test_a_viewer_cannot_read_it(self, app):
+        resp = TestClient(app).get("/api/newsletter/last", follow_redirects=False)
+        assert resp.status_code in (302, 303, 401, 403)

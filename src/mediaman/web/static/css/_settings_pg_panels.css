@@ -585,6 +585,8 @@
 /* Red is all that marks a note as an error; forced colours drop it, so a bar stands in. */
 .setg-pg .fld-sub.is-err { color: var(--danger-text); }
 .setg-pg #newsletter-base-note > .fld-sub { margin-top: 8px; }
+.setg-pg .inline-form-actions .nl-last { margin: 0; }
+.setg-pg .nl-last:empty { display: none; }
 /* Try again, after a list or the libraries could not load: a word in the note's line. */
 .setg-pg .setg-retry {
   position: relative; padding: 0; margin-left: 2px;

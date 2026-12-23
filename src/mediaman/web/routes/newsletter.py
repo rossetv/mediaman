@@ -28,6 +28,7 @@ from mediaman.domain.mail.choices import (
     weekly_recipients,
 )
 from mediaman.domain.mail.newsletter import NewsletterConfigError
+from mediaman.domain.mail.newsletter.sent import read_last
 from mediaman.domain.mail.provider import load_mailer
 from mediaman.platform.crypto import (
     UnsubscribeKind,
@@ -113,6 +114,13 @@ def api_list_subscribers(username: str = Depends(get_current_admin)) -> JSONResp
             ],
         }
     )
+
+
+@router.get("/api/newsletter/last")
+def api_last_newsletter(admin: str = Depends(get_current_admin)) -> JSONResponse:
+    """When the weekly email last went out and to how many, by hand or planned."""
+    last = read_last(get_db())
+    return JSONResponse({"last": last and {"at": last[0].isoformat(), "to": last[1]}})
 
 
 def _setup_fault(conn: sqlite3.Connection, secret_key: str) -> tuple[str, str] | None:
