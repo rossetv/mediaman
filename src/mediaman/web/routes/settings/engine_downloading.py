@@ -110,8 +110,11 @@ class _PutAway(BaseModel):
 
 
 @router.get("/downloading")
-def downloading(request: Request) -> JSONResponse:
-    """Everything the page shows."""
+def downloading(request: Request, known: bool = False) -> JSONResponse:
+    """Everything the page shows; with *known*, what needs no wait for NZBGet or a disk, marked
+    ``checking``."""
+    if known:
+        return respond_ok({**_read(request, probe=False)[0], "checking": True})
     return respond_ok(_body(request))
 
 
@@ -396,7 +399,7 @@ def _body(request: Request) -> dict[str, Any]:
     return _read(request)[0]
 
 
-def _read(request: Request) -> tuple[dict[str, Any], Found]:
+def _read(request: Request, *, probe: bool = True) -> tuple[dict[str, Any], Found]:
     """The whole answer, and what it was made from."""
     from mediaman.domain.engine import health_check, problems, test_run
 
@@ -413,6 +416,7 @@ def _read(request: Request) -> tuple[dict[str, Any], Found]:
         now=now,
         started=mode != "on" or engine is not None,
         read_at=None if engine is None else engine.client_read_at(),
+        probe=probe,
     )
     keyed = keyed_ids(conn, "engine_indexers", "api_key")
     run = test_run.current()
@@ -687,7 +691,7 @@ def _proven_at(conn: sqlite3.Connection, client: dict[str, Any] | None) -> str |
         " WHERE state = 'imported' AND client_id = ? AND created_at > ?",
         (client["id"], config_store.changed_at(conn, "client", client["id"])),
     ).fetchone()
-    return row[0]
+    return None if row[0] is None else str(row[0])
 
 
 def _suggestion(conn: sqlite3.Connection) -> dict[str, str] | None:

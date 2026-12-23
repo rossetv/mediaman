@@ -400,9 +400,15 @@
     return block(v, '<div class="dlg-now" data-now></div><div data-groups></div><p class="sr-only" role="status" data-say></p>');
   }
 
-  /* Until the first read: the card alone. What the groups hold is not known, and drawn by guess
-     they would jump as the answer came. */
+  /* Until the first read: the card alone, or, once what is set up is known, the card saying it
+     is checking over the groups. Groups drawn by guess would jump as the answer came. */
   function waiting(v) {
+    if (D.known) {
+      var head = headHtml(null, 'Checking…', [D.known.nzbget ? 'Asking NZBGet.' : '']);
+      return block(v, '<div class="dlg-now" aria-busy="true"><div class="dlg-now__in"><div class="dlg-now__top">' +
+        routeHtml() + '<div class="dlg-now__txt"><div data-head>' + head + '</div></div></div></div></div>' +
+        '<div data-groups>' + groupsHtml(D.known) + '</div>');
+    }
     var mark = '<span class="skel dlg-mk"></span>';
     var line = '<span class="dlg-ln"></span>';
     var card = '<div class="dlg-now"><div class="dlg-now__in"><div class="dlg-now__top"><div class="dlg-route" aria-hidden="true">' +
@@ -666,7 +672,8 @@
       view = v;
       D.run.changed = function () { paint(); };
       v.body.innerHTML = shell(v);
-      if (waited) ['now', 'groups'].forEach(function (name) { part(name).classList.add('fade-in'); });
+      // Groups already on show do not fade in again.
+      if (waited) (D.known ? ['now'] : ['now', 'groups']).forEach(function (name) { part(name).classList.add('fade-in'); });
       v.body.addEventListener('click', function (e) {
         var el = e.target.closest('[data-act]');
         if (el && el.getAttribute('aria-disabled') !== 'true') press(el);

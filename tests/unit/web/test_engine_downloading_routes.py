@@ -915,3 +915,15 @@ def test_the_read_says_when_a_download_last_went_through_the_whole_way(
     # What went through an NZBGet at another address proves nothing of this one.
     config_store.update_client(conn, secret_key, working["client"], url="http://other.example:6789")
     assert _read(api)["proven_at"] is None
+
+
+def test_what_is_known_is_answered_without_asking_nzbget(api, working, net):
+    body = api.get("/api/engine/downloading", params={"known": "true"}).json()
+
+    assert net.asked == []
+    assert body["checking"] is True
+    assert [i["name"] for i in body["indexers"]] == ["one.example"]
+    assert body["nzbget"]["url"] == "http://nzbget.example:6789"
+    # Nothing is made of folders that were not looked at, or of categories NZBGet was not asked for.
+    assert {lib["state"] for lib in body["libraries"] if lib["folder"]} == {"unknown"}
+    assert "checking" not in _read(api)

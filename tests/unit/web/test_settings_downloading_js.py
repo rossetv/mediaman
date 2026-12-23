@@ -89,6 +89,15 @@ def test_the_first_problem_leads_the_card_and_every_other_one_is_a_line(seen) ->
     assert several["rows"][1].startswith("Example Indexer isn’t answering")
 
 
+def test_what_needs_no_answer_from_nzbget_is_drawn_while_it_is_still_asked(seen) -> None:
+    got = seen["knownFirst"]
+    assert got["title"] == "Checking…"
+    assert got["groups"] == ["Found on", "Downloaded by", "Filed into"]
+    indexer, client, library = got["rows"]
+    assert "Example Indexer" in indexer and "Working" not in client
+    assert "Checking" in client and "/media/films" in library
+
+
 def test_what_passes_by_itself_leaves_the_card_ready_with_its_line(seen) -> None:
     waiting = seen["verdicts"]["waiting"]
     assert waiting["title"] == "Ready to download"

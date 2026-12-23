@@ -573,6 +573,7 @@
     var client = data.nzbget;
     var state = client.state;
     if (!client.enabled || state === 'off') return [offTone(data, 'nzbget_off'), 'Switched off'];
+    if (data.checking) return ['', 'Checking…'];
     if (state === 'ok' || state === 'nzbget_second') return ['ok', host(client.url)];
     if (state === 'nzbget_renames') return ['care', 'Can lose episodes'];
     if (state === 'nzbget_down') {
