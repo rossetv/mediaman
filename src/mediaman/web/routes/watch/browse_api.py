@@ -9,6 +9,7 @@ response.
 from __future__ import annotations
 
 import hashlib
+import heapq
 import logging
 import sqlite3
 import sys
@@ -38,7 +39,7 @@ from mediaman.platform.rate_limit import RateLimiter
 from mediaman.platform.storage import disk_cache
 from mediaman.shared.time import now_utc
 from mediaman.web.repository import watch_library as lib
-from mediaman.web.repository.library_query import TitleSearch
+from mediaman.web.repository.library_query import FORGIVEN, TitleSearch
 from mediaman.web.responses import respond_err
 from mediaman.web.routes.poster import is_not_modified
 from mediaman.web.routes.poster.fetch import (
@@ -106,13 +107,18 @@ def api_watch_search(q: str = "", username: str = Depends(get_current_user)) -> 
     found, total = lib.search_library(conn, libraries, term, sys.maxsize if admin else SEARCH_LIMIT)
     items = library_items(conn, username, libraries, found[:SEARCH_LIMIT])
     if admin:
-        # As search_library ranked them: a title it forgave among them is put after the rest.
         search = TitleSearch(conn, term, forgiving=True)
         unheld = all_titles.in_one_read(
             conn, lambda: all_titles.unheld(conn, libraries, term, found)
         )
-        items += [{**card, "ref": None} for card in unheld]
-        items.sort(key=lambda i: (search.distance(i["title"]), lib.sort_title(i["title"])))
+
+        def rank(item: dict[str, Any]) -> tuple[int, str]:
+            near = search.distance(item["title"])
+            return FORGIVEN if near is None else near, lib.sort_title(item["title"])
+
+        # Merged, not sorted: the held keep search_library's order, a typed year's titles first.
+        others = sorted(({**card, "ref": None} for card in unheld), key=rank)
+        items = list(heapq.merge(items, others, key=rank))
         total += len(unheld)
     return JSONResponse({"items": items[:SEARCH_LIMIT], "total": total})
 
