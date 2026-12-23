@@ -42,7 +42,6 @@ from mediaman.domain.auth.reauth import has_recent_reauth
 from mediaman.domain.engine import current
 from mediaman.domain.engine.current import DOWNLOADS_OFF
 from mediaman.domain.engine.gate import engine_mode
-from mediaman.domain.engine.library import plex_paths
 from mediaman.domain.library.metadata.build import build_plex_from_db
 from mediaman.domain.library.scanner.repository import read_delete_allowed_roots_setting
 from mediaman.platform.db import get_db, write_transaction
@@ -743,6 +742,9 @@ def api_plex_libraries(
 
     ``folders_here`` is each of a library's ``folders`` where mediaman has it, or as Plex names it
     where the two are the same or it cannot be told."""
+    # Imported where used: an app that starts with downloads off loads no engine code.
+    from mediaman.domain.engine.library import plex_paths
+
     conn = get_db()
     config = request.app.state.config
     try:

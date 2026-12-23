@@ -16,7 +16,7 @@ from plexapi.exceptions import NotFound
 
 from mediaman.domain.auth.password_hash import create_user, delete_user
 from mediaman.domain.downloads.queue import build_downloads_response
-from mediaman.domain.engine import current, news_server
+from mediaman.domain.engine import config_store, current, news_server
 from mediaman.domain.engine import state as engine_state
 from mediaman.domain.engine.api import (
     ANOTHER_COPY,
@@ -47,6 +47,7 @@ from mediaman.domain.media_actions import jobs, swap
 from mediaman.shared.audit import log_audit
 from mediaman.web.history_text import shown_detail
 from mediaman.web.repository.asked import requests_of
+from tests.helpers.factories import insert_settings
 from tests.unit.domain.engine.grab.test_grabber import World
 
 NOW = datetime(2026, 3, 2, 12, 0, tzinfo=UTC)
@@ -229,6 +230,28 @@ def test_the_copy_replaces_the_file_through_the_engine_and_the_title_then_refuse
     assert done.old_file_id == fake.ids_of(FILM).files[new]
     assert fake.title_for("movie", tmdb_id=603).overrides.dolby_vision_allowed is False
     assert plex.scanned
+
+
+def test_where_plex_names_the_folder_its_own_way_the_old_file_is_known_by_mediamans_path(
+    monkeypatch, conn, plex
+):
+    """The old file is put back from its link by that path; Plex is asked to scan by its own."""
+    fake = film_engine()
+    pressed_film(monkeypatch, conn, plex, fake)
+    old = file_of(fake, FILM)
+    folder = str(Path(old).parent.parent)
+    root = store.add_root_folder(conn, "movie", folder, NOW.isoformat())
+    config_store.set_library_settings(conn, "1", kind="movie", root_folder_id=root)
+    conn.commit()
+    insert_settings(conn, setup_plex_locations='{"1": ["/plexside/films"]}')
+    plex.files["401"] = lambda: file_of(fake, FILM).replace(folder, "/plexside/films")
+
+    assert run(conn, follow=False).old_path == old
+    monkeypatch.setattr(swap, "_sleep", finish(fake))
+    assert run(conn).step == "done"
+
+    [(_, scanned)] = plex.scanned
+    assert scanned == str(Path(file_of(fake, FILM)).parent).replace(folder, "/plexside/films")
 
 
 def test_a_copy_of_an_episode_takes_only_a_release_of_just_the_episodes_its_file_holds(

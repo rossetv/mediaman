@@ -17,7 +17,6 @@ from pathlib import Path
 from typing import NamedTuple
 
 from mediaman.domain.engine.api import Engine, MediaFile, Title, TitleKey
-from mediaman.domain.engine.library import plex_paths
 from mediaman.domain.library.scanner.repository.scheduled_actions import fetch_others_paths
 from mediaman.platform.storage import (
     Stamp,
@@ -256,6 +255,9 @@ def _planned(media_id: str, path: str) -> PlannedFile | None:
 def _sizes_to_match(conn: sqlite3.Connection, media_id: str) -> dict[str, object]:
     """The size Plex gives of each file of the item whose path mediaman worked out itself: the
     folder Plex's was mapped onto may be another, with a file of the same name."""
+    # Imported where used: an app that starts with downloads off loads no engine code.
+    from mediaman.domain.engine.library import plex_paths
+
     is_worked_out = plex_paths.is_worked_out(conn)
     return {
         _plain(file["path"]): file.get("size")

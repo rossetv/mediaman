@@ -53,12 +53,11 @@ from mediaman.domain.ai.picks.taste_portrait import (
     refresh_portraits as _refresh_portraits,
 )
 from mediaman.domain.engine.clients.path_mapping import PathMapper
-from mediaman.domain.engine.library import plex_paths
 from mediaman.domain.library import catalog as watch_catalog
 from mediaman.domain.library.metadata._plex_types import PlexMovieItem, PlexSeasonItem
 from mediaman.domain.library.plex_link.sync import read_plays as _read_plays
 from mediaman.domain.library.scanner import repository
-from mediaman.domain.library.scanner._placing import move_stored_paths, placed_item
+from mediaman.domain.library.scanner._placing import placed_item, settle
 from mediaman.domain.library.scanner._scan_library import (
     begin_write,
     item_savepoint,
@@ -231,14 +230,14 @@ class ScanEngine:
     def _place_paths(self) -> None:
         """Learn how the paths Plex gives are mapped, and move the stored ones along.
 
-        Once that changed, the next sync reads every library whole: what a path stored by the
-        old rules says of where Plex has the file may be wrong.
+        Once that changed, the next sync reads every library whole: a title that could not be
+        placed before may be now, and the other way round.
         """
-        begin_write(self._conn)
-        if move_stored_paths(self._conn):
+        settled = settle(self._conn, begin_write)
+        self._mapper = settled.mapper
+        if settled.changed:
+            begin_write(self._conn)
             write_marks(self._conn, {})
-        rules = plex_paths.rules(self._conn)
-        self._mapper = PathMapper(rules) if rules else None
         self._conn.commit()
 
     def placed[Item: (PlexMovieItem, PlexSeasonItem)](self, item: Item) -> Item:

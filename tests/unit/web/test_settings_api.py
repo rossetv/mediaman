@@ -128,15 +128,19 @@ class TestPlexLibrariesEndpoint:
         assert "fake-token" not in json.dumps(counted)
 
     def test_says_where_mediaman_has_each_folder(
-        self, app_factory, authed_client, conn, secret_key
+        self, app_factory, authed_client, conn, secret_key, tmp_path
     ):
+        kids = tmp_path / "kids"
+        kids.mkdir()
+        other = store.add_root_folder(conn, "movie", "/media/other", "2026-03-01T12:00:00+00:00")
+        config_store.set_library_settings(conn, "3", kind="movie", root_folder_id=other)
         root = store.add_root_folder(conn, "movie", "/media/films", "2026-03-01T12:00:00+00:00")
         config_store.set_library_settings(conn, "1", kind="movie", root_folder_id=root)
         conn.commit()
         insert_settings(
             conn,
             plex_url="http://plex:32400",
-            setup_plex_locations='{"1": ["/Volumes/one/films"]}',
+            setup_plex_locations=json.dumps({"1": ["/Volumes/one/films"], "3": [str(kids)]}),
         )
         client = _client(app_factory, authed_client, conn)
 
@@ -146,14 +150,17 @@ class TestPlexLibrariesEndpoint:
             plex.get_libraries.return_value = [
                 {"id": "1", "type": "movie", "title": "Films", "folders": ["/Volumes/one/films"]},
                 {"id": "2", "type": "show", "title": "TV", "folders": ["/Volumes/one/tv"]},
+                {"id": "3", "type": "movie", "title": "Kids", "folders": [str(kids)]},
             ]
-            films, shows = client.get("/api/plex/libraries").json()["libraries"]
+            films, shows, others = client.get("/api/plex/libraries").json()["libraries"]
 
         assert (films["folders"], films["folders_here"]) == (
             ["/Volumes/one/films"],
             ["/media/films"],
         )
         assert shows["folders_here"] == ["/Volumes/one/tv"]
+        # Its root folder is another, yet mediaman sees Plex's own: no other folder is told.
+        assert others["folders_here"] == [str(kids)]
 
     def test_returns_error_when_plex_not_configured(self, app_factory, authed_client, conn):
         """No Plex settings in DB — returns empty list with an error message."""

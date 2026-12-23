@@ -18,7 +18,6 @@ from typing import TYPE_CHECKING, NamedTuple, TypedDict, cast
 import requests
 from plexapi.exceptions import Unauthorized
 
-from mediaman.domain.engine.library import plex_paths
 from mediaman.domain.library.metadata.build import build_plex_from_db as _build_plex
 from mediaman.domain.library.scanner import repository
 from mediaman.domain.setup import plex_server
@@ -399,6 +398,9 @@ def _build_plex_client(conn: sqlite3.Connection, secret_key: str) -> PlexClientB
 def _remember_folders(conn: sqlite3.Connection, folders: Mapping[str, list[str]]) -> None:
     """Keep the *folders* Plex lists now, by which its paths are mapped; a library it names none
     for keeps those it had."""
+    # Imported where used: an app that starts with downloads off loads no engine code.
+    from mediaman.domain.engine.library import plex_paths
+
     known = plex_paths.locations(conn)
     if known != (now := {**known, **folders}):
         with write_transaction(conn):
