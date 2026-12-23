@@ -187,7 +187,8 @@ def release_failed(
 def lift_refusals(conn: sqlite3.Connection, now: str) -> int:
     """Take off the blocklist what was refused for the good file there alone, where that file is gone
     or being replaced since and so counts as none; no longer count those failures, and have what they
-    were for searched for again. Returns how many downloads that was.
+    were for searched for again. Returns how many downloads that was. So are those refused for their
+    length alone that agree on it, each once (``_free_for_their_length``).
 
     None is lifted while any file of what it was for still counts, so it cannot be refused so again
     and lifted again."""
@@ -205,10 +206,49 @@ def lift_refusals(conn: sqlite3.Connection, now: str) -> int:
                 state.forget_failure(conn, grab)
                 units.update(state.grab_units(conn, grab["id"]))
                 lifted += 1
+    for grab in _free_for_their_length(conn):
+        units.update(state.grab_units(conn, grab["id"]))
+        lifted += 1
     for kind, title_id, season in sorted(units):
         if not _given_up(conn, kind, title_id, season):
             _next(conn, Unit(kind, title_id, None if kind == "movie" else season), now, None)  # type: ignore[arg-type]
     return lifted
+
+
+def _free_for_their_length(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    """Take off the blocklist the releases refused for their length alone that run as long as another
+    of the title does, where no file there counts: what is listed is wrong then. Returns the
+    downloads they were refused as."""
+    # Imported here: these lead back to this module.
+    from mediaman.domain.engine.importing.select import agree
+    from mediaman.domain.engine.library.namesakes import namesakes
+
+    freed = []
+    for grab in conn.execute(
+        "SELECT * FROM engine_grabs g WHERE g.state = 'failed' AND g.ran IS NOT NULL AND EXISTS ("
+        "SELECT 1 FROM engine_blocklist b WHERE b.kind = g.kind AND b.title_id = g.title_id"
+        " AND b.release_title = g.release_title AND b.reason LIKE ?)",
+        (f"{NOTHING_TO_IMPORT}%",),
+    ).fetchall():
+        kind, title_id = grab["kind"], grab["title_id"]
+        kept = state.kept_lengths(conn, kind, title_id)
+        own = next(ran for grab_id, _, ran in kept if grab_id == grab["id"])
+        alike = any(
+            mine.items == theirs.items
+            # The same number of bytes is the same file posted anew.
+            and mine.size != theirs.size
+            and agree(mine.seconds, theirs.seconds)
+            for _, release, ran in kept
+            if release_key(release) != release_key(grab["release_title"])
+            for theirs in ran
+            for mine in own
+        )
+        # Where another show has the name, it does not say which of them it is.
+        if not alike or (kind == "tv" and namesakes(conn, title_id)):
+            continue
+        if not any(_files_there(conn, grab)) and state.free_length(conn, grab["id"]):
+            freed.append(grab)
+    return freed
 
 
 def _files_there(conn: sqlite3.Connection, grab: sqlite3.Row) -> list[bool]:

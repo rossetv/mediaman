@@ -10,7 +10,7 @@ import pytest
 from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.decide import planner
 from mediaman.domain.engine.decide.types import Unit
-from mediaman.domain.engine.importing import select
+from mediaman.domain.engine.importing import run
 from mediaman.domain.engine.importing.run import Folder, Result
 from mediaman.domain.engine.library import namesakes, store
 from tests.unit.domain.engine.test_dubbed_files import DANISH, _Dubs
@@ -116,6 +116,12 @@ def test_no_other_copy_shows_the_guide_wrong(show, release, minutes):
     assert _file_of(show) is None
 
 
+def test_two_groups_copies_of_one_source_vouch_for_one_another_though_nearly_of_a_size(show):
+    _comes(show, 29, size=5000)
+    done, _ = _comes(show, 29, release=EPISODE.format("TWO"), size=5001)
+    assert done.result is Result.IMPORTED
+
+
 def test_the_very_same_file_under_another_name_shows_nothing(show):
     _comes(show, 29)
     two = "Harbour.Lights.S01E01.720p.HDTV.x264-TWO"
@@ -169,6 +175,7 @@ def test_what_was_held_before_goes_and_two_that_agree_may_be_fetched_again(show)
         done = hand_over()
         assert (done.result, done.folder) == (Result.FAILED, Folder.MAY_GO)
         assert state.get_grab(show.conn, grab)["state"] == "failed"
+    assert failures.lift_refusals(show.conn, ISO) == 2
     # Neither is there any more, but each may be fetched, and then goes in.
     assert _blocked(show) == set() and _file_of(show) is None
     assert show.search(EPISODE.format("ONE")) == [EPISODE.format("ONE")]
@@ -236,6 +243,7 @@ def _fetched_in_ten_rounds(show, copies, reason="backlog", **download):
     """How often each of *copies*, a release and its size, is fetched while both stay on offer."""
     count = 0
     for _ in range(10):
+        failures.lift_refusals(show.conn, ISO)
         for release, size in copies:
             if show.search(release, reason=reason):
                 count += 1
@@ -259,9 +267,29 @@ def test_two_far_longer_copies_are_each_fetched_once_for_a_good_file(show):
     )
 
 
+@pytest.mark.parametrize("two", [True, False], ids=["two that agree", "one alone"])
+def test_copies_refused_for_a_file_that_is_marked_as_wrong_later_are_freed_if_they_agree(show, two):
+    file = show.tagged(1, "Harbour.Lights.S01E01.720p.HDTV.x264-OWN", '["en"]')
+    longer = "Harbour.Lights.S01E01.EXTENDED.1080p.WEB-DL.H.264-{}"
+    _comes(show, 130, release=longer.format("ONE"), size=1, origin="upgrade")
+    if two:
+        _comes(show, 131, release=longer.format("TWO"), size=2, origin="upgrade")
+    both = _blocked(show)
+    assert failures.lift_refusals(show.conn, ISO) == 0 and _blocked(show) == both
+
+    _mark(show, file, ("asked", "lacks"))
+
+    freed = 2 if two else 0
+    assert failures.lift_refusals(show.conn, ISO) == freed
+    assert _blocked(show) == (set() if freed else both)
+    assert failures.lift_refusals(show.conn, ISO) == 0
+    if freed:
+        assert _comes(show, 130, release=longer.format("ONE"), size=1)[0].result is Result.IMPORTED
+
+
 def test_a_release_freed_once_for_its_length_is_not_freed_again(show, monkeypatch):
     """Whatever has the two refused though they agree."""
-    monkeypatch.setattr(select, "agree", lambda _one, _other: False)
+    monkeypatch.setattr(run, "_refused", lambda _conn, _grab: [])
     copies = [(EPISODE.format("ONE"), 1), (EPISODE.format("TWO"), 40)]
     assert _fetched_in_ten_rounds(show, copies, minutes=29) == 4
 

@@ -110,7 +110,6 @@ from mediaman.domain.engine.importing.select import (
     UnsafeJobPath,
     VideoFile,
     Videos,
-    agree,
     archive_bytes,
     find_grab,
     has_program,
@@ -822,7 +821,7 @@ class Importer:
 
     def _keep_lengths(self, conn: sqlite3.Connection, grab: GrabMatch, local_path: str) -> None:
         """Remember how long each video of the download runs that only the length listed speaks
-        against. Where another release runs so too the list is wrong, and both may be fetched."""
+        against. Where another release runs so too the list is wrong (failures.lift_refusals)."""
         try:
             files = video_files(Path(local_path))
             look = Videos(files, grab, self._read, self._elsewhere(conn, grab, refused=False))
@@ -834,22 +833,8 @@ class Importer:
         except (JobTooLarge, UnsafeJobPath, OSError, _Hold) as exc:
             logger.info("the lengths of %s are not known: %s", grab.release_title, exc)
             return
-        if not ran:
-            return
-        state.keep_lengths(conn, grab.grab_id, ran)
-        wrong = namesakes.given_up(conn, films=grab.kind == "movie")
-        alike = {
-            other
-            for other, theirs in _refused(conn, grab)
-            for mine in ran
-            if theirs.items == mine.items
-            and not failures.is_same_upload(theirs.size, mine.size)
-            and agree(theirs.seconds, mine.seconds)
-            # A good file of the library says how long it runs.
-            and set(_old_files(conn, grab, mine.items)) <= wrong
-        }
-        if alike:
-            state.free_lengths(conn, [grab.grab_id, *alike])
+        if ran:
+            state.keep_lengths(conn, grab.grab_id, ran)
 
     def resume(self, grab_id: int, copied: Mapping[int, Outcome] | None = None) -> ImportResult:
         """Carry on the unfinished steps of a grab's import, as after a crash. *copied*
@@ -992,11 +977,12 @@ class Importer:
                 yield had
             elif not set(_old_files(conn, grab, ids)) <= replaced():
                 return
-            for _, ran in others():
-                # One upload vouches for itself under no name.
+            for ran in others():
+                # One file vouches for itself under no name. Two groups' copies of one source differ
+                # by little, a file posted anew by nothing.
                 if (
                     ran.items == ids
-                    and not failures.is_same_upload(ran.size, file.size)
+                    and ran.size != file.size
                     and ran.seconds >= (1 - AGREES) * (had or 0)
                 ):
                     yield ran.seconds
@@ -1035,10 +1021,11 @@ class Importer:
         total = 0.0
         for file_id in files:
             path = _file_path(conn, grab.kind, file_id)
-            try:
-                length = self._read(Path(path)) if path and _plain_file(path) else None
-            except NotAVideo:
-                length = None
+            length = None
+            if path and _plain_file(path):
+                with contextlib.suppress(NotAVideo):
+                    # Read once more where it cannot be read, as one of the download is.
+                    length = self._read(Path(path)) or self._read(Path(path))
             if not length:
                 return 0.0
             total += length
@@ -1078,18 +1065,25 @@ class Importer:
     # --- planning -------------------------------------------------------------
 
     def _plan_surely(
-        self, conn: sqlite3.Connection, grab: GrabMatch, local_path: str, job: DownloadJob
+        self,
+        conn: sqlite3.Connection,
+        grab: GrabMatch,
+        local_path: str,
+        job: DownloadJob,
+        *,
+        again: bool = True,
     ) -> tuple[Left, ...]:
-        """``_plan``, whose word against the release counts only when a second look says so too and
-        the disks are there after it: a file on one that goes for a moment looks like a bad file."""
-        with contextlib.suppress(_NothingToImport):
-            return self._plan(conn, grab, local_path, job)
+        """``_plan``, whose word against the release counts only while the disks are there after it,
+        and where a file could not be read only when a second look says so too: one on a disk that
+        goes for a moment looks like a bad file."""
         try:
             return self._plan(conn, grab, local_path, job)
         except _NothingToImport as nothing:
             if fault := _disk_fault(conn, grab, local_path, nothing.flagged):
                 raise _Hold(fault) from None
-            raise
+            if not again or all(f.reason is not Reason.UNKNOWN_RUNTIME for f in nothing.flagged):
+                raise
+        return self._plan_surely(conn, grab, local_path, job, again=False)
 
     def _plan(
         self, conn: sqlite3.Connection, grab: GrabMatch, local_path: str, job: DownloadJob
@@ -1993,15 +1987,15 @@ def _move_grab(
         state.set_grab_state(conn, grab_id, to, now, error=error)
 
 
-def _refused(conn: sqlite3.Connection, grab: GrabMatch) -> list[tuple[int, state.Ran]]:
-    """The videos of the title that were refused for their length alone, with the download each was
-    of: those of other releases than the one of *grab*. None where another title has the name, as it
-    would not show which of them it is."""
+def _refused(conn: sqlite3.Connection, grab: GrabMatch) -> list[state.Ran]:
+    """The videos of the title that were refused for their length alone, in other releases than the
+    one of *grab*. None where another title has the name, as it would not show which of them it
+    is."""
     if grab.namesakes:
         return []
     return [
-        (grab_id, ran)
-        for grab_id, release, videos in state.kept_lengths(conn, grab.kind, grab.title_id)
+        ran
+        for _, release, videos in state.kept_lengths(conn, grab.kind, grab.title_id)
         if release_key(release) != release_key(grab.release_title)
         for ran in videos
     ]
