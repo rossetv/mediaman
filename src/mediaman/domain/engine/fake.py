@@ -54,6 +54,7 @@ from mediaman.domain.engine.api import (
     RejectionKind,
     Release,
     ReleaseGone,
+    RoomLeft,
     SeasonState,
     TakenOut,
     TakesAFilesPlace,
@@ -503,7 +504,7 @@ class FakeEngine:
     def kept_downloads(self) -> tuple[QueueItem, ...]:
         return tuple(self._items(self._kept))
 
-    def use_kept(self, ref: str, *, replace: Collection[int] = ()) -> None:
+    def use_kept(self, ref: str, *, replace: Collection[int] = ()) -> bool:
         self._answering()
         grab = self._kept.get(ref)
         kept = None if grab is None else self._kept_copy(grab)
@@ -516,11 +517,19 @@ class FakeEngine:
             for g in self._grabs.values() if g.release.key == grab.release.key
         ):  # fmt: skip
             raise AlreadyImporting(f"another copy than {ref} is being imported")
+        short = self.room_for_kept(ref) == "short"
         del self._kept[ref]
         self._grabs[ref] = dataclasses.replace(
-            grab, status=QueueStatus.IMPORTING, attention="", doubt=None,
-            replace_existing=True, asked=True,
+            grab, status=QueueStatus.NEEDS_ATTENTION if short else QueueStatus.IMPORTING,
+            attention=NO_ROOM if short else "", doubt=None, replace_existing=True, asked=True,
         )  # fmt: skip
+        return short
+
+    def room_for_kept(self, ref: str) -> RoomLeft:
+        if ref not in self._kept:
+            raise UnknownDownload(f"no download {ref}")
+        size = self._kept[ref].release.size_bytes
+        return "enough" if self._room is None or size <= self._room else "short"
 
     def answer_found(self, ref: str, *, use: bool) -> None:
         for key, tracked in self._titles.items():

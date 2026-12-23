@@ -96,6 +96,10 @@ const scenarios = {
     return {
       // A film or episode in place that Plex does not list yet is never "Ready".
       arriving: D.say({ ...find('admin', 'movie-510'), arriving: true, play: null }),
+      misfiled: ['film', 'show'].map((kind) => {
+        const item = { ...find('viewer', 'movie-502'), kind, state: 'needs_attention', stuck: 'admin', told: 'misfiled', arriving: true, play: null };
+        return { ...D.say(item), pill: D.pill(item).text };
+      }),
       arrivingPill: D.pill({ ...find('admin', 'movie-510'), arriving: true, play: null }),
       several: D.episodes({ ...show, episodes: show.episodes.map((e) => (e.n === 5 ? { ...e, state: 'moving' } : e)) }),
       together: D.episodes({ ...show, episodes: show.episodes.map((e) => ({ ...e, state: 'moving', play: null })) }),

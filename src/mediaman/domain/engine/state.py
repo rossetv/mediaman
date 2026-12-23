@@ -18,9 +18,9 @@ import contextlib
 import json
 import sqlite3
 from collections import Counter
-from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
-from datetime import timedelta
-from typing import Any
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
+from datetime import datetime, timedelta
+from typing import Any, NamedTuple
 
 from mediaman.domain.eviction.removed import await_stopped
 from mediaman.platform.db import write_transaction
@@ -470,11 +470,17 @@ _UNSAID = "picked = CASE WHEN used THEN 0 ELSE picked END, used = 0"
 
 
 def use_kept(
-    conn: sqlite3.Connection, grab_id: int, now: str, *, why: str, replace: Collection[int]
+    conn: sqlite3.Connection,
+    grab_id: int,
+    now: str,
+    *,
+    why: str,
+    replace: Collection[int],
+    short: bool = False,
 ) -> bool:
     """A person said that this download kept in doubt is the title's, told that it takes the place of
-    the files *replace*: it waits with *why* to be imported, and holds again what no other download
-    is for. False when it is no longer kept."""
+    the files *replace*: it waits with *why* to be imported, which *short* says there is no room
+    for yet, and holds again what no other download is for. False when it is no longer kept."""
     from mediaman.domain.engine.importing.run import KEPT_SQL
 
     with own_transaction(conn):
@@ -484,9 +490,9 @@ def use_kept(
             " picked = 1, asked = 1, used = 1, unsure = 0, doubted_since = NULL,"
             " size_bytes = COALESCE(size_bytes, json_extract(kept_file, '$.bytes')),"
             " kept_file = json_set(COALESCE(kept_file, '{}'),"
-            "  '$.held_as', last_error, '$.replaces', json(?))"
+            "  '$.held_as', last_error, '$.replaces', json(?), '$.short', json(?))"
             f" WHERE g.id = ? AND g.in_doubt = 1 AND {KEPT_SQL}",
-            (why, now, now, json.dumps(sorted(replace)), grab_id),
+            (why, now, now, json.dumps(sorted(replace)), json.dumps(short), grab_id),
         ).rowcount
         if moved:
             conn.execute(
@@ -1078,11 +1084,25 @@ def unblock_reason(conn: sqlite3.Connection, kind: str, title_id: int, reason: s
 #: to the download client, is refused or is offered no more, so it outlives a restart and the
 #: searches made meanwhile.
 _CHOSEN = "chosen:"
+#: Searches further apart than this, as while mediaman was off, tell nothing of the time between.
+UNWATCHED = timedelta(days=8)
+#: How long a release a person chose is looked for that no search sees any more, and none can tell
+#: to be gone; and how long room is kept wanted for one that nothing at all is heard of.
+CHOICE_LASTS = timedelta(days=14)
+#: How long after a search first missed such a release another must miss it too for it to be gone: a
+#: title is searched for at most daily, or weekly, once its first searches are over, so the next
+#: one tells.
+GONE_AFTER = timedelta(hours=6)
 
 
 def chosen_releases(conn: sqlite3.Connection, kind: str, title_id: int) -> list[dict[str, Any]]:
     """The releases a person said are the title's, each as its ``season`` (of the search that found
-    it), the ``episodes`` it holds and ``copies``, the (indexer id, guid) of each post of it."""
+    it), the ``episodes`` it holds, ``copies``, the (indexer id, guid) of each post of it,
+    ``ways``, of each the queries that brought it, and ``wish``, all it takes to wait for its room
+    whatever later searches find; one an earlier version kept lacks the last two. ``looked``,
+    ``missing``, since when each post is, ``gone``, whether it is, ``tried``, the queries answered
+    without it since it was last missed or seen, ``seen``, when a search last saw one, and ``told``,
+    when one last told of any, are kept by ``look_for_chosen``."""
     row = _one(conn, "SELECT value FROM engine_meta WHERE key = ?", f"{_CHOSEN}{kind}:{title_id}")
     return [
         {**one, "copies": [(i, g) for i, g in one["copies"]]}
@@ -1105,11 +1125,29 @@ def choose_release(conn: sqlite3.Connection, job_id: int, rank: int, *, outcome:
         if job is None or not copies:
             return
         posts = [(c["indexer_id"], c["guid"]) for c in copies]
-        episodes = json.loads(copies[0]["parsed"] or "{}").get("episode_ids") or []
-        others = _without(chosen_releases(conn, job["kind"], job["title_id"]), posts)
+        kept = [json.loads(c["parsed"] or "{}") for c in copies]
+        episodes = kept[0].get("episode_ids") or []
+        ways = [one.get("ways") or [] for one in kept]
+        wish = {
+            "ref": f"wish-{job_id}-{rank}",
+            "name": copies[0]["release_title"],
+            "size": max(c["size_bytes"] or 0 for c in copies),
+            "reason": job["reason"],
+            "requested_by": job["requested_by"],
+            "posts": [{k: c[k] for k in _POST} for c in copies],
+            "tries": 0,
+            "after": "",
+        }
+        # This one is what they want for all it brings: another stands only for what it has beside.
+        others = [
+            one
+            for one in _without(chosen_releases(conn, job["kind"], job["title_id"]), posts)
+            if not set(one["episodes"]) <= set(episodes)
+        ]
         _set_chosen(
             conn, job["kind"], job["title_id"],
-            [*others, {"season": job["season_number"], "episodes": episodes, "copies": posts}],
+            [*others, {"season": job["season_number"], "episodes": episodes, "copies": posts,
+                       "ways": ways, "wish": wish}],
         )  # fmt: skip
         conn.execute(
             "UPDATE engine_release_candidates SET parsed = json_set(parsed, '$.unsure', json('false'))"
@@ -1117,6 +1155,110 @@ def choose_release(conn: sqlite3.Connection, job_id: int, rank: int, *, outcome:
             (job_id, rank),
         )
         conn.execute("UPDATE engine_search_jobs SET outcome = ? WHERE id = ?", (outcome, job_id))
+
+
+def add_post(
+    conn: sqlite3.Connection, kind: str, title_id: int, ref: str, post: Mapping[str, Any], way: str
+) -> None:
+    """The chosen release that waits as *ref* has another *post* too, which the query *way* brought."""
+    with own_transaction(conn):
+        chosen = chosen_releases(conn, kind, title_id)
+        for one in chosen:
+            if one.get("wish", {}).get("ref") != ref:
+                continue
+            had = len(one["copies"])
+            for part, first, its in (
+                ("ways", [], [way]),
+                ("missing", None, None),
+                ("gone", False, False),
+                ("tried", {}, {}),
+            ):
+                one[part] = [*(one.get(part) or [first] * had), its]
+            one["copies"].append((post["indexer_id"], post["guid"]))
+            one["wish"]["posts"].append({k: post[k] for k in _POST})
+        _set_chosen(conn, kind, title_id, chosen)
+
+
+class Look(NamedTuple):
+    """What a search told of one post of a chosen release."""
+
+    #: The queries that brought it.
+    seen: frozenset[str] = frozenset()
+    #: Those answered without it, each with whether the answer was read to its end.
+    missed: Mapping[str, bool] = {}
+    #: All that have to be answered so for the post to be missed, over as many searches as it takes.
+    needs: frozenset[str] = frozenset()
+    #: Its indexer answered all it was asked: the time since the search before counts.
+    heard: bool = False
+
+
+def look_for_chosen(
+    conn: sqlite3.Connection,
+    kind: str,
+    title_id: int,
+    posts: Sequence[tuple[int | None, str]],
+    now: datetime,
+    looks: Sequence[Look],
+) -> list[bool]:
+    """Which of *posts*, of one choice, are gone, by *looks*, what the search made *now* told of each.
+    One is gone as every query that brings it was answered without it, and was so before: where all
+    were read to their end ``GONE_AFTER`` before, else ``CHOICE_LASTS``. The time before a search its
+    indexer did not answer, or that came long after the one before, does not count."""
+    of, gone = set(posts), [False] * len(posts)
+    seen = any(look.seen for look in looks)
+    with own_transaction(conn):
+        chosen = chosen_releases(conn, kind, title_id)
+        for one in chosen:
+            if of != set(one["copies"]):
+                continue
+            looked = parse_iso_utc(one.get("looked"))
+            gap = max(now - looked, timedelta(0)) if looked else timedelta(0)
+            missing = one.get("missing") or [None] * len(posts)
+            ways, gone = one.get("ways") or [[] for _ in posts], one.get("gone") or gone
+            tried = one.get("tried") or [{} for _ in posts]
+            for n, look in enumerate(looks):
+                if look.seen:
+                    ways[n] = sorted({*ways[n], *look.seen})
+                    missing[n], gone[n], tried[n] = None, False, {}
+                    continue
+                since = parse_iso_utc(missing[n])
+                if since and (gap > UNWATCHED or not look.heard):
+                    since += gap
+                if not (look.heard or seen):
+                    gone[n] = False  # it may be back
+                tried[n] |= look.missed
+                all_told = bool(look.needs) and look.needs <= tried[n].keys()
+                # Where it is not known how it was found, any miss makes it doubtful.
+                if since is None and (all_told or (look.missed and not ways[n])):
+                    since = now
+                if since and all_told:
+                    ended = ways[n] and all(tried[n][way] for way in look.needs)
+                    gone[n] = gone[n] or now - since >= (GONE_AFTER if ended else CHOICE_LASTS)
+                    tried[n] = {}
+                missing[n] = since.isoformat() if since else None
+            one |= {
+                "looked": now.isoformat(), "ways": ways, "missing": missing, "gone": gone,
+                "tried": tried,
+            }  # fmt: skip
+            if seen or not one.get("seen"):
+                one["seen"] = now.isoformat()
+            if seen or any(look.missed for look in looks):
+                one["told"] = now.isoformat()
+        _set_chosen(conn, kind, title_id, chosen)
+    return gone
+
+
+def put_off_chosen(
+    conn: sqlite3.Connection, kind: str, title_id: int, ref: str, *, tries: int, after: str
+) -> None:
+    """No search is to be made for the chosen release that waits as *ref* until *after*, *tries*
+    having been made with room for it."""
+    with own_transaction(conn):
+        chosen = chosen_releases(conn, kind, title_id)
+        for one in chosen:
+            if one.get("wish", {}).get("ref") == ref:
+                one["wish"] |= {"tries": tries, "after": after}
+        _set_chosen(conn, kind, title_id, chosen)
 
 
 def refuse_release(
@@ -1153,9 +1295,13 @@ def forget_chosen(
             _set_chosen(conn, kind, title_id, left)
 
 
+#: What tells a post of a release from another.
+_POST = ("guid", "indexer_id", "release_title", "published_at")
+
+
 def _copies(conn: sqlite3.Connection, job_id: int, rank: int) -> list[sqlite3.Row]:
     return conn.execute(
-        "SELECT indexer_id, guid, parsed FROM engine_release_candidates"
+        f"SELECT {', '.join(_POST)}, size_bytes, parsed FROM engine_release_candidates"  # nosec B608
         " WHERE search_job_id = ? AND rank = ?",
         (job_id, rank),
     ).fetchall()

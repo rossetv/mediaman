@@ -171,6 +171,16 @@ def test_no_time_is_told_while_the_download_program_or_mediaman_cannot_be_reache
     assert (made["noTime"]["when"], made["noTime"]["sub"]) == ("Downloading", "Film")
 
 
+def test_a_viewer_reads_that_a_title_filed_as_another_cannot_be_played_yet() -> None:
+    for noun, said in zip(("film", "show"), _run("made")["misfiled"], strict=True):
+        assert (said["when"], said["pill"]) == ("Can’t play yet", "Can’t play yet")
+        # As the title's own page says it.
+        assert said["sub"] == (
+            f"It’s here, but filed as another {noun} by mistake, so it can’t be played until"
+            " an admin puts it right."
+        )
+
+
 def test_a_title_in_place_that_plex_does_not_list_yet_is_never_ready() -> None:
     made = _run("made")
     assert made["arriving"]["when"] == "Nearly there"

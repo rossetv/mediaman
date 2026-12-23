@@ -303,6 +303,8 @@
     if (waitsForRoom(copy)) {
       return say(name + ' waits for space. ' + (isStuck(copy) ? stuckTold(copy, admin) : D().waitsWhy(asItem(copy, now, admin))));
     }
+    // What is asked says all there is: beside it a copy may only wait for room.
+    if (copy.stuck === 'doubt') return say(stuckTold(copy, admin), { bad: admin });
     if (isStuck(copy)) return say(name + ' is stuck. ' + stuckTold(copy, admin), { bad: admin });
     if (SEARCHED[copy.state]) {
       return say(isLooking(copy) ? 'Looking for ' + name.charAt(0).toLowerCase() + name.slice(1) + '.'
@@ -589,6 +591,7 @@
     if (!copy || copy.season !== s.number) return '';
     var name = (copy.copy === 'better' ? 'A better copy' : 'Another copy') + (known(copy.episode) ? ' of episode ' + copy.episode : '');
     if (waitsForRoom(copy)) return name + ' waits for space';
+    if (copy.stuck === 'doubt') return '';
     if (isStuck(copy)) return name + ' is stuck';
     if (SEARCHED[copy.state]) {
       return isLooking(copy) ? 'Looking for ' + name.charAt(0).toLowerCase() + name.slice(1) : name + ' waits its turn';

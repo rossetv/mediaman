@@ -1340,14 +1340,16 @@ def test_room_kept_for_a_download_is_another_ones_after_a_while(home, imports, w
     assert imports() == ["Birch"]
 
 
-def test_room_made_on_one_disk_holds_up_no_import_on_another(home, imports):
+@pytest.mark.parametrize("passed", [True, False], ids=["once made", "before any pass"])
+def test_room_made_on_one_disk_holds_up_no_import_on_another(home, imports, passed):
     home.title(9)
     home.set_free(1)
     home.set_free(5, home.second)
     home.download("Birch", 4, copied=True, library=home.second)
     home.imports("Birch", [4], into=home.second / "Birch", error=NO_ROOM)
     order(home, held(home), "Amber")
-    home.run_pass()
+    if passed:
+        home.run_pass()
     home.conn.execute("DELETE FROM engine_import_steps WHERE source_path LIKE '%Amber%'")
     home.conn.commit()
     assert imports() == ["Birch"]

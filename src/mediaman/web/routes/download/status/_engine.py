@@ -46,14 +46,14 @@ def engine_status(
         if season_number is None
         else titles.season(conn, secret_key, found, row_key, season_number)
     )
-    if listed and (kept := listed.get("kept")) and kept["found"]:
-        # An admin's question alone: for whoever holds the link it is still looked for.
-        listed["state"] = "searching"
     title = engine.title_for(key.kind, tmdb_id=key.tmdb_id)
     name = title.name if title is not None else (listed["title"] if listed else "")
     media_type = "movie" if key.kind == "movie" else "series"
     dl_id = f"{'radarr' if key.kind == 'movie' else 'sonarr'}:{name}" if name else ""
-    if listed and listed["state"] != "ready" and not listed.get("arriving"):
+    misfiled = listed is not None and listed.get("told") == titles.MISFILED
+    if listed and listed["state"] != "ready" and (misfiled or not listed.get("arriving")):
+        if misfiled:
+            listed["why"] = ""  # what is to be done in Plex is an admin's
         item = _listed(dl_id, name, media_type, listed)
         if _held_for_room(conn, secret_key, row_key, season_number):
             item["held_for_room"] = True
