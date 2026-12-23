@@ -1,0 +1,63 @@
+"""What is seen where a picture does not load, in Chromium and WebKit: the stand-in drawn for it,
+or nothing, and never the browser's broken picture."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+from playwright.sync_api import expect
+
+from tests.e2e.watch import capture
+from tests.e2e.watch.app import WatchApp
+from tests.e2e.watch.test_answer_page import _QUESTION, answer, stub
+
+pytestmark = pytest.mark.e2e
+
+def _page(browser: Any, app: WatchApp, who: str, viewport: str) -> Any:
+    context = capture.new_context(
+        browser, app.url, viewport=viewport, token=app.token(who), reduced=True
+    )
+    return context.new_page()
+
+
+def _no_pictures(page: Any) -> None:
+    page.route(
+        "**/*",
+        lambda r: r.abort() if r.request.resource_type == "image" else r.fallback(),
+    )
+
+
+def _shot(page: Any, browser: Any, frames: Path, name: str) -> None:
+    page.screenshot(path=frames / f"{name}-{browser.browser_type.name}.png")
+
+
+@pytest.mark.parametrize("viewport", ["390", "1280"])
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+def test_a_top_pick_with_no_poster_to_load_keeps_its_title_beside_a_stand_in(
+    browser: Any, watch_state: WatchApp, viewport: str, frames: Path
+) -> None:
+    page = _page(browser, watch_state, "bob", viewport)
+    try:
+        stub(page, [answer()])
+        _no_pictures(page)
+        page.goto(f"{watch_state.url}/")
+        page.focus("#watch-search")
+        capture.settle(page)
+        page.fill("#watch-search", _QUESTION)
+        page.press("#watch-search", "Enter")
+        shown = page.locator(".ask .rec-spot__slide.is-on")
+        poster = shown.locator(".rec-spot__poster")
+        expect(poster).to_have_attribute("data-noart", "")
+        expect(poster).to_be_visible()
+        expect(poster.locator("img")).to_be_hidden()
+        assert poster.bounding_box()["width"] >= 84
+
+        title = shown.locator(".rec-spot__title")
+        assert title.evaluate("t => t.scrollHeight <= t.clientHeight + 1")
+        assert title.bounding_box()["width"] > 150
+        expect(page.locator(".ask .rec-spot__thumb img").first).to_be_hidden()
+        _shot(page, browser, frames, f"top-pick-{viewport}")
+    finally:
+        capture.close(page)
