@@ -942,7 +942,8 @@ class SearchRunner:
             # What was asked for goes first, to its last copy, before any of the rest.
             picks = [c for c in picks if not soon.isdisjoint(_slots(c, ctx))] or picks
             # What a pack has to fill is known only once the other picks are sent, or are not.
-            picks = [c for c in picks if not fills_gaps(c, ctx)] or picks
+            gaps = {_key(c) for c in left if fills_gaps(c, ctx)}
+            picks = [c for c in picks if _key(c) not in gaps] or picks
             if not picks:
                 if not held:
                     break
