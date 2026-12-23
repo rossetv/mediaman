@@ -59,7 +59,7 @@ def test_the_long_names_of_old_downloads_are_read_in_full(
     stays = [{"why": "the disk refused", "names": [f"1.{_LONG}"], "count": 1}]
     page = open_row(browser, watch_state, viewport, [old_downloads(99, stays=stays)])
     try:
-        assert _LONG in page.locator(".dlp-row.is-open .dlp-fact").inner_text()
+        assert _LONG in (page.locator(".dlp-row.is-open .dlp-fact").text_content() or "")
         assert page.evaluate(_CUT) == 0
     finally:
         capture.close(page)
