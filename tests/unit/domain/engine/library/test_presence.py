@@ -672,3 +672,123 @@ def test_one_yes_serves_two_libraries_in_one_folder(conn, library):
     presence.say_connected(conn, str(library), mark_root)
 
     assert (presence.away(conn), presence.waiting(conn)) == ([], [])
+
+
+def _finish_disk_reads():
+    for read in [t for t in threading.enumerate() if t.name == "disk-read"]:
+        read.join(5)
+
+
+def test_a_yes_to_a_disk_slow_to_wake_holds_once_it_is_taken(conn, library, monkeypatch):
+    monkeypatch.setattr(disk_reads, "_DEADLINE_SECONDS", 0.05)
+    monkeypatch.setattr(disk_reads, "_LATE_FRESH_SECONDS", 0.0)
+    looks_wake, writes_wake = threading.Event(), threading.Event()
+    look = presence.look
+
+    def slow_look(folder):
+        looks_wake.wait(5)
+        return look(folder)
+
+    def slow_mark(folder):
+        writes_wake.wait(5)
+        return mark_root(folder)
+
+    monkeypatch.setattr(presence, "look", slow_look)
+    assert presence.waiting(conn) == []  # the disk has not answered
+    looks_wake.set()
+    _finish_disk_reads()  # what it saw of the empty folder is in, late
+    assert presence.say_connected(conn, str(library), slow_mark) is None
+    writes_wake.set()
+    _finish_disk_reads()
+
+    assert presence.say_connected(conn, str(library), slow_mark) is True
+
+    _finish_disk_reads()
+    assert (presence.away(conn), presence.waiting(conn)) == ([], [])
+
+
+def test_a_yes_that_cannot_be_read_back_is_not_taken(conn, library, monkeypatch):
+    monkeypatch.setattr(presence, "_read_yes", lambda _folder: "not what was written")
+    presence.note_seen(conn, mark_root)
+
+    assert presence.say_connected(conn, str(library), mark_root) is False
+
+
+def _second_path(conn, library):
+    """A second library folder that is the same directory as *library*."""
+    linked = library.with_name("films")
+    linked.symlink_to(library)
+    store.add_root_folder(conn, "movie", str(linked), ISO)
+    return linked
+
+
+def test_the_mark_of_a_copied_folder_is_no_yes_for_the_copy(conn, library):
+    presence.say_connected(conn, str(library), mark_root)
+    copy = library.with_name("films")
+    copy.mkdir()
+    store.add_root_folder(conn, "movie", str(copy), ISO)
+    for name in (presence.MARKER, presence.CONNECTED):
+        (copy / name).write_bytes((library / name).read_bytes())
+
+    presence.note_seen(conn, mark_root)
+
+    assert presence.away(conn) == presence.waiting(conn) == [str(copy)]
+
+
+def test_a_wrong_yes_by_another_path_of_the_folder_does_not_outlive_the_disks_return(conn, library):
+    linked = _second_path(conn, library)
+    presence.say_connected(conn, str(library), mark_root)  # rightly, of the disk
+    disk = library.rename(library.with_name("disk"))
+    library.mkdir()
+    with pytest.raises(presence.SaidElsewhere):  # the disk is away: told so, and not taken
+        presence.say_connected(conn, str(linked), mark_root)
+    mount_point = _disk_comes(library, disk)
+    presence.note_seen(conn, mark_root)
+
+    _disk_goes(library, mount_point)
+    presence.note_seen(conn, mark_root)
+
+    assert presence.away(conn) == [str(library), str(linked)]
+
+
+def test_a_right_yes_ends_a_wrong_one_given_by_another_path_before_it(conn, library):
+    linked = _second_path(conn, library)
+    presence.say_connected(conn, str(linked), mark_root)  # wrongly: the disk is away
+    empty_disk = library.with_name("disk")
+    empty_disk.mkdir()
+    mount_point = _disk_comes(library, empty_disk)
+    presence.note_seen(conn, mark_root)
+    with pytest.raises(presence.SaidElsewhere):
+        presence.say_connected(conn, str(library), mark_root)
+    assert presence.say_connected(conn, str(library), mark_root)  # said once more
+    presence.note_seen(conn, mark_root)
+    assert (presence.away(conn), presence.waiting(conn)) == ([], [])
+
+    _disk_goes(library, mount_point)
+    presence.note_seen(conn, mark_root)
+
+    assert presence.away(conn) == [str(library), str(linked)]
+
+
+def test_a_wrong_yes_given_while_two_paths_were_apart_ends_as_they_meet_again(conn, library):
+    """Two mounts of one source: with it away, each path is a mount point of its own."""
+    linked = _second_path(conn, library)
+    presence.say_connected(conn, str(library), mark_root)  # rightly, of the disk
+    disk = library.rename(library.with_name("disk"))
+    library.mkdir()
+    apart = library.with_name("other-mount-point")
+    apart.mkdir()
+    linked.unlink()
+    linked.symlink_to(apart)
+    presence.say_connected(conn, str(linked), mark_root)  # wrongly
+    mount_point = _disk_comes(library, disk)
+    linked.unlink()
+    linked.symlink_to(library)
+    presence.note_seen(conn, mark_root)
+
+    _disk_goes(library, mount_point)
+    linked.unlink()
+    linked.symlink_to(apart)
+    presence.note_seen(conn, mark_root)
+
+    assert presence.away(conn) == [str(library), str(linked)]

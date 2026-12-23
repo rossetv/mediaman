@@ -144,7 +144,11 @@ def say_connected(root_id: int, admin: str = Depends(get_current_admin)) -> JSON
     if path is None:
         return respond_err("not_found", status=404, message="This folder is gone.")
     if path in presence.waiting(conn):
-        marked = presence.say_connected(conn, path, mark_root)
+        try:
+            marked = presence.say_connected(conn, path, mark_root)
+        except presence.SaidElsewhere:
+            message = presence.ELSEWHERE.format(folder=path)
+            return respond_err("said_elsewhere", status=409, message=message)
         if marked is None:
             return respond_err("disk_silent", status=409, message=quality_files.SILENT_DISK)
         if not marked:

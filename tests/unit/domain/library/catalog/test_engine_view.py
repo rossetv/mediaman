@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import threading
+import time
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
@@ -439,11 +441,20 @@ def test_a_file_the_disk_cannot_read_is_not_said_to_be_lost(fake, conn, monkeypa
     assert _engine_view.why_title_unplayed(conn, "movie", FILM.tmdb_id, files) == "unknown"
 
 
-def test_a_disk_still_waking_is_not_told_of_as_away(fake, conn, monkeypatch):
+def test_a_library_folder_that_does_not_answer_takes_no_time_past_the_cards(
+    fake, conn, monkeypatch
+):
     _held_films(fake, conn, 501)
-    store.add_movie(conn, tmdb_id=501, title="Paper Lanterns", now=NOW.isoformat())
-    monkeypatch.setattr(presence, "library_away", lambda *_a: "/films")
-    monkeypatch.setattr(presence, "waking", lambda _folder: True)
+    root = store.add_root_folder(conn, "movie", "/films", NOW.isoformat())
+    store.add_movie(
+        conn, tmdb_id=501, title="Paper Lanterns", now=NOW.isoformat(), root_folder_id=root
+    )
+    awake = threading.Event()
+    monkeypatch.setattr(presence, "look", lambda _folder: awake.wait(5))
     files = [f.path for f in fake.files_of(FILM)]
+    began = time.monotonic()
 
-    assert _engine_view.why_title_unplayed(conn, "movie", FILM.tmdb_id, files) == "unknown"
+    why = _engine_view.why_title_unplayed(conn, "movie", FILM.tmdb_id, files, seconds=0.05)
+
+    awake.set()
+    assert why == "unknown" and time.monotonic() - began < 1

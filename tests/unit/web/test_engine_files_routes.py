@@ -517,3 +517,23 @@ def test_a_folder_asked_about_says_what_plex_still_lists_in_it(api, conn, tmp_pa
 
     [root] = api.get(URL).json()["roots"]
     assert root["asks"] and "Plex still lists 1 title in this folder" in root["warning"]
+
+
+def test_a_yes_that_another_path_of_the_folder_contradicts_is_answered_with_why(
+    api, conn, tmp_path
+):
+    films, linked = tmp_path / "films", tmp_path / "linked"
+    films.mkdir()
+    linked.symlink_to(films)
+    store.add_root_folder(conn, "movie", str(films), NOW)
+    root = store.add_root_folder(conn, "movie", str(linked), NOW)
+    conn.execute(  # said of a disk that is not there now
+        "INSERT INTO engine_meta (key, value) VALUES (?, 'yes:elsewhere')",
+        (f"library_seen:{films}",),
+    )
+    conn.commit()
+
+    said = api.post(f"/api/engine/roots/{root}/connected")
+
+    assert (said.status_code, said.json()["error"]) == (409, "said_elsewhere")
+    assert str(linked) in said.json()["message"]

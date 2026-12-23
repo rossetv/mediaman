@@ -8,11 +8,13 @@ and that now holds neither, is not the library. An empty one it knows nothing of
 library or a bare mount point, and nothing on the machine tells which: it is left unmarked and
 nothing goes into it until a person says its disk is connected.
 
-Each yes writes a mark of its own into ``CONNECTED`` in the folder and keeps it in the database:
-only a folder that carries a mark kept there, and ``MARKER``, is one a yes was for. Which
-library's yes is not asked, as two paths may be one directory, which holds one mark. A yes is
-forgotten once something is held in its folder without its mark. Of a folder that is there and
-can be read (a missing one is away, and waits to be made):
+Each yes writes a mark of its own into ``CONNECTED`` in the folder and keeps it in the database.
+A folder *matches* where it carries, with ``MARKER``, the mark kept for its own path, or for a
+path that is the same directory now (one device, one inode): a copy of it, or what is mounted
+over either, is not. A yes is forgotten once something is held in its folder without its mark,
+once its folder is seen to match by another path's, or where another path of the directory is
+said connected while the mark is not there. Of a folder that is there and can be read (a missing
+one is away, and waits to be made):
 
     holds      the yes's    mediaman's   titles Plex     away      a person
     something  mark         marker       lists there               is asked
@@ -84,6 +86,11 @@ UNMARKED = (
     "mediaman can’t write to the library folder {folder}, so nothing can be added to it. Check"
     " the folder’s permissions, then say in Settings that its disk is connected."
 )
+#: What a yes is answered with where another path of the folder was said of something else.
+ELSEWHERE = (
+    "{folder} is the same folder as another library’s, and what is in it now is not what was said"
+    " to be connected then, so its disk may not be. Check the disk, then say so once more."
+)
 #: The same of one whose disk a person said is connected, where the marker could not be written.
 SAID_UNMARKED = (
     "mediaman can’t write to the library folder {folder}, so nothing can be added to it. Check"
@@ -107,7 +114,21 @@ _looks: DiskReads[Look] = DiskReads(16, late_ttl=150.0)
 # Since when each folder has given no answer.
 _silent: dict[str, float] = {}
 _marks: DiskReads[bool] = DiskReads(16)
-_yeses: DiskReads[str] = DiskReads(16)
+# Nothing late is kept: an earlier yes's mark would be saved as this one's.
+_yeses: DiskReads[Said] = DiskReads(16, keeps=False)
+
+
+class SaidElsewhere(Exception):
+    """Another path of the folder was said connected, and what was there then is not there now."""
+
+
+class Said(NamedTuple):
+    """What writing a yes came to."""
+
+    #: The mark now in the folder, "" where none could be written.
+    mark: str
+    #: The other paths of the directory whose yes is of something that is not in it.
+    elsewhere: tuple[str, ...] = ()
 
 
 class Look(NamedTuple):
@@ -121,6 +142,8 @@ class Look(NamedTuple):
     writable: bool = True
     #: What ``CONNECTED`` in it says; None where there is none.
     yes: str | None = None
+    #: The device and inode of the directory.
+    ident: tuple[int, int] | None = None
 
 
 def look(folder: str) -> Look:
@@ -128,15 +151,17 @@ def look(folder: str) -> Look:
     real = os.path.realpath(folder)
     marked = False
     try:
+        info = os.stat(folder)
+        ident = (info.st_dev, info.st_ino)
         with os.scandir(folder) as entries:
             for entry in entries:
                 if not entry.name.startswith("."):
-                    return Look(real, True, False, yes=_read_yes(folder))
+                    return Look(real, True, False, yes=_read_yes(folder), ident=ident)
                 marked = marked or entry.name == MARKER
     except (FileNotFoundError, NotADirectoryError):
         return Look(real, False, False, missing=True)
     writable = os.access(folder, os.W_OK)
-    return Look(real, False, marked, writable=writable, yes=_read_yes(folder))
+    return Look(real, False, marked, writable=writable, yes=_read_yes(folder), ident=ident)
 
 
 def _read_yes(folder: str) -> str | None:
@@ -152,15 +177,22 @@ def _read_yes(folder: str) -> str | None:
         return ""
 
 
-def _is_said(conn: sqlite3.Connection, seen: Look) -> bool:
-    """Whether *seen* is of a directory a person said yes about, by this path or another."""
+def _is_said(conn: sqlite3.Connection, folder: str, seen: Look) -> bool:
+    """Whether *seen*, of *folder*, matches: see the head of the module."""
     if not (seen.marked and seen.yes):
         return False
-    kept = conn.execute(
-        "SELECT 1 FROM engine_meta WHERE value = ? AND substr(key, 1, ?) = ?",
-        (f"{_YES}{seen.yes}", len(_SEEN), _SEEN),
-    )
-    return kept.fetchone() is not None
+    wanted = f"{_YES}{seen.yes}"
+    if _noted(conn, folder) == wanted:
+        return True
+    others = [
+        key.removeprefix(_SEEN)
+        for (key,) in conn.execute(
+            "SELECT key FROM engine_meta WHERE value = ? AND substr(key, 1, ?) = ?",
+            (wanted, len(_SEEN), _SEEN),
+        )
+    ]
+    looks = _looks.read_all(others, look).values()
+    return any(found is not None and found.ident == seen.ident for found in looks)
 
 
 def is_away(conn: sqlite3.Connection, folder: str, seen: Look) -> bool:
@@ -171,7 +203,7 @@ def is_away(conn: sqlite3.Connection, folder: str, seen: Look) -> bool:
         return False
     if seen.missing:
         return True
-    if _is_said(conn, seen):
+    if _is_said(conn, folder, seen):
         return False
     if seen.yes is not None or plex_paths.may_hold(conn, folder, seen.real):
         return True
@@ -286,7 +318,7 @@ def library_away(conn: sqlite3.Connection, kind: str, title_id: int) -> str | No
 def _asks(conn: sqlite3.Connection, folder: str, seen: Look) -> bool:
     """Whether a person is asked if the disk of *folder* is connected: of every folder that is
     there, empty and not known to be the library, but one the engine records files in."""
-    if seen.holds or seen.missing or _is_said(conn, seen) or _has_files(conn, folder):
+    if seen.holds or seen.missing or _is_said(conn, folder, seen) or _has_files(conn, folder):
         return False
     return not seen.marked or is_away(conn, folder, seen)
 
@@ -328,27 +360,53 @@ def say_connected(
 ) -> bool | None:
     """Take a person's word that the disk of the empty library *folder* is connected: have *mark*
     leave the marker in it, and leave this yes's own mark there. Returns whether both are written,
-    None where the disk is too slow to tell."""
-    said = _yeses.read(folder, lambda root: _write_yes(root, mark))
-    if said is None:
-        return None
-    with conn:
-        _note(conn, folder, f"{_YES}{said}" if said else _SAID_NOT_MARKED)
-    return bool(said)
-
-
-def _write_yes(folder: str, mark: Callable[[str], bool]) -> str:
-    """The mark written for a yes to *folder*; "" where the folder takes none."""
-    if not mark(folder):
-        return ""
+    None where the disk is too slow to tell. Raises SaidElsewhere, and forgets those yeses, where
+    another path of the folder was said of something that is not in it."""
+    others = [(other, _noted(conn, other) or "") for other in _folders(conn) if other != folder]
     said = secrets.token_hex(16)
+    done = _yeses.read(folder, lambda root: _write_yes(root, mark, said, others))
+    # Another press's read, still in flight as this one came, wrote another mark.
+    if done is None or done.mark not in ("", said):
+        return None
+    if done.elsewhere:
+        with conn:
+            for path in (folder, *done.elsewhere):
+                _note(conn, path, _WAS_SEEN)
+        raise SaidElsewhere
+    with conn:
+        _note(conn, folder, f"{_YES}{said}" if done.mark else _SAID_NOT_MARKED)
+    for path in (folder, *(other for other, _ in others)):
+        _looks.forget(path)
+    return bool(done.mark)
+
+
+def _write_yes(
+    folder: str, mark: Callable[[str], bool], said: str, others: Sequence[tuple[str, str]]
+) -> Said:
+    """Write the mark *said* into *folder*, unless one of *others*, ``(path, note)``, that is the
+    same directory keeps a yes whose mark is not in it."""
+    held = f"{_YES}{_read_yes(folder)}"
+    elsewhere = tuple(
+        other
+        for other, noted in others
+        if noted.startswith(_YES) and noted != held and _same_directory(folder, other)
+    )
+    if elsewhere or not mark(folder):
+        return Said("", elsewhere)
     flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW
     try:
         with os.fdopen(os.open(os.path.join(folder, CONNECTED), flags, 0o644), "w") as file:
             file.write(said)
     except OSError:
-        return ""
-    return said
+        return Said("")
+    return Said(said if _read_yes(folder) == said else "")
+
+
+def _same_directory(folder: str, other: str) -> bool:
+    try:
+        return os.path.samefile(folder, other)
+    except OSError:
+        return False
 
 
 def _note(conn: sqlite3.Connection, folder: str, value: str) -> None:
@@ -378,9 +436,13 @@ def note_seen(conn: sqlite3.Connection, mark: Callable[[str], bool]) -> None:
     with conn:
         for folder, found in there.items():
             noted = _noted(conn, folder) or ""
+            own = f"{_YES}{found.yes}"
+            # Another path's mark matches: that yes is the one of what is here.
+            if not found.holds and noted != own and _is_said(conn, folder, found):
+                _note(conn, folder, own)
             # A yes is for the folder its mark is in: what is held in another shows the yes was
             # given on a bare mount point.
-            if not noted.startswith(_YES) or (found.holds and noted != f"{_YES}{found.yes}"):
+            elif not noted.startswith(_YES) or (found.holds and noted != own):
                 _note(conn, folder, _WAS_SEEN)
         # What is noted already stands: a yes is not forgotten while its disk is away.
         conn.executemany(
