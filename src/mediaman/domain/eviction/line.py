@@ -37,13 +37,13 @@ from mediaman.domain.eviction.disks import (
     library_disks,
     linked_titles,
 )
+from mediaman.domain.eviction.kept import kept_under_another_key
 from mediaman.domain.eviction.playing import PlayingNow
 from mediaman.domain.library.scanner.repository._protection import (
     fetch_kept_show_keys,
     fetch_protected_media_ids,
 )
 from mediaman.domain.library.scanner.repository.media_items import read_history_unread
-from mediaman.domain.library.scanner.repository.rekeyed import is_kept_under_another_key
 from mediaman.domain.library.scanner.repository.scheduled_actions import (
     fetch_ids_without_own_files,
 )
@@ -461,11 +461,16 @@ def line_for(
     shared = fetch_ids_without_own_files(conn)
     checks = _copy_checks(conn, now)
     hand_picked = hand_picked_ids(conn) if cfg.evict_only_recoverable else set()
+    # One its own keep or its show's holds is not asked about.
+    kept_elsewhere = kept_under_another_key(
+        conn,
+        [r["id"] for r in rows if r["id"] not in kept and r["show_rating_key"] not in kept_shows],
+    )
 
     def status(t: _Title, place_readable: bool) -> tuple[str, str | None]:
         r = t.row
         show = r["show_rating_key"]
-        if r["id"] in kept or show in kept_shows or is_kept_under_another_key(conn, r["id"]):
+        if r["id"] in kept or show in kept_shows or r["id"] in kept_elsewhere:
             return "kept", None
         if r["id"] in playing.media_ids or (show and show in playing.show_keys):
             return "playing", None
