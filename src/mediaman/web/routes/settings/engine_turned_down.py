@@ -12,7 +12,6 @@ from fastapi.responses import JSONResponse
 
 from mediaman.domain.auth.middleware import get_current_admin
 from mediaman.domain.downloads import titles
-from mediaman.domain.engine.search import turned_down
 from mediaman.platform.db import get_db
 from mediaman.shared.time import now_utc
 from mediaman.web.responses import respond_ok
@@ -25,6 +24,8 @@ router = APIRouter(
 
 @router.get("/turned-down")
 def turned_down_titles() -> JSONResponse:
+    from mediaman.domain.engine.search import turned_down
+
     conn = get_db()
     now = now_utc()
     found = turned_down.kept_out(conn, now)

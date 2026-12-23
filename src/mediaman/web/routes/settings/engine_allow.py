@@ -17,11 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from mediaman.domain.auth.middleware import get_current_admin
 from mediaman.domain.downloads import titles
-from mediaman.domain.engine import config_store, current, quality_files
-from mediaman.domain.engine.api import EngineError, EngineUnavailable, TitleKey
 from mediaman.domain.engine.gate import engine_mode
-from mediaman.domain.engine.library import store
-from mediaman.domain.engine.search import turned_down
 from mediaman.platform.db import get_db, write_transaction
 from mediaman.platform.rate_limit.instances import SETTINGS_WRITE_LIMITER
 from mediaman.shared.time import now_utc
@@ -90,6 +86,8 @@ def _title(conn: sqlite3.Connection, ref: str) -> tuple[str, sqlite3.Row]:
 
 def _why_not(conn: sqlite3.Connection, kind: str, title: sqlite3.Row) -> _Refused:
     """Why a title the page listed is not kept out now."""
+    from mediaman.domain.engine.search import turned_down
+
     # The read's own idea of missing, so that the two cannot disagree.
     places = turned_down._places(conn, now_utc()).get((kind, title["id"]), {})
     if places and not any(lacking for lacking, _ in places.values()):
@@ -116,6 +114,8 @@ def _coming(conn: sqlite3.Connection, kind: str, title_id: int, after: int) -> b
 def _wider(kind: str, quality: str) -> str:
     """The highest quality to allow for *quality*: the Blu-ray of its picture, as the page's
     own choices have it, unless it is above that."""
+    from mediaman.domain.engine import quality_files
+
     ranks = {q["name"]: q["tier"] for q in quality_files.qualities(kind)}  # type: ignore[arg-type]
     disc = f"Bluray-{quality.rsplit('-', 1)[-1]}"
     if not quality.startswith("Remux") and ranks.get(disc, -1) >= ranks[quality]:
@@ -127,6 +127,8 @@ def _moved(
     kind: str, rules: dict[str, Any], overrides: dict[str, Any], item: dict[str, Any]
 ) -> None:
     """Move the one setting *item* names, in *rules* and in the title's *overrides* over them."""
+    from mediaman.domain.engine.search import turned_down
+
     rule = item["rule"]
     if rule == "terms":
         for held in (rules, overrides):
@@ -143,6 +145,8 @@ def _moved(
 
 
 def _make(conn: sqlite3.Connection, kind: str, name: str, rules: dict[str, Any]) -> int:
+    from mediaman.domain.engine import config_store, quality_files
+
     taken = {p["name"] for p in config_store.list_profiles(conn)}
     free, number = name[:90], 1
     while free in taken:
@@ -156,6 +160,10 @@ def _make(conn: sqlite3.Connection, kind: str, name: str, rules: dict[str, Any])
 
 def _allow(conn: sqlite3.Connection, body: _Allow) -> tuple[str, dict[str, Any]]:
     """Give the title its rules, inside the caller's transaction: its name and what undoes it."""
+    from mediaman.domain.engine import config_store
+    from mediaman.domain.engine.library import store
+    from mediaman.domain.engine.search import turned_down
+
     kind, title = _title(conn, body.ref)
     items = turned_down.kept_out(conn, now_utc())["items"]
     item = next((i for i in items if i["ref"] == body.ref), None)
@@ -194,6 +202,9 @@ def _allow(conn: sqlite3.Connection, body: _Allow) -> tuple[str, dict[str, Any]]
 def _search(ref: str) -> bool:
     """Look for the title at once, as its page's "Search now" does; False where that could not
     be started, so the next look of its own finds it."""
+    from mediaman.domain.engine import current
+    from mediaman.domain.engine.api import EngineError, TitleKey
+
     _, kind, number = ref.split("-")
     try:
         return current.engine().search_now(TitleKey(kind, int(number)))  # type: ignore[arg-type]
@@ -214,6 +225,9 @@ def _writing() -> sqlite3.Connection:
 
 @router.post("/turned-down/allow")
 def allow_title(body: _Allow, admin: str = Depends(get_current_admin)) -> JSONResponse:
+    from mediaman.domain.engine import current
+    from mediaman.domain.engine.api import EngineUnavailable
+
     refused = throttled(SETTINGS_WRITE_LIMITER, admin, "Too many settings changes.")
     if refused is not None:
         return refused
@@ -235,6 +249,9 @@ def allow_title(body: _Allow, admin: str = Depends(get_current_admin)) -> JSONRe
 
 @router.post("/turned-down/undo")
 def undo_allow(body: _Undo, admin: str = Depends(get_current_admin)) -> JSONResponse:
+    from mediaman.domain.engine import config_store
+    from mediaman.domain.engine.library import store
+
     refused = throttled(SETTINGS_WRITE_LIMITER, admin, "Too many settings changes.")
     if refused is not None:
         return refused
