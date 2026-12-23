@@ -74,6 +74,17 @@ def test_the_line_names_what_runs_when_plex_does_not_answer():
     assert _run("plexDown").endswith("aren’t counted. Downloads are running.")
 
 
+def test_what_is_known_shows_while_the_sources_are_still_being_asked():
+    out = _run("knownFirst")
+    first = out["first"]
+    assert first["skeleton"] is False
+    # Nothing is said of what no source has answered for.
+    assert "Asking" in first["say"] and "quiet" not in first["say"]
+    assert "Asking NZBGet" in first["downloads"] and "Asking Plex" in first["watching"]
+    assert "Nothing to do" not in first["work"] and first["quiet"] == ""
+    assert "Asking" not in out["then"]["say"] + out["then"]["downloads"] + out["then"]["watching"]
+
+
 def test_a_title_on_mediamans_own_player_is_someone_watching():
     out = _run("ownPlayer")
     assert out["say"] == "1 person is watching."

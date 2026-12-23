@@ -162,6 +162,7 @@ async function page(opts = {}) {
   doc.dispatchEvent = (e) => { (doc.listeners[e.type] || []).forEach((fn) => fn(e)); };
   ctx.MM = { inertPage: { hold() {}, release() {} }, api: { poll: (fn) => fn, get: (url) => {
     asked.push(url);
+    if (url === '/api/activity?known=true' && opts.known) return Promise.resolve(JSON.parse(JSON.stringify(opts.known)));
     if (url === '/api/activity' && holding) return new Promise((resolve, reject) => holding.push(() => (refusal ? reject(refusal) : resolve(JSON.parse(JSON.stringify(answer))))));
     if (url === '/api/activity') return refusal ? Promise.reject(refusal) : Promise.resolve(JSON.parse(JSON.stringify(answer)));
     const m = /period=(\w+)/.exec(url);
@@ -283,6 +284,23 @@ const scenarios = {
       row: p.text('.act-row.act-c--dl .act-row__sub'),
       quiet: p.text('.act-quiet'),
     };
+  },
+
+  // What is known without asking a source is on show while the first answer is still out.
+  async knownFirst() {
+    const nothing = { at: NOW, down: null, up: null, dl: null, watch: null, mm: null, cpu: null, mem_pct: null, plex_mem_pct: null, apps: {} };
+    const known = live({ sources: { plex: 'wait', nzbget: 'wait', docker: 'wait' }, point: nothing, live: [], downloads: null,
+      sessions: [], cores: null, mem_total: null, work: { searching: {}, scanning: false, ai: null, care: null } });
+    const p = await page({ known });
+    p.hold();
+    await p.open();
+    const seen = () => ({
+      say: p.text('.act-say'), downloads: p.text('.act-row.act-c--dl .act-row__sub'), watching: p.text('.act-row.act-c--plex .act-row__sub'),
+      work: p.text('.act-works'), quiet: p.text('.act-quiet'), skeleton: !!p.one('#space-activity .space-skel'),
+    });
+    const first = seen();
+    await p.answerHeld();
+    return { first, then: seen() };
   },
 
   async ownPlayer() {

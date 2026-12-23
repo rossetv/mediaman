@@ -976,6 +976,7 @@
     var watching = d.sessions.length;
     var people = watching === 1 ? '1 person is watching' : watching + ' people are watching';
     var dl = d.downloads && d.downloads.rate > 0;
+    if (s.nzbget === 'wait' || s.plex === 'wait') return { text: 'Asking the server…' };
     if (s.nzbget === 'down') return { warn: true, text: 'NZBGet isn’t answering, so downloads aren’t counted.' + (s.plex === 'ok' ? ' ' + (watching ? people : 'Nobody is watching') + '.' : '') };
     if (s.plex === 'down') return { warn: true, text: 'Plex isn’t answering, so watching and the server’s CPU aren’t counted.' + (dl ? ' Downloads are running.' : '') };
     if (dl && watching) return { text: 'Downloading, and ' + people + '.' };
@@ -1052,8 +1053,8 @@
       dl.val.textContent = '';
       dl.val._v = null;
       fillSubs(dl.subs, []);
-    } else if (s.nzbget === 'off') {
-      setText(dl.sub, 'NZBGet isn’t set up');
+    } else if (s.nzbget === 'off' || s.nzbget === 'wait') {
+      setText(dl.sub, s.nzbget === 'off' ? 'NZBGet isn’t set up' : 'Asking NZBGet…');
       dl.val.textContent = '';
       fillSubs(dl.subs, []);
     } else {
@@ -1088,8 +1089,8 @@
       w.val.textContent = '';
       w.val._v = null;
       fillSubs(w.subs, []);
-    } else if (s.plex === 'off') {
-      setText(w.sub, 'Plex isn’t set up');
+    } else if (s.plex === 'off' || s.plex === 'wait') {
+      setText(w.sub, s.plex === 'off' ? 'Plex isn’t set up' : 'Asking Plex…');
       w.val.textContent = '';
       fillSubs(w.subs, []);
     } else {
@@ -1195,7 +1196,7 @@
     else if (s.plex === 'off') quiet.push({ text: 'Set up Plex to see the server’s CPU and memory.' });
     if (s.docker === 'down') quiet.push({ warn: true, text: 'The Docker proxy isn’t answering, so apps in containers count as everything else.' });
     else if (s.docker === 'off') quiet.push({ text: 'Add a read-only Docker proxy in Settings to tell the apps apart, and to see memory in GB.' });
-    else if (s.plex !== 'off' && !total) quiet.push({ text: 'Docker didn’t say how much memory the server has, so memory is shown as a share.' });
+    else if (s.docker !== 'wait' && s.plex !== 'off' && !total) quiet.push({ text: 'Docker didn’t say how much memory the server has, so memory is shown as a share.' });
     N.resSay.textContent = '';
     quiet.forEach(function (q) {
       var line = el('span', 'act-quiet__line' + (q.warn ? ' is-warn' : ''));
@@ -1325,6 +1326,9 @@
         all: titles.length && found > titles.length ? ['and ' + (found - titles.length) + ' more', '/downloads'] : null });
     }
     if (wk.scanning) list.push({ key: 'scan', icon: 'i-rotate-right', name: 'Scanning the library', sub: 'Reading what is on the disks', state: 'Scanning', stateCls: 'is-busy' });
+    // Not yet asked: nothing is said to be quiet.
+    var asking = { key: 'asking', icon: 'i-rotate-right', name: 'Asking what mediaman is doing…' };
+    if (wk.care === null) list.push(asking);
     if (!list.length) list.push({ key: 'calm', icon: 'i-circle-check', cls: 'act-work--calm', name: 'Nothing to do right now', sub: 'Downloads and searches show here as they start' });
     if (wk.ai) {
       list.push({ key: 'ai', icon: 'i-sparkles', name: 'AI search', sub: wk.ai.running ? 'Answering a search now' : wk.ai.at ? 'Last asked ' + ago(wk.ai.at, d.at) : 'Not asked yet',
@@ -1332,7 +1336,7 @@
     }
     if (showing === 'needs') {
       list = list.filter(function (o) { return o.needs; });
-      if (!list.length) list.push({ key: 'calm-needs', icon: 'i-circle-check', cls: 'act-work--calm', name: 'Nothing needs you', sub: 'What mediaman can’t sort out by itself shows here' });
+      if (!list.length) list.push(wk.care === null ? asking : { key: 'calm-needs', icon: 'i-circle-check', cls: 'act-work--calm', name: 'Nothing needs you', sub: 'What mediaman can’t sort out by itself shows here' });
     }
     // Two seasons of a show can say the same: each row still needs a key of its own.
     var taken = {};
@@ -1577,12 +1581,24 @@
     gen++;
     if (!data) {
       if (!pane.querySelector('.space-skel')) skeleton();
+      showKnown();
     } else {
       // Back on show: the graphs are measured again, then counted on from where they were.
       requestAnimationFrame(function () { Object.keys(charts).forEach(function (k) { charts[k].w = 0; }); safely(paint); });
     }
     tick();
     loadHistory(period);
+  }
+
+  /* What the server knows without asking a source, on show until the first whole answer. */
+  function showKnown() {
+    var mine = gen;
+    MM.api.get('/api/activity?known=true').then(function (d) {
+      if (mine !== gen || !on || data) return;
+      data = d;
+      safely(paint);
+      paintFoot();
+    }, function () {});
   }
 
   function stop() {

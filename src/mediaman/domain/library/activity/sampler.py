@@ -100,7 +100,7 @@ Point = dict[str, object]
 class Reading:
     at: float
     point: Point
-    sources: dict[str, str]  # plex, nzbget, docker: "ok", "down" or "off"
+    sources: dict[str, str]  # plex, nzbget, docker: "ok", "down", "off" or "wait" (not asked)
     sessions: list[PlexSession] = field(default_factory=list)
     # Titles playing on mediaman's own web player and TVs that Plex does not list.
     own: list[str] = field(default_factory=list)
@@ -267,6 +267,30 @@ class Sampler:
             return reading
         finally:
             self._lock.release()
+
+    def known(self, conn: sqlite3.Connection, secret_key: str, *, now: float) -> Reading:
+        """What there is to show before a source has answered: a reading taken moments ago,
+        else one that asks nothing, each source that is set up marked "wait"."""
+        last = self._last
+        if last is not None and 0 <= now - last.at < RETRY_AFTER:
+            return last
+        from mediaman.domain.downloads.build import build_nzbget_from_db
+
+        try:
+            nzbget = build_nzbget_from_db(conn, secret_key) is not None
+        except ConfigDecryptError:
+            nzbget = False
+        set_up = {
+            "plex": bool(get_string_setting(conn, "plex_url")),
+            "nzbget": nzbget,
+            "docker": bool(get_string_setting(conn, "docker_proxy_url")),
+        }
+        figures = ("down", "up", "dl", "watch", "mm", "cpu", "mem_pct", "plex_mem_pct")
+        return Reading(
+            at=now,
+            point={"at": round(now, 1), **dict.fromkeys(figures), "apps": {}},
+            sources={source: "wait" if there else "off" for source, there in set_up.items()},
+        )
 
     def recent(self) -> list[Point]:
         """The last minute of readings, oldest first."""
