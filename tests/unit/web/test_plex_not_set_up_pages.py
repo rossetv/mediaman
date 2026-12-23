@@ -142,3 +142,14 @@ class TestAllTitles:
         html = page("/watch?all=library&type=kept")
         assert "Nothing is kept" in html
         assert "Show all titles" in html
+
+
+class TestEmptyHome:
+    def test_with_no_downloading_set_up_the_owner_is_led_to_set_it_up(
+        self, page, conn, monkeypatch
+    ):
+        monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+        _plex(conn)
+        html = page("/")
+        assert 'href="/settings/downloading">Set up downloading</a>' in html
+        assert "something to download" not in html

@@ -11,6 +11,22 @@ const FILES = ['setup/ui.js', 'setup/plex.js', 'setup/tmdb.js', 'setup/library.j
 const copy = (o) => JSON.parse(JSON.stringify(o));
 const refusal = (error, message, extra) => ({ fail: { error, message, status: 400, data: { message, ...extra }, ...extra } });
 
+/* A paste, or a key, as a browser takes it: over the selection, or at the end with none. */
+function enter(t, field, text, inputType = 'insertFromPaste') {
+  if (field.readOnly) return;
+  field.focus();
+  const [from, to] = field.selected || [field.value.length, field.value.length];
+  field.value = field.value.slice(0, from) + text + field.value.slice(to);
+  field.selected = null;
+  t.page.fire(t.page.doc, field, 'input', { inputType, data: inputType === 'insertText' ? text.slice(-1) : null });
+}
+
+/* The field, told what of it `select()` picks out. */
+function selectable(field) {
+  field.select = () => { field.selected = [0, field.value.length]; };
+  return field;
+}
+
 /* Answers in turn, the last one for ever after. */
 function inTurn(...answers) {
   return () => {
@@ -247,15 +263,43 @@ const scenarios = {
   // One token pasted over a refused one, all of one length, told as a paste or as nothing at all.
   async pastedOver() {
     const t = await open('tmdb', { answers: { 'POST /api/settings/test/tmdb': refusal('auth_failed', 'The service rejected the credentials.') } });
-    const field = t.q('[name="tok"]');
+    const field = selectable(t.q('[name="tok"]'));
     const paste = async (letter, extra) => {
-      field.value = 'eyJ' + letter.repeat(100);
-      t.page.fire(t.page.doc, field, 'input', extra);
+      enter(t, field, 'eyJ' + letter.repeat(100), extra && extra.inputType);
       await t.tick();
       return t.sent('POST', '/api/settings/test/tmdb').length;
     };
     return { first: await paste('b'), over: await paste('c', { inputType: 'insertFromPaste' }), untold: await paste('d'),
       again: await paste('d', { inputType: 'insertFromPaste' }), typed: await paste('e', { inputType: 'insertText', data: 'e' }) };
+  },
+
+  // Something entered while the first token is being checked, whose answer is late: refused,
+  // taken, or taken and the save of it under way.
+  async pastedWhileChecking() {
+    const old = 'eyJ' + 'o'.repeat(100), token = 'eyJ' + 'n'.repeat(100);
+    const run = async (late, during, text = token, inputType) => {
+      let answer;
+      const held = new Promise((ok, no) => { answer = late === 'refused' ? () => no(refusal('auth_failed', 'Rejected.').fail) : () => ok({ ok: true }); });
+      const t = await open('tmdb', { answers: {
+        'POST /api/settings/test/tmdb': (body) => (during === 'test' && body.tmdb_read_token === old ? held : { ok: true }),
+        'PUT /api/settings': (body) => (during === 'save' && body.tmdb_read_token === old ? held : { ok: true }),
+      } });
+      const field = selectable(t.q('[name="tok"]'));
+      enter(t, field, old);
+      await t.tick();
+      const read = t.sent('GET', '/api/setup/state').length;
+      enter(t, field, text, inputType);
+      await t.tick();
+      answer();
+      await t.tick();
+      await t.tick();
+      const sent = (method, url) => t.sent(method, url).map((b) => ({ [old]: 'old', [token]: 'new' })[b.tmdb_read_token]);
+      return { checked: sent('POST', '/api/settings/test/tmdb'), saved: sent('PUT', '/api/settings'),
+        invalid: t.invalid('tok'), said: t.help('tok'), left: field.value, done: t.done.length,
+        reread: t.sent('GET', '/api/setup/state').length > read };
+    };
+    return { refused: await run('refused', 'test'), taken: await run('taken', 'test'), saving: await run('taken', 'save'),
+      twice: await run('taken', 'test', old), key: await run('taken', 'test', 'x', 'insertText') };
   },
 
   async typedToken() {

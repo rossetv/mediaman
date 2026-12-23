@@ -118,6 +118,25 @@ def test_every_paste_of_a_token_is_checked_however_long_the_one_before_it():
     assert _out()["pastedOver"] == {"first": 1, "over": 2, "untold": 3, "again": 4, "typed": 4}
 
 
+def test_a_token_pasted_while_another_is_checked_is_checked_too_and_it_counts():
+    took = {"invalid": False, "said": "TMDB accepts it.", "left": "", "done": 1, "reread": False}
+    seen = _out()["pastedWhileChecking"]
+    assert seen["refused"] == {"checked": ["old", "new"], "saved": ["new"], **took}
+    assert seen["taken"] == {"checked": ["old", "new"], "saved": ["new"], **took}
+    # The first was saved before its answer was found stale: what is saved is read again.
+    assert seen["saving"] == {"checked": ["old", "new"], "saved": ["old", "new"], **took} | {
+        "reread": True
+    }
+
+
+def test_the_same_tmdb_token_pasted_twice_or_a_stray_key_keeps_the_good_answer():
+    seen = _out()["pastedWhileChecking"]
+    for case in ("twice", "key"):
+        assert seen[case]["checked"] == ["old"], case
+        assert seen[case]["saved"] == ["old"], case
+        assert (seen[case]["left"], seen[case]["done"]) == ("", 1), case
+
+
 def test_a_token_typed_by_hand_is_checked_only_once_entered():
     assert _out()["typedToken"] == {"typing": 0, "entered": 1}
 
