@@ -294,8 +294,8 @@ def _look(conn: sqlite3.Connection, secret_key: str) -> bool:
             "nzbget_refused",
             f"mediaman cannot write {todo.pop(name)} into NZBGet's settings. Add {name} by hand.",
         )
-    if before is None and (todo or lacks.renaming):
-        tell("setting")  # before the disk tests, which take a second each
+    if before is None and new:
+        tell("setting")  # nothing is sent there during the disk tests, which take a second each
     blind = None
     try:
         for name in [n for n in todo if n in (*file.missing, *file.moved)]:

@@ -549,6 +549,21 @@ def test_a_silent_disk_has_no_other_library_tested_again_and_again(
     assert _changes(nzbget) == []
 
 
+def test_looks_that_end_at_a_silent_disk_search_for_nothing_again(
+    conn, nzbget, tmp_path, monkeypatch
+):
+    _look()
+    _library(conn, tmp_path, "movie", "films")
+    monkeypatch.setattr(nzbget_right, "_stand", None)  # as mediaman starts
+    monkeypatch.setattr(nzbget_setup, "make_incoming", lambda _conn, _path: (None, False))
+    _held_search(conn)
+
+    for _ in range(3):
+        _look()
+
+        assert waiting_units(conn) == set()
+
+
 def test_a_folder_the_settings_file_cannot_hold_keeps_out_that_library_alone(
     conn, nzbget, tmp_path
 ):
