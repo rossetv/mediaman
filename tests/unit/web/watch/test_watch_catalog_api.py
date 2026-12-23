@@ -423,6 +423,25 @@ class TestSearchTmdb:
 
         assert [h["ref"] for h in body["held"]] == held
 
+    @pytest.mark.parametrize(
+        ("typed", "searches"), [("glass", 0), ("glasshose", 1)], ids=["spelt right", "misspelt"]
+    )
+    def test_the_library_is_searched_again_only_for_a_title_the_words_do_not_hold(
+        self, viewer, tmdb, arr, monkeypatch, typed, searches
+    ):
+        asked = []
+        real = lib.search_library
+
+        def counting(*args):
+            asked.append(args)
+            return real(*args)
+
+        monkeypatch.setattr(lib, "search_library", counting)
+
+        body = viewer.get("/api/watch/search/tmdb", params={"q": typed}).json()
+
+        assert (body["held"], len(asked)) == ([], searches)
+
     def test_a_one_character_title_is_found(self, viewer, tmdb, arr):
         tmdb.search_results = [{"id": 12, "media_type": "movie", "title": "M"}]
 

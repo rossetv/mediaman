@@ -70,6 +70,7 @@ from mediaman.web.repository import seen_titles
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.repository.library_query import (
     FORGIVEN,
+    TitleSearch,
     guesses_from,
     loosened,
     misspelt,
@@ -233,11 +234,15 @@ def api_watch_search_tmdb(
     cards = [card for item in found if (card := catalog.tmdb_card(item, index, view)) is not None]
     marks = card_marks(seen_titles.person_marks(conn, username), client)
     refs = dict.fromkeys(cast(str, c["library_ref"]) for c in cards if c["in_library"])
-    if refs and not every_held:
-        for item in lib.search_library(conn, libraries, term, sys.maxsize)[0]:
-            kind = "movie" if isinstance(item, lib.LibraryMovie) else "show"
-            refs.pop(f"{kind}-{item.key}", None)
     held = [title for ref in refs if (title := _library_title(conn, libraries, ref)) is not None]
+    if not every_held:
+        # The library's search always has a title holding the words; only others need it run.
+        search = TitleSearch(conn, term)
+        held = [t for t in held if search.distance(t.title) is None]
+        if held:
+            own = lib.search_library(conn, libraries, term, sys.maxsize)[0]
+            searched = {(type(t), t.key) for t in own}
+            held = [t for t in held if (type(t), t.key) not in searched]
     return respond_ok(
         {
             "tmdb_configured": True,
