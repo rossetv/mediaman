@@ -190,6 +190,9 @@ JOBS = [
     _job("4K wanted, an upscale on offer: the true 1080p", Job(
         lambda home: home.film(profile_id=home.profile("movie", "Bluray-2160p")),
         ((post(_fm("2160p.AI.Upscale.BluRay.x265-BRAVO"), gb=20), post(FILM, gb=10)),), [FILM])),
+    _job("a post that is a program: never sent", Job(_film(), ((
+        post(FILM + ".exe", gb=8),
+    ),), [])),
     _job("film only as a cam: wait", Job(_film(), ((
         post(_fm("CAM.x264-ALPHA")), post(_fm("1080p.TELESYNC.x264-BRAVO")),
     ),), [])),

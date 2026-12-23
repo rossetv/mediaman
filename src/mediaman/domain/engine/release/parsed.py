@@ -41,6 +41,7 @@ _EXTRAS = _tags(
     r"|interviews?|behind[-_. ]the[-_. ]scenes|deleted[-_. ]scenes|making[-_. ]of"
     r"|special[-_. ]features"
 )
+_PROGRAM = re.compile(r"\.(?:exe|scr|lnk|bat|msi)$", re.I)
 _WORD_BEFORE = re.compile(r"([a-z0-9]+)[-_. ]+$", re.I)
 _INCLUDED = re.compile(r"[-_. ]*incl", re.I)
 # Not "PT.5.1", which is Portuguese audio.
@@ -190,6 +191,11 @@ def parse_release(name: str, kind: Kind, series_type: str = "standard") -> Parse
     group = parsed.release_group if parsed else None
     tail = _after_title(name, title_end, group)
     hdr, dolby_vision = picture_flags(tail)
+    if _PROGRAM.search(name):
+        unfit: str | None = "its name ends like a program"
+    else:
+        # With no title found there is no telling a tag from a word of it.
+        unfit = _unfit(tail, series) if title_end else None
     common = {
         "name": name,
         "kind": kind,
@@ -198,7 +204,6 @@ def parse_release(name: str, kind: Kind, series_type: str = "standard") -> Parse
         "hdr": hdr,
         "dolby_vision": dolby_vision,
         "languages": parse_languages(name, title_end),
-        # With no title found there is no telling a tag from a word of it.
-        "unfit": _unfit(tail, series) if title_end else None,
+        "unfit": unfit,
     }
     return ParsedRelease(**common, series=series, movie=movie)  # type: ignore[arg-type]
