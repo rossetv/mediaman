@@ -569,6 +569,35 @@ def test_library_count_never_says_more_are_selected_than_plex_has() -> None:
     }
 
 
+def test_services_show_how_they_last_answered_and_are_tested_one_by_one_when_due() -> None:
+    out = _run("keptThenTested")
+    assert out["first"] == {
+        "docker": "Not answering",
+        "omdb": "Connected",
+        "tmdb": "Connected 2 days ago",
+        "plex": "Testing…",
+    }
+    assert out["one"] == ["tmdb"]
+    # The one that failed comes last, and the one answered lately is left alone.
+    assert out["order"] == ["tmdb", "plex", "docker"]
+    assert (out["then"]["tmdb"], out["then"]["plex"]) == ("Connected", "Connected")
+
+
+def test_a_failed_service_is_tested_each_minute_while_someone_looks_until_it_answers() -> None:
+    out = _run("keptThenTested")
+    assert out["unseen"] == 3
+    assert out["again"] == ["docker"]
+    assert (out["healed"], out["left"]) == ("Connected", 0)
+
+
+def test_the_libraries_and_disks_are_read_only_once_their_section_is_shown() -> None:
+    out = _run("librariesOnShow")
+    assert (out["before"], out["after"]) == (0, ["/api/plex/libraries"])
+    # What a save sends does not wait for them.
+    assert out["kept"] == {"libs": ["1"], "disk": {"1": {"path": "/tv"}}}
+    assert not out["changes"]
+
+
 def test_two_libraries_on_one_folder_ask_the_disk_once() -> None:
     assert _run("diskUsageAsks") == {
         "asked": [
@@ -1072,7 +1101,7 @@ def test_a_save_checks_again_only_the_services_it_changed() -> None:
     out = _run("recheck")
     failed = ["err", "Not answering"]
     assert out["written"] == [
-        ["docker?auto=1", "tmdb?auto=1"],
+        ["tmdb?auto=1", "docker?auto=1"],
         ["ok", "Connected"],
         failed,
         failed,
@@ -1084,7 +1113,7 @@ def test_a_save_checks_again_only_the_services_it_changed() -> None:
 
 def test_only_checks_nobody_pressed_are_marked_automatic() -> None:
     out = _run("recheck")
-    assert out["atLoad"] == ["plex?auto=1", "docker?auto=1", "tmdb?auto=1"]
+    assert out["atLoad"] == ["tmdb?auto=1", "docker?auto=1", "plex?auto=1"]
     assert out["pressed"] == ["plex"]
 
 

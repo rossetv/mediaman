@@ -13,10 +13,12 @@ const SRC = path.resolve(__dirname, '../../../../src/mediaman/web/static/js/sett
 
 (async () => {
   const doc = makeDocument();
+  doc.dispatchEvent = (e) => (doc.listeners[e.type] || []).forEach((fn) => fn(e));
   const toasts = [];
   const raise = (kind) => (message, opts) => toasts.push({ kind, message, duration: (opts || {}).duration || null });
   const ctx = {
     document: doc, console, Promise,
+    CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail; } },
     setTimeout: () => 0, clearTimeout: () => {}, addEventListener: () => {},
     matchMedia: () => ({ matches: false }),
     UIFeedback: { toast: raise('toast'), success: raise('success'), error: raise('error') },

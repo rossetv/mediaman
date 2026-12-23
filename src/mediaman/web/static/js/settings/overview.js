@@ -20,7 +20,7 @@
  *   MM.settings.overview.init({ boot })
  *   MM.settings.overview.paintSchedule() — once the fields hold what is saved
  *   MM.settings.overview.refreshOverviewHero(sent) — `sent`: the values of the last save, by id
- *   MM.settings.overview.paintService(service, tone, word, optional) — called by integrations.js
+ *   MM.settings.overview.paintService(service, tone, word) — called by integrations.js
  */
 (function () {
   'use strict';
@@ -430,43 +430,20 @@
     paintSideLine();
   }
 
-  /* A tile says its word only for a problem; a service unset but needed is amber, as one not answering is red.
-     An optional one left unset says so quietly beside a grey dot. */
-  var DOT = { ok: 'ok', warn: 'warn', off: 'off', err: 'err', refused: 'err' };
+  /* A tile's dot, and its word under the name. */
+  var DOT = { ok: 'ok', warn: 'warn', err: 'err', refused: 'err' };
 
-  function paintService(service, tone, word, optional) {
+  function paintService(service, tone, word) {
     var tile = document.querySelector('[data-ov-service="' + service + '"]');
     if (!tile) return;
-    var spare = tone === 'off' && !!optional;
-    var bad = tone !== 'ok' && tone !== 'untested' && !spare;
-    var says = bad || spare;
     tile.setAttribute('data-tone', tone);
-    var link = tile.querySelector('.ov-svc');
-    if (link) {
-      link.classList.toggle('is-bad', bad);
-      link.classList.toggle('is-spare', spare);
-      // The word beside a tile already says it.
-      if (says) link.removeAttribute('title'); else link.setAttribute('title', word);
-    }
     var said = tile.querySelector('[data-ov-word]');
-    if (said) {
-      said.textContent = says ? word : '';
-      said.hidden = !says;
-    }
+    if (said) said.textContent = word;
     var dot = tile.querySelector('.conn-dot');
     if (dot) {
       dot.classList.remove('ok', 'warn', 'err', 'off');
-      dot.classList.add(spare ? 'off' : DOT[tone] || 'off');
-      // Named only where no word beside it says the same.
-      if (says) {
-        dot.removeAttribute('role');
-        dot.removeAttribute('aria-label');
-        dot.setAttribute('aria-hidden', 'true');
-      } else {
-        dot.removeAttribute('aria-hidden');
-        dot.setAttribute('role', 'img');
-        dot.setAttribute('aria-label', word);
-      }
+      dot.classList.add(DOT[tone] || 'off');
+      dot.setAttribute('aria-hidden', 'true');
     }
   }
 

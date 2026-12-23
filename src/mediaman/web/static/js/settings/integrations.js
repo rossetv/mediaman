@@ -7,7 +7,8 @@
  *     and changes them once every check has answered
  *   - A Save beside the Test of an open card that holds edits
  *   - Manual test buttons (<button data-test-service="…">), which test what their card holds
- *   - Auto-test configured services on page load, and those a save has changed
+ *   - How each service last answered, sent with the page (#ov-status), and a test, one after
+ *     another, of those whose answer is old, failed, or of settings a save has changed
  *   - Plex library sync button (#btn-sync-library), with the server's reason on failure
  *   - The line by the AI switch (#setg-ai-need): a key to save, or the one the provider in use refused
  *   - The section list's badge counting the services whose check failed
@@ -23,9 +24,15 @@
  *   MM.settings.providers (settings/providers.js) — the Email card's provider cards
  *   window.UIFeedback (toasts)
  *
+ * Tells: mm:service-answered on document, with detail {service, answer}, as a test of the saved
+ * settings ends
+ *
  * Exposes:
  *   MM.settings.integrations.init()
- *   MM.settings.integrations.setConnStatus(service, tone, label, typed)
+ *   MM.settings.integrations.setConnStatus(service, tone, label, typed, days) — `days`: how old
+ *     the answer is, said once it is a day
+ *   MM.settings.integrations.kept() — how each service last answered as the page was made, by its test
+ *   MM.settings.integrations.answered(service, answer) — what another read of the service showed
  *   MM.settings.integrations.summary() — the services with a problem, as { text, checking, problems }
  *   MM.settings.integrations.paintListCount()
  *   MM.settings.integrations.paintTests()   — called by savebar.js
@@ -181,19 +188,20 @@
      not the service's own. One mediaman can do without is `optional`: left unset it reads as not
      set up, quietly, and is never counted as a problem. */
   var AUTO_CHECKS = [
-    { service: 'plex',    name: 'Plex',   fields: ['plex_url', 'plex_token'] },
-    { service: 'docker',  name: 'Docker', fields: ['docker_proxy_url'], optional: true },
-    { service: 'email',   name: 'Email',  fields: mailCheckFields, also: MAIL_KEYS },
-    { service: 'ai',      name: 'AI',     fields: function (valueOf) { return [aiProvider(valueOf) + '_api_key']; }, also: ['ai_provider'], test: aiProvider, optional: true },
     { service: 'tmdb',    name: 'TMDB',   fields: ['tmdb_read_token'], optional: true },
     { service: 'omdb',    name: 'OMDb',   fields: ['omdb_api_key'], optional: true },
+    { service: 'docker',  name: 'Docker', fields: ['docker_proxy_url'], optional: true },
+    { service: 'ai',      name: 'AI',     fields: function (valueOf) { return [aiProvider(valueOf) + '_api_key']; }, also: ['ai_provider'], test: aiProvider, optional: true },
+    { service: 'email',   name: 'Email',  fields: mailCheckFields, also: MAIL_KEYS },
+    // Last, as Overview reads Plex by itself (setup/overview.js), and then it is not tested.
+    { service: 'plex',    name: 'Plex',   fields: ['plex_url', 'plex_token'] },
   ];
 
   function isOptional(service) {
     return AUTO_CHECKS.some(function (c) { return c.optional && c.service === service; });
   }
 
-  /* How each service last answered, by service: its tone and its word. */
+  /* How each service last answered, by service: its tone, its word, and whether that is of typed values. */
   var standing = {};
 
   /* What the section list says of services with a problem, once every check has answered: the
@@ -307,16 +315,15 @@
   // A throttled service is not a disconnected one, so a 429 gets the
   // warning tone, which the list's badge does not count. One that answered and
   // turned the credentials away is told apart from one not answering. Returns the label.
-  function setFailedStatus(service, err, typed) {
+  function setFailedStatus(service, err, typed, days) {
     var limited = !!err && err.status === 429;
     var refused = !!err && typeof err.error === 'string' && /^auth_failed\b/.test(err.error);
-    var label = limited ? 'Rate limited' : MM.api.messageOf(err, 'Connection failed');
-    MM.settings.integrations.setConnStatus(service, limited ? 'warn' : refused ? 'refused' : 'err', label, typed);
+    // An answer that was kept is no error of a request: it holds its own words.
+    var label = limited ? 'Rate limited' : MM.api.messageOf(err, (err && err.ok === false && err.message) || 'Connection failed');
+    MM.settings.integrations.setConnStatus(service, limited ? 'warn' : refused ? 'refused' : 'err', label, typed, days);
     return label;
   }
 
-  /* Stagger requests by 200 ms per service to avoid blowing the per-admin
-     rate-limit burst cap when all 8 checks fire simultaneously on page load. */
   function needs(check, valueOf) {
     return typeof check.fields === 'function' ? check.fields(valueOf) : check.fields;
   }
@@ -338,27 +345,105 @@
     return out;
   }
 
-  function autoTest(checks, valueOf) {
-    checks.forEach(function (c, idx) {
-      var run = begin(c.service);
-      if (!needs(c, valueOf).every(valueOf)) {
-        MM.settings.integrations.setConnStatus(c.service, 'off', 'Not set up');
-        return;
-      }
-      MM.settings.integrations.setConnStatus(c.service, 'untested', 'Testing…');
-      setTimeout(MM.api.poll(function () {
-        if (!isNewest(c.service, run)) return;
-        MM.api.post('/api/settings/test/' + encodeURIComponent(c.test ? c.test(valueOf) : c.service) + '?auto=1')
-          .then(function () {
-            if (isNewest(c.service, run)) MM.settings.integrations.setConnStatus(c.service, 'ok', 'Connected');
-          })
-          .catch(function (err) {
-            // 429 is the common case here; staggering above reduces
-            // occurrences, but it is still shown distinctly if it fires.
-            if (isNewest(c.service, run)) setFailedStatus(c.service, err);
-          });
-      }), idx * 200);
+  function isSet(c, valueOf) { return needs(c, valueOf).every(valueOf); }
+  function testOf(c, valueOf) { return c.test ? c.test(valueOf) : c.service; }
+
+  /* How a service answered, from a test or as it was kept. */
+  function paintAnswer(service, answer) {
+    if (answer.ok) MM.settings.integrations.setConnStatus(service, 'ok', 'Connected', false, answer.days);
+    else setFailedStatus(service, answer, false, answer.days);
+  }
+
+  function tell(service, answer) {
+    document.dispatchEvent(new CustomEvent('mm:service-answered', { detail: { service: service, answer: answer } }));
+  }
+
+  /* The checks not set up say so; those that are, are returned. */
+  function setUp(checks, valueOf) {
+    return checks.filter(function (c) {
+      if (isSet(c, valueOf)) return true;
+      begin(c.service);
+      MM.settings.integrations.setConnStatus(c.service, 'off', 'Not set up');
+      return false;
     });
+  }
+
+  /* Tests *checks* one after another; what each showed before stays on show meanwhile. */
+  function ask(checks, valueOf) {
+    var queue = checks.map(function (c) {
+      return { service: c.service, test: testOf(c, valueOf), run: begin(c.service) };
+    });
+    function next() {
+      var q = queue.shift();
+      if (!q) { look(); return; }
+      if (!isNewest(q.service, q.run)) { next(); return; }
+      function heard(answer) {
+        // mediaman itself not answering says nothing new of the service.
+        var silent = answer.error === 'network_error' && standing[q.service].tone !== 'untested';
+        if (isNewest(q.service, q.run) && !silent) {
+          paintAnswer(q.service, answer);
+          tell(q.service, answer);
+        }
+        next();
+      }
+      MM.api.post('/api/settings/test/' + encodeURIComponent(q.test) + '?auto=1')
+        .then(function () { heard({ ok: true }); }, heard);
+    }
+    if (!queue.length) { look(); return; }
+    // After what else runs now: a newer check of the same service takes this one's place.
+    setTimeout(MM.api.poll(next), 0);
+  }
+
+  function autoTest(checks, valueOf) {
+    var set = setUp(checks, valueOf);
+    set.forEach(function (c) { MM.settings.integrations.setConnStatus(c.service, 'untested', 'Testing…'); });
+    ask(set, valueOf);
+  }
+
+  /* ── When a service is tested again ── */
+
+  /* While Settings is looked at, a service that failed is tested again each minute, so that its
+     fault goes by itself once it is mended, and the others each hour. */
+  var MINUTE_MS = 60000;
+  var HOUR_MS = 3600000;
+  var again = null, lookedAt = 0, allAt = 0;
+
+  function hasFailed(c) {
+    var tone = (standing[c.service] || {}).tone;
+    return tone === 'err' || tone === 'refused' || tone === 'warn';
+  }
+
+  function look() {
+    clearTimeout(again);
+    if (document.hidden || (MM.you && !MM.you.shown('settings'))) return;
+    var now = Date.now(), all = now - allAt >= HOUR_MS;
+    if (!all && !AUTO_CHECKS.some(hasFailed)) return;
+    var wait = lookedAt + MINUTE_MS - now;
+    if (wait > 0) { again = setTimeout(look, wait); return; }
+    lookedAt = now;
+    if (all) allAt = now;
+    ask(AUTO_CHECKS.filter(function (c) {
+      var s = standing[c.service] || {};
+      // One being tested, or that tells of typed values, is the person's own.
+      return isSet(c, savedField) && !s.typed && s.tone !== 'untested' && (all || hasFailed(c));
+    }), savedField);
+  }
+
+  /* The page opens with how each service last answered, and tests those due: one that failed
+     last, as it may take long to fail again. */
+  function start() {
+    var kept = MM.settings.integrations.kept();
+    function keptOf(c) { return kept[testOf(c, fieldValue)]; }
+    var set = setUp(AUTO_CHECKS, fieldValue);
+    set.forEach(function (c) {
+      if (keptOf(c)) paintAnswer(c.service, keptOf(c));
+      else MM.settings.integrations.setConnStatus(c.service, 'untested', 'Testing…');
+    });
+    lookedAt = allAt = Date.now();
+    ask(set.filter(function (c) { return !keptOf(c) || keptOf(c).due; })
+      .sort(function (a, b) { return hasFailed(a) - hasFailed(b); }), fieldValue);
+    document.addEventListener('mm:you-shown', look);
+    document.addEventListener('visibilitychange', look);
   }
 
   /* ── The line by the AI switch ── */
@@ -437,7 +522,7 @@
        or quietly for an optional service left unset. */
     summary: summary,
 
-    setConnStatus: function (service, tone, label, typed) {
+    setConnStatus: function (service, tone, label, typed, days) {
       // A check of what the card holds answers for the provider shown at the press; any other, for the one saved.
       var mailOf = null;
       if (service === 'email' && tone !== 'untested') {
@@ -446,9 +531,10 @@
         mailAnswers[mailOf][typed ? 'typed' : 'saved'] = { tone: tone, values: mailValues(mailOf, typed ? fieldValue : savedField) };
         mailPillTyped = typed ? mailOf : null;
       }
-      var word = (mailOf && refusedWord(tone, mailOf)) || SHORT[tone] || label;
+      var short = (mailOf && refusedWord(tone, mailOf)) || SHORT[tone] || label;
+      var word = days ? short + ' ' + days + (days === 1 ? ' day ago' : ' days ago') : short;
       var optional = isOptional(service);
-      standing[service] = { tone: tone, word: word };
+      standing[service] = { tone: tone, word: word, typed: !!typed };
       document.querySelectorAll('[data-conn="' + service + '"]').forEach(function (el) {
         el.classList.remove('ok', 'warn', 'err', 'off', 'untested', 'is-refused');
         if (tone === 'refused') el.classList.add('err', 'is-refused');
@@ -466,8 +552,8 @@
           span.setAttribute('aria-hidden', 'true');
         });
       });
-      drawWhy(service, tone, label, word);
-      if (MM.settings.overview) MM.settings.overview.paintService(service, tone, word, optional);
+      drawWhy(service, tone, label, short);
+      if (MM.settings.overview) MM.settings.overview.paintService(service, tone, word);
       MM.settings.integrations.paintListCount();
       if (service === 'ai' && MM.settings.ai) MM.settings.ai.conn(tone, label);
       if (mailOf && shownMail !== null) drawMailCards(shownMail, savedMail(mailProvider(fieldValue)));
@@ -476,6 +562,16 @@
         aiRefused = false;
         drawAiNeed();
       }
+    },
+
+    kept: function () {
+      var box = document.getElementById('ov-status');
+      return JSON.parse((box && box.getAttribute('data-answers')) || '{}');
+    },
+
+    answered: function (service, answer) {
+      begin(service);
+      paintAnswer(service, answer);
     },
 
     paintListCount: function () {
@@ -696,6 +792,7 @@
           .then(function (res) {
             if (!isNewest(service, run)) return;
             self.setConnStatus(service, 'ok', 'Connected', typed);
+            if (!typed) tell(service, { ok: true });
             if (btn) { btn.textContent = 'OK ✓'; self.announce(service, serviceName(btn) + ': Connected'); }
             // A pass that proves less than it seems says what is still unchecked.
             if (btn && res && res.message) window.UIFeedback.toast(res.message, { duration: 8000 });
@@ -705,6 +802,7 @@
             if (err && err.error === 'reauth_cancelled') { untested(service, btn); btn = null; return; }
             // MM.api rejects on ok:false too, so a failed test lands here.
             var label = setFailedStatus(service, err, typed);
+            if (!typed) { tell(service, err); look(); }
             // A throttled test did not fail; the button says to try again later.
             if (btn) { btn.textContent = (err && err.status === 429) ? 'Try later' : 'Failed'; self.announce(service, said(btn, label)); }
             // Over another mail provider's fields the card's own line is hidden: its answer is told here.
@@ -744,7 +842,7 @@
       self.showMailProvider();
 
       if (MM.settings.ai) MM.settings.ai.init();
-      autoTest(AUTO_CHECKS, fieldValue);
+      start();
       startAiNeed();
 
       var syncBtn = document.getElementById('btn-sync-library');

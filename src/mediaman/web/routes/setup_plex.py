@@ -46,7 +46,7 @@ from mediaman.web.repository.settings import write_settings
 from mediaman.web.responses import respond_err, respond_ok
 from mediaman.web.routes.settings.core import validate_url_fields
 from mediaman.web.routes.settings.secrets import ALL_KEYS
-from mediaman.web.routes.settings.testers import invalidate_test_cache_for_keys, test_plex
+from mediaman.web.routes.settings.testers import test_plex
 
 logger = logging.getLogger(__name__)
 
@@ -276,7 +276,6 @@ def _save(request: Request, sign_in: _SignIn) -> None:
         logger.error("setup_plex.save_failed error=%s", type(exc).__name__)
         sign_in.fail("save_failed")
         return
-    invalidate_test_cache_for_keys(set(keys))
     sign_in.state, sign_in.connected = "ok", server.name
     sign_in.version = server.version or None
     sign_in.servers, sign_in.picked = [], None

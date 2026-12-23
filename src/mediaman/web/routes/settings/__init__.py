@@ -1,7 +1,7 @@
 """Settings routes package.
 
 A thin aggregator over .api (JSON handlers), .secrets (field sets, masking, sentinels),
-.testers (per-service tester functions, registry and result cache) and .core (URL-field
+.testers (per-service tester functions, registry and last answers) and .core (URL-field
 validation). This barrel owns the GET /settings pane handler and aggregates the .api router.
 
 Import router from this package; import anything else from its own submodule.
@@ -41,7 +41,7 @@ from mediaman.web.repository.search_assist import DAILY_LIMITS, daily_limit
 from mediaman.web.repository.settings import fetch_encrypted_key_set, load_settings
 from mediaman.web.routes.dashboard._data import storage_shape
 from mediaman.web.routes.settings.ai_budget import router as ai_budget_router
-from mediaman.web.routes.settings.api import MODEL_KEYS
+from mediaman.web.routes.settings.api import MODEL_KEYS, service_answers
 from mediaman.web.routes.settings.api import router as api_router
 from mediaman.web.routes.settings.engine_clients import router as engine_clients_router
 from mediaman.web.routes.settings.engine_downloading import known_body
@@ -191,6 +191,9 @@ def settings_page(request: Request) -> Response:
             "downloading_known": _sent_with_pane("downloading", partial(known_body, request))
             if engine_settings_shown()
             else None,
+            "service_answers": _sent_with_pane(
+                "services", partial(service_answers, conn, config.secret_key)
+            ),
             "setup_waiting": setup_under_way(conn),
             "plex_trouble": plex_server.trouble(conn),
         },

@@ -66,8 +66,8 @@ def test_an_indexer_that_refuses_its_key_is_said_to_on_its_row():
     assert _out("state")["refusedKey"] == "Example Indexer refuses your key"
 
 
-def test_the_plex_row_shows_no_address_while_its_libraries_are_still_to_be_named():
-    assert _out("state")["plexUnasked"].strip() == ""
+def test_plex_and_tmdb_have_no_tick_until_they_have_answered():
+    assert _out("state")["unasked"] == [["now", "Checking Plex"], ["now", "Checking TMDB"]]
 
 
 def test_what_a_move_came_to_is_told_and_a_part_that_only_connected_is_not():
