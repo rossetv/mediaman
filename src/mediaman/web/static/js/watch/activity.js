@@ -24,10 +24,8 @@
 
   var EVERY = 2000;
   var TRY_SEEN_MS = 600; // a Try again shows that it asks, however quick the answer
-  var HUNG_MS = 15000; // an answer later than this is none: the server's own reading takes some 2 s
-  var PRESS_HUNG_MS = 40000; // it gives NZBGet 25 s to answer a check
+  var PRESS_MS = 40000; // it gives NZBGet 25 s to answer a check
   var SAID_MS = 30000; // how long a line says what a press got for an answer
-  var LOST_AFTER = 2; // asks in a row that fail before mediaman is said to be out of reach
   var KNOWN_MS = 2 * 60 * 1000; // how old an answer may be to be shown while a new one comes
   var REREAD_MS = 10 * 60 * 1000; // the past on show is read anew this often: readings carry it on meanwhile
   var KEEP_S = 30; // seconds between the readings kept to carry the past on
@@ -67,8 +65,8 @@
   var lifting = null;
   var owing = false; // an answer came meanwhile, and is not drawn yet
   var stepMs = EVERY; // the time between the last two answers
-  var fails = 0; // in a row
-  var conn = ''; // '', 'lost', 'hung': takes requests and answers none, or 'out': signed out
+  var asking = null; // what gives up the ask on its way
+  var conn = ''; // '', 'lost': as MM.reach says it, 'odd': mediaman answers, but not this, or 'out': signed out
   var live = []; // the last minute's points
   var tail = []; // points kept since the page opened, to carry the past on to now
   var past = {}; // by period: { state: 'wait' | 'ok' | 'failed', points, step, since, at }
@@ -126,12 +124,6 @@
     if (days === 1) return 'Yesterday, ' + hm(at);
     var said2 = days < 7 ? { weekday: 'long' } : { weekday: 'short', day: 'numeric', month: 'short' };
     return then.toLocaleDateString('en-GB', said2).replace(',', '') + ', ' + hm(at);
-  }
-
-  function agoWords(ms) {
-    var minutes = Math.round(ms / 60000);
-    return minutes < 1 ? 'a moment ago' : minutes < 60 ? core.plural(minutes, 'minute') + ' ago'
-      : core.plural(Math.round(minutes / 60), 'hour') + ' ago';
   }
 
   /* ── The lines ── */
@@ -626,7 +618,7 @@
     if (!held) past[p.id] = { state: 'wait' };
     else held.at = Date.now(); // asked for now, and shown until the new one comes
     var mine = past[p.id];
-    request('get', '/api/activity/history?period=' + p.id, HUNG_MS).then(function (got) {
+    MM.api.get('/api/activity/history?period=' + p.id, { stay: true }).then(function (got) {
       if (past[p.id] !== mine) return;
       past[p.id] = { state: 'ok', points: got.points, step: got.step, since: got.since, at: Date.now() };
     }, function () {
@@ -698,14 +690,9 @@
 
   function verdict() {
     if (conn === 'out') return { title: 'You’re signed out', line: 'Sign in to see what the server is doing.', button: 'Sign in' };
-    if (conn === 'lost') {
-      return { title: 'Can’t reach mediaman', button: 'Try again',
-        line: data ? 'This is how it was ' + agoWords(Date.now() - cameAt) + '.' : 'Check the connection and try again.' };
-    }
-    if (conn === 'hung') {
-      return { title: 'Can’t tell just now', button: 'Try again',
-        line: 'mediaman isn’t answering.' + (data ? ' This is how it was ' + agoWords(Date.now() - cameAt) + '.' : '') };
-    }
+    var away = MM.reach.words(data && cameAt);
+    if (conn === 'lost') return { title: away.title, line: away.line, button: 'Try again' };
+    if (conn === 'odd') return { title: 'Can’t tell just now', line: 'Something went wrong in mediaman. ' + away.line, button: 'Try again' };
     return data.verdict;
   }
 
@@ -834,23 +821,6 @@
 
   /* ── Asking ── */
 
-  /* A request with an end to it: one never answered is let go after *ms*, and fails as {hung: true}.
-     Signed out, it fails here too, for the page to say so, rather than leave for the sign-in page. */
-  function request(how, url, ms, body) {
-    var stop = new AbortController();
-    var hung = false;
-    var limit = setTimeout(function () { hung = true; stop.abort(); }, ms);
-    var opts = { stay: true, signal: stop.signal };
-    return (how === 'get' ? MM.api.get(url, opts) : MM.api.post(url, body, opts)).then(function (got) {
-      clearTimeout(limit);
-      if (hung) throw { hung: true };
-      return got;
-    }, function (err) {
-      clearTimeout(limit);
-      throw hung ? { hung: true } : err;
-    });
-  }
-
   /* The words Settings has for a problem, loaded the first time there is one to say. */
   function wording(d) {
     var has = d.needs.concat(d.now).some(function (e) { return !e.title && e.problems; });
@@ -876,7 +846,6 @@
     if (fresh) tail = tail.filter(function (p) { return p.at > d.at - 3600; }).concat(d.point);
     var was = data ? ids(data) : null;
     data = d;
-    fails = 0;
     conn = '';
     answered(d, now);
     // The header's dot and chip say the same as soon as they have asked.
@@ -910,7 +879,10 @@
     clearTimeout(timer);
     if (!on || document.hidden || conn === 'out') return Promise.resolve();
     var mine = gen;
-    return request('get', '/api/activity', HUNG_MS).then(function (d) {
+    if (asking) asking.abort();
+    asking = new AbortController();
+    // Signed out, the page says so rather than leave for the sign-in page.
+    return MM.api.get('/api/activity', { stay: true, hold: true, signal: asking.signal }).then(function (d) {
       return wording(d).then(function () {
         if (mine !== gen) return;
         var fresh = take(d);
@@ -923,10 +895,8 @@
       });
     }, function (err) {
       if (mine !== gen) return;
-      fails += 1;
       if (err && err.status === 401) conn = 'out';
-      else if (err && err.hung) conn = 'hung';
-      else if (!data || fails >= LOST_AFTER) conn = 'lost';
+      else if (!data || Date.now() - cameAt > KNOWN_MS) conn = 'odd';
       if (!conn) return;
       if (data) count();
       paint(false);
@@ -940,7 +910,7 @@
   /* Once, while another tab is on show: the count, and something to open Activity with. */
   function peek() {
     if (on) return;
-    request('get', '/api/activity', HUNG_MS).then(function (d) {
+    MM.api.get('/api/activity', { stay: true }).then(function (d) {
       return wording(d).then(function () { if (!on) take(d); });
     }).catch(function () {}); // the tab says so itself once it is opened
   }
@@ -950,8 +920,7 @@
     on = true;
     gen++;
     letGo();
-    fails = 0;
-    conn = '';
+    conn = MM.reach.lost() ? 'lost' : '';
     wasOk = null;
     if (data && Date.now() - cameAt > KNOWN_MS) {
       data = null;
@@ -963,6 +932,13 @@
     if (open) loadPast(period);
     ask();
   }
+
+  MM.reach.watch(function () {
+    if (!on || conn === 'out') return;
+    conn = MM.reach.lost() ? 'lost' : '';
+    if (data) count();
+    paint(false);
+  });
 
   function stop() {
     if (!on) return;
@@ -991,8 +967,9 @@
     busy[id] = Infinity; // until it is answered
     delete said[id];
     paintNeeds(false);
-    var sent = act === 'resume' ? request('post', '/api/engine/downloading/resume', PRESS_HUNG_MS)
-      : request('post', '/api/engine/downloading/check', PRESS_HUNG_MS, { what: 'nzbget' });
+    var how = { stay: true, limit: PRESS_MS };
+    var sent = act === 'resume' ? MM.api.post('/api/engine/downloading/resume', undefined, how)
+      : MM.api.post('/api/engine/downloading/check', { what: 'nzbget' }, how);
     sent.then(function (got) {
       var still = act === 'retry' && (got.failed || [])[0];
       if (still) {
@@ -1015,7 +992,7 @@
         paint(false);
         return;
       }
-      saySo(id, err.hung ? 'mediaman isn’t answering. Try again.' : MM.api.messageOf(err, 'That didn’t work. Try again.'));
+      saySo(id, MM.api.messageOf(err, 'That didn’t work. Try again.'));
       paint(false);
     });
   }
@@ -1027,8 +1004,9 @@
     trying = true;
     paint(false);
     var seen = new Promise(function (resolve) { setTimeout(resolve, TRY_SEEN_MS); });
-    gen++;
-    ask().then(function () {
+    // Lost, the ask on its way waits for mediaman, and is made as soon as this finds it.
+    var tried = conn === 'lost' ? new Promise(MM.reach.ask) : (gen++, ask());
+    tried.then(function () {
       if (!conn && held) N.title.focus({ preventScroll: true });
       return conn && seen;
     }).then(function () {

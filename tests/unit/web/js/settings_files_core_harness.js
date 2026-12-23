@@ -71,6 +71,7 @@ async function page(answers = {}) {
   ctx.window = ctx;
   ctx.performance = ctx.performance || performance;
   vm.createContext(ctx);
+  require('./fake_reach')(ctx);
   vm.runInContext(fs.readFileSync(path.join(JS, 'core', 'api.js'), 'utf8'), ctx);
   ctx.MM.reauth = { run: (fn) => fn() };
   ctx.MM.you = { go() {}, up() {}, retitle() {} };

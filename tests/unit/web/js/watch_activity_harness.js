@@ -166,6 +166,7 @@ async function page(opts = {}) {
   };
   ctx.MM = { inertPage: { hold() {}, release() {} }, downloading: { subscribe: (fn) => strip.push(fn) } };
   vm.createContext(ctx);
+  require('./fake_reach')(ctx, () => !(server.refuse && server.refuse.status === 0));
   const run = (file) => vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx);
   ['core/api.js', 'core/dom.js', 'downloads/say.js', 'downloads/list.js', 'watch/core.js'].forEach(run);
   // The one script the page loads by itself: what Settings says of a problem.
@@ -476,24 +477,27 @@ const scenarios = {
     await p.open();
     const state = () => ({ title: p.title(), under: p.under(), off: p.one('.act-body').inert, lines: p.needs().length, button: p.one('.act-again').hidden ? '' : p.one('.act-again').textContent });
     p.server.refuse = { status: 0 };
-    await p.pass(2000);
+    await p.pass(47000);
     const once = p.title();
-    await p.pass(120000);
+    await p.pass(74000);
     const away = state();
     p.server.refuse = null;
     await p.click(p.one('.act-again'));
+    await p.pass(1000);
     return { once, away, count: p.$('space-tab-activity').querySelector('.space-tab__count').textContent, back: state() };
   },
   async neverCame() {
     const p = await page();
     p.server.refuse = { status: 0 };
     await p.open();
+    const wait = !p.one('.act-skel').hidden;
+    await p.pass(100000);
     const again = p.one('.act-again');
     const first = [p.title(), p.under(), p.one('.act-body').hidden, again.textContent];
     await p.click(again);
     const trying = again.textContent;
     await p.pass(700);
-    return { first, trying, then: again.textContent };
+    return { wait, first, trying, then: again.textContent };
   },
   async signedOut() {
     const p = await page({ needs: [room] });
@@ -520,10 +524,10 @@ const scenarios = {
     const p = await page({ needs: [paused] });
     await p.open();
     p.server.hangs = /activity$/;
-    await p.pass(30000);
+    await p.pass(240000);
     const away = { title: p.title(), under: p.under(), off: p.one('.act-body').inert, count: p.$('space-tab-activity').querySelector('.space-tab__count').textContent };
     p.server.hangs = null;
-    await p.pass(20000);
+    await p.pass(30000);
     const back = { title: p.title(), off: p.one('.act-body').inert };
     p.server.hangs = /resume$/;
     await p.click(p.one('[data-press="resume"]'));
@@ -536,7 +540,7 @@ const scenarios = {
     p.server.hangs = /history/;
     await p.open();
     await p.click(p.one('[data-measure="cpu"]'));
-    await p.pass(60000);
+    await p.pass(120000);
     const fail = p.one('.act-graph__fail');
     return { said: fail && fail.textContent };
   },

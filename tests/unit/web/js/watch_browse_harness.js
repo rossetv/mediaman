@@ -158,6 +158,7 @@ function load(opts = {}) {
   // The sign-in address as the real api.js builds it from the page's place.
   const pageApi = { location: ctx.location, URL, addEventListener() {} };
   pageApi.window = pageApi;
+  require('./fake_reach')(pageApi);
   vm.runInNewContext(fs.readFileSync(path.join(JS, 'core/api.js'), 'utf8'), pageApi);
   ctx.MM.api.loginUrl = pageApi.MM.api.loginUrl;
   vm.createContext(ctx);

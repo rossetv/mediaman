@@ -36,6 +36,7 @@ function load() {
   };
   ctx.window = ctx;
   vm.createContext(ctx);
+  require('./fake_reach')(ctx);
   ['core/api.js', 'core/dom.js', 'ratings.js'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx));
   const go = async () => { const due = timers; timers = []; due.forEach((fn) => fn()); await settle(); };
   const answer = async (body, status = 200) => {

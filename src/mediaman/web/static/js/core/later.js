@@ -18,21 +18,8 @@
   var pending = []; // what waits for its toast to go
 
   function request(method, url, body, keepalive) {
-    if (!keepalive) {
-      return method === 'DELETE' ? MM.api.delete(url) : MM.api[method.toLowerCase()](url, body);
-    }
-    return window.fetch(url, {
-      method: method,
-      credentials: 'same-origin',
-      headers: body ? { 'Content-Type': 'application/json' } : {},
-      body: body || undefined,
-      keepalive: true
-    }).then(function (res) {
-      return res.json().catch(function () { return {}; }).then(function (data) {
-        if (res.ok && data.ok !== false) return data;
-        throw new MM.api.APIError(data.error, data.message, res.status, null, data);
-      });
-    });
+    var how = { keepalive: !!keepalive };
+    return method === 'DELETE' ? MM.api.delete(url, how) : MM.api[method.toLowerCase()](url, body, how);
   }
 
   function later(message, what, undo) {

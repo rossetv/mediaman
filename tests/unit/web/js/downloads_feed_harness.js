@@ -68,6 +68,7 @@ function load(answers, opts = {}) {
   };
   ctx.window = ctx;
   vm.createContext(ctx);
+  require('./fake_reach')(ctx);
   SOURCES.forEach((s) => s.runInContext(ctx));
   p.MM = ctx.MM;
   p.watch = ctx.MMWatch;

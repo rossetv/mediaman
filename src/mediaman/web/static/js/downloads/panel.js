@@ -13,7 +13,7 @@
  *   prefetch()           read once while shut, so that it opens drawn
  *   returnTo(fn)         told once as the panel has gone, for what it was opened over
  *
- * Needs core/api.js and dom.js, downloading.js, modal-a11y.js, nav.js for the drag, and say.js,
+ * Needs core/reach.js, api.js and dom.js, downloading.js, modal-a11y.js, nav.js for the drag, and say.js,
  * list.js and act.js beside it.
  */
 (function () {
@@ -47,7 +47,7 @@
   var data = null; // the last answer: {admin, outage, stops, setup, rate, items}
   var readAt = 0;
   var failures = 0;
-  var cut = ''; // "unreached" or "signedout", which the answer itself cannot say
+  var cut = ''; // "signedout", or "unavailable" where mediaman answers but not this: no answer says either
   var timer = null;
   var asking = false;
   var again = false;
@@ -123,8 +123,8 @@
     if (err && err.status === 401) cut = 'signedout';
     else {
       failures += 1;
-      // One lost read is the network's hiccup, unless there is nothing yet to show.
-      if (failures > 1 || !data) cut = 'unreached';
+      // One is a hiccup, unless there is nothing yet to show.
+      if (failures > 1 || !data) cut = 'unavailable';
     }
     draw();
   }
@@ -142,7 +142,7 @@
       if (soon) ask();
       else schedule();
     }
-    return window.MM.api.get(ADDRESS, { stay: true }).then(function (answer) {
+    return window.MM.api.get(ADDRESS, { stay: true, hold: true }).then(function (answer) {
       if (mine !== epoch) again = true;
       else if (!take(answer)) failed(null);
       over();
@@ -155,7 +155,7 @@
   /* *how*: 'mine' where the press only unfolds something (MM.dom.moving). */
   function draw(quiet, how) {
     if (!isOpen()) return;
-    var outage = cut || (data ? data.outage : '');
+    var outage = cut === 'signedout' ? cut : window.MM.reach.lost() ? 'unreached' : cut || (data ? data.outage : '');
     var items = D.visible(data ? data.items : []);
     var title = admin ? 'Downloads' : 'Your requests';
     if (parts.title.textContent !== title) parts.title.textContent = title;
@@ -166,7 +166,7 @@
     var still = window.MM.dom.moving(how, parts.body);
     list.draw({
       items: items, admin: admin, outage: outage, stops: data ? data.stops : [], setup: data ? data.setup : '', asOf: readAt,
-      loading: !data && !cut, open: state.open, pressed: state.pressed, plans: state.plans, busy: state.busy, errors: state.errors, answered: state.answered, all: all
+      loading: !data && !outage, open: state.open, pressed: state.pressed, plans: state.plans, busy: state.busy, errors: state.errors, answered: state.answered, all: all
     }, quiet);
     if (quiet || calm() || list.stands() === was) still();
     else window.setTimeout(still, MOVED_MS);
@@ -211,7 +211,8 @@
     if (state.busy.outage) return;
     state.busy.outage = 'reach';
     draw();
-    ask().then(function () {
+    // The read that waits for mediaman is made as soon as this finds it.
+    window.MM.reach.ask(function () {
       delete state.busy.outage;
       draw();
     });
@@ -495,6 +496,7 @@
     e.preventDefault();
     stops[at].focus();
   }, true);
+  window.MM.reach.watch(function () { draw(); });
   // Something was pressed elsewhere on the page.
   document.addEventListener('mediaman:poll:now', function (e) {
     if (isOpen() && (e.detail || {}).by !== 'panel') ask();

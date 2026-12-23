@@ -35,6 +35,7 @@ function load(answer = () => undefined) {
   };
   ctx.window = ctx;
   vm.createContext(ctx);
+  require('./fake_reach')(ctx);
   SCRIPTS.forEach((s) => vm.runInContext(fs.readFileSync(path.join(JS, s), 'utf8'), ctx, { filename: s }));
   ctx.MM.reauth = { run: (fn, words) => { seen.asked.push(words.title); return fn(); } };
   return { C: ctx.MM.settings.downloadingConnect, seen };

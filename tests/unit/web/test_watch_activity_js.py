@@ -192,21 +192,22 @@ def test_a_past_that_did_not_load_says_so_and_is_asked_for_again_in_place():
 
 def test_out_of_reach_keeps_the_last_answer_and_says_how_old_it_is():
     out = _run("lost")
-    assert out["once"] == "One thing needs you"  # one failed ask is no news
+    assert out["once"] == "One thing needs you"  # a restart is no news
     away = out["away"]
     assert (away["title"], away["under"]) == (
         "Can’t reach mediaman",
-        "This is how it was 2 minutes ago.",
+        "As it was 1 min ago.",
     )
     assert (away["off"], away["lines"], away["button"]) == (True, 1, "Try again")
     assert (out["back"]["title"], out["back"]["off"]) == ("One thing needs you", False)
 
 
-def test_with_nothing_heard_yet_try_again_shows_that_it_asks():
+def test_with_nothing_heard_yet_it_waits_and_try_again_shows_that_it_asks():
     out = _run("neverCame")
+    assert out["wait"] is True
     assert out["first"] == [
         "Can’t reach mediaman",
-        "Check the connection and try again.",
+        "It tries again by itself.",
         True,
         "Try again",
     ]

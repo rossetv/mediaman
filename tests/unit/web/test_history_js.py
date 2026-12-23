@@ -212,6 +212,12 @@ def test_a_failed_list_shows_rows_to_come_then_the_error_and_can_be_tried_again(
     assert out["ids"] == ["3"]
 
 
+def test_a_list_lost_with_mediaman_comes_back_by_itself_and_takes_no_focus() -> None:
+    out = _run("lost")
+    assert "Can’t reach mediaman" in out["text"]
+    assert (out["asked"], out["focus"]) == (2, False)
+
+
 def test_a_slow_answer_to_a_filter_keeps_the_list_a_moment_then_shows_rows_to_come() -> None:
     assert _run("slow") == {"soon": 2, "later": 8}
 

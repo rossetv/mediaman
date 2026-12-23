@@ -46,6 +46,7 @@ _BASE_CSS = (
 _SIGNED_IN_CSS = ("css/_player.css", "css/_tv_remote.css", "css/_play_on.css")
 
 _BASE_JS = (
+    "js/core/reach.js",
     "js/core/api.js",
     "js/core/dom.js",
     "js/core/modal.js",
@@ -230,6 +231,7 @@ BUNDLES: dict[str, tuple[str, ...]] = {
         "js/tv/shell.js",
         "js/tv/rows.js",
         "js/tv/home.js",
+        "js/core/reach.js",
         "js/downloads/say.js",
         "js/title/words.js",
         "js/tv/title.js",

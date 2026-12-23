@@ -95,6 +95,7 @@ function load(state, facts) {
   const run = (f) => new Function(...names, 'MM', fs.readFileSync(path.join(JS, f), 'utf8'))(...names.map((n) => (n === 'Date' ? Clock : win[n])), win.MM);
   run('core/dom.js');
   win.MMWatch.core.el = win.MM.dom.el;
+  require('./fake_reach')(Object.assign(Object.create(win), { window: win, setTimeout: win.setTimeout }));
   ['core/api.js', 'core/modal.js', 'modal-a11y.js', 'ui-feedback.js', 'core/reauth.js', 'watch/core.js', 'watch/admin.js'].forEach(run);
   const late = [];
   win.MM.later = (message, what, undo) => new Promise((resolve) => { late.push({ message, what, undo, resolve }); });

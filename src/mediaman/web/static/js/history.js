@@ -704,7 +704,8 @@
       list.classList.remove('is-old');
       list.removeAttribute('aria-busy');
       sum.classList.add('is-waiting');
-      var node = box(icon('i-triangle-exclamation'), 'History did not load', 'Couldn’t reach mediaman. Nothing is lost.', 'Try again', 'data-hist-retry');
+      var away = MM.reach.lost() && MM.reach.words();
+      var node = box(icon('i-triangle-exclamation'), away ? away.title : 'History did not load', away ? away.line : 'Nothing is lost.', 'Try again', 'data-hist-retry');
       node.setAttribute('role', 'alert');
       list.appendChild(node);
     }
@@ -738,6 +739,12 @@
         if (me.n === asked) failed();
       });
     }
+
+    var unwatch = MM.reach.watch(function () {
+      if (!root.isConnected) { unwatch(); return; }
+      var again = !MM.reach.lost() && q('[data-hist-retry]', list);
+      if (again) (again === document.activeElement ? retry : load)(true);
+    });
 
     /* The button goes, so its focus waits on the list and then takes what came. */
     function retry() {

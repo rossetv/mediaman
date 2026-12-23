@@ -76,6 +76,7 @@ function open(opts) {
     navigator: { clipboard: { writeText: (t) => { copied.push(t); return Promise.resolve(); } } },
   };
   vm.createContext(ctx);
+  const lose = require('./fake_reach')(ctx);
   const group = doc.body.appendChild(build(doc, ['div', { 'data-you-group': 'history' }, ['div', { class: 'you-view', 'data-view': 'history', 'data-title': 'History' }]]));
   const view = group.firstElementChild;
   const root = view.appendChild(build(doc, ['div', { 'data-hist': '' },
@@ -125,7 +126,7 @@ function open(opts) {
   const input = root.querySelector('input');
   const fire = (el, type, e) => (el.listeners[type] || []).forEach((fn) => fn({ target: el, preventDefault() {}, ...e }));
   return {
-    doc, win, root, view, sizes, more, toasts, copied, steps, own, asked, menus, kinds, timers, q, input, fire, scroller, listeners, url, run,
+    doc, win, root, view, lose, sizes, more, toasts, copied, steps, own, asked, menus, kinds, timers, q, input, fire, scroller, listeners, url, run,
     show: (on) => { shown = on; fire(doc, on ? 'mm:you-shown' : 'mm:you-hidden', { detail: { group: 'history', view: 'history' } }); },
     rows: () => root.querySelectorAll('.hist'),
     ids: () => root.querySelectorAll('.hist').map((r) => r.getAttribute('data-event')),
@@ -642,6 +643,16 @@ const scenarios = {
     const text = h.q('.hx-list').textContent;
     h.press('.hx-list [data-hist-clear]');
     return { text, tools: h.q('.hx-tools').hidden, url: h.url(), asked: h.asked[h.asked.length - 1].url };
+  },
+  // It could not be had as mediaman was out of reach: it is asked for again once that is over.
+  lost: async () => {
+    const h = open({ search: '?date=week' });
+    h.lose(true);
+    h.asked[0].reject(new Error('no'));
+    await settle();
+    const text = h.q('.hx-list').textContent;
+    h.lose(false);
+    return { text, asked: h.asked.length, focus: h.doc.activeElement === h.q('.hx-list') };
   },
   wrong: async () => {
     const h = open({ search: '?date=week' });

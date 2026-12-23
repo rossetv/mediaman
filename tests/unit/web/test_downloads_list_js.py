@@ -537,10 +537,10 @@ def test_an_outage_keeps_what_was_last_drawn_and_offers_no_play_it_cannot_keep()
     assert out["engine"]["said"].startswith("Nothing is moving")
     assert out["engine"]["rows"] > 10
     assert (out["engine"]["when"], out["engine"]["rate"]) == ("On hold", "")
-    # One lost read is not yet "can't reach".
-    assert out["once"] == out["engine"]["said"]
     assert out["unreached"]["said"].startswith("Can’t reach mediaman")
     assert out["unreached"]["play"] == 0 and out["unreached"]["rows"] > 10
+    # An error is an answer: mediaman is there.
+    assert out["broken"].startswith("Downloads aren’t available right now")
     assert out["back"] == {"said": None, "play": True}
 
 

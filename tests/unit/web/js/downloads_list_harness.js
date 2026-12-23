@@ -117,6 +117,7 @@ function page({ phone = false, answer = answers.admin } = {}) {
     window: win, document: doc, Date: Clocked, Promise, CustomEvent: class { constructor(type, o) { this.type = type; Object.assign(this, o); } },
     getComputedStyle: () => ({ getPropertyValue: () => '' }),
   });
+  const lose = require('./fake_reach')(ctx);
   ['core/dom.js', 'downloads/say.js', 'downloads/list.js', 'downloads/act.js', 'downloads/panel.js']
     .forEach((f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx));
   const panel = win.MM.downloads.panel;
@@ -126,7 +127,7 @@ function page({ phone = false, answer = answers.admin } = {}) {
   const row = (key) => q('[data-k="' + key + '"]');
   const words = (node, s) => { const n = node.querySelector(s); return n && !n.hidden ? n.textContent : ''; };
   const p = {
-    doc, win, chip, server, sent, panel, q, qa, row,
+    doc, win, chip, server, sent, panel, q, qa, row, lose,
     async open(admin = true) { panel.open(chip, admin); await settle(); },
     async press(node) { click(doc, node); await settle(); },
     // With a finger, where a click alone is a key's.
@@ -905,15 +906,16 @@ const scenarios = {
     p.server.answer = { ...answers.admin, outage: 'engine', items: [] };
     await p.advance(5000);
     const engine = { said: p.outage(), rows: p.qa('.dlp-row').length, when: p.told('movie-512').when, rate: p.q('.dlp__rate').textContent };
-    p.server.refuse = { status: 0, message: 'no' };
-    await p.advance(5000);
-    const once = p.outage();
-    await p.advance(5000);
+    p.lose(true);
     const unreached = { said: p.outage(), play: p.qa('.dlp-play').length, rows: p.qa('.dlp-row').length };
+    p.lose(false);
+    p.server.refuse = { status: 500, message: 'no' };
+    await p.advance(30000);
+    const broken = p.outage();
     p.server.refuse = null;
     p.server.answer = answers.admin;
-    await p.press(p.q('[data-act="reach"]'));
-    return { engine, once, unreached, back: { said: p.outage(), play: p.qa('.dlp-play').length > 0 } };
+    await p.advance(60000);
+    return { engine, unreached, broken, back: { said: p.outage(), play: p.qa('.dlp-play').length > 0 } };
   },
 
   async stops() {

@@ -1,0 +1,109 @@
+"""When a page says that mediaman does not answer, and what its requests do meanwhile
+(core/reach.js and core/api.js), run under node with a clock that is stepped."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+
+HARNESS = Path(__file__).with_name("js") / "reach_harness.js"
+
+
+@pytest.fixture(scope="module")
+def out() -> dict:
+    result = subprocess.run(["node", str(HARNESS)], capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def test_a_restart_is_silent_and_a_read_is_answered_as_soon_as_it_is_over(out) -> None:
+    assert out["restart"] == {
+        "during": {"read": "waits", "asked": 1},
+        "read": "came",
+        "soon": True,
+        "asked": 2,
+        "said": [],
+    }
+    assert out["slowRestart"] == []
+
+
+def test_a_long_silence_is_said_and_ends_by_itself(out) -> None:
+    lost = out["lost"]
+    assert lost["before"] == {"said": 0, "read": "waits"}
+    assert lost["lost"]["said"] == "Can’t reach mediaman"
+    assert lost["lost"]["read"]["error"] == "network_error"
+    assert lost["lost"]["poll"] == "waits"
+    assert lost["slower"] <= 26
+    assert (lost["poll"], lost["after"], lost["last"]) == ("came", False, "")
+
+
+def test_time_asleep_or_hidden_does_not_count(out) -> None:
+    assert out["night"] == {"woken": 0, "later": True}
+    assert out["shownAgain"] == {"hidden": 0, "said": []}
+
+
+def test_a_read_that_hangs_is_let_go_and_asked_again(out) -> None:
+    assert out["hung"] == {"held": 1, "asked": 2, "read": "came"}
+
+
+def test_an_older_read_that_still_hangs_is_asked_anew_once_mediaman_is_back(out) -> None:
+    got = out["hungOverARestart"]
+    assert (got["old"], got["write"]) == ("came", "waits")
+    assert got["sent"] == ["/a", "/a", "/b", "/b", "/w"]
+
+
+def test_a_read_only_it_gets_no_answer_to_fails_and_mediaman_is_not_called_away(out) -> None:
+    assert out["neverAnswered"] == {"read": "failed", "said": []}
+
+
+def test_a_write_whose_answer_was_lost_is_not_sent_again_and_says_it_is_not_known(out) -> None:
+    for how in ("cut", "away"):
+        got = out["writeCut"][how]
+        assert (got["write"]["error"], got["doubt"], got["sent"]) == ("network_error", True, 1)
+
+
+def test_a_write_pressed_in_the_gap_is_sent_once_after_it(out) -> None:
+    got = out["writeInTheGap"]
+    # Where a play is now would be wrong later, so it is not kept.
+    assert got["during"] == {
+        "write": "waits",
+        "moment": "network_error",
+        "sent": ["/api/watch/progress"],
+    }
+    assert (got["write"], got["sent"]) == ("came", ["/api/watch/progress", "/w"])
+
+
+def test_a_write_pressed_while_mediaman_is_lost_is_refused_unsent(out) -> None:
+    got = out["writeWhileLost"]
+    assert got["sent"] == 0
+    assert got["write"]["message"] == "Can’t reach mediaman. Nothing was sent."
+
+
+def test_an_answer_of_mediamans_own_is_never_called_silence(out) -> None:
+    assert out["ownAnswers"] == {
+        str(status): ["failed", status, 1, False] for status in (401, 404, 500, 503)
+    }
+
+
+def test_offline_is_said_once_a_request_has_failed_and_goes_as_the_network_is_back(out) -> None:
+    assert out["offline"] == {
+        "unasked": 0,
+        "blip": 0,
+        "said": "You’re offline",
+        "poll": "came",
+        "last": "",
+    }
+
+
+def test_a_read_its_caller_gives_up_is_not_made_later(out) -> None:
+    assert out["givenUp"] == {"read": "AbortError", "asked": 1}
+
+
+def test_a_poll_that_comes_due_again_joins_the_read_that_waits(out) -> None:
+    assert out["polls"] == 1
