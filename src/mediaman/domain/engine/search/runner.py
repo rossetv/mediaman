@@ -62,6 +62,7 @@ from typing import Any
 
 from mediaman.domain.engine import failures, shadow, state
 from mediaman.domain.engine.api import (
+    STOPPED,
     DailyLimitUsed,
     EngineUnavailable,
     EpisodeRef,
@@ -497,6 +498,10 @@ class SearchRunner:
                 conn, unit.kind, unit.title_id, unit.season, job["created_at"]
             )
             asked, chosen = asked or bool(theirs), chosen | theirs
+        if chosen:
+            # Another copy they stopped since is asked for no more.
+            stopped = _stopped_since(conn, unit, job["created_at"])
+            replacing, chosen = replacing - stopped, chosen - stopped
         if first is not None:
             try:
                 first(conn)
@@ -2122,6 +2127,17 @@ def _file_sources(conn: sqlite3.Connection, unit: Unit) -> set[tuple[int, str]]:
         )
         params = (unit.title_id, unit.season or 0)
     return {(r[0], r[1]) for r in conn.execute(sql, params) if r[1] is not None}
+
+
+def _stopped_since(conn: sqlite3.Connection, unit: Unit, since: str) -> frozenset[int]:
+    """The title's episodes (or the movie) a person stopped a download of after *since*."""
+    rows = conn.execute(
+        "SELECT COALESCE(i.episode_id, i.movie_id) FROM engine_grabs g"
+        " JOIN engine_grab_items i ON i.grab_id = g.id WHERE g.kind = ? AND g.title_id = ?"
+        " AND g.state = 'cancelled' AND g.last_error = ? AND g.state_since >= ?",
+        (unit.kind, unit.title_id, STOPPED, since),
+    )
+    return frozenset(row[0] for row in rows)
 
 
 def _parsed(c: Candidate) -> dict[str, object]:
