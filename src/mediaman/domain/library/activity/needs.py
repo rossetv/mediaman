@@ -25,7 +25,6 @@ from mediaman.domain.engine.api import (
     QueueStatus,
     TitleKey,
 )
-from mediaman.domain.engine.decide.whose import dated_name
 from mediaman.platform.db import is_scan_running
 from mediaman.shared.time import now_utc
 
@@ -332,6 +331,7 @@ def _why(row: Row) -> str:
 def _by_one_name(built: Built, read: _Read) -> tuple[Built, _Read]:
     """*built* and *read* with one name for each title: where a sentence of theirs tells it from
     another of its name by the year, its year is in all of them."""
+    from mediaman.domain.engine.decide.whose import dated_name
     from mediaman.domain.eviction.incoming import notice_key
 
     said = "\n".join(
