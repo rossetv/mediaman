@@ -322,7 +322,7 @@ class LiveEngine:
                     size_bytes=wish.size,
                     remaining_bytes=wish.size,
                     added_at=parse_iso_utc(wish.chosen.since),
-                    replaces_existing=True,
+                    replaces_existing=wish.chosen.replaces,
                     asked=True,
                     attention=NO_ROOM,
                     unfetched=True,
