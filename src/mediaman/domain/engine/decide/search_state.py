@@ -277,17 +277,6 @@ def claim_next(
             )
 
 
-def keeps_in_doubt(conn: sqlite3.Connection, kind: str, tmdb_id: int) -> bool:
-    """Whether a download of the title waits for a person, as it may be another title's."""
-    table = "engine_movies" if kind == "movie" else "engine_series"
-    row = conn.execute(
-        f"SELECT 1 FROM engine_grabs g JOIN {table} t ON t.id = g.title_id"
-        " WHERE g.kind = ? AND t.tmdb_id = ? AND g.state = 'held' AND g.in_doubt = 1 LIMIT 1",
-        (kind, tmdb_id),
-    ).fetchone()
-    return row is not None
-
-
 def sweep_waits(conn: sqlite3.Connection, now: str) -> bool:
     """Whether a sweep's search waits to run. Only the oldest is left waiting: any beside it are
     closed unrun, as they would all run at once when the daily limits let them."""

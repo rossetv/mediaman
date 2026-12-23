@@ -32,9 +32,8 @@ class Standing:
     release_name: str | None = None
     #: It may be another show's, or a person keeps it: only a person has it replaced.
     left_alone: bool = False
-    #: It was taken though it may be another title's: any copy as good that is surely the title's is
-    #: better.
-    doubtful: bool = False
+    #: How long it runs, in seconds, where that was read.
+    length: float | None = None
     #: Its languages do not say whether it holds the preferred one.
     language_open: bool = False
 

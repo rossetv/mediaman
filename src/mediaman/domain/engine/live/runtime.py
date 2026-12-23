@@ -41,6 +41,7 @@ from mediaman.domain.engine.gate import EngineMode, engine_mode
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.grab.grabber import Grabber
 from mediaman.domain.engine.importing import cleanup
+from mediaman.domain.engine.importing.mover import Mover
 from mediaman.domain.engine.importing.plex_scan import PlexScanner
 from mediaman.domain.engine.importing.run import Importer, mark_root
 from mediaman.domain.engine.importing.watcher import Watcher
@@ -58,7 +59,11 @@ from mediaman.domain.engine.live.config import (
     media_roots,
 )
 from mediaman.domain.engine.metadata.anime_lists import AnimeLists
-from mediaman.domain.engine.metadata.refresh import RefreshSources, run_due_refreshes
+from mediaman.domain.engine.metadata.refresh import (
+    RefreshSources,
+    refresh_title,
+    run_due_refreshes,
+)
 from mediaman.domain.engine.metadata.tmdb import TmdbMetadataClient
 from mediaman.domain.engine.metadata.tvmaze import TvmazeClient
 from mediaman.domain.engine.metadata.xem import XemClient
@@ -79,6 +84,8 @@ logger = logging.getLogger(__name__)
 #: Titles one metadata pass refreshes at most; on a first run every title is due.
 REFRESHES_PER_TICK = 10
 SEARCH_EVERY_S = 60.0
+#: How soon a move of files that a person asked for begins.
+MOVES_EVERY_S = 5.0
 QUEUE_EVERY_S = 300.0
 REFRESH_EVERY_S = 300.0
 SETTINGS_EVERY_S = 300.0
@@ -190,6 +197,7 @@ class Runtime:
         self.rss: RssLoop | None = None
         self.ticker = ticker.Ticker()
         self._looking_over: threading.Thread | None = None
+        self._moving: threading.Thread | None = None
         self.parts: RuntimeParts | None = None
         # The settings routes and the ticker both bring the indexers up to date.
         self._reload_lock = threading.Lock()
@@ -353,6 +361,7 @@ class Runtime:
                 )
 
         if mode == "on":
+            self._register_mover(scanner)
             # Before any search: it says which libraries are there.
             self.ticker.register(
                 "libraries",
@@ -474,6 +483,39 @@ class Runtime:
         tk.register("prune-events", PRUNE_EVERY_S, prune)
         tk.register("show-asked", SEARCH_EVERY_S, show_asked)
         tk.register("settings", SETTINGS_EVERY_S, reload_indexers)
+
+    def _register_mover(self, scanner: PlexScanner) -> None:
+        """Move files from the show they lie under to the one they are of, as a person asked."""
+
+        def add_show(conn: sqlite3.Connection, tmdb_id: int, beside: int) -> None:
+            self._read_tmdb(conn)
+            actions.add_beside(
+                conn, "on", tmdb_id, beside, now=self._clock(), sources=self.sources,
+                refresh_title=refresh_title,
+            )  # fmt: skip
+
+        mover = Mover(
+            self._connect,
+            add_show=add_show,
+            playing=self._playing,
+            request_scan=scanner.request,
+            clock=lambda: self._clock().isoformat(),
+            should_stop=lambda: self.ticker.stopping,
+        )
+
+        def move() -> None:
+            try:
+                mover.run()
+            except Exception:
+                logger.exception("moving files between two shows failed")
+
+        def move_due() -> None:
+            # Not on the ticker's thread: a copy takes minutes.
+            if (self._moving is None or not self._moving.is_alive()) and mover.due():
+                self._moving = threading.Thread(target=move, name="engine-mover", daemon=True)
+                self._moving.start()
+
+        self.ticker.register("moves", MOVES_EVERY_S, move_due)
 
     def _read_tmdb(self, conn: sqlite3.Connection) -> None:
         """Make the TMDB client again when the saved token has changed; none once cleared."""

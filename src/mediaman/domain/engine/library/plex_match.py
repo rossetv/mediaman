@@ -13,6 +13,7 @@ import sqlite3
 from collections.abc import Iterator
 from dataclasses import dataclass
 
+from mediaman.domain.engine.decide.whose import dated_name
 from mediaman.domain.engine.library import plex_paths
 
 
@@ -55,10 +56,6 @@ def told(found: Mismatch) -> str:
     )
 
 
-def _named(title: str, year: int | None) -> str:
-    return f"{title} ({year})" if year and not title.endswith(f"({year})") else title
-
-
 def mismatches(conn: sqlite3.Connection) -> Iterator[Mismatch]:
     to_mine, to_plex = plex_paths.path_mapper(conn), plex_paths.ToPlex(lambda: conn)
     for kind in ("tv", "movie"):
@@ -88,8 +85,8 @@ def mismatches(conn: sqlite3.Connection) -> Iterator[Mismatch]:
                         kind=kind,
                         title_id=title["id"],
                         tmdb_id=title["tmdb_id"],
-                        ours=_named(title["title"], title["year"]),
-                        theirs=_named(item["title"], item["year"]),
+                        ours=dated_name(title["title"], title["year"]),
+                        theirs=dated_name(item["title"], item["year"]),
                         files={path: files[path] for path in listed},
                     )
 

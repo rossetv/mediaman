@@ -226,8 +226,9 @@ def test_try_another_copy_is_not_pressed_on_the_title_that_took_the_place_of_the
             ".some((a) => a.playState === 'running' && isFinite(a.effect.getComputedTiming().endTime))"
         )
         where = _middle(next_one)
-        # The slide has just come to its end, or there was none.
-        page.clock.run_for(250 if still else 500)
+        # The slide has just come to its end, or there was none; its end is as the first frame
+        # sees it, the page's clock having stood while it slid.
+        page.clock.run_for(250)
         page.touchscreen.tap(*where)
         page.clock.run_for(450)
         assert asked == ["movie-501"]

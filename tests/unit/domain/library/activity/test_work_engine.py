@@ -189,6 +189,13 @@ def test_a_used_up_daily_limit_is_told_as_needing_nobody(conn, fake, monkeypatch
     assert _work(conn)["care"] == [{"line": line, "needs_you": False}]
 
 
+def test_a_line_that_sends_a_person_to_quality_and_files_leads_there(conn, fake, monkeypatch):
+    said = "The file of Tide may be another film. Say in Settings, under Quality & Files, what is."
+    monkeypatch.setattr(fake, "health", lambda: Health((said, "Indexer A refused its key.")))
+
+    assert [line.get("to") for line in _work(conn)["care"]] == ["/?you=settings/files", None]
+
+
 def test_a_problem_that_passes_by_itself_needs_nobody(conn, fake, monkeypatch):
     waiting = Problem("indexer_down", "wait", "find", "indexer", "Indexer A is away for now.")
     stuck = Problem("indexer_key", "warn", "find", "indexer", "Indexer B refused its key.")

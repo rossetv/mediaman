@@ -68,7 +68,7 @@ from mediaman.domain.engine.grab.nzb_fetch import (
 from mediaman.domain.engine.grab.nzb_names import names_no_episode
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.indexers.status import IndexerStatusService
-from mediaman.domain.engine.library import asking, namesakes, presence
+from mediaman.domain.engine.library import asking, presence
 from mediaman.platform.db import get_db
 from mediaman.platform.db.engine_schema import DEFAULT_CATEGORIES
 from mediaman.shared.time import now_utc
@@ -358,11 +358,6 @@ class Grabber:
             if asks := asking.pages(conn).get(folder):
                 raise LibraryAsks(presence.why_away(conn, folder), asks)
             raise LibraryAway(presence.why_away(conn, folder))
-
-        if namesakes.waits_for_another(conn, unit.kind, unit.title_id, ctx.mistaken & set(slots)):
-            raise GrabRefused(
-                f"{candidate.name}: the file there stays while the other show's disk is away"
-            )
 
         asked = asked or picked or origin == "press"
         priority = _priority(origin, replace_existing=replace_existing, asked=asked)

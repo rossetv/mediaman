@@ -705,6 +705,11 @@ def get_movie_file(conn: sqlite3.Connection, file_id: int) -> sqlite3.Row | None
     return _one(conn, "SELECT * FROM engine_movie_files WHERE id = ?", file_id)
 
 
+#: In engine_meta, by the kind of grab, by file and by episode or film: whether it was wanted, and
+#: its file open to upgrades, when a person stopped the file's replacement.
+BEFORE_STOP = "before_stop:"
+
+
 def remove_file(conn: sqlite3.Connection, kind: str, file_id: int) -> None:
     """Delete a file row (kind ``"episode"`` or ``"movie"``) once it is no longer current.
 
@@ -730,6 +735,10 @@ def remove_file(conn: sqlite3.Connection, kind: str, file_id: int) -> None:
         if held is not None:
             raise ValueError(f"file {file_id} is still named by import step {held['id']}")
         conn.execute(f"DELETE FROM {files} WHERE id = ?", (file_id,))
+        stopped = f"{BEFORE_STOP}{grab_kind}:{file_id}"
+        conn.execute(
+            "DELETE FROM engine_meta WHERE key > ? AND key < ?", (f"{stopped}:", f"{stopped};")
+        )
 
 
 def unknown_quality_at_cutoff(file_row: sqlite3.Row) -> bool:

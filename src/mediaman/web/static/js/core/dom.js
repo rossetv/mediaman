@@ -179,6 +179,31 @@
     return { at: at, named: named, box: box };
   }
 
+  /* Keeps when *button* was last seen to move in the slide *was*. A crawl is seen once it has gone a pixel. */
+  function note(was, button) {
+    var place = button.getBoundingClientRect();
+    var before = was.seen.get(button) || was.at.get(button);
+    if (before && Math.abs(place.top - before.top) <= 1 && Math.abs(place.left - before.left) <= 1) return;
+    was.seen.set(button, place);
+    was.last.set(button, global.performance.now());
+  }
+
+  function look(was) { global.MM.dom.qa(PRESSED, was.box).forEach(function (b) { note(was, b); }); }
+
+  /* Looks at every frame until the slide is over: what is held on to after it has stopped counts from
+     when it stopped, not from when it was let go. */
+  function watch(was) {
+    if (!global.requestAnimationFrame) return;
+    var asking = true;
+    global.requestAnimationFrame(function () {
+      // A stand-in that calls at once would never end.
+      if (asking || sliding.indexOf(was) === -1) return;
+      look(was);
+      watch(was);
+    });
+    asking = false;
+  }
+
   /* Whether *button* stands elsewhere than it did in *was*. One drawn anew where the same one was has not moved. */
   function moved(button, was) {
     if (was.box && !was.box.contains(button)) return false;
@@ -212,7 +237,11 @@
     // What only opens what is folded does no harm.
     if (button && button.getAttribute('aria-expanded') === null) {
       if (movedAt.has(button)) brought(movedAt.get(button).at, movedAt.get(button).how);
-      sliding.forEach(function (was) { if (moved(button, was)) brought(now, was.how); });
+      sliding.forEach(function (was) {
+        if (!moved(button, was)) return;
+        note(was, button);
+        brought(was.last.get(button), was.how);
+      });
     }
     return began < unread + UNREAD_MS || (began - before.at < DOUBLE_TAP_MS && came >= before.at);
   }
@@ -457,11 +486,19 @@
     moving: function (how, box) {
       var was = places(box);
       was.how = how;
+      was.seen = new WeakMap(); // where each was last seen to have moved to
+      was.last = new WeakMap(); // and when
       sliding.push(was);
+      watch(was);
       return function () {
+        look(was);
         sliding.splice(sliding.indexOf(was), 1);
         global.MM.dom.qa(PRESSED, box).forEach(function (b) {
-          if (moved(b, was)) movedAt.set(b, { at: global.performance.now(), how: how });
+          if (!moved(b, was)) return;
+          // Another slide may have seen it move later than this one did.
+          var had = movedAt.get(b);
+          var at = was.last.get(b);
+          if (!had || had.at < at) movedAt.set(b, { at: at, how: how });
         });
       };
     },
