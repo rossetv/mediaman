@@ -39,7 +39,7 @@ function asABrowser() {
   };
 }
 
-function page({ name = 'one', who = 'admin', phone = false, more = {}, copies = false } = {}) {
+function page({ name = 'one', who = 'admin', phone = false, more = {}, copies = false, reduced = false } = {}) {
   asABrowser();
   const doc = makeDocument();
   doc.dispatchEvent = (e) => (doc.listeners[e.type] || []).slice().forEach((fn) => fn(e));
@@ -63,7 +63,7 @@ function page({ name = 'one', who = 'admin', phone = false, more = {}, copies = 
   };
   const win = {
     performance: { now: () => clock },
-    matchMedia: (q) => ({ matches: phone && q.includes('max-width'), addEventListener() {} }),
+    matchMedia: (q) => ({ matches: q.includes('reduced-motion') ? reduced : phone && q.includes('max-width'), addEventListener() {} }),
     setTimeout, clearTimeout, history,
     addEventListener: (type, fn) => { if (type === 'popstate') popped.push(fn); },
     location: { href: '/', pathname: '/', search: '', assign() {} },
@@ -105,7 +105,7 @@ function page({ name = 'one', who = 'admin', phone = false, more = {}, copies = 
   const q = (s) => doc.body.querySelector(s);
   const text = (node, s) => { const n = node && node.querySelector(s); return n ? n.textContent : ''; };
   const p = {
-    doc, server, sent, q, lose, panel: win.MM.downloads.panel,
+    doc, server, sent, q, lose, history, panel: win.MM.downloads.panel,
     async advance(ms) {
       const until = clock + ms;
       for (;;) {
@@ -313,6 +313,25 @@ const scenarios = {
     await settle();
     out.chosen = [p.told('tv-201').when, p.q('.you__title').textContent];
     out.without = (await page({ name: 'season' }).open()).buttons('tv-201');
+    return out;
+  },
+
+  // Shut by Back or by Escape: the focus is where it was, and with motion reduced nothing of the
+  // pane is left to fade.
+  async shut() {
+    const out = {};
+    for (const way of ['back', 'escape']) {
+      const p = page({ reduced: true });
+      const chip = p.doc.body.appendChild(p.doc.createElement('button'));
+      await p.advance(0);
+      chip.focus();
+      p.panel.open(chip, true);
+      await settle();
+      if (way === 'back') p.history.back();
+      else fire(p.doc, p.doc.activeElement, 'keydown', { key: 'Escape' });
+      await settle();
+      out[way] = [p.panel.isOpen(), p.q('.dlp').hidden, p.doc.activeElement === chip];
+    }
     return out;
   },
 

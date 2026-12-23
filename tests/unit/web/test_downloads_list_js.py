@@ -151,3 +151,8 @@ def test_unreached_keeps_the_rows_signed_out_drops_them_and_the_first_moment_wai
     assert seen["broken"][1] == "12 min, ready in 12 minutes"
     assert seen["signedOut"] == [["You’re signed out"], []]
     assert seen["first"] == ["One moment"]
+
+
+def test_back_and_escape_give_the_focus_back_and_leave_nothing_drawn_with_motion_reduced() -> None:
+    # Shut, hidden at once, and the focus where it was.
+    assert _run("shut") == {"back": [False, True, True], "escape": [False, True, True]}

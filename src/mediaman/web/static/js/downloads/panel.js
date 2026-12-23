@@ -48,6 +48,7 @@
   var view = null; // what was last drawn
 
   var phone = window.matchMedia('(max-width: 699.98px)');
+  var calm = window.matchMedia('(prefers-reduced-motion: reduce)');
 
   function isOpen() { return !!root && root.classList.contains('is-open'); }
   // A dialog over the panel holds it inert.
@@ -317,16 +318,19 @@
     parts.copies = el('div', 'you-view dlp__copies', null, { 'data-wide': '' });
     parts.copies.inert = true;
     parts.live = el('p', 'sr-only', null, { role: 'status' });
+    parts.bar = el('header', 'you__bar', [parts.back, parts.title, shut]);
+    // A press of its buttons is no drag: the drag would take the click with it.
+    [parts.back, shut].forEach(function (b) { b.addEventListener('pointerdown', function (e) { e.stopPropagation(); }); });
     parts.panel = el('section', 'you__panel', [
-      parts.grab, el('header', 'you__bar', [parts.back, parts.title, shut]), el('div', 'you__views', [parts.main, parts.copies]), parts.live
+      parts.grab, parts.bar, el('div', 'you__views', [parts.main, parts.copies]), parts.live
     ], { role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'dlp-title' });
     root = el('div', 'you dlp', [el('div', 'you__veil'), parts.panel], { id: 'dlp' });
     root.inert = true;
     root.hidden = true;
     document.body.appendChild(root);
-    // Pulled down by its handle or its title, the sheet shuts, as the Profile sheet does (nav.js).
+    // Pulled down by its handle or its bar, the sheet shuts, as the Profile sheet does (nav.js).
     if (window.MM.dragShut) {
-      drops = [parts.grab, parts.title].map(function (handle) {
+      drops = [parts.grab, parts.bar].map(function (handle) {
         return window.MM.dragShut(handle, parts.panel, isOpen, function () { close(true); });
       });
     }
@@ -395,7 +399,7 @@
     }
     if (window.location.href === stoodAt) e.stopImmediatePropagation();
     stoodAt = '';
-    if (!going) close(false);
+    if (!going) close(true);
     else if (isOpen()) enter(); // opened again before the browser had gone back
     gone();
   }, true);
@@ -464,7 +468,9 @@
     if (copying) mainAgain();
     root.classList.remove('is-open');
     root.inert = true;
-    window.setTimeout(function () { if (!isOpen()) root.hidden = true; }, 300);
+    // With motion reduced nothing plays out: its veil would only fade over the page.
+    if (calm.matches) root.hidden = true;
+    else window.setTimeout(function () { if (!isOpen()) root.hidden = true; }, 300);
     if (window.MM.downloading) window.MM.downloading.panel(false);
     window.MM.inertPage.release(root);
     unhold();
