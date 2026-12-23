@@ -15,7 +15,7 @@ You need NZBGet, a Newznab indexer and a free TMDB token. There are no torrents.
 | Categories | `mm-movies`, `mm-tv`, `mm-anime` |
 | Each category's `DestDir` | `<library folder>/.mediaman-incoming/<category>` |
 
-On NZBGet 25.4 or newer, Settings → Downloading offers to do the last three for you.
+On NZBGet 25.4 or newer, mediaman sets the last three itself.
 
 NZBGet sees another path? Once connected, Settings → Quality & Files asks where mediaman finds it.
 

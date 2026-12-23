@@ -1,8 +1,9 @@
 """Admin JSON routes of Settings, Downloading: whether mediaman can download, what stands in
 its way, and what it downloads with. Absent (404) while the engine gate is off.
 
-The read asks NZBGet for its status and settings and no indexer, and writes nothing. Only a
-check asks the indexers. No answer holds a key, a password, or more of NZBGet's settings than
+The read asks NZBGet for its status and settings and no indexer. Where NZBGet lacks what mediaman
+needs it has that set right (``nzbget_right``), and does not wait for it. Only a check asks the
+indexers. No answer holds a key, a password, or more of NZBGet's settings than
 is named here.
 
 The engine's modules are imported inside the handlers, so a started app with the gate off
@@ -11,23 +12,19 @@ loads none of them.
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import sqlite3
-import threading
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import Future, wait
 from dataclasses import replace
 from datetime import datetime
-from functools import partial
-from typing import TYPE_CHECKING, Annotated, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import requests
 from fastapi import APIRouter, Depends, Request
-from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, model_validator
 from starlette.responses import Response
 
 from mediaman.domain.auth.middleware import get_current_admin
@@ -70,20 +67,6 @@ _INDEXER_S = 10.0
 _CHECK_S = 25.0
 # Asked by itself at each return to the page, so far above what going between tabs makes.
 _REREAD_LIMITER = RateLimiter(max_attempts=60, window_seconds=60, key="actor")
-#: Held while NZBGet's settings are being changed.
-_changing = threading.Lock()
-#: The reasons of ``SetupNotDone`` under which NZBGet's settings are as they were.
-_NOTHING_WRITTEN = frozenset(
-    {
-        "nzbget_old",
-        "nzbget_login",
-        "nzbget_busy",
-        "nzbget_paused",
-        "nzbget_unloaded",
-        "nzbget_start_options",
-        "nzbget_changed",
-    }
-)
 
 
 class _Check(BaseModel):
@@ -97,12 +80,6 @@ class _Check(BaseModel):
         if self.what == "indexer" and self.id is None:
             raise ValueError("an indexer is checked by its id")
         return self
-
-
-class _Categories(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    kinds: Annotated[list[Literal["movie", "tv", "anime"]], Field(min_length=1, max_length=3)]
 
 
 @router.get("/downloading")
@@ -131,7 +108,7 @@ def check(request: Request, body: _Check, admin: str = Depends(get_current_admin
     refused = throttled(SETTINGS_TEST_LIMITER, admin, "Too many checks.")
     if refused is not None:
         return refused
-    from mediaman.domain.engine import health_check, news_server, problems
+    from mediaman.domain.engine import health_check, news_server, nzbget_right, problems
     from mediaman.domain.engine.clients.checks import Level
 
     conn = get_db()
@@ -148,12 +125,14 @@ def check(request: Request, body: _Check, admin: str = Depends(get_current_admin
     client = None
     nzbget_wanted = body.what != "indexer"
     if nzbget_wanted:
-        client, _ = health_check.client_rows(conn, secret_key)
+        client = health_check.client_row(conn, secret_key)
         if client is not None and (not client["enabled"] or client.get("unreadable")):
             client = None
     check_client = None if client is None else health_check.client_check(conn, client, client["id"])
 
     asked, results, outcomes = _ask_all(client, check_client, slots)
+    if asked is not None and asked.answer == "ok":
+        nzbget_right.look(secret_key, asked=True)
 
     _record(getattr(request.app.state, "engine", None), outcomes)
     for outcome in outcomes:
@@ -239,81 +218,6 @@ def resume(request: Request, admin: str = Depends(get_current_admin)) -> Respons
     return respond_ok(_body(request))
 
 
-@router.post("/downloading/categories")
-async def add_categories(
-    request: Request, body: _Categories, admin: str = Depends(get_current_admin)
-) -> Response:
-    """Add NZBGet's categories for the libraries of the kinds named; see ``_change_nzbget``."""
-    from mediaman.domain.engine.clients import nzbget_setup
-
-    def change() -> Callable[[], object] | Response:
-        wanted = _to_add(request, body.kinds)
-        if isinstance(wanted, Response):
-            return wanted
-        return partial(nzbget_setup.add_categories, *wanted)
-
-    return await _change_nzbget(request, admin, change)
-
-
-@router.post("/downloading/stop-renaming")
-async def stop_renaming(request: Request, admin: str = Depends(get_current_admin)) -> Response:
-    """Have NZBGet no longer rename what it unpacks, which loses a pack's episodes; see
-    ``_change_nzbget``."""
-    from mediaman.domain.engine.clients import nzbget_setup
-
-    def change() -> Callable[[], object] | Response:
-        client = _client_in_use(request)
-        if isinstance(client, Response):
-            return client
-        return partial(nzbget_setup.stop_renaming, _nzbget_client(client))
-
-    return await _change_nzbget(request, admin, change)
-
-
-async def _change_nzbget(
-    request: Request, admin: str, prepare: Callable[[], Callable[[], object] | Response]
-) -> Response:
-    """Change NZBGet's settings by what *prepare* returns, restart NZBGet and answer as the read
-    does. When it was not done, or something is left to do, the error is the code of
-    ``nzbget_setup.SetupNotDone``: 409 when nothing was written, else 502. While one change
-    goes on another is refused with ``nzbget_adding``.
-    """
-    from mediaman.domain.engine import read_cache
-    from mediaman.domain.engine.clients.nzbget_setup import SetupNotDone
-    from mediaman.domain.engine.daemon_pool import DaemonPool
-
-    refused = throttled(SETTINGS_WRITE_LIMITER, admin, "Too many settings changes.")
-    if refused is not None:
-        return refused
-    if not _changing.acquire(blocking=False):
-        return respond_err(
-            "nzbget_adding", status=409, message="NZBGet's settings are already being changed."
-        )
-    done = None
-    try:
-        change = await run_in_threadpool(prepare)
-        if isinstance(change, Response):
-            return change
-        # A thread of its own: this takes 20 seconds and more, and the few threads that
-        # serve requests are every page's.
-        pool = DaemonPool(1, "nzbget-settings")
-        done = pool.submit(change)
-        # Freed when the work ends, whether or not anyone still waits for the answer.
-        done.add_done_callback(lambda _done: _changing.release())
-        pool.shutdown(wait=False)
-    finally:
-        if done is None:
-            _changing.release()
-    try:
-        await asyncio.wrap_future(done)
-    except SetupNotDone as exc:
-        status = 409 if exc.code in _NOTHING_WRITTEN else 502
-        return respond_err(exc.code, status=status, message=str(exc))
-    finally:
-        read_cache.forget_all()  # NZBGet's settings may be new ones now
-    return respond_ok(await run_in_threadpool(_body, request))
-
-
 def _nzbget_changed(request: Request) -> None:
     """NZBGet answers, or goes on, again: what was held of it before is read anew."""
     engine = getattr(request.app.state, "engine", None)
@@ -326,39 +230,10 @@ def _client_in_use(request: Request) -> dict[str, Any] | Response:
     """The download client in use, or why there is none to ask."""
     from mediaman.domain.engine import health_check
 
-    client, _ = health_check.client_rows(get_db(), request.app.state.config.secret_key)
+    client = health_check.client_row(get_db(), request.app.state.config.secret_key)
     if client is None or not client["enabled"] or client.get("unreadable"):
         return respond_err("no_nzbget", status=409, message="NZBGet is not connected.")
     return client
-
-
-def _to_add(
-    request: Request, kinds: Sequence[str]
-) -> tuple[NzbgetClient, dict[str, str]] | Response:
-    """The client in use and the categories its libraries of *kinds* want of it, each with its
-    folder as NZBGet names it; or why nothing can be added."""
-    from mediaman.domain.engine import health_check
-    from mediaman.domain.engine.clients.nzbget_setup import incoming_dest
-
-    conn = get_db()
-    found = health_check.find(
-        conn,
-        request.app.state.config.secret_key,
-        read_delete_allowed_roots_setting(conn, quiet=True),
-        mode=engine_mode(),
-        now=now_utc(),
-    )
-    client = found.client
-    if client is None or not client["enabled"] or client.get("unreadable"):
-        return respond_err("no_nzbget", status=409, message="NZBGet is not connected.")
-    wanted = {
-        library.category: incoming_dest(library.fact.folder, library.category, found.mappings)
-        for library in found.libraries
-        if library.fact.kind in kinds and library.fact.folder is not None
-    }
-    if not wanted:
-        return respond_err("invalid", status=422, message="No library folder is chosen.")
-    return _nzbget_client(client), wanted
 
 
 # === The read ===
@@ -371,7 +246,7 @@ def _body(request: Request) -> dict[str, Any]:
 
 def _read(request: Request, *, probe: bool = True) -> tuple[dict[str, Any], Found]:
     """The whole answer, and what it was made from."""
-    from mediaman.domain.engine import health_check, problems
+    from mediaman.domain.engine import health_check, nzbget_right, problems
 
     conn = get_db()
     secret_key = request.app.state.config.secret_key
@@ -388,6 +263,8 @@ def _read(request: Request, *, probe: bool = True) -> tuple[dict[str, Any], Foun
         read_at=None if engine is None else engine.client_read_at(),
         probe=probe,
     )
+    if probe and any(p.code in nzbget_right.NEEDS for p in found.problems):
+        nzbget_right.look(secret_key)
     keyed = keyed_ids(conn, "engine_indexers", "api_key")
     told = _with_disks_away(conn, found.problems) if mode == "on" and probe else found.problems
     answer = {
@@ -417,7 +294,7 @@ def _failed(
     facts = found.facts
     failed = []
     if nzbget_wanted and asked is None:
-        failed += [p for p in found.problems if p.about == "nzbget" and p.code != "nzbget_second"]
+        failed += [p for p in found.problems if p.about == "nzbget"]
     elif asked is not None:
         client = problems.NzbgetFacts(
             asked.answer,
@@ -517,20 +394,14 @@ def _indexer_json(
 
 
 def _nzbget_json(conn: sqlite3.Connection, found: Found) -> dict[str, Any] | None:
+    from mediaman.domain.engine import nzbget_right
+
     client, asked = found.client, found.asked
     if client is None:
         return None
     state = next(
         (p.code for p in found.problems if p.about == "nzbget" and p.level != "wait"),
         "ok" if client["enabled"] else "off",
-    )
-    codes = {p.code for p in found.problems}
-    # Asked only when there is something to change.
-    may_change = (
-        bool(codes & {"category_missing", "nzbget_renames"})
-        and asked is not None
-        and not asked.restricted
-        and _new_enough(client)
     )
     return {
         "id": client["id"],
@@ -546,8 +417,7 @@ def _nzbget_json(conn: sqlite3.Connection, found: Found) -> dict[str, Any] | Non
         "answered_at": _iso(found.answered_at),
         "history_days": None if asked is None else asked.history_days,
         "under_way": _under_way(conn, client["id"]),
-        "can_add_categories": may_change and "category_missing" in codes,
-        "can_stop_renaming": may_change and "nzbget_renames" in codes,
+        "set": nzbget_right.done(),
     }
 
 
@@ -557,21 +427,6 @@ def _nzbget_client(client: dict[str, Any]) -> NzbgetClient:
     return NzbgetClient(
         NzbgetConfig(client["url"], client["username"] or "", client["password"] or "")
     )
-
-
-def _new_enough(client: dict[str, Any]) -> bool:
-    """Whether NZBGet is one whose settings can be saved without losing any."""
-    from mediaman.domain.engine import health_check, read_cache
-    from mediaman.domain.engine.clients.base import DownloadClientError
-    from mediaman.domain.engine.clients.nzbget_setup import SetupNotDone, check_version
-
-    key = ("downloading_version", client["id"], client["url"], client["username"])
-    try:
-        box = _nzbget_client(client)
-        read_cache.remembered(key, partial(health_check.bounded, key, partial(check_version, box)))
-    except (SetupNotDone, DownloadClientError, SSRFRefused, requests.RequestException):
-        return False
-    return True
 
 
 def _under_way(conn: sqlite3.Connection, client_id: int) -> int:
@@ -589,9 +444,12 @@ def _library_json(library: Library, found: Found) -> dict[str, Any]:
     fact = library.fact
     if fact.folder is None:
         state = "with_tv" if fact.kind == "anime" else "no_folder"
-    elif fact.trouble:
+    elif fact.trouble and not (
+        fact.trouble == "category_missing"
+        and any(p.code == fact.trouble and p.level == "wait" for p in found.problems)
+    ):
         state = fact.trouble
-    elif found.asked is None or found.asked.answer != "ok":
+    elif fact.trouble or found.asked is None or found.asked.answer != "ok":
         state = "unknown"
     else:
         state = "slow" if found.seen.get("kinds", {}).get(fact.kind) == "slow" else "ok"
@@ -603,7 +461,8 @@ def _library_json(library: Library, found: Found) -> dict[str, Any]:
         "own": library.own,
         "dest_dir": None
         if fact.folder is None
-        else incoming_dest(fact.folder, library.category, found.mappings),
+        else incoming_dest(fact.folder, library.category, found.mappings)
+        or incoming_dest(fact.folder, library.category, []),
         "state": state,
         "full": library.full,
     }

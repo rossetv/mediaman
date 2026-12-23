@@ -7,14 +7,20 @@ import traceback
 import pytest
 import requests
 
+from mediaman.domain.engine import config_store
 from mediaman.domain.engine.clients import nzbget_setup
 from mediaman.domain.engine.clients.nzbget import NzbgetClient, NzbgetConfig
 from mediaman.domain.engine.clients.nzbget_setup import (
+    Needs,
     SetupNotDone,
-    add_categories,
     incoming_dest,
-    stop_renaming,
+    known_names,
+    make_incoming,
+    pause_again,
+    set_right,
 )
+from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.library import store
 from mediaman.platform.db import init_db, set_connection
 
 SECRETS = ("news-stand-in", "control-stand-in", "token-stand-in", "start-stand-in")
@@ -112,7 +118,7 @@ class StandInNzbget:
         self.login = "control"
         self.version = "26.3"
         #: Options NZBGet has a value of its own for while its file has none.
-        self.defaults = {b"RenameAfterUnpack": b"yes"}
+        self.defaults: dict[bytes, bytes] = {}
         #: Options given on its command line, which count over the file at every start.
         self.start_options: dict[bytes, bytes] = {}
         #: Flags of ``status`` set after a restart, by a scheduled task, a bad setting or a
@@ -129,6 +135,12 @@ class StandInNzbget:
         }
         self.started = nzbget_setup.time.monotonic() - 3600
         self.queue: list[dict] = []
+        self.resumes_in = 0
+        #: The name and the category of each job it was given.
+        self.appended: list[tuple[str, str]] = []
+        #: The folders tested, and why NZBGet cannot make a file in one.
+        self.tested: list[str] = []
+        self.why_not = lambda _folder: ""
         self.read_only = False
         #: What the disk makes of each file written.
         self.damage = lambda data: data
@@ -187,6 +199,29 @@ class StandInNzbget:
             return self._reply(json.dumps(self.version).encode())
         if method == "resumedownload":
             self.status["DownloadPaused"] = False
+            return self._reply(b"true")
+        if method == "append":
+            texts = re.findall(rb'"((?:\\.|[^"\\])*)"', body.split(b'"params"', 1)[1])
+            self.appended.append(
+                (
+                    _decode(texts[0]).decode(errors="replace"),
+                    _decode(texts[2]).decode(errors="replace"),
+                )
+            )
+            return self._reply(b"7")
+        if method == "testdiskspeed":
+            path = re.search(rb'"params": *\[ *"((?:\\.|[^"\\])*)"', body)[1]
+            self.tested.append(_decode(path).decode(errors="replace"))
+            why = self.why_not(self.tested[-1])
+            if not why:
+                return self._reply(b'{"SizeMB": 9, "DurationMS": 1000}')
+            said = f"Failed to create test file: {why}"
+            return self._response(json_data={"error": {"code": 2, "message": said}})
+        if method == "pausedownload":
+            self.status["DownloadPaused"] = True
+            return self._reply(b"true")
+        if method == "scheduleresume":
+            self.resumes_in = json.loads(body)["params"][0]
             return self._reply(b"true")
         if method == "status":
             if self._reads_to_pause is not None:
@@ -311,6 +346,20 @@ def client():
 VALUES = (*SECRETS, "news.example.invalid", "reader", "Films", "/srv/nzbget", "/srv/filmy")
 
 
+def add_categories(client, wanted) -> list[str]:
+    return list(set_right(client, wanted).missing)
+
+
+def stop_renaming(client) -> bool:
+    return set_right(client, {}).renaming
+
+
+def _renames(nzbget) -> None:
+    """NZBGet renames by itself, as one whose file does not say so does."""
+    nzbget.defaults = {b"RenameAfterUnpack": b"yes"}
+    nzbget._running = nzbget._start()
+
+
 def refusal(client, wanted=WANTED) -> SetupNotDone:
     return refused(lambda: add_categories(client, wanted))
 
@@ -376,7 +425,7 @@ def test_nothing_is_added_while_a_category_line_stands_after_a_gap(client, nzbge
     [
         (lambda n: n.queue.append({"NZBID": 1}), "nzbget_busy"),
         (lambda n: n.status.update(PostJobCount=1), "nzbget_busy"),
-        (lambda n: n.status.update(DownloadPaused=True), "nzbget_paused"),
+        (lambda n: n.queue.append({"NZBID": 1, "Status": "UNPACKING"}), "nzbget_busy"),
         (lambda n: n.status.update(PostPaused=True), "nzbget_paused"),
         (lambda n: n.status.update(ScanPaused=True), "nzbget_paused"),
         (lambda n: setattr(n, "login", "restricted"), "nzbget_login"),
@@ -385,8 +434,8 @@ def test_nothing_is_added_while_a_category_line_stands_after_a_gap(client, nzbge
     ],
     ids=[
         "queue",
+        "post job",
         "unpacking",
-        "paused",
         "post paused",
         "scan paused",
         "restricted",
@@ -442,11 +491,40 @@ def test_nothing_is_written_when_saving_would_alter_a_setting(client, nzbget, li
     assert "saveconfig" not in nzbget.methods
 
 
-def test_a_category_differing_only_in_capitals_is_refused(client, nzbget):
-    error = refusal(client, {"films": "/srv/films"})
+def test_a_category_differing_only_in_capitals_is_the_same_one(client, nzbget):
+    assert add_categories(client, {"films": "/srv/films"}) == []
 
-    assert error.code == "nzbget_refused" and "Category1" in str(error)
     assert nzbget.file == CONFIG
+    assert not {"saveconfig", "reload"} & set(nzbget.methods)
+
+
+OURS = b"DestDir=${MainDir}/tv/.mediaman-incoming/mm-tv\n"
+
+
+@pytest.mark.parametrize("side", ["both", "file", "running"])
+def test_a_folder_of_ours_is_written_anew_and_one_of_a_persons_is_left(client, nzbget, side):
+    right = (
+        CONFIG + b"\nCategory2.Name=mm-tv\nCategory2.DestDir=/data/tv/.mediaman-incoming/mm-tv\n"
+    )
+    wrong = CONFIG + b"\nCategory2.Name=mm-tv\nCategory2." + OURS
+    _holds(nzbget, right if side == "file" else wrong)
+    nzbget.file = right if side == "running" else wrong
+    wanted = {"mm-tv": "/data/tv/.mediaman-incoming/mm-tv", "Films": "/data/films"}
+
+    assert set_right(client, wanted, move=True) == Needs((), ("mm-tv",), False)
+
+    assert nzbget.file.count(b"DestDir=/data/tv/.mediaman-incoming/mm-tv\n") == 1
+    assert b"Category1.DestDir=/srv/filmy/films\n" in nzbget.file
+    assert nzbget.methods.count("saveconfig") == (side != "running")
+    assert nzbget.methods.count("reload") == 1
+
+
+def test_a_folder_of_ours_is_the_same_with_nzbgets_own_word_for_its_main_folder(client, nzbget):
+    _holds(nzbget, data := CONFIG + b"\nCategory2.Name=mm-tv\nCategory2." + OURS)
+    wanted = {"mm-tv": "/srv/nzbget/tv/.mediaman-incoming/mm-tv/"}
+
+    assert not any(set_right(client, wanted, move=True))
+    assert nzbget.file == data
 
 
 @pytest.mark.parametrize(
@@ -539,6 +617,7 @@ def test_a_cut_not_seen_for_nzbgets_silence_is_put_back_before_any_restart(clien
     _damaged_once(nzbget, lambda data: data[: data.index(b"ControlUsername")])
     nzbget.after("saveconfig", lambda: setattr(nzbget, "_down", 10**6))
     assert refused(lambda: stop_renaming(client)).code == "nzbget_unsure"
+    nzbget.defaults = {b"RenameAfterUnpack": b"yes"}
     nzbget._down = 0
 
     assert stop_renaming(client) is True
@@ -613,6 +692,7 @@ def test_nothing_is_saved_when_that_cannot_be_noted_first(client, nzbget, meta):
 
 def test_a_change_made_leaves_nothing_to_hold_up_the_next(client, nzbget):
     add_categories(client, {"mm-tv": "/srv/tv"})
+    _renames(nzbget)
 
     assert stop_renaming(client) is True
 
@@ -688,7 +768,7 @@ def test_a_download_arriving_before_the_save_leaves_the_file(client, nzbget):
 
 @pytest.mark.parametrize(
     "arrives",
-    [lambda n: n.queue.append({"NZBID": 1}), lambda n: n.status.update(DownloadPaused=True)],
+    [lambda n: n.queue.append({"NZBID": 1}), lambda n: n.status.update(PostPaused=True)],
     ids=["a download", "a pause"],
 )
 def test_nzbget_is_not_restarted_over_what_arrived_after_the_save(client, nzbget, arrives):
@@ -763,6 +843,52 @@ def test_nzbget_25_4_and_later_is_new_enough(client, nzbget, version):
     assert add_categories(client, WANTED) == ["mm-tv"]
 
 
+def test_a_pause_of_the_downloading_is_there_again_after_the_restart(client, nzbget):
+    nzbget.queue.append({"NZBID": 1, "Status": "QUEUED"})
+    nzbget.status |= {"DownloadPaused": True, "ServerTime": 5000, "ResumeTime": 5600}
+
+    assert add_categories(client, WANTED) == ["mm-tv"]
+
+    assert nzbget.methods.count("reload") == 1
+    assert nzbget.status["DownloadPaused"]
+    assert 0 < nzbget.resumes_in <= 600
+
+
+def test_a_pause_that_was_to_end_meanwhile_is_not_set_again(client, nzbget):
+    nzbget.status |= {"DownloadPaused": True, "ServerTime": 5000, "ResumeTime": 5003}
+    nzbget.after("reload", lambda: setattr(nzbget, "_down", 20))  # four seconds of it
+
+    assert add_categories(client, WANTED) == ["mm-tv"]
+
+    assert not nzbget.status["DownloadPaused"]
+
+
+def test_a_pause_is_set_again_by_a_mediaman_stopped_during_the_restart(client, nzbget):
+    nzbget.status["DownloadPaused"] = True
+    nzbget.after("reload", lambda: setattr(nzbget, "_down", 10**6))
+    assert refusal(client).code == "nzbget_not_back"
+    nzbget._down = 0
+    assert not nzbget.status["DownloadPaused"]
+
+    pause_again(client, "")
+    assert nzbget.status["DownloadPaused"]
+
+    nzbget.status["DownloadPaused"] = False  # a person resumes it
+    pause_again(client, "")
+    assert not nzbget.status["DownloadPaused"]
+
+
+def test_the_pause_of_one_nzbget_is_never_set_on_another(client, nzbget):
+    nzbget.status["DownloadPaused"] = True
+    nzbget.after("reload", lambda: setattr(nzbget, "_down", 10**6))
+    refused(lambda: set_right(client, WANTED, whose="1 http://one.example.invalid"))
+    nzbget._down = 0
+
+    pause_again(client, "2 http://two.example.invalid")
+
+    assert not nzbget.status["DownloadPaused"]
+
+
 @pytest.mark.parametrize(
     "flags", [("DownloadPaused",), ("DownloadPaused", "PostPaused", "ScanPaused")]
 )
@@ -810,6 +936,18 @@ def test_nzbget_not_back_within_thirty_seconds_is_said_with_the_file_saved(clien
 
 # --- the renaming after unpacking ---
 
+
+def test_both_are_set_in_one_save_and_one_restart(client, nzbget):
+    _renames(nzbget)
+
+    assert set_right(client, WANTED) == Needs(("mm-tv",), (), True)
+
+    assert (nzbget.methods.count("saveconfig"), nzbget.methods.count("reload")) == (1, 1)
+    assert nzbget.file == CONFIG + ADDED.replace(
+        b"mediaman=\n", b"mediaman=\nRenameAfterUnpack=no\n"
+    )
+
+
 RENAMING = CONFIG.replace(b"\nDestDir=", b"\nrenameafterunpack=Yes\nDestDir=")
 SAVED = b"\n# saved by mediaman=\n"
 
@@ -829,6 +967,7 @@ def _holds(nzbget, data: bytes) -> None:
     ids=["in the file", "not in the file"],
 )
 def test_the_renaming_is_switched_off_and_nothing_else_changes(client, nzbget, before, after):
+    _renames(nzbget)
     _holds(nzbget, before)
 
     assert stop_renaming(client) is True
@@ -839,7 +978,6 @@ def test_the_renaming_is_switched_off_and_nothing_else_changes(client, nzbget, b
 
 @pytest.mark.parametrize("line", [b"RenameAfterUnpack=off", b"Unpack=yes"], ids=["off", "unknown"])
 def test_nothing_is_done_where_nzbget_does_not_rename(client, nzbget, line):
-    nzbget.defaults = {}
     _holds(nzbget, data := CONFIG + b"\n" + line + b"\n")
 
     assert stop_renaming(client) is False
@@ -849,6 +987,7 @@ def test_nothing_is_done_where_nzbget_does_not_rename(client, nzbget, line):
 
 
 def test_a_renaming_switched_off_and_not_loaded_needs_the_restart_alone(client, nzbget):
+    _renames(nzbget)
     nzbget.file = data = CONFIG + b"\nRenameAfterUnpack=no\n"
 
     assert stop_renaming(client) is True
@@ -861,7 +1000,7 @@ def test_a_renaming_switched_off_and_not_loaded_needs_the_restart_alone(client, 
     ("change", "code"),
     [
         (lambda n: n.queue.append({"NZBID": 1}), "nzbget_busy"),
-        (lambda n: n.status.update(DownloadPaused=True), "nzbget_paused"),
+        (lambda n: n.status.update(PostPaused=True), "nzbget_paused"),
         (lambda n: setattr(n, "login", "restricted"), "nzbget_login"),
         (lambda n: setattr(n, "version", "25.3"), "nzbget_old"),
         (lambda n: _holds(n, CONFIG + "\nServer2.Password=hasło\n".encode()), "nzbget_refused"),
@@ -872,6 +1011,7 @@ def test_a_renaming_switched_off_and_not_loaded_needs_the_restart_alone(client, 
 def test_the_renaming_is_left_on_wherever_a_category_would_not_be_added(
     client, nzbget, change, code
 ):
+    _renames(nzbget)
     change(nzbget)
     data = nzbget.file
 
@@ -881,6 +1021,7 @@ def test_the_renaming_is_left_on_wherever_a_category_would_not_be_added(
 
 
 def test_a_restart_that_leaves_the_renaming_on_is_not_taken_as_done(client, nzbget):
+    _renames(nzbget)
     running = nzbget._running
     nzbget._start = lambda: running
 
@@ -895,6 +1036,7 @@ CHANGES = [lambda client: add_categories(client, {"mm-tv": "/srv/tv"}), stop_ren
 
 @pytest.mark.parametrize("change", CHANGES, ids=["add", "stop renaming"])
 def test_the_new_lines_stay_apart_from_a_last_line_of_spaces(client, nzbget, change):
+    _renames(nzbget)
     _holds(nzbget, CONFIG + b"\n   ")
 
     assert change(client)
@@ -905,6 +1047,7 @@ def test_the_new_lines_stay_apart_from_a_last_line_of_spaces(client, nzbget, cha
 
 @pytest.mark.parametrize("change", CHANGES, ids=["add", "stop renaming"])
 def test_a_comment_of_ours_joined_to_such_a_line_is_taken_out(client, nzbget, change):
+    _renames(nzbget)
     ours = b"RenameAfterUnpack=no\nCategory2.Name=mm-tv\nCategory2.DestDir=/srv/tv\n"
     nzbget.file = CONFIG + b"\n   # saved by mediaman=\n" + ours
 
@@ -922,22 +1065,160 @@ def test_no_value_of_a_setting_is_logged(client, nzbget, caplog):
     logged = "".join(
         record.getMessage() for record in caplog.records if record.name.startswith("mediaman")
     )
-    assert "added 1 categories" in logged
+    assert "got 1 categories" in logged
     assert not [value for value in (*VALUES, "mm-tv", "/srv/médias") if value in logged]
 
 
+DEEP = ".mediaman-incoming/mm-movies"
+
+
+@pytest.fixture
+def client_id(database):
+    """One saved NZBGet, no library yet and no name told."""
+    database.executescript(
+        "DELETE FROM engine_remote_path_mappings; DELETE FROM engine_root_folders;"
+        "DELETE FROM engine_download_clients;"
+    )
+    return config_store.add_client(
+        database, "k" * 64, kind="nzbget", name="NZBGet", url="http://nzbget.example.invalid"
+    )
+
+
 @pytest.mark.parametrize(
-    ("mappings", "expected"),
+    ("told", "named"),
     [
-        ([], "/media/tv/.mediaman-incoming/mm-tv"),
+        ([], "/media/tv"),
+        ([("/downloads", "/media"), ("/shows", "/media/tv/")], "/shows"),
+        ([("/elsewhere", "/media/television")], None),
+        ([("/data/films", "/media/films")], "/data/tv"),
+        ([(f"/data/films/{DEEP}", f"/media/films/{DEEP}")], "/data/tv"),
+        # Not the very folder it is in, and one whose NZBGet name was told to be something else.
+        ([("/data/usb/films", "/media/usb/films")], None),
+        ([("/data/films", "/media/films"), ("/data/tv", "/other")], None),
+        # The newest word counts, and takes the older one's place for what follows as well.
+        ([("/dat/tv", "/media/tv"), ("/data/tv", "/media/tv")], "/data/tv"),
+        ([("/dat/films", "/media/films"), ("/data/films", "/media/films")], "/data/tv"),
         (
-            [("/downloads", "/media"), ("/shows", "/media/tv/")],
-            "/shows/.mediaman-incoming/mm-tv",
+            [(f"/dat/films/{DEEP}", f"/media/films/{DEEP}"), ("/data/films", "/media/films")],
+            "/data/tv",
         ),
-        ([("D:\\media", "/media")], "D:\\media\\tv\\.mediaman-incoming\\mm-tv"),
-        ([("/elsewhere", "/media/television")], "/media/tv/.mediaman-incoming/mm-tv"),
+        # A later word on one path of NZBGet's takes the earlier one's place.
+        ([("/data/tv", "/old/tv"), ("/data/tv/", "/media/tv")], "/data/tv"),
     ],
-    ids=["same paths", "longest match", "windows", "no match"],
 )
-def test_a_category_folder_is_named_as_nzbget_sees_it(mappings, expected):
-    assert incoming_dest("/media/tv/", "mm-tv", mappings) == expected
+def test_a_category_folder_is_named_as_nzbget_sees_it_or_not_at_all(
+    database, client_id, told, named
+):
+    store.add_root_folder(database, "tv", "/media/tv", now="2026-01-01T12:00:00+00:00")
+    for remote, local in told:
+        config_store.add_path_mapping(database, client_id, remote, local)
+
+    names = known_names(database, client_id).pairs
+
+    dest = incoming_dest("/media/tv", "mm-tv", names)
+    assert dest == (None if named is None else f"{named}/.mediaman-incoming/mm-tv")
+
+
+def test_two_incoming_folders_in_one_library_each_keep_their_name(database, client_id):
+    for name in ("mm-tv", "mm-anime"):
+        config_store.add_path_mapping(
+            database, client_id, f"/dl/{name}", f"/media/tv/.mediaman-incoming/{name}"
+        )
+
+    mapper = PathMapper(known_names(database, client_id).pairs)
+
+    for name in ("mm-tv", "mm-anime"):
+        assert mapper.map(f"/dl/{name}/x") == f"/media/tv/.mediaman-incoming/{name}/x"
+
+
+def test_of_two_words_saved_long_ago_on_one_path_the_first_counts(database, client_id):
+    with database:
+        database.executemany(
+            "INSERT INTO engine_remote_path_mappings (client_id, remote_prefix, local_prefix)"
+            " VALUES (?, '/data/tv', ?)",
+            [(client_id, "/media/tv"), (client_id, "/old/tv")],
+        )
+
+    assert known_names(database, client_id).pairs == [("/data/tv", "/media/tv")]
+
+
+def test_two_names_of_one_folder_both_find_what_nzbget_has_there(database, client_id):
+    config_store.add_path_mapping(database, client_id, "/downloads", "/media/dl")
+    config_store.add_path_mapping(database, client_id, "/data/dl", "/media/dl")
+
+    names = known_names(database, client_id).pairs
+
+    for theirs in ("/downloads", "/data/dl"):
+        assert PathMapper(names).map(f"{theirs}/x") == "/media/dl/x"
+    dest = incoming_dest("/media/dl", "mm-tv", names)
+    assert dest == "/data/dl/.mediaman-incoming/mm-tv"  # and the newest is the one written
+
+
+def test_a_job_keeps_the_accents_of_its_name_and_its_category(client, nzbget):
+    client.add_nzb(b"<nzb/>", "Un.Été.2019.1080p-GRP", "Séries", 0, "t1")
+
+    assert nzbget.appended == [("Un.Été.2019.1080p-GRP.nzb", "Séries")]
+
+
+def test_a_folder_that_is_there_already_keeps_its_group_and_mode(database, tmp_path, monkeypatch):
+    here = tmp_path / ".mediaman-incoming" / "mm-tv"
+    made = nzbget_setup.Path.mkdir
+
+    def by_another(folder, *args, **how):
+        made(folder, exist_ok=True)
+        folder.chmod(0o711)
+        return made(folder, *args, **how)
+
+    monkeypatch.setattr(nzbget_setup.Path, "mkdir", by_another)
+
+    assert make_incoming(database, str(here)) == (True, True)
+
+    assert here.stat().st_mode & 0o777 == 0o711
+
+
+def test_a_folder_that_cannot_have_the_group_above_it_is_left_for_nzbget_to_make(
+    database, tmp_path, monkeypatch
+):
+    def refuse(*_args):
+        raise PermissionError
+
+    monkeypatch.setattr(nzbget_setup.os, "chown", refuse)
+
+    assert make_incoming(database, f"{tmp_path}/.mediaman-incoming/mm-tv") == (True, False)
+
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_wider_name_told_later_leaves_a_narrower_one_as_it_is(database, client_id):
+    config_store.add_path_mapping(database, client_id, "/data/tv", "/disk2/tv")
+    config_store.add_path_mapping(database, client_id, "/data", "/media")
+
+    mapper = PathMapper(known_names(database, client_id).pairs)
+
+    assert mapper.map("/data/tv/x.mkv") == "/disk2/tv/x.mkv"
+    assert mapper.map("/data/films/x.mkv") == "/media/films/x.mkv"
+
+
+def test_a_library_further_down_is_not_named_after_a_told_one(database, client_id):
+    store.add_root_folder(database, "movie", "/x/usb/films", now="2026-01-01T12:00:00+00:00")
+    config_store.add_path_mapping(database, client_id, "/data/tv", "/x/tv")
+
+    names = known_names(database, client_id).pairs
+
+    assert incoming_dest("/x/usb/films", "mm-movies", names) is None
+
+
+def test_a_library_that_is_a_link_to_another_disk_is_not_named_after_its_neighbour(
+    database, client_id, tmp_path
+):
+    (tmp_path / "disk2" / "tv").mkdir(parents=True)
+    (tmp_path / "media").mkdir()
+    (tmp_path / "media" / "tv").symlink_to(tmp_path / "disk2" / "tv")
+    store.add_root_folder(
+        database, "tv", str(tmp_path / "media/tv"), now="2026-01-01T12:00:00+00:00"
+    )
+    config_store.add_path_mapping(database, client_id, "/data/films", f"{tmp_path}/media/films")
+
+    names = known_names(database, client_id).pairs
+
+    assert incoming_dest(f"{tmp_path}/media/tv", "mm-tv", names) is None

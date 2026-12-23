@@ -28,21 +28,23 @@ def test_each_of_nzbgets_checks_that_fails_says_what_puts_it_right():
     assert "text of category_missing" in categories
 
 
-def test_categories_are_added_for_the_person_only_where_the_server_says_it_can():
-    out = _out()["fourChecks"]
-    assert "Set it up for me" in out["acts"]
-    assert "Set it up for me" not in out["cannotActs"]
-    assert out["cannotCopies"] == ["mm-tv", "/media/telly/.mediaman-incoming/mm-tv"]
+def test_the_categories_can_be_copied_to_add_them_by_hand():
+    assert _out()["fourChecks"]["copies"] == ["mm-tv", "/media/telly/.mediaman-incoming/mm-tv"]
 
 
-def test_adding_the_categories_checks_again_and_sets_a_waiting_first_title_off():
+def test_the_part_waits_for_what_mediaman_sets_in_nzbget_and_goes_on_without_a_press():
     out = _out()["setItUp"]
-    assert out["posts"] == [
-        ["/api/engine/downloading/categories", {"kinds": ["tv"]}],
-        ["/api/engine/downloading/check", {"what": "nzbget"}],
-        LOOK,
-    ]
-    assert out["notes"] == ["NZBGet is connected"]
+    assert out["during"] == ["checking", ["ok", "ok", "ok", "now"], 0]
+    assert out["row"] == "CheckingIt has a folder for each library"
+    assert out["refused"] == [
+        "result", ["ok", "ok", "ok", "bad"], ["Check again", "Change the login"],
+    ]  # fmt: skip
+    assert out["posts"] == [["/api/engine/downloading/check", {"what": "nzbget"}], LOOK]
+    assert out["notes"] == ["NZBGet is connected. Added it."]
+
+
+def test_what_still_waits_in_nzbget_keeps_the_part_connected_and_is_said():
+    assert _out()["setItUp"]["busy"] == ["done", ["text of category_missing"]]
 
 
 def test_a_refused_login_leaves_the_rest_unchecked_and_is_put_right_at_the_password():
@@ -145,16 +147,27 @@ def test_a_news_server_fault_stands_at_its_own_check_and_a_folder_fault_asks_for
     assert out["folder"] == ["Check its libraries"]
 
 
+def test_the_name_nzbget_has_for_our_folder_is_asked_and_saved_the_right_way_round():
+    out = _out()["blind"]
+    assert "What NZBGet calls /media/films" in out["label"]
+    assert out["post"] == [
+        "/api/engine/path-mappings",
+        {"client_id": 1, "remote_prefix": "/data/films", "local_prefix": "/media/films"},
+    ]
+    assert (out["acts"][0], out["copies"]) == ("Save and check", 0)
+    assert "doesn’t see that one" in out["under"]
+
+
+def test_the_folder_typed_can_be_saved_whatever_else_nzbget_lacks():
+    assert _out()["otherNames"]["lacks"] == "Save and check"
+
+
 def test_a_folder_put_right_in_nzbget_can_be_checked_without_typing_one():
     assert _out()["otherNames"]["acts"] == ["Save and check", "Check again"]
 
 
 def test_the_keyboard_goes_to_the_field_that_is_at_fault_not_to_the_first_empty_one():
     assert _out()["silentIndexer"] == "address"
-
-
-def test_the_keyboard_waits_with_the_checks_while_nzbget_restarts():
-    assert _out()["restarting"] == {"working": "fs-checks", "cancelled": "button"}
 
 
 def test_a_news_server_not_yet_proven_does_not_keep_nzbget_from_being_connected():

@@ -172,13 +172,11 @@ def test_downloads_under_way_are_told_before_nzbget_is_removed(seen) -> None:
     assert removing["steps"] == ["up"]
 
 
-def test_adding_a_category_says_what_it_does_first_and_shows_a_refusal_in_place(seen) -> None:
+def test_why_a_category_could_not_be_added_is_told_with_what_to_copy_by_hand(seen) -> None:
     missing = seen["missing"]
-    assert missing["title"] == "NZBGet has no place for TV"
-    assert "writes NZBGet’s settings and restarts NZBGet" in missing["before"]
-    assert missing["sent"] == [["POST", "/api/engine/downloading/categories", {"kinds": ["tv"]}]]
-    assert "Try again when nothing is downloading" in missing["after"]
+    assert "This login may not." in missing["own"]
     assert "/media/tv/.mediaman-incoming/mm-tv" in missing["rows"]
+    assert missing["onNzbget"] == "mediaman can’t set NZBGet up"
 
 
 def test_a_category_is_sent_only_when_changed_and_empty_means_the_default(seen) -> None:
@@ -199,54 +197,15 @@ def test_the_page_of_an_indexer_that_is_gone_goes_back(seen) -> None:
     assert seen["gone"] == [f"replace {HOME}"]
 
 
-def test_a_refusal_no_retry_can_mend_points_to_adding_by_hand(seen) -> None:
-    for code in ("nzbget_old", "nzbget_refused", "nzbget_start_options"):
-        refused = seen["refusals"][code]
-        assert "by hand, as below" in refused["own"]
-        assert refused["acts"] == ["Check again", "Open NZBGet"]
-    own = seen["refusals"]["nzbget_refused"]["own"]
-    assert "Server words for it." in own and "Do it by hand" not in own
-
-
-def test_each_other_refusal_offers_its_own_next_step(seen) -> None:
-    refusals = seen["refusals"]
-    assert refusals["nzbget_busy"]["acts"] == ["Try again"]
-    assert refusals["nzbget_left_paused"]["acts"] == ["Resume", "Open NZBGet"]
-    assert refusals["nzbget_unsure"]["acts"] == ["Try again", "Open NZBGet"]
-    # Only the server knows whether another try can put the settings back.
-    assert "Server words for it." in refusals["nzbget_unsure"]["own"]
-    assert "puts them back" not in refusals["nzbget_unsure"]["own"]
-    # A reload may not help, so the steps by hand are there beside another try.
-    assert refusals["nzbget_unloaded"]["acts"] == ["Try again", "Open NZBGet"]
-    assert "by hand, as below" in refusals["nzbget_unloaded"]["own"]
-    assert "Server words for it." in refusals["nzbget_new_code"]["own"]
-
-
-def test_nzbgets_page_shows_a_missing_category_and_where_to_copy_it_from(seen) -> None:
-    there = seen["refusals"]["onNzbget"]
-    assert "NZBGet has no place for TV" in there["before"]
-    assert "writes NZBGet’s settings and restarts NZBGet" in there["before"]
-    assert there["acts"] == ["Check again", "Open NZBGet", "Show TV"]
-    assert there["after"] == "NZBGet has no place for TV"
-
-
-def test_nzbgets_page_tells_its_renaming_after_a_library_with_nowhere_to_file(seen) -> None:
+def test_nzbgets_page_tells_why_it_still_renames_and_what_was_set(seen) -> None:
     renaming = seen["renaming"]
     assert renaming["title"] == "NZBGet can lose episodes from a season pack"
-    assert renaming["first"] == "NZBGet has no place for TV"
-    assert "A setting is written twice. Remove one of the two." in renaming["refused"]
-    assert "set RenameAfterUnpack to no" in renaming["refused"]
-
-
-def test_a_second_press_of_adding_waits_for_the_first_ones_result(seen) -> None:
-    adding = seen["refusals"]["adding"]
-    assert "already being changed" in adding["own"]
-    assert adding["acts"] == []
-    assert adding["after"] == "Working"
+    assert "It could not be saved." in renaming["own"]
+    assert "Added mediaman’s categories to NZBGet." in renaming["done"]
 
 
 def test_a_pause_that_resume_does_not_end_offers_no_resume(seen) -> None:
-    assert seen["refusals"]["post"]["acts"] == ["Open NZBGet", "Check again"]
+    assert seen["renaming"]["post"] == ["Open NZBGet", "Check again"]
 
 
 def test_a_view_never_says_checked_of_what_the_check_did_not_get_to(seen) -> None:

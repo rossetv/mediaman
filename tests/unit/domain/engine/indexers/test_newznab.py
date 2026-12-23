@@ -350,7 +350,7 @@ def test_fetch_nzb_refuses_html() -> None:
 
 
 def test_fetch_nzb_surfaces_error_xml() -> None:
-    c, _ = _client('<error code="101" description="Account suspended"/>')
+    c, _ = _client('<error code="100" description="Incorrect user credentials"/>')
     with pytest.raises(NewznabCredentialsError):
         c.fetch_nzb("https://indexer.example.invalid/getnzb/a.nzb")
 

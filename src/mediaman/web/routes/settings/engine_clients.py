@@ -20,6 +20,7 @@ from starlette.responses import Response
 
 from mediaman.domain.auth.middleware import get_current_admin
 from mediaman.platform.db import get_db
+from mediaman.platform.http import SafeHTTPError
 from mediaman.platform.rate_limit.instances import SETTINGS_WRITE_LIMITER
 from mediaman.web.cookies import read_session_token
 from mediaman.web.responses import not_found, respond_err, respond_ok
@@ -46,7 +47,11 @@ _KINDS = ("movie", "tv", "anime")
 _adding = threading.Lock()
 #: By NZBGet's answer: the field at fault and what is said of it.
 _REFUSALS = {
-    "login": ("password", "NZBGet refuses that user name or password"),
+    "login": (
+        "password",
+        "The user name or password was turned away. If this is NZBGet’s address, check them; if"
+        " not, check the address",
+    ),
     "add_only": (
         "username",
         "That NZBGet login can only add downloads (use its main one, the ControlUsername)",
@@ -139,6 +144,31 @@ def _saved_password(conn: sqlite3.Connection, secret_key: str, client_id: int) -
     return row["password"] if row else None
 
 
+def _stranger(row: dict[str, Any]) -> str | None:
+    """What to say where something that is not NZBGet answers at the address; None where
+    nothing does."""
+    from mediaman.domain.engine.clients import nzbget
+    from mediaman.domain.engine.clients.base import DownloadClientError
+
+    config = nzbget.NzbgetConfig(row["url"], row["username"] or "", row["password"] or "")
+    status = 200
+    try:
+        nzbget.NzbgetClient(config).call("version")
+    except DownloadClientError as exc:
+        if isinstance(exc.__cause__, SafeHTTPError):
+            status = exc.__cause__.status_code
+    else:
+        return None
+    if status == 0:
+        return None
+    if status >= 500:
+        return (
+            "Check the address, or try again later: what answers there has trouble of its own"
+            f" (HTTP {status})"
+        )
+    return "Check the address: what answers there isn’t NZBGet"
+
+
 def _save(
     request: Request,
     current: dict[str, Any] | None,
@@ -147,7 +177,7 @@ def _save(
 ) -> Response:
     """Add a client, or change *current*, having asked NZBGet first where its address or
     login is new. Nothing is written for one that does not work."""
-    from mediaman.domain.engine import config_store
+    from mediaman.domain.engine import config_store, nzbget_right
 
     conn = get_db()
     secret_key = request.app.state.config.secret_key
@@ -166,6 +196,9 @@ def _save(
         got = _ask_all(row, lambda: [], [])[0]
         answer = "silent" if got is None else got.answer
         if answer != "ok":
+            # Only where it answered in time, so that one more try does not wait again.
+            if got is not None and answer == "silent" and (said := _stranger(row)):
+                return not_working("url", said, new)
             return not_working(*_REFUSALS[answer], new)
     if current is None:
         client_id = config_store.add_client(
@@ -178,6 +211,7 @@ def _save(
             config_store.update_client(conn, secret_key, client_id, password=password, **fields)
         except KeyError:
             return not_found()
+    nzbget_right.look(secret_key)
     return respond_ok({"client": _one(conn, secret_key, client_id)}, status=201 if new else 200)
 
 
@@ -189,7 +223,8 @@ def add_client(
     session_token: str | None = Depends(read_session_token),
 ) -> Response:
     """Add a client once NZBGet answers; ``{"ok": true, "client": {...}}`` with status 201.
-    One already saved at the same address is changed instead, with status 200. One that does
+    One already saved at the same address is changed instead, with status 200; while one is
+    saved, another address is refused with 409 ``already_connected``. One that does
     not work is refused with 422 ``not_working`` and its ``field``."""
     from mediaman.domain.engine import config_store
 
@@ -206,6 +241,12 @@ def add_client(
         wanted = place(body.url)
         rows = config_store.list_clients(conn, request.app.state.config.secret_key)
         there = next((r for r in rows if place(r["url"]) == wanted), None)
+        if rows and there is None:
+            return respond_err(
+                "already_connected",
+                status=409,
+                message="NZBGet is already connected. Change its address instead",
+            )
         if there is not None:
             del fields["name"]
             fields.setdefault("enabled", True)

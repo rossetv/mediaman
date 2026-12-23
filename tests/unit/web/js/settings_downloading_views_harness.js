@@ -64,7 +64,7 @@ const INDEXER = {
 };
 const CLIENT = {
   id: 2, url: 'http://nzbget.test:6789', username: 'mediaman', enabled: true, has_password: true, priority_user: 50,
-  priority_auto: 7, state: 'ok', history_days: 30, under_way: 0, can_add_categories: true,
+  priority_auto: 7, state: 'ok', history_days: 30, under_way: 0,
 };
 const LIBRARY = { kind: 'tv', folder: '/media/tv', more: 0, category: 'mm-tv', own: false, dest_dir: '/media/tv/.mediaman-incoming/mm-tv', state: 'ok' };
 
@@ -606,16 +606,13 @@ const scenarios = {
   },
 
   async missing() {
-    const gone = body({
-      problems: [problem('category_missing', { kinds: ['tv'] })],
+    const read = (more) => body({
+      problems: [problem('category_missing', { kinds: ['tv'], ...more })],
       libraries: [Object.assign({}, LIBRARY, { state: 'category_missing' })],
     });
-    const p = await page(TV, gone, (method, url) => (/\/categories$/.test(url)
-      ? { ok: false, error: 'nzbget_busy', message: 'NZBGet is downloading. Add it when that is done, or by hand.', status: 409 } : undefined));
-    const before = p.own();
-    const title = p.title();
-    await p.press('[data-act="cats:tv"]');
-    return { before, title, after: p.own(), sent: p.writes(), rows: p.text() };
+    const refused = read({ what: 'nzbget_login', text: 'This login may not.' });
+    const p = await page(TV, refused);
+    return { own: p.own(), rows: p.text(), onNzbget: (await page(NZBGET, refused)).title() };
   },
 
   async category() {
@@ -631,49 +628,16 @@ const scenarios = {
     return { same, writes: p.writes() };
   },
 
-  async refusals() {
-    const gone = body({
-      problems: [problem('category_missing', { level: 'warn', kinds: ['tv'] })],
-      libraries: [Object.assign({}, LIBRARY, { state: 'category_missing' })],
-    });
-    const run = async (view, code, status) => {
-      const p = await page(view, gone, (method, url) => (/\/categories$/.test(url)
-        ? { ok: false, error: code, message: 'Server words for it. Do it by hand.', status } : undefined));
-      const before = p.own();
-      await p.press('[data-act="cats:tv"]');
-      return { before, title: p.title(), own: p.own(), acts: Array.from(p.top().querySelectorAll('[data-own] .btn')).map((b) => b.textContent), p };
-    };
-    const out = {};
-    for (const code of ['nzbget_old', 'nzbget_refused', 'nzbget_start_options', 'nzbget_busy', 'nzbget_unloaded', 'nzbget_unsure',
-      'nzbget_left_paused', 'nzbget_new_code']) {
-      const got = await run(TV, code, 409);
-      out[code] = { title: got.title, own: got.own, acts: got.acts };
-    }
-    const second = await run(TV, 'nzbget_adding', 409);
-    // The other press's answer arrives: the category is there.
-    await second.p.read(body());
-    out.adding = { own: second.own, acts: second.acts, after: second.p.title() };
-    const post = await page(NZBGET, body({ problems: [problem('nzbget_paused', { what: 'post' })] }));
-    out.post = { acts: Array.from(post.top().querySelectorAll('[data-own] .btn')).map((b) => b.textContent) };
-    const nz = await run(NZBGET, 'nzbget_login', 409);
-    out.onNzbget = { before: nz.before, own: nz.own, acts: nz.acts };
-    await nz.p.press('[data-act="check:nzbget"]');
-    out.onNzbget.after = nz.p.title();
-    return out;
-  },
-
-  // On NZBGet's own page: its renaming is told, and a library with nowhere to file before it.
+  // On NZBGet's own page: its renaming is told, and what was set in it.
   async renaming() {
-    const renames = problem('nzbget_renames', { level: 'warn' });
-    const client = Object.assign({}, CLIENT, { state: 'nzbget_renames', can_stop_renaming: true });
-    const p = await page(NZBGET, body({ problems: [renames], nzbget: client }), (method, url) => (/\/stop-renaming$/.test(url)
-      ? { ok: false, error: 'nzbget_refused', message: 'A setting is written twice. Remove one of the two, or do it by hand.', status: 502 } : undefined));
-    const out = { title: p.title() };
-    await p.press('[data-act="stop-renaming"]');
-    out.refused = p.own();
-    const missing = problem('category_missing', { level: 'warn', kinds: ['tv'] });
-    out.first = (await page(NZBGET, body({ problems: [missing, renames], nzbget: client }))).title();
-    return out;
+    const renames = problem('nzbget_renames', { level: 'warn', what: 'nzbget_refused', text: 'It could not be saved.' });
+    const p = await page(NZBGET, body({ problems: [renames], nzbget: Object.assign({}, CLIENT, { state: 'nzbget_renames' }) }));
+    const done = await page(NZBGET, body({ nzbget: Object.assign({}, CLIENT, { set: 'Added mediaman’s categories to NZBGet.' }) }));
+    const post = await page(NZBGET, body({ problems: [problem('nzbget_paused', { what: 'post' })] }));
+    return {
+      title: p.title(), own: p.own(), done: done.own(),
+      post: Array.from(post.top().querySelectorAll('[data-own] .btn')).map((b) => b.textContent),
+    };
   },
 
   // A check the server did not get to: NZBGet, then an indexer that asked to be left alone.

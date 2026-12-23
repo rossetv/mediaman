@@ -91,6 +91,21 @@ def test_finishing_names_only_what_would_be_lost():
     assert losses["moved"] == []
 
 
+def test_the_downloads_row_has_no_tick_while_nzbget_is_being_set_up():
+    assert _out("state")["losses"]["settingRow"] == ["now", "It is being set up.", True]
+
+
+def test_the_closing_question_calls_nzbget_unconnected_only_where_it_is():
+    losses = _out("state")["losses"]
+    assert losses["right"] == losses["setting"] == []
+    for lacks, words in (("refused", "can’t set NZBGet up"), ("news", "no news server")):
+        [line] = losses[lacks]
+        assert words in line and "connected" not in line
+    for name in ("silent", "none"):
+        [line] = losses[name]
+        assert "until NZBGet is connected" in line
+
+
 def test_the_code_is_sent_at_its_eighth_letter_once_read_as_the_server_reads_it():
     door = _out("door")
     assert door["early"] == 0
