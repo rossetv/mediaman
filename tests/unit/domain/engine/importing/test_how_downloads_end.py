@@ -11,6 +11,7 @@ from collections.abc import Callable
 from concurrent.futures import Future
 from dataclasses import replace
 from datetime import UTC, datetime
+from itertools import pairwise
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -21,11 +22,13 @@ from mediaman.domain.engine.clients import nzbget
 from mediaman.domain.engine.clients.base import DownloadClientError, DownloadJob, JobStatus
 from mediaman.domain.engine.importing import run, watcher
 from mediaman.domain.engine.importing.transfer import Failure
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library import store, wanted
 
 from .test_watcher import NOW, START, _at, _Client, _Films, _job, _state
 
 HALF_AN_HOUR = watcher.PATIENCE_SECONDS
+DAY = 86400
+LOST = "the job is lost"
 START_AT = datetime.fromtimestamp(START, UTC)
 
 #: The release is bad: it is blocked and the next one comes, at once or after half an hour.
@@ -42,6 +45,7 @@ class _Home(_Films):
 
     def __init__(self, conn, tmp_path, client):
         super().__init__(conn, tmp_path, client)
+        self.importer._clock = lambda: watcher._iso(self.clock[0])
         self.fault: str | Exception | None = None
         self.mend: Callable[[], object] = lambda: setattr(self, "fault", None)
         self.folder = self.download()
@@ -263,11 +267,11 @@ TABLE = [
         LATER_NEXT,
     ),
     Row(
-        ("another file of it came in meanwhile",),
+        ("_CAME_MEANWHILE",),
         _import("another file of it came in meanwhile"),
         LATER_AGAIN,
     ),
-    Row(("the placed file is gone: ",), _import("the placed file is gone: x"), LATER_AGAIN),
+    Row(("_PLACED_GONE",), _import("the placed file is gone: x"), LATER_AGAIN),
     Row(("NO_MOVIE",), _import(run.NO_MOVIE), NOW_NEXT),
     Row(("_NO_EPISODES",), _import(f"{run._NO_EPISODES}x cannot be told"), NOW_NEXT),
     Row(("str(exc)",), _import(_errno(errno.EIO)), LATER_AGAIN),
@@ -315,6 +319,11 @@ def test_a_stopped_download_ends_or_goes_on_by_itself(home, monkeypatch, row):
         assert how == "failed" and len(home.searched) == 1
         assert bool(blocked) == (row.ends in (NOW_NEXT, LATER_NEXT))
         assert (took >= HALF_AN_HOUR) == (row.ends in (LATER_NEXT, LATER_AGAIN))
+    if row.ends == LATER_AGAIN:
+        why = state.get_grab(home.conn, home.gid)["last_error"]
+        # A lost job, or one NZBGet turned away or left standing, says nothing of the library.
+        no_filing = {run.MISSING, run.REMOVED_BEFORE_IMPORT, failures.SKIPPED, failures.STOOD_STILL}
+        assert (run.cause(why) is None) == (why in no_filing), why
 
 
 def _reasons() -> set[str]:
@@ -438,28 +447,82 @@ def test_a_job_that_comes_back_begins_its_half_hour_again(home):
     assert home.until_over(2 * HALF_AN_HOUR) >= HALF_AN_HOUR
 
 
-def test_a_title_that_loses_its_downloads_is_not_fetched_a_fourth_time_within_a_day(home):
-    _gone(home)
+def _fetch(home: _Home, number: int) -> None:
+    """The next download of *home*'s film is sent and, unless it is lost too, arrives."""
+    title = state.get_grab(home.conn, home.gid)["title_id"]
+    home.gid = state.begin_grab(
+        home.conn, tracking_id=f"again-{number}", kind="movie", title_id=title,
+        release_title="Film.2020", origin="retry", now=watcher._iso(home.clock[0]),
+        movie_id=title, client_job_id="7",
+    )  # fmt: skip
+    _at(home.conn, home.gid, "downloading")
+    if home.fault != LOST:
+        home.folder.mkdir(parents=True, exist_ok=True)
+        (home.folder / "Film.2020.mkv").write_bytes(b"the film")
+        home.client.finished = [replace(home.job, tracking_id=f"again-{number}")]
+
+
+def _end_and_fetch(home: _Home, until: float, first: int = 0) -> list[float]:
+    """Fetch the film each time its download ends, until the clock says *until*. Returns on which
+    day each was fetched, counted from now."""
+    start, days = home.clock[0], []
+    while home.clock[0] < until:
+        home.until_over(2 * HALF_AN_HOUR)  # past the half hour, only a wait is left
+        while _state(home.conn, home.gid) == "held" and home.clock[0] < until:
+            home.clock[0] += 2 * HALF_AN_HOUR
+            home.rounds(2)
+        if _state(home.conn, home.gid) == "failed":
+            _fetch(home, first + len(days))
+            days.append((home.clock[0] - start) / DAY)
+    return days
+
+
+@pytest.mark.parametrize("why", ["verify_failed: x", LOST])
+def test_a_fault_that_lasts_fetches_a_title_again_after_longer_and_longer_waits(home, why):
+    _begin_faulty(home, why)
+    days = _end_and_fetch(home, home.clock[0] + 22 * DAY)
+    waits = [round(b - a) for a, b in pairwise([0, *days])]
+    assert waits == [0, 0, 1, 2, 4, 7, 7]
+    assert home.blocked() == 0 and run.cannot_file(home.conn) is None
+
+
+def _begin_faulty(home: _Home, why: str) -> None:
     home.conn.execute("UPDATE engine_grabs SET client_job_id = '7'")
     home.conn.commit()
-    title = state.get_grab(home.conn, home.gid)["title_id"]
-    for number in range(2):
-        assert home.until_over(2 * HALF_AN_HOUR) < 2 * HALF_AN_HOUR
-        home.gid = state.begin_grab(
-            home.conn, tracking_id=f"trk-{number}", kind="movie", title_id=title,
-            release_title="Film.2020", origin="retry", now=watcher._iso(home.clock[0]),
-            movie_id=title,
-        )  # fmt: skip
-        _at(home.conn, home.gid, "downloading")
-        home.conn.execute("UPDATE engine_grabs SET client_job_id = '7'")
-        home.conn.commit()
+    home.fault = why
+    if why == LOST:
+        _gone(home)
 
-    home.until_over(4 * HALF_AN_HOUR)
-    assert _state(home.conn, home.gid) == "held" and len(home.searched) == 2
-    home.clock[0] += 86400
-    home.rounds(2)
-    assert _state(home.conn, home.gid) == "failed" and len(home.searched) == 3
-    assert home.blocked() == 0
+
+# The one that is held as a person asks ends at once, as the first of the new count.
+@pytest.mark.parametrize(("begins", "at_once"), [("a success", 2), ("a person asks again", 1)])
+def test_the_wait_begins_anew_with(home, begins, at_once):
+    _begin_faulty(home, "verify_failed: x")
+    fetched = len(_end_and_fetch(home, home.clock[0] + 2.5 * DAY))
+    assert _state(home.conn, home.gid) == "held"
+    title = state.get_grab(home.conn, home.gid)["title_id"]
+    if begins == "a success":
+        home.fault = None
+        home.until_over(watcher.MAX_RETRY_SECONDS)
+        assert _state(home.conn, home.gid) == "imported"
+        home.fault = "verify_failed: x"
+    else:
+        wanted.redownload(home.conn, "movie", title, now=watcher._iso(home.clock[0]))
+        home.rounds(2)  # it goes at once
+        assert _state(home.conn, home.gid) == "failed"
+    _fetch(home, 90)
+    assert len(_end_and_fetch(home, home.clock[0] + 4 * HALF_AN_HOUR, first=fetched)) == at_once
+
+
+def test_a_lasting_fault_of_ours_is_told_once_three_titles_met_it(home):
+    _begin_faulty(home, watcher.IMPORT_RAISES)
+    _end_and_fetch(home, home.clock[0] + DAY)
+    assert run.cannot_file(home.conn) is None
+
+    _stop_two_others(home)
+    home.rounds(20)
+    stopped = run.cannot_file(home.conn)
+    assert stopped is not None and stopped.what == "not_filed"
 
 
 # --- a cause that stops them all ------------------------------------------------------------

@@ -22,7 +22,8 @@ fails after ``PATIENCE_SECONDS`` in which the client and the disk answered, and 
 grabbed; one whose cause is ours is tried on and blames nothing; one that waits for room or a disk
 goes on once that is there. While several titles in a row stop for one cause (run.cannot_file) none
 of them fails for it. Where the reason says nothing of the release, as for a job that was lost, the
-same one may be fetched again, but no more than ``LOST_A_DAY`` of a title fail so within a day.
+same one may be fetched again, after a wait that grows once several of a title in a row ended so
+(failures.next_waits).
 
 A job of ours found paused by itself is resumed, unless too much of it is missing, and then it has
 failed. One of which only repair files are left that the client never began to unpack is resumed
@@ -101,6 +102,7 @@ from mediaman.domain.engine.importing import cleanup
 from mediaman.domain.engine.importing.run import (
     DISK_AWAY,
     FINISH_AWAY,
+    IMPORT_RAISES,
     NO_FOLDER,
     UNUSABLE,
     Ending,
@@ -179,7 +181,6 @@ PATIENCE_SECONDS = 1800.0
 REPAIR_SECONDS = 120.0
 #: How often an import may raise, some half an hour in all, before it is held as any that fails.
 IMPORT_TRIES = 10
-IMPORT_RAISES = "Adding it to the library keeps failing"
 #: How the reason started in an earlier version of a download waiting for room that the client no
 #: longer called finished.
 NOT_FINISHED = "NZBGet no longer lists the download as finished"
@@ -1334,12 +1335,12 @@ class Watcher:
         self, conn: sqlite3.Connection, grab: sqlite3.Row, reason: str, job: DownloadJob | None
     ) -> None:
         """Fail the held *grab*, whose *job* goes with its folder, and have the next one grabbed.
-        A title too many of whose downloads failed with nothing blamed waits until a day after the
-        first of them."""
+        One of a title too many of whose downloads ended with nothing blamed stays held until its
+        wait is over."""
         now = _iso(self._clock())
         skipped = job is not None and job.duplicate and reason not in _LOST
         blamed = ending(reason) is Ending.RETRIES
-        if not (blamed or skipped) and failures.lost_too_often(conn, grab["id"], now=now):
+        if not (blamed or skipped) and failures.next_waits(conn, grab["id"], now=now):
             return
         if self._move(conn, grab, "importing") != "importing":
             return

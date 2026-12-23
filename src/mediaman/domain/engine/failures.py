@@ -72,9 +72,11 @@ UNREAD_RUNTIME = "no file's runtime could be read"
 #: a takedown or a password say nothing against a repost. An unread runtime counts only once a
 #: person asks for another copy, which is when such a grab is blocklisted at all.
 PROVED_BAD = (NO_VIDEO, NOT_A_VIDEO, UNREAD_RUNTIME)
-#: So many downloads of a title that failed within a day with nothing blamed, as lost ones do, are
-#: enough: the last waits until the day is over.
-LOST_A_DAY = 3
+#: From so many downloads of a title in a row that ended with nothing blamed, as lost ones do, the next
+#: waits: a day, then twice as long each time, up to a week.
+BLAMELESS_IN_A_ROW = 3
+BLAMELESS_WAIT = timedelta(days=1)
+BLAMELESS_WAIT_MAX = timedelta(days=7)
 #: One group's postings of one release differ in size by at most this share.
 _SAME_UPLOAD_SIZE = 0.005
 _WORD_BREAK = re.compile(r"[^a-z0-9]+")
@@ -230,18 +232,23 @@ def skipped(
         grab_next(conn, grab_id, now=now, next_release=next_release)
 
 
-def lost_too_often(conn: sqlite3.Connection, grab_id: int, *, now: str) -> bool:
-    """Whether the grab would be the ``LOST_A_DAY``th of its title within a day that the client
-    had and that failed with nothing blamed (``blameless``)."""
-    day_ago = (datetime.fromisoformat(now) - timedelta(days=1)).isoformat()
-    lost = conn.execute(
-        "SELECT COUNT(*) FROM engine_grabs g JOIN engine_grabs own ON own.id = ?"
+def next_waits(conn: sqlite3.Connection, grab_id: int, *, now: str) -> bool:
+    """Whether the grab is to end later, as too many of its title in a row that the client had ended
+    with nothing blamed (``blameless``) and the wait since the last is not over. A success of the
+    title, or a person asking for it again, begins the count anew."""
+    ended, last = conn.execute(
+        "SELECT COUNT(*), MAX(g.state_since) FROM engine_grabs g JOIN engine_grabs own ON own.id = ?"
         " WHERE g.kind = own.kind AND g.title_id = own.title_id AND g.state = 'failed'"
         " AND g.our_fault = 1 AND g.client_job_id IS NOT NULL AND g.last_error NOT IN (?, ?)"
-        " AND g.state_since > ?",
-        (grab_id, SKIPPED, SET_ASIDE, day_ago),
-    ).fetchone()[0]
-    return bool(lost >= LOST_A_DAY - 1)
+        " AND g.state_since > COALESCE((SELECT MAX(a.reset_at) FROM engine_wanted_attempts a"
+        " WHERE a.kind = own.kind AND a.title_id = own.title_id), '')",
+        (grab_id, SKIPPED, SET_ASIDE),
+    ).fetchone()
+    over = ended + 1 - BLAMELESS_IN_A_ROW
+    if over < 0:
+        return False
+    wait = min(BLAMELESS_WAIT * 2 ** min(over, 10), BLAMELESS_WAIT_MAX)
+    return datetime.fromisoformat(now) - datetime.fromisoformat(last) < wait
 
 
 def grab_next(
