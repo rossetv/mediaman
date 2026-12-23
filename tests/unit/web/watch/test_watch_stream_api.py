@@ -1170,7 +1170,7 @@ def _leaving_client(
 ) -> int:
     """GET a segment as a client that goes away once *leave* is set; the status it would get.
 
-    With *half_way* it sets *leave* itself at the second piece of the body, which it never takes.
+    With *half_way* it sets *leave* itself at the first piece of the body, which it never takes.
     *after* runs once the app is done with the request, on a loop that goes on, as a server's does.
     """
     status = []
@@ -1191,7 +1191,7 @@ def _leaving_client(
             status.append(message["status"])
         elif half_way and message.get("body"):
             pieces.append(len(message["body"]))
-            if len(pieces) == 2:
+            if len(pieces) == 1:
                 leave.set()
                 await asyncio.sleep(60)
 
