@@ -199,6 +199,7 @@
       var now = page.now();
       stand = window.MM.title.words.stand(d, now, page.admin);
       var pressedUnder = under.contains(document.activeElement);
+      var pressed = document.activeElement === button;
       var was = drawn.mode;
       var lineWas = (drawn.line || {}).key;
       // Said until the title stands otherwise than when it was pressed.
@@ -212,6 +213,11 @@
       speak(was, lineWas);
       // What was pressed under the button went with its words.
       if (pressedUnder && !under.contains(document.activeElement)) button.focus({ preventScroll: true });
+      // Gone itself, it leaves the focus on the line that says why.
+      if (pressed && stand.mode === 'none') {
+        under.setAttribute('tabindex', '-1');
+        under.focus({ preventScroll: true });
+      }
     }
 
     return { button: button, more: more, under: under, draw: draw };

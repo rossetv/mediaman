@@ -1124,7 +1124,9 @@ def test_a_lost_film_is_got_again_by_a_press_that_says_what_came_of_it() -> None
         "Its file is lost.",
     )
     assert out["refused"] == "The disk is away.Try again"
-    assert out["posts"] == ["/api/watch/title/tmdb-movie-6001/again"] * 2
+    # What trying again cannot help offers no other try.
+    assert out["final"] == "Only an admin can."
+    assert out["posts"] == ["/api/watch/title/tmdb-movie-6001/again"] * 3
     assert out["toasts"] == ["It is there again."]
 
 

@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import contextlib
 import os
+import posixpath
 import sqlite3
 from collections.abc import Collection, Iterable, Mapping
-from enum import StrEnum
+from enum import Enum, StrEnum, auto
 from typing import NamedTuple
 
 from mediaman.domain.engine.api import EpisodeRef, MediaFile, TitleKey
+from mediaman.domain.engine.importing.select import VIDEO_EXTENSIONS
 from mediaman.domain.engine.library import on_disk, presence, store, wanted
 from mediaman.domain.engine.live import reads
 from mediaman.domain.library.scanner.repository import fetch_unbooked_media_ids
@@ -30,14 +32,27 @@ class Kept(StrEnum):
     BUSY = "busy"
 
 
+#: Episodes; None stands for a film.
+_Refs = frozenset[EpisodeRef | None]
+
+
 class Looked(NamedTuple):
-    """What a look at the files found, as episodes, None for a film. With neither, the engine
-    holds none of them any more: another press was first."""
+    """What a look at the files found. With nothing in any, the engine holds none of them any
+    more."""
 
     #: Let go of: nobody wants them until they are asked for.
-    gone: frozenset[EpisodeRef | None] = frozenset()
+    gone: _Refs = frozenset()
     #: Their files are there, or play already.
-    back: frozenset[EpisodeRef | None] = frozenset()
+    back: _Refs = frozenset()
+    #: A video that may be theirs is there under another name.
+    renamed: _Refs = frozenset()
+
+
+class _At(Enum):
+    THERE = auto()
+    GONE = auto()
+    RENAMED = auto()
+    UNKNOWN = auto()
 
 
 def let_go(
@@ -50,9 +65,9 @@ def let_go(
     any of the *playable* episodes stays."""
     files = _files(conn, key, episodes)
     stay = {i for i, f in files.items() if set(f.episodes) & set(playable)}
-    back = _episodes(files.pop(i) for i in stay)
+    back = _refs(files.pop(i) for i in stay)
     title = conn.execute(
-        "SELECT t.id, r.path FROM "
+        "SELECT t.id, r.path AS root, t.path FROM "
         f"{'engine_movies' if key.kind == 'movie' else 'engine_series'} t"  # nosec B608
         " JOIN engine_root_folders r ON r.id = t.root_folder_id"
         " WHERE t.tmdb_id = ? AND t.path IS NOT NULL",
@@ -60,37 +75,81 @@ def let_go(
     ).fetchone()
     if not files or title is None:
         return Looked(back=back)
-    paths = [f.path for f in files.values()]
+    root = title["root"]
+    folder = posixpath.join(root, title["path"])
+    sizes = {f.path: f.size_bytes for f in files.values()}
+    known = {f.path for f in reads.files_by_id(conn, key).values()}
     seen = on_disk.look_at_all(
-        [title["path"]], lambda root: _look(root, paths), on_disk.SAVE_SECONDS
-    ).get(title["path"])
+        [root], lambda _: _look(root, folder, sizes, known), on_disk.SAVE_SECONDS
+    ).get(root)
     if seen is None:
         return Kept.SILENT
-    root, gone = seen
-    if presence.is_away(conn, title["path"], root):
+    library, found = seen
+    if presence.is_away(conn, root, library):
         return Kept.AWAY
-    if None in gone.values():
+    if _At.UNKNOWN in found.values():
         return Kept.SILENT
     # What moved while the disk was read is not what was looked for.
     files = {i: f for i, f in _files(conn, key, episodes).items() if i not in stay}
-    lost = {i: f for i, f in files.items() if gone.get(f.path)}
-    back |= _episodes(f for f in files.values() if gone.get(f.path) is False)
+    lost = {i: f for i, f in files.items() if found.get(f.path) is _At.GONE}
+    back |= _refs(f for f in files.values() if found.get(f.path) is _At.THERE)
+    renamed = _refs(f for f in files.values() if found.get(f.path) is _At.RENAMED)
     if lost and _is_busy(conn, key, title["id"], lost):
         return Kept.BUSY
     kind = "movie" if key.kind == "movie" else "episode"
-    freed: set[EpisodeRef | None] = set()
+    freed: _Refs = frozenset()
     for file_id, file in lost.items():
         if kind == "episode":
             store.note_deleted(conn, file_id)
         # Of two presses at once, one lets go of it.
         if wanted.file_vanished(conn, kind, file_id):
-            freed |= _episodes([file])
+            freed |= _refs([file])
         with contextlib.suppress(ValueError):  # an import still names it
             store.remove_file(conn, kind, file_id)
-    return Looked(frozenset(freed), back)
+    return Looked(freed, back, renamed)
 
 
-def _episodes(files: Iterable[MediaFile]) -> frozenset[EpisodeRef | None]:
+def is_stopped(
+    conn: sqlite3.Connection, key: TitleKey, episodes: Collection[EpisodeRef] = ()
+) -> bool:
+    """Whether a person stopped other copies of the film, or of any of *episodes*, or switched
+    it off, and nobody has wanted it again since."""
+    title = _title_id(conn, key)
+    return title is not None and wanted.copies_stopped(
+        conn, key.kind, title, _episode_ids(conn, title, episodes)
+    )
+
+
+def is_evicted(conn: sqlite3.Connection, key: TitleKey, episodes: Collection[EpisodeRef]) -> bool:
+    """Whether the season of any of *episodes* was evicted."""
+    title = _title_id(conn, key)
+    return title is not None and store.is_evicted(
+        conn, episode_ids=_episode_ids(conn, title, episodes)
+    )
+
+
+def _title_id(conn: sqlite3.Connection, key: TitleKey) -> int | None:
+    table = "engine_movies" if key.kind == "movie" else "engine_series"
+    row = conn.execute(
+        f"SELECT id FROM {table} WHERE tmdb_id = ?",  # nosec B608
+        (key.tmdb_id,),
+    ).fetchone()
+    return None if row is None else int(row[0])
+
+
+def _episode_ids(
+    conn: sqlite3.Connection, series_id: int, episodes: Collection[EpisodeRef]
+) -> list[int]:
+    if not episodes:
+        return []
+    return [
+        row["id"]
+        for row in store.list_episodes(conn, series_id)
+        if EpisodeRef(row["season_number"], row["episode_number"]) in episodes
+    ]
+
+
+def _refs(files: Iterable[MediaFile]) -> _Refs:
     return frozenset(e for f in files for e in (f.episodes or (None,)))
 
 
@@ -103,30 +162,70 @@ def _files(
     return {i: f for i, f in found.items() if set(f.episodes) & set(episodes)}
 
 
-def _look(root: str, paths: Collection[str]) -> tuple[presence.Look, dict[str, bool | None]]:
-    gone = {path: _is_gone(path) for path in paths}
+# --- On the disk, where every read may hang or fail ---
+
+
+def _look(
+    root: str, folder: str, sizes: Mapping[str, int], known: Collection[str]
+) -> tuple[presence.Look, dict[str, _At]]:
+    """Where the files are, given by path with their recorded size (0 where nobody knows it), of
+    the title in *folder*, which records those *known*. Raises OSError for a disk that fails."""
+    found = {path: _at(path, root, folder) for path in sizes}
+    if _At.GONE in found.values():
+        strays = _unrecorded(folder, known)
+        for path, size in sizes.items():
+            if found[path] is _At.GONE and (size in strays or (strays and not size)):
+                found[path] = _At.RENAMED
     # Last, so that a disk that went away meanwhile is seen to have.
-    return presence.look(root), gone
+    return presence.look(root), found
 
 
-def _is_gone(path: str) -> bool | None:
-    """Whether the file is not there; None where that cannot be told."""
+def _at(path: str, root: str, folder: str) -> _At:
     try:
         os.stat(path)
-        return False
+        return _At.THERE
     except FileNotFoundError:
-        # What is left of the way to it must be a folder that can be read: a link may lead to
-        # a disk that is away.
-        near = path
-        while not os.path.lexists(near):
-            near = os.path.dirname(near)
-        try:
-            os.listdir(near)
-        except OSError:
-            return None
-        return True
+        return _At.GONE if _can_tell(path, root, folder) else _At.UNKNOWN
     except OSError:
-        return None
+        return _At.UNKNOWN
+
+
+def _can_tell(path: str, root: str, folder: str) -> bool:
+    """Whether the way to a file not found says that it is gone, and not that a disk is away."""
+    # A link leads to another disk, whose mount point stays when it is gone.
+    if not os.path.realpath(path).startswith(os.path.realpath(root).rstrip("/") + "/"):
+        return False
+    # So may a folder between the library and the title be such a mount point.
+    between = os.path.dirname(folder)
+    while len(between) > len(root):
+        if not presence.look(between).holds:
+            return False
+        between = os.path.dirname(between)
+    near = path
+    while not os.path.lexists(near):
+        near = os.path.dirname(near)
+    try:
+        os.listdir(near)
+    except OSError:
+        return False
+    return True
+
+
+def _unrecorded(folder: str, known: Collection[str]) -> set[int]:
+    """The sizes of the videos in the title's folder that the engine has no record of."""
+
+    def failed(exc: OSError) -> None:
+        if not isinstance(exc, FileNotFoundError):
+            raise exc
+
+    sizes = set()
+    for at, _below, names in os.walk(folder, onerror=failed):
+        for name in names:
+            path = os.path.join(at, name)
+            if os.path.splitext(name)[1].lower() in VIDEO_EXTENSIONS and path not in known:
+                with contextlib.suppress(FileNotFoundError):  # a link that leads nowhere
+                    sizes.add(os.stat(path).st_size)
+    return sizes
 
 
 def _is_busy(

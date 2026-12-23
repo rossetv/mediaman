@@ -2419,7 +2419,7 @@
         // Sent twice: how it stands says the rest.
         if (said.duplicate) return { ok: true };
         // The disk of a lost file was away or not to be read, or the title at work: that may pass.
-        if (said.unchanged) throw { text: said.message };
+        if (said.unchanged) throw { text: said.message, final: said.retry === false };
         // A viewer is not told which service failed.
         var why = err.status === 0 ? 'No answer came.' : core.viewerRefusal(err) || MM.api.messageOf(err, 'Something went wrong.');
         throw { text: said.setup || 'Couldn’t add ' + title + '. ' + why, final: !!said.setup || refusedOutright(err) };

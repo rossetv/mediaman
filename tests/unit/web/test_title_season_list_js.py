@@ -145,7 +145,13 @@ def test_a_season_with_lost_files_offers_each_and_all_of_them_again():
     assert out["all"] == [2, 3]
     assert out["toasts"] == ["It is there again."]
     assert out["read"] == [1, 3]
-    assert out["out"] == out["removed"] == []
+    assert out["out"] == []
+
+
+def test_a_press_for_a_lost_file_never_leaves_the_focus_on_another_press():
+    out = _run("lostFocus")
+    assert out["one"] == {"button": False, "at": "2", "takes": True}
+    assert out["all"] == {"button": False, "at": "sl__open", "takes": True}
 
 
 def test_a_long_season_comes_25_at_a_time_from_the_part_that_plays_next():

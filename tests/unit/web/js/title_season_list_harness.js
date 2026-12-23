@@ -461,12 +461,29 @@ const scenarios = {
     const read = [t.calls.refreshed, t.calls.get.length];
     t.state.now.outage = 'unavailable';
     t.draw();
-    const out = presses();
-    t.state.now.outage = null;
-    // What an admin deleted is for an admin alone to bring back.
-    t.season(3).refusal = 'removed';
-    t.draw();
-    return { line, offered, busy, sent, refused, all, toasts, read, cleared: t.said(3) !== refused, out, removed: presses() };
+    return { line, offered, busy, sent, refused, all, toasts, read, cleared: t.said(3) !== refused, out: presses() };
+  },
+
+  /* Where the focus is once a press for a lost file took its own button away: of one, of all. */
+  async lostFocus() {
+    const t = setUp('ttl_mixed');
+    t.window.UIFeedback = { toast() {} };
+    const gone = (n) => ({ ...miss(n, 'lost'), again: true });
+    await t.open(3, answer([held(1)], [gone(2), gone(3), gone(4)]));
+    const press = async (sel, left) => {
+      const button = t.row(3).querySelector(sel);
+      button.focus();
+      t.click(button);
+      t.calls.post[t.calls.post.length - 1].resolve({ ok: true });
+      await t.settle();
+      t.calls.get[t.calls.get.length - 1].resolve(answer([held(1)], left));
+      await t.settle();
+      const at = t.document.activeElement;
+      return { button: at.tagName === 'BUTTON' && !at.classList.contains('sl__open'), at: at.getAttribute('data-episode') || at.className, takes: at.tagName === 'BUTTON' || at.hasAttribute('tabindex') };
+    };
+    const one = await press('.ep-miss .tl-get', [miss(2), gone(3), gone(4)]);
+    const all = await press('.st--lost .tl-get', [miss(2), miss(3), miss(4)]);
+    return { one, all };
   },
 
   /* Of episodes switched off, one that is here still says why it does not play. */

@@ -24,7 +24,7 @@ from mediaman.domain.engine.api import Engine, EngineError, Title
 from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.eviction.line import scan_zone
 from mediaman.domain.library import catalog
-from mediaman.domain.library.metadata.plex_watch import PlexError
+from mediaman.domain.library.metadata.plex_watch import PlexError, PlexItemNotFound
 from mediaman.domain.library.seasons import is_still_to_air
 from mediaman.domain.media_actions import lost
 from mediaman.domain.setup.progress import setup_note
@@ -58,6 +58,7 @@ _FIND_LIMITER = RateLimiter(max_attempts=40, window_seconds=60, key="actor")
 _MOST_COMING = 10
 _MOST_FOUND = 7
 _CANT_PLAY = "Can’t play yet"
+_LOST = "Its file can’t be found, so it can’t be played just now."
 
 # What a viewer is told of a season on its way; an admin is told the rest of it too.
 _VIEWER_PART = ("state", "percent", "minutes", "looking", "told", "day", "stuck", "making")
@@ -199,6 +200,14 @@ def build(
     if title.kind == "movie" and library_ref is None:
         evicted = _evicted_film(conn, username, title.tmdb_id, admin=admin)
         airs = _airs(title.tracked, held)
+    plex = _plex(conn, title, library_ref, arriving=item is not None, admin=admin)
+    if (
+        plex
+        and plex["note"] == _LOST
+        and copy is None
+        and (again := _film_again(conn, title, admin))
+    ):
+        plex["request"] = again
     return {
         "ok": True,
         "library_ref": library_ref,
@@ -222,14 +231,7 @@ def build(
         "evicted": evicted,
         "airs": airs,
         "seasons": seasons,
-        "plex": _plex(
-            conn,
-            title,
-            library_ref,
-            arriving=item is not None,
-            copying=copy is not None,
-            admin=admin,
-        ),
+        "plex": plex,
     }
 
 
@@ -239,13 +241,11 @@ def _plex(
     library_ref: str | None,
     *,
     arriving: bool,
-    copying: bool,
     admin: bool,
 ) -> dict[str, Any] | None:
     """Why a file the engine holds does not play as this title, and what its cards say then;
     for an admin also that a film's page plays a file of another. None where neither is so.
-    *arriving*: something of it is on its way, or has only just landed; *copying*: another copy
-    of it is. A film whose file is lost has the ``request`` that gets it again."""
+    *arriving*: something of it is on its way, or has only just landed."""
     # A show that plays says nothing of one wrong episode among its right ones.
     if title.engine is None or (library_ref is not None and not (admin and title.kind == "movie")):
         return None
@@ -289,18 +289,26 @@ def _plex(
     elif not plex_is_configured(conn):
         note = "It’s here, but Plex isn’t set up yet, so it can’t be played."
     elif not _seen_on_disk(files):
-        if _disk_is_away(conn, *ours):
-            note = "The disk this title is on isn’t connected, so it can’t be played."
-        else:
-            note = "Its file can’t be found, so it can’t be played just now."
-            if title.kind == "movie" and not copying:
-                url = f"/api/watch/title/tmdb-movie-{title.tracked.key.tmdb_id}/again"
-                return {"note": note, "badge": _CANT_PLAY, "request": {"url": url, "body": {}}}
+        note = (
+            "The disk this title is on isn’t connected, so it can’t be played."
+            if _disk_is_away(conn, *ours)
+            else _LOST
+        )
     elif admin:
         note = "It’s in place, and waits for Plex to list it."
     else:
         note = "It’s here, and can be played as soon as the library has listed it."
     return {"note": note, "badge": _CANT_PLAY}
+
+
+def _film_again(conn: sqlite3.Connection, title: _Title, admin: bool) -> dict[str, Any] | None:
+    """The request that gets the lost film again; None where this person's would be refused."""
+    if title.kind != "movie" or title.tracked is None:
+        return None
+    if lost.refusal(conn, title.tracked, title.name, None, (), admin=admin):
+        return None
+    url = f"/api/watch/title/tmdb-movie-{title.tracked.key.tmdb_id}/again"
+    return {"url": url, "body": {}}
 
 
 def _seen_on_disk(files: list[str]) -> set[str]:
@@ -644,6 +652,10 @@ def missing(
     new |= {e.number for row in rows for e in row.arrived if e.season == number}
     held = {e.episode.number for e in listed if e.has_file}
     unplayed = _unplayed(conn, title, number, held - new - set(there))
+    again = lost.offered(
+        conn, title.tracked, title.name, number,
+        {n for n, why in unplayed.items() if why == "lost" and n not in moving}, admin=admin,
+    )  # fmt: skip
     today = now_utc().date()
     said = []
     for episode in listed:
@@ -666,7 +678,7 @@ def missing(
             "day": episode.air_date.isoformat() if episode.air_date else None,
             "state": state,
         }
-        if state == "lost" and n not in moving:
+        if n in again:
             entry["again"] = True
         if admin:
             entry["wanted"] = episode.wanted
@@ -715,7 +727,7 @@ def api_watch_title_again(
     if title.kind == "movie" and library_ref:
         return respond_ok({"back": True, "message": lost.PLAYS})
 
-    def played() -> set[int] | None:
+    def played() -> set[int]:
         # As the page has it: of a show Plex does not list, the disk alone tells.
         if not library_ref or body.season is None:
             return set()
@@ -724,8 +736,10 @@ def api_watch_title_again(
             _season, listed = season_in_plex(
                 open_plex(request, conn), lib.scanned_library_ids(conn), key, body.season
             )
-        except PlexError:
-            return None
+        except PlexItemNotFound as exc:
+            raise lost.Unsure(lost.DROPPED) from exc
+        except PlexError as exc:
+            raise lost.Unsure(lost.NO_ANSWER) from exc
         return {e.index for e in listed}
 
     return respond(

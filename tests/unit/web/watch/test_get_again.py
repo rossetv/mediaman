@@ -14,27 +14,29 @@ from fastapi.testclient import TestClient
 from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.downloads import titles
 from mediaman.domain.engine import current, state
-from mediaman.domain.engine.api import EpisodeRef, TitleKey
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.importing.run import mark_root
 from mediaman.domain.engine.library import on_disk, presence, store, wanted
-from mediaman.domain.engine.live import lost
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.library import catalog
 from mediaman.domain.library.metadata.plex_watch import (
     PlexEpisode,
+    PlexItemNotFound,
     PlexSeason,
     PlexShow,
     PlexUnavailable,
 )
 from mediaman.domain.library.metadata.tmdb import TmdbClient
+from mediaman.domain.media_actions import lost as asks
 from mediaman.domain.media_actions import requests as media_requests
+from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.watch import catalog_api, pages, title_now
 from tests.helpers.factories import (
     insert_admin_user,
+    insert_audit_log,
     insert_media_item,
     insert_scheduled_action,
     insert_settings,
@@ -64,8 +66,10 @@ class Home:
                 root_folder_id=films,
                 path=name,
             )
-            store.add_movie_file(conn, movie, "film.mkv", STAMP, quality_resolution=1080)
-            self._write(self.films / name / "film.mkv")
+            store.add_movie_file(
+                conn, movie, "film.mkv", STAMP, quality_resolution=1080, size_bytes=9
+            )
+            self._write(self.films / name / "film.mkv", 9)
         self.film = self.films / "Quarry" / "film.mkv"
         self.film_id = 1
         self.show = store.add_series(
@@ -75,14 +79,15 @@ class Home:
         self.list_episodes(5)
         for row in store.list_episodes(conn, self.show):
             path = self.episode(row["episode_number"])
-            store.add_episode_file(conn, row["id"], f"Season 1/{path.name}", STAMP)
-            self._write(path)
+            size = 10 + row["episode_number"]
+            store.add_episode_file(conn, row["id"], f"Season 1/{path.name}", STAMP, size_bytes=size)
+            self._write(path, size)
         conn.commit()
 
     @staticmethod
-    def _write(path) -> None:
+    def _write(path, size: int) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(b"video")
+        path.write_bytes(b"v" * size)
 
     def episode(self, n: int):
         return self.tv / "Harbour Lights" / "Season 1" / f"S01E{n:02}.mkv"
@@ -213,30 +218,228 @@ def test_a_lost_film_is_fetched_again_as_an_ask_of_whoever_pressed(client, home,
     assert [r[0] for r in asked] == [name]
 
 
-def test_a_second_press_asks_for_nothing_more(client, home, pressed):
+def _asked_by(home) -> set[tuple[str, str]]:
+    """Who is to be mailed of what, and whose Downloads it is in."""
+    mails = home.conn.execute("SELECT username, media_type FROM download_notifications")
+    asks = home.conn.execute(
+        "SELECT u.username, r.media_type FROM user_download_requests r"
+        " JOIN admin_users u ON u.id = r.user_id"
+    )
+    found = {tuple(r) for r in mails}
+    assert found == {tuple(r) for r in asks}
+    return found
+
+
+@pytest.mark.parametrize("url", [FILM, SHOW], ids=["film", "episode"])
+def test_a_second_press_joins_the_first_and_searches_for_nothing_more(client, home, pressed, url):
     home.film.unlink()
-    _again(client)
-    second = _again(client)
-    assert (second.status_code, second.json()["message"]) == (200, "'Quarry' was asked for already")
+    home.episode(2).unlink()
+    body = {} if url == FILM else {"season": 1, "episodes": [2]}
+    _again(client, url, "alex", **body)
+
+    second = _again(client, url, "mia", **body).json()
+
+    assert second["ok"] is second["joined"] is True
+    assert "is already on its way" in second["message"]
+    kind = "movie" if url == FILM else "tv"
+    assert _asked_by(home) == {("alex", kind), ("mia", kind)}
     assert len(pressed) == 1
 
 
-def test_of_two_presses_at_once_the_slower_asks_for_nothing(client, home, pressed, monkeypatch):
+@pytest.mark.parametrize("url", [FILM, SHOW], ids=["film", "episode"])
+def test_of_two_presses_at_once_both_are_noted_and_one_searches(
+    client, home, pressed, monkeypatch, url
+):
+    home.film.unlink()
     home.episode(2).unlink()
-    real, others = presence.is_away, []
+    real, first = presence.is_away, []
+    kind = "movie" if url == FILM else "tv"
 
     def meanwhile(conn, *args):
-        if not others:
-            others.append(None)
-            others.append(lost.let_go(conn, TitleKey("tv", 601), {EpisodeRef(1, 2)}))
+        if not first:
+            first.append(None)
+            engine = current.engine()
+            title = engine.title_for(kind, tmdb_id=501 if url == FILM else 601)
+            first.append(
+                asks.get_again(
+                    conn,
+                    engine,
+                    title,
+                    name="It",
+                    season=None if url == FILM else 1,
+                    episodes=[2],
+                    played=set,
+                    user="alex",
+                    secret_key="k" * 64,
+                    client_ip=None,
+                )
+            )
         return real(conn, *args)
 
     monkeypatch.setattr(presence, "is_away", meanwhile)
-    slower = _again(client, SHOW, season=1, episodes=[2])
+    body = {} if url == FILM else {"season": 1, "episodes": [2]}
+    slower = _again(client, url, "mia", **body).json()
 
-    assert others[1].gone == {EpisodeRef(1, 2)}
-    assert slower.json()["message"] == "'Harbour Lights' was asked for already"
+    assert first[1].ok and slower["joined"] is True
+    assert _asked_by(home) == {("alex", kind), ("mia", kind)}
+    assert len(pressed) == 1
+
+
+def test_a_film_nobody_holds_or_wants_any_more_is_asked_for_as_any_other(client, home, pressed):
+    home.film.unlink()
+    _again(client)
+    wanted.unmonitor(home.conn, "movie", home.film_id, None, STAMP)
+
+    answer = _again(client)
+
+    assert answer.json()["ok"] is True
+    assert home.film_stands() == (False, True)
+    assert len(pressed) == 2
+
+
+# --- What refuses a press ------------------------------------------------
+
+
+def _delete_by_hand(home, *, season: int | None = None) -> None:
+    """An admin deleted it before, and it came back without anybody asking."""
+    with home.conn:
+        audit = insert_audit_log(home.conn, action="deleted", actor="alex")
+        record_deleted_media(
+            home.conn, audit_id=audit, title="Quarry" if season is None else "Harbour Lights",
+            media_type="movie" if season is None else "tv_season", season_number=season,
+            tmdb_id=501 if season is None else 601, tvdb_id=None if season is None else 9601,
+        )  # fmt: skip
+
+
+def _refuse(home, why: str) -> None:
+    if why == "deleted by an admin":
+        _delete_by_hand(home)
+        _delete_by_hand(home, season=1)
+    elif why == "copies stopped":
+        wanted.unmonitor(home.conn, "movie", home.film_id, None, STAMP)
+        wanted.set_episodes_wanted(home.conn, home.show, [(1, 2)], False)
+    elif why == "being deleted":
+        # Plex has the files at another path than mediaman does.
+        for key, media, tmdb in (("m", "movie", 501), ("s", "tv_season", 601)):
+            insert_media_item(
+                home.conn, id=key, media_type=media, plex_library_id=9, file_path=f"/plex/{key}",
+                show_title="Harbour Lights" if media != "movie" else None,
+                season_number=1 if media != "movie" else None,
+            )  # fmt: skip
+            home.conn.execute("UPDATE media_items SET tmdb_id = ? WHERE id = ?", (tmdb, key))
+            insert_scheduled_action(
+                home.conn, media_item_id=key, delete_status="deleting", token=key
+            )
+
+
+@pytest.mark.parametrize(
+    ("why", "status"),
+    [("deleted by an admin", 403), ("copies stopped", 403), ("being deleted", 409)],
+)
+@pytest.mark.parametrize("url", [FILM, SHOW], ids=["film", "episode"])
+def test_a_refused_press_leaves_no_trace_however_often_it_is_made(
+    client, home, pressed, url, why, status
+):
+    home.film.unlink()
+    home.episode(2).unlink()
+    _refuse(home, why)
+    before = list(home.conn.iterdump())
+    body = {} if url == FILM else {"season": 1, "episodes": [2]}
+
+    answers = [_again(client, url, "mia", **body) for _ in range(2)]
+
+    assert [a.status_code for a in answers] == [status] * 2, answers[0].text
+    assert _rows(before) == _rows(home.conn.iterdump())
     assert pressed == []
+
+
+def _rows(dump) -> list[str]:
+    """The engine's rows and who asked for what, of a dump of the database."""
+    return [
+        line
+        for line in dump
+        if 'INTO "engine_' in line or 'INTO "download_' in line or 'INTO "user_download' in line
+    ]
+
+
+@pytest.mark.parametrize("why", ["deleted by an admin", "copies stopped"])
+def test_what_a_viewer_may_not_get_again_is_offered_to_admins_alone(client, home, why):
+    home.film.unlink()
+    home.episode(2).unlink()
+    _refuse(home, why)
+
+    offered = {}
+    for name in ("mia", "alex"):
+        plex = client(name).get(f"{FILM}/now").json()["plex"]
+        missing = client(name).get(f"{SHOW}/season/1").json()["missing"]
+        offered[name] = ("request" in plex, any(e.get("again") for e in missing))
+
+    assert offered == {"mia": (False, False), "alex": (True, True)}
+    assert _again(client, name="alex").status_code == 200
+    assert _again(client, SHOW, "alex", season=1, episodes=[2]).status_code == 200
+    assert home.film_stands() == (False, True)
+    assert home.sought() == [2]
+
+
+def test_an_episode_of_an_evicted_season_says_to_get_the_season(client, home, pressed):
+    home.episode(2).unlink()
+    wanted.mark_evicted(home.conn, "series", home.show, 1, STAMP, files=())
+
+    answer = _again(client, SHOW, "alex", season=1, episodes=[2])
+
+    assert answer.status_code == 409
+    assert "whole season" in answer.json()["message"]
+    assert home.held() == [1, 2, 3, 4, 5]
+
+
+# --- What may be there under another name --------------------------------
+
+
+@pytest.mark.parametrize(
+    ("name", "said"), [("mia", "The library has to see it first"), ("alex", "Plex has to see it")]
+)
+@pytest.mark.parametrize("url", [FILM, SHOW], ids=["film", "episode"])
+def test_a_renamed_file_plex_has_not_seen_yet_is_not_fetched(
+    client, home, pressed, url, name, said
+):
+    home.film.rename(home.film.with_name("Quarry (2024).mkv"))
+    home.episode(2).rename(home.episode(2).parent.with_name("Part Two.mkv"))
+    body = {} if url == FILM else {"season": 1, "episodes": [2]}
+
+    answer = _again(client, url, name, **body)
+
+    assert answer.status_code == 409
+    assert "file that may be it" in answer.json()["message"]
+    assert said in answer.json()["message"]
+    assert _nothing_changed(home, pressed)
+
+
+def test_a_file_of_unknown_size_may_be_any_video_nobody_recorded(client, home, pressed):
+    home.conn.execute("UPDATE engine_movie_files SET size_bytes = 0")
+    home.conn.commit()
+    home.film.rename(home.film.with_name("Quarry (2024).mkv"))
+    assert _again(client).status_code == 409
+    assert _nothing_changed(home, pressed)
+
+
+def test_another_video_in_its_folder_does_not_keep_a_lost_film(client, home):
+    home._write(home.film.with_name("film-trailer.mkv"), 3)
+    home.film.unlink()
+    assert _again(client).status_code == 200
+    assert home.film_stands() == (False, True)
+
+
+def test_of_several_a_renamed_one_is_left_and_the_lost_one_fetched(client, home):
+    home.episode(2).rename(home.episode(2).with_name("Part Two.mkv"))
+    home.episode(3).unlink()
+
+    answer = _again(client, SHOW, season=1, episodes=[2, 3, 4])
+
+    assert answer.json()["message"] == (
+        "1 episode was asked for again. 1 is there already, so it was left alone."
+        " 1 may be there under another name: the library has to see it first."
+    )
+    assert home.held() == [1, 2, 4, 5]
 
 
 def test_only_the_lost_episodes_pressed_are_fetched_again(client, home, pressed):
@@ -289,12 +492,14 @@ def plex(client, home, monkeypatch):
         plex_library_id=1, file_path=str(home.episode(1).parent),
     )  # fmt: skip
     catalog.clear_library_index()
-    said = SimpleNamespace(episodes=[1, 2, 3, 4, 5])
+    said = SimpleNamespace(episodes=[1, 2, 3, 4, 5], dropped=False)
     season = PlexSeason("701", 1, "Season 1")
 
     def show(_key):
         if said.episodes is None:
             raise PlexUnavailable("no answer")
+        if said.dropped:
+            raise PlexItemNotFound("700")
         return PlexShow("700", "Harbour Lights", "", 2024, None, None, "1", None, [season])
 
     asked = SimpleNamespace(
@@ -305,6 +510,17 @@ def plex(client, home, monkeypatch):
     )
     monkeypatch.setattr(pages, "PlexWatch", lambda *_a, **_k: asked)
     return said
+
+
+def test_a_show_plex_has_dropped_is_said_to_be_gone_from_the_library(client, home, pressed, plex):
+    home.episode(3).unlink()
+    plex.dropped = True
+
+    answer = _again(client, LISTED, season=1, episodes=[3])
+
+    assert answer.status_code == 409
+    assert answer.json()["message"].startswith("The library doesn’t list this show any more")
+    assert _nothing_changed(home, pressed)
 
 
 @pytest.mark.parametrize("url", [LISTED, SHOW], ids=["its library page", "a page left open"])
@@ -424,6 +640,45 @@ def test_a_disk_that_goes_away_while_it_is_read_changes_nothing(client, home, pr
     monkeypatch.setattr(os, "stat", unplugging)
     assert _again(client).status_code == 409
     assert _nothing_changed(home, pressed)
+
+
+@pytest.mark.parametrize("why", ["its disk", "its disk and folder", "a link", "a link to nothing"])
+def test_an_empty_mount_point_inside_the_library_is_no_deletion(
+    client, home, pressed, tmp_path, why
+):
+    inner = home.films / "second"
+    if why.startswith("its disk"):
+        home.conn.execute("UPDATE engine_movies SET path = 'second/Quarry' WHERE tmdb_id = 501")
+        home.conn.commit()
+        if why == "its disk":
+            inner.mkdir()
+    else:
+        # What the link led to is there, and empty: its disk's mount point.
+        point = (tmp_path if why == "a link" else home.films) / "point"
+        point.mkdir()
+        home.film.parent.rename(tmp_path / "unplugged")
+        if why == "a link":
+            home.film.parent.symlink_to(point)
+        else:
+            home.film.parent.symlink_to(tmp_path / "gone")
+
+    answer = _again(client)
+
+    assert answer.status_code == 409
+    assert "can’t be read just now" in answer.json()["message"]
+    assert _nothing_changed(home, pressed)
+
+
+def test_a_film_deleted_from_a_folder_beside_others_is_lost(client, home):
+    """A folder between the library and the title that holds something is no mount point."""
+    (home.films / "second" / "Another").mkdir(parents=True)
+    home.film.parent.rename(home.films / "second" / "Quarry")
+    home.conn.execute("UPDATE engine_movies SET path = 'second/Quarry' WHERE tmdb_id = 501")
+    home.conn.commit()
+    (home.films / "second" / "Quarry" / "film.mkv").unlink()
+
+    assert _again(client).status_code == 200
+    assert home.film_stands() == (False, True)
 
 
 @pytest.mark.parametrize("why", ["hangs", "fails", "refuses its folder", "links elsewhere"])

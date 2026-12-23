@@ -285,6 +285,10 @@ def removed_film_refusal(
         return None
     if not film_removed_by_hand(conn, tmdb_id):
         return None
+    return removed_film_words(title)
+
+
+def removed_film_words(title: str) -> str:
     return f"'{title}' was deleted by an admin, so only an admin can bring it back."
 
 

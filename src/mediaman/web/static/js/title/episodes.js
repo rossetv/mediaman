@@ -159,7 +159,7 @@
         list.forEach(function (r, i) { if (r.n === c.jumpTo) c.range = Math.floor(i / STEP); });
         delete c.jumpTo;
       }
-      var gone = again(s, c.data);
+      var gone = again(c.data);
       if (gone.length > 1) {
         parts.push(['lost', function () { return el('div', 'st st--lost', [el('p', 'st__said', null, { role: 'status' }), againButton()]); }, function (node) {
           kit().text(node.firstChild, MM.title.words.lost(gone.length));
@@ -409,9 +409,8 @@
   /* ── Lost files ── */
 
   /* The numbers of the season's episodes whose lost files can be got again. */
-  function again(s, data) {
-    var refusal = (s.now || {}).refusal;
-    if (!MM.title.words.takes(page().now() || {}) || (refusal && !(refusal === 'removed' && page().admin))) return [];
+  function again(data) {
+    if (!MM.title.words.takes(page().now() || {})) return [];
     return (data.missing || []).filter(function (m) { return m.again; }).map(function (m) { return m.number; });
   }
 
@@ -441,7 +440,7 @@
     kit().fail(n, '');
     MM.api.post('/api/watch/title/' + encodeURIComponent(kit().ref()) + '/again', { season: n, episodes: numbers }).then(function (got) {
       if (!done()) return;
-      if (got.back) core().toast(got.message, { variant: 'info' });
+      if (got.back || got.joined) core().toast(got.message, { variant: 'info' });
       page().refresh();
       kit().redraw();
     }, function (err) {
@@ -463,7 +462,7 @@
     var state = off && !MM.title.words.unplayed[m.state] ? 'stopped' : m.state;
     kit().text(li.querySelector('small'), MM.title.words.episode({ number: m.number, title: m.title, day: m.day, state: state }, s.now || {}, page().now()));
     var get = li.querySelector('.tl-get');
-    if (m.again && again(s, { missing: [m] }).length) {
+    if (again({ missing: [m] }).length) {
       paintAgain(get || li.appendChild(againButton()), s, [m.number], MM.title.words.again, 'Get episode ' + m.number + ' again');
     } else if (get) get.remove();
     var tog = li.querySelector('.tog');

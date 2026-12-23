@@ -63,7 +63,10 @@ const scenarios = {
     answer = () => Promise.resolve({ ok: true, back: true, message: 'It is there again.' });
     click(p.doc, p.q('[data-ttl-act="retry"]'));
     await settle();
-    return { offered, refused, posts: p.posts.map((x) => x.url), toasts: p.toasts.map((t) => t.message) };
+    answer = () => Promise.reject({ status: 403, data: { message: 'Only an admin can.', unchanged: true, retry: false } });
+    click(p.doc, p.q('[data-ttl-act="primary"]'));
+    await settle();
+    return { offered, refused, final: p.text('[data-ttl-part="under"]'), posts: p.posts.map((x) => x.url), toasts: p.toasts.map((t) => t.message) };
   },
 
   // Back in the library under a ref the server cannot rate: the thumbs on show stay, and rate the title by its TMDB ref.

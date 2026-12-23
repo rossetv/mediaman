@@ -149,3 +149,12 @@ def test_the_line_of_a_show_that_plays_keeps_its_room_while_there_is_nothing_to_
     out = _run("roomKept")
     assert (out["quiet"]["text"], out["quiet"]["hidden"]) == ("", False)
     assert "is on its way" in out["then"]["text"]
+
+
+def test_a_button_that_goes_leaves_the_focus_on_the_line_that_says_why():
+    assert _run("buttonGone") == {
+        "hidden": True,
+        "at": True,
+        "takes": "-1",
+        "said": "It waits to be listed.",
+    }
