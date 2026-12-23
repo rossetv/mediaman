@@ -31,7 +31,7 @@
   var FILL_MS = 750; // past the colour's run to the top
   var SETTLE_MS = 900; // a card just marked shows its mark before it goes
   // What a card asked for may change without being drawn anew.
-  var LIVE = ['state', 'download_state', 'download_pct', 'started', 'arrived_at', 'ready_note', 'release_date', 'play', 'says'];
+  var LIVE = ['state', 'download_state', 'download_pct', 'started', 'arrived_at', 'ready_note', 'release_date', 'comes', 'play', 'says'];
   var anchor = core.byId('watch-asked');
 
   var section = null;
@@ -92,7 +92,7 @@
     if (item.state === 'arriving') return { state: 'arriving', fill: 100, line: D.tell({ state: 'placing', percent: 100 }, D.over(chip)).short };
     var fill = item.state === 'downloading' ? item.download_pct || 0 : 0;
     // The day is the server's own word, in the panel's words for it.
-    var line = item.state === 'coming' && item.release_date ? D.tell({ state: 'later', out: item.release_date }).short : item.says || '';
+    var line = item.state === 'coming' && item.comes ? item.comes : item.says || '';
     return { state: item.state, fill: fill, line: line };
   }
 

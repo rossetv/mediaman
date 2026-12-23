@@ -1,12 +1,11 @@
 """What a card says of its title while something brings it: what the button of the title's own page
-says (``static/js/downloads/say.js`` and ``title/words.js``), but for how far it is and, of a film
-not out yet, in fewer words."""
+says (``static/js/downloads/say.js`` and ``title/words.js``), but for how far it is."""
 
 from __future__ import annotations
 
 import sqlite3
 from collections.abc import Mapping
-from datetime import datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Final, TypedDict
 
 from mediaman.domain.downloads import titles
@@ -23,6 +22,7 @@ class Says(TypedDict):
     arriving: bool
 
 
+_ELEVEN_MONTHS: Final = timedelta(days=334)
 _SEARCHED: Final = frozenset({"searching", "stuck", "given_up"})
 _STANDS_STILL: Final = frozenset({"downloading", "almost_ready", "queued", "waiting_for_space"})
 _WORDS: Final[Mapping[str, tuple[str, str]]] = {
@@ -46,20 +46,26 @@ def _search_words(item: titles.Item) -> str:
     return "Not available yet" if item.get("sought") else "Looking for a copy"
 
 
-def _out(day: str | None, *, film: bool, at_home: bool) -> str:
-    """When a title comes out, in the few words a poster has room for: "Home 1 Jun" or "Cinema
-    1 Jun" of a film, "Out 25 Dec" of a show."""
+def date_words(kind: str, day: str | date | None, *, at_home: bool) -> str:
+    """When a title comes out, the same wherever it is said: "At home from 14 Dec" of a film
+    (*kind* "movie" or "film") where *day* is its home date, "In cinemas from 14 Dec" where only
+    its cinema date is known, "Out 14 Dec" of a show. The year only where the day is not in the
+    coming eleven months, as without it the date would read as another one."""
     if day is None:
         return "Not out yet"
-    said = format_day_month(datetime.fromisoformat(day))
-    said = said.removesuffix(f" {now_utc().year}")
-    if not film:
-        return f"Out {said.replace(' ', chr(0xA0), 1)}"
+    on = date.fromisoformat(day) if isinstance(day, str) else day
+    number, month, year = format_day_month(datetime(on.year, on.month, on.day, tzinfo=UTC)).split()
+    today = now_utc().date()
     # The date never breaks, so a narrow poster takes two lines at most.
-    return f"{'Home' if at_home else 'Cinema'} {said.replace(' ', chr(0xA0))}"
+    said = f"{number}\xa0{month}"
+    if not today <= on < today + _ELEVEN_MONTHS:
+        said += f"\xa0{year}"
+    if kind not in ("movie", "film"):
+        return f"Out {said}"
+    return f"{'At home from' if at_home else 'In cinemas from'} {said}"
 
 
-def _said(row: titles.Row, outage: str, setup: str, home: set[int]) -> Says | None:
+def _said(row: titles.Row, outage: str, setup: str) -> Says | None:
     item, state = row.item, row.item["state"]
     if row.is_arrival and row.arrived_at and now_utc() - row.arrived_at <= titles.LISTED_WITHIN:
         return {"text": "Nearly there", "icon": "i-check", "arriving": True}
@@ -72,8 +78,7 @@ def _said(row: titles.Row, outage: str, setup: str, home: set[int]) -> Says | No
             text, icon = _WORDS["paused"]
         return {"text": text, "icon": icon, "arriving": False}
     if state == "coming":
-        kind, _, number = item["key"].partition("-")
-        text = _out(item.get("day"), film=kind == "movie", at_home=_tmdb_id(number) in home)
+        text = item.get("comes") or date_words(item["kind"], None, at_home=False)
         return {"text": text, "icon": "i-clock", "arriving": False}
     if state in _SEARCHED:
         if item.get("copy") and not (item.get("looking") or item.get("told") == "another"):
@@ -94,10 +99,6 @@ def _said(row: titles.Row, outage: str, setup: str, home: set[int]) -> Says | No
     return {"text": text, "icon": icon, "arriving": False}
 
 
-def _tmdb_id(number: str) -> int | None:
-    return int(number) if number.isdecimal() else None
-
-
 def as_told(says: Says, *, admin: bool) -> str:
     """The words, the same for everybody."""
     return says["text"]
@@ -105,13 +106,7 @@ def as_told(says: Says, *, admin: bool) -> str:
 
 def of_titles(conn: sqlite3.Connection) -> dict[str, Says]:
     """What is said of each title of the list of downloads, by "movie-<TMDB id>" or "tv-..."."""
-    # Imported where used: an app that starts with downloads off loads no engine code.
-    from mediaman.domain.engine.metadata.refresh import home_dated_films
-
     found = titles.standing(conn)
     setup = setup_note(conn, "viewer") or ""
-    home = home_dated_films(conn)
-    said = {
-        row.item["key"]: _said(row, found.outage, setup, home) for row in found.rows if row.media
-    }
+    said = {row.item["key"]: _said(row, found.outage, setup) for row in found.rows if row.media}
     return {key: words for key, words in said.items() if words is not None}

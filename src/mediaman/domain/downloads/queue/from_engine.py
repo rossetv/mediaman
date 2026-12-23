@@ -218,7 +218,7 @@ def _coming(
     return first
 
 
-def _film_out(title: Title | None, today: date) -> bool:
+def film_out(title: Title | None, today: date) -> bool:
     """Whether a film can be had by *today*: its release day has come, or, with none known, it
     is of a year gone by (its source knows no day for it)."""
     if title is None:
@@ -242,7 +242,7 @@ def not_out_yet(engine: Engine, queue: Iterable[QueueItem], today: date) -> set[
         if q.status is QueueStatus.SEARCHING and q.key.kind == "movie" and q.key not in found
     }
     return found | {
-        key for key in films if not _film_out(engine.title_for("movie", tmdb_id=key.tmdb_id), today)
+        key for key in films if not film_out(engine.title_for("movie", tmdb_id=key.tmdb_id), today)
     }
 
 

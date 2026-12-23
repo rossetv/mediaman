@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from mediaman.domain.auth.middleware import get_current_user
 from mediaman.domain.auth.password_hash import get_user_email, get_user_role
 from mediaman.domain.downloads import titles
+from mediaman.domain.downloads.card_words import date_words
 from mediaman.domain.engine.api import Engine, EngineError, EpisodeState, Title, TitleKey
 from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.eviction.line import scan_zone
@@ -151,7 +152,7 @@ def _title(conn: sqlite3.Connection, username: str, ref: str) -> _Title | str | 
 NOTHING: dict[str, Any] = {
     "ok": True, "library_ref": None, "tracked": False, "follows": False, "setup": "",
     "outage": None, "mail": None, "mailed": False, "item": None, "copy": None, "evicted": None,
-    "airs": None, "at_home": False, "seasons": [], "plex": None,
+    "airs": None, "comes": None, "at_home": False, "seasons": [], "plex": None,
 }  # fmt: skip
 
 
@@ -232,6 +233,7 @@ def build(
         "copy": copy,
         "evicted": evicted,
         "airs": airs,
+        "comes": date_words("movie", airs, at_home=at_home) if airs else None,
         "at_home": at_home,
         "seasons": seasons,
         "plex": plex,

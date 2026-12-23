@@ -40,10 +40,10 @@ PAGE = Path(__file__).parent / "js" / "title_words_harness.js"
 
 @pytest.mark.parametrize(
     ("key", "home", "named"),
-    [(FILM, False, "Cinema "), (FILM, True, "Home "), (SHOW, False, "Out ")],
+    [(FILM, False, "In cinemas from "), (FILM, True, "At home from "), (SHOW, False, "Out ")],
     ids=["film", "film-at-home", "show"],
 )
-def test_the_card_of_a_title_not_out_yet_says_when_in_the_short_words_of_its_page(
+def test_the_card_of_a_title_not_out_yet_says_when_in_the_words_of_its_page(
     conn, fake, tmdb, pages, monkeypatch, key, home, named
 ):
     # Until setup is finished every page says that nothing is looked for yet.
@@ -68,6 +68,29 @@ def test_the_card_of_a_title_not_out_yet_says_when_in_the_short_words_of_its_pag
     says = catalog.download_view().says(key.kind, key.tmdb_id)
 
     stand = json.loads(ran.stdout)[0]
-    assert says is not None and says["text"] == stand.get("badge", stand["text"])
-    assert says["text"].startswith(named)
-    assert says["text"].startswith(named + str(day.day))
+    assert says is not None and says["text"] == stand["text"]
+    assert says["text"].startswith(f"{named}{day.day}\xa0")
+    search = catalog.tmdb_card(
+        {"id": key.tmdb_id, "media_type": key.kind, "release_date": day.isoformat()}
+        if key.kind == "movie"
+        else {"id": key.tmdb_id, "media_type": "tv", "first_air_date": day.isoformat()},
+        catalog.LibraryIndex(),
+        catalog.download_view(),
+    )
+    # The cached details of a title with a home date are what tell the search of it.
+    assert search is not None
+    assert search["comes"] == says["text"].replace("At home from", "In cinemas from")
+
+
+@pytest.mark.parametrize(
+    ("after", "with_year"),
+    [(0, False), (300, False), (360, True), (-1, True)],
+    ids=["today", "within-eleven-months", "beyond", "gone-by"],
+)
+def test_a_date_has_its_year_only_where_it_would_be_another_day_without(after, with_year):
+    day = now_utc().date() + timedelta(days=after)
+
+    said = card_words.date_words("movie", day.isoformat(), at_home=True)
+
+    assert said.endswith(f"\xa0{day.year}") == with_year
+    assert card_words.date_words("show", None, at_home=False) == "Not out yet"

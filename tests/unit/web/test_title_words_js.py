@@ -594,13 +594,13 @@ SEASONS = {
     7: ("room", "Waiting for space. It carries on by itself", "Cancel"),
     8: ("wait", "Getting it", "Cancel"),
     9: ("dl", "Nearly there", None),
-    10: ("off", "Out 14 Mar 2027", "Get it then"),
+    10: ("off", "Out 14 Mar", "Get it then"),
     11: ("off", "Deleted", None),
     12: ("off", "Can’t be asked for yet", None),
     13: ("part", "5 of 8 here", None),
     14: ("lost", "Not available yet", "Cancel"),
     15: ("off", "8 episodes", "Get"),
-    16: ("wait", "Out 14 Mar 2027", "Cancel"),
+    16: ("wait", "Out 14 Mar", "Cancel"),
     17: ("part", "6 of 10 here · The next one airs on 2 January 2027", None),
 }
 
@@ -650,7 +650,7 @@ def test_a_missing_episode_says_whether_it_is_coming() -> None:
     assert said == [
         "Looking for it",
         "On its way",
-        "Out 2 Jan 2027",
+        "Out 2 Jan",
         "Not fetched",
         "71% · on its way",
     ]
@@ -692,18 +692,12 @@ def test_the_words_keep_to_what_an_old_tv_browser_runs() -> None:
 
 
 def test_a_film_that_is_not_out_waits_for_its_day_and_is_never_said_to_be_searched_for() -> None:
-    assert _stand("ttl_none", airs="2027-03-14")["text"] == "Get it when it’s out"
-    assert _line("ttl_none", airs="2027-03-14", mail=None) == "In cinemas from 14 March 2027."
-    home = {"airs": "2027-03-14", "at_home": True, "mail": None}
-    assert _line("ttl_none", **home) == "At home from 14 March 2027."
-    # Asked for, the list still says it is being searched for where the day is over a year off.
-    # The button says the day as the line under it did before the press.
-    assert _stand("ttl_lost", airs="2028-05-01")["text"] == "In cinemas from 1 May 2028"
-    at_home = _stand("ttl_lost", airs="2028-05-01", at_home=True)
-    assert at_home["text"] == "At home from 1 May 2028"
-    assert _line("ttl_lost", airs="2028-05-01", mailed=False) == (
-        "It’s looked for by itself once it’s out."
-    )
+    day = {"airs": "2027-03-14", "comes": "In cinemas from 14 Mar"}
+    assert _stand("ttl_none", **day)["text"] == "Get it when it’s out"
+    assert _line("ttl_none", mail=None, **day) == "In cinemas from 14 Mar."
+    # Asked for, the button says the day as the line under it did before the press.
+    assert _stand("ttl_lost", **day)["text"] == "In cinemas from 14 Mar"
+    assert _line("ttl_lost", mailed=False, **day) == "It’s looked for by itself once it’s out."
 
 
 def test_a_followed_show_says_new_seasons_come_by_themselves() -> None:

@@ -29,7 +29,7 @@ def test_each_moment_stands_as_rows_with_what_is_not_found_under_what_comes() ->
         "Copper Orchard, 2016|Still looking|None fits your rules. Looks again tomorrow at 16:10"
     )
     # One not out yet says its date; only those looked for wait behind a chevron.
-    assert seen["looking/admin"]["rows"][3] == "Winter Parcel, 2026|Out 14 January|"
+    assert seen["looking/admin"]["rows"][3] == "Winter Parcel, 2026|At home from 14\xa0Jan|"
     assert "Winter Parcel, 2026" not in seen["looking/admin"]["chevrons"]
     assert len(seen["looking/admin"]["chevrons"]) == 3
     assert seen["mixed/admin"]["heads"] == ["Not found yet"]

@@ -559,12 +559,13 @@ def _found(
     def said(raw: Mapping[str, Any]) -> dict[str, Any]:
         told: dict[str, Any] = {"download": None, "key": None}
         if raw.get("release_date"):
-            told["release_date"] = raw["release_date"]
+            told["release_date"], told["comes"] = raw["release_date"], raw.get("comes")
             film = _TMDB_REF.fullmatch(str(raw.get("ref")))
             if film and film[1] == "movie":
                 held = catalog.held_details("movie", int(film[2])) or {}
                 if home := held.get("home_date"):
                     told["release_date"], told["at_home"] = home, True
+                    told["comes"] = card_words.date_words("movie", home, at_home=True)
         # Held, and not listed by Plex: the web's card of it says why.
         says = raw.get("download_says")
         if says and raw.get("download_state") in (ACTION_IN_LIBRARY, ACTION_PARTIAL):

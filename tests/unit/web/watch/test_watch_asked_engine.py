@@ -97,6 +97,20 @@ def test_a_season_asked_by_its_tvdb_id_that_has_not_aired_is_coming(conn, aoife,
     assert card["release_date"] == (NOW.date() + timedelta(days=9)).isoformat()
 
 
+@pytest.mark.parametrize("days", [500, None], ids=["over-a-year-off", "no-date"])
+def test_a_film_far_off_or_without_a_date_is_coming_and_not_queued(conn, aoife, fake, days):
+    day = NOW.date() + timedelta(days=days) if days else None
+    fake.know_movie(777, "Far Lantern", year=NOW.year + 2, release_date=day)
+    _ask(conn, "Far Lantern", tmdb_id=777, media_type="movie")
+    fake.add_title(TitleKey("movie", 777))
+
+    card = _by_title(aoife)["Far Lantern"]
+
+    assert card["state"] == "coming"
+    assert card["release_date"] == (day.isoformat() if day else None)
+    assert card["comes"].startswith(f"In cinemas from {day.day}\xa0" if day else "Not out yet")
+
+
 @pytest.mark.parametrize("found_nothing", [False, True], ids=["never searched", "found nothing"])
 def test_a_title_still_looked_for_says_what_every_other_page_says_of_it(
     conn, aoife, fake, monkeypatch, found_nothing

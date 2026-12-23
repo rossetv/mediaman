@@ -470,7 +470,7 @@ _ROWS = {
         "Still looking|Still looking||Looks again tomorrow at 16:10|||||There are copies, but none fits your rules. Looking since Friday.",
         "Still looking|Still looking||Looks again tomorrow at 03:30|||||There are copies, but none fits your rules. Looking since 2 December 2025.",
         "Still looking|Still looking||Looks again tomorrow at 06:30|||||Nobody offers a copy yet. Looking since yesterday.",
-        "Out 14 January|Out 14 January|||||||Not out to watch at home yet. mediaman gets it when it is.",
+        "At home from 14\xa0Jan|At home from 14\xa0Jan|||||||Not out to watch at home yet. mediaman gets it when it is.",
     ],
     "mixed": [
         "12 min|12 min|12 minutes|Ready around 18:22|time|bar|||",

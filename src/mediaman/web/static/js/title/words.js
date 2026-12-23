@@ -66,18 +66,20 @@
   function plural(n, one, many) { return n + ' ' + (n === 1 ? one : many || one + 's'); }
   function stopped(text) { return /[.!?]$/.test(text) ? text : text + '.'; }
 
-  /* "14 March", or "14 Mar" where *short*; with its year when that is another one. */
+  /* "14 March", or "14 Mar" where *short*; with its year when that is another one, but a short
+   * day to come only where it is not in the coming eleven months. */
   function day(iso, short) {
     var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || '');
     if (!m) return '';
     var month = MONTHS[Number(m[2]) - 1];
-    var year = Number(m[1]) === new Date(Date.now()).getFullYear() ? '' : ' ' + m[1];
+    var now = new Date(Date.now());
+    var ahead = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) - new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    var near = short && ahead >= 0 ? ahead < 334 * 864e5 : Number(m[1]) === now.getFullYear();
+    var year = near ? '' : ' ' + m[1];
     return Number(m[3]) + (short ? '\u00a0' + month.slice(0, 3) : ' ' + month) + year;
   }
 
-  /* A film's day to come, named: when it can be had at home, or only when the cinemas have it. */
-  function comes(now) { return (now.at_home ? 'At home from ' : 'In cinemas from ') + day(now.airs); }
-  // The same on a poster, which has room for few words; the date never breaks.
+  // A film's day to come, on a poster, which has room for few words; the date never breaks.
   function comesShort(now) { return (now.at_home ? 'Home ' : 'Cinema ') + day(now.airs, true).replace(/ /g, '\u00a0'); }
 
   function nameOf(d, number) {
@@ -245,7 +247,7 @@
       return now.plex.request && W.takes(now) ? shown('get', AGAIN, 'i-download') : shown('none', '', null);
     }
     if (now.item) {
-      if (d.kind === 'movie' && now.airs && AWAITED[now.item.state]) return shown('way', comes(now), 'i-clock', { badge: comesShort(now) });
+      if (d.kind === 'movie' && now.airs && AWAITED[now.item.state]) return shown('way', now.comes, 'i-clock', { badge: comesShort(now) });
       return onItsWay(now.item, now);
     }
     var lead = leading(now.seasons);
@@ -340,7 +342,7 @@
       if (gone) return say(gone.said + (gone.kept_place ? ' ' + placeKept(gone.kept_place) : ''));
       // Held by the library, with no Play to show: there is nothing to ask for.
       if (d.in_library) return null;
-      if (now.airs) return withMail(comes(now) + '.', mailOf(now, false));
+      if (now.airs) return withMail(now.comes + '.', mailOf(now, false));
       var room = admin && size ? W.room(size) : '';
       if (room) return say(room);
       return withMail('', mailOf(now, false));

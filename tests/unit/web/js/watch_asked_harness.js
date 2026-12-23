@@ -142,7 +142,7 @@ function load(answer, opts = {}) {
 const KINDS = [
   ready(1, 0), ready(2, 1), ready(3, 3), ready(4, 14), ready(5, 2), ready(12, 1, { started: true }),
   item(6, 'arriving'), item(7, 'downloading', { download_state: 'downloading' }), item(8, 'queued'),
-  item(9, 'coming', { release_date: '2026-12-14' }), item(10, 'coming', { release_date: '2027-03-01' }), item(11, 'coming'),
+  item(9, 'coming', { release_date: '2026-12-14', comes: 'Out 14\u00a0Dec' }), item(10, 'coming', { release_date: '2027-03-01', comes: 'At home from 1\u00a0Mar' }), item(11, 'coming'),
   item(13, 'downloading', { download_state: 'needs_attention' }),
 ];
 
@@ -165,7 +165,7 @@ const scenarios = {
       row(6, 'placing', { percent: 100 }),
       coming(7, 38, 540),
       row(8, 'looking'),
-      row(9, 'later', { out: '2026-12-14' }),
+      row(9, 'later', { out: '2026-12-14', comes: 'Out 14\u00a0Dec' }),
       row(10, 'finding'),
       row(13, 'getting', { percent: 12 }),
     ]);
@@ -246,7 +246,7 @@ const scenarios = {
   },
   async unlisted() {
     const says = ['Looking for a copy', 'Not available yet', null];
-    const t = load({ items: says.map((words, i) => item(20 + i, 'queued', { says: words })).concat(item(30, 'coming', { release_date: '2027-03-01' })) });
+    const t = load({ items: says.map((words, i) => item(20 + i, 'queued', { says: words })).concat(item(30, 'coming', { release_date: '2027-03-01', comes: 'At home from 1\u00a0Mar' })) });
     await settle();
     await t.strip([]);
     return t.lines();

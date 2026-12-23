@@ -82,8 +82,9 @@ class WaitRow(TypedDict):
     none: Literal["", "rules", "nothing"]
     since: str | None
     next_look: str | None
-    #: The day it is out.
+    #: The day it is out, and of one that waits for it the words for that.
     out: str | None
+    comes: NotRequired[str]
     #: The one season it is of, else None; how many of its episodes play, of how many there
     #: should be by now.
     season: int | None
@@ -355,6 +356,8 @@ def _row(
         "look": admin and "look" in can,
         "copies": admin and state not in ("placing", "later"),
     }
+    if state == "later" and "comes" in item:
+        made["comes"] = item["comes"]
     if engine and state not in ("placing", "later"):
         made["hand"], lost = _by_hand(engine, row, parts, seasons)
         if lost in (NO_ROOM_CAME, NOT_FETCHED):

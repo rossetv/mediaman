@@ -407,10 +407,7 @@
       }
       case 'placing': return told(over && over.filing ? UNFILED : 'Almost ready', { bar: true, still: !!(over && over.filing) });
       case 'ready': return told('Ready', { done: true });
-      case 'later': {
-        var day = dayOf(row.out);
-        return told(day ? 'Out ' + longDay(day) : 'Not out yet');
-      }
+      case 'later': return told(row.comes || 'Not out yet');
       default: {
         var next = D.when((over && over.quota) || row.next_look);
         return told('Still looking', { line: next ? 'Looks again ' + next : '' });
@@ -563,7 +560,7 @@
         : item.stuck === 'disk' ? 'On hold' : 'Getting it';
     }
     else if (item.state === 'downloading' && !outage && known(ends(item))) text = s.when + ' left';
-    else if (item.state === 'coming' && dayOf(item.day)) text = 'Out ' + s.when;
+    else if (item.state === 'coming' && (item.comes || dayOf(item.day))) text = item.comes || 'Out ' + s.when;
     else if (s.when === 'Looking') text = 'Looking for a copy';
     if (how && how.percent && item.state === 'downloading' && known(item.percent)) text = Math.floor(item.percent) + '% · ' + text;
     // "ready" is the state that draws a Play button, so nothing that cannot be played answers it.

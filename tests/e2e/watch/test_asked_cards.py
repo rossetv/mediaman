@@ -18,6 +18,8 @@ pytestmark = [pytest.mark.e2e, pytest.mark.usefixtures("watch_state")]
 
 # Titles not out yet: one this year, one in a later year.
 _DATES = ("2026-12-28", "2027-09-28")
+# What the server says of each, the longest words it has for a day.
+_COMES = ("In cinemas from 28\xa0Dec", "In cinemas from 28\xa0Sep\xa02027")
 # What the card of each says.
 _LINES = '.asked-row [data-asked-state="coming"] .asked-state__text'
 
@@ -37,11 +39,12 @@ def _coming(route: Any) -> None:
             "poster_url": None,
             "state": "coming",
             "release_date": date,
+            "comes": comes,
             "started": False,
             "arrived_at": None,
             "subtitle": None,
         }
-        for n, date in enumerate(_DATES)
+        for n, (date, comes) in enumerate(zip(_DATES, _COMES, strict=True))
     ]
     route.fulfill(response=answer, body=json.dumps(data))
 
@@ -63,7 +66,7 @@ def test_asked_coming_title_is_a_card_that_says_its_day_whole(
         lines = page.locator(_LINES)
         # A card the row has not been scrolled to is not laid out, and has no width to be cut at.
         lines.nth(1).scroll_into_view_if_needed()
-        expect(lines).to_have_text(["Out 28 December", "Out 28 September 2027"])
+        expect(lines).to_have_text(list(_COMES))
         page.wait_for_function(
             "sel => [...document.querySelectorAll(sel)].every((e) => e.clientWidth > 0)", arg=_LINES
         )

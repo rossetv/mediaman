@@ -34,7 +34,7 @@ def test_each_card_says_what_the_panel_says_of_the_title() -> None:
         "Arrived 2 days ago",
         "Started",
     ]
-    days = ["Out 14 December", "Out 1 March 2027"]
+    days = ["Out 14\xa0Dec", "At home from 1\xa0Mar"]
     # Before the strip has answered, nothing is claimed that the row's own answer cannot tell.
     assert out["before"] == [*ready, "Almost ready", "", "", *days, "", ""]
     assert out["lines"] == [
@@ -42,7 +42,7 @@ def test_each_card_says_what_the_panel_says_of_the_title() -> None:
         "Almost ready",
         "9 min",
         "Still looking",
-        "Out 14 December",
+        "Out 14\xa0Dec",
         "Finding…",
         "",
         "Getting it",
@@ -126,7 +126,12 @@ def test_a_season_says_how_many_play_and_is_ready_with_what_is_there_once_stoppe
 
 def test_a_title_the_strip_does_not_list_is_never_guessed_to_be_on_its_way() -> None:
     # The day one comes out is the server's own word, in the panel's words for it.
-    assert _run("unlisted") == ["Looking for a copy", "Not available yet", "", "Out 1 March 2027"]
+    assert _run("unlisted") == [
+        "Looking for a copy",
+        "Not available yet",
+        "",
+        "At home from 1\xa0Mar",
+    ]
 
 
 def test_what_cannot_move_says_it_is_on_hold_and_a_lost_strip_changes_nothing() -> None:

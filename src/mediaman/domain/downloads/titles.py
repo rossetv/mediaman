@@ -177,7 +177,7 @@ _ALWAYS = (
 )
 _VIEWER_MAY = (
     "told", "looking", "sought", "next_look", "since", "day", "arriving", "at", "copy", "episodes", "making", "left",
-    "coming",
+    "coming", "comes",
 )  # fmt: skip
 
 
@@ -235,6 +235,8 @@ class Item(TypedDict):
     #: Titles are going now for the room it waits for.
     making: NotRequired[bool]
     day: NotRequired[str]
+    #: Of one with something not out yet: when that comes, in words (``card_words.date_words``).
+    comes: NotRequired[str]
     arriving: NotRequired[bool]
     at: NotRequired[str]
     who: NotRequired[list[str]]
@@ -1387,9 +1389,24 @@ def _gathered(conn: sqlite3.Connection) -> Built:
             marked=_marked(conn),
             not_out=_not_out(engine, response, now.date()),
         )
+        _date(conn, rows)
     except EngineError:
         return Built(response, outage="engine")
     return Built(response, tuple(rows), outage)
+
+
+def _date(conn: sqlite3.Connection, rows: Iterable[Row]) -> None:
+    """Say on each item of *rows* that waits for a day when that is, in words."""
+    # Imported here: it draws its cards from this module, and the engine is loaded only where on.
+    from mediaman.domain.downloads.card_words import date_words
+    from mediaman.domain.engine.metadata.refresh import home_dated_films
+
+    home = home_dated_films(conn)
+    for row in rows:
+        if row.media and (coming := [p for p in row.parts if p.state == "coming"]):
+            day = min((p.day for p in coming if p.day), default=None)
+            at_home = row.media.tmdb_id in home
+            row.item["comes"] = date_words(row.media.kind, day, at_home=at_home)
 
 
 def _build(conn: sqlite3.Connection, secret_key: str, *, ask_posters: bool = True) -> Built:
@@ -1724,6 +1741,7 @@ def glance(
             # Of a show with no one season to name, ready and of count the first to land alone.
             "several": i["kind"] == "show" and i["season"] is None,
             "day": i.get("day"),
+            "comes": i.get("comes"),
             "looking": i.get("looking", False),
             "play": i["play"],
             "left": None,
