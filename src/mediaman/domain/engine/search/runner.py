@@ -124,6 +124,7 @@ from mediaman.domain.engine.grab.grabber import (
     found_gone,
 )
 from mediaman.domain.engine.indexers.search import (
+    NOT_WAITED,
     REFUSED,
     UNSENT,
     IndexerOutcome,
@@ -756,6 +757,12 @@ class SearchRunner:
             )  # fmt: skip
         finally:
             self._settle(found.rests)
+        if any(o.error == NOT_WAITED for o in found.outcomes) and (
+            outcome in ("not_fetched", "grab_failed") or _failed_since(conn, unit, now)
+        ):
+            # Not every indexer was heard out: what the others have is tried at once.
+            retry = self._queue_retry(unit, now, frozenset(), asked=asked, kept_first=True)
+            self._start_now(retry)
         had = roomy.indexers & {s.id for s in self._searching()}
         if outcome in _NOTHING and had - found.heard:
             _choices_unheard(conn, job, now)
@@ -2384,6 +2391,15 @@ class SearchRunner:
             ],
             (now + kept).isoformat(),
         )
+
+
+def _failed_since(conn: sqlite3.Connection, unit: Unit, since: datetime) -> bool:
+    """Whether a download of the title begun at *since* or later has failed."""
+    sql = (
+        "SELECT 1 FROM engine_grabs WHERE kind = ? AND title_id = ? AND state = 'failed'"
+        " AND created_at >= ? LIMIT 1"
+    )
+    return conn.execute(sql, (unit.kind, unit.title_id, since.isoformat())).fetchone() is not None
 
 
 def _on_its_way(conn: sqlite3.Connection, unit: Unit, pack: Candidate) -> int | None:

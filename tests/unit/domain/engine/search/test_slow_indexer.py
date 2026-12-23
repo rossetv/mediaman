@@ -10,6 +10,7 @@ import pytest
 
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.indexers import search
+from mediaman.domain.engine.indexers.newznab import NewznabIndexerError
 from mediaman.domain.engine.search import runner
 
 from .everyday_home import Home, post
@@ -78,6 +79,30 @@ def test_a_copy_still_to_be_upgraded_waits_for_the_slow_indexer(home, slow):
     home.press(film)
 
     assert home.client.sent == [BETTER]
+
+
+@pytest.mark.parametrize("episodes", [1, 2])
+def test_a_copy_the_quick_indexer_cannot_hand_over_is_taken_from_the_slow_one_at_once(
+    home, slow, episodes
+):
+    show = home.show(episodes=tuple((1, n) for n in range(1, episodes + 1)))
+    wanted = [f"Example.Show.S01E0{n}.1080p.WEB-DL.x264-GRP" for n in range(1, episodes + 1)]
+    spare = wanted[0].replace("GRP", "TWO")
+    quick = home.indexer(*(post(name) for name in wanted))
+    _slow_indexer(home, slow, post(spare), answers_after=0.1)
+    fetch, failed = quick.fetch_nzb, []
+
+    def once(url):
+        if not failed:
+            failed.append(url)
+            raise NewznabIndexerError("no such item", 300)
+        return fetch(url)
+
+    quick.fetch_nzb = once
+
+    home.press(Unit("tv", show, 1))
+
+    assert sorted(home.client.sent) == sorted([spare, *wanted[1:]])
 
 
 def test_what_a_slow_indexer_says_late_is_there_for_the_next_copy(home, slow):
