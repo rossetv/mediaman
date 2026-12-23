@@ -90,7 +90,7 @@ class World:
 
     def unlink(self, path, **kw) -> None:
         self.unlinks.append(str(path))
-        if str(path) in self.hung:
+        if str(path) in self.hung or (kw and self.hung):
             self._answers.wait(3)
             if self._fails:
                 raise OSError(5, "Input/output error")
@@ -101,7 +101,7 @@ class World:
         self._fails = fails
         self._answers.set()
         for thread in threading.enumerate():
-            if thread.name == "disk-removal":
+            if thread.name in ("disk-removal", "delete-aside"):
                 thread.join(10)
         self.hung.clear()
 
@@ -371,7 +371,7 @@ def test_a_keep_that_runs_out_while_the_removal_hangs_leaves_word_of_it(world):
 
 
 def _person_deletes(world, db_path, title: str) -> threading.Thread:
-    """A person deletes *title* in a request of its own, which hangs on its first file."""
+    """A person deletes *title*; the disk hangs on giving back its first file, put aside."""
 
     def request():
         conn = open_thread_connection(str(db_path))
@@ -391,9 +391,9 @@ def _person_deletes(world, db_path, title: str) -> threading.Thread:
     thread = threading.Thread(target=request, name="disk-removal", daemon=True)
     thread.start()
     until = time.monotonic() + 3
-    while world.hung.isdisjoint(world.unlinks) and time.monotonic() < until:
+    while not world.unlinks and time.monotonic() < until:
         time.sleep(0.01)
-    assert not world.hung.isdisjoint(world.unlinks)
+    assert len(world.unlinks) == 1
     return thread
 
 
@@ -406,8 +406,8 @@ def test_a_persons_delete_that_hangs_costs_no_title_on_its_disk(world, db_path, 
     world.run_pass()
 
     # It may be a quick one yet: nobody is told of the disk, and nothing goes beside it.
-    assert [path for path in world.unlinks if world.disk_of(path) == "one"] == [first]
-    assert world.notice("one") is None
+    assert not [path for path in world.unlinks if world.disk_of(path) == "one"]
+    assert os.path.exists(second) and world.notice("one") is None
     assert [title for title, _ in world.evicted()] == ["other"]
 
     monkeypatch.setattr(removing, "ANSWERS_WITHIN", 0.2)
@@ -426,10 +426,11 @@ def test_a_persons_delete_that_failed_holds_its_disk_no_longer(world, db_path):
     [first], _ = _hang_on_disk_one(world)
     _person_deletes(world, db_path, "first")
     world.answer(fails=True)
+    assert not os.path.exists(first)
 
-    world.run_pass()
+    world.run_pass(minutes=30)
 
-    assert ("first", 10 * GB) in world.evicted() and not os.path.exists(first)
+    assert ("second", 10 * GB) in world.evicted()
 
 
 @pytest.fixture

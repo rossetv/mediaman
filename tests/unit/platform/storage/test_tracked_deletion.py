@@ -7,8 +7,10 @@ import os
 import pytest
 
 from mediaman.platform.storage import (
+    ASIDE,
     DeletionRefused,
     delete_tracked_files,
+    empty_aside,
     path_on_delete_root_device,
     path_within_delete_roots,
     remove_empty_folders,
@@ -578,3 +580,19 @@ def test_a_file_on_another_device_than_its_root_may_not_go_judged_alone_or_with_
     assert not path_on_delete_root_device(str(away), roots)
     assert path_on_delete_root_device(str(here), roots)
     assert paths_deletable([str(here), str(away)], roots) == {str(here): True, str(away): False}
+
+
+def test_a_large_file_put_aside_is_given_back_piece_by_piece(tmp_path):
+    """So that a slow disk is seen to get on, and answers others in between."""
+    held = tmp_path / ASIDE
+    held.mkdir()
+    size = 9 * 1024**3
+    for name in ("large", "small"):
+        with open(held / name, "wb") as file:
+            file.truncate(size if name == "large" else 5)
+    freed: list[int] = []
+
+    assert empty_aside(str(tmp_path), freed.append)
+
+    assert sum(freed) == size + 5 and max(freed) < size
+    assert not held.exists()

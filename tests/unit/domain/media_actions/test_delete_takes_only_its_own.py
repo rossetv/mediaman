@@ -232,11 +232,11 @@ def _before_the_removal(monkeypatch, then: Callable[[], object]) -> None:
 def _dies_after(monkeypatch, files: int) -> None:
     real, gone = storage._unlink_regular_file, []
 
-    def unlink(path, roots):
+    def unlink(path, roots, **aside):
         if len(gone) == files:
             raise _Stopped
         gone.append(path)
-        return real(path, roots)
+        return real(path, roots, **aside)
 
     monkeypatch.setattr(storage, "_unlink_regular_file", unlink)
 
@@ -776,10 +776,10 @@ def test_a_film_renamed_by_hand_waits_for_a_scan_and_keeps_its_record(world, del
 def _refuse_unlink_of(monkeypatch, stuck: str) -> None:
     real = storage._unlink_regular_file
 
-    def unlink(path, roots):
+    def unlink(path, roots, **aside):
         if str(path) == stuck:
             raise PermissionError(1, "Operation not permitted", stuck)
-        return real(path, roots)
+        return real(path, roots, **aside)
 
     monkeypatch.setattr(storage, "_unlink_regular_file", unlink)
 
@@ -1283,3 +1283,95 @@ def test_nothing_is_deleted_from_a_disk_an_eviction_hangs_on_and_another_disk_go
     assert "does not answer" in said
     assert Path(film).exists() and not Path(episode).exists()
     assert world.booked() == 1
+
+
+# --- A slow disk ----------------------------------------------------------------------
+
+
+@pytest.fixture
+def slow_disk(world, monkeypatch):
+    """A disk that gives no large file back until it is told to; what it was asked to remove."""
+    gives, asked, real = threading.Event(), [], os.unlink
+
+    def unlink(path, **kwargs):
+        asked.append(path)
+        assert gives.wait(20)
+        real(path, **kwargs)
+
+    monkeypatch.setattr(storage.os, "unlink", unlink)
+    yield SimpleNamespace(gives=gives, asked=asked)
+    gives.set()
+    _freed()
+
+
+def _freed() -> None:
+    """Wait for what frees the space behind the answers."""
+    for thread in threading.enumerate():
+        if thread.name == "delete-aside":
+            thread.join(20)
+
+
+def test_a_season_is_gone_from_everywhere_at_the_answer_however_slow_its_disk(world, slow_disk):
+    show = world.show(11, "Salt Road")
+    paths = [world.episode(show, 1, n) for n in (1, 2, 3)]
+    world.item("s1", paths, tmdb=11, season=1)
+
+    assert "deleted" in press(world.conn, "s1")
+
+    assert world.listed("s1") is None and world.booked() == 1 and world.held() == []
+    assert not slow_disk.gives.is_set()
+
+    slow_disk.gives.set()
+    _freed()
+    assert sorted(p.name for p in world.tv.rglob("*")) == ["Salt Road", "keep.txt"]
+
+
+def test_what_a_restart_left_put_aside_is_removed_by_the_next_sync_and_nothing_else(
+    world, monkeypatch
+):
+    film = world.film("glass", 1, "Glass (2020)", "Glass.mkv")
+    other = world.film("lamp", 2, "Lamp (2021)", "Lamp.mkv")
+    with monkeypatch.context() as stopped:
+        stopped.setattr(deletion, "free_aside", lambda _conn: None)
+        press(world.conn, "glass")
+    held = [p for p in world.films.rglob("*") if p.is_file()]
+    assert len(held) == 3 and not Path(film).exists()  # the space is not back yet
+
+    reconcile_pending_delete_intents(world.conn)
+    _freed()
+
+    assert sorted(p.name for p in world.films.rglob("*") if p.is_file()) == ["Lamp.mkv", "keep.txt"]
+    assert Path(other).exists() and world.listed("lamp") is not None
+    assert not world.conn.execute("SELECT 1 FROM eviction_meta WHERE key LIKE 'aside:%'").fetchall()
+
+
+def test_what_was_put_aside_on_a_disk_that_went_away_is_removed_once_it_is_back(world, monkeypatch):
+    world.film("glass", 1, "Glass (2020)", "Glass.mkv")
+    with monkeypatch.context() as stopped:
+        stopped.setattr(deletion, "free_aside", lambda _conn: None)
+        press(world.conn, "glass")
+    away = world.films.with_name("away")
+    world.films.rename(away)
+    world.films.mkdir()
+
+    reconcile_pending_delete_intents(world.conn)
+    _freed()
+    world.films.rmdir()
+    away.rename(world.films)
+    reconcile_pending_delete_intents(world.conn)
+    _freed()
+
+    assert [p.name for p in world.films.rglob("*") if p.is_file()] == ["keep.txt"]
+
+
+def test_a_link_in_place_of_the_folder_files_are_put_aside_in_is_not_followed(world, tmp_path):
+    film = world.film("glass", 1, "Glass (2020)", "Glass.mkv")
+    mine = tmp_path / "mine"
+    precious = world.write(mine / "precious.mkv", 5)
+    (world.films / ".mediaman-deleted").symlink_to(mine)
+
+    press(world.conn, "glass")
+    _freed()
+
+    assert not Path(film).exists() and world.booked() == 1
+    assert os.listdir(mine) == ["precious.mkv"] and Path(precious).exists()

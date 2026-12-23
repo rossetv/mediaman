@@ -104,10 +104,10 @@ def _unlink_refused(monkeypatch, paths) -> None:
     """The unlink of each of *paths* is refused, as in a folder mediaman may not write."""
     real = storage_deletion._unlink_regular_file
 
-    def unlink(path, roots):
+    def unlink(path, roots, **aside):
         if str(path) in paths:
             raise PermissionError(13, "Permission denied", str(path))
-        return real(path, roots)
+        return real(path, roots, **aside)
 
     monkeypatch.setattr(storage_deletion, "_unlink_regular_file", unlink)
 

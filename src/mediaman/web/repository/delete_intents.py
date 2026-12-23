@@ -450,6 +450,8 @@ def reconcile_pending_delete_intents(
 ) -> int:
     """Find unresolved delete intents and close each one.
 
+    What deletes put aside and had no time to remove is removed too (``free_aside``).
+
     A delete cut short is finished: the files it recorded and had not removed go now
     (``finish_delete``). One with no files recorded, whose item the optional
     *verify_gone* cannot confirm gone, is closed as failed; the media row stays. One
@@ -483,6 +485,9 @@ def reconcile_pending_delete_intents(
     for row in pending:
         if _reconcile_one_intent(conn, row, verify_gone, delete_roots, secret_key):
             resolved += 1
+    from mediaman.domain.media_actions.deletion import free_aside
+
+    free_aside(conn)
     return resolved
 
 
