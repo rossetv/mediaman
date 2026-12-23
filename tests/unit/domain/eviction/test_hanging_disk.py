@@ -22,6 +22,7 @@ from mediaman.domain.eviction import removed, removing, run
 from mediaman.domain.eviction.disks import NO_ANSWER
 from mediaman.domain.eviction.incoming import IncomingReport
 from mediaman.domain.eviction.line import GB
+from mediaman.domain.library.activity.sources import PlexSession
 from mediaman.domain.library.scanner.deletions import recover_stuck_deletions
 from mediaman.domain.media_actions.deletion import DeletePlan, DeleteRefused, delete_confirm
 from mediaman.platform.db import open_thread_connection
@@ -31,6 +32,10 @@ from tests.helpers.factories import insert_media_item, insert_settings
 NOW = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
 _Usage = namedtuple("_Usage", "total used free")
 _unlink = os.unlink
+
+
+def _playing(title: str) -> PlexSession:
+    return PlexSession("ann", "tv", "tv", title, False, True, 0.0, rating_key=title)
 
 
 class World:
@@ -43,6 +48,7 @@ class World:
         #: The files a removal hangs on, until ``answer`` says what becomes of them.
         self.hung: set[str] = set()
         self.unlinks: list[str] = []
+        self.playing: set[str] = set()
         self._answers = threading.Event()
         self._fails = False
         self.free = {"one": 15 * GB, "two": 15 * GB}
@@ -107,7 +113,7 @@ class World:
             self.conn,
             "secret",
             now=self.now,
-            read_sessions=lambda: [],
+            read_sessions=lambda: [_playing(title) for title in self.playing],
             read_libraries=lambda: {"1": "movie", "2": "movie"},
         )
 
@@ -544,3 +550,44 @@ def test_a_pass_looks_once_at_a_file_it_does_not_remove(world, monkeypatch):
     world.run_pass()
 
     assert looked.count(second) == 1
+
+
+def test_a_title_someone_starts_as_the_disks_are_looked_at_keeps_what_is_left_of_it(
+    world, monkeypatch
+):
+    first, _ = _hang_on_disk_one(world, files=3)
+    world.run_pass()
+    world.answer()
+    lstat = os.lstat
+
+    def starts(path, **kw):
+        if str(path) == first[1] and threading.current_thread().name == "disk-removal":
+            world.playing.add("first")
+        return lstat(path, **kw)
+
+    monkeypatch.setattr(os, "lstat", starts)
+
+    world.run_pass()
+
+    assert world.playing
+    assert [os.path.exists(path) for path in first] == [False, True, True]
+
+
+def test_a_title_someone_starts_as_another_is_finished_keeps_what_is_left_of_it(world, monkeypatch):
+    first = world.film("one", "first", days=300, files=3)
+    other = world.film("two", "other", days=300, files=3)
+    world.hung.update((first[0], other[0]))
+    world.run_pass()
+    world.answer()
+    unlink = deletion.os.unlink
+
+    def starts(path, **kw):
+        world.playing.add("other")
+        unlink(path, **kw)
+
+    monkeypatch.setattr(deletion.os, "unlink", starts)
+
+    world.run_pass()
+
+    assert not any(map(os.path.exists, first))
+    assert [os.path.exists(path) for path in other] == [False, True, True]

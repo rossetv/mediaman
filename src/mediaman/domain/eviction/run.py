@@ -692,7 +692,7 @@ class _Pass:
         held = set(guards.unread_libraries)
         return all(lib in held for lib in disk.library_ids)
 
-    def finish_left_over(self, playing: PlayingNow, ordered: Collection[str] = ()) -> None:
+    def finish_left_over(self, ordered: Collection[str] = ()) -> None:
         """Drop the evictions a crash left lined up but never begun, and finish those that
         removed part of their title, counting what they free against today's limit.
 
@@ -723,7 +723,10 @@ class _Pass:
             if hanging_folders() if disk is None else not disk.trusted or self.hangs(disk):
                 continue
             deletion = fetch_deletion(conn, action_id)
-            plays = _plays(playing, row[1], row[2]) is not False
+            # What the removal has to know is read first, as someone may start the title meanwhile:
+            # what plays is asked last, and for each title.
+            _ = self.guards
+            plays = _plays(self.playing(), row[1], row[2]) is not False
             if deletion is not None and _untouched(deletion):
                 if row[1] in ordered or plays or not self._needs_room(disk):
                     drop_eviction(conn, action_id)
@@ -1471,15 +1474,16 @@ def _one_pass(
         _unanswered.clear()
         return
     _last_in_full, _turned_down = now, None
+    # Before what plays is read: it can take minutes.
+    disks = run.disks = [_looked_at(run, disk) for disk in disks]
     playing = playing_now(conn, read_sessions)
     if not playing.readable:
         logger.warning("eviction: Plex's sessions could not be read; evicting nothing this pass")
         hold(conn, orders, "plex", now)
         return
-    disks = run.disks = [_looked_at(run, disk) for disk in disks]
     run.count_cut_off()
     ordered = {each.id for order in orders for each in order.titles}
-    run.finish_left_over(playing, ordered | rest)
+    run.finish_left_over(ordered | rest)
     if orders:
         # Imported here: it is built from what this module holds.
         from mediaman.domain.eviction.press import carry_out
