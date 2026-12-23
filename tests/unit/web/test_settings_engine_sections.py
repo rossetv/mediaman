@@ -1,4 +1,4 @@
-"""The engine's sections of Settings show only while the engine is in shadow or on."""
+"""The engine's sections of Settings show only while the engine is on."""
 
 from __future__ import annotations
 
@@ -59,7 +59,7 @@ def _known(html: str) -> dict | None:
 
 
 def test_the_pane_carries_what_is_known_of_downloading(admin, monkeypatch):
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
 
     sent = _known(admin.get("/settings?pane=1").text)
     asked = admin.get("/api/engine/downloading?known=true").json()
@@ -69,7 +69,7 @@ def test_the_pane_carries_what_is_known_of_downloading(admin, monkeypatch):
 
 
 def test_the_pane_still_opens_when_downloading_cannot_be_read(admin, monkeypatch):
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
 
     def broken(*_args, **_kwargs):
         raise RuntimeError("no such table")
@@ -195,7 +195,7 @@ def test_library_folders_or_a_media_folder_once_read_get_the_whole_card(admin, m
     assert "Whole media folder" not in libraries
 
 
-@pytest.mark.parametrize("mode", ["shadow", "on"])
+@pytest.mark.parametrize("mode", ["on"])
 def test_with_the_engine_awake_an_admin_gets_each_engine_section_with_its_link_and_script(
     admin, monkeypatch, mode
 ):
@@ -230,12 +230,12 @@ def test_an_engine_section_s_address_is_there_only_while_the_engine_is_awake(
     monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
     assert admin.get(f"/settings/{sec}").status_code == 404
 
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
     assert admin.get(f"/settings/{sec}").status_code == 200
 
 
 def test_each_view_without_a_number_has_a_path_and_no_other_address_does(admin, monkeypatch):
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
 
     for path in (
         "files/new",

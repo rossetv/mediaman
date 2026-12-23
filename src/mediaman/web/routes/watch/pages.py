@@ -1586,7 +1586,7 @@ def row_at(request: Request, row: str) -> Response:
 
 
 def engine_settings_shown() -> bool:
-    """Whether Settings has the engine's sections: only while the engine is in shadow or on."""
+    """Whether Settings has the engine's sections: only while the engine is on."""
     return engine_mode() != "off"
 
 

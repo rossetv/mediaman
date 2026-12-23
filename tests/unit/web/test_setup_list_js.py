@@ -25,7 +25,6 @@ def test_each_state_the_server_answers_names_what_is_still_missing_and_the_part_
     assert seen["nothing_connected"]["next"] == "plex"
     assert seen["tmdb_connected"]["next"] == "library"
     assert seen["downloads_off"]["missing"] == []
-    assert seen["trial"]["missing"] == ["indexer"]
     assert seen["library_one_app"]["library"] == ["ok", "In mediaman"]
 
 

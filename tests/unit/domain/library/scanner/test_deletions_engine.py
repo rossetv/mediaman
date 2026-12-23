@@ -180,7 +180,7 @@ def _audits(conn, action) -> list[str]:
     return [r[0] for r in rows]
 
 
-@pytest.mark.parametrize("mode", ["on", "off", "shadow"])
+@pytest.mark.parametrize("mode", ["on", "off"])
 def test_while_the_engine_cannot_be_asked_nothing_is_deleted_and_the_row_waits(
     conn, root, monkeypatch, mode
 ):

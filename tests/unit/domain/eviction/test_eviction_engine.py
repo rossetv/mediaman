@@ -243,7 +243,7 @@ def test_a_title_the_engine_did_not_track_is_asked_again_once_it_does(conn, fake
     assert answered == {"film": CopyResult(True)}
 
 
-@pytest.mark.parametrize("mode", ["off", "shadow", "on"])  # on: not running yet
+@pytest.mark.parametrize("mode", ["off", "on"])  # on: not running yet
 def test_without_a_running_engine_no_copy_is_found_and_no_answer_is_kept(conn, monkeypatch, mode):
     monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
     insert_settings(conn, evict_only_recoverable="true")
@@ -296,7 +296,7 @@ def _pass(conn):
     )
 
 
-@pytest.mark.parametrize("mode", ["off", "shadow", "on"])  # on: not running yet
+@pytest.mark.parametrize("mode", ["off", "on"])  # on: not running yet
 def test_without_a_running_engine_the_pass_evicts_nothing(conn, root, full_disk, monkeypatch, mode):
     monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
     if mode != "on":
@@ -309,7 +309,7 @@ def test_without_a_running_engine_the_pass_evicts_nothing(conn, root, full_disk,
     assert path.exists()
 
 
-@pytest.mark.parametrize("mode", ["off", "shadow"])
+@pytest.mark.parametrize("mode", ["off"])
 def test_with_downloads_off_the_pass_lets_its_notices_go_but_a_stopped_disk_stays(
     conn, full_disk, monkeypatch, mode
 ):

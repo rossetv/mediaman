@@ -91,7 +91,7 @@ def test_only_an_admin_reaches_any_route(app_factory, conn, fake, role, status, 
 
 
 @pytest.mark.parametrize(("method", "path", "body"), _ROUTES)
-@pytest.mark.parametrize("mode", ["off", "shadow"])
+@pytest.mark.parametrize("mode", ["off"])
 def test_every_route_is_404_unless_the_engine_is_on(admin, monkeypatch, mode, method, path, body):
     monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
 

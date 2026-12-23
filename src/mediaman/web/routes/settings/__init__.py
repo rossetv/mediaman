@@ -10,7 +10,6 @@ Import router from this package; import anything else from its own submodule.
 from __future__ import annotations
 
 import logging
-import sqlite3
 from collections.abc import Callable
 from functools import cache, partial
 from typing import Any, cast

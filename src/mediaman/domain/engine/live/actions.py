@@ -1,8 +1,7 @@
 """The write side of the engine API: each function changes the engine tables as the matching
 ``Engine`` method says, and refuses unless the engine is on.
 
-In shadow the engine searches and records but changes nothing a person asked for, so every
-function here raises ``EngineUnavailable`` first, before it reads anything. Things that live
+Unless the engine is on, every function here raises ``EngineUnavailable`` first, before it reads anything. Things that live
 elsewhere are handed in: the download client and path mapping, the metadata sources, and the
 search runner's calls. A download's ref is its tracking id.
 """

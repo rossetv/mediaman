@@ -34,7 +34,6 @@
     }
     if (bad('tmdb')) return ['warn', parts.tmdb.line];
     if (parts.library.fix) return ['warn', parts.library.fix];
-    if (s.mode === 'shadow') return ['ok', 'On trial: mediaman searches but downloads nothing.'];
     if (parts.nzbget && parts.nzbget.state === 'now') return ['checking', 'Checking NZBGet…'];
     return ['ok', 'Ready. Ask for anything.'];
   }

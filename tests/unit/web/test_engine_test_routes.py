@@ -19,7 +19,7 @@ NOW = "2026-01-01T12:00:00+00:00"
 
 @pytest.fixture(autouse=True)
 def _engine_on(monkeypatch):
-    monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
     monkeypatch.setattr(test_run, "_runs", {})
 
 

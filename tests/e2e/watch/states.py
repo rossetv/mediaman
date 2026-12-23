@@ -65,7 +65,6 @@ STATES = (
     "files_wrong",  # a full folder that may not be deleted from, two missing, a library not set up
     "files_many",  # seven named rules and 34 refused words
     "files_long",  # long folders, rules and words
-    "files_trial",  # as files, the engine in shadow
     *states_setup.STATES,
 )
 #: The states with amy's taste portrait.
@@ -1974,7 +1973,6 @@ _ADDS: dict[str, Callable[[sqlite3.Connection, World], None]] = {
     "files_wrong": _files_wrong,
     "files_many": _files_many,
     "files_long": _files_long,
-    "files_trial": _files,
 }
 # Theirs take nothing from the world, and want the secret key: see apply.
 _ADDS.update({n: (lambda c, w: None) for n in states_setup.STATES})
@@ -1994,7 +1992,7 @@ def apply(conn: sqlite3.Connection, world: World, name: str, secret_key: str) ->
     world.disks = {disk: (total * GB, free * GB) for disk, (total, free) in lib.DISKS.items()}
     world.folders = {}
     _stand_in_folders(world)
-    os.environ["MEDIAMAN_ENGINE"] = "shadow" if name == "files_trial" else "on"
+    os.environ["MEDIAMAN_ENGINE"] = "on"
     # An install with no account has no library yet.
     world.engine = FakeEngine(now=world.now()) if name in FRESH else _library_engine(world)
     current.publish(world.engine)
