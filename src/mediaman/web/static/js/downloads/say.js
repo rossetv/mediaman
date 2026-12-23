@@ -98,6 +98,18 @@
     return all.length > 1 ? all.slice(0, -1).join(', ') + ' and ' + all[all.length - 1] : all[0] || '';
   };
 
+  /* *names*, the first of *count*, each on a line of its own: names of releases are long. */
+  function lines(names, count) {
+    return '\n' + (count > names.length ? names.concat('and ' + (count - names.length) + ' more') : names).join('\n');
+  }
+
+  /* What the row of old downloads says under its name. */
+  function leftBehind(item) {
+    var stays = (item.stays || []).reduce(function (n, s) { return n + s.count; }, 0);
+    if (!stays) return 'Videos the library doesn’t have';
+    return item.folders === 1 ? 'Couldn’t be removed' : stays + ' couldn’t be removed';
+  }
+
   function removing(titles) {
     var few = titles.length > 4 ? titles.slice(0, 3).concat((titles.length - 3) + ' more') : titles;
     return 'Removing ' + D.names(few) + '.';
@@ -292,7 +304,7 @@
         if (item.arriving) return said('Nearly there', line(kind, some(item), who), { pct: 100, live: true, soft: false });
         return said('Ready', line(kind, item.at ? 'arrived ' + arrived(item.at) : '', who), { soft: false });
       case 'kept':
-        return said(item.size && known(item.size.total) ? D.gb(item.size.total) : '', 'Leftover download');
+        return said(item.size && known(item.size.total) ? D.gb(item.size.total) : '', item.folders ? leftBehind(item) : 'Leftover download');
       case 'tried':
         return said('', !item.told || item.told === 'none_better' ? 'No better copy found' : 'The copy you have stays');
       default:
@@ -440,6 +452,16 @@
         return ['Expected on ' + weekday(day) + ' ' + day.getDate() + ' ' + MONTHS[day.getMonth()] + '. It’s looked for by itself from then on.'];
       }
       case 'kept':
+        if (item.folders) {
+          var one = item.folders === 1;
+          return (item.stays || []).map(function (s) {
+            return 'Couldn’t be removed, as ' + s.why + (one ? '.' : ':' + lines(s.names, s.count)) + '\n\n';
+          }).concat([
+            (one ? 'This download is over, but its folder holds' : 'These downloads are over, but their folders hold')
+              + ' videos the library doesn’t have:' + lines(item.holds, item.folders) + '\n\n',
+            'Remove deletes ' + (one ? 'this folder' : 'these folders') + ' and nothing else.'
+          ]);
+        }
         return ['It wasn’t clear what this video belongs to, so it was kept for you. Removing it deletes the video and nothing else.'];
       case 'tried':
         return [TOLD[item.told] || TOLD.none_better];

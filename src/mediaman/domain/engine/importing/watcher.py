@@ -68,6 +68,7 @@ import json
 import logging
 import math
 import os
+import posixpath
 import sqlite3
 import threading
 import time
@@ -102,6 +103,7 @@ from mediaman.domain.engine.importing import cleanup
 from mediaman.domain.engine.importing.run import (
     CANNOT_MARK,
     CANNOT_READ,
+    CLEAR,
     DISK_AWAY,
     FINISH_AWAY,
     KEPT_FOLDERS,
@@ -190,6 +192,15 @@ STALL_SECONDS = 600.0
 TIDY_SECONDS = 3600.0
 #: The most downloads held for a video nobody could place, of one film or set of episodes.
 KEPT_COPIES = 3
+#: How many folders of past downloads one round removes, so that none keeps the others waiting.
+CLEAR_A_ROUND = 10
+# Why such a folder stays, by how its removal went.
+_PAST_STAYS = {
+    cleanup.Outcome.KEPT: "another download still needs the folder",
+    cleanup.Outcome.REFUSED: "it isn’t a folder of NZBGet’s downloads alone",
+    cleanup.Outcome.FAILED: "the disk refused",
+    cleanup.Outcome.ALREADY_GONE: "NZBGet has another download in its place",
+}
 
 #: Why a grab whose job the client no longer lists, and whose folder is not found, is held.
 #: A grab held for it is still followed, and goes on if the client lists its job again.
@@ -394,8 +405,9 @@ class Watcher:
         self._retry_disk(conn, found)
         self._reap()
         self._drop_kept(conn)
+        more = self._clear_past(conn)
         # A look through old folders may run long, and nothing waits for it.
-        return busy > 0 or bool(self._pending.keys() - self._looking)
+        return more or busy > 0 or bool(self._pending.keys() - self._looking)
 
     def adopt(self, imports: Mapping[str, Future[ImportResult]]) -> None:
         """Clean up after imports started elsewhere (those resumed at startup), given by
@@ -1894,7 +1906,12 @@ class Watcher:
                 videos = self._ask("videos", folder, _videos_in) if judged else []
             except TimeoutError:
                 videos = []  # it is then looked through once more at the next start
-            _keep_folder(conn, folder, {"videos": videos, "bytes": size, "by": by, "why": why})
+            record = {"videos": videos, "bytes": size, "by": by, "why": why}
+            if "stays" in before:
+                record["stays"] = before["stays"]
+            if not judged and before.get("videos"):
+                record = {**before, "by": by}  # what it was judged to hold still stands
+            _keep_folder(conn, folder, record)
             if judged and result.result is Result.IMPORTED and why != before.get("why"):
                 logger.warning(
                     "the folder of %s stays for videos the library does not cover, %s%s",
@@ -2048,6 +2065,105 @@ class Watcher:
         except DownloadClientError as exc:
             logger.warning("download client not read: %s", exc)
 
+    def _clear_past(self, conn: sqlite3.Connection) -> bool:
+        """Remove some of the folders of past downloads that a person said may go, and say whether
+        more are left for the next round, so that what downloads is followed in between. One that
+        does not go is told of again, with why."""
+        going = {folder: kept for folder, kept in kept_folders(conn).items() if kept.get(CLEAR)}
+        client = self._client_for() if going else None
+        if client is None:
+            return False
+        try:
+            # The queue first: a job that finishes between the two reads is then in the history.
+            listed = [*client.queue(), *client.history()]
+            categories = client.categories()
+            seen = 0
+            for folder, kept in going.items():
+                if self._pending.keys() & set(kept["by"]):
+                    continue
+                if seen == CLEAR_A_ROUND:
+                    return True
+                try:
+                    why = self._clear_folder(folder, kept, (client, listed), categories)
+                    if why is not None:
+                        self._tell_past(conn, folder, kept, why)
+                except TimeoutError:
+                    continue  # it is tried again once its disk answers
+                seen += 1
+        except DownloadClientError as exc:
+            logger.warning("download client not read: %s", exc)
+        return False
+
+    def _clear_folder(
+        self,
+        folder: str,
+        kept: Mapping[str, Any],
+        look: tuple[DownloadClient, list[DownloadJob]],
+        categories: Sequence[ClientCategory],
+    ) -> str | None:
+        """Remove the *folder* of a past download that is *kept*; None once it has gone, else why it
+        stays, as the end of a sentence. Raises ``TimeoutError`` while its disk does not answer, and
+        ``DownloadClientError``."""
+        conn = self._connect()
+        if self._ask("link", folder, os.path.islink, afresh=True):
+            return "a link to another place has to be deleted by hand"
+        jobs = self._past_jobs(folder, kept["by"], look[1], categories)
+        if not jobs:
+            return "NZBGet has no such download folder any more"
+        gone = self._ask("gone", folder, _is_gone, afresh=True)
+        if not gone and self._ask("videos", folder, _videos_in, afresh=True) != kept["videos"]:
+            self._look_again(jobs[0].tracking_id or "", jobs[0])
+            return "its videos have changed since you looked"
+        why = None
+        for job in jobs:
+            done = self._remove(job, "a past download", look, afresh=False)
+            if done is None:
+                raise DownloadClientError("it did not answer")
+            if done is cleanup.Outcome.REMOVED and job in look[1]:
+                look[1].remove(job)
+            why = _PAST_STAYS.get(done, why)
+        if self._ask("gone", folder, _is_gone, afresh=True):
+            _keep_folder(conn, folder, None)
+            logger.info("the folder of a past download was removed: %s", folder)
+            return None
+        if _disk_of(folder) in self._silent:
+            raise TimeoutError(f"the disk of {folder} does not answer")
+        return why or "the disk refused"
+
+    def _past_jobs(
+        self,
+        folder: str,
+        by: Sequence[str],
+        listed: Sequence[DownloadJob],
+        categories: Sequence[ClientCategory],
+    ) -> list[DownloadJob]:
+        """The jobs of the downloads *by* that *folder* is of: those the client lists, or one made
+        from the category folder it lies in."""
+        jobs = [
+            job
+            for job in listed
+            if job.in_history and job.tracking_id in by and self._local(job) == folder
+        ]
+        if jobs:
+            return jobs
+        above, name = posixpath.split(folder)
+        for category in categories:
+            with contextlib.suppress(ValueError):
+                if posixpath.normpath(self._mapper.map(category.dest_dir)) == above:
+                    return [_found_job({"tracking_id": by[0]}, category, name)]
+        return []
+
+    def _tell_past(
+        self, conn: sqlite3.Connection, folder: str, kept: Mapping[str, Any], why: str
+    ) -> None:
+        """Tell again of a past download's *folder* that stays, with *why* and what it holds now."""
+        videos = self._ask("videos", folder, _videos_in, afresh=True)
+        record = {k: v for k, v in kept.items() if k != CLEAR} | {"stays": why}
+        if videos and videos != kept["videos"]:
+            record |= {"videos": videos, "bytes": sum(cast(int, size) for _name, size in videos)}
+        _keep_folder(conn, folder, record)
+        logger.warning("the folder of a past download stays, as %s: %s", why, folder)
+
     def _remove_kept(
         self,
         conn: sqlite3.Connection,
@@ -2084,11 +2200,14 @@ class Watcher:
         job: DownloadJob,
         what: str,
         look: tuple[DownloadClient, list[DownloadJob]] | None = None,
+        *,
+        afresh: bool = True,
     ) -> cleanup.Outcome | None:
         """Remove the job from the client with its folder, by cleanup.remove_job; one found on
         disk and not in the client loses only its folder. Returns how it went; None when the
         client could not be asked. *look* is a client and what it listed just now, so that many
-        removals in a row read it once."""
+        removals in a row read it once; but for who else has files in the folder, which is asked
+        *afresh* unless that look is of this very moment."""
         client = self._client_for() if look is None else look[0]
         if client is None:
             return None
@@ -2097,11 +2216,12 @@ class Watcher:
         if disk is not None and not self._is_back(disk):
             self._silent.add(disk)
             return cleanup.Outcome.FAILED
+        jobs = None if look is None or afresh else look[1]
         try:
             if not self._may_remove(client, job, what, None if look is None else look[1]):
                 return cleanup.Outcome.ALREADY_GONE  # this grab's entry is not there
             root = next((c.dest_dir for c in client.categories() if c.name == job.category), None)
-            if not job.client_id and self._sharer(client, job) is not cleanup.Sharer.NOBODY:
+            if not job.client_id and self._sharer(client, job, jobs) is not cleanup.Sharer.NOBODY:
                 logger.info("the folder of %s was kept: %s", what, cleanup.SHARED)
                 return cleanup.Outcome.KEPT
         except DownloadClientError as exc:
@@ -2117,7 +2237,7 @@ class Watcher:
                     job,
                     category_root=root,
                     mapper=self._mapper,
-                    sharer=lambda: self._sharer_among(client, job, owners),
+                    sharer=lambda: self._sharer_among(client, job, owners, jobs),
                 )
             if job.output_path is None:
                 return cleanup.Cleaned(cleanup.Outcome.ALREADY_GONE)
@@ -2156,16 +2276,28 @@ class Watcher:
         )
         return False
 
-    def _sharer(self, client: DownloadClient, job: DownloadJob) -> cleanup.Sharer:
+    def _sharer(
+        self,
+        client: DownloadClient,
+        job: DownloadJob,
+        jobs: Sequence[DownloadJob] | None = None,
+    ) -> cleanup.Sharer:
         """Who else has files in the job's folder. Raises DownloadClientError."""
-        return self._sharer_among(client, job, folder_owners(self._connect(), but=job.tracking_id))
+        owners = folder_owners(self._connect(), but=job.tracking_id)
+        return self._sharer_among(client, job, owners, jobs)
 
     def _sharer_among(
-        self, client: DownloadClient, job: DownloadJob, grabs: Sequence[cleanup.Grabbed]
+        self,
+        client: DownloadClient,
+        job: DownloadJob,
+        grabs: Sequence[cleanup.Grabbed],
+        jobs: Sequence[DownloadJob] | None = None,
     ) -> cleanup.Sharer:
-        """_sharer, with the *grabs* that may own the folder read before: for another thread."""
-        # The queue first: a job that finishes between the two reads is then in the history.
-        jobs = client.queue() + client.history()
+        """_sharer, with the *grabs* that may own the folder read before: for another thread. *jobs*
+        are the client's, where they were just read."""
+        if jobs is None:
+            # The queue first: a job that finishes between the two reads is then in the history.
+            jobs = client.queue() + client.history()
         folder = self._local(job)
 
         def direct() -> bool:
@@ -2424,7 +2556,9 @@ def _in_category(category: ClientCategory, name: str) -> str:
     return f"{category.dest_dir.rstrip('/')}/{name}"
 
 
-def _found_job(grab: sqlite3.Row, category: ClientCategory, name: str) -> DownloadJob:
+def _found_job(
+    grab: sqlite3.Row | Mapping[str, str], category: ClientCategory, name: str
+) -> DownloadJob:
     """The finished job of *grab* whose folder is *name* in *category*'s, which the client
     does not list."""
     return DownloadJob(

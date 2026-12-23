@@ -39,7 +39,7 @@
     // Said until the server answers again (panel.js).
     host.state.lost[key] = !!err && err.status === 0;
     // What is asked now is another question than the one answered.
-    if (err && (err.error === 'gone' || (err.error === 'changed' && item && item.kept))) host.reread();
+    if (err && (err.error === 'gone' || (err.error === 'changed' && item && (item.kept || item.folders)))) host.reread();
   }
 
   /* What was to go has not: the row that says so may be scrolled away, or the panel shut. */
@@ -255,9 +255,10 @@
         if (item.kept && item.kept.found) { send(act, item, '/remove', { download: item.kept.download }, host); return; }
         var bytes = item.kept ? item.kept.bytes : item.size && item.size.total;
         window.UIFeedback.confirm({
-          title: 'Remove this download?',
+          title: item.folders > 1 ? 'Remove these downloads?' : 'Remove this download?',
           body: item.kept
             ? 'It deletes ' + wraps(item.kept.file) + (bytes ? ' (' + D.gb(bytes) + ')' : '') + ', kept for ' + item.title + '. You can’t get it back.'
+            : item.folders ? 'It deletes ' + item.title + ' (' + D.gb(bytes) + ') with the videos in ' + (item.folders > 1 ? 'them' : 'it') + '. You can’t get them back.'
             : 'It deletes the ' + (bytes ? D.gb(bytes) + ' ' : '') + 'video that was kept for ' + item.title + '. You can’t get it back.',
           confirmLabel: 'Remove',
           confirmVariant: 'danger'

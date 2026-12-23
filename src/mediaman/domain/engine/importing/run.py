@@ -565,6 +565,47 @@ def kept_folders(conn: sqlite3.Connection) -> dict[str, dict[str, Any]]:
     return found if isinstance(found, dict) else {}
 
 
+#: Set in a folder's record once a person has said that it may go.
+CLEAR = "clear"
+
+
+def past_folders(conn: sqlite3.Connection) -> dict[str, dict[str, Any]]:
+    """The kept folders that nobody was asked about: all of the downloads they are of are over, and
+    none is held for a person. One whose videos could not be read is left out."""
+    over = {
+        row[0]
+        for row in conn.execute(
+            "SELECT tracking_id FROM engine_grabs WHERE state IN ('imported', 'failed')"
+        )
+    }
+    return {
+        folder: kept
+        for folder, kept in kept_folders(conn).items()
+        if kept.get("videos") and kept.get("by") and set(kept["by"]) <= over and CLEAR not in kept
+    }
+
+
+def past_ref(folders: Mapping[str, Mapping[str, Any]]) -> str:
+    """What stands for *folders* with the videos they hold."""
+    held = sorted((folder, kept["videos"]) for folder, kept in folders.items())
+    return sha256(json.dumps(held).encode()).hexdigest()[:16]
+
+
+def let_go_past(conn: sqlite3.Connection, ref: str) -> bool:
+    """Mark the past folders, for the watcher to delete, where *ref* still stands for them."""
+    with state.own_transaction(conn):
+        going = past_folders(conn)
+        if not going or past_ref(going) != ref:
+            return False
+        kept = kept_folders(conn)
+        for folder, of in going.items():
+            kept[folder] = {k: v for k, v in of.items() if k != "stays"} | {CLEAR: True}
+        conn.execute(
+            "UPDATE engine_meta SET value = ? WHERE key = ?", (json.dumps(kept), KEPT_FOLDERS)
+        )
+    return True
+
+
 def folder_owners(conn: sqlite3.Connection, *, but: str | None = None) -> list[cleanup.Grabbed]:
     """Who may have files in a folder of the client's, besides its jobs (cleanup.sharer_of):
     unfinished_titles, and the finished downloads whose folder is kept for a video. A new
@@ -572,7 +613,7 @@ def folder_owners(conn: sqlite3.Connection, *, but: str | None = None) -> list[c
     return unfinished_titles(conn, but=but) + [
         cleanup.Grabbed(posixpath.basename(folder), tracking, "held")
         for folder, kept in kept_folders(conn).items()
-        if os.path.isdir(folder)
+        if CLEAR not in kept and os.path.isdir(folder)
         for tracking in kept.get("by", [""])
         if tracking != but
     ]
@@ -756,8 +797,11 @@ class Importer:
         """Hold a failed grab whose folder stays for a video, so that a person sees it."""
         if done.result is Result.FAILED and done.folder is Folder.KEPT and done.grab_id is not None:
             reason, now = not_placed_reason(*why_kept(done.flagged)), self._clock()
-            in_doubt = any(f.in_doubt or f.reason is Reason.WHOSE for f in done.flagged)
-            usable = self._usable(grab, done.flagged) if in_doubt else None
+            doubts = [f for f in done.flagged if f.in_doubt or f.reason is Reason.WHOSE]
+            in_doubt = bool(doubts)
+            short = {f.file.relative for f in doubts if f.reason is Reason.PART}
+            by_length = short if len(short) == len(doubts) else set()
+            usable = self._usable(grab, done.flagged, by_length) if in_doubt else None
             if state.hold_failed_grab(
                 conn, done.grab_id, now, error=reason, in_doubt=in_doubt, kept_file=usable
             ):
@@ -765,14 +809,16 @@ class Importer:
                 if held is not None and in_doubt:
                     _trim_in_doubt(conn, held["kind"], held["title_id"], now)
 
-    def _usable(self, grab: GrabMatch, flagged: Sequence[Left]) -> str:
+    def _usable(self, grab: GrabMatch, flagged: Sequence[Left], by_length: Collection[str]) -> str:
         """What would be imported of *flagged*, all that is left of a download, were a person to say
-        that it is the title's, as ``engine_grabs.kept_file`` keeps it."""
+        that it is the title's, as ``engine_grabs.kept_file`` keeps it. *by_length* are
+        the videos they are asked of for their length alone, which then no longer speaks against
+        these."""
         files = [f.file for f in flagged if f.reason is not Reason.DISC]
-        said = dataclasses.replace(grab, picked=True, used=True)
+        said = dataclasses.replace(grab, picked=True, used=True, whole=frozenset(by_length))
         chosen = [c.file for c in select_files(files, said, read=self._read).chosen]
         shown = chosen or sorted(files, key=lambda f: -f.size)[:1]
-        return _as_kept(grab, shown, len(chosen))
+        return _as_kept(grab, shown, len(chosen), by_length)
 
     def _look_through(
         self,
@@ -882,7 +928,7 @@ class Importer:
             if other := look.other_show(file):
                 return other
             if short := look.short(file):
-                return Left(file, Reason.PART, short)
+                return Left(file, Reason.PART, short, in_doubt=look.listed_wrong(file))
             return why.get(file.path, Left(file, Reason.NOT_MAIN))
 
         return [judge(f) for f in videos] + stays
@@ -2088,9 +2134,14 @@ def certain_file(
     return _as_kept(grab, [c.file for c in found.chosen], len(found.chosen))
 
 
-def _as_kept(grab: GrabMatch, files: Sequence[VideoFile], videos: int) -> str:
+def _as_kept(
+    grab: GrabMatch, files: Sequence[VideoFile], videos: int, by_length: Collection[str] = ()
+) -> str:
     name = files[0].path.name if len(files) == 1 else grab.release_title
-    return json.dumps({"file": name, "videos": videos, "bytes": sum(f.size for f in files)})
+    kept: dict[str, object] = {"file": name, "videos": videos, "bytes": sum(f.size for f in files)}
+    if by_length:
+        kept["by_length"] = sorted(by_length)
+    return json.dumps(kept)
 
 
 class _Unjudged(Exception):

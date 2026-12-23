@@ -212,6 +212,40 @@ def test_removing_a_leftover_asks_first() -> None:
     assert out["posted"] == [["/api/downloads/kept%3Aab12/remove", {}]]
 
 
+def test_the_folders_of_past_downloads_are_one_row_that_names_them_and_asks_before_they_go() -> (
+    None
+):
+    out = _run("past")
+    row = out["row"]
+    assert (row["name"], row["sub"]) == ("7 old downloads", "Videos the library doesn’t have")
+    assert "\nOld.Show.S01\nOld.Show.S02\nand 5 more" in _unbroken(row["facts"])
+    asked = _unbroken(out["asked"]["body"])
+    assert asked.startswith("It deletes 7 old downloads (80 GB)")
+    assert out["posted"] == [["/api/downloads/past%3Ac0ffee/remove", {}]]
+    # Refused as the folders are others by now, the row they are in is read.
+    assert out["reread"]
+
+
+def test_one_old_folder_is_spoken_of_as_one() -> None:
+    one = {"title": "1 old download", "folders": 1, "holds": ["Old.Show.S01"]}
+    facts = _unbroken(_run("past", json.dumps(one))["row"]["facts"])
+    assert "This download is over, but its folder holds videos the library doesn’t have" in facts
+    assert "Remove deletes this folder and nothing else." in facts
+
+
+def test_the_row_of_old_folders_says_which_could_not_go_and_why() -> None:
+    stays = [
+        {"why": "another download still needs the folder", "names": ["Old.Show.S01"], "count": 3},
+        {"why": "the disk refused", "names": ["Old.Show.S02"], "count": 1},
+    ]
+    row = _run("past", json.dumps({"stays": stays}))["row"]
+    assert row["sub"] == "4 couldn’t be removed"
+    facts = _unbroken(row["facts"])
+    needed = "Couldn’t be removed, as another download still needs the folder:\nOld.Show.S01\n"
+    assert facts.startswith(f"{needed}and 2 more\n")
+    assert "Couldn’t be removed, as the disk refused:\nOld.Show.S02\n" in facts
+
+
 def test_a_copy_in_doubt_is_asked_about_in_its_row_and_replaces_nothing_unsaid() -> None:
     out = _run("kept")
     asked = out["asked"]

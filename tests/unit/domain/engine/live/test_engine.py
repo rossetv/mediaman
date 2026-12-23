@@ -21,12 +21,13 @@ from mediaman.domain.engine.api import (
     Overrides,
     QueueStatus,
     TitleKey,
+    UnknownDownload,
 )
 from mediaman.domain.engine.clients.base import ClientCategory, DownloadJob, JobStatus
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.types import Unit
-from mediaman.domain.engine.importing.run import not_placed_reason
+from mediaman.domain.engine.importing.run import KEPT_FOLDERS, not_placed_reason
 from mediaman.domain.engine.importing.watcher import MISSING
 from mediaman.domain.engine.library import presence, store
 from mediaman.domain.engine.live import unwritten
@@ -1059,6 +1060,32 @@ def test_a_season_of_which_only_packs_with_unnamed_videos_are_found_says_so(conn
         told[0].partition(". mediaman")[0]
     ]
     assert not [e["title"] for e in said["now"] if "Harbour Lights" in (e["title"] or "")]
+
+
+def test_the_folders_of_past_downloads_are_told_together_and_let_go_as_told(conn):
+    kept = {}
+    for n, size in ((1, 5), (2, 9)):
+        film = store.add_movie(conn, tmdb_id=600 + n, title=f"Example Film {n}", now=_at(9))
+        grab = state.begin_grab(
+            conn, tracking_id=f"trk-{n}", kind="movie", title_id=film, movie_id=film,
+            release_title=f"Film.{n}", origin="backlog", now=_at(5),
+        )  # fmt: skip
+        state.set_grab_state(conn, grab, "failed", _at(4))
+        kept[f"/in/Film.{n}"] = {"videos": [["a.mkv", size]], "bytes": size, "by": [f"trk-{n}"]}
+    conn.execute("INSERT INTO engine_meta VALUES (?, ?)", (KEPT_FOLDERS, json.dumps(kept)))
+    conn.commit()
+    engine, woken = _on_engine(conn), []
+    watcher = SimpleNamespace(wake=lambda: woken.append(1))
+    engine._parts = replace(engine._parts, watcher=watcher)
+
+    past = engine.past_folders()
+    assert past is not None and (past.names, past.size_bytes) == (("Film.2", "Film.1"), 14)
+    with pytest.raises(UnknownDownload):
+        engine.clear_past_folders("another")
+    assert engine.past_folders() == past and woken == []
+
+    engine.clear_past_folders(past.ref)
+    assert engine.past_folders() is None and woken == [1]
 
 
 def test_a_copy_an_admin_uses_shows_as_being_put_in_its_place_and_wakes_the_watcher(conn):

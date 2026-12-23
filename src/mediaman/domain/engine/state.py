@@ -263,12 +263,19 @@ def get_grab(conn: sqlite3.Connection, grab_id: int) -> sqlite3.Row | None:
 def asked_of(conn: sqlite3.Connection, grab_id: int) -> frozenset[int]:
     """What a person asking about the download is after, as episode ids or the movie's: what of
     it had no file when it was sent and has none yet. Only when every one had a file, which
-    makes it a swap, all of it."""
+    makes it a swap, of all it has not brought yet."""
     rows = conn.execute(
         "SELECT COALESCE(i.episode_id, i.movie_id) AS item,"
         " COALESCE(ef.id, mf.id) IS NULL AS missing,"
-        # A file that came after the download was sent does not make it a swap.
-        " julianday(COALESCE(ef.added_at, mf.added_at)) > julianday(g.created_at) AS since"
+        " COALESCE(ef.imported_from_grab_id, mf.imported_from_grab_id) IS g.id AS brought,"
+        # A file that came after the download was sent does not make it a swap, but for one it
+        # brought itself in place of another.
+        " julianday(COALESCE(ef.added_at, mf.added_at)) > julianday(g.created_at)"
+        " AND NOT EXISTS (SELECT 1 FROM engine_import_steps s WHERE s.grab_id = g.id"
+        "  AND s.old_file_id IS NOT NULL"
+        "  AND g.id IS COALESCE(ef.imported_from_grab_id, mf.imported_from_grab_id)"
+        "  AND substr(s.target_path, -length(COALESCE(ef.relative_path, mf.relative_path)) - 1)"
+        "   = '/' || COALESCE(ef.relative_path, mf.relative_path)) AS since"
         " FROM engine_grab_items i JOIN engine_grabs g ON g.id = i.grab_id"
         " LEFT JOIN engine_episodes e ON e.id = i.episode_id"
         " LEFT JOIN engine_episode_files ef ON ef.id = e.file_id"
@@ -278,15 +285,20 @@ def asked_of(conn: sqlite3.Connection, grab_id: int) -> frozenset[int]:
         (grab_id,),
     ).fetchall()
     swap = not any(r["missing"] or r["since"] for r in rows)
-    return frozenset(r["item"] for r in rows if swap or r["missing"])
+    return frozenset(r["item"] for r in rows if r["missing"] or (swap and not r["brought"]))
 
 
 def asked_items(
-    conn: sqlite3.Connection, kind: str, title_id: int, season: int | None
+    conn: sqlite3.Connection,
+    kind: str,
+    title_id: int,
+    season: int | None,
+    queued: str | None = None,
 ) -> frozenset[int]:
     """``asked_of`` the movie's, season's or (with no season) show's download that last failed
     or was turned down, when a person asked for it: having another copy fetched is asking. One
-    kept for its video failed too. Empty otherwise."""
+    kept for its video failed too. Empty otherwise, and where another was sent between it and
+    *queued*, when a search was: that one follows the other."""
     # Imported here: the import writes through this module.
     from mediaman.domain.engine.importing.run import KEPT_SQL
 
@@ -300,7 +312,25 @@ def asked_items(
         " ORDER BY g.state_since DESC, g.id DESC LIMIT 1",
         (kind, title_id, TRIED_ANOTHER, season, season),
     ).fetchone()
+    if row is not None and queued is not None and _sent_between(conn, row[0], season, queued):
+        return frozenset()
     return asked_of(conn, row[0]) if row is not None and row[1] else frozenset()
+
+
+def _sent_between(conn: sqlite3.Connection, grab_id: int, season: int | None, until: str) -> bool:
+    """Whether another download of the title, of *season* where one is given, was sent after the
+    grab ended and before *until*."""
+    row = conn.execute(
+        "SELECT 1 FROM engine_grabs g JOIN engine_grabs n ON n.kind = g.kind"
+        " AND n.title_id = g.title_id AND n.id > g.id"
+        " JOIN engine_grab_items i ON i.grab_id = n.id"
+        " LEFT JOIN engine_episodes e ON e.id = i.episode_id"
+        " WHERE g.id = ? AND (? IS NULL OR e.season_number = ?)"
+        " AND julianday(n.created_at) > julianday(g.state_since)"
+        " AND julianday(n.created_at) <= julianday(?) LIMIT 1",
+        (grab_id, season, season, until),
+    ).fetchone()
+    return row is not None
 
 
 def parts_since(
@@ -578,6 +608,10 @@ def name_kept_file(conn: sqlite3.Connection, grab_id: int, kept_file: str) -> No
         )
 
 
+#: Of a row of ``engine_grabs``: only the runtime that is listed speaks against what is kept of it.
+BY_LENGTH_SQL = "json_extract(kept_file, '$.by_length') IS NOT NULL"
+
+
 def kept_in_doubt(
     conn: sqlite3.Connection, kind: str, title_id: int, slots: Collection[int] | None = None
 ) -> list[sqlite3.Row]:
@@ -585,7 +619,7 @@ def kept_in_doubt(
     those for nothing but these episodes, or this movie."""
     rows = conn.execute(
         "SELECT * FROM engine_grabs WHERE kind = ? AND title_id = ? AND state = 'held'"
-        " AND in_doubt = 1 ORDER BY id DESC",
+        f" AND in_doubt = 1 AND NOT {BY_LENGTH_SQL} ORDER BY id DESC",
         (kind, title_id),
     ).fetchall()
     if slots is None:
@@ -599,7 +633,8 @@ def in_doubt_by_slot(conn: sqlite3.Connection, kind: str, title_id: int) -> Coun
     rows = conn.execute(
         "SELECT COALESCE(i.episode_id, i.movie_id) FROM engine_grabs g"
         " JOIN engine_grab_items i ON i.grab_id = g.id"
-        " WHERE g.kind = ? AND g.title_id = ? AND g.in_doubt = 1 AND (g.state = 'held'"
+        f" WHERE g.kind = ? AND g.title_id = ? AND g.in_doubt = 1 AND NOT {BY_LENGTH_SQL}"
+        " AND (g.state = 'held'"
         "  OR g.state = 'failed' AND NOT EXISTS (SELECT 1 FROM engine_grab_items j"
         "   JOIN engine_grabs n ON n.id = j.grab_id WHERE n.id > g.id AND n.state = 'imported'"
         "   AND (j.episode_id = i.episode_id OR j.movie_id = i.movie_id)))",

@@ -38,7 +38,7 @@ from mediaman.domain.engine.importing.run import (
 from mediaman.domain.engine.importing.sample import NotAVideo
 from mediaman.domain.engine.importing.transfer import Failed, Failure, transfer
 from mediaman.domain.engine.library import presence, store, wanted
-from mediaman.domain.engine.live import actions
+from mediaman.domain.engine.live import actions, reads
 from mediaman.domain.engine.reasons import plain_reason
 from mediaman.domain.eviction.removed import removals
 from mediaman.platform.storage import TrackedFilesResult, delete_tracked_files
@@ -1930,6 +1930,126 @@ def test_half_an_episode_is_never_filed_as_the_episode_and_its_folder_stays(
     assert _current(conn, eps[0]) is None and not result.folder_removable
     grab = state.get_grab(conn, gid)
     assert is_not_placed(grab["state"], grab["last_error"]) and "): " in grab["last_error"]
+
+
+def _asked(conn, tracking="trk-1"):
+    grab = conn.execute("SELECT * FROM engine_grabs WHERE tracking_id = ?", (tracking,)).fetchone()
+    return reads.kept_copy(conn, grab)
+
+
+def test_a_video_far_shorter_than_listed_goes_in_only_once_a_person_says_to_use_it(conn, lib, show):
+    _, job = lib
+    _, eps = show
+    read = _download(job, {f"{RELEASE}.mkv": (90, 50)})
+    _grab(conn, [eps[0]])
+    importer = _importer(conn, read=read, minutes=100)
+
+    for _ in range(2):  # Looked at again, it still waits.
+        importer.import_job(_job(), str(job))
+        assert _current(conn, eps[0]) is None
+        assert (_asked(conn).videos, _asked(conn).why) == (1, "it runs 50 of 100 minutes")
+
+    actions.use_kept(
+        conn, "on", "trk-1", replace=(), now=datetime.fromisoformat(NOW), client=None,
+        mapper=PathMapper([]),
+    )  # fmt: skip
+    assert importer.import_job(_job(), str(job)).result is Result.IMPORTED
+    assert _current(conn, eps[0]) is not None
+
+
+def test_a_video_far_shorter_than_listed_stays_unasked_about_once_another_copy_came_in(
+    conn, lib, show
+):
+    _, job = lib
+    _, eps = show
+    short = _video(job / f"{RELEASE}.mkv", b"short")
+    gid = _grab(conn, [eps[0]])
+    other = job.with_name("other")
+    whole = _video(other / "Example.Show.S01E01.1080p.WEB-DL-OTHER.mkv")
+    importer = _importer(conn, read=_reads({short.name: 50 * 60.0}), minutes=100)
+    importer.import_job(_job(), str(job))
+    assert _asked(conn) is not None
+    _grab(conn, [eps[0]], release=whole.stem, tracking="trk-2")
+
+    importer = _importer(conn, read=lambda path: 3000.0 if path == short else 6000.0)
+    assert importer.import_job(_job("trk-2"), str(other)).result is Result.IMPORTED
+
+    assert state.get_grab(conn, gid)["state"] == "held" and short.exists()
+    assert _asked(conn) is None
+
+
+@pytest.mark.parametrize("minutes", [2, 8])
+@pytest.mark.parametrize("name", ["Example.Show.S01E02.mkv", "Example.Show.S01E02.sample.mkv"])
+def test_to_use_a_short_episode_files_no_sample_beside_it_as_another(
+    conn, lib, show, name, minutes
+):
+    _, job = lib
+    _, eps = show
+    whole = "Example.Show.S01E01.mkv"
+    read = _download(job, {whole: (90, 50), name: (9, minutes)})
+    _grab(conn, eps, release="Example.Show.S01.1080p.WEB-DL.x264-GRP")
+    importer = _importer(conn, read=read, minutes=100)
+    importer.import_job(_job(), str(job))
+    assert (_asked(conn).file, _asked(conn).videos) == (whole, 1)
+
+    actions.use_kept(
+        conn, "on", "trk-1", replace=(), now=datetime.fromisoformat(NOW), client=None,
+        mapper=PathMapper([]),
+    )  # fmt: skip
+    importer.import_job(_job(), str(job))
+
+    assert _current(conn, eps[0]) is not None and _current(conn, eps[1]) is None
+
+
+def test_a_file_named_a_sample_is_not_asked_about_however_long_it_runs(conn, lib, show):
+    _, job = lib
+    _, eps = show
+    read = _download(job, {"Example.Show.S01E01.sample.mkv": (90, 50)})
+    gid = _grab(conn, [eps[0]])
+    _importer(conn, read=read, minutes=100).import_job(_job(), str(job))
+    assert _current(conn, eps[0]) is None and state.get_grab(conn, gid)["in_doubt"] == 0
+
+
+def test_a_film_far_shorter_than_listed_replaces_a_file_like_it_only_where_a_person_was_told(
+    conn, library_film
+):
+    movie, old, job = library_film
+    download = _download(job, {"Example.Film.2020.1080p.WEB-DL-GRP.mkv": (90, 50)})
+    gid = _grab(conn, movie=movie, release="Example.Film.2020.1080p.WEB-DL-GRP")
+    conn.execute("UPDATE engine_grabs SET origin = 'upgrade' WHERE id = ?", (gid,))
+    read = lambda path: 60 * 60.0 if path == old else download(path)  # noqa: E731
+    importer = _importer(conn, read=read, minutes=100)
+    importer.import_job(_job(), str(job))
+    assert _film_now(conn, movie) == old and len(_asked(conn).replaces) == 1
+
+    actions.use_kept(
+        conn, "on", "trk-1", replace=_asked(conn).replaces, now=datetime.fromisoformat(NOW),
+        client=None, mapper=PathMapper([]),
+    )  # fmt: skip
+    assert importer.import_job(_job(), str(job)).result is Result.IMPORTED
+    assert _film_now(conn, movie) != old and not old.exists()
+
+
+@pytest.mark.parametrize(
+    ("name", "there"),
+    [("1of2", None), ("1080p", 90), ("1080p", 0)],
+    ids=["named as a part", "half of the file there", "beside a file nobody can measure"],
+)
+def test_what_more_than_the_listed_runtime_shows_to_be_a_part_cannot_be_used(
+    conn, lib, show, name, there
+):
+    root, job = lib
+    _, eps = show
+    if there is not None:
+        _old_file(conn, root, [eps[0]], "Season 1/old.mkv")
+    half = f"Example.Show.S01E01.{name}.WEB-DL-GRP.mkv"
+    _video(job / half)
+    gid = _grab(conn, [eps[0]])
+    read = _reads({half: 50 * 60.0, "old.mkv": (there or 0) * 60.0})
+
+    _importer(conn, read=read, minutes=100).import_job(_job(), str(job))
+
+    assert state.get_grab(conn, gid)["state"] == "held" and _asked(conn) is None
 
 
 @pytest.mark.parametrize("name", ["Part.1", "Pt1", "1of2"])

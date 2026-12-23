@@ -18,6 +18,7 @@ MediaFiles/DiskScanService.cs, Copyright (c) Team Sonarr, GPL-3.0.
 from __future__ import annotations
 
 import functools
+import json
 import os
 import re
 import sqlite3
@@ -216,6 +217,9 @@ class GrabMatch:
     picked: bool = False
     #: They said so of what it holds, which names and lengths left in doubt.
     used: bool = False
+    #: The videos, by ``VideoFile.relative``, they said so of though told that each runs shorter than
+    #: is listed.
+    whole: frozenset[str] = frozenset()
     #: The show's own title, and every episode it has, which a season said by a name is read in.
     name: str = ""
     show_episodes: tuple[ShowEpisode, ...] = ()
@@ -306,7 +310,9 @@ class Selection:
 def find_grab(conn: sqlite3.Connection, job: DownloadJob) -> GrabMatch | None:
     """The grab *job* was added for, by its tracking id; None for a job mediaman did not add."""
     row = conn.execute(
-        "SELECT id, kind, title_id, release_title, state, picked, used FROM engine_grabs"
+        "SELECT id, kind, title_id, release_title, state, picked, used,"
+        " CASE WHEN used THEN json_extract(kept_file, '$.by_length') END AS whole"
+        " FROM engine_grabs"
         " WHERE tracking_id = ?",
         (job.tracking_id,),
     ).fetchone()
@@ -345,6 +351,7 @@ def find_grab(conn: sqlite3.Connection, job: DownloadJob) -> GrabMatch | None:
             filled=frozenset([movie["id"]] if movie and there else []),
             picked=bool(row["picked"]),
             used=bool(row["used"]),
+            whole=frozenset(json.loads(row["whole"] or "[]")),
         )
     episodes = conn.execute(
         "SELECT e.id, e.season_number, e.episode_number, e.absolute_number, e.scene_season,"
@@ -408,6 +415,7 @@ def find_grab(conn: sqlite3.Connection, job: DownloadJob) -> GrabMatch | None:
         filled=frozenset(e["id"] for e in episodes if e["filled"]),
         picked=bool(row["picked"]),
         used=bool(row["used"]),
+        whole=frozenset(json.loads(row["whole"] or "[]")),
         told=show.episodes if show else {},
         by_date=series is not None and posted_by_date(conn, series, daily=daily),
         daily=daily,
@@ -975,6 +983,7 @@ class Videos:
         ids = self.episodes(file)
         return self._may_be_whole(file) and (
             length >= WHOLE * expected
+            or (file.relative in self._grab.whole and not self._beside_unmeasured(file))
             or any(
                 min(length, other) >= AGREES * max(length, other)
                 for other in self._elsewhere.lengths(file, ids)
@@ -1023,6 +1032,18 @@ class Videos:
             and self.check(file) is not SampleResult.SAMPLE
             and self.aside(file) is None
             and self._may_be_whole(file)
+        )
+
+    def listed_wrong(self, file: VideoFile) -> bool:
+        """Whether the stored runtime alone speaks against *file*, and may be what is wrong: a
+        person can tell. A file in the library that is far longer, or of no known length, is not
+        given up for that."""
+        return (
+            self.lone_short(file)
+            and _named_aside(file) is None
+            and (self.length(file) or 0) >= WHOLE * self._in_library(file)
+            and not self._beside_unmeasured(file)
+            and self.other_title(file) is None
         )
 
     def short(self, file: VideoFile) -> str:
@@ -1178,9 +1199,12 @@ class Videos:
     def _part_for_unknown(self, file: VideoFile) -> bool:
         """Whether *file* is named as a part, and would take the place of a file whose length cannot
         be read: the stored runtime may be far too short, and that file whole."""
+        return self._beside_unmeasured(file) and self._numbers_a_part(file)
+
+    def _beside_unmeasured(self, file: VideoFile) -> bool:
+        """Whether the library has a file of what *file* holds whose length cannot be read."""
         ids = self.episodes(file)
-        there = [self._elsewhere.library(held) for held in (ids, *((one,) for one in ids))]
-        return 0.0 in there and self._numbers_a_part(file)
+        return 0.0 in [self._elsewhere.library(held) for held in (ids, *((one,) for one in ids))]
 
     def _by_name(self, group: Sequence[VideoFile]) -> tuple[VideoFile | None, Left]:
         """The one of *group* to take where no length says which is the whole, or None with why:

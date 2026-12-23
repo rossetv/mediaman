@@ -329,6 +329,19 @@ class KeptCopy:
 
 
 @dataclass(frozen=True)
+class PastFolders:
+    """The folders of downloads that are over, kept as they hold videos the library lacks."""
+
+    #: Stands for just these, with what they hold.
+    ref: str
+    #: Their names, the largest first.
+    names: tuple[str, ...]
+    size_bytes: int
+    #: Why each that could not be removed stays, by its name.
+    stays: Mapping[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class QueueItem:
     """A download, or what is still searched for of one movie or one season: each season of a
     show is searched for, and listed, on its own."""
@@ -756,6 +769,16 @@ class Engine(Protocol):
     def remove_kept(self, ref: str) -> bool:
         """Drop this kept download with its folder, and nothing else: nothing is searched for,
         blocked or stopped for it. Raises ``UnknownDownload``."""
+        ...
+
+    def past_folders(self) -> PastFolders | None:
+        """The folders kept of downloads that are over, which nothing else tells of; None where there
+        are none."""
+        ...
+
+    def clear_past_folders(self, ref: str) -> None:
+        """A person says that the folders ``past_folders`` told of as *ref* may go: they are deleted
+        soon after. Raises ``UnknownDownload`` where they are others by now."""
         ...
 
     def events(

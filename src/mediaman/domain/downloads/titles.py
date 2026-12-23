@@ -36,6 +36,7 @@ from mediaman.domain.engine.api import (
     Event,
     EventKind,
     KeptCopy,
+    PastFolders,
     QueueItem,
     QueueStatus,
     TitleKey,
@@ -83,6 +84,11 @@ Press = Literal[
 ]  # fmt: skip
 Kind = Literal["film", "show"]
 Stuck = Literal["room", "disk", "doubt", "paused", "other", "admin"]
+
+#: What the key of the row for the folders of past downloads begins with; then ``PastFolders.ref``.
+PAST = "past:"
+# How many of these are told by name.
+_NAMED = 5
 
 _GROUPS: tuple[Group, ...] = get_args(Group)
 # Within "way": what moves, then what waits. A viewer's stuck title stands here too.
@@ -254,6 +260,11 @@ class Item(TypedDict):
     at: NotRequired[str]
     who: NotRequired[list[str]]
     size: NotRequired[Size]
+    #: Of the one row for the folders of past downloads: how many, and the largest by name.
+    folders: NotRequired[int]
+    holds: NotRequired[list[str]]
+    #: Why some of them could not be removed: each reason, with how many and the largest by name.
+    stays: NotRequired[list[dict[str, object]]]
     seasons: NotRequired[list[dict[str, int]]]
     episodes: NotRequired[list[Episode]]
 
@@ -736,6 +747,25 @@ def _kept_row(card: Mapping[str, object]) -> Row:
     return Row(item, None, downloads=(q,))
 
 
+def _past_row(past: PastFolders) -> Row:
+    """The one row for all the folders of past downloads kept for videos the library lacks."""
+    many = len(past.names)
+    title = f"{many} old downloads" if many > 1 else "1 old download"
+    item = _blank(f"{PAST}{past.ref}", "film", title, "back", "kept")
+    item["can"] = ["remove"]
+    item["size"] = {"done": None, "total": past.size_bytes}
+    item["folders"], item["holds"] = many, list(past.names[:_NAMED])
+    by_reason: defaultdict[str, list[str]] = defaultdict(list)
+    for name, why in past.stays.items():
+        by_reason[why].append(name)
+    if by_reason:
+        item["stays"] = [
+            {"why": why, "names": names[:_NAMED], "count": len(names)}
+            for why, names in by_reason.items()
+        ]
+    return Row(item, None)
+
+
 def _place(row: Row, item: Item) -> tuple[int, int, float, float, str]:
     """Where a row stands among those told: those that need a person by the oldest, the
     newest arrival first, what moves by the minutes left, what is looked for with what was
@@ -773,6 +803,7 @@ def gather(
     doubted: Collection[str] = (),
     replacing: Collection[str] = (),
     server_down: bool = False,
+    past: PastFolders | None = None,
 ) -> list[Row]:
     """A row a title of *response*, the queue's cards, of the *kept* downloads, of the *tried*
     replacements (title, name, how the try stands and the seasons it was for) and of what
@@ -780,7 +811,7 @@ def gather(
     whether room is on its way, and what it needs, and *costs_none* which of the searches no title
     goes for though an admin asks. *doubted* are the downloads that no title goes for,
     *replacing* the searches short of room for what is there already. *server_down*: NZBGet gets
-    nothing from its news server."""
+    nothing from its news server. All the *past* folders have one row."""
     room = room or {}
     main: defaultdict[TitleKey, list[Part]] = defaultdict(list)
     better: defaultdict[TitleKey, list[Part]] = defaultdict(list)
@@ -874,6 +905,8 @@ def gather(
     rows += [
         _kept_row(card) for card in kept if cast("tuple[QueueItem]", card["q"])[0].kept is None
     ]
+    if past is not None:
+        rows.append(_past_row(past))
     return _ordered(rows)
 
 
@@ -1212,6 +1245,7 @@ def _gathered(conn: sqlite3.Connection) -> Built:
                 one.ref for each in engine.landing_by_disk().values() for one in each if one.unasked
             },
             server_down=bool(news_server.problems(conn)),
+            past=engine.past_folders(),
         )
     except EngineError:
         return Built(response, outage="engine")

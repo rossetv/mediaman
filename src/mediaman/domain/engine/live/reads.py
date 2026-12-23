@@ -34,7 +34,7 @@ from mediaman.domain.engine.api import (
     TitleStatus,
     UnknownTitle,
 )
-from mediaman.domain.engine.importing.run import KEPT_SQL
+from mediaman.domain.engine.importing.run import KEPT_SQL, WAITS_FOR_A_FIX_SQL
 from mediaman.domain.engine.library import namesakes
 from mediaman.domain.engine.reasons import plain_reason
 from mediaman.domain.engine.state import GRAB_STATES
@@ -445,10 +445,18 @@ def calendar(conn: sqlite3.Connection, start: date, end: date) -> tuple[Calendar
 
 def kept_copy(conn: sqlite3.Connection, grab: sqlite3.Row) -> KeptCopy | None:
     """What a person is asked of the kept download *grab*; None where it is not kept as it may be
-    another title's, or what it is for is not wanted any more."""
+    another title's, or is shorter than is listed, or what it is for is not wanted any more."""
     if grab["state"] != "held" or not grab["in_doubt"] or not _is_wanted(conn, grab["id"]):
         return None
     usable = json.loads(grab["kept_file"] or "{}")
+    # Of one short by its length alone nothing is asked once another copy came in.
+    if (
+        usable.get("by_length")
+        and not conn.execute(
+            f"SELECT 1 FROM engine_grabs g WHERE g.id = ? AND {WAITS_FOR_A_FIX_SQL}", (grab["id"],)
+        ).fetchone()
+    ):
+        return None
     films = grab["kind"] == "movie"
     there = {
         row[0]

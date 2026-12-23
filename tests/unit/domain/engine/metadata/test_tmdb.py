@@ -19,6 +19,7 @@ from mediaman.domain.engine.metadata.tmdb import (
     TmdbNotFoundError,
     TmdbRateLimitedError,
     TmdbResponseError,
+    TmdbUnreachableError,
 )
 from mediaman.platform.http.client import SafeHTTPError, SafeHTTPRateLimited
 
@@ -401,7 +402,11 @@ def test_changed_ids_refuses_a_kind_it_does_not_know() -> None:
         (SafeHTTPError(403, "bad", "api.themoviedb.org/3/tv/1"), TmdbAuthError),
         (SafeHTTPError(404, "none", "api.themoviedb.org/3/tv/1"), TmdbNotFoundError),
         (SafeHTTPError(503, "down", "api.themoviedb.org/3/tv/1"), TmdbError),
-        (requests.ConnectionError("reset"), TmdbError),
+        (
+            SafeHTTPError(0, "transport error: ReadTimeout", "api.themoviedb.org/3/tv/1"),
+            TmdbUnreachableError,
+        ),
+        (requests.ConnectionError("reset"), TmdbUnreachableError),
         (ValueError("not json"), TmdbResponseError),
         ([1, 2], TmdbResponseError),
     ],

@@ -16,6 +16,7 @@ from __future__ import annotations
 import functools
 import json
 import logging
+import posixpath
 import sqlite3
 import threading
 from collections import defaultdict
@@ -45,7 +46,15 @@ from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.grab.grabber import LacksRoom
-from mediaman.domain.engine.importing.run import KEPT_SQL, USED, disk_is_away, is_not_placed
+from mediaman.domain.engine.importing.run import (
+    KEPT_SQL,
+    USED,
+    disk_is_away,
+    is_not_placed,
+    let_go_past,
+    past_folders,
+    past_ref,
+)
 from mediaman.domain.engine.importing.watcher import MISSING, REMOVED_BEFORE_IMPORT
 from mediaman.domain.engine.library import asking, presence, store
 from mediaman.domain.engine.library.namesakes import FILMS_NOT_THERE_SQL, NOT_THERE_SQL
@@ -599,6 +608,25 @@ class LiveEngine:
             client=self._client(),
             mapper=self._parts.mapper,
         )
+
+    def past_folders(self) -> api.PastFolders | None:
+        found = past_folders(self._conn())
+        if not found:
+            return None
+        largest = sorted(found, key=lambda folder: (-found[folder].get("bytes", 0), folder))
+        return api.PastFolders(
+            past_ref(found),
+            tuple(map(posixpath.basename, largest)),
+            sum(kept.get("bytes", 0) for kept in found.values()),
+            {posixpath.basename(at): found[at]["stays"] for at in largest if "stays" in found[at]},
+        )
+
+    def clear_past_folders(self, ref: str) -> None:
+        _require_on(self._parts.mode)
+        if not let_go_past(self._conn(), ref):
+            raise UnknownDownload("the folders of past downloads are others by now")
+        if self._parts.watcher is not None:
+            self._parts.watcher.wake()  # it deletes them
 
     def retry(self, ref: str, *, fetch_next: bool = True) -> str | None:
         _require_on(self._parts.mode)
