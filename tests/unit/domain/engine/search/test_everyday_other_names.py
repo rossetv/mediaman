@@ -9,7 +9,7 @@ import pytest
 import requests
 
 from mediaman.domain.engine.decide.types import Unit
-from mediaman.domain.engine.decide.whose import whose_name
+from mediaman.domain.engine.decide.whose import Show, Told, whose_name
 from mediaman.domain.engine.library import namesakes, store
 from mediaman.domain.engine.metadata.tmdb import TmdbMetadataClient
 from mediaman.domain.engine.release.parse_tv import parse_series
@@ -271,3 +271,153 @@ def test_a_show_written_with_its_country_in_full_is_taken(home):
     home.press(Unit("tv", _show(home, "AU")))
 
     assert home.client.sent == [_episode(".Australia")]
+
+
+def _german_show(home: Home, **fields) -> Unit:
+    show = home.show("Die Möwenbrücke", original_language="de", **fields)
+    record = {"name": "Die Möwenbrücke", "original_name": "Die Möwenbrücke"}
+    _told(home, "series", show, {**record, "original_language": "de"})
+    return Unit("tv", show)
+
+
+def test_a_german_title_is_asked_for_and_taken_with_its_umlauts_written_out(home):
+    release = "Die.Moewenbruecke.S01E01.1080p.WEB-DL.H264-GRP"
+    queries = _literal(home, release)
+
+    home.press(_german_show(home))
+
+    assert home.client.sent == [release]
+    assert not [q for q in queries if "Mowen" in q]
+
+
+@pytest.mark.parametrize("spelt", ["Moewenbruecke", "Mowenbrucke"])
+def test_a_german_show_is_found_in_either_spelling_of_its_umlauts(home, spelt):
+    release = f"Die.{spelt}.S01E01.1080p.WEB-DL.H264-GRP"
+    _literal(home, release)
+
+    home.press(_german_show(home))
+
+    assert home.client.sent == [release]
+
+
+@pytest.mark.parametrize("spelt", ["Moewenbruecke", "Mowenbrucke"])
+def test_a_german_film_is_found_in_either_spelling_of_its_umlauts(home, spelt):
+    release = f"Die.{spelt}.2019.1080p.WEB-DL.H264-GRP"
+    _literal(home, release)
+    film = home.film("Die Möwenbrücke", original_language="de")
+    record = {"title": "Die Möwenbrücke", "original_title": "Die Möwenbrücke"}
+    _told(home, "movie", film.title_id, {**record, "original_language": "de"})
+
+    home.press(film)
+
+    assert home.client.sent == [release]
+
+
+def test_a_title_written_with_asterisks_is_found_with_its_letters_parted(home):
+    release = "Z.A.R.B.S01E01.1080p.WEB-DL.H264-GRP"
+    _literal(home, release)
+    show = home.show("Z*A*R*B")
+    _told(home, "series", show, {"name": "Z*A*R*B"})
+
+    home.press(Unit("tv", show))
+
+    assert home.client.sent == [release]
+
+
+@pytest.mark.parametrize("spelt", ["Moewenbruecke", "Mowenbrucke", "Möwenbrücke"])
+def test_no_file_is_given_up_for_a_post_that_may_be_of_a_namesake_however_spelt(home, spelt):
+    home.indexer(post(f"Die.{spelt}.S01E01.1080p.WEB-DL.H264-GRP"))
+    have = {1: "Die.Moewenbruecke.S01E01.720p.HDTV.x264-GRP"}
+    unit = _german_show(home, have=have, runtime_minutes=45)
+    theirs = Show(
+        "Die Möwenbrücke",
+        2001,
+        45,
+        {(1, 1): Told(None, "2001-03-01", 45)},
+        tmdb_id=2,
+        names=("Die Möwenbrücke",),
+    )
+    kept = [namesakes.as_kept(theirs, ended=True)]
+    namesakes.learn(home.conn, unit.title_id, kept, "2026-02-01T00:00:00+00:00")
+    home.conn.commit()
+
+    home.press(unit)
+
+    assert home.client.sent == []
+
+
+@pytest.mark.parametrize("kind", ["tv", "movie"])
+def test_a_german_original_title_is_found_with_its_umlauts_dropped(home, kind):
+    year = "S01E01" if kind == "tv" else "2019"
+    release = f"Die.Mowenbrucke.{year}.1080p.WEB-DL.H264-GRP"
+    _literal(home, release)
+    name = "name" if kind == "tv" else "title"
+    record = {name: "Gull Bridge", f"original_{name}": "Die Möwenbrücke"}
+    if kind == "tv":
+        unit = Unit("tv", home.show("Gull Bridge", original_language="de"))
+    else:
+        unit = home.film("Gull Bridge", original_language="de")
+    told = "series" if kind == "tv" else "movie"
+    _told(home, told, unit.title_id, {**record, "original_language": "de"})
+
+    home.press(unit)
+
+    assert home.client.sent == [release]
+
+
+def test_a_title_written_with_asterisks_is_one_word(home):
+    release = "MASH.S01E01.1080p.WEB-DL.H264-GRP"
+    queries = _literal(home, release)
+    show = home.show("M*A*S*H")
+    _told(home, "series", show, {"name": "M*A*S*H"})
+
+    home.press(Unit("tv", show))
+
+    assert home.client.sent == [release]
+    assert not [q for q in queries if "M A S H" in q]
+
+
+def test_an_asterisk_title_another_show_is_named_like_takes_no_post(home):
+    home.indexer(post("MASH.S01E01.1080p.WEB-DL.H264-GRP"))
+    show = home.show("M*A*S*H")
+    theirs = {"id": 2, "name": "MASH", "first_air_date": "1990-02-01"}
+    _told(home, "series", show, {"name": "M*A*S*H"}, theirs)
+
+    home.press(Unit("tv", show))
+
+    assert home.client.sent == []
+
+
+def test_a_post_with_the_word_us_and_the_american_mark_is_taken(home):
+    release = "Between.Us.US.S01E01.1080p.WEB-DL.H264-GRP"
+    home.indexer(post(release))
+    show = home.show("Between Us")
+    _told(home, "series", show, {"name": "Between Us", "origin_country": ["US"]})
+
+    home.press(Unit("tv", show))
+
+    assert home.client.sent == [release]
+
+
+def _dotted_show(home: Home) -> Unit:
+    show = home.show("Q.U.I.L.L.")
+    _told(home, "series", show, {"name": "Q.U.I.L.L."})
+    return Unit("tv", show)
+
+
+def test_a_dotted_title_is_asked_for_letter_by_letter(home):
+    release = "Q.U.I.L.L.S01E01.1080p.WEB-DL.H264-GRP"
+    _literal(home, release)
+
+    home.press(_dotted_show(home))
+
+    assert home.client.sent == [release]
+
+
+def test_a_dotted_title_is_known_in_a_post_that_joins_its_letters(home):
+    release = "QUILL.S01E01.1080p.WEB-DL.H264-GRP"
+    home.indexer(post(release))
+
+    home.press(_dotted_show(home))
+
+    assert home.client.sent == [release]

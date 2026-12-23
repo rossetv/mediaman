@@ -12,6 +12,7 @@ import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import timedelta
+from itertools import groupby
 from typing import Protocol, cast, runtime_checkable
 from urllib.parse import urlsplit
 
@@ -90,7 +91,8 @@ def fetch_first(
     on_gone: Callable[[Candidate], object] = lambda _copy: None,
     pressed: bool = False,
 ) -> Fetched:
-    """The NZB of *candidate*, else of the first of its fallbacks that serves one.
+    """The NZB of the first copy of *candidate*, itself or a fallback, that serves one, the
+    copies taken as ``_in_turn`` puts them.
 
     The indexer that serves it has the grab counted against its daily limit. Raises
     ``ReleaseGone`` when every indexer said the release is gone or is no longer
@@ -104,7 +106,7 @@ def fetch_first(
     gone: list[str] = []
     unavailable: list[str] = []
     ends = clock() + FETCH_BUDGET_S
-    for n, copy in enumerate((candidate, *candidate.fallbacks)):
+    for n, copy in enumerate(_in_turn((candidate, *candidate.fallbacks), indexers, status)):
         if n and clock() >= ends:
             unavailable.append(f"no time left to try {len(candidate.fallbacks) + 1 - n} more")
             break
@@ -145,6 +147,34 @@ def fetch_first(
     if unavailable:
         raise EngineUnavailable("; ".join(unavailable + gone))
     raise ReleaseGone("; ".join(gone))
+
+
+def _in_turn(
+    copies: tuple[Candidate, ...],
+    indexers: Mapping[int, IndexerSlot],
+    status: IndexerStatusService,
+) -> list[Candidate]:
+    """The copies of one post in the order to ask for them: a resting or used-up indexer's
+    last, then by priority, then by the smallest share of its day taken, and among those still
+    level a turn that moves on each day."""
+    if len(copies) < 2:
+        return list(copies)
+
+    def standing(copy: Candidate) -> tuple[bool, int, float]:
+        slot = _slot(copy.indexer_id, indexers)
+        if slot is None:
+            return True, 0, 0.0
+        share = status.share_taken(slot.id, slot.daily_grab_limit)
+        return _blocked(slot, status), slot.priority, share
+
+    day = status.today().toordinal()
+    ranked = sorted(((standing(c), c) for c in copies), key=lambda r: (r[0], r[1].indexer_id))
+    ordered: list[Candidate] = []
+    for _, level in groupby(ranked, key=lambda r: r[0]):
+        tied = [copy for _, copy in level]
+        turn = day % len(tied)
+        ordered += tied[turn:] + tied[:turn]
+    return ordered
 
 
 def blocked_everywhere(

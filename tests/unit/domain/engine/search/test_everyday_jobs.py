@@ -201,8 +201,7 @@ JOBS = [
     ), [E1, BRAVO], ends=("Unpack failed: wrong password",))),
     _job("missing articles: another group", Job(_show(), ((
         post(E1, gb=2), post(E1, gb=1.9, hours=5), post(BRAVO, hours=8),
-    ),), [E1, BRAVO], ends=("Health check failed",)),
-        _xfail("a repost by the group that just failed goes before another group's copy")),
+    ),), [E1, BRAVO], ends=("Health check failed",))),
     _job("fake post: block it, also under another name", Job(_show(year=2024), ((
         post(E1, gb=2), post("Example.Show.2024.S01E01.1080p.WEB-DL.x264-ALPHA", gb=2, hours=40),
         post(BRAVO),
@@ -301,11 +300,10 @@ JOBS = [
         (post(E1, gb=2), post(BRAVO)),
         *((post(E1, gb=2),),) * 4,
     ), [E1, BRAVO], ends=("Health check failed",))),
-    _job("the same dead post posted again: another group after two", Job(_show(), ((
+    _job("the same dead post posted again: another group goes first", Job(_show(), ((
         post(E1, gb=2), post(E1, gb=1.9, hours=27), post(E1, gb=1.8, hours=51),
         post(BRAVO, hours=80),
-    ),), [E1, E1, BRAVO], ends=("Health check failed",) * 2),
-        _xfail("every repost of the dead group is tried before another group's copy")),
+    ),), [E1, BRAVO], ends=("Health check failed",))),
 ]  # fmt: skip
 
 

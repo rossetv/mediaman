@@ -286,6 +286,7 @@ def test_each_search_in_the_queue_shows_its_progress_as_the_state_store_counts_i
         (["none_found"], True),
         (["none_taken", "daily_limit"], True),
         (["none_found", "unavailable"], True),
+        ([search_state.ALL_LEFT_OUT], True),
     ],
 )
 def test_a_search_that_found_nothing_is_told_from_one_that_was_only_put_off(conn, ends, sought):
@@ -364,6 +365,7 @@ def test_adding_a_tracked_show_again_presses_nothing_on_its_way_or_not_out_yet(c
         ("backlog", 0.1, None, None, True),  # one nobody asked for runs: it becomes theirs
         ("press", 0.1, 0.1, "none_found", False),  # a person's has just looked
         ("press", 1, 1, "none_found", True),  # that was a while ago
+        ("press", 0.1, 0.1, search_state.ALL_LEFT_OUT, True),  # asked again, it is looked at again
         ("press", 0.1, 0.1, "grabbed", True),  # what it took is missing again: cancelled
         ("press", 0.1, 0.1, "unavailable", True),  # it could not look
         ("backlog", None, None, None, True),  # one waiting its turn goes ahead

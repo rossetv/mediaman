@@ -30,6 +30,7 @@ from mediaman.domain.downloads.titles import forget_built
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
     NO_ROOM,
+    ChoiceWaits,
     DailyLimitUsed,
     Engine,
     EngineError,
@@ -770,6 +771,14 @@ def get_copy(
         _keep_found(key, everything)
         return respond_err(
             "refused", status=409, message=f"{exc}. Nothing was asked for; pick another."
+        )
+    except ChoiceWaits:
+        _keep_found(key, everything)
+        return respond_err(
+            "refused",
+            status=409,
+            message="A copy has been chosen for this title and waits for room. Nothing was asked"
+            " for.",
         )
     except GrabRefused:
         _keep_found(key, everything)

@@ -286,14 +286,17 @@ def test_an_anime_is_never_asked_for_by_date(conn):
     assert not any(_asked_days(conn, _aired_every(conn, 1, series_type="anime")))
 
 
-def test_a_weekly_show_is_asked_for_by_date_once_a_post_named_by_date_was_taken(conn):
+@pytest.mark.parametrize(
+    "day", ["2025.08.20", "20th.August.2025"], ids=["in numbers", "with the month's name"]
+)
+def test_a_weekly_show_is_asked_for_by_date_once_a_post_named_by_date_was_taken(conn, day):
     sid = _aired_every(conn, 7)
     [first, second, *_] = store.list_episodes(conn, sid)
     numbered = "Made.Up.Tonight.S01E01.2025.08.13.1080p.WEB-GRP"
     store.add_episode_file(conn, first["id"], "one.mkv", ISO, release_title=numbered)
     assert not any(_asked_days(conn, sid))
 
-    dated = "Made.Up.Tonight.2025.08.20.1080p.WEB-GRP"
+    dated = f"Made.Up.Tonight.{day}.1080p.WEB-GRP"
     store.add_episode_file(conn, second["id"], "two.mkv", ISO, release_title=dated)
     assert all(_asked_days(conn, sid))
     assert not load_context(conn, Unit("tv", sid, 1), NOW).daily

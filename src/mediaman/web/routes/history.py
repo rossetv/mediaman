@@ -95,6 +95,7 @@ ACTION_BADGE_CLASS = {
     "search_stopped": "badge-action-deleted",
     "download_cancelled": "badge-action-deleted",
     "copy_given_up": "badge-action-deleted",
+    "copy_chosen": "badge-action-downloaded",
     "unkept": "badge-action-unprotected",
     "unprotected": "badge-action-unprotected",
     "kept_show": "badge-action-protected",
@@ -169,6 +170,7 @@ ACTION_LABELS = {
     "search_stopped": "stopped searching for",
     "download_cancelled": "download cancelled",
     "copy_given_up": "stopped waiting for room for a copy of",
+    "copy_chosen": "chose a copy of",
 }
 
 # What a waiting deletion waits for, by the first of these its stored text has.

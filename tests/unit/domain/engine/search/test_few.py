@@ -4,18 +4,19 @@ at a time, and what becomes of a release group whose posts fail."""
 from __future__ import annotations
 
 import threading
+from dataclasses import replace
 from datetime import timedelta
 
 import pytest
 
-from mediaman.domain.engine import failures, state
+from mediaman.domain.engine import failures, news_server, state
 from mediaman.domain.engine.api import EpisodeRef, GrabRefused
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.candidate import build_candidate
 from mediaman.domain.engine.decide.specs import evaluate
 from mediaman.domain.engine.decide.types import Unit
-from mediaman.domain.engine.grab.grabber import Grabber
+from mediaman.domain.engine.grab.grabber import GONE, SUSPECT, Grabber
 from mediaman.domain.engine.grab.nzb_fetch import HostPacer
 from mediaman.domain.engine.library import namesakes, store
 from mediaman.domain.engine.live import actions
@@ -25,6 +26,7 @@ from mediaman.domain.engine.search.context import load_context
 from tests.helpers.import_steps import begin_step
 
 from .everyday_home import NOW, Home, _file, post
+from .test_further import START, _Indexer, world  # noqa: F401
 
 
 @pytest.fixture
@@ -280,9 +282,11 @@ def test_two_searches_cannot_both_take_the_last_place(home, monkeypatch):
     monkeypatch.setattr(state, "begin_grab", meet)
     ended = []
 
-    def grab(candidate):
+    # Judged here: the context reads what it is asked for on the thread that loaded it.
+    verdicts = [evaluate(c, ctx, blocklisted=False, free_bytes=None) for c in last_two]
+
+    def grab(verdict):
         wanted = few.gate(unit, lambda _conn: True, ahead=False)
-        verdict = evaluate(candidate, ctx, blocklisted=False, free_bytes=None)
         try:
             grabber.grab(verdict, ctx, origin="backlog", still_wanted=wanted)
             ended.append("sent")
@@ -291,7 +295,7 @@ def test_two_searches_cannot_both_take_the_last_place(home, monkeypatch):
         except few.FewFirst:
             ended.append("in line")
 
-    threads = [threading.Thread(target=grab, args=(c,)) for c in last_two]
+    threads = [threading.Thread(target=grab, args=(v,)) for v in verdicts]
     for thread in threads:
         thread.start()
     for thread in threads:
@@ -838,3 +842,274 @@ def test_a_file_whose_replacement_waits_for_a_place_keeps_its_turn(home):
 
     assert waits == []
     assert _places(home.client.sent) == [f"S01E{n:02d}" for n in range(1, 6)]
+
+
+# --- A release group whose posts are dead --------------------------------------
+
+_DEAD = "deleted HEALTH"
+
+
+def _fail(home, name: str, reason: str = _DEAD) -> None:
+    home.now += timedelta(minutes=1)
+    grab = _latest_grab(home, name)["id"]
+    state.set_grab_state(home.conn, grab, "downloading", home.now.isoformat())
+    failures.release_failed(
+        home.conn,
+        grab,
+        reason,
+        now=home.now.isoformat(),
+        next_release=lambda unit: home.parts[0].retry_next(unit, asked=False),
+        dead=reason == _DEAD,  # as the watcher says it
+    )
+    home.run_waiting()
+
+
+def _play_out(home, dies: str) -> int:
+    """The oldest download at a time: it never arrives if it is of the group *dies*, and else comes.
+    The most that were ever under way."""
+    most = 0
+    while names := _under_way(home):
+        most = max(most, len(names))
+        if names[0].endswith(f"-{dies}"):
+            _fail(home, names[0])
+        else:
+            home.arrive()
+    return most
+
+
+def test_a_group_whose_posts_are_dead_is_tried_only_a_few_times(home):
+    home.indexer(
+        *_season(1, 10, "DEAD", gb=2.0),
+        *_season(1, 10, "DEAD", gb=1.9, hours=200),
+        *_season(1, 10, "GOOD"),
+    )
+    show = home.show(episodes=_episodes((1, 10)))
+    home.press(Unit("tv", show, 1))
+
+    assert _play_out(home, "DEAD") <= 4
+
+    assert _files(home) == 10
+    assert sum(n.endswith("-DEAD") for n in home.client.sent) <= 4
+
+
+def test_with_one_group_only_it_is_left_out_after_eight_dead_but_for_what_it_posts_later(home):
+    indexer = home.indexer(*_season(1, 14))
+    show = home.show(episodes=_episodes((1, 14)))
+    unit = Unit("tv", show, 1)
+    _hold(home)
+    home.press(unit)
+
+    _play_out(home, "ALPHA")
+
+    first = len(home.client.sent)
+    assert 8 <= first <= 11
+    outcomes = {r[0] for r in home.conn.execute("SELECT outcome FROM engine_search_jobs")}
+    assert "all_left_out" in outcomes
+    home.now += timedelta(minutes=1)
+    search_state.enqueue(home.conn, unit, "backlog", home.now.isoformat())
+    home.run_waiting()
+    assert search_state.search_progress(home.conn, unit).outcome == "none_taken"
+
+    indexer.posts.append(_copy(1, 1, "ALPHA", gb=1.7, hours=-24))
+    home.now += timedelta(days=2)
+    search_state.enqueue(home.conn, unit, "backlog", home.now.isoformat())
+    home.run_waiting()
+
+    assert len(home.client.sent) == first + 1
+    assert _places(home.client.sent[-1:]) == ["S01E01"]
+    _fail(home, home.client.sent[-1])
+
+    before = len(home.client.sent)
+
+    home.parts[0].press(unit)
+    home.run_waiting()
+
+    assert len(home.client.sent) > before
+
+
+def test_a_healthy_group_with_two_dead_posts_among_many_that_came_is_not_put_behind(home):
+    home.indexer(*_season(1, 10, "ALPHA", gb=2.0), *_season(1, 10, "BRAVO"))
+    show = home.show(episodes=_episodes((1, 10)))
+    home.press(Unit("tv", show, 1))
+    home.arrive(4)
+    for name in _under_way(home)[:2]:
+        _fail(home, name)
+
+    _all_arrive(home)
+
+    last = [n for n in home.client.sent if _places([n])[0] in ("S01E09", "S01E10")]
+    assert [n.rsplit("-", 1)[-1] for n in last] == ["ALPHA", "ALPHA"]
+
+
+@pytest.mark.parametrize("reason", ["the sound is not in English", "par FAILURE", "unpack FAILURE"])
+def test_a_download_that_arrived_and_was_no_good_does_not_count_as_dead(home, reason):
+    home.indexer(*_season(1, 6, "ALPHA", gb=2.0), *_season(1, 6, "BRAVO"))
+    show = home.show(episodes=_episodes((1, 6)))
+    home.press(Unit("tv", show, 1))
+    for name in _under_way(home)[:3]:
+        _fail(home, name, reason)
+
+    _all_arrive(home)
+
+    last = [n for n in home.client.sent if _places([n])[0] in ("S01E05", "S01E06")]
+    assert [n.rsplit("-", 1)[-1] for n in last] == ["ALPHA", "ALPHA"]
+
+
+def test_the_search_asks_on_by_name_when_what_it_found_is_of_a_group_that_failed(world):  # noqa: F811
+    unit = world.season(1)
+    world.conn.commit()
+    [episode] = world.conn.execute("SELECT id FROM engine_episodes").fetchone()
+    grab = state.begin_grab(
+        world.conn, tracking_id="before", kind="tv", title_id=unit.title_id, origin="backlog",
+        release_title="Example.Show.S01E01.1080p.WEB-DL.x264-ALPHA", guid="before",
+        episode_ids=[episode], now=START.isoformat(),
+    )  # fmt: skip
+    state.set_grab_state(world.conn, grab, "downloading", START.isoformat())
+    failures.release_failed(
+        world.conn, grab, _DEAD, now=START.isoformat(), next_release=lambda _unit: None
+    )
+    other = "Example.Show.S01E01.1080p.WEB-DL.x264-BRAVO"
+    # An id brings the failed group's repost only, the name the other group's too.
+    world.start(_Indexer("Example.Show.S01E01.720p.WEB.x264-ALPHA", untagged=(other,)))
+
+    world.press(unit)
+
+    assert world.grabber.names == [other]
+
+
+def test_a_dead_post_posted_again_is_refused_unless_a_person_picks_it(home):
+    indexer = home.indexer(_copy(1, 1, "ALPHA", gb=2.0))
+    show = home.show()
+    home.press(Unit("tv", show, 1))
+    _fail(home, home.client.sent[-1])
+    twin = indexer.posts[0]._replace(name=indexer.posts[0].name + "-xpost", age=timedelta(1))
+    indexer.posts = [twin]
+    ctx = load_context(home.conn, Unit("tv", show, 1), home.now)
+    [item] = indexer.search()
+    candidate = build_candidate(item, ctx, indexer_priority=1)
+    bad = failures.bad_uploads(home.conn, "tv", show)
+
+    assert failures.is_blocked(home.conn, ctx, candidate, bad)
+    picked = replace(ctx, chosen=frozenset({(item.indexer_id, item.guid)}))
+    assert not failures.is_blocked(home.conn, picked, candidate, bad)
+
+
+def test_a_press_on_a_film_starts_the_count_of_its_dead_posts_anew(home):
+    home.indexer(post("Example.Film.2019.1080p.BluRay.x264-ALPHA", gb=8, hours=300))
+    film = home.film()
+    home.press(film)
+    _fail(home, home.client.sent[-1])
+    assert load_context(home.conn, film, home.now).record_of("alpha", film.title_id).dead == 1
+
+    home.now += timedelta(minutes=1)
+    state.reset_attempts(home.conn, "movie", film.title_id, home.now.isoformat())
+
+    assert load_context(home.conn, film, home.now).record_of("alpha", film.title_id).dead == 0
+
+
+def test_a_group_dead_for_one_season_is_still_fetched_for_the_others(home):
+    home.indexer(*_season(1, 10), *_season(2, 5))
+    show = home.show(episodes=_episodes((1, 10), (2, 5)))
+    _hold(home)
+    for season in (1, 2):
+        home.press(Unit("tv", show, season))
+
+    while names := _under_way(home):
+        if _places(names[:1])[0].startswith("S01"):
+            _fail(home, names[0])
+        else:
+            home.arrive()
+
+    assert _files(home) == 5
+
+
+def test_a_press_on_one_season_starts_the_count_of_that_season_alone(home):
+    home.indexer(*_season(1, 12), *_season(2, 12))
+    show = home.show(episodes=_episodes((1, 12), (2, 12)))
+    _hold(home)
+    for season in (1, 2):
+        home.press(Unit("tv", show, season))
+    _play_out(home, "ALPHA")
+    before = len(home.client.sent)
+
+    home.parts[0].press(Unit("tv", show, 1))
+    home.run_waiting()
+
+    assert {p[:3] for p in _places(home.client.sent[before:])} == {"S01"}
+    ctx = load_context(home.conn, Unit("tv", show), home.now)
+    other = next(e.id for e in ctx.episodes if e.season == 2)
+    assert ctx.record_of("alpha", other).dead >= 8
+
+
+def test_a_group_left_out_is_tried_again_after_a_week_without_a_press(home):
+    home.indexer(*_season(1, 14))
+    show = home.show(episodes=_episodes((1, 14)))
+    home.press(Unit("tv", show, 1))
+    _play_out(home, "ALPHA")
+    before = len(home.client.sent)
+
+    home.pass_time(timedelta(days=20))
+
+    assert 1 <= len(home.client.sent) - before <= 4
+
+
+def test_posts_that_name_no_group_are_not_held_against_each_other(home):
+    home.indexer(*(post(f"Example.Show.S01E{e:02d}.1080p.WEB-DL", hours=300) for e in range(1, 13)))
+    show = home.show(episodes=_episodes((1, 12)))
+    home.press(Unit("tv", show, 1))
+
+    while names := _under_way(home):
+        _fail(home, names[0])
+
+    assert len(home.client.sent) == 12
+
+
+def _refused_twin(home, reason: str, posted_after_days: float, judged_after_days: int = 3) -> bool:
+    """Whether a repost is refused of a release blocklisted for *reason*."""
+    home.indexer()
+    show = home.show()
+    name = "Example.Show.S01E01.1080p.WEB-DL.x264-ALPHA"
+    state.add_blocklist(
+        home.conn, "tv", show, name, NOW.isoformat(), guid="gone", size_bytes=2 * 1024**3,
+        reason=reason,
+    )  # fmt: skip
+    home.now = NOW + timedelta(days=judged_after_days)
+    twin = post(f"{name}-xpost", gb=2, hours=-24 * posted_after_days + 1)
+    home.indexers[0].posts = [twin]
+    ctx = load_context(home.conn, Unit("tv", show, 1), home.now)
+    [item] = home.indexers[0].search()
+    candidate = build_candidate(item, ctx, indexer_priority=1)
+    return failures.is_blocked(
+        home.conn, ctx, candidate, failures.bad_uploads(home.conn, "tv", show)
+    )
+
+
+@pytest.mark.parametrize(("posted_after_days", "refused"), [(0, True), (2, False)])
+def test_a_repost_is_refused_only_when_it_was_there_as_the_download_failed(
+    home, posted_after_days, refused
+):
+    assert _refused_twin(home, _DEAD, posted_after_days) is refused
+
+
+@pytest.mark.parametrize("reason", [GONE, SUSPECT, failures.SKIPPED, news_server.SET_ASIDE])
+def test_what_says_nothing_of_a_post_refuses_no_repost_of_it(home, reason):
+    assert not _refused_twin(home, reason, 0)
+
+
+def test_the_only_copy_left_posted_again_before_the_failure_arrives_after_a_week(home):
+    original = post("Example.Film.2019.1080p.BluRay.x264-ALPHA", gb=8, hours=300)
+    indexer = home.indexer(original)
+    film = home.film()
+    home.press(film)
+    indexer.posts = [post(f"{original.name}-xpost", gb=8, hours=200)]
+    _fail(home, original.name)
+
+    home.pass_time(timedelta(days=6))
+    assert home.client.sent == [original.name]
+    home.pass_time(timedelta(days=14))
+
+    assert home.client.sent == [original.name, f"{original.name}-xpost"]
+
+
+def test_a_repost_of_what_a_person_turned_down_stays_refused(home):
+    assert _refused_twin(home, state.REFUSED, 0, judged_after_days=30)

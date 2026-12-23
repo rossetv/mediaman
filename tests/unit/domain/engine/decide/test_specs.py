@@ -8,12 +8,19 @@ from datetime import UTC, datetime
 
 import pytest
 
-from mediaman.domain.engine.api import RejectionKind, Release, TitleKey
+from mediaman.domain.engine.api import Rejection, RejectionKind, Release, TitleKey
 from mediaman.domain.engine.decide.candidate import build_candidate
 from mediaman.domain.engine.decide.profiles import file_standing
 from mediaman.domain.engine.decide.specs import evaluate
-from mediaman.domain.engine.decide.types import Episode, Reason, TitleContext, Unit, Verdict
-from mediaman.domain.engine.decide.whose import Show, Told
+from mediaman.domain.engine.decide.types import (
+    Episode,
+    GroupRecord,
+    Reason,
+    TitleContext,
+    Unit,
+    Verdict,
+)
+from mediaman.domain.engine.decide.whose import Show, Told, Whose
 from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.release import quality as q
 from mediaman.domain.engine.release.profile import QualityProfile
@@ -119,10 +126,10 @@ _AT_CUTOFF = {102: Standing(q.WEBDL_1080P, release_group="OTHER")}
 @pytest.mark.parametrize(
     ("name", "ctx", "kwargs", "reason"),
     [
-        ("Example.Show.S01E02.480p.WEB-DL-GRP", _tv(), {}, Reason.PROFILE),
-        ("Example.Show.S01E02.1080i.HDTV.RawHD-GRP", _tv(), {}, Reason.PROFILE),
-        ("Example.Show.S01E02.1080p.BluRay.COMPLETE.BR-DISK-GRP", _tv(), {}, Reason.PROFILE),
-        ("Example.Show.S01E02.1080p.Full.BluRay-GRP", _tv(), {}, Reason.PROFILE),
+        ("Example.Show.S01E02.480p.WEB-DL-GRP", _tv(), {}, Reason.PICTURE),
+        ("Example.Show.S01E02.1080i.HDTV.RawHD-GRP", _tv(), {}, Reason.RAW_DISC),
+        ("Example.Show.S01E02.1080p.BluRay.COMPLETE.BR-DISK-GRP", _tv(), {}, Reason.RAW_DISC),
+        ("Example.Show.S01E02.1080p.Full.BluRay-GRP", _tv(), {}, Reason.RAW_DISC),
         ("Example.Show.S01E02.sample.1080p.WEB-DL-GRP", _tv(), {"size": 10 * MB}, Reason.SAMPLE),
         ("Other.Thing.S01E02.1080p.WEB-DL-GRP", _tv(), {}, Reason.WRONG_TITLE),
         ("Example.Show.S01E09.1080p.WEB-DL-GRP", _tv(), {}, Reason.NO_EPISODE),
@@ -181,7 +188,7 @@ def test_a_refusal_only_the_titles_overrides_make_is_an_override() -> None:
     merged = TV_PROFILE.merged({"refused_terms": ["GRP"]})
     verdict = _judge(EPISODE, _tv(merged=merged))
     assert [(r.kind, r.reason) for r in verdict.rejections] == [
-        (RejectionKind.OVERRIDE, Reason.PROFILE)
+        (RejectionKind.OVERRIDE, Reason.REFUSED_WORD)
     ]
 
 
@@ -201,7 +208,7 @@ def test_the_size_limit_counts_every_episode_of_a_pack() -> None:
     ctx = _tv(profile=sized, merged=sized, runtime_minutes=45)
     pack = 3 * 45 * 60 * MB  # 60 MB a minute across three episodes
     assert _judge("Example.Show.S01.1080p.WEB-DL-GRP", ctx, size=pack).accepted
-    assert _reasons(_judge(EPISODE, ctx, size=pack)) == {Reason.PROFILE}
+    assert _reasons(_judge(EPISODE, ctx, size=pack)) == {Reason.SIZE}
 
 
 def test_an_alias_names_the_title() -> None:
@@ -296,7 +303,7 @@ def test_an_unreadable_name_is_refused_even_when_tagged_with_the_titles_id() -> 
 
 def test_a_movie_disc_is_refused() -> None:
     verdict = _judge("The.Lord.of.Things.2014.1080p.BluRay.COMPLETE.BR-DISK-GRP", _movie())
-    assert _reasons(verdict) == {Reason.PROFILE}
+    assert _reasons(verdict) == {Reason.RAW_DISC}
 
 
 @pytest.mark.parametrize(("file_group", "taken"), [("Grp", True), ("OTHER", False)])
@@ -363,7 +370,7 @@ def test_a_shows_raw_disc_set_is_refused(name, disc) -> None:
         merged=_ANY_QUALITY,
         series_type="anime" if name.startswith("[") else "standard",
     )
-    assert _reasons(_judge(name, ctx)) == ({Reason.PROFILE} if disc else set())
+    assert (Reason.RAW_DISC in _reasons(_judge(name, ctx))) is disc
 
 
 @pytest.mark.parametrize(
@@ -768,3 +775,196 @@ def test_a_thin_copy_replaces_a_file_only_for_a_better_language(sound, taken) ->
     name = "Example.Show.S01E02.GERMAN.1080p.WEB-DL-THIN"
     ours = {"original_language": "ja", "profile": profile, "merged": profile}
     assert _sized(name, 250, standings={102: there}, **ours).accepted is taken
+
+
+# --- Every reason, each with its code and its words ---------------------------
+
+FILM = "The.Lord.of.Things.2014"
+
+
+def _small_max(**changes) -> TitleContext:
+    small = MOVIE_PROFILE.merged({"max_mb_per_minute": 1})
+    return _movie(profile=small, merged=small, runtime_minutes=100, **changes)
+
+
+def _there(**standing) -> TitleContext:
+    return _tv(standings={102: Standing(**{"quality": q.HDTV_720P, **standing})})
+
+
+def _merged(**override) -> TitleContext:
+    return _tv(merged=TV_PROFILE.merged(override))
+
+
+_AT_LEAST = TV_PROFILE.merged({"min_mb_per_minute": 500})
+
+_CASES = [
+    (Reason.UNPARSED, "3f2b9c1d7e8a4b6c9d0e1f2a3b4c5d6e", _movie(), {}),
+    (Reason.WRONG_TITLE, "Other.Thing.S01E02.1080p.WEB-DL-GRP", _tv(), {}),
+    (Reason.NO_EPISODE, "Example.Show.S01E09.1080p.WEB-DL-GRP", _tv(), {}),
+    (Reason.WRONG_SEASON, "Example.Show.S02E01.1080p.WEB-DL-GRP", _tv(), {}),
+    (Reason.PICTURE, "Example.Show.S01E02.480p.WEB-DL-GRP", _tv(), {}),
+    (Reason.UNKNOWN_PICTURE, f"{FILM}-GRP", _movie(), {}),
+    (Reason.CINEMA_RECORDING, f"{FILM}.HDCAM.x264-GRP", _movie(), {}),
+    (Reason.RAW_DISC, f"{FILM}.1080p.BluRay.COMPLETE.BR-DISK-GRP", _movie(), {}),
+    (Reason.DOLBY_VISION, "Example.Show.S01E02.DV.1080p.WEB-DL-GRP",
+     _merged(dolby_vision_allowed=False), {}),
+    (Reason.REFUSED_WORD, EPISODE, _merged(refused_terms=["GRP"]), {}),
+    (Reason.LANGUAGE, "Example.Show.S01E02.GERMAN.1080p.WEB-DL-GRP",
+     _tv(original_language="en"), {}),
+    (Reason.TOO_SMALL, "Example.Show.S01E02.1080p.WEB-DL-GRP",
+     _tv(profile=_AT_LEAST, merged=_AT_LEAST, runtime_minutes=40), {}),
+    (Reason.SIZE, f"{FILM}.1080p.BluRay-GRP", _small_max(), {}),
+    (Reason.SUBTITLE_PACK, f"{FILM}.SUBPACK.1080p.BluRay-GRP", _movie(), {}),
+    (Reason.HARDCODED_SUBTITLES, f"{FILM}.HC.1080p.WEBRip-GRP", _movie(), {}),
+    (Reason.THREE_D, f"{FILM}.3D.1080p.BluRay-GRP", _movie(), {}),
+    (Reason.UPSCALED, f"{FILM}.AI.Upscaled.1080p.BluRay-GRP", _movie(), {}),
+    (Reason.PASSWORD, f"{FILM}.1080p.BluRay.Passworded-GRP", _movie(), {}),
+    (Reason.PROGRAM, f"{FILM}.1080p.BluRay.x264.exe", _movie(), {}),
+    (Reason.EXTRAS, f"{FILM}.Extras.1080p.BluRay-GRP", _movie(), {}),
+    (Reason.PART_SEASON, "Example.Show.S01.Vol.2.1080p.WEB-DL-GRP", _tv(), {}),
+    (Reason.SAMPLE, "Example.Show.S01E02.sample.1080p.WEB-DL-GRP", _tv(), {"size": 10 * MB}),
+    (Reason.MULTI_SEASON, "Example.Show.S01-S02.1080p.WEB-DL-GRP", _tv(unit=Unit("tv", 1)), {}),
+    (Reason.NOT_AIRED, "Example.Show.S01.1080p.WEB-DL-GRP",
+     _tv(episodes=(*EPISODES[:2], Episode(103, 1, 3, aired=False))), {}),
+    (Reason.EVICTED, EPISODE, _tv(evicted=frozenset({102}), wanted=WANTED - {102}), {}),
+    (Reason.NOT_WANTED, EPISODE, _tv(wanted=WANTED - {102}), {}),
+    (Reason.QUEUED, EPISODE, _tv(active=frozenset({102})), {}),
+    (Reason.NOT_AN_UPGRADE, EPISODE, _tv(standings=_AT_CUTOFF), {}),
+    (Reason.SAME_RELEASE, EPISODE, _there(release_name=EPISODE), {}),
+    (Reason.COPY_STOPPED, EPISODE, _tv(standings={102: Standing(q.HDTV_720P)},
+                                       stopped=frozenset({102})), {}),
+    (Reason.FILE_KEPT, EPISODE, _there(left_alone=True), {}),
+    (Reason.LESSER_COPY, "Example.Show.S01E02.VOSTFR.1080p.WEB-DL-GRP", _there(), {}),
+    (Reason.MAY_BE_ANOTHER, "Other.Thing.S01E02.1080p.WEB-DL-GRP", _there(), {"tvdbid": 5001}),
+    (Reason.PASSED_OVER, EPISODE, _tv(standings={102: Standing(q.HDTV_720P)},
+                                      chosen_at={102: POSTED.replace(year=2027)}), {}),
+    (Reason.DEAD_GROUP, EPISODE,
+     _tv(record_of=lambda *_: GroupRecord(frozenset(), 8, 0, POSTED.replace(year=2027).isoformat())),
+     {}),
+    (Reason.BLOCKLISTED, EPISODE, _tv(), {"blocklisted": True}),
+    (Reason.NO_SPACE, EPISODE, _tv(), {"free_bytes": 2 * GB}),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("reason", "name", "ctx", "kwargs"), _CASES, ids=[c[0] for c in _CASES])
+def test_each_reason_is_told_with_its_code_and_words(reason, name, ctx, kwargs) -> None:
+    verdict = _judge(name, ctx, **kwargs)
+    told = {r.reason: r for r in verdict.rejections}
+    assert reason in told
+    text, short = told[reason].text, told[reason].short
+    # A part of a sentence for a person, not a setting's key or a quality's name.
+    assert text and "_" not in text and "-1080p" not in text
+    assert 1 <= len(short.split()) <= 3 and "_" not in short
+
+
+def test_no_reason_is_without_a_case() -> None:
+    # The others are told elsewhere: the two doubts need a namesake, and the last three a waiting
+    # choice, the room of a search and what may be removed for it.
+    elsewhere = {
+        Reason.GROUP_DOUBT,
+        Reason.SEASON_DOUBT,
+        Reason.CHOICE_WAITS,
+        Reason.REPOST,  # the runner's, from what the blocklist says
+        Reason.NO_SPARE_ROOM,
+        Reason.NO_ROOM,
+    }
+    assert {c[0] for c in _CASES} | elsewhere == set(Reason)
+
+
+def test_too_many_others_of_the_group_is_a_reason_of_its_own() -> None:
+    ctx = _tv(group_is_of=lambda _group: "Another Show", wary=frozenset({1}))
+    candidate = _judge(EPISODE, ctx).candidate
+    doubted = replace(candidate, whose=Whose(among=(Show("Example Show", 2001),)))
+    verdict = evaluate(doubted, ctx, blocklisted=False, free_bytes=None, every=True)
+    assert {Reason.GROUP_DOUBT, Reason.SEASON_DOUBT} <= _reasons(verdict)
+
+
+_MANY = {
+    "merged": MOVIE_PROFILE.merged(
+        {
+            "max_quality": q.BLURAY_1080P,
+            "dolby_vision_allowed": False,
+            "refused_terms": ["GRP"],
+            "max_mb_per_minute": 1,
+            "preferred_language": "de",
+            "refuse_without_preferred_language": True,
+        }
+    ),
+    "runtime_minutes": 100,
+    "original_language": "en",
+}
+
+
+@pytest.mark.parametrize(
+    ("name", "ctx", "reasons"),
+    [
+        (
+            f"{FILM}.DV.2160p.BluRay-GRP",
+            _movie(**_MANY),
+            {
+                Reason.PICTURE,
+                Reason.DOLBY_VISION,
+                Reason.REFUSED_WORD,
+                Reason.LANGUAGE,
+                Reason.SIZE,
+            },
+        ),
+        (
+            f"{FILM}.AI.Upscaled.HC.1080p.BluRay.Passworded-GRP",
+            _movie(),
+            {Reason.UPSCALED, Reason.HARDCODED_SUBTITLES, Reason.PASSWORD},
+        ),
+        (
+            EPISODE,
+            _tv(standings=_AT_CUTOFF, stopped=frozenset({102})),
+            {Reason.COPY_STOPPED, Reason.NOT_AN_UPGRADE},
+        ),
+    ],
+)
+def test_every_reason_is_told_when_all_are_asked_for(name, ctx, reasons) -> None:
+    candidate = _judge(name, ctx).candidate
+    every = evaluate(candidate, ctx, blocklisted=False, free_bytes=None, every=True)
+    assert reasons <= _reasons(every)
+    assert len(every.rejections) == len(_reasons(every))
+    # A search that only needs to know whether it takes the release stops at each rule's first.
+    assert len(_judge(name, ctx).rejections) < len(every.rejections)
+
+
+def test_a_rule_the_library_has_too_stays_the_librarys_beside_one_of_the_titles_own() -> None:
+    library = TV_PROFILE.merged({"refused_terms": ["GRP"]})
+    ctx = _tv(profile=library, merged=library.merged({"dolby_vision_allowed": False}))
+    candidate = _judge("Example.Show.S01E02.DV.1080p.WEB-DL-GRP", ctx).candidate
+    every = evaluate(candidate, ctx, blocklisted=False, free_bytes=None, every=True)
+    assert {r.reason: r.kind for r in every.rejections} == {
+        Reason.DOLBY_VISION: RejectionKind.OVERRIDE,
+        Reason.REFUSED_WORD: RejectionKind.PROFILE,
+    }
+
+
+@pytest.mark.parametrize(
+    ("name", "can"),
+    [
+        (f"{FILM}.DV.2160p.BluRay-GRP", True),
+        (f"{FILM}.AI.Upscaled.1080p.BluRay-GRP", True),
+        (f"{FILM}.AI.Upscaled.1080p.BluRay.Passworded-GRP", False),
+    ],
+)
+def test_a_copy_can_be_chosen_only_where_every_reason_is_one_of_the_homes_rules(name, can) -> None:
+    ctx = _movie(**_MANY)
+    candidate = _judge(name, ctx).candidate
+    every = evaluate(candidate, ctx, blocklisted=False, free_bytes=None, every=True)
+    assert _as_release(every).can_choose is can
+
+
+def test_every_reason_has_its_few_words() -> None:
+    assert all(Rejection(RejectionKind.PROFILE, "why", reason).short for reason in Reason)
+
+
+@pytest.mark.parametrize(("wished", "short"), [("de", "Not in German"), (None, "Wrong language")])
+def test_the_few_words_of_a_language_name_the_one_the_home_asks_for(wished, short) -> None:
+    profile = TV_PROFILE.merged(
+        {"preferred_language": wished, "refuse_without_preferred_language": bool(wished)}
+    )
+    ctx = _tv(profile=profile, merged=profile, original_language="en")
+    verdict = _judge("Example.Show.S01E02.FRENCH.1080p.WEB-DL-GRP", ctx)
+    assert {r.short for r in verdict.rejections if r.reason is Reason.LANGUAGE} == {short}

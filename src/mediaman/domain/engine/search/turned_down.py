@@ -17,7 +17,7 @@ from typing import Any
 
 from mediaman.domain.engine import config_store
 from mediaman.domain.engine.decide.profiles import base_and_merged, quality_named
-from mediaman.domain.engine.decide.types import Candidate, Reason, TitleContext, Verdict
+from mediaman.domain.engine.decide.types import PROFILE_RULES, Candidate, TitleContext, Verdict
 from mediaman.domain.engine.release.profile import QualityProfile
 from mediaman.platform.db import write_transaction
 
@@ -71,9 +71,7 @@ def note(
 def _rows(verdicts: Iterable[Verdict], ctx: TitleContext, now: datetime) -> list[tuple[Any, ...]]:
     rows: dict[tuple[int, int, str], tuple[Any, ...]] = {}
     for verdict in verdicts:
-        if not verdict.rejections or any(
-            r.reason is not Reason.PROFILE for r in verdict.rejections
-        ):
+        if not verdict.rejections or any(r.reason not in PROFILE_RULES for r in verdict.rejections):
             continue
         candidate = verdict.candidate
         series = candidate.parsed.series
