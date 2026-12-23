@@ -40,7 +40,7 @@
     return ui.say(err, words);
   }
 
-  /* The command line shares the server's words: its "run it again" is a press here. */
+  /* The server says "run it again": on this page that is another try, not a command. */
   function retold(words) {
     return String(words || '').replace(/\b([Rr])un (?:it )?again\b/g, function (m, r) { return (r === 'R' ? 'T' : 't') + 'ry again'; });
   }

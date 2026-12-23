@@ -1075,3 +1075,26 @@ def test_a_dry_run_is_refused_when_the_volume_has_no_room_for_the_copy(tmp_path,
         service.dry_run(db, SECRET_KEY, None, RADARR, _no_progress)
 
     assert [p.name for p in tmp_path.iterdir() if p.name.startswith(".migrate-dry-run-")] == []
+
+
+@pytest.mark.parametrize("fails", [False, True], ids=["ends", "fails"])
+def test_a_dry_run_keeps_its_copy_beside_the_data_and_leaves_none(tmp_path, monkeypatch, fails):
+    _, movies = _roots(tmp_path, "movies")
+    _apps(monkeypatch, radarr=FakeRadarr(movies, 1, with_files=1))
+    db = _database(tmp_path)
+    worked_on: list[str] = []
+
+    def adopt(conn, *args, **kwargs):
+        worked_on.append(conn.execute("PRAGMA database_list").fetchone()[2])
+        if fails:
+            raise RuntimeError("adoption failed")
+
+    monkeypatch.setattr(service, "adopt_titles", adopt)
+
+    with pytest.raises(RuntimeError) if fails else contextlib.nullcontext():
+        service.dry_run(db, SECRET_KEY, None, RADARR, _no_progress)
+
+    (copy,) = worked_on
+    assert os.path.realpath(os.path.dirname(copy)) == os.path.realpath(tmp_path)
+    assert os.path.basename(copy).startswith(".migrate-dry-run-")
+    assert list(tmp_path.glob(".migrate-dry-run-*")) == []
