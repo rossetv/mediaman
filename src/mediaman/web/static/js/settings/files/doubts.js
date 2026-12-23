@@ -529,14 +529,25 @@
     return Array.prototype.filter.call(view.body.querySelectorAll('[data-file]'), function (li) { return li.getAttribute('data-file') === key; })[0];
   }
 
+  /* Draws or scrolls by *change*. A button that this brings under a finger, new or from elsewhere,
+     takes no press at once (core/dom.js): the second tap of a double tap answers nothing. */
+  function shift(change) {
+    var still = MM.dom.moving();
+    change();
+    still();
+  }
+
   /* Does *place* for *el* now and for a moment after: the cards above it have a guessed height until
      they come into view, and settle under it. */
   function hold(el, place) {
+    var still = MM.dom.moving();
     var frames = 20;
     (function again() {
-      if (!view || !el.isConnected) return;
-      place(el);
-      if (frames--) window.requestAnimationFrame(again);
+      if (view && el.isConnected) {
+        place(el);
+        if (frames--) { window.requestAnimationFrame(again); return; }
+      }
+      still();
     })();
   }
 
@@ -713,11 +724,13 @@
   /* Draws what has changed, with what was being looked at kept where it was. */
   function repaintFiles() {
     if (!view) return;
-    // Drawn whole only where nothing at all is left: what stays is not drawn anew under a person.
-    if (!view.body.querySelector('[data-others]') || (!anyFiles() && !shows().length)) { paint(); return; }
-    var was = anchor();
-    paintFiles();
-    stay(was);
+    shift(function () {
+      // Drawn whole only where nothing at all is left: what stays is not drawn anew under a person.
+      if (!view.body.querySelector('[data-others]') || (!anyFiles() && !shows().length)) { paint(); return; }
+      var was = anchor();
+      paintFiles();
+      stay(was);
+    });
   }
 
   /* The files as a press or a quiet read has them now. */
@@ -779,19 +792,25 @@
       window.UIFeedback.success(got.gone || (replace && !got.looked_for) ? got.reason : back ? 'Not replaced. The question is back above.'
         : file.episodes > 1 ? F.plural(file.episodes, 'episode') + ' of ' + fileName(file) + (replace ? ' will be replaced, each once its right one is in.' : ' are kept.')
           : fileName(file) + (replace ? ' will be replaced once the right one is in.' : ' is kept.'));
-      if (anyFiles()) paintFiles();
-      else paint();
+      var to;
+      // Rows go and cards are drawn anew under a finger that may still be tapping.
+      shift(function () {
+        if (anyFiles()) paintFiles();
+        else paint();
+        to = view && beside(was, key);
+        if (held && view) {
+          if (to) focusOn(to);
+          else if (file.film || questionOf(series)) land(series);
+        }
+      });
       lookAgain(); // the quiet read under way is dropped now
-      var to = view && beside(was, key);
-      if (held && view) {
-        if (to) focusOn(to);
-        else if (file.film || questionOf(series)) land(series);
-      }
       // The show's card counts what this row answered, and with no row left it is where the person was.
       if (!file.film) reread().then(function () {
         if (to || !view) return;
-        stay(question);
-        if (held && focused()) land(series);
+        shift(function () {
+          stay(question);
+          if (held && focused()) land(series);
+        });
       });
     }, function (err) {
       settling.delete(key);
@@ -803,7 +822,7 @@
         return;
       }
       errors.set(key, wordsOf(err, 'Press ' + (replace ? 'Replace' : 'Keep') + ' again.'));
-      paintFiles();
+      shift(paintFiles);
       var line = view && lineOf(key);
       if (line) hold(line, reveal);
     });
@@ -909,7 +928,9 @@
         heading = filesSay();
         MM.you.retitle();
       }
-      paint();
+      // Drawn anew after a press that was refused, the files take no press at once.
+      if (goTo === null) paint();
+      else shift(paint);
       lookAgain();
       if (goTo !== null && view) focusOn(goTo);
       goTo = null;
@@ -958,8 +979,10 @@
         else if (e.target.closest('[data-morefiles]')) {
           var first = others[filesShown];
           filesShown += PAGE;
-          paintFiles();
-          focusOn(keyOf(first));
+          shift(function () {
+            paintFiles();
+            focusOn(keyOf(first));
+          });
         } else if (e.target.closest('[data-again]')) read();
       });
       read();

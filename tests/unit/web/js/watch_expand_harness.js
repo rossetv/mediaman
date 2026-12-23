@@ -9,7 +9,7 @@ const vm = require('vm');
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
 // The rule of downloading.js the page shares.
 const realDownloading = (() => {
-  const c = { document: { getElementById: () => null }, window: {} };
+  const c = { document: { getElementById: () => null, addEventListener() {} }, window: {} };
   vm.runInNewContext(fs.readFileSync(path.join(JS, 'core/dom.js'), 'utf8'), c);
   vm.runInNewContext(fs.readFileSync(path.join(JS, 'downloading.js'), 'utf8'), c);
   return c.window.MM.downloading;
@@ -146,6 +146,7 @@ async function load(opts = {}) {
     removeEventListener: (t, fn) => { listeners[t] = (listeners[t] || []).filter((f) => f !== fn); },
   };
   ctx.window = ctx;
+  ctx.performance = ctx.performance || performance;
   ctx.MM.downloading = { importing, label, left };
   vm.createContext(ctx);
   ['core/dom.js', 'watch/core.js', 'watch/address.js', 'watch/keep.js', 'watch/search.js', 'watch/rows-load.js', 'watch/grid.js', 'watch/expand.js', 'watch/spotlight.js', 'watch/browse.js', 'watch/top-picks.js', 'watch/library.js']

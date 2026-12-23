@@ -520,3 +520,15 @@ def test_one_replace_never_covers_files_nobody_can_tell() -> None:
     assert got["offered"] == ["keep all", "keep untold", "replace untold"]
     assert got["title"] == "Replace 3 files that may be Harbour Lights (2024)?"
     assert got["sent"] == {"answer": "replace", "of": "untold", "shown": "digest"}
+
+
+def test_a_second_tap_answers_nothing_that_the_first_brought_under_the_finger() -> None:
+    got = _run("secondTaps")
+
+    # One post for the first tap, none for the second, and a later tap is heard again.
+    # The focus is on no button that Enter, held or pressed again, would press.
+    assert got["row"] == {"on": "li", "atOnce": 1, "later": 2}
+    assert got["card"] == {"atOnce": 1, "later": 2}
+    assert got["question"] == {"atOnce": 1, "later": 2}
+    assert got["more"] == {"atOnce": 0, "later": 1}
+    assert got["changed"] == {"atOnce": 1, "later": 2}

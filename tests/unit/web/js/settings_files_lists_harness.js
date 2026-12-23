@@ -88,6 +88,7 @@ async function page(view, data, answers, realHome) {
     return got instanceof Error ? Promise.reject(got) : Promise.resolve(JSON.parse(JSON.stringify(got)));
   };
   const ctx = {
+    performance,
     document: doc, console,
     setTimeout: (f, ms) => { if (!ms) setImmediate(f); else return timers.push({ f, ms }); },
     clearTimeout: (id) => { if (id) timers[id - 1] = null; },
@@ -127,7 +128,7 @@ async function page(view, data, answers, realHome) {
   };
   ctx.window = ctx;
   vm.createContext(ctx);
-  SCRIPTS.forEach((file) => {
+  ['core/dom.js', ...SCRIPTS].forEach((file) => {
     vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx, { filename: file });
   });
   // The password dialog is stood in for: what asks for it is what is looked at.
@@ -141,7 +142,7 @@ async function page(view, data, answers, realHome) {
   const top = () => doc.querySelectorAll('[data-files]').pop();
   const buttons = () => top().querySelectorAll('button');
   const seen = {
-    doc, F, MM: ctx.MM, calls, toasts, errors, dialogs, onWindow, opened: [], top, feedback: ctx.UIFeedback,
+    doc, F, MM: ctx.MM, ctx, calls, toasts, errors, dialogs, onWindow, opened: [], top, feedback: ctx.UIFeedback,
     waits: () => timers.filter(Boolean).map((t) => t.ms),
     waited: async () => { const last = timers.filter(Boolean).pop(); timers.fill(null); last.f(); await settle(); },
     go: async (to) => { ctx.MM.you.go(to); await settle(); },
@@ -915,6 +916,112 @@ const scenarios = {
     button.focus();
     await p.press(button);
     return p.doc.activeElement.getAttribute('data-mix');
+  },
+
+  /* The second tap of a double tap, where the first brought another button under the finger. */
+  async secondTaps() {
+    // A tap as a browser tells of it: down, then the click that counts itself.
+    const tap = async (p, el) => { fire(p.doc, el, 'pointerdown'); click(p.doc, el, { detail: 1 }); await settle(); };
+    const usual = Node.prototype.getBoundingClientRect;
+    const rect = (top) => ({ top, bottom: top + 40, height: 40, left: 0, right: 20, width: 20 });
+    const clocked = (p) => { const clock = { now: 5000 }; p.ctx.performance = { now: () => clock.now }; return clock; };
+
+    // Keep on the first of three rows: the next slides up into its place.
+    const film = (id) => ({ file_id: id, title_id: id, film: true, series_title: 'Film ' + id, episodes: 1, shown: 's' + id, title: null, reason: 'May be another.', asks: true });
+    let rows = [film(1), film(2), film(3)];
+    const kept = (id) => () => ({ ok: true, reason: '', looked_for: false, others: (rows = rows.filter((x) => x.file_id !== id)) });
+    let p = await page('settings/files/doubts', { doubts: { episodes: 0, shows: [], show_count: 0, other_files: 3, files_to_check: 3 } }, {
+      'GET /api/engine/numbering-review': { episodes: [], others: rows },
+      'POST /api/engine/other-films/1': kept(1), 'POST /api/engine/other-films/2': kept(2), 'POST /api/engine/other-films/3': kept(3),
+    });
+    let clock = clocked(p);
+    const lines = () => p.top().querySelectorAll('[data-file]');
+    Node.prototype.getBoundingClientRect = function () {
+      const li = this.closest('[data-file]');
+      return rect(li ? 100 + 80 * lines().indexOf(li) : 0);
+    };
+    const keep = (at) => lines()[at].querySelector('[data-settle="keep"]');
+    await tap(p, keep(0));
+    const on = p.doc.activeElement.tagName.toLowerCase();
+    clock.now += 150;
+    await tap(p, keep(0));
+    const atOnce = p.calls.length;
+    clock.now += 1000;
+    await tap(p, keep(0));
+    const row = { on, atOnce, later: p.calls.length };
+
+    // Move on the question: its move's card, with Stop, takes its place.
+    let moved = false;
+    p = await mixedPage(() => (moved ? { moves: [aMove('moving')] } : { shows: [aQuestion()] }), {
+      'POST /api/engine/mixed-shows/812': () => { moved = true; return { ok: true, others: [], shows: [], moves: [aMove('moving')] }; },
+      // The stand-in leaves each button where it is, to be tapped again.
+      'POST /api/engine/show-moves/4': { ok: true, others: [], shows: [], moves: [aMove('moving')] },
+    });
+    clock = clocked(p);
+    Node.prototype.getBoundingClientRect = () => rect(100);
+    await tap(p, p.top().querySelector('[data-answer="move"]'));
+    clock.now += 150;
+    await tap(p, p.top().querySelector('[data-press="stop"]'));
+    const card = { atOnce: p.calls.length };
+    clock.now += 1000;
+    await tap(p, p.top().querySelector('[data-press="stop"]'));
+    card.later = p.calls.length;
+
+    // Keep on the only row of a show's files: its question comes back under the finger.
+    let back = false;
+    const show = { file_id: 901, title_id: 31, series_title: 'Harbour Lights (2005)', season_number: null, episode_number: null, episodes: 24, shown: 's',
+      title: null, which: 'Season 1: 1–24', reason: 'Looking for the right ones.', asks: false };
+    p = await mixedPage(() => (back ? { shows: [aQuestion()] } : { others: [show] }), {
+      'POST /api/engine/other-shows/901': () => { back = true; return { ok: true, reason: '', looked_for: false, others: [] }; },
+      'POST /api/engine/mixed-shows/812': () => ({ ok: true, others: [], shows: [aQuestion()], moves: [] }),
+    });
+    clock = clocked(p);
+    await tap(p, p.top().querySelector('[data-settle="keep"]'));
+    clock.now += 150;
+    await tap(p, p.top().querySelector('[data-k="keep"]'));
+    const question = { atOnce: p.calls.length };
+    clock.now += 1000;
+    await tap(p, p.top().querySelector('[data-k="keep"]'));
+    question.later = p.calls.length;
+
+    // Show more: the first of the new rows comes where that button was.
+    const many = Array.from({ length: 14 }, (_, i) => film(i + 1));
+    p = await page('settings/files/doubts', { doubts: { episodes: 0, shows: [], show_count: 0, other_files: 14, files_to_check: 14 } }, {
+      'GET /api/engine/numbering-review': { episodes: [], others: many },
+      'POST /api/engine/other-films/13': { ok: true, others: many },
+    });
+    clock = clocked(p);
+    Node.prototype.getBoundingClientRect = () => rect(100);
+    await tap(p, p.button('Show 2 more'));
+    clock.now += 150;
+    await tap(p, keep(12));
+    const more = { atOnce: p.calls.length };
+    clock.now += 1000;
+    await tap(p, keep(12));
+    more.later = p.calls.length;
+
+    // A press refused because the list had changed: it is drawn anew, another row in the first's place.
+    let held = [film(1), film(2)];
+    p = await page('settings/files/doubts', { doubts: { episodes: 0, shows: [], show_count: 0, other_files: 2, files_to_check: 2 } }, {
+      'GET /api/engine/numbering-review': () => ({ episodes: [], others: held }),
+      'POST /api/engine/other-films/1': () => { held = [film(2)]; return new APIError('changed', '', 409, null, { message: 'The list had changed.' }); },
+      'POST /api/engine/other-films/2': () => ({ ok: true, others: held }),
+    });
+    clock = clocked(p);
+    Node.prototype.getBoundingClientRect = function () {
+      const li = this.closest('[data-file]');
+      return rect(li ? 100 + 80 * lines().indexOf(li) : 0);
+    };
+    await tap(p, keep(0));
+    clock.now += 150;
+    await tap(p, keep(0));
+    const changed = { atOnce: p.calls.length };
+    clock.now += 1000;
+    await tap(p, keep(0));
+    changed.later = p.calls.length;
+
+    Node.prototype.getBoundingClientRect = usual;
+    return { row, card, question, more, changed };
   },
 
   /* After Move, where on the screen the move's card is, as the question stood in a view scrolled to 900. */

@@ -384,7 +384,14 @@
       have.forEach(function (el) { el.remove(); });
     }
 
-    function redraw() { if (box && box.isConnected) draw(box, lists.shows, lists.moves); }
+    /* What a press drew or scrolled takes no press at once, where it moved (core/dom.js). */
+    function shift(change) {
+      var still = MM.dom.moving();
+      change();
+      still();
+    }
+
+    function redraw() { if (box && box.isConnected) shift(function () { draw(box, lists.shows, lists.moves); }); }
 
     function seeError(key) {
       var node = box.isConnected && nodeOf(key);
@@ -421,12 +428,14 @@
         busy.delete(key);
         // A move's card takes the question's place on screen, wherever in the list it is drawn.
         var spot = name === 'move' && box.isConnected ? host.spot(nodeOf(key)) : null;
-        host.took(got);
-        var begun = name === 'move' && box.isConnected && moveOf(series);
-        if (begun) {
-          if (held) begun.focus({ preventScroll: true });
-          if (spot !== null) host.stand(begun, spot);
-        } else if (held) focusAfter(key, series, index);
+        shift(function () {
+          host.took(got);
+          var begun = name === 'move' && box.isConnected && moveOf(series);
+          if (begun) {
+            if (held) begun.focus({ preventScroll: true });
+            if (spot !== null) host.stand(begun, spot);
+          } else if (held) focusAfter(key, series, index);
+        });
         if (said) window.UIFeedback.success(said);
       }, function (err) {
         busy.delete(key);

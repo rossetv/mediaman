@@ -20,8 +20,6 @@
   var GRACE_MS = 30000;
   /* How long what is known of a row on show is not asked for again. */
   var FRESH_MS = 60000;
-  /* How long after the dialog opened, or a run ended, the rest of a press can still come. */
-  var DOUBLE_CLICK_MS = 600;
   var OUT = [['held', 'Already in the library'], ['requested', 'Already asked for'], ['unreleased', 'Not out yet'],
     ['undated', 'No release date yet'], ['unavailable', 'Can’t be checked right now'],
     ['not_set_up', 'Can’t be downloaded here']];
@@ -399,9 +397,8 @@
   /* ── The dialog ── */
 
   var jobs = {};     // by the name of a collection: the last job of it
-  var job = null;    // the one under way or shown: { coll, items: [{ film, on, state, note }], busy, count, at, run, text, endedAt }
+  var job = null;    // the one under way or shown: { coll, items: [{ film, on, state, note }], busy, count, at, run, text }
   var dialog = null; // its parts, once built
-  var openedAt = 0;
 
   function button(cls, text) {
     var b = el('button', cls, text);
@@ -450,13 +447,6 @@
     d.body.appendChild(d.out);
     [d.title, under, d.body, d.said, actions].forEach(function (n) { card.appendChild(n); });
     d.root.appendChild(card);
-    // The rest of a double click on what opened it neither closes it nor answers it.
-    d.root.addEventListener('click', function (e) {
-      if (e.detail > 1 && Date.now() - openedAt < DOUBLE_CLICK_MS) {
-        e.preventDefault();
-        e.stopPropagation();
-      }
-    }, true);
     document.body.appendChild(d.root);
     d.modal = window.MM.modal.setupDetail(d.root, {
       activeClass: 'active',
@@ -471,10 +461,8 @@
       }
     });
     d.cancel.addEventListener('click', function () { d.modal.close(); });
-    // Held down, the key that pressed it does not press what it says next.
-    d.go.addEventListener('keydown', function (e) { if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault(); });
-    d.go.addEventListener('click', function (e) {
-      if (e.detail > 1 || d.go.getAttribute('aria-disabled') === 'true' || Date.now() - job.endedAt < DOUBLE_CLICK_MS) return;
+    d.go.addEventListener('click', function () {
+      if (d.go.getAttribute('aria-disabled') === 'true') return;
       if (left(job).length) start(job);
       else d.modal.close();
     });
@@ -529,7 +517,7 @@
     dialog = dialog || build();
     fill();
     dialog.open = true;
-    openedAt = Date.now();
+    window.MM.dom.placed(dialog.root);
     dialog.modal.open();
     dialog.body.scrollTop = 0;
     edges();
@@ -826,7 +814,8 @@
     var text = j.setup || words.join(' ');
     j.setup = null;
     say(j, text);
-    j.endedAt = Date.now();
+    // Its button says something else now, where the one that began this was.
+    if (dialog) window.MM.dom.placed(dialog.go);
     if (!(dialog && dialog.open && job === j)) core.toast(text, { variant: failed ? 'error' : unasked ? 'info' : 'success' });
     update();
   }

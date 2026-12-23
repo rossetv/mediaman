@@ -131,13 +131,14 @@
 
   /* Folds a row or card away and takes it out; the Promise settles once it is gone. */
   function leave(node) {
+    var settled = MM.dom.moving();
     return new Promise(function (done) {
-      if (still()) { node.remove(); done(); return; }
+      if (still()) { node.remove(); settled(); done(); return; }
       node.style.height = node.offsetHeight + 'px';
       node.classList.add('stx-leaving');
       void node.offsetHeight;
       node.style.height = 0;
-      setTimeout(function () { node.remove(); done(); }, LEAVE_MS);
+      setTimeout(function () { node.remove(); settled(); done(); }, LEAVE_MS);
     });
   }
 
@@ -251,6 +252,7 @@
         v.body = panel.querySelector('[' + spec.attr + ']');
       }
       stack.push(v);
+      MM.dom.placed(v.el, 'mine');
       render(v);
       if (animate && stack.length > 1) {
         void v.el.offsetWidth;
@@ -262,6 +264,7 @@
       var v = stack.pop();
       if (views[v.name].gone && v.drawn) views[v.name].gone(v);
       v.el.inert = true;
+      if (stack.length) MM.dom.placed(stack[stack.length - 1].el, 'mine');
       if (!animate || still()) { v.el.remove(); return; }
       v.el.classList.add('is-ahead');
       setTimeout(function () { v.el.remove(); }, LEAVE_MS);

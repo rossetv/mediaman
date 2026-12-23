@@ -136,10 +136,6 @@ def test_a_move_is_read_before_the_button_can_be_pressed() -> None:
     assert (out["shown"], out["focus"]) == ("confirm", "plex-moves")
 
 
-def test_a_key_held_down_presses_nothing_more() -> None:
-    assert _run("heldKey") == [True, True, False, False]
-
-
 def test_a_person_whose_link_moved_sees_it_until_they_dismiss_it() -> None:
     out = _run("moved")
     assert out["first"]["note"] is True

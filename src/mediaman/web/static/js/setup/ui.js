@@ -257,6 +257,7 @@
     var plain = !old || quick || still() || !box.isConnected || !box.animate;
     var from = plain ? 0 : box.getBoundingClientRect().height;
     olds.forEach(function (o) { if (o !== old || plain) o.remove(); });
+    MM.dom.placed(next);
     if (plain) {
       box.appendChild(next);
       if (old && !quick && next.animate) next.animate([{ opacity: 0 }, { opacity: 1 }], 150);

@@ -69,13 +69,14 @@ async function page(answers = {}) {
     },
   };
   ctx.window = ctx;
+  ctx.performance = ctx.performance || performance;
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(path.join(JS, 'core', 'api.js'), 'utf8'), ctx);
   ctx.MM.reauth = { run: (fn) => fn() };
   ctx.MM.you = { go() {}, up() {}, retitle() {} };
   ctx.MM.settings = {};
   // What files/core.js is built on, where it is a file of its own.
-  ['core/later.js', 'settings/views.js', 'settings/files/core.js'].map((f) => path.join(JS, f)).filter((f) => fs.existsSync(f))
+  ['core/dom.js', 'core/later.js', 'settings/views.js', 'settings/files/core.js'].map((f) => path.join(JS, f)).filter((f) => fs.existsSync(f))
     .forEach((f) => vm.runInContext(fs.readFileSync(f, 'utf8'), ctx));
   const F = ctx.MM.settings.files;
   F.register('home', { title: () => '', draw() {} });

@@ -247,6 +247,7 @@
       node.classList.toggle('pv-menu--over', !!trigger.closest('.pv--over'));
       trigger.setAttribute('aria-expanded', 'true');
       place(trigger);
+      MM.dom.placed(node);
       void node.offsetWidth; // start the entrance from the closed look
       node.classList.add('is-open');
       var list = items();
