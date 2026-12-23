@@ -25,6 +25,10 @@ def test_a_title_held_outside_plex_is_filed_with_the_library_titles() -> None:
     assert sorted(rows["Not in your library"]) == ["Film 1", "Film 5"]
 
 
+def test_a_crash_of_mediamans_own_is_not_blamed_on_the_film_database() -> None:
+    assert _run("crashed")["why"] == "Something went wrong. Try again in a moment."
+
+
 def test_a_longer_list_says_how_many_of_all_its_titles_are_shown() -> None:
     assert _run("shown")["kick"] == "Acting · Showing 60 of 143 titles"
 

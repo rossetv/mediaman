@@ -20,6 +20,7 @@
   var MAX_CODES = 12;        // shown by themselves, with no key pressed
   var RESTARTED_MS = 8000;
   var LOST_AFTER = 8000;
+  var LASTING_MS = 120000;     // out of reach this long, the TV's own network is worth a look
   var TOLD_GAP_MS = 10000;   // longer than any wait between polls: the page slept, and mediaman may have restarted
   var OVERLAY_MS = 4000;
   var CTL_OUT_MS = 300;      // that they take to go, as tv.css fades them (.ov.hide)
@@ -316,7 +317,6 @@
       var answer = null;
       try { answer = JSON.parse(xhr.responseText); } catch (e) { answer = null; }
       var status = xhr.status;
-      reached = status > 0;
       // A proxy's own page is not an answer.
       if (!answer || typeof answer !== 'object') { answer = {}; status = 0; }
       done(status, answer, status === 429 ? Number(xhr.getResponseHeader('Retry-After')) || 10 : 0);
@@ -325,7 +325,6 @@
     var late = setTimeout(function () {
       if (over) return;
       over = true;
-      reached = false;
       xhr.abort();
       done(0, {}, 0);
     }, wait);
@@ -358,7 +357,7 @@
   var waitUntil = 0;         // no new code before
   var heardAt = now();
   var away = false;
-  var reached = true;        // whether mediaman's address gave the last answer, though not one of its own
+  var missedSince = 0;       // the first miss since mediaman last answered, or 0
 
   /* ── pairing ── */
 
@@ -480,8 +479,10 @@
   function heard() {
     heardAt = now();
     away = false;
+    missedSince = 0;
   }
   function missed(always) {
+    if (!missedSince) missedSince = now();
     if (always || now() - heardAt > LOST_AFTER) away = true;
     show();
   }
@@ -570,6 +571,7 @@
   }
 
   var boot;                  // which run of mediaman last answered
+  var playRun = null;        // which run of it gave what plays
   var endedWith = null;      // what played as it restarted
 
   function restarted(was) {
@@ -617,9 +619,17 @@
     var lost = lostPlay(was, got, wasAway);
     var at = lost && was && loaded === was.play_id ? position() : lastPlace({ play_id: lost && lost.id, start_s: null });
     var paused = was ? !wanted : lost && lost.paused;
-    if (lost && was && loaded === was.play_id) still();
-    if (got.play && (mode === 'resuming' || (boot && boot !== got.boot))) pickUpKey = got.play.rating_key;
-    playing(got.play);
+    var anew = Boolean(was && playRun) && playRun !== got.boot;
+    // No play, from another run of mediaman than the one that gave this one, is not known yet, not stopped: the
+    // film stays as it is while mediaman is asked to go on with it.
+    var unsure = !got.play && was && anew && (lost || resuming === got.boot) && loaded === was.play_id && (onOld || holds());
+    if (unsure) playOut();
+    else {
+      if (lost && was && loaded === was.play_id) still();
+      if (got.play && (mode === 'resuming' || (boot && boot !== got.boot))) pickUpKey = got.play.rating_key;
+      playing(got.play, anew);
+      playRun = got.play ? got.boot : null;
+    }
     if (lost) resume(lost, at, paused, got.boot, Boolean(was));
     else if (was && !got.play && boot !== got.boot) restarted(was);
     var ticket = 'resume' in got ? got.resume : resumable && got.play && resumable.id === got.play.play_id ? resumable.ticket : null;
@@ -752,6 +762,7 @@
       forgetResume();
       resuming = null;
       pickingUp = false;
+      if (onOld) playing(null);
       if (resumingFrom && seen) restarted(endedWith); else mode = 'idle';
       show();
     });
@@ -785,8 +796,9 @@
     quality: ['Quality wasn’t changed. Try again.', 'quality']
   };
 
-  function playing(next) {
-    var was = play;
+  /* `anew`: it comes from another run of mediaman than what played. */
+  function playing(next, anew) {
+    var was = play, kept = false;
     play = next;
     if (!next) {
       pickUpKey = null;
@@ -817,13 +829,21 @@
       quietOf = was && stepping && stepping.id === was.play_id && was.rating_key === next.rating_key &&
         now() - stepping.at < STEP_QUIET_MS && (!next.adapt || next.adapt.run === stepping.run) ? next.play_id : null;
       stepping = null;
-      if (quietOf && loaded === was.play_id) still();
-      unload();
-      rouse();
+      // Started again by a new run of mediaman, the film plays on from what the TV holds of it, which
+      // gives the new stream that long to come.
+      kept = anew && was && loaded === was.play_id && was.rating_key === next.rating_key && next.url && (onOld || holds());
+      if (kept) {
+        playOut();
+        loaded = next.play_id;
+      } else {
+        if (quietOf && loaded === was.play_id) still();
+        unload();
+        rouse();
+      }
       asked = null;
       lostChange = UNCHANGED[next.unchanged] ? { play: next.play_id, said: UNCHANGED[next.unchanged] } : null;
       askNote = stopping = '';
-      wanted = !next.paused && !pauseNext;
+      if (!kept) wanted = !next.paused && !pauseNext;
       pauseNext = false;
       counted = next.played_s || 0;
       breaks = 0;
@@ -838,6 +858,7 @@
     endsAt = next.upnext_in_s === null || next.upnext_in_s === undefined || heldCount === next.play_id ? 0 : now() + next.upnext_in_s * 1000;
     // Nothing is passed over by itself, a count over the credits included.
     if (upCard && next.missing) upCard.until = 0;
+    if (kept) takeLettered();
     if (next.url && loaded !== next.play_id) load(lastPlace(next));
     else if (!next.url && loaded) unload();
     else if (reloadDue) { reloadDue = false; load(position()); }
@@ -931,16 +952,18 @@
       // What was to come paused does not.
       if (status !== 200) pauseNext = false;
       if (stop && status !== 200) stopSent = false;
+      // Of the run before a restart: once mediaman answers the Stop, no poll will end it, and it is not picked up again.
+      if (stop && same && onOld && playRun !== boot && (status === 200 || status >= 400 && status < 500)) { forgetResume(); playing(null); }
       // The countdown is held here whether or not mediaman heard of it.
       if (same && what !== 'hold' && status !== 200 && got.error !== 'stale') {
         askNote = status ? WHY[got.error] || WHY.refused : WHY.silent;
-        if (stopping && !status) stopping = 'mediaman isn’t answering. Press Stop again.';
+        if (stopping && !status) stopping = 'Can’t reach mediaman. Press Stop again.';
       }
       if (waitAsk === id) {
         waitAsk = null;
         if (status === 200) waitWhy = '';
         else if (got.error === 'unreachable') waitWhy = 'mediaman couldn’t reach Plex';
-        else if (!status || status >= 500) waitWhy = 'mediaman isn’t answering';
+        else if (!status || status >= 500) waitWhy = 'Can’t reach mediaman';
         else if (same) broken = true;
       }
       tell();
@@ -1368,8 +1391,27 @@
     return true;
   }
 
-  function unload() {
+  /* Whether the video holds more of what it plays, or stands paused. */
+  function holds() { return ready && there && !broken && !reloadDue && !video.error && (!wanted || (!stalled && ahead())); }
+
+  /* mediaman restarted: the video plays on to the end of what it holds. */
+  function playOut() {
+    onOld = true;
     heldOut = false;
+    // It would go on asking for segments that are gone.
+    if (hls) hls.stopLoad();
+  }
+
+  /* From what the TV held of the stream before a restart to the play's own, over the last picture. */
+  function toOwn(at) {
+    still();
+    quietOf = play.play_id;
+    pickUpKey = play.rating_key;
+    load(at);
+  }
+
+  function unload() {
+    heldOut = onOld = false;
     landed();
     loaded = null;
     ready = there = blocked = stalled = broken = reloadDue = mending = false;
@@ -1407,6 +1449,13 @@
     takeLettered();
   }
 
+  /* hls.js's own policy but for the wait for a segment's first byte, 10 s of its own: mediaman or Plex may take
+     longer, and one dropped and asked for anew starts over. */
+  var SEGMENTS = { default: {
+    maxTimeToFirstByteMs: 20000, maxLoadTimeMs: 120000,
+    timeoutRetry: { maxNumRetry: 4, retryDelayMs: 0, maxRetryDelayMs: 0 },
+    errorRetry: { maxNumRetry: 6, retryDelayMs: 1000, maxRetryDelayMs: 8000 }
+  } };
   function loadHls(id, url) {
     if (!window.Hls) {
       hlsWait = function (came) {
@@ -1420,9 +1469,9 @@
        blob: one. One that fails to start, hls.js drops for demuxing in the page. */
     var worker = body.getAttribute('data-hls-worker');
     // What has played is let go of: a TV has little memory, and a step back stays within this.
-    var h = hls = new window.Hls({ enableWorker: !!worker, workerPath: worker || null, startPosition: place, maxBufferLength: 30, backBufferLength: 30 });
+    var h = hls = new window.Hls({ enableWorker: !!worker, workerPath: worker || null, startPosition: place, maxBufferLength: 30, backBufferLength: 30, fragLoadPolicy: SEGMENTS });
     h.on(window.Hls.Events.ERROR, function (event, data) {
-      if (h !== hls || !data.fatal) return;
+      if (h !== hls || !data.fatal || onOld) return;
       var media = data.type === window.Hls.ErrorTypes.MEDIA_ERROR;
       // A 4xx, but for a timeout or too many asked at once, is mediaman's own no: asked again, it says no again.
       var code = data.response && data.response.code;
@@ -1531,6 +1580,7 @@
   function seek(to) {
     var end = video.duration || (play && play.duration_s) || 0;
     if (end) to = Math.min(to, end - 1);
+    if (onOld && playRun === boot) { toOwn(Math.max(0, to)); tick(); return; }
     place = Math.max(0, to);
     there = false;
     puts = 0;
@@ -1632,11 +1682,13 @@
   var cutAt = 0;             // when Plex stopped sending a film that had played, through its starts again by itself
   var cutSeen = 0;           // when such a film's stream stopped, till a poll sent since says mediaman answers
   var heldOut = false;       // a stream that stopped coming, played on to the end of what the TV holds of it
+  var onOld = false;         // the video still plays the stream from before mediaman restarted, to the end of what it holds
   var againTimer = null;     // the next start again of a film Plex stopped sending
   var cutTries = 0;          // of those, so far
   var cutAskedAt = 0;        // when the last of them was asked for
   function broke(decoded) {
-    if (!loaded || broken || reloadDue || overAt !== null || asked === play.play_id) return;
+    // The old stream's end is no break of the play's own: tick() moves on to that.
+    if (!loaded || broken || reloadDue || overAt !== null || asked === play.play_id || onOld) return;
     // What it holds yet is played first, while it plays: the break is taken where that runs out.
     if (!decoded && ready && wanted && !stalled && ahead()) { heldOut = true; return; }
     heldOut = false;
@@ -1803,7 +1855,7 @@
     else finish();
   });
   video.addEventListener('error', function () {
-    if (!hls && video.getAttribute('src') && !hevcFailed(function () { if (!(undecodable() && copyFailed())) broke(undecodable()); }) && !(undecodable() && copyFailed())) broke(undecodable());
+    if (!hls && !onOld && video.getAttribute('src') && !hevcFailed(function () { if (!(undecodable() && copyFailed())) broke(undecodable()); }) && !(undecodable() && copyFailed())) broke(undecodable());
   });
 
   function keepPlace(time) {
@@ -1906,6 +1958,8 @@
       tell();
       show();
     }
+    // Until a new run of mediaman has started it again, there is no stream to go on to.
+    if (onOld && playRun === boot && wanted && (stalled || !ahead())) toOwn(position());
     if (heldOut && loaded && (stalled || !ahead())) broke(false);
     if (startAt && play && loaded === play.play_id && !ready && !broken && !cutAt && overAt === null && asked !== play.play_id &&
       at - startAt > START_GIVE_UP_MS) startGivenUp();
@@ -1934,7 +1988,7 @@
         stalled = true;
         falteredAt = at;
         // With the controller on, a stall with nothing in hand is the connection's, not the copy's.
-        if (play.copied && !jumped && !(play.adapt && aheadS() < SPEED_AHEAD_S)) {
+        if (play.copied && !onOld && !jumped && !(play.adapt && aheadS() < SPEED_AHEAD_S)) {
           if (stallsOf !== play.play_id || counted - stallsAt > STALL_WINDOW_S) { stallsOf = play.play_id; stallsCount = 0; }
           stallsAt = counted;
           if (++stallsCount >= STALLS_TO_CONVERT) copyFailed('stalls');
@@ -1947,7 +2001,7 @@
       // The same stream, loaded anew where it stands, asks for that segment again: once, and not
       // counted as a break.
       // A seek into what Plex has not made yet is let finish.
-      else if (ready && wanted && !hls && !video.seeking && !starvedAgain && asked !== play.play_id && at - movedAt > STARVED_MS && starved()) {
+      else if (ready && wanted && !hls && !onOld && !video.seeking && !starvedAgain && asked !== play.play_id && at - movedAt > STARVED_MS && starved()) {
         starvedAgain = true;
         reloadSoon(position());
       }
@@ -1957,7 +2011,7 @@
         var suspect = breaks > 0 && describedAt >= loadedAt && !waitWhy && !starved();
         if (!(suspect && copyFailed(true))) broke(suspect);
       }
-      else if (play.copied && ready && wanted && counted - countedAtLoad >= 2) {
+      else if (play.copied && !onOld && ready && wanted && counted - countedAtLoad >= 2) {
         if (frames()) { copyPlays(); surroundFailed(); }
         else if (at - loadedAt > COPY_WAIT_MS) copyFailed();
       }
@@ -1966,7 +2020,7 @@
       if (ready && wanted && there && time - play.start_s > 60) tries = 0;
       // A restart that plays a moment and fails again is the same wait for Plex.
       if (cutAt && counted - countedAtLoad > CUT_OVER_S) { cutAt = cutTries = 0; show(); }
-      if (!hevcTick(at, moving)) adaptTick(at, time, moving);
+      if (!onOld && !hevcTick(at, moving)) adaptTick(at, time, moving);
       lastTime = time;
       if (there && ready && at - keptAt > STORE_MS) keepPlace(time);
     }
@@ -2228,7 +2282,7 @@
   var WHY = {
     tv: 'The TV couldn’t open the picture. Your place is kept.<br>Try again, or watch it on your phone or computer.',
     gone: 'It stopped on the server. Your place is kept.<br>Try again, or watch it on your phone or computer.',
-    silent: 'mediaman isn’t answering.<br>Try again in a moment.',
+    silent: 'Can’t reach mediaman.<br>Try again in a moment.',
     unreachable: 'mediaman couldn’t reach Plex. Your place is kept.<br>Try again in a moment.',
     cut_off: 'mediaman couldn’t get the rest of it from Plex. Your place is kept.<br>Try again in a moment.',
     not_coming: 'mediaman couldn’t get it from Plex. Your place is kept.<br>Try again in a moment.',
@@ -2241,14 +2295,13 @@
     rate_limited: 'Too many were started in a short time.<br>Wait a minute, then try again.',
     not_set_up: 'mediaman isn’t connected to Plex.<br>Ask an admin to check Settings.',
     superseded: 'Something else was started meanwhile.<br>Try again.',
+    another_title: 'The file here is not this title.',
     // The words of a phone (watch/another-copy.js).
-    another_title: 'Plex has this file under the wrong title.<br>An admin can put it right in Plex with Fix Match.',
     unplayable: 'Plex can’t play this file.<br>Choose something else.',
     // Said where nobody is chosen on the TV, which cannot ask for another copy.
     unplayable_dolby_vision_5: 'Its Dolby Vision picture can’t play on this TV, and Plex can’t convert it.<br>' +
       'Choose ‘Get another copy’ on your phone or laptop to swap in one that plays.',
   };
-  var WRONG_TITLE_ADMIN = 'Plex has this file under the wrong title.<br>Put it right in Plex with Fix Match.';
   var RETRYING = {
     unreachable: 'mediaman couldn’t reach Plex. Your place is kept.<br>Trying again by itself.',
     not_coming: 'mediaman couldn’t get it from Plex. Your place is kept.<br>Trying again by itself.'
@@ -2275,8 +2328,9 @@
   var COPY_ENDS = {
     waiting: ['No other copy yet', 'No copy that plays here is available yet. Nothing was removed.', 'mediaman checks again daily and swaps it in when one appears.', '', 'No copy without Dolby Vision is available yet. Nothing was removed.'],
     retry: ['Couldn’t finish getting a copy', 'mediaman found a copy but couldn’t finish. The file you have is untouched.', 'mediaman tries again daily.', 'says'],
-    limit: ['Swapped as often as allowed', 'This title has had its copy swapped as many times as mediaman allows. Nothing changed.'],
     not_in_arr: ['This can’t be swapped', 'mediaman has nowhere to get another copy of this title from. Nothing changed.', '', 'says'],
+    // A step this page does not know, from a mediaman of another version.
+    unknown: ['Another copy was asked for', 'See how it’s going on your phone or laptop.'],
   };
   /* {play, key, data, error, asked, lost, timer, heard, old, tried, presses, posting}: the swap of the play's
      title as the server has it: data is its last answer, null while none was asked for. The server
@@ -2310,8 +2364,8 @@
     var wasOld = c.old;
     if (!c.heard) { c.heard = true; c.old = data.step === 'done'; }
     else if (data.step && data.step !== 'done') c.old = false;
-    // The copy that did not play is the last the title may have where the server says so.
-    if (data.step === 'done' && (c.old || quiet && c.oldAtPress)) data = data.spent ? { step: 'limit' } : { step: null };
+    if (data.step === 'done' && (c.old || quiet && c.oldAtPress)) data = { step: null };
+    else if (data.step && !copyEnded(data) && COPY_UNDER_WAY[data.step] === undefined) data = { step: 'unknown' };
     if (data.step === null || data.step === undefined) {
       // One asked for before, as with a download a person stopped, is tried again.
       c.tried = Boolean(data.tried);
@@ -2711,7 +2765,7 @@
       return page(middle('mediaman restarted', over ? 'The TV is ready for something else.' : 'Your place in ' + esc(endedWith.title) + ' is kept.', [['OK', 'i']]));
     },
     lost: function () {
-      return page(middle(offline() ? 'Waiting for the network' : 'mediaman isn&rsquo;t answering', 'Trying again by itself. If it stays like this,<br>check the TV is on the internet.', [], SPIN));
+      return page(middle('Can’t reach mediaman', awayWords(), [], SPIN));
     },
     old: function () {
       return page(middle('This TV&rsquo;s browser can&rsquo;t play films', 'It is missing what mediaman needs.<br>Ask an admin to add this TV by its address.', [['Try anyway', 'a']]));
@@ -2758,12 +2812,12 @@
       // Asked again, Plex would refuse the same tracks: the server plays the usual ones.
       var again = play.error === 'track_unavailable' ? 'Play with my usual tracks' : 'Try again';
       var acts = FOR_GOOD[play.error] ? [['Back', 's']] : [[again, 'r'], ['Back', 's']];
-      var why = play.error === 'another_title' && me && me.admin ? WRONG_TITLE_ADMIN : WHY[play.error], title = STOPPED[play.error] || (play.error === 'unreachable' ? plexTitle() : 'This can&rsquo;t play here');
+      var why = WHY[play.error], title = STOPPED[play.error] || (play.error === 'unreachable' ? plexTitle() : 'This can&rsquo;t play here');
       return page(middle(title, retrying() ? RETRYING[play.error] : askNote || why || WHY.tv, acts));
     },
   };
   var FOCUS = { play: 1, pause: 1 };
-  var STOPPED = { cut_off: 'This stopped coming', not_coming: 'This didn&rsquo;t start', another_title: 'Wrong title in Plex' };
+  var STOPPED = { cut_off: 'This stopped coming', not_coming: 'This didn&rsquo;t start', another_title: 'Wrong file' };
   /* Plex out of reach: a wait while the TV tries again by itself, then as the film went. */
   function plexTitle() {
     if (retrying()) return 'Waiting for Plex';
@@ -2899,10 +2953,14 @@
     if (waitWhy && !away) return [waitWhy, 'Your place is kept. Trying again by itself.'];
     if (cutAt && !away) return ['Plex stopped sending the picture', 'Your place is kept. Trying again by itself.'];
     if (!away) return ['Waiting for the network', ''];
-    return ['Waiting for the network', offline() ? 'Trying again by itself.' : 'mediaman isn&rsquo;t answering yet. Trying again by itself.'];
+    return ['Can’t reach mediaman', awayWords()];
   }
-  /* Only where mediaman's address answered, though not as mediaman, is mediaman to blame. */
-  function offline() { return !reached || Boolean(window.navigator && window.navigator.onLine === false); }
+  /* Whose network is at fault is not known, unless the browser itself says it is offline. */
+  function awayWords() {
+    if (window.navigator && window.navigator.onLine === false) return 'This TV is offline. Trying again by itself.';
+    var lasting = missedSince && now() - missedSince >= LASTING_MS;
+    return 'Trying again by itself.' + (lasting ? '<br>If this lasts, check that this TV is online.' : '');
+  }
   function mayLetGo() { return waitLong && Boolean(play); }
   function waiting(name) {
     var pill = document.getElementById('nw');

@@ -56,7 +56,7 @@ def test_a_failed_refresh_leaves_the_faces_and_the_focus_on_whos_watching_and_as
 
 def test_with_nobody_known_whos_watching_says_the_server_is_not_answering_then_draws_them() -> None:
     out = _run("nothingKnown")
-    assert "isn’t answering" in out["said"]
+    assert "Can’t reach mediaman. Trying again by itself." in out["said"]
     assert out["retried"] is True
     assert out["picks"] == ["amy", "bob"]
 
