@@ -64,7 +64,14 @@ GROUPS: dict[str, tuple[str, ...]] = {
     ),
     "people": ("sec:user.",),
     "settings": ("sec:settings.", "sec:aes."),
-    "scans": ("sec:scan.", "sec:library.", "library_left_out", "library_disk_unread", "scanned"),
+    "scans": (
+        "sec:scan.",
+        "sec:library.",
+        "library_left_out",
+        "library_disk_unread",
+        "scanned",
+        "plex_match_mended",
+    ),
     "newsletter": ("sec:newsletter.", "sec:subscriber."),
 }
 PER_PAGE_MAX = 100
