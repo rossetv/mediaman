@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from mediaman.domain.engine import current
@@ -134,7 +134,7 @@ _BUTTONS = {
     "not_moved_over": "See why",
 }
 # Where Settings' own words lead nowhere.
-_PLACES = {"not_moved_over": "settings/downloading"}
+_PLACES = {"not_moved_over": "settings/overview"}
 
 
 def _needs_person(problem: Problem) -> bool:
@@ -284,19 +284,37 @@ def _is_stuck(row: Row) -> bool:
     return row.item["group"] == "needs" or "stuck" in row.item
 
 
+def _told_by(disks: Sequence[DiskLine]) -> Callable[[Row], bool]:
+    """Whether a line of *disks* tells of a title already: nothing else here speaks of it too."""
+    from mediaman.domain.downloads.format import normalise_for_match
+    from mediaman.domain.eviction.incoming import notice_key
+
+    keys = {key for line in disks for key in line.titles}
+    # A notice written without its title's key has the name alone, a show's with its season.
+    names = {
+        normalise_for_match(line.name.partition(" · Season ")[0])
+        for line in disks
+        if line.name and not line.key and line.kind != "stopped"
+    }
+
+    def told(row: Row) -> bool:
+        by_key = row.media is not None and notice_key(row.media) in keys
+        return by_key or normalise_for_match(row.item["title"]) in names
+
+    return told
+
+
 def _stuck_entry(rows: Sequence[Row], read: _Read) -> list[Entry]:
     """Every stuck download in one entry, but those a disk's entry or the client's pause
     already asks about."""
-    from mediaman.domain.eviction.incoming import notice_key
-
-    asked = {d.key for d in read.disks if d.key and d.needs_you}
+    asked = _told_by([d for d in read.disks if d.needs_you])
     paused = any(p.code == "nzbget_paused" for p in read.problems)
     stuck = [
         row
         for row in rows
         if _is_stuck(row)
         and not (paused and row.item.get("stuck") == "paused")
-        and not (row.item.get("stuck") == "room" and row.media and notice_key(row.media) in asked)
+        and not (row.item.get("stuck") == "room" and asked(row))
     ]
     if not stuck:
         return []
@@ -333,9 +351,14 @@ def _on_the_way(
     the Downloads list's own rows."""
     from mediaman.domain.eviction.incoming import notice_key
 
-    rest = [r for r in built.rows if not _is_stuck(r) and r.item["group"] in ("way", "looking")]
+    told_already = _told_by(disks)
+    rest = [
+        r
+        for r in built.rows
+        if not _is_stuck(r) and r.item["group"] in ("way", "looking") and not told_already(r)
+    ]
     looking = [r.item["title"] for r in rest if r.item["state"] in _SEARCHED]
-    # A disk's entry has said of these that they wait.
+    # An entry that names no title has still said of these that they wait.
     told = {d.key for d in disks if d.key}
     way = [
         r.item

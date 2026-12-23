@@ -1662,6 +1662,8 @@
           rest: data.rise_bytes > 0 ? ' Its free space rose by the ' + nb(size(data.rise_bytes)) + ', so eviction carries on there.' : ' Eviction carries on there.' };
       live.textContent = told[key].head;
       renderNotices();
+      // The header's dot was for this: it asks again now, not when its turn comes.
+      document.dispatchEvent(new CustomEvent('mediaman:poll:now', { detail: { by: 'storage' } }));
       if (watch.activity) watch.activity.peek();
       refreshQuietly();
     }, function (err) {

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 
@@ -527,3 +528,44 @@ def test_problems_that_stop_downloading_come_before_what_is_stuck(conn, fake, mo
     healthy(monkeypatch, fake, stops, warns)
 
     assert ids(say(conn)["needs"]) == ["nzbget_down", "stuck", "may_not_delete"]
+
+
+@pytest.mark.parametrize("key", ["movie:501", None], ids=["by key", "by name"])
+@pytest.mark.parametrize("kind", ["waiting", "limit", "making_room"])
+def test_a_title_a_disk_waits_for_is_not_said_to_be_downloading_as_well(conn, fake, kind, key):
+    grab(fake, FILM)
+    fake.progress(grab(fake, TitleKey("movie", 502), "Heron Lake"), 400)
+    _eviction(conn, kind, title="Paper Lanterns", key=key, need=1000)
+
+    said = say(conn)
+
+    [disk] = [e for e in said["needs"] + said["now"] if e["kind"] == "disk"]
+    assert "Paper Lanterns" in disk["title"]
+    [way] = [e for e in said["now"] if e["id"] == "downloading"]
+    assert way["names"] == ["Heron Lake"]
+
+
+def test_titles_whose_room_cannot_be_told_stand_in_that_line_alone(conn, fake):
+    for key, name in ((FILM, "Paper Lanterns"), (TitleKey("movie", 502), "Heron Lake")):
+        fake.progress(grab(fake, key, name), 400)
+    held = [
+        {"title": name, "reason": "its disk is not known", "admin_fixes": True, "key": key}
+        for name, key in (("Paper Lanterns", "movie:501"), ("Heron Lake", "movie:502"))
+    ]
+    _eviction(conn, "cannot_tell", title="Paper Lanterns", key=None)
+    conn.execute("UPDATE eviction_notices SET held = ?", (json.dumps(held),))
+    conn.commit()
+
+    said = say(conn)
+
+    assert [e["kind"] for e in said["needs"] + said["now"]] == ["disk"]
+
+
+def test_why_not_everything_came_over_leads_to_where_the_rest_is_brought_in(
+    conn, fake, monkeypatch
+):
+    healthy(monkeypatch, fake, problem("not_moved_over", "wait", "engine"))
+
+    [entry] = say(conn)["needs"]
+
+    assert (entry["button"]["label"], entry["to"]) == ("See why", "settings/overview")

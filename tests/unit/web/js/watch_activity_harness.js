@@ -140,7 +140,7 @@ async function page(opts = {}) {
     UIFeedback: { dismissConfirm() {} },
   };
   // The window hears what the page does.
-  ctx.addEventListener = (type, fn) => { if (/^(pointer|touch)/.test(type)) doc.addEventListener(type, fn); };
+  ctx.addEventListener = (type, fn) => { if (/^(pointer|touch|drag)/.test(type)) doc.addEventListener(type, fn); };
   ctx.window = ctx;
   const told = [];
   doc.dispatchEvent = (e) => { told.push(e.type); (doc.listeners[e.type] || []).forEach((fn) => fn(e)); };
@@ -585,6 +585,24 @@ const scenarios = {
       await p.pass(150);
       out[how] = { still, reads: line.startsWith('11:'), then: p.needs().length };
       await p.next({ needs: [room] });
+    }
+    return out;
+  },
+  // A finger whose lift the page never hears holds nothing up for ever.
+  async neverLifted() {
+    const out = {};
+    const ways = {
+      tab: async (p) => { await p.click(p.$('space-tab-storage')); await p.click(p.$('space-tab-activity')); },
+      hidden: async (p) => { for (const h of [true, false]) { p.doc.hidden = h; p.doc.dispatchEvent({ type: 'visibilitychange' }); } await settle(); },
+      dragged: async (p) => { fire(p.doc, p.one('.act-row .btn'), 'dragend', {}); await p.pass(150); },
+    };
+    for (const how of Object.keys(ways)) {
+      const p = await page({ needs: [room] });
+      await p.open();
+      fire(p.doc, p.one('.act-row .btn'), 'pointerdown', { pointerType: 'mouse', buttons: 1 });
+      await ways[how](p);
+      await p.next({ needs: [stuck, room] });
+      out[how] = p.needs().length;
     }
     return out;
   },

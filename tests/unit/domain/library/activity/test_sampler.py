@@ -732,3 +732,17 @@ def test_a_miss_after_an_answer_stands_in_only_while_that_is_recent(
     stack.down.add("plex")
 
     assert sampler.read(conn, secret_key, now=1600.0).sources["plex"] == "down"
+
+
+def test_one_slow_answer_of_nzbgets_is_passed_over_and_a_second_is_not(
+    conn, secret_key, stack, sampler
+):
+    configure(conn, secret_key, docker=False, plex=False)
+    before = sampler.read(conn, secret_key, now=1000.0)
+    stack.down.add("nzbget")
+
+    first = sampler.read(conn, secret_key, now=1002.0)
+    second = sampler.read(conn, secret_key, now=1004.0)
+
+    assert (first.sources["nzbget"], first.point["dl"]) == ("ok", before.point["dl"])
+    assert (second.sources["nzbget"], second.point["dl"]) == ("down", None)

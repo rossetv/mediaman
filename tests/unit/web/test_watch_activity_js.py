@@ -55,6 +55,10 @@ def test_what_comes_while_a_finger_or_a_button_is_down_is_drawn_once_it_is_lifte
         assert out[how] == {"still": 1, "reads": True, "then": 3}, how
 
 
+def test_a_lift_that_is_never_heard_does_not_hold_the_page_still_for_ever():
+    assert _run("neverLifted") == {"tab": 2, "hidden": 2, "dragged": 2}
+
+
 def test_a_button_that_has_just_slid_under_a_press_does_not_take_it():
     assert _run("slid") == {"early": 0, "later": 1}
 

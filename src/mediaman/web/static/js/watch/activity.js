@@ -716,6 +716,13 @@
     touched = true;
   }
 
+  /* A lift that was never heard, as of a finger still down when the page went, holds nothing up. */
+  function letGo() {
+    clearTimeout(lifting);
+    lifting = null;
+    touched = owing = false;
+  }
+
   function lift() {
     if (!touched || lifting) return;
     lifting = setTimeout(function () {
@@ -942,6 +949,7 @@
     if (on) return;
     on = true;
     gen++;
+    letGo();
     fails = 0;
     conn = '';
     wasOk = null;
@@ -965,6 +973,7 @@
   }
 
   document.addEventListener('visibilitychange', function () {
+    letGo();
     if (!on) return;
     gen++; // an answer still on its way does not start a second round of asking
     clearTimeout(timer);
@@ -1034,6 +1043,8 @@
   ['touchend', 'touchcancel'].forEach(function (type) {
     window.addEventListener(type, function (e) { if (!e.touches.length) lift(); }, true);
   });
+  // WebKit ends the press of a link that is dragged without another word of it.
+  window.addEventListener('dragend', lift, true);
   ['pointerup', 'pointercancel', 'pointermove'].forEach(function (type) {
     window.addEventListener(type, function (e) { if (e.pointerType !== 'touch' && !e.buttons) lift(); }, true);
   });

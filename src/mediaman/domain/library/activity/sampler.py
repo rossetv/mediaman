@@ -57,9 +57,9 @@ RETRY_AFTER = 10.0
 PLEX_MAX_BYTES = 2 * 1024 * 1024
 # Containers whose figures are asked for at once.
 DOCKER_AT_ONCE = 4
-# Seconds Plex's last answer may stand in for one it then misses; a little over the minute
-# between readings while nobody looks.
-PLEX_STANDS = 75.0
+# Seconds the last answer of Plex or NZBGet may stand in for one it then misses; a little over
+# the minute between readings while nobody looks.
+STANDS = 75.0
 # Seconds before the reading's end that Docker stops waiting for its containers.
 DOCKER_EARLY = 0.1
 # Seconds the server's size, as Docker tells it, is kept before Docker is asked again.
@@ -241,9 +241,9 @@ class Sampler:
         self._info_at = float("-inf")  # when /info was last answered or refused
         self._size: tuple[float, HostSize] | None = None  # when it was last known, and it
         self._resting: dict[str, float] = {}  # source -> when it may be asked again
-        # Plex's last answer and when it came, and whether it has missed one since.
-        self._plex_last: tuple[float, PlexResources | None, list[PlexSession]] | None = None
-        self._plex_missed = False
+        # By source, its last answer and when it came; and those that have missed one since.
+        self._answers: dict[str, tuple[float, object]] = {}
+        self._missed: set[str] = set()
         self.live: deque[Point] = deque(maxlen=LIVE_SECONDS // LIVE_EVERY + 2)
 
     def read(
@@ -279,6 +279,7 @@ class Sampler:
     def ask_again(self, source: str) -> None:
         """Ask *source* at the next reading, and take no reading from before this for it."""
         self._resting.pop(source, None)
+        self._answers.pop(source, None)
         self._last = None
 
     @property
@@ -357,21 +358,14 @@ class Sampler:
             )
 
         got = self._gather(jobs, cut, deadline, sources, at)
+        for source in ("plex", "nzbget"):
+            if source in jobs:
+                self._second_chance(source, got, sources, at)
 
         resources: PlexResources | None = None
         sessions: list[PlexSession] = []
         if "plex" in got:
             resources, sessions = got["plex"]  # type: ignore[misc]
-            self._plex_last, self._plex_missed = (at, resources, sessions), False
-        elif "plex" in jobs and sources["plex"] == "down":
-            # One slow answer is passed over, and Plex asked again at the next reading: only a
-            # second in a row says it is away.
-            last = self._plex_last
-            if not self._plex_missed and last and at - last[0] <= PLEX_STANDS:
-                _, resources, sessions = last
-                sources["plex"] = "ok"
-                del self._resting["plex"]
-            self._plex_missed = True
 
         stats: list[ContainerStats] | None = None
         if "docker" in got:
@@ -472,6 +466,22 @@ class Sampler:
             cores=server.cores if server else None,
             mem_total=server.mem if server else None,
         )
+
+    def _second_chance(
+        self, source: str, got: dict[str, object], sources: dict[str, str], at: float
+    ) -> None:
+        """Pass over one slow answer of *source*: its last stands in, and it is asked again at the
+        next reading. Only a second miss in a row says that it is away."""
+        if source in got:
+            self._answers[source] = (at, got[source])
+            self._missed.discard(source)
+        elif sources[source] == "down":
+            last = self._answers.get(source)
+            if source not in self._missed and last and at - last[0] <= STANDS:
+                got[source] = last[1]
+                sources[source] = "ok"
+                del self._resting[source]
+            self._missed.add(source)
 
     def _gather(
         self,

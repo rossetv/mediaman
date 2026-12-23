@@ -398,6 +398,7 @@ class LiveEngine:
             now=self._clock(),
             paused=None if client is None else partial(self._paused, client),
             read_at=self.client_read_at(),
+            patient=True,
         )
         # A second client saved is nothing wrong, only something Settings can tidy.
         on = self._parts.mode == "on"
