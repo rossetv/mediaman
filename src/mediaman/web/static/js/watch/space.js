@@ -38,9 +38,9 @@
     none_found: 'No copy found', hand_picked: 'Hand-picked copy', error: 'Couldn’t check',
     later_season_stays: 'A later season stays', hardlinked: 'Hardlinked: removing it frees no space',
     shared_file: 'Another title uses its files',
-    unchecked: 'Not checked yet', not_tracked: 'Not in the download list',
+    unchecked: 'Not checked yet', not_tracked: 'Can’t be downloaded again',
     // A copy check saved before an upgrade can still say this, until it is checked again.
-    not_in_arr: 'Not in the download list'
+    not_in_arr: 'Can’t be downloaded again'
   };
   var SHOW = 5; // rows of each disk's line
   var HEAVIEST = 8;
