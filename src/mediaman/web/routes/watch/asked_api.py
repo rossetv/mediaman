@@ -130,11 +130,14 @@ def api_watch_asked(request: Request, username: str = Depends(get_current_user))
 def ready_cards(conn: sqlite3.Connection, username: str) -> list[dict[str, Any]]:
     """The row's ready cards that *username* has not begun, newest first: theirs until they
     play it, however long ago it came. From the database and the engine's memory alone, so it
-    may be asked often: nothing of Plex or of TMDB.
+    may be asked often: nothing of Plex or of TMDB. While the engine cannot answer, no show is
+    among them: a season only partly there would read as ready.
 
-    Each has its ``arrival``, which names what came and stays the same until more that was asked
-    for comes, and its ``new_season``: the one asked for by itself, or out only since the whole
-    show was, that has just come; else None."""
+    Each has its ``arrival``: the title, the season Plex added last of those asked for (none for
+    a film), and when that season was first asked for since it was last deleted. Nothing watched,
+    no file put in anew and no state of the engine changes it, so a name is new only when what
+    was asked for lands. ``new_season`` is that season where it was asked for by itself, or came
+    out only since the whole show was asked for, and is not watched; else None."""
     requests = asked.requests_of(conn, username)
     if not requests:
         return []
@@ -142,7 +145,11 @@ def ready_cards(conn: sqlite3.Connection, username: str) -> list[dict[str, Any]]
     # Every state in one read: asked for title by title, it costs more the longer the history.
     row.view.prime((r.kind, r.tmdb_id) for r in requests if r.kind and r.tmdb_id)
     there = [r for r in requests if row.may_be_held(r) and row.is_held(r)]
-    cards = [i for i in row.items(there) if i["state"] == "ready" and not i["started"]][:_LIMIT]
+    cards = [i for i in row.items(there) if i["state"] == "ready" and not i["started"]]
+    # Asked after the cards are made, so that a read that failed for them is known.
+    if not row.view.off and not row.view.answers_for("tv"):
+        cards = [card for card in cards if card["kind"] != "show"]
+    cards = cards[:_LIMIT]
     row.name_arrivals(cards)
     return cards
 
@@ -276,37 +283,76 @@ class _Row:
         return found is not None and any(s.with_file for s in found.seasons)
 
     def name_arrivals(self, cards: Sequence[dict[str, Any]]) -> None:
-        """Give each ready card its ``arrival`` and ``new_season``."""
-        over = asked.is_over(
-            self.conn, self.username, [r for c in cards for r in self.titled[c["held_ref"]]]
-        )
-        shows = [c["held_ref"].partition("-")[2] for c in cards if c["kind"] == "show"]
-        landed = lib.season_added(self.conn, shows)
+        """Give each ready card its ``arrival`` and ``new_season``, as ``ready_cards`` says."""
+        shows = {
+            card["held_ref"]: self.held.shows[card["held_ref"].partition("-")[2]]
+            for card in cards
+            if card["kind"] == "show"
+        }
+        added = lib.season_items(self.conn, [show.key for show in shows.values()])
+        removed = lib.removed_seasons(self.conn, shows.values())
+        # Of each card: its asked seasons that are there, by Plex's number for each; those that
+        # were removed from above them; and the asks that cover each season.
+        plans = []
         for card in cards:
             mine = self.titled[card["held_ref"]]
-            # An ask from before the title was deleted says nothing of what came since.
-            stands = [r for r in mine if r not in over] or mine
-            key = card["held_ref"].partition("-")[2]
-            season = None
-            if card["kind"] == "show":
-                seasons = self.held.seen_shows.get(key, lib.ShowSeen()).seasons
-                wanted = {r.season for r in stands}
-                unseen = [
+            show = shows.get(card["held_ref"])
+            present: dict[int, int] = {}
+            gone: set[int] = set()
+            if show is not None:
+                wanted = {r.season for r in mine}
+                there = self.held.seen_shows.get(show.key, lib.ShowSeen()).seasons
+                present = {
+                    n: item
+                    for n, item in added.get(show.key, {}).items()
+                    if n in there and (None in wanted or n in wanted)
+                }
+                gone = {
                     n
-                    for n, seen in seasons.items()
-                    if not seen.watched and (None in wanted or n in wanted)
-                ]
-                season = max(unseen, key=lambda n: (landed.get((key, n), ""), n), default=None)
-            covering = [r for r in stands if r.season in (None, season)] or stands
-            since = min(r.asked_at for r in covering)
-            part = "" if season is None else f":s{season}"
-            card["arrival"] = f"{card['key']}{part}@{since.isoformat()}"
-            new = season is not None and (
-                any(r.season == season for r in covering)
-                # The first season here is part of the show as it came.
-                or (season > min(seasons) and self._aired_after(card["tmdb_id"], season, since))
+                    for n in removed.get(show.key, ())
+                    if n > max(present, default=0) and (None in wanted or n in wanted)
+                }
+            # A film, and a show with no season to name, stand under None.
+            covering: dict[int | None, list[asked.Request]] = {
+                n: [r for r in mine if r.season in (None, n)] for n in {*present, *gone}
+            }
+            plans.append((card, show, present, gone, covering or {None: mine}))
+        deleted = asked.is_over(
+            self.conn,
+            self.username,
+            [replace(r, season=n) for *_, c in plans for n, asks in c.items() for r in asks],
+            plays=False,
+        )
+        for card, show, present, gone, covering in plans:
+            # An ask from before the season was deleted says nothing of what came since.
+            stands = {
+                n: [r for r in asks if replace(r, season=n) not in deleted]
+                for n, asks in covering.items()
+            }
+            # A season deleted and not asked for again stays the latest: what is left is no news.
+            last = [n for n in gone if not stands[n]]
+            season = max(last) if last else max(present, key=present.__getitem__, default=None)
+            asks = stands.get(season) or covering.get(season) or self.titled[card["held_ref"]]
+            since = min(r.asked_at for r in asks)
+            # By the library's own ids, which no state of the engine changes.
+            tmdb_id = (
+                show.tmdb_id
+                if show is not None
+                else self.held.movies[card["held_ref"].partition("-")[2]].tmdb_id
             )
-            card["new_season"] = season if new else None
+            name = f"{'movie' if show is None else 'tv'}-{tmdb_id}" if tmdb_id else card["key"]
+            part = "" if season is None else f":s{season}"
+            card["arrival"] = f"{name}{part}@{since.isoformat()}"
+            card["new_season"] = None
+            if show is None or season not in present:
+                continue
+            there = self.held.seen_shows.get(show.key, lib.ShowSeen()).seasons
+            if not there[season].watched and (
+                any(r.season == season for r in asks)
+                # The first season here is part of the show as it came.
+                or (season > min(there) and self._aired_after(tmdb_id, season, since))
+            ):
+                card["new_season"] = season
 
     def _state_of_show(self, tmdb_id: int) -> engine_api.TitleState | None:
         if not isinstance(self.view, catalog.EngineView):
