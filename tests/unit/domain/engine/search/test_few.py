@@ -375,11 +375,6 @@ def test_a_season_that_gave_up_has_nothing_more_sent_from_the_line(home, pressed
     _all_fail(home)
     assert (len(home.client.sent), indexer.searched - searched) == (15, 1)
 
-    home.now += timedelta(minutes=1)
-    home.parts[0].run_job(home.parts[0].press(unit))
-    _all_fail(home)
-    assert (len(home.client.sent), indexer.searched - searched) == (30, 2)
-
 
 def test_a_season_with_two_copies_of_each_stops_once_it_gave_up(home):
     indexer = home.indexer(*_season(1, 20, gb=2.0), *_season(1, 20, "BRAVO", gb=1.8))
@@ -391,6 +386,26 @@ def test_a_season_with_two_copies_of_each_stops_once_it_gave_up(home):
 
     assert len(home.client.sent) <= 4 + state.FAILURE_CAP
     assert indexer.searched <= state.FAILURE_CAP
+
+
+def test_each_press_of_a_season_gives_up_again(home):
+    groups = ("ALPHA", "BRAVO", "CHARLIE", "DELTA", "ECHO")
+    home.indexer(*(p for n, g in enumerate(groups) for p in _season(1, 20, g, gb=2.0 - n / 10)))
+    show = home.show(episodes=_episodes((1, 20)))
+    unit = Unit("tv", show, 1)
+    _hold(home)
+
+    sent = []
+    for first in (frozenset(), frozenset(), frozenset({EpisodeRef(1, 15)})):
+        home.now += timedelta(minutes=1)
+        before = len(home.client.sent)
+        home.parts[0].run_job(home.parts[0].press(unit, first=first))
+        _all_fail(home)
+        sent.append(len(home.client.sent) - before)
+
+    # Four, and a next copy for each failure before the eighth, at which it gives up.
+    assert sent == [11, 11, 11]
+    assert _places(home.client.sent[before:])[0] == "S01E15"
 
 
 # --- What a person asked for is not held --------------------------------------

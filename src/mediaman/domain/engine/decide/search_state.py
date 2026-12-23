@@ -199,17 +199,11 @@ def asked_at(conn: sqlite3.Connection, unit: Unit) -> str:
 
 
 def gave_up_at(conn: sqlite3.Connection, unit: Unit) -> str | None:
-    """When the season, or film, gave up; None where it has not, or was pressed for since."""
+    """When the season, or film, gave up; None where it has not."""
     row = conn.execute(
         "SELECT a.gave_up_at FROM engine_wanted_attempts a WHERE a.kind = ? AND a.title_id = ?"  # nosec B608
-        f" AND a.season_number = ? AND {GAVE_UP_SQL} AND a.gave_up_at >"
-        " COALESCE((SELECT value FROM engine_meta WHERE key = ?), '')",
-        (
-            unit.kind,
-            unit.title_id,
-            -1 if unit.kind == "movie" else unit.season,
-            _pressed_key(unit),
-        ),
+        f" AND a.season_number = ? AND {GAVE_UP_SQL}",
+        (unit.kind, unit.title_id, -1 if unit.kind == "movie" else unit.season),
     ).fetchone()
     return None if row is None else str(row[0])
 
