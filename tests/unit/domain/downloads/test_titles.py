@@ -161,6 +161,72 @@ def test_a_title_stands_where_its_one_state_puts_it_with_the_presses_that_work(
     assert (item["group"], item["can"]) == (group, can)
 
 
+def _asks(fake: FakeEngine, key=FILM, episodes=(), **more) -> str:
+    ref = _download(fake, key, *episodes)
+    fake.fail_in_doubt(ref, "Ember.Coast.mkv", "its name says Ember Coast (1998)", **more)
+    return ref
+
+
+def test_a_copy_that_may_be_another_titles_is_the_titles_one_row_and_asks_an_admin(
+    conn, people, fake
+):
+    ref = _asks(fake)
+
+    item = _one(conn)
+
+    assert (item["key"], item["group"], item["state"], item["stuck"]) == (
+        "movie-601", "needs", "needs_attention", "doubt",
+    )  # fmt: skip
+    assert item["kept"] == {
+        "download": ref, "file": "Ember.Coast.mkv", "videos": 1, "bytes": 4000,
+        "why": "its name says Ember Coast (1998)", "replaces": [], "more": 0, "found": False,
+        "stops_pick": False,
+    }  # fmt: skip
+    assert item["can"][-2:] == ["use", "remove"] and item["href"]
+    # Which one it is about is the question: its year is told though no other has its name.
+    assert item["title"] == "Ember Coast (2024)"
+
+    _ask(conn, "mia", FILM)
+    seen = _one(conn, "mia", admin=False)
+    assert (seen["group"], seen["stuck"], seen["can"]) == ("way", "doubt", ["forget"])
+    assert "kept" not in seen
+
+
+def test_a_release_found_in_doubt_asks_an_admin_and_a_viewer_reads_that_it_is_looked_for(
+    conn, people, fake
+):
+    fake.add_title(FILM)
+    ref = fake.find_in_doubt(FILM, "Ember.Coast.1080p", "its name could also mean another")
+
+    item = _one(conn)
+    assert (item["group"], item["state"], item["stuck"]) == ("needs", "needs_attention", "doubt")
+    assert (item["kept"]["download"], item["kept"]["found"]) == (ref, True)
+    assert item["can"][-2:] == ["use", "remove"]
+
+    _ask(conn, "mia", FILM)
+    seen = _one(conn, "mia", admin=False)
+    assert (seen["group"], seen["state"], seen["told"]) == (
+        "looking",
+        "searching",
+        "unsure_no_space",
+    )
+    assert seen["can"] == ["forget"] and not {"stuck", "kept"} & seen.keys()
+
+
+def test_what_else_of_the_title_moves_or_is_stuck_keeps_its_say(conn, people, fake):
+    ref = _asks(fake)
+    fake.offer(_release(FILM, "Second"))
+    fake.progress(fake.grab(_release(FILM, "Second")), 1000, bytes_per_second=1)
+    item = _one(conn)
+    assert (item["state"], item["stuck"], item["kept"]["download"]) == ("downloading", "doubt", ref)
+
+    [moving] = fake.queue()
+    fake.hold(moving.ref, "The download is password protected")
+    item = _one(conn)
+    # What stopped comes first, with its own buttons alone.
+    assert item["stuck"] == "other" and "kept" not in item and "use" not in item["can"]
+
+
 def test_what_is_still_being_unpacked_reads_almost_ready_and_can_be_stopped(conn, people, fake):
     fake.unpacking(_download(fake))
 
@@ -409,18 +475,54 @@ def test_a_search_whose_find_may_be_another_titles_says_so(outcome, server_down,
     assert row.item["told"] == told
 
 
+def test_a_search_an_indexer_left_unanswered_says_so():
+    (row,) = _gathered(_queued("searching", 1, outcome="unheard", searches=1))
+
+    assert row.item["told"] == "unheard"
+
+
 def test_a_search_no_title_makes_room_for_says_why_it_waits():
     (row,) = _gathered(_queued("searching", 1, outcome="unsure_no_space", searches=1))
 
     assert (row.item["told"], row.item["state"]) == ("unsure_no_space", "searching")
 
 
-def test_no_title_is_offered_to_go_for_a_better_copy_nobody_asked_for():
+def test_a_chosen_copy_that_waits_for_room_can_be_stopped_and_has_no_smaller_one():
+    held = _queued(
+        "needs_attention", 1, attention=NO_ROOM, replaces_existing=True, asked=True, unfetched=True
+    )
+    (row,) = _gathered(held, room={held.ref: (False, {"need": 5})}, makes_room=True)
+
+    assert (row.item["copy"], row.item["stuck"]) == ("another", "room")
+    assert row.item["can"] == ["room", "stop"]
+
+
+@pytest.mark.parametrize("doubted", [True, False])
+@pytest.mark.parametrize("marked", [True, False])
+def test_make_room_is_offered_where_a_title_may_go_for_any_part(doubted, marked):
+    """Of a download that may be another title's, and of what is to replace a file, none may."""
+    held = _queued("needs_attention", 1, attention=NO_ROOM)
+    found = _queued("searching", 2, attention=NO_ROOM)
+    (row,) = _gathered(
+        held,
+        found,
+        makes_room=True,
+        doubted={held.ref} if doubted else (),
+        costs_none={found.ref} if marked else (),
+    )
+
+    assert row.item["stuck"] == "room"
+    assert ("room" in row.item["can"]) is not (doubted and marked)
+
+
+def test_a_better_copy_nobody_asked_for_that_has_no_room_only_waits():
+    """No title goes for it, so nothing is wanted of anybody."""
     held = _queued("needs_attention", 1, attention=NO_ROOM, replaces_existing=True)
     (row,) = _gathered(held, room={held.ref: (False, {"need": 5})}, makes_room=True)
 
-    assert (row.item["copy"], row.item["stuck"]) == ("better", "room")
-    assert "room" not in row.item["can"]
+    item = row.item
+    assert (item["copy"], item["group"], item["state"]) == ("better", "back", "waiting_for_space")
+    assert "stuck" not in item and "room" not in item["can"]
 
 
 def test_the_list_is_ordered_by_where_each_title_stands():

@@ -7,6 +7,7 @@ import contextlib
 import json
 import os
 import random
+import threading
 from concurrent.futures import Future
 from dataclasses import replace
 from datetime import timedelta
@@ -25,7 +26,7 @@ from mediaman.domain.engine.importing import watcher
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.engine.search import wishes
-from mediaman.domain.eviction import orders, press, run
+from mediaman.domain.eviction import orders, press, removing, run
 from mediaman.domain.eviction.config import EvictionConfig
 from mediaman.domain.eviction.copies import CopyResult
 from mediaman.domain.eviction.disks import NO_ANSWER
@@ -33,7 +34,8 @@ from mediaman.domain.eviction.orders import read_orders, reserves
 from mediaman.domain.eviction.playing import PlayingNow
 from mediaman.domain.eviction.removed import note_removal
 from mediaman.domain.library.scanner.repository.scheduled_actions import schedule_eviction
-from tests.helpers.factories import insert_media_item
+from tests.helpers.factories import insert_media_item, insert_settings
+from tests.helpers.fake_plex import SERVER, FakePlex
 from tests.unit.domain.eviction.test_room_for_downloads import (  # noqa: F401 - fixtures
     ISO,
     KEEP,
@@ -60,8 +62,8 @@ def home(world, monkeypatch):  # noqa: F811
     """The disks with eviction switched off, and the queue as the engine itself tells it."""
     settings(world, eviction_mode="off")
     parts = RuntimeParts(
-        mode="on", connect=lambda: world.conn,
-        runner=SimpleNamespace(waited_for=frozenset), grabber=None, watcher=None,
+        mode="on", connect=lambda: world.conn, runner=SimpleNamespace(waited_for=frozenset),
+        grabber=None, watcher=None,
         workers=None, client_for=lambda: None, mapper=PathMapper([]), slots={},
     )  # fmt: skip
     live = LiveEngine(parts, clock=lambda: world.now)
@@ -491,8 +493,8 @@ def test_a_title_kept_while_another_goes_stays_and_the_row_says_what_is_missing(
     order(home, held(home), "Amber")
     evict = run._Pass.evict
 
-    def keeping(self, candidate, detail):
-        freed = evict(self, candidate, detail)
+    def keeping(self, candidate, detail, disk):
+        freed = evict(self, candidate, detail, disk)
         keep_forever(home.conn, "old2")
         return freed
 
@@ -615,9 +617,9 @@ def test_a_restart_in_the_middle_removes_nothing_more_than_was_needed(home, monk
     shown = order(home, held(home), "Amber")
     execute = run._Pass.execute
 
-    def dies(self, only):
+    def dies(self, only, disk):
         if killed == "just after":
-            execute(self, only)
+            execute(self, only, disk)
         raise KeyboardInterrupt
 
     with monkeypatch.context() as patch:
@@ -641,7 +643,7 @@ def test_a_restart_as_a_title_that_is_kept_since_was_to_go_leaves_it(home, monke
     home.set_free(1)
     order(home, held(home), "Amber")
 
-    def dies(self, only):
+    def dies(self, only, disk):
         raise KeyboardInterrupt
 
     with monkeypatch.context() as patch:
@@ -664,8 +666,8 @@ def test_space_that_comes_late_costs_no_other_title(home, monkeypatch, mode):
     shown = order(home, held(home), "Amber")
     evict = run._Pass.evict
 
-    def late(self, candidate, detail):
-        freed = evict(self, candidate, detail)
+    def late(self, candidate, detail, disk):
+        freed = evict(self, candidate, detail, disk)
         home.ghosts[home.library] += freed or 0
         return freed
 
@@ -715,6 +717,23 @@ def test_an_order_waits_for_plex_ten_minutes_and_then_ends_with_nothing_removed(
     assert refused(home, TitleKey("movie", 1001), "Amber") == "plex_unread"
 
 
+def test_an_order_waits_while_plex_is_another_server_and_then_says_so(home, monkeypatch):
+    home.title(9)
+    home.set_free(1)
+    order(home, held(home), "Amber")
+    FakePlex().install(monkeypatch)
+    insert_settings(home.conn, plex_url=SERVER, plex_token="t", setup_plex_server="attic-id")
+    home.run_pass()
+    assert (told(home).is_open, told(home).waits) == (True, "plex")
+    home.now += timedelta(minutes=10)
+    home.run_pass()
+
+    assert gone(home) == set()
+    assert (told(home).is_open, told(home).said) == (False, "plex")
+    # Nothing is offered that could not go.
+    assert refused(home, TitleKey("movie", 1001), "Amber") == "plex_unread"
+
+
 @pytest.mark.parametrize("how", ["away", "hangs"])
 def test_an_order_for_a_disk_that_does_not_answer_ends_with_nothing_removed(home, monkeypatch, how):
     home.title(9)
@@ -732,6 +751,36 @@ def test_an_order_for_a_disk_that_does_not_answer_ends_with_nothing_removed(home
 
     assert gone(home) == set()
     assert (told(home).is_open, told(home).said) == (False, "disk")
+
+
+def test_a_title_its_disk_hangs_on_is_told_as_gone_once_the_disk_answers(home, monkeypatch):
+    home.title(9)
+    home.title(9)
+    home.set_free(1)
+    order(home, held(home), "Amber")
+    answers, unlink = threading.Event(), os.unlink
+
+    def hangs(path, **where):
+        answers.wait(5)
+        unlink(path, **where)
+
+    monkeypatch.setattr(removing, "ANSWERS_WITHIN", 0.2)
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "unlink", hangs)
+        home.run_pass()
+        home.run_pass()
+        assert (told(home).is_open, told(home).gone, gone(home)) == (True, (), set())
+        answers.set()
+        for thread in threading.enumerate():
+            if thread.name == "disk-removal":
+                thread.join(5)
+    # What went as the disk hung may be on its way for a while.
+    for _ in range(3):
+        home.now += timedelta(minutes=6)
+        home.run_pass()
+
+    assert gone(home) == {"old1"}
+    assert (told(home).is_open, told(home).said, told(home).gone) == (False, "", ("old1",))
 
 
 def test_a_title_whose_files_do_not_answer_stays(home, monkeypatch):
@@ -766,8 +815,8 @@ def test_the_hour_of_an_order_counts_from_the_last_title_that_went(home, monkeyp
     home.now += timedelta(minutes=50)
     execute = run._Pass.execute
 
-    def dies(self, only):
-        execute(self, only)
+    def dies(self, only, disk):
+        execute(self, only, disk)
         raise KeyboardInterrupt
 
     with monkeypatch.context() as patch:
@@ -1040,8 +1089,8 @@ def test_nothing_more_goes_from_either_disk_once_one_falls_short_midway(both, mo
     order(both, FOUND, searched=True)
     evict = run._Pass.evict
 
-    def keeping(self, candidate, detail):
-        freed = evict(self, candidate, detail)
+    def keeping(self, candidate, detail, disk):
+        freed = evict(self, candidate, detail, disk)
         keep_forever(both.conn, "old4")
         return freed
 
@@ -1109,8 +1158,8 @@ def test_what_became_of_both_disks_is_told_together(both, monkeypatch):
     order(both, FOUND, searched=True)
     evict = run._Pass.evict
 
-    def failing(self, candidate, detail):
-        freed = evict(self, candidate, detail)
+    def failing(self, candidate, detail, disk):
+        freed = evict(self, candidate, detail, disk)
         monkeypatch.setattr(
             run, "playing_now", lambda conn, read: PlayingNow(frozenset(), frozenset(), False)
         )
@@ -1138,8 +1187,8 @@ def test_space_that_is_back_is_not_counted_twice_for_a_disk_beside_another(both,
     evict = run._Pass.evict
     with monkeypatch.context() as patch:
 
-        def then(self, candidate, detail):
-            freed = evict(self, candidate, detail)
+        def then(self, candidate, detail, disk):
+            freed = evict(self, candidate, detail, disk)
             if cut == "a restart":
                 raise KeyboardInterrupt
             silent = PlayingNow(frozenset(), frozenset(), False)
@@ -1164,8 +1213,8 @@ def test_no_title_goes_on_one_disk_until_the_space_is_there_on_the_other(both, m
     order(both, FOUND, searched=True)
     evict = run._Pass.evict
 
-    def late(self, candidate, detail):
-        freed = evict(self, candidate, detail)
+    def late(self, candidate, detail, disk):
+        freed = evict(self, candidate, detail, disk)
         if candidate.media_item_id in ("old1", "old2"):
             both.ghosts[both.library] += freed or 0
         return freed
@@ -1261,8 +1310,8 @@ def test_the_room_made_for_one_download_goes_to_no_other(home, imports, monkeypa
     if when == "as it is made":
         evict = run._Pass.evict
 
-        def then(self, candidate, detail):
-            freed = evict(self, candidate, detail)
+        def then(self, candidate, detail, disk):
+            freed = evict(self, candidate, detail, disk)
             imports()
             return freed
 

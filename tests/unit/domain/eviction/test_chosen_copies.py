@@ -1,0 +1,629 @@
+"""A copy a person chose in place of a file, and that there is no room for: it waits, room is made
+for it by the usual rules, and that very copy is then fetched. Real searches and passes, over real
+files."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import replace
+from datetime import timedelta
+from types import SimpleNamespace
+
+import pytest
+
+from mediaman.domain.downloads import space as downloads_space
+from mediaman.domain.downloads import titles
+from mediaman.domain.engine import current, state
+from mediaman.domain.engine.api import (
+    ANOTHER_COPY,
+    NO_ROOM,
+    NO_ROOM_CAME,
+    STOPPED,
+    EventKind,
+    GrabRefused,
+    QueueStatus,
+    TitleKey,
+)
+from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.decide import search_state
+from mediaman.domain.engine.importing.run import not_placed_reason
+from mediaman.domain.engine.indexers.newznab import NewznabError
+from mediaman.domain.engine.library import store
+from mediaman.domain.engine.live import actions
+from mediaman.domain.engine.live.engine import LiveEngine
+from mediaman.domain.engine.live.runtime import RuntimeParts
+from mediaman.domain.engine.search import wishes
+from mediaman.domain.eviction import press, run
+from mediaman.domain.media_actions import jobs
+from mediaman.web.repository.history import Filters, history_page, viewer_for
+from mediaman.web.routes import downloads_room
+from mediaman.web.routes.history import _build_item
+from tests.helpers.factories import insert_media_item
+from tests.unit.domain.eviction.test_press import gone, home, names, show  # noqa: F401
+from tests.unit.domain.eviction.test_room_for_downloads import (  # noqa: F401 - fixtures
+    ISO,
+    KEEP,
+    NOW,
+    UNIT,
+    _Episodes,
+    _Hidden,
+    _Hunt,
+    _Sent,
+    _states,
+    search,
+    tracks,
+    world,
+    write,
+)
+
+FILM = TitleKey("movie", 77)
+NO_ROOM_LEFT = "no_room: 9 bytes needed, 1 free"
+
+
+class _Offers(_Episodes):
+    """Has a release of the film, of *units*, unless it is *down*."""
+
+    down = False
+
+    def __init__(self, units: int) -> None:
+        super().__init__({"g": units})
+
+    def search(self, kind, **how):
+        if self.down:
+            raise NewznabError("no answer")
+        [item] = super().search(kind, **how)
+        return [replace(item, title="Glass.Harbour.2020.1080p.BluRay.x264-GRP")]
+
+
+@pytest.fixture
+def chosen(world, search):  # noqa: F811
+    """The film, with a file of 3 units that would be the first to go, beside 12 titles of 1; 11
+    units are free, of which 10 are to stay so."""
+    made = SimpleNamespace(world=world, indexer=_Offers(14))
+    with _Hunt(world, [], made.indexer, _Sent(world)) as hunt:
+        conn = world.conn
+        made.hunt, made.film = hunt, hunt.unit.title_id
+        made.file = world.library / "Glass Harbour (2020)" / "old.mkv"
+        write(made.file, 3)
+        store.record_movie_file(conn, made.film, "old.mkv", ISO, size_bytes=3 * UNIT)
+        insert_media_item(
+            conn, id="own", plex_rating_key="own", plex_library_id=1, title="Glass Harbour",
+            added_at=(NOW - timedelta(days=2000)).isoformat(), file_path=str(made.file),
+            file_size_bytes=3 * UNIT,
+        )  # fmt: skip
+        world.engine.know_movie(77, "Glass Harbour", year=2020)
+        world.engine.add_title(FILM)
+        conn.execute("UPDATE media_items SET tmdb_id = 77 WHERE id = 'own'")
+        tracks(conn, "own", made.file)
+        conn.commit()
+        world.set_free(11)
+
+        def engine() -> LiveEngine:
+            parts = RuntimeParts(
+                mode="on", connect=lambda: conn, runner=hunt.runner,
+                grabber=hunt.runner._grabber, watcher=None, workers=None,
+                client_for=lambda: None, mapper=PathMapper([]), slots={},
+            )  # fmt: skip
+            return LiveEngine(parts, clock=lambda: world.now)
+
+        def pick() -> str:
+            [release] = engine().search_releases(FILM)
+            return engine().grab(release, replace_existing=True, picked=True, waits=True)
+
+        made.engine, made.pick = engine, pick
+        made.look = lambda: wishes.search_again(conn, world.now, hunt.runner.take_chosen)
+        yield made
+
+
+def test_a_chosen_copy_too_big_for_the_space_free_is_fetched_once_room_is_made(chosen):
+    world = chosen.world  # noqa: F811
+    [release] = chosen.engine().search_releases(FILM)
+    with pytest.raises(GrabRefused):
+        chosen.engine().grab(release, replace_existing=True, picked=True)
+    assert chosen.engine().queue() == ()
+
+    ref = chosen.pick()
+    [waits] = chosen.engine().queue()
+    assert (waits.ref, waits.status, waits.attention) == (ref, QueueStatus.NEEDS_ATTENTION, NO_ROOM)
+    assert waits.unfetched and waits.replaces_existing and waits.asked
+    chosen.look()
+    assert chosen.indexer.fetched == [], "nothing is fetched on room that is yet to be made"
+
+    # 14 to write with 11 free, of which 10 stay so and the old file gives back 3 in the end.
+    assert world.evicts() == 10
+    assert chosen.file.exists(), "what it replaces is never what goes for it"
+    chosen.hunt.restart()
+    world.now += timedelta(hours=7)
+    chosen.look()
+    assert chosen.indexer.fetched == ["g"]
+    [comes] = chosen.engine().queue()
+    assert (comes.ref, comes.unfetched, comes.replaces_existing) == (ref, False, True)
+    assert _states(world) == {ref: "queued"}
+    assert world.engine.wishes() == ()
+    chosen.look()
+    assert chosen.indexer.fetched == ["g"]
+
+
+def test_nothing_goes_for_a_chosen_copy_whose_room_cannot_all_be_made(chosen):
+    chosen.indexer.offered = {"g": 40}
+    ref = chosen.pick()
+    assert chosen.world.evicts() == 0
+    assert chosen.world.notice(str(chosen.world.library))[:2] == ("waiting", "for:Glass Harbour")
+    assert [q.ref for q in chosen.engine().queue()] == [ref]
+
+
+def test_with_eviction_off_an_admin_can_have_room_made_for_a_chosen_copy(chosen, home):  # noqa: F811
+    ref = chosen.pick()
+    assert home.evicts() == 0
+
+    shown = show(home, FILM, ref)
+    assert names(shown) and "own" not in names(shown)
+    press.place(home.conn, shown, by="sam", now=home.now)
+    home.run_pass()
+    assert gone(home) == set(names(shown)) and chosen.file.exists()
+    chosen.look()
+    assert chosen.indexer.fetched == ["g"]
+
+
+@pytest.mark.parametrize("how", ["stop", "cancel", "not wanted", "file gone", "days"])
+def test_nothing_is_kept_for_a_chosen_copy_that_no_longer_waits(chosen, how):
+    world = chosen.world  # noqa: F811
+    ref = chosen.pick()
+    if how == "stop":
+        chosen.engine().retry(ref, fetch_next=False)
+    elif how == "cancel":
+        chosen.engine().cancel(ref)
+    elif how == "not wanted":
+        chosen.engine().set_wanted(FILM, False)
+    elif how == "file gone":
+        world.conn.execute("UPDATE engine_movies SET file_id = NULL, monitored = 0")
+        world.conn.commit()
+        chosen.look()
+        store.record_movie_file(world.conn, chosen.film, "new.mkv", ISO, size_bytes=UNIT)
+        world.conn.commit()
+    else:
+        world.now += wishes.CHOSEN_KEPT
+
+    assert world.evicts() == 0 and world.engine.wishes() == ()
+    assert chosen.engine().queue() == ()
+    chosen.look()
+    assert chosen.indexer.fetched == []
+    ends = [e for e in chosen.engine().events() if e.ref == ref]
+    assert [e.kind for e in ends] == (
+        [EventKind.FAILED] if how == "days" else [EventKind.CANCELLED]
+    )
+    if how == "stop":
+        assert ends[0].reason == STOPPED
+
+
+def test_a_chosen_copy_whose_indexer_is_silent_when_room_is_made_is_fetched_later(chosen):
+    world = chosen.world  # noqa: F811
+    ref = chosen.pick()
+    assert world.evicts() == 10
+    chosen.hunt.restart()
+    chosen.indexer.down = True
+    chosen.look()
+    assert [q.ref for q in chosen.engine().queue()] == [ref]
+
+    chosen.indexer.down = False
+    chosen.look()
+    assert chosen.indexer.fetched == [], "it is not asked again at every look"
+    world.now += timedelta(hours=1)
+    chosen.look()
+    assert chosen.indexer.fetched == ["g"] and world.evicts() == 0
+
+
+@pytest.mark.parametrize("how", ["on its way", "in"])
+def test_no_title_goes_for_a_chosen_copy_once_another_was_taken(chosen, how):
+    world = chosen.world  # noqa: F811
+    ref = chosen.pick()
+    if how == "on its way":
+        chosen.indexer.offered = {"small": 1}
+        [small] = chosen.engine().search_releases(FILM)
+        other = chosen.engine().grab(small, replace_existing=True, picked=True)
+        # Though that one comes to nothing, it is over.
+        chosen.engine().cancel(other)
+    else:
+        store.record_movie_file(world.conn, chosen.film, "small.mkv", ISO, size_bytes=UNIT)
+
+    assert chosen.engine().queue() == () and world.engine.wishes() == ()
+    assert world.evicts() == 0
+    chosen.look()
+    assert "g" not in chosen.indexer.fetched
+    [end] = [e for e in chosen.engine().events() if e.ref == ref]
+    assert (end.kind, end.reason) == (EventKind.CANCELLED, ANOTHER_COPY)
+
+
+@pytest.mark.parametrize("newer", ["", "one episode", "one episode comes"])
+def test_a_chosen_season_waits_only_while_the_files_it_replaces_are_there(
+    world,  # noqa: F811
+    search,  # noqa: F811
+    newer,
+):
+    conn = world.conn
+    with _Hunt(world, ["", "", ""], _Episodes({"S01": 14}), _Sent(world)) as hunt:
+        episodes = [e["id"] for e in store.list_episodes(conn, hunt.unit.title_id)]
+        for n, episode in enumerate(episodes[:2]):
+            store.record_episode_file(conn, (episode,), f"{n}.mkv", ISO, size_bytes=UNIT)
+            world.listed(world.library / "Quiet Engines" / f"{n}.mkv", 1)
+        world.set_free(11)
+        engine = _live(world, hunt)
+        [pack] = engine.search_releases(TitleKey("tv", 900), 1)
+        engine.grab(pack, replace_existing=True, picked=True, waits=True)
+        if newer:
+            # The third has no file: that one comes takes nothing from what was chosen.
+            fresh = episodes[1 if newer == "one episode" else 2]
+            store.record_episode_file(conn, (fresh,), "new.mkv", ISO, size_bytes=UNIT)
+            world.listed(world.library / "Quiet Engines" / "new.mkv", 1)
+
+        waits = newer != "one episode"
+        assert bool(world.engine.wishes()) is waits
+        assert (world.evicts() > 0) is waits
+        wishes.search_again(conn, world.now, hunt.runner.take_chosen)
+        assert hunt.indexer.fetched == (["S01"] if waits else [])
+
+
+def test_two_presses_at_once_keep_one_copy(chosen, monkeypatch):
+    """The second looks before the first has written: only a look while it writes itself tells."""
+    [release] = chosen.engine().search_releases(FILM)
+    verdict, ctx = chosen.hunt.runner.verdict_for(release, replace_existing=True)
+    conn, now = chosen.world.conn, chosen.world.now
+    real, pressed = wishes.state.own_transaction, []
+
+    def after_the_other(of):
+        if not pressed:
+            pressed.append(True)
+            wishes.keep(conn, ctx.unit, verdict.candidate, now, picked=True)
+        return real(of)
+
+    monkeypatch.setattr(wishes.state, "own_transaction", after_the_other)
+    with pytest.raises(GrabRefused):
+        wishes.keep(conn, ctx.unit, verdict.candidate, now, picked=True)
+    assert len(wishes.chosen(conn, now)) == 1
+
+
+def test_a_chosen_copy_no_room_came_for_in_time_is_told_in_history(chosen):
+    world = chosen.world  # noqa: F811
+    chosen.indexer.offered = {"g": 40}
+    ref = chosen.pick()
+    world.now += wishes.CHOSEN_KEPT - timedelta(minutes=1)
+    chosen.look()
+    assert [q.ref for q in chosen.engine().queue()] == [ref]
+    world.now += timedelta(minutes=2)
+    # Any search forgets what was found and kept long enough.
+    state.purge_expired_candidates(world.conn, world.now.isoformat())
+    chosen.look()
+    chosen.look()
+
+    assert chosen.engine().queue() == () and world.evicts() == 0
+    [end] = [e for e in chosen.engine().events() if e.ref == ref]
+    assert (end.kind, end.reason) == (EventKind.FAILED, NO_ROOM_CAME)
+    world.conn.execute(
+        "INSERT INTO admin_users (username, password_hash, role, created_at)"
+        " VALUES ('alex', 'x', 'admin', '2026-01-01')"
+    )
+    page = history_page(world.conn, viewer_for(world.conn, "alex"), Filters(action="downloads"))
+    [line] = [_build_item(entry) for entry in page.entries]
+    assert line["action_label"] == "stopped waiting for room for a copy of"
+    assert line["title"] == "Glass Harbour"
+    assert "Glass.Harbour.2020.1080p.BluRay.x264-GRP" in line["detail"]
+    assert "no room" in line["detail"]
+
+
+@pytest.mark.parametrize("free", [3, 14, 15])
+@pytest.mark.parametrize("reason", ["cutoff", "retry"])
+def test_an_automatic_better_copy_never_costs_a_title(chosen, free, reason):
+    """5 units, where 10 are to stay free: with 14 it would have to be made room for."""
+    world = chosen.world  # noqa: F811
+    chosen.indexer.offered = {"g": 5}
+    world.conn.execute(
+        "UPDATE engine_movie_files SET quality_name = 'HDTV-720p', quality_known = 1"
+    )
+    world.conn.commit()
+    # What stays free is there: only the better copy can be what a title goes for.
+    world.set_free(free)
+    if free < 10:
+        world.conn.execute("UPDATE settings SET value = '1' WHERE key = 'keep_free_gb'")
+        world.conn.commit()
+
+    ended = chosen.hunt.search(reason)
+
+    assert world.engine.wishes() == ()
+    chosen.look()
+    assert world.evicts() == 0
+    assert chosen.indexer.fetched == (["g"] if free == 15 else []), ended
+
+
+def test_only_one_copy_of_a_file_waits_for_room(chosen):
+    chosen.pick()
+    with pytest.raises(GrabRefused):
+        chosen.pick()
+
+
+def test_room_made_for_a_release_whose_indexer_is_silent_the_next_time_is_not_for_nothing(
+    world,  # noqa: F811
+    search,  # noqa: F811
+):
+    """Another indexer that answers that it has nothing says nothing of the one that had it."""
+    conn = world.conn
+    conn.execute(
+        "INSERT INTO engine_indexers (name, base_url, api_key, added_at)"
+        " VALUES ('two', 'https://two.example.invalid', 'x', ?)",
+        (ISO,),
+    )
+    had = _Hidden("Quiet Engines", "S01E01", page=False)
+    down = [False]
+
+    def answers(ask):
+        def search_it(*args, **how):
+            if down[0]:
+                raise NewznabError("no answer")
+            return ask(*args, **how)
+
+        return search_it
+
+    had.search = answers(had.search)
+    with _Hunt(world, [""], had, _Sent(world)) as hunt:
+        conn.execute("UPDATE engine_series SET tvdb_id = 4242")
+        conn.commit()
+        [slot] = hunt.runner._indexers
+        none = SimpleNamespace(search=lambda *_, **__: [])
+        hunt.runner.set_indexers([slot, replace(slot, id=2, name="two", client=none)])
+        had.posted = True
+        world.set_free(10)
+        while hunt.search() != "no_space":
+            world.now += timedelta(hours=1)
+        assert world.evicts() == 12
+
+        down[0] = True
+        assert hunt.search() == "unheard"
+        down[0] = False
+        world.now += timedelta(hours=1)
+        assert hunt.search() == "grabbed"
+
+
+def _live(world, hunt=None) -> LiveEngine:  # noqa: F811
+    runner = hunt.runner if hunt else SimpleNamespace(waited_for=frozenset)
+    parts = RuntimeParts(
+        mode="on", connect=lambda: world.conn, runner=runner,
+        grabber=hunt and hunt.runner._grabber, watcher=None,
+        workers=None, client_for=lambda: None, mapper=PathMapper([]), slots={},
+    )  # fmt: skip
+    return LiveEngine(parts, clock=lambda: world.now)
+
+
+@pytest.mark.parametrize("marked", ["asked", "again", "replace"])
+def test_a_marked_file_costs_no_title_and_its_row_says_how_much_room_is_missing(
+    world,  # noqa: F811
+    search,  # noqa: F811
+    monkeypatch,
+    marked,
+):
+    monkeypatch.setattr(downloads_space, "GB", UNIT)
+    monkeypatch.setattr(downloads_space, "library_disks", lambda conn: run.library_disks(conn))
+    with _Hunt(world, [marked], _Episodes({"S01E01": 5}), _Sent(world), keep=1) as hunt:
+        world.set_free(3)
+        assert hunt.search() == "no_space"
+        assert world.evicts() == 0
+        # What a search found is forgotten sooner, but not what waits.
+        world.now += timedelta(hours=7)
+        state.purge_expired_candidates(world.conn, world.now.isoformat())
+
+        engine = _live(world)
+        [row] = engine.queue()
+        assert (row.status, row.attention) == (QueueStatus.SEARCHING, NO_ROOM)
+        needs = downloads_space.Space(world.conn, engine).room(
+            row.key, row.title, row.ref, row.size_bytes
+        )
+        assert needs["need"] == 3 * UNIT and needs["disk"]
+
+
+@pytest.mark.parametrize("marked", ["", "asked", "again", "replace"])
+def test_make_room_is_offered_only_on_a_row_a_title_may_go_for(
+    world,  # noqa: F811
+    search,  # noqa: F811
+    monkeypatch,
+    marked,
+):
+    monkeypatch.setattr(downloads_space, "GB", UNIT)
+    monkeypatch.setattr(downloads_space, "library_disks", lambda conn: run.library_disks(conn))
+    monkeypatch.setattr(titles, "now_utc", lambda: world.now)
+    with _Hunt(world, [marked], _Episodes({"S01E01": 5}), _Sent(world), keep=1) as hunt:
+        world.set_free(3)
+        assert hunt.search() == "no_space"
+        monkeypatch.setattr(current, "_published", [_live(world)])
+        titles.reset()
+        [row] = titles.built(world.conn, "0" * 64).rows
+        titles.reset()
+
+        assert row.item["room"]["need"] == 3 * UNIT
+        assert ("room" in row.item["can"]) is (marked == "")
+        # With nothing to remove for it, what is to take the place of a marked file only waits.
+        assert row.item["state"] == ("needs_attention" if marked == "" else "waiting_for_space")
+        if marked:
+            with pytest.raises(jobs.JobError):
+                downloads_room._work_out(world.conn, "0" * 64, row.item["key"])
+
+
+# --- a copy or a release in doubt that an admin says is the title's, and room for it ---------------
+
+
+def test_room_is_made_for_a_copy_kept_in_doubt_once_an_admin_says_to_use_it(world):  # noqa: F811
+    """It was fetched as one that may be another film's, for which nothing goes."""
+    conn = world.conn
+    for _ in range(12):
+        world.title()
+    grab = world.download("Amber", 8, copied=True)
+    conn.execute("UPDATE engine_grabs SET unsure = 1, state = 'failed' WHERE id = ?", (grab,))
+    conn.commit()
+    assert state.hold_failed_grab(
+        conn, grab, ISO, error=not_placed_reason(8 * UNIT, "it may be another film's"),
+        in_doubt=True, kept_file=json.dumps({"file": "a.mkv", "videos": 1, "bytes": 8 * UNIT}),
+    )  # fmt: skip
+    world.set_free(KEEP + 3)
+    assert world.evicts() == 0
+
+    actions.use_kept(conn, "on", "Amber", replace=(), now=NOW, client=None, mapper=PathMapper([]))
+    world.imports("Amber", [8], error=NO_ROOM_LEFT)
+
+    [(landing,)] = world.engine.landing_by_disk().values()
+    assert (landing.unasked, landing.bytes) == (False, 8 * UNIT)
+    assert world.evicts() == 5
+    assert world.evicts() == 0
+
+
+@pytest.fixture
+def two(world, search):  # noqa: F811
+    """Two films of one name, so that a release of the first is in doubt, and one found that there
+    is no room for."""
+    conn = world.conn
+    indexer = _Offers(14)
+    with _Hunt(world, [], indexer, _Sent(world)) as hunt:
+        store.add_movie(conn, tmdb_id=78, title="Glass Harbour", year=2021, now=ISO)
+        conn.commit()
+        world.set_free(13)
+        assert hunt.search() == "unsure_no_space"
+        assert world.evicts() == 0
+        yield SimpleNamespace(world=world, hunt=hunt, indexer=indexer, film=hunt.unit.title_id)
+
+
+def _yes(two) -> None:
+    (asked,) = wishes.in_question(two.world.conn, two.world.now)
+    wishes.answer(two.world.conn, asked.ref, two.world.now, use=True)
+
+
+def test_an_admins_yes_outlasts_a_silent_indexer_and_its_room_is_made_once(two):
+    world = two.world  # noqa: F811
+    _yes(two)
+    assert world.evicts() == 11
+    two.hunt.restart()
+    world.now += timedelta(hours=7)
+    two.indexer.down = True
+
+    assert two.hunt.search() == "unavailable"
+    assert state.titles_chosen_for(world.conn) == [("movie", two.film)]
+    assert world.evicts() == 0
+
+    two.indexer.down = False
+    world.now += timedelta(hours=1)
+    assert two.hunt.search() == "grabbed"
+    assert two.indexer.fetched == ["g"] and world.evicts() == 0
+    assert state.titles_chosen_for(world.conn) == []
+
+
+def test_an_admins_yes_stands_while_only_the_indexer_that_has_the_release_is_silent(two):
+    world, runner = two.world, two.hunt.runner  # noqa: F811
+    world.conn.execute(
+        "INSERT INTO engine_indexers (name, base_url, api_key, added_at)"
+        " VALUES ('two', 'https://two.example.invalid', 'x', ?)",
+        (ISO,),
+    )
+    world.conn.commit()
+    [slot] = runner._indexers
+    none = SimpleNamespace(search=lambda *_, **__: [])
+    runner.set_indexers([slot, replace(slot, id=2, name="two", client=none)])
+    _yes(two)
+    assert world.evicts() == 11
+    two.indexer.down = True
+    world.now += timedelta(hours=1)
+
+    assert two.hunt.search() == "unheard"
+    assert state.titles_chosen_for(world.conn) == [("movie", two.film)]
+
+    two.indexer.down = False
+    world.now += timedelta(hours=1)
+    assert two.hunt.search() == "grabbed"
+    assert two.indexer.fetched == ["g"] and world.evicts() == 0
+
+
+def test_a_yes_that_ends_leaves_the_copy_chosen_for_another_episode_waiting(world, search):  # noqa: F811
+    """Of one season: a release in doubt an admin said to use for what is missing, and another copy
+    picked in place of the first episode's file."""
+    conn = world.conn
+    with _Hunt(world, ["", ""], _Episodes({"S01E01": 14}), _Sent(world)) as hunt:
+        first, second = (e["id"] for e in store.list_episodes(conn, hunt.unit.title_id))
+        store.record_episode_file(conn, (first,), "1.mkv", ISO, size_bytes=UNIT)
+        world.listed(world.library / "Quiet Engines" / "1.mkv", 1)
+        world.set_free(11)
+        job = search_state.enqueue(conn, hunt.unit, "backlog", ISO)
+        conn.execute(
+            "UPDATE engine_search_jobs SET started_at = ?, finished_at = ?,"
+            " outcome = 'unsure_no_space'",
+            (ISO, ISO),
+        )
+        conn.commit()
+        found = {"guid": "e2", "release_title": "Quiet.Engines.S01E02", "size_bytes": 14 * UNIT}
+        found |= {"indexer_id": 1, "rank": 0, "parsed": {"episode_ids": [second], "unsure": True}}
+        found["rejection"] = json.dumps([{"kind": "room", "reason": "no_space", "text": "no room"}])
+        state.record_candidates(conn, job, [found], (NOW + timedelta(days=1)).isoformat())
+        (asked,) = wishes.in_question(conn, NOW)
+        wishes.answer(conn, asked.ref, NOW, use=True)
+        engine = _live(world, hunt)
+        [other] = engine.search_releases(TitleKey("tv", 900), 1)
+        ref = engine.grab(other, replace_existing=True, picked=True, waits=True)
+        assert len(world.engine.wishes()) == 2
+
+        store.record_episode_file(conn, (second,), "2.mkv", ISO, size_bytes=UNIT)
+        world.listed(world.library / "Quiet Engines" / "2.mkv", 1)
+        wishes.search_again(conn, NOW)
+
+        assert state.titles_chosen_for(conn) == []
+        assert [(q.ref, q.unfetched) for q in engine.queue() if q.unfetched] == [(ref, True)]
+        ended = "SELECT reason, outcome FROM engine_search_jobs WHERE finished_at IS NOT NULL"
+        assert dict(conn.execute(ended).fetchall()) == {
+            "backlog": "chosen_over",
+            "chosen": "no_space",
+        }
+
+
+def test_the_copy_an_admin_picked_waits_no_longer_once_they_say_to_use_one_kept_in_doubt(chosen):
+    world, conn = chosen.world, chosen.world.conn  # noqa: F811
+    grab = state.begin_grab(
+        conn, tracking_id="kept", kind="movie", title_id=chosen.film, movie_id=chosen.film,
+        release_title="Glass.Harbour.1080p-GRP", origin="press", now=ISO,
+    )  # fmt: skip
+    conn.execute("UPDATE engine_grabs SET state = 'failed' WHERE id = ?", (grab,))
+    conn.execute("UPDATE engine_grab_items SET active = 0")
+    conn.commit()
+    assert state.hold_failed_grab(
+        conn, grab, ISO, error=not_placed_reason(UNIT, "it may be another film's"), in_doubt=True,
+        kept_file=json.dumps({"file": "a.mkv", "videos": 1, "bytes": UNIT}),
+    )  # fmt: skip
+    picked = chosen.pick()
+    there = store.get_movie(conn, chosen.film)["file_id"]
+
+    chosen.engine().use_kept("kept", replace=[there])
+
+    assert [(q.ref, q.status) for q in chosen.engine().queue()] == [("kept", QueueStatus.IMPORTING)]
+    assert world.engine.wishes() == () and world.evicts() == 0
+    chosen.look()
+    assert chosen.indexer.fetched == []
+    [end] = [e for e in chosen.engine().events() if e.ref == picked]
+    assert (end.kind, end.reason) == (EventKind.CANCELLED, ANOTHER_COPY)
+
+
+def test_a_row_asks_of_the_release_in_doubt_and_after_the_yes_says_that_room_is_wanting(
+    two, monkeypatch
+):
+    world = two.world  # noqa: F811
+    monkeypatch.setattr(downloads_space, "GB", UNIT)
+    monkeypatch.setattr(downloads_space, "library_disks", lambda conn: run.library_disks(conn))
+    monkeypatch.setattr(titles, "now_utc", lambda: world.now)
+    monkeypatch.setattr(current, "_published", [_live(world, two.hunt)])
+
+    def row():
+        titles.reset()
+        rows = titles.built(world.conn, "0" * 64).rows
+        titles.reset()
+        return next(one.item for one in rows if one.media == FILM)
+
+    asks = row()
+    assert (asks["stuck"], asks["kept"]["found"]) == ("doubt", True)
+    assert "use" in asks["can"] and "room" not in asks["can"]
+
+    _yes(two)
+
+    wants = row()
+    assert wants["stuck"] == "room" and "kept" not in wants
+    assert wants["room"]["need"] == 11 * UNIT
+    assert "room" in wants["can"] and "use" not in wants["can"]

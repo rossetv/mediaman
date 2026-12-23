@@ -21,6 +21,7 @@ from mediaman.domain.engine.api import (
     CalendarEntry,
     EpisodeRef,
     EpisodeState,
+    KeptCopy,
     Kind,
     Landing,
     MediaFile,
@@ -34,6 +35,7 @@ from mediaman.domain.engine.api import (
     UnknownTitle,
 )
 from mediaman.domain.engine.importing.run import KEPT_SQL
+from mediaman.domain.engine.library import namesakes
 from mediaman.domain.engine.reasons import plain_reason
 from mediaman.domain.engine.state import GRAB_STATES
 
@@ -439,6 +441,63 @@ def calendar(conn: sqlite3.Connection, start: date, end: date) -> tuple[Calendar
 
 
 # --- Landing ---------------------------------------------------------------------
+
+
+def kept_copy(conn: sqlite3.Connection, grab: sqlite3.Row) -> KeptCopy | None:
+    """What a person is asked of the kept download *grab*; None where it is not kept as it may be
+    another title's, or what it is for is not wanted any more."""
+    if grab["state"] != "held" or not grab["in_doubt"] or not _is_wanted(conn, grab["id"]):
+        return None
+    usable = json.loads(grab["kept_file"] or "{}")
+    films = grab["kind"] == "movie"
+    there = {
+        row[0]
+        for row in conn.execute(
+            "SELECT COALESCE(e.file_id, m.file_id) FROM engine_grab_items i"
+            " LEFT JOIN engine_episodes e ON e.id = i.episode_id"
+            " LEFT JOIN engine_movies m ON m.id = i.movie_id WHERE i.grab_id = ?"
+            " AND COALESCE(e.file_id, m.file_id) IS NOT NULL",
+            (grab["id"],),
+        )
+    } - namesakes.given_up(conn, films=films)
+    return KeptCopy(
+        ref=grab["tracking_id"],
+        file=usable.get("file") or grab["release_title"],
+        videos=usable.get("videos", 0),
+        size_bytes=usable.get("bytes", 0),
+        why=str(grab["last_error"] or "").partition("): ")[2],
+        replaces=tuple(sorted(there)),
+        stops_pick=_stops_pick(conn, grab),
+    )
+
+
+def _stops_pick(conn: sqlite3.Connection, grab: sqlite3.Row) -> bool:
+    """Whether a yes to the kept *grab* ends a picked copy, as ``actions.use_kept`` ends what is
+    on its way for no more than it holds and only waits."""
+    slots = state.grab_slots(conn, grab["id"])
+    rows = conn.execute(
+        "SELECT g.id FROM engine_grabs g WHERE g.picked AND NOT g.used AND g.kind = ?"
+        f" AND {state.IMPORT_WAITS_SQL} AND EXISTS (SELECT 1 FROM engine_grab_items i"
+        " WHERE i.grab_id = g.id AND i.active = 1)",
+        (grab["kind"],),
+    )
+    return any(state.grab_slots(conn, row["id"]) <= slots for row in rows)
+
+
+def _is_wanted(conn: sqlite3.Connection, grab_id: int) -> bool:
+    """Whether the movie, or any of the episodes, a grab was for is wanted."""
+    row = conn.execute(
+        "SELECT 1 FROM engine_grab_items i LEFT JOIN engine_movies m ON m.id = i.movie_id"
+        " LEFT JOIN engine_episodes e ON e.id = i.episode_id"
+        " LEFT JOIN engine_series s ON s.id = e.series_id"
+        " LEFT JOIN engine_seasons n ON n.series_id = e.series_id"
+        "  AND n.season_number = e.season_number"
+        " WHERE i.grab_id = ? AND (m.monitored = 1 AND m.evicted_at IS NULL"
+        "  OR s.monitored = 1 AND n.monitored = 1 AND n.evicted_at IS NULL AND e.monitored = 1)"
+        " LIMIT 1",
+        (grab_id,),
+    ).fetchone()
+    return row is not None
 
 
 def unasked_upgrades(conn: sqlite3.Connection) -> list[tuple[int, str]]:

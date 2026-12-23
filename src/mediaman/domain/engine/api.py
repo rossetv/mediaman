@@ -78,6 +78,10 @@ UNWANTED = "no longer wanted"
 #: The same of a download a person dropped with nothing fetched in its place; also why a release
 #: so dropped is blocklisted, until a person wants the title again.
 STOPPED = "stopped by request"
+#: The same of a copy that waited for room, as another came in place of the file it was for.
+ANOTHER_COPY = "another copy took its place"
+#: The reason of a ``FAILED`` event of a copy that waited for room as long as one does.
+NO_ROOM_CAME = "no room for it came in time"
 #: The same of a download deleted by hand in the download client.
 DELETED_BY_HAND = "the download was deleted in the download client"
 #: The problem ``health`` names while the whole download client is paused.
@@ -130,6 +134,10 @@ class ReleaseGone(EngineError):
 class Evicted(EngineError):
     """Part of what the grab covers was evicted. Only a person's ``set_wanted(..., True)``
     makes it wanted again."""
+
+
+class TakesAFilesPlace(EngineError):
+    """A kept download would take the place of a file, which the person was not told of."""
 
 
 class GrabRefused(EngineError):
@@ -282,6 +290,28 @@ class QueueStatus(StrEnum):
 
 
 @dataclass(frozen=True)
+class KeptCopy:
+    """A finished download kept as it may be another title's, or such a release found, for a person
+    to say whether it is this one's."""
+
+    ref: str
+    #: The name of its video, or of the release where several would be used.
+    file: str
+    #: How many videos would be used; 0 where none could be put in its place.
+    videos: int
+    size_bytes: int
+    #: Why it is in doubt, as the end of a sentence; may be empty.
+    why: str
+    #: The ids of the title's files that using it takes the place of.
+    replaces: tuple[int, ...] = ()
+    #: It is a release that was only found, and not downloaded for want of room: titles go to make
+    #: room for it once a person says that it is this one's.
+    found: bool = False
+    #: Using it also stops a copy a person picked, downloaded and waiting only for who watches.
+    stops_pick: bool = False
+
+
+@dataclass(frozen=True)
 class QueueItem:
     """A download, or what is still searched for of one movie or one season: each season of a
     show is searched for, and listed, on its own."""
@@ -327,11 +357,18 @@ class QueueItem:
     gave_up: bool = False
     #: Shown as importing, but it is the download client that still repairs or unpacks it.
     finishing: bool = False
+    #: Shown as importing, but it waits, as for someone to stop watching what it replaces.
+    waits: bool = False
+    #: A copy a person chose that is not fetched yet: it is once there is room for it.
+    unfetched: bool = False
+    #: Of a kept download, what a person has to say of it; None where it is no other title that it
+    #: may be. While searching, the first such of what is searched for.
+    kept: KeptCopy | None = None
 
     @property
     def stoppable(self) -> bool:
         """Whether it can still be stopped: only once it is being imported it cannot."""
-        return self.status is not QueueStatus.IMPORTING or self.finishing
+        return self.status is not QueueStatus.IMPORTING or self.finishing or self.waits
 
     @property
     def progress(self) -> int:
@@ -479,6 +516,8 @@ class RejectionKind(StrEnum):
     OVERRIDE = "override"
     #: The quality profile does not take it: its quality, size, language or age.
     PROFILE = "profile"
+    #: There is no room for it now.
+    ROOM = "room"
 
 
 @dataclass(frozen=True)
@@ -508,12 +547,14 @@ class Release:
     season_pack: bool = False
     rejections: tuple[Rejection, ...] = ()
 
-    def takeable(self, *, replace_existing: bool = False) -> bool:
+    def takeable(self, *, replace_existing: bool = False, waits: bool = False) -> bool:
         """Whether ``grab`` takes it: with no rejection, or with ``replace_existing`` and
-        rejections only about the file already there."""
-        return all(
-            replace_existing and r.kind is RejectionKind.EXISTING_FILE for r in self.rejections
-        )
+        rejections only about the file already there; with *waits*, want of room is none."""
+        passes = {
+            *([RejectionKind.EXISTING_FILE] if replace_existing else []),
+            *([RejectionKind.ROOM] if waits else []),
+        }
+        return all(r.kind in passes for r in self.rejections)
 
 
 @dataclass(frozen=True)
@@ -663,6 +704,23 @@ class Engine(Protocol):
         ``landing_by_disk`` leave them out."""
         ...
 
+    def use_kept(self, ref: str, *, replace: Collection[int] = ()) -> None:
+        """A person says that this download, kept as it may be another title's, is its title's: it is
+        put in its place, now or once its disk is there, and never asked about again. What else is on
+        its way for the same is stopped. *replace* holds the files they were told it takes the place of.
+
+        Raises ``TakesAFilesPlace`` when there is another, ``Evicted``, ``AlreadyImporting``
+        while another copy is being put there, and ``UnknownDownload`` when it is no longer kept, or
+        nothing in it could be placed."""
+        ...
+
+    def answer_found(self, ref: str, *, use: bool) -> None:
+        """A person says whether the release found that ``QueueItem.kept`` asks of as *ref* is its
+        title's. With *use* that very release is taken as one they picked, and room made for it by
+        the usual rules; else it is refused, and the title searched for at once. Raises
+        ``UnknownDownload`` when it is no longer asked."""
+        ...
+
     def remove_kept(self, ref: str) -> bool:
         """Drop this kept download with its folder, and nothing else: nothing is searched for,
         blocked or stopped for it. Raises ``UnknownDownload``."""
@@ -746,8 +804,11 @@ class Engine(Protocol):
         replace_existing: bool = False,
         pressed: bool = False,
         picked: bool = False,
+        waits: bool = False,
     ) -> str:
-        """Fetch *release* and return the download's ref.
+        """Fetch *release* and return the download's ref. With *waits*, one that only want of
+        room keeps out is taken too: room is made for it by the usual rules, or is waited for, and
+        it is listed as held for room and fetched under that ref once there is some.
 
         Pass ``replace_existing=True`` when the title or season already has files, an upgrade
         release with no rejection included: without it the download lands nothing.

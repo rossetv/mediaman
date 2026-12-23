@@ -33,7 +33,7 @@
   var CARD = { poster: 240, wide: 420 }, SPACE = 28;
   var HEIGHT = { poster: 540, wide: 420 };
   // What a card on its way says it is doing where the server gives no words of its page, by its state.
-  var COMING = { downloading: 'Downloading', importing: 'Nearly there', queued: 'Up next', needs_attention: 'Delayed', waiting_for_space: 'Making room', searching: 'Looking for a copy', stuck: 'Looking for a copy', wanted: 'Wanted' };
+  var COMING = { downloading: 'Downloading', importing: 'Nearly there', queued: 'Up next', needs_attention: 'Delayed', waiting_for_space: 'Waiting for space', searching: 'Looking for a copy', stuck: 'Looking for a copy', wanted: 'Wanted' };
 
   function coming(card) { return COMING[card.state] ? card.says || COMING[card.state] : ''; }
 

@@ -329,7 +329,7 @@ class TestRemovalWithNoRecordedOutcome:
         assert new_copy.exists()
         assert _action(conn) is None
         if recovered_at_startup:
-            assert _booked(conn) == [None]
+            assert _booked(conn) == [4]
         elif name == film.name:
             assert _booked(conn) == []
 
@@ -349,7 +349,7 @@ class TestRemovalWithNoRecordedOutcome:
 
         DeletionExecutor(conn=conn).execute()
 
-        assert _booked(conn) == [None]
+        assert _booked(conn) == [4]
         assert _action(conn) is None
 
     @pytest.mark.parametrize("change", ["chmod", "hardlink", "inode"])
@@ -1040,6 +1040,7 @@ class TestClear:
         assert _booked(conn) == [4]
         assert _action(conn) is None
 
+    @pytest.mark.usefixtures("removal_on_this_thread")
     def test_a_clear_during_the_last_removal_credits_each_byte_once(
         self, conn, db_path, two_parts, monkeypatch
     ):
@@ -1055,6 +1056,7 @@ class TestClear:
 
         assert _booked(conn) == [4, 4]
 
+    @pytest.mark.usefixtures("removal_on_this_thread")
     def test_a_clear_during_a_removal_that_partly_fails_books_what_went(
         self, conn, db_path, two_parts, monkeypatch
     ):

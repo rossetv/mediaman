@@ -47,7 +47,7 @@ _MOST_COMING = 10
 _MOST_FOUND = 7
 
 # What a viewer is told of a season on its way; an admin is told the rest of it too.
-_VIEWER_PART = ("state", "percent", "minutes", "looking", "told", "day", "stuck")
+_VIEWER_PART = ("state", "percent", "minutes", "looking", "told", "day", "stuck", "making")
 _ADMIN_PART = ("why", "room", "last_look", "next_look")
 _SEARCHED = ("searching", "stuck", "given_up")
 # A season's status where something brings it and none of it is there.
@@ -230,7 +230,15 @@ def _rows(
         item = None
     copy = None
     parts = rows[key].parts if item is not None else ()
-    if item is not None and there and parts and all(p.another for p in parts):
+    # What is to replace a film's file that a person marked is looked for as if none were there.
+    if (
+        item is not None
+        and there
+        and parts
+        and all(
+            p.another or ((p.replaces or p.costs_none) and item["kind"] == "film") for p in parts
+        )
+    ):
         if admin or item["mine"]:
             copy = item
         item = None
@@ -307,7 +315,8 @@ def _seasons(
         except (EngineError, sqlite3.Error):
             state = None
     engine = {s.number: s for s in state.seasons} if state else {}
-    parts = titles.parts(found, title.key, {n: s.aired for n, s in engine.items()})
+    out = {n: s.aired for n, s in engine.items()}
+    parts = titles.parts(found, title.key, out, admin=admin)
     libraries = lib.scanned_library_ids(conn)
     evicted: dict[int, lib.Evicted] = {}
     if title.tmdb_id or tvdb_id:
@@ -383,8 +392,10 @@ def _part(part: Mapping[str, Any], *, admin: bool) -> dict[str, Any]:
     said["looking"] = bool(said["looking"])
     if admin:
         said.update({k: part[k] for k in _ADMIN_PART if part[k]})
+        if part["kept"]:
+            said.update(title=part["title"], kept=part["kept"])
     elif said["stuck"]:
-        said["stuck"] = said["stuck"] if said["stuck"] in ("room", "disk") else "admin"
+        said["stuck"] = said["stuck"] if said["stuck"] in ("room", "disk", "doubt") else "admin"
     return said
 
 

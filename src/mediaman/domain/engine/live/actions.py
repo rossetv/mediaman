@@ -31,6 +31,7 @@ from mediaman.domain.engine.api import (
     Kind,
     MediaFile,
     Overrides,
+    TakesAFilesPlace,
     TitleKey,
     UnknownDownload,
     UnknownTitle,
@@ -42,6 +43,7 @@ from mediaman.domain.engine.importing.run import (
     CANNOT_MARK,
     DISK_AWAY,
     FINISH_AWAY,
+    USED,
     folder_owners,
     is_not_placed,
     waits_for_disk,
@@ -162,17 +164,21 @@ def _stop_grabs(
     """Cancel these grabs and remove their jobs from the client (when there is one), which
     *later* is handed to do when given, so the caller does not wait for it. A grab
     still being sent is cancelled too: the grabber then never sends it, and takes back out a
-    send that landed. One being imported cannot be cancelled from here, nor one an import took
-    meanwhile: its id is returned, with nothing of it touched."""
+    send that landed. One being imported cannot be cancelled from here once a file of it goes in,
+    nor one an import took meanwhile: its id is returned, with nothing of it touched."""
     left: list[int] = []
     removable: list[str] = []
     for grab_id in grab_ids:
         row = state.get_grab(conn, grab_id)
         if row is None:
             continue
-        if "cancelled" not in state.GRAB_TRANSITIONS[row["state"]]:
-            if row["state"] == "importing":
+        if row["state"] == "importing":
+            if state.cancel_waiting_import(conn, grab_id, now, error=reason):
+                removable.append(row["tracking_id"])
+            else:
                 left.append(grab_id)
+            continue
+        if "cancelled" not in state.GRAB_TRANSITIONS[row["state"]]:
             continue
         try:
             # The row first: once cancelled, no import can start on the job removed below.
@@ -231,7 +237,7 @@ def _download(conn: sqlite3.Connection, ref: str, *, kept: bool = False) -> sqli
         or is_not_placed(row["state"], row["last_error"]) is not kept
     ):
         raise UnknownDownload(f"no download {ref}")
-    if row["state"] == "importing":
+    if row["state"] == "importing" and not state.import_waits(conn, row["id"]):
         raise AlreadyImporting(f"{ref} is being imported")
     return row
 
@@ -253,6 +259,54 @@ def cancel(
     )
     if left:
         raise AlreadyImporting(f"{ref} is being imported")
+
+
+def use_kept(
+    conn: sqlite3.Connection,
+    mode: EngineMode,
+    ref: str,
+    *,
+    replace: Collection[int],
+    now: datetime,
+    client: DownloadClient | None,
+    mapper: PathMapper,
+) -> None:
+    """Have this download kept in doubt imported, as a person said that it is its title's. What else
+    is on its way for no more than it holds is stopped first."""
+    _require_on(mode)
+    row = _download(conn, ref, kept=True)
+    slots = state.grab_slots(conn, row["id"])
+    film = row["kind"] == "movie"
+    if store.is_evicted(
+        conn, episode_ids=() if film else slots, movie_id=row["title_id"] if film else None
+    ):
+        raise Evicted(f"the title of {ref} was evicted")
+    kept = reads.kept_copy(conn, row)
+    if kept is None or not kept.videos:
+        raise UnknownDownload(f"nothing of {ref} can be used")
+    if not set(kept.replaces) <= set(replace):
+        raise TakesAFilesPlace(f"the title of {ref} has a file nobody was told of")
+    marks = ", ".join("?" for _ in slots)
+    others = conn.execute(
+        "SELECT DISTINCT g.id, g.state, g.used FROM engine_grab_items i JOIN engine_grabs g"
+        " ON g.id = i.grab_id WHERE i.active = 1 AND g.id != ? AND g.kind = ?"
+        f" AND COALESCE(i.movie_id, i.episode_id) IN ({marks})",
+        (row["id"], row["kind"], *slots),
+    ).fetchall()
+    stop = [o["id"] for o in others if state.grab_slots(conn, o["id"]) <= slots]
+
+    def stays(other: sqlite3.Row) -> bool:
+        # One that a person chose before is theirs, though its disk may be away and nothing begun.
+        # One that only waits for who watches the file there can still be stopped.
+        goes = other["id"] in stop and state.import_waits(conn, other["id"])
+        return bool(other["used"]) or (other["state"] == "importing" and not goes)
+
+    if any(map(stays, others)):
+        raise AlreadyImporting(f"another copy than {ref} is being imported")
+    if _stop_grabs(conn, stop, now.isoformat(), STOPPED, client=client, mapper=mapper):
+        raise AlreadyImporting(f"another copy than {ref} is being imported")
+    if not state.use_kept(conn, row["id"], now.isoformat(), why=USED, replace=replace):
+        raise UnknownDownload(f"no download {ref}")
 
 
 def remove_kept(

@@ -70,6 +70,18 @@ def test_a_file_that_stayed_or_that_another_link_keeps_frees_nothing(conn, libra
     assert [os.path.exists(one.path) for one in removed.removals(conn)] == [True]
 
 
+def test_a_file_another_link_keeps_is_asked_about_before_it_goes_too(library):
+    linked = _file(library, "linked.mkv", 5)
+    os.link(str(linked["path"]), library / "seed.bin")
+
+    def refuse(path, size):
+        raise OSError("not now")
+
+    deletion.delete_tracked_files([linked], allowed_roots=[str(library.parent)], note=refuse)
+
+    assert os.path.exists(str(linked["path"]))
+
+
 def test_a_note_an_earlier_version_left_of_a_whole_disk_is_passed_over(conn):
     conn.execute(
         "INSERT INTO eviction_meta (key, value) VALUES ('removed:/media/films', ?)",

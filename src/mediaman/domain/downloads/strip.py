@@ -34,6 +34,8 @@ MAX_ITEMS = 20
 # to abandon the title. Everybody sees how often it was searched for.
 STUCK_AFTER_SEARCHES = 9
 
+#: What a viewer is told of one whose copy only an admin can say is this title's.
+ASKS_AN_ADMIN = "A copy was found that may be another title’s. An admin has to look at it first"
 STALE_LINE = "Can’t check downloads"
 
 State = Literal[
@@ -88,6 +90,11 @@ class StripItem:
     #: Of one that needs attention: what is wrong, and where to deal with it, which only an admin is told.
     attention: str = ""
     attention_hint: str = ""
+    #: What it needs is an admin's word on whether a copy is of this title.
+    asks: bool = False
+    #: A release found that waits for an admin's word before room is made for it, and why; for
+    #: anyone else the title is only still looked for.
+    offers: str = ""
     #: Of one that waits for room on its disk, or has room made for it: which; else "".
     space: str = ""
     #: Of one that is done: when, in epoch seconds, and how many bytes its file holds; None
@@ -152,7 +159,7 @@ def _state_of(item: Mapping[str, object]) -> State:
         return "downloading"
     if state == "almost_ready":
         return "almost_ready"
-    if state == "needs_attention":
+    if state == "needs_attention" or item.get("asks"):
         return "needs_attention"
     # One paused waits as one queued does, and its line says why.
     if state in ("queued", "paused"):
@@ -193,7 +200,9 @@ def _current(item: Mapping[str, object]) -> StripItem:
         line=_text(item.get("state_label")) if space else hint,
         poster_url=_text(item.get("poster_url")),
         tmdb_id=tmdb_id,
-        attention=_text(item.get("attention")),
+        attention=_text(item.get("asks")) or _text(item.get("attention")),
+        asks=bool(item.get("asks")),
+        offers=_text(item.get("offers")),
         attention_hint=_text(item.get("attention_hint")),
         seasons=_seasons_of(item),
         bytes_total=_bytes_of(item.get("size_total")) if state == "downloading" else None,
@@ -306,6 +315,8 @@ def _tmdb_ref(item: StripItem) -> str | None:
 
 
 def _shown(item: StripItem, *, admin: bool) -> dict[str, Any]:
+    if admin and item.offers:
+        item = replace(item, state="needs_attention", line="", attention=item.offers)
     told = (item.state == "needs_attention" or bool(item.space)) and admin
     return {
         "key": item.key,
@@ -325,7 +336,7 @@ def _shown(item: StripItem, *, admin: bool) -> dict[str, Any]:
         "href": item.href,
         "poster_url": item.poster_url,
         "art_url": item.art_url,
-        "attention": item.attention if told else "",
+        "attention": item.attention if told else ASKS_AN_ADMIN if item.asks else "",
         "attention_hint": item.attention_hint if told else "",
         "space": item.space,
         "finished_at": item.finished_at,

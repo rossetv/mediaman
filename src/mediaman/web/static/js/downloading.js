@@ -174,7 +174,7 @@
     now: now,
     label: {
       needs_attention: 'Needs attention',
-      waiting_for_space: 'Making room',
+      waiting_for_space: 'Waiting for space',
       searching: 'Looking for a copy',
       stuck: 'Not found yet',
       queued: 'Up next'

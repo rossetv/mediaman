@@ -2231,4 +2231,5 @@ def test_a_heading_over_a_card_that_arrives_with_tmdb_does_not_glide_beside_it()
 
 
 def test_a_badge_says_a_download_held_for_room_waits_for_space() -> None:
-    assert _run("stateBadges")["room"] == "Making room"
+    # With no words from the server, nothing says that titles are going for it.
+    assert _run("stateBadges")["room"] == "Waiting for space"

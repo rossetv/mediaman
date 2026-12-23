@@ -226,6 +226,11 @@ def _base(
         original_language=title["original_language"],
         runtime_minutes=title["runtime_minutes"],
         in_doubt=state.in_doubt_by_slot(conn, unit.kind, unit.title_id),
+        chosen=frozenset(
+            post
+            for one in state.chosen_releases(conn, unit.kind, unit.title_id)
+            for post in one["copies"]
+        ),
         known_elsewhere=_known_elsewhere(conn, unit),
     )
 

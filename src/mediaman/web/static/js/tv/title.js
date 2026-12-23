@@ -717,7 +717,12 @@
   /* OK on a state: when it can be watched. */
   function whenSaid(s) {
     if (s.now.setup) TV.toast(s.now.setup);
-    else if (s.main.mode === 'stuck') TV.toast((W.line(s.data, s.now, !!s.data.admin) || {}).text || 'An admin has to sort this one out.');
+    else if (s.main.mode === 'stuck') {
+      var said = (W.line(s.data, s.now, !!s.data.admin) || {}).text || 'An admin has to sort this one out.';
+      // The TV puts the question, and has no way to answer it.
+      var asks = s.data.admin && s.now.item && s.now.item.stuck === 'doubt';
+      TV.toast(asks ? said + ' Answer it in Downloads on your phone.' : said);
+    }
     else if (s.now.airs) TV.toast(ONCE_OUT);
     else TV.toast(s.data.title + ': ' + s.main.text + '. You can watch it here as soon as it’s ready.');
   }
