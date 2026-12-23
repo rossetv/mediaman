@@ -288,6 +288,8 @@ class SearchRunner:
         self._kept_first: set[int] = set()
         self._first: dict[int, Callable[[sqlite3.Connection], object]] = {}
         self._replacing_jobs: dict[int, frozenset[int]] = {}
+        #: The episodes a press is to send ahead of the rest of its season.
+        self._sooner: dict[int, frozenset[EpisodeRef]] = {}
         #: Of each search running, the indexers that answered and those a daily limit kept out.
         self._turns: dict[int, tuple[frozenset[int], frozenset[int]]] = {}
         #: The units pressed for that a search has yet to finish: what one already running takes
@@ -327,16 +329,28 @@ class SearchRunner:
         with self._asked_lock:
             return frozenset(self._asked_jobs)
 
-    def press(self, unit: Unit, *, requested_by: int | None = None, anew: bool = True) -> int:
+    def press(
+        self,
+        unit: Unit,
+        *,
+        requested_by: int | None = None,
+        anew: bool = True,
+        first: frozenset[EpisodeRef] = frozenset(),
+    ) -> int:
         """Queue a search a person asked for, start that search at once and return its job id;
         a search left waiting from before does not go ahead of it. Without *anew* they did not ask
-        for the unit again, so the wrong copies it had still hold it back."""
+        for the unit again, so the wrong copies it had still hold it back. What holds an episode
+        of *first* is sent ahead of the rest."""
         if anew:
             self._count_anew(unit)
         self._pressed.add(unit)
-        job_id = search_state.enqueue(
-            self._connect(), unit, "press", self._clock().isoformat(), requested_by=requested_by
-        )
+        conn = self._connect()
+        with self._asked_lock:
+            job_id = search_state.enqueue(
+                conn, unit, "press", self._clock().isoformat(), requested_by=requested_by
+            )
+            if first:
+                self._sooner[job_id] = first | self._sooner.get(job_id, frozenset())
         self._start_now(job_id)
         return job_id
 
@@ -487,6 +501,7 @@ class SearchRunner:
             self._rest_jobs.discard(job["id"])
             self._kept_first.discard(job["id"])
             first = self._first.pop(job["id"], None)
+            sooner = self._sooner.pop(job["id"], frozenset())
         if replacing:
             replacing -= state.imported_since(conn, unit.kind, unit.title_id, job["created_at"])
         chosen = replacing
@@ -508,8 +523,9 @@ class SearchRunner:
                 logger.exception("clearing up before search %s failed", job["id"])
         if kept_first and (hits := self._kept_hits(unit, now)):
             outcome = self._retry(
-                conn, unit, hits, now, replacing=replacing, asked=asked, chosen=chosen
-            )
+                conn, unit, hits, now,
+                replacing=replacing, asked=asked, chosen=chosen, sooner=sooner,
+            )  # fmt: skip
             if outcome == "grabbed":
                 return outcome
         try:
@@ -573,7 +589,7 @@ class SearchRunner:
         try:
             outcome = self._take(
                 conn, job, found, ctx, aired, now,
-                replacing=replacing, asked=asked, chosen=chosen, follows=not rest,
+                replacing=replacing, asked=asked, chosen=chosen, follows=not rest, sooner=sooner,
             )  # fmt: skip
         finally:
             self._settle(found.rests)
@@ -603,6 +619,7 @@ class SearchRunner:
         asked: bool,
         chosen: frozenset[int],
         follows: bool,
+        sooner: frozenset[EpisodeRef],
     ) -> str:
         """Judge what a search found, keep it and grab the best of it; how the search ended.
         *follows* says a retry is for a download that failed."""
@@ -649,8 +666,9 @@ class SearchRunner:
             self._keep_another(conn, tried, ctx, aired, replacing, now)
             return ended
         ended = self._grab(
-            ranked, ctx, job["reason"], job["requested_by"], asked=asked, chosen=chosen
-        )
+            ranked, ctx, job["reason"], job["requested_by"],
+            asked=asked, chosen=chosen, sooner=sooner,
+        )  # fmt: skip
         if ended == search_state.NO_SPACE:
             wishes.keep_found(conn, job["id"], now)
         if ended in ("grabbed", "grab_failed", search_state.NO_SPACE):
@@ -700,6 +718,7 @@ class SearchRunner:
         *,
         asked: bool,
         chosen: frozenset[int],
+        sooner: frozenset[EpisodeRef] = frozenset(),
     ) -> str:
         """Grab the best set; a pick that is gone, refused or cannot be fetched now gives way to
         the next best for what it held. A press stops starting grabs after ``GRAB_BUDGET_S``.
@@ -713,6 +732,7 @@ class SearchRunner:
         unavailable = no_room = False
         free = free_bytes_for(self._connect(), ctx.unit)
         covered: set[int] = set()
+        soon = {e.id for e in ctx.episodes if EpisodeRef(e.season, e.number) in sooner}
         # The right copy of another show's file only takes what room is left.
         others = allowance.with_another_shows_file(
             self._connect(), {i for c in ranked for i in c.episode_ids}
@@ -735,7 +755,10 @@ class SearchRunner:
                 continue
             tried = {_key(p) for p in picks}
             left = [c for c in left if _key(c) not in tried]
-            for pick in sorted(picks, key=lambda c: others.issuperset(_slots(c, ctx))):
+            for pick in sorted(
+                picks,
+                key=lambda c: (others.issuperset(_slots(c, ctx)), soon.isdisjoint(_slots(c, ctx))),
+            ):
                 if ends is not None and self._clock() >= ends:
                     logger.info("the press ran out of time before %s; queued a retry", pick.name)
                     job_id = self._queue_retry(
@@ -912,6 +935,7 @@ class SearchRunner:
         replacing: frozenset[int],
         asked: bool,
         chosen: frozenset[int],
+        sooner: frozenset[EpisodeRef] = frozenset(),
     ) -> str:
         try:
             ctx = load_context(conn, unit, now)
@@ -936,7 +960,7 @@ class SearchRunner:
         )
         if not ranked:
             return _none_taken(conn, ctx, verdicts, tried)
-        ended = self._grab(ranked, ctx, "retry", None, asked=asked, chosen=chosen)
+        ended = self._grab(ranked, ctx, "retry", None, asked=asked, chosen=chosen, sooner=sooner)
         if ended == "grabbed":  # else a search follows, which may find one that fits
             self._keep_another(conn, tried, ctx, aired, replacing, now)
         return ended

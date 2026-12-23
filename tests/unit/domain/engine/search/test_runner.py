@@ -15,7 +15,13 @@ from types import SimpleNamespace
 import pytest
 
 from mediaman.domain.engine import state
-from mediaman.domain.engine.api import EngineUnavailable, RejectionKind, ReleaseGone, TitleKey
+from mediaman.domain.engine.api import (
+    EngineUnavailable,
+    EpisodeRef,
+    RejectionKind,
+    ReleaseGone,
+    TitleKey,
+)
 from mediaman.domain.engine.clients.base import DownloadJob
 from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.decide.types import Unit
@@ -473,6 +479,22 @@ def test_a_press_starts_no_grab_once_its_grab_budget_is_spent(world, monkeypatch
     world.queue("press")
     assert runner.run_next() == "grabbed"
     assert [c.name for c, _, _ in grabber.calls] == [E01]
+
+
+def test_the_episode_pressed_is_sent_first_even_after_the_season_is_pressed_again(
+    world, monkeypatch
+):
+    # No worker starts the press beside what is run here.
+    monkeypatch.setattr(runner_module, "JOB_WORKERS", 0)
+    grabber = _Grabber()
+    runner = world.runner(world.slots(_Indexer(E01, E02)), grabber, **FAST)
+    season = Unit("tv", world.series, 1)
+
+    job = runner.press(season, first=frozenset({EpisodeRef(1, 2)}))
+    runner.press(season)
+    assert runner.run_job(job) == "grabbed"
+
+    assert [c.name for c, _, _ in grabber.calls] == [E02, E01]
 
 
 def test_a_press_out_of_time_searches_for_the_rest_at_once_as_the_persons(world):
