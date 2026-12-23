@@ -289,6 +289,19 @@ def test_dates_that_cannot_be_read_are_said_only_where_the_files_say_nothing(
     }
 
 
+def test_a_season_held_by_a_link_says_so_though_its_show_has_unread_dates(conn, root, tmp_path):
+    _season(conn, root, "show", 1)
+    _season(conn, root, "show", 2)
+    episode = root / "show" / "e1.mkv"
+    episode.parent.mkdir(exist_ok=True)
+    episode.write_bytes(b"x")
+    os.link(episode, tmp_path / "other-link.mkv")
+    _track(conn, "show-s1", str(episode))
+    conn.execute("UPDATE media_items SET added_at = 'garbage' WHERE id = 'show-s2'")
+
+    assert _status(conn)["show-s1"] == ("unreadable", "hardlinked")
+
+
 def test_a_title_whose_file_list_cannot_be_read_is_unreadable(conn, root):
     _movie(conn, root, "film")
     conn.execute("UPDATE media_items SET tracked_files = '{'")

@@ -512,7 +512,10 @@ def line_for(
         if disk.trusted and linked[r["id"]] is None:
             return "unreadable", None
         if not place_readable:
-            return "unreadable", "dates_unread"
+            # What else holds it says more than its dates.
+            if linked.get(r["id"]):
+                return "unreadable", "hardlinked"
+            return "unreadable", "shared_file" if r["id"] in shared else "dates_unread"
         if linked.get(r["id"]):
             return "not_reclaimable", "hardlinked"
         if r["id"] in shared:
