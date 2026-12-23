@@ -11,9 +11,8 @@
   waits as after one that took nothing. A job that is merely gone from the client is no proof
   of a deletion, and its grab is held instead (importing.watcher).
 
-A download that was another show's, or may be, is no failure of the season it was for
-(``state.GAVE_UP_SQL``). After ``FAILURE_CAP`` others a season or movie gives up: nothing is grabbed
-in the failed one's place, the planner searches it only weekly, and its requesters are owed the
+Whatever was wrong with them, after ``FAILURE_CAP`` failures a season or movie gives up: nothing is
+grabbed in the failed one's place, the planner searches it only weekly, and its requesters are owed the
 "couldn't find it" mail. A successful import, or a person asking for it again, resets the
 count. Each decision is written in one transaction before anything follows from it, so a
 crash never counts a failure twice or loses one; the mail and the next grab come after.
@@ -69,16 +68,15 @@ _SAME_UPLOAD_SIZE = 0.005
 _WORD_BREAK = re.compile(r"[^a-z0-9]+")
 _YEAR = re.compile(r"(19|20)\d\d")
 
-#: Why a pack is held whose videos' names, or its NZB's, say nothing of their episodes.
+#: Why a pack failed whose videos' names, or its NZB's, say nothing of their episodes.
 UNNAMED = "The videos’ names don’t say which episode each one is"
 #: The same of one video left alone.
 UNNAMED_ONE = "The video’s name doesn’t say which episode it is"
 _ONE_NAME = "NZBGet kept 1 of the "
-#: ``LIKE`` patterns of these reasons, and of ``one_name``: a pack held for one was not at fault.
+#: ``LIKE`` patterns of these reasons, and of ``one_name``.
 CANNOT_TELL = (f"{UNNAMED}%", f"{UNNAMED_ONE}%", f"{_ONE_NAME}%")
-#: So many of a season's packs held so are enough: until a person removes one, no other is taken
-#: for it, as each fills the disk with videos nobody can place. Single episodes still are.
-PACKS_KEPT = 2
+#: So many of a season's packs that failed so are enough: only single episodes are taken for it then.
+PACKS_UNTOLD = 2
 
 #: Once so many of a release group's downloads for a show were another's, or say so inside, no more
 #: of the group's are taken for it, but for one whose own name says it is the show's.
@@ -153,7 +151,7 @@ def _cut_short_before(conn: sqlite3.Connection, grab: sqlite3.Row) -> bool:
 
 
 def one_name(count: int) -> str:
-    """Why a pack is held whose *count* videos NZBGet renamed to one name, each over the last."""
+    """Why a pack failed whose *count* videos NZBGet renamed to one name, each over the last."""
     return f"{_ONE_NAME}{count} videos: it gave them all one name"
 
 
@@ -162,21 +160,15 @@ def cannot_tell(reason: str) -> bool:
     return reason.startswith(tuple(pattern[:-1] for pattern in CANNOT_TELL))
 
 
-def set_aside(
-    conn: sqlite3.Connection, grab_id: int, reason: str, *, now: str, keep: bool = False
-) -> bool:
+def set_aside(conn: sqlite3.Connection, grab_id: int, reason: str, *, now: str) -> bool:
     """Fail the grab as ours and blocklist its release for a time, with nothing counted: one the
     news server gave nothing of until it is given back (news_server), a ``SKIPPED`` one for as long
-    as one that is gone (grabber), and one nobody can place (``CANNOT_TELL``) for good. With *keep*
-    the grab is held for the videos in its folder, its episodes free for another. False when the
-    grab could not fail from where it is."""
+    as one that is gone (grabber). False when the grab could not fail from where it is."""
     grab = state.get_grab(conn, grab_id)
     if grab is None:
         return False
     entries = _blocklist_entries(conn, grab)
-    failed = state.fail_release(
-        conn, grab_id, now, error=reason, blocklist=entries, ours=True, keep=keep
-    )
+    failed = state.fail_release(conn, grab_id, now, error=reason, blocklist=entries, ours=True)
     return failed is not None
 
 
@@ -252,14 +244,11 @@ def deleted_by_hand(conn: sqlite3.Connection, kind: str, title_id: int, release:
 def held_problems(conn: sqlite3.Connection) -> tuple[str, ...]:
     """Each grab that waits for a fix (run.WAITS_FOR_A_FIX_SQL), in plain words for the admin,
     as health reports."""
-    from mediaman.domain.engine.importing.run import USED, WAITS_FOR_A_FIX_SQL
+    from mediaman.domain.engine.importing.run import WAITS_FOR_A_FIX_SQL
 
     rows = conn.execute(
         "SELECT release_title, last_error, kind, title_id FROM engine_grabs g"
-        # One a person has just said is the title's is no problem.
-        f" WHERE {WAITS_FOR_A_FIX_SQL} AND COALESCE(last_error, '') != ?"
-        " ORDER BY state_since, id",
-        (USED,),
+        f" WHERE {WAITS_FOR_A_FIX_SQL} ORDER BY state_since, id"
     ).fetchall()
     # Imported where used: it reads the importer, which imports this module.
     from mediaman.domain.engine.library import asking
@@ -405,7 +394,9 @@ def is_blocked(
         title_id=ctx.unit.title_id,
     ):
         return True
-    if enough_kept(conn, candidate):
+    if too_many_untold(conn, candidate) or state.is_refused(
+        conn, ctx.unit.kind, ctx.unit.title_id, candidate.name
+    ):
         return True
     size = candidate.size_bytes
     if not bad or not size or not candidate.parsed.release_group:
@@ -433,22 +424,26 @@ def blocked_for_its_names(
     return any(map(cannot_tell, reasons))
 
 
-def enough_kept(conn: sqlite3.Connection, candidate: Candidate) -> bool:
-    """Whether *candidate* is a pack no more of which are taken while others are held
-    (``PACKS_KEPT``)."""
-    return candidate.season_pack and _packs_kept(conn, candidate.episode_ids) >= PACKS_KEPT
+def too_many_untold(conn: sqlite3.Connection, candidate: Candidate) -> bool:
+    """Whether *candidate* is a pack no more of which are taken (``PACKS_UNTOLD``)."""
+    return candidate.season_pack and _packs_untold(conn, candidate.episode_ids) >= PACKS_UNTOLD
 
 
-def _packs_kept(conn: sqlite3.Connection, episode_ids: tuple[int, ...]) -> int:
-    """How many downloads of any of these episodes are held as nobody can tell their videos."""
+def _packs_untold(conn: sqlite3.Connection, episode_ids: tuple[int, ...]) -> int:
+    """How many downloads of any of these episodes failed as nobody could tell their videos."""
     marks = ", ".join("?" for _ in episode_ids)
     like = " OR ".join("g.last_error LIKE ?" for _ in CANNOT_TELL)
     row = conn.execute(
         "SELECT COUNT(DISTINCT g.id) FROM engine_grabs g JOIN engine_grab_items i"
-        f" ON i.grab_id = g.id WHERE g.state = 'held' AND ({like}) AND i.episode_id IN ({marks})",
+        f" ON i.grab_id = g.id WHERE g.state = 'failed' AND ({like}) AND i.episode_id IN ({marks})",
         (*CANNOT_TELL, *episode_ids),
     ).fetchone()
     return int(row[0])
+
+
+def is_same_release(one: str, other: str) -> bool:
+    """Whether two names are of one release, posted once or again."""
+    return _upload_key(one) == _upload_key(other)
 
 
 def _upload_key(name: str) -> tuple[str, ...]:

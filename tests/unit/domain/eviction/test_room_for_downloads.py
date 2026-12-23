@@ -35,7 +35,7 @@ from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.grab.grabber import Grabber
 from mediaman.domain.engine.grab.nzb_fetch import HostPacer
-from mediaman.domain.engine.importing.run import NOT_PLACED, Importer
+from mediaman.domain.engine.importing.run import Importer
 from mediaman.domain.engine.importing.watcher import (
     MISSING,
     NOT_FINISHED,
@@ -44,13 +44,13 @@ from mediaman.domain.engine.importing.watcher import (
 from mediaman.domain.engine.indexers.newznab import NewznabItem, NewznabNotNzbError
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
-from mediaman.domain.engine.library import namesakes, presence, store
+from mediaman.domain.engine.library import presence, store
 from mediaman.domain.engine.live import reads, unwritten
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.engine.search import space, wishes
 from mediaman.domain.engine.search.runner import SearchRunner
-from mediaman.domain.eviction import forecast, removed, run
+from mediaman.domain.eviction import removed, run
 from mediaman.domain.eviction.config import EvictionConfig
 from mediaman.domain.eviction.copies import CopyResult
 from mediaman.domain.eviction.disks import NO_ANSWER, LibraryDisk
@@ -445,7 +445,6 @@ def world(conn, tmp_path, monkeypatch):
     monkeypatch.setattr(run, "GB", UNIT)
     monkeypatch.setattr(allowance, "GB", UNIT)
     monkeypatch.setattr(allowance, "library_disks", lambda conn: run.library_disks(conn))
-    monkeypatch.setattr(forecast, "library_disks", lambda conn: run.library_disks(conn))
     monkeypatch.setattr(run, "_SLACK", 0)
     monkeypatch.setattr(run, "_free_now", found.free)
     monkeypatch.setattr(unwritten, "ROOM_MARGIN", UNIT)
@@ -653,18 +652,6 @@ def test_the_part_a_killed_copy_left_is_removed_at_start_so_its_room_is_not_made
     assert world.evicts() == 0
     write(target.parent / ".mediaman-part-efgh5678", 7)
     assert world.evicts() == 0
-
-
-def test_a_download_whose_video_cannot_be_placed_is_made_no_room_for(world):
-    world.title()
-    world.set_free(KEEP)
-    world.download("Amber", 10)
-    world.download("Birch", 10, copied=True)
-    for ref in ("Amber", "Birch"):
-        world.to(ref, "held", f"{NOT_PLACED}: film.mkv")
-
-    assert world.evicts() == 0
-    assert world.notice(str(world.library)) is None
 
 
 def test_nothing_goes_for_a_download_the_client_says_nothing_of_and_an_admin_is_told(world):
@@ -2083,37 +2070,6 @@ def test_no_title_goes_for_a_dead_release_beside_a_right_copy_held_for_room(worl
         assert hunt.search() == "no_space"
 
         assert world.evicts() == 0 and _asked_again(world) == 0
-
-
-@pytest.mark.parametrize("told_by", ["the next round", "the next search"])
-def test_a_choice_ends_and_no_title_goes_for_it_once_part_of_it_came_another_way(
-    world, search, told_by
-):
-    """Of a release that is likely one file of both episodes."""
-    conn = world.conn
-    with _Hunt(world, ["", ""], _Episodes({"S01E01E02": 23}), _Sent(world)) as hunt:
-        store.add_series(conn, tmdb_id=901, title="Quiet Engines", year=2024, now=ISO)
-        namesakes.link(conn)
-        conn.commit()
-        # The titles there are make its room.
-        world.set_free(22)
-        assert hunt.search("press") == "unsure_no_space"
-        (asked,) = wishes.in_question(conn, world.now)
-        wishes.answer(conn, asked.ref, world.now, use=True)
-        assert world.engine.wishes() != ()
-
-        episode = store.list_episodes(conn, hunt.unit.title_id)[0]["id"]
-        store.record_episode_file(conn, (episode,), "1.mkv", ISO, size_bytes=UNIT)
-        assert world.evicts() == 0
-        if told_by == "the next round":
-            _asked_again(world)
-            last = "SELECT outcome FROM engine_search_jobs WHERE outcome IS NOT NULL"
-            assert [row[0] for row in conn.execute(last)] == ["chosen_over"]
-            # What of it is still missing is looked for.
-            assert search_state.waiting_units(conn) == {hunt.unit}
-        else:
-            assert hunt.search() == "chosen_over"
-        assert state.titles_chosen_for(conn) == []
 
 
 def test_a_missing_episode_gets_its_room_beside_a_right_copy_held_for_room(world, search):

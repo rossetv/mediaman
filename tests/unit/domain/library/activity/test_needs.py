@@ -14,14 +14,12 @@ from mediaman.domain.engine.api import (
     CLIENT_NOT_ANSWERING,
     CLIENT_PAUSED,
     DAILY_LIMIT,
-    NO_ROOM,
     Asks,
     DiskUse,
     EngineError,
     EpisodeRef,
     Health,
     Landing,
-    QueueStatus,
     Release,
     TitleKey,
 )
@@ -564,20 +562,6 @@ def test_titles_whose_room_cannot_be_told_stand_in_that_line_alone(conn, fake):
     assert [e["kind"] for e in said["needs"] + said["now"]] == ["disk", "downloading"]
 
 
-def test_a_show_that_waits_for_a_word_and_downloads_as_well_says_both(conn, fake):
-    fake.add_title(SHOW)
-    fake.fail_in_doubt(_episode(fake, 1), "a.mkv", "its name says another country")
-    fake.progress(_episode(fake, 2), 500, bytes_per_second=5)
-
-    said = say(conn, rate=5.0)
-
-    [asks] = said["needs"]
-    assert asks["title"] == "A copy of Salt Road may be another title’s"
-    [way] = said["now"]
-    # Asked about in one line, and named in the other, which tells how fast it moves.
-    assert (way["title"], way["rate"]) == ("Downloading Salt Road", 5.0)
-
-
 def test_a_title_stuck_for_something_else_is_not_asked_about_by_the_disk_as_well(conn, fake):
     fake.hold(grab(fake, FILM), "the file is damaged")
     _eviction(conn, "waiting", title="Paper Lanterns", key="movie:501")
@@ -832,33 +816,3 @@ def test_a_show_with_one_episode_filed_while_a_better_copy_downloads_is_download
     [entry] = say(conn, rate=5.0)["now"]
 
     assert (entry["title"], entry["rate"]) == ("Downloading Salt Road", 5.0)
-
-
-@pytest.mark.parametrize("stuck", ["for a word", "for room"])
-def test_what_the_news_server_refuses_is_on_hold_though_a_part_of_it_needs_an_answer(
-    conn, fake, monkeypatch, stuck
-):
-    _two_shows_of_one_name(fake)
-    if stuck == "for a word":
-        fake.fail_in_doubt(_episode(fake, 1), "a.mkv", "its name says another country")
-    # Refused already, though the last look at the health has not said so yet.
-    monkeypatch.setattr(news_server, "problems", lambda conn: (news_server.PROBLEM,))
-    fake.progress(_episode(fake, 2), 500, bytes_per_second=5)
-    if stuck == "for room":
-        found = fake.queue
-
-        def short_of_room():
-            return tuple(
-                replace(q, attention=NO_ROOM) if q.status is QueueStatus.SEARCHING else q
-                for q in found()
-            )
-
-        monkeypatch.setattr(fake, "queue", short_of_room)
-
-    said = say(conn, rate=5.0)
-
-    [way] = [e for e in said["now"] if e["to"] == "downloads"]
-    # A question about a copy has the year in it, so every line has.
-    name = "Salt Road (2005)" if stuck == "for a word" else "Salt Road"
-    assert (way["kind"], way["title"]) == ("on_hold", f"{name} is on hold")
-    assert "rate" not in way and "live" not in way

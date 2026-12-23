@@ -104,12 +104,3 @@ def _wanted(conn: sqlite3.Connection, series_id: int) -> QualityProfile | None:
         )
         return None
     return None if found is None else found[1]
-
-
-def languages_of(conn: sqlite3.Connection, series_id: int) -> tuple[str | None, str | None]:
-    """The show's own language and the one wanted for it."""
-    series, wanted = store.get_series(conn, series_id), _wanted(conn, series_id)
-    return (
-        None if series is None else series["original_language"],
-        None if wanted is None else wanted.preferred_language,
-    )

@@ -8,7 +8,6 @@ import logging
 import sqlite3
 import threading
 from collections.abc import Callable
-from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
@@ -54,31 +53,6 @@ class StopBody(BaseModel):
 
 class AnotherBody(BaseModel):
     smaller: bool = False
-
-
-class RemoveBody(BaseModel):
-    #: The kept copy the title's row showed; of a leftover's own row it is not asked.
-    download: str = Field(default="", max_length=200)
-
-
-class UseBody(BaseModel):
-    download: str = Field(max_length=200)
-    #: The copies that are there which the page said it takes the place of.
-    replaces: list[int] = Field(default_factory=list, max_length=1000)
-    #: Whether the page said that titles may be deleted to make room for it; None where it sent
-    #: nothing, as one left open over an update.
-    evicts: bool | None = None
-
-
-class GiveBody(BaseModel):
-    download: str = Field(max_length=200)
-    #: Whether the page said that titles may be deleted to make room for it.
-    evicts: bool = False
-
-
-class OthersBody(BaseModel):
-    #: The kept copies the page said it is for.
-    downloads: list[Annotated[str, Field(max_length=200)]] = Field(min_length=1, max_length=5000)
 
 
 def _press(
@@ -163,59 +137,6 @@ def downloads_clear(
 ) -> JSONResponse:
     """Clear the row of a try for another copy that is over."""
     return _press(request, admin, key, jobs.clear_tried)
-
-
-@router.post("/api/downloads/{key}/use")
-def downloads_use(
-    request: Request, key: str, body: UseBody, admin: str = Depends(get_current_admin)
-) -> JSONResponse:
-    """Take a kept copy that may be another title's for this title, as its admin says it is. The
-    answer's ``waits`` says whether it waits for room before it goes in."""
-    waits = False
-
-    def use(_conn: sqlite3.Connection, row: titles.Row) -> None:
-        nonlocal waits
-        waits = jobs.use_row(row, body.download, replaces=body.replaces, evicts=body.evicts)
-
-    return _press(request, admin, key, use, more=lambda: {"waits": waits})
-
-
-@router.post("/api/downloads/{key}/give")
-def downloads_give(
-    request: Request, key: str, body: GiveBody, admin: str = Depends(get_current_admin)
-) -> JSONResponse:
-    """Put a kept copy in the other show of the name that it is of and that has no file of it. The
-    answer's ``waits`` is as of ``use``."""
-    waits = False
-
-    def give(_conn: sqlite3.Connection, row: titles.Row) -> None:
-        nonlocal waits
-        waits = jobs.give_row(row, body.download, evicts=body.evicts)
-
-    return _press(request, admin, key, give, more=lambda: {"waits": waits})
-
-
-@router.post("/api/downloads/{key}/clear-others")
-def downloads_clear_others(
-    request: Request, key: str, body: OthersBody, admin: str = Depends(get_current_admin)
-) -> JSONResponse:
-    """Remove the kept copies of a title that are another show's which has them already. The answer
-    says how many went (``removed``) and how many of those shown stay (``stay``)."""
-    said: dict[str, object] = {}
-
-    def clear(_conn: sqlite3.Connection, row: titles.Row) -> None:
-        said["removed"], said["stay"] = jobs.clear_others(row, body.downloads)
-
-    return _press(request, admin, key, clear, more=lambda: said)
-
-
-@router.post("/api/downloads/{key}/remove")
-def downloads_remove(
-    request: Request, key: str, body: RemoveBody, admin: str = Depends(get_current_admin)
-) -> JSONResponse:
-    """Remove a failed download kept for a video nobody could place, with its folder, and
-    nothing else."""
-    return _press(request, admin, key, lambda _conn, row: jobs.remove_row(row, body.download))
 
 
 @router.post("/api/downloads/{key}/forget")
