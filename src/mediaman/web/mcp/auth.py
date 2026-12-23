@@ -6,7 +6,7 @@ import logging
 from urllib.parse import urlsplit
 
 from starlette.requests import Request
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, Response
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from mediaman.domain.auth.oauth import provider, store
@@ -14,6 +14,7 @@ from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit.ip_resolver import get_client_ip
 from mediaman.platform.rate_limit.limiters import RateLimiter
 from mediaman.web.mcp.caller import McpCaller, reset_caller, set_caller
+from mediaman.web.mcp.threads import run_blocking
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +52,40 @@ def _bearer(request: Request) -> str | None:
     return token
 
 
+def _admit(request: Request) -> McpCaller | Response:
+    """The caller *request* is from, or the refusal to send. It writes, and a write waits for
+    SQLite's lock, so it never runs on the event loop."""
+    base = configured_base()
+    if not base:
+        return JSONResponse({"detail": "Not Found"}, status_code=404)
+    if request.headers.get("host", "").lower().removesuffix(":443") != _host_of(base):
+        return JSONResponse({"error": "invalid_host"}, status_code=421)
+    if not _IP_LIMITER.check(get_client_ip(request)):
+        return _too_many(_IP_LIMITER, get_client_ip(request))
+    token = _bearer(request)
+    conn = get_db()
+    found = store.connection_for_token(conn, token) if token else None
+    if found is None:
+        challenge = f'Bearer resource_metadata="{base}/.well-known/oauth-protected-resource/mcp"'
+        if _presented(request):
+            challenge += ', error="invalid_token"'
+        return JSONResponse(
+            {"error": "invalid_token"}, status_code=401, headers={"WWW-Authenticate": challenge}
+        )
+    key = str(found.connection_id)
+    if not _CONNECTION_LIMITER.check(key):
+        return _too_many(_CONNECTION_LIMITER, key)
+    store.touch(conn, found.connection_id)
+    return McpCaller(
+        user_id=found.user_id,
+        username=found.username,
+        role=found.role,
+        connection_id=found.connection_id,
+        client_name=found.display_name,
+        public_id=found.public_id,
+    )
+
+
 class BearerWrapper:
     """Serve *app* at ``/mcp`` to callers who hold a live access token.
 
@@ -65,46 +100,10 @@ class BearerWrapper:
         if scope["type"] != "http":
             await self._app(scope, receive, send)
             return
-        request = Request(scope)
-        base = configured_base()
-        if not base:
-            await JSONResponse({"detail": "Not Found"}, status_code=404)(scope, receive, send)
+        caller = await run_blocking(_admit, Request(scope))
+        if isinstance(caller, Response):
+            await caller(scope, receive, send)
             return
-        if request.headers.get("host", "").lower().removesuffix(":443") != _host_of(base):
-            await JSONResponse({"error": "invalid_host"}, status_code=421)(scope, receive, send)
-            return
-        if not _IP_LIMITER.check(get_client_ip(request)):
-            await _too_many(_IP_LIMITER, get_client_ip(request))(scope, receive, send)
-            return
-        token = _bearer(request)
-        conn = get_db()
-        found = store.connection_for_token(conn, token) if token else None
-        if found is None:
-            challenge = (
-                f'Bearer resource_metadata="{base}/.well-known/oauth-protected-resource/mcp"'
-            )
-            if _presented(request):
-                challenge += ', error="invalid_token"'
-            response = JSONResponse(
-                {"error": "invalid_token"},
-                status_code=401,
-                headers={"WWW-Authenticate": challenge},
-            )
-            await response(scope, receive, send)
-            return
-        key = str(found.connection_id)
-        if not _CONNECTION_LIMITER.check(key):
-            await _too_many(_CONNECTION_LIMITER, key)(scope, receive, send)
-            return
-        store.touch(conn, found.connection_id)
-        caller = McpCaller(
-            user_id=found.user_id,
-            username=found.username,
-            role=found.role,
-            connection_id=found.connection_id,
-            client_name=found.display_name,
-            public_id=found.public_id,
-        )
         # The sub-app serves its one endpoint at "/".
         inner = {**scope, "path": "/", "raw_path": b"/"}
         marker = set_caller(caller)

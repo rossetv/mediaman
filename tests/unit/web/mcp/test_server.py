@@ -5,7 +5,11 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import sqlite3
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
+import anyio.to_thread
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -264,3 +268,89 @@ def test_a_connection_is_not_limited_at_a_busy_minutes_worth_of_tool_calls(conn,
     auth_module._CONNECTION_LIMITER.reset()
     auth_module._IP_LIMITER.reset()
     assert codes == {200}
+
+
+def test_a_call_that_waits_for_the_database_holds_up_no_other_request(conn, stubs, db_path):
+    app = _app()
+
+    @app.get("/ping")
+    async def ping() -> str:
+        return "pong"
+
+    writer = sqlite3.connect(db_path, check_same_thread=False)
+    with TestClient(app, base_url=BASE) as client, ThreadPoolExecutor(2) as pool:
+        token = connect(conn, "alice")
+        assert _rpc(client, token, "tools/list").status_code == 200
+        conn.execute("UPDATE mcp_connections SET last_used_at = NULL")
+        conn.commit()
+        writer.execute("BEGIN IMMEDIATE")
+        try:
+            call = pool.submit(_rpc, client, token, "tools/list")
+            with pytest.raises(TimeoutError):
+                call.result(0.3)
+            assert pool.submit(client.get, "/ping").result(3).json() == "pong"
+        finally:
+            writer.rollback()
+            writer.close()
+        assert call.result(10).status_code == 200
+
+
+def test_slow_tools_leave_the_pages_their_threads(conn):
+    release = threading.Event()
+
+    @registry.tool(role="any", twin="GET /x", read_only=True)
+    def slow() -> registry.CallToolResult:
+        """Take long."""
+        release.wait(20)
+        return registry.ok("done", {})
+
+    app = _app()
+
+    @app.get("/few-threads")
+    async def few_threads() -> None:
+        anyio.to_thread.current_default_thread_limiter().total_tokens = 2
+
+    @app.get("/page")
+    def page() -> str:
+        return "page"
+
+    with TestClient(app, base_url=BASE) as client, ThreadPoolExecutor(4) as pool:
+        token = connect(conn, "alice")
+        client.get("/few-threads")
+        try:
+            calls = [
+                pool.submit(_rpc, client, token, "tools/call", {"name": "slow", "arguments": {}})
+                for _ in range(3)
+            ]
+            with pytest.raises(TimeoutError):
+                calls[0].result(0.5)
+            assert pool.submit(client.get, "/page").result(3).json() == "page"
+        finally:
+            release.set()
+        assert {call.result(10).status_code for call in calls} == {200}
+
+
+def test_a_client_is_offered_no_stream_that_would_stay_open_with_nothing_to_say(conn, stubs):
+    meta = {
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientInfo": {"name": "Claude", "version": "1"},
+        "io.modelcontextprotocol/clientCapabilities": {},
+    }
+    with TestClient(_app(), base_url=BASE) as client:
+        response = client.post(
+            "/mcp",
+            headers={
+                "Authorization": f"Bearer {connect(conn, 'alice')}",
+                "Host": HOST,
+                "Accept": "application/json, text/event-stream",
+                "MCP-Protocol-Version": "2026-07-28",
+                "Mcp-Method": "server/discover",
+            },
+            json={
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "server/discover",
+                "params": {"_meta": meta},
+            },
+        )
+    assert response.json()["result"]["capabilities"]["tools"]["listChanged"] is False
