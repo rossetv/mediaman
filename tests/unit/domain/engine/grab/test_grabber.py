@@ -379,6 +379,19 @@ def test_a_twin_on_another_indexer_is_fetched_when_the_first_is_gone(world):
     assert (world.status.get(alpha).grab_count, world.status.get(beta).grab_count) == (0, 1)
 
 
+def test_two_episodes_of_one_batch_are_fetched_from_two_indexers_on_one_level(world):
+    ctx = world.tv()
+    grabber = world.grabber()
+    served = []
+    for number in (1, 2):
+        name = f"Example.Show.S01E0{number}.1080p.WEB-DL-GRP"
+        twin = world.release(ctx, name=name, on=1)
+        post = replace(world.release(ctx, name=name), fallbacks=(twin,))
+        ref = grabber.grab(Verdict(post), ctx, origin="press")
+        served.append(world.grab_row(ref)["indexer_id"])
+    assert served == world.indexer_ids
+
+
 def test_an_indexer_over_its_daily_grab_limit_is_passed_over_for_a_twin(world):
     ctx = world.tv()
     alpha, beta = world.indexer_ids
