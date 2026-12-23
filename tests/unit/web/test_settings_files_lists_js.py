@@ -141,3 +141,7 @@ def test_a_folder_with_titles_that_takes_no_writing_gets_one_line_and_no_button(
 
     assert "can’t write to this folder" in got["state"] and "still plays" in got["state"]
     assert got["top"] == "" and not got["button"]
+
+
+def test_a_folder_pair_saved_with_a_note_says_it_and_is_not_marked_as_found() -> None:
+    assert _run("pathsNote") == {"told": ["Not made."], "found": False}

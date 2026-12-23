@@ -414,6 +414,19 @@ const scenarios = {
     return { relative, missing, found, sent: p.calls[1][2], left: inputs[1].value };
   },
 
+  // Added, though the folder could not be made.
+  async pathsNote() {
+    const p = await page('settings/files/paths', { client: { id: 1, name: 'NZBGet' } }, {
+      'POST /api/engine/path-mappings': (body) => ({ ok: true, mapping: Object.assign({ id: 5 }, body), note: 'Not made.' }),
+    });
+    const inputs = p.top().querySelectorAll('input');
+    inputs[0].value = '/downloads/done';
+    inputs[1].value = '/data/done';
+    fire(p.doc, p.top().querySelector('form'), 'submit');
+    await settle();
+    return { told: p.toasts.map((t) => t.message), found: p.F.data.mappings[0].exists };
+  },
+
   async pathsNoClient() {
     const p = await page('settings/files/paths', {}, {});
     return { forms: p.count('form'), to: p.top().querySelector('[data-you-go]').getAttribute('data-you-go') };
