@@ -553,21 +553,21 @@ def _upgrade(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
         quality=candidate.quality,
         revision=candidate.revision,
         score=ctx.merged.language_score(list(candidate.languages), ctx.original_language),
+        sound=ctx.merged.sound(list(candidate.languages), ctx.original_language),
         release_group=candidate.parsed.release_group,
     )
     only_alone = "" if chosen(candidate, ctx) else awkward(candidate, ctx)
     wrong_colours = ""
     if picture(candidate, ctx) < 0 and not chosen(candidate, ctx):
         wrong_colours = "it has Dolby Vision alone, wrong in colour on a screen without it"
-    only_alone = only_alone or wrong_colours
     for slot in _slots(candidate, ctx):
         current = ctx.standings.get(slot)
         if current is None:
             if _is_of_the_file(candidate, ctx, slot):
                 text = "it is the release of the very file that is to be replaced"
                 return [Refusal(RejectionKind.EXISTING_FILE, text, Reason.NOT_AN_UPGRADE)]
-            if slot in ctx.dubbed and only_alone:
-                text = f"{only_alone}, so it does not replace the file there"
+            if slot in ctx.dubbed and wrong_colours:
+                text = f"{wrong_colours}, so it does not replace the file there"
                 return [Refusal(RejectionKind.EXISTING_FILE, text, Reason.NOT_AN_UPGRADE)]
             if slot in ctx.dubbed and _cannot_tell(candidate, ctx):
                 text = "it may be another title, which nothing in it would tell"
@@ -580,15 +580,17 @@ def _upgrade(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
         stopped = slot in ctx.stopped
         better = is_upgrade(ctx.merged, current, offered, series_type=ctx.series_type)
         sure = not _cannot_tell(candidate, ctx)
-        if better and not stopped and not own and not only_alone and sure:
+        # A poor copy in a better language is still worth more than the file.
+        barred = wrong_colours or (only_alone if offered.sound >= current.sound else "")
+        if better and not stopped and not own and not barred and sure:
             continue
         text = "it is no better than the file already there"
         if stopped:
             text = "a person stopped another copy of the file already there"
         elif own:
             text = "it is the release the file already there came from"
-        elif better and only_alone:
-            text = f"{only_alone}, so it does not replace the file there"
+        elif better and barred:
+            text = f"{barred}, so it does not replace the file there"
         elif better:
             text = "it may be another title, which nothing in it would tell"
         elif current.score >= PREFERRED_LANGUAGE_SCORE > offered.score:

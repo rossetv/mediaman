@@ -664,11 +664,9 @@ _SUBTITLED = "Example.Show.S01E02.VOSTFR.1080p.WEB-DL-GRP"
 @pytest.mark.parametrize(("name", "mb"), [(_THIN_COPY, 250), (_SUBTITLED, 2000)])
 def test_such_a_copy_is_taken_alone_but_never_replaces_a_file(name, mb) -> None:
     assert _sized(name, mb).accepted
-    for here in (
-        {"standings": {102: Standing(q.WEBDL_720P)}},
-        {"dubbed": frozenset({102})},
-    ):
-        assert not _sized(name, mb, **here).accepted, here
+    assert not _sized(name, mb, standings={102: Standing(q.WEBDL_720P)}).accepted
+    # A file marked as dubbed is of no use as it is.
+    assert _sized(name, mb, dubbed=frozenset({102})).accepted
     # A person may still have it.
     picked = _sized(name, mb, standings={102: Standing(q.WEBDL_720P)})
     assert _as_release(picked).takeable(replace_existing=True)
@@ -756,3 +754,12 @@ def test_a_copy_in_a_leaner_codec_is_thin_only_at_a_smaller_size(tags, mb_a_minu
     name = f"Example.Show.S01E02.{tags}-GRP"
     there = {"standings": {102: Standing(q.SDTV)}}
     assert _sized(name, mb_a_minute * 40, **there).accepted is not thin
+
+
+@pytest.mark.parametrize(("sound", "taken"), [(2, True), (1, True), (0, False)])
+def test_a_thin_copy_replaces_a_file_only_for_a_better_language(sound, taken) -> None:
+    profile = _REMUXES.merged({"preferred_language": "de"})
+    there = Standing(q.WEBDL_1080P, score=-100 if sound else 100, sound=sound)
+    name = "Example.Show.S01E02.GERMAN.1080p.WEB-DL-THIN"
+    ours = {"original_language": "ja", "profile": profile, "merged": profile}
+    assert _sized(name, 250, standings={102: there}, **ours).accepted is taken

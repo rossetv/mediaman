@@ -36,6 +36,8 @@ class Standing:
     length: float | None = None
     #: Its languages do not say whether it holds the preferred one.
     language_open: bool = False
+    #: ``QualityProfile.sound`` of its languages, as releases are ranked by: smaller is better.
+    sound: int = 0
 
 
 def gives_up_language(current: Standing, score: int) -> bool:
