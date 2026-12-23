@@ -18,7 +18,6 @@ from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit.instances import SETTINGS_WRITE_LIMITER
 from mediaman.shared.time import now_iso
 from mediaman.web.responses import respond_err, respond_ok
-from mediaman.web.routes import setup_import
 from mediaman.web.routes.settings.engine_common import require_engine, throttled
 from mediaman.web.routes.settings.engine_media import library_names
 
@@ -121,6 +120,9 @@ def save_quality_files(
     except quality_files.Refused as exc:
         return respond_err(exc.code, status=exc.status, message=exc.message, **exc.extra)
     if added:
+        # Here, as setup's routes import the settings ones.
+        from mediaman.web.routes import setup_import
+
         setup_import.mark_roots(conn)
     return _page()
 
