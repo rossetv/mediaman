@@ -4,7 +4,7 @@
 {% macro row(view, icon, tone, label, id, value="") -%}
 <button type="button" class="yo-row" data-you-go="{{ view }}" id="{{ id }}"><span class="yo-row__ico yo-ico--{{ tone }}">{{ c.icon(icon) }}</span><span class="yo-row__label">{{ label }}</span><span class="yo-row__value" data-row-value>{{ value }}</span>{{ c.icon("i-chevron-right", "yo-row__chev") }}</button>
 {%- endmacro %}
-<div data-you-group="profile" data-styles="/static/css/_password.css?v={{ static_v }}" data-scripts="/static/js/core/reauth.js?v={{ static_v }} /static/js/password-form.js?v={{ static_v }} /static/js/settings/rows.js?v={{ static_v }} /static/js/account.js?v={{ static_v }} /static/js/profile-picture.js?v={{ static_v }} /static/js/profile-plex.js?v={{ static_v }} /static/js/profile-playback.js?v={{ static_v }}">
+<div data-you-group="profile" data-styles="/static/css/_password.css?v={{ asset_v('css/_password.css') }}" data-scripts="/static/js/core/reauth.js?v={{ asset_v('js/core/reauth.js') }} /static/js/password-form.js?v={{ asset_v('js/password-form.js') }} /static/js/settings/rows.js?v={{ asset_v('js/settings/rows.js') }} /static/js/account.js?v={{ asset_v('js/account.js') }} /static/js/profile-picture.js?v={{ asset_v('js/profile-picture.js') }} /static/js/profile-plex.js?v={{ asset_v('js/profile-plex.js') }} /static/js/profile-playback.js?v={{ asset_v('js/profile-playback.js') }}">
   <div class="you-view" data-view="profile" data-title="Profile">
     <div class="yo-head">
       <button type="button" class="yo-pic" id="pic-open" data-you-from="profile/picture" aria-label="Change your picture">

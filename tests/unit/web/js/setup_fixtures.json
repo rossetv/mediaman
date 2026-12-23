@@ -84,7 +84,6 @@
     "state": "none",
     "line": null
    },
-   "asks": [],
    "hidden": []
   },
   "plex_no_libraries": {
@@ -124,7 +123,6 @@
     "state": "none",
     "line": null
    },
-   "asks": [],
    "hidden": []
   },
   "plex_no_folders": {
@@ -164,7 +162,6 @@
     "state": "none",
     "line": null
    },
-   "asks": [],
    "hidden": []
   },
   "plex_connected": {
@@ -207,7 +204,6 @@
     "state": "none",
     "line": "MEDIAMAN_DELETE_ROOTS: /media/films:/media/telly"
    },
-   "asks": [],
    "hidden": []
   },
   "tmdb_connected": {
@@ -249,7 +245,6 @@
     "state": "none",
     "line": "MEDIAMAN_DELETE_ROOTS: /media/films:/media/telly"
    },
-   "asks": [],
    "hidden": []
   },
   "library_moved": {
@@ -294,7 +289,6 @@
     "state": "none",
     "line": "MEDIAMAN_DELETE_ROOTS: /media/films:/media/telly"
    },
-   "asks": [],
    "hidden": []
   },
   "library_one_app": {
@@ -338,7 +332,6 @@
     "state": "none",
     "line": "MEDIAMAN_DELETE_ROOTS: /media/films:/media/telly"
    },
-   "asks": [],
    "hidden": []
   },
   "library_reading": {
@@ -380,7 +373,6 @@
     "state": "none",
     "line": "MEDIAMAN_DELETE_ROOTS: /media/films:/media/telly"
    },
-   "asks": [],
    "hidden": []
   },
   "library_from_plex": {
@@ -422,7 +414,6 @@
     "state": "none",
     "line": "MEDIAMAN_DELETE_ROOTS: /media/films:/media/telly"
    },
-   "asks": [],
    "hidden": []
   },
   "library_empty": {
@@ -464,7 +455,6 @@
     "state": "none",
     "line": "MEDIAMAN_DELETE_ROOTS: /media/films:/media/telly"
    },
-   "asks": [],
    "hidden": []
   },
   "library_not_read": {
@@ -506,7 +496,6 @@
     "state": "none",
     "line": "MEDIAMAN_DELETE_ROOTS: /media/films:/media/telly"
    },
-   "asks": [],
    "hidden": []
   },
   "ready_for_a_title": {
@@ -548,7 +537,6 @@
     "state": "none",
     "line": "MEDIAMAN_DELETE_ROOTS: /media/films:/media/telly"
    },
-   "asks": [],
    "hidden": []
   },
   "title_picked_early": {
@@ -599,7 +587,6 @@
     "state": "none",
     "line": "MEDIAMAN_DELETE_ROOTS: /media/films:/media/telly"
    },
-   "asks": [],
    "hidden": []
   },
   "show_picked": {
@@ -647,7 +634,6 @@
     "state": "none",
     "line": "MEDIAMAN_DELETE_ROOTS: /media/films:/media/telly"
    },
-   "asks": [],
    "hidden": []
   },
   "downloads_off": {
@@ -689,7 +675,6 @@
     "state": "none",
     "line": "MEDIAMAN_DELETE_ROOTS: /media/films:/media/telly"
    },
-   "asks": [],
    "hidden": []
   },
   "overview_two_left": {
@@ -734,7 +719,6 @@
     "state": "none",
     "line": "MEDIAMAN_DELETE_ROOTS: /media/films:/media/telly"
    },
-   "asks": [],
    "hidden": []
   },
   "overview_all": {
@@ -776,7 +760,6 @@
     "state": "ok",
     "line": null
    },
-   "asks": [],
    "hidden": [
     "delete"
    ]
@@ -817,7 +800,6 @@
     "state": "ok",
     "line": null
    },
-   "asks": [],
    "hidden": [
     "delete"
    ]
@@ -861,7 +843,6 @@
     "state": "some",
     "line": "MEDIAMAN_DELETE_ROOTS: /media/films:/media/telly"
    },
-   "asks": [],
    "hidden": []
   },
   "delete_cannot": {
@@ -903,7 +884,6 @@
     "state": "cannot",
     "line": null
    },
-   "asks": [],
    "hidden": []
   }
  },

@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import bcrypt
+import jinja2.defaults
 import pytest
 
 from mediaman.web.cookies import HOST_SESSION_COOKIE
@@ -17,6 +18,9 @@ from mediaman.web.cookies import HOST_SESSION_COOKIE
 # Tests directory root, used by ``pytest_collection_modifyitems`` to attach
 # unit/integration markers based on which subtree a test file lives under.
 _TESTS_ROOT = Path(__file__).resolve().parent
+
+# A test's own template environment has no digests; the app's gives each asset its own.
+jinja2.defaults.DEFAULT_NAMESPACE.setdefault("asset_v", lambda path: "")
 
 
 def pytest_collection_modifyitems(config, items):

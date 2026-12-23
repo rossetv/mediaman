@@ -26,6 +26,7 @@ from mediaman.domain.eviction.line import (
     scan_zone,
 )
 from mediaman.domain.eviction.playing import PlayingNow
+from mediaman.domain.eviction.removed import note_removal
 from mediaman.platform.storage import deletion, mounts
 from tests.helpers.factories import (
     insert_admin_user,
@@ -271,6 +272,41 @@ def test_a_title_whose_dates_cannot_be_read_holds_its_show(conn, root):
         "show-s2",
     }
     assert line[0].media_item_id == "fine"
+
+
+def test_dates_that_cannot_be_read_are_said_only_where_the_files_say_nothing(
+    conn, root, tmp_path_factory, monkeypatch
+):
+    elsewhere = tmp_path_factory.mktemp("elsewhere")
+    monkeypatch.setitem(globals(), "FOLDER", str(elsewhere.parent))
+    _movie(conn, elsewhere, "outside")
+    _movie(conn, root, "inside")
+    conn.execute("UPDATE media_items SET added_at = 'garbage'")
+
+    assert _status(conn) == {
+        "outside": ("outside_folders", None),
+        "inside": ("unreadable", "dates_unread"),
+    }
+
+
+def test_a_season_held_by_a_link_says_so_though_its_show_has_unread_dates(conn, root, tmp_path):
+    _season(conn, root, "show", 1)
+    _season(conn, root, "show", 2)
+    episode = root / "show" / "e1.mkv"
+    episode.parent.mkdir(exist_ok=True)
+    episode.write_bytes(b"x")
+    os.link(episode, tmp_path / "other-link.mkv")
+    _track(conn, "show-s1", str(episode))
+    conn.execute("UPDATE media_items SET added_at = 'garbage' WHERE id = 'show-s2'")
+
+    assert _status(conn)["show-s1"] == ("unreadable", "hardlinked")
+
+
+def test_a_title_whose_file_list_cannot_be_read_is_unreadable(conn, root):
+    _movie(conn, root, "film")
+    conn.execute("UPDATE media_items SET tracked_files = '{'")
+
+    assert _status(conn) == {"film": ("unreadable", None)}
 
 
 def test_a_title_outside_the_delete_folders_is_held(conn, root, tmp_path_factory, monkeypatch):
@@ -683,7 +719,7 @@ def test_a_title_on_another_disk_than_its_delete_root_is_outside_the_folders(
 
     status = _status(conn)
 
-    assert status["mounted"][0] == "outside_folders"
+    assert status["mounted"] == ("unreadable", "cannot_delete")
     assert status["same-disk"][0] == "reclaimable"
 
 
@@ -694,6 +730,19 @@ def test_a_disk_that_cannot_be_read_has_its_available_worked_from_the_mark_it_re
     figures = _figures(conn, disk, [], ON, NOW)
     assert figures.keep_free_bytes == 20 * GB
     assert figures.available_bytes == figures.free_bytes - figures.keep_free_bytes
+
+
+def test_files_a_slow_disk_has_yet_to_give_back_are_not_other(conn, root):
+    disk = _disk()
+    other = available(conn, disks=[disk], playing=NOBODY, cfg=ON, now=NOW).other_bytes
+    waiting = root / deletion.ASIDE / ("0" * 32)
+    waiting.parent.mkdir()
+    waiting.write_bytes(b"x" * 1000)
+    note_removal(conn, str(waiting), 1000, at=NOW)
+
+    storage = available(conn, disks=[disk], playing=NOBODY, cfg=ON, now=NOW)
+
+    assert storage.other_bytes == other - 1000
 
 
 def _track(conn, media_id, *paths):
@@ -745,8 +794,8 @@ def test_a_title_whose_path_goes_round_in_a_loop_of_links_holds_back_only_itself
 
     assert _status(conn) == {
         "kept": ("kept", None),
-        "other": ("outside_folders", None),
-        "inside": ("outside_folders", None),
+        "other": ("unreadable", "cannot_delete"),
+        "inside": ("unreadable", "cannot_delete"),
         "sound": ("reclaimable", None),
     }
 

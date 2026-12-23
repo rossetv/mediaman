@@ -167,10 +167,10 @@
       MM.reauth.run(function () { return MM.api.post(API, body); }, { title: 'Confirm it’s you', descText: ASK, confirmLabel: 'Confirm' }).then(function (got) {
         busy(false);
         inputs.forEach(function (input) { input.value = ''; });
-        // The server looked for the folder before it took it.
-        F.data.mappings = F.data.mappings.concat([Object.assign({ client: client.name, exists: true }, got.mapping)]);
+        // The server looked for the folder before it took it; a note says it is still not there.
+        F.data.mappings = F.data.mappings.concat([Object.assign({ client: client.name, exists: !got.note }, got.mapping)]);
         list(got.mapping.id);
-        window.UIFeedback.success('Found, and added');
+        window.UIFeedback.success(got.note || 'Found, and added');
       }, function (failure) {
         busy(false);
         if (failure.error === 'reauth_cancelled') return;
