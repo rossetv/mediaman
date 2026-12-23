@@ -25,6 +25,9 @@ TV = [
 SETUP = f"{E2E}test_setup.py"
 SETTINGS = [
     SETUP,
+    f"{E2E}watch/test_downloading_order.py",
+    f"{E2E}watch/test_downloading_views.py",
+    f"{E2E}watch/test_downloading_ways.py",
     f"{E2E}watch/test_settings_ai.py",
     f"{E2E}watch/test_settings_secrets.py",
     f"{E2E}watch/test_settings_users.py",
@@ -114,6 +117,9 @@ def test_a_file_watch_features_share_runs_every_watch_test():
     [
         (f"{AUTH}tv_viewer.py", sorted([*TV, *SIGN_IN])),
         (f"{W}models/settings.py", SETTINGS),
+        (f"{W}static/js/settings/downloading/nzbget.js", SETTINGS),
+        (f"{W}templates/settings/_sec_downloading.html", SETTINGS),
+        (f"{W}routes/settings/engine_downloading.py", SETTINGS),
         ("src/mediaman/domain/tv/codes.py", TV),
         ("src/mediaman/domain/setup/code.py", [SETUP]),
     ],

@@ -33,6 +33,7 @@ TV_TESTS = (f"{E2E}test_tv*.py",)
 SETUP_TESTS = (f"{E2E}test_setup.py",)
 SETTINGS_TESTS = (
     f"{E2E}watch/test_settings*.py",
+    f"{E2E}watch/test_downloading_*.py",
     f"{E2E}watch/test_storage_panel.py",
     f"{E2E}watch/test_title_quality.py",
     *SETUP_TESTS,
