@@ -22,6 +22,10 @@ def test_the_keyboard_parked_on_a_row_while_it_reads_goes_on_to_what_was_read():
     assert _out()["onward"] == ["Use these", "elsewhere"]
 
 
+def test_outside_a_row_a_stage_with_nothing_to_press_keeps_the_keyboard_on_its_heading():
+    assert _out()["heading"] == ["Choose one", "-1"]
+
+
 def test_a_part_opens_at_its_start_stage_and_a_button_takes_it_to_another():
     assert (_out()["first"], _out()["second"]) == ("ask", "done")
 

@@ -90,6 +90,13 @@ const { load } = require('./setup_dom');
   };
   out.onward = [through(), through(other)];
 
+  // Outside a row, a stage with nothing to press yet keeps the keyboard on its heading.
+  MM.setup.part('title', { start: () => 'bare', stages: { bare: () => ({ title: 'Choose one' }) } });
+  const alone = new MM.setup.Body('title', ctx);
+  doc.body.appendChild(alone.box);
+  alone.focus();
+  out.heading = [doc.activeElement.textContent, doc.activeElement.getAttribute('tabindex')];
+
   // Held off, a button loses the keyboard, and the question asked meanwhile cannot give it back.
   const back = (moveTo) => {
     const button = doc.createElement('button');

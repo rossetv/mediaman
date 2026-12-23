@@ -393,7 +393,7 @@
     this.data = data || {};
     var view = parts[this.name].stages[stage](this, this.data);
     var form = el('form', 'fs-in', null, { novalidate: '' });
-    form.innerHTML = (view.title ? '<h3 class="fs-h2">' + view.title + '</h3>' : '') +
+    form.innerHTML = (view.title ? '<h3 class="fs-h2" tabindex="-1">' + view.title + '</h3>' : '') +
       (view.lead ? '<p class="fs-lead">' + view.lead + '</p>' : '') + (view.html || '') +
       (view.acts ? '<div class="fs-acts">' + view.acts + '</div>' : '');
     form.addEventListener('submit', function (e) {
@@ -456,11 +456,11 @@
     var first = [form.querySelector('[aria-invalid="true"]'), fields.filter(function (i) { return !i.value; })[0], fields[0], form.querySelector('[data-first]'),
       form.querySelector('.btn--primary')].concat(Array.prototype.slice.call(form.querySelectorAll('button:not([data-all])')),
       form.querySelector('a'));
-    /* A button that is off takes no focus; with nothing to take it, the row's own words do, and
-       the next stage takes it from them. */
+    /* A button that is off takes no focus; with nothing to take it, the row's own words do, or
+       outside a row the heading, and the next stage takes it from them. */
     var row = this.box.closest('.fs-item');
     var to = first.filter(function (x) { return x && !x.disabled; })[0];
-    this.parked = to ? null : row && row.querySelector('.fs-item__hd');
+    this.parked = to ? null : row ? row.querySelector('.fs-item__hd') : form.querySelector('.fs-h2');
     to = to || this.parked;
     if (to) to.focus({ preventScroll: true });
   };
