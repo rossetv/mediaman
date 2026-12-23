@@ -614,3 +614,47 @@ def test_the_country_names_cost_no_call_in_the_namesake_lookup() -> None:
     _of_one_name(client.series(42), lambda name: asked.append(name) or (), name_of)
 
     assert asked == ["Harbour Lights"]
+
+
+@pytest.mark.parametrize(
+    ("name", "language", "spelt"),
+    [
+        ("Die Möwenbrücke", "de", ["Die Moewenbruecke"]),
+        ("Möwenbrücke", "sv", []),
+        ("M*A*S*H", "en", ["MASH"]),
+        ("Harbour Lights", "de", []),
+    ],
+)
+def test_a_show_is_also_known_as_posts_write_its_name(name, language, spelt) -> None:
+    route = _series_route({1: 1})
+    record = {"name": name, "original_name": name, "original_language": language}
+    record["alternative_titles"] = {}
+    client, _ = _client(
+        lambda path, params: {} if path == "/search/tv" else {**route(path, params), **record}
+    )
+
+    assert [a.title for a in client.series(42).alt_titles if a.source == "tmdb"] == spelt
+
+
+def test_a_german_original_title_is_also_known_with_its_umlauts_written_out() -> None:
+    record = {"title": "Gull Bridge", "original_title": "Möwenbrücke", "original_language": "de"}
+    client, _ = _client(
+        lambda path, params: {} if path == "/search/movie" else {**_movie([]), **record}
+    )
+
+    assert "Moewenbruecke" in [a.title for a in client.movie(77).alt_titles]
+
+
+@pytest.mark.parametrize(
+    ("others", "spelt"),
+    [([], ["Die Moewenbruecke"]), ([{"id": 2, "title": "Die Moewenbruecke"}], [])],
+)
+def test_a_films_written_out_spelling_is_left_to_another_film_that_is_named_so(others, spelt):
+    record = {"title": "Die Möwenbrücke", "original_language": "de", "release_date": "2019-05-01"}
+    record["alternative_titles"] = {}
+    found = {"results": [{**o, "release_date": "2019-03-01"} for o in others]}
+    client, _ = _client(
+        lambda path, params: found if path == "/search/movie" else {**_movie([]), **record}
+    )
+
+    assert [a.title for a in client.movie(77).alt_titles if a.source == "tmdb"] == spelt
