@@ -1373,6 +1373,8 @@ class SearchRunner:
             if not any(r.reason in _NOT_THIS_TITLE for r in v.rejections)
             and (episode is None or episodes[0].id in v.candidate.episode_ids)
         ]
+        missing = {e.id for e in episodes if e.id in aired and e.id not in ctx.standings}
+        verdicts = [_filling(v, missing) for v in verdicts]
         by_key = {_key(v.candidate): v for v in verdicts}
         listed = [
             *rank((v.candidate for v in verdicts if v.accepted), ctx, now=now),
@@ -2279,6 +2281,14 @@ def _takeable(verdict: Verdict, *, replace_existing: bool) -> bool:
 
 def _slots(c: Candidate, ctx: TitleContext) -> tuple[int, ...]:
     return c.episode_ids if ctx.unit.kind == "tv" else (ctx.unit.title_id,)
+
+
+def _filling(verdict: Verdict, missing: set[int]) -> Verdict:
+    """A pack that brings an episode there is no file of is not refused for the files of others."""
+    if not verdict.candidate.season_pack or missing.isdisjoint(verdict.candidate.episode_ids):
+        return verdict
+    said = tuple(r for r in verdict.rejections if r.reason is not Reason.NOT_AN_UPGRADE)
+    return replace(verdict, rejections=said)
 
 
 def _replaces(c: Candidate, ctx: TitleContext, slots: frozenset[int]) -> bool:

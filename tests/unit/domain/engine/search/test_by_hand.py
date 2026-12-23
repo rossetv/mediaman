@@ -376,3 +376,18 @@ def test_a_copy_of_what_is_downloading_is_answered_with_that_download(home, firs
     with pytest.raises(AlreadyComing) as coming:
         live.choose(key, releases[then].id, 1, episode)
     assert coming.value.ref == choice.ref
+
+
+def test_a_pack_that_brings_a_missing_episode_is_not_called_no_better(home):
+    have = {1: "Example.Show.S01E01.1080p.WEB-DL.H.264-GRP"}
+    key = _key(home, "tv", home.show(episodes=((1, 1), (1, 2)), have=have))
+    home.indexer(post("Example.Show.S01.720p.WEB-DL.H.264-GRP", gb=3))
+    live = _live(home)
+
+    def reasons(*episode):
+        (listed,) = live.offers(key, 1, *episode).releases
+        return [r.reason for r in listed.rejections]
+
+    assert Reason.NOT_AN_UPGRADE not in reasons()
+    assert Reason.NOT_AN_UPGRADE not in reasons(2)
+    assert Reason.NOT_AN_UPGRADE in reasons(1)
