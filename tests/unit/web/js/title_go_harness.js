@@ -283,8 +283,16 @@ const SCENARIOS = {
     const seasons = w.seen.arrived;
     const film = watching(TITLES.ttl_coming.now);
     await film.step(5000);
-    await film.answer(nowOf('ttl_coming', { library_ref: 'movie-501', item: null }));
-    return { seasons, film: film.seen.arrived, changed: w.seen.changed.length };
+    const there = nowOf('ttl_coming', { library_ref: 'movie-501', item: null });
+    await film.answer(there);
+    const held = film.watch.get().item.state;
+    // The whole title could not be read: it is asked for again.
+    await film.step(5000);
+    await film.answer(there);
+    const copied = watching(nowOf('ttl_here', { copy: copy(TITLES.ttl_coming.now.item) }));
+    await copied.step(5000);
+    await copied.answer(TITLES.ttl_here.now);
+    return { seasons, film: film.seen.arrived, held, drawn: film.seen.changed.length, copy: copied.seen.arrived, changed: w.seen.changed.length };
   },
   async oneButton() {
     const p = paged('ttl_none');

@@ -78,7 +78,13 @@ def test_a_title_that_is_gone_is_not_asked_about_again() -> None:
 
 
 def test_the_title_is_read_again_once_something_of_it_lands() -> None:
-    assert _run("landing") == {"seasons": 1, "film": 1, "changed": 1}
+    out = _run("landing")
+    assert (out["seasons"], out["changed"], out["copy"]) == (1, 1, 1)
+
+
+def test_a_film_that_lands_stands_as_it_did_until_it_can_be_played() -> None:
+    out = _run("landing")
+    assert (out["held"], out["drawn"], out["film"]) == ("downloading", 0, 2)
 
 
 def test_one_button_goes_from_get_to_play_where_it_stands() -> None:
