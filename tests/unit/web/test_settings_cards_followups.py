@@ -8,6 +8,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 import jinja2
+import pytest
 
 from mediaman.shared.settings_reader import get_setting
 from mediaman.web.routes.settings import router
@@ -133,8 +134,21 @@ def test_the_toast_that_asks_for_libraries_stays_long_enough_to_act_on() -> None
 def test_the_toasts_of_a_failed_sync_stay_long_enough_to_read() -> None:
     (some,) = _sync_toasts({"ok": True, "synced": 3, "errors": 2, "removed": 0})
     assert some["kind"] == "error" and some["duration"] >= 8000
-    assert "2 failed" in some["message"] and "log" not in some["message"]
+    assert "2 items failed" in some["message"] and "log" not in some["message"]
     (none,) = _sync_toasts({"ok": True, "synced": 0, "errors": 2, "removed": 0})
     assert none["kind"] == "error" and none["duration"] >= 8000
     (lost,) = _sync_toasts("reject")
     assert lost["kind"] == "error" and lost["duration"] >= 8000
+
+
+@pytest.mark.parametrize(
+    ("left_out", "said"),
+    [
+        ({"gone": 1}, "Plex no longer lists 1 of the libraries you ticked"),
+        ({"unread": ["Films"]}, "Couldn’t sync Films, so it stays as it was"),
+    ],
+)
+def test_a_library_that_failed_is_said_as_it_is(left_out: dict, said: str) -> None:
+    (toast,) = _sync_toasts({"ok": True, "synced": 0, "errors": 1, "removed": 0, **left_out})
+    assert said in toast["message"] and "Libraries & Paths" in toast["message"]
+    assert "running" not in toast["message"] and "item failed" not in toast["message"]

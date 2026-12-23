@@ -845,6 +845,28 @@
       start();
       startAiNeed();
 
+      // The errors are libraries left out, by name or gone from Plex, and single items.
+      function whatFailed(res) {
+        var names = res.unread || [], gone = res.gone || 0;
+        var rest = res.errors - names.length - gone, said = [];
+        if (names.length) {
+          var one = names.length === 1;
+          var list = one ? names[0] : names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1];
+          said.push('Couldn’t sync ' + list + (one ? ', so it stays as it was.' : ', so they stay as they were.') +
+            ' Check the ticked libraries under Libraries & Paths.');
+        }
+        if (gone) {
+          said.push('Plex no longer lists ' + gone + ' of the libraries you ticked. If you made ' +
+            (gone === 1 ? 'it again in Plex, tick the new one' : 'them again in Plex, tick the new ones') +
+            ' under Libraries & Paths.');
+        }
+        if (rest > 0) {
+          said.push(rest.toLocaleString('en-GB') + (rest === 1 ? ' item failed and stays as it was.' : ' items failed and stay as they were.') +
+            ' Press Sync now again.');
+        }
+        return said.join(' ');
+      }
+
       var syncBtn = document.getElementById('btn-sync-library');
       if (syncBtn) syncBtn.addEventListener('click', function () {
         var orig = syncBtn.textContent;
@@ -863,10 +885,8 @@
             var items = synced.toLocaleString('en-GB') + (synced === 1 ? ' item' : ' items');
             if (failed) {
               syncBtn.textContent = failed.toLocaleString('en-GB') + ' failed';
-              window.UIFeedback.error((synced ? 'Synced ' + items : 'Nothing synced') + ', ' +
-                failed.toLocaleString('en-GB') + ' failed. Those stay as they were. ' +
-                'Check that Plex is running, then press Sync now again.',
-                { duration: 8000 });
+              window.UIFeedback.error((synced ? 'Synced ' + items : 'Nothing synced') + '. ' +
+                whatFailed(res), { duration: 8000 });
             } else if (!synced) {
               syncBtn.textContent = '0 synced';
               // A person has to act on this, so it stays longer than a passing note.

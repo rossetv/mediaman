@@ -456,7 +456,7 @@ class TestLibrarySync:
     ):
         app = _app(app_factory, conn, db_path)
         client = authed_client(app, conn)
-        summary = {"synced": 3, "errors": 2, "removed": 1}
+        summary = {"synced": 3, "errors": 2, "removed": 1, "unread": ["Films"], "gone": 1}
         with patch("mediaman.domain.library.scanner.runner.run_library_sync", return_value=summary):
             resp = client.post("/api/library/sync")
         assert resp.status_code == 200
