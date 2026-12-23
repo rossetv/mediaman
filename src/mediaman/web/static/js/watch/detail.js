@@ -2403,7 +2403,9 @@
         sent();
         // Somebody else's asking has it on its way already: said, as nothing on the page would be.
         if (r.joined) core.toast(core.takenLine(r, title, d.download && d.download.mail), { variant: 'success' });
-        if (c !== cur || !isOpen) {
+        // A lost file that is there again.
+        if (r.back) core.toast(r.message, { variant: 'info' });
+        else if (c !== cur || !isOpen) {
           fire(c.ref, 'queued', null);
           c.told = 'queued:null';
         }
@@ -2416,6 +2418,8 @@
         var said = err.data || {};
         // Sent twice: how it stands says the rest.
         if (said.duplicate) return { ok: true };
+        // The disk of a lost file was away or not to be read, or the title at work: that may pass.
+        if (said.unchanged) throw { text: said.message };
         // A viewer is not told which service failed.
         var why = err.status === 0 ? 'No answer came.' : core.viewerRefusal(err) || MM.api.messageOf(err, 'Something went wrong.');
         throw { text: said.setup || 'Couldn’t add ' + title + '. ' + why, final: !!said.setup || refusedOutright(err) };

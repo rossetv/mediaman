@@ -1117,6 +1117,17 @@ def _evicted(scenario: str) -> dict:
     return json.loads(result.stdout)
 
 
+def test_a_lost_film_is_got_again_by_a_press_that_says_what_came_of_it() -> None:
+    out = _evicted("lost")
+    assert (out["offered"]["primary"], out["offered"]["under"]) == (
+        "Get it again",
+        "Its file is lost.",
+    )
+    assert out["refused"] == "The disk is away.Try again"
+    assert out["posts"] == ["/api/watch/title/tmdb-movie-6001/again"] * 2
+    assert out["toasts"] == ["It is there again."]
+
+
 def test_a_library_film_evicted_since_opens_as_its_tmdb_title_never_as_in_the_library() -> None:
     out = _evicted("evictedSince")
     assert out["events"].count("in_library") == 0

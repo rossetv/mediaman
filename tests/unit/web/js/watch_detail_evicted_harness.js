@@ -45,6 +45,27 @@ const scenarios = {
     return Object.assign(look(p), { events: p.events.map((e) => e.download_state), hash: p.loc.hash, admin: p.ttl().classList.contains('ttl--admin') });
   },
 
+  // A held film whose file is lost: refused while its disk is away, then there again.
+  async lost() {
+    const request = { url: '/api/watch/title/tmdb-movie-6001/again', body: {} };
+    const lost = film('evicted', null);
+    lost.now = nowOf({ mail: 'on', plex: { note: 'Its file is lost.', badge: 'Can’t play yet', request } });
+    let answer = () => Promise.reject({ status: 409, message: 'The disk is away.', data: { message: 'The disk is away.', unchanged: true } });
+    const p = load({ routes: { '/api/watch/title/tmdb-movie-6001': () => Promise.resolve(JSON.parse(JSON.stringify(lost))) },
+      posted: { [request.url]: () => answer() } });
+    p.run();
+    p.ctx.MMWatch.detail.open('tmdb-movie-6001', { title: 'The Lantern Keepers' });
+    await settle();
+    const offered = look(p);
+    click(p.doc, p.q('[data-ttl-act="primary"]'));
+    await settle();
+    const refused = p.text('[data-ttl-part="under"]');
+    answer = () => Promise.resolve({ ok: true, back: true, message: 'It is there again.' });
+    click(p.doc, p.q('[data-ttl-act="retry"]'));
+    await settle();
+    return { offered, refused, posts: p.posts.map((x) => x.url), toasts: p.toasts.map((t) => t.message) };
+  },
+
   // Back in the library under a ref the server cannot rate: the thumbs on show stay, and rate the title by its TMDB ref.
   async thumbsStayAcrossTheRef() {
     const home = base({ ref: 'movie-120', title: 'The Lantern Keepers', in_library: true, library_ref: 'movie-120',

@@ -90,6 +90,9 @@ button.sl__open:active::after { background: rgb(255 255 255 / .06); }
 .st-b .btn-spinner { margin: 0; width: 12px; height: 12px; }
 .st > .is-wait { visibility: hidden; }
 .st__said { flex-basis: 100%; font-size: 13px; color: var(--t2); }
+/* What lost files say to anyone, with their press. */
+.st--lost > .st__said { flex: 1 1 200px; }
+:is(.st--lost, .ep-miss) > .tl-get { position: relative; flex: none; }
 
 /* A long show: find, the count, and the tiles of a folded run. */
 .sl-find { flex: 0 1 260px; }

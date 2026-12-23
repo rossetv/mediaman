@@ -179,6 +179,8 @@
     }
     return MM.api.post(url, req.body).then(function (r) {
       if (r.setup) core.toast(r.setup, { variant: 'info', duration: 10000 });
+      // A lost file that is there again.
+      else if (r.back) core.toast(r.message, { variant: 'info' });
       // Somebody else's asking has it on its way already.
       else if (r.joined) core.toast(core.takenLine(r, d.title, d.now.mail), { variant: 'success' });
       if ((r.seasons || []).some(function (s) { return s.result === 'failed' || s.result === 'unrecorded'; })) {

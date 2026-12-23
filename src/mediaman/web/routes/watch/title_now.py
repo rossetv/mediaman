@@ -15,6 +15,7 @@ from typing import Any, Literal, cast
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
 
 from mediaman.domain.auth.middleware import get_current_user
 from mediaman.domain.auth.password_hash import get_user_email, get_user_role
@@ -24,9 +25,10 @@ from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.eviction.line import scan_zone
 from mediaman.domain.library import catalog
 from mediaman.domain.library.seasons import is_still_to_air
+from mediaman.domain.media_actions import lost
 from mediaman.domain.setup.progress import setup_note
 from mediaman.platform.db import get_db
-from mediaman.platform.rate_limit import RateLimiter
+from mediaman.platform.rate_limit import RateLimiter, get_client_ip
 from mediaman.shared.settings_reader import plex_is_configured
 from mediaman.shared.time import now_utc
 from mediaman.web.repository import watch_library as lib
@@ -34,6 +36,7 @@ from mediaman.web.repository.season_requests import library_seasons, show_ids
 from mediaman.web.repository.watch_progress import kept_place
 from mediaman.web.responses import not_found, respond_err, respond_ok
 from mediaman.web.routes.downloads_strip import library_of
+from mediaman.web.routes.search.download import respond
 from mediaman.web.routes.watch import all_titles
 from mediaman.web.routes.watch.catalog_api import REF_RE, _recommended, has_notice, mail_of
 from mediaman.web.routes.watch.pages import held_show_tmdb_id
@@ -212,7 +215,14 @@ def build(
         "evicted": evicted,
         "airs": airs,
         "seasons": seasons,
-        "plex": _plex(conn, title, library_ref, arriving=item is not None, admin=admin),
+        "plex": _plex(
+            conn,
+            title,
+            library_ref,
+            arriving=item is not None,
+            copying=copy is not None,
+            admin=admin,
+        ),
     }
 
 
@@ -222,11 +232,13 @@ def _plex(
     library_ref: str | None,
     *,
     arriving: bool,
+    copying: bool,
     admin: bool,
-) -> dict[str, str] | None:
+) -> dict[str, Any] | None:
     """Why a file the engine holds does not play as this title, and what its cards say then;
     for an admin also that a film's page plays a file of another. None where neither is so.
-    *arriving*: something of it is on its way, or has only just landed."""
+    *arriving*: something of it is on its way, or has only just landed; *copying*: another copy
+    of it is. A film whose file is lost has the ``request`` that gets it again."""
     # A show that plays says nothing of one wrong episode among its right ones.
     if title.engine is None or (library_ref is not None and not (admin and title.kind == "movie")):
         return None
@@ -270,11 +282,13 @@ def _plex(
     elif not plex_is_configured(conn):
         note = "It’s here, but Plex isn’t set up yet, so it can’t be played."
     elif not _seen_on_disk(files):
-        note = (
-            "The disk this title is on isn’t connected, so it can’t be played."
-            if _disk_is_away(conn, *ours)
-            else "Its file can’t be found, so it can’t be played just now."
-        )
+        if _disk_is_away(conn, *ours):
+            note = "The disk this title is on isn’t connected, so it can’t be played."
+        else:
+            note = "Its file can’t be found, so it can’t be played just now."
+            if title.kind == "movie" and not copying:
+                url = f"/api/watch/title/tmdb-movie-{title.tracked.key.tmdb_id}/again"
+                return {"note": note, "badge": _CANT_PLAY, "request": {"url": url, "body": {}}}
     elif admin:
         note = "It’s in place, and waits for Plex to list it."
     else:
@@ -603,8 +617,9 @@ def missing(
     """The episodes of season *number* that the engine lists and are not among *there*, by
     number: ``moving`` (a download or a file of it is on its way in), ``later`` (not aired),
     ``stopped`` (not wanted), ``check`` (its number waits for a person's check), ``looking``,
-    or, of one that is here and did not just come, why it does not play (``_unplayed``). An
-    admin is told of each whether it is wanted."""
+    or, of one that is here and did not just come, why it does not play (``_unplayed``), with
+    ``again`` where its lost file can be got again. An admin is told of each whether it is
+    wanted."""
     title = _title(conn, username, ref)
     if not isinstance(title, _Title) or title.engine is None or title.tracked is None:
         return []
@@ -644,6 +659,8 @@ def missing(
             "day": episode.air_date.isoformat() if episode.air_date else None,
             "state": state,
         }
+        if state == "lost" and n not in moving:
+            entry["again"] = True
         if admin:
             entry["wanted"] = episode.wanted
         said.append(entry)
@@ -660,6 +677,44 @@ def api_watch_title_now(
         return respond_err("too_many_requests", status=429)
     body = build(get_db(), request.app.state.config.secret_key, username, ref)
     return not_found() if body is None else respond_ok(body)
+
+
+class _Again(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    #: Of a show, the season and its episodes; neither of a film.
+    season: int | None = Field(default=None, ge=0, le=9999)
+    episodes: list[int] = Field(default_factory=list, max_length=1000)
+
+
+@router.post("/api/watch/title/{ref}/again")
+def api_watch_title_again(
+    ref: str, body: _Again, request: Request, username: str = Depends(get_current_user)
+) -> JSONResponse:
+    """Get again what the title holds whose file is gone from its disk, which is looked at anew."""
+    conn = get_db()
+    title = _title(conn, username, ref)
+    if not isinstance(title, _Title) or (title.kind == "tv") != (body.season is not None):
+        return not_found()
+    if title.engine is None:
+        return respond_err(
+            "unavailable", status=503, message="Downloads aren’t answering right now."
+        )
+    if title.tracked is None:
+        return not_found()
+    secret_key = request.app.state.config.secret_key
+    # Plex may have listed it since the page was read, under another name.
+    if title.kind == "movie" and (build(conn, secret_key, username, ref) or {}).get("library_ref"):
+        return respond_ok(
+            {"back": True, "message": "It can be played already, so nothing was fetched."}
+        )
+    return respond(
+        lost.get_again(
+            conn, title.engine, title.tracked, name=title.name, season=body.season,
+            episodes=body.episodes, user=username,
+            secret_key=secret_key, client_ip=get_client_ip(request),
+        )
+    )  # fmt: skip
 
 
 @router.get("/api/watch/title/{ref}/find")

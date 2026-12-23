@@ -124,6 +124,30 @@ def test_an_opened_season_lists_missing_episodes_in_their_place_and_no_switch_fo
     assert out["shut"] is None
 
 
+def test_a_season_with_lost_files_offers_each_and_all_of_them_again():
+    out = _run("lost")
+    one, two, every = (
+        "Get episode 2 again",
+        "Get episode 3 again",
+        "Get the lost episodes of Season 3 again",
+    )
+    assert out["line"].startswith("The files of 2 episodes can’t be found")
+    assert out["offered"] == [
+        ["Get them again", every, None],
+        ["Get it again", one, None],
+        ["Get it again", two, None],
+    ]
+    # One press at a time, of the one pressed.
+    assert [b[0] for b in out["busy"]] == ["Get them again", "Checking…", "Get it again"]
+    assert [b[2] for b in out["busy"]] == ["true"] * 3
+    assert out["sent"] == [["/api/watch/title/show-1234/again", {"season": 3, "episodes": [2]}]]
+    assert (out["refused"], out["cleared"]) == ("The disk is away.", True)
+    assert out["all"] == [2, 3]
+    assert out["toasts"] == ["It is there again."]
+    assert out["read"] == [1, 3]
+    assert out["out"] == out["removed"] == []
+
+
 def test_a_long_season_comes_25_at_a_time_from_the_part_that_plays_next():
     out = _run("parts")
     assert out["first"] == [51, 75, 25]
