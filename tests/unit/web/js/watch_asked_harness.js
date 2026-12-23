@@ -136,6 +136,8 @@ const scenarios = {
   async behind() {
     const t = load({ items: [ready(1, 0)] }, { behind: true });
     await settle();
+    t.fire('mm:title-changed');
+    await t.pass(6000);
     const before = t.api.gets;
     t.doc.dispatchEvent({ type: 'mm:home-shown' });
     await settle();

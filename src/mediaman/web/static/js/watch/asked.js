@@ -479,7 +479,7 @@
      *own* mark does not wait for. One on its way may have been answered before what called
      for this. */
   function soon(ms, own) {
-    if (dueOwn && !own) return;
+    if (anchor.closest('.is-behind') || (dueOwn && !own)) return;
     clearTimeout(due);
     dueOwn = !!own;
     due = setTimeout(function () {
