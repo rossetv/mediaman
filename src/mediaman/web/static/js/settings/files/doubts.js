@@ -588,7 +588,7 @@
   /* What the block of files is headed. */
   function filesSay() {
     if (mixed.length || others.some(function (x) { return x.asks; })) return 'Files that may be another title’s';
-    return moves.length ? 'Moves to another show' : REPLACING;
+    return moves.length ? 'File moves' : REPLACING; // short enough for a phone's bar
   }
 
   function anyFiles() { return !!(others.length || mixed.length || moves.length); }
