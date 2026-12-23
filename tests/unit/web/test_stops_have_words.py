@@ -12,8 +12,8 @@ import pytest
 from mediaman.domain.downloads import titles
 from mediaman.domain.engine import current, problems
 from mediaman.domain.engine.api import Health
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.shared.time import now_utc
+from tests.helpers.fake_engine import FakeEngine
 from tests.helpers.node_batch import run_node
 
 HARNESS = Path(__file__).parent / "js" / "downloads_say_harness.js"

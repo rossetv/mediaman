@@ -50,7 +50,6 @@ from mediaman.domain.engine.clients.base import ClientCategory, DownloadJob, Job
 from mediaman.domain.engine.clients.nzbget import NzbgetClient, NzbgetSettings
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide import search_state
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.grab.grabber import Grabber
 from mediaman.domain.engine.grab.nzb_fetch import HostPacer
 from mediaman.domain.engine.importing import cleanup
@@ -71,6 +70,7 @@ from mediaman.domain.engine.search.runner import SearchRunner
 from mediaman.domain.engine.state import FAILURE_CAP
 from mediaman.platform.db import init_db
 from mediaman.platform.db.connection import open_thread_connection
+from tests.helpers.fake_engine import FakeEngine
 
 NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
 TODAY = NOW.date()

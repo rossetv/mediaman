@@ -18,7 +18,6 @@ from mediaman.domain.auth.oauth import store
 from mediaman.domain.auth.password_hash import create_user
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import TitleKey
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.eviction.playing import PlayingNow
 from mediaman.domain.media_actions import deletion
 from mediaman.shared.audit import log_audit
@@ -29,6 +28,7 @@ from mediaman.web.mcp.caller import McpCaller, reset_caller, set_caller
 from mediaman.web.mcp.tools import _shared, library
 from mediaman.web.routes.library_api import _KEEP_LIMITER
 from tests.helpers.factories import insert_media_item
+from tests.helpers.fake_engine import FakeEngine
 from tests.unit.web.mcp.conftest import BASE, connect
 from tests.unit.web.mcp.test_server import _app, _rpc
 

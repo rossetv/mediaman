@@ -36,7 +36,6 @@ from mediaman.domain.engine.api import (
 from mediaman.domain.engine.decide.rank import name_key
 from mediaman.domain.engine.decide.types import Verdict
 from mediaman.domain.engine.failures import NOTHING_TO_IMPORT
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.grab.grabber import LibraryAsks, LibraryAway, LibraryWaking
 from mediaman.domain.engine.indexers.newznab import NewznabIndexerError
 from mediaman.domain.engine.library import plex_folders, plex_paths, store, wanted
@@ -47,6 +46,7 @@ from mediaman.shared.audit import log_audit
 from mediaman.web.history_text import shown_detail
 from mediaman.web.repository.asked import requests_of
 from tests.helpers.factories import insert_settings
+from tests.helpers.fake_engine import FakeEngine
 from tests.unit.domain.engine.grab.test_grabber import World
 
 NOW = datetime(2026, 3, 2, 12, 0, tzinfo=UTC)

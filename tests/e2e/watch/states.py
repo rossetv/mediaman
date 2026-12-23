@@ -26,7 +26,7 @@ from tests.e2e.watch.library import GB
 
 if TYPE_CHECKING:
     from mediaman.domain.engine.api import TitleKey
-    from mediaman.domain.engine.fake import FakeEngine
+    from tests.helpers.fake_engine import FakeEngine
 
 PLEX = "http://plex.test:32400"
 NZBGET = "http://nzbget.test:6789"
@@ -817,7 +817,7 @@ def _library_engine(world: World) -> FakeEngine:
     """The engine as the deletion pass leaves it: the library with its files, and each evicted
     film and season tracked, evicted and not wanted."""
     from mediaman.domain.engine.api import TitleKey
-    from mediaman.domain.engine.fake import FakeEngine
+    from tests.helpers.fake_engine import FakeEngine
 
     engine = FakeEngine(
         now=world.now() - _SEEDED,
@@ -1977,8 +1977,8 @@ _ADDS.update({n: (lambda c, w: None) for n in states_setup.STATES})
 def apply(conn: sqlite3.Connection, world: World, name: str, secret_key: str) -> None:
     """Put the app in state *name*, from nothing."""
     from mediaman.domain.engine import current
-    from mediaman.domain.engine.fake import FakeEngine
     from mediaman.domain.eviction.disks import library_disks, remember_disks
+    from tests.helpers.fake_engine import FakeEngine
 
     if name not in _ADDS:
         raise ValueError(f"no state {name!r}; there are {', '.join(STATES)}")

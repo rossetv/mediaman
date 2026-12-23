@@ -18,7 +18,6 @@ from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.candidate import build_candidate
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.decide.whose import Show, Told
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.importing.run import Folder, Importer, Result
 from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.indexers.search import IndexerSlot
@@ -27,6 +26,7 @@ from mediaman.domain.engine.library import namesakes, store
 from mediaman.domain.engine.search.context import load_context
 from mediaman.domain.engine.search.rss import RssLoop
 from mediaman.domain.engine.search.runner import SearchRunner
+from tests.helpers.fake_engine import FakeEngine
 
 NOW = datetime(2026, 7, 10, 12, 0, tzinfo=UTC)
 ISO = NOW.isoformat()

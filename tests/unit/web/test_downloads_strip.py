@@ -20,7 +20,6 @@ from mediaman.domain.engine.api import (
     Release,
     TitleKey,
 )
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.problems import Problem
 from mediaman.domain.library.catalog import LibraryIndex, clear_library_index
 from mediaman.shared.time import now_utc
@@ -30,6 +29,7 @@ from mediaman.web.routes.downloads import router as downloads_router
 from mediaman.web.routes.downloads_strip import mark_playable, router
 from mediaman.web.routes.watch import ratings_warm
 from tests.helpers.factories import insert_media_item
+from tests.helpers.fake_engine import FakeEngine
 from tests.unit.web.test_library_mutations import _insert_tv_season
 
 

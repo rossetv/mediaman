@@ -14,7 +14,6 @@ import requests
 from mediaman.domain.downloads import titles
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EngineUnavailable, EpisodeRef, Release, TitleKey
-from mediaman.domain.engine.fake import FAILURE_CAP, FakeEngine
 from mediaman.domain.library import catalog
 from mediaman.domain.library.metadata.plex_watch import PlexWatch
 from mediaman.shared.audit import log_audit
@@ -23,6 +22,7 @@ from mediaman.shared.time import now_utc
 from mediaman.web.repository import asked as asked_rows
 from mediaman.web.repository.watch_progress import save_progress
 from tests.helpers.factories import insert_download_notification, insert_media_item
+from tests.helpers.fake_engine import FAILURE_CAP, FakeEngine
 from tests.unit.web.test_tv_app_routes import (  # noqa: F401 - fixtures
     amy,
     app,

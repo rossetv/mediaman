@@ -25,7 +25,6 @@ from mediaman.domain.engine.api import (
     Release,
     TitleKey,
 )
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.library import on_disk, store
 from mediaman.domain.library import catalog
 from mediaman.domain.library.metadata.tmdb import TmdbClient
@@ -43,6 +42,7 @@ from tests.helpers.factories import (
     insert_media_item,
     insert_settings,
 )
+from tests.helpers.fake_engine import FakeEngine
 from tests.helpers.node_batch import run_node
 
 NOW = datetime.now(UTC).replace(microsecond=0)

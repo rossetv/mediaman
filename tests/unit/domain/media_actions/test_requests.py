@@ -19,7 +19,6 @@ from mediaman.domain.engine.api import (
     TitleStatus,
 )
 from mediaman.domain.engine.config_store import add_client, add_indexer
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.library.store import add_movie
 from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.domain.library.scanner.repository.media_items import upsert_media_item
@@ -30,6 +29,7 @@ from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.web.repository import asked
 from mediaman.web.repository.delete_intents import _record_delete_intent
 from tests.helpers.factories import insert_audit_log, insert_media_item
+from tests.helpers.fake_engine import FakeEngine
 
 _KEY = "a" * 64
 NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)

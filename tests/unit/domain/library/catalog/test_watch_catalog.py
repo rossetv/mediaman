@@ -12,13 +12,13 @@ from types import SimpleNamespace
 import pytest
 
 from mediaman.domain.engine.api import Release, TitleKey
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library import catalog as catalog
 from mediaman.domain.library.catalog import _discover, _library
 from mediaman.platform.http import SafeHTTPError
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.platform.storage import disk_cache
 from tests.helpers.factories import insert_media_item
+from tests.helpers.fake_engine import FakeEngine
 
 
 class DictCache:

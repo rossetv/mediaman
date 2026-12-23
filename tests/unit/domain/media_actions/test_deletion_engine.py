@@ -20,12 +20,12 @@ from mediaman.domain.engine.api import (
     Release,
     TitleKey,
 )
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.eviction.playing import PlayingNow
 from mediaman.domain.media_actions import deletion
 from mediaman.domain.media_actions.deletion import DeletePlan, DeleteRefused, delete_confirm
 from mediaman.platform.storage import deletion as storage_deletion
 from tests.helpers.factories import insert_media_item
+from tests.helpers.fake_engine import FakeEngine
 
 NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
 FILM = TitleKey("movie", 603)

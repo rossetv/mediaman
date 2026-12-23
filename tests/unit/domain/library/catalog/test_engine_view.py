@@ -13,7 +13,6 @@ from mediaman.domain.auth.password_hash import create_user
 from mediaman.domain.downloads import requested
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EngineUnavailable, EpisodeRef, Release, TitleKey
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.library import on_disk, presence, store
 from mediaman.domain.library import catalog
 from mediaman.domain.library.catalog import _engine_view
@@ -23,6 +22,7 @@ from mediaman.web.repository.seen_titles import PersonMarks
 from mediaman.web.routes import tv_app
 from mediaman.web.routes.watch import all_titles, explore_api, next_api
 from tests.helpers.factories import insert_settings
+from tests.helpers.fake_engine import FakeEngine
 
 NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
 TODAY = NOW.date()

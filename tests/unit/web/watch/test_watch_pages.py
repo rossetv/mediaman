@@ -23,7 +23,6 @@ from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.downloads import requested, strip
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EpisodeRef, Release, TitleKey
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.library import catalog as catalog
 from mediaman.domain.library.metadata.plex_watch import (
     PlexEpisode,
@@ -57,6 +56,7 @@ from tests.helpers.factories import (
     insert_scheduled_action,
     insert_settings,
 )
+from tests.helpers.fake_engine import FakeEngine
 
 NOW = datetime(2026, 11, 23, 12, 0, tzinfo=UTC)
 _WEB = Path(mediaman.__file__).parent / "web"

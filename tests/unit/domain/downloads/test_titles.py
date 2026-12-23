@@ -25,11 +25,11 @@ from mediaman.domain.engine.api import (
     Release,
     TitleKey,
 )
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.problems import Problem
 from mediaman.domain.library.catalog import clear_library_index
 from mediaman.shared.title_states import TELLING_ORDER
 from tests.helpers.factories import insert_media_item, insert_settings
+from tests.helpers.fake_engine import FakeEngine
 
 NOW = datetime.now(UTC).replace(microsecond=0)
 FILM = TitleKey("movie", 601)

@@ -24,7 +24,6 @@ from mediaman.domain.engine.api import (
     Release,
     TitleKey,
 )
-from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.problems import Problem
 from mediaman.domain.eviction.disks import LibraryDisk
 from mediaman.domain.media_actions import jobs
@@ -34,6 +33,7 @@ from tests.helpers.factories import (
     insert_media_item,
     insert_settings,
 )
+from tests.helpers.fake_engine import FakeEngine
 
 NOW = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
 # Searched for long enough that Abandon is offered.
