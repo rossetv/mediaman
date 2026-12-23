@@ -220,6 +220,9 @@ class _Client:
     def inter_dir(self) -> str:
         return ""
 
+    def spare_room(self) -> int | None:
+        return None
+
     def keep_history_days(self) -> int:
         return 7
 
