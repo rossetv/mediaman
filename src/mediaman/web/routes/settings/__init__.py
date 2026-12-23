@@ -36,7 +36,6 @@ from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.library.activity.last_active import active_people
 from mediaman.domain.setup import plex_server, state
 from mediaman.domain.setup.progress import setup_under_way
-from mediaman.shared.arr_move import MOVE_IN_PATH, library_still_in_arr
 from mediaman.shared.settings_reader import ConfigDecryptError
 from mediaman.shared.time import now_utc
 from mediaman.web.repository.search_assist import DAILY_LIMITS, daily_limit
@@ -207,7 +206,6 @@ def settings_page(request: Request) -> Response:
             "downloading_known": _sent_with_pane("downloading", partial(known_body, request))
             if engine_settings_shown()
             else None,
-            "move_in_path": MOVE_IN_PATH if library_still_in_arr(conn) else None,
             "setup_waiting": setup_under_way(conn),
             "plex_trouble": plex_server.trouble(conn),
         },

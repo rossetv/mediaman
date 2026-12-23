@@ -19,7 +19,7 @@
   var PHASES = { sync: 'Reading your Plex libraries', adopt: 'Adding titles from Plex' };
   var LOCAL = /^(https?:\/\/)?(localhost|127\.|\[::1\])/i;
   var LOCAL_HINT = 'Inside mediaman, localhost is mediaman itself unless it shares this machine’s network. Use the machine’s address, such as 192.168.1.20.';
-  var RESTING = { partly: 'stopped', arr: 'moved', reading: 'unread', plex: 'adopted', empty: 'empty' };
+  var RESTING = { arr: 'moved', reading: 'unread', plex: 'adopted', empty: 'empty' };
   /* What the password box says at each press: its own words are of saving credentials. */
   var LOOK = { descText: 'Enter your password to look at what your other app holds. Nothing changes yet.', confirmLabel: 'Confirm' };
   var BRING = { descText: 'Enter your password to bring your library over into mediaman. Your files aren’t moved.', confirmLabel: 'Confirm & bring over' };
@@ -29,8 +29,6 @@
   var addresses = ['', ''];
   /* The row of the form each address sent was typed in. */
   var sentFrom = [];
-  /* Whether the last check used the addresses and keys the server has saved. */
-  var usedSaved = false;
   /* The folders typed for theirs that were not found, by the path each was asked about. */
   var typedFolders = {};
 
@@ -126,7 +124,7 @@
       if (next === stage) { drawProgress(form, ctx.job.job); return; }
       /* Not from inside the stage's own drawing. */
       body.after(0, function () {
-        var bad = stage === 'checking' && next === 'failed' && !usedSaved && refusal(ctx.job.job.error);
+        var bad = stage === 'checking' && next === 'failed' && refusal(ctx.job.job.error);
         if (bad) move(body, 'form', { bad: bad, dropped: true });
         else if (stage === 'moving' && next === 'moved' && allCame(ctx)) body.done(broughtOver(ctx));
         else move(body, next);
@@ -139,7 +137,7 @@
     var sum = ctx.job.job.summary, library = ctx.state.library;
     /* With one app of the two still to bring, the offer of it is something to read. */
     var oneLeft = library.open && brings(library).length === 1;
-    return !!sum && !more(library) && !unfound(library) && !library.unread && !oneLeft;
+    return !!sum && !unfound(library) && !library.unread && !oneLeft;
   }
 
   /* What a move is told with where it goes on by itself. */
@@ -211,28 +209,11 @@
     });
   }
 
-  /* Whether another run of the move may bring more, or another reading of Plex. */
-  function more(library) { return (library.more || []).length > 0; }
+  /* Whether another reading of Plex may find more. */
   function unfound(library) { return library.unfound > 0; }
 
-  function savedApps(ctx) {
-    var old = ctx.state.old;
-    return !!old && (old.state === 'in' || more(ctx.state.library));
-  }
-
-  /* Towards a move: a check with the saved addresses and keys, else the form to type them. */
-  function bring(body, form, btn) {
-    if (!savedApps(body.ctx)) { move(body, 'form', {}, 1); return; }
-    send(body, form, btn, {
-      url: JOBS + '/arr/dry-run', body: { saved: true }, words: 'Connecting…', ask: LOOK,
-      then: function () { usedSaved = true; typedFolders = {}; move(body, 'checking', {}, 1); },
-      refused: function (err) {
-        if (err.error !== 'none_saved') return false;
-        move(body, 'form', { said: ui.say(err, '') }, 1);
-        return true;
-      },
-    });
-  }
+  /* Towards a move: the form for an app's address and key. */
+  function bring(body) { move(body, 'form', {}, 1); }
 
   /* Reads the Plex libraries in. `shut` closes the row, as the reading needs nobody. */
   function read(body, form, btn, shut) {
@@ -259,7 +240,7 @@
 
   function wireBring(body, form) {
     var btn = form.querySelector('[data-bring]');
-    if (btn) btn.addEventListener('click', function () { bring(body, form, btn); });
+    if (btn) btn.addEventListener('click', function () { bring(body); });
   }
 
   /* ── The offer, and the two apps ── */
@@ -281,7 +262,7 @@
       lead: 'mediaman can take over the films and series another app looks after: what you have, what you’re still waiting for, and your quality choices.',
       html: '<div class="fs-list">' +
         choice('data-bring data-first', ui.tile('library'), 'Bring your library from another app',
-          savedApps(body.ctx) ? 'Its address and key are saved. You see what would come first' : 'You see what would come before anything changes') +
+          'You see what would come before anything changes') +
         choice('data-read', ui.tile('plex'), 'I don’t have one', PLEX_FIRST[plex] || 'mediaman learns what you have from Plex', plex !== 'ok') +
         '</div>' + LINE,
       wire: function (form) {
@@ -325,7 +306,7 @@
         forget();
         given.forEach(function (g) { form.querySelector('[name="key' + g.row + '"]').value = ''; });
       },
-      then: function () { usedSaved = false; typedFolders = {}; move(body, 'checking', {}, 1); },
+      then: function () { typedFolders = {}; move(body, 'checking', {}, 1); },
       refused: function (err) {
         if (err.error !== 'bad_url' || !err.data || !given[err.data.at]) return false;
         ui.refuse(form, 'url' + given[err.data.at].row, ui.say(err, 'mediaman can’t use that address.'));
@@ -382,8 +363,7 @@
         var stop = el.querySelector('[data-stop]');
         stop.addEventListener('click', function () {
           cancel(body, el, stop, function () {
-            if (usedSaved) move(body, resting(body.ctx.state.library), {}, -1);
-            else move(body, 'form', { dropped: true }, -1);
+            move(body, 'form', { dropped: true }, -1);
           });
         });
         watch(body, el);
@@ -519,22 +499,6 @@
 
   /* ── What it came to ── */
 
-  function stopped(body) {
-    var library = body.ctx.state.library, came = library.came;
-    return {
-      title: 'Stopped',
-      lead: came ? 'What came in stays.' +
-        (library.open ? ' Carry on whenever you like: only the rest is added.' : '') : 'Nothing was brought in.',
-      html: LINE,
-      acts: library.open ? main('Carry on') + other('That’s enough', 'data-enough') : '',
-      wire: function (el) {
-        var enough = el.querySelector('[data-enough]');
-        if (enough) enough.addEventListener('click', function () { body.done(); });
-      },
-      submit: function (el, btn) { bring(body, el, btn); },
-    };
-  }
-
   /* A reading leaves a file out where it is not at the path Plex gives for it. */
   function notFound(library) {
     if (!unfound(library)) return '';
@@ -552,9 +516,8 @@
     return library.apps.filter(function (a) { return BRINGS[a]; }).map(function (a) { return BRINGS[a]; });
   }
 
-  /* What a move left out, else what one app alone did not bring, while a move may still start. */
+  /* What one app alone did not bring, while a move may still start. */
   function theOtherApp(library) {
-    if (more(library)) return other('Bring in the rest', 'data-bring', 'secondary');
     var has = brings(library);
     if (!library.open || has.length !== 1) return '';
     return other('Bring in your ' + (has[0] === 'films' ? 'series' : 'films') + ' too', 'data-bring', 'secondary');
@@ -606,7 +569,7 @@
         (nothing ? ui.msg('What to check', 'That your Plex libraries hold films or shows, that the disk they’re on is there, and that Plex and mediaman see the same folders.', 'warn') : '') + notRead(library) + LINE,
       acts: (owed || unfound(library) || nothing ? main('Read it again') : library.unread ? main('Read it from Plex') : '') +
         onward(body.ctx, owed || unfound(library) || nothing || library.unread) +
-        (library.open ? other(more(library) ? 'Bring in the rest' : 'Bring over from another app', 'data-bring', 'secondary') : ''),
+        (library.open ? other('Bring over from another app', 'data-bring', 'secondary') : ''),
       wire: function (el) { wireBring(body, el); wireOnward(body, el); },
       submit: function (el, btn) { read(body, el, btn); },
     };
@@ -653,16 +616,17 @@
 
   function failed(body) {
     var job = body.ctx.job.job, library = body.ctx.state.library, arr = job.kind === 'arr';
-    var came = arr ? library.came : 0;
     var may = !arr || library.open;
     var silent = /^The (series|films) app\b.*(could not be reached|did not answer)/.exec(job.error.message);
+    var kept = /\s*What was adopted before this is kept.*$/;
     /* The server's closing sentence about what is kept is said here. */
-    var said = retold(job.error.message.replace(/\s*What was adopted before this is kept.*$/, ''));
-    if (came) said += ' What came in stays.' + (may ? ' Try again to add the rest.' : '');
+    var part = kept.test(job.error.message);
+    var said = retold(job.error.message.replace(kept, ''));
+    if (part) said += ' What came in stays.' + (may ? ' Try again to add the rest.' : '');
     return {
-      html: ui.msg(!came ? 'That didn’t work' : silent ? 'Your ' + silent[1] + ' app stopped answering' : 'It stopped partway', esc(said)) + LINE,
-      /* With nothing saved, trying again is the form already. */
-      acts: may ? main('Try again') + (arr && (job.held || savedApps(body.ctx)) ? other('Change the addresses', 'data-go="form" data-dir="1"') : '') : '',
+      html: ui.msg(silent ? 'Your ' + silent[1] + ' app stopped answering' : part ? 'It stopped partway' : 'That didn’t work', esc(said)) + LINE,
+      /* A move whose keys are not held is tried again from the form. */
+      acts: may ? main('Try again') + (arr && job.held ? other('Change the addresses', 'data-go="form" data-dir="1"') : '') : '',
       submit: function (el, btn) {
         if (job.held) retry(body, el, btn);
         else if (arr) bring(body, el, btn);
@@ -673,8 +637,8 @@
 
   function expired(body) {
     return {
-      html: ui.msg('The keys are kept for 30 minutes only', 'Nothing has changed. ' + (savedApps(body.ctx) ? 'Check again to carry on.' : 'Enter them again to carry on.'), 'warn') + LINE,
-      acts: main(savedApps(body.ctx) ? 'Check again' : 'Enter them again'),
+      html: ui.msg('The keys are kept for 30 minutes only', 'Nothing has changed. ' + 'Enter them again to carry on.', 'warn') + LINE,
+      acts: main('Enter them again'),
       submit: function (el, btn) { bring(body, el, btn); },
     };
   }
@@ -704,7 +668,7 @@
   MM.setup.part('library', {
     start: stageOf,
     stages: {
-      ask: ask, form: form, checking: checking, ready: ready, moving: moving, stopped: stopped, moved: moved,
+      ask: ask, form: form, checking: checking, ready: ready, moving: moving, moved: moved,
       adopting: adopting, adopted: adopted, unread: unread, empty: empty, failed: failed, expired: expired, elsewhere: elsewhere,
     },
   });

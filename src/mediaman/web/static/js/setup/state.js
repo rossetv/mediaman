@@ -93,7 +93,6 @@
       return lib.open ? part('Coming from another app?', 'Bring your library over', '', false)
         : part('Your library', 'Not brought over', '', false);
     }
-    if (lib.state === 'partly') return part('Your library', 'Not all brought in yet', '', false);
     if (lib.state === 'reading') {
       if (!s.tmdb) return part('Your library', 'Read from Plex once TMDB is connected', '', false);
       if (!lib.unfound) return part('Your library', 'Still to be read from Plex', '', false);
@@ -112,7 +111,7 @@
     if (lib.state === 'empty') return part('Your library', 'Nothing brought in', 'ok', true);
     var p = part('Your library', 'In mediaman', 'ok', true);
     /* With nothing left to do about it, Overview gives it no row. */
-    p.quiet = !(j && j.kind === 'arr') && !(lib.more || []).length && !lib.unfound;
+    p.quiet = !(j && j.kind === 'arr') && !lib.unfound;
     return p;
   }
 
@@ -247,8 +246,8 @@
     /* Their saved settings keep the move open afterwards, and an app already brought in is in.
        Reading Plex instead answers the question, unless a move had already brought titles. */
     var j = job && job.job;
-    var unanswered = s.library.came || (s.library.state === 'ask' && !(j && j.kind === 'plex' && j.state === 'running'));
-    if (s.library.open && unanswered && !(s.library.apps || []).length && !s.old) {
+    var unanswered = s.library.state === 'ask' && !(j && j.kind === 'plex' && j.state === 'running');
+    if (s.library.open && unanswered) {
       lines.push('Bringing your library over from another app is only possible before you finish.');
     }
     if (job && job.job && job.job.state === 'ready') lines.push('What you looked at to bring over is dropped.');

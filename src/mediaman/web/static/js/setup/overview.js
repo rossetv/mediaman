@@ -58,8 +58,8 @@
       /* Never answered and past answering: there is nothing to press. */
       if (lib.state === 'ask' && !lib.open) return null;
       /* Brought in and nothing left to do with it: no row only says so. */
-      if (parts.library.quiet && !(s.old && s.old.state === 'in')) return null;
-      return lib.state === 'reading' || lib.state === 'partly' || lib.state === 'ask' || lib.unread ? 'more' : 'on';
+      if (parts.library.quiet) return null;
+      return lib.state === 'reading' || lib.state === 'ask' || lib.unread ? 'more' : 'on';
     }
     if (!parts[name]) return null;
     return parts.missing.indexOf(name) > -1 ? 'left' : 'on';

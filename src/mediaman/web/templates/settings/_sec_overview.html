@@ -4,18 +4,6 @@
 
 {% call c.setg_block("setg-overview", "Overview", "Jump to any section to make changes") %}
 
-  {% if move_in_path %}
-  <section class="setup-card" aria-labelledby="import-card-title">
-    <div class="setup-card-hd">
-      <div>
-        <h3 id="import-card-title">Nothing is deleted yet</h3>
-        <p class="setup-card-count">Your other app may still be running, and would download again what is deleted here. Bring its library in, or switch that app off: deleting then starts again by itself after a week.</p>
-      </div>
-      <p class="setup-card-acts"><a class="btn btn--primary btn--sm" href="{{ move_in_path }}">Bring it in</a></p>
-    </div>
-  </section>
-  {% endif %}
-
   {% if plex_trouble %}
   <section class="setup-card" aria-labelledby="plex-card-title">
     <div class="setup-card-hd">

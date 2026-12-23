@@ -20,7 +20,6 @@ from mediaman.domain.setup import adopt_run
 from mediaman.platform.db import connection, write_transaction
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.web.cookies import HOST_SESSION_COOKIE
-from mediaman.web.repository.settings import write_settings
 from mediaman.web.routes import setup as setup_routes
 from mediaman.web.routes import setup_import
 from tests.helpers.factories import insert_settings
@@ -263,9 +262,9 @@ def test_an_address_the_settings_refuse_is_bad_url_and_starts_nothing(client_for
 
 
 def test_asking_for_neither_app_starts_nothing(client_for):
-    resp = client_for().post("/api/setup/import/arr/dry-run", json={})
+    resp = client_for().post("/api/setup/import/arr/dry-run", json={"apps": []})
 
-    assert resp.status_code == 400
+    assert resp.status_code == 422
     assert setup_import._jobs == {}
 
 
@@ -773,26 +772,6 @@ def _finish_setup(conn: sqlite3.Connection) -> None:
     conn.commit()
 
 
-def test_an_install_still_on_the_apps_can_move_in_after_setup_has_finished(
-    client_for, conn, monkeypatch
-):
-    monkeypatch.setattr(service, "dry_run", lambda *a, **_: {"series": 1, "roots": []})
-    monkeypatch.setattr(service, "apply", lambda *a, **_: {"series": 1})
-    carried = []
-    monkeypatch.setattr(current, "carry_over", lambda: carried.append(True))
-    _finish_setup(conn)
-    insert_settings(conn, sonarr_url="http://sonarr", sonarr_api_key="k")
-    client = client_for()
-
-    job_id = _start_arr(client)
-    _until(_job(job_id), "ready")
-    applied = client.post(f"/api/setup/import/{job_id}/apply")
-
-    assert applied.status_code == 202
-    _until(_job(job_id), "done")
-    assert carried == [True]
-
-
 def test_an_empty_folder_moved_in_from_the_apps_waits_for_a_yes(
     client_for, conn, monkeypatch, tmp_path
 ):
@@ -1214,51 +1193,6 @@ def test_a_move_into_a_folder_that_holds_none_of_the_files_is_refused(
     assert conn.execute("SELECT COUNT(*) FROM engine_series").fetchone()[0] == 0
 
 
-def _save_arrs(conn, secret_key, **more) -> None:
-    write_settings(
-        conn,
-        body_dict={
-            "sonarr_url": SONARR_URL, "sonarr_api_key": SONARR_KEY,
-            "radarr_url": RADARR_URL, "radarr_api_key": RADARR_KEY, **more,
-        },
-        allowed_keys=("sonarr_url", "sonarr_api_key", "radarr_url", "radarr_api_key"),
-        secret_key=secret_key,
-        now="2026-01-01T00:00:00+00:00",
-    )  # fmt: skip
-
-
-def test_the_saved_apps_are_moved_in_without_their_keys_leaving_the_server(
-    client_for, conn, secret_key, monkeypatch, caplog
-):
-    caplog.set_level(logging.DEBUG)
-    given: list = []
-    monkeypatch.setattr(service, "dry_run", lambda path, key, *t, **_: given.extend(t[:2]) or {})
-    client = client_for()
-    none = client.post("/api/setup/import/arr/dry-run", json={"saved": True})
-    _save_arrs(conn, secret_key)
-
-    started = client.post("/api/setup/import/arr/dry-run", json={"saved": True})
-    job = _until(_job(started.json()["id"]), "ready")
-    view = client.get(f"/api/setup/import/{job.id}")
-
-    assert (none.status_code, none.json()["error"]) == (409, "none_saved")
-    assert [(t.url, t.key) for t in given] == [(SONARR_URL, SONARR_KEY), (RADARR_URL, RADARR_KEY)]
-    for key in (SONARR_KEY, RADARR_KEY):
-        for where in (started.text, view.text, caplog.text, repr(job)):
-            assert key not in where
-
-
-def test_a_saved_key_that_can_no_longer_be_read_starts_nothing(client_for, conn, secret_key):
-    _save_arrs(conn, secret_key)
-    conn.execute("UPDATE settings SET value = 'v2:broken' WHERE key = 'radarr_api_key'")
-    conn.commit()
-
-    resp = client_for().post("/api/setup/import/arr/dry-run", json={"saved": True})
-
-    assert (resp.status_code, resp.json()["error"]) == (409, "none_saved")
-    assert setup_import._jobs == {}
-
-
 def test_a_page_learns_of_an_import_of_another_sign_in_that_is_in_the_way(client_for, monkeypatch):
     started, release = _held_dry_run(monkeypatch)
     job = _job(_start_arr(client_for()))
@@ -1583,17 +1517,6 @@ def test_after_setup_plex_may_be_read_again_while_files_it_did_not_find_are_left
     conn.commit()
 
     assert client.post("/api/setup/import/plex", json={}).status_code == 202
-
-
-def test_after_setup_a_move_may_be_run_again_while_it_may_bring_more(client_for, conn, monkeypatch):
-    _finish_setup(conn)
-    monkeypatch.setattr(setup_import, "_run_arr", _ends_at_once)
-    client = client_for()
-    body = {"apps": [FILMS_APP]}
-    assert client.post("/api/setup/import/arr/dry-run", json=body).json()["error"] == "setup_done"
-    service.note_move_start(conn, "amy", ["radarr"])
-
-    assert client.post("/api/setup/import/arr/dry-run", json=body).status_code == 202
 
 
 def _read_once(conn, tmp_path, monkeypatch, *, source="plex"):

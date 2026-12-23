@@ -55,10 +55,6 @@ def _came_over(conn, app, *, finished=True):
     conn.commit()
 
 
-def _arr_saved(conn, app):
-    insert_settings(conn, **{f"{app}_url": "http://arr.example", f"{app}_api_key": "sealed"})
-
-
 def _read(conn, source=None):
     return state.read_state(conn, "amy", source)
 
@@ -102,7 +98,7 @@ def _moved_halfway(conn):
         (_one_folder, "plex", "ok", ("plex", [])),
         (_one_folder, "plex_pending", "ok", ("reading", [])),
         (_moved, "arr", "ok", ("arr", ["sonarr", "radarr"])),
-        (_moved_halfway, None, "ok", ("partly", [])),
+        (_moved_halfway, None, "ok", ("ask", [])),
     ],
 )
 def test_an_install_set_up_halfway_is_shown_as_far_as_it_got(conn, install, source, plex, library):
@@ -172,7 +168,6 @@ def test_a_library_that_was_used_and_is_now_empty_and_unmarked_is_asked_about_to
 
 def test_neither_plex_nor_a_disk_is_asked(conn, monkeypatch):
     _moved(conn)
-    _arr_saved(conn, "sonarr")
 
     def asked(*_args, **_kwargs):
         raise AssertionError("asked")
@@ -237,31 +232,6 @@ def test_the_first_title_is_this_persons_oldest_still_coming_or_just_arrived(con
         "year": 2019,
         "poster_url": None,
     }
-
-
-def test_the_old_apps_are_told_of_only_while_their_settings_are_saved(conn):
-    _came_over(conn, "sonarr")
-    assert _read(conn)["old"] is None
-
-    _arr_saved(conn, "sonarr")
-    assert _read(conn)["old"] == {"state": "left", "apps": ["sonarr"], "title": None}
-
-    _arr_saved(conn, "radarr")
-    assert _read(conn)["old"] == {"state": "in", "apps": ["radarr"], "title": None}
-
-
-def test_a_swap_still_waiting_on_an_old_app_is_named(conn):
-    _came_over(conn, "sonarr")
-    _arr_saved(conn, "sonarr")
-    conn.execute(
-        "INSERT INTO title_swaps (rating_key, username, name, media_id, service, arr_id, step,"
-        " download_id, pressed_at, updated_at)"
-        " VALUES ('1', 'amy', 'Small Hours', '1', 'sonarr', 1, 'downloading', 'x', ?, ?)",
-        (NOW, NOW),
-    )
-    conn.commit()
-
-    assert _read(conn)["old"] == {"state": "swap", "apps": ["sonarr"], "title": "Small Hours"}
 
 
 def test_email_and_address_are_told_once_they_would_work(conn):

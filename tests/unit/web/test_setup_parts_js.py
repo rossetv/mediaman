@@ -134,8 +134,7 @@ def test_the_library_part_opens_at_what_the_job_or_else_the_saved_state_says():
         "moving": "moving",
         "moved": "moved",
         "adopting": "adopting",
-        "cancelledHalfway": "stopped",
-        "aDayLaterPartly": "stopped",
+        "cancelledHalfway": "ask",
         "aDayLaterMoved": "moved",
         "readStillOwed": "unread",
         "empty": "empty",
@@ -182,7 +181,7 @@ def test_folders_the_check_refuses_come_back_as_typed_with_the_reason_under_the_
 def test_a_stopped_move_waits_for_the_job_to_end_and_says_what_came_over():
     seen = _out()["stopped"]
     assert seen["at"] == "412 of 1,326"
-    assert (seen["cancels"], seen["waiting"], seen["stage"]) == (1, "moving", "stopped")
+    assert (seen["cancels"], seen["waiting"], seen["stage"]) == (1, "moving", "ask")
     assert "What came in stays" in seen["words"]
 
 
@@ -205,7 +204,6 @@ def test_a_move_that_still_holds_its_keys_is_tried_again_without_asking_for_them
 
 def test_what_may_still_come_is_offered_where_the_library_is_shown():
     seen = _out()["moreToCome"]
-    assert "Bring in the rest" in seen["moved"]
     assert "Read it again" in seen["unfound"]
     assert "Read it again" in seen["unfoundAfterAMove"]
 
@@ -221,11 +219,6 @@ def test_what_did_not_come_over_is_neither_counted_nor_listed():
     assert seen["title"] == "Brought in"
     assert "Lantern" not in seen["words"] and "behind" not in seen["words"]
     assert seen["other"] == "Bring in your series too"
-
-
-def test_saved_addresses_and_keys_are_used_without_showing_a_key_field():
-    seen = _out()["savedKeys"]
-    assert seen == {"sent": [{"saved": True}], "stage": "checking", "keyFields": 0}
 
 
 def test_the_password_box_for_a_press_that_saves_nothing_does_not_offer_to_save():

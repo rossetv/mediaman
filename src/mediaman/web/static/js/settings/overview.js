@@ -158,7 +158,6 @@
     on: 'Automatic eviction is on: reclaimable titles are evicted only when a disk needs room.',
     off: 'Automatic eviction is off: nothing is evicted, and a download waits when its disk is full.',
     downloads_off: 'Downloads are switched off on this server, so nothing is evicted.',
-    not_moved_in: 'Nothing is evicted until your library is brought in.',
   };
 
   // The dashboard's figures, as a figure of this page: `f` is its `storage`, `mode` the eviction mode,

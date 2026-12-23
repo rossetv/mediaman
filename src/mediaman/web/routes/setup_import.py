@@ -6,12 +6,11 @@ in an answer, a log line, an audit row or a setting. A job is bound to the sessi
 it, and only one runs at a time. It goes on when the tab is closed or the setup's password
 window ends: starting, applying and choosing ask for a recent password, polling and stopping
 only for the same session. A restart loses the job; what it brought in is kept, each title
-whole, and it can simply be run again.
+whole.
 
 It is offered on first run: once setup has finished nothing new starts here, though a job
-already running can still be watched and stopped. Two things may still start then: the move from
-the other apps, for an install that still has their settings saved or whose move may bring more,
-and the reading from Plex, while one is owed or files it did not find are left. Reading Plex's libraries for the folders to
+already running can still be watched and stopped. One thing may still start then: the reading
+from Plex, while one is owed or files it did not find are left. Reading Plex's libraries for the folders to
 suggest can take minutes, so that is a job too (a ``scan``), under the same rules.
 
 The engine's modules are imported only when a job needs them, so an app with the engine off
@@ -42,8 +41,7 @@ from mediaman.domain.setup import plex_server
 from mediaman.domain.setup.progress import PENDING, SOURCE_KEY, read_progress
 from mediaman.platform.db import get_db, open_thread_connection
 from mediaman.platform.rate_limit import RateLimiter, get_client_ip
-from mediaman.shared import arr_move
-from mediaman.shared.arr_move import arr_is_configured, has_titles_from, moves_with_more
+from mediaman.shared.arr_move import has_titles_from
 from mediaman.shared.settings_reader import get_string_setting
 from mediaman.shared.time import now_iso
 from mediaman.web.cookies import read_session_token
@@ -607,8 +605,8 @@ def start_reading(
 def read_if_owed(app: FastAPI, actor: str, ip: str, *, followed: bool = False) -> _Job | None:
     """Start the reading of Plex that setup, now finished, still owes, once TMDB is connected:
     at a start, as a restart cuts one short, and when the token is saved. Only the database is
-    read here; the reading is a job of its own, which every admin sees as theirs. A move that
-    waits to be applied is left to wait. The job, or None where none started."""
+    read here; the reading is a job of its own, which every admin sees as theirs. The job, or
+    None where none started."""
     if engine_mode() == "off":
         return None
     from mediaman.domain.setup import state
@@ -620,10 +618,7 @@ def read_if_owed(app: FastAPI, actor: str, ip: str, *, followed: bool = False) -
     if get_string_setting(conn, SOURCE_KEY) != PENDING or not state.reading_due(conn, PENDING):
         return None
     with _jobs_lock:
-        waiting = any(
-            j.kind == "arr" and (j.held or j.state in ("running", "ready")) for j in _jobs.values()
-        )
-        if waiting or _busy_now():
+        if _busy_now():
             return None
     job_id = start_reading(app, actor, None, ip, followed=followed)
     return None if job_id is None else _find(_session(None), actor, job_id)
@@ -744,20 +739,15 @@ def _session(session_token: str | None) -> str:
 
 
 def _refused_start(
-    admin: str, session_token: str | None, *, from_arr: bool = False, reading: bool = False
+    admin: str, session_token: str | None, *, reading: bool = False
 ) -> Response | None:
     """Why *admin* may not start, apply or choose now, or None: these need a recent password
-    and an unfinished setup, or for a move *from_arr* their saved settings or a move that may
-    bring more, or for a *reading* of Plex that one is owed or files were not found. Only what
-    really starts is counted against the hourly limit."""
+    and an unfinished setup, or for a *reading* of Plex that one is owed or files were not
+    found. Only what really starts is counted against the hourly limit."""
     conn = get_db()
     if not has_recent_reauth(conn, session_token, admin):
         return _reauth_required()
-    if (
-        read_progress(conn)["finished"]
-        and not (from_arr and (arr_is_configured(conn) or moves_with_more(conn)))
-        and not (reading and _reading_left(conn))
-    ):
+    if read_progress(conn)["finished"] and not (reading and _reading_left(conn)):
         return respond_err("setup_done", status=409, message=_SETUP_DONE)
     return None
 
@@ -805,9 +795,7 @@ class _Arr(BaseModel):
 class _ArrBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     # One or two: the job asks each what it is.
-    apps: Annotated[list[_Arr], Field(max_length=2)] = []
-    # The addresses and keys this install has saved, which never leave the server.
-    saved: bool = False
+    apps: Annotated[list[_Arr], Field(min_length=1, max_length=2)]
     # One ARR=MEDIAMAN pair a line, for apps that see the library under other folders.
     root_map: Annotated[str, Field(max_length=4096)] = ""
 
@@ -854,30 +842,6 @@ def current_import(
     return respond_ok({"job": None if job is None else _view(job), "elsewhere": elsewhere})
 
 
-def _saved_arrs(
-    conn: sqlite3.Connection, secret_key: str
-) -> tuple[tuple[ArrTarget | None, ArrTarget | None], Response | None]:
-    """The apps whose address and key are saved, or why they cannot be used."""
-    from mediaman.domain.engine.migrate.service import ArrTarget
-
-    found: list[ArrTarget | None] = [None, None]
-    for app in arr_move.saved_apps(conn):
-        url = get_string_setting(conn, f"{app}_url").strip()
-        key = get_string_setting(conn, f"{app}_api_key", secret_key=secret_key).strip()
-        if not key:
-            return (None, None), respond_err(
-                "none_saved",
-                status=409,
-                message="A saved key can no longer be read. Type it in again.",
-            )
-        found[app == "radarr"] = ArrTarget(url, key)
-    if found == [None, None]:
-        return (None, None), respond_err(
-            "none_saved", status=409, message="No address and key of another app are saved."
-        )
-    return (found[0], found[1]), None
-
-
 def _typed_map(text: str) -> RootMap | Response:
     """The folders typed, one ARR=MEDIAMAN pair a line, or the refusal."""
     from mediaman.domain.engine.migrate.reroot import RootMapRefused, parse_root_map
@@ -896,29 +860,20 @@ def start_arr_import(
     session_token: str | None = Depends(read_session_token),
 ) -> Response:
     """Read one app or two and try the move on a copy; the page polls ``id``."""
-    refused = _refused_start(admin, session_token, from_arr=True)
+    refused = _refused_start(admin, session_token)
     if refused is not None:
         return refused
     from mediaman.domain.engine.migrate.service import ArrTarget, validate_arr_url
 
-    targets = None
-    given: list[ArrTarget] = []
-    if body.saved:
-        targets, refused = _saved_arrs(get_db(), request.app.state.config.secret_key)
-        if refused is not None:
-            return refused
-    else:
-        given = [ArrTarget(app.url, app.key.get_secret_value()) for app in body.apps]
-        if not given:
-            return respond_err("no_app", message="Give an address and its key.")
-    for at, target in enumerate(given or targets or ()):
-        why = None if target is None else validate_arr_url(target.url)
+    given = [ArrTarget(app.url, app.key.get_secret_value()) for app in body.apps]
+    for at, target in enumerate(given):
+        why = validate_arr_url(target.url)
         if why is not None:
             return respond_err("bad_url", message=why, at=at)
     root_map = _typed_map(body.root_map)
     if isinstance(root_map, Response):
         return root_map
-    job = _Job(username=admin, kind="arr", targets=targets, given=given, root_map=root_map)
+    job = _Job(username=admin, kind="arr", given=given, root_map=root_map)
     code = _keep(_session(session_token), job)
     if code is not None:
         job.targets, job.given = None, []
@@ -938,7 +893,7 @@ def map_folders(
     or a disk stopped it: a pair given before stays unless it is given again. The same job then
     reports ``running``, and ``ready`` once more, with ``error`` where the library refused the
     folders."""
-    refused = _refused_start(admin, session_token, from_arr=True)
+    refused = _refused_start(admin, session_token)
     if refused is not None:
         return refused
     pairs = _typed_map(body.root_map)
@@ -1019,7 +974,7 @@ def apply_import(
 ) -> Response:
     """Do for real what the dry run tried; the same job then reports ``applying``."""
     # Only a move from the apps ever waits to be applied.
-    refused = _refused_start(admin, session_token, from_arr=True)
+    refused = _refused_start(admin, session_token)
     if refused is not None:
         return refused
     return _go_on(_find(_session(session_token), admin, job_id[:64]), admin, "applying")
