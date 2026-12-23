@@ -1192,6 +1192,36 @@ const scenarios = {
     return { offered, title: asked[0].title, sent: p.calls[p.calls.length - 1][2] };
   },
 
+  /* The files of a show in languages nobody asked for: the first yes is backed out of. */
+  async dubs() {
+    const row = (more) => ({ file_id: 5, title_id: 31, series_title: 'Harbour Lights (2005)', season_number: null, episode_number: null, episodes: 25, shown: 'digest',
+      title: null, which: 'Season 1: 1–25', reason: 'These 25 files are in Danish.', asks: true, dubbed: { files: 25, downloads: 24, bytes: 30e9 }, ...more });
+    let rows = [row(), row({ file_id: 6, title_id: 32, dubbed: { files: 1, downloads: 0, bytes: 0 }, episodes: 1, season_number: 1, episode_number: 2, which: '' })];
+    const p = await mixedPage(() => ({ others: rows }), {
+      'POST /api/engine/other-shows/5': (body) => ({ ok: true, reason: '', looked_for: true, others: (rows = body.replace ? [row({ asks: false, episodes: 24 }), rows[1]] : [row(), rows[1]]) }),
+      'POST /api/engine/other-shows/6': () => ({ ok: true, reason: '', looked_for: false, others: (rows = rows.slice(0, 1)) }),
+    });
+    const asked = [];
+    let yes = false;
+    p.feedback.confirm = (how) => { asked.push(how); return Promise.resolve(yes); };
+    const lines = () => p.top().querySelectorAll('.stxl-file');
+    const buttons = () => lines().map((li) => li.querySelectorAll('button').map((b) => b.textContent));
+    const out = { buttons: buttons(), headings: p.text('h2').concat(p.text('h3')) };
+    const replace = () => p.press(lines()[0].querySelector('[data-settle="replace"]'));
+    await replace();
+    out.backedOut = p.calls.length;
+    yes = true;
+    await replace();
+    out.asked = asked[1];
+    out.sent = p.calls[0];
+    out.replacing = buttons()[0];
+    await p.press(lines()[0].querySelector('[data-settle="keep"]'));
+    await p.press(lines()[1].querySelector('[data-settle="keep"]'));
+    out.confirms = asked.length;
+    out.said = p.toasts.map((t) => t.message);
+    return out;
+  },
+
   async mixedMoved() {
     const lacks = { episodes: 22, which: 'Season 1: 10–12; Season 2: 1–19', not_wanted: 22, bytes: 16.5e9 };
     const left = ['Season 2: 4', 'Season 2: 9'].map((which) => ({ which, reason: 'no_episode', text: 'The other show has no such episode.' }));

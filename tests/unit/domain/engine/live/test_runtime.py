@@ -31,7 +31,7 @@ from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.importing import watching, workers
 from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.indexers.search import IndexerSlot
-from mediaman.domain.engine.library import mixed, moves, namesakes, presence, store
+from mediaman.domain.engine.library import dubbed, mixed, moves, namesakes, presence, store
 from mediaman.domain.engine.live import config, runtime
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.ticker import Ticker
@@ -1191,7 +1191,8 @@ def test_files_are_judged_again_soon_after_something_that_judges_them_changed(
     conn, monkeypatch, tmp_path
 ):
     looks = []
-    monkeypatch.setattr(namesakes, "look_over", lambda conn, **_k: looks.append(1))
+    monkeypatch.setattr(namesakes, "look_over", lambda conn, **_k: looks.append("whose"))
+    monkeypatch.setattr(dubbed, "look_over", lambda conn: looks.append("language"))
     monkeypatch.setattr(Ticker, "start", lambda self: None)
     world = World(conn, monkeypatch, tmp_path, "on")
     world.runtime.start()
@@ -1204,4 +1205,4 @@ def test_files_are_judged_again_soon_after_something_that_judges_them_changed(
     conn.commit()
     job.fn()
     world.runtime._looking_over.join(WAIT)
-    assert looks == [1]
+    assert looks == ["whose", "language"]

@@ -1050,7 +1050,9 @@ class Importer:
         when that cannot be read, None when it has none, or they hold other episodes too."""
         files = _old_files(conn, grab, ids)
         if any(
-            row is not None and _other_show_state(row) not in (None, namesakes.KEPT)
+            row is not None
+            and _other_show_state(row) not in (None, namesakes.KEPT)
+            and namesakes.DUBBED not in (row["other_show_state"], row["other_show_why"])
             for row in (_file_row(conn, grab.kind, f) for f in files)
         ):
             return None  # another show's, or it may be: it says nothing of this one's length
@@ -1089,7 +1091,7 @@ class Importer:
         files = conn.execute(
             "SELECT f.id FROM engine_episodes e JOIN engine_episode_files f ON f.id = e.file_id"
             f" WHERE e.series_id = ? AND e.season_number > 0 AND e.id NOT IN ({marks})"
-            " AND f.other_show_state IS NULL"
+            f" AND {namesakes.OWN_SQL}"
             " GROUP BY f.id HAVING COUNT(*) = 1 ORDER BY e.season_number != ?, f.id DESC LIMIT 3",
             (grab.title_id, *ids, season),
         ).fetchall()
@@ -1775,7 +1777,10 @@ class Importer:
         if target:
             protected.add(target)
             # What goes with another show's file is of that show: it goes with it.
-            others = _other_show_state(row) in namesakes.NOT_THERE
+            others = (
+                _other_show_state(row) in namesakes.NOT_THERE
+                and row["other_show_why"] != namesakes.DUBBED
+            )
             if aside and others:
                 _move_sidecars(target, aside)
             elif not (aside or others):

@@ -547,3 +547,37 @@ def test_a_card_has_one_line_for_the_files_of_another_question() -> None:
 def test_the_card_landed_on_after_the_only_row_is_held_in_sight_while_cards_settle() -> None:
     got = _run("rowLandsHeld")
     assert got["on"] and got["held"]
+
+
+def test_replacing_files_for_their_language_says_the_figures_first_and_may_be_backed_out() -> None:
+    got = _run("dubs")
+    assert "Files in another language" in got["headings"]
+    # Where nothing of them is wanted there is nothing to replace them with.
+    assert got["buttons"] == [["Keep", "Replace 24 files"], ["Keep"]]
+    assert got["backedOut"] == 0
+    assert got["asked"]["title"] == "Replace 24 files of Harbour Lights (2005)?"
+    for said in (
+        "24 new copies",
+        "30 GB",
+        "The other one isn’t wanted",
+        "deleted once its new copy is in",
+        "may be deleted to make room",
+    ):
+        assert said in got["asked"]["body"]
+    assert got["asked"]["confirmVariant"] == "danger"
+    assert got["sent"] == [
+        "POST",
+        "/api/engine/other-shows/5",
+        {"replace": True, "shown": "digest"},
+    ]
+    assert got["replacing"] == ["Keep"]
+
+
+def test_keep_of_files_in_another_language_deletes_nothing_and_asks_nothing_more() -> None:
+    got = _run("dubs")
+    assert got["confirms"] == 2  # those of the two presses on Replace
+    assert got["said"] == [
+        "24 files of Harbour Lights (2005) will be replaced, each once its new copy is in.",
+        "Not replaced. The question is back.",
+        "Harbour Lights (2005) S1 E2 is kept.",
+    ]

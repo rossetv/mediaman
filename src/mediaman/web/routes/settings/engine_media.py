@@ -347,7 +347,7 @@ def _files_of_others(conn: sqlite3.Connection) -> dict[str, object]:
 
 
 def _others(conn: sqlite3.Connection, lines: Sequence[Line]) -> list[dict[str, object]]:
-    return [_line_shown(conn, line) for line in lines if line.film or not line.asks]
+    return [_line_shown(conn, line) for line in lines if line.film or line.dubbed or not line.asks]
 
 
 def _line_shown(conn: sqlite3.Connection, line: Line) -> dict[str, object]:
@@ -369,10 +369,11 @@ def _line_shown(conn: sqlite3.Connection, line: Line) -> dict[str, object]:
         "which": ""
         if line.film or one
         else engine_mixed.which((r["season_number"], r["episode_number"]) for r in line.rows),
-        "reason": _whose(
-            line, line.year, 0 if line.film else _signs(conn, line), _is_here(conn, line)
-        ),
+        "reason": engine_mixed.dubbed(conn, line, _put_right(line))
+        if line.dubbed
+        else _whose(line, line.year, 0 if line.film else _signs(conn, line), _is_here(conn, line)),
         "asks": line.asks,
+        "dubbed": engine_mixed.dubbed_files(line) if line.dubbed else None,
     }
 
 
@@ -507,8 +508,10 @@ def _settled(file_id: int, body: _Settle, admin: str, *, film: bool) -> JSONResp
     if refused is not None:
         return refused
     conn = get_db()
-    if not film and any(x.asks and file_id in x.files for x in namesakes.lines(conn)):
-        return _refusal("not_found")  # a question about a show is answered as a whole
+    if not film and any(
+        x.asks and not x.dubbed and file_id in x.files for x in namesakes.lines(conn)
+    ):
+        return _refusal("not_found")  # whose a show's files are is answered as a whole
     try:
         namesakes.settle(conn, file_id, replace=body.replace, film=film, shown=body.shown)
     except LookupError:

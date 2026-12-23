@@ -386,16 +386,18 @@ def _profile_rejection(
 
 def _language(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
     """Where another title has the name, a dub into a language nobody asked for is most often of
-    that one, and no use where it is not."""
+    that one, and no use where it is not. Nor is one in the place of a file replaced for that."""
     languages = list(candidate.languages)
-    foreign = ctx.namesakes and ctx.merged.is_foreign(languages, ctx.original_language)
+    instead = not ctx.dubbed.isdisjoint(candidate.episode_ids)
+    foreign = (ctx.namesakes or instead) and ctx.merged.is_foreign(languages, ctx.original_language)
     if not foreign or chosen(candidate, ctx):
         return []
     held = [(e.season, e.number) for e in ctx.episodes if e.id in candidate.episode_ids]
     if ctx.show is not None and ctx.show.names_a_language(held):
         return []  # the word may be of the episode's title
     spoken = " and ".join(LANGUAGES.get(code, code) for code in languages)
-    text = f"it is in {spoken} alone, and another title has the same name"
+    why = "so is the file it would replace" if instead else "another title has the same name"
+    text = f"it is in {spoken} alone, and {why}"
     return [Refusal(_PROFILE, text, Reason.PROFILE)]
 
 
@@ -482,7 +484,7 @@ def _upgrade(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
                 return [Refusal(RejectionKind.EXISTING_FILE, text, Reason.NOT_AN_UPGRADE)]
             continue
         if current.left_alone:
-            text = "whether the file there is this show's is a person's to say"
+            text = "whether the file there stays is a person's to say"
             return [Refusal(RejectionKind.EXISTING_FILE, text, Reason.NOT_AN_UPGRADE)]
         own = name_key(current.release_name or "") == name_key(candidate.name)
         stopped = slot in ctx.stopped

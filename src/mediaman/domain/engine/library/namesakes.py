@@ -114,6 +114,8 @@ BESIDE = "beside"
 MOVED = "moved"
 #: It runs as long as two episodes of this show, and as one of the other.
 DOUBLE = "double"
+#: No other show's: its release is tagged in languages nobody asked for (``library.dubbed``).
+DUBBED = "dubbed"
 #: It was fetched for want of a file, and nothing showed whose it is; the only one a film's file
 #: can be.
 TAKEN = "taken"
@@ -134,8 +136,10 @@ _WHY_SQL = "COALESCE(f.other_show_why, f.other_show_state) AS why"
 #: Those that are surely another show's.
 SURE = (HAS_OWN, LACKS, OUTSIDE)
 #: Those a person decides on.
-IN_DOUBT = (*AGAINST, *ALIKE)
-_SHOWN_SQL = "other_show_state IN ('replace', 'asked', 'lacks', 'outside', 'length', 'runs', 'unsure', 'torn', 'beside', 'double', 'taken', 'again')"
+IN_DOUBT = (*AGAINST, *ALIKE, DUBBED)
+#: Of a file f: it is the show's own as far as anyone knows, whatever its language.
+OWN_SQL = f"(f.other_show_state IS NULL OR f.other_show_state = '{DUBBED}' OR f.other_show_why = '{DUBBED}')"
+_SHOWN_SQL = "other_show_state IN ('dubbed', 'replace', 'asked', 'lacks', 'outside', 'length', 'runs', 'unsure', 'torn', 'beside', 'double', 'taken', 'again')"
 
 
 # --- Which shows are namesakes --------------------------------------------
@@ -684,11 +688,11 @@ def _judge_all(
         label = None if other is None else other.label
         if file.is_settled(label):
             continue
-        if was in (TAKEN, BESIDE) and now not in AGAINST:
+        if was in (TAKEN, BESIDE, DUBBED) and now not in AGAINST:
             continue  # as little tells of it as when it came, or what is beside it is judged after
         if (now, label) != (was, file.row["other_show"]):
             _note(conn, file.row, label, now)
-            if was is None:
+            if was in (None, DUBBED):
                 new += 1
                 logger.info("%s may be of %s: %s", file.row["release_title"], label, now)
     return new
@@ -762,7 +766,7 @@ def _files_in_question(conn: sqlite3.Connection, series_id: int) -> list[File]:
             _note(conn, row, None, None)
         if file.length_tells or (file.titled and file.named is not None):
             found.append(file)
-        elif row["other_show_state"] not in (None, TAKEN, BESIDE):
+        elif row["other_show_state"] not in (None, TAKEN, BESIDE, DUBBED):
             _note(conn, row, None, None)
     return found
 
@@ -1088,6 +1092,8 @@ def spared(row: sqlite3.Row, *, upgrades: bool, asked: bool) -> str | None:
     state = row["other_show_state"]
     if state in NOT_THERE or (upgrades and asked):
         return None
+    if state == DUBBED:
+        return "whether it stays is a person's to say"
     return "a person keeps it" if state == KEPT else "whose it is is a person's to say"
 
 
@@ -1121,7 +1127,7 @@ def files_of_others(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     whether the right copy is searched for."""
     return conn.execute(
         "SELECT f.id AS file_id, f.other_show, f.other_show_state, f.release_title,"
-        f" {_WHY_SQL},"
+        f" {_WHY_SQL}, f.languages, f.size_bytes,"
         " s.id AS series_id, s.title AS series_title, s.year, e.season_number, e.episode_number, e.title,"
         " s.monitored AND n.monitored AND n.evicted_at IS NULL AND e.monitored"
         "  AND NOT e.numbering_review AS wanted"
@@ -1154,25 +1160,29 @@ def moving(conn: sqlite3.Connection) -> set[int]:
 def asks(conn: sqlite3.Connection, line: Line) -> bool:
     """Whether a person can answer the *line* now: not while more is still being learned of its
     show, or its files are being moved."""
-    return (
-        line.asks
-        and line.title_id not in (() if line.film else moving(conn))
-        and (line.film or not being_read(conn, line.title_id))
+    return line.asks and (
+        line.film
+        or line.dubbed
+        or (line.title_id not in moving(conn) and not being_read(conn, line.title_id))
     )
 
 
 def problems(conn: sqlite3.Connection) -> list[str]:
     """What a person has to settle, in a line for each show."""
-    shows = {
-        (dated_name(line.title, line.year), line.title_id)
-        for line in lines(conn)
-        if not line.film and asks(conn, line)
-    }
+    asked = [line for line in lines(conn) if not line.film and asks(conn, line)]
+    shows, dubs = (
+        {(dated_name(x.title, x.year), x.title_id) for x in asked if x.dubbed is dubbed}
+        for dubbed in (False, True)
+    )
     say = "Say what to do in Settings, under Quality & Files."
     return [
         *(
             f"Files of {title} may be of another show of that name. {say}"
             for title, _ in sorted(shows)
+        ),
+        *(
+            f"Files of {title} are in a language nobody asked for. {say}"
+            for title, _ in sorted(dubs)
         ),
         *(
             f"The file of {dated_name(film['title'], film['year'])} may be another film. {say}"
@@ -1229,6 +1239,11 @@ class Line:
         return year
 
     @property
+    def dubbed(self) -> bool:
+        """Whether it is about the language of its files, and not about whose they are."""
+        return bool(self.rows[0]["why"] == DUBBED)
+
+    @property
     def files(self) -> list[int]:
         return sorted({row["file_id"] for row in self.rows})
 
@@ -1248,13 +1263,14 @@ def _digest(rows: Iterable[sqlite3.Row]) -> str:
 
 
 def lines(conn: sqlite3.Connection) -> list[Line]:
-    """What an admin is shown and asked: the shows' first, a question once for each other show, and
-    what is being replaced once for each thing that speaks for it as well."""
+    """What an admin is shown and asked: the shows' first, a question once for each other show and
+    once for the languages, and what is being replaced once for each thing that speaks for it as
+    well."""
     found: dict[tuple[object, ...], list[sqlite3.Row]] = {}
     for row in files_of_others(conn):
         in_doubt = row["other_show_state"] in IN_DOUBT
         against = None if in_doubt or row["why"] in ALIKE else row["why"]
-        key = (row["series_id"], row["other_show"], in_doubt, against)
+        key = (row["series_id"], row["other_show"], in_doubt, row["why"] == DUBBED, against)
         found.setdefault(key, []).append(row)
     shows = [
         Line(
@@ -1435,7 +1451,8 @@ def settle(
         )
         if not replace:
             _as_before_stop(conn, kind, ids)
-    if not replace:
+    # That a file stays in its language says nothing of a download that may be another show's.
+    if not replace and any(row["why"] != DUBBED for row in files):
         slots = [slot for (slot,) in conn.execute(
             f"SELECT id FROM {slots_of} WHERE file_id IN ({marks})", ids
         )]  # fmt: skip
