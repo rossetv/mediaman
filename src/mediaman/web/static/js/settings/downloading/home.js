@@ -102,9 +102,11 @@
     return out;
   }
 
-  function routeHtml() {
+  /* With *state* every mark is drawn in it, with no badge; else setMarks draws each its own. */
+  function routeHtml(state) {
     return '<div class="dlg-route" aria-hidden="true">' + STATIONS.map(function (station, i) {
-      return (i ? '<span class="dlg-ln"></span>' : '') + '<span class="dlg-mk">' + ico(ICONS[station]) + '<i></i></span>';
+      return (i ? '<span class="dlg-ln"></span>' : '') + '<span class="dlg-mk' + (state ? ' is-' + state : '') + '">' +
+        ico(ICONS[station]) + (state ? '<i hidden></i>' : '<i></i>') + '</span>';
     }).join('') + '</div>';
   }
 
@@ -406,7 +408,7 @@
     if (D.known) {
       var head = headHtml(null, 'Checking…', [D.known.nzbget ? 'Asking NZBGet.' : '']);
       return block(v, '<div class="dlg-now" aria-busy="true"><div class="dlg-now__in"><div class="dlg-now__top">' +
-        routeHtml() + '<div class="dlg-now__txt"><div data-head>' + head + '</div></div></div></div></div>' +
+        routeHtml('wait') + '<div class="dlg-now__txt"><div data-head>' + head + '</div></div></div></div></div>' +
         '<div data-groups>' + groupsHtml(D.known) + '</div>');
     }
     var mark = '<span class="skel dlg-mk"></span>';

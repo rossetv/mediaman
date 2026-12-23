@@ -96,6 +96,8 @@ def test_what_needs_no_answer_from_nzbget_is_drawn_while_it_is_still_asked(seen)
     indexer, client, library = got["rows"]
     assert "Example Indexer" in indexer and "Working" not in client
     assert "Checking" in client and "/media/films" in library
+    # no mark of the way is ticked before anything has answered
+    assert got["marks"] == [True, True, True]
 
 
 def test_what_passes_by_itself_leaves_the_card_ready_with_its_line(seen) -> None:

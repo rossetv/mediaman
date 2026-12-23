@@ -180,7 +180,8 @@ const scenarios = {
   async knownFirst() {
     const known = body([], { checking: true, libraries: [{ kind: 'movie', folder: '/media/films', more: 0, state: 'unknown' }] });
     const p = await page(body([]), (method, url) => (url === '/api/engine/downloading' ? 'never' : url.endsWith('?known=true') ? known : undefined));
-    return { groups: p.texts('.yo-group__head'), title: p.texts('.dlg-now__t')[0], rows: p.texts('.dlg-row') };
+    const marks = Array.from(p.all('.dlg-mk > i')).map((i) => i.hasAttribute('hidden'));
+    return { groups: p.texts('.yo-group__head'), title: p.texts('.dlg-now__t')[0], rows: p.texts('.dlg-row'), marks };
   },
 
   // What each place of the first view draws in which colour: the card's lead, the marks and the rows.
