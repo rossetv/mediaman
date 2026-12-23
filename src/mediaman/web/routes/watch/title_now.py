@@ -168,6 +168,8 @@ def build(
         return {"library_ref": title}
     admin = get_user_role(conn, username) == "admin"
     found = titles.built(conn, secret_key)
+    if not admin:
+        found = titles.seen_by(conn, secret_key, found, username)
     view = catalog.download_view()
     held: Mapping[str, Any] = {}
     if title.tmdb_id and (title.kind == "tv" or title.library_ref is None):
@@ -663,6 +665,8 @@ def missing(
         return _guide(conn, secret_key, title, number, there)
     admin = get_user_role(conn, username) == "admin"
     found = titles.built(conn, secret_key)
+    if not admin:
+        found = titles.seen_by(conn, secret_key, found, username)
     rows = [row for row in found.rows if row.item["key"] == title.key]
     downloads = [p for row in rows for p in row.parts if p.download is not None]
     moving = {e.number for p in downloads for e in p.episodes if e.season == number}

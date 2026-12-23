@@ -10,7 +10,7 @@ from typing import Literal, NotRequired, get_args, get_origin, get_type_hints, i
 
 import pytest
 
-from mediaman.domain.downloads import titles, waiting
+from mediaman.domain.downloads import requested, titles, waiting
 from mediaman.domain.engine.api import (
     NO_ROOM,
     NO_ROOM_CAME,
@@ -317,6 +317,27 @@ def test_a_row_says_when_not_all_of_it_comes_in_the_time_it_gives(
     (row,) = _waited(conn, *parts).rows
 
     assert row.get("not_all", False) == not_all
+
+
+def test_a_viewer_is_told_of_the_seasons_they_asked_for_and_of_no_other(conn, people, fake):
+    for name, season in (("mia", 1), ("jo", 2)):
+        requested.record(conn, name, "tv", SHOW.tmdb_id, NOW, asked_for=frozenset({season}))
+    fake.add_title(SHOW, frozenset({1, 2}))
+    for season, episodes, left in ((1, 4, 3600), (2, 1, 400)):
+        held = [EpisodeRef(season, n + 1) for n in range(episodes)]
+        release = _release(SHOW, f"Season.{season}", episodes=held)
+        fake.offer(release)
+        fake.progress(fake.grab(release), left, bytes_per_second=1)
+
+    told = _answer(conn, "mia", admin=False)
+    mine = titles.seen_by(conn, KEY, titles.built(conn, KEY), "mia")
+
+    (row,), (own,) = told["rows"], told["own"]
+    assert (row["seasons"], {e["season"] for e in row["eps"]}) == ([1], {1})
+    assert (row["percent"], own["percent"]) == (10, 10)
+    assert row["left"] == 3600
+    assert set(titles.parts(mine, "tv-701")) == {1}
+    assert _answer(conn)["rows"][0]["seasons"] == [1, 2]
 
 
 def test_what_is_not_out_yet_is_listed_only_where_somebody_asked(conn, people, fake):

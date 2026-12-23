@@ -8,6 +8,7 @@ or a time of its own.
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 import threading
 import time
@@ -52,6 +53,8 @@ from mediaman.domain.setup.progress import setup_note
 from mediaman.shared.time import now_utc, parse_iso_utc
 from mediaman.shared.title_path import title_path
 from mediaman.shared.title_states import most_telling
+
+logger = logging.getLogger(__name__)
 
 #: How long what arrived stays in the list.
 READY_FOR = timedelta(hours=24)
@@ -1578,6 +1581,70 @@ def _tell(
     return cast(Item, seen)
 
 
+def _of_seasons(row: Row, seasons: Collection[int], outage: str) -> Row | None:
+    """*row*, a show's, as if nothing but *seasons* of it were on its way or had arrived; None
+    where nothing of them is."""
+    assert row.media is not None  # a show's row
+    parts = [
+        replace(
+            part,
+            episodes=tuple(e for e in part.episodes if e.season in seasons),
+            here=frozenset(e for e in part.here if e.season in seasons),
+        )
+        for part in row.parts
+        if any(e.season in seasons for e in part.episodes)
+    ]
+    arrived = frozenset(e for e in row.arrived if e.season in seasons)
+    if parts == list(row.parts) and arrived == row.arrived:
+        return row
+    came = (
+        [Event(0, row.arrived_at or now_utc(), EventKind.IMPORTED, "", row.media,
+               row.item["title"], episodes=tuple(arrived))]
+        if arrived else []
+    )  # fmt: skip
+    if not parts:
+        return _arrival_row(row.media, row.item["title"], came) if came else None
+    landed = [
+        replace(e, episodes=tuple(x for x in e.episodes if x.season in seasons))
+        for e in row.landed
+        if any(x.season in seasons for x in e.episodes)
+    ]
+    cut = _row(row.media, row.item["title"], parts, came, outage=outage, landed=landed)
+    if "comes" in row.item and any(p.state == "coming" for p in parts):
+        cut.item["comes"] = row.item["comes"]
+    return replace(cut, arrived_at=row.arrived_at if arrived else None)
+
+
+def seen_by(conn: sqlite3.Connection, secret_key: str, found: Built, username: str) -> Built:
+    """*found* as a viewer is told it: of a show they asked for by its seasons, nothing of the
+    others, so that no figure of theirs holds what somebody else asked for."""
+    from mediaman.domain.downloads.requested import seasons_of
+
+    rows: list[Row] = []
+    cut: dict[int, Row] = {}
+    for row in found.rows:
+        media = row.media
+        # None is the whole show. Empty is an ask that names no season, which cuts nothing.
+        named = seasons_of(conn, username, media.tmdb_id) if media and media.kind == "tv" else None
+        if not named:
+            rows.append(row)
+        elif (mine := _of_seasons(row, named, found.outage)) is not None:
+            if mine is not row:
+                cut[len(rows)] = mine
+            rows.append(mine)
+    if cut:
+        try:
+            today = now_utc().date()
+            drawn = _dress(
+                conn, secret_key, current.engine(), list(cut.values()), today, ask_posters=False
+            )
+            for at, row in zip(cut, drawn, strict=True):
+                rows[at] = row
+        except EngineError:
+            logger.warning("a viewer's titles could not be drawn")
+    return replace(found, rows=tuple(rows))
+
+
 def items(conn: sqlite3.Connection, found: Built, username: str, *, admin: bool) -> list[Item]:
     """The rows of *found* that *username* may see, as they are told them, in order. An admin
     sees everybody's and what nobody asked for, and a viewer what they asked for themselves,
@@ -1635,6 +1702,8 @@ def answer(
 ) -> dict[str, object]:
     """The body of GET /api/downloads: what *username* may see of the list."""
     found = built(conn, secret_key)
+    if not admin:
+        found = seen_by(conn, secret_key, found, username)
     outage, stops = stopped(found, admin=admin)
     body: dict[str, object] = {
         "ok": True,
@@ -1685,13 +1754,18 @@ def _listed_rows(
 
 
 def last_listed(
-    conn: sqlite3.Connection, username: str, of: Collection[str], *, admin: bool
+    conn: sqlite3.Connection,
+    secret_key: str,
+    username: str,
+    of: Collection[str],
+    *,
+    admin: bool,
 ) -> dict[str, object] | None:
     """As glance's "listed", of the last list built, however old: nobody is asked. None where
     none has been built."""
     if _held is None:
         return None
-    found = _held[2]
+    found = _held[2] if admin else seen_by(conn, secret_key, _held[2], username)
     return _listed_rows(conn, found, items(conn, found, username, admin=admin), of, admin=admin)
 
 
@@ -1715,6 +1789,8 @@ def glance(
 
     place = {key: n for n, key in enumerate(row)}
     found = built(conn, secret_key)
+    if not admin:
+        found = seen_by(conn, secret_key, found, username)
     listed = items(conn, found, username, admin=admin)
     waited = waiting(conn, found, listed, username, admin=admin, panel=panel)
     stands = {r["key"]: r for r in waited.rows}
