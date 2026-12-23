@@ -19,10 +19,12 @@
 .setg-pg .dlg-now .fld-sub { font-size: 13px; overflow-wrap: anywhere; }
 /* While NZBGet is asked: the words to come hold their room, unseen, under what is said meanwhile. */
 .dlg-hold { display: grid; margin-top: 7px; }
-/* A whole head held, which stands where a head does. */
-.dlg-hold--head { margin-top: 0; }
-.dlg-now .dlg-hold > p:nth-child(n), .dlg-hold > div { grid-area: 1 / 1; margin: 0; }
+.dlg-now .dlg-hold > p:nth-child(n) { grid-area: 1 / 1; margin: 0; }
 .dlg-hold > [aria-hidden] { visibility: hidden; }
+/* An old fault's card lies unseen under the one on show, holding its room. */
+.dlg-stack { display: grid; }
+.dlg-stack > * { grid-area: 1 / 1; min-width: 0; }
+.dlg-stack__room { visibility: hidden; }
 .dlg-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
 @container (min-width: 600px) {
   .dlg-now__top { flex-direction: row-reverse; align-items: flex-start; justify-content: space-between; gap: 32px; }

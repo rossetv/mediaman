@@ -89,11 +89,26 @@ def test_the_first_problem_leads_the_card_and_every_other_one_is_a_line(seen) ->
     assert several["rows"][1].startswith("Example Indexer isn’t answering")
 
 
-def test_a_fault_nzbget_was_last_heard_in_holds_its_room_and_is_not_claimed(seen) -> None:
+def test_nothing_of_what_nzbget_was_last_heard_to_fail_at_is_shown_while_it_is_asked(seen) -> None:
     got = seen["knownStale"]
 
-    assert got["unseen"] == ["NZBGet isn’t answering"]
-    assert [h for h in got["headings"] if h not in got["unseen"]] == ["Checking…"]
+    for name in ("down", "login", "address", "paused"):
+        early = got[name]["early"]
+        assert (early["titles"], early["fields"], early["rows"]) == (["Checking…"], 0, []), name
+        assert early["buttons"] == ["Try a real download", "Check now"], name
+    # What the database knows is told; the fault of NZBGet's beside it is not.
+    assert got["news"]["early"]["rows"] == []
+    assert got["news"]["early"]["titles"] == ["Example Indexer refuses your key"]
+    assert got["trial"]["early"]["rows"] == []
+
+
+def test_the_card_holds_the_room_of_the_old_fault_so_that_nothing_under_it_moves(seen) -> None:
+    got = seen["knownStale"]
+
+    assert got["login"]["early"]["room"] == ["NZBGet refuses the login"]
+    for name, case in got.items():
+        assert bool(case["early"]["room"]) is (name != "warned"), name
+        assert case["held"] == "300px", name
 
 
 def test_what_needs_no_answer_from_nzbget_is_drawn_while_it_is_still_asked(seen) -> None:

@@ -203,14 +203,42 @@ const scenarios = {
       card: p.$('.dlg-now').textContent, held, off: { title: off.texts('.dlg-now__t')[0], card: off.$('.dlg-now').textContent } };
   },
 
-  // The early card where NZBGet last failed to answer.
+  // The early card over what NZBGet was last heard to fail at, and what becomes of it.
   async knownStale() {
-    const known = body([problem('nzbget_down')], { checking: true, libraries: [] });
-    const p = await page(body([]), (method, url) => (url === '/api/engine/downloading' ? 'never' : url.endsWith('?known=true') ? known : undefined));
-    return {
-      headings: p.texts('.dlg-now__t'),
-      unseen: Array.from(p.all('.dlg-now [aria-hidden] .dlg-now__t')).map((h) => h.textContent),
+    const cases = {
+      down: [[problem('nzbget_down')]],
+      login: [[problem('nzbget_login', { what: 'wrong' })]],
+      address: [[problem('nzbget_address', { what: 'refused' })]],
+      paused: [[problem('nzbget_paused')]],
+      news: [[problem('indexer_key', { level: 'warn' }), problem('nzbget_news_server')]],
+      trial: [[problem('nzbget_down')], { state: 'trial' }],
+      // A warning is told at once, and may have passed all the same.
+      warned: [[problem('nzbget_renames', { level: 'warn' })], { state: 'care' }],
     };
+    const shown = (p) => {
+      const seen = (el) => !el.closest('[aria-hidden]');
+      const list = (sel) => Array.from(p.all('.dlg-now ' + sel)).filter(seen);
+      return {
+        titles: list('.dlg-now__t').map((h) => h.textContent),
+        buttons: list('.btn').map((b) => b.textContent),
+        fields: list('.inp').length,
+        rows: list('.dlg-also__t').map((r) => r.textContent),
+        room: Array.from(p.all('.dlg-now [inert][aria-hidden] .dlg-now__t')).map((h) => h.textContent),
+      };
+    };
+    const out = {};
+    for (const [name, [problems, more]] of Object.entries(cases)) {
+      let land;
+      const later = new Promise((resolve) => { land = resolve; });
+      const known = body(problems, Object.assign({ checking: true, libraries: [] }, more));
+      const p = await page(body([]), (method, url) => (url === '/api/engine/downloading' ? later : url.endsWith('?known=true') ? known : undefined));
+      const early = shown(p);
+      Object.defineProperty(p.$('.dlg-now'), 'offsetHeight', { value: 300 });
+      land(body([]));
+      await settle();
+      out[name] = { early, held: p.$('.dlg-now').style.minHeight || '' };
+    }
+    return out;
   },
 
   // What is typed into the early card's field while NZBGet is still being asked.
