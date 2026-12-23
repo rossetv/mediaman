@@ -66,6 +66,10 @@ def test_no_current_file_takes_the_candidate() -> None:
         (_s(q.WEBDL_720P, V1, 0), _s(q.WEBDL_720P, V1, 100, sound=0), True),
         # a higher score that suits the home no better is no reason to swap
         (_s(q.WEBDL_720P, V1, 0), _s(q.WEBDL_720P, V1, 100), False),
+        # nor is a better rank alone, but for a foreign file where no language is named
+        (_s(q.WEBDL_720P, sound=2, score=-100), _s(q.WEBDL_720P, score=-100), False),
+        (_s(q.WEBDL_720P), _s(q.WEBDL_720P, sound=0), False),
+        (_s(q.WEBDL_720P, sound=2), _s(q.WEBDL_720P, sound=0), True),
         (_s(q.WEBDL_720P), _s(q.WEBDL_1080P, sound=2), False),
         (_s(q.WEBDL_720P, V1, 100), _s(q.WEBDL_720P, V1, 100), False),
         (_s(q.WEBDL_720P, V1, 100), _s(q.WEBDL_720P, V1, 50), False),

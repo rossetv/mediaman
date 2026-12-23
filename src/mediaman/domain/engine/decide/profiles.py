@@ -142,7 +142,7 @@ def file_quality(file_row: Row) -> q.Quality:
 def _languages(file_row: Row, profile: QualityProfile, original: str | None) -> list[str]:
     """The file's languages as stored; where those do not say which they are, as the name of
     the release it came from reads now, if that says more."""
-    stored: list[str] = json.loads(file_row["languages"] or "[]")
+    stored: list[str] = json.loads(file_row["languages"] or "[]") or [UNKNOWN]
     name = file_row["release_title"]
     if name and (MULTI in stored or UNKNOWN in stored):
         parsed = parse_release(name, profile.kind)
@@ -166,7 +166,7 @@ def file_standing(
             real=int(file_row["revision_real"]), version=int(file_row["revision_version"])
         ),
         score=profile.language_score(languages, original_language),
-        sound=profile.sound(languages, original_language),
+        sound=profile.file_sound(languages, original_language),
         release_group=file_row["release_group"],
         release_name=file_row["release_title"],
         language_open=profile.leaves_open(languages, original_language),

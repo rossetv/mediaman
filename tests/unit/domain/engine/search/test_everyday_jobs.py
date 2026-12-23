@@ -523,3 +523,29 @@ def test_another_copy_asked_for_is_had_even_where_only_a_poor_one_is_left(home, 
     home.parts[0].retry_later(film, frozenset({film.title_id}))
     home.run_waiting()
     assert len(home.client.sent) == 1
+
+
+@pytest.mark.parametrize(
+    ("original", "asked", "stored", "file", "sent"),
+    [
+        ("ja", None, '["en"]', "", False),
+        ("ja", None, "[]", "", False),
+        ("en", None, '["de"]', "GERMAN.", True),
+    ],
+    ids=["english kept", "nothing stored", "german replaced"],
+)
+def test_a_file_at_the_installed_cutoff_goes_for_its_language_only_where_that_is_foreign(
+    home, original, asked, stored, file, sent
+):
+    rules = home.profile("movie", "Bluray-1080p", preferred_language=asked)
+    home.film(
+        have=_fm(f"{file}1080p.WEB-DL.x264-ALPHA"), original_language=original, profile_id=rules
+    )
+    home.conn.execute("UPDATE engine_movie_files SET languages = ?", (stored,))
+    home.conn.commit()
+    untagged = _fm("1080p.WEB-DL.x265-BRAVO")
+    home.indexer(post(untagged, gb=1.5))
+
+    home.poll()
+
+    assert home.client.sent == ([untagged] if sent else [])

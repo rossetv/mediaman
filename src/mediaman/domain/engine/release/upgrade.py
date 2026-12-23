@@ -6,9 +6,9 @@ Copyright (c) Team Sonarr and Team Radarr, GPL-3.0.
 
 A wrong answer here loses or churns a good file, so the rules are narrow: a replacement is only
 ever a strictly better quality below the cutoff, a higher revision (of the same quality once the
-cutoff is met), or at equal quality and revision a language that suits the home better
-(``QualityProfile.sound``, as releases are ranked) while the file is below the cutoff or scores
-below zero. And a file in the preferred language is never traded for one
+cutoff is met), or at equal quality and revision a better language score while the file is below
+the cutoff or scores below zero, and only where the language also ranks better as releases are
+ranked (``Standing.sound``). And a file in the preferred language is never traded for one
 that is not, however good its picture; one that may be in it, never for one known not to be.
 Nor is any file traded for a copy whose language suits the home less.
 """
@@ -77,8 +77,12 @@ def is_upgrade(
         return candidate.revision > current.revision and _revision_allowed(
             profile, current, candidate, series_type, below_cutoff
         )
+    # Where the home names no language every score is 0, and a foreign file (sound 2) still goes.
+    gains = candidate.score > current.score or (
+        current.sound == 2 and candidate.score == current.score == 0
+    )
     # Language alone never gives up a file that may hold the preferred one.
-    if current.language_open or candidate.sound >= current.sound:
+    if current.language_open or not gains or candidate.sound >= current.sound:
         return False
     # At the cutoff only a file that scores below zero (the wrong language) is worth replacing.
     return below_cutoff or (profile.upgrades_allowed and current.score < 0)

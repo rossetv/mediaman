@@ -506,6 +506,10 @@ def test_a_persons_pick_in_a_third_language_is_taken() -> None:
 _COPIES = ("", "ENGLISH.", "FRENCH.", "FRENCH.ENGLISH.", "MULTi.", "DUAL.", "GERMAN.")
 
 
+# A new home upgrades up to Bluray, so its 1080p web files may still be replaced.
+_INSTALLED_CUTOFF = {"cutoff": q.BLURAY_1080P}
+
+
 def _file_of(name: str, profile: QualityProfile, original: str) -> Standing:
     row = {
         "quality_known": 1,
@@ -526,6 +530,7 @@ def _file_of(name: str, profile: QualityProfile, original: str) -> Standing:
     ids=["no language", "english", "english and original"],
 )
 def test_no_two_copies_replace_each_other_in_turn(profile, original) -> None:
+    profile = profile.merged(_INSTALLED_CUTOFF)
     names = [
         f"Example.Show.S01E02.{tags}{size}.WEB-DL-GRP"
         for tags in _COPIES
@@ -558,6 +563,7 @@ def test_no_two_copies_replace_each_other_in_turn(profile, original) -> None:
 @pytest.mark.parametrize("profile", [_EN_WANTED, _NAMED_AND_ORIGINAL], ids=["english", "both"])
 @pytest.mark.parametrize("tags", ["FRENCH.", "GERMAN.", ""])
 def test_an_english_file_is_never_swapped_for_another_language(profile, tags) -> None:
+    profile = profile.merged(_INSTALLED_CUTOFF)
     ctx = _tv(
         profile=profile,
         merged=profile,
@@ -569,11 +575,10 @@ def test_an_english_file_is_never_swapped_for_another_language(profile, tags) ->
 
 def test_a_dub_already_here_is_neither_marked_nor_fetched_again() -> None:
     # A home that names no language now takes no English dub, but keeps the one it has.
-    assert not TV_PROFILE.is_foreign(["en"], "ja")
-    ctx = _tv(
-        original_language="ja",
-        standings={102: _file_of("Example.Show.S01E02.ENGLISH.1080p.WEB-DL-GRP", TV_PROFILE, "ja")},
-    )
+    profile = TV_PROFILE.merged(_INSTALLED_CUTOFF)
+    assert not profile.is_foreign(["en"], "ja")
+    there = _file_of("Example.Show.S01E02.ENGLISH.1080p.WEB-DL-GRP", profile, "ja")
+    ctx = _tv(profile=profile, merged=profile, original_language="ja", standings={102: there})
     assert not _judge("Example.Show.S01E02.1080p.WEB-DL-NEW", ctx).accepted
 
 

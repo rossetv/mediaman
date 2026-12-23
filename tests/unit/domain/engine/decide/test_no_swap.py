@@ -1,11 +1,10 @@
-"""Of two copies, the one put first is never replaced by the other: a home that took the right one
-does not fetch it again."""
+"""No file is replaced by a copy the order of choice puts lower, so no two copies swap for ever."""
 
 from __future__ import annotations
 
 import json
 from dataclasses import replace
-from itertools import combinations, product
+from itertools import product
 
 import pytest
 
@@ -56,21 +55,24 @@ def _on_disk(c: Candidate) -> dict:
     ],
     ids=["nothing", "original", "english", "german", "german or original"],
 )
-def test_the_copy_put_first_is_never_replaced_by_the_other(asked, original) -> None:
+def test_no_file_is_replaced_by_a_copy_put_lower(asked, original) -> None:
     profile = _WIDE.merged(asked)
     ctx = _ctx(profile=profile, merged=profile, original_language=original, runtime_minutes=40)
-    takeable = [
-        c for c in _copies(ctx) if evaluate(c, ctx, blocklisted=False, free_bytes=None).accepted
-    ]
-    ordered = rank(takeable, ctx, now=NOW)
-    standings = [file_standing(_on_disk(c), profile, original) for c in ordered]
-    swaps = [
-        (ordered[i].name, ordered[j].name)
-        for i, j in combinations(range(len(ordered)), 2)
-        if _replaces(ordered[j], replace(ctx, standings={102: standings[i]}))
-    ]
-    assert not swaps, f"{len(swaps)} pairs, of them {swaps[:3]}"
-
-
-def _replaces(other: Candidate, ctx: TitleContext) -> bool:
-    return not _upgrade(other, ctx)
+    # A file may be one the home would not take now; only what it takes can replace it.
+    ordered = rank(_copies(ctx), ctx, now=NOW)
+    takeable = {
+        c.name for c in ordered if evaluate(c, ctx, blocklisted=False, free_bytes=None).accepted
+    }
+    worse = []
+    for i, there in enumerate(ordered):
+        rows = [_on_disk(there)]
+        if there.languages == ("unknown",):
+            rows.append({**rows[0], "languages": "[]"})
+        for row in rows:
+            held = replace(ctx, standings={102: file_standing(row, profile, original)})
+            worse += [
+                (there.name, row["languages"], c.name)
+                for c in ordered[i + 1 :]
+                if c.name in takeable and not _upgrade(c, held)
+            ]
+    assert not worse, f"{len(worse)} pairs, of them {worse[:3]}"
