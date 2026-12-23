@@ -6142,6 +6142,28 @@ Object.assign(APP, {
     await t.step(200);
     return { held, after: look() };
   },
+  // Presses at a row's end that come while the last nudge still glides back: each nudges from the
+  // item's own look, not from where it is on its way. Once at rest the look is read anew.
+  async nudgeGliding() {
+    const t = await opened();
+    let rest = 'matrix(1.06, 0, 0, 1.06, 0, 0)', gliding = false;
+    t.win.getComputedStyle = (el) => ({ transform: el.style.transform || (gliding ? 'matrix(1.06, 0, 0, 1.06, -6, 0)' : rest), transitionDuration: '0.2s' });
+    const look = () => t.appDoc.getElementById('h1').style.transform;
+    const looks = [];
+    for (let i = 0; i < 10; i++) {
+      t.key(LEFT);
+      await t.step(20);
+      looks.push(look());
+      await t.step(130);
+      gliding = true;
+    }
+    await t.step(1000);
+    gliding = false;
+    rest = 'matrix(1.1, 0, 0, 1.1, 0, 0)';
+    t.key(LEFT);
+    await t.step(20);
+    return { looks, later: look() };
+  },
   // At a row's start, and past the last row, the focused item nudges that way and back, over its own
   // look; with no transition of its transform (reduced motion, `calm`: none at all, or `colour`: a
   // fade of its colour alone) it stays still.
