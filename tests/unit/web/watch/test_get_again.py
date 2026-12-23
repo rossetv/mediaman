@@ -233,8 +233,6 @@ def test_a_disk_that_is_unplugged_or_silent_offers_nothing_again(
             ("engine_series", home.tv, "Harbour Lights"),
         ):
             (library / "second").mkdir()
-            # Made before the disk was first mounted there.
-            os.utime(library / "second", (0, 0))
             home.conn.execute(
                 f"UPDATE {table} SET path = ? WHERE title = ?", (f"second/{name}", name)
             )
@@ -346,27 +344,106 @@ def test_of_two_presses_at_once_both_are_noted_and_one_searches(
     assert len(pressed) == 1
 
 
-def test_a_film_nobody_holds_or_wants_any_more_is_asked_for_as_any_other(client, home, pressed):
+def _stop(home, conn) -> None:
+    wanted.unmonitor(conn, "movie", home.film_id, None, STAMP)
+    wanted.set_episodes_wanted(conn, home.show, [(1, 2)], False)
+
+
+def _other_press(conn, url: str) -> None:
+    """Another person's press lets the file go and asks."""
+    kind, tmdb_id = ("movie", 501) if url == FILM else ("tv", 601)
+    engine = current.engine()
+    done = asks.get_again(
+        conn, engine, engine.title_for(kind, tmdb_id=tmdb_id), name="It",
+        season=None if url == FILM else 1, episodes=[2], played=set, user="alex",
+        secret_key="k" * 64, client_ip=None,
+    )  # fmt: skip
+    assert done.ok
+
+
+def _body(url: str) -> dict:
+    return {} if url == FILM else {"season": 1, "episodes": [2]}
+
+
+@pytest.mark.parametrize("name", ["mia", "alex"])
+@pytest.mark.parametrize("url", [FILM, SHOW], ids=["film", "episode"])
+def test_a_stop_after_another_press_let_the_file_go_holds(
+    client, home, pressed, monkeypatch, url, name
+):
     home.film.unlink()
-    _again(client)
-    wanted.unmonitor(home.conn, "movie", home.film_id, None, STAMP)
+    home.episode(2).unlink()
+    real, others = on_disk.look_at_all, []
 
-    answer = _again(client)
+    def slow(paths, read, seconds=None):
+        found = real(paths, read, seconds)
+        if seconds == on_disk.SAVE_SECONDS and not others:
+            others.append(url)
+            _other_press(title_now.get_db(), url)
+            _stop(home, title_now.get_db())
+        return found
 
-    assert answer.json()["ok"] is True
-    assert home.film_stands() == (False, True)
-    assert len(pressed) == 2
+    monkeypatch.setattr(on_disk, "look_at_all", slow)
+
+    answer = _again(client, url, name, **_body(url))
+
+    assert others and answer.status_code == 409
+    assert "isn’t looked for any more" in answer.json()["message"]
+    assert answer.json()["retry"] is False
+    assert home.film_stands()[1] is False
+    assert home.sought() == []
+    assert len(pressed) == 1  # the other's
+
+
+@pytest.mark.parametrize("url", [FILM, SHOW], ids=["film", "episode"])
+def test_a_page_left_open_never_has_a_stopped_title_wanted_again(client, home, pressed, url):
+    home.film.unlink()
+    home.episode(2).unlink()
+    _again(client, url, "alex", **_body(url))
+    _stop(home, home.conn)
+
+    answer = _again(client, url, "mia", **_body(url))
+
+    assert answer.status_code == 409
+    assert "isn’t looked for any more" in answer.json()["message"]
+    assert home.film_stands()[1] is False
+    assert home.sought() == []
+    assert len(pressed) == 1
+
+
+def test_a_season_an_admin_deletes_while_the_disk_is_read_says_so(
+    client, home, pressed, monkeypatch
+):
+    home.episode(2).unlink()
+    real = on_disk.look_at_all
+
+    def slow(paths, read, seconds=None):
+        found = real(paths, read, seconds)
+        if seconds == on_disk.SAVE_SECONDS:
+            conn = title_now.get_db()
+            wanted.mark_evicted(conn, "series", home.show, 1, STAMP)
+            _delete_by_hand(home, season=1, conn=conn)
+        return found
+
+    monkeypatch.setattr(on_disk, "look_at_all", slow)
+
+    answer = _again(client, SHOW, season=1, episodes=[2])
+
+    assert answer.status_code == 403
+    assert "deleted by an admin" in answer.json()["message"]
+    assert home.sought() == []
+    assert pressed == []
 
 
 # --- What refuses a press ------------------------------------------------
 
 
-def _delete_by_hand(home, *, season: int | None = None) -> None:
+def _delete_by_hand(home, *, season: int | None = None, conn=None) -> None:
     """An admin deleted it before, and it came back without anybody asking."""
-    with home.conn:
-        audit = insert_audit_log(home.conn, action="deleted", actor="alex")
+    conn = conn or home.conn
+    with conn:
+        audit = insert_audit_log(conn, action="deleted", actor="alex")
         record_deleted_media(
-            home.conn, audit_id=audit, title="Quarry" if season is None else "Harbour Lights",
+            conn, audit_id=audit, title="Quarry" if season is None else "Harbour Lights",
             media_type="movie" if season is None else "tv_season", season_number=season,
             tmdb_id=501 if season is None else 601, tvdb_id=None if season is None else 9601,
         )  # fmt: skip
@@ -783,8 +860,6 @@ def test_an_empty_mount_point_inside_the_library_is_no_deletion(
         home.conn.commit()
         if why == "its disk":
             inner.mkdir()
-            # Made before the disk was first mounted there, and so before the film came.
-            os.utime(inner, (0, 0))
     else:
         # What the link led to is there, and empty: its disk's mount point.
         point = (tmp_path if why == "a link" else home.films) / "point"
@@ -802,28 +877,33 @@ def test_an_empty_mount_point_inside_the_library_is_no_deletion(
     assert _nothing_changed(home, pressed)
 
 
-def test_the_last_film_deleted_from_a_collections_folder_is_lost(client, home):
-    collection = home.films / "Harbour Collection"
-    collection.mkdir()
-    home.film.parent.rename(collection / "Quarry")
-    home.conn.execute("UPDATE engine_movies SET path = 'Harbour Collection/Quarry' WHERE id = 1")
+@pytest.mark.parametrize("left", ["nothing", "a hidden file"])
+def test_a_bare_mount_point_younger_than_its_titles_is_no_deletion(client, home, pressed, left):
+    """Titles taken over keep dates years old, and a file manager may write in it meanwhile."""
+    young = now_utc().timestamp()
+    for table, library, name in (
+        ("engine_movies", home.films, "Quarry"),
+        ("engine_series", home.tv, "Harbour Lights"),
+    ):
+        point = library / "second"
+        point.mkdir()
+        if left == "a hidden file":
+            (point / ".DS_Store").write_bytes(b"x")
+        os.utime(point, (young, young))
+        home.conn.execute(f"UPDATE {table} SET path = ? WHERE title = ?", (f"second/{name}", name))
     home.conn.commit()
-    (collection / "Quarry" / "film.mkv").unlink()
-    (collection / "Quarry").rmdir()
 
-    assert "request" in client().get(f"{FILM}/now").json()["plex"]
-    assert _again(client).status_code == 200
-    assert home.film_stands() == (False, True)
+    film = client("alex").get(f"{FILM}/now").json()["plex"]
+    missing = client("alex").get(f"{SHOW}/season/1").json()["missing"]
+    answers = [
+        _again(client, FILM, "alex"),
+        _again(client, SHOW, "alex", season=1, episodes=[2]),
+    ]
 
-
-def test_an_empty_folder_that_is_a_mount_now_is_no_deletion(client, home, pressed, monkeypatch):
-    collection = home.films / "second"
-    collection.mkdir()
-    home.conn.execute("UPDATE engine_movies SET path = 'second/Quarry' WHERE id = 1")
-    home.conn.commit()
-    monkeypatch.setattr(os.path, "ismount", lambda path: str(path) == str(collection))
-
-    assert _again(client).status_code == 409
+    assert "request" not in film and not any(e.get("again") for e in missing)
+    for answer in answers:
+        assert answer.status_code == 409
+        assert "can’t be read just now" in answer.json()["message"]
     assert _nothing_changed(home, pressed)
 
 

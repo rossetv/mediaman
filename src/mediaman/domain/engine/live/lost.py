@@ -11,7 +11,6 @@ import os
 import posixpath
 import sqlite3
 from collections.abc import Callable, Collection, Iterable, Mapping
-from datetime import datetime
 from enum import Enum, StrEnum, auto
 from typing import NamedTuple
 
@@ -218,7 +217,7 @@ def _look(
 ) -> tuple[presence.Look, dict[str, _At]]:
     """Where *files*, by path, of the title in *folder* are, which records those *known*. Raises
     OSError for a disk that fails."""
-    found = {path: _at(file, root, folder) for path, file in files.items()}
+    found = {path: _at(path, root, folder) for path in files}
     if _At.GONE in found.values():
         strays = _unrecorded(folder, known)
         for path, file in files.items():
@@ -235,26 +234,26 @@ def _may_be(file: MediaFile, path: str, size: int) -> bool:
     return converted or file.size_bytes in (size, 0)
 
 
-def _at(file: MediaFile, root: str, folder: str) -> _At:
+def _at(path: str, root: str, folder: str) -> _At:
     try:
-        os.stat(file.path)
+        os.stat(path)
         return _At.THERE
     except FileNotFoundError:
-        return _At.GONE if _can_tell(file, root, folder) else _At.UNKNOWN
+        return _At.GONE if _can_tell(path, root, folder) else _At.UNKNOWN
     except OSError:
         return _At.UNKNOWN
 
 
-def _can_tell(file: MediaFile, root: str, folder: str) -> bool:
+def _can_tell(path: str, root: str, folder: str) -> bool:
     """Whether the way to a file not found says that it is gone, and not that a disk is away."""
-    path = file.path
     # A link leads to another disk, whose mount point stays when it is gone.
     if not os.path.realpath(path).startswith(os.path.realpath(root).rstrip("/") + "/"):
         return False
-    # So may a folder between the library and the title be such a mount point.
+    # So may a folder between the library and the title be such a mount point: neither its age
+    # nor what else is in it tells one from a folder whose last title was deleted.
     between = os.path.dirname(folder)
     while len(between) > len(root):
-        if not presence.look(between).holds and not _was_emptied(between, file.imported_at):
+        if not presence.look(between).holds:
             return False
         between = os.path.dirname(between)
     near = path
@@ -265,17 +264,6 @@ def _can_tell(file: MediaFile, root: str, folder: str) -> bool:
     except OSError:
         return False
     return True
-
-
-def _was_emptied(folder: str, since: datetime) -> bool:
-    """Whether the empty *folder* had something taken out of it after *since*, when a file below
-    it was recorded. What a disk leaves behind was there before the disk was, and is not changed
-    by its going; a mount that is empty now may be a disk's that is away elsewhere."""
-    try:
-        changed = os.stat(folder).st_mtime
-    except FileNotFoundError:
-        return False
-    return changed > since.timestamp() and not os.path.ismount(folder)
 
 
 def _unrecorded(folder: str, known: Collection[str]) -> list[tuple[str, int]]:
