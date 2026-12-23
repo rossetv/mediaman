@@ -509,7 +509,7 @@ def test_copies_left_as_the_file_there_stays_make_no_season_wary(duel, alone):
     assert duel.search(silent) == [silent]
 
 
-def test_eight_wrong_seasons_are_enough_for_the_one_episode_missing(duel):
+def test_three_wrong_seasons_are_enough_for_the_one_episode_missing(duel):
     for episode in duel.eps[:3]:
         duel.file(duel.old, [episode], _uk(1), name=f"{episode}.mkv", quality="WEBDL-1080p")
     names = [f"Cooking.Duel.S01.v{i}x.1080p.WEB-DL.x264-GR{i:02d}" for i in range(12)]
@@ -523,7 +523,7 @@ def test_eight_wrong_seasons_are_enough_for_the_one_episode_missing(duel):
         )  # fmt: skip
         for name in inside:
             (duel.job / name).unlink(missing_ok=True)
-    assert len(fetched) == 8
+    assert len(fetched) == namesakes.TRIES
 
 
 def test_a_person_who_asks_again_lifts_it(duel):
