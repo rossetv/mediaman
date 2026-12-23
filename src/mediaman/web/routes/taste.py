@@ -17,6 +17,7 @@ from typing import Annotated, Literal, cast
 from fastapi import APIRouter, Depends, Path, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
+from starlette.concurrency import run_in_threadpool
 from starlette.responses import Response
 
 from mediaman.domain.ai.budget import resumes
@@ -295,6 +296,11 @@ async def api_taste_note(
     note = body.get("note") if isinstance(body, dict) else None
     if not isinstance(note, str) or len(note) > NOTE_MAX_LEN * 2:
         return respond_err("invalid_note", status=400)
+    # A write waits for SQLite's lock: off the event loop.
+    return await run_in_threadpool(_note_kept, request, username, note)
+
+
+def _note_kept(request: Request, username: str, note: str) -> JSONResponse:
     conn = get_db()
     user_id = user_id_of(conn, username)
     refused = None if user_id is None else of_another(request, user_id, username)
