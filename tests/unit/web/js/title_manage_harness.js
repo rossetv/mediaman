@@ -51,6 +51,8 @@ function load(state, facts) {
   let at = 1000;
   const timers = [];
   const calls = [];
+  const entries = [null]; // the history's states
+  let here = 0;
   const replies = {}; // "POST /url": a list of [status, body], the last one kept, or a function giving one
   // What is said: the messages, then why a delete was refused, written under where it was pressed.
   const toasts = () => doc.querySelectorAll('.ui-toast').filter((t) => !t.classList.contains('is-leaving')).map((t) => (t.querySelector('.ui-toast__msg') || t).textContent)
@@ -62,10 +64,20 @@ function load(state, facts) {
     refresh() { this.refreshed += 1; },
     opened: 1, visit() { return this.opened; }, // null once the title is closed
   };
+  const popstate = () => {
+    let stopped = false;
+    const e = { stopImmediatePropagation() { stopped = true; } };
+    for (const fn of (win.listeners.popstate || []).slice()) if (!stopped) fn(e);
+  };
   const win = {
     document: doc, innerWidth: 1440, innerHeight: 900, listeners: {},
-    addEventListener(t, fn) { (this.listeners[t] = this.listeners[t] || []).push(fn); }, removeEventListener() {},
-    history: { state: null, pushState() {}, go() {} },
+    addEventListener(t, fn, capture) { (this.listeners[t] = this.listeners[t] || [])[capture === true ? 'unshift' : 'push'](fn); }, removeEventListener() {},
+    history: {
+      get state() { return entries[here]; },
+      pushState(state) { entries.splice(++here, entries.length, state); },
+      replaceState(state) { entries[here] = state; },
+      go(by) { win.setTimeout(() => { here += by; popstate(); }, 0); },
+    },
     matchMedia: () => ({ matches: false }), getComputedStyle: () => ({ visibility: 'visible', transitionDuration: '0s', transitionDelay: '0s', getPropertyValue: () => '' }),
     location: { pathname: '/show/harbour-lights-1234', origin: 'http://t', href: 'http://t/' },
     performance: { now: () => at }, requestAnimationFrame: (fn) => ctx.setTimeout(fn, 16),
@@ -112,8 +124,8 @@ function load(state, facts) {
     async wait(ms) {
       await settle();
       at += ms;
-      for (const t of timers.slice()) if (t.fn && t.due <= at) { const fn = t.fn; t.fn = null; fn(); }
-      await settle();
+      // What a due timer sets for at once is due too.
+      for (let t; (t = timers.find((x) => x.fn && x.due <= at));) { const fn = t.fn; t.fn = null; fn(); await settle(); }
     },
     row: (key, scope) => (scope || host).querySelector('[data-k="' + key + '"]'),
     sheet: () => doc.querySelector('#title-sheet'),
