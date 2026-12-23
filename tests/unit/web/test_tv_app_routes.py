@@ -39,6 +39,7 @@ from tests.helpers.factories import insert_media_item, insert_scheduled_action
 from tests.unit.web.test_tv import clock, lookups, person, plex  # noqa: F401
 from tests.unit.web.test_tv_device_app import App, _with_thumb, amy, bob, home, tv  # noqa: F401
 from tests.unit.web.test_tv_device_app import app as device_app  # noqa: F401
+from tests.unit.web.watch.test_watch_catalog_api import tmdb  # noqa: F401
 
 _ROUTES = [
     ("get", "app/home", None),
@@ -533,6 +534,14 @@ def test_a_search_of_the_library_alone_never_asks_tmdb(tv, home, library, monkey
     monkeypatch.setattr(tv_app, "api_watch_search_tmdb", never)
     found = tv.get("app/search?q=glasshouse&only=library").json()
     assert [c["ref"] for c in found["library"]] == ["movie-101"]
+
+
+def test_a_misspelt_search_lists_each_title_once(tv, home, library, conn, tmdb):
+    conn.execute("UPDATE media_items SET tmdb_id = 11 WHERE id = '101'")
+    conn.commit()
+    found = tv.get("app/search?q=glasshose").json()
+    assert [c["ref"] for c in found["library"]] == ["movie-101"]
+    assert [c["ref"] for c in found["elsewhere"]] == ["tmdb-movie-12"]
 
 
 def test_an_ai_answer_gives_its_titles_as_cards(tv, home, monkeypatch):
