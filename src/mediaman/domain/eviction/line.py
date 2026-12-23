@@ -104,8 +104,8 @@ class DiskFigures:
 
     ``reclaimable_bytes`` is what evicting the line's evictable titles would free, and none while ``held_by`` says why it cannot be made: "untrusted", "stopped" (free space did
     not rise after an eviction), "limit" (today's limit has stopped eviction), "downloads_off" (nothing
-    is evicted while downloads are switched off), or "not_moved_in" (nor while Sonarr or Radarr still
-    holds the library). With ``would_be`` (eviction off) it is only what would
+    is evicted while downloads are switched off), or "not_moved_in" (nor while a library is being
+    brought in). With ``would_be`` (eviction off) it is only what would
     be reclaimable, and ``available_bytes`` is the whole free space; otherwise what free space
     plus reclaimable leaves above the keep-free amount. ``by_kind`` has movie, tv, anime and
     other, the space on the disk no tracked title holds, which is never reclaimable.

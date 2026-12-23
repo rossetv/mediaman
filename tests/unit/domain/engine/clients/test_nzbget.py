@@ -460,6 +460,8 @@ class TestIsFree:
                 {"NewsServers": [{"Active": True, "QuotaReached": q} for q in (True, False)]},
                 True,
             ),
+            ({"NewsServers": [{"Active": False, "QuotaReached": False}]}, False),
+            ({"NewsServers": []}, True),
         ],
     )
     def test_nzbget_is_free_to_download_unless_it_says_what_keeps_it(
@@ -472,6 +474,24 @@ class TestIsFree:
         said = {"Kind": "ERROR", "Time": 5, "Text": "Connection to news.example.invalid failed"}
         rpc.results |= {"status": {}, "log": [said]}
         assert client.is_free(0) is False
+
+
+def test_an_empty_queue_still_says_whether_nzbget_is_paused(client, rpc):
+    for paused in (True, False):
+        rpc.results |= {"status": {"DownloadPaused": paused}, "listgroups": []}
+        assert client.queue() == [] and client.queue_paused is paused
+
+
+class TestPropagationDelay:
+    def test_it_is_given_in_seconds(self, client, rpc):
+        rpc.results["config"] = [{"Name": "PropagationDelay", "Value": "45"}]
+        assert client.propagation_delay() == 45 * 60
+
+    @pytest.mark.parametrize("config", [[], [{"Name": "PropagationDelay", "Value": "soon"}]])
+    def test_one_that_cannot_be_read_is_not_taken_for_none(self, client, rpc, config):
+        rpc.results["config"] = config
+        with pytest.raises(DownloadClientError):
+            client.propagation_delay()
 
 
 class TestNewsServerFails:
@@ -760,6 +780,13 @@ def test_an_error_reply_to_a_read_of_the_settings_is_not_quoted(
     assert ("secret-value" in str(failed.value)) is (method == "version")
 
 
+def test_when_nzbget_started_and_ended_a_job_are_told_by_its_own_clock(client, rpc):
+    rpc.results["status"] = {"ServerTime": 5000, "UpTimeSec": 60}
+    rpc.results["history"] = [hist(HistoryTime=4900)]
+    assert client.started_at() == 4940
+    assert client.history()[0].ended_at == 4900
+
+
 @pytest.mark.parametrize(
     ("status", "finishing"),
     [
@@ -773,6 +800,7 @@ def test_an_error_reply_to_a_read_of_the_settings_is_not_quoted(
         ("VERIFYING_REPAIRED", True),
         ("RENAMING", True),
         ("UNPACKING", True),
+        ("QS_QUEUED", True),
         ("MOVING", True),
         ("POST_UNPACK_RENAMING", True),
         ("POST_DOWNLOAD_RENAMING", True),

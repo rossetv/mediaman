@@ -95,6 +95,8 @@ class DownloadJob:
     nothing_downloaded: bool = False
     #: The client turned the job away as one it has or had already. History only.
     duplicate: bool = False
+    #: When the client was done with it, by the client's clock; 0 where it is not known. History only.
+    ended_at: int = 0
     #: How many of the job's articles were downloaded so far, and how many could not be.
     articles_got: int = 0
     articles_failed: int = 0
@@ -122,6 +124,10 @@ class ClientCategory:
 
 
 class DownloadClient(Protocol):
+    #: Whether the whole client was paused as ``queue`` last read it, which no job of an empty queue
+    #: can say.
+    queue_paused: bool
+
     def add_nzb(
         self, content: bytes, name: str, category: str, priority: int, tracking_id: str
     ) -> str:
@@ -150,6 +156,10 @@ class DownloadClient(Protocol):
     def resume(self, job: DownloadJob) -> None:
         """Let a paused job download again. Raises DownloadClientError when the client cannot be
         reached or does not run the call, and for a job already in its history."""
+        ...
+
+    def started_at(self) -> int:
+        """When the client itself last started, by its own clock. Raises DownloadClientError."""
         ...
 
     def finish_again(self, job: DownloadJob) -> None:
@@ -201,8 +211,13 @@ class DownloadClient(Protocol):
 
     def is_free(self, since: float) -> bool:
         """Whether the client could download now for all it says: it is not paused or over a quota,
-        does not work on what it downloaded, and no news server failed since *since* (a time
-        stamp). Raises DownloadClientError."""
+        does not work on what it downloaded, has a news server switched on, and none failed since
+        *since* (a time stamp). Raises DownloadClientError."""
+        ...
+
+    def propagation_delay(self) -> float:
+        """For how many seconds after it was posted the client holds a download back. Raises
+        DownloadClientError where it cannot be told."""
         ...
 
     def renamed_alike(self, job: DownloadJob) -> int | None:

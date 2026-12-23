@@ -327,6 +327,7 @@ async function page(opts = {}) {
   // Leaving, asking and its wait are the page's own.
   Object.defineProperty(apiWin.location, 'href', { get: () => 'http://testserver/watch', set: (to) => { win.location.href = to; } });
   Object.assign(apiWin, { UIFeedback: win.UIFeedback, setTimeout: ctx.setTimeout, clearTimeout: ctx.clearTimeout, addEventListener() {}, removeEventListener() {} });
+  require('./fake_reach')(apiWin);
   vm.runInNewContext(fs.readFileSync(path.join(JS, 'core/api.js'), 'utf8'), apiWin);
   apiWin.MM.api.hasUnsavedChanges = () => !!(win.MM.api.hasUnsavedChanges && win.MM.api.hasUnsavedChanges());
   win.MM.api.get = apiWin.MM.api.get;
@@ -334,6 +335,7 @@ async function page(opts = {}) {
   // The sign-in address is built from the page's own place.
   const pageApi = { location: win.location, URL, console };
   pageApi.window = pageApi;
+  require('./fake_reach')(pageApi);
   vm.runInNewContext(fs.readFileSync(path.join(JS, 'core/api.js'), 'utf8'), pageApi);
   win.MM.api.loginUrl = pageApi.MM.api.loginUrl;
   vm.runInContext(fs.readFileSync(path.join(JS, 'watch/tracks.js'), 'utf8'), ctx);

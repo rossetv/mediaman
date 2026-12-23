@@ -3,6 +3,7 @@ and not every thread the app answers with."""
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from collections.abc import Callable, Hashable
@@ -63,3 +64,65 @@ class OneRead[T]:
             with self._changed:
                 self._began = None
                 self._changed.notify_all()
+
+
+logger = logging.getLogger(__name__)
+
+#: How long an answer stands before it is read again.
+KEPT_S = 30.0
+#: How long an ask waits for that read before it takes the answer from before.
+HOLD_S = 1.0
+#: An answer older than this is taken for none.
+STALE_S = 600.0
+
+
+class KeptRead[T]:
+    """The last answer of a read, so that a slow disk does not hold who asks.
+
+    The *key* stands for what the answer was made from: with another key it is read there and
+    then. Else an answer past ``KEPT_S`` is read again on a thread of its own, one at a time.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._kept: tuple[Hashable, float, T] | None = None
+        self._under_way: threading.Event | None = None
+
+    def get(self, key: Hashable, read: Callable[[], T], read_aside: Callable[[], T]) -> T:
+        """The answer for *key*; *read_aside* reads as *read* does, on another thread."""
+        now = time.monotonic()
+        with self._lock:
+            kept = self._kept
+            if kept is None or kept[0] != key or now - kept[1] >= STALE_S:
+                done = None
+            elif now - kept[1] < KEPT_S:
+                return kept[2]
+            elif (done := self._under_way) is None:
+                done = self._under_way = threading.Event()
+                threading.Thread(
+                    target=self._aside, args=(key, read_aside, done), name="kept-read", daemon=True
+                ).start()
+        if kept is None or done is None:
+            return self._keep(key, read)
+        done.wait(HOLD_S)
+        with self._lock:
+            newest = self._kept
+        return newest[2] if newest is not None and newest[0] == key else kept[2]
+
+    def _keep(self, key: Hashable, read: Callable[[], T]) -> T:
+        began = time.monotonic()
+        answer = read()
+        with self._lock:
+            if self._kept is None or self._kept[1] <= began:
+                self._kept = key, began, answer
+        return answer
+
+    def _aside(self, key: Hashable, read: Callable[[], T], done: threading.Event) -> None:
+        try:
+            self._keep(key, read)
+        except Exception:  # rationale: the next ask tries again, and until then the last stands
+            logger.warning("dashboard.kept_read_failed", exc_info=True)
+        finally:
+            with self._lock:
+                self._under_way = None
+            done.set()

@@ -64,6 +64,7 @@ _HISTORY_FIELDS = frozenset(
         "MarkStatus",
         "SuccessArticles",
         "FailedArticles",
+        "HistoryTime",
     }
 )
 
@@ -110,7 +111,9 @@ _JOB_LOG_ENTRIES = 2000
 
 
 #: What it says as it pauses all downloading by itself: under its DiskSpace, or unable to write.
-_PAUSED_FOR_ROOM = re.compile(r"Low disk space on .*|Could not write to disk\. Pausing download")
+_PAUSED_FOR_ROOM = re.compile(
+    r"(?:Low disk space on .*|Could not write to disk)\. Pausing download"
+)
 #: The health, in thousandths, under which it gives a download up that has no repair files it
 #: knows of, though it then gives 1000 as the critical one.
 _CRITICAL_UNKNOWN = 850
@@ -231,6 +234,9 @@ _FINISHING = frozenset(
         "POST_DOWNLOAD_RENAMING",
         "EXECUTING_SCRIPT",
         "PP_FINISHED",
+        # Its own scripts run first.
+        "QS_QUEUED",
+        "QS_EXECUTING",
     }
 )
 
@@ -248,6 +254,7 @@ class NzbgetClient:
     def __init__(self, config: NzbgetConfig) -> None:
         self._http = SafeHTTPClient(config.url.rstrip("/"))
         self._auth = (config.username, config.password)
+        self.queue_paused = False
 
     def call(
         self,
@@ -366,6 +373,7 @@ class NzbgetClient:
     def queue(self) -> list[DownloadJob]:
         status = self.call("status")
         globally_paused = isinstance(status, dict) and bool(status.get("DownloadPaused"))
+        self.queue_paused = globally_paused
         jobs = []
         for g in self.call_list("listgroups"):
             total = _int64(g.get("FileSizeHi"), g.get("FileSizeLo"))
@@ -430,6 +438,7 @@ class NzbgetClient:
                     nothing_downloaded=h.get("SuccessArticles") == 0,
                     articles_got=_count(h.get("SuccessArticles")),
                     articles_failed=_count(h.get("FailedArticles")),
+                    ended_at=_count(h.get("HistoryTime")),
                     # NZBGet's own rule for deleting DestDir with a history entry
                     # (HistoryCoordinator::HistoryDelete); any other entry goes alone.
                     removal_deletes_files=delete_status not in ("", "NONE")
@@ -517,6 +526,10 @@ class NzbgetClient:
             ).content
         except SafeHTTPError as exc:
             raise DownloadClientError(f"NZBGet call '{method}' failed") from exc
+
+    def started_at(self) -> int:
+        status = self.status()
+        return _count(status.get("ServerTime")) - _count(status.get("UpTimeSec"))
 
     def pauses(self) -> tuple[bool, bool]:
         """Whether all downloading is paused, and whether post-processing is."""
@@ -613,10 +626,20 @@ class NzbgetClient:
         if status.get("DownloadPaused") or status.get("QuotaReached") or status.get("PostJobCount"):
             return False
         listed = status.get("NewsServers")
-        servers = [s for s in listed if s.get("Active")] if isinstance(listed, list) else []
-        if servers and all(server.get("QuotaReached") for server in servers):
+        # None of them switched on is as much as all of them over their quota.
+        if (
+            isinstance(listed, list)
+            and listed
+            and all(server.get("QuotaReached") for server in listed if server.get("Active"))
+        ):
             return False
         return not self.news_server_fails(since)
+
+    def propagation_delay(self) -> float:
+        try:
+            return int(self._config()["PropagationDelay"]) * 60.0
+        except (KeyError, ValueError) as exc:
+            raise DownloadClientError("NZBGet PropagationDelay is not a number") from exc
 
     def news_server_fails(self, since: float) -> bool:
         status = self.call("status")

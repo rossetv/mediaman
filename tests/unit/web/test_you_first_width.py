@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 
 from mediaman.app import _TEMPLATE_DIR
 from mediaman.web.routes.account import router as account_router
-from mediaman.web.routes.history import router as history_router
+from mediaman.web.routes.activity import router as activity_router
 from mediaman.web.routes.settings import router as settings_router
 from mediaman.web.routes.watch import pages as watch_pages
 
@@ -23,7 +23,7 @@ _TEMPLATES.env.globals["static_v"] = "v1"
 def app(app_factory, conn):
     return app_factory(
         account_router,
-        history_router,
+        activity_router,
         settings_router,
         watch_pages.router,
         conn=conn,

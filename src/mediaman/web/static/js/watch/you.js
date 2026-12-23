@@ -1,6 +1,6 @@
-/* Watch: the pane over Watch that holds Profile, History and Settings (templates/_you.html), on MM.you.
+/* Watch: the pane over Watch that holds Profile, Activity and Settings (templates/_you.html), on MM.you.
  *
- *   MM.you.shown(group)          whether the pane is open on that group: profile, history or settings
+ *   MM.you.shown(group)          whether the pane is open on that group: profile, history (Activity) or settings
  *   MM.you.scroller(view)        the element that scrolls that view, in place of the window
  *   MM.you.go(path, {replace})   opens the pane at a path, or steps to it, as one entry of the history
  *   MM.you.close()               a Promise of whether the pane goes (false: kept for unsaved changes)
@@ -15,12 +15,11 @@
  *   MMTaste.openCheckin({from, at})
  *                                opens What you like, the check-in over Watch, loading it first:
  *                                profile/taste, as a path, a link or a row of the pane, opens it too
- *   MM.history.address           {read(), write(params, 'push'|'replace')}: History's filters, in h
  *
- * The address is /?you=<path>[&h=<History's query>]: the layer 'you' of watch/address.js. Each
+ * The address is /?you=<path>: the layer 'you' of watch/address.js. Each
  * group's fragment is fetched once per page life, then its styles, then its scripts in order.
  * Profile's is fetched ahead once the pointer nears the profile button, or it is pressed or focused,
- * and History's and Settings' once the hub is on show; only put in the pane when it is opened.
+ * and Activity's and Settings' once the hub is on show; only put in the pane when it is opened.
  *
  * The check-in opens by itself once, when Watch's page data says mediaman does not know the person
  * yet (taste_invite.auto_open), the page has settled and nothing else is open over it; a portrait a
@@ -43,13 +42,12 @@
     'settings/overview/plex', 'settings/overview/tmdb', 'settings/overview/library', 'settings/overview/nzbget',
     'settings/overview/indexer', 'settings/overview/email', 'settings/overview/address', 'settings/overview/delete',
     'settings/integrations/plex', 'settings/integrations/email', 'settings/integrations/ai',
-    'settings/integrations/tmdb', 'settings/integrations/omdb', 'settings/integrations/docker'];
+    'settings/integrations/tmdb', 'settings/integrations/omdb'];
   // Quality & Files' views below its own: the ids in them are the server's, or a draft's.
   var FILES_VIEW = /^settings\/files\/(library-[\w-]{1,64}|rules-\d+|new|paths)$/;
   var DOWNLOADING_VIEW = /^settings\/downloading\/(indexer-(new|\d{1,18})|nzbget|library-(movie|tv|anime))$/;
-  var H_KEYS = ['q', 'user', 'action', 'title', 'since', 'until', 'date', 'page', 'event'];
   var PAGES = { profile: '/account', history: '/history', settings: '/settings' };
-  var TITLES = { profile: 'Profile', history: 'History', settings: 'Settings' };
+  var TITLES = { profile: 'Profile', history: 'Activity', settings: 'Settings' };
   var FAILED = 'That did not load. Try again.';
   var HIDE_MS = 260; // the panel's slide (--dur-slow) and a frame
   var STEP_MS = 250; // a step between views (--dur-slow)
@@ -83,7 +81,7 @@
   var hideTimer = null;
   var loads = {}; // each group's fragment and assets, by group: a Promise of whether it is in
   var ready = {}; // the groups that are in
-  var ahead = {}; // each group's fragment fetched ahead, by group: {h, got: Promise of its text}
+  var ahead = {}; // each group's fragment fetched ahead, by group: a Promise of its text
   var fetched = {}; // each style and script asked for, by its address
   var inserted = {}; // each group's markup once in the page, ready or not
   var guards = {};
@@ -100,10 +98,12 @@
   // Old addresses of sections that moved: each AI provider had a card of its own and both are
   // the AI card now; the weekly email's section is a card in Users; Email lives with the Notification
   // settings; quality profiles and media management are one section, and indexers, download
-  // clients and the engine's checks another. Quality & Files' lists for a person to check are gone.
+  // clients and the engine's checks another. Quality & Files' lists for a person to check are gone,
+  // and so is the Docker card.
   var MOVED = {
     'settings/integrations/openai': 'settings/integrations/ai',
     'settings/integrations/anthropic': 'settings/integrations/ai',
+    'settings/integrations/docker': 'settings/integrations',
     'settings/newsletter': 'settings/users',
     'profile/email': 'profile/notifications',
     'settings/profiles': 'settings/files',
@@ -146,23 +146,13 @@
     return null;
   }
 
-  function hOf(params) {
-    var out = new URLSearchParams();
-    var get = typeof params.get === 'function' ? function (k) { return params.get(k); } : function (k) { return params[k]; };
-    H_KEYS.forEach(function (k) {
-      var v = get(k);
-      if (v !== null && v !== undefined && v !== '') out.set(k, String(v));
-    });
-    return out.toString();
-  }
-
   /* The page's own address with the pane at *p*; no hash, so what a hash opens closes under it. */
-  function addressOf(p, h) {
-    var base = address.url({ you: null, h: null }, '');
-    return base + (base.indexOf('?') === -1 ? '?' : '&') + 'you=' + p + (h ? '&h=' + encodeURIComponent(h) : '');
+  function addressOf(p) {
+    var base = address.url({ you: null }, '');
+    return base + (base.indexOf('?') === -1 ? '?' : '&') + 'you=' + p;
   }
 
-  /* The pane's place a link leads to: an old page of it, or the pane's own address. */
+  /* The pane's path a link leads to: an old page of it, or the pane's own address. */
   function placeOf(href) {
     var to;
     try { to = new URL(href, window.location.href); } catch (e) { return null; }
@@ -170,14 +160,8 @@
     to = new URL(address.plain(to.pathname + to.search + to.hash), to.origin);
     var hash = to.hash.replace(/^#/, '');
     var p = { '/account': 'profile', '/history': 'history', '/settings': 'settings' }[to.pathname];
-    var h = '';
-    if (p === 'history') h = hOf(to.searchParams);
-    else if (!p && to.pathname === '/' && to.searchParams.has('you')) {
-      p = clean(to.searchParams.get('you'));
-      h = to.searchParams.get('h') || '';
-    }
-    if (!p) return null;
-    return { path: clean(fromHash(p, hash) || p), h: h };
+    if (!p && to.pathname === '/' && to.searchParams.has('you')) p = clean(to.searchParams.get('you'));
+    return p ? clean(fromHash(p, hash) || p) : null;
   }
 
   /* The address the page was loaded at, put as the pane has it: an old hash becomes its place,
@@ -185,26 +169,22 @@
      does, and a viewer sent to Settings is left on Watch. */
   (function settle() {
     var query = new URLSearchParams(window.location.search);
-    var p, h, mapped, base = window.location.pathname;
+    var p, mapped, base = window.location.pathname;
     if (query.has('you')) {
       p = clean(query.get('you'));
       mapped = fromHash(p, window.location.hash.replace(/^#/, ''));
       if (mapped) p = clean(mapped);
-      h = query.get('h');
       query.delete('you');
-      query.delete('h');
     } else {
-      var place = placeOf(window.location.href);
-      if (!place) return;
-      p = place.path;
-      h = place.h;
+      p = placeOf(window.location.href);
+      if (!p) return;
       mapped = true;
       base = '/';
       query = new URLSearchParams();
     }
     var rest = query.toString();
     var to = base + (rest ? '?' + rest : '');
-    if (allowed(p)) to += (rest ? '&' : '?') + 'you=' + p + (h ? '&h=' + encodeURIComponent(h) : '');
+    if (allowed(p)) to += (rest ? '&' : '?') + 'you=' + p;
     if (!mapped) to += window.location.hash;
     window.history.replaceState(window.history.state, '', to);
   })();
@@ -324,10 +304,7 @@
     return node;
   }
 
-  function hNow(g) {
-    return g === 'history' ? hOf(new URLSearchParams(new URLSearchParams(address.location().search).get('h') || '')) : '';
-  }
-  function request(g, h) { return window.fetch(PAGES[g] + '?pane=1' + (h ? '&' + h : ''), { credentials: 'same-origin' }); }
+  function request(g) { return window.fetch(PAGES[g] + '?pane=1', { credentials: 'same-origin' }); }
 
   /* The browser fetches a fragment's styles and scripts too, at its leisure, to have them at hand. */
   function warm(html) {
@@ -346,12 +323,12 @@
   /* A group's fragment fetched before it is opened: what fails is let go quietly, to be asked for again. */
   function prefetch(g) {
     if (ready[g] || loads[g] || ahead[g] || !allowed(g)) return;
-    var got = request(g, hNow(g)).then(function (res) {
+    var got = request(g).then(function (res) {
       if (res.redirected || res.status !== 200) throw new Error(String(res.status));
       return res.text();
     });
-    ahead[g] = { h: hNow(g), got: got };
-    got.then(warm, function () { if (ahead[g] && ahead[g].got === got) delete ahead[g]; });
+    ahead[g] = got;
+    got.then(warm, function () { if (ahead[g] === got) delete ahead[g]; });
   }
 
   var idle = window.requestIdleCallback
@@ -375,11 +352,10 @@
   function fetchGroup(g) {
     // Put in already, where one of its scripts did not come: those that did took hold of it.
     if (inserted[g]) return run(g, inserted[g]);
-    var h = hNow(g);
     var pre = ahead[g];
     delete ahead[g];
-    var ask = function () { return twice(function () { return fetchText(g, h); }); };
-    var text = pre && pre.h === h ? pre.got.catch(ask) : ask();
+    var ask = function () { return twice(function () { return fetchText(g); }); };
+    var text = pre ? pre.catch(ask) : ask();
     return text.then(function (html) {
       if (html === null) return false;
       inserted[g] = window.MM.you.insert(html);
@@ -387,8 +363,8 @@
     });
   }
 
-  function fetchText(g, h) {
-    return request(g, h).then(function (res) {
+  function fetchText(g) {
+    return request(g).then(function (res) {
       if (res.redirected && new URL(res.url, window.location.href).pathname === '/login') {
         window.location.assign(window.MM.api.loginUrl());
         return null;
@@ -768,20 +744,19 @@
     p = clean(p);
     if (p === TASTE) { openCheckin({ from: 'link', opener: opts.opener }); return; }
     if (!allowed(p)) return;
-    var h = opts.h || '';
     if (!openNow) {
       opener = document.activeElement;
-      address.push('you', addressOf(p, h));
+      address.push('you', addressOf(p));
       cameFrom[entryId()] = null;
       show(p, 'push');
       return;
     }
-    if (p === path && !h) return;
+    if (p === path) return;
     then(ask(p), function () {
       var from = path;
-      if (opts.replace) address.replace('you', addressOf(p, h));
+      if (opts.replace) address.replace('you', addressOf(p));
       else {
-        address.push('you', addressOf(p, h));
+        address.push('you', addressOf(p));
         cameFrom[entryId()] = from;
       }
       show(p, opts.replace ? 'replace' : 'push');
@@ -813,7 +788,7 @@
   address.layer({
     name: 'you',
     depth: 45,
-    params: ['you', 'h'],
+    params: ['you'],
     heading: function (p) { return TITLES[group(p)]; },
     under: true,
     read: function (here) {
@@ -824,7 +799,7 @@
       if (p === TASTE) {
         // An old link or a step back to it: the pane stays as it was, and the check-in opens.
         setTimeout(function () {
-          address.replace(null, openNow && path ? addressOf(path) : address.url({ you: null, h: null }));
+          address.replace(null, openNow && path ? addressOf(path) : address.url({ you: null }));
           openCheckin({ from: 'link' });
         }, 0);
         return;
@@ -877,7 +852,7 @@
     var to = placeOf(href);
     if (to) {
       e.preventDefault();
-      if (allowed(to.path)) go(to.path, { h: to.h });
+      if (allowed(to)) go(to);
       return;
     }
     if (!openNow || !root.contains(link) || href.charAt(0) === '#') return;
@@ -1044,14 +1019,5 @@
     retitle: function () { if (openNow && path) drawBar(path); },
     guard: function (g, def) { guards[g] = def; },
     insert: insert
-  };
-  window.MM.history = window.MM.history || {};
-  window.MM.history.address = {
-    read: function () { return new URLSearchParams(new URLSearchParams(address.location().search).get('h') || ''); },
-    write: function (params, how) {
-      var to = addressOf('history', hOf(params || {}));
-      if (how === 'push') address.push('you', to);
-      else address.replace('you', to);
-    }
   };
 })();

@@ -8,7 +8,7 @@ from datetime import date, timedelta
 
 import pytest
 
-from mediaman.domain.engine import state
+from mediaman.domain.engine import restart, state
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.metadata.numbering import plan_refresh
 from mediaman.domain.engine.metadata.refresh import RefreshSources, refresh_title
@@ -282,6 +282,19 @@ def test_nights_a_refresh_before_could_not_place_get_their_place(show):
     assert show.rows() == show.expected()
     assert _seasons(show) == [2026, 2027]
     assert all(r["monitored"] for r in store.list_episodes(show.conn, show.id))
+
+
+def test_nights_an_older_version_held_back_keep_no_later_one_out_after_the_start(show):
+    show.adopt(8)
+    _show_only(show, range(9, 12))
+    show.conn.execute(
+        "UPDATE engine_episodes SET numbering_review = 1, review_reason = ? WHERE season_number = 12",
+        (store.NOT_PLACED,),
+    )
+    show.conn.commit()
+    restart.reconcile(show.conn, now=NOW)
+    show.refresh()
+    assert show.rows() == show.expected()
 
 
 @pytest.mark.parametrize("whole", [False, True], ids=["one night", "the season"])

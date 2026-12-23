@@ -94,10 +94,10 @@ def _stopped(
     return engine
 
 
-def _mail_says(conn, engine, row) -> str | bool:
-    """What the ready mail would say of how much is here, False when none is to go."""
+def _mail_says(conn, engine, row) -> tuple[int, int] | bool | None:
+    """How much the ready mail would say is here, None for all; False when none is to go."""
     news = notifications._ready_news(row, engine, conn, NOW)
-    return False if news is None else news.note
+    return False if news is None else news.part
 
 
 @pytest.mark.parametrize("airing", [False, True])
@@ -110,7 +110,7 @@ def test_every_reader_tells_a_stopped_season_as_not_on_its_way(conn, monkeypatch
     coming = airing and not filed
 
     # The mail and the emailed link's status page, for the season and for the whole show.
-    told = "1 of 2 episodes is ready" if filed else False
+    told = (1, 2) if filed else False
     page_says = "ready" if filed else "searching" if airing else "stopped"
     for number in (1, None):
         assert _mail_says(conn, engine, _row(number)) == told
@@ -231,8 +231,8 @@ def test_the_mail_and_the_page_say_how_many_episodes_of_a_partly_stopped_one_are
 @pytest.mark.parametrize(
     ("filed", "out", "airing", "told", "page_says"),
     [
-        (1, 3, False, "1 of 3 episodes is ready", "ready"),
-        (1, 1, True, "", "ready"),
+        (1, 3, False, (1, 3), "ready"),
+        (1, 1, True, None, "ready"),
         (0, 3, False, False, "stopped"),
     ],
 )
@@ -253,5 +253,5 @@ def test_a_show_with_nothing_left_to_come_is_ready_though_what_arrived_is_of_a_s
     engine.set_wanted(SHOW, False, frozenset({1}))
     engine.set_episodes_wanted(SHOW, frozenset({EpisodeRef(2, 1)}), False)
 
-    assert _mail_says(conn, engine, _row(None)) == ""
+    assert _mail_says(conn, engine, _row(None)) == (1, 2)
     assert engine_status(conn, engine, SHOW, None)["state"] == "ready"

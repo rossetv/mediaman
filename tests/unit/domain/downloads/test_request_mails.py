@@ -90,16 +90,15 @@ def _titles(monkeypatch, conn, kind, *news, **kwargs):
         ("ready", [News(_show(), (0,))], "Ready: Salt Road, specials"),
         (
             "ready",
-            [News(_show(), (2,), "6 of 8 episodes are ready")],
+            [News(_show(), (2,), (6, 8))],
             "6 of 8 episodes ready: Salt Road, season 2",
         ),
-        (
-            "ready",
-            [News(_show(), (2,), "1 episode is still missing and waits for a check")],
-            "Ready: Salt Road, season 2",
-        ),
         ("looking", [News(_show(), (1,))], "Still looking: Salt Road, season 1"),
-        ("not_found", [News(_show(), (1, 2, 3))], "Couldn’t find: Salt Road, seasons 1, 2 and 3"),
+        (
+            "looking",
+            [News(_show(), (1,), (5, 6))],
+            "Still looking: Salt Road, season 1",
+        ),
         ("looking", [News(_film()), News(_show(), (1,))], "Still looking: Paper Lanterns and 1 more"),
         ("ready", [News(_film(title="Paper\r\nLan\x00terns"))], "Ready: Paper Lan terns"),
     ],
@@ -111,7 +110,7 @@ def test_the_subject_says_the_news_first(conn, kind, news, subject):
     validate_header_value(said, "subject")
 
 
-@pytest.mark.parametrize("kind", ["ready", "looking", "not_found"])
+@pytest.mark.parametrize("kind", ["ready", "looking"])
 @pytest.mark.parametrize("count", [1, 2])
 def test_no_text_from_outside_is_taken_for_html(conn, kind, count):
     evil = "<script>alert(1)</script>"
@@ -124,7 +123,7 @@ def test_no_text_from_outside_is_taken_for_html(conn, kind, count):
     assert "&lt;script&gt;" in html
 
 
-@pytest.mark.parametrize("kind", ["ready", "looking", "not_found"])
+@pytest.mark.parametrize("kind", ["ready", "looking"])
 @pytest.mark.parametrize("site", ["", "javascript:alert(1)//", "media.example.com"])
 def test_with_no_web_address_there_is_no_link_no_button_and_no_picture_of_the_site(
     conn, kind, site
@@ -135,12 +134,10 @@ def test_with_no_web_address_there_is_no_link_no_button_and_no_picture_of_the_si
     assert stop == ""
 
 
-def test_still_looking_opens_the_title_and_couldnt_find_asks_again_there(conn):
-    page = f"{SITE}/movie/paper-lanterns-tmdb42"
+def test_still_looking_opens_the_title(conn):
+    text = html_to_text(_mail(conn, "looking", News(_film()))[1])
 
-    for kind, label in (("looking", "Open the page of"), ("not_found", "Ask again for")):
-        text = html_to_text(_mail(conn, kind, News(_film()))[1])
-        assert f"{label} Paper Lanterns ({page})" in text
+    assert f"Open the page of Paper Lanterns ({SITE}/movie/paper-lanterns-tmdb42)" in text
 
 
 def test_a_title_s_address_is_one_watch_knows_and_sign_in_leads_back_to(conn, monkeypatch):
@@ -255,38 +252,27 @@ def test_still_looking_promises_a_mail_only_where_one_will_come(conn, choice, us
 
     html = _mail(conn, "looking", News(_film()), username=username)[1]
 
-    assert ("you get a mail when" in html) is promised
+    assert ("and tell you" in html) is promised
+
+
+def test_titles_some_of_which_are_partly_here_are_not_said_to_be_unavailable(conn):
+    part = News(_show(), (1,), (5, 6))
+
+    mixed = html_to_text(_mail(conn, "looking", News(_film()), part)[1])
+    none = html_to_text(_mail(conn, "looking", News(_film()), News(_show()))[1])
+
+    assert "We’ll keep looking and tell you." in mixed and "Not available yet" not in mixed
+    assert "Not available yet. We’ll keep looking and tell you." in none
 
 
 class TestFacts:
-    @pytest.mark.parametrize(
-        ("note", "ready", "waits"),
-        [
-            ("6 of 8 episodes are ready", "6 of 8 episodes are ready", ""),
-            (
-                "6 of 8 episodes are ready; 2 episodes are still missing and wait for a check",
-                "6 of 8 episodes are ready",
-                "2 episodes are still missing and wait for a check",
-            ),
-            (
-                "1 episode is still missing and waits for a check",
-                "",
-                "1 episode is still missing and waits for a check",
-            ),
-        ],
-    )
-    def test_the_headline_is_the_ready_part_alone(self, conn, monkeypatch, note, ready, waits):
-        news = News(_show(), (2,), note)
-        (title,) = _titles(monkeypatch, conn, "ready", news)["titles"]
-        assert (title.note, title.waits) == (ready, waits)
-
     @pytest.mark.parametrize(
         ("news", "facts"),
         [
             (News(_film()), "Film · 2024 · 1 h 48 min"),
             (News(_film(title="N" * 35)), "1 h 48 min"),
             (News(_show(tmdb_id=42), (3,), episodes=8), "Season 3 · 8 episodes · 2024"),
-            (News(_show(tmdb_id=42), (3,), "6 of 8 episodes are ready", 6), "Season 3"),
+            (News(_show(tmdb_id=42), (3,), (6, 8), 6), "Season 3"),
         ],
     )
     def test_the_line_under_the_news(self, conn, monkeypatch, news, facts):
@@ -345,13 +331,13 @@ def test_seasons_are_named_as_a_person_would():
 
 
 def test_a_note_on_one_season_is_not_said_of_another():
-    part = News(_show(), (2,), "6 of 8 episodes are ready", 6)
+    part = News(_show(), (2,), (6, 8), 6)
 
     apart = by_title([part, News(_show(), (1,), episodes=8), News(_show(), (3,), episodes=4)])
 
-    assert [(n.seasons, n.note, n.episodes) for n in apart] == [
-        ((2,), "6 of 8 episodes are ready", 6),
-        ((1, 3), "", 12),
+    assert [(n.seasons, n.part, n.episodes) for n in apart] == [
+        ((2,), (6, 8), 6),
+        ((1, 3), None, 12),
     ]
 
 

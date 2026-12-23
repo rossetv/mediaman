@@ -24,7 +24,7 @@ Node.prototype.scrollIntoView = function () { this.ownerDocument.scrolled = this
 function setUp(name, { admin = false, facts = null } = {}) {
   const fixture = JSON.parse(JSON.stringify(FIXTURES.titles[name]));
   const document = makeDocument();
-  const calls = { get: [], post: [], later: [], ask: [], flushed: 0, refreshed: 0, keep: [], remove: [], more: [] };
+  const calls = { get: [], post: [], undo: [], ask: [], refreshed: 0, keep: [], remove: [], more: [] };
   const timers = [];
   let clock = 0;
   const window = {
@@ -67,13 +67,7 @@ function setUp(name, { admin = false, facts = null } = {}) {
     post: (url, body) => deferred(calls.post, { url, body }),
     messageOf: (err, fallback) => (err && err.message) || fallback,
   };
-  window.MM.later = (message, what, undo) => {
-    const entry = { message, what };
-    const promise = deferred(calls.later, entry);
-    entry.undo = () => { undo(); entry.resolve(null); };
-    return promise;
-  };
-  window.MM.later.flush = () => { calls.flushed += 1; };
+  window.MM.title.go = { since: () => Promise.resolve({ arrived: 0, all: false }), cancelled: (name, came, again) => calls.undo.push(again) };
   window.MMWatch.admin = {
     keepShow: (...args) => { calls.keep.push(args.slice(0, 4)); return Promise.resolve({ ok: true }); },
     deleteSeasons: (...args) => { calls.remove.push(args.slice(0, 3)); return Promise.resolve({ ok: true }); },
@@ -265,33 +259,42 @@ const scenarios = {
     return { accepted, refused, rest: some.focused(), run: many.focused() };
   },
 
-  /* A switch pressed off: its episodes say so while the Undo is up, and Undo, which goes with its
-     toast, leaves the focus on the switch. */
+  /* A switch pressed off: its episodes say so at once, and Undo, which goes with its toast, leaves the focus on the switch. */
   async undo() {
     const t = setUp('ttl_mixed', { admin: true, facts: FACTS });
     await t.open(3, answer([held(1)], [miss(2), miss(3)]));
     const off = async (tog) => {
       t.click(tog);
       const said = t.episodes(3).filter((e) => !e.here).map((e) => e.said);
+      t.calls.post[t.calls.post.length - 1].resolve({ ok: true });
+      await t.settle();
       t.document.activeElement = t.document.body;
-      t.calls.later[t.calls.later.length - 1].undo();
+      t.calls.undo[t.calls.undo.length - 1]();
+      await t.settle();
+      t.calls.post[t.calls.post.length - 1].resolve({ ok: true });
       await t.settle();
       return { said, focused: t.focused() };
     };
-    const season = await off(t.row(3).querySelector('.st__f'));
-    // How the season's own row stands while the Undo is up: some of it here, then none of it.
-    const row = (n) => { t.click(t.row(n).querySelector('.st__f')); const said = t.said(n); t.calls.later.pop().undo(); return [said, t.said(n)]; };
+    const season = await off(t.press(3));
+    // How the season's own row stands before the server answers: some of it here, then none of it.
+    const row = async (n) => {
+      t.click(t.press(n));
+      const said = t.said(n);
+      t.calls.post[t.calls.post.length - 1].reject({ message: 'Busy.' });
+      await t.settle();
+      return said;
+    };
     t.season(3).part = { state: 'searching', looking: true, told: null };
     t.season(3).coming = [];
     t.draw();
-    const rows = [row(3)];
+    const rows = [await row(3)];
     Object.assign(t.season(3), { have: 0, status: 'asked' });
     t.draw();
-    rows.push(row(3));
+    rows.push(await row(3));
     // Being put in its place, it can no longer be stopped.
     t.season(3).part = { state: 'almost_ready', percent: 100 };
     t.draw();
-    rows.push(row(3));
+    rows.push(t.press(3) && t.press(3).textContent);
     Object.assign(t.season(3), { have: 6, status: 'partly_held' });
     t.draw();
     const episode = await off(t.row(3).querySelector('.ep-miss .tog'));
@@ -306,8 +309,8 @@ const scenarios = {
     const t = setUp('ttl_mixed', { admin: true, facts });
     const row = () => [t.said(5), !!t.press(5)];
     await t.open(5, answer([], [miss(1), miss(2)]));
-    t.click(t.row(5).querySelector('.st__f'));
-    t.calls.later[0].resolve({ ok: true });
+    t.click(t.press(5));
+    t.calls.post[0].resolve({ ok: true });
     await t.settle();
     t.click(t.head(5));
     await t.wait(1000);
@@ -324,9 +327,9 @@ const scenarios = {
   async readAgainst() {
     const t = setUp('ttl_mixed', { admin: true, facts: FACTS });
     await t.open(3, answer([held(1)], [miss(2)]));
-    const on = () => t.row(3).querySelector('.st__f .tog').getAttribute('aria-checked');
-    t.click(t.row(3).querySelector('.st__f'));
-    t.calls.later[0].resolve({ ok: true });
+    const on = () => t.press(3) && t.press(3).textContent;
+    t.click(t.press(3));
+    t.calls.post[0].resolve({ ok: true });
     await t.settle();
     const before = on();
     t.state.facts = JSON.parse(JSON.stringify(FACTS));
@@ -368,11 +371,14 @@ const scenarios = {
     return t.host.querySelectorAll('.sl__s').filter((li) => li.classList.contains('is-open')).map((li) => li.id);
   },
 
-  /* An episode found by number in a season nothing of which is here is shown at once. */
+  /* An episode found by number in a season nothing of which is here. */
   async findAway() {
     const t = setUp('ttl_many');
     t.type('250');
     t.click(t.host.querySelector('.sl-found').querySelector('.sl__open'));
+    await t.wait(300);
+    t.calls.get[t.calls.get.length - 1].resolve(answer([], [miss(9, 'stopped'), miss(10, 'stopped')]));
+    await t.settle();
     await t.wait(300);
     const row = t.row(13).querySelector('[data-k="m10"]');
     return {
@@ -396,7 +402,7 @@ const scenarios = {
     none.state.now.seasons.forEach((s) => Object.assign(s, { status: 'not_asked', asked: false, askable: true, have: 0, part: null }));
     none.draw();
     const whole = none.host.querySelector('.tl-rest');
-    const times = none.host.querySelectorAll('button').filter((b) => !b.hidden && b.textContent === 'Get all 60').length;
+    const times = none.host.querySelectorAll('button').filter((b) => !b.hidden && b.textContent.startsWith('Get all 60')).length;
     none.click(whole);
     return {
       times,
@@ -534,61 +540,85 @@ const scenarios = {
     return { first: [first[0], first[first.length - 1], first.length], pills, then: t.episodes(3).map((e) => e.n)[0] };
   },
 
-  /* A switch turned off is drawn off at once and sent late: an answer read meanwhile does not
-     turn it on again, Undo does, and a refusal does with its reason in the row. */
+  /* A switch turned off is sent at the press: an answer read meanwhile does not turn it on again,
+     Undo asks for that very episode again, and a refusal turns it on with its reason in the row. */
   async switchOff() {
     const t = setUp('ttl_mixed', { admin: true, facts: FACTS });
     await t.open(3, answer([held(1)], [miss(2), miss(3)]));
     const on = () => t.episodes(3).filter((e) => !e.here).map((e) => e.on);
-    const start = on();
-    t.click(t.row(3).querySelector('.ep-miss .tog'));
-    const pressed = { on: on(), said: t.episodes(3)[1].said, later: t.calls.later[0].what, posted: t.calls.post.length };
-    // Read before the switch was sent, it does not know of it.
+    const press = () => t.click(t.row(3).querySelector('.ep-miss .tog'));
+    press();
+    const pressed = { on: on(), said: t.episodes(3)[1].said, sent: t.calls.post.map((c) => [c.url, c.body]) };
+    // Read before the switch was answered, it does not know of it.
     t.season(3).have = 7;
     t.draw();
     t.calls.get[t.calls.get.length - 1].resolve(answer([held(1)], [miss(2), miss(3)]));
     await t.settle();
     const stale = on();
-    t.calls.later[0].undo();
+    t.calls.post[0].reject({ message: 'The download program is busy.' });
     await t.settle();
-    const undone = on();
-    t.click(t.row(3).querySelector('.ep-miss .tog'));
-    t.calls.later[1].reject({ message: 'The download program is busy.' });
+    const refused = { on: on(), said: t.said(3) };
+    press();
+    t.calls.post[1].resolve({ ok: true });
     await t.settle();
-    return { start, pressed, stale, undone, refused: { on: on(), said: t.said(3) } };
+    t.calls.undo[0]();
+    await t.settle();
+    return { pressed, stale, refused, undone: { on: on(), sent: t.calls.post[2].body } };
   },
 
-  /* On again while off still waits for its Undo: the off goes first, then the on. */
+  /* A season of which one episode alone was wanted: Undo asks for no more than that one. */
+  async undoOfOne() {
+    const t = setUp('ttl_mixed', { admin: true, facts: FACTS });
+    await t.open(3, answer([held(1)], [miss(2), { ...miss(3), state: 'stopped', wanted: false }]));
+    t.season(3).stopped = 1;
+    t.click(t.press(3));
+    t.calls.post[0].resolve({ ok: true });
+    await t.settle();
+    t.calls.undo[0]();
+    await t.settle();
+    return t.calls.post.map((c) => c.body);
+  },
+
+  /* On again before the off is answered: the on goes only after it. */
   async switchBack() {
     const t = setUp('ttl_mixed', { admin: true, facts: FACTS });
     await t.open(3, answer([held(1)], [miss(2)]));
-    const tog = () => t.row(3).querySelector('.st__f .tog');
-    t.click(tog().parentNode);
-    t.click(tog().parentNode);
+    const tog = () => t.row(3).querySelector('.ep-miss .tog');
+    t.click(tog());
+    t.click(tog());
     await t.settle();
-    const before = { flushed: t.calls.flushed, posted: t.calls.post.length };
-    t.calls.later[0].resolve({ ok: true });
+    const before = t.calls.post.length;
+    t.calls.post[0].resolve({ ok: true });
     await t.settle();
     return { before, after: t.calls.post.map((c) => c.body), on: tog().getAttribute('aria-checked') };
   },
 
-  /* Look now on a season a copy of which is already on its way. */
-  async lookComing() {
+  /* A season one missing episode of which is wanted, and one of which has landed. */
+  async oneWanted() {
     const t = setUp('ttl_mixed', { admin: true, facts: FACTS });
-    t.season(3).part = Object.assign({}, t.season(3).part, { state: 'downloading', percent: 71, minutes: 4 });
-    await t.open(3, answer([held(1)], [miss(2)]));
-    const said = () => { const p = t.row(3).querySelector('.st__said'); return p ? p.textContent : ''; };
-    t.click(t.row(3).querySelector('.st__acts').children[0]);
-    const atOnce = said();
-    t.calls.post[0].resolve({ searching: false });
-    await t.settle();
-    const after = said();
-    t.season(3).part = null;
-    t.draw();
-    return { atOnce, sent: t.calls.post.length, after, landed: said() };
+    Object.assign(t.season(3), { out: 10, stopped: 3, part: { state: 'searching', looking: true, told: null }, coming: [] });
+    await t.open(3, answer([held(1)], [{ ...miss(2), state: 'landed' }, miss(3), { ...miss(4), state: 'stopped', wanted: false }]));
+    const out = { row: t.said(3), press: t.press(3).textContent, episodes: t.episodes(3).filter((e) => !e.here) };
+    t.click(t.press(3));
+    return { ...out, sent: t.calls.post[0].body };
   },
 
-  /* What an admin can do to a season, and what Look now comes to. */
+  /* A season nobody has asked for, opened by a viewer: read only then. */
+  async unasked() {
+    const t = setUp('ttl_none_show');
+    const before = t.calls.get.length;
+    await t.open(1, { episodes: [], missing: [{ number: 1, title: 'Low Water', day: '2026-03-14', state: 'stopped' }] });
+    const first = t.calls.get.length;
+    // Asked for, what is said of each episode is read again.
+    Object.assign(t.season(1), { asked: true, status: 'asked', askable: false, part: { state: 'searching', looking: true, told: null } });
+    t.draw();
+    const again = t.calls.get.length - first;
+    Object.assign(t.season(1), { asked: false, status: 'not_asked', askable: true, part: null });
+    t.draw();
+    return { again, before, urls: [t.calls.get[0].url], episodes: t.episodes(1), band: t.row(1).querySelectorAll('.ttl__season-about').length, get: !!t.press(1) };
+  },
+
+  /* What an admin can do to a season. */
   async tools() {
     const t = setUp('ttl_mixed', { admin: true, facts: FACTS });
     t.season(3).part = null;
@@ -596,17 +626,12 @@ const scenarios = {
     const buttons = () => t.row(3).querySelector('.st__acts').children.map((b) => b.textContent);
     const offered = buttons();
     const press = (label) => t.click(t.row(3).querySelector('.st__acts').children.find((b) => b.textContent === label));
-    press('Look now');
-    const looking = buttons()[0];
-    t.calls.post[0].resolve({ searching: false });
-    await t.settle();
-    const said = t.row(3).querySelector('.st__said').textContent;
     t.click(t.row(3).querySelector('.st__acts .ep-more'));
     press('Keep');
     press('Delete');
     t.state.facts = { engine: FACTS.engine, keep: { state: 'show_kept' } };
     t.draw();
-    return { offered, looking, sent: [t.calls.post[0].url, t.calls.post[0].body], said, more: t.calls.more, keep: t.calls.keep, remove: t.calls.remove, kept: buttons() };
+    return { offered, more: t.calls.more, keep: t.calls.keep, remove: t.calls.remove, kept: buttons() };
   },
 
   /* A season's Delete says it is asking the server, then that it is sent, and takes one press meanwhile. */

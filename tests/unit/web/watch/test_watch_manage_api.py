@@ -68,11 +68,8 @@ def _wanted(engine, season):
 # Each route, as (method, path, body).
 _ROUTES = [
     ("get", "/files", None),
-    ("get", "/refused", None),
     ("post", "/profile", {"profile_id": None}),
     ("post", "/wanted", {"wanted": False, "season": 1}),
-    ("post", "/unblock", {}),
-    ("post", "/search", None),
 ]
 
 
@@ -154,39 +151,6 @@ def test_a_profile_change_keeps_the_rest_of_the_titles_overrides(admin, fake, co
     assert refused.status_code == 400
 
 
-def test_unblocking_one_release_lets_the_rest_stay_blocked(admin, fake):
-    first = fake.block(SHOW, "Harbour.Lights.S01.720p-x")
-    fake.block(SHOW, "Harbour.Lights.S01.1080p-y")
-
-    resp = admin.post("/api/watch/manage/tmdb-tv-601/unblock", json={"ids": [first]})
-
-    assert resp.json()["engine"]["refused"] == 1
-    assert [b.release_name for b in fake.blocklist(SHOW)] == ["Harbour.Lights.S01.1080p-y"]
-
-
-def test_search_now_says_whether_anything_was_missing(admin, fake):
-    assert admin.post("/api/watch/manage/tmdb-tv-601/search").json()["searching"] is True
-
-    fake.offer(_pack(1, [1, 2], "s1"))
-    fake.run_searches()
-    fake.finish(fake.queue()[0].ref)
-
-    assert admin.post("/api/watch/manage/tmdb-tv-601/search").json()["searching"] is False
-
-
-def test_a_search_of_one_season_leaves_the_others_be(admin, fake):
-    fake.offer(_pack(1, [1, 2], "s1"))
-    fake.run_searches()
-    fake.finish(fake.queue()[0].ref)
-    fake.set_wanted(SHOW, True, frozenset({2}))
-
-    def search(season):
-        return admin.post("/api/watch/manage/tmdb-tv-601/search", json={"season": season})
-
-    assert [search(n).json()["searching"] for n in (1, 2)] == [False, True]
-    assert search(9).status_code == 400
-
-
 def _replacing(conn, ref: str) -> None:
     """A person's try for another copy, whose download is *ref*."""
     conn.execute(
@@ -224,9 +188,7 @@ def test_what_is_no_longer_fetched_ends_the_try_for_another_copy_and_keeps_the_f
     assert len(fake.files_of(SHOW, 1)) == 2
 
 
-def test_the_files_of_a_season_say_where_they_came_from_and_which_disk_they_are_on(
-    admin, conn, fake, tmp_path, monkeypatch
-):
+def test_the_files_of_a_season_say_which_disk_they_are_on(admin, conn, fake, tmp_path, monkeypatch):
     (tmp_path / "tv").mkdir()
     insert_settings(
         conn, plex_libraries='["2"]', disk_thresholds=f'{{"2": {{"path": "{tmp_path / "tv"}"}}}}'
@@ -242,44 +204,12 @@ def test_the_files_of_a_season_say_where_they_came_from_and_which_disk_they_are_
     got = admin.get("/api/watch/manage/tmdb-tv-601/files?season=1").json()["files"]
 
     assert got == [
-        {"season": 1, "episodes": [1, 2], "quality": "WEBDL-1080p", "bytes": 70, "file": "b.mkv",
-         "arrived": NOW.isoformat(), "from": "Example Index", "disk": "tv", "library": None},
-        {"season": 1, "episodes": [3], "quality": "DVD", "bytes": 30, "file": "a.mkv",
-         "arrived": None, "from": None, "disk": None, "library": None},
+        {"season": 1, "episodes": [1, 2], "quality": "WEBDL-1080p", "bytes": 70,
+         "disk": "tv", "library": None},
+        {"season": 1, "episodes": [3], "quality": "DVD", "bytes": 30,
+         "disk": None, "library": None},
     ]  # fmt: skip
 
 
 def test_a_season_the_engine_does_not_know_has_no_files_known(admin):
     assert admin.get("/api/watch/manage/tmdb-tv-601/files?season=8").json()["files"] == []
-
-
-@pytest.mark.parametrize(
-    ("name", "season", "episodes", "quality"),
-    [
-        ("Harbour.Lights.S03E08.1080p.WEB-DL.x264-GRP", 3, [8], "WEBDL-1080p"),
-        ("Harbour.Lights.S03E08E09.720p.HDTV.x264-GRP", 3, [8, 9], "HDTV-720p"),
-        ("Harbour.Lights.S03.1080p.WEB-DL.x264-GRP", 3, [], "WEBDL-1080p"),
-        ("Harbour.Lights.S01-S03.1080p.WEB-DL.x264-GRP", None, [], "WEBDL-1080p"),
-        ("Harbour Lights the complete thing", None, [], ""),
-        ("Harbour.Lights.S03E08." + "x" * 500, None, [], ""),
-    ],
-)
-def test_a_refused_copy_says_what_its_name_says_it_was_for(
-    admin, fake, name, season, episodes, quality
-):
-    fake.block(SHOW, name)
-
-    (item,) = admin.get("/api/watch/manage/tmdb-tv-601/refused").json()["items"]
-
-    assert (item["season"], item["episodes"], item["quality"]) == (season, episodes, quality)
-    assert (item["release"], item["why"], item["from"]) == (name, "The download failed", None)
-
-
-def test_a_refused_copy_of_a_film_has_no_season(admin, fake):
-    fake.add_title(FILM)
-    fake.block(FILM, "The.Glass.Orchard.2024.1080p.BluRay.x264-GRP", "It is broken")
-
-    (item,) = admin.get("/api/watch/manage/tmdb-movie-501/refused").json()["items"]
-
-    assert (item["season"], item["episodes"], item["why"]) == (None, [], "It is broken")
-    assert item["quality"] == "Bluray-1080p"

@@ -6,6 +6,8 @@ import json
 from functools import cache
 from pathlib import Path
 
+import pytest
+
 from tests.helpers.node_batch import run_node
 
 HARNESS = Path(__file__).parent / "js" / "setup_parts_harness.js"
@@ -134,8 +136,7 @@ def test_the_library_part_opens_at_what_the_job_or_else_the_saved_state_says():
         "moving": "moving",
         "moved": "moved",
         "adopting": "adopting",
-        "cancelledHalfway": "stopped",
-        "aDayLaterPartly": "stopped",
+        "cancelledHalfway": "ask",
         "aDayLaterMoved": "moved",
         "readStillOwed": "unread",
         "empty": "empty",
@@ -145,9 +146,9 @@ def test_the_library_part_opens_at_what_the_job_or_else_the_saved_state_says():
     }
 
 
-def test_the_keys_of_sonarr_and_radarr_leave_the_page_as_soon_as_they_are_taken():
+def test_the_keys_of_another_app_leave_the_page_as_soon_as_they_are_taken():
     taken = _out()["refusedKey"]["taken"]
-    assert taken["sent"] == [{"sonarr": {"url": "http://192.168.1.20:8989", "key": "key-one"}}]
+    assert taken["sent"] == [{"apps": [{"url": "http://192.168.1.20:8989", "key": "key-one"}]}]
     assert (taken["keyLeft"], taken["stage"]) == ("", "checking")
 
 
@@ -155,7 +156,7 @@ def test_a_refused_key_brings_the_addresses_back_and_never_the_key():
     seen = _out()["refusedKey"]
     assert (seen["stage"], seen["address"], seen["key"]) == ("form", "192.168.1.20:8989", "")
     assert seen["invalid"] is True
-    assert "refused this key" in seen["why"]
+    assert "key was refused" in seen["why"]
 
 
 def test_a_folder_of_theirs_that_is_not_found_holds_the_move_until_it_is_named():
@@ -179,18 +180,17 @@ def test_folders_the_check_refuses_come_back_as_typed_with_the_reason_under_the_
     }
 
 
-def test_a_stopped_move_waits_for_the_job_to_end_and_says_what_came_over():
+def test_a_stopped_move_waits_for_the_job_to_end_and_offers_the_import_again():
     seen = _out()["stopped"]
     assert seen["at"] == "412 of 1,326"
-    assert (seen["cancels"], seen["waiting"], seen["stage"]) == (1, "moving", "stopped")
-    assert "412 titles came over and stay" in seen["words"]
+    assert (seen["cancels"], seen["waiting"], seen["stage"]) == (1, "moving", "ask")
 
 
 def test_a_move_an_app_broke_off_says_what_came_over_and_how_to_get_the_rest():
     assert _out()["brokeOff"] == {
-        "head": "Sonarr stopped answering",
-        "said": "Sonarr could not be reached (ConnectionError) after 3 tries."
-        " 412 titles came over and stay. Try again to add the rest.",
+        "head": "Your series app stopped answering",
+        "said": "The series app could not be reached (ConnectionError) after 3 tries."
+        " What came in stays. Try again to add the rest.",
     }
 
 
@@ -205,7 +205,6 @@ def test_a_move_that_still_holds_its_keys_is_tried_again_without_asking_for_them
 
 def test_what_may_still_come_is_offered_where_the_library_is_shown():
     seen = _out()["moreToCome"]
-    assert "Bring in the rest" in seen["moved"]
     assert "Read it again" in seen["unfound"]
     assert "Read it again" in seen["unfoundAfterAMove"]
 
@@ -216,17 +215,37 @@ def test_another_plex_server_is_said_before_its_libraries_are_saved():
     assert "Saving forgets the old one’s ticks, folders and cleanup limits." in words
 
 
-def test_titles_left_behind_are_counted_and_named_with_the_servers_reason():
+def test_what_did_not_come_over_is_counted_but_not_listed():
     seen = _out()["leftBehind"]
-    assert seen["title"] == "Brought over. 3 titles stay behind"
-    assert "The Lantern KeepersTMDB has no such film" in seen["words"]
-    assert "and 2 more" in seen["words"]
-    assert seen["other"] == "Bring over from Sonarr too"
+    assert seen["title"] == "Brought in"
+    assert "3 films or series couldn’t be brought in" in seen["words"]
+    assert "Lantern" not in seen["words"] and "switch" not in seen["words"]
+    assert seen["other"] == "Bring in your series too"
 
 
-def test_saved_addresses_and_keys_are_used_without_showing_a_key_field():
-    seen = _out()["savedKeys"]
-    assert seen == {"sent": [{"saved": True}], "stage": "checking", "keyFields": 0}
+def test_a_move_that_brought_nothing_says_so_and_why_before_and_after():
+    seen = _out()["whatStayed"]["nothing"]
+    why = "be brought in: mediaman couldn’t match them in TMDB."
+    assert f"5 films or series can’t {why}" in seen["ahead"]
+    assert seen["title"] == "Nothing came over"
+    assert f"5 films or series couldn’t {why}" in seen["after"]
+    assert "switch off" not in seen["after"]
+
+
+def test_a_move_that_left_some_behind_does_not_advise_switching_the_app_off():
+    seen = _out()["whatStayed"]["some"]
+    assert "2 films or series can’t be brought in" in seen["ahead"]
+    assert seen["title"] == "Brought in"
+    assert "2 films or series couldn’t be brought in" in seen["after"]
+    assert "switch off" not in seen["after"]
+
+
+def test_a_move_that_brought_everything_says_the_app_it_came_from_can_go():
+    seen = _out()["whatStayed"]["all"]
+    assert "brought in:" not in seen["ahead"] + seen["after"]
+    assert (
+        "Your series are in mediaman. You can switch off the app they came from." in seen["after"]
+    )
 
 
 def test_the_password_box_for_a_press_that_saves_nothing_does_not_offer_to_save():
@@ -238,7 +257,7 @@ def test_the_password_box_for_a_press_that_saves_nothing_does_not_offer_to_save(
         assert "credential" not in words["descText"]
 
 
-def test_without_sonarr_or_radarr_the_reading_of_plex_starts_and_the_row_shuts():
+def test_without_another_app_the_reading_of_plex_starts_and_the_row_shuts():
     seen = _out()["noOldApps"]
     assert seen == {"sent": [{}], "done": [["library", None]]}
 
@@ -249,13 +268,9 @@ def test_plex_is_not_read_before_its_libraries_have_folders():
     assert "folders first" in seen["words"]
 
 
-def test_what_could_not_be_read_is_named_in_plain_words_beside_a_way_to_read_it_again():
+def test_a_reading_with_titles_left_over_lists_none_and_offers_to_read_again():
     seen = _out()["stillOwed"]
-    assert "Not everything could be read yet.2 still to read:" in seen["words"]
-    assert "Attic filmsPlex could not list it" in seen["words"]
-    assert "Shed Storiesmediaman could not save it" in seen["words"]
-    assert "12 specials were left out: TMDB numbers them otherwise." in seen["words"]
-    assert seen["images"] == 0
+    assert "Attic films" not in seen["words"] and "special" not in seen["words"]
     assert seen["button"] == "Read it again"
 
 
@@ -266,31 +281,51 @@ def test_reading_again_says_a_refusal_in_the_servers_words_and_is_held_while_it_
     assert seen["working"] == ["Starting…", True]
 
 
-def test_one_title_still_owed_and_one_special_left_out_read_as_one():
+def test_with_nothing_read_no_reading_and_no_new_episodes_are_claimed():
     words = _out()["oneOfEach"]["words"]
-    assert "1 still to read:" in words
-    assert "1 special was left out: TMDB numbers it otherwise." in words
-    # With nothing read, it claims no reading and promises no new episodes.
     assert "has read your Plex library" not in words
     assert "New episodes" not in words
 
 
+def test_a_reading_that_took_everything_in_says_it_is_not_fetched_again():
+    assert (
+        "mediaman knows your 28 films and 2 shows. Nothing you have is fetched again."
+        " New episodes come by themselves."
+    ) in _out()["plexRead"]["all"]
+
+
+def test_a_reading_that_left_titles_out_says_how_many_and_why_and_claims_only_the_rest():
+    words = _out()["plexRead"]["some"]
+    assert "10 films or series couldn’t be taken in: mediaman couldn’t match them in TMDB." in words
+    assert "Nothing it took in is fetched again." in words
+    assert "Nothing you have" not in words and "New episodes" not in words
+
+
+def test_a_reading_that_could_take_nothing_in_does_not_say_plex_holds_nothing():
+    words = _out()["plexRead"]["everything"]
+    assert "10 films or series couldn’t be taken in" in words
+    assert "found no films" not in words and "What to check" not in words
+    assert "fetched" not in words
+
+
+def test_a_library_left_out_is_not_counted_as_a_film_or_series():
+    words = _out()["plexRead"]["library"]
+    assert (
+        "1 film or series couldn’t be taken in: mediaman couldn’t find or use its files." in words
+    )
+    assert "1 Plex library couldn’t be taken in" in words
+
+
+@pytest.mark.parametrize("name", ["owed", "noneRead"])
+def test_a_reading_that_could_not_read_everything_yet_says_so(name):
+    words = _out()["plexRead"][name]
+    assert "Not everything could be read yet." in words
+    assert "Nothing you have" not in words and "New episodes" not in words
+    assert "has read your Plex library" not in words and "found no films" not in words
+
+
 def test_a_library_still_owed_is_not_said_to_be_wholly_unread():
     assert "hasn’t read all of your Plex library" in _out()["oneOfEach"]["later"]
-
-
-def test_a_long_list_shows_its_first_few_until_all_are_asked_for():
-    seen = _out()["longList"]
-    assert seen["cut"] == {"hidden": True, "behind": 46, "all": 51}
-    assert (seen["shown"], seen["buttons"], seen["last"]) == (True, 0, "and 5 more")
-
-
-def test_a_move_names_the_titles_that_came_without_some_files():
-    seen = _out()["movedPartly"]
-    assert seen["ready"]["folds"] == ["3 titles come over, with something to know"]
-    assert seen["moved"]["folds"] == ["3 titles came in, with something to know"]
-    assert seen["moved"]["heads"] == ["Brought over"]
-    assert "The Lantern Keepers1 file was left out" in seen["moved"]["words"]
 
 
 def test_the_focus_of_a_result_goes_to_its_way_on_not_into_a_folded_list():
@@ -340,14 +375,29 @@ def test_a_library_switched_on_since_the_last_reading_is_offered_to_be_read():
 def test_a_move_that_brought_everything_goes_on_to_the_next_part_by_itself():
     seen = _out()["moveEnded"]["clean"]
     assert seen["done"] and seen["done"][0][0] == "library"
-    assert "Sonarr" in seen["done"][0][1]
-    assert "1,326 titles came over and 2 are still wanted" in seen["done"][0][1]
+    note = seen["done"][0][1]
+    assert note.startswith("Your films and series are in mediaman")
+    assert "You can switch off the apps they came from." in note
+    assert "2 titles are still wanted" in note
 
 
-def test_a_move_that_left_titles_behind_is_read_first_and_has_the_way_on_in_hand():
-    seen = _out()["moveEnded"]["leftBehind"]
-    assert (seen["done"], seen["stage"], seen["focused"]) == ([], "moved", "Continue")
-    assert seen["then"] == [["library", None]]
+def test_a_move_speaks_only_of_what_it_brought_not_of_what_an_earlier_one_did():
+    seen = _out()["moveEnded"]["filmsAfterSeries"]
+    assert seen["done"][0][1] == (
+        "Your films are in mediaman. You can switch off the app they came from."
+    )
+
+
+def test_a_move_that_found_nothing_to_bring_stays_and_advises_nothing():
+    seen = _out()["moveEnded"]["nothingThere"]
+    assert (seen["done"], seen["stage"]) == ([], "moved")
+    assert "nothing to bring in" in seen["words"] and "switch off" not in seen["words"]
+
+
+@pytest.mark.parametrize("name", ["leftBehind", "partly"])
+def test_a_move_that_left_something_behind_stays_to_say_so(name):
+    seen = _out()["moveEnded"][name]
+    assert (seen["done"], seen["stage"]) == ([], "moved")
 
 
 def test_a_move_of_one_app_stays_to_offer_the_other():

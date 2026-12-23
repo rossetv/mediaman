@@ -54,22 +54,15 @@ function load(data, frames, still = true) {
 const TITLE = (n, held) => ({ ref: 'tmdb-movie-' + n, title: 'T' + n, kind: 'movie', in_library: held });
 
 const scenarios = {
-  // The heading over what a person is known for that the library does not hold, by what is set up.
+  // The headings of what a person is known for.
   async personHeads() {
-    const heads = async (can) => {
-      const p = load({ can_download: can });
-      p.replies['/api/watch/person/9001'] = { tmdb_configured: true, person: { person_id: 9001, name: 'Mara Ellison' },
-        items: [TITLE(1, true), TITLE(2, false)], total: 2, in_library: 1, next_page: null };
-      p.ctx.MMWatch.explore.openPerson({ person_id: 9001, name: 'Mara Ellison' }, null);
-      const page = await p.lists[0].fetchPage(1);
-      await settle();
-      return page.cards.filter((n) => n.tagName === 'H2').map((n) => n.textContent);
-    };
-    return {
-      both: await heads({ movie: true, show: true }),
-      films: await heads({ movie: true, show: false }),
-      none: await heads({ movie: false, show: false }),
-    };
+    const p = load({});
+    p.replies['/api/watch/person/9001'] = { tmdb_configured: true, person: { person_id: 9001, name: 'Mara Ellison' },
+      items: [TITLE(1, true), TITLE(2, false)], total: 2, in_library: 1, next_page: null };
+    p.ctx.MMWatch.explore.openPerson({ person_id: 9001, name: 'Mara Ellison' }, null);
+    const page = await p.lists[0].fetchPage(1);
+    await settle();
+    return page.cards.filter((n) => n.tagName === 'H2').map((n) => n.textContent);
   },
 
   // Opened under a photo in flight: the rows under the bar go at once, and what is said of the

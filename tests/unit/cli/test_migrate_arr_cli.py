@@ -26,6 +26,17 @@ SONARR_KEY = "sonarr-key-for-tests-1111"
 RADARR_KEY = "radarr-key-for-tests-2222"
 
 
+@pytest.fixture(autouse=True)
+def _apps_tell_what_they_are(monkeypatch):
+    """Stand in for asking each address what it is: its host says."""
+
+    def identify(targets, check):
+        found = {("sonarr" if "sonarr" in t.url else "radarr"): t for t in targets}
+        return found.get("sonarr"), found.get("radarr")
+
+    monkeypatch.setattr(migrate_arr, "identify", identify)
+
+
 @pytest.fixture
 def data_dir(tmp_path):
     init_db(str(tmp_path / "mediaman.db")).close()
@@ -36,14 +47,14 @@ def _env(monkeypatch, data_dir, *args: str, keys: bool = True) -> None:
     monkeypatch.setenv("MEDIAMAN_SECRET_KEY", SECRET_KEY)
     monkeypatch.setenv("MEDIAMAN_DATA_DIR", str(data_dir))
     for name, value in (
-        ("MEDIAMAN_MIGRATE_SONARR_KEY", SONARR_KEY),
-        ("MEDIAMAN_MIGRATE_RADARR_KEY", RADARR_KEY),
+        ("MEDIAMAN_IMPORT_KEY", SONARR_KEY),
+        ("MEDIAMAN_IMPORT_KEY_2", RADARR_KEY),
     ):
         if keys:
             monkeypatch.setenv(name, value)
         else:
             monkeypatch.delenv(name, raising=False)
-    monkeypatch.setattr(sys, "argv", ["mediaman-migrate-arr", *args])
+    monkeypatch.setattr(sys, "argv", ["mediaman-import", *args])
 
 
 def _settings(data_dir) -> dict[str, str]:
@@ -120,7 +131,7 @@ class TestMigrateArrCli:
         seen: list = []
         _adopters(monkeypatch, seen)
         _numbering(monkeypatch, [])
-        _env(monkeypatch, data_dir, "--sonarr-url", "http://sonarr.test:8989")
+        _env(monkeypatch, data_dir, "--url", "http://sonarr.test:8989")
 
         migrate_arr.migrate_arr_cli()
 
@@ -134,7 +145,7 @@ class TestMigrateArrCli:
     ):
         seen: list = []
         _adopters(monkeypatch, seen)
-        _env(monkeypatch, data_dir, "--radarr-url", "http://radarr.test:7878", "--apply")
+        _env(monkeypatch, data_dir, "--url", "http://radarr.test:7878", "--apply")
 
         migrate_arr.migrate_arr_cli()
 
@@ -151,7 +162,7 @@ class TestMigrateArrCli:
     ):
         seen: list = []
         _adopters(monkeypatch, seen, data={"sonarr_series": [{"id": 1, "tvdbId": 70}]})
-        _env(monkeypatch, data_dir, "--sonarr-url", "http://sonarr.test:8989", "--apply")
+        _env(monkeypatch, data_dir, "--url", "http://sonarr.test:8989", "--apply")
 
         migrate_arr.migrate_arr_cli()
 
@@ -167,7 +178,7 @@ class TestMigrateArrCli:
         _save_tmdb_token(data_dir)
         _adopters(monkeypatch, seen, data={"sonarr_series": [{"id": 1}]})
         _numbering(monkeypatch, calls)
-        _env(monkeypatch, data_dir, "--sonarr-url", "http://sonarr.test:8989")
+        _env(monkeypatch, data_dir, "--url", "http://sonarr.test:8989")
 
         migrate_arr.migrate_arr_cli()
 
@@ -181,7 +192,7 @@ class TestMigrateArrCli:
         calls: list = []
         _adopters(monkeypatch, [])
         _numbering(monkeypatch, calls)
-        _env(monkeypatch, data_dir, "--sonarr-url", "http://sonarr.test:8989", "--apply")
+        _env(monkeypatch, data_dir, "--url", "http://sonarr.test:8989", "--apply")
 
         migrate_arr.migrate_arr_cli()
 
@@ -192,7 +203,7 @@ class TestMigrateArrCli:
     ):
         _adopters(monkeypatch, [])
         _numbering(monkeypatch, [], fail=True)
-        _env(monkeypatch, data_dir, "--sonarr-url", "http://sonarr.test:8989")
+        _env(monkeypatch, data_dir, "--url", "http://sonarr.test:8989")
 
         migrate_arr.migrate_arr_cli()
 
@@ -204,7 +215,7 @@ class TestMigrateArrCli:
     ):
         seen: list = []
         _adopters(monkeypatch, seen, data={}, fail_in="adopt_titles")
-        _env(monkeypatch, data_dir, "--sonarr-url", "http://sonarr.test:8989", "--apply")
+        _env(monkeypatch, data_dir, "--url", "http://sonarr.test:8989", "--apply")
 
         with pytest.raises(SystemExit) as code:
             migrate_arr.migrate_arr_cli()
@@ -222,7 +233,7 @@ class TestMigrateArrCli:
 
         _adopters(monkeypatch, [])
         monkeypatch.setattr(migrate_arr, "security_event_or_raise", refuse)
-        _env(monkeypatch, data_dir, "--sonarr-url", "http://sonarr.test:8989", "--apply")
+        _env(monkeypatch, data_dir, "--url", "http://sonarr.test:8989", "--apply")
 
         with pytest.raises(SystemExit):
             migrate_arr.migrate_arr_cli()
@@ -238,7 +249,7 @@ class TestMigrateArrCli:
         conn.commit()
         conn.close()
         _adopters(monkeypatch, [])
-        _env(monkeypatch, data_dir, "--sonarr-url", "http://sonarr.test:8989")
+        _env(monkeypatch, data_dir, "--url", "http://sonarr.test:8989")
 
         migrate_arr.migrate_arr_cli()
 
@@ -261,7 +272,7 @@ class TestMigrateArrCli:
 
         _adopters(monkeypatch, [])
         monkeypatch.setattr(service, "adopt_titles", watch)
-        _env(monkeypatch, data_dir, "--sonarr-url", "http://sonarr.test:8989")
+        _env(monkeypatch, data_dir, "--url", "http://sonarr.test:8989")
 
         if fail:
             with pytest.raises(SystemExit):
@@ -288,7 +299,7 @@ class TestMigrateArrCli:
         _env(
             monkeypatch,
             data_dir,
-            "--sonarr-url",
+            "--url",
             "http://sonarr.test:8989",
             "--report-file",
             str(report_file),
@@ -307,7 +318,7 @@ class TestMigrateArrCli:
             raise ArrReadError("Sonarr refused the API key (HTTP 401)")
 
         monkeypatch.setattr(migrate_arr, "read_arrs", refuse)
-        _env(monkeypatch, data_dir, "--sonarr-url", "http://sonarr.test:8989", "--apply")
+        _env(monkeypatch, data_dir, "--url", "http://sonarr.test:8989", "--apply")
 
         with pytest.raises(SystemExit) as code:
             migrate_arr.migrate_arr_cli()
@@ -316,15 +327,15 @@ class TestMigrateArrCli:
         assert "refused the API key" in capsys.readouterr().err
 
     def test_a_missing_key_is_named_by_variable_and_stops(self, data_dir, monkeypatch, capsys):
-        _env(monkeypatch, data_dir, "--sonarr-url", "http://sonarr.test:8989", keys=False)
+        _env(monkeypatch, data_dir, "--url", "http://sonarr.test:8989", keys=False)
 
         with pytest.raises(SystemExit):
             migrate_arr.migrate_arr_cli()
 
-        assert "MEDIAMAN_MIGRATE_SONARR_KEY" in capsys.readouterr().err
+        assert "MEDIAMAN_IMPORT_KEY" in capsys.readouterr().err
 
     def test_apply_goes_ahead_with_the_engine_on(self, data_dir, monkeypatch, capsys):
-        _env(monkeypatch, data_dir, "--sonarr-url", "http://sonarr.test:8989", "--apply")
+        _env(monkeypatch, data_dir, "--url", "http://sonarr.test:8989", "--apply")
         monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
         seen: list = []
         _adopters(monkeypatch, seen)
@@ -340,7 +351,7 @@ class TestMigrateArrCli:
         with pytest.raises(SystemExit):
             migrate_arr.migrate_arr_cli()
 
-        assert "--sonarr-url" in capsys.readouterr().err
+        assert "--url" in capsys.readouterr().err
 
     def test_keys_from_files_are_sent_as_headers_and_never_printed(
         self, data_dir, monkeypatch, tmp_path, capsys
@@ -351,15 +362,18 @@ class TestMigrateArrCli:
 
         def answer(url, headers):
             sent.append((url.rsplit("/", 1)[-1], headers["X-Api-Key"]))
+            if url.endswith("system/status"):
+                return 200, {"appName": "Radarr"}
             return 200, {"totalRecords": 0, "records": []} if url.endswith("blocklist") else []
 
         _fake_apps(monkeypatch, answer)
+        monkeypatch.setattr(migrate_arr, "identify", service.identify)
         _env(
             monkeypatch,
             data_dir,
-            "--radarr-url",
+            "--url",
             "http://radarr.test:7878",
-            "--radarr-key-file",
+            "--key-file",
             str(key_file),
             keys=False,
         )
@@ -374,11 +388,11 @@ class TestMigrateArrCli:
 
 def test_a_blocklist_the_app_does_not_have_is_a_note_in_the_report(data_dir, monkeypatch, capsys):
     _fake_apps(monkeypatch, lambda url, headers: (404 if url.endswith("blocklist") else 200, []))
-    _env(monkeypatch, data_dir, "--radarr-url", "http://radarr.test:7878")
+    _env(monkeypatch, data_dir, "--url", "http://radarr.test:7878")
 
     migrate_arr.migrate_arr_cli()
 
-    assert "Radarr has no blocklist to read" in capsys.readouterr().out
+    assert "The films app has no blocklist to read" in capsys.readouterr().out
 
 
 def _arr_library(base) -> dict:
@@ -436,9 +450,9 @@ def _real_run(monkeypatch, data_dir, data, *extra: str) -> None:
     _env(
         monkeypatch,
         data_dir,
-        "--sonarr-url",
+        "--url",
         "http://sonarr.test:8989",
-        "--radarr-url",
+        "--url",
         "http://radarr.test:7878",
         *extra,
     )
@@ -629,7 +643,7 @@ def test_a_failure_part_way_keeps_the_batches_committed_and_says_run_again(
 
 def _dry_run(monkeypatch, data_dir) -> None:
     _adopters(monkeypatch, [])
-    _env(monkeypatch, data_dir, "--sonarr-url", "http://sonarr.test:8989")
+    _env(monkeypatch, data_dir, "--url", "http://sonarr.test:8989")
     migrate_arr.migrate_arr_cli()
 
 
@@ -655,7 +669,7 @@ def test_a_dry_run_is_refused_when_the_volume_has_no_room_for_the_copy(
     usage = namedtuple("usage", "total used free")
     monkeypatch.setattr(service.shutil, "disk_usage", lambda _path: usage(10**9, 10**9, 1024))
     _adopters(monkeypatch, [])
-    _env(monkeypatch, data_dir, "--sonarr-url", "http://sonarr.test:8989")
+    _env(monkeypatch, data_dir, "--url", "http://sonarr.test:8989")
 
     with pytest.raises(SystemExit):
         migrate_arr.migrate_arr_cli()

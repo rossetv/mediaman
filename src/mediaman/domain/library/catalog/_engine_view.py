@@ -55,18 +55,17 @@ def season_held(season: SeasonState) -> bool:
 
 
 def waiting_note(held: int) -> str:
-    """What is said of *held* episodes that wait for a check, "" where none does."""
+    """What is said of *held* episodes, which are out and not looked for as their numbers are in
+    doubt; "" where there is none."""
     if not held:
         return ""
-    if held == 1:
-        return "1 episode is still missing and waits for a check"
-    return f"{held} episodes are still missing and wait for a check"
+    return "1 episode is still missing" if held == 1 else f"{held} episodes are still missing"
 
 
 def ready_note(found: TitleState, season_number: int | None) -> str | None:
     """Whether the title, or its season *season_number*, is ready for whoever asked for it: None
-    when not; else what to say with it: how many episodes are ready, and how many wait for a
-    check; "" where there is nothing to add. What the ready mail and the emailed link's status
+    when not; else what to say with it: how many episodes are ready, and how many are still
+    missing; "" where there is nothing to add. What the ready mail and the emailed link's status
     page go by."""
     note = _there(found, season_number)
     if note is None:
@@ -306,7 +305,6 @@ class EngineView(DownloadView):
             return {
                 "text": unplayed_words(why, key.kind) if why else "Can’t play yet",
                 "icon": "i-circle-exclamation",
-                "stuck": wrong,
                 "arriving": True,
             }
         return said

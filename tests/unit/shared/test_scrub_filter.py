@@ -6,6 +6,7 @@ import io
 import logging
 import logging.config
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -39,6 +40,19 @@ record = logging.LogRecord("t", logging.INFO, "", 0, "%s", (sys.stdin.read(),), 
 start = time.perf_counter()
 AccessLogFilter().filter(record)
 print(time.perf_counter() - start)
+"""
+# Logging as a real start sets it up: ours, then uvicorn's config, then the MCP server's build.
+_LOG_AS_STARTED = """
+import logging, logging.config
+from uvicorn.config import LOGGING_CONFIG
+from mediaman.shared.scrub_filter import install_root_filter
+from mediaman.web.mcp.build import build_app
+install_root_filter(secrets=["tok-start-7e2a"])
+logging.config.dictConfig(LOGGING_CONFIG)
+build_app()
+for name in ("mediaman.x", "apscheduler.scheduler", "somelib", "uvicorn.error"):
+    logging.getLogger(name).info("note tok-start-7e2a")
+    logging.getLogger(name).warning("alarm tok-start-7e2a")
 """
 # The source tree this test imports, so the child process times the same code.
 _SRC = str(Path(scrub_filter.__file__).parents[2])
@@ -580,3 +594,26 @@ class TestServerLogs:
     def test_apscheduler_info_stays_silent(self, server_logs, capsys) -> None:
         logging.getLogger("apscheduler.scheduler").info("Added job marker 9e1")
         assert "marker 9e1" not in capsys.readouterr().err
+
+
+def test_each_line_is_written_once_and_scrubbed_after_a_real_start() -> None:
+    # A child process: pytest's own handlers on the root logger would hide a basicConfig call.
+    run = subprocess.run(
+        [sys.executable, "-c", _LOG_AS_STARTED],
+        env={**os.environ, "PYTHONPATH": _SRC},
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=True,
+    )
+    # Ours and the libraries' carry a date and a time first; uvicorn's do not.
+    lines = [re.sub(r"^[\d-]+ [\d:,]+ ", "", line) for line in run.stderr.splitlines()]
+    assert run.stdout == ""
+    assert lines == [
+        "INFO mediaman.x: note ***REDACTED***",
+        "WARNING mediaman.x: alarm ***REDACTED***",
+        "WARNING apscheduler.scheduler: alarm ***REDACTED***",
+        "WARNING somelib: alarm ***REDACTED***",
+        "INFO:     note ***REDACTED***",
+        "WARNING:  alarm ***REDACTED***",
+    ]

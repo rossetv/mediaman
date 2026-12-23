@@ -26,7 +26,6 @@ SETUP = f"{E2E}test_setup.py"
 SETTINGS = [
     SETUP,
     f"{E2E}watch/test_settings_ai.py",
-    f"{E2E}watch/test_settings_doubts.py",
     f"{E2E}watch/test_settings_secrets.py",
     f"{E2E}watch/test_settings_users.py",
     f"{E2E}watch/test_storage_panel.py",
@@ -78,7 +77,7 @@ def test_two_areas_run_both_and_nothing_else():
         (f"{W}static/css/_watch_asked.css", [f"{E2E}watch/test_asked_cards.py", f"{E2E}watch/test_asked_row.py"]),
         (f"{W}static/js/watch/you.js", [f"{E2E}watch/test_top_bar_panels.py", f"{E2E}watch/test_you_email.py", f"{E2E}watch/test_you_focus.py", f"{E2E}watch/test_you_open.py"]),
         (f"{W}static/js/account.js", [f"{E2E}watch/test_top_bar_panels.py", f"{E2E}watch/test_you_email.py", f"{E2E}watch/test_you_focus.py", f"{E2E}watch/test_you_open.py"]),
-        (f"{W}static/js/watch/detail.js", [f"{E2E}watch/test_title_close_focus.py", f"{E2E}watch/test_title_deep_link.py", f"{E2E}watch/test_title_downloads_link.py", f"{E2E}watch/test_title_episode_rows.py", f"{E2E}watch/test_title_facts_room.py", f"{E2E}watch/test_title_fold.py"]),
+        (f"{W}static/js/watch/detail.js", [f"{E2E}watch/test_title_close_focus.py", f"{E2E}watch/test_title_deep_link.py", f"{E2E}watch/test_title_downloads_link.py", f"{E2E}watch/test_title_episode_rows.py", f"{E2E}watch/test_title_facts_room.py", f"{E2E}watch/test_title_fold.py", f"{E2E}watch/test_title_presses.py"]),
     ],
 )  # fmt: skip
 def test_a_watch_feature_runs_its_own_tests(changed, tests):

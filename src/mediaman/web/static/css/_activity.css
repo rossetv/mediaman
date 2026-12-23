@@ -1,0 +1,10 @@
+/* Activity over Watch: a day's facts in one of the pane's own groups (_profile.css). */
+.ac .yo-group__head:first-child { margin-top: 4px; }
+.ac-row { min-height: 56px; }
+.ac-say { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; line-height: 1.3; color: var(--t2); overflow-wrap: anywhere; }
+.ac-say b { font-weight: 600; color: var(--t1); }
+.ac-more { font-size: calc(13rem / 17); color: var(--t3); }
+.ac-at { flex: none; font-size: calc(13rem / 17); color: var(--t3); font-variant-numeric: tabular-nums; }
+.ac-ico--came_in, .ac-ico--replaced { --tone: var(--success); }
+.ac-ico--not_got { --tone: var(--orange); }
+.ac-ico--watched, .ac-ico--started { --tone: var(--accent); }

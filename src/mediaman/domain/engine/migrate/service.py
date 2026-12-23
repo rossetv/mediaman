@@ -42,8 +42,10 @@ from mediaman.domain.engine.migrate.adopt_titles import (
     want_left_out,
 )
 from mediaman.domain.engine.migrate.arr_read import (
+    ArrKeyRefused,
     ArrReader,
     ArrReadError,
+    ArrUnanswered,
     MovieFilesByMovie,
     PerSeries,
     slim_movie,
@@ -67,6 +69,7 @@ from mediaman.shared.arr_move import (
     MOVE_APPLIED,
     MOVE_STARTED,
     _moved_in,
+    applying_an_import,
     has_titles_from,
     note_missing_files,
 )
@@ -96,9 +99,14 @@ _PARTIAL_KINDS = (
     "series files",
     "movie files",
     "worse copies",
-    "sonarr files put off",
-    "radarr files put off",
+    "series put off",
+    "films put off",
 )
+#: Each kind of app, as a person is told of it: by what it brings.
+_APP_LABELS = {"sonarr": "The series app", "radarr": "The films app"}
+#: The kind of app that answers with each name.
+_APPS_BY_NAME = {"Sonarr": "sonarr", "Radarr": "radarr"}
+_UNKNOWN_APP = "mediaman can’t bring a library from what answers at that address."
 _NOTHING_CHANGED = "Nothing was changed."
 KEPT = "What was adopted before this is kept, each title whole; run it again to adopt the rest."
 
@@ -129,6 +137,15 @@ class MigrationError(Exception):
 
 class ArrUnreachable(MigrationError):
     """An app could not be read: not reached, the key refused, or an answer not understood."""
+
+
+class NotIdentified(MigrationError):
+    """An address given without saying which app it is could not be told: *at* is its place
+    among those given, *field* (``url`` or ``key``) what to look at."""
+
+    def __init__(self, message: str, at: int, field: str) -> None:
+        super().__init__(message)
+        self.at, self.field = at, field
 
 
 class MissingRootsError(MigrationError):
@@ -162,8 +179,8 @@ class RefreshRefused(MigrationError):
 
     def __init__(self) -> None:
         super().__init__(
-            "The engine has been switched on, so its library is no longer refreshed from"
-            f" Sonarr and Radarr. {_NOTHING_CHANGED}"
+            "The engine has been switched on, so its library is no longer refreshed from the"
+            f" other apps. {_NOTHING_CHANGED}"
         )
 
 
@@ -187,7 +204,7 @@ class SchemaTooOld(MigrationError):
 
 
 def validate_arr_url(url: str) -> str | None:
-    """Why *url* may not be used as a Sonarr or Radarr address, in plain words, or None.
+    """Why *url* may not be used as the address of an app to read, in plain words, or None.
 
     The rule Settings apply to those addresses: a LAN or loopback address is allowed, since
     that is where the apps live; another scheme, a user name or password in it, a cloud
@@ -479,7 +496,7 @@ def run_adopters(
                 ("has", "it", "it was") if lookups == 1 else ("have", "them", "they were")
             )
             report.note(
-                f"{lookups} series in Sonarr {has} no TMDB id, and no TMDB Read Token is set to"
+                f"{lookups} series in the series app {has} no TMDB id, and no TMDB Read Token is set to"
                 f" look {them} up, so {were} skipped."
             )
     return profiles
@@ -495,10 +512,10 @@ def _note_missing(
     kinds = dict(conn.execute("SELECT path, kind FROM engine_root_folders").fetchall())
     missing = {
         app: sum(n for path, n in disk.lost.items() if (kinds.get(path) == "movie") == movies)
-        + report.count(f"{app} files put off", "unresolved")
-        for app, key, movies in (
-            ("sonarr", "sonarr_series", False),
-            ("radarr", "radarr_movies", True),
+        + report.count(put_off, "unresolved")
+        for app, key, movies, put_off in (
+            ("sonarr", "sonarr_series", False, "series put off"),
+            ("radarr", "radarr_movies", True, "films put off"),
         )
         if data.get(key)
     }
@@ -527,8 +544,8 @@ def _missing_files(conn: sqlite3.Connection, disk: FilesOnDisk) -> list[str]:
         path = root["path"]
         lost, there = disk.lost[path], _files_there(conn, root, disk)
         if on_disk.too_many_missing(lost, there):
-            app = "Radarr" if root["kind"] == "movie" else "Sonarr"
-            lists = f"{app} lists in {path}"
+            app = _APP_LABELS["radarr" if root["kind"] == "movie" else "sonarr"]
+            lists = f"{app.lower()} lists in {path}"
             if lost + there == 1:
                 what = f"the one file {lists} is not"
             elif there == 0:
@@ -576,7 +593,7 @@ def _note_titles_gone(
             if arr_id not in listed
         )
         if gone:
-            name = "Sonarr" if app == "sonarr" else "Radarr"
+            name = _APP_LABELS[app].lower()
             titles = kind if gone == 1 else ("series" if kind == "series" else "movies")
             report.note(
                 f"{gone} {titles} adopted earlier {'is' if gone == 1 else 'are'} no longer in"
@@ -743,10 +760,45 @@ class _Resent:
         self._progress(*self._last)
 
 
+def identify(
+    targets: Sequence[ArrTarget], check: Callable[[], None]
+) -> tuple[ArrTarget | None, ArrTarget | None]:
+    """Which of *targets* holds the series and which the films, as each app says of itself:
+    ``(series, films)``, either None where none of them does.
+
+    Raises:
+        NotIdentified: one did not answer, refused its key, or is no app a library can be
+            brought from.
+    """
+    found: dict[str, ArrTarget] = {}
+    for at, target in enumerate(targets):
+        try:
+            name = ArrReader(
+                "The app", target.url.strip(), target.key.strip(), check=check
+            ).app_name()
+        except ArrKeyRefused as exc:
+            raise NotIdentified("That key was refused. Copy it again.", at, "key") from exc
+        except ArrUnanswered as exc:
+            raise NotIdentified("Nothing answered at that address. Check it.", at, "url") from exc
+        except ArrReadError as exc:
+            redirected = "redirected" in str(exc)
+            message = f"{exc}." if redirected else _UNKNOWN_APP
+            raise NotIdentified(message, at, "url") from exc
+        app = _APPS_BY_NAME.get(name)
+        if app is None:
+            raise NotIdentified(_UNKNOWN_APP, at, "url")
+        if app in found:
+            brings = "series" if app == "sonarr" else "films"
+            raise NotIdentified(f"Both addresses give your {brings}. Enter it once.", at, "url")
+        found[app] = target
+    return found.get("sonarr"), found.get("radarr")
+
+
 def _readers(
     sonarr: ArrTarget | None, radarr: ArrTarget | None, check: Callable[[], None]
 ) -> list[ArrReader | None]:
-    for label, target in (("Sonarr", sonarr), ("Radarr", radarr)):
+    targets = ((_APP_LABELS["sonarr"], sonarr), (_APP_LABELS["radarr"], radarr))
+    for label, target in targets:
         why = None if target is None else validate_arr_url(target.url)
         if why:
             raise ArrAddressRefused(f"{label}'s address cannot be used: {why} {_NOTHING_CHANGED}")
@@ -755,7 +807,7 @@ def _readers(
             None
             if target is None
             else ArrReader(label, target.url.strip(), target.key.strip(), check=check)
-            for label, target in (("Sonarr", sonarr), ("Radarr", radarr))
+            for label, target in targets
         ]
     except ArrReadError as exc:
         raise ArrUnreachable(f"{exc}. {_NOTHING_CHANGED}") from exc
@@ -767,11 +819,11 @@ def _read(
     report: MigrationReport,
     progress: _Resent,
 ) -> dict[str, Any]:
-    names = " and ".join(n for n, t in (("Sonarr", sonarr), ("Radarr", radarr)) if t is not None)
+    names = " and ".join(n for n, t in (("series", sonarr), ("films", radarr)) if t is not None)
     if not names:
-        raise MigrationError("Give Sonarr, Radarr or both.")
+        raise MigrationError("Give the address of an app to read.")
     son, rad = _readers(sonarr, radarr, progress.again)
-    progress(f"Reading {names}", 0, 0)
+    progress(f"Reading your {names}", 0, 0)
     try:
         return read_arrs(son, rad, report)
     except ArrReadError as exc:
@@ -950,6 +1002,7 @@ def _audit_failed_move(
         logger.exception("The audit entry for a move that stopped part-way could not be written")
 
 
+@applying_an_import()
 def apply(
     conn: sqlite3.Connection,
     secret_key: str,

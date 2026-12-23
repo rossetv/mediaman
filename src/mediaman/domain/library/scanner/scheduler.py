@@ -428,37 +428,24 @@ def make_daily_picks(conn: sqlite3.Connection, secret_key: str) -> int:
         return 0  # the client has said why in one line
 
 
-def _follow_activity_cadence() -> None:
-    """Bring the history's sampling to the cadence the tab's being watched or not calls for."""
-    from apscheduler.triggers.interval import IntervalTrigger
-
-    from mediaman.domain.library.activity import sample_every
-
-    every = sample_every()
-    with _scheduler_lock:
-        job = _scheduler.get_job("activity_sample") if _scheduler is not None else None
-        if job is None or job.trigger.interval == timedelta(seconds=every):
-            return
-        job.reschedule(IntervalTrigger(seconds=every))
-        job.modify(misfire_grace_time=every)
-
-
-def _sample_activity(secret_key: str) -> None:
-    from mediaman.domain.library.activity import sample_and_store
+def _look_for_silence(conn: sqlite3.Connection, secret_key: str) -> None:
+    """Note whether NZBGet, Plex and the indexers answer (``engine.on_fire``)."""
+    from mediaman.domain.engine import current, on_fire
+    from mediaman.domain.engine.api import EngineError
+    from mediaman.shared.time import now_utc
 
     try:
-        sample_and_store(_open_db_for_job(), secret_key)
-    finally:
-        _follow_activity_cadence()  # the tab may have been closed since the last reading
+        found = current.engine().health().found
+    except EngineError:
+        found = None
+    on_fire.look(conn, secret_key, found, now_utc())
 
 
-def watch_activity() -> None:
-    """Note a request of the Activity tab: its history is sampled every step from now on, until a
-    couple of minutes after the last one."""
-    from mediaman.domain.library.activity import watch
+def _look_for_plex(conn: sqlite3.Connection, secret_key: str) -> None:
+    from mediaman.domain.engine import on_fire
+    from mediaman.shared.time import now_utc
 
-    if watch():
-        _follow_activity_cadence()
+    on_fire.look_for_plex(conn, secret_key, now_utc())
 
 
 def _register_maintenance_jobs(
@@ -480,7 +467,6 @@ def _register_maintenance_jobs(
 
     from mediaman.domain.auth.oauth.store import sweep as sweep_oauth
     from mediaman.domain.downloads.request_updates import mail_request_updates
-    from mediaman.domain.library.activity import sample_every
     from mediaman.domain.library.catalog import fill_title_meta
     from mediaman.domain.library.plex_link.sync import read_plays
     from mediaman.domain.mail.ai_budget import mail_budget_levels
@@ -528,17 +514,25 @@ def _register_maintenance_jobs(
         coalesce=True,
         misfire_grace_time=_DEFAULT_MISFIRE_GRACE_SECONDS,
     )
-    # Activity's history: one reading a minute, a step while the tab is open (see watch_activity).
+    # For the hours without an answer to count while no page is open.
     scheduler.add_job(
-        lambda: _sample_activity(secret_key),
-        IntervalTrigger(seconds=sample_every()),
-        id="activity_sample",
-        executor=_FAST_EXECUTOR,
+        lambda: _look_for_silence(_open_db_for_job(), secret_key),
+        IntervalTrigger(minutes=30),
+        id="look_for_silence",
         replace_existing=True,
         max_instances=1,
         coalesce=True,
-        # A reading that comes late is of no use: the next one is due soon.
-        misfire_grace_time=sample_every(),
+        misfire_grace_time=_DEFAULT_MISFIRE_GRACE_SECONDS,
+    )
+    # Asks nobody while Plex answered last.
+    scheduler.add_job(
+        lambda: _look_for_plex(_open_db_for_job(), secret_key),
+        IntervalTrigger(minutes=3),
+        id="look_for_plex",
+        replace_existing=True,
+        max_instances=1,
+        coalesce=True,
+        misfire_grace_time=_DEFAULT_MISFIRE_GRACE_SECONDS,
     )
     # "Still looking" and "couldn't find it", to those waiting on a title not found yet.
     scheduler.add_job(

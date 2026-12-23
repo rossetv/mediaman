@@ -14,11 +14,11 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
-import anyio.to_thread
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import CallToolResult, TextContent, ToolAnnotations
 
 from mediaman.web.mcp.caller import current_caller
+from mediaman.web.mcp.threads import run_blocking
 
 Role = Literal["any", "admin"]
 
@@ -79,7 +79,7 @@ def _guarded(fn: Callable[..., Any], role: Role) -> Callable[..., Any]:
         if inspect.iscoroutinefunction(fn):
             result = await fn(*args, **kwargs)
         else:
-            result = await anyio.to_thread.run_sync(functools.partial(fn, *args, **kwargs))
+            result = await run_blocking(functools.partial(fn, *args, **kwargs))
         if not isinstance(result, CallToolResult):
             raise ToolError("the tool gave no result")
         return result

@@ -61,14 +61,14 @@ def test_an_episode_s_more_sheet_is_of_that_episode_and_only_an_admin_s_has_its_
     assert out["read"] == "/api/watch/tracks/7002"
     assert out["admin"] == [
         ["Languages and subtitles", "English · no subtitles"],
-        ["It won’t play properly", "Get another copy"],
+        ["Something’s wrong", "Get another copy"],
         ["The file", "HD 1080p · 2.6 GB"],
     ]
     assert out["file"] == "file"
     # The languages take the sheet's place, and speak of an episode of the show.
     assert out["sheetClosed"] == 1
     assert out["chooser"] == [["7002", "Harbour Lights", True]]
-    assert out["viewer"] == ["Languages and subtitles", "It won’t play properly"]
+    assert out["viewer"] == ["Languages and subtitles", "Something’s wrong"]
 
 
 def test_a_pick_is_kept_and_a_put_back_that_is_refused_says_so() -> None:

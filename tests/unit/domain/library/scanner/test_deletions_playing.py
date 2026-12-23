@@ -67,7 +67,7 @@ def _due(conn, root, key, *, show_key=None, season=None):
 
 
 def _session(**keys: str) -> PlexSession:
-    return PlexSession("ann", "tv", "tv", "t", False, True, 0.0, **keys)
+    return PlexSession(**keys)
 
 
 def _pending(conn, key):

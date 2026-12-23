@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import sqlite3
 from datetime import UTC, date, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -15,6 +16,7 @@ from mediaman.domain.engine.api import EpisodeRef, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.search import space
+from mediaman.domain.eviction.disks import LibraryDisk
 from mediaman.domain.library import catalog
 from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
@@ -81,7 +83,7 @@ def test_a_viewer_is_refused(app_factory, library):
     assert "size" not in resp.text
 
 
-@pytest.mark.parametrize("ref", ["movie-900", "tmdb-movie-12", "rec-1", "movie-x", "show-100"])
+@pytest.mark.parametrize("ref", ["movie-900", "rec-1", "movie-x", "show-100"])
 def test_a_title_not_in_the_scanned_libraries_or_not_a_library_ref_is_404(admin, ref):
     assert admin.get(f"/api/watch/admin/title/{ref}").status_code == 404
 
@@ -268,7 +270,6 @@ def test_a_show_whose_latest_season_has_no_copy_is_not_evicted(admin, library):
     [
         ("eviction off", "eviction is off"),
         ("downloads off", "downloads are switched off"),
-        ("not moved in", "the library isn\u2019t brought in yet"),
         ("shared", "another title uses its file"),
     ],
 )
@@ -279,8 +280,6 @@ def test_a_movie_eviction_could_not_take_is_not_called_reclaimable(
         library.execute("UPDATE settings SET value = 'off' WHERE key = 'eviction_mode'")
     elif in_the_way == "downloads off":
         monkeypatch.setenv("MEDIAMAN_ENGINE", "off")
-    elif in_the_way == "not moved in":
-        insert_settings(library, radarr_url="http://radarr", radarr_api_key="k")
     else:
         _track(library, "100", "900")
     library.commit()
@@ -331,6 +330,21 @@ def test_a_movie_that_arrived_today_stays_at_least_a_day(admin, library):
     library.commit()
 
     assert _facts(admin, "movie-100")["cleanup"]["sub"] == "downloaded again today"
+
+
+def test_a_show_whose_latest_season_arrived_today_stays_at_least_a_day_too(admin, library):
+    def arrived_today(season: str) -> str:
+        library.execute(
+            "UPDATE media_items SET added_at = '2020-01-01' WHERE media_type != 'movie'"
+        )
+        library.execute(
+            "UPDATE media_items SET added_at = ? WHERE id = ?",
+            ((datetime.now(UTC) - timedelta(hours=2)).isoformat(), season),
+        )
+        library.commit()
+        return _facts(admin, "show-500")["cleanup"]["label"]
+
+    assert [arrived_today("502"), arrived_today("501")] == ["Stays at least a day", "Reclaimable"]
 
 
 def test_an_evicted_film_says_its_size_then_and_when_it_was_evicted(admin, library):
@@ -506,7 +520,24 @@ def test_the_card_lists_every_season_the_library_or_the_engine_has(admin, librar
     assert keeps[1:] == [None, None]
     assert {"action", "execute_at", "kept_at"} <= keeps[0].keys()
     assert (keeps[0]["action"], keeps[0]["label"]) == ("protected_forever", "Kept forever")
-    assert (told["files"], told["refused"]) == (1, 0)
+    assert told["files"] == 1
+
+
+def test_every_title_says_its_quality_before_it_is_asked_for_too(admin, library, engine):
+    film = _facts(admin, "tmdb-movie-88")
+    assert (film["engine"]["library_profile"], film["engine"]["profiles"]) == ("Films HD", [])
+    assert _facts(admin, "tmdb-tv-70")["engine"]["library_profile"] == "Shows HD"
+    # Only its asking settles whether a show goes with the anime.
+    library.execute(
+        "INSERT INTO engine_library_settings (plex_library_id, kind, profile_id, root_folder_id)"
+        " SELECT '8', 'anime', 42, root_folder_id FROM engine_library_settings WHERE kind = 'tv'"
+    )
+    library.commit()
+    genres = {"genres": ["Animation"], "tmdb_seasons": []}
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(catalog, "held_details", lambda *_a: genres)
+        told = _facts(admin, "tmdb-tv-70")["engine"]["library_profile"]
+    assert told == "Shows HD or Shows small"
 
 
 def test_the_card_names_the_rules_a_title_may_take(admin, engine):
@@ -528,12 +559,44 @@ def test_seasons_of_a_show_whose_title_is_this_shows_key_are_not_offered(admin, 
     assert "777" not in [s["id"] for s in _facts(admin, "show-500")["engine"]["seasons"]]
 
 
+def test_a_copy_that_came_since_the_library_was_read_gives_its_size_everywhere(
+    admin, library, engine
+):
+    film = TitleKey("movie", 88)
+    engine.know_movie(88, "The Glasshouse", year=2024)
+    engine.add_title(film)
+    engine.offer(Release(film, "f", 1, "Example Index", "Glasshouse", "WEBDL-1080p", 2 * GIB, 1))
+    engine.run_searches()
+    engine.finish(next(i.ref for i in engine.queue() if i.release_name == "Glasshouse"))
+    folder = engine.title_for("movie", tmdb_id=88).folder
+    before = (NOW - timedelta(hours=1)).isoformat()
+    for item, path in (("100", f"{folder}/old.mkv"), ("501", "/library/tv/Glass Coast/Season 01")):
+        library.execute(
+            "UPDATE media_items SET last_scanned_at = ?, file_path = ? WHERE id = ?",
+            (before, path, item),
+        )
+    library.execute("UPDATE media_items SET tmdb_id = 88 WHERE id = '100'")
+    library.commit()
+
+    assert _facts(admin, "movie-100")["size_bytes"] == 2 * GIB
+    show = _facts(admin, "show-500")
+    assert [s["bytes"] for s in show["engine"]["seasons"]] == [9, GIB, None]
+    assert show["size_bytes"] == 9 + GIB
+    # A delete is held to the size that was shown, which it reads for itself.
+    sizes = library.execute("SELECT id, file_size_bytes FROM media_items ORDER BY id").fetchall()
+    assert dict(map(tuple, sizes)) | {"100": 2 * GIB, "501": 9} == dict(map(tuple, sizes))
+
+    # Read from Plex since, the library's own size holds.
+    library.execute("UPDATE media_items SET file_size_bytes = 7, last_scanned_at = '2999-01-01'")
+    library.commit()
+    assert _facts(admin, "movie-100")["size_bytes"] == 7
+
+
 def test_a_title_on_its_way_has_a_card_with_nothing_of_the_library(admin, engine):
     body = _facts(admin, "tmdb-tv-601")
 
     assert (body["size"], body["keep"], body["actions"]) == (None, None, {})
     assert [(s["number"], s["id"]) for s in body["engine"]["seasons"]] == [(1, None), (3, None)]
-    assert admin.get("/api/watch/admin/title/tmdb-tv-999").status_code == 404
 
 
 @pytest.mark.parametrize("why", ["off", "starting"])
@@ -548,10 +611,8 @@ def test_without_the_engine_a_library_title_still_has_its_facts(
     body = _facts(admin, "show-500")
 
     assert (body["engine"], body["size_bytes"]) == (None, 2 * GIB)
-    # What the engine alone knows is not called unknown while it starts.
-    store.add_series(library, tmdb_id=601, title="Glass Coast", now=NOW.isoformat())
-    asked = [admin.get(f"/api/watch/admin/title/tmdb-tv-{n}").status_code for n in (601, 999)]
-    assert asked == [404 if why == "off" else 200, 404]
+    outside = admin.get("/api/watch/admin/title/tmdb-tv-601").status_code
+    assert outside == (404 if why == "off" else 200)
 
 
 def test_a_library_title_the_engine_does_not_track_can_still_be_deleted(admin, engine):
@@ -566,7 +627,7 @@ def held(monkeypatch):
     """What TMDB answered before of each title; it is asked nothing."""
     answers: dict[tuple[str, int], dict] = {}
     monkeypatch.setattr(catalog, "held_details", lambda kind, tmdb_id: answers.get((kind, tmdb_id)))
-    free = {"/library/tv": 400, "/library/movie": 90}
+    free = {"/library/tv": 400 * GIB, "/library/movie": 90 * GIB}
     monkeypatch.setattr(space, "room_in", lambda _conn, root: free.get(root))
     return answers
 
@@ -574,7 +635,7 @@ def held(monkeypatch):
 def _size(client, ref, seasons=""):
     resp = client.get(f"/api/watch/admin/title/{ref}/size", params={"seasons": seasons})
     assert resp.status_code == 200
-    return tuple(resp.json()[k] for k in ("low", "high", "free"))
+    return tuple(resp.json()[k] for k in ("low", "high", "spare"))
 
 
 MB = 1024 * 1024
@@ -583,18 +644,46 @@ MB = 1024 * 1024
 def test_a_film_usually_takes_its_rules_quality_for_its_running_time(admin, library, engine, held):
     held[("movie", 88)] = {"runtime_min": 100}
 
-    assert _size(admin, "tmdb-movie-88") == (100 * 40 * MB, 100 * 125 * MB, 90)
+    assert _size(admin, "tmdb-movie-88") == (100 * 40 * MB, 100 * 125 * MB, 70 * GIB)
     library.execute("UPDATE engine_quality_profiles SET max_mb_per_min = 60 WHERE id = 43")
     library.commit()
-    assert _size(admin, "tmdb-movie-88") == (100 * 40 * MB, 100 * 60 * MB, 90)
+    assert _size(admin, "tmdb-movie-88") == (100 * 40 * MB, 100 * 60 * MB, 70 * GIB)
+
+
+@pytest.mark.parametrize(
+    ("free", "mode", "reclaimable", "told"),
+    [
+        (25, "on", 60, (5, True)),
+        (18, "on", 60, (0, True)),
+        # Nothing goes while eviction is off, or where there is too little to go.
+        (5, "off", 60, (5, False)),
+        (25, "on", 2, (5, False)),
+        (90, "on", 60, (70, False)),
+    ],
+)
+def test_what_is_kept_free_is_never_offered_as_room(
+    admin, library, engine, held, monkeypatch, free, mode, reclaimable, told
+):
+    held[("movie", 88)] = {"runtime_min": 100}
+    library.execute("UPDATE settings SET value = ? WHERE key = 'eviction_mode'", (mode,))
+    library.commit()
+    disk = LibraryDisk("/library/movie", ("7",), ("/library/movie",), 900 * GIB, 0, True)
+    figures = SimpleNamespace(reclaimable_bytes=reclaimable * GIB)
+    monkeypatch.setattr(space, "room_in", lambda *_a: free * GIB)
+    monkeypatch.setattr(title_admin, "library_disks", lambda _conn: [disk])
+    monkeypatch.setattr(title_admin, "reclaimable_by_disk", lambda *_a, **_k: [figures])
+
+    size = admin.get("/api/watch/admin/title/tmdb-movie-88/size").json()
+
+    assert (size["spare"], size["evicts"]) == (told[0] * GIB, told[1])
 
 
 def test_seasons_take_what_is_out_and_not_here(admin, engine, held):
     held[("tv", 601)] = {"runtime_min": 50, "tmdb_seasons": []}
 
     # Of season 1 nothing is missing, and of season 3 one episode is yet to air.
-    assert _size(admin, "show-500", "1,3") == (2 * 50 * 25 * MB, 2 * 50 * 75 * MB, 400)
-    assert _size(admin, "show-500", "1") == (None, None, 400)
+    assert _size(admin, "show-500", "1,3") == (2 * 50 * 25 * MB, 2 * 50 * 75 * MB, 380 * GIB)
+    assert _size(admin, "show-500", "1") == (None, None, 380 * GIB)
 
 
 def test_a_show_not_tracked_goes_by_the_seasons_tmdb_lists(admin, engine, held):
@@ -607,14 +696,14 @@ def test_a_show_not_tracked_goes_by_the_seasons_tmdb_lists(admin, engine, held):
         ],
     }
 
-    assert _size(admin, "tmdb-tv-70") == (4 * 30 * 25 * MB, 4 * 30 * 75 * MB, 400)
+    assert _size(admin, "tmdb-tv-70") == (4 * 30 * 25 * MB, 4 * 30 * 75 * MB, 380 * GIB)
 
 
 def test_no_size_is_made_up_without_a_running_time(admin, engine, held):
     held[("movie", 88)] = {"runtime_min": None}
 
-    assert _size(admin, "tmdb-movie-88") == (None, None, 90)
-    assert _size(admin, "tmdb-movie-89") == (None, None, 90)
+    assert _size(admin, "tmdb-movie-88") == (None, None, 70 * GIB)
+    assert _size(admin, "tmdb-movie-89") == (None, None, 70 * GIB)
 
 
 def test_the_size_answers_an_admin_alone_and_only_for_seasons(app_factory, library, admin, engine):

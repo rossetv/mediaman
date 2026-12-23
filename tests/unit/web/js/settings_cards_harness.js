@@ -18,10 +18,12 @@ const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js/setti
 
 function load(files, extra) {
   const doc = makeDocument();
+  doc.dispatchEvent = (e) => (doc.listeners[e.type] || []).forEach((fn) => fn(e));
   const p = { doc, said: [], timers: [], folds: [] };
   const say = (kind) => (m) => p.said.push([kind, m]);
   const ctx = {
     document: doc, console, Promise,
+    CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail; } },
     setTimeout: (fn) => { p.timers.push(fn); return fn; },
     clearTimeout: () => {},
     matchMedia: () => ({ matches: false }),
@@ -137,7 +139,7 @@ const scenarios = {
     const p = load(['integrations.js']);
     const page = p.doc.body.appendChild(build(p.doc, ['div', { class: 'setg-pg' }]));
     const plex = card(p.doc, page, 'plex', 'Plex');
-    const docker = card(p.doc, page, 'docker', 'Docker');
+    const omdb = card(p.doc, page, 'omdb', 'OMDB');
     const look = (c) => {
       const pill = c.querySelector('[data-conn]');
       const dot = pill.querySelector('.conn-dot');
@@ -154,8 +156,8 @@ const scenarios = {
     set('plex', 'warn', 'Rate limited'); out.warn = look(plex);
     set('plex', 'off', 'Not set up'); out.off = look(plex);
     set('plex', 'untested', 'Testing…'); out.testing = look(plex);
-    set('docker', 'off', 'Not set up'); out.optionalOff = look(docker);
-    set('docker', 'ok', 'Connected'); out.optionalOk = look(docker);
+    set('omdb', 'off', 'Not set up'); out.optionalOff = look(omdb);
+    set('omdb', 'ok', 'Connected'); out.optionalOk = look(omdb);
     return out;
   },
 
@@ -163,7 +165,7 @@ const scenarios = {
   // answered as `arg.tones` says, or as the page's own checks answer for the saved `arg.settings`.
   async overview(arg) {
     const p = load(['overview.js', 'integrations.js']);
-    const services = ['plex', 'docker', 'email', 'ai', 'tmdb', 'omdb'];
+    const services = ['plex', 'email', 'ai', 'tmdb', 'omdb'];
     const grid = p.doc.body.appendChild(build(p.doc, ['div', { class: 'setg-pg' },
       ['a', { class: 'stx-link', 'data-sec': 'integrations' }, ['span', { class: 'stx-link__sub' }, 'Plex, email, AI']],
       ['ul', {}, ...services.map((s) => ['li', { 'data-ov-service': s },
@@ -186,9 +188,7 @@ const scenarios = {
       const word = li.querySelector('[data-ov-word]');
       const dot = li.querySelector('.conn-dot');
       tiles[li.getAttribute('data-ov-service')] = li.hidden ? null : {
-        href: a.getAttribute('href'), word: word.hidden ? null : word.textContent,
-        name: dot.getAttribute('aria-hidden') === 'true' ? null : dot.getAttribute('aria-label'),
-        bad: a.classList.contains('is-bad'), tone: li.getAttribute('data-tone'),
+        href: a.getAttribute('href'), word: word.textContent, tone: li.getAttribute('data-tone'),
         dot: ['ok', 'warn', 'err', 'off'].filter((c) => dot.classList.contains(c)).join(' '),
       };
     });
@@ -220,14 +220,14 @@ const scenarios = {
     const p = load(['integrations.js']);
     const page = p.doc.body.appendChild(build(p.doc, ['div', { class: 'setg-pg' },
       ['a', { class: 'stx-link', 'data-sec': 'integrations' }, ['span', { class: 'stx-link__sub' }, 'Plex, email, AI']],
-      ...['plex', 'docker', 'email', 'ai', 'tmdb', 'omdb'].map((s) => ['span', { class: 'conn untested', 'data-conn': s }])]));
+      ...['plex', 'email', 'ai', 'tmdb', 'omdb'].map((s) => ['span', { class: 'conn untested', 'data-conn': s }])]));
     const link = page.querySelector('.stx-link');
     const seen = [];
     const set = (s, tone) => {
       p.ctx.MM.settings.integrations.setConnStatus(s, tone, tone === 'ok' ? 'Connected' : 'Something went wrong');
       seen.push([page.querySelector('.stx-link__sub').textContent.replace(/\u00a0/g, ' '), (link.getAttribute('aria-label') || '').replace(/\u00a0/g, ' ')]);
     };
-    set('plex', 'err'); set('docker', 'ok'); set('email', 'ok'); set('ai', 'ok'); set('tmdb', 'err'); set('omdb', 'ok');
+    set('plex', 'err'); set('email', 'ok'); set('ai', 'ok'); set('tmdb', 'err'); set('omdb', 'ok');
     set('plex', 'untested');
     return seen;
   },

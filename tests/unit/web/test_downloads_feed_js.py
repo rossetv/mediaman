@@ -12,7 +12,6 @@ import pytest
 from tests.unit.web._css import style
 
 HARNESS = Path(__file__).parent / "js" / "downloads_feed_harness.js"
-_WHY = "Single episode file contains all episodes in seasons"
 
 
 @pytest.fixture(scope="module")
@@ -29,19 +28,19 @@ def test_each_state_is_told_in_the_words_of_downloads(out) -> None:
         "Almost": "Nearly there",
         "All": "100% · Downloading",
         "Waits": "Nearly there",
-        "Queued": "Up next",
-        "Paused": "Paused",
+        "Queued": "Getting it",
+        "Paused": "On hold",
         "Room": "Waiting for space",
         "Looking": "Looking for a copy",
-        "Wanted": "Not found yet",
-        "Turn": "Not looked for yet",
-        "Failed": "Last copy failed",
-        "GivenUp": "Couldn’t find it",
+        "Wanted": "Not available yet",
+        "Turn": "Looking for a copy",
+        "Failed": "Not available yet",
+        "GivenUp": "Not available yet",
         "Ready": "Ready to watch",
         "Part": "Some episodes ready",
-        "Told": _WHY,
-        "Viewer": "Delayed",
-        "NoRow": "Not found yet",
+        "Told": "Getting it",
+        "Viewer": "Getting it",
+        "NoRow": "Looking for a copy",
     }
 
 

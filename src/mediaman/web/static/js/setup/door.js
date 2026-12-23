@@ -14,7 +14,6 @@
   var setup = window.MM.setup, ui = setup.ui, el = window.MM.dom.el;
   var LOGIN = '/login?next=%2Fsetup';
   var ADDRESS = 'http://<machine’s address>:<published port>';
-  var OFFLINE = 'Couldn’t reach mediaman. Check your connection and try again.';
 
   var REFUSALS = {
     closed: ['Setup has closed', 'It stays open for 30 minutes after mediaman starts. Restart mediaman, then use the new code in its log.', 'I’ve restarted it'],
@@ -23,7 +22,7 @@
     spent: ['This code no longer works', 'It was tried too many times. In a minute there’s a new one in mediaman’s log.', 'Enter the new code'],
     cookie: ['Your browser won’t keep you signed in', 'It refuses to over plain http. Open mediaman at its https address, or add this line to mediaman’s compose file and restart it.', 'Try again', 'MEDIAMAN_FORCE_SECURE_COOKIES: "false"'],
     taken: ['mediaman already has an account', 'Sign in with it to carry on. If that wasn’t you, stop mediaman, delete its mediaman-data volume and start again.', 'Sign in'],
-    offline: ['mediaman isn’t answering', 'Check that it’s running, then try again.', 'Try again'],
+    offline: ['Setup didn’t load', 'Something went wrong in mediaman.', 'Try again'],
   };
 
   function card() { return document.getElementById('fs-door'); }
@@ -40,6 +39,11 @@
 
   setup.refused = function (why, words) {
     var r = REFUSALS[why] || REFUSALS.offline;
+    if (why === 'offline' && window.MM.reach.lost()) {
+      var away = window.MM.reach.words();
+      r = [away.title, away.line, r[2]];
+      window.MM.reach.when(function () { window.location.reload(); }, true);
+    }
     var node = el('div', 'fs-in');
     node.innerHTML = '<h1 class="err-title" tabindex="-1">' + r[0] + '</h1><p class="err-msg">' + ui.esc(words || r[1]) + '</p>' +
       (r[3] ? ui.copy(r[3], 'Copy the line') : '') +
@@ -144,7 +148,7 @@
           wait(data.retry_after || 60);
         } else {
           sent = '';
-          bad(ui.say(err, OFFLINE));
+          bad(ui.say(err, 'Something went wrong. Try again.'));
         }
         draw();
       });

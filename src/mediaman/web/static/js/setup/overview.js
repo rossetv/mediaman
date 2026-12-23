@@ -4,13 +4,13 @@
  * and the permission to delete are Overview's alone.
  *
  *   MM.setup.overview.answer(parts, state) → [tone, words]: the line over the rows ('ok', 'warn',
- *     'off', or 'checking' while NZBGet is asked)
+ *     'off', or 'checking' while Plex, TMDB or NZBGet is asked)
  *   MM.setup.overview.place(name, parts, state) → 'left', 'on', 'more', or null for no row
  *   MM.setup.overview.mount(box)   draws into *box*; done at load for [data-ov-setup]
  *
  * The address settings/overview/<row> opens that row.
  *
- * Requires: setup/state.js, setup/ui.js, the parts, core/reauth.js, ui-feedback.js.
+ * Requires: settings/integrations.js, setup/state.js, setup/ui.js, the parts, core/reauth.js, ui-feedback.js.
  */
 (function () {
   'use strict';
@@ -19,22 +19,28 @@
   var ORDER = ['plex', 'tmdb', 'library', 'nzbget', 'indexer', 'email', 'address', 'delete'];
   var CONNECTED = ['plex', 'tmdb', 'nzbget', 'indexer'];
   var CARDS = [['left', 'Before you can download'], ['on', 'Connected'], ['more', 'When you like']];
-  var TILES = { library: 'pair', delete: 'delete' };
+  var TILES = { delete: 'delete' };
   var ACT = { plex: 'Connect', tmdb: 'Connect', library: 'Open', nzbget: 'Connect', indexer: 'Add', email: 'Set up', address: 'Set up', delete: 'Show how' };
   var NO_ANSWER = 'mediaman didn’t answer. Try again.';
+  var MINUTE_MS = 60000;
   var UNCHECKED = 'Couldn’t check just now.';
 
   function answer(parts, s) {
     function bad(name) { return parts[name] && parts[name].state === 'bad'; }
-    if (bad('plex')) return ['warn', 'Plex isn’t answering, so nothing plays'];
+    function asked(name) { return parts[name] && parts[name].state === 'now'; }
+    if (bad('plex')) return ['warn', parts.plex.refused ? 'Plex refused the token, so nothing plays' : 'Plex isn’t answering, so nothing plays'];
     if (bad('nzbget')) return ['warn', 'Downloads wait: ' + parts.nzbget.line];
     if (bad('indexer')) return ['warn', 'Nothing can be found: ' + parts.indexer.line];
     if (s.mode === 'off' || parts.missing.length) {
       return ['off', parts.missing.indexOf('plex') > -1 ? 'Not ready yet' : 'You can watch what you have, but not download yet'];
     }
     if (bad('tmdb')) return ['warn', parts.tmdb.line];
+    var unheard = [parts.plex, parts.tmdb].filter(function (p) { return p.unchecked; })[0];
+    if (unheard) return ['warn', unheard.line];
+    if (asked('plex')) return ['checking', 'Checking Plex…'];
+    if (asked('tmdb')) return ['checking', 'Checking TMDB…'];
     if (parts.library.fix) return ['warn', parts.library.fix];
-    if (parts.nzbget && parts.nzbget.state === 'now') return ['checking', 'Checking NZBGet…'];
+    if (asked('nzbget')) return ['checking', 'Checking NZBGet…'];
     return ['ok', 'Ready. Ask for anything.'];
   }
 
@@ -56,7 +62,9 @@
       if (parts.library.state === 'bad') return 'left';
       /* Never answered and past answering: there is nothing to press. */
       if (lib.state === 'ask' && !lib.open) return null;
-      return lib.state === 'reading' || lib.state === 'partly' || lib.state === 'ask' || lib.unread ? 'more' : 'on';
+      /* Brought in and nothing left to do with it: no row only says so. */
+      if (parts.library.quiet) return null;
+      return lib.state === 'reading' || lib.state === 'ask' || lib.unread ? 'more' : 'on';
     }
     if (!parts[name]) return null;
     return parts.missing.indexOf(name) > -1 ? 'left' : 'on';
@@ -148,6 +156,7 @@
   function mount(box) {
     var ctx = setup.context('overview');
     var rows = {}, cards = {}, open = null, wanted = null;
+    var well = box.hasAttribute('data-downloads-well');
     /* Where each row has stood since the section was come to, and whether it has been left since. */
     var stood = {}, gone = false;
 
@@ -165,6 +174,24 @@
     var off = el('div', 'fs-item');
     off.innerHTML = '<div class="fs-item__hd">' + ui.tile('off') + '<span class="fs-item__t"><span class="fs-item__n">Downloading is switched off</span>' +
       '<span class="fs-item__s">Where mediaman runs, take out MEDIAMAN_ENGINE and restart it.</span></span></div>';
+
+    /* The page's own tests of the services and this list's reads of Plex and TMDB are one: what
+       either hears, the other shows. */
+    var integrations = (MM.settings && MM.settings.integrations) || null;
+    var told = {};
+    function plexRead(answer) {
+      if (answer.ok) return { server: answer.name, libraries: answer.libraries || [], days: answer.days };
+      return { error: /^auth_failed/.test(answer.error) ? 'plex_refused' : 'plex_unread', message: answer.message, days: answer.days };
+    }
+    function tell(service, read) {
+      if (!integrations || !read || told[service] === read || read.unchecked) return;
+      told[service] = read;
+      if (service === 'tmdb') integrations.answered('tmdb', read);
+      else if (!read.error) integrations.answered('plex', { ok: true });
+      else if (/^plex_/.test(read.error)) {
+        integrations.answered('plex', { ok: false, error: read.error === 'plex_refused' ? 'auth_failed' : read.error, message: read.message });
+      }
+    }
 
     function shut() {
       if (open) rows[open].shut();
@@ -184,7 +211,11 @@
     function unanswered() { return !!(ctx.downloading && ctx.downloading.checking) && !ctx.lost; }
 
     function draw() {
+      tell('tmdb', ctx.tmdb);
+      tell('plex', ctx.libraries);
       var s = ctx.state, lost = !!ctx.lost, downloading = ctx.downloading;
+      /* Until NZBGet has answered, it is shown as it last was, where all was well. */
+      if (well && !lost && downloading && downloading.checking) downloading = Object.assign({}, downloading, { checking: false });
       /* Past asking: nothing says it is being checked, and what NZBGet was only last heard to fail
          at is not claimed. */
       if (lost && downloading && downloading.checking) {
@@ -196,7 +227,7 @@
         });
       }
       var parts = setup.partsOf(s, downloading, ctx.job,
-        { libraries: ctx.libraries || (lost ? {} : null), tmdb: ctx.tmdb, busy: ctx.busy });
+        { libraries: ctx.libraries || (lost ? {} : null), tmdb: ctx.tmdb || (lost ? {} : null), busy: ctx.busy });
       var said = lost ? ['warn lost', UNCHECKED] : answer(parts, s);
       /* Until setup is finished the card above says what waits for it, and nothing here says
          more. */
@@ -206,6 +237,7 @@
       ui.text(box.querySelector('[data-answer]'), said[1]);
       retry.hidden = !lost;
       var at = document.activeElement, held = box.contains(at);
+      readAgain(lost || ORDER.some(function (name) { return parts[name] && (parts[name].state === 'bad' || parts[name].mark === 'bad' || parts[name].unchecked); }));
       var lists = { left: s.mode === 'off' ? [off] : [], on: [], more: [] };
       ORDER.forEach(function (name) {
         var where = place(name, parts, s);
@@ -253,6 +285,25 @@
         wanted = null;
         show(name);
         rows[name].hd.focus({ preventScroll: true });
+      }
+    }
+
+    /* While something fails and the list is looked at, it is read again each minute, so that a
+       fault goes by itself. Out of sight, the next look reads it. */
+    var again = null;
+    function readAgain(failing) {
+      if (!failing) {
+        clearTimeout(again);
+        again = null;
+      } else if (!again) {
+        again = setTimeout(MM.api.poll(function () {
+          again = null;
+          if (document.hidden || gone) return;
+          /* The line of Downloading in the list of sections is of the same read. */
+          var downloading = MM.settings && MM.settings.downloading;
+          if (downloading && downloading.reload) downloading.reload();
+          read();
+        }), MINUTE_MS);
       }
     }
 
@@ -315,10 +366,25 @@
       if (known || state.mode === 'off') {
         ctx.state = state;
         ctx.downloading = known;
+        var kept = integrations ? integrations.kept() : {};
+        if (kept.plex) ctx.libraries = told.plex = plexRead(kept.plex);
+        if (kept.tmdb) ctx.tmdb = told.tmdb = kept.tmdb;
         draw();
       }
     }
 
+    document.addEventListener('mm:service-answered', function (e) {
+      var service = e.detail.service, answer = e.detail.answer;
+      // Neither says how the service is.
+      if (!ctx.state || answer.status === 429 || answer.error === 'network_error') return;
+      if (service === 'tmdb') {
+        ctx.tmdb = told.tmdb = answer.ok ? { ok: true } : { ok: false, error: answer.error, message: answer.message };
+        draw();
+      } else if (service === 'plex' && !answer.ok) {
+        ctx.libraries = told.plex = plexRead(answer);
+        draw();
+      } else if (service === 'plex' && ctx.libraries && (ctx.libraries.error || ctx.libraries.unchecked)) read();
+    });
     document.addEventListener('mm:you-shown', function (e) {
       var d = e.detail || {};
       if (d.group !== 'settings') return;
@@ -343,7 +409,6 @@
       if (e.detail && e.detail.group === 'settings') gone = true;
     });
     document.addEventListener('visibilitychange', function () { if (!document.hidden) read(true); });
-    read();
   }
 
   setup.overview = { answer: answer, place: place, mount: mount };

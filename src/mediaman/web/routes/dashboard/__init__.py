@@ -6,20 +6,24 @@ _poster_fanout. Every query lives in mediaman.web.repository.dashboard, so no SQ
 
 from __future__ import annotations
 
+import contextlib
 import logging
+from functools import partial
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 
 from mediaman.domain.auth.middleware import get_current_admin
+from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.eviction.config import read_eviction_config
-from mediaman.platform.db import get_db
+from mediaman.platform.db import get_db, open_thread_connection
 from mediaman.shared.format import format_bytes
-from mediaman.web.repository.dashboard import fetch_notices, fetch_reclaimed_chart
+from mediaman.web.repository.dashboard import fetch_notices, fetch_reclaimed_chart, storage_mark
 from mediaman.web.routes.dashboard import eviction
 from mediaman.web.routes.dashboard._data import read_storage, space_stats
 from mediaman.web.routes.dashboard._lists import evicted_list, heaviest, reclaimable_lines
+from mediaman.web.routes.dashboard._one_read import KeptRead
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +35,20 @@ router.include_router(eviction.router)
 def api_dashboard_stats(
     request: Request, username: str = Depends(get_current_admin)
 ) -> JSONResponse:
-    return JSONResponse(space_stats(get_db(), request.app.state.config.secret_key))
+    """The storage figures, kept a while (``KeptRead``): every admin page asks for them."""
+    conn, state = get_db(), request.app.state
+    secret_key = state.config.secret_key
+
+    def aside() -> dict[str, object]:
+        with contextlib.closing(open_thread_connection(state.db_path)) as own:
+            return space_stats(own, secret_key)
+
+    if getattr(state, "storage_answer", None) is None:
+        state.storage_answer = KeptRead()
+    key = (engine_mode(), read_eviction_config(conn), *storage_mark(conn))
+    return JSONResponse(
+        state.storage_answer.get(key, partial(space_stats, conn, secret_key), aside)
+    )
 
 
 @router.get("/api/dashboard/reclaimable")

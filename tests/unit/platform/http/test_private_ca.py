@@ -23,7 +23,6 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
-from mediaman.domain.library.activity import cutoff
 from mediaman.domain.library.metadata._plex_session import _SafePlexSession
 from mediaman.domain.library.metadata.plex_stream import StreamManager
 from mediaman.platform.http import SafeHTTPClient, SafeHTTPError, pin
@@ -157,15 +156,10 @@ def _plex_stream_session(url: str) -> int:
     return response.status_code
 
 
-def _activity_session(url: str) -> int:
-    return SafeHTTPClient(session=cutoff.session()).get(url, retry=False).status_code
-
-
 _SESSIONS: list[Callable[[str], int]] = [
     _safe_client,
     _plexapi_session,
     _plex_stream_session,
-    _activity_session,
 ]
 
 

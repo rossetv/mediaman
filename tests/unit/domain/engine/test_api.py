@@ -202,6 +202,10 @@ class _Client:
             replace(j, client_paused=self.paused) for j in self.jobs.values() if not j.in_history
         ]
 
+    @property
+    def queue_paused(self) -> bool:
+        return self.paused
+
     def history(self) -> list[DownloadJob]:
         return [j for j in self.jobs.values() if j.in_history]
 
@@ -222,6 +226,9 @@ class _Client:
 
     def spare_room(self) -> int | None:
         return None
+
+    def paused_for_room(self, since: float) -> bool:
+        return False
 
     def keep_history_days(self) -> int:
         return 7

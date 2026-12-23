@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import datetime, timedelta
 from typing import Any, cast
 
@@ -18,7 +18,6 @@ from mediaman.domain.downloads.strip import Answer, Strip, StripItem
 from mediaman.domain.engine import current as engine_current
 from mediaman.domain.engine.api import Engine, EngineError, EngineUnavailable, TitleKey
 from mediaman.domain.library import catalog
-from mediaman.domain.library.activity import needs
 from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.platform.db import get_db
 from mediaman.shared.time import now_utc, parse_iso_utc
@@ -64,9 +63,12 @@ def api_downloads_strip(
     )
     add_listed(payload, cast("dict[str, object]", glance.pop("listed")))
     if admin:
-        cast("dict[str, object]", glance["chip"])["server"] = needs.something_needs_you(
-            conn, secret_key
-        )
+        # Imported here: with the engine off none of it is loaded.
+        from mediaman.domain.engine import on_fire
+
+        health = titles.built(conn, secret_key).response.get("health")
+        fire = on_fire.call(conn, health.found if health else None, now_utc())
+        cast("dict[str, object]", glance["chip"])["fire"] = fire and asdict(fire)
     return respond_ok({**payload, **glance})
 
 

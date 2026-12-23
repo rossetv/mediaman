@@ -23,6 +23,7 @@ from mediaman.domain.eviction.disks import NO_ANSWER, LibraryDisk, known_disks
 from mediaman.domain.eviction.incoming import Incoming, IncomingReport, Landing
 from mediaman.domain.eviction.line import GB
 from mediaman.domain.library.activity.sources import PlexSession
+from mediaman.shared.arr_move import applying_an_import
 from tests.helpers.factories import insert_media_item, insert_settings
 from tests.helpers.fake_plex import SERVER, FakePlex
 
@@ -186,6 +187,18 @@ def test_titles_go_longest_untouched_first_and_stop_at_the_one_that_meets_the_ne
     assert _notice(conn, str(disk.root)) is None
 
 
+def test_a_pass_takes_nothing_while_an_import_is_being_applied(conn, disk):
+    disk.base = 5 * GB
+    film = _movie(conn, disk, "film", days_untouched=300)
+
+    with applying_an_import():
+        _pass(conn)
+        stayed = os.path.exists(film)
+    _pass(conn)
+
+    assert stayed and not os.path.exists(film)
+
+
 def test_a_keep_that_has_run_out_protects_nothing_though_no_sweep_removed_its_row(conn, disk):
     disk.base = 15 * GB
     lapsed = _movie(conn, disk, "lapsed", days_untouched=300)
@@ -227,7 +240,7 @@ def test_an_eviction_a_crash_cut_off_is_booked_by_the_next_pass(conn, disk):
 
 
 def _playing(rating_key: str) -> PlexSession:
-    return PlexSession("ann", "tv", "tv", rating_key, False, True, 0.0, rating_key=rating_key)
+    return PlexSession(rating_key=rating_key)
 
 
 def test_an_eviction_lined_up_but_never_begun_is_dropped_not_carried_out(conn, disk):

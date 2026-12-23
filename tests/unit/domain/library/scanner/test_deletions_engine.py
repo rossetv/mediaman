@@ -25,8 +25,9 @@ from mediaman.domain.library.scanner.repository.scheduled_actions import (
     schedule_eviction,
 )
 from mediaman.platform.storage import deletion as storage_deletion
+from mediaman.shared.arr_move import applying_an_import
 from mediaman.shared.time import now_iso
-from tests.helpers.factories import insert_media_item, insert_settings
+from tests.helpers.factories import insert_media_item
 
 NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
 FILM = TitleKey("movie", 603)
@@ -197,18 +198,19 @@ def test_while_the_engine_cannot_be_asked_nothing_is_deleted_and_the_row_waits(
     assert conn.execute(status, (action_id,)).fetchone()[0] == "pending"
 
 
-def test_nothing_is_deleted_while_radarr_is_saved_and_its_library_was_never_brought_in(
+def test_nothing_is_deleted_while_an_import_is_applied_and_it_is_once_that_is_done(
     conn, root, monkeypatch
 ):
     engine = _engine(root)
     paths = _film(engine)
     _switch_on(monkeypatch, engine)
     action_id = _row(conn, "film", paths)
-    insert_settings(conn, radarr_url="http://radarr", radarr_api_key="k")
 
-    assert _run(conn, action_id) == {"deleted": 0, "reclaimed_bytes": 0}
+    with applying_an_import():
+        assert _run(conn, action_id) == {"deleted": 0, "reclaimed_bytes": 0}
+        assert all(os.path.exists(p) for p in paths)
 
-    assert all(os.path.exists(p) for p in paths)
+    assert _run(conn, action_id)["deleted"] == 1
 
 
 def test_an_evicted_film_is_forgotten_by_the_engine_then_removed_by_mediaman(

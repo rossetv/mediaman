@@ -932,6 +932,19 @@ CREATE TABLE IF NOT EXISTS user_download_requests (
 CREATE INDEX IF NOT EXISTS idx_user_download_requests_title
     ON user_download_requests(media_type, tmdb_id);
 
+-- Each ask of a person's, kept when the request above is forgotten, to tell what came of it until
+-- they took it back. seasons: those of a show, as a JSON list, -1 for the whole of it.
+CREATE TABLE IF NOT EXISTS asks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES admin_users(id) ON DELETE CASCADE,
+    media_type TEXT NOT NULL CHECK (media_type IN ('movie', 'tv')),
+    tmdb_id INTEGER NOT NULL,
+    seasons TEXT NOT NULL,
+    asked_at TEXT NOT NULL,
+    ended_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_asks_title ON asks(user_id, media_type, tmdb_id);
+
 -- What a person took back: their asks of the title from before then are no longer theirs.
 CREATE TABLE IF NOT EXISTS cancelled_requests (
     user_id INTEGER NOT NULL REFERENCES admin_users(id) ON DELETE CASCADE,
@@ -1028,16 +1041,6 @@ CREATE TABLE IF NOT EXISTS delete_intents (
     confirmed_at TEXT,
     files TEXT
 );
-
--- === Activity: the server's figures over time ===
--- tier 0 holds a point every 15 s for an hour, 1 a minute for a day, 2 ten minutes for a week
--- and 3 an hour for 30 days; data is the point's figures as JSON.
-CREATE TABLE IF NOT EXISTS activity_samples (
-    tier INTEGER NOT NULL,
-    at INTEGER NOT NULL,
-    data TEXT NOT NULL,
-    PRIMARY KEY (tier, at)
-) WITHOUT ROWID;
 
 -- Bytes evicted from a disk on a day, against what that day allowed.
 CREATE TABLE IF NOT EXISTS eviction_days (
@@ -1192,8 +1195,9 @@ CREATE TABLE IF NOT EXISTS mcp_confirmations (
     expires_at TEXT NOT NULL,
     used INTEGER NOT NULL DEFAULT 0
 );
--- Nothing reads or writes this table; it is kept for the release before. Not named engine_: the
--- engine's schema drops such a table from a database it has not stamped yet.
+-- A release the quality rules refused, one row a title, episode and quality. season and
+-- episode are -1 for a film, episode alone for a whole season. Not named engine_: the engine's
+-- schema drops such a table from a database it has not stamped yet.
 CREATE TABLE IF NOT EXISTS turned_down (
     kind TEXT NOT NULL,
     title_id INTEGER NOT NULL,

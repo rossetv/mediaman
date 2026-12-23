@@ -55,7 +55,7 @@ def _disk(monkeypatch, total):
             raise OSError("no disk")
         return {"total_bytes": total, "used_bytes": total // 2, "free_bytes": total - total // 2}
 
-    monkeypatch.setattr("mediaman.web.routes.dashboard._data._cached_disk_usage", fake)
+    monkeypatch.setattr("mediaman.web.routes.dashboard._data._media_root_usage", fake)
 
 
 def _plex(conn, url="http://plex:32400", token="tok"):
