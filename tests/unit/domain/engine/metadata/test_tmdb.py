@@ -573,7 +573,9 @@ def test_an_original_title_in_latin_letters_that_differs_is_another_name(origina
     film, _ = _client(lambda path, params: {**_movie([]), "original_title": original})
     route = _series_route({1: 1})
     record = {"name": "The Quiet Pier", "original_name": original}
-    show, _ = _client(lambda path, params: {**route(path, params), **record})
+    show, _ = _client(
+        lambda path, params: {} if path == "/search/tv" else {**route(path, params), **record}
+    )
 
     for info in (film.movie(77), show.series(42)):
         assert [a.title for a in info.alt_titles if a.source == "original"] == (

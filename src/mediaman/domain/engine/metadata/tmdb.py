@@ -14,15 +14,18 @@ a caller names.
 
 from __future__ import annotations
 
+import logging
 import re
 import unicodedata
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Any
 
 import requests
 
+from mediaman.domain.engine.decide.specs import year_fits
+from mediaman.domain.engine.decide.whose import film_name_of, name_of
 from mediaman.domain.engine.library.store import normalise_alias
 from mediaman.domain.engine.metadata.types import (
     AltTitle,
@@ -37,6 +40,8 @@ from mediaman.platform.http.client import SafeHTTPRateLimited, no_answer
 
 _BASE = "https://api.themoviedb.org/3"
 _SOURCE = "tmdb"
+logger = logging.getLogger(__name__)
+
 #: The types of series whose episodes are posted by the day they aired.
 _BY_DATE = ("Talk Show", "News")
 #: The mark a post of a show from each of these countries may carry after its name.
@@ -304,7 +309,12 @@ class TmdbMetadataClient:
                 runtime_minutes=_series_runtime(show, seasons),
                 seasons=seasons,
                 alt_titles=_alt_titles(dicts_in(show.get("alternative_titles"), "results"))
-                + _original(show.get("name"), show.get("original_name"))
+                + self._unshared(
+                    _original(show.get("name"), show.get("original_name")),
+                    tmdb_id,
+                    self.named,
+                    name_of,
+                )
                 + _marked(show.get("name"), show.get("origin_country")),
                 by_date=show.get("type") in _BY_DATE,
                 anime=_is_anime(show),
@@ -365,6 +375,33 @@ class TmdbMetadataClient:
             if (tmdb_id := _positive(r.get("id"))) is not None
         )
 
+    def _unshared(
+        self,
+        original: tuple[AltTitle, ...],
+        tmdb_id: int,
+        search: Callable[[str], Iterable[NamedTitle]],
+        fold: Callable[[str], str],
+        same_time: Callable[[int], bool] = lambda _year: True,
+    ) -> tuple[AltTitle, ...]:
+        """*original*, unless *search* finds another title of exactly that name, of a year a
+        post of this one may carry. Left out too where the search fails: it cannot be told."""
+        if not original:
+            return ()
+        name = fold(original[0].title)
+        try:
+            others = search(original[0].title)
+        except TmdbError as exc:
+            logger.warning("the titles named as %d could not be read: %s", tmdb_id, exc)
+            return ()
+        shared = any(
+            o.tmdb_id != tmdb_id
+            and o.year is not None
+            and same_time(o.year)
+            and name in map(fold, o.names)
+            for o in others
+        )
+        return () if shared else original
+
     def some_seasons(self, tmdb_id: int, seasons: Iterable[int]) -> SeriesInfo:
         """The series with those of *seasons* it has, up to what one call gives, its ids and no
         other names: one call."""
@@ -410,20 +447,29 @@ class TmdbMetadataClient:
             for country in dicts_in(payload.get("release_dates"), "results")
             for release in dicts_in(country, "release_dates")
         ]
+        year = year_of(payload.get("release_date"))
+        release_years = tuple(sorted({d.year for d in _dates(releases, _YEAR_TYPES)}))
+        original = self._unshared(
+            _original(payload.get("title"), payload.get("original_title")),
+            tmdb_id,
+            lambda name: self.named_films(name, year) if year else (),
+            film_name_of,
+            lambda other: year_fits(other, year or other, frozenset(release_years), frozenset()),
+        )
         try:
             return MovieInfo(
                 tmdb_id=tmdb_id,
                 title=_text(payload.get("title")) or "",
                 imdb_id=_text(payload.get("imdb_id")),
-                year=year_of(payload.get("release_date")),
+                year=year,
                 original_language=_text(payload.get("original_language")),
                 cinema_date=_release_date(releases, _CINEMA_TYPES),
                 digital_date=_release_date(releases, _DIGITAL_TYPES),
                 physical_date=_release_date(releases, _PHYSICAL_TYPES),
-                release_years=tuple(sorted({d.year for d in _dates(releases, _YEAR_TYPES)})),
+                release_years=release_years,
                 runtime_minutes=_positive(payload.get("runtime")),
                 alt_titles=_alt_titles(dicts_in(payload.get("alternative_titles"), "titles"))
-                + _original(payload.get("title"), payload.get("original_title")),
+                + original,
             )
         except (ValueError, TypeError) as exc:
             raise TmdbResponseError(f"TMDB's movie {tmdb_id} was unusable: {exc}") from None

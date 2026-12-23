@@ -6,6 +6,7 @@ import re
 from unittest.mock import MagicMock
 
 import pytest
+import requests
 
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.decide.whose import whose_name
@@ -29,6 +30,7 @@ class Literal(Indexer):
 
 @pytest.fixture
 def home(conn, monkeypatch, tmp_path):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")  # or no feed is read
     made = Home(conn, monkeypatch, tmp_path)
     yield made
     made.close()
@@ -41,10 +43,20 @@ def _literal(home: Home, *names: str) -> list[str]:
     return indexer.queries
 
 
-def _told(home: Home, kind: str, title_id: int, record: dict) -> None:
-    """Keep the other names TMDB's *record* of the title gives, as a refresh does."""
+def _told(
+    home: Home, kind: str, title_id: int, record: dict, *found: dict, away: bool = False
+) -> None:
+    """Keep the other names TMDB's *record* of the title gives, as a refresh does; its search
+    finds *found*, or gets no answer while it is *away*."""
+
+    def get(path, **_kwargs):
+        if away and path.startswith("/search/"):
+            raise requests.ConnectionError
+        answer = {"results": list(found)} if path.startswith("/search/") else record
+        return MagicMock(json=MagicMock(return_value=answer))
+
     http = MagicMock()
-    http.get.return_value.json.return_value = record
+    http.get.side_effect = get
     client = TmdbMetadataClient("token", http=http)
     info = client.movie(1) if kind == "movie" else client.series(1)
     for alt in info.alt_titles:
@@ -150,3 +162,69 @@ def test_an_unmarked_post_stays_as_good_beside_an_american_show_of_the_name(home
     assert judged() == before
     home.press(Unit("tv", ours))
     assert home.client.sent == [_episode("")]
+
+
+def _cup(home: Home, *found: dict, away: bool = False) -> Unit:
+    """A film whose original title is one word, which TMDB's search finds *found* under."""
+    film = home.film("The Poisoned Cup")
+    record = {"title": "The Poisoned Cup", "original_title": "Gift", "release_date": "2019-05-01"}
+    _told(home, "movie", film.title_id, record, *found, away=away)
+    return film
+
+
+_GIFT = "Gift.2019.1080p.WEB-DL.H264-GRP"
+_ITSELF = {"id": 1, "title": "The Poisoned Cup", "original_title": "Gift"}
+_OTHER = {"id": 2, "title": "Gift", "original_title": "Gift", "release_date": "2019-02-01"}
+
+
+@pytest.mark.parametrize("way", ["press", "feed"])
+def test_an_original_title_another_film_of_the_year_has_takes_no_post(home, way):
+    home.indexer(post(_GIFT))
+    film = _cup(home, _ITSELF, _OTHER)
+
+    home.press(film) if way == "press" else home.poll()
+
+    assert home.client.sent == []
+
+
+@pytest.mark.parametrize("way", ["press", "feed"])
+def test_an_original_title_nobody_shares_is_found_under_it(home, way):
+    home.indexer(post(_GIFT))
+    other_year = {**_OTHER, "release_date": "1990-02-01"}
+    film = _cup(home, _ITSELF, other_year)
+
+    home.press(film) if way == "press" else home.poll()
+
+    assert home.client.sent == [_GIFT]
+
+
+def test_an_original_title_that_could_not_be_checked_is_not_added(home):
+    home.indexer(post(_GIFT))
+    film = _cup(home, away=True)
+
+    home.press(film)
+
+    assert home.client.sent == []
+
+
+def test_an_original_title_stored_before_stays_while_tmdb_is_away(home):
+    home.indexer(post(_GIFT))
+    film = _cup(home, _ITSELF)
+    record = {"title": "The Poisoned Cup", "original_title": "Gift", "release_date": "2019-05-01"}
+    _told(home, "movie", film.title_id, record, away=True)
+
+    home.press(film)
+
+    assert home.client.sent == [_GIFT]
+
+
+def test_a_shows_original_title_another_show_has_takes_no_post(home):
+    home.indexer(post("Gift.S01E01.1080p.WEB-DL.H264-GRP"))
+    show = home.show("The Poisoned Cup")
+    record = {"name": "The Poisoned Cup", "original_name": "Gift"}
+    theirs = {"id": 2, "name": "Gift", "first_air_date": "1990-02-01"}
+    _told(home, "series", show, record, theirs)
+
+    home.press(Unit("tv", show))
+
+    assert home.client.sent == []
