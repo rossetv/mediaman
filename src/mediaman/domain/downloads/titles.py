@@ -231,6 +231,8 @@ class Item(TypedDict):
     stuck: NotRequired[Stuck]
     why: NotRequired[str]
     part: NotRequired[str]
+    #: On a show's row that asks about a copy, what waits for room: the question is not of it.
+    room_for: NotRequired[str]
     room: NotRequired[dict[str, object]]
     kept: NotRequired[Kept]
     told: NotRequired[str]
@@ -420,10 +422,10 @@ def _search_part(
     )
 
 
-def _part_name(part: Part) -> str:
-    seasons = {e.season for e in part.episodes}
-    if len(part.episodes) == 1:
-        return f"Episode {part.episodes[0].number}"
+def _part_name(episodes: Sequence[EpisodeRef]) -> str:
+    seasons = {e.season for e in episodes}
+    if len(episodes) == 1:
+        return f"Episode {episodes[0].number}"
     if len(seasons) == 1:
         season = seasons.pop()
         return f"Season {season}" if season else "Specials"
@@ -543,7 +545,7 @@ def _item(
         if worst.room:
             item["room"] = worst.room
         if worst.state != state:
-            item["part"] = _part_name(worst)
+            item["part"] = _part_name(worst.episodes)
     elif state == "waiting_for_space" and first.room:
         item["room"] = first.room
     if state == "waiting_for_space" and any(is_making(p.room or {}) for p in lead):
@@ -669,6 +671,8 @@ def _asking(engine: Engine, row: Row, waits: Sequence[QueueItem], *, evicts: boo
     item = cast(Item, dict(row.item))
     item["group"], item["stuck"], item["title"] = "needs", "doubt", _with_year(engine, row)
     item.pop("part", None)  # that was of what waits for room
+    if short := {e for p in row.parts if p.stuck == "room" for e in p.episodes}:  # none of a film
+        item["room_for"] = _part_name(tuple(short))
     if item["state"] not in _MOVES:
         item["state"], item["percent"] = "needs_attention", None
     item["can"] = [*item["can"], *(["use"] if first.videos else []), "remove"]  # type: ignore[list-item]

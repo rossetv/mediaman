@@ -335,12 +335,16 @@
     return item.group === 'looking' || item.group === 'coming' || item.state === 'searching' || !!(item.kept && item.kept.found);
   };
 
+  /* What room is made for on a row that asks about a copy, as that room is not the question's. */
+  D.roomFor = function (item) {
+    return item.kept.pick ? 'the picked copy' : item.room_for || 'the new copy';
+  };
+
   D.why = function (item) {
     if (!D.holds(item)) return '';
     var room = item.room || {};
-    // Beside a question, only the copy someone picked can have had room made for it.
     if (item.stuck === 'doubt') {
-      return doubtOf(item) + (room.said ? ' Making room for the picked copy fell short. ' + shortfall(room) : '');
+      return doubtOf(item) + (room.said ? ' Making room for ' + D.roomFor(item) + ' fell short. ' + shortfall(room) : '');
     }
     var disk = room.disk || 'the disk';
     var text;

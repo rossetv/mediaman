@@ -102,8 +102,7 @@
     if (can('remove') && !item.kept) {
       add('remove', 'btn--danger', item.size && item.size.total ? 'Remove ' + D.gb(item.size.total) : '');
     }
-    // Beside a question, the room is for the other copy: the one that was picked.
-    if (can('room')) add('room', 'btn--secondary', item.kept ? 'Make room for the picked copy' : '');
+    if (can('room')) add('room', 'btn--secondary', item.kept ? 'Make room for ' + D.roomFor(item) : '');
     if (can('look')) add('look', 'btn--secondary', '', item.looking);
     if (can('smaller')) add('smaller', 'btn--secondary');
     if (can('another')) add('another', 'btn--secondary');
@@ -133,8 +132,9 @@
   function planOf(item, plan) {
     var n = plan.titles.length;
     var what = n === 1 ? 'this ' + counted(plan.titles).slice(2) : 'these ' + counted(plan.titles);
-    var words = 'This deletes ' + what + ' for good (' + D.gb(plan.frees) + '). ' +
-      (item.kept ? 'The copy someone picked' : item.title) + ' needs ' + D.gb(plan.need) + ' more, then carries on.';
+    var words = 'This deletes ' + what + ' for good (' + D.gb(plan.frees) + '). ' + (item.kept
+      ? D.gb(plan.need) + ' more is needed for ' + D.roomFor(item) + ', then it carries on.'
+      : item.title + ' needs ' + D.gb(plan.need) + ' more, then carries on.');
     if (plan.titles.some(function (t) { return t.copy === 'unchecked'; })) {
       words += ' Not checked whether ' + (n === 1 ? 'it' : 'they') + ' can be downloaded again.';
     }
@@ -173,7 +173,7 @@
         button('make', 'btn--danger', busy === 'make', 'Delete ' + counted(plan.titles))
       ]);
       return [error, el('div', 'dlp-ask', [planOf(item, plan), buttons],
-        { role: 'group', tabindex: '-1', 'aria-label': 'Make room for ' + (item.kept ? 'the picked copy of ' : '') + item.title })];
+        { role: 'group', tabindex: '-1', 'aria-label': 'Make room for ' + (item.kept ? D.roomFor(item) + ' of ' : '') + item.title })];
     }
     if (item.kept) {
       return [error, el('div', 'dlp-acts', ['use', 'remove'].filter(function (a) { return item.can.indexOf(a) >= 0; }).map(function (a) {

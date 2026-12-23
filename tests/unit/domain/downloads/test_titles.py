@@ -255,6 +255,20 @@ def test_each_season_in_question_is_asked_about_until_its_own_answer(conn, peopl
     assert "kept" not in _one(conn)
 
 
+def test_a_row_that_asks_names_the_season_room_is_still_to_be_made_for(conn, people, fake):
+    fake.add_title(SHOW)
+    first = fake.find_in_doubt(SHOW, "One", "", 1)
+    fake.find_in_doubt(SHOW, "Two", "", 2)
+    assert "room_for" not in _one(conn)
+
+    fake.answer_found(first, use=True)
+    titles.forget_built()
+    assert _one(conn)["room_for"] == "Season 1"
+    # A viewer is asked nothing, and makes no room.
+    _ask(conn, "mia", SHOW)
+    assert "room_for" not in _one(conn, "mia", admin=False)
+
+
 @pytest.mark.parametrize(
     ("mode", "room", "evicts"), [("on", 10, True), ("on", None, False), ("off", 10, False)]
 )
