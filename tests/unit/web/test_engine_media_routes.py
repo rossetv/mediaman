@@ -870,8 +870,9 @@ def test_a_question_says_how_many_of_the_files_no_replace_is_of(api, conn):
     assert row["dubbed"] == {"files": 3, "downloads": 2, "bytes": 5 * 10**9}
     assert "1 of them isn’t wanted, and can only be kept." in row["reason"]
     # The one nobody wants is asked about still.
-    left = _answer(api, files[1], replace=True).json()["others"]
-    assert [(r["asks"], r["episodes"]) for r in left] == [(True, 1), (False, 2)]
+    said = _answer(api, files[0], replace=True).json()
+    assert [(r["asks"], r["episodes"]) for r in said["others"]] == [(True, 1), (False, 2)]
+    assert said["looked_for"] and "Looking for the right ones" in said["reason"]
 
 
 def test_dubs_of_episodes_nobody_wants_can_only_be_kept(api, conn):
