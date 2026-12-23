@@ -385,6 +385,7 @@ def test_every_write_of_the_state_store_is_guarded():
         "doubted_since",
         "wrong_copies",
         "asked_anew",
+        "wrong_releases",
     }
     public = {
         name

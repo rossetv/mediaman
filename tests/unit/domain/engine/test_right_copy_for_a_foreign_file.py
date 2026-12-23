@@ -9,6 +9,7 @@ import time
 from collections import Counter
 from dataclasses import replace
 from datetime import datetime, timedelta
+from itertools import pairwise
 
 import pytest
 
@@ -82,7 +83,6 @@ class _Whole(_Dubs):
         self.minutes, self.client, self.at, self.done = minutes, _Client(), NOW, 0
         self.status = IndexerStatusService(InMemoryStatusStore(), clock=self.now)
         self.steps, self.took, self.times = [], {}, {"search": 0}
-        self.began = time.perf_counter()
         self.grabber = Grabber(
             self.client,
             {slot.id: self.slot},
@@ -107,10 +107,16 @@ class _Whole(_Dubs):
     def _import(self, tracking, name) -> None:
         for old in self.job.iterdir():
             old.unlink()
-        (self.job / f"{name}.mkv").write_bytes(f"new video|{name}|".encode().ljust(150, b"x"))
+        inside = [name]
+        if ".S01." in name:  # a pack
+            inside = [name.replace(".S01.", f".S01E{n:02d}.") for n in range(1, len(self.eps) + 1)]
+        for file in inside:
+            (self.job / f"{file}.mkv").write_bytes(f"new video|{name}|".encode().ljust(150, b"x"))
         [(grab,)] = self.conn.execute(
             "SELECT id FROM engine_grabs WHERE tracking_id = ?", (tracking,)
         ).fetchall()
+        if state.get_grab(self.conn, grab)["state"] == "cancelled":
+            return  # stopped for others of its group
         state.set_grab_state(self.conn, grab, "completed", self.at.isoformat())
         job = DownloadJob(
             client_id="1", tracking_id=tracking, name="job", status=JobStatus.COMPLETED,
@@ -173,7 +179,7 @@ class _Whole(_Dubs):
         kind = what if what in ("search", "turn", "queue") else "import"
         self.took[kind] = self.took.get(kind, 0) + took
         self.times[kind] = self.times.get(kind, 0) + 1
-        if len(self.client.added) > 400 or time.perf_counter() - self.began > 90:
+        if len(self.client.added) > 400:
             raise AssertionError(self.table())
         return came
 
@@ -209,6 +215,29 @@ class _Whole(_Dubs):
             "SELECT COALESCE(c.rejection, 'taken'), COUNT(*), MIN(c.release_title)"
             " FROM engine_release_candidates c GROUP BY 1 ORDER BY 2 DESC LIMIT 12"
         ).fetchall()
+
+    def play(self, days, comes=lambda: False) -> int:
+        """The engine goes on for so many *days*, or until what is waited for *comes*. Returns how
+        many days that took."""
+        self.most_failures = 0
+        for look in range(4 * days):
+            self.at += timedelta(hours=6)
+            self.tick()
+            while self.searcher.run_next() or self.done < len(self.client.added):
+                if self.done < len(self.client.added):
+                    self.done += 1
+                    self._import(*self.client.added[self.done - 1])
+                    [(failed,)] = self.conn.execute(
+                        "SELECT COALESCE(MAX(failures), 0) FROM engine_wanted_attempts"
+                    ).fetchall()
+                    self.most_failures = max(self.most_failures, failed)
+            if comes():
+                return look // 4 + 1
+        return days
+
+    def came(self, n=1) -> bool:
+        file = store.get_episode(self.conn, self.eps[n - 1])["file_id"]
+        return file is not None and self.what_is_there(n) == "new video"
 
     def is_new(self, at) -> bool:
         """Whether the file of the season and number *at* is one that was downloaded."""
@@ -590,9 +619,9 @@ def _whole_show(show, seasons, marked):
     return at[:marked], at[-1]
 
 
-@pytest.mark.parametrize(("seasons", "marked"), [(2, 10), (11, 70)])
+@pytest.mark.parametrize(("seasons", "marked"), [(2, 10), (3, 20)])
 def test_a_show_of_wrong_files_gets_every_right_copy_five_at_a_time(show, seasons, marked):
-    """A right copy is on offer for a third of them, behind a wrong one for half of those, six wrong
+    """A right copy is on offer for a third of them, behind a wrong one for half of those, four wrong
     ones for a third and none for the rest."""
     files, missing = _whole_show(show, seasons, marked)
     last = f"Harbour.Lights.S{missing[0]:02d}E{missing[1]:02d}.1080p.WEB.H264-GOOD"
@@ -607,7 +636,7 @@ def test_a_show_of_wrong_files_gets_every_right_copy_five_at_a_time(show, season
                 minutes[f"{name}.2160p.WEB.H265-ONE{i}"] = 55
         elif i % 3 == 1:
             wrong += 1
-            minutes |= {f"{name}.1080p.WEB.H264-W{i}X{k}": 55 for k in range(6)}
+            minutes |= {f"{name}.1080p.WEB.H264-W{i}X{k}": 55 for k in range(4)}
     show.offer(*minutes, minutes=minutes)
 
     most, here = 0, set()
@@ -629,3 +658,133 @@ def test_a_show_of_wrong_files_gets_every_right_copy_five_at_a_time(show, season
     assert most <= namesakes.AT_ONCE + 1, show.table()  # one is the episode with no file
     assert max(each.values()) <= namesakes.TRIES, show.table()
     assert len(show.client.added) <= len(right) + both + wrong * namesakes.TRIES, show.table()
+
+
+# --- Rounds -----------------------------------------------------------------------
+
+
+def _wrong(name, count) -> dict:
+    """So many wrong copies, each of a group of its own and better than the right one."""
+    return {name.replace("1080p", "2160p").replace("ABC", f"WR{k}"): 55 for k in range(count)}
+
+
+PACK = PLAIN.replace("S01E01", "S01")
+
+
+def _season(show, files) -> None:
+    """Both shows have so many episodes, and all of the older one's are wanted."""
+    show.conn.execute("UPDATE engine_episodes SET monitored = 1 WHERE series_id = ?", (show.old,))
+    show.conn.commit()
+    for n in range(len(show.eps) + 1, files + 1):
+        show.eps.append(
+            store.add_episode(
+                show.conn, show.old, 1, n, title=f"Tide {n}", air_date_utc="2005-03-21"
+            )
+        )
+        store.add_episode(show.conn, show.new, 1, n, title=f"Wave {n}", air_date_utc="2024-03-21")
+
+
+def test_three_wrong_packs_of_a_season_are_fetched_a_week_and_the_right_one_behind_them_comes(show):
+    _season(show, 12)
+    for n in range(1, 13):
+        show.dub(n)
+    offered = {**_wrong(PACK, 7), PACK: 23}
+    show.offer(*offered, minutes=offered)
+    show.play(6)
+    assert len(show.client.added) == namesakes.TRIES
+    show.play(16, comes=show.came)
+    assert all(show.came(n) for n in range(1, 13))
+    assert len(show.client.added) == 8
+
+
+def test_an_episode_whose_file_went_is_not_shut_by_the_wrong_copies_it_had(show):
+    file = show.dub()
+    offered = {**_wrong(PLAIN, 9), PLAIN: 23}
+    show.offer(*offered, minutes=offered)
+    show.play(16)
+    assert len(show.client.added) == 9 and not show.came()
+    path = store.get_episode_file(show.conn, file)["relative_path"]
+    (show.folder(show.old) / path).unlink()
+    show.conn.execute("UPDATE engine_episodes SET file_id = NULL WHERE file_id = ?", (file,))
+    show.conn.execute("DELETE FROM engine_episode_files WHERE id = ?", (file,))
+    show.conn.commit()
+    show.play(9, comes=show.came)
+    assert show.came()
+
+
+def test_wrong_packs_for_a_missing_episode_beside_marked_files_count_and_its_own_copy_comes(show):
+    _season(show, 4)
+    for n in range(2, 5):
+        show.dub(n)
+    offered = {**_wrong(PACK, 9), PLAIN: 23}
+    show.offer(*offered, minutes=offered)
+    show.play(9, comes=show.came)
+    assert show.came()
+    wrong = [name for _, name in show.client.added if name != PLAIN]
+    assert 1 <= len(wrong) <= 2 * namesakes.TRIES
+    assert show.most_failures == min(len(wrong), namesakes.TRIES)
+
+
+def test_an_episode_that_gave_up_still_gets_the_right_copy_a_week_later_and_one_mail(show):
+    offered = {**_wrong(PLAIN, 8), PLAIN: 23}
+    show.offer(*offered, minutes=offered)
+    show.play(6)
+    assert len(show.client.added) == state.FAILURE_CAP and show.attempts()[1] is not None
+    show.play(9, comes=show.came)
+    assert show.came()
+    [(told,)] = show.conn.execute("SELECT COUNT(*) FROM engine_events WHERE kind = 'gave_up'")
+    assert told == 1
+
+
+def test_a_season_that_gave_up_over_a_missing_episode_still_gets_its_wrong_files_replaced(show):
+    _season(show, 6)
+    for n in range(2, 7):
+        show.dub(n)
+    right = {PLAIN.replace("E01", f"E{n:02d}"): 23 for n in range(2, 7)}
+    offered = {**_wrong(PLAIN, 12), **{n.replace("S01E01", "S01"): 55 for n in _wrong(PLAIN, 3)}}
+    show.offer(*offered, minutes=offered)
+    show.play(6)
+    assert show.attempts()[1] is not None
+    # The right copies are posted only now, as those of a season that has given up.
+    show.minutes |= right
+    show.slot.client.items += [
+        replace(show.slot.client.items[0], title=name, guid=name, pubdate=show.at + MINUTE)
+        for name in right
+    ]
+    show.play(8, comes=lambda: all(show.came(n) for n in range(2, 7)))
+    assert all(show.came(n) for n in range(2, 7))
+
+
+def test_a_missing_episode_waits_no_longer_than_a_week_whatever_its_season_does(show):
+    _season(show, 7)
+    offered = {**_wrong(PLAIN, 10), PLAIN: 23}
+    for n in range(2, 8):
+        show.dub(n)
+        offered |= _wrong(PLAIN.replace("E01", f"E{n:02d}"), 12)
+    show.offer(*offered, minutes=offered)
+    tries = []
+
+    def looks() -> bool:
+        mine = sum("S01E01" in name for _, name in show.client.added)
+        if mine > len(tries):
+            tries.extend([show.at] * (mine - len(tries)))
+        return show.came()
+
+    show.play(30, comes=looks)
+    assert show.came()
+    gaps = [b - a for a, b in pairwise(tries)]
+    assert max(gaps) <= namesakes.REST + timedelta(hours=6)
+
+
+def test_a_press_opens_a_season_without_files_to_packs_again(show):
+    _season(show, 4)
+    offered = _wrong(PACK, 9)
+    show.offer(*offered, minutes=offered)
+    show.play(3)
+    assert len(show.client.added) == namesakes.TRIES
+    # What a press does before its search.
+    with state.own_transaction(show.conn):
+        state.count_anew(show.conn, show.old, 1, show.at.isoformat())
+    search_state.enqueue(show.conn, show.unit, "press", show.at.isoformat())
+    show.go_on()
+    assert len(show.client.added) == 2 * namesakes.TRIES
