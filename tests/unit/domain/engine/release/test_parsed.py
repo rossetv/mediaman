@@ -155,11 +155,23 @@ def test_a_name_that_merely_holds_a_programs_letters_is_not_unfit(name, kind):
 
 
 @pytest.mark.parametrize(
-    "tags", ["1080p.WEB-DL.Passworded", "PASSWORD.PROTECTED.1080p.WEB-DL", "1080p.pw-protected"]
+    "tags",
+    [
+        "1080p.WEB-DL.Passworded",
+        "PASSWORD.PROTECTED.1080p.WEB-DL",
+        "1080p.pw-protected",
+        "1080p.FULL.MOVIE.password.in.nfo",
+        "1080p.password.inside",
+        "1080p pass in nfo",
+        "1080p PW in the description",
+    ],
 )
 def test_a_post_that_says_it_needs_a_password_is_unfit(tags):
     assert parse_release(f"Quiet.Orchard.2019.{tags}-GRP", "movie").unfit == "it needs a password"
 
 
-def test_a_title_about_passwords_needs_none():
-    assert parse_release("Password.Protected.2019.1080p.WEB-DL-GRP", "movie").unfit is None
+@pytest.mark.parametrize(
+    "title", ["Password.Protected", "The.Password.Inside", "Pass.in.Description"]
+)
+def test_a_title_about_passwords_needs_none(title):
+    assert parse_release(f"{title}.2019.1080p.WEB-DL-GRP", "movie").unfit is None

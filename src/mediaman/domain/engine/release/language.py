@@ -108,7 +108,19 @@ _AFTER_GROUP = re.compile(
 # Tags that make a language a subtitle, not audio, when they sit next to it.
 _SUBTITLE_WORDS = frozenset(
     {"sub", "subs", "subbed", "subtitle", "subtitles", "subtitled", "hc", "napisy", "titulky"}
+    | {"hardsub", "hardsubs", "softsub", "softsubs", "multisub", "multisubs"}
 )
+# What a list of subtitle languages holds beside the tags: regions and the codes we do not read.
+_LIST_WORDS = frozenset(
+    {
+        "en", "fr", "de", "es", "pt", "nl", "ru", "ar", "sv", "da", "fi", "br", "la", "latam", "419",
+        "eu", "mx", "ca", "cn", "tw", "hk", "and", "ind", "id", "may", "msa", "vie", "tha", "nob",
+        "nb", "dut", "nld", "cat", "hin", "tam", "tel", "mal", "est", "slv", "hrv", "srp", "ces",
+        "slk", "ron",
+    }
+)  # fmt: skip
+# These say what is heard, wherever they stand.
+_AUDIO_TAGS = frozenset({"dualaudio", "multiaudio"})
 # Tags that are subtitles on their own, whatever the surrounding tokens.
 _SUBTITLE_ONLY = frozenset({"vostfr", "subfrench"})
 _MULTI_WORDS = frozenset({"multi", "multiaudio", "multilang", "multilingual", "dualaudio"})
@@ -261,6 +273,33 @@ def _is_title_word(tokens: list[str], i: int, title: tuple[int, int]) -> bool:
     return tokens[i - 1] == "the" or (tokens[i - 1] == "a" and tokens[i] in _TITLE_NATIONALITIES)
 
 
+def _listed_as_subtitles(tokens: list[str], tags: list[str | None]) -> set[int]:
+    """The tokens of the language lists that follow a word for subtitles, or lead up to one."""
+
+    def of_the_list(i: int) -> bool:
+        return 0 <= i < len(tokens) and (tags[i] is not None or tokens[i] in _LIST_WORDS)
+
+    listed: set[int] = set()
+    for k, token in enumerate(tokens):
+        if token not in _SUBTITLE_WORDS:
+            continue
+        j = k + 1
+        # A language with "dub" behind it, and nothing after that, is heard ("Multi-Subs ENG DUB").
+        while of_the_list(j) and not (
+            tokens[j + 1 : j + 2] and tokens[j + 1] in _DUB_WORDS and not any(tags[j + 2 : j + 3])
+        ):
+            listed.add(j)
+            j += 1
+        # With a language behind it the word opens a list: "ITA.SPA.Sub.Ita.Eng" keeps ITA.SPA.
+        if k + 1 < len(tokens) and tags[k + 1] is not None:
+            continue
+        j = k - 1
+        while of_the_list(j):
+            listed.add(j)
+            j -= 1
+    return listed
+
+
 def parse_languages(name: str, title_end: int = 0) -> list[str]:
     """The audio languages a release name tags, in the order named, without repeats.
 
@@ -285,10 +324,12 @@ def parse_languages(name: str, title_end: int = 0) -> list[str]:
     matches = list(_TOKEN.finditer(text))
     raw = [m.group().lower() for m in matches]
     # "dual" is a tag before an audio word or as "DUAL": rewrite it to a multi word, else drop it.
+    # The "multi" of "Multi-Subs" and "Multiple Subtitle" says nothing of the sound.
     keep = [
         i
         for i, t in enumerate(raw)
-        if t != _DUAL or _is_dual_tag(raw, i) or _is_bare_dual(text, matches, i)
+        if (t != _DUAL or _is_dual_tag(raw, i) or _is_bare_dual(text, matches, i))
+        and not (t == "multi" and raw[i + 1 : i + 2] and raw[i + 1] in _SUBTITLE_WORDS)
     ]
     # A bare "DUAL" says two languages; only "Dual Audio" is read as saying which.
     tokens = [
@@ -300,6 +341,7 @@ def parse_languages(name: str, title_end: int = 0) -> list[str]:
     sxe_title, any_title = _episode_title_spans(tokens, [matches[i].start() for i in keep], text)
     written = [matches[i].group() for i in keep]
     tags = [_tag(tokens, written, i) for i in range(len(tokens))]
+    listed = _listed_as_subtitles(tokens, tags)
     found: list[str] = []
     i = 0
     while i < len(tokens):
@@ -310,13 +352,6 @@ def parse_languages(name: str, title_end: int = 0) -> list[str]:
         end = i
         while end < len(tokens) and tags[end] is not None:
             end += 1
-        # A subtitle word before the run, or after it with nothing language-like behind it,
-        # makes the run subtitles; "ITA.SPA.Sub.Ita.Eng" keeps ITA.SPA as audio.
-        is_subs = (i > 0 and tokens[i - 1] in _SUBTITLE_WORDS) or (
-            end < len(tokens)
-            and tokens[end] in _SUBTITLE_WORDS
-            and not (end + 1 < len(tokens) and tags[end + 1] is not None)
-        )
         in_episode_title = (
             sxe_title[0] <= i
             and end < sxe_title[1]
@@ -324,9 +359,11 @@ def parse_languages(name: str, title_end: int = 0) -> list[str]:
             and not after_hyphen[end]
             and _is_plain_word(tokens[end])
         )
-        if not is_subs and not in_episode_title:
+        if not in_episode_title:
             for j in range(i, end):
                 token, code = tokens[j], tags[j]
+                if j in listed and token not in _AUDIO_TAGS:
+                    continue
                 group = (
                     token in _TITLE_NATIONALITIES
                     and after_hyphen[j]

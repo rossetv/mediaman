@@ -33,7 +33,10 @@ _THREE_D = _tags(
     r"3d|bd3d|3dbd|hsbs|hou|(?:half|h)[-_. ]sbs|half[-_. ]?(?:sbs|ou)|(?:full|f)[-_. ]?(?:sbs|ou)"
 )
 _UPSCALED = _tags(r"(?:ai[-_. ]?)?up-?scal(?:ed?|ing)|ai[-_. ]?enhanced|aius|upsuhd")
-_LOCKED = _tags(r"passworded|(?:password|pw)[-_. ]?protected")
+_LOCKED = _tags(
+    r"passworded|(?:password|pw)[-_. ]?protected"
+    r"|(?:password|pass|pw)[-_. ](?:inside|in[-_. ](?:the[-_. ])?(?:nfo|desc(?:ription)?))"
+)
 _SUBTITLE_PACK = _tags(r"sub(?:s|title)?[-_. ]?pack|subspack")
 # A pack too, unless it says which subtitles a release carries ("Forced.Subs.Only", "[Sub Only]").
 _SUBS_ONLY = _tags(r"sub(?:s|titles?)?[-_. ]?only")
