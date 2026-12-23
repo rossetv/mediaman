@@ -105,6 +105,22 @@ def test_a_british_show_refuses_a_post_marked_us(home):
     assert home.client.sent == []
 
 
+def test_an_american_show_takes_a_post_marked_us(home):
+    home.indexer(post(_episode(".US")))
+
+    home.press(Unit("tv", _show(home, "US")))
+
+    assert home.client.sent == [_episode(".US")]
+
+
+def test_the_word_us_is_not_taken_for_the_american_mark(home):
+    home.indexer(post(_episode(".Us")))
+
+    home.press(Unit("tv", _show(home, "US")))
+
+    assert home.client.sent == []
+
+
 def test_the_mark_is_never_asked_for(home):
     queries = _literal(home)
 

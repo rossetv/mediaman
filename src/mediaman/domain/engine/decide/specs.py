@@ -65,6 +65,8 @@ _RAW_DISC = (
     re.compile(r"\b(?:BR[-_. ]?DISK|BDMV|BD[-_. ]?ISO|(?:BD|UHD)[-_. ]?(?:25|50|66|100))\b", re.I),
 )
 
+#: The mark a name from a show's country ends in.
+_COUNTRY_MARK = re.compile(r"\((US|UK|AU|NZ|CA)\)$")
 #: What numbers an episode, wherever it stands, and a season, after a year.
 _EPISODE = re.compile(r"(?<![a-z0-9])S\d{1,3}[-_. ]?E\d{1,4}(?!\d)", re.I)
 _SEASON = re.compile(
@@ -345,13 +347,25 @@ def _title_matches(candidate: Candidate, ctx: TitleContext) -> bool:
         and not by_id
     ):
         return False
-    aliases = (a for a in ctx.aliases if by_id or not _is_anothers(a, candidate, ctx, year, season))
+    aliases = (
+        a
+        for a in ctx.aliases
+        if not _mark_unsaid(a, titles)
+        and (by_id or not _is_anothers(a, candidate, ctx, year, season))
+    )
     known = {normalise(n) for n in (*ctx.names, *aliases)} - {""}
     offered = {normalise(t) for t in titles} - {""}
     # A title known with its year in it ("Example Show (2019)") is named that way too.
     if year >= EARLIEST_YEAR:
         offered |= {t + str(year) for t in offered}
     return bool(known & offered)
+
+
+def _mark_unsaid(alias: str, titles: Iterable[str]) -> bool:
+    """Whether *alias* ends in a country's mark that none of *titles* writes in capitals: "Us" is
+    a word of another title."""
+    mark = _COUNTRY_MARK.search(alias)
+    return mark is not None and not any(re.search(rf"\b{mark[1]}\b", t) for t in titles)
 
 
 def _names_the_film(parsed: ParsedMovie, ctx: TitleContext) -> bool:
