@@ -133,7 +133,8 @@ def _playable(
 
     key = TitleKey("movie" if kind == "movie" else "tv", tmdb_id)
     if unplayable := held_back(conn, current.engine(), key, season):
-        waiting.update(state_label=unplayable["badge"], unplayable=unplayable)
+        waiting["state_label"] = unplayable["badge"]
+        waiting["unplayable"] = unplayable
     return waiting
 
 

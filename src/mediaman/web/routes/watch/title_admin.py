@@ -352,7 +352,7 @@ def _engine_block(
     state = engine.states([title.key]).get(title.key) if title else None
     tracked = {s.number: s for s in state.seasons} if state else {}
     wanted = {number: s.wanted for number, s in tracked.items()}
-    seasons = [
+    seasons: list[dict[str, Any]] = [
         {
             "number": s.season_number,
             "wanted": wanted.get(s.season_number, False),

@@ -492,7 +492,7 @@ def _numbers(
         for n in seasons:
             of = {e for e in wanted if e.season == n}
             lacked = len(of - there)
-            count = {counted: lacked} if lacked else {"replacing": len(of)}
+            count: dict[str, int] = {counted: lacked} if lacked else {"replacing": len(of)}
             item["seasons"].append({"n": n, **count})
     if len(wanted) == 1:
         item["episode"] = next(iter(wanted)).number
