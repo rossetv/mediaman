@@ -128,3 +128,7 @@ def test_two_that_wait_each_go_once_as_the_page_or_the_pane_goes() -> None:
 
 def test_what_waits_goes_once_when_the_tab_is_hidden_and_its_undo_goes_with_it() -> None:
     assert _run("tabHidden") == {"shown": [], "hidden": [True], "gone": True, "after": [True]}
+
+
+def test_what_a_save_says_of_the_chosen_folders_is_shown() -> None:
+    assert _run("saidOfFolders") == ["One sentence. Another."]

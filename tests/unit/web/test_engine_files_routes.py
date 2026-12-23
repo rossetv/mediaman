@@ -475,7 +475,7 @@ def test_an_empty_folder_saved_is_used_at_once_with_a_sentence_and_no_question(a
 
     [root] = saved["roots"]
     assert (films / presence.MARKER).is_file() and presence.away(conn) == []
-    assert not (root["asks"] or root["away"])
+    assert not (root["unmarked"] or root["away"])
     assert len(saved["said"]) == 1 and str(films) in saved["said"][0]
 
 
@@ -513,7 +513,7 @@ def test_a_folder_that_takes_no_writing_is_told_so_and_tried_again(
     films, saved = _empty_library(api, tmp_path)
     [root] = saved["roots"]
     assert saved["said"] == [presence.UNMARKED.format(folder=films)]
-    assert root["asks"] and root["unmarked"] and not root["away"]
+    assert root["unmarked"] and not root["away"]
 
     url = f"/api/engine/roots/{root['id']}/connected"
     refused = api.post(url)
@@ -521,3 +521,38 @@ def test_a_folder_that_takes_no_writing_is_told_so_and_tried_again(
     monkeypatch.setattr(run, "mark_root", mark)
     assert api.post(url).status_code == 200
     assert presence.away(conn) == []
+
+
+@pytest.mark.parametrize("holds", [False, True], ids=["empty", "holding a film"])
+def test_a_chosen_folder_that_takes_no_writing_is_said_at_once(api, conn, tmp_path, holds):
+    films = tmp_path / "films"
+    films.mkdir()
+    if holds:
+        (films / "Film").mkdir()
+    films.chmod(0o555)
+    try:
+        look = api.get("/api/engine/folder", params={"path": str(films)}).json()
+        assert look["unwritable"]
+        saved = api.post(URL, json={"libraries": [_setup("1", "movie", films)]}).json()
+        [root] = saved["roots"]
+        assert root["unmarked"] and not root["away"]
+        assert saved["said"] == [presence.UNMARKED.format(folder=films)]
+
+        url = f"/api/engine/roots/{root['id']}/connected"
+        refused = api.post(url)
+        assert refused.status_code == 409 and "can’t write" in refused.json()["message"]
+    finally:
+        films.chmod(0o755)
+    assert api.post(url).status_code == 200
+    assert not api.get(URL).json()["roots"][0]["unmarked"]
+
+
+def test_an_away_folder_that_takes_no_writing_is_still_said_to_be_away(api, conn, tmp_path):
+    films, _ = _empty_library(api, tmp_path)
+    _emptied(conn, films)
+    films.chmod(0o555)  # as the mount point an unplugged disk leaves behind may be
+    try:
+        [root] = api.get(URL).json()["roots"]
+        assert root["away"] and not root["unmarked"]
+    finally:
+        films.chmod(0o755)

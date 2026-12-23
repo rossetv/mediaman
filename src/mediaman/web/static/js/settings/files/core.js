@@ -197,13 +197,15 @@
     var sub = document.querySelector('.setg-pg .stx-link[data-sec="files"] .stx-link__sub');
     if (!sub || !F.data) return;
     var lost = F.data.roots.filter(function (r) { return r.exists === false && r.libraries.length; })[0];
-    var empty = F.data.roots.filter(function (r) { return r.asks && r.libraries.length; })[0];
+    var shut = F.data.roots.filter(function (r) { return r.unmarked && r.libraries.length; })[0];
+    var away = F.data.roots.filter(function (r) { return r.away && r.libraries.length; })[0];
     var unset = !F.saved.libraries.length && F.plex && F.plex.libraries.length;
     sub.textContent = lost ? lost.path + ' can’t be found'
-      : empty ? (empty.unmarked ? 'Can’t write to ' + empty.path : empty.path + ' is empty')
+      : shut ? 'Can’t write to ' + shut.path
+      : away ? away.path + ' isn’t connected'
       : unset ? 'Not set up yet' : 'How good, and where it goes';
     sub.classList.toggle('is-bad', !!lost);
-    sub.classList.toggle('is-warn', !lost && !!empty);
+    sub.classList.toggle('is-warn', !lost && !!(shut || away));
   }
 
   /* ── The save bar ── */
@@ -280,6 +282,7 @@
       nav();
       if (isDirty()) { changed(); return true; }
       bar.saved('Saved', answer.trial ? 'Nothing is downloaded on trial.' : 'Counts from the next search.', fromKeyboard);
+      if (answer.said && answer.said.length) window.UIFeedback.toast(answer.said.join(' '));
       return true;
     }).catch(function (err) {
       var wait = err && err.status === 429 && err.data && err.data.retry_after;

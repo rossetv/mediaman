@@ -91,3 +91,34 @@ def test_a_folder_that_takes_no_writing_or_is_away_is_said_in_the_list() -> None
     }
     assert got["nav"].startswith("Can’t write to /media/films")
     assert got["away"] == {"bad": "/media/films isn’t connected"}
+    assert got["awayNav"] == "/media/films isn’t connected"
+
+
+def test_a_folder_that_is_away_is_said_and_checking_again_does_not_call_it_back() -> None:
+    got = _run("folderAway")
+
+    assert "isn’t connected" in got["said"] and "choose it again" in got["said"]
+    assert got["room"] == ""  # the figures would be of whatever disk the empty folder is on
+    assert got["checked"] == ["/media/films still isn’t connected"]
+
+
+def test_pressing_the_folder_in_use_while_it_is_away_chooses_it_again_with_nothing_to_save() -> (
+    None
+):
+    got = _run("folderAway")
+
+    assert got["refused"] == ["Still not there."]
+    assert got["posts"] == ["/api/engine/roots/4/connected"] * 2
+    assert len(got["told"]) == 1 and "/media/films" in got["told"][0]
+    assert not got["saveBar"] and got["after"] == "" and got["focused"]
+    assert got["postsAfter"] == 0  # it is not away any more, so the press only picks it
+
+
+def test_a_folder_that_takes_no_writing_is_said_as_soon_as_it_is_picked() -> None:
+    got = _run("folderUnwritable")
+
+    assert "can’t write to this folder. Check its permissions" in got["inUse"]
+    assert got["posts"] == ["/api/engine/roots/4/connected"] and got["tried"] == ""
+    # Not saved yet, so there is nothing to try again with: picking it looks once more.
+    assert "can’t write to this folder" in got["picked"] and not got["button"]
+    assert got["other"] == ""

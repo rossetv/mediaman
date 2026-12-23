@@ -157,6 +157,17 @@ async function page(view, data, answers, realHome) {
   return seen;
 }
 
+/* The folder of library 1 as its page has it, its warning at the top; returns what gives the block. */
+function folderView(p) {
+  let block;
+  p.F.register('library', { title: () => '', redraw: () => block.sync(), draw: (v) => {
+    block = p.F.folderBlock('1', false);
+    v.body.appendChild(block.ask);
+    v.body.appendChild(block.el);
+  } });
+  return () => block;
+}
+
 /* ── The scenarios ── */
 
 const scenarios = {
@@ -167,11 +178,79 @@ const scenarios = {
 
   /* What is said of a library whose folder takes no writing, or whose disk is away. */
   async folderShut() {
-    const root = { id: 4, kind: 'movie', path: '/media/films', exists: true, asks: true, unmarked: true, deletable: 'no', free_bytes: null, libraries: ['1'] };
+    const root = { id: 4, kind: 'movie', path: '/media/films', exists: true, unmarked: true, deletable: 'no', free_bytes: null, libraries: ['1'] };
     const p = await page('settings/files', { libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 7, root_folder_id: 4 }], roots: [root] });
     const out = { shut: p.F.libs.trouble('1'), nav: p.nav() };
-    Object.assign(p.F.data.roots[0], { asks: false, unmarked: false, away: true });
+    Object.assign(p.F.data.roots[0], { unmarked: false, away: true });
     out.away = p.F.libs.trouble('1');
+    p.F.nav();
+    out.awayNav = p.nav();
+    return out;
+  },
+
+  // A folder whose disk is away: said, checked again, and chosen again by pressing its row.
+  async folderAway() {
+    let away = true;
+    let refuses = true;
+    const films = () => ({ ok: true, profiles: [], mappings: [], client: null, found: [],
+      libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 7, root_folder_id: 4 }],
+      roots: [{ id: 4, kind: 'movie', path: '/media/films', exists: true, away, unmarked: false, deletable: 'yes',
+        free_bytes: 9e10, total_bytes: 1e11, libraries: ['1'], titles: 0 }] });
+    const p = await page('settings/files', {}, {
+      'GET /api/engine/quality-files': films,
+      'POST /api/engine/roots/4/connected': () => {
+        if (refuses) return new APIError('cannot_use', 'no', 409, null, { message: 'Still not there.' });
+        away = false;
+        return { ok: true };
+      },
+    });
+    const block = folderView(p);
+    await p.go('settings/files/library-1');
+    const state = () => p.top().querySelector('[data-state]').textContent;
+    const row = () => p.press(p.top().querySelector('.yo-pick-row'));
+    const posts = () => p.calls.filter((c) => c[0] === 'POST').map((c) => c[1]);
+    const out = { said: state(), room: p.text('[data-space]')[0] };
+    await p.press(p.top().querySelector('[data-again]'));
+    out.checked = p.errors.splice(0);
+    await row();
+    out.refused = p.errors.splice(0);
+    refuses = false;
+    await row();
+    out.posts = posts();
+    out.told = p.toasts.map((t) => t.message);
+    out.saveBar = p.doc.getElementById('setg-files-bar').classList.contains('on') || p.F.isDirty();
+    out.after = state();
+    out.focused = p.doc.activeElement === block().el.querySelector('.stxf-pick');
+    await row();
+    out.postsAfter = posts().length - out.posts.length;
+    return out;
+  },
+
+  // A folder that takes no writing: one in use, then one picked and not saved yet.
+  async folderUnwritable() {
+    const look = (where) => 'GET /api/engine/folder?path=' + encodeURIComponent(where);
+    let shut = true;
+    const root = () => ({ id: 4, kind: 'movie', path: '/media/films', exists: true, unmarked: shut, deletable: 'yes',
+      free_bytes: 9e10, total_bytes: 1e11, libraries: ['1'], titles: 0 });
+    const p = await page('settings/files', {}, {
+      'GET /api/engine/quality-files': () => ({ ok: true, profiles: [], mappings: [], client: null, roots: [root()],
+        found: ['/media/new', '/media/open'], libraries: [{ plex_library_id: '1', kind: 'movie', profile_id: 7, root_folder_id: 4 }] }),
+      'POST /api/engine/roots/4/connected': () => { shut = false; return { ok: true }; },
+      [look('/media/new')]: { ok: true, found: true, unwritable: true },
+      [look('/media/open')]: { ok: true, found: true, unwritable: false },
+    });
+    const block = folderView(p);
+    await p.go('settings/files/library-1');
+    const top = () => (block().ask.querySelector('.setg-fold').classList.contains('is-shut') ? '' : block().ask.textContent);
+    const pick = (where) => p.press(p.top().querySelectorAll('[data-path]').find((r) => r.getAttribute('data-path') === where));
+    const inUse = top();
+    await p.press(block().ask.querySelector('[data-retry]'));
+    const out = { inUse, posts: p.calls.filter((c) => c[0] === 'POST').map((c) => c[1]), tried: top() };
+    await pick('/media/new');
+    out.picked = top();
+    out.button = !!block().ask.querySelector('[data-retry]');
+    await pick('/media/open');
+    out.other = top();
     return out;
   },
 

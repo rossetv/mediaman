@@ -4,7 +4,7 @@
  * folder is looked for before it is taken; the save adds it.
  *
  *   F.folderBlock(libraryId, open) → {el, ask, sync(), refused(message)}; *ask* holds the
- *   question of an empty folder, for the top of the page, and is shut while there is none.
+ *   warning of a folder that takes no writing, for the top of the page, and is shut without one.
  */
 (function () {
   'use strict';
@@ -15,6 +15,8 @@
 
   /* Folders asked to be forgotten, while their toast still offers Undo. */
   var forgotten = {};
+  /* Whether each folder picked and not saved yet takes no writing, by path. */
+  var unwritable = {};
 
   function kept() { return F.data.roots.filter(function (r) { return !forgotten[r.id]; }); }
 
@@ -61,7 +63,10 @@
       return note('bad', '<b>This folder can’t be found.</b> Finished downloads wait until its disk is back. Nothing is lost.', true);
     }
     if (root.exists === null) return note('warn', '<b>This folder’s disk didn’t answer.</b> mediaman can’t tell how it is.', true);
-    if (root.asks) return ''; // asked at the top of the page
+    if (root.unmarked) return ''; // said at the top of the page
+    if (root.away) {
+      return note('warn', '<b>This folder isn’t connected.</b> Downloads for it wait until its disk is back. Nothing is lost. If you emptied it yourself, choose it again.', true);
+    }
     var full = root.free_bytes !== null && root.free_bytes < F.libs.FULL;
     var why = {
       no: 'mediaman may not delete in this folder, so better copies can’t replace what you have. To allow it, add the folder to <code>MEDIAMAN_DELETE_ROOTS</code> where mediaman is set up on your server.',
@@ -72,18 +77,15 @@
     return full ? note('warn', '<b>The disk is full.</b> Downloads wait until there is room.') : '';
   }
 
-  /* Either way the button is the same yes: it marks the folder. */
-  function question(root) {
-    var also = root.warning ? ' ' + F.esc(root.warning) : '';
-    var words = root.unmarked
-      ? ['<b>mediaman can’t write to this folder.</b> Check its permissions, then try again.' + also, 'Try again']
-      : ['<b>This folder is empty. Is its disk connected?</b> Nothing is downloaded for it until you say so.' + also, 'Yes, it is'];
-    return '<div class="stxf-note is-warn" role="status"><p>' + words[0] + '</p>' +
-      '<button type="button" class="btn-test" data-yes="' + root.id + '">' + words[1] + '</button></div>';
+  /* *root* is null for a folder not saved yet, which has nothing to try again with. */
+  function cantWrite(root) {
+    return '<div class="stxf-note is-warn" role="status"><p><b>mediaman can’t write to this folder.</b> Check its permissions, then try again.</p>' +
+      (root ? '<button type="button" class="btn-test" data-retry="' + root.id + '">Try again</button>' : '') + '</div>';
   }
 
   function space(root) {
-    if (!root || root.free_bytes === null || !root.total_bytes) return '';
+    // An away folder's figures are of whatever disk its empty place is on.
+    if (!root || root.away || root.free_bytes === null || !root.total_bytes) return '';
     var free = root.free_bytes / root.total_bytes;
     return '<span class="stxf-disk" aria-hidden="true"><i style="transform:scaleX(' + (1 - free).toFixed(3) + ')"' +
       (free < 0.05 ? ' class="is-full"' : '') + '></i></span>' + (root.free_bytes >= F.libs.FULL
@@ -110,7 +112,7 @@
     var entry = F.library(id);
     var out = kept().filter(function (r) { return F.libs.rulesKind(r.kind) === kind; }).map(function (r) {
       var others = using(r.id, null, id);
-      var room = r.exists === false ? 'Can’t be found' : r.free_bytes === null ? '' : r.free_bytes >= F.libs.FULL ? F.effect.size(r.free_bytes) + ' free' : 'Full';
+      var room = r.exists === false ? 'Can’t be found' : r.away ? 'Not connected' : r.free_bytes === null ? '' : r.free_bytes >= F.libs.FULL ? F.effect.size(r.free_bytes) + ' free' : 'Full';
       var sub = [room, others.length ? 'used by ' + F.join(others) : ''].filter(Boolean).join(', ');
       var unused = !r.libraries.length && !r.titles && !using(r.id, null).length;
       return folderRow(entry.root_folder_id === r.id, 'data-root="' + r.id + '"', r.path, sub, unused ? r.id : null);
@@ -165,7 +167,7 @@
     ask.tabIndex = -1;
     ask.innerHTML = F.foldHtml('', false);
     var askFold = ask.querySelector('.setg-fold');
-    var waits; // whether the folder is asked about; unknown until first drawn
+    var warns; // whether the warning is out; unknown until first drawn
     var button = el.querySelector('.stxf-pick');
     var fold = el.querySelector('.setg-fold');
     var list = el.querySelector('.stxf-folders');
@@ -205,11 +207,20 @@
       paint('space', el.querySelector('[data-space]'), space(at && at.root));
       paint('rows', list, rows(id, kind));
       paint('state', el.querySelector('[data-state]'), state(at && at.root));
-      var first = waits === undefined;
-      waits = !!(at && at.root && at.root.asks);
+      var first = warns === undefined;
+      warns = !!(at && (at.root ? at.root.unmarked : unwritable[at.path]));
       // The words stay while it folds away, so that what is below moves up and does not jump.
-      if (waits) paint('ask', askFold.querySelector('.setg-fold-inner'), question(at.root));
-      F.fold(askFold, waits, first);
+      if (warns) paint('ask', askFold.querySelector('.setg-fold-inner'), cantWrite(at.root));
+      F.fold(askFold, warns, first);
+      if (at && !at.root && unwritable[at.path] === undefined) lookAtWriting(at.path);
+    }
+
+    function lookAtWriting(path) {
+      unwritable[path] = false;
+      MM.api.get('/api/engine/folder?path=' + encodeURIComponent(path)).then(function (got) {
+        unwritable[path] = !!got.unwritable;
+        if (el.isConnected && F.library(id)) sync();
+      }, function () { delete unwritable[path]; });
     }
 
     /* Puts the library's titles in *choice*: {root} or {path}. */
@@ -217,6 +228,8 @@
       var entry = F.library(id);
       entry.root_folder_id = choice.root === undefined ? null : choice.root;
       entry.new_folder = choice.root === undefined ? choice.path : null;
+      // Picked again, it is looked at again.
+      delete unwritable[entry.new_folder];
       say('');
       input.value = '';
       F.changed();
@@ -244,6 +257,14 @@
       }
       var row = e.target.closest('.yo-pick-row');
       if (!row) return;
+      var at = F.libs.folder(F.library(id));
+      // Picking the folder in use once more, while it is away, is the word that it is right as it is.
+      if (at && at.root && at.root.away && +row.getAttribute('data-root') === at.root.id) {
+        set(false);
+        button.focus({ preventScroll: true });
+        connected(at.root.id, button);
+        return;
+      }
       choose(row.hasAttribute('data-root') ? { root: +row.getAttribute('data-root') } : { path: row.getAttribute('data-path') });
     });
     list.addEventListener('keydown', function (e) {
@@ -295,10 +316,10 @@
       else look(read.path);
     });
     input.addEventListener('input', function () { say(''); });
-    function connected(yes) {
+    /* Has the server take the folder as it is now; *back* gets the focus once it has. */
+    function connected(rootId, back) {
       var path = F.libs.folder(F.library(id)).path;
-      yes.disabled = true;
-      MM.api.post('/api/engine/roots/' + yes.getAttribute('data-yes') + '/connected').then(function () {
+      MM.api.post('/api/engine/roots/' + rootId + '/connected').then(function () {
         window.UIFeedback.success('mediaman uses ' + path + ' now.');
       }, function (err) {
         window.UIFeedback.error(MM.api.messageOf(err, 'mediaman didn’t answer. Try again.'));
@@ -306,13 +327,15 @@
         drawn.state = null;
         drawn.ask = null;
         sync();
-        // Still asked: the button, drawn anew. Answered: where the question was.
-        (waits ? ask.querySelector('[data-yes]') : ask).focus({ preventScroll: true });
+        // Still warned: the button, drawn anew. Not: where the press was.
+        (warns ? ask.querySelector('[data-retry]') : back).focus({ preventScroll: true });
       });
     }
     ask.addEventListener('click', function (e) {
-      var yes = e.target.closest('[data-yes]');
-      if (yes && waits) connected(yes);
+      var retry = e.target.closest('[data-retry]');
+      if (!retry || !warns) return;
+      retry.disabled = true;
+      connected(retry.getAttribute('data-retry'), ask);
     });
 
     el.querySelector('[data-state]').addEventListener('click', function (e) {
@@ -325,7 +348,8 @@
         var entry = F.library(id);
         if (!entry) return;
         var at = F.libs.folder(entry);
-        if (at && at.root) F.checked(F.data !== before, at.path, at.root.exists);
+        if (at && at.root && F.data !== before && at.root.exists && at.root.away) window.UIFeedback.error(at.path + ' still isn’t connected');
+        else if (at && at.root) F.checked(F.data !== before, at.path, at.root.exists);
         drawn.state = null;
         sync();
       });
