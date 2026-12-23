@@ -174,10 +174,22 @@ def test_a_redirect_to_login_is_followed_with_the_pane_as_next_and_its_hash_kept
     }
 
 
-def test_a_group_that_did_not_load_says_so_shows_profile_and_is_asked_for_again() -> None:
+def test_a_group_that_did_not_load_says_so_where_it_was_opened_and_is_tried_again() -> None:
     out = _run("didNotLoad")
-    assert out["first"] == ["/profile", "Profile", ["That did not load. Try again."]]
-    assert out["tries"] == 2
+
+    assert out["first"] == ["/history", "History", "That did not load.Try again"]
+    # Asked for twice by itself, then twice more at Try again.
+    assert (out["asked"], out["again"]) == (2, 4)
+    assert out["lost"] is not None
+
+
+def test_one_file_that_does_not_come_once_is_asked_for_again_and_nothing_is_said() -> None:
+    out = _run("comesAtTheSecondAsking")
+
+    for case in ("script", "fragment"):
+        got = out[case]
+        assert got["at"] == "/settings/integrations", case
+        assert (got["shown"], got["lost"], got["toasts"]) == (True, None, []), case
 
 
 def test_a_viewer_at_settings_gets_no_pane_and_nothing_is_fetched() -> None:
@@ -210,11 +222,22 @@ def test_a_group_s_scripts_are_all_fetched_at_once_and_run_in_their_order() -> N
     assert out["shown"] is True
 
 
-def test_a_group_whose_script_failed_runs_its_scripts_in_order_when_asked_again() -> None:
-    out = _run("scriptFailsThenRetried")
-    assert out["failed"] == {"loaded": ["/static/js/a.js"], "shown": False, "toasts": 1}
+def test_a_script_that_does_not_come_keeps_the_address_and_try_again_runs_the_rest_in_order() -> (
+    None
+):
+    out = _run("neverCameUntilTriedAgain")
+
+    assert out["failed"] == {
+        "at": "/settings/integrations",
+        "lost": "That did not load.Try again",
+        "loaded": ["/static/js/a.js"],
+        "shown": True,
+        "toasts": [],
+    }
+    assert out["at"] == "/settings/integrations"
     assert out["loaded"] == ["/static/js/a.js", "/static/js/b.js", "/static/js/c.js"]
-    assert out["shown"] is True
+    # The markup the first script took hold of is the one shown.
+    assert (out["shown"], out["lost"], out["copies"]) == (True, None, 1)
 
 
 def test_with_reduced_motion_the_pane_is_put_away_at_once() -> None:
@@ -292,7 +315,7 @@ def test_a_fragment_s_styles_and_scripts_load_only_from_the_app_s_own_static_fil
     out = _run("foreignAssets")
     assert out["assets"] == ["/static/css/ok.css", "/static/js/ok.js"]
     # a script it may not load leaves the group not loaded
-    assert out["toasts"] == ["That did not load. Try again."]
+    assert out["lost"] is not None
 
 
 def test_history_is_fetched_with_only_its_own_keys_from_the_address() -> None:
@@ -516,7 +539,7 @@ def test_the_page_is_not_marked_while_another_group_loads_or_after_it_fails() ->
         "form": True,
         "waiting": False,
         "failed": False,
-        "title": "Profile",
+        "title": "History",
     }
 
 
