@@ -32,7 +32,7 @@ from mediaman.shared.settings_reader import get_setting
 
 logger = logging.getLogger(__name__)
 
-_reads: DiskReads[dict[str, int]] = DiskReads(8, keeps=False)
+_reads: DiskReads[dict[str, int] | None] = DiskReads(8, keeps=False)
 
 _lock = threading.Lock()
 # The folders a thread is at, and those of them that were put more in since it last looked.
@@ -56,9 +56,10 @@ def folders(conn: sqlite3.Connection) -> set[str]:
     return {os.path.normpath(p.strip()) for p in paths if isinstance(p, str) and p.strip()}
 
 
-def _look(folder: str) -> dict[str, int]:
-    """``set_aside``, with a folder its disk will not show, as to a user who may not read it,
-    said in the log once and taken for empty: what is in it cannot be removed either."""
+def _look(folder: str) -> dict[str, int] | None:
+    """``set_aside``; none for a folder mediaman may not read, as what is in it cannot be removed
+    either, and None where its disk fails to say, as it may do for a moment. Each is said in the
+    log once."""
     try:
         found = set_aside(folder)
     except OSError as exc:
@@ -67,7 +68,7 @@ def _look(folder: str) -> dict[str, int]:
             _unread.add(folder)
         if not told:
             logger.warning("media.delete_aside_unread folder=%s — %s", folder, exc)
-        return {}
+        return {} if isinstance(exc, PermissionError) else None
     with _lock:
         _unread.discard(folder)
     return found
@@ -75,7 +76,7 @@ def _look(folder: str) -> dict[str, int]:
 
 def waiting(folder: str) -> dict[str, int] | None:
     """The files put aside in *folder* that are still to go, with the bytes each frees; None when
-    the disk does not say in time."""
+    the disk does not say, or not in time."""
     found = _reads.read(folder, _look)
     return found and {path: size for path, size in found.items() if path not in _stuck}
 
@@ -124,7 +125,7 @@ def _remove_all(folder: str) -> None:
     """Remove what lies aside in *folder*, and what comes meanwhile, each file tried once."""
     failed: set[str] = set()
     with removing.entered([folder]) as got_on:
-        while files := {p: size for p, size in _look(folder).items() if p not in failed}:
+        while files := {p: size for p, size in (_look(folder) or {}).items() if p not in failed}:
             path, size = next(iter(files.items()))
             got_on(size)
             # Counted by its name here until it is gone, and by this note from then on.

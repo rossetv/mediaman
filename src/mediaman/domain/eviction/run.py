@@ -544,7 +544,7 @@ class _Pass:
     def coming(self, disk: LibraryDisk) -> tuple[int, int] | None:
         """The bytes of the files that went lately, or are put aside to go, whose space may be on
         its way to *disk*, those of one whose disk cannot be told being maybe on their way to any;
-        and the bytes there of stopped downloads. None when the disk does not answer what is put
+        and the bytes there of stopped downloads. None when the disk does not tell what is put
         aside there; a folder on none of the disks that does not is left out."""
         now, disks = self.time(), list(self.disks)
         put_aside: dict[str, int] = {}

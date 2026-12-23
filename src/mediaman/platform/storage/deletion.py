@@ -757,11 +757,12 @@ def set_aside(folder: str) -> dict[str, int]:
         raise
     try:
         with os.scandir(fd) as entries:
-            found = {
-                e.name: e.stat(follow_symlinks=False)
-                for e in entries
-                if _SET_ASIDE.fullmatch(e.name)
-            }
+            found = {}
+            for entry in entries:
+                if _SET_ASIDE.fullmatch(entry.name):
+                    # One may go as it is looked at.
+                    with contextlib.suppress(FileNotFoundError):
+                        found[entry.name] = entry.stat(follow_symlinks=False)
     finally:
         os.close(fd)
     return {

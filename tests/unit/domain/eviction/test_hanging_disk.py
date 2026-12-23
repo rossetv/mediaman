@@ -549,6 +549,51 @@ def test_a_folder_of_files_put_aside_that_may_not_be_read_counts_for_nothing(wor
     )
 
 
+def test_no_title_goes_while_the_disk_fails_to_say_what_is_put_aside(world, monkeypatch, caplog):
+    """The room it lacks may be on its way there; the other disk is told of and goes on."""
+    kept = _put_aside(world, "one")
+    world.film("one", "first", days=300)
+    world.film("two", "other", days=300)
+    real, failing = os.scandir, []
+
+    def scandir(path="."):
+        if isinstance(path, int) and os.path.sameopenfile(path, failing[0]):
+            raise OSError(5, "Input/output error")
+        return real(path)
+
+    failing.append(os.open(kept, os.O_RDONLY))
+    monkeypatch.setattr(deletion.os, "scandir", scandir)
+    try:
+        aside.free(world.conn)
+        world.run_pass()
+        world.run_pass()
+    finally:
+        os.close(failing[0])
+
+    assert [title for title, _ in world.evicted()] == ["other"]
+    told = [r.getMessage() for r in caplog.records if "aside" in r.getMessage()]
+    assert len([line for line in told if str(kept.parent) in line]) == 1
+
+
+def test_a_file_put_aside_that_goes_as_it_is_looked_at_leaves_the_others_told(world, monkeypatch):
+    kept = _put_aside(world, "one")
+    going = kept / ("0" * 32)
+    going.touch()
+    real = os.scandir
+
+    @contextlib.contextmanager
+    def scandir(path="."):
+        with real(path) as entries:
+            found = list(entries)
+        if going.exists():
+            going.unlink()
+        yield iter(found)
+
+    monkeypatch.setattr(deletion.os, "scandir", scandir)
+
+    assert aside.waiting(world.folder("one")) == {str(kept / ("a" * 32)): 10 * GB}
+
+
 @pytest.fixture
 def silent(monkeypatch):
     """Make the disk silent of the files put in here, though it tells of everything else; the
