@@ -453,3 +453,130 @@ def test_an_episode_with_its_own_length_is_sized_by_it(number, taken) -> None:
 
 def test_an_episode_titled_trailer_is_taken():
     assert _judge("Example.Show.S01E02.Trailer.1080p.WEB-DL-GRP", _tv()).accepted
+
+
+# --- Language -------------------------------------------------------------
+
+_NAMED_AND_ORIGINAL = TV_PROFILE.merged(
+    {"preferred_language": "en", "prefer_original_language": True}
+)
+
+
+@pytest.mark.parametrize("original", ["fr", "ja"])
+@pytest.mark.parametrize(
+    "profile",
+    [TV_PROFILE, _EN_WANTED, _NAMED_AND_ORIGINAL],
+    ids=["no language", "english", "english and original"],
+)
+def test_only_a_third_language_alone_is_refused(profile, original) -> None:
+    own = {"fr": "FRENCH", "ja": "JAPANESE"}[original]
+    ctx = _tv(profile=profile, merged=profile, original_language=original)
+    # A home that names no language wants the original, so English is a third one there.
+    english = profile.preferred_language == "en"
+    for tags, taken in (
+        ("ENGLISH.", english),
+        (f"{own}.", True),
+        (f"{own}.ENGLISH.", True),
+        ("MULTi.", True),
+        ("", True),
+        ("GERMAN.", False),
+    ):
+        verdict = _judge(f"Example.Show.S01E02.{tags}1080p.WEB-DL-GRP", ctx)
+        assert verdict.accepted is taken, (tags, verdict.rejections)
+
+
+@pytest.mark.parametrize("original", [None, "xx", "zxx"])
+def test_no_language_is_third_to_a_title_of_no_known_original(original) -> None:
+    ctx = _tv(original_language=original)
+    assert _judge("Example.Show.S01E02.GERMAN.1080p.WEB-DL-GRP", ctx).accepted
+
+
+def test_a_third_language_copy_is_offered_for_a_person_to_pick() -> None:
+    verdict = _judge("Example.Show.S01E02.GERMAN.1080p.WEB-DL-GRP", _tv(original_language="ja"))
+    release = _as_release(verdict)
+    assert not release.takeable(replace_existing=True)
+    assert release.takeable(replace_existing=True, picked=True)
+
+
+def test_a_persons_pick_in_a_third_language_is_taken() -> None:
+    ctx = _tv(original_language="ja", chosen=frozenset({(3, "guid-1")}))
+    assert _judge("Example.Show.S01E02.GERMAN.1080p.WEB-DL-GRP", ctx).accepted
+
+
+_COPIES = ("", "ENGLISH.", "FRENCH.", "FRENCH.ENGLISH.", "MULTi.", "DUAL.", "GERMAN.")
+
+
+def _file_of(name: str, profile: QualityProfile, original: str) -> Standing:
+    row = {
+        "quality_known": 1,
+        "quality_name": "WEBDL-720p" if ".720p." in name else "WEBDL-1080p",
+        "revision_version": 1,
+        "revision_real": 0,
+        "languages": '["unknown"]',
+        "release_group": "GRP",
+        "release_title": name,
+    }
+    return file_standing(row, profile, original)
+
+
+@pytest.mark.parametrize("original", ["en", "fr", "ja"])
+@pytest.mark.parametrize(
+    "profile",
+    [TV_PROFILE, _EN_WANTED, _NAMED_AND_ORIGINAL],
+    ids=["no language", "english", "english and original"],
+)
+def test_no_two_copies_replace_each_other_in_turn(profile, original) -> None:
+    names = [
+        f"Example.Show.S01E02.{tags}{size}.WEB-DL-GRP"
+        for tags in _COPIES
+        for size in ("720p", "1080p")
+    ]
+    replaces = {
+        here: {
+            offered
+            for offered in names
+            if _judge(
+                offered,
+                _tv(
+                    profile=profile,
+                    merged=profile,
+                    original_language=original,
+                    standings={102: _file_of(here, profile, original)},
+                ),
+            ).accepted
+        }
+        for here in names
+    }
+    left = dict(replaces)
+    # Peeled from the ends: what is left after it replaces itself through others.
+    while ends := [name for name, others in left.items() if not others & left.keys()]:
+        for name in ends:
+            del left[name]
+    assert not left
+
+
+@pytest.mark.parametrize("profile", [_EN_WANTED, _NAMED_AND_ORIGINAL], ids=["english", "both"])
+@pytest.mark.parametrize("tags", ["FRENCH.", "GERMAN.", ""])
+def test_an_english_file_is_never_swapped_for_another_language(profile, tags) -> None:
+    ctx = _tv(
+        profile=profile,
+        merged=profile,
+        original_language="fr",
+        standings={102: _file_of("Example.Show.S01E02.ENGLISH.720p.WEB-DL-GRP", profile, "fr")},
+    )
+    assert not _judge(f"Example.Show.S01E02.{tags}1080p.WEB-DL-GRP", ctx).accepted
+
+
+def test_a_dub_already_here_is_neither_marked_nor_fetched_again() -> None:
+    # A home that names no language now takes no English dub, but keeps the one it has.
+    assert not TV_PROFILE.is_foreign(["en"], "ja")
+    ctx = _tv(
+        original_language="ja",
+        standings={102: _file_of("Example.Show.S01E02.ENGLISH.1080p.WEB-DL-GRP", TV_PROFILE, "ja")},
+    )
+    assert not _judge("Example.Show.S01E02.1080p.WEB-DL-NEW", ctx).accepted
+
+
+@pytest.mark.parametrize("original", ["xx", "zxx"])
+def test_a_file_of_a_title_with_no_language_is_never_a_dub(original) -> None:
+    assert not TV_PROFILE.is_foreign(["de"], original)

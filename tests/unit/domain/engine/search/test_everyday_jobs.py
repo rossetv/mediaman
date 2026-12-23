@@ -204,10 +204,10 @@ JOBS = [
     ),), [E1, BRAVO], ends=(failures.NO_VIDEO,))),
     _job("a dub nobody asked for: the original", Job(_film(original_language="en"), ((
         post(_fm("GERMAN.1080p.BluRay.x264-BRAVO"), gb=12), post(FILM, gb=8),
-    ),), [FILM]), _xfail("the default profile prefers no language, so a bigger dub is taken")),
+    ),), [FILM])),
     _job("only a dub nobody asked for: nothing", Job(_film(original_language="en"), ((
         post(_fm("GERMAN.1080p.BluRay.x264-BRAVO"), gb=12),
-    ),), []), _xfail("a dub named in another language alone is taken where nothing else is")),
+    ),), [])),
     _job("no language in the name: taken", Job(_film(original_language="en"), ((
         post(FILM, gb=8),
     ),), [FILM])),

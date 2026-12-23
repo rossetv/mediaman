@@ -556,7 +556,7 @@ def test_an_anime_release(name, read, taken):
         ("[GRP] Sora no Uta S2 - Episode 4 [1080p][WEB-DL]", "no_episode"),
         ("[GRP] Sora no Uta S2 [Vol.1][BD 1080p]", "unfit"),
         ("[GRP] Sora no Uta S2 (Part 2) [BD 1080p]", "unfit"),
-        ("[GRP] Sora no Uta - 05 [1080p][WEB-DL][HardSub FRE]", "unfit"),
+        ("[GRP] Sora no Uta - 05 [1080p][WEB-DL][HardSub FRE]", "profile,unfit"),
     ],
 )
 def test_an_anime_release_that_is_not_an_episode_is_refused(name, outcome):
@@ -821,17 +821,18 @@ def _with_file(languages: list[str], original: str = "en") -> TitleContext:
 @pytest.mark.parametrize(
     ("there", "original", "tags", "outcome"),
     [
-        (["en"], "en", "FRENCH.1080p.BluRay", "not_an_upgrade"),
-        (["unknown"], "en", "GERMAN.1080p.BluRay", "not_an_upgrade"),
+        (["en"], "en", "FRENCH.1080p.BluRay", "not_an_upgrade,profile"),
+        (["unknown"], "en", "GERMAN.1080p.BluRay", "not_an_upgrade,profile"),
         (["en"], "fr", "1080p.BluRay", "not_an_upgrade"),
         (["en"], "en", "1080p.BluRay", "ok"),
         (["en"], "en", "MULTi.1080p.BluRay", "ok"),
         (["en"], "fr", "ENG.1080p.BluRay", "ok"),
-        (["de"], "en", "FRENCH.1080p.BluRay", "ok"),
+        (["de"], "en", "FRENCH.1080p.BluRay", "profile"),
     ],
 )
 def test_a_better_picture_never_costs_the_preferred_language(there, original, tags, outcome):
     verdict = _verdict(f"Quiet.Orchard.2021.{tags}-GRP", _with_file(there, original))
     assert _outcome(verdict) == outcome
     # a person who picks it may still have it
-    assert all(r.kind is RejectionKind.EXISTING_FILE for r in verdict.rejections)
+    picks = {RejectionKind.EXISTING_FILE, RejectionKind.GROUP}
+    assert all(r.kind in picks for r in verdict.rejections)

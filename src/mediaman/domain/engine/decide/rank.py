@@ -3,7 +3,8 @@ the most wanted episodes.
 
 Adapted from Sonarr (https://github.com/Sonarr/Sonarr) and Radarr (https://github.com/Radarr/Radarr),
 DecisionEngine/DownloadDecisionComparer.cs, Copyright (c) Team Sonarr and Team Radarr, GPL-3.0.
-Order, first difference wins: quality, revision, language (Dolby Vision breaks a tie), episode
+Order, first difference wins: language (the one asked for, then the original), quality,
+revision, which languages a tie holds, Dolby Vision, episode
 count (a season pack outranks any other release, then a standard show prefers fewer episodes and
 an anime more), lowest episode, indexer priority, age (under an hour, up to a day, up to a week,
 then logarithmic buckets, newer first) and size (in 200 MB steps per episode, larger first).
@@ -173,7 +174,8 @@ def _key(
 ) -> tuple[int | float | tuple[int, int], ...]:
     doubt, by_id = _doubt(c, ctx)
     quality = ctx.merged.rank(c.quality)
-    score = ctx.merged.ranking_score(list(c.languages), c.dolby_vision, ctx.original_language)
+    languages = list(c.languages)
+    dolby_vision = c.dolby_vision and ctx.merged.dolby_vision_allowed
     lowest = min((numbers.get(i, (0, 0)) for i in c.episode_ids), default=(0, 0))
     count = len(c.episode_ids)
     return (
@@ -181,10 +183,13 @@ def _key(
         # its quality: the other show's may come in a better one. One with a year that is no
         # show's comes last.
         doubt,
+        # The language comes before the picture: a dub is not watched however sharp it is.
+        ctx.merged.sound(languages, ctx.original_language),
         -(quality if quality is not None else -1),
         -c.revision.real,
         -c.revision.version,
-        -score,
+        *ctx.merged.language_tie(languages, ctx.original_language),
+        -dolby_vision,
         by_id,
         not c.season_pack,
         -count if ctx.series_type == "anime" else count,
