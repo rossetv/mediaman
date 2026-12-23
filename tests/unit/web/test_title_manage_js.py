@@ -131,11 +131,20 @@ def test_what_is_still_on_its_way_is_said_to_stay_and_the_show_is_not_meant_whol
     assert out["all"].startswith("All that is here")
     assert out["go"].startswith("Delete all that is here")
     assert "Season 3 and Season 4 are still on their way and stay." in out["question"]
+    assert "no longer fetched" not in out["question"]
     assert out["sent"] == [None]
 
 
 def test_only_all_of_a_show_is_deleted_as_the_whole_show() -> None:
     assert _run("wholeShow") == [[[["4402"], True]], [[["4402"], None]]]
+
+
+def test_deleting_all_of_a_followed_show_says_new_episodes_are_no_longer_fetched() -> None:
+    out = _run("followedShow")
+    said = "New episodes are no longer fetched."
+    assert said in out["all"]
+    assert said not in out["notFollowed"]
+    assert said not in out["one"]
 
 
 def test_a_delete_that_is_not_answered_is_not_sent_again_and_is_not_said_to_have_failed() -> None:

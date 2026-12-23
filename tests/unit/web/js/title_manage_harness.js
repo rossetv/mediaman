@@ -272,11 +272,25 @@ const scenarios = {
     }
     return out;
   },
+  /* What the question says of a show that is followed, and of one that is not. */
+  async followedShow() {
+    const out = {};
+    for (const [name, follows, key] of [['all', true, 'all'], ['notFollowed', false, 'all'], ['one', true, 'season-4401']]) {
+      const p = show([season(1), season(2)]);
+      p.page.n.follows = follows;
+      await p.press(p.row('delete'));
+      await p.tick(key);
+      await p.press(p.row('go', p.sheet()));
+      out[name] = p.question()[1];
+    }
+    return out;
+  },
   /* All that is here ticked, with a season downloading, one looked for and one only announced. */
   async stillComing() {
     const p = show([season(1), season(2)]);
     const now = (number, more) => ({ number, status: 'asked', asked: true, have: 0, out: 8, all: 8, part: null, coming: [], ...more });
     p.page.n.seasons = [now(1, { have: 8 }), now(2, { have: 8 }), now(3, { part: { state: 'downloading' } }), now(4), now(5, { out: 0, part: { state: 'coming' } })];
+    p.page.n.follows = true;
     await p.press(p.row('delete'));
     const all = p.sheet().querySelector('.tk--all').textContent;
     await p.tick('all');

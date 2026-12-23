@@ -701,7 +701,7 @@
           admin.deleteSeasons(wrapper().show_rk, T.page.data().title, on.map(function (s) { return { id: s.id, number: s.number }; }), b, on.length === held.length ? coming : null, function (on) {
             deleting = on;
             sheet.render();
-          }, sayWhy()).then(function (out) {
+          }, sayWhy(), (T.page.now() || {}).follows).then(function (out) {
             busy = deleting = false;
             if (out.ok) {
               mine().picks = {};
