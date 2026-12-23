@@ -1,0 +1,151 @@
+"""A title's page on a narrow and a wide screen: an episode's More stands clear of its text, Back
+closes what is over the page before it leaves it, and the Trailer button holds its words."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from typing import Any
+
+import pytest
+
+from tests.e2e.watch import capture
+from tests.e2e.watch.app import WatchApp
+
+pytestmark = [pytest.mark.e2e, pytest.mark.usefixtures("watch_state")]
+
+_LONG = "The harbour keeps its own hours and nobody on the night shift will say why. " * 8
+_WIDTHS = (1440, 820, 390, 360)
+# Each pair of boxes, one of More and one of the row's words, that share any room.
+_OVERLAPS = """() => [...document.querySelectorAll('.sl__s.is-open .watch-eprow')].flatMap((row) => {
+  const more = row.querySelector('.ttl-more');
+  if (!more || !more.getClientRects().length) return [];
+  const b = more.getBoundingClientRect();
+  return [...row.querySelectorAll('.watch-ep__title, .watch-ep__fact, .watch-ep__about')]
+    .filter((text) => {
+      const t = text.getBoundingClientRect();
+      return Math.min(b.right, t.right) - Math.max(b.left, t.left) > 0.5
+        && Math.min(b.bottom, t.bottom) - Math.max(b.top, t.top) > 0.5;
+    })
+    .map((text) => `${more.getAttribute('aria-label')} over ${text.className}`);
+})"""
+_OFFERED = """() => [...document.querySelectorAll('.sl__s.is-open .watch-eprow')].slice(0, 2)
+  .map((row) => !!row.querySelector('.ttl-more').getClientRects().length)"""
+
+
+def _assisted(route: Any) -> None:
+    """The AI to ask, so the title also offers titles like it: the most its buttons have to share."""
+    answer = route.fetch()
+    route.fulfill(response=answer, json={**answer.json(), "available": True})
+
+
+def _patched(route: Any) -> None:
+    """A trailer, one long description and one short, in the title and in its season's words."""
+    answer = route.fetch()
+    said = answer.json()
+    said["trailer_key"] = "abcdefghijk"
+    said["episodes"][0]["summary"] = _LONG
+    said["episodes"][1]["summary"] = "Short."
+    route.fulfill(response=answer, json=said)
+
+
+@pytest.fixture
+def page(browser: Any, watch_app: WatchApp) -> Iterator[Any]:
+    context = capture.new_context(
+        browser, watch_app.url, viewport="390", token=watch_app.token("amy"), clock=False
+    )
+    page = context.new_page()
+    page.route("**/api/search/assist", _assisted)
+    page.route("**/api/watch/title/*", _patched)
+    page.route("**/api/watch/title/*/season/*", _patched)
+    page.route("**/api/watch/tracks/*", lambda route: route.fulfill(json={"remembered": False}))
+    page.goto(f"{watch_app.url}/")
+    page.goto(f"{watch_app.url}/show/little-hours-3015")
+    page.wait_for_selector(".sl__s.is-open .watch-eprow .ep-more")
+    page.wait_for_timeout(700)
+    yield page
+    capture.close(page)
+
+
+def test_more_never_stands_over_an_episodes_text(page: Any) -> None:
+    for width in _WIDTHS:
+        page.set_viewport_size({"width": width, "height": 900})
+        page.wait_for_timeout(400)
+        assert page.evaluate(_OFFERED) == [True, False], width
+        assert page.evaluate(_OVERLAPS) == [], f"folded at {width}"
+        more = page.locator(".sl__s.is-open .watch-eprow .ttl-more").first
+        more.click()
+        page.wait_for_timeout(700)
+        assert page.evaluate(_OVERLAPS) == [], f"opened at {width}"
+        more.click()
+        page.wait_for_timeout(700)
+
+
+def _menu(page: Any) -> None:
+    page.locator(".sl__s.is-open .ep-more").first.click()
+    page.wait_for_selector("#title-sheet")
+
+
+def _back(page: Any) -> None:
+    page.evaluate("() => history.back()")
+    page.wait_for_timeout(500)
+
+
+def _on_the_title(page: Any) -> bool:
+    return "/show/little-hours" in page.url and page.locator(".watch-eprow").first.is_visible()
+
+
+def test_back_closes_an_episodes_menu_and_stays_on_the_title(
+    page: Any, watch_app: WatchApp
+) -> None:
+    _menu(page)
+    _back(page)
+    assert page.locator("#title-sheet").count() == 0
+    assert _on_the_title(page)
+
+    # A question over the menu goes first, alone.
+    _menu(page)
+    page.evaluate("() => { window.UIFeedback.confirm({ title: 'Sure?' }); }")
+    page.wait_for_selector(".ui-confirm-overlay")
+    _back(page)
+    assert page.locator(".ui-confirm-overlay").count() == 0
+    assert page.locator("#title-sheet").count() == 1
+    _back(page)
+    assert page.locator("#title-sheet").count() == 0
+
+    # So does the chooser the menu opens in its own place.
+    _menu(page)
+    page.locator('#title-sheet [data-k="lang"]').click()
+    page.wait_for_selector(".lp-x")
+    _back(page)
+    page.wait_for_selector(".lp-x", state="detached")
+    assert _on_the_title(page)
+
+
+@pytest.mark.parametrize("way", ["escape", "outside", "choice"])
+def test_a_menu_closed_on_the_page_leaves_no_step_behind(
+    page: Any, watch_app: WatchApp, way: str
+) -> None:
+    _menu(page)
+    if way == "escape":
+        page.keyboard.press("Escape")
+    elif way == "outside":
+        page.mouse.click(10, 10)
+    else:
+        page.locator('#title-sheet [data-k="lang"]').click()
+        page.wait_for_selector(".lp-x")
+        page.keyboard.press("Escape")
+        page.wait_for_selector(".lp-x", state="detached")
+    page.wait_for_selector("#title-sheet", state="detached")
+    page.wait_for_timeout(500)
+
+    _back(page)
+    page.wait_for_url(f"{watch_app.url}/")
+
+
+@pytest.mark.parametrize("width", [360, 390])
+def test_the_trailer_button_holds_its_words(page: Any, width: int) -> None:
+    page.set_viewport_size({"width": width, "height": 800})
+    page.wait_for_timeout(400)
+    spill = page.eval_on_selector(".ttl__trailer", "(b) => b.scrollWidth - b.clientWidth")
+
+    assert spill <= 0

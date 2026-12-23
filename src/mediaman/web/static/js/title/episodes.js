@@ -367,7 +367,7 @@
       a.after(button);
     }
     about.textContent = e.summary;
-    clamp(li, about);
+    clamp(a, about);
   }
 
   /* ── An episode that is not here ── */

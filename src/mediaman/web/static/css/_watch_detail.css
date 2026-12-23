@@ -764,7 +764,7 @@ html.has-ttl:not(.has-player, .has-tv-rem, .has-lang-sheet) .ui-toast--error:not
 .ttl-more:active { opacity: .6; }
 .ttl-more:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; border-radius: var(--r-xs); }
 /* In the row's link, which leaves the room for it, and beside it in the page. */
-.ttl .watch-ep.is-long > .watch-ep__about { margin-bottom: 26px; }
+.ttl .watch-ep.is-long > .watch-ep__about { margin-bottom: 28px; }
 .ttl .watch-ep__more { grid-area: 1 / 1; z-index: 1; align-self: end; margin: 0 0 8px calc(12px + 24px + 184px + 2 * 18px); }
 
 /* What a picture says of its episode. */
@@ -953,7 +953,6 @@ html.has-ttl:not(.has-player, .has-tv-rem, .has-lang-sheet) .ui-toast--error:not
   .ttl .watch-eprow { grid-template-columns: minmax(0, 1fr) 48px; }
   .ttl .watch-eprow > .mk-ep { margin-top: 20px; }
   .ttl .watch-ep__more { margin-left: calc(8px + 20px + 116px + 2 * 12px); }
-  .ttl .watch-ep.is-long > .watch-ep__about { margin-bottom: 24px; }
   .ttl .watch-ep__play { width: 34px; height: 34px; }
   .ttl-epskel { grid-template-columns: 116px minmax(0, 1fr); gap: 12px; padding-left: 32px; }
   .ttl__season.is-gone,
