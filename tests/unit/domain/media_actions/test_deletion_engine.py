@@ -286,6 +286,34 @@ def test_two_links_that_both_go_are_room_once_in_the_preview_and_the_record(
     assert booked[0] == size
 
 
+def test_files_a_disk_gives_one_number_at_one_link_each_are_room_each(conn, root, monkeypatch):
+    engine = _engine(root)
+    paths = _season(engine)
+    size = sum(os.path.getsize(p) for p in paths)
+    look = deletion._look
+
+    def one_number(found):
+        return {
+            path: os.stat_result((one.st_mode, 7, one.st_dev, 1, 0, 0, one.st_size, 0, 0, 0))
+            for path, one in look(found).items()
+        }
+
+    monkeypatch.setattr(deletion, "_look", one_number)
+    _switch_on(monkeypatch, engine)
+    _item(conn, "s1", paths, season=1)
+
+    preview = delete_preview(
+        conn, ["s1"], [], user="admin", role="admin", reauthed=True, secret_key="test-secret"
+    )
+    _delete(conn, "s1")
+
+    assert preview.bytes_freed == 100 * len(paths)
+    booked = conn.execute(
+        "SELECT space_reclaimed_bytes FROM audit_log WHERE action = 'deleted'"
+    ).fetchone()
+    assert booked[0] == size
+
+
 def test_a_seasons_files_the_engine_gives_back_go_even_where_plex_lists_fewer(
     conn, root, monkeypatch
 ):

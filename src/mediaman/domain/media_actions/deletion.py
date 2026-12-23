@@ -338,9 +338,11 @@ def _frees_nothing(found: Mapping[str, os.stat_result], gone: Collection[str]) -
     A file's room comes back only when every one of its links is among those *gone*, and then
     once, however many of them there are.
     """
-    links: dict[tuple[int, int], list[str]] = {}
+    links: dict[tuple[int, int] | str, list[str]] = {}
     for path, one in found.items():
-        links.setdefault((one.st_dev, one.st_ino), []).append(path)
+        # Some disks give unrelated files one inode number, so one link is never grouped.
+        key = (one.st_dev, one.st_ino) if one.st_nlink > 1 else path
+        links.setdefault(key, []).append(path)
     nothing: set[str] = set()
     for names in links.values():
         if found[names[0]].st_nlink > len(names) or not set(names) <= set(gone):
