@@ -9,11 +9,10 @@
  *     what stays, hatched is reclaimable, and free is an empty track. The strip is drawn with the
  *     storage panel's own bar and swatches (_watch_space.css), as the panel can open over it.
  *   - Keep Cleanup's side line to the switch.
- *   - Paint each service's tile (#ov-status) as its check answers, and the line above them.
+ *   - Paint each service's tile (#ov-status) as its check answers.
  *
  * Cross-module dependencies:
  *   MM.api  (core/api.js)
- *   MM.settings.integrations.summary (settings/integrations.js) — the line above the services
  *   MM.settings.integrations.mailFields (settings/integrations.js) — what sending an email needs
  *   MM.settings.savebar.isEdited
  *
@@ -171,6 +170,7 @@
     var key   = document.getElementById('ov-storage-key');
     var note  = document.getElementById('ov-storage-note');
     if (!bar || !chips || !big || !key || !note) return;
+    keepRoom(bar.closest('.ov-storage'), bar.classList.contains('skel'));
     bar.classList.remove('skel');
     bar.replaceChildren();
     chips.replaceChildren();
@@ -225,6 +225,12 @@
   }
 
   var shownStorage = null;
+
+  /* *box* as it was served, while the disks were read, is never made smaller by what comes of it:
+     what is under it would jump up. One not on screen has no height to keep. */
+  function keepRoom(box, reading) {
+    if (box && reading && box.offsetHeight) box.style.minHeight = box.offsetHeight + 'px';
+  }
 
   // What the eviction switch on the page says, or null with no switch to read.
   function evictionOn() {
@@ -283,6 +289,7 @@
     var key = document.getElementById('set-now-key');
     var words = document.getElementById('set-now-words');
     if (!box || !bar || !key || !words) return;
+    keepRoom(box, box.classList.contains('is-loading'));
     box.classList.remove('is-loading');
     bar.classList.remove('skel');
     bar.replaceChildren();
@@ -499,12 +506,6 @@
         dot.setAttribute('role', 'img');
         dot.setAttribute('aria-label', word);
       }
-    }
-    var line = document.getElementById('ov-services-sum');
-    if (line && MM.settings.integrations) {
-      var sum = MM.settings.integrations.summary();
-      line.textContent = sum.text;
-      line.classList.toggle('is-bad', sum.problems > 0);
     }
   }
 

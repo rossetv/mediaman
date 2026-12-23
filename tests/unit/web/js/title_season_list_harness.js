@@ -490,7 +490,7 @@ const scenarios = {
   /* Of episodes switched off, one that is here still says why it does not play. */
   async heldOff() {
     const t = setUp('ttl_mixed', { admin: true, facts: FACTS });
-    await t.open(3, answer([], [miss(1, 'unset', false), miss(2, 'looking', false)]));
+    await t.open(3, answer([], [{ ...miss(1, 'unset', false), why: 'Plex isn’t set up' }, miss(2, 'looking', false)]));
     return t.episodes(3).map((e) => e.said);
   },
 

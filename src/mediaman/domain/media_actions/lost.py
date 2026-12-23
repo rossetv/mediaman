@@ -87,6 +87,15 @@ def _refused(said: str, status: int) -> AddResult:
     return AddResult("refused", said, status=status, reason="refused", extra=extra)
 
 
+def is_offered(conn: sqlite3.Connection, title: Title, name: str, *, admin: bool) -> bool:
+    """Whether this person may get the film again, whose file is seen to be gone."""
+    from mediaman.domain.engine.live import lost
+
+    return refusal(conn, title, name, None, (), admin=admin) is None and bool(
+        lost.gone(conn, title.key)
+    )
+
+
 def offered(
     conn: sqlite3.Connection,
     title: Title,
@@ -96,10 +105,15 @@ def offered(
     *,
     admin: bool,
 ) -> set[int]:
-    """Those of *episodes* of *season* that this person may get again."""
+    """Those of *episodes* of *season* that this person may get again: their files are seen to
+    be gone."""
+    from mediaman.domain.engine.live import lost
+
     if not episodes or refusal(conn, title, name, season, (), admin=admin):
         return set()
-    return {n for n in episodes if not refusal(conn, title, name, season, [n], admin=admin)}
+    may = {n for n in episodes if not refusal(conn, title, name, season, [n], admin=admin)}
+    truly = lost.gone(conn, title.key, [EpisodeRef(season, n) for n in may]) if may else ()
+    return {n for n in may if EpisodeRef(season, n) in truly}
 
 
 def get_again(

@@ -24,6 +24,7 @@ from mediaman.domain.eviction.config import EvictionConfig, read_eviction_config
 from mediaman.domain.eviction.disks import (
     LibraryDisk,
     disk_name,
+    has_library_folders,
     libraries_without_folder,
 )
 from mediaman.domain.eviction.line import (
@@ -293,6 +294,16 @@ def _cached_disk_usage(base_path: str) -> dict[str, int]:
         # Plain assignment so an expired entry is replaced, not kept.
         _disk_usage_cache[base_path] = (now, fresh)
     return fresh
+
+
+def storage_shape(conn: sqlite3.Connection) -> str:
+    """Which drawing ``space_stats`` will come to, as far as can be told with no disk waited for:
+    of the ``libraries``' folders, of the ``whole`` media folder, once that has been read, or
+    ``bare``, with nothing to draw.
+    """
+    if has_library_folders(conn):
+        return "libraries"
+    return "whole" if _get_media_path() in _disk_usage_cache else "bare"
 
 
 def _media_root_figures(conn: sqlite3.Connection) -> dict[str, Any]:

@@ -193,6 +193,65 @@ def test_only_the_lost_episodes_of_a_season_are_offered_again(client, home):
     assert [e["number"] for e in missing if e.get("again")] == [2]
 
 
+@pytest.mark.parametrize(
+    ("why", "badge"),
+    [
+        ("unplugged", "Disk isn’t connected"),
+        ("unplugged, its mount point left", "Disk isn’t connected"),
+        ("silent", "Can’t play yet"),
+        ("failing", "Can’t play yet"),
+        ("a disk inside the library unplugged", "File can’t be found"),
+        ("a linked disk unplugged", "File can’t be found"),
+    ],
+)
+def test_a_disk_that_is_unplugged_or_silent_offers_nothing_again(
+    client, home, monkeypatch, tmp_path, why, badge
+):
+    presence.note_seen(home.conn, mark_root)
+    answers = threading.Event()
+    files = {str(home.film), str(home.episode(2))}
+    real, look = os.stat, on_disk.look_at_all
+
+    def bad(path, *args, **kwargs):
+        if str(path) in files:
+            if why == "silent":
+                answers.wait()
+            raise OSError(5, "Input/output error")
+        return real(path, *args, **kwargs)
+
+    if why in ("silent", "failing"):
+        monkeypatch.setattr(os, "stat", bad)
+        monkeypatch.setattr(on_disk, "look_at_all", lambda paths, read, **_: look(paths, read, 0.1))
+    elif why.startswith("unplugged"):
+        for library in (home.films, home.tv):
+            library.rename(library.with_name(f"{library.name} unplugged"))
+            if "left" in why:
+                library.mkdir()
+    elif why.startswith("a disk inside"):
+        for table, library, name in (
+            ("engine_movies", home.films, "Quarry"),
+            ("engine_series", home.tv, "Harbour Lights"),
+        ):
+            (library / "second").mkdir()
+            home.conn.execute(
+                f"UPDATE {table} SET path = ? WHERE title = ?", (f"second/{name}", name)
+            )
+        home.conn.commit()
+    else:
+        for folder in (home.film.parent, home.episode(2).parent.parent):
+            folder.rename(tmp_path / f"{folder.name} unplugged")
+            folder.symlink_to(tmp_path / "gone")
+    try:
+        film = client("alex").get(f"{FILM}/now").json()["plex"]
+        season = client("alex").get(f"{SHOW}/season/1").json()["missing"]
+    finally:
+        answers.set()
+
+    assert film["badge"] == badge and "request" not in film
+    assert {e["why"] for e in season} == {badge}
+    assert not any(e.get("again") for e in season)
+
+
 def test_opening_the_page_lets_nothing_go(client, home):
     home.film.unlink()
     home.episode(2).unlink()

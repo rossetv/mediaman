@@ -23,6 +23,7 @@
  *     .state        GET /api/setup/state
  *     .downloading  GET /api/engine/downloading, null where there is none to ask
  *     .job          GET /api/setup/import, null until read; followed while a job runs
+ *     .lost         whether the last reload could not read the state or downloading
  *     libraries     GET /api/setup/libraries without counts, once Plex has libraries; {error} when
  *                   it was refused, null until it answers
  *     tmdb          the answer of the stored TMDB check, null until it answers
@@ -328,7 +329,7 @@
       },
       /* *fresh*: not an answer already in, as when something ended that no write tells of. */
       reload: function (fresh) {
-        var turn = ++asked;
+        var turn = ++asked, unread = false;
         return MM.api.get('/api/setup/state').then(function (state) {
           if (!state.admin) return [state, null, null];
           /* With downloading switched off there is no such address to ask. A failed read keeps the
@@ -336,7 +337,7 @@
           var downloading = state.mode === 'off' ? null
             // Shared with what else on the page asks as it opens (the entry in Settings' list).
             : MM.api.get('/api/engine/downloading', fresh ? undefined : { recent: true })
-              .catch(function () { return ctx.downloading; });
+              .catch(function () { unread = true; return ctx.downloading; });
           return Promise.all([state, downloading, MM.api.get('/api/setup/import').catch(function () { return ctx.job; })]);
         }).then(function (got) {
           /* An older read that answers late says nothing. */
@@ -344,10 +345,18 @@
           ctx.state = got[0];
           ctx.downloading = got[1];
           ctx.job = got[2];
+          ctx.lost = unread;
           ctx.emit();
           follow();
           if (ctx.state.admin) slow(turn);
           return ctx;
+        }, function (err) {
+          /* What is on show is from before: the page says it could not check. */
+          if (turn === asked && ctx.state) {
+            ctx.lost = true;
+            ctx.emit();
+          }
+          throw err;
         });
       },
     };

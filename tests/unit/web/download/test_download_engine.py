@@ -287,7 +287,7 @@ def test_the_page_of_a_held_film_that_cannot_play_says_why_and_offers_no_get(
 
     page = TestClient(app).get(f"/download/{_token(secret_key)}").text
 
-    assert "Can’t play yet" in page
+    assert '<span class="share-pill__in">Plex isn’t set up</span>' in page
     assert "It’s here, but Plex isn’t set up yet" in page
     assert "data-dl" not in page
     assert "On its way" not in page
@@ -305,7 +305,9 @@ def test_get_pressed_for_a_held_film_that_cannot_play_says_why(
 
 
 @pytest.mark.parametrize(
-    ("there", "badge"), [(False, "Can’t play yet"), (True, None)], ids=["file gone", "file there"]
+    ("there", "badge"),
+    [(False, "File can’t be found"), (True, None)],
+    ids=["file gone", "file there"],
 )
 def test_the_poll_says_a_held_film_cannot_play_only_where_that_is_so(
     db_path, secret_key, fake, monkeypatch, tmp_path, there, badge

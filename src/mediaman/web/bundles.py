@@ -172,6 +172,7 @@ _WATCH_LAST_JS = (
     "js/watch/explore.js",
     "js/watch/watchnext.js",
     "js/watch.js",
+    "js/watch/behind.js",
     "js/watch-rows.js",
 )
 

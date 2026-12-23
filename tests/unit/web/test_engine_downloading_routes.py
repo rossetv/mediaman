@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 
 from mediaman.domain.engine import config_store, health_check, news_server, read_cache, state
 from mediaman.domain.engine.clients import checks, nzbget_setup
+from mediaman.domain.engine.importing.run import not_placed_reason
 from mediaman.domain.engine.indexers import search
 from mediaman.domain.engine.indexers.search import IndexerOutcome
 from mediaman.domain.engine.indexers.status import IndexerStatusService
@@ -24,6 +25,7 @@ from mediaman.domain.engine.library import presence, store
 from mediaman.domain.engine.live.config import DbStatusStore
 from mediaman.platform.rate_limit.instances import SETTINGS_WRITE_LIMITER
 from mediaman.platform.storage import disk_reads
+from mediaman.platform.storage.disk_reads import DiskReads
 from mediaman.web.routes.settings import engine_downloading
 from mediaman.web.routes.settings import router as settings_router
 from tests.helpers.factories import insert_settings
@@ -403,6 +405,16 @@ def test_held_downloads_say_their_kind(api, working, conn):
     assert _read(api)["held"] == [
         {"kind": "tv", "title": "Harbour Lights", "episodes": ["S01E03"], "reason": "no room"}
     ]
+
+
+def test_a_kept_download_leaves_the_list_once_the_episode_is_here(api, working, conn):
+    _grab(conn, working["client"], held=not_placed_reason(1_500_000_000))
+    assert [h["title"] for h in _read(api)["held"]] == ["Harbour Lights"]
+
+    episodes = [r[0] for r in conn.execute("SELECT episode_id FROM engine_grab_items")]
+    store.record_episode_file(conn, episodes, "Harbour Lights S01E03.mkv", NOW)
+
+    assert _read(api)["held"] == []
 
 
 def test_an_engine_that_did_not_start_is_told(app_factory, authed_client, conn, working, net):
@@ -946,6 +958,40 @@ def test_what_is_known_is_answered_without_asking_nzbget(api, working, net):
     # Nothing is made of folders that were not looked at, or of categories NZBGet was not asked for.
     assert {lib["state"] for lib in body["libraries"] if lib["folder"]} == {"unknown"}
     assert "checking" not in _read(api)
+
+
+def _known(api):
+    return api.get("/api/engine/downloading", params={"known": "true"}).json()
+
+
+def test_what_is_known_tells_of_what_nzbget_last_answered(api, working, net):
+    net.broken = requests.ConnectionError("refused")
+    asked = _codes(_read(api))
+    net.asked.clear()
+
+    known = _codes(_known(api))
+
+    assert net.asked == []
+    assert "nzbget_never" in asked and "nzbget_never" in known
+
+
+def test_an_answer_to_another_login_is_not_told_as_known(api, working, net, conn, secret_key):
+    net.broken = requests.ConnectionError("refused")
+    _read(api)
+    config_store.update_client(conn, secret_key, working["client"], password="another one")
+
+    assert "nzbget_never" not in _codes(_known(api))
+
+
+def test_what_is_known_waits_on_no_disk(api, working, net, monkeypatch):
+    looked: list[object] = []
+    for name in ("read", "read_all"):
+        real = getattr(DiskReads, name)
+        monkeypatch.setattr(DiskReads, name, lambda *a, real=real: looked.append(a[1]) or real(*a))
+
+    _known(api)
+
+    assert looked == []
 
 
 def test_an_emptied_library_is_told_once_though_its_folder_is_still_there(

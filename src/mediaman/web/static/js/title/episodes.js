@@ -459,8 +459,8 @@
     // Just switched off, by itself or with its season, it says so before the server does.
     // One that is here still says why it does not play.
     var off = on === false || (stopping(s) && /^(looking|moving)$/.test(m.state));
-    var state = off && !MM.title.words.unplayed[m.state] ? 'stopped' : m.state;
-    kit().text(li.querySelector('small'), MM.title.words.episode({ number: m.number, title: m.title, day: m.day, state: state }, s.now || {}, page().now()));
+    var state = off && !m.why ? 'stopped' : m.state;
+    kit().text(li.querySelector('small'), MM.title.words.episode({ number: m.number, title: m.title, day: m.day, state: state, why: m.why }, s.now || {}, page().now()));
     var get = li.querySelector('.tl-get');
     if (again({ missing: [m] }).length) {
       paintAgain(get || li.appendChild(againButton()), s, [m.number], MM.title.words.again, 'Get episode ' + m.number + ' again');

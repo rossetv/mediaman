@@ -225,6 +225,8 @@
 /* ---- Overview: the line that answers, and the cards its rows stand in ---- */
 .ov-answer { display: flex; align-items: center; gap: 9px; margin: 0 2px 14px; font-size: calc(15rem / 17); line-height: 1.4; color: var(--t2); }
 .ov-answer .conn-dot { flex: none; }
+/* A finger's height that takes none of the line's. */
+.ov-answer button { margin: -12px -4px; padding: 12px 4px; border: 0; background: none; font: inherit; color: var(--accent-text); cursor: pointer; }
 .setg-pg .ov-answer .conn-dot.off { background: var(--warning); box-shadow: var(--glow-warning); }
 .setg-pg .ov-rows { margin: 0 0 14px; padding: 0 0 4px; background: var(--s1); border: 1px solid var(--hair); border-radius: var(--r-lg); }
 .setg-pg .ov-rows[hidden] { display: none; }

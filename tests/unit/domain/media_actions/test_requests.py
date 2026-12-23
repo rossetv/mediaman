@@ -903,3 +903,26 @@ def test_an_ask_cut_short_long_ago_is_not_tried_and_its_person_is_told(
     (mail,) = mailer.send.call_args_list
     assert mail.kwargs["to"] == "guest@example.com"
     assert mail.kwargs["subject"].startswith("Couldn’t find") and "2" in mail.kwargs["subject"]
+
+
+@pytest.mark.parametrize(
+    ("picks", "told"), [(None, False), (SeasonPicks(search_seasons=[0]), True)]
+)
+def test_a_missing_special_is_waited_for_only_where_the_specials_are_asked_for(
+    conn, users, fake, picks, told
+):
+    fake.know_show(SHOW.tmdb_id, "Salt Road", tvdb_id=9701, seasons={0: [PAST, PAST], 1: [PAST]})
+    fake.add_title(SHOW, frozenset({0, 1}))
+    for number in (0, 1):
+        release = Release(
+            key=SHOW, guid=f"s{number}", indexer_id=1, indexer="A", quality="WEBDL-1080p",
+            name=f"Salt.Road.S{number:02d}E01.1080p.WEB-DL", size_bytes=1_000, age_days=1,
+            episodes=(EpisodeRef(number, 1),),
+        )  # fmt: skip
+        fake.offer(release)
+        fake.finish(fake.grab(release))
+    _drop_the_indexer(conn)
+
+    result = _show(conn, picks, user="guest")
+
+    assert (result.outcome, "setup" in result.extra) == ("already_there", told)

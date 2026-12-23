@@ -14,6 +14,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 
 from mediaman.domain.engine.decide.whose import dated_name
+from mediaman.domain.engine.library import plex_paths
 
 
 @dataclass(frozen=True)
@@ -40,6 +41,7 @@ def problems(conn: sqlite3.Connection) -> list[str]:
 def plays_another_title(conn: sqlite3.Connection, media_id: str, path: str) -> bool:
     """Whether the file at *path*, which Plex plays for the film or season *media_id*, was fetched
     for another title. A file the engine only read in proves nothing: its title was Plex's word."""
+    path = plex_paths.as_mediaman_sees(plex_paths.path_mapper(conn), path)
     return any(m.files.get(path) for m in mismatches(conn) if m.media_id == media_id)
 
 
@@ -55,13 +57,14 @@ def told(found: Mismatch) -> str:
 
 
 def mismatches(conn: sqlite3.Connection) -> Iterator[Mismatch]:
+    to_mine, to_plex = plex_paths.path_mapper(conn), plex_paths.ToPlex(lambda: conn)
     for kind in ("tv", "movie"):
         for title in _not_in_plex(conn, kind):
             files = _files(conn, kind, "t.id = ?", title["id"])
             if not files:
                 continue
             # As it stands in the JSON of tracked_files, whose letters may be escaped.
-            folder = json.dumps(f"{title['folder']}/")[1:-1]
+            folder = json.dumps(f"{to_plex.map(title['folder'])}/")[1:-1]
             for item in conn.execute(
                 "SELECT id, COALESCE(show_title, title) AS title, year, tmdb_id, tvdb_id,"
                 " tracked_files FROM media_items WHERE unlisted = 0"
@@ -70,7 +73,10 @@ def mismatches(conn: sqlite3.Connection) -> Iterator[Mismatch]:
             ).fetchall():
                 if not _contradicts(kind, title, item):
                     continue
-                listed = {f["path"] for f in json.loads(item["tracked_files"])} & files.keys()
+                listed = {
+                    plex_paths.as_mediaman_sees(to_mine, f["path"])
+                    for f in json.loads(item["tracked_files"])
+                } & files.keys()
                 if listed:
                     listed -= _files(conn, kind, "t.tmdb_id = ?", item["tmdb_id"]).keys()
                 if listed:

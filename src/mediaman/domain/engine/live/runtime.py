@@ -48,7 +48,7 @@ from mediaman.domain.engine.importing.watcher import Watcher
 from mediaman.domain.engine.importing.workers import ImportWorkers
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.indexers.status import IndexerStatusService
-from mediaman.domain.engine.library import namesakes, presence
+from mediaman.domain.engine.library import namesakes, plex_paths, presence
 from mediaman.domain.engine.live import actions, events, ticker
 from mediaman.domain.engine.live.config import (
     DbStatusStore,
@@ -277,7 +277,11 @@ class Runtime:
                     " until one is"
                 )
             mapper, categories = SavedPaths(saved), SavedCategories(saved)
-            scanner = PlexScanner(self._connect, lambda c: build_plex_from_db(c, self._secret_key))
+            scanner = PlexScanner(
+                self._connect,
+                lambda c: build_plex_from_db(c, self._secret_key),
+                to_plex=plex_paths.ToPlex(self._connect),
+            )
             importer = Importer(
                 self._connect,
                 request_scan=scanner.request,
