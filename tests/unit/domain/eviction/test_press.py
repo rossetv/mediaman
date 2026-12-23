@@ -17,8 +17,6 @@ from types import SimpleNamespace
 import pytest
 
 from mediaman.domain.downloads import space
-from mediaman.domain.downloads.space import Space
-from mediaman.domain.engine.api import NO_ROOM as ROOM_WORDS
 from mediaman.domain.engine.api import QueueItem, QueueStatus, TitleKey
 from mediaman.domain.engine.clients.base import DownloadJob, JobStatus
 from mediaman.domain.engine.clients.path_mapping import PathMapper
@@ -1154,30 +1152,6 @@ def test_a_title_kept_while_copies_for_the_other_disk_are_looked_for_holds_both(
     assert gone(both) == set()
 
 
-def test_what_became_of_both_disks_is_told_together(both, monkeypatch):
-    order(both, FOUND, searched=True)
-    evict = run._Pass.evict
-
-    def failing(self, candidate, detail, disk):
-        freed = evict(self, candidate, detail, disk)
-        monkeypatch.setattr(
-            run, "playing_now", lambda conn, read: PlayingNow(frozenset(), frozenset(), False)
-        )
-        return freed
-
-    monkeypatch.setattr(run._Pass, "evict", failing)
-    both.run_pass()
-    both.now += timedelta(minutes=10)
-    both.run_pass()
-    assert len(gone(both)) == 1
-
-    said = Space(both.conn, both.engine).room(FOUND, "Glass Harbour", "x")
-    # Not that Plex kept anything from going: one title went.
-    assert (said["said"], len(said["gone"]), said["freed"]) == ("stayed", 1, 6 * UNIT)
-    # The one is short of 3 more, and the other of the 10 it was.
-    assert said["need"] == 13 * UNIT
-
-
 # --- space that is late, or is back and still counted as on its way ------------------------------
 
 
@@ -1300,46 +1274,6 @@ def imports(home, monkeypatch):
     return once
 
 
-@pytest.mark.parametrize("when", ["once it is made", "as it is made"])
-def test_the_room_made_for_one_download_goes_to_no_other(home, imports, monkeypatch, when):
-    for _ in range(6):
-        home.title(4)
-    home.set_free(1)
-    held(home, "Birch", 4)
-    order(home, held(home), "Amber")
-    if when == "as it is made":
-        evict = run._Pass.evict
-
-        def then(self, candidate, detail, disk):
-            freed = evict(self, candidate, detail, disk)
-            imports()
-            return freed
-
-        monkeypatch.setattr(run._Pass, "evict", then)
-    home.run_pass()
-    assert imports() == ["Amber"]
-    assert gone(home) == {"old1", "old2"}
-
-
-@pytest.mark.parametrize("why", ["it was never taken", "nobody carries the order out"])
-def test_room_kept_for_a_download_is_another_ones_after_a_while(home, imports, why):
-    for _ in range(3):
-        home.title(4)
-    home.set_free(1)
-    held(home, "Birch", 4)
-    order(home, held(home), "Amber")
-    if why == "it was never taken":
-        home.run_pass()
-        # Amber cannot take it: its files are gone.
-        home.conn.execute("DELETE FROM engine_import_steps WHERE source_path LIKE '%Amber%'")
-        home.conn.commit()
-    else:
-        home.set_free(5)
-    assert imports() == []
-    home.now += timedelta(minutes=6 if why == "it was never taken" else 60)
-    assert imports() == ["Birch"]
-
-
 @pytest.mark.parametrize("passed", [True, False], ids=["once made", "before any pass"])
 def test_room_made_on_one_disk_holds_up_no_import_on_another(home, imports, passed):
     home.title(9)
@@ -1363,54 +1297,6 @@ def _as_for_another_film(home) -> None:
         " WHERE key LIKE 'ordered:%'"
     )
     home.conn.commit()
-
-
-def test_the_room_made_for_a_film_found_is_not_searched_for_another(home, search):  # noqa: F811
-    for _ in range(3):
-        home.title(4)
-    home.set_free(1)
-    assert search(6) == "no_space"
-    order(home, FOUND, searched=True)
-    home.run_pass()
-    _as_for_another_film(home)
-    assert wishes.search_again(home.conn, home.now) == 0
-    home.now += timedelta(minutes=6)
-    assert wishes.search_again(home.conn, home.now) == 1
-
-
-# "press" is what a person asking for a film starts, "backlog" what goes on by itself.
-@pytest.mark.parametrize("reason", ["press", "backlog"])
-@pytest.mark.parametrize("made_for", ["a film found", "a film held"])
-def test_no_search_or_request_takes_the_room_made_for_another(
-    home,
-    search,  # noqa: F811
-    reason,
-    made_for,
-):
-    for _ in range(3):
-        home.title(4)
-    home.set_free(1)
-    if made_for == "a film found":
-        assert search(6) == "no_space"
-        order(home, FOUND, searched=True)
-        home.run_pass()
-        _as_for_another_film(home)
-    else:
-        # 9 are free then: 8 for it, and the 1 to spare it is copied with.
-        order(home, held(home), "Amber")
-        home.run_pass()
-    went = gone(home)
-    assert home.free() == 9 * UNIT
-
-    size = 4 if made_for == "a film found" else 1
-    assert search(size, reason) == "no_space"
-    waits = [q.attention for q in home.engine.queue() if q.key == FOUND]
-    assert waits == [ROOM_WORDS], "it says that it waits for room"
-    home.run_pass()
-    assert gone(home) == went, "nothing goes for it by itself"
-    home.now += timedelta(minutes=6)
-    if made_for == "a film found":
-        assert wishes.search_again(home.conn, home.now) == 1
 
 
 def test_the_room_made_for_a_film_is_there_for_its_own_search(home, search):  # noqa: F811

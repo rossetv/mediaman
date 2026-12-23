@@ -1270,14 +1270,11 @@ class Watcher:
         read: tuple[dict[str, DownloadJob], dict[str, DownloadJob] | None] | None,
     ) -> None:
         """Hand over again each download held for nothing but want of room, once its folder
-        has it, beside what is kept there for another. Only sizes are compared until then;
+        has it. Only sizes are compared until then;
         a try that fails is made again only with more free than it had. One the client itself
         had no room to finish is finished there again. One the client lists no more is settled
         (_settle_unlisted). The history is this round's *read* of it, or is read no sooner than
         ``HISTORY_SECONDS`` after the last read."""
-        # Imported here: the evictor reads the engine.
-        from mediaman.domain.eviction.orders import kept_for_others
-
         unfinished: list[sqlite3.Row] = []
         due: list[tuple[sqlite3.Row, list[sqlite3.Row], int, bool]] = []
         for grab in conn.execute(
@@ -1305,8 +1302,6 @@ class Watcher:
             if room is None:
                 continue
             free, needed = room
-            folder = os.path.dirname(waiting[0]["target_path"])
-            free -= kept_for_others(conn, folder, grab["tracking_id"]) if needed else 0
             short = free < needed
             if short:
                 self._tried_at_free.pop(grab["id"], None)
@@ -1592,9 +1587,6 @@ class Watcher:
         job: DownloadJob | None,
     ) -> None:
         """Have the client finish the *job* it had no room to, once there is room."""
-        # Imported here: the evictor reads the engine.
-        from mediaman.domain.eviction.orders import kept_for_others
-
         if job is None:
             self._say(conn, grab, MISSING)
             return
@@ -1612,9 +1604,7 @@ class Watcher:
                 return
             try:
                 # Asked just before: what is moved to a full disk is cut short, and lost.
-                dest = self._finishes_in(client, job)
-                kept = kept_for_others(conn, str(dest), grab["tracking_id"]) if dest else 0
-                if not self._room_to_finish(client, grab, job, kept):
+                if not self._room_to_finish(client, grab, job):
                     return
                 if grab["id"] in self._finished_again:
                     # There was room the last time too: it is not that.
@@ -1660,10 +1650,9 @@ class Watcher:
             return True  # nothing is blamed on a guess: _finish_again asks again
 
     def _room_to_finish(
-        self, client: DownloadClient, grab: sqlite3.Row, job: DownloadJob, kept: int = 0
+        self, client: DownloadClient, grab: sqlite3.Row, job: DownloadJob
     ) -> bool | None:
-        """Whether the folder the client finishes *job* in has room for all of it, beside *kept*
-        there for others, and the disk it
+        """Whether the folder the client finishes *job* in has room for all of it, and the disk it
         downloads to, by its own word, as much; None when the folder cannot be read. Raises
         DownloadClientError."""
         needed = max(job.total_bytes, grab["size_bytes"] or 0) + ROOM_MARGIN
@@ -1688,7 +1677,7 @@ class Watcher:
         except OSError:
             return None
         own = client.inter_disk()
-        return free - kept >= needed and (own is None or own[1] >= needed)
+        return free >= needed and (own is None or own[1] >= needed)
 
     def _say(self, conn: sqlite3.Connection, grab: sqlite3.Row, reason: str) -> None:
         """Give a held grab another *reason*, which it takes only by way of an import."""

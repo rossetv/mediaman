@@ -1198,7 +1198,7 @@ def search_again(
         if wish.unsure or wish.spared:
             there = wish.size <= (allowance.spare_room(conn, wish.unit) or 0)
         else:
-            there = has_room(rooms.into(wish.root, wish.library, wish.key), wish.size)
+            there = has_room(rooms.into(wish.root, wish.library), wish.size)
         if there:
             ready[key] = wish
         elif wish.tries:

@@ -295,7 +295,7 @@
         var more = item.play ? D.space(item).toLowerCase()
           : known(room.togo) ? D.gb(room.togo) + ' to go' : 'It carries on by itself';
         return said(held ? onHold : D.space(item), line(copy || kind, got, more, who),
-          { pct: known(room.share) ? room.share : share(item) });
+          { pct: share(item) });
       }
       // Paused, the whole queue is.
       case 'paused':
@@ -334,8 +334,6 @@
   /* Why one waits for room, how much of which disk where that is told, and that it goes on. */
   D.waitsWhy = function (item) {
     var room = item.room || {};
-    // A press has made its room or is at it: the disk's bytes then tell nothing.
-    if (known(room.share)) return 'It carries on by itself.';
     if (!known(room.need)) return NO_ROOM;
     var disk = room.disk || 'the disk';
     var text = item.told === 'no_space' ? 'The copy found needs ' + D.gb(room.need) + ' more on ' + disk + '.'
