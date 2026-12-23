@@ -122,6 +122,18 @@ def test_what_was_typed_goes_only_to_the_field_that_asks_for_the_same(seen) -> N
     assert got["returned"] == "half-a-ke"
 
 
+def test_an_address_field_clicked_early_keeps_its_address_and_its_caret(seen) -> None:
+    got = seen["clickedAddress"]["known"]
+    address = "https://indexer.example"
+    assert got == {"early": address, "value": address, "caret": [3, 3]}
+
+
+def test_an_address_that_comes_after_the_click_has_the_caret_at_its_end(seen) -> None:
+    got = seen["clickedAddress"]["unknown"]
+    end = len("https://indexer.example")
+    assert (got["early"], got["caret"]) == ("", [end, end])
+
+
 def test_an_address_typed_early_is_saved_with_the_usual_scheme(seen) -> None:
     assert seen["typedAddress"] == [{"base_url": "https://other.example"}]
 

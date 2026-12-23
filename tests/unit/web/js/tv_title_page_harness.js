@@ -448,6 +448,23 @@ const SCENARIOS = {
     await t.step(20);
     return { plays: t.sentTo('play').map((p) => p.position_s), errors: t.errors };
   },
+  // Episodes that are held and do not play: what each card says, and what OK on it says.
+  async unplayed() {
+    const f = fixture('ttl_here_show');
+    // As the server sends them: with why, of one that is held and does not play.
+    const why = { unlisted: 'Not listed yet', unset: 'Plex isn’t set up', away: 'Disk isn’t connected', lost: 'File can’t be found', misfiled: 'Filed as another show' };
+    f.missing = ['unlisted', 'unset', 'away', 'lost', 'misfiled', 'looking'].map((state, i) => ({ number: 4 + i, title: '', day: null, state, why: why[state] }));
+    const t = await titled(f);
+    await t.press(DOWN, 1000);
+    const cards = t.all('.is-eps .tvt-card').filter((c) => c.classList.contains('is-miss'));
+    const out = [];
+    for (const card of cards) {
+      card.click();
+      await t.step(20);
+      out.push([card.querySelector('.tvt-miss').textContent, t.toast()]);
+    }
+    return { out, buttons: cards.flatMap((c) => c.querySelectorAll('button').map((b) => b.textContent)), errors: t.errors };
+  },
   // Down from a film's one button, a wide one, to its cast.
   async lone() {
     const f = fixture('ttl_none');

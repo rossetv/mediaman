@@ -46,7 +46,13 @@ from mediaman.domain.auth._token_hashing import hash_token
 from mediaman.domain.downloads import requested
 from mediaman.domain.downloads.titles import forget_built
 from mediaman.domain.engine import current
-from mediaman.domain.engine.api import Engine, EngineError, EngineUnavailable, TitleKey
+from mediaman.domain.engine.api import (
+    Engine,
+    EngineError,
+    EngineUnavailable,
+    SeasonState,
+    TitleKey,
+)
 from mediaman.domain.eviction import removing
 from mediaman.domain.eviction.disks import disk_of_path, library_disks
 from mediaman.domain.eviction.playing import playing_now, plex_sessions
@@ -1132,7 +1138,14 @@ def _more_to_come(engine: Engine, key: TitleKey) -> bool:
     )
 
 
-def _still_to_come(
+def fetches_more(season: SeasonState) -> bool:
+    """Whether anything of the season is still to be fetched, which deleting it ends: one with
+    no episode listed yet has them all to come."""
+    to_come = not season.episodes or season.episodes > season.with_file + season.stopped
+    return season.wanted and (to_come or season.sought > 0)
+
+
+def still_to_come(
     conn: sqlite3.Connection,
     engine: Engine,
     key: TitleKey,
@@ -1189,7 +1202,7 @@ def _stop_following(
             try:
                 if whole_show:
                     gone = {snap.season_number for each, snap in found if each in seasons}
-                    staying += (coming := _still_to_come(conn, engine, key, gone, username))
+                    staying += (coming := still_to_come(conn, engine, key, gone, username))
                     drop = not coming
                 else:
                     drop = not _more_to_come(engine, key)

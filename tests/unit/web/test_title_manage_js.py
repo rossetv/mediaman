@@ -126,37 +126,45 @@ def test_what_was_deleted_already_is_said_to_be_and_goes_from_the_page() -> None
     assert out["goneFilm"] == {"toasts": ["Quarry was already deleted."], "refreshed": 1}
 
 
-def test_what_is_still_on_its_way_is_said_to_stay_and_the_show_is_not_meant_whole() -> None:
+def test_what_the_server_says_would_stay_is_said_to_and_the_button_does_not_say_all() -> None:
     out = _run("stillComing")
     assert out["all"].startswith("All that is here")
     assert out["go"].startswith("Delete all that is here")
     assert "Season 3 and Season 4 are still on their way and stay." in out["question"]
     assert "no longer fetched" not in out["question"]
-    assert out["sent"] == [None]
+    # all that is here goes: what of the show stays is the server's to work out
+    assert out["sent"] == [True]
 
 
 def test_only_all_of_a_show_is_deleted_as_the_whole_show() -> None:
     assert _run("wholeShow") == [[[["4402"], True]], [[["4402"], None]]]
 
 
-def test_deleting_all_of_a_followed_show_says_new_episodes_are_no_longer_fetched() -> None:
+def test_what_is_fetched_no_more_is_said_of_what_the_server_says_ends() -> None:
     out = _run("stopsFetching")
     said = "New episodes are no longer fetched."
-    assert said in out["followed"]
-    # a new season still to be announced, with no episode listed, is fetched no more either
-    assert said in out["announced"]
-    assert "no longer fetched" not in out["notFollowed"]
-    assert "no longer fetched" not in out["finishedOne"]
-
-
-def test_deleting_a_season_still_airing_says_so_though_no_new_season_is_followed() -> None:
-    out = _run("stopsFetching")
-    assert "New episodes are no longer fetched." in out["airingAll"]
+    for name in ("followed", "airingAll", "announced"):
+        assert said in out[name]["question"], name
+        assert out[name]["label"].startswith("Delete all of it"), name
+    assert "no longer fetched" not in out["notFollowed"]["question"]
     of_it = "New episodes of Season 2 are no longer fetched."
-    assert of_it in out["airingOne"]
+    assert of_it in out["airingOne"]["question"]
     assert of_it in out["list"]
-    assert "no longer fetched" not in out["switchedOff"]
-    assert "no longer fetched" not in out["stoppedByHand"]
+    assert "no longer fetched" not in out["finishedOne"]["question"]
+
+
+def test_a_show_that_stays_followed_by_the_time_it_is_asked_about_is_said_to() -> None:
+    stays = _run("stopsFetching")["staysSinceDrawn"]
+    assert "Season 3 is still on its way and stays." in stays["question"]
+    assert "no longer fetched" not in stays["question"]
+    assert stays["sent"] == [True]
+
+
+@pytest.mark.parametrize("name", ["cannotSay", "unanswered"])
+def test_where_the_server_cannot_say_what_stays_the_question_makes_no_claim(name: str) -> None:
+    out = _run("stopsFetching")[name]
+    assert "no longer fetched" not in out["question"] and "on its way" not in out["question"]
+    assert "can’t be undone" in out["question"]
 
 
 def test_a_delete_that_is_not_answered_is_not_sent_again_and_is_not_said_to_have_failed() -> None:

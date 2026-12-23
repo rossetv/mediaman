@@ -18,7 +18,7 @@ from fastapi.responses import JSONResponse
 from mediaman.domain.auth.middleware import get_current_user
 from mediaman.domain.auth.password_hash import get_user_email, get_user_role
 from mediaman.domain.downloads import titles
-from mediaman.domain.engine.api import Engine, EngineError, Title
+from mediaman.domain.engine.api import Engine, EngineError, Title, TitleKey
 from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.eviction.line import scan_zone
 from mediaman.domain.library import catalog
@@ -252,33 +252,58 @@ def _plex(
         if not files:
             return None
         wrong = next((m for m in plex_match.mismatches(conn) if (m.kind, m.tmdb_id) == ours), None)
-    noun = "film" if title.kind == "movie" else "show"
-    why = "misfiled"
     if wrong is not None and admin:
         note = plex_match.told(wrong)
         if wrong.ours == wrong.theirs:
+            noun = "film" if title.kind == "movie" else "show"
             note += f" Two {noun}s have that name: pick the one on this page."
         return {"note": note, "badge": "Needs you"}
-    if wrong is not None:
-        note = (
-            f"It’s here, but filed as another {noun} by mistake, so it can’t be played until"
-            " an admin puts it right."
-        )
-    elif arriving:
+    if wrong is None and arriving:
         return None
-    else:
-        why = catalog.why_title_unplayed(conn, *ours, files)
-        if why == "unset":
-            note = "It’s here, but Plex isn’t set up yet, so it can’t be played."
-        elif why == "away":
-            note = "The disk this title is on isn’t connected, so it can’t be played."
-        elif why == "lost":
-            note = "Its file can’t be found, so it can’t be played just now."
-        elif admin:
-            note = "It’s in place, and waits for Plex to list it."
-        else:
-            note = "It’s here, and can be played as soon as the library has listed it."
+    why, note = _why_unplayable(conn, *ours, files)
+    if not note and admin:
+        note = "It’s in place, and waits for Plex to list it."
+    elif not note:
+        note = "It’s here, and can be played as soon as the library has listed it."
     return {"note": note, "badge": unplayed_words(why, title.kind)}
+
+
+def held_back(
+    conn: sqlite3.Connection, engine: Engine, key: TitleKey, season: int | None = None
+) -> dict[str, str] | None:
+    """What a page outside Watch says of a title, or one season, whose files the engine holds and
+    nobody can play: the ``note`` and ``badge`` the title's own page gives anyone. None where
+    nothing is held, or only Plex's listing is waited for."""
+    try:
+        files = [f.path for f in engine.files_of(key, season)]
+    except (EngineError, ValueError, sqlite3.Error):
+        return None
+    if not files:
+        return None
+    why, note = _why_unplayable(conn, key.kind, key.tmdb_id, files)
+    return {"note": note, "badge": unplayed_words(why, key.kind)} if note else None
+
+
+def _why_unplayable(
+    conn: sqlite3.Connection, kind: Literal["movie", "tv"], tmdb_id: int, files: list[str]
+) -> tuple[str, str]:
+    """Why nobody can play *files*, those the engine holds of a title: ``misfiled``, else as
+    ``catalog.why_unplayed`` says; and that in words for anyone, "" where they only wait for
+    Plex to list them."""
+    from mediaman.domain.engine.library import plex_match
+
+    why = "misfiled"
+    if not any((m.kind, m.tmdb_id) == (kind, tmdb_id) for m in plex_match.mismatches(conn)):
+        why = catalog.why_title_unplayed(conn, kind, tmdb_id, files)
+    noun = "film" if kind == "movie" else "show"
+    notes = {
+        "misfiled": f"It’s here, but filed as another {noun} by mistake, so it can’t be played"
+        " until an admin puts it right.",
+        "unset": "It’s here, but Plex isn’t set up yet, so it can’t be played.",
+        "away": "The disk this title is on isn’t connected, so it can’t be played.",
+        "lost": "Its file can’t be found, so it can’t be played just now.",
+    }
+    return why, notes.get(why, "")
 
 
 def _unplayed(

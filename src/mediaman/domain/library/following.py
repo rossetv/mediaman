@@ -59,6 +59,9 @@ def still_fetched(conn: sqlite3.Connection, show_key: str) -> set[int]:
     of, which deleting one ends; none where the engine cannot say."""
     if engine_mode() != "on":
         return set()
+    # Imported here, so that a start with downloads off loads no engine.
+    from mediaman.domain.media_actions.deletion import fetches_more
+
     try:
         engine = current_engine.engine()
         title = show_title(conn, engine, show_key)
@@ -66,12 +69,7 @@ def still_fetched(conn: sqlite3.Connection, show_key: str) -> set[int]:
     except (EngineError, sqlite3.Error) as exc:
         logger.info("following: not known what is still fetched: %s", type(exc).__name__)
         return set()
-    # One with no episode listed yet has them all to come; one stopped by hand is not fetched.
-    return {
-        s.number
-        for s in (state.seasons if state else ())
-        if s.wanted and (not s.episodes or s.episodes > s.with_file + s.stopped or s.sought > 0)
-    }
+    return {s.number for s in (state.seasons if state else ()) if fetches_more(s)}
 
 
 def missing_after(
