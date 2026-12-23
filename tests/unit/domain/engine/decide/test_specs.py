@@ -1182,3 +1182,17 @@ def test_a_pack_is_held_to_the_air_date_of_its_last_episode() -> None:
     ctx = _tv(unit=Unit("tv", 1), episodes=episodes, wanted=frozenset({101, 201}))
 
     assert Reason.BEFORE_AIRED in _reasons(_judge("Example.Show.S01-S02.1080p.WEB-DL-GRP", ctx))
+
+
+@pytest.mark.parametrize(
+    ("name", "refused"),
+    [
+        ("Example.Show.S01.GERMAN.1080p.WEB-DL-GRP", True),
+        ("Example.Show.S01E02.Learning.German.1080p.WEB-DL-GRP", False),
+    ],
+)
+def test_an_episodes_title_speaks_for_no_packs_language(name, refused) -> None:
+    show = Show("Example Show", 2001, episodes={(1, 2): Told("Learning German", None, None)})
+    ctx = _tv(show=show, original_language="en")
+
+    assert (Reason.LANGUAGE in _reasons(_judge(name, ctx))) is refused

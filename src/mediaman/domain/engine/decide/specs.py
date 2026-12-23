@@ -613,7 +613,8 @@ def _language(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
     if ctx.merged.sound(languages, ctx.original_language) < 2 or chosen(candidate, ctx):
         return []
     held = [(e.season, e.number) for e in ctx.episodes if e.id in candidate.episode_ids]
-    if ctx.show is not None and ctx.show.names_a_language(held):
+    # A pack's name carries no episode's title.
+    if ctx.show is not None and not candidate.season_pack and ctx.show.names_a_language(held):
         return []  # the word may be of the episode's title
     spoken = " and ".join(LANGUAGES.get(code, code) for code in languages)
     asked = " nor the one you asked for" if ctx.merged.preferred_language else ""
