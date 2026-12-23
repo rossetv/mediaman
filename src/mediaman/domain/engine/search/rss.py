@@ -10,7 +10,8 @@ of the title, which weighs it against all there are: what is missing is searched
 as far as the indexers' limits let it be, and weekly once it gave up. A better copy of a file there
 waits for the sweep.
 
-A read goes on until a page ends in a post already known, as an old one higher up says nothing.
+A read goes on until a page holds a post already known or nothing newer, as one old post says
+nothing.
 A feed read to ``MAX_PAGES`` pages, or stopped by its share of the day, without reaching the
 cursor may have missed posts: that is a gap. It is logged, and the missing units it could affect
 are queued for a search, bar those still waiting out the backoff of their last search.
@@ -153,6 +154,14 @@ class _Cursor:
             return False
         # A post dated after the cursor is one that was dated in the future when it was read.
         return item.pubdate < self.at or item.guid in self.posts
+
+    def reached_by(self, page: list[NewznabItem]) -> bool:
+        """Whether *page*, in any order, goes back to what was read: it holds a post kept here,
+        or every post with a date is covered. One dated ahead tops every page, so says nothing."""
+        dated = [i for i in page if i.pubdate is not None]
+        return any(
+            i.guid in self.posts and i.pubdate is not None and i.pubdate <= self.at for i in dated
+        ) or all(self.covers(i) for i in dated)
 
 
 def _advance(cursor: _Cursor | None, items: list[NewznabItem], now: datetime) -> _Cursor | None:
@@ -501,11 +510,14 @@ class RssLoop:
                 break
             # Some indexers give fewer posts a page than asked: only an empty page ends the feed.
             offset += len(got)
+            seen = len(items)
             for item in got:
                 if item.guid:
                     items.setdefault(item.guid, item)
-            if cursor is None or not got or cursor.covers(got[-1]):
+            if cursor is None or not got or cursor.reached_by(got):
                 reached = True
+                break
+            if len(items) == seen:  # the offset is ignored: more pages hold nothing more
                 break
         if not failed:
             self._status.record_success(slot.id)

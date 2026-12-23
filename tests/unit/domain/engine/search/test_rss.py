@@ -9,6 +9,7 @@ import json
 import threading
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
+from email.utils import format_datetime
 
 import pytest
 
@@ -19,7 +20,12 @@ from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab.grabber import Grabber, WaitingFull
 from mediaman.domain.engine.grab.nzb_fetch import HostPacer
-from mediaman.domain.engine.indexers.newznab import NewznabIndexerError, NewznabItem
+from mediaman.domain.engine.indexers.newznab import (
+    NewznabClient,
+    NewznabConfig,
+    NewznabIndexerError,
+    NewznabItem,
+)
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
 from mediaman.domain.engine.library import store, wanted
@@ -619,21 +625,84 @@ def test_catching_up_early_in_a_day_leaves_the_feed_its_reads_for_the_rest_of_it
     assert len(feed.asked) <= 3
 
 
+class _RealClient(NewznabClient):
+    """The real client, which orders each page by date, over a made-up HTTP answer."""
+
+    def __init__(self, *listed, ignores_offset=False) -> None:
+        super().__init__(NewznabConfig("https://x.example.invalid", "key", "x", 1))
+        #: Titles and dates (None for none), as the indexer lists them.
+        self.listed = list(listed)
+        #: What ``World.indexers`` stamps with the indexer's id.
+        self.items: list[NewznabItem] = []
+        self.ignores_offset = ignores_offset
+        self.asked: list[int] = []
+
+    def _get_answer(self, params, timeout, **_):
+        offset, limit = int(params["offset"]), int(params["limit"])
+        self.asked.append(offset)
+        start = 0 if self.ignores_offset else offset
+        items = "".join(
+            f"<item><title>{title}</title><guid>{title}</guid>"
+            f"<link>https://x.example.invalid/get</link>"
+            + (f"<pubDate>{format_datetime(when)}</pubDate>" if when else "")
+            + '<enclosure url="https://x.example.invalid/get" length="2147483648"'
+            ' type="application/x-nzb"/></item>'
+            for title, when in self.listed[start : start + limit]
+        )
+        return f"<rss><channel>{items}</channel></rss>".encode()
+
+    def fetch_nzb(self, url: str) -> bytes:
+        return NZB
+
+
+def _read_again(world, *listed, then, **how):
+    """A first read of *listed*, then one of *then* a quarter of an hour later; the grabs of that
+    one and the pages it asked for."""
+    client = _RealClient(*listed, **how)
+    clock = [NOW]
+    loop = world.loop(world.indexers(client), clock=lambda: clock[0])
+    loop.poll()
+    client.listed, client.asked = list(then), []
+    clock[0] = NOW + timedelta(minutes=15)
+    return loop.poll(), len(client.asked)
+
+
+def _ago(name, **ago):
+    return name, NOW - timedelta(**ago)
+
+
 def test_an_old_post_among_new_ones_does_not_end_the_reading(world, small_pages, monkeypatch):
     monkeypatch.setattr(rss, "MAX_PAGES", 3)
-    feed = _Indexer(_old_post())
-    slots = world.indexers(feed)
-    loop = world.loop(slots)
-    loop.poll()
-    backfilled = _item("Unrelated.Old.Upload", feed.id, ago=timedelta(days=30))
-    feed.items = [
-        backfilled,
-        *_filler(feed.id, rss.PAGE_SIZE),
-        _item(E01, feed.id, ago=timedelta(minutes=10)),
-        *feed.items,
-    ]
+    known = _ago("Unrelated.Known", hours=6)
+    new = [_ago(f"Unrelated.New.{n}", minutes=n) for n in range(4)]
+    then = [_ago("Unrelated.Old.Upload", days=30), *new, _ago(E01, minutes=10), known]
 
-    assert loop.poll() == 1
+    grabs, _ = _read_again(world, known, then=then)
+
+    assert grabs == 1
+
+
+@pytest.mark.parametrize(
+    "then",
+    [
+        [("Unrelated.Undated", None), _ago("Unrelated.Known", hours=6)],
+        [("Unrelated.Undated", None)],
+    ],
+    ids=["beside what is known", "alone"],
+)
+def test_a_post_without_a_date_never_makes_the_reading_go_on(world, small_pages, then):
+    known = _ago("Unrelated.Known", hours=6)
+    _, pages = _read_again(world, known, then=then, ignores_offset=True)
+
+    assert pages == 1
+
+
+def test_an_indexer_that_gives_the_same_page_again_is_not_asked_on(world, small_pages, monkeypatch):
+    monkeypatch.setattr(rss, "MAX_PAGES", 10)
+    new = [_ago(f"Unrelated.New.{n}", minutes=n) for n in range(rss.PAGE_SIZE)]
+    _, pages = _read_again(world, _ago("Unrelated.Known", hours=6), then=new, ignores_offset=True)
+
+    assert pages == 2
 
 
 def test_the_cursor_is_kept_per_indexer_in_the_engine_meta(world):
