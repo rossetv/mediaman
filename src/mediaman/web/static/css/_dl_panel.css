@@ -15,13 +15,14 @@ html.has-you .you.dlp { z-index: calc(var(--z-modal) + 1); }
 }
 @media (max-width: 699.98px) {
   html.has-dlp body .ui-toast-host { top: auto; bottom: max(12px, env(safe-area-inset-bottom, 0px)); justify-content: flex-end; }
-  html.has-dlp:has(.ui-toast-host .ui-toast) .dlp .you-view { padding-bottom: calc(112px + env(safe-area-inset-bottom, 0px)); }
+  .ui-toast-host:has(.ui-toast) ~ .dlp .you-view,
+  .dlp:has(~ .ui-toast-host .ui-toast) .you-view { padding-bottom: calc(112px + env(safe-area-inset-bottom, 0px)); }
 }
 
 .dl-note { font-size: calc(13rem / 17); line-height: 1.45; color: var(--t3); overflow-wrap: anywhere; text-wrap: pretty; }
 .dl-error { font-size: calc(13rem / 17); color: var(--danger-text); }
 .dl-bar { display: block; width: 100%; height: 4px; border-radius: var(--r-pill); }
-.dl-bar::-webkit-progress-value { transition: width .5s linear; }
+.dl-bar::-webkit-progress-value { transition: width var(--dur-slow) var(--ease-out); }
 .dl-bar.is-still::-webkit-progress-value { background: var(--t3); }
 .dl-bar.is-still::-moz-progress-bar { background: var(--t3); }
 .dl-bar.is-placing { animation: loading-pulse 1.6s ease-in-out infinite; }
@@ -78,7 +79,7 @@ a.la__pic::after { content: ""; position: absolute; inset: -6px -6px -6px -10px;
 .la__art { position: absolute; inset: 0; }
 .la__art > img { width: 100%; height: 100%; object-fit: cover; }
 .la__art > img[data-broken] { opacity: 0; }
-.la__tri { position: absolute; inset: 0; display: grid; place-items: center; font-size: 13px; background: rgb(0 0 0 / .28); }
+.la__tri { position: absolute; inset: 0; display: grid; place-items: center; font-size: calc(13rem / 17); background: rgb(0 0 0 / .28); }
 .la__tri > .ico { box-sizing: content-box; width: 1em; padding: 8px 7px 8px 9px; border-radius: 50%; color: #000; background: #fff; }
 .la__row { position: relative; display: flex; flex-wrap: wrap; align-items: baseline; align-content: center; gap: 2px 12px; min-height: 72px; padding: 0 0 calc(24rem / 17 - 24px); border-radius: var(--r-sm); text-align: left; }
 .la__row:focus-visible { outline-offset: 2px; }

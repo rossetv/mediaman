@@ -61,8 +61,7 @@
 .nav-noscript,
 .nav-end,
 .nav-glass .watch-search,
-.profile-panel,
-.dlp__panel {
+.profile-panel {
   --s1: var(--g-s1);
   --s2: var(--g-s2);
   --s3: var(--g-s3);
@@ -77,7 +76,6 @@
 }
 /* The keyboard's ring where it lies on an island's glass, light enough to stand out there. */
 .profile-panel :focus-visible,
-.dlp__panel :focus-visible,
 .nav-end :focus-visible { outline-color: var(--g-focus); }
 .brand { display: inline-flex; align-items: center; font-size: 19px; color: var(--t1); }
 /* Its padding is the room its island, when it has one, takes. Its margin pulls that room out past

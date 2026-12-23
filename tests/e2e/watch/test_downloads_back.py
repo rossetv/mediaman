@@ -43,7 +43,7 @@ def test_back_shuts_the_panel_and_the_next_back_leaves_the_page(
     try:
         for _ in range(3):
             _show(page)
-            page.click(".dlp__x")
+            page.click(".dlp .you__close")
             page.wait_for_function("() => !history.state || !history.state.mmDl")
         _show(page)
         page.go_back()
@@ -92,11 +92,11 @@ def test_a_link_that_came_with_the_first_answer_opens_at_the_first_press(
         page.route("**/api/downloads/strip", late.append)
         with page.expect_request("**/api/downloads/strip"):
             page.goto(f"{watch_state.url}/")
-        # With no rows yet it says that nothing is downloading, and has a button of its own.
+        # With no answer yet, only the placeholder stands.
         _show(page)
-        page.locator(".dlp-empty").wait_for()
+        page.locator(".dlp .dl-skel").wait_for()
         body = late[0].fetch().json()
-        late[0].fulfill(json={**body, "arriving": [row(501, "Salt Lamp")]})
+        late[0].fulfill(json={**body, "rows": [row(501, "Salt Lamp")]})
         page.unroute("**/api/downloads/strip")
 
         page.click('.dlp a[href="/movie/salt-lamp-501"]')
