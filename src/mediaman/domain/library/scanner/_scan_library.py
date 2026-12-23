@@ -168,8 +168,8 @@ def _fetch(engine: ScanEngine, library_id: str) -> FetchedLibrary:
     fetched = engine._fetcher.fetch_library_items(library_id)
     return replace(
         fetched,
-        items=[replace(f, item=engine.placed(f.item)) for f in fetched.items],
-        skipped_items=[engine.placed(item) for item in fetched.skipped_items],
+        items=[replace(f, item=engine.placed(library_id, f.item)) for f in fetched.items],
+        skipped_items=[engine.placed(library_id, item) for item in fetched.skipped_items],
     )
 
 

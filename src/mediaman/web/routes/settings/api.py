@@ -745,7 +745,7 @@ def api_plex_libraries(
     the library and could not place them; ``found_in`` is the folder they are in after all, null
     where they are in none."""
     # Imported where used: an app that starts with downloads off loads no engine code.
-    from mediaman.domain.engine.library import plex_paths
+    from mediaman.domain.engine.library import plex_folders, plex_paths
 
     conn = get_db()
     config = request.app.state.config
@@ -758,10 +758,11 @@ def api_plex_libraries(
                 message="Plex URL and token are not set up.",
                 libraries=[],
             )
-        mapper, decided = plex_paths.found_mapper(conn), plex_paths.in_force(conn)
+        decided = plex_paths.in_force(conn)
         libraries: list[dict[str, Any]] = [dict(lib) for lib in client.get_libraries(counts=counts)]
         for lib in libraries:
             if "folders" in lib:
+                mapper = plex_folders.mapper_of(decided, lib["id"])
                 lib["folders_here"] = [plex_paths.placed(mapper, f) for f in lib["folders"]]
             if (found := decided.get(lib["id"])) and found.lost:
                 lib |= {"lost": True, "found_in": found.found_in}

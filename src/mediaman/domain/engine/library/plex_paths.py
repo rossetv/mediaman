@@ -15,7 +15,7 @@ from collections.abc import Callable
 
 from mediaman.domain.engine import config_store
 from mediaman.domain.engine.clients.path_mapping import PathMapper
-from mediaman.domain.engine.library import plex_folders
+from mediaman.domain.engine.library import on_disk, plex_folders
 from mediaman.domain.engine.library.plex_folders import (
     Decisions,
     Library,
@@ -30,6 +30,8 @@ from mediaman.shared.settings_reader import get_setting
 LOCATIONS_KEY = "setup_plex_locations"
 #: The setting that keeps what the last scan decided of each library's folders.
 DECIDED_KEY = "plex_folders_decided"
+#: How long someone who waits gives a disk to say what a folder is.
+_LIVE_SECONDS = 2.0
 
 __all__ = [
     "DECIDED_KEY",
@@ -98,15 +100,39 @@ def in_force(conn: sqlite3.Connection) -> Decisions:
     return plex_folders.in_force(libraries(conn), decided(conn))
 
 
-def path_mapper(conn: sqlite3.Connection) -> PathMapper:
+def _as_they_read(conn: sqlite3.Connection, *, inside: bool = False) -> Decisions:
+    return plex_folders.as_they_read(in_force(conn), _is_same_folder, inside=inside)
+
+
+def _is_same_folder(one: str, other: str) -> bool:
+    """Whether the two are one folder here, by a link."""
+    found = on_disk.look_at_all([one, other], os.path.realpath, _LIVE_SECONDS)
+    return one in found and found[one] == found.get(other)
+
+
+def path_mapper(conn: sqlite3.Connection, library: str | None = None) -> PathMapper:
     """A path as Plex names it now, to where mediaman looks for it: before a scan has found a
-    library's files, in the folder that reads as Plex's."""
-    return PathMapper(plex_folders.as_it_reads(in_force(conn)))
+    library's files, in the folder that reads as Plex's. Of *library*, or of the one Plex keeps
+    in the folder the path is in."""
+    decisions = _as_they_read(conn)
+    if library is None:
+        return plex_folders.ByFolder(decisions)
+    return plex_folders.mapper_of(decisions, library)
 
 
-def found_mapper(conn: sqlite3.Connection) -> PathMapper:
-    """``path_mapper`` by nothing but what a scan has found."""
-    return PathMapper(plex_folders.rules(in_force(conn)))
+def found_mapper(conn: sqlite3.Connection, library: str) -> PathMapper:
+    """``path_mapper`` of *library* by nothing but what a scan has found."""
+    return plex_folders.mapper_of(in_force(conn), library)
+
+
+def found_back(conn: sqlite3.Connection, media_id: str) -> Callable[[str], str]:
+    """Maps a path stored of a library item to the same as Plex names it."""
+    row = conn.execute(
+        "SELECT CAST(plex_library_id AS TEXT) FROM media_items WHERE id = ?", (media_id,)
+    ).fetchone()
+    found = decided(conn).get(row[0]) if row else None
+    back = PathMapper((mine, theirs) for theirs, mine in found.rules) if found else PathMapper(())
+    return lambda path: placed(back, path)
 
 
 def lost(conn: sqlite3.Connection) -> Callable[[str, str], bool]:
@@ -150,11 +176,18 @@ def placed(mapper: PathMapper, path: str) -> str:
     return there if there and there != posixpath.normpath(path) else path
 
 
-def stored_mapper(conn: sqlite3.Connection) -> Callable[[str], str]:
-    """Maps a stored path to where mediaman looks for the file; one mapped already is left."""
-    mine = [folder for d in decided(conn).values() for _, folder in d.rules]
-    mapper = path_mapper(conn)
-    return lambda path: path if _under(os.path.normpath(path), mine) else placed(mapper, path)
+def stored_mapper(conn: sqlite3.Connection) -> Callable[[str, str], str]:
+    """Maps a path stored of a library, the first, to where mediaman looks for the file; one
+    mapped already is left."""
+    before, now = decided(conn), _as_they_read(conn)
+
+    def mapped(library: str, path: str) -> str:
+        mine = [folder for _, folder in before[library].rules] if library in before else []
+        if _under(os.path.normpath(path), mine):
+            return path
+        return placed(plex_folders.mapper_of(now, library), path)
+
+    return mapped
 
 
 class ToPlex(PathMapper):
@@ -166,8 +199,9 @@ class ToPlex(PathMapper):
         self._connect = connect
 
     def map(self, remote_path: str) -> str:
-        rules = plex_folders.as_it_reads(in_force(self._connect()), inside=True)
-        return PathMapper((mine, theirs) for theirs, mine in rules).map(remote_path)
+        decisions = _as_they_read(self._connect(), inside=True).values()
+        rules = {(mine, theirs) for d in decisions for theirs, mine in d.rules}
+        return PathMapper(sorted(rules)).map(remote_path)
 
 
 def as_mediaman_sees(mapper: PathMapper, path: str) -> str:
@@ -219,7 +253,7 @@ def recorded(conn: sqlite3.Connection, *folders: str) -> tuple[int, int]:
         f" FROM media_items WHERE file_path != '' AND {NOT_EVICTED}"
     ):
         title, library, path = str(row[0]), str(row[1]), os.path.normpath(row[2])
-        there = os.path.normpath(mapped(path))
+        there = os.path.normpath(mapped(library, path))
         if _under(path, asked) or _under(there, asked):
             here.add(title)
         # Nothing places it, and it is of a library that may be here.

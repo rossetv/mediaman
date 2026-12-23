@@ -14,6 +14,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from mediaman.domain.engine import config_store, current
+from mediaman.domain.engine.adopt_plex import adopt_from_plex
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.library import on_disk, plex_match, plex_paths, store
 from mediaman.domain.engine.live.engine import LiveEngine
@@ -1043,7 +1044,7 @@ def test_a_file_two_libraries_list_is_one_file_though_only_one_has_a_folder(hous
     house.listed = {"1": [film("a", raw)], "3": [film("b", raw)]}
     house.run()
 
-    assert "also holds media that is not due" in _stays(house, "a", mine)
+    assert "another title uses" in _stays(house, "a", mine)
 
 
 def _crossed(house: House) -> tuple[Path, Path]:
@@ -1070,6 +1071,79 @@ def test_folders_that_swap_names_are_each_taken_for_its_own(house):
     assert house.row("big")["file_path"] == str(big)
     house.evict("small")
     assert big.exists() and not small.exists()
+
+
+@pytest.mark.parametrize("rooted", [True, False], ids=["its own root folder", "no root folder"])
+@pytest.mark.parametrize("run", ["sync_library", "run_scan"])
+def test_a_library_is_never_mapped_by_anothers_folders(house, rooted, run):
+    """Plex keeps it inside a folder that mediaman has elsewhere, and both see it alike."""
+    data = house.media / "data"
+    file = Path(house.write(data / "kids" / "Kid" / "k.mkv"))
+    root = store.add_root_folder(house.conn, "movie", str(data / "kids"), STAMP)
+    house.keeps_in("3", "movie", root if rooted else None)
+    house.plex_folders(**{"1": [str(data)], "3": [str(data / "kids")]})
+    house.on_disk("films/Alpha/a.mkv")
+    house.listed = {
+        "1": [film("a", f"{data}/Alpha/a.mkv")],
+        "3": [film("k", str(file))],
+    }
+    for _ in range(2):
+        house.run(run)
+
+    assert house.row("a")["file_path"] == f"{house.films}/Alpha/a.mkv"
+    _goes_as_plex_names_it(house, "k", file, data / "kids")
+
+
+@pytest.mark.parametrize("way", ["equal", "unequal"])
+@pytest.mark.parametrize("folders", ["a folder a season", "one folder"])
+def test_a_kept_show_is_kept_after_its_library_moved_in_two_steps(house, way, folders):
+    """Plex has the new folder first, and new keys with it; mediaman's root folder comes later."""
+    new = house.media / "new shows"
+    old_at, new_at = (str(house.shows), str(new)) if way == "equal" else ("/p/old", "/p/new")
+    sub = "/S1" if folders == "a folder a season" else ""
+    names = ["Kept", *(f"O{n}" for n in range(6))]
+    house.on_disk(*[f"shows/{n}{sub}/one.mkv" for n in names])
+    house.plex_folders(**{"2": [old_at]})
+    house.listed["2"] = [season(f"old {n}", f"{old_at}/{n}{sub}", show=n) for n in names]
+    house.run()
+    house.conn.execute(
+        "INSERT INTO kept_shows (show_rating_key, show_title, action, created_at)"
+        " VALUES ('old Kept-show', 'Kept', 'protected_forever', ?)",
+        (STAMP,),
+    )
+    house.conn.commit()
+    house.shows.rename(new)
+    house.plex_folders(**{"2": [new_at]})
+    house.listed["2"] = [season(f"new {n}", f"{new_at}/{n}{sub}", show=n) for n in names]
+    house.run()
+    house.run()
+    house.keeps_in("2", "tv", store.add_root_folder(house.conn, "tv", str(new), STAMP))
+    house.run()
+
+    assert house.row("new Kept")["file_path"] == f"{new}/Kept{sub}"
+    assert "it is kept" in house.evict("new Kept")
+    kept_shows = [r[0] for r in house.conn.execute("SELECT show_rating_key FROM kept_shows")]
+    assert sorted(kept_shows) == ["new Kept-show", "old Kept-show"]
+
+
+def test_titles_are_brought_in_through_a_link_to_the_root_folder(house):
+    link = house.media / "link"
+    link.symlink_to(house.films)
+    house.on_disk("films/Alpha/a.mkv")
+    house.plex_folders(**{"1": [str(link)]})
+    house.listed["1"] = [film("a", f"{link}/Alpha/a.mkv", tmdb=5)]
+    house.run()
+    house.plex.get_libraries.return_value = [
+        {"id": "1", "type": "movie", "title": "Films", "folders": [str(link)]}
+    ]
+
+    adopt_from_plex(
+        house.conn, house.plex, None, now=STAMP,
+        from_plex=plex_paths.path_mapper(house.conn), names={"1": "Films"},
+    )  # fmt: skip
+
+    brought = house.conn.execute("SELECT title, path FROM engine_movies").fetchall()
+    assert [tuple(row) for row in brought] == [("a", "Alpha")]
 
 
 @pytest.mark.parametrize("why", ["Plex does not say", "the root folder has none of them"])

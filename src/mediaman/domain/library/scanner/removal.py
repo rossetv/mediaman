@@ -30,12 +30,14 @@ from mediaman.platform.storage import (
 
 class RemovalRefused(Exception):
     """Nothing may be removed, for *media_id*; the message says why, to follow "Not deleted: ".
-    ``plain`` says it to a person, with no path."""
+    ``plain`` says it to a person, with no path; ``changed``, that a file is not of the size on
+    record for it."""
 
-    def __init__(self, media_id: str, why: str, plain: str = "") -> None:
+    def __init__(self, media_id: str, why: str, plain: str = "", *, changed: bool = False) -> None:
         super().__init__(why)
         self.media_id = media_id
         self.plain = plain or why
+        self.changed = changed
 
 
 class RemovalItem(NamedTuple):
@@ -252,6 +254,30 @@ def _planned(media_id: str, path: str) -> PlannedFile | None:
         ) from exc
 
 
+def _held_as_plex_names(conn: sqlite3.Connection, items: Sequence[RemovalItem]) -> set[_File]:
+    """The files of *items*, at a path mediaman worked out, that an item of another library has
+    at the path Plex gives, as its library is not mapped."""
+    # Imported where used: an app that starts with downloads off loads no engine code.
+    from mediaman.domain.engine.library import plex_paths
+
+    own = {item.media_id for item in items}
+    held: set[_File] = set()
+    for item in items:
+        to_plex = plex_paths.found_back(conn, item.media_id)
+        names = {there: path for path in item.paths if (there := to_plex(path)) != path}
+        if not names:
+            continue
+        for other, name in conn.execute(
+            "SELECT DISTINCT mi.id, json_extract(j.value, '$.path') AS name FROM media_items mi, "
+            "json_each(CASE WHEN json_valid(mi.tracked_files) THEN mi.tracked_files ELSE '[]' END)"
+            " j WHERE j.type = 'object' AND name IN (SELECT value FROM json_each(?))",
+            (json.dumps(list(names)),),
+        ).fetchall():
+            if other not in own and plex_paths.found_back(conn, other)(name) == name:
+                held.add(_file(names[name]))
+    return held
+
+
 def _other_than_plexs(
     conn: sqlite3.Connection,
     item: RemovalItem,
@@ -260,7 +286,8 @@ def _other_than_plexs(
     """Tells of a file that goes with the item whether it may be another than the one Plex lists:
     of another size than Plex gives, or, where mediaman worked out the path, of none it gives.
     One the engine put there for the title, in this library, since Plex read it is known by the
-    engine's own record. A delete that was cut short tells its files by their stamps instead."""
+    engine's own record, as is one Plex does not list. A delete that was cut short tells its
+    files by their stamps instead."""
     if item.recorded:
         return lambda file: False
     # Imported where used: an app that starts with downloads off loads no engine code.
@@ -279,10 +306,13 @@ def _other_than_plexs(
     }
     is_plexs_word = plex_paths.is_plexs_word(conn, row[0])
     title, files = held or (None, ())
-    newer = {_file(f.path): f.size_bytes for f in files if title and title.library_id == row[0]}
+    recorded = {_file(f.path): f.size_bytes for f in files}
+    newer = recorded if title and title.library_id == row[0] else {}
 
     def is_another(file: PlannedFile) -> bool:
-        size = sizes.get(file.path)
+        if file.path not in sizes:
+            return recorded.get(_file(file.path)) not in (None, 0, file.size_bytes)
+        size = sizes[file.path]
         if size == file.size_bytes or newer.get(_file(file.path)) == file.size_bytes:
             return False
         return bool(size) or not is_plexs_word(file.path)
@@ -332,6 +362,7 @@ def plan_removal(
     elsewhere = {_file(path) for path in own}.intersection(
         _file(path) for path in of_other_items if folded(os.path.basename(path)) in names
     )
+    elsewhere |= _held_as_plex_names(conn, items)
     protected = of_other_titles | of_other_items | {p for p in own if _file(p) in shared}
 
     planned: dict[_File, PlannedFile] = {}
@@ -367,12 +398,13 @@ def plan_removal(
                 raise RemovalRefused(item.media_id, *refusal)
             file = _planned(item.media_id, path)
             if file is not None:
-                if real in mine and is_another(file):
+                if is_another(file):
                     raise RemovalRefused(
                         item.media_id,
-                        f"{path} is not of the size Plex gives, so it may be another file",
-                        "one of its files is not of the size Plex gives, so it may be another; "
+                        f"{path} is not of the size on record, so it may be another file",
+                        "one of its files is not of the size on record, so it may be another; "
                         "have Plex scan the library, and it can be deleted after the next sync",
+                        changed=True,
                     )
                 planned[real] = file
                 extra = extra or real not in mine

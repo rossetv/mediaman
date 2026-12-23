@@ -46,15 +46,18 @@ _UNANSWERED = (
 #: By folder of Plex's: files in it, by their path in it, with their sizes.
 type _Sample = dict[str, dict[str, int]]
 
-# Every column that holds the paths of library files, as one path or in JSON.
+_OWN = "CAST(plex_library_id AS TEXT)"
+_OF_ITEM = f"(SELECT {_OWN} FROM media_items mi WHERE mi.id = media_item_id)"
+# Every column that holds the paths of library files, as one path or in JSON, and what tells the
+# library of a row; the last tables do not know it.
 _PATH_COLUMNS = {
-    "media_items": ("file_path", "tracked_files", "episode_keys"),
-    "pruned_keeps": ("file_path", "tracked_files"),
-    "pruned_show_seasons": ("file_path", "tracked_files"),
-    "pruned_watches": ("file_path", "tracked_files"),
-    "pruned_progress": ("file_path", "episode_path"),
-    "scheduled_actions": ("removed_files",),
-    "delete_intents": ("files",),
+    "media_items": (_OWN, "file_path", "tracked_files", "episode_keys"),
+    "pruned_keeps": (_OWN, "file_path", "tracked_files"),
+    "pruned_show_seasons": (_OWN, "file_path", "tracked_files"),
+    "scheduled_actions": (_OF_ITEM, "removed_files"),
+    "delete_intents": (_OF_ITEM, "files"),
+    "pruned_watches": ("NULL", "file_path", "tracked_files"),
+    "pruned_progress": ("NULL", "file_path", "episode_path"),
 }
 
 
@@ -83,14 +86,14 @@ def _paths_in(value: object) -> Iterator[str]:
             yield from _paths_in(one)
 
 
-def _moved(value: object, moves: Mapping[str, str]) -> object:
+def _moved(value: object, library: str | None, moves: _Moves) -> object:
     """*value*, read from JSON, with each path in it moved."""
     if isinstance(value, str):
-        return moves.get(value, value)
+        return moves.get((library, value), value)
     if isinstance(value, list):
-        return [_moved(one, moves) for one in value]
+        return [_moved(one, library, moves) for one in value]
     if isinstance(value, dict):
-        return {_moved(key, moves): _moved(one, moves) for key, one in value.items()}
+        return {_moved(k, library, moves): _moved(one, library, moves) for k, one in value.items()}
     return value
 
 
@@ -108,53 +111,63 @@ class _Text(NamedTuple):
     table: str
     column: str
     rowid: int
+    library: str | None
     text: str
 
 
 def _stored(conn: sqlite3.Connection) -> Iterator[_Text]:
     """Every stored text that holds paths."""
-    columns = [(t, c, "1") for t, all_of in _PATH_COLUMNS.items() for c in all_of]
-    columns.append(("eviction_meta", "value", f"key = '{HISTORY_UNREAD_KEY}'"))
-    for table, column, where in columns:
+    columns = [(t, c, lib, "1") for t, (lib, *all_of) in _PATH_COLUMNS.items() for c in all_of]
+    columns.append(("eviction_meta", "value", "NULL", f"key = '{HISTORY_UNREAD_KEY}'"))
+    for table, column, library, where in columns:
         # rationale: the names and the condition are the constants of this module, never a value.
         for row in conn.execute(  # nosec B608
-            f"SELECT rowid, {column} FROM {table} WHERE {column} IS NOT NULL AND {where}"
+            f"SELECT rowid, {library}, {column} FROM {table} WHERE {column} IS NOT NULL AND {where}"
         ):
-            yield _Text(table, column, row[0], row[1])
+            yield _Text(table, column, *row)
 
 
-def _moves(conn: sqlite3.Connection, before: Decisions, now: Decisions) -> dict[str, str]:
+#: Where a path stored of a library, or of one not known, goes.
+type _Moves = dict[tuple[str | None, str], str]
+
+
+def _moves(conn: sqlite3.Connection, before: Decisions, now: Decisions) -> _Moves:
     """Where each stored path that is to move goes. Reads the disks where a file may still be at
     its stored path; raises ``on_disk.DiskSilent``."""
-    rules = plex_folders.rules(now)
-    if plex_folders.rules(before) == rules:
+    if _rules(before) == _rules(now):
         return {}
-    mapped = [mine for d in before.values() for _, mine in d.rules]
-    gone_to = PathMapper(plex_folders.moved_folders(before, now).items())
-    forth = PathMapper(rules)
+    move = plex_folders.mover(before, now)
     moves = {}
-    for path in {path for held in _stored(conn) for path in _paths_in(_read(held.text))}:
-        # One mapped already may read as a path of Plex's in another library.
-        done = plex_folders.under(os.path.normpath(path), mapped)
-        there = plex_paths.placed(gone_to if done else forth, path)
-        if there != path:
-            moves[path] = there
-    looked = on_disk.look_at_all(
-        [*(theirs for theirs, _ in rules), *mapped], lambda folder: _left_in(folder, moves)
-    )
-    if silent := {*(theirs for theirs, _ in rules), *mapped} - looked.keys():
+    stored = {
+        (held.library, path) for held in _stored(conn) for path in _paths_in(_read(held.text))
+    }
+    for library, path in stored:
+        plain = os.path.normpath(path)
+        # One that climbs is refused where it is used, so it is never made to look plain.
+        there = plain if ".." in path.split("/") else move(library, plain)
+        if there != plain:
+            moves[library, path] = there
+    folders = {
+        f for rules in (*_rules(before).values(), *_rules(now).values()) for r in rules for f in r
+    }
+    looked = on_disk.look_at_all(folders, lambda folder: _left_in(folder, moves))
+    if silent := folders - looked.keys():
         raise on_disk.DiskSilent(min(silent))
-    stay = {path for left in looked.values() for path in left or ()}
-    return {path: there for path, there in moves.items() if path not in stay}
+    stay = {one for left in looked.values() for one in left or ()}
+    return {one: there for one, there in moves.items() if one not in stay}
 
 
-def _left_in(folder: str, moves: Mapping[str, str]) -> set[str]:
+def _rules(decisions: Decisions) -> dict[str, tuple[plex_folders.Rule, ...]]:
+    return {key: d.rules for key, d in decisions.items() if d.rules}
+
+
+def _left_in(folder: str, moves: _Moves) -> set[tuple[str | None, str]]:
     """Which of the paths in *folder* have their file there, and none where they are to go."""
     if not os.path.isdir(folder):
         return set()
     return {
-        path
-        for path, there in moves.items()
+        (library, path)
+        for (library, path), there in moves.items()
         if plex_folders.under(os.path.normpath(path), [folder])
         and os.path.lexists(path)
         and not os.path.lexists(there)
@@ -220,9 +233,9 @@ def _look(
 
 
 class Settled(NamedTuple):
-    #: Maps the paths Plex gives in this run; None where nothing is mapped.
-    mapper: PathMapper | None
-    #: Whether the way they are mapped changed.
+    #: How each library is mapped in this run.
+    decisions: Decisions
+    #: Whether that changed.
     changed: bool
 
 
@@ -242,14 +255,12 @@ def settle(
         plex_paths.libraries(conn), before, lambda asked: _look(plex, types, asked)
     )
     if now == before:
-        rules = plex_folders.rules(now)
-        return Settled(PathMapper(rules) if rules else None, False)
+        return Settled(now, False)
     try:
         moves = _moves(conn, before, now)
     except on_disk.DiskSilent as silent:
         logger.warning("scanner.placing.disk_silent — folders are matched as before: %s", silent)
-        rules = plex_folders.rules(before)
-        return Settled(PathMapper(rules) if rules else None, False)
+        return Settled(before, False)
     begin(conn)
     _write(conn, moves)
     conn.execute(
@@ -257,17 +268,16 @@ def settle(
         "ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
         (plex_paths.DECIDED_KEY, json.dumps(plex_folders.written(now)), now_iso()),
     )
-    rules = plex_folders.rules(now)
-    return Settled(PathMapper(rules) if rules else None, rules != plex_folders.rules(before))
+    return Settled(now, _rules(before) != _rules(now))
 
 
-def _write(conn: sqlite3.Connection, moves: Mapping[str, str]) -> None:
+def _write(conn: sqlite3.Connection, moves: _Moves) -> None:
     if not moves:
         return
     changed = []
     for held in _stored(conn):
         value = _read(held.text)
-        moved = _moved(value, moves)
+        moved = _moved(value, held.library, moves)
         if moved != value:
             changed.append((held, moved if isinstance(moved, str) else json.dumps(moved)))
     for held, text in changed:

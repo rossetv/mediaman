@@ -53,6 +53,7 @@ from mediaman.domain.ai.picks.taste_portrait import (
     refresh_portraits as _refresh_portraits,
 )
 from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.library.plex_folders import Decisions
 from mediaman.domain.library import catalog as watch_catalog
 from mediaman.domain.library.metadata._plex_types import PlexMovieItem, PlexSeasonItem
 from mediaman.domain.library.plex_link.sync import read_plays as _read_plays
@@ -176,8 +177,8 @@ class ScanEngine:
         # The path and season of each title whose watch history the current run could not read.
         self._unread_places: set[tuple[object, object]] = set()
 
-        # Maps the paths Plex gives in the current run; None where mediaman names them alike.
-        self._mapper: PathMapper | None = None
+        # How the paths Plex gives in each library are mapped in the current run.
+        self._decisions: Decisions = {}
 
         self._fetcher = PlexFetcher(
             plex_client=plex_client,
@@ -235,15 +236,18 @@ class ScanEngine:
         """
         types = {key: self._library_types.get(key, "") for key in self._library_ids}
         settled = settle(self._conn, begin_write, self._plex, types)
-        self._mapper = settled.mapper
+        self._decisions = settled.decisions
         if settled.changed:
             begin_write(self._conn)
             write_marks(self._conn, {})
         self._conn.commit()
 
-    def placed[Item: (PlexMovieItem, PlexSeasonItem)](self, item: Item) -> Item:
-        """*item*, as Plex lists it, with its paths where mediaman has the files."""
-        return item if self._mapper is None else placed_item(self._mapper, item)
+    def placed[Item: (PlexMovieItem, PlexSeasonItem)](self, library_id: str, item: Item) -> Item:
+        """*item*, as Plex lists it in the library, with its paths where mediaman has the files."""
+        decision = self._decisions.get(library_id)
+        if decision is None or not decision.rules:
+            return item
+        return placed_item(PathMapper(decision.rules), item)
 
     def _roll_back_failed_run(self) -> None:
         """Drop the half-written library a failed sync phase leaves open on the connection.

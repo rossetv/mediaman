@@ -40,7 +40,11 @@ def problems(conn: sqlite3.Connection) -> list[str]:
 def plays_another_title(conn: sqlite3.Connection, media_id: str, path: str) -> bool:
     """Whether the file at *path*, which Plex plays for the film or season *media_id*, was fetched
     for another title. A file the engine only read in proves nothing: its title was Plex's word."""
-    path = plex_paths.as_mediaman_sees(plex_paths.path_mapper(conn), path)
+    row = conn.execute(
+        "SELECT CAST(plex_library_id AS TEXT) FROM media_items WHERE id = ?", (media_id,)
+    ).fetchone()
+    mapper = plex_paths.path_mapper(conn, row[0] if row else None)
+    path = plex_paths.as_mediaman_sees(mapper, path)
     return any(m.files.get(path) for m in mismatches(conn) if m.media_id == media_id)
 
 
@@ -74,7 +78,7 @@ def mismatches(conn: sqlite3.Connection) -> Iterator[Mismatch]:
             ]
             for item in conn.execute(
                 "SELECT id, COALESCE(show_title, title) AS title, year, tmdb_id, tvdb_id,"
-                " tracked_files FROM media_items WHERE unlisted = 0"
+                " tracked_files, CAST(plex_library_id AS TEXT) AS library FROM media_items WHERE unlisted = 0"
                 " AND (media_type = 'movie') = ?"
                 " AND (instr(tracked_files, ?) > 0 OR instr(tracked_files, ?) > 0)",
                 (kind == "movie", *folders),
@@ -82,7 +86,8 @@ def mismatches(conn: sqlite3.Connection) -> Iterator[Mismatch]:
                 if not _contradicts(kind, title, item):
                     continue
                 listed = {
-                    posixpath.normpath(mapped(f["path"])) for f in json.loads(item["tracked_files"])
+                    posixpath.normpath(mapped(item["library"], f["path"]))
+                    for f in json.loads(item["tracked_files"])
                 } & files.keys()
                 if listed:
                     listed -= _files(conn, kind, "t.tmdb_id = ?", item["tmdb_id"]).keys()

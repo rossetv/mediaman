@@ -36,7 +36,7 @@ class _StubEngine:
         self._listed_keys = set()
         self._unread_places = set()
 
-    def placed(self, item):
+    def placed(self, library_id, item):
         return item
 
 

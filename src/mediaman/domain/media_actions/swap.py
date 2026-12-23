@@ -566,16 +566,17 @@ def _plays(plex: Any, rating_key: str) -> _File | None:
     return _File(0, path, None, size=_file_id(getattr(part, "size", None))) if path else None
 
 
-def _plex_file(conn: sqlite3.Connection, secret_key: str, rating_key: str) -> _File | None:
+def _plex_file(conn: sqlite3.Connection, secret_key: str, swap: Swap) -> _File | None:
     """The file Plex plays for the item, as ``_plays`` gives it but by the path mediaman's own
     disk has it at, as every deletion names a file; None too where Plex is not set up."""
     plex = build_plex_from_db(conn, secret_key)
-    plays = None if plex is None else _plays(plex, rating_key)
+    plays = None if plex is None else _plays(plex, swap.rating_key)
     if plays is None or not plays.path:
         return plays
     from mediaman.domain.engine.library import plex_paths
 
-    return replace(plays, path=plex_paths.placed(plex_paths.found_mapper(conn), plays.path))
+    mapper = plex_paths.found_mapper(conn, swap.section_id or "")
+    return replace(plays, path=plex_paths.placed(mapper, plays.path))
 
 
 def _same_file(kept: _File, plex: _File) -> bool:
@@ -1022,7 +1023,7 @@ def _look_engine(
     if key.kind == "tv" and episode is None:
         return _closed(conn, engine, swap, "not_in_arr", not_tracked_reason(key.kind))
     try:
-        plays = _plex_file(conn, secret_key, swap.rating_key)
+        plays = _plex_file(conn, secret_key, swap)
     except _NotInPlex:
         return _closed(conn, engine, swap, "not_in_arr", _REMOVED)
     try:

@@ -13,6 +13,8 @@ from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import asdict, dataclass, replace
 from typing import NamedTuple
 
+from mediaman.domain.engine.clients.path_mapping import PathMapper
+
 #: Plex's folder, and the one of mediaman's it is.
 type Rule = tuple[str, str]
 
@@ -167,46 +169,88 @@ def _clash(one: Rule, other: Rule) -> bool:
     return (one[0] == other[0]) != (one[1] == other[1])
 
 
-def rules(decisions: Decisions) -> list[Rule]:
-    """How Plex's paths are mapped; none where nothing is. A folder both see at the same path is
-    a rule too, as it may be inside one they do not."""
-    found = {theirs: mine for d in decisions.values() for theirs, mine in d.rules}
-    if not found:
-        return []
-    alike = {f: f for d in decisions.values() if d.alike for f in d.library.plex}
-    return sorted((alike | found).items())
+def mapper_of(decisions: Decisions, library: str) -> PathMapper:
+    """Maps a path as Plex names it in the library, by the library's own folders alone."""
+    return PathMapper(decisions[library].rules if library in decisions else ())
 
 
-def as_it_reads(decisions: Decisions, *, inside: bool = False) -> list[Rule]:
-    """``rules``, and for a library nothing is found out of yet the folder that reads as its root:
-    good enough to look for a file, never to say which one it is. *inside*: also where one of the
-    two folders is in the other."""
+class ByFolder(PathMapper):
+    """Maps a path as Plex names it where its library is not known: as the library does that Plex
+    keeps in the folder it is in, the innermost of several."""
+
+    def __init__(self, decisions: Decisions) -> None:
+        super().__init__(())
+        self._decisions = decisions
+
+    def map(self, remote_path: str) -> str:
+        path = super().map(remote_path)  # refuses one that climbs out of its folder
+        inside = {
+            key: max(map(len, holding))
+            for key, d in self._decisions.items()
+            if (holding := [f for f in _named(d) if under(path, [f])])
+        }
+        found = set()
+        for key, length in inside.items():
+            decision = self._decisions[key]
+            if length < max(inside.values()):
+                continue
+            if any(under(path, [theirs]) for theirs, _ in decision.rules):
+                found.add(PathMapper(decision.rules).map(path))
+            elif decision.alike:
+                found.add(path)
+        return found.pop() if len(found) == 1 else path
+
+
+def _named(decision: Decision) -> list[str]:
+    return [*decision.library.plex, *(theirs for theirs, _ in decision.rules)]
+
+
+def as_they_read(
+    decisions: Decisions, is_same: Callable[[str, str], bool], *, inside: bool = False
+) -> Decisions:
+    """*decisions*, with a library nothing is found out of yet in the folder that reads as its
+    root: good enough to look for a file, never to say which one it is. So is one both see alike,
+    where its root folder *is_same* as Plex's, by a link. *inside*: also where one of the two
+    folders is in the other."""
     guessed = {
-        (theirs, d.library.root)
-        for d in decisions.values()
+        key: (theirs, d.library.root)
+        for key, d in decisions.items()
         if d.library.root
-        and not d.alike
         and not d.rules
-        and (inside or not d.library.overlaps)
         and (theirs := plex_folder(list(d.library.plex), d.library.root))
+        and (is_same(theirs, d.library.root) if d.alike else inside or not d.library.overlaps)
     }
-    known = rules(decisions)
-    return known + sorted(
-        g for g in guessed if g not in known and not any(_clash(g, r) for r in guessed | {*known})
-    )
+    known = {*guessed.values(), *(rule for d in decisions.values() for rule in d.rules)}
+    return decisions | {
+        key: replace(decisions[key], rules=(guess,))
+        for key, guess in guessed.items()
+        if not any(_clash(guess, rule) for rule in known)
+    }
 
 
-def moved_folders(before: Decisions, now: Decisions) -> dict[str, str]:
-    """Where the files in each folder something was mapped onto are, where that changed."""
-    places = {theirs: mine for d in now.values() for theirs, mine in d.rules}
-    found: dict[str, set[str]] = {}
-    for key, was in before.items():
-        own = [mine for _, mine in now[key].rules] if key in now else []
-        for theirs, mine in was.rules:
-            onto = places.get(theirs) or (own[0] if len(own) == 1 else None)
-            if onto and onto != mine:
-                found.setdefault(mine, set()).add(onto)
-    return {old: min(new) for old, new in found.items() if len(new) == 1}
+def mover(before: Decisions, now: Decisions) -> Callable[[str | None, str], str]:
+    """Maps a path stored of a library, the first, while *before* held to where mediaman has the
+    file by *now*. One mapped already stays unless mediaman's own folder of the library changed.
+    Without a library it goes where the library whose folder it is in does."""
+
+    def of(library: str, path: str) -> str | None:
+        """Where a path mapped already is now; None for one that is not."""
+        was = before.get(library)
+        if was is None or not under(path, [mine for _, mine in was.rules]):
+            return None
+        there = dict(now[library].rules) if library in now else {}
+        only = next(iter(there.values())) if len(there) == 1 else None
+        gone_to = [(mine, there.get(theirs) or only or mine) for theirs, mine in was.rules]
+        return PathMapper(gone_to).map(path)
+
+    def move(library: str | None, path: str) -> str:
+        if library is not None:
+            there = of(library, path)
+            return mapper_of(now, library).map(path) if there is None else there
+        found = {there for key in before if (there := of(key, path)) is not None}
+        return found.pop() if len(found) == 1 else path if found else ByFolder(now).map(path)
+
+    return move
 
 
 def read(kept: Mapping[str, object]) -> Decisions:
