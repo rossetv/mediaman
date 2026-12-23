@@ -222,7 +222,7 @@ def _fail(conn, indexer_id, reason):
     IndexerStatusService(DbStatusStore(lambda: conn)).record_failure(indexer_id, reason)
 
 
-def _grab(conn, client_id, tracking_id="t1", held=None):
+def _grab(conn, client_id, tracking_id="t1"):
     show = store.add_series(conn, tmdb_id=9, title="Harbour Lights", now=NOW)
     episode = store.add_episode(conn, show, 1, 3)
     conn.commit()
@@ -231,11 +231,6 @@ def _grab(conn, client_id, tracking_id="t1", held=None):
         release_title="Harbour.Lights.S01E03-GRP", origin="press", now=NOW,
         episode_ids=[episode], client_id=client_id, client_job_id="7",
     )  # fmt: skip
-    if held:
-        conn.execute(
-            "UPDATE engine_grabs SET state = 'held', our_fault = 1, last_error = ?", (held,)
-        )
-        conn.commit()
 
 
 # --- the door ---
@@ -247,11 +242,9 @@ def _grab(conn, client_id, tracking_id="t1", held=None):
         ("get", "/api/engine/downloading"),
         ("post", "/api/engine/downloading/check"),
         ("post", "/api/engine/downloading/reread"),
-        ("post", "/api/engine/downloading/put-away"),
         ("post", "/api/engine/downloading/resume"),
         ("post", "/api/engine/downloading/categories"),
         ("post", "/api/engine/downloading/stop-renaming"),
-        ("post", "/api/engine/clients/1/use"),
     ],
 )
 def test_the_routes_refuse_a_stranger_and_are_absent_with_the_engine_off(
@@ -411,13 +404,6 @@ def test_an_indexer_whose_key_cannot_be_opened_is_told(api, working, conn):
     conn.execute("UPDATE engine_indexers SET api_key = 'damaged'")
     conn.commit()
     assert _read(api)["indexers"][0]["state"] == "indexer_key_unreadable"
-
-
-def test_held_downloads_say_their_kind(api, working, conn):
-    _grab(conn, working["client"], held="no room")
-    assert _read(api)["held"] == [
-        {"kind": "tv", "title": "Harbour Lights", "episodes": ["S01E03"], "reason": "no room"}
-    ]
 
 
 def test_an_engine_that_did_not_start_is_told(app_factory, authed_client, conn, working, net):
@@ -881,59 +867,6 @@ def test_a_check_names_the_folder_whose_disk_did_not_answer(api, working, folder
     assert _libraries(body)["movie"]["state"] == "folder_slow"
 
 
-# --- putting a notice away ---
-
-
-def test_a_notice_put_away_comes_back_only_when_it_says_something_else(api, working, monkeypatch):
-    said = ["Rows are not moved over: one."]
-    monkeypatch.setattr(health_check, "not_moved_over", lambda conn: said[0])
-    assert _codes(_read(api)) == ["not_moved_over"]
-    put = api.post("/api/engine/downloading/put-away", json={"code": "not_moved_over"})
-    assert _codes(put.json()) == []
-    assert _codes(_read(api)) == []
-    said[0] = "Rows are not moved over: two."
-    assert _codes(_read(api)) == ["not_moved_over"]
-
-
-# --- switching NZBGet ---
-
-
-def _enabled(conn):
-    rows = conn.execute("SELECT id FROM engine_download_clients WHERE enabled ORDER BY id")
-    return [row[0] for row in rows]
-
-
-def test_using_the_other_nzbget_switches_the_one_in_use_off(api, working, conn, secret_key):
-    other = _client(conn, secret_key, name="Old", url="http://old.example:6789", enabled=False)
-    assert _read(api)["second"] == {"id": other, "url": "http://old.example:6789"}
-    body = api.post(f"/api/engine/clients/{other}/use").json()
-    assert _enabled(conn) == [other]
-    assert body["nzbget"]["id"] == other
-
-
-def test_nzbget_is_not_switched_while_downloads_are_under_way(api, working, conn, secret_key):
-    other = _client(conn, secret_key, name="Old", enabled=False)
-    _grab(conn, working["client"])
-    refused = api.post(f"/api/engine/clients/{other}/use")
-    assert (refused.status_code, refused.json()["error"], refused.json()["count"]) == (
-        409,
-        "under_way",
-        1,
-    )
-    assert _enabled(conn) == [working["client"]]
-
-
-def test_switching_nzbget_needs_a_recent_password_check_and_a_client_that_is_there(
-    api, app_factory, authed_client, conn, secret_key, working
-):
-    other = _client(conn, secret_key, name="Old", enabled=False)
-    app = app_factory(settings_router, conn=conn)
-    unproven = authed_client(app, conn, username="second")
-    assert unproven.post(f"/api/engine/clients/{other}/use").status_code == 403
-    assert api.post("/api/engine/clients/999/use").status_code == 404
-    assert _enabled(conn) == [working["client"]]
-
-
 def test_the_read_says_when_a_download_last_went_through_the_whole_way(
     api, working, conn, secret_key
 ):
@@ -1037,11 +970,6 @@ def test_an_empty_folder_waiting_for_a_yes_is_told_with_the_page_that_asks(
 ):
     presence.note_seen(conn, lambda _: True)
     shows = str(folders / "tv")
-    _grab(conn, working["client"], held=f"the root folder {shows} is not mounted")
-    root = conn.execute("SELECT id FROM engine_root_folders WHERE path = ?", (shows,)).fetchone()
-    conn.execute("UPDATE engine_series SET root_folder_id = ?", (root["id"],))
-    conn.commit()
-
     body = _read(api)
 
     # Once, though the folder is both missing from the disks and the library's own trouble.
@@ -1050,9 +978,6 @@ def test_an_empty_folder_waiting_for_a_yes_is_told_with_the_page_that_asks(
         "library_away",
         {"folder": "TV", "page": "settings/files/library-tv", "unwritable": False},
     )
-    assert [h["reason"] for h in body["held"]] == [
-        "The TV folder is empty. Say whether its disk is connected."
-    ]
 
 
 # --- saved only once it works ---

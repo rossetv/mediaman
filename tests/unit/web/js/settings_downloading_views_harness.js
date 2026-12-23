@@ -9,7 +9,7 @@ const { Node, makeDocument, build, click, fire, settle } = require('./fake_dom.j
 
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
 const SCRIPTS = ['core/api.js', 'core/dom.js', 'settings/views.js'].concat(
-  ['words', 'core', 'fix', 'run', 'home', 'connect', 'indexer', 'nzbget', 'library'].map((n) => 'settings/downloading/' + n + '.js'),
+  ['words', 'core', 'fix', 'home', 'connect', 'indexer', 'nzbget', 'library'].map((n) => 'settings/downloading/' + n + '.js'),
 );
 
 /* Enough of innerHTML for what the views write: tags, attributes and text. */
@@ -80,7 +80,7 @@ function problem(code, more) {
 function body(more) {
   return Object.assign({
     ok: true, mode: 'on', state: 'ready', now: NOW, today: '2026-12-22', email: true, problems: [], indexers: [INDEXER],
-    nzbget: CLIENT, second: null, libraries: [LIBRARY], held: [], run: null, last_run: null, suggest: null,
+    nzbget: CLIENT, libraries: [LIBRARY],
   }, more);
 }
 
@@ -410,13 +410,11 @@ const scenarios = {
     return { other, order, password: p.writes().slice(order.length), left: p.field('key').value, asked: p.seen.asked };
   },
 
-  async second() {
-    const data = body({ nzbget: Object.assign({}, CLIENT, { under_way: 2 }), second: { id: 3, url: 'http://old.test:6789' } });
+  async removing() {
+    const data = body({ nzbget: Object.assign({}, CLIENT, { under_way: 2 }) });
     const p = await page(NZBGET, data, (method) => (method === 'DELETE' ? { ok: true } : undefined));
-    await p.press('[data-act="spare-use"]');
-    const swap = { said: p.$('[data-second] [data-why]').textContent, writes: p.writes().length };
     await p.press('[data-act="remove"]');
-    return { swap, confirm: p.seen.confirms[0], writes: p.writes(), steps: p.seen.steps };
+    return { confirm: p.seen.confirms[0], writes: p.writes(), steps: p.seen.steps };
   },
 
   async missing() {

@@ -49,7 +49,6 @@ from mediaman.web.routes.settings.engine_downloading import router as engine_dow
 from mediaman.web.routes.settings.engine_files import router as engine_files_router
 from mediaman.web.routes.settings.engine_indexers import router as engine_indexers_router
 from mediaman.web.routes.settings.engine_media import router as engine_media_router
-from mediaman.web.routes.settings.engine_test import router as engine_test_router
 from mediaman.web.routes.settings.secrets import ALL_KEYS, mask_encrypted_keys
 from mediaman.web.routes.watch.pages import (
     engine_settings_shown,
@@ -208,5 +207,4 @@ router.include_router(engine_indexers_router)
 router.include_router(engine_clients_router)
 router.include_router(engine_media_router)
 router.include_router(engine_files_router)
-router.include_router(engine_test_router)
 router.include_router(engine_downloading_router)
