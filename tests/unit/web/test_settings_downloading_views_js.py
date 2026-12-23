@@ -451,4 +451,11 @@ def test_the_list_names_what_is_stored_when_the_save_and_its_read_both_fail(seen
 
 def test_discard_leaves_the_keyboard_on_something_shown_on_a_phone(seen) -> None:
     got = seen["discardOnAPhone"]
-    assert got == {"inView": True, "shown": True, "tag": "BUTTON", "name": "Example"}
+    assert got == {
+        "inView": True,
+        "shown": True,
+        "tag": "BUTTON",
+        "name": "Example",
+        "nearest": True,
+        "stays": True,
+    }

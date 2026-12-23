@@ -225,11 +225,14 @@
     if (!frame.init()) return;
     bar.wire(save, function () {
       discard();
-      // A narrow screen shows no heading: the view's first button takes its place.
+      // A narrow screen shows no heading: the button nearest the bar, at the foot, takes its place.
       var body = frame.top().body;
-      var to = [body.querySelector('h2')].concat(Array.prototype.slice.call(body.querySelectorAll('button')))
-        .filter(function (el) { return el && !el.disabled && el.getClientRects().length; })[0];
-      if (to) to.focus();
+      function shown(el) { return el && !el.disabled && el.getClientRects().length; }
+      function far(el) { return Math.abs(window.innerHeight - el.getBoundingClientRect().bottom); }
+      var heading = body.querySelector('h2');
+      var to = shown(heading) ? heading : Array.prototype.filter.call(body.querySelectorAll('button'), shown)
+        .sort(function (a, b) { return far(a) - far(b); })[0];
+      if (to) to.focus({ preventScroll: true });
     });
     // Enter in a field of the draft's view is the bar's Save. A form has an Enter of its own.
     document.addEventListener('keydown', function (e) {

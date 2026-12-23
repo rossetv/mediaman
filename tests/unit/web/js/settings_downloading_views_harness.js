@@ -412,12 +412,19 @@ const scenarios = {
     Node.prototype.getClientRects = function () {
       return this.tagName === 'H2' || this.hasAttribute('data-view-up') ? [] : rects.call(this);
     };
+    // The lower a button, the further down the screen; the second stands nearest the save bar.
+    p.ctx.innerHeight = 210;
+    const buttons = p.top().querySelectorAll('button');
+    buttons.forEach((b, i) => { b.getBoundingClientRect = () => ({ top: 100 * i + 56, bottom: 100 * (i + 1) }); });
+    let how;
+    buttons.forEach((b) => { b.focus = (options) => { how = options; p.doc.activeElement = b; }; });
     await p.type('name', 'Renamed');
     const discard = p.doc.getElementById('setg-downloading-bar').querySelector('[data-discard]');
     click(p.doc, discard);
     await settle();
     const at = p.doc.activeElement;
-    const out = { inView: p.top().contains(at), shown: at.getClientRects().length > 0, tag: at.tagName, name: p.field('name').value };
+    const out = { inView: p.top().contains(at), shown: at.getClientRects().length > 0, tag: at.tagName, name: p.field('name').value,
+      nearest: at === buttons[1], stays: !!(how && how.preventScroll) };
     Node.prototype.getClientRects = rects;
     return out;
   },
