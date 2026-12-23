@@ -743,6 +743,16 @@ def test_a_film_plex_keeps_from_playing_is_told_why_and_is_not_got_again() -> No
     assert _stand("ttl_coming", item=arrived, plex=plex)["mode"] == "none"
 
 
+def test_a_film_whose_file_is_lost_is_got_again_while_asking_works() -> None:
+    plex = {"note": "Its file is lost.", "badge": "Can’t play yet", "request": {"url": "/x"}}
+
+    for admin in (True, False):
+        button = _stand("ttl_none", admin, plex=plex)
+        assert (button["mode"], button["text"]) == ("get", "Get it again")
+        assert _line("ttl_none", admin, plex=plex) == "Its file is lost."
+    assert _stand("ttl_none", outage="unavailable", plex=plex)["mode"] == "none"
+
+
 def test_a_show_that_cannot_play_is_still_offered_the_seasons_it_lacks() -> None:
     plex = {"note": "It waits for Plex.", "badge": "Can’t play yet"}
     lacked = TITLES["ttl_none_show"]["now"]["seasons"][1]

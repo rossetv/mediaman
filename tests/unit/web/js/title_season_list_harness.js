@@ -434,6 +434,59 @@ const scenarios = {
     return { list, asked, more: t.calls.more.map((i) => [i.key, i.episode.number, i.file ? i.file.sub : null]), shut: t.episodes(3) };
   },
 
+  /* Lost files: a viewer's press for one, twice over, then for all of them, refused and then back. */
+  async lost() {
+    const t = setUp('ttl_mixed');
+    const toasts = [];
+    t.window.UIFeedback = { toast: (message) => toasts.push(message) };
+    const gone = (n) => ({ ...miss(n, 'lost'), again: true });
+    await t.open(3, answer([held(1)], [gone(2), gone(3), miss(4, 'lost'), miss(5)]));
+    const presses = () => t.row(3).querySelector('.sl__in').querySelectorAll('.tl-get').map((b) => [b.textContent, b.getAttribute('aria-label'), b.getAttribute('aria-disabled')]);
+    const button = (i) => t.row(3).querySelector('.sl__in').querySelectorAll('.tl-get')[i];
+    const line = t.row(3).querySelector('.st--lost').querySelector('p').textContent;
+    const offered = presses();
+    t.click(button(1));
+    t.click(button(1));
+    t.click(button(0));
+    const busy = presses();
+    const sent = t.calls.post.map((c) => [c.url, c.body]);
+    t.calls.post[0].reject({ status: 409, message: 'The disk is away.' });
+    await t.settle();
+    const refused = t.said(3);
+    t.calls.get[1].resolve(answer([held(1)], [gone(2), gone(3), miss(4, 'lost'), miss(5)]));
+    await t.settle();
+    t.click(button(0));
+    const all = t.calls.post[1].body.episodes;
+    t.calls.post[1].resolve({ ok: true, back: true, message: 'It is there again.' });
+    await t.settle();
+    const read = [t.calls.refreshed, t.calls.get.length];
+    t.state.now.outage = 'unavailable';
+    t.draw();
+    return { line, offered, busy, sent, refused, all, toasts, read, cleared: t.said(3) !== refused, out: presses() };
+  },
+
+  /* Where the focus is once a press for a lost file took its own button away: of one, of all. */
+  async lostFocus() {
+    const t = setUp('ttl_mixed');
+    t.window.UIFeedback = { toast() {} };
+    const gone = (n) => ({ ...miss(n, 'lost'), again: true });
+    await t.open(3, answer([held(1)], [gone(2), gone(3), gone(4)]));
+    const press = async (sel, left) => {
+      const button = t.row(3).querySelector(sel);
+      button.focus();
+      t.click(button);
+      t.calls.post[t.calls.post.length - 1].resolve({ ok: true });
+      await t.settle();
+      t.calls.get[t.calls.get.length - 1].resolve(answer([held(1)], left));
+      await t.settle();
+      const at = t.document.activeElement;
+      return { button: at.tagName === 'BUTTON' && !at.classList.contains('sl__open'), at: at.getAttribute('data-episode') || at.className, takes: at.tagName === 'BUTTON' || at.hasAttribute('tabindex') };
+    };
+    const one = await press('.ep-miss .tl-get', [miss(2), gone(3), gone(4)]);
+    const all = await press('.st--lost .tl-get', [miss(2), miss(3), miss(4)]);
+    return { one, all };
+  },
+
   /* Of episodes switched off, one that is here still says why it does not play. */
   async heldOff() {
     const t = setUp('ttl_mixed', { admin: true, facts: FACTS });
