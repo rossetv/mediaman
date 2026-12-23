@@ -568,6 +568,10 @@ def hold_failed_grab(
         )
 
 
+#: Of a row of ``engine_grabs``: only the runtime that is listed speaks against what is kept of it.
+BY_LENGTH_SQL = "json_extract(kept_file, '$.by_length') IS 1"
+
+
 def kept_in_doubt(
     conn: sqlite3.Connection, kind: str, title_id: int, slots: Collection[int] | None = None
 ) -> list[sqlite3.Row]:
@@ -575,7 +579,7 @@ def kept_in_doubt(
     those for nothing but these episodes, or this movie."""
     rows = conn.execute(
         "SELECT * FROM engine_grabs WHERE kind = ? AND title_id = ? AND state = 'held'"
-        " AND in_doubt = 1 ORDER BY id DESC",
+        f" AND in_doubt = 1 AND NOT {BY_LENGTH_SQL} ORDER BY id DESC",
         (kind, title_id),
     ).fetchall()
     if slots is None:
@@ -589,7 +593,8 @@ def in_doubt_by_slot(conn: sqlite3.Connection, kind: str, title_id: int) -> Coun
     rows = conn.execute(
         "SELECT COALESCE(i.episode_id, i.movie_id) FROM engine_grabs g"
         " JOIN engine_grab_items i ON i.grab_id = g.id"
-        " WHERE g.kind = ? AND g.title_id = ? AND g.in_doubt = 1 AND (g.state = 'held'"
+        f" WHERE g.kind = ? AND g.title_id = ? AND g.in_doubt = 1 AND NOT {BY_LENGTH_SQL}"
+        " AND (g.state = 'held'"
         "  OR g.state = 'failed' AND NOT EXISTS (SELECT 1 FROM engine_grab_items j"
         "   JOIN engine_grabs n ON n.id = j.grab_id WHERE n.id > g.id AND n.state = 'imported'"
         "   AND (j.episode_id = i.episode_id OR j.movie_id = i.movie_id)))",

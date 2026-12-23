@@ -756,8 +756,10 @@ class Importer:
         """Hold a failed grab whose folder stays for a video, so that a person sees it."""
         if done.result is Result.FAILED and done.folder is Folder.KEPT and done.grab_id is not None:
             reason, now = not_placed_reason(*why_kept(done.flagged)), self._clock()
-            in_doubt = any(f.in_doubt or f.reason is Reason.WHOSE for f in done.flagged)
-            usable = self._usable(grab, done.flagged) if in_doubt else None
+            doubts = [f for f in done.flagged if f.in_doubt or f.reason is Reason.WHOSE]
+            in_doubt = bool(doubts)
+            by_length = all(f.reason is Reason.PART for f in doubts)
+            usable = self._usable(grab, done.flagged, by_length=by_length) if in_doubt else None
             if state.hold_failed_grab(
                 conn, done.grab_id, now, error=reason, in_doubt=in_doubt, kept_file=usable
             ):
@@ -765,16 +767,18 @@ class Importer:
                 if held is not None and in_doubt:
                     _trim_in_doubt(conn, held["kind"], held["title_id"], now)
 
-    def _usable(self, grab: GrabMatch, flagged: Sequence[Left]) -> str:
+    def _usable(self, grab: GrabMatch, flagged: Sequence[Left], *, by_length: bool) -> str:
         """What would be imported of *flagged*, all that is left of a download, were a person to say
-        that it is the title's, as ``engine_grabs.kept_file`` keeps it."""
+        that it is the title's, as ``engine_grabs.kept_file`` keeps it. *by_length* says that they
+        are asked for its length alone, which then no longer speaks against it."""
         files = [f.file for f in flagged if f.reason is not Reason.DISC]
-        said = dataclasses.replace(grab, picked=True, used=True)
+        said = dataclasses.replace(grab, picked=True, used=True, whole=by_length)
         chosen = [c.file for c in select_files(files, said, read=self._read).chosen]
         shown = chosen or sorted(files, key=lambda f: -f.size)[:1]
         name = shown[0].path.name if len(shown) == 1 else grab.release_title
         size = sum(f.size for f in shown)
-        return json.dumps({"file": name, "videos": len(chosen), "bytes": size})
+        kept = {"file": name, "videos": len(chosen), "bytes": size, "by_length": by_length}
+        return json.dumps(kept)
 
     def _look_through(
         self,
@@ -884,7 +888,7 @@ class Importer:
             if other := look.other_show(file):
                 return other
             if short := look.short(file):
-                return Left(file, Reason.PART, short)
+                return Left(file, Reason.PART, short, in_doubt=look.listed_wrong(file))
             return why.get(file.path, Left(file, Reason.NOT_MAIN))
 
         return [judge(f) for f in videos] + stays
