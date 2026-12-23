@@ -144,9 +144,8 @@
 /* Confirm dialog — overlay + card. Sits above existing modals
    (modal-backdrop = 100) so a destructive confirm raised by JS always wins
    focus. While it fades it keeps catching clicks, so a second one cannot
-   reach what is behind it. The overlay itself never fades: under a fading parent the card's glass
-   would see none of the page. Its dim (::before) and its card fade, each on the overlay's timing,
-   which ui-feedback.js reads, and the dim's fade is the one it waits for. */
+   reach what is behind it. The overlay itself never fades: its dim (::before) and its card do, each
+   on the overlay's timing, which ui-feedback.js reads, and the dim's fade is the one it waits for. */
 .ui-confirm-overlay {
   position: fixed;
   inset: 0;
@@ -182,8 +181,8 @@ html.page-bar { scrollbar-gutter: stable; }
   html.page-bar body { padding-right: var(--page-bar, 0); }
 }
 
-/* Glass. What lies on it takes veils for its fills, and its quiet, blue and red words and its rings
-   lifted, so each holds over a white page. */
+/* Solid, in the glass's tone and with its colours for what lies on it. It opens over lists and over
+   other dialogs, and where a browser draws no blur their words would read through the question. */
 .ui-confirm-card {
   --s1: var(--g-s1);
   --s2: var(--g-s2);
@@ -198,9 +197,7 @@ html.page-bar { scrollbar-gutter: stable; }
   --accent-text: var(--g-accent-text);
   --danger-text: var(--g-danger-text);
   --field-edge: var(--g-field-edge);
-  background: var(--g-regular);
-  -webkit-backdrop-filter: var(--g-filter);
-  backdrop-filter: var(--g-filter);
+  background: var(--g-opaque);
   border: 1px solid var(--g-edge);
   border-top-color: var(--g-lit);
   border-radius: var(--r-lg);
@@ -218,22 +215,10 @@ html.page-bar { scrollbar-gutter: stable; }
   opacity: 1;
   transform: translateY(0) scale(1);
 }
-/* Shown in what is full screen, where WebKit blurs and dims nothing behind it: solid, over a
-   dim of its own. Apart, as a browser drops a rule with a pseudo-class it does not know. */
+/* Shown in what is full screen, where WebKit dims nothing behind it: over a dim of its own. Apart,
+   as a browser drops a rule with a pseudo-class it does not know. */
 :fullscreen .ui-confirm-overlay.is-visible { background: var(--g-dim); }
-:fullscreen .ui-confirm-card { background: var(--g-opaque); -webkit-backdrop-filter: none; backdrop-filter: none; }
 :-webkit-full-screen .ui-confirm-overlay.is-visible { background: var(--g-dim); }
-:-webkit-full-screen .ui-confirm-card { background: var(--g-opaque); -webkit-backdrop-filter: none; backdrop-filter: none; }
-/* A phone, upright or on its side, shows no third layer of glass: over a title's sheet, the storage
-   sheet or the pane over Watch, each with glass of its own on it, the card is solid. */
-@media (max-width: 699.98px), (max-height: 500px) and (pointer: coarse) {
-  html:is(.has-ttl, .has-space) .ui-confirm-card,
-  .you.is-open ~ .ui-confirm-overlay .ui-confirm-card {
-    background: var(--g-opaque);
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
-}
 
 .ui-confirm-title {
   font-family: var(--font-display);
