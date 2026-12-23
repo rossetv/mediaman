@@ -25,6 +25,7 @@ from mediaman.shared.format import normalise_media_type
 from mediaman.shared.settings_reader import get_setting
 from mediaman.shared.time import parse_iso_utc
 from mediaman.web.repository import seen_titles
+from mediaman.web.repository.kept import fetch_keeps_elsewhere
 from mediaman.web.repository.library_query import (
     ALL_SEASON_TYPES,
     ANIME_SEASON_TYPES,
@@ -883,6 +884,8 @@ def title_facts(
         keep: Keep = (sa["action"], sa["execute_at"])
         prev = item_keeps.get(sa["media_item_id"])
         item_keeps[sa["media_item_id"]] = keep if prev is None else _stronger(prev, keep)
+    elsewhere = fetch_keeps_elsewhere(conn, [i for i in ids if i not in item_keeps])
+    item_keeps |= {i: (k.action, k.execute_at) for i, k in elsewhere.items()}
     show_keep: Keep | None = None
     if kind == "show":
         ks = conn.execute(

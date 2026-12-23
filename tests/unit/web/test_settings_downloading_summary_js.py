@@ -126,3 +126,11 @@ def test_a_home_with_no_tmdb_key_is_not_told_it_has_wanted_something() -> None:
     assert "TMDB" in said
     assert "you already wanted" not in said
     assert "Anything already asked for" in said
+
+
+def test_a_full_disk_is_called_full_in_the_list() -> None:
+    assert _run("fullDisk") == {
+        "alone": ["The disk is full", True, None],
+        "warned": ["The disk is full", True, "1 to look at"],
+        "stopped": ["NZBGet isn’t answering", True, "1 to look at"],
+    }
