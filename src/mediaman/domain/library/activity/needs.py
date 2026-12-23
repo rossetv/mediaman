@@ -307,27 +307,47 @@ def _told_by(disks: Sequence[DiskLine]) -> Callable[[Row], bool]:
     return told
 
 
-def _stuck_entry(rows: Sequence[Row], read: _Read) -> list[Entry]:
-    """Every stuck download in one entry, but those a disk's entry or the client's pause
-    already asks about."""
+def _stuck(rows: Sequence[Row], read: _Read) -> list[Row]:
+    """The stuck titles, but those a disk's entry or the client's pause already asks about."""
     asked = _told_by([d for d in read.disks if d.needs_you])
     paused = any(p.code == "nzbget_paused" for p in read.problems)
-    stuck = [
+    return [
         row
         for row in rows
         if _is_stuck(row)
         and not (paused and row.item.get("stuck") == "paused")
         and not (row.item.get("stuck") == "room" and asked(row))
     ]
+
+
+def _still_to_say(disks: Iterable[DiskLine], stuck: Sequence[Row]) -> list[DiskLine]:
+    """*disks* without those that ask about one title that is stuck for something else as well:
+    Downloads, where that leads, asks about both."""
+    return [
+        d
+        for d in disks
+        if not (d.needs_you and d.kind in ("waiting", "limit") and any(map(_told_by([d]), stuck)))
+    ]
+
+
+def _stuck_entry(stuck: Sequence[Row]) -> list[Entry]:
+    """All that is *stuck* in one entry."""
     if not stuck:
         return []
     names = [row.item["title"] for row in stuck]
     one = len(stuck) == 1
+    title = f"{names[0]} is stuck" if one else f"{len(stuck)} downloads are stuck"
+    why = stuck[0].item.get("why", "") if one else _named(names)
+    if one and (kept := stuck[0].item.get("kept")):
+        copies = kept["more"] + 1
+        some = f"{copies} copies" if copies > 1 else "A copy"
+        title = f"{some} of {names[0]} may be another title’s"
+        why = "Say which of them are its own" if copies > 1 else "Say whether it is its own"
     entry = _entry(
         "stuck",
         "stuck",
-        f"{names[0]} is stuck" if one else f"{len(stuck)} downloads are stuck",
-        stuck[0].item.get("why", "") if one else _named(names),
+        title,
+        why,
         names=names,
         button="See it" if one else "See them",
         to="downloads",
@@ -338,6 +358,7 @@ def _stuck_entry(rows: Sequence[Row], read: _Read) -> list[Entry]:
 
 
 _SEARCHED = frozenset({"searching", "stuck", "given_up"})
+_MOVES = frozenset({"downloading", "almost_ready"})
 # The outages under which nothing comes, so Downloads says "On hold".
 _HOLDS = frozenset({"paused", "client", "news_server"})
 
@@ -374,18 +395,25 @@ def _on_the_way(
         and not (r.item["state"] == "waiting_for_space" and r.media and notice_key(r.media) in told)
     ]
     entries = []
+    # NZBGet's last word of a download stands while it cannot be asked: not that it moves.
+    held = built.outage in _HOLDS or sources.get("nzbget") == "down"
+    if not held:
+        # What moves is told of though a part of it is asked about, a disk's line names it, or it
+        # is only a better copy: the speed is of all of it.
+        way += [
+            r.item
+            for r in built.rows
+            if r.item["state"] in _MOVES and not any(r is x for x in rest)
+        ]
     if way:
-        # NZBGet's last word of a download stands while it cannot be asked: not that it moves.
-        held = (
-            built.outage in _HOLDS
-            or sources.get("nzbget") == "down"
-            or any(i.get("told") == "news_server" for i in way)
-        )
+        held = held or any(i.get("told") == "news_server" for i in way)
         moving = sorted(
-            (i for i in way if not held and i["state"] in ("downloading", "almost_ready")),
+            (i for i in way if not held and i["state"] in _MOVES),
             key=lambda i: (i["minutes"] is None, i["minutes"] or 0),
         )
-        names = [i["title"] for i in moving + [i for i in way if i not in moving]]
+        names = list(
+            dict.fromkeys(i["title"] for i in moving + [i for i in way if i not in moving])
+        )
         one, count = len(names) == 1, len(names)
         if held:
             kind = "on_hold"
@@ -498,11 +526,12 @@ def say(
 
     first = [p for p in read.problems if p.level in ("stop", "setup")]
     rest = [p for p in read.problems if p.level not in ("stop", "setup")]
+    stuck = _stuck(built.rows, read)
     needs = [
         *_problem_entries(first, needs=True),
-        *_stuck_entry(built.rows, read),
+        *_stuck_entry(stuck),
         *_problem_entries(rest, needs=True),
-        *_disk_entries(read.disks, needs=True),
+        *_disk_entries(_still_to_say(read.disks, stuck), needs=True),
         *_line_entries(read.lines, needs=True),
     ]
 
@@ -518,6 +547,7 @@ def say(
             )
         )
     can_search = not any(p.code in ("no_indexer", "indexers_off") for p in read.problems)
+    queued = any(r.item["state"] in _MOVES | {"queued"} for r in built.rows)
     now += [
         *_on_the_way(built, read, sources, rate, can_search=can_search),
         *_disk_entries(read.disks, needs=False),
@@ -529,7 +559,7 @@ def say(
     return {
         "needs": needs,
         "now": now,
-        "verdict": _verdict(needs, sources, unread=unread, quiet=not now and not watching),
+        "verdict": _verdict(needs, sources, unread=unread, quiet=not (now or watching or queued)),
         "settings": _settings(conn) if any("problems" in e for e in needs + now) else None,
     }
 
