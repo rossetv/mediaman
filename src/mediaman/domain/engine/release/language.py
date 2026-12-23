@@ -127,7 +127,7 @@ _LIST_WORDS = frozenset(
     }
 )  # fmt: skip
 # Say that there are subtitles, not which: a language before one of these is heard.
-_MANY_SUBTITLES = frozenset({"multisub", "multisubs", "softsub", "softsubs"})
+_MANY_SUBTITLES = frozenset({"multisub", "multisubs"})
 # These say what is heard, wherever they stand.
 _AUDIO_TAGS = frozenset({"dualaudio", "multiaudio"})
 # Tags that are subtitles on their own, whatever the surrounding tokens.
