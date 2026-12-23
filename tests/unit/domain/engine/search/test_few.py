@@ -997,6 +997,9 @@ def test_a_press_on_one_season_starts_the_count_of_that_season_alone(home):
     home.run_waiting()
 
     assert {p[:3] for p in _places(home.client.sent[before:])} == {"S01"}
+    ctx = load_context(home.conn, Unit("tv", show), home.now)
+    other = next(e.id for e in ctx.episodes if e.season == 2)
+    assert ctx.record_of("alpha", other).dead >= 8
 
 
 def test_a_group_left_out_is_tried_again_after_a_week_without_a_press(home):
