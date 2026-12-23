@@ -13,6 +13,7 @@ from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
+from mediaman.domain.engine.search import turned_down
 from mediaman.platform.db import get_db
 from mediaman.shared.time import now_utc
 from mediaman.web.routes.settings import router
@@ -145,6 +146,19 @@ def test_of_two_copies_too_high_the_smallest_step_up_is_offered(api, conn, libra
     assert _press(api).json()["ok"] is True
 
     assert _own(conn, film)["max_quality"] == "Bluray-2160p"
+
+
+def test_once_a_copy_can_be_taken_the_bigger_one_is_not_asked_for(api, conn, library):
+    film = _film(conn)
+    _copy(conn, film, "Remux-2160p")
+    _press(api)
+    stored = _stored(conn)
+
+    again = _press(api, quality="Remux-2160p")
+
+    assert again.json()["message"] == "Film 1 is allowed already."
+    assert _stored(conn) == stored
+    assert turned_down.kept_out(conn, now_utc())["items"] == []
 
 
 def test_a_second_press_changes_nothing_and_says_so(api, conn, library, searched):

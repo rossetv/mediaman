@@ -164,20 +164,26 @@ def test_another_release_of_one_quality_replaces_the_one_kept(conn, show):
     assert _listed(conn, later) == [(1, 1, "SDTV", "Example.Show.S01E01.HDTV.x264-OTHER")]
 
 
-def test_old_rows_and_a_title_s_rows_past_the_most_go_with_its_next_write(conn, show, monkeypatch):
-    monkeypatch.setattr(turned_down, "KEPT_A_TITLE", 2)
+def test_old_rows_go_with_the_next_write(conn, show):
     _note(conn, show, SD, now=NOW - timedelta(days=20))
     assert _listed(conn) == [], "a row two weeks old is not of late"
 
     _note(conn, show, "Example.Show.S01E02.HDTV.x264-GRP")
-    assert conn.execute("SELECT COUNT(*) FROM turned_down").fetchone()[0] == 1
-    _note(conn, show, "Example.Show.S01.HDTV.x264-GRP", now=NOW + timedelta(hours=1))
-    _note(conn, show, SD, now=NOW + timedelta(hours=2))
 
-    assert [(e, q) for _, e, q, _ in _listed(conn, NOW + timedelta(hours=2))] == [
-        (1, "SDTV"),
-        (None, "SDTV"),
-    ]
+    assert conn.execute("SELECT COUNT(*) FROM turned_down").fetchone()[0] == 1
+
+
+def test_copies_of_what_is_here_push_out_none_of_what_is_missing(conn, show):
+    _note(conn, show, SD)
+    conn.executemany(
+        "INSERT INTO turned_down VALUES ('tv', ?, 2, ?, 'SDTV', 'r', 1, 45, 0, '[]', ?)",
+        [(show.title_id, number, ISO) for number in range(40)],
+    )
+    later = NOW + timedelta(hours=1)
+
+    _note(conn, show, "Example.Show.S01E02.HDTV.x264-GRP", now=later)
+
+    assert (1, 1, "SDTV", SD) in _listed(conn, later)
 
 
 def test_no_title_leaves_the_count_for_the_copies_of_others(conn, show):

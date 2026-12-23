@@ -30,8 +30,6 @@ from mediaman.shared.time import parse_iso_utc
 logger = logging.getLogger(__name__)
 
 KEPT_FOR = timedelta(days=14)
-#: Rows of one title, so that no title's copies push another's out.
-KEPT_A_TITLE = 30
 #: A look can hear of hundreds of releases; this many of them are enough to say why.
 AT_MOST_A_LOOK = 10
 _MB = 1024 * 1024
@@ -84,12 +82,6 @@ def note(
         with write_transaction(conn):
             conn.executemany(_KEEP, rows)
             conn.execute("DELETE FROM turned_down WHERE at < ?", ((now - KEPT_FOR).isoformat(),))
-            conn.execute(
-                "DELETE FROM turned_down WHERE rowid IN"
-                " (SELECT rowid FROM turned_down WHERE kind = ? AND title_id = ?"
-                " ORDER BY at DESC, rowid DESC LIMIT -1 OFFSET ?)",
-                (ctx.unit.kind, ctx.unit.title_id, KEPT_A_TITLE),
-            )
     except Exception as exc:
         # The type alone: an error's words may hold a download link with its key.
         logger.warning(
@@ -194,6 +186,17 @@ def _still_refused(
 ) -> Iterator[tuple[sqlite3.Row, sqlite3.Row, QualityProfile, dict[str, Any], str]]:
     """Each kept release the rules of now still refuse: its row, title, rules, itself as
     ``refusal`` takes it and the rule that refuses it."""
+    for row, title, profile, release, refused in _judged(conn, now):
+        if refused is not None and refused[0] != _NO_SETTING:
+            yield row, title, profile, release, refused[0]
+
+
+def _judged(
+    conn: sqlite3.Connection, now: datetime
+) -> Iterator[
+    tuple[sqlite3.Row, sqlite3.Row, QualityProfile, dict[str, Any], tuple[str, str] | None]
+]:
+    """Each kept release with what the rules of now say of it, None where they take it."""
     rows = conn.execute(
         "SELECT * FROM turned_down WHERE at >= ? ORDER BY at DESC, rowid DESC",
         ((now - KEPT_FOR).isoformat(),),
@@ -213,9 +216,7 @@ def _still_refused(
             "size_mb": row["size_bytes"] / _MB if row["size_bytes"] else None,
             "runtime_minutes": row["minutes"],
         }
-        refused = profile.refusal(**release)
-        if refused is not None and refused[0] != _NO_SETTING:
-            yield row, title, profile, release, refused[0]
+        yield row, title, profile, release, profile.refusal(**release)
 
 
 def _titles(conn: sqlite3.Connection) -> dict[tuple[str, int], tuple[sqlite3.Row, QualityProfile]]:
@@ -272,16 +273,34 @@ def _covered(places: _Places, row: sqlite3.Row) -> list[tuple[bool, bool]]:
     return [places.get((season, episode), (False, False))]
 
 
+def _leave_out(
+    states: dict[tuple[str, int], _Places], taken: Iterable[sqlite3.Row]
+) -> set[tuple[str, int]]:
+    """No setting keeps out what has a kept copy the rules take: it is not missing for this.
+    The titles with such a thing."""
+    found = set()
+    for row in taken:
+        key = (row["kind"], row["title_id"])
+        places = states.get(key, {})
+        season, episode = row["season"], row["episode"]
+        for place, (lacking, there) in list(places.items()):
+            whole = row["kind"] == "tv" and episode < 0 and place[0] == season
+            if lacking and (whole or place == (season, episode)):
+                places[place] = (False, there)
+                found.add(key)
+    return found
+
+
 def keeping(conn: sqlite3.Connection, now: datetime, kind: str, title_id: int) -> list[str]:
     """Every rule that refuses the newest kept copy of something of the title still missing."""
-    places = _places(conn, now).get((kind, title_id), {})
-    for row, _, profile, release, rule in _still_refused(conn, now):
-        if (row["kind"], row["title_id"]) != (kind, title_id):
-            continue
-        if not any(lacking for lacking, _ in _covered(places, row)):
+    states = _places(conn, now)
+    judged = [j for j in _judged(conn, now) if (j[0]["kind"], j[0]["title_id"]) == (kind, title_id)]
+    _leave_out(states, (row for row, *_, refused in judged if refused is None))
+    places = states.get((kind, title_id), {})
+    for row, _, profile, release, refused in judged:
+        if refused is None or not any(lacking for lacking, _ in _covered(places, row)):
             continue
         rules: list[str] = []
-        refused: tuple[str, str] | None = (rule, "")
         while refused is not None and refused[0] != _NO_SETTING:
             rules.append(refused[0])
             # A quality on no ladder cannot be let in, so nothing past it can be told.
@@ -297,9 +316,14 @@ def kept_out(conn: sqlite3.Connection, now: datetime) -> dict[str, Any]:
     """Each title still missing with a copy that one setting alone keeps out, told by the best
     such copy; and how many titles have only copies nothing can read, or have come since."""
     refused: dict[tuple[str, int], list[tuple[Any, ...]]] = defaultdict(list)
-    for row, title, profile, release, rule in _still_refused(conn, now):
-        refused[row["kind"], row["title_id"]].append((row, title, profile, release, rule))
+    taken = []
+    for row, title, profile, release, said in _judged(conn, now):
+        if said is None:
+            taken.append(row)
+        elif said[0] != _NO_SETTING:
+            refused[row["kind"], row["title_id"]].append((row, title, profile, release, said[0]))
     states = _places(conn, now) if refused else {}
+    offered = _leave_out(states, taken)
     items = []
     unreadable = arrived = 0
     for key, copies in refused.items():
@@ -311,7 +335,7 @@ def kept_out(conn: sqlite3.Connection, now: datetime) -> dict[str, Any]:
                 missing.append(copy)
             here = here or any(there for _, there in covered)
         if not missing:
-            arrived += here
+            arrived += here and key not in offered
             continue
         unreadable += all(c[3]["quality"] == q.UNKNOWN for c in missing)
         alone = [c for c in missing if _alone(c[2], c[3], c[4])]

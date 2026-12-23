@@ -211,6 +211,17 @@ def test_a_copy_of_an_episode_that_is_here_keeps_nothing_out(library):
     assert _out(library) == {"items": [], "unreadable": 0, "arrived": 1}
 
 
+def test_an_episode_with_a_copy_the_rules_take_is_left_out_of_what_is_kept_out(library):
+    series, _ = _show(library, {1: 2})
+    _kept(library, series, "Remux-2160p", kind="tv", place=(1, 1))
+    _kept(library, series, "WEBDL-1080p", kind="tv", place=(1, 1))
+    _kept(library, series, "Remux-2160p", kind="tv", place=(1, 2))
+
+    [item] = _out(library)["items"]
+
+    assert item["what"] == "Season 1, episode 2"
+
+
 def test_a_show_with_400_copies_is_one_item(library):
     series, _ = _show(library, {1: 100})
     for number in range(1, 101):
