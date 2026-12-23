@@ -1164,17 +1164,43 @@ def still_to_come(
     return sorted(n for n in coming if n not in gone)
 
 
-def _that_stay(seasons: list[int]) -> str:
-    if not seasons:
-        return ""
-    if len(seasons) == 1:
-        name = f"Season {seasons[0]}" if seasons[0] else "Specials"
-        return f". {name} is still on its way and stays"
-    names = [str(n) for n in seasons if n]
-    said = f"Seasons {', '.join(names[:-1])} and {names[-1]}" if names[1:] else f"Season {names[0]}"
-    if 0 in seasons:
-        said += " and the specials"
-    return f". {said} are still on their way and stay"
+def here_already(engine: Engine, key: TitleKey, stays: Collection[int]) -> list[int]:
+    """Those of the seasons *stays* that are in rather than on their way: what of them is out has
+    its files, and nothing is fetched of them but a better copy."""
+    state = engine.states([key]).get(key)
+    coming = {
+        e.season
+        for q in engine.queue()
+        if q.key == key and not q.replaces_existing
+        for e in q.episodes
+    }
+    return sorted(
+        s.number
+        for s in (state.seasons if state is not None else ())
+        if s.number in stays and s.with_file and not s.missing and s.number not in coming
+    )
+
+
+def _that_stay(seasons: list[int], here: Collection[int] = ()) -> str:
+    said = ""
+    for those, one, more in (
+        ([n for n in seasons if n not in here], "still on its way", "still on their way"),
+        ([n for n in seasons if n in here], "here already", "here already"),
+    ):
+        if len(those) == 1:
+            name = f"Season {those[0]}" if those[0] else "Specials"
+            said += f". {name} is {one} and stays"
+        elif those:
+            names = [str(n) for n in those if n]
+            name = (
+                f"Seasons {', '.join(names[:-1])} and {names[-1]}"
+                if names[1:]
+                else f"Season {names[0]}"
+            )
+            if 0 in those:
+                name += " and the specials"
+            said += f". {name} are {more} and stay"
+    return said
 
 
 def _stop_following(
@@ -1184,12 +1210,14 @@ def _stop_following(
     found: list[tuple[str, MediaDeleteSnapshot]],
     username: str | None,
     whole_show: bool,
-) -> list[int]:
+) -> tuple[list[int], list[int]]:
     """Have the engine want nothing more of a show the library has no season left of: a season
     that comes later is not fetched then. Without *whole_show* only where several seasons went
     and the engine wants, fetches or holds no other. A show with a season still to come that the
-    delete did not name is followed on, *whole_show* or not; returns those of a *whole_show*."""
+    delete did not name is followed on, *whole_show* or not; returns those of a *whole_show*, and
+    which of them are here already."""
     staying: list[int] = []
+    here: list[int] = []
     ids: dict[str, list[str]] = {}
     for each, snap in found:
         if snap.media_type != "movie" and snap.show_rating_key:
@@ -1203,6 +1231,7 @@ def _stop_following(
                 if whole_show:
                     gone = {snap.season_number for each, snap in found if each in seasons}
                     staying += (coming := still_to_come(conn, engine, key, gone, username))
+                    here += here_already(engine, key, coming)
                     drop = not coming
                 else:
                     drop = not _more_to_come(engine, key)
@@ -1211,7 +1240,7 @@ def _stop_following(
             except EngineError as exc:
                 # The seasons are deleted and booked; only what comes later is still wanted.
                 logger.warning("media.delete_still_followed show=%s — %s", show, exc)
-    return staying
+    return staying, here
 
 
 def _batch_summary(done: list[MediaDeleteSnapshot]) -> str:
@@ -1343,7 +1372,7 @@ def _delete_all(
                 raise
             deleted.append(each)
             outcome, came = done.message, came + done.came
-        staying = _stop_following(conn, engine, removal, found, username, plan.whole_show)
+        staying, here = _stop_following(conn, engine, removal, found, username, plan.whole_show)
     if len(deleted) > 1:
         outcome = (
             _batch_summary([snap for _, snap in found])
@@ -1353,5 +1382,5 @@ def _delete_all(
     if came:
         outcome = outcome.rstrip(".") + _that_came(came)
     if staying:
-        outcome = outcome.rstrip(".") + _that_stay(staying)
+        outcome = outcome.rstrip(".") + _that_stay(staying, here)
     return DeleteResult(id=plan.ids[0], ids=deleted, message=outcome)

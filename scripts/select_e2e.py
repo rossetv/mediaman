@@ -122,6 +122,18 @@ AREAS: tuple[tuple[tuple[str, ...], str | tuple[str, ...]], ...] = (
         (f"{W}templates/_email_prompt.html", f"{W}static/js/email-prompt.js"),
         (f"{E2E}watch/test_email_prompt.py",),
     ),
+    # The pages a mail's link opens.
+    (
+        (
+            f"{W}templates/_link.html",
+            f"{W}templates/email_confirm.html",
+            f"{W}templates/subscribers/*",
+            f"{W}static/css/_link.css",
+            f"{W}static/js/link-page.js",
+            f"{W}routes/newsletter.py",
+        ),
+        (f"{E2E}watch/test_link_pages.py", f"{E2E}watch/test_email_prompt.py"),
+    ),
     # Watch's parts that one feature, with its own tests, holds.
     (
         (

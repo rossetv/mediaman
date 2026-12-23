@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 from collections.abc import Callable, Collection, Iterable, Mapping
 from datetime import timedelta
@@ -950,6 +951,78 @@ def carry_stranded_keeps(conn: sqlite3.Connection) -> None:
             _give_keep(conn, keep, row["id"])
     if keeps:
         _set_carried_up_to(conn)
+
+
+def carry_stray_keeps(conn: sqlite3.Connection) -> None:
+    """Give each keep set aside in a place its library is not in any more to the titles of the
+    library it may be of: of the same name and folder, with no id that says otherwise. That of a
+    whole show goes by any of its seasons.
+
+    Whether it is theirs nobody can tell. Given, it is seen, and a person can remove it.
+    """
+    now = now_iso()
+    films = conn.execute(
+        "SELECT * FROM pruned_keeps WHERE file_path != '' AND plex_library_id IS NOT NULL "
+        "AND (action = 'protected_forever' OR (action = 'snoozed' AND execute_at >= ?))",
+        (now,),
+    ).fetchall()
+    # rationale: the interpolated condition is a fixed string; every value is bound
+    shows = conn.execute(  # nosec B608
+        "SELECT ks.*, ps.id AS pruned_id, ps.file_path, ps.season_number, ps.tmdb_id, "
+        "ps.tvdb_id, ps.plex_library_id FROM pruned_show_seasons ps "
+        "JOIN kept_shows ks USING (show_rating_key) "
+        f"WHERE ps.file_path != '' AND ps.plex_library_id IS NOT NULL AND {_LIVE_KEEP}",
+        (now,),
+    ).fetchall()
+    for keep in films:
+        given = [t["id"] for t in _strays_of(conn, keep) if _give_keep(conn, keep, t["id"])]
+        if given:
+            follow_taken_keep(conn, keep["media_item_id"], given)
+            conn.execute("DELETE FROM pruned_keeps WHERE id = ?", (keep["id"],))
+    for keep in shows:
+        keys = {t["show_rating_key"] for t in _strays_of(conn, keep)}
+        given = [
+            key
+            for key in sorted(keys - {None, "", keep["show_rating_key"]})
+            if _give_show_keep(conn, keep, key)
+        ]
+        if given:
+            place = keep["file_path"], keep["season_number"]
+            follow_taken_keep(conn, keep["show_rating_key"], given, place)
+            conn.execute("DELETE FROM pruned_show_seasons WHERE id = ?", (keep["pruned_id"],))
+
+
+def _strays_of(conn: sqlite3.Connection, keep: sqlite3.Row) -> list[sqlite3.Row]:
+    """The titles a keep set aside may be of; none while its library is in the place it was."""
+    from mediaman.domain.engine.library import plex_paths
+
+    library, path = keep["plex_library_id"], keep["file_path"]
+    if plex_paths.is_in_library(conn, str(library))(path):
+        return []
+    # A film's file and folder, or a season's folder and show; of a show with no folder for each
+    # season, its own.
+    parts = path.split("/")
+    alone = keep["season_number"] is not None and season_of_folder(path) is None
+    tail = "/" + "/".join(parts[-1 if alone else -2 :])
+    rows = conn.execute(
+        "SELECT id, show_rating_key, tmdb_id, tvdb_id FROM media_items WHERE plex_library_id = ? "
+        "AND season_number IS ? AND unlisted = 0 AND file_path != ? "
+        "AND substr(file_path, -length(?)) = ?",
+        (library, keep["season_number"], path, tail, tail),
+    ).fetchall()
+    return [title for title in rows if not ids_conflict(keep, title)]
+
+
+_SEASON_FOLDER = re.compile(r"(?:season|series|s)[ ._-]*(\d+)", re.IGNORECASE)
+
+
+def season_of_folder(folder: str) -> int | None:
+    """Return the season number *folder*'s name plainly gives, else None."""
+    name = os.path.basename(folder)
+    if name.lower() == "specials":
+        return 0
+    match = _SEASON_FOLDER.fullmatch(name)
+    return int(match.group(1)) if match else None
 
 
 def _carried_up_to(conn: sqlite3.Connection) -> int:

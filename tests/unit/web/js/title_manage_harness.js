@@ -60,6 +60,7 @@ function load(state, facts) {
     ref() { return this.d.ref; }, data() { return this.d; }, now() { return this.n; }, facts() { return this.f; },
     changed() { ctx.MM.title.manage.draw(host); ctx.MM.title.sheet.render(); },
     refresh() { this.refreshed += 1; },
+    opened: 1, visit() { return this.opened; }, // null once the title is closed
   };
   const win = {
     document: doc, innerWidth: 1440, innerHeight: 900, listeners: {},
@@ -78,9 +79,11 @@ function load(state, facts) {
       // The title's facts read anew are those the page holds, unless a scenario says otherwise.
       const facts = name === 'GET /api/watch/admin/title/' + encodeURIComponent(page.d.ref) && page.f;
       const list = replies[name] || [[200, facts || { ok: true }]];
-      const [status, body] = list.length > 1 ? list.shift() : list[0];
-      if (!status) return Promise.reject(new TypeError('gone'));
-      return Promise.resolve({ ok: status < 400, status, json: () => Promise.resolve(copy(body)) });
+      // A reply may be a promise of one, for a server that is slow.
+      return Promise.resolve(list.length > 1 ? list.shift() : list[0]).then(([status, body]) => {
+        if (!status) return Promise.reject(new TypeError('gone'));
+        return { ok: status < 400, status, json: () => Promise.resolve(copy(body)) };
+      });
     },
   };
   win.window = win;
@@ -346,6 +349,123 @@ const scenarios = {
     const question = p.question()[1];
     await p.answer(true);
     return { all, go, question, sent: p.writes().map(([, body]) => body.whole_show) };
+  },
+  /* The server is slow to say what it holds: meanwhile Delete is pressed again, and then the title
+     is closed, another is opened, the sheet is shut, or nothing happens. */
+  async slowAsk() {
+    const out = {};
+    const then = {
+      stays: () => {},
+      closed: (p) => { p.page.opened = null; },
+      another: (p) => { p.page.opened = 2; },
+      sheetShut: (p) => p.win.MM.title.sheet.close(),
+    };
+    for (const [name, happens] of Object.entries(then)) {
+      const p = show();
+      const facts = 'GET /api/watch/admin/title/' + encodeURIComponent(p.page.d.ref);
+      let answer;
+      p.replies[facts] = [new Promise((resolve) => { answer = resolve; })];
+      await twoAsked(p);
+      const go = p.row('go', p.sheet());
+      const busy = [go.textContent, go.getAttribute('aria-busy'), go.getAttribute('aria-disabled')];
+      await p.press(go);
+      // Another way in to the same delete.
+      p.win.MMWatch.admin.deleteSeasons('1234', 'Harbour Lights', [{ id: '4401', number: 1 }], p.row('delete'));
+      await p.wait(10);
+      const asked = p.calls.filter((c) => c[0] === facts).length;
+      const toasts = p.toasts();
+      happens(p);
+      answer([200, p.page.f]);
+      await p.wait(400);
+      const after = p.sheet() && !p.sheet().classList.contains('is-leaving') && p.row('go', p.sheet());
+      out[name] = { busy, asked, toasts, question: !!p.confirm(), after: after ? after.textContent : null, sent: p.writes() };
+    }
+    return out;
+  },
+  /* The sheet is shut while the server is asked, opened again and pressed, the first answer still out. */
+  async askedAnew() {
+    const p = show();
+    const facts = 'GET /api/watch/admin/title/' + encodeURIComponent(p.page.d.ref);
+    let answer;
+    p.replies[facts] = [new Promise((resolve) => { answer = resolve; })];
+    await twoAsked(p);
+    p.win.MM.title.sheet.close();
+    await p.wait(400);
+    await twoAsked(p);
+    const busy = p.row('go', p.sheet()).textContent;
+    answer([200, p.page.f]);
+    await p.wait(400);
+    return { busy, asked: p.calls.filter((c) => c[0] === facts).length, questions: p.doc.querySelectorAll('.ui-confirm-overlay').length };
+  },
+  /* A season's own Delete is pressed and the server is slow: meanwhile the sheet asks for it, and the
+     season list of the library grid; then the title is left and opened again, and it is pressed anew. */
+  async heldElsewhere() {
+    const p = show();
+    const facts = 'GET /api/watch/admin/title/' + encodeURIComponent(p.page.d.ref);
+    let answer;
+    p.replies[facts] = [new Promise((resolve) => { answer = resolve; })];
+    const del = () => p.win.MMWatch.admin.deleteSeasons('1234', 'Harbour Lights', [{ id: '4401', number: 1 }], p.row('delete'));
+    const asks = () => p.calls.filter((c) => c[0] === facts).length;
+    del();
+    await p.wait(10);
+    await twoAsked(p);
+    const sheet = { toasts: p.toasts(), go: p.row('go', p.sheet()).textContent, asked: asks() };
+    p.win.MM.title.sheet.close();
+    await p.wait(400);
+    p.doc.querySelectorAll('.ui-toast').forEach((t) => t.remove());
+    p.win.MMWatch.admin.confirmDelete('4401', 'Harbour Lights', { kind: 'season' });
+    await p.wait(10);
+    const grid = { toasts: p.toasts(), question: !!p.confirm() };
+    p.page.opened = 2;
+    del();
+    await p.wait(10);
+    const again = asks();
+    answer([200, p.page.f]);
+    await p.wait(400);
+    return { sheet, grid, again, questions: p.doc.querySelectorAll('.ui-confirm-overlay').length };
+  },
+  /* Seasons changed under the question, and the title is closed while they are asked about again. */
+  async seasonsChangedOnceClosed() {
+    const p = show();
+    p.replies[DEL('4401')] = [[409, { ok: false, error: 'plan_changed', message: 'Changed' }]];
+    p.replies['GET /api/show/1234/seasons'] = [[200, { show_title: 'Harbour Lights', show_kept: null, seasons: [1, 3].map((n) => ({ id: String(4400 + n), season_number: n, kept: false, keep: null, file_size_bytes: 1 })) }]];
+    let answer;
+    p.replies['GET /api/watch/admin/title/' + encodeURIComponent(p.page.d.ref)] = [[200, p.page.f], new Promise((resolve) => { answer = resolve; })];
+    await twoAsked(p);
+    await p.answer(true);
+    p.page.opened = null;
+    p.win.MM.title.sheet.close();
+    answer([200, p.page.f]);
+    await p.wait(400);
+    return { question: !!p.confirm(), sent: p.writes().length, toasts: p.toasts() };
+  },
+  /* A film changed under the question, and the title is closed while it is read again. */
+  async filmChangedOnceClosed() {
+    const p = film();
+    p.replies[DEL('501')] = [[409, { ok: false, error: 'plan_changed', message: 'Changed' }]];
+    let answer;
+    p.replies['GET /api/watch/admin/title/movie-501'] = [new Promise((resolve) => { answer = resolve; })];
+    await p.press(p.row('delete'));
+    await p.answer(true);
+    p.page.opened = null;
+    answer([200, filmFacts()]);
+    await p.wait(400);
+    return { question: !!p.confirm(), sent: p.writes().length, toasts: p.toasts() };
+  },
+  /* All that is listed ticked, with one season in that the list lacks and one still to come. */
+  async hereAlready() {
+    const out = {};
+    for (const [name, stays, here] of [['both', [3, 4], [3]], ['two', [3, 4], [3, 4]]]) {
+      const p = show([season(1), season(2)]);
+      Object.assign(p.page.f.engine, { stays, here });
+      await p.press(p.row('delete'));
+      const all = p.sheet().querySelector('.tk--all').textContent;
+      await p.tick('all');
+      const go = p.row('go', p.sheet()).textContent;
+      await p.press(p.row('go', p.sheet()));
+      out[name] = { all, go, question: p.question()[1] };
+    }
+    return out;
   },
   async noAnswer() {
     const p = show();

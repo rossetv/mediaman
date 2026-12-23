@@ -1,55 +1,28 @@
 {%- import "_mail_base.html" as m -%}
-{{ m.head(title ~ " is ready to watch") }}
-<body class="bg" style="margin:0;padding:0;background:#f2f2f4">
-{%- set what = (season_label ~ " of " if season_label else "") ~ title %}
-{{ m.pre((what ~ ": " ~ ready_note if ready_note else what ~ (" are" if season_label == "Specials" else " is") ~ " in the library") ~ ". Press play when you are.") }}
-<table role="presentation" class="bg" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f2f2f4" style="background:#f2f2f4"><tr><td class="wrap" align="center" style="padding:16px 12px 40px">
-<table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;border-collapse:separate;{{ m.ff }}">
-{{ m.brand("",site) }}
-<tr><td class="card" bgcolor="#ffffff" style="background:#ffffff;border-radius:18px;overflow:hidden">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="table-layout:fixed">
-{%- if backdrop_src %}
-<tr><td><img class="pic" src="{{ backdrop_src }}" alt="A picture from {{ title }}" width="600" height="338" style="display:block;border:0;width:100%;max-width:600px;height:auto;aspect-ratio:600/338;background:#e3e3e8;color:#1d1d1f;font-size:16px;font-weight:600;line-height:40px;text-align:center;{{ m.ff }}"></td></tr>
-{%- endif %}
-<tr><td class="pad" style="padding:{{ 28 if backdrop_src else 32 }}px 32px 36px;{{ m.ff }}">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
-{%- if poster_src and not backdrop_src %}<td class="stack" width="168" valign="top" style="padding:0 24px 24px 0">{{ m.pic(poster_src,title,168,252) }}</td>{% endif -%}
-<td class="stack" valign="top" style="{{ m.ff }};{{ m.wrap }}">
-<div class="ok" style="font-size:13px;font-weight:700;letter-spacing:.6px;line-height:18px;text-transform:uppercase;color:#1a7f37">&#10003;&nbsp; Ready to watch</div>
-<div class="t1 h1" style="margin-top:8px;font-size:32px;font-weight:700;letter-spacing:-.7px;line-height:1.12;color:#1d1d1f;{{ m.wrap }}">{{ title }}</div>
-{%- if season_label %}<div class="t1" style="margin-top:6px;font-size:19px;font-weight:600;letter-spacing:-.2px;line-height:24px;color:#1d1d1f;{{ m.wrap }}">{{ season_label }}</div>{% endif -%}
-{%- if ready_note %}<div class="t1" style="margin-top:8px;font-size:16px;font-weight:600;line-height:22px;color:#1d1d1f;{{ m.wrap }}">{{ ready_note }}.</div>{% endif -%}
-{%- set mins = meta.runtime|int %}
-{%- set length = "" if mins <= 0 else mins ~ " min" if mins < 60 else (mins // 60) ~ " h" ~ (" " ~ mins % 60 ~ " min" if mins % 60 else "") %}
-<div class="t2" style="margin-top:8px;font-size:15px;line-height:22px;color:#5f5f66;{{ m.wrap }}">{% for p in (meta.year, meta.media_label, length) if p %}{% if not loop.first %} &middot; {% endif %}{{ p }}{% endfor %}</div>
-{%- macro chip() -%}<span class="chip" style="display:inline-block;margin:0 6px 6px 0;padding:5px 11px;border-radius:14px;background:#ececf0;color:#3a3a40;font-size:13px;font-weight:600;line-height:18px;white-space:nowrap">{{ caller() }}</span> {% endmacro -%}
-{#- As the app's cards show them: the star for IMDb's score (TMDB's when IMDb has none) and Rotten
-Tomatoes' tomato, a splat when rotten. Pictures need the site's address; without it, words. -#}
-{%- set star_by = "IMDb" if ratings.imdb_rating else "TMDB" if ratings.rating else "" %}
-{%- set rt = ratings.rt_rating|replace("%","")|trim|int(-1) %}
-{%- macro mark(file,said) -%}<img src="{{ site }}/static/mail/{{ file }}" alt="{{ said }}" width="16" height="16" style="display:inline-block;border:0;margin:0 5px 0 -2px;vertical-align:-3px">{%- endmacro -%}
-{%- if star_by or ratings.rt_rating %}
-<div style="margin-top:14px;font-size:0;line-height:0">
-{%- if site %}
-{%- if star_by %}{% call chip() %}{{ mark("rating-star.png", star_by) }}{{ ratings.imdb_rating or ratings.rating }}{% endcall %}{% endif %}
-{%- if rt >= 0 %}{% call chip() %}{{ mark("rating-tomato.png" if rt >= 60 else "rating-splat.png", "Rotten Tomatoes") }}{{ rt }}%{% endcall %}{% endif %}
-{%- else %}
-{%- if star_by %}{% call chip() %}&#9733; {{ ratings.imdb_rating or ratings.rating }}{% endcall %}{% endif %}
-{%- endif %}
-{%- if ratings.rt_rating and not (site and rt >= 0) %}{% call chip() %}Rotten Tomatoes {{ ratings.rt_rating }}{% endcall %}{% endif -%}
-</div>
-{%- endif %}
-{%- if description %}
-<div class="t2" style="margin-top:12px;font-size:16px;line-height:1.55;color:#4a4a50;{{ m.wrap }}">{{ description }}</div>
-{%- endif %}
-{%- if meta.director %}
-<div class="t2" style="margin-top:12px;font-size:14px;line-height:20px;color:#5f5f66;{{ m.wrap }}">{#- What is stored for a show is its creator. -#}
-{{ "Directed" if meta.media_label == "Movie" else "Created" }} by <span class="t1" style="color:#1d1d1f">{{ meta.director }}</span></div>
-{%- endif %}
-{% if watch_url %}<div style="margin-top:28px">{{ m.btn(watch_url,"Watch now",110) }}</div>{% endif %}
-</td></tr></table>
-</td></tr></table>
-</td></tr>
-{{ m.foot("You get this because you asked for " ~ title ~ ".", account_site) }}
-</table></td></tr></table>
-</body></html>
+{%- call m.shell(subject,preview,site) -%}
+{%- if count == 1 -%}
+{%- set t=titles[0] -%}
+{%- set long=t.title|length > 34 -%}
+{%- call m.card() -%}
+{{ m.art(t.poster_url,t.title,t.band,t.play_url or t.title_url) }}
+{%- call m.cell() -%}
+{%- if t.note %}{{ m.h1(t.note) }}{{ m.name(t.title) }}
+{%- elif long %}{{ m.h1("Ready to watch") }}{{ m.name(t.title) }}
+{%- else %}{{ m.h1(t.title ~ " is ready") }}{% endif %}
+{%- set small=(t.facts,t.waits)|select|join(" · ") -%}
+{%- if small %}{{ m.line(small) }}{% endif %}
+{%- if t.score %}{{ m.line(t.score,"t3",2 if small else 8) }}{% endif %}
+{%- if t.play_url %}{{ m.go(t.play_url,"Play","Play " ~ t.title) }}
+{%- elif t.title_url %}{{ m.go(t.title_url,"Open","Open " ~ t.title) }}
+{%- else %}{{ m.line("Open mediaman to play it.","t2",16) }}{% endif %}
+{%- if t.description %}{{ m.line(t.description,"t2",22) }}{% endif %}
+{%- endcall -%}
+{%- endcall -%}
+{%- else -%}
+{%- call m.card() -%}{%- call m.cell("32px 22px 32px") -%}
+{{ m.h1(count ~ " titles are ready") }}<div style="padding-top:24px;">{{ m.request_wall(titles) }}</div>{{ m.and_more(more) }}
+{%- if home_url %}{{ m.go(home_url,"Open mediaman") }}{% else %}{{ m.line("Open mediaman to play them.","t2",16) }}{% endif %}
+{%- endcall -%}{%- endcall -%}
+{%- endif -%}
+{{ m.request_foot(count,settings_url,stop_url) }}
+{%- endcall -%}

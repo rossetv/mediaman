@@ -91,6 +91,7 @@ def _rec_item(
         "poster_url": mail_tmdb_image_url(row["poster_url"], "w342", secret_key, base_url) or "",
         "tmdb_id": row["tmdb_id"],
         "year": dict(row).get("year"),
+        "runtime": dict(row).get("runtime") or None,
         "rating": _star(row),
         "rt_rating": row["rt_rating"],
     }

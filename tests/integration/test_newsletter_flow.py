@@ -148,19 +148,15 @@ def _in_order(html: str, *words: str) -> list[str]:
     return [w for w in sorted(words, key=html.find) if w in html]
 
 
-def test_the_mail_runs_up_next_picks_asked_library_then_trending(conn):
+def test_the_mail_runs_up_next_what_is_new_the_asked_first_picks_then_trending(conn):
     _seed_week(conn)
 
     (mail,) = _send(conn)
 
     html = mail["html"]
-    assert _in_order(html, "Clay Show", "Own Pick", "Asked Film", "Fresh Film", "Hot Show") == [
-        "Clay Show",
-        "Own Pick",
-        "Asked Film",
-        "Fresh Film",
-        "Hot Show",
-    ]
+    order = ["Clay Show", "Asked Film", "You asked", "Fresh Film", "Own Pick", "Hot Show"]
+    html = html[html.index("<h1") :]  # past the line a mail app shows beside the subject
+    assert _in_order(html, *order) == order
     assert "/watch/play/712" in html
     assert "Shared Pick" not in html
 
@@ -187,7 +183,7 @@ def test_a_new_episode_of_their_show_leads_the_mail(conn, monkeypatch):
 
     (mail,) = _send(conn)
 
-    assert mail["subject"] == "New episode: Clay Show"
+    assert mail["subject"] == "Clay Show has a new episode"
     assert "Raku Night" in mail["html"]
 
 

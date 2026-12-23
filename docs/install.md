@@ -6,7 +6,7 @@ Start it as the [README](../README.md#run-it) shows, on an amd64 or arm64 machin
 
 ## Folders
 
-Plex, NZBGet and mediaman must see your media under the **same path**, and user 1000 must be able to write to it. If Plex has your films in `/mnt/films`:
+It is simplest when Plex, NZBGet and mediaman see your media under the **same path**, and user 1000 must be able to write to it. If Plex has your films in `/mnt/films`:
 
 ```yaml
     environment:
@@ -15,6 +15,15 @@ Plex, NZBGet and mediaman must see your media under the **same path**, and user 
     volumes:
       - /mnt/films:/mnt/films
 ```
+
+**Plex sees another path?** One installed on the host often does. Choose each library's folder, as mediaman sees it, in setup or in Settings → Quality & Files. The next library sync looks for some of Plex's files there and matches the two. A library stays unmatched, so Delete refuses its titles and none is evicted, when:
+
+- it has a folder only under Libraries & Paths;
+- fewer than half of those files are in the folder, at the same place and of the same size;
+- one of the two paths is inside the other, or you typed Plex's path under Libraries & Paths;
+- two of Plex's folders would be one folder of yours.
+
+After that sync, Settings → Libraries & Paths warns of it beside the folder.
 
 ## First sign-in
 

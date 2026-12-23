@@ -1,25 +1,18 @@
 {%- import "_mail_base.html" as m -%}
 {%- set one = indexers|length == 1 -%}
-{{ m.head(title) }}
-<body class="bg" style="margin:0;padding:0;background:#f2f2f4">
-{{ m.pre(preview) }}
-<table role="presentation" class="bg" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f2f2f4" style="background:#f2f2f4"><tr><td class="wrap" align="center" style="padding:16px 12px 40px">
-<table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;border-collapse:separate;{{ m.ff }}">
-{{ m.brand("",site) }}
-<tr><td class="card" bgcolor="#ffffff" style="background:#ffffff;border-radius:18px;overflow:hidden">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="table-layout:fixed">
-<tr><td class="pad" style="padding:32px 32px 36px;{{ m.ff }};{{ m.wrap }}">
-<div class="t1 h1" style="font-size:32px;font-weight:700;letter-spacing:-.7px;line-height:1.12;color:#1d1d1f">{{ title }}</div>
-<div class="t2" style="margin-top:14px;font-size:16px;line-height:1.55;color:#4a4a50">Renew {{ "it on their site" if one else "them on their sites" }} to keep finding films and shows there. {% if site %}Then press the button{{ "" if one else " for each" }}, so mediaman knows.{% else %}Then type the new date in mediaman, under Settings, Downloading.{% endif %}</div>
-{%- for i in indexers %}
-<div class="t1" style="margin-top:28px;font-size:19px;font-weight:600;line-height:1.25;color:#1d1d1f;{{ m.wrap }}">{{ i.name }}</div>
-<div class="t2" style="margin-top:8px;font-size:15px;line-height:1.7;color:#4a4a50"><b class="warn" style="background:#fff3dc;border-radius:6px;padding:2px 7px;color:#7a4a00">{{ i.left }}</b>&nbsp; Paid until {{ i.date }}</div>
-{%- if i.url %}
-<div style="margin-top:14px">{{ m.btn(i.url,"I’ve renewed it") }}</div>
-{%- endif %}
-{%- endfor %}
-</td></tr></table>
-</td></tr>
-{{ m.foot("You look after this mediaman, so it writes to you 30, 14 and 7 days before an indexer runs out.") }}
-</table></td></tr></table>
-</body></html>
+{%- set first = indexers[0] -%}
+{%- call m.shell(subject,preview,site) -%}
+{%- call m.card() -%}
+{%- set counted = first.days[:1] in "123456789" -%}
+{{ m.figure(first.days,("until " if counted else "") ~ first.date if one else "until the first one ends" if counted else "the first one ends") }}
+{%- call m.cell() -%}
+{%- if one %}{{ m.h1(first.name ~ " is ending") }}{{ m.line("After that mediaman can’t search it. Renew it with them, then enter the new date into mediaman.","t2",12) }}
+{%- else %}{{ m.h1(indexers|length ~ " indexers are ending") }}<div style="padding-top:14px;"><table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;table-layout:fixed;">
+{%- for i in indexers %}{% set edge="padding:12px 0;" if loop.first else "padding:12px 0;border-top:1px solid " ~ m.C.ln ~ ";" %}<tr><td align="left"{% if not loop.first %} class="ln"{% endif %} style="{{ edge }}"><p {{ m.tx("t1",15,"line-height:1.4;font-weight:600;") }}>{{ i.name }}</p><p {{ m.tx("t3",13,"line-height:1.4;padding-top:2px;") }}>{{ i.date }}</p></td><td align="right" width="96"{% if not loop.first %} class="ln"{% endif %} style="width:96px;{{ edge }}"><p {{ m.tx("t2",15,"line-height:1.4;") }}>{{ i.when }}</p></td></tr>{% endfor -%}
+</table></div>{{ m.line("After that mediaman can’t search them. Renew each with its provider, then enter the new dates into mediaman.","t2",10) }}{% endif %}
+{%- if url %}{{ m.go(url,"Enter the new date" if one else "Enter the new dates") }}
+{%- else %}{{ m.line("To enter it: Settings, Downloading." if one else "To enter them: Settings, Downloading.","t2",12) }}{% endif %}
+{%- endcall -%}
+{%- endcall -%}
+{{ m.foot("You get this because you’re an admin of this mediaman.") }}
+{%- endcall -%}

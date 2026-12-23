@@ -1,8 +1,9 @@
 """What stands between mediaman and a download: the facts, read from the settings, the download
 client and the library folders, and the problems they make (``problems.judge``).
 
-``find`` only reads and looks. It asks the download client for its status and settings, each
-waited for ``PROBE_SECONDS`` at most, and no indexer.
+``find`` reads and looks. It asks the download client for its status and settings, each
+waited for ``PROBE_SECONDS`` at most, and no indexer. The one thing it writes is what the client
+answered, for a read that asks nothing; a database that cannot take it costs the read nothing.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ import threading
 import time
 from collections.abc import Callable, Hashable, Iterable
 from dataclasses import replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from functools import partial
 from typing import Any, NamedTuple, cast
 
@@ -43,7 +44,7 @@ from mediaman.domain.engine.live.config import DbStatusStore
 from mediaman.domain.engine.migrate import rekey
 from mediaman.domain.setup.progress import download_gaps
 from mediaman.platform.crypto import CryptoInputError
-from mediaman.platform.db import write_transaction
+from mediaman.platform.db import note_in_passing, write_transaction
 from mediaman.platform.db.engine_schema import DEFAULT_CATEGORIES
 from mediaman.platform.http import SSRFRefused
 from mediaman.platform.storage.deletion import delete_state
@@ -70,6 +71,12 @@ SLOW_AFTER_S = 30.0
 # The folders that did not answer a second look, each with when that look began: they are not
 # waited for again until they do.
 _unanswering: dict[str, float] = {}
+
+
+#: How long NZBGet may say nothing before who reads this again and again is told, while what it
+#: said last is no older than the next.
+PATIENT_S = 8.0
+_LAST_WORD_S = 75.0
 
 
 class _Flight:
@@ -231,9 +238,31 @@ class Found(NamedTuple):
     mappings: list[tuple[str, str]]
 
 
-# What each client last said, by database, client and the time its login last changed, for the
-# read that asks nothing. An answer to another login says nothing of this one.
-_said: dict[tuple[str, int, str], Asked] = {}
+class _LastWord(NamedTuple):
+    """What the client said when it last answered, when, and since when it has said nothing."""
+
+    asked: Asked
+    at: datetime
+    silent_since: datetime | None = None
+
+
+# By database, client and the time its login last changed: an answer to another login says nothing
+# of this one.
+_last_word: dict[tuple[str, int, str], _LastWord] = {}
+
+
+def _patiently(client: tuple[str, int, str], asked: Asked, now: datetime) -> Asked:
+    """*asked*, or what *client* said before while it has been silent for a moment only: one slow
+    answer says nothing of whether it is down."""
+    if asked.answer != "silent":
+        _last_word[client] = _LastWord(asked, now)
+        return asked
+    last = _last_word.get(client)
+    if last is None or now - last.at > timedelta(seconds=_LAST_WORD_S):
+        return asked
+    since = last.silent_since or now
+    _last_word[client] = last._replace(silent_since=since)
+    return last.asked if now - since < timedelta(seconds=PATIENT_S) else asked
 
 
 def find(
@@ -247,6 +276,7 @@ def find(
     paused: Callable[[], bool] | None = None,
     read_at: datetime | None = None,
     probe: bool = True,
+    patient: bool = False,
 ) -> Found:
     """Everything that stands in the way of a download, and what it was read from.
 
@@ -254,8 +284,9 @@ def find(
     engine should be running and is not. A running engine gives *paused*, how it learns
     whether the client is paused, and *read_at*, when it last read the client's queue.
     Without *probe* only what is already known is read: the client is not asked, no folder is
-    looked at, and what either would tell counts as well. What the client last said still
-    counts against it.
+    looked at, and what either would tell counts as well. What the client last said, kept when
+    it is asked, still counts against it. *patient* is for who reads it every few seconds: a
+    moment in which the client says nothing is passed over.
     """
     from mediaman.domain.mail.indexer_expiry import local_today
 
@@ -266,12 +297,14 @@ def find(
     if probe and (paused is not None or in_use is not None):
         asked = heard = ask(client, paused)
     if in_use is not None:
-        database = conn.execute("PRAGMA database_list").fetchone()[2]
-        login = config_store.changed_at(conn, "client", in_use["id"], "login_changed")
         if asked is not None:
-            _said[database, in_use["id"], login] = asked
+            if patient:
+                database = conn.execute("PRAGMA database_list").fetchone()[2]
+                login = config_store.changed_at(conn, "client", in_use["id"], "login_changed")
+                asked = heard = _patiently((database, in_use["id"], login), asked, now)
+            _keep_answer(conn, in_use["id"], asked)
         elif not probe:
-            heard = _said.get((database, in_use["id"], login))
+            heard = _kept_answer(conn, in_use["id"])
     seen = kept_json(conn, f"client_seen:{client['id']}") if client else {}
     checked_at = parse_iso_utc(seen.get("ok_at") or "")
 
@@ -642,6 +675,24 @@ def _import_folders(conn: sqlite3.Connection, kind: str) -> list[str]:
 # === Kept beside the settings ===
 
 
+def _keep_answer(conn: sqlite3.Connection, client_id: int, asked: Asked) -> None:
+    """Keep what the client said, and to which login, for a read that asks nothing, one after a
+    restart too; its folders are not among it."""
+    login = config_store.changed_at(conn, "client", client_id, "login_changed")
+    value = json.dumps({**asked._asdict(), "categories": [], "login": login}, sort_keys=True)
+    note_in_passing(conn, f"client_answer:{client_id}", value)
+
+
+def _kept_answer(conn: sqlite3.Connection, client_id: int) -> Asked | None:
+    """What the client last said to the login it has now; None where it said nothing to it."""
+    kept = kept_json(conn, f"client_answer:{client_id}")
+    login = config_store.changed_at(conn, "client", client_id, "login_changed")
+    # One written by another version may not have these fields: it is as none kept.
+    if kept.pop("login", None) != login or set(kept) != set(Asked._fields):
+        return None
+    return Asked(**{**kept, "categories": ()})
+
+
 def keep(conn: sqlite3.Connection, key: str, value: str) -> None:
     with write_transaction(conn):
         conn.execute("INSERT OR REPLACE INTO engine_meta (key, value) VALUES (?, ?)", (key, value))
@@ -672,7 +723,6 @@ def not_moved_over(conn: sqlite3.Connection) -> str | None:
         return None
     said = " ".join(
         f"Another-copy and language rows are not yet moved over from Sonarr and Radarr: {why}."
-        " Restart mediaman once that is done."
         for why in rekey.problems(conn)
     )
     return said or None

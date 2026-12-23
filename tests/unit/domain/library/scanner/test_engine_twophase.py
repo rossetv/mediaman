@@ -102,7 +102,7 @@ class TestTwoPhaseDelete:
         file = tmp_path / "film.mkv"
         file.write_bytes(b"x")
         monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(tmp_path))
-        self._insert_item(conn, item_id, file_path=str(file))
+        self._insert_item(conn, item_id, file_path=str(file), size=1)
 
     def _insert_sched(self, conn, item_id, past, *, status="pending"):
         insert_scheduled_action(

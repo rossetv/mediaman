@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
+from mediaman.domain.library import pictures
 from mediaman.platform.crypto import generate_poster_token, sign_tmdb_image_url, tokens
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.platform.storage import disk_cache
@@ -42,7 +43,7 @@ def upstream(monkeypatch):
         calls.append((size, name))
         return PNG, "image/png"
 
-    monkeypatch.setattr(image_api, "_fetch_tmdb_image", fake)
+    monkeypatch.setattr(pictures, "fetch_tmdb_image", fake)
     return SimpleNamespace(calls=calls)
 
 
@@ -69,6 +70,18 @@ def test_a_signed_address_gives_the_picture_with_no_session(client, upstream, se
     assert resp.content == PNG
     assert resp.headers["content-type"] == "image/png"
     assert upstream.calls == [("w500", "abc.jpg")]
+
+
+def test_the_same_signature_gives_the_grey_copy(client, upstream, secret_key, monkeypatch):
+    monkeypatch.setattr(pictures, "_greyed", lambda content: b"grey of " + content)
+
+    grey = client.get(f"{_signed(secret_key)}&grey=1")
+
+    assert (grey.status_code, grey.content) == (200, b"grey of " + PNG)
+    assert grey.headers["content-type"] == "image/jpeg"
+    assert client.get(_signed(secret_key)).content == PNG
+    assert upstream.calls == [("w500", "abc.jpg")]
+    assert client.get("/api/img/tmdb/w500/abc.jpg?grey=1").status_code == 401
 
 
 def test_the_signature_is_no_part_of_the_cache_key(client, upstream, secret_key):

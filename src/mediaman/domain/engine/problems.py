@@ -8,9 +8,9 @@ own for the ``code`` shows.
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, time, timedelta
-from typing import Literal
+from typing import Any, Literal
 
 from mediaman.domain.engine.api import (
     CLIENT_NOT_ANSWERING,
@@ -142,6 +142,17 @@ class Problem:
     folders: tuple[tuple[str, str], ...] = ()
     #: Set where the folder is empty and waits for a person's yes.
     asks: Asks | None = None
+
+
+def as_json(problem: Problem) -> dict[str, Any]:
+    """*problem* as the pages are told it."""
+    out = asdict(problem)
+    out.update(
+        since=problem.since and problem.since.isoformat(),
+        until=problem.until and problem.until.isoformat(),
+        kinds=list(problem.kinds),
+    )
+    return out
 
 
 @dataclass(frozen=True)

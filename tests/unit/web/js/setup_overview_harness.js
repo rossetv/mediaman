@@ -11,8 +11,7 @@ const down = (code, about) => ({ code, level: 'stop', about, text: code });
 const made = (more) => ({ ...STATE.ready_for_a_title, finished: true, delete: { state: 'ok', line: null }, email: null, address: null, hidden: [], ...more });
 
 function words() {
-  const { MM } = load(['setup/state.js', 'setup/ui.js', 'setup/overview.js']);
-  MM.settings = { downloadingWords: { problem: (p) => ({ title: p.what === 'away' ? 'A library folder isn’t connected' : p.code }) } };
+  const { MM } = load(['settings/downloading/words.js', 'setup/state.js', 'setup/ui.js', 'setup/overview.js']);
   const answer = (s, d, more) => MM.setup.overview.answer(MM.setup.partsOf(s, d || null, null, more), s);
   const plexAway = { libraries: { error: 'plex_unread' } };
   return {
@@ -21,6 +20,7 @@ function words() {
     noDownloads: answer(made({ progress: { missing: ['indexer'] } }), { nzbget: { id: 1 }, indexers: [], problems: [] }),
     plexAway: answer(made(), nzbget([]), plexAway),
     nzbgetAway: answer(made(), nzbget([down('nzbget_down', 'nzbget')])),
+    nzbgetPaused: answer(made(), nzbget([down('nzbget_paused', 'nzbget')])),
     diskAway: answer(made(), nzbget([{ code: 'folder_missing', level: 'stop', about: 'folder', what: 'away', kinds: ['movie'], text: 'x' }])),
     trial: answer(made({ mode: 'shadow' }), nzbget([])),
     lost: answer(made({ library: { state: 'reading', open: true, apps: [], came: 0, unfound: 2 } }), nzbget([])),
@@ -33,7 +33,7 @@ async function open(over = {}, d = nzbget([]), answers = {}, sent = null) {
   const server = { state: made(over), downloading: d, fails: false };
   const bodies = {}, toasts = [];
   const page = load([
-    'setup/state.js', 'setup/ui.js',
+    'settings/downloading/words.js', 'setup/state.js', 'setup/ui.js',
     (win) => {
       win.UIFeedback = {
         toast: (said, o) => {
@@ -185,8 +185,10 @@ function said(t) {
     retry: retry && !retry.hidden ? retry.textContent : null,
     left: t.card('left'), on: t.card('on'),
     line: row && row.querySelector('.fs-item__s').textContent,
-    mark: row && ['ok', 'now', 'bad'].filter((s) => row.querySelector('.fs-mark.is-' + s)).join(''),
+    mark: row && ['ok', 'now', 'bad', 'wait'].filter((s) => row.querySelector('.fs-mark.is-' + s)).join(''),
     ticks: t.root.querySelectorAll('.fs-mark.is-ok').length,
+    blank: t.root.querySelectorAll('.fs-mark.is-wait').length,
+    arrows: t.root.querySelectorAll('[data-card="on"] .fs-item__c').length,
   };
 }
 
@@ -213,6 +215,29 @@ async function learned() {
   return { then: open_, again: said(t) };
 }
 
+/* The same, where the database too has something against downloading. */
+async function knownFaultBesideFolders() {
+  const folders = { code: 'no_folders', level: 'setup', about: 'library', text: 'x' };
+  const t = await open({}, NEVER, {}, { known: nzbget([down('nzbget_down', 'nzbget'), folders]), unread: true });
+  return said(t);
+}
+
+/* A fault kept from before, where downloading then cannot be read. */
+async function knownFaultUnread() {
+  const t = await open({}, { fail: { status: 500 } }, {}, { known: nzbgetDown() });
+  return said(t);
+}
+
+async function recovered() {
+  const t = await open({}, nzbget([]), {}, { known: nzbgetDown() });
+  return said(t);
+}
+
+async function stillDown() {
+  const t = await open({}, nzbgetDown(), {}, { known: nzbgetDown() });
+  return said(t);
+}
+
 async function pressedUnanswered() {
   let answer;
   const t = await open({}, new Promise((done) => { answer = done; }), {}, { known: nzbget([]) });
@@ -237,7 +262,7 @@ async function downloadingUnread() {
   return { ...said(t), marked: t.q('.conn-dot').classList.contains('lost') };
 }
 
-const scenarios = { sentWithThePage, healthy, knownFault, learned, pressedUnanswered, stateUnread, downloadingUnread, words: async () => words(), cards, putOff, done, webAddress, unfinished, addressed, back };
+const scenarios = { knownFaultUnread, knownFaultBesideFolders, recovered, stillDown, sentWithThePage, healthy, knownFault, learned, pressedUnanswered, stateUnread, downloadingUnread, words: async () => words(), cards, putOff, done, webAddress, unfinished, addressed, back };
 (async () => {
   const out = {};
   /* One that breaks says so under its own name and leaves the others to run. */

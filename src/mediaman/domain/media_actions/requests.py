@@ -714,7 +714,11 @@ def _engine_show(
     if added.outcome is AddOutcome.ALREADY_TRACKED:
         # Another ask added it meanwhile, and may still be reading it.
         return _join_ask(conn, title, "tv", tmdb_id, tvdb_id, notify_email, actor, mark)
-    _record_engine_add(conn, title, "tv", tmdb_id, tvdb_id, notify_email, actor, via, mark)
+    _record_engine_add(
+        conn, title, "tv", tmdb_id, tvdb_id, notify_email, actor, via, mark,
+        # One season asked is mailed for by itself, as while the show was read.
+        season_number=next(iter(wanted)) if wanted and len(wanted) == 1 else None,
+    )  # fmt: skip
     return replace(_added(title), started=True, started_seasons=wanted)
 
 
@@ -783,6 +787,7 @@ def _record_engine_add(
     mark: Callable[[], None] | None,
     *,
     audit_id: str | None = None,
+    season_number: int | None = None,
 ) -> None:
     """Note what the engine took."""
     try:
@@ -797,6 +802,7 @@ def _record_engine_add(
                 tmdb_id=tmdb_id,
                 tvdb_id=tvdb_id,
                 service="radarr" if kind == "movie" else "sonarr",
+                season_number=season_number,
                 username=actor,
             )
             log_audit(

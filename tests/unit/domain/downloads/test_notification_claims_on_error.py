@@ -10,6 +10,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from mediaman.domain.downloads import _notification_backoff
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
@@ -22,7 +23,6 @@ def conn(tmp_path, monkeypatch):
     from mediaman.platform.db import init_db
 
     monkeypatch.setattr(_notification_claims, "_batch_stamps", set())
-    monkeypatch.setattr(_notification_claims, "_sent_unrecorded", {})
     conn = init_db(str(tmp_path / "mm.db"))
     insert_settings(
         conn,
@@ -30,9 +30,9 @@ def conn(tmp_path, monkeypatch):
         mailgun_api_key="dummy-key",
         mailgun_from_address="noreply@test.example.com",
     )
-    for tmdb_id in (1, 2):
+    for tmdb_id, who in ((1, "user"), (2, "usher")):
         insert_download_notification(
-            conn, email="user@example.com", title=f"Film {tmdb_id}", tmdb_id=tmdb_id
+            conn, email=f"{who}@example.com", title=f"Film {tmdb_id}", tmdb_id=tmdb_id
         )
     yield conn
     conn.close()
@@ -69,7 +69,7 @@ def mailgun(monkeypatch):
     _publish_two_films(monkeypatch)
     client = MagicMock()
     client.sent = []
-    client.send.side_effect = lambda to, subject, html: client.sent.append(subject)
+    client.send.side_effect = lambda to, subject, html, **_: client.sent.append(subject)
     monkeypatch.setattr("mediaman.domain.mail.mailgun.MailgunClient", lambda *a, **kw: client)
     return client
 
@@ -89,51 +89,48 @@ def test_a_batch_an_error_cut_short_before_any_send_is_freed_and_sent_on_the_nex
 ):
     from mediaman.domain.downloads import notifications
 
-    real = notifications._get_notification_template
-    monkeypatch.setattr(
-        notifications, "_get_notification_template", MagicMock(side_effect=OSError("gone"))
-    )
+    real = notifications.by_person
+    monkeypatch.setattr(notifications, "by_person", MagicMock(side_effect=OSError("gone")))
     with pytest.raises(OSError):
         _tick(conn)
     assert _notified(conn) == [0, 0]
 
-    monkeypatch.setattr(notifications, "_get_notification_template", real)
+    monkeypatch.setattr(notifications, "by_person", real)
     _tick(conn)
     assert len(mailgun.sent) == 2
     assert _notified(conn) == [1, 1]
 
 
-def test_an_error_after_one_email_went_out_frees_only_the_rest_and_sends_none_twice(
-    conn, mailgun, monkeypatch
-):
+def test_a_mail_that_cannot_be_made_waits_and_the_others_go_once(conn, mailgun, monkeypatch):
     from mediaman.domain.downloads import notifications
 
-    real = notifications._build_email_payload
-    calls = []
+    real = notifications.build_request_mail
 
-    def payload(row, *args, **kwargs):
-        calls.append(row.id)
-        if len(calls) == 2:
+    def build(mail, news, *args, **kwargs):
+        if news[0].row.title == "Film 1":
             raise KeyError("poster")
-        return real(row, *args, **kwargs)
+        return real(mail, news, *args, **kwargs)
 
-    monkeypatch.setattr(notifications, "_build_email_payload", payload)
-    with pytest.raises(KeyError):
-        _tick(conn)
-    assert _notified(conn) == [1, 0]
-
-    monkeypatch.setattr(notifications, "_build_email_payload", real)
+    monkeypatch.setattr(notifications, "build_request_mail", build)
     _tick(conn)
-    assert len(mailgun.sent) == 2
+    assert mailgun.sent == ["Ready: Film 2"]
+    assert _notified(conn) == [0, 1]
+
+    monkeypatch.setattr(notifications, "build_request_mail", real)
+    _notification_backoff._backoff_state.clear()
+    _tick(conn)
+    assert mailgun.sent == ["Ready: Film 2", "Ready: Film 1"]
     assert _notified(conn) == [1, 1]
 
 
-def test_an_email_an_unknown_error_cut_short_mid_send_keeps_its_claim(conn, mailgun):
-    """Whether it went out is not known, so it is left to the grace rather than sent again."""
+def test_an_email_an_unknown_error_cut_short_mid_send_is_not_sent_again(conn, mailgun):
+    """Whether it went out is not known."""
     mailgun.send.side_effect = RuntimeError("cut off")
-    with pytest.raises(RuntimeError):
-        _tick(conn)
-    assert _notified(conn) == [2, 0]
+    _tick(conn)
+    _notification_backoff._backoff_state.clear()
+    _tick(conn)
+    assert mailgun.send.call_count == 2
+    assert _notified(conn) == [1, 1]
 
 
 def test_being_told_to_end_frees_the_emails_a_tick_claimed_and_none_is_sent_twice(
@@ -200,7 +197,7 @@ def _refuse_giving_up(conn: sqlite3.Connection, row_id: int) -> None:
 
 
 def test_a_row_that_cannot_be_given_up_leaves_the_rest_of_the_batch_to_send(conn, mailgun):
-    def send(to, subject, html):
+    def send(to, subject, html, **_):
         if "Film 1" in subject:
             raise ValueError("bad address")
         mailgun.sent.append(subject)
@@ -246,7 +243,7 @@ def test_only_an_address_mailgun_refuses_for_good_is_given_up(
 ):
     from mediaman.platform.http import SafeHTTPError
 
-    def send(to, subject, html):
+    def send(to, subject, html, **_):
         if "Film 1" in subject:
             raise SafeHTTPError(status, answer, "https://x/v3")
         mailgun.sent.append(subject)
@@ -266,7 +263,7 @@ def test_a_given_up_address_logs_the_status_and_mailguns_reply_on_one_line(conn,
 
     reply = _BAD_TO[:-2] + " for user@example.com " + "x" * 400 + '"}'
 
-    def send(to, subject, html):
+    def send(to, subject, html, **_):
         if "Film 1" in subject:
             raise SafeHTTPError(400, reply, "https://x/v3")
         mailgun.sent.append(subject)
@@ -298,7 +295,7 @@ def test_a_given_up_address_logs_the_status_and_mailguns_reply_on_one_line(conn,
 def test_a_given_up_address_is_masked_however_mailgun_echoes_it(conn, mailgun, caplog, reply):
     from mediaman.platform.http import SafeHTTPError
 
-    def send(to, subject, html):
+    def send(to, subject, html, **_):
         if "Film 1" in subject:
             raise SafeHTTPError(400, _BAD_TO[:-2] + reply + '"}', "https://x/v3")
         mailgun.sent.append(subject)
@@ -387,7 +384,7 @@ def test_an_amazon_ses_refusal_tried_again_logs_one_masked_line(conn, mailgun, m
 
 def test_a_given_up_email_says_amazon_ses_s_reply_masked_too(conn, mailgun, monkeypatch, caplog):
     """The give-up line carries any provider's HTTP answer, not Mailgun's alone."""
-    from mediaman.domain.downloads import notifications
+    from mediaman.domain.downloads import _notification_send
     from mediaman.platform.http import SafeHTTPError
 
     insert_settings(
@@ -403,7 +400,7 @@ def test_a_given_up_email_says_amazon_ses_s_reply_masked_too(conn, mailgun, monk
         400, '{"message":"Illegal address: user@example.com"}', "https://email/v2"
     )
     monkeypatch.setattr("mediaman.domain.mail.ses.SesClient", lambda *a, **kw: ses)
-    monkeypatch.setattr(notifications, "_refused_for_good", lambda exc, email: True)
+    monkeypatch.setattr(_notification_send, "refused_for_good", lambda exc: True)
 
     _tick(conn)
 

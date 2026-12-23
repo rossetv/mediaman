@@ -1,10 +1,10 @@
 """What each source says about the server right now. Plex and Docker are read with GET
 requests only, NZBGet with its read-only JSON-RPC methods (POSTs); none of them is changed.
 
-Plex gives the host's CPU and memory and who is watching, NZBGet the download speed and
-queue, a read-only Docker socket proxy each container's CPU and memory, and mediaman reads
-its own from its cgroup. Each reader returns plain values or raises the source's own error;
-none of them keeps state.
+Plex gives the host's CPU and memory and who is watching, NZBGet the download speed, a
+read-only Docker socket proxy each container's CPU and memory, and mediaman reads its own from
+its cgroup. Each reader returns plain values or raises the source's own error; none of them
+keeps state.
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ import os
 import re
 import sys
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -21,7 +21,6 @@ from xml.etree.ElementTree import Element
 
 import requests
 
-from mediaman.domain.downloads.format import parse_clean_title
 from mediaman.domain.downloads.nzbget import NzbgetClient, NzbgetError
 from mediaman.domain.library.metadata.plex_watch import PlexUnavailable, PlexWatch
 from mediaman.platform.http import SafeHTTPClient, SafeHTTPError
@@ -225,71 +224,10 @@ class PlexActivity(PlexWatch):
 # ── NZBGet ──
 
 
-@dataclass(frozen=True, slots=True)
-class NzbItem:
-    title: str
-    state: str  # downloading, queued, paused, repairing, unpacking or finishing
-    done: float  # bytes
-    size: float
-
-
-@dataclass(frozen=True, slots=True)
-class NzbReading:
-    rate: float  # bytes a second
-    left: float  # bytes still to come, the whole queue
-    items: list[NzbItem] = field(default_factory=list)
-
-
-def _nzb_state(status: str) -> str:
-    s = status.upper()
-    if "UNPACK" in s:
-        return "unpacking"
-    if any(w in s for w in ("REPAIR", "VERIFY", "LOADING_PARS")):
-        return "repairing"
-    if s.startswith("PP_") or any(w in s for w in ("MOVING", "RENAMING", "EXECUTING")):
-        return "finishing"
-    if "PAUSED" in s:
-        return "paused"
-    if s in ("DOWNLOADING", "FETCHING"):
-        return "downloading"
-    return "queued"
-
-
-_SEASON_RE = re.compile(r"[ ._-]S(\d{1,2})(?:E(\d{1,3}))?(?=[ ._-]|$)", re.IGNORECASE)
-
-
-def _nzb_title(name: str) -> str:
-    """A release's title as people say it, with its season or episode."""
-    title = _text(parse_clean_title(name)) or "A download"
-    found = _SEASON_RE.search(name)
-    if not found:
-        return title
-    season, episode = int(found[1]), found[2]
-    return f"{title} · " + (f"S{season} E{int(episode)}" if episode else f"Season {season}")
-
-
-def read_nzbget(client: NzbgetClient) -> NzbReading:
-    """NZBGet's speed and queue; raises what the client raises when NZBGet does not answer."""
-    status = client.get_status()
-    groups = client.get_queue()
-    rate = _num(status.get("DownloadRate")) or 0.0
-    items: list[NzbItem] = []
-    left = 0.0
-    for group in groups:
-        size = (_num(group.get("FileSizeMB")) or 0) * _MB
-        remain = max(0.0, (_num(group.get("RemainingSizeMB")) or 0) * _MB)
-        left += remain
-        name = group.get("NZBName")
-        name = name if isinstance(name, str) else ""
-        items.append(
-            NzbItem(
-                title=_nzb_title(name),
-                state=_nzb_state(str(group.get("Status") or "")),
-                done=max(0.0, size - remain),
-                size=size,
-            )
-        )
-    return NzbReading(rate=max(0.0, rate), left=left, items=items)
+def read_nzbget(client: NzbgetClient) -> float:
+    """NZBGet's download speed in bytes a second, from its status alone: what it downloads is the
+    Downloads list's to tell. Raises what the client raises when NZBGet does not answer."""
+    return max(0.0, _num(client.get_status().get("DownloadRate")) or 0.0)
 
 
 # ── Docker, through a read-only proxy ──
@@ -524,8 +462,6 @@ __all__ = [
     "ContainerStats",
     "DockerProxy",
     "DockerUnavailable",
-    "NzbItem",
-    "NzbReading",
     "NzbgetError",
     "PlexActivity",
     "PlexResources",

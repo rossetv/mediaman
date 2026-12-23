@@ -7,6 +7,8 @@
  * ({column: true}: under the focus it comes from, as on a keyboard; {entry: fn}: on what fn() gives,
  * whatever it was on before). opts.onFocus(item, index, how)
  * is told of each move into the row, `how` being 'key' or 'pointer', so a row can scroll itself.
+ * opts.beyond(dir, item) says where a move past the row's own items goes: an item, false for
+ * nowhere, or null for the row above or below.
  * Nothing is measured but the row moved into, and only where it has no last focus.
  * A move with nowhere to go nudges the focused item that way and back. TV.focus.into(row, dir) moves
  * the focus into a row of a screen's own choosing, landing as a move into it would.
@@ -187,6 +189,9 @@
     // Up and down in a row wrapped onto several lines go to the line beside, before another row.
     var beside = !along && (dir === 'up' || dir === 'down') && wrapped(items) ? nextLine(items, current, ahead) : null;
     if (beside) { to(beside); return; }
+    var past = row.mmRow.beyond ? row.mmRow.beyond(dir, current) : null;
+    if (past) { to(past); return; }
+    if (past === false) { bump(current, dir); return; }
     var all = rows(), next = dir === 'left' || dir === 'right' ? null : all[indexOf(all, row) + ahead];
     if (next) to(landing(next, current, dir));
     else bump(current, dir);

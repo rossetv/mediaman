@@ -144,7 +144,8 @@ def test_a_season_with_lost_files_offers_each_and_all_of_them_again():
     assert (out["refused"], out["cleared"]) == ("The disk is away.", True)
     assert out["all"] == [2, 3]
     assert out["toasts"] == ["It is there again."]
-    assert out["read"] == [1, 3]
+    # Refused or not, the page is read again after each of the two.
+    assert out["read"] == [2, 3]
     assert out["out"] == []
 
 
@@ -152,6 +153,15 @@ def test_a_press_for_a_lost_file_never_leaves_the_focus_on_another_press():
     out = _run("lostFocus")
     assert out["one"] == {"button": False, "at": "2", "takes": True}
     assert out["all"] == {"button": False, "at": "sl__open", "takes": True}
+
+
+def test_a_refused_press_for_a_lost_file_has_the_page_read_again_and_keeps_its_words():
+    assert _run("lostRefused") == {
+        "refreshed": 1,
+        "said": "It isn’t looked for any more.",
+        "button": False,
+        "focused": True,
+    }
 
 
 def test_a_long_season_comes_25_at_a_time_from_the_part_that_plays_next():
@@ -195,6 +205,26 @@ def test_an_admin_looks_now_keeps_and_deletes_a_season_and_a_kept_one_offers_no_
     assert out["keep"] == [["4403", "Harbour Lights", None, 3]]
     assert out["remove"] == [["1234", "Harbour Lights", [{"id": "4403", "number": 3}]]]
     assert out["kept"] == ["Look now", "Kept", ""]
+
+
+def test_a_season_s_delete_says_it_is_asking_and_takes_one_press_meanwhile():
+    assert _run("deleteWaits") == {
+        "asking": ["Asking…", "true"],
+        "sending": ["Deleting…", "true"],
+        "over": ["Delete", None],
+        "asked": 1,
+    }
+
+
+def test_a_season_s_delete_left_behind_with_its_title_is_pressed_anew():
+    assert _run("deleteLeft") == {
+        "back": "Delete",
+        "asked": 2,
+        "label": "Asking…",
+        "dropped": 0,
+        # Another title's page gives up what was still being asked about.
+        "another": 1,
+    }
 
 
 def test_a_season_s_more_stands_for_all_its_episodes_here():

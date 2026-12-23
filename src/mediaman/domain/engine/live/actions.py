@@ -13,6 +13,7 @@ import functools
 import json
 import logging
 import os
+import posixpath
 import sqlite3
 from collections.abc import Callable, Collection, Mapping
 from datetime import datetime
@@ -29,8 +30,10 @@ from mediaman.domain.engine.api import (
     EpisodeRef,
     Evicted,
     Kind,
+    Landing,
     MediaFile,
     Overrides,
+    RoomLeft,
     TakesAFilesPlace,
     TitleKey,
     UnknownDownload,
@@ -47,11 +50,12 @@ from mediaman.domain.engine.importing.run import (
     disk_is_away,
     folder_owners,
     is_not_placed,
+    kept_folders,
     waits_for_disk,
 )
 from mediaman.domain.engine.library import asking, store, wanted
 from mediaman.domain.engine.library.namesakes import FILMS_NOT_THERE_SQL, NOT_THERE_SQL
-from mediaman.domain.engine.live import reads
+from mediaman.domain.engine.live import reads, unwritten
 from mediaman.domain.engine.metadata.tmdb import TmdbError, TmdbNotFoundError
 from mediaman.domain.engine.reasons import plain_reason
 from mediaman.platform.db import write_transaction
@@ -271,9 +275,10 @@ def use_kept(
     now: datetime,
     client: DownloadClient | None,
     mapper: PathMapper,
+    short: bool = False,
 ) -> None:
-    """Have this download kept in doubt imported, as a person said that it is its title's. What else
-    is on its way for no more than it holds is stopped first."""
+    """Have this download kept in doubt imported, as a person said that it is its title's, *short*
+    of room to begin with. What else is on its way for no more than it holds is stopped first."""
     _require_on(mode)
     row = _download(conn, ref, kept=True)
     slots = state.grab_slots(conn, row["id"])
@@ -306,8 +311,37 @@ def use_kept(
         raise AlreadyImporting(f"another copy than {ref} is being imported")
     if _stop_grabs(conn, stop, now.isoformat(), STOPPED, client=client, mapper=mapper):
         raise AlreadyImporting(f"another copy than {ref} is being imported")
-    if not state.use_kept(conn, row["id"], now.isoformat(), why=USED, replace=replace):
+    at = now.isoformat()
+    if not state.use_kept(conn, row["id"], at, why=USED, replace=replace, short=short):
         raise UnknownDownload(f"no download {ref}")
+
+
+def room_for_kept(conn: sqlite3.Connection, ref: str, now: datetime) -> RoomLeft:
+    """``Engine.room_for_kept``. It reads the disks."""
+    # Imported here: what they read leads back to this module.
+    from mediaman.domain.engine.search import wishes
+    from mediaman.domain.eviction.forecast import room_left
+
+    grab = _download(conn, ref, kept=True)
+    unit = Unit(grab["kind"], grab["title_id"])
+    table = "engine_movies" if unit.kind == "movie" else "engine_series"
+    title = conn.execute(
+        f"SELECT t.tmdb_id, t.title, r.path AS root, t.path FROM {table} t"  # nosec B608
+        " JOIN engine_root_folders r ON r.id = t.root_folder_id WHERE t.id = ?",
+        (unit.title_id,),
+    ).fetchone()
+    if title is None:
+        return "unknown"
+    root, into = title["root"], posixpath.join(title["root"], title["path"] or "")
+    came = next((at for at, by in kept_folders(conn).items() if ref in by.get("by", ())), None)
+    if came is not None and unwritten.is_moved(came, into):
+        return "enough"
+    size = json.loads(grab["kept_file"] or "{}").get("bytes") or grab["size_bytes"] or 0
+    uses = (unwritten.to_copy(root, size),)
+    slots = state.grab_slots(conn, grab["id"])
+    use = wishes.beside_old_files(conn, unit, slots, root, uses)[0]
+    key = TitleKey(unit.kind, title["tmdb_id"])
+    return room_left(conn, Landing(ref, key, title["title"], into, size), use, now)
 
 
 def remove_kept(

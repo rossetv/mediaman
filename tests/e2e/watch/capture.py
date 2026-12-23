@@ -271,8 +271,10 @@ def new_context(
     reduced: bool = False,
     video: Path | None = None,
     clock: bool = True,
+    scripts: bool = True,
 ) -> Any:
-    """A browser context at *viewport*, signed in with the session *token* when given.
+    """A browser context at *viewport*, signed in with the session *token* when given, its
+    pages' scripts run unless *scripts* is off.
 
     *reduced* asks for ``prefers-reduced-motion: reduce``. *clock* sets the page's clock to the
     app's (Sat 12 Dec 2026, running on), so dates drawn in the browser agree with the server.
@@ -281,6 +283,7 @@ def new_context(
     options: dict[str, Any] = {
         "viewport": {"width": width, "height": height},
         "reduced_motion": "reduce" if reduced else "no-preference",
+        "java_script_enabled": scripts,
     }
     if viewport == "390":
         options.update(device_scale_factor=3, is_mobile=True, has_touch=True)

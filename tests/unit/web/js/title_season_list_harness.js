@@ -487,6 +487,26 @@ const scenarios = {
     return { one, all };
   },
 
+  /* A press for a lost file refused, as it was stopped since: the page reads itself again. */
+  async lostRefused() {
+    const t = setUp('ttl_mixed');
+    const gone = (n) => ({ ...miss(n, 'lost'), again: true });
+    await t.open(3, answer([held(1)], [gone(2), gone(3)]));
+    const row = () => t.row(3).querySelector('[data-episode="2"]');
+    const button = row().querySelector('.tl-get');
+    button.focus();
+    t.click(button);
+    t.calls.post[0].reject({ status: 409, message: 'It isn’t looked for any more.' });
+    await t.settle();
+    const refreshed = t.calls.refreshed;
+    // What the page and the season then read.
+    t.season(3).stopped = 1;
+    t.draw();
+    t.calls.get[t.calls.get.length - 1].resolve(answer([held(1)], [miss(2, 'stopped', false), gone(3)]));
+    await t.settle();
+    return { refreshed, said: t.said(3), button: !!row().querySelector('.tl-get'), focused: t.document.activeElement === row() };
+  },
+
   /* Of episodes switched off, one that is here still says why it does not play. */
   async heldOff() {
     const t = setUp('ttl_mixed', { admin: true, facts: FACTS });
@@ -578,6 +598,60 @@ const scenarios = {
     t.state.facts = { engine: FACTS.engine, keep: { state: 'show_kept' } };
     t.draw();
     return { offered, looking, sent: [t.calls.post[0].url, t.calls.post[0].body], said, more: t.calls.more, keep: t.calls.keep, remove: t.calls.remove, kept: buttons() };
+  },
+
+  /* A season's Delete says it is asking the server, then that it is sent, and takes one press meanwhile. */
+  async deleteWaits() {
+    const t = setUp('ttl_mixed', { admin: true, facts: FACTS });
+    t.season(3).part = null;
+    let tell, done, asked = 0;
+    t.window.MMWatch.admin.deleteSeasons = (...args) => {
+      asked += 1;
+      tell = args[5];
+      tell('asking');
+      return new Promise((resolve) => { done = resolve; });
+    };
+    await t.open(3, answer([held(1)], [miss(2)]));
+    const button = () => t.row(3).querySelector('.st__acts').children.find((b) => /Delet|Asking/.test(b.textContent));
+    const look = () => [button().textContent, button().getAttribute('aria-busy')];
+    t.click(button());
+    const asking = look();
+    t.click(button());
+    tell(true);
+    const sending = look();
+    done({ ok: false });
+    await t.settle();
+    return { asking, sending, over: look(), asked };
+  },
+
+  /* The title is left while a season's Delete asks the server: opened again, it is pressed anew, and
+     what the first press hears late changes nothing. Then another title is drawn. */
+  async deleteLeft() {
+    const t = setUp('ttl_mixed', { admin: true, facts: FACTS });
+    t.season(3).part = null;
+    const presses = [];
+    let visit = 1, dropped = 0;
+    t.window.MM.title.page.visit = () => visit;
+    t.window.MMWatch.admin.deleteSeasons = (...args) => new Promise((done) => {
+      presses.push({ done });
+      args[5]('asking', () => { dropped += 1; });
+    });
+    await t.open(3, answer([held(1)], [miss(2)]));
+    const button = () => t.row(3).querySelector('.st__acts').children.find((b) => /Delet|Asking/.test(b.textContent));
+    t.click(button());
+    visit = 2;
+    t.host.textContent = '';
+    t.draw();
+    await t.settle();
+    const back = button().textContent;
+    t.click(button());
+    presses[0].done({ ok: false });
+    await t.settle();
+    const out = { back, asked: presses.length, label: button().textContent, dropped };
+    t.state.ref = 'show-99';
+    t.draw();
+    out.another = dropped;
+    return out;
   },
 
   /* A number finds the season of that number and the episode of the whole show; a name asks the

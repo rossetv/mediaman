@@ -1182,7 +1182,7 @@ def problems(conn: sqlite3.Connection) -> list[str]:
         for line in lines(conn)
         if not line.film and asks(conn, line)
     }
-    say = "Say in Settings, under Quality & Files, what is to be done."
+    say = "Say what to do in Settings, under Quality & Files."
     return [
         *(
             f"Files of {title} may be of another show of that name. {say}"

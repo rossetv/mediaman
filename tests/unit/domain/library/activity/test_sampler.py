@@ -119,17 +119,18 @@ def test_who_is_watching_says_the_episode_the_device_and_how_it_plays(
     )
 
 
-def test_the_downloads_are_named_cleanly_and_say_what_each_is_doing(
-    conn, secret_key, stack, sampler
-):
+def test_nzbget_is_asked_for_its_speed_alone(conn, secret_key, stack, sampler, fake_http):
     configure(conn, secret_key, docker=False, plex=False)
-    nzb = sampler.read(conn, secret_key, now=1000.0).nzb
-    assert [(i.title, i.state) for i in nzb.items] == [
-        ("Paper Cranes over Dover", "queued"),
-        ("Iron Petal Academy · Season 1", "downloading"),
-        ("The Long Coast · Season 3", "unpacking"),
-    ]
-    assert nzb.left == (9600 + 600) * MB
+    methods = []
+
+    def noting(method, url, **kwargs):
+        methods.append(kwargs["json"]["method"])
+        return stack(method, url, **kwargs)
+
+    fake_http.handler(noting)
+
+    assert sampler.read(conn, secret_key, now=1000.0).point["dl"] == 200_000_000
+    assert methods == ["status"]
 
 
 def test_a_source_that_does_not_answer_leaves_the_others_and_is_left_alone_a_while(
@@ -538,7 +539,7 @@ def test_a_title_on_mediamans_own_player_is_watched_and_its_bytes_are_not_mediam
     own.tx += 4_000_000  # and sent on to the viewer
     r = sampler.read(conn, secret_key, now=1002.0)
 
-    sessions = live_payload(conn, r, [])["sessions"]
+    sessions = live_payload(conn, secret_key, r, [])["sessions"]
     assert [(s["title"], s["own"]) for s in sessions] == [
         ("Brass Sparrow · S1 E3", False),
         ("Kestrel Point", False),
@@ -563,7 +564,7 @@ def test_with_nothing_on_mediamans_player_all_of_its_traffic_is_its_own(
 
     assert r.point["mm"] == pytest.approx(5_000_000)
     assert r.point["watch"] == pytest.approx(2_000_000)
-    assert all(not s["own"] for s in live_payload(conn, r, [])["sessions"])
+    assert all(not s["own"] for s in live_payload(conn, secret_key, r, [])["sessions"])
 
 
 def test_a_title_plex_already_lists_is_not_counted_again_for_mediamans_player(
@@ -573,7 +574,9 @@ def test_a_title_plex_already_lists_is_not_counted_again_for_mediamans_player(
     insert_media_item(conn, id="900", title="Kestrel Point", plex_rating_key="900")
     r = _own_player(own, {"900"}).read(conn, secret_key, now=1000.0)
 
-    assert [s["title"] for s in live_payload(conn, r, [])["sessions"]].count("Kestrel Point") == 1
+    assert [s["title"] for s in live_payload(conn, secret_key, r, [])["sessions"]].count(
+        "Kestrel Point"
+    ) == 1
 
 
 def test_an_episode_on_mediamans_player_is_named_by_its_show(conn, secret_key, stack, own):
@@ -594,7 +597,9 @@ def test_an_episode_on_mediamans_player_is_named_by_its_show(conn, secret_key, s
     conn.commit()
     r = _own_player(own, {"ep42"}).read(conn, secret_key, now=1000.0)
 
-    assert [s["title"] for s in live_payload(conn, r, [])["sessions"]] == ["Quiet Harbour"]
+    assert [s["title"] for s in live_payload(conn, secret_key, r, [])["sessions"]] == [
+        "Quiet Harbour"
+    ]
 
 
 def test_a_stream_plex_also_lists_is_still_taken_out_of_mediamans_own_traffic(
@@ -619,7 +624,7 @@ def test_every_key_on_mediamans_player_is_a_title_even_when_some_are_unknown(
     insert_media_item(conn, id="own1", title="Heron Lake", plex_rating_key="own1")
     r = _own_player(own, {"own1", "gone1", "gone2"}).read(conn, secret_key, now=1000.0)
 
-    assert [s["title"] for s in live_payload(conn, r, [])["sessions"]] == [
+    assert [s["title"] for s in live_payload(conn, secret_key, r, [])["sessions"]] == [
         "Heron Lake",
         "A title",
         "A title",
@@ -635,7 +640,9 @@ def test_two_people_on_one_title_are_two_watching_and_one_person_on_a_show_is_on
     sampler = _own_player(own, {("amy", "own1"), ("bob", "own1"), ("cat", "own1"), ("cat", "own2")})
     titles = [
         s["title"]
-        for s in live_payload(conn, sampler.read(conn, secret_key, now=1000.0), [])["sessions"]
+        for s in live_payload(conn, secret_key, sampler.read(conn, secret_key, now=1000.0), [])[
+            "sessions"
+        ]
     ]
     assert titles == ["Heron Lake"] * 3
 
@@ -687,3 +694,55 @@ def test_the_default_player_source_is_what_the_tvs_and_the_web_player_play(
 
     monkeypatch.setattr(eviction_playing, "get_stream_manager", lambda: _Keys("web1"))
     assert len(sampler.read(conn, secret_key, now=1002.0).own) == 2
+
+
+def test_a_source_asked_to_try_again_is_asked_at_the_very_next_reading(
+    conn, secret_key, stack, own, fake_response
+):
+    configure(conn, secret_key, docker=False, plex=False)
+    stack.odd["nzbget"] = fake_response(status=500)
+    sampler = Sampler(read_own=own, cores=lambda: 10, budget=5.0)
+    assert sampler.read(conn, secret_key, now=1000.0).sources["nzbget"] == "down"
+    del stack.odd["nzbget"]
+
+    sampler.ask_again("nzbget")
+
+    assert sampler.read(conn, secret_key, now=1000.5).sources["nzbget"] == "ok"
+
+
+def test_one_slow_answer_of_plexs_is_passed_over_and_a_second_is_not(
+    conn, secret_key, stack, sampler
+):
+    configure(conn, secret_key, docker=False, nzbget=False)
+    sampler.read(conn, secret_key, now=1000.0)
+    stack.down.add("plex")
+
+    first = sampler.read(conn, secret_key, now=1002.0)
+    second = sampler.read(conn, secret_key, now=1004.0)
+
+    assert (first.sources["plex"], len(first.sessions), first.point["cpu"]) == ("ok", 2, 79.5)
+    assert (second.sources["plex"], second.sessions, second.point["cpu"]) == ("down", [], None)
+
+
+def test_a_miss_after_an_answer_stands_in_only_while_that_is_recent(
+    conn, secret_key, stack, sampler
+):
+    configure(conn, secret_key, docker=False, nzbget=False)
+    sampler.read(conn, secret_key, now=1000.0)
+    stack.down.add("plex")
+
+    assert sampler.read(conn, secret_key, now=1600.0).sources["plex"] == "down"
+
+
+def test_one_slow_answer_of_nzbgets_is_passed_over_and_a_second_is_not(
+    conn, secret_key, stack, sampler
+):
+    configure(conn, secret_key, docker=False, plex=False)
+    before = sampler.read(conn, secret_key, now=1000.0)
+    stack.down.add("nzbget")
+
+    first = sampler.read(conn, secret_key, now=1002.0)
+    second = sampler.read(conn, secret_key, now=1004.0)
+
+    assert (first.sources["nzbget"], first.point["dl"]) == ("ok", before.point["dl"])
+    assert (second.sources["nzbget"], second.point["dl"]) == ("down", None)

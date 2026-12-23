@@ -299,6 +299,21 @@ def _within_roots(rows: Sequence[sqlite3.Row], may: Mapping[str, bool]) -> set[s
     }
 
 
+def _lost(conn: sqlite3.Connection, rows: Sequence[sqlite3.Row]) -> set[str]:
+    """The ids of *rows* whose files are not at the paths Plex gives, nor found anywhere else."""
+    # Imported where used: an app that starts with downloads off loads no engine code.
+    from mediaman.domain.engine.library import plex_paths
+
+    is_lost = plex_paths.lost(conn)
+    return {
+        r["id"]
+        for r in rows
+        if any(
+            isinstance(p, str) and is_lost(str(r["plex_library_id"]), p) for p in _paths(r) or ()
+        )
+    }
+
+
 def _rows_on(conn: sqlite3.Connection, disk: LibraryDisk) -> list[sqlite3.Row]:
     """The titles stored on *disk*."""
     if not disk.library_ids:
@@ -436,7 +451,7 @@ def line_for(
     replacing = _replacing(conn)
     if may is None:
         may = paths_deletable((p for r in rows for p in _files(r)), answering_roots(conn))
-    within = _within_roots(rows, may)
+    within = _within_roots(rows, may) - _lost(conn, rows)
     # An untrusted disk's files are not read: its titles can go nowhere.
     linked = (
         linked_titles(

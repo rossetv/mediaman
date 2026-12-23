@@ -1,1123 +1,639 @@
 // Runs the real watch/space.js and watch/activity.js against the fake DOM and a made-up server,
 // and prints one scenario's outcome as JSON. Usage: node watch_activity_harness.js <scenario>
 'use strict';
+process.env.TZ = 'UTC';
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
-const { Node, makeDocument, build, click, settle } = require('./fake_dom');
+const { Node, makeDocument, build, click, fire, settle } = require('./fake_dom');
 
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
 const MB = 1024 * 1024;
+const GB = 1024 * MB;
 const NOW = 1795867200; // noon on a set day
-// Times are written in one locale and zone, whatever the machine's.
-const LOCALE = 'en-GB';
-const ZONE = { timeZone: 'UTC' };
 
 Object.defineProperty(Node.prototype, 'inert', {
   get() { return this.hasAttribute('inert'); },
   set(on) { if (on) this.setAttribute('inert', ''); else this.removeAttribute('inert'); },
 });
-// Every graph is 300 by 100 pixels, from the left of the page.
-Object.defineProperty(Node.prototype, 'clientWidth', { get() { return 300; } });
-Object.defineProperty(Node.prototype, 'clientHeight', { get() { return 100; } });
-// A time label under a graph is 56 pixels wide, as "11:59:20" is.
-Object.defineProperty(Node.prototype, 'offsetWidth', { get() { return this.className === 'act-x__t' ? 56 : 300; } });
-Object.defineProperty(Node.prototype, 'offsetHeight', { get() { return 40; }, configurable: true });
-Object.defineProperty(Node.prototype, 'offsetLeft', { get() { return 0; } });
-Node.prototype.getBoundingClientRect = function () { return { top: 0, bottom: 100, left: 0, right: 300, width: 300, height: 100 }; };
-Node.prototype.replaceChildren = function (...kids) { this.textContent = ''; kids.forEach((k) => this.appendChild(k)); };
-Node.prototype.scrollIntoView = function () {};
-Node.prototype.focus = function () { this.ownerDocument.activeElement = this; };
-const classes = Object.getOwnPropertyDescriptor(Node.prototype, 'classList').get;
-Object.defineProperty(Node.prototype, 'classList', {
-  get() { return Object.assign(classes.call(this), { 0: this.className.split(/\s+/)[0] }); },
+Object.defineProperty(Node.prototype, 'hidden', {
+  get() { return this.hasAttribute('hidden'); },
+  set(on) { if (on) this.setAttribute('hidden', ''); else this.removeAttribute('hidden'); },
 });
+// A graph is 300 by 116 pixels, from the left of the page: 100 of them for its lines.
+Object.defineProperty(Node.prototype, 'clientWidth', { get() { return 300; } });
+Object.defineProperty(Node.prototype, 'clientHeight', { get() { return 116; } });
+Object.defineProperty(Node.prototype, 'offsetLeft', { get() { return 0; } });
+Object.defineProperty(Node.prototype, 'lastChild', { get() { return this.childNodes[this.childNodes.length - 1] || null; } });
+// Lines stand 60 pixels one under another; all else is at the top.
+Node.prototype.getBoundingClientRect = function () {
+  const li = this.closest('.act-row');
+  const top = li && li.parentNode ? li.parentNode.children.indexOf(li) * 60 : 0;
+  return { top, bottom: top + 116, left: 0, right: 300, width: 300, height: 116 };
+};
+Node.prototype.replaceChildren = function (...kids) { this.textContent = ''; this.append(...kids.filter((k) => k !== '')); };
+Node.prototype.scrollIntoView = function () {};
+Node.prototype.click = function () { click(this.ownerDocument, this); };
+// A node taken out with the keyboard in it loses the keyboard, as a browser has it.
+const { remove } = Node.prototype;
+Node.prototype.remove = function () {
+  const doc = this.ownerDocument;
+  if (this.contains(doc.activeElement)) doc.activeElement = doc.body;
+  remove.call(this);
+};
 
-// Half the server's memory in use, Plex's share 6.25%: 1 GB of 16.
-function point(at, down, cpu) {
-  return { at, down, up: 2 * MB, dl: down, watch: 2 * MB, mm: 0.1 * MB, cpu, mem_pct: 50, plex_mem_pct: 6.25,
-    apps: { plex: [10, null], nzbget: [3, 600 * MB], mediaman: [0.5, 140 * MB] } };
+function point(at, over) {
+  return { at,
+    net: { total: 50 * MB, dl: 47 * MB, plex: 2 * MB, mm: MB },
+    cpu: { total: 41, dl: 13, plex: 22, mm: 1, other: 5 },
+    mem: { total: 60, dl: 5, plex: 11, mm: 1, other: 43 },
+    why: { net: 'Mostly downloads', cpu: 'Mostly Plex', mem: 'Plenty free' }, ...over };
 }
 
-function live(over) {
-  const pts = [];
-  for (let i = 0; i < 31; i++) pts.push(point(NOW - 60 + i * 2, 100 * MB, 50));
-  return {
-    at: NOW, every: 2, sources: { plex: 'ok', nzbget: 'ok', docker: 'ok' }, cores: 10, mem_total: 16 * 1024 * MB,
-    point: pts[pts.length - 1], live: pts, since: NOW - 40 * 86400,
-    downloads: { rate: 100 * MB, left: 50 * 1024 * MB, count: 4, items: [
-      { title: 'Iron Petal Academy · Season 1', state: 'downloading', done: 10 * 1024 * MB, size: 40 * 1024 * MB },
-      { title: 'The Long Coast · Season 3', state: 'unpacking', done: 2 * 1024 * MB, size: 2 * 1024 * MB }] },
-    sessions: [{ user: 'rosa', device: 'Living room TV', kind: 'tv', title: 'Kestrel Point', transcode: false, local: true, rate: 1.5 * MB }],
-    work: { searching: {}, scanning: false, ai: null },
-    ...over,
-  };
+function answer(over = {}) {
+  const at = over.at || NOW;
+  const live = [];
+  for (let i = 0; i < 30; i++) live.push(point(at - 60 + i * 2));
+  live.push(point(at, over.point));
+  const needs = over.needs || [];
+  const n = needs.length;
+  const verdict = n ? { title: n === 1 ? 'One thing needs you' : n + ' things need you', line: '', ok: false } : { title: 'All is well', line: '', ok: true };
+  return { at, every: 2, since: NOW - 40 * 86400, sources: { plex: 'ok', nzbget: 'ok', docker: 'ok' }, cores: 8, mem_total: 16 * GB,
+    live, why: { net: 'Mostly downloads', cpu: 'Plex, converting a video', mem: 'Plenty free' }, sessions: [], needs, now: [], verdict,
+    settings: { now: '2026-11-28T12:00:00+00:00', indexers: [{ id: 3, name: 'ExampleIndexer', base_url: 'https://indexer.example', api_path: '/api' }], nzbget: { url: 'http://nzbget.example', username: 'admin' } },
+    ...over, point: live[30] };
 }
 
-function history(period) {
-  const span = { '1h': 3600, '24h': 86400, '7d': 7 * 86400, '30d': 30 * 86400 }[period];
-  const pts = [];
-  for (let i = 0; i <= 100; i++) pts.push(point(NOW - span + span * i / 100, (i < 50 ? 10 : 200) * MB, i < 50 ? 20 : 80));
-  return { period, now: NOW, since: NOW - 40 * 86400, points: pts };
+function history(period, now = NOW) {
+  const [span, step] = { '1h': [3600, 30], '24h': [86400, 360], '7d': [7 * 86400, 3600], '30d': [30 * 86400, 10800] }[period];
+  const points = [];
+  for (let at = now - span; at < now; at += step) {
+    // Nothing was recorded for a tenth of it, a little before its middle.
+    const f = (at - now + span) / span;
+    if (f < 0.35 || f > 0.45) points.push(point(at, { why: { net: 'Mostly downloads', cpu: 'Not busy', mem: 'Plenty free' }, cpu: { total: 9, dl: 0, plex: 3, mm: 1, other: 5 } }));
+  }
+  return { period, now, since: now - 40 * 86400, step, points };
 }
 
-// The [x, y] of each point of each stretch of a line's path.
-function stretches(d) {
-  return (d || '').split('M').filter(Boolean).map((s) => s.replace(/h\.01$/, '').split('L').map((q) => q.trim().split(/\s+/).map(Number)));
-}
-function shiftOf(transform) { const m = /translateX\((-?[\d.]+)px\)/.exec(transform || ''); return m ? Number(m[1]) : 0; }
-
-// Live's minute after *n* answers: a point every two seconds, *at* moving the times off the even
-// second, *down* giving each its rate in MB/s.
-function minute(n, at, down) {
-  const pts = [];
-  for (let i = n; i < n + 31; i++) pts.push(point(NOW - 60 + i * 2 + at(i), down(i) * MB, 50));
-  return { at: NOW + n * 2, live: pts, point: pts[30] };
-}
+const entry = (id, kind, title, over) => ({ id, kind, title, why: '', count: 1, names: [], button: null, to: null, ...over });
+const go = (label) => ({ label, act: 'go' });
+const stuck = entry('stuck', 'stuck', 'Salt Road is stuck', { why: 'The copy is locked.', button: go('See it'), to: 'downloads' });
+const room = entry('disk:Films is full', 'disk', 'Films is full', { why: 'A Winter Post waits for 24 GB', button: go('Make room'), to: '/storage' });
+const problem = (code, about, button, over) => entry(code, 'problem', null, { button, problems: [{ code, about, level: 'stop', at: 'find', text: '', ...over }] });
+const down = problem('nzbget_down', 'nzbget', { label: 'Try again', act: 'retry' }, { since: '2026-11-28T09:12:00+00:00' });
+const down1 = { ...down, id: 'down1' };
+const paused = problem('nzbget_paused', 'nzbget', { label: 'Resume', act: 'resume' });
+const many = (n) => Array.from({ length: n }, (_, i) => entry('disk:' + i, 'disk', 'Disk ' + i, { button: go('Check it'), to: '/storage' }));
 
 function markup() {
-  const pane = (id) => ['div', { class: 'space-pane', id: 'space-' + id, role: 'tabpanel' }];
+  const pane = (id, more) => ['div', { class: 'space-pane', id: 'space-' + id, role: 'tabpanel', ...more }];
   const tab = (id) => ['button', { class: 'space-tab', id: 'space-tab-' + id, 'data-space-tab': id }, id, ['span', { class: 'space-tab__count' }]];
   return [
-    ['header', { id: 'nav' }],
-    ['main', { id: 'main' }, ['button', { class: 'space-meter', 'data-space-open': 'storage', id: 'meter' }]],
-    ['div', { class: 'space', id: 'space' },
+    ['main', { id: 'main' }, ['button', { class: 'space-meter', 'data-space-open': 'storage', id: 'meter' }], ['button', { class: 'dl-chip' }]],
+    ['div', { class: 'space', id: 'space', hidden: '' },
       ['section', { class: 'space__panel', role: 'dialog' },
         ['div', { class: 'space__grab' }],
         ['div', { class: 'space__head' },
           ['div', { class: 'space__tabs' }, ['span', { class: 'space__ink' }], tab('storage'), tab('reclaimable'), tab('evicted'), tab('activity')],
-          ['button', { class: 'space__close', 'data-space-close': '', id: 'close' }]],
-        ['div', { class: 'space__panes' }, pane('storage'), pane('reclaimable'), pane('evicted'), pane('activity')],
-        ['footer', { class: 'space__foot' }, ['p', { id: 'space-rule', class: 'space__rule' }, ['span', { class: 'space__rule-say' }]],
-          ['div', { class: 'act-foot' }, ['p', { class: 'act-foot__live' }, ['span', { class: 'act-foot__say' }, 'Updated live']]]]],
+          ['button', { class: 'space__close', 'data-space-close': '' }]],
+        ['div', { class: 'space__panes' }, pane('storage'), pane('reclaimable'), pane('evicted'), pane('activity', { 'data-words': 'words.js' })],
+        ['footer', { class: 'space__foot' }, ['p', { id: 'space-rule', class: 'space__rule' }, ['span', { class: 'space__rule-say' }]]]],
       ['p', { id: 'space-live' }]],
   ];
-}
-
-// How far *zone* is ahead of UTC at *ms*, in seconds.
-function offsetIn(zone, ms) {
-  const parts = {};
-  new Intl.DateTimeFormat('en-US', { timeZone: zone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' })
-    .formatToParts(new Date(ms)).forEach((x) => { parts[x.type] = Number(x.value); });
-  return (Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second) - Math.floor(ms / 1000) * 1000) / 1000;
 }
 
 async function page(opts = {}) {
   const doc = makeDocument();
   const create = doc.createElement;
-  const anims = [];
-  const patch = (n) => {
-    n.style.setProperty = (k, v) => { n.style[k] = v; };
-    n.style.getPropertyValue = (k) => n.style[k] || '';
-    n.animate = (frames, o) => { anims.push({ node: n, frames, o }); return { cancel() {}, set onfinish(fn) { fn(); } }; };
-    return n;
-  };
+  const patch = (n) => { n.animate = () => ({ cancel() {}, set onfinish(fn) { fn(); } }); return n; };
   doc.createElement = (t) => patch(create(t));
   doc.createElementNS = (_ns, t) => patch(create(t));
-  doc.createDocumentFragment = () => create('fragment');
   markup().forEach((m) => doc.body.appendChild(build(doc, m)));
-  doc.querySelectorAll('*').forEach(patch);
+  doc.head = doc.documentElement.appendChild(create('head'));
+  doc.hidden = false;
+  doc.readyState = 'complete';
   const $ = (id) => doc.getElementById(id);
-  $('space').hidden = true;
-  const asked = [];
-  let answer = live(opts.live);
-  let refusal = null; // what /api/activity is refused with, while set
-  let holding = null; // while set, /api/activity waits here for its answer
+  const clock = { now: NOW * 1000 };
   const timers = [];
-  let frames = 0;
-  const clock = { now: 0 };
-  const zone = opts.zone ? { timeZone: opts.zone } : ZONE;
+  const asked = [];
+  const posted = [];
+  const strip = [];
+  const server = { answer: answer(opts), refuse: null, past: (p) => Promise.resolve(history(p, clock.now / 1000)), post: null };
+  const went = [];
+  class Clocked extends Date {
+    constructor(...a) { super(...(a.length ? a : [clock.now])); }
+    static now() { return clock.now; }
+  }
+  const copy = (x) => JSON.parse(JSON.stringify(x));
   const ctx = {
-    document: doc, console, JSON, Array, Object, String, Math, Promise, Number, isFinite, parseInt, parseFloat, Error, RegExp, encodeURIComponent,
     performance: { now: () => clock.now },
-    setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
+    document: doc, console, Date: Clocked, URL, AbortController, encodeURIComponent,
+    setTimeout: (fn, ms) => { timers.push({ fn, at: clock.now + (ms || 0) }); return timers.length; },
     clearTimeout: (id) => { if (timers[id - 1]) timers[id - 1].fn = null; },
-    // Today is the made-up server's day.
-    Date: class extends Date {
-      constructor(...a) { super(...(a.length ? a : [(opts.now || NOW) * 1000])); }
-      static now() { return (opts.now || NOW) * 1000; }
-      toLocaleDateString(l, o) { return super.toLocaleDateString(l && l.length ? l : opts.locale || LOCALE, { ...zone, ...o }); }
-      toLocaleTimeString(l, o) { return super.toLocaleTimeString(l && l.length ? l : opts.locale || LOCALE, { ...zone, ...o }); }
-      toDateString() { return this.toISOString().slice(0, 10); }
-      getTimezoneOffset() { return opts.zone ? -offsetIn(opts.zone, this.getTime()) / 60 : 0; }
-      toLocaleString(l, o) { return super.toLocaleString(l && l.length ? l : opts.locale || LOCALE, { ...zone, ...o }); }
-    },
-    Intl: {
-      DateTimeFormat: class extends Intl.DateTimeFormat {
-        constructor(l, o) { super(l && l.length ? l : opts.locale || LOCALE, { ...zone, ...o }); }
-      },
-    },
     CustomEvent: class { constructor(type, init) { Object.assign(this, { type, ...init }); } },
     getComputedStyle: () => ({ getPropertyValue: () => '', transform: 'none' }),
     matchMedia: (q) => ({ matches: /reduce/.test(q) ? !opts.motion : false }),
-    // Each frame is a second on, so what eases in one has eased.
-    requestAnimationFrame: (fn) => { frames += 1; fn(1000 * frames); return frames; },
-    cancelAnimationFrame() {},
     innerHeight: 900, innerWidth: 1440,
-    location: { pathname: '/', search: '' },
+    location: { pathname: '/', search: '', hash: '', get href() { return 'http://mediaman.test/'; }, set href(to) { went.push(to); }, assign: (to) => went.push(to) },
     addEventListener() {},
+    removeEventListener() {},
     UIFeedback: { dismissConfirm() {} },
   };
+  // The window hears what the page does.
+  ctx.addEventListener = (type, fn) => { if (/^(pointer|touch|drag)/.test(type)) doc.addEventListener(type, fn); };
   ctx.window = ctx;
-  doc.dispatchEvent = (e) => { (doc.listeners[e.type] || []).forEach((fn) => fn(e)); };
-  ctx.MM = { inertPage: { hold() {}, release() {} }, api: { poll: (fn) => fn, get: (url) => {
+  const told = [];
+  doc.dispatchEvent = (e) => { told.push(e.type); (doc.listeners[e.type] || []).forEach((fn) => fn(e)); };
+  /* What the server sends back; *given*: an answer, or {status, message} it refuses with (0: out of reach). */
+  const reply = (given) => {
+    if (given && given.status === 0) return Promise.reject(new TypeError('Failed to fetch'));
+    const status = (given && given.status) || 200;
+    return Promise.resolve({ ok: status < 400, status, redirected: false, url: '', json: () => Promise.resolve(copy(status < 400 ? given : { message: given.message })) });
+  };
+  ctx.fetch = (url, how) => {
+    // One never answered ends only as it is let go.
+    if (server.hangs && server.hangs.test(url)) {
+      return new Promise((resolve, reject) => how.signal && how.signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' }))));
+    }
+    if (how.method === 'POST') { posted.push(how.body ? [url, JSON.parse(how.body)] : [url]); return server.post ? server.post().then(reply) : reply({ failed: [] }); }
     asked.push(url);
-    if (url === '/api/activity?known=true' && opts.known) return Promise.resolve(JSON.parse(JSON.stringify(opts.known)));
-    if (url === '/api/activity' && holding) return new Promise((resolve, reject) => holding.push(() => (refusal ? reject(refusal) : resolve(JSON.parse(JSON.stringify(answer))))));
-    if (url === '/api/activity') return refusal ? Promise.reject(refusal) : Promise.resolve(JSON.parse(JSON.stringify(answer)));
+    if (server.refuse) return reply(server.refuse);
     const m = /period=(\w+)/.exec(url);
-    if (m) return opts.history ? opts.history(m[1]) : Promise.resolve(history(m[1]));
-    return Promise.reject(new Error('not here'));
-  } } };
+    if (m) return server.past(m[1]).then(reply, () => reply({ status: 500 }));
+    if (url !== '/api/activity') return reply({ status: 500 });
+    if (server.held) return new Promise((resolve) => server.held.push(() => resolve(reply(server.answer))));
+    return reply(server.answer);
+  };
+  ctx.MM = { inertPage: { hold() {}, release() {} }, downloading: { subscribe: (fn) => strip.push(fn) } };
   vm.createContext(ctx);
   const run = (file) => vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx);
-  ['core/dom.js', 'watch/core.js'].forEach(run);
+  ['core/api.js', 'core/dom.js', 'downloads/say.js', 'downloads/list.js', 'watch/core.js'].forEach(run);
+  // The one script the page loads by itself: what Settings says of a problem.
+  const headAppend = doc.head.append.bind(doc.head);
+  doc.head.append = (s) => { headAppend(s); if (s.getAttribute('src') === 'words.js') { run('settings/downloading/words.js'); s.onload(); } };
   let layer = null;
-  ctx.MMWatch.address = { layer(def) { layer = def; }, url: (_p, h) => '#' + h, name() {}, path: (h) => h, push() {}, replace() {}, close() { layer.close('pop'); }, top: () => 'storage' };
+  ctx.MMWatch.address = {
+    layer(def) { layer = def; }, url: (_p, h) => '#' + h, name() {}, path: (h) => h, push() {}, replace() {},
+    close(_name, done) { layer.close('pop'); if (done) done(); }, top: () => 'storage',
+  };
   ctx.MMWatch.keep = { closeMenu() {}, joinPanel() {}, isBusy: () => false };
   ['watch/space.js', 'watch/activity.js'].forEach(run);
   await settle();
+
   const one = (sel) => doc.querySelector(sel);
   const p = {
-    doc, ctx, $, one, asked, anims,
-    frames: () => frames,
-    clock,
-    timers,
-    set(over) { answer = live(over); },
-    refuse(err) { refusal = err; },
-    hold() { holding = []; },
-    async answerHeld() { const held = holding; holding = null; held.forEach((go) => go()); await settle(); },
+    doc, ctx, $, one, asked, posted, server, told, went, strip, clock,
+    count: (url) => asked.filter((u) => u === url).length,
+    async straight(tab) { layer.open(tab, 'start'); await settle(); },
     async click(node) { click(doc, node); await settle(); },
     async open() { await p.click($('meter')); await p.click($('space-tab-activity')); },
-    async tick() { timers.filter((t) => t.fn && t.ms === 2000).forEach((t) => { const fn = t.fn; t.fn = null; fn(); }); await settle(); },
-    async key(key, target) {
-      const e = { key, target: target || doc.activeElement, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
-      for (let a = e.target; a; a = a.parentNode) (a.listeners.keydown || []).forEach((fn) => fn(e));
-      (doc.listeners.keydown || []).forEach((fn) => fn(e));
-      await settle();
+    // Time goes by: every timer due by then runs, in its order.
+    async pass(ms) {
+      const until = clock.now + ms;
+      for (;;) {
+        const next = timers.filter((t) => t.fn && t.at <= until).sort((a, b) => a.at - b.at)[0];
+        if (!next) break;
+        clock.now = Math.max(clock.now, next.at);
+        const fn = next.fn;
+        next.fn = null;
+        fn();
+        await settle();
+      }
+      clock.now = until;
     },
-    async pointer(node, type, x) { (node.listeners[type] || []).forEach((fn) => fn({ type, clientX: x, pointerType: 'mouse' })); await settle(); },
-    text: (sel) => (one(sel) ? one(sel).textContent : null),
+    // The next answer, two seconds on.
+    async next(over) { server.answer = answer({ ...opts, ...over, at: Math.round(clock.now / 1000) + 2 }); await p.pass(2000); },
+    async key(key, target) { fire(doc, target || doc.activeElement, 'keydown', { key }); await settle(); },
+    async pointer(node, type, x, how) { fire(doc, node, type, { clientX: x, pointerType: how || 'mouse' }); await settle(); },
+    // The first list is of what needs an admin, the second of what goes on.
+    lines: (n) => doc.querySelectorAll('.act-list')[n].querySelectorAll('.act-row').map((li) => {
+      const row = li.children[0];
+      const b = li.querySelector('.act-row__b') && li.querySelector('.btn');
+      const said = { title: li.querySelector('b').textContent, why: li.querySelector('small').textContent };
+      const to = b ? b.getAttribute('href') : row.getAttribute('href');
+      if (to) said.to = to;
+      if (b) said.button = b.textContent;
+      if (b && b.getAttribute('aria-busy')) said.busy = true;
+      if (li.querySelector('.act-row__v').textContent) said.value = li.querySelector('.act-row__v').textContent;
+      return said;
+    }),
+    needs: () => p.lines(0),
+    now: () => p.lines(1),
+    title: () => one('.act-head h2').textContent,
+    under: () => one('.act-head p').textContent,
+    measure: (id) => one('[data-measure="' + id + '"]').closest('.act-m'),
+    reads: (id) => [p.measure(id).querySelector('small').textContent, p.measure(id).querySelector('.act-m__v').textContent],
+    parts: (id) => Object.fromEntries(p.measure(id).querySelectorAll('.act-keys li').map((li) => [li.querySelector('span').textContent, li.querySelector('b').textContent])),
+    note: (id) => p.measure(id).querySelector('.act-note').textContent,
+    graph: (id) => p.measure(id).querySelector('.act-graph'),
+    drawn: (id, part) => p.measure(id).querySelector('.act-graph .act-area.act-k--' + part).getAttribute('d'),
   };
   return p;
 }
 
+const live = '/api/activity';
+const hour = '/api/activity/history?period=1h';
+
 const scenarios = {
-  // Asked every two seconds while the tab is on show, and not once it is not.
+  // Asked once as the panel opens on Storage, every two seconds on show, and not once left.
   async polls() {
-    const p = await page();
-    const before = p.asked.filter((u) => u === '/api/activity').length;
-    await p.open();
-    const opened = p.asked.filter((u) => u === '/api/activity').length;
-    await p.tick();
-    const ticked = p.asked.filter((u) => u === '/api/activity').length;
+    const p = await page({ needs: [stuck, room] });
+    await p.click(p.$('meter'));
+    await p.pass(10000);
+    const tab = p.$('space-tab-activity');
+    const before = { asked: p.count(live), count: tab.querySelector('.space-tab__count').textContent, label: tab.getAttribute('aria-label') };
+    await p.click(tab);
+    const opened = p.count(live);
+    await p.pass(6000);
+    const onShow = p.count(live) - opened;
+    const foot = p.one('.space__foot').hidden;
     await p.click(p.$('space-tab-storage'));
-    await p.tick();
-    await p.tick();
-    const away = p.asked.filter((u) => u === '/api/activity').length;
-    const foot = { act: p.one('.act-foot').hidden, rule: p.$('space-rule').hidden };
-    return { before, opened, ticked, away, foot, say: p.text('.act-say') };
+    const left = p.count(live);
+    await p.pass(10000);
+    return { before, onShow, away: p.count(live) - left, foot: [foot, p.one('.space__foot').hidden] };
   },
-
-  async period() {
-    const p = await page();
-    await p.open();
-    await p.click(p.one('#space-activity [data-period="24h"]'));
-    return {
-      asked: p.asked.filter((u) => u.includes('history')),
-      checked: p.doc.querySelectorAll('#space-activity [data-period]').filter((b) => b.getAttribute('aria-checked') === 'true').map((b) => b.getAttribute('data-period')),
-      note: p.text('#space-activity .act-h__note'),
-      max: p.text('.act-scale--top'),
-    };
-  },
-
-  async periodKeys() {
-    const p = await page();
-    await p.open();
-    const live = p.one('#space-activity [data-period="live"]');
-    live.focus();
-    await p.key('ArrowRight');
-    await p.key('ArrowLeft');
-    await p.key('ArrowLeft');
-    return { on: p.one('#space-activity [aria-checked="true"]').getAttribute('data-period'), focused: p.doc.activeElement.getAttribute('data-period') };
-  },
-
-  async grow() {
-    const p = await page();
-    await p.open();
-    const wrap = p.one('#space-activity .act-net .act-grow');
-    wrap.focus();
-    await p.key('Enter');
-    const grown = {
-      layer: !!p.one('.act-big'),
-      title: p.text('.act-big__title'),
-      held: ['space__head', 'space__panes', 'space__foot'].map((c) => p.one('.' + c).inert),
-      focused: p.doc.activeElement.className,
-    };
-    await p.key('Escape');
-    return {
-      grown,
-      after: { layer: !!p.one('.act-big'), held: p.one('.space__panes').inert, open: !p.$('space').hidden && p.$('space').classList.contains('is-open'), focused: p.doc.activeElement === wrap },
-    };
-  },
-
-  // The crosshair reads the values under the pointer: the history is 10 MB/s, then 200 MB/s.
-  async crosshair() {
-    const p = await page();
-    await p.open();
-    await p.click(p.one('#space-activity [data-period="1h"]'));
-    const box = p.one('#space-activity .act-net .act-chart');
-    await p.pointer(box, 'pointermove', 30);
-    const early = { tip: p.one('#space-activity .act-tip').hidden, text: p.text('#space-activity .act-tip') };
-    await p.pointer(box, 'pointermove', 290);
-    const late = p.text('#space-activity .act-tip');
-    await p.pointer(box, 'pointerleave', 290);
-    return { early, late, gone: p.one('#space-activity .act-tip').hidden };
-  },
-
-  async down() {
-    const p = await page({ live: { sources: { plex: 'ok', nzbget: 'down', docker: 'off' }, downloads: null } });
-    await p.open();
-    return {
-      say: p.text('.act-say'),
-      warn: p.one('.act-say').classList.contains('act-say--warn'),
-      row: p.text('.act-row.act-c--dl .act-row__sub'),
-      quiet: p.text('.act-quiet'),
-    };
-  },
-
-  // What is known without asking a source is on show while the first answer is still out.
-  async knownFirst() {
-    const nothing = { at: NOW, down: null, up: null, dl: null, watch: null, mm: null, cpu: null, mem_pct: null, plex_mem_pct: null, apps: {} };
-    const known = live({ sources: { plex: 'wait', nzbget: 'wait', docker: 'wait' }, point: nothing, live: [], downloads: null,
-      sessions: [], cores: null, mem_total: null, work: { searching: {}, scanning: false, ai: null, care: null } });
-    const p = await page({ known });
-    p.hold();
-    await p.open();
-    const seen = () => ({
-      say: p.text('.act-say'), downloads: p.text('.act-row.act-c--dl .act-row__sub'), watching: p.text('.act-row.act-c--plex .act-row__sub'),
-      work: p.text('.act-works'), quiet: p.text('.act-quiet'), skeleton: !!p.one('#space-activity .space-skel'),
-    });
-    const first = seen();
-    await p.answerHeld();
-    return { first, then: seen() };
-  },
-
-  // The whole answer keeps failing after what is known was drawn.
-  async knownThenLost() {
-    const nothing = { at: NOW, down: null, up: null, dl: null, watch: null, mm: null, cpu: null, mem_pct: null, plex_mem_pct: null, apps: {} };
-    const p = await page({ known: live({ sources: { plex: 'wait', nzbget: 'wait', docker: 'wait' }, point: nothing, live: [], downloads: null,
-      sessions: [], cores: null, mem_total: null, work: { searching: {}, scanning: false, ai: null, care: null } }) });
-    p.refuse(new Error('down'));
-    await p.open();
-    const lost = p.text('#space-activity');
-    p.refuse(null);
-    p.set({});
-    await p.tick();
-    return { lost, back: p.text('.act-say') };
-  },
-
-  async ownPlayer() {
-    const own = { user: '', device: 'mediaman', kind: 'web', title: 'Heron Lake', transcode: false, local: true, rate: 0, own: true };
-    const p = await page({ live: { sources: { plex: 'ok', nzbget: 'off', docker: 'ok' }, downloads: null, sessions: [own] } });
-    await p.open();
-    return { say: p.text('.act-say'), sub: p.text('.act-row.act-c--plex .act-row__sub'), list: p.text('.act-row.act-c--plex .act-sub') };
-  },
-
-  async plexDown() {
-    const p = await page({ live: { sources: { plex: 'down', nzbget: 'ok', docker: 'ok' }, sessions: [] } });
-    await p.open();
-    return p.text('.act-say');
-  },
-
-  async reduced() {
-    const p = await page();
-    await p.open();
-    const at = p.frames();
-    p.set({ point: point(NOW + 2, 300 * MB, 90) });
-    await p.tick();
-    return { arriving: p.one('.act-body').classList.contains('is-arriving'), frames: p.frames() - at, down: p.text('.act-tile__n') };
-  },
-
-  async motion() {
-    const p = await page({ motion: true });
-    await p.open();
-    const at = p.frames();
-    p.set({ point: point(NOW + 2, 300 * MB, 90) });
-    await p.tick();
-    return { arriving: p.one('.act-body').classList.contains('is-arriving'), frames: p.frames() - at, down: p.text('.act-tile__n') };
-  },
-
-  // A paint that throws: the graphs say so, the console hears of it once, and the asking goes on.
-  async paintThrows() {
-    const p = await page();
-    const logged = [];
-    p.ctx.console = { error: (e) => logged.push(String(e)) };
-    await p.open();
-    const asked = () => p.asked.filter((u) => u === '/api/activity').length;
-    const at = asked();
-    const charts = () => p.doc.querySelectorAll('#space-activity .act-chart');
-    const state = () => charts().map((c) => ({ broken: c.classList.contains('is-broken'), note: c.querySelector('.act-chart__empty').hidden ? null : c.querySelector('.act-chart__empty').textContent }));
-    const labels = () => p.doc.querySelectorAll('#space-activity .act-grow').map((g) => g.getAttribute('aria-label'));
-    p.set({ sessions: null });
-    await p.tick();
-    await p.tick();
-    const broken = state();
-    const brokenSaid = labels();
-    p.set({ point: point(NOW + 6, 300 * MB, 90) });
-    await p.tick();
-    return { asked: asked() - at, logged: logged.length, broken, mended: state(), down: p.text('.act-tile__n'), brokenSaid, mendedSaid: labels() };
-  },
-
-  // A 401 before anything has come: the skeleton gives way to the signed-out line.
-  async signedOutFirst() {
-    const p = await page();
-    p.refuse({ status: 401 });
-    await p.open();
-    return { skeleton: !!p.one('#space-activity .space-skel'), say: p.text('#space-activity .space-say'), foot: p.text('.act-foot__say') };
-  },
-
-  // A fetch that fails, before anything has come and after: the asking goes on, and mends.
-  async askingGoesOn() {
-    const p = await page();
-    const asked = () => p.asked.filter((u) => u === '/api/activity').length;
-    p.refuse(new Error('down'));
-    await p.open();
-    await p.tick();
-    const before = { asked: asked(), say: p.text('#space-activity .space-say b') };
-    p.refuse(null);
-    await p.tick();
-    const drawn = !!p.one('#space-activity .act-chart');
-    p.refuse(new Error('down'));
-    await p.tick();
-    await p.tick();
-    return { before, drawn, after: asked() - before.asked, foot: p.text('.act-foot__say') };
-  },
-
-  // The failure stays as it was, the same nodes, while the asking goes on failing.
-  async failureKept() {
-    const p = await page();
-    p.refuse(new Error('down'));
-    await p.open();
-    await p.tick();
-    const alert = p.one('#space-activity .space-say');
-    await p.tick();
-    await p.tick();
-    return { same: p.one('#space-activity .space-say') === alert };
-  },
-
-  // Try again pressed on the failure notice: busy while it asks, then as it was if it fails again.
-  async retryBusy() {
-    const p = await page();
-    p.refuse(new Error('down'));
-    await p.open();
-    await p.tick();
-    const alert = p.one('#space-activity .space-say');
-    const again = alert.querySelector('button');
-    again.focus();
-    const asked = () => p.asked.filter((u) => u === '/api/activity').length;
-    p.hold();
-    await p.click(again);
-    const before = asked();
-    await p.click(again); // a second press while it asks asks nothing more
-    const busy = { busy: again.getAttribute('aria-busy'), disabled: again.getAttribute('aria-disabled'), more: asked() - before };
-    await p.answerHeld();
-    p.timers.filter((t) => t.fn && t.ms !== 2000).forEach((t) => { const fn = t.fn; t.fn = null; fn(); });
-    return { busy, after: { busy: again.getAttribute('aria-busy'), disabled: again.getAttribute('aria-disabled') },
-      sameAlert: p.one('#space-activity .space-say') === alert, sameButton: alert.querySelector('button') === again, focused: p.doc.activeElement === again };
-  },
-
-  // Try again pressed and answered: the notice goes, and the focus with what comes.
-  async retryComes() {
-    const p = await page();
-    p.refuse(new Error('down'));
-    await p.open();
-    await p.tick();
-    const again = p.one('#space-activity .space-say button');
-    again.focus();
-    p.refuse(null);
-    await p.click(again);
-    return { drawn: !!p.one('#space-activity .act-tiles'), focus: p.doc.activeElement.id };
-  },
-
-  // A 401 that MM.api handed back is the end of asking, said as signed out, not as a failure.
-  async signedOut() {
-    const p = await page();
-    await p.open();
-    p.refuse({ status: 401 });
-    await p.tick();
-    const asked = p.asked.filter((u) => u === '/api/activity').length;
-    await p.tick();
-    return {
-      asked: p.asked.filter((u) => u === '/api/activity').length - asked,
-      waiting: p.timers.filter((t) => t.fn && t.ms === 2000).length,
-      foot: p.text('.act-foot__say'),
-      graph: !!p.one('#space-activity .act-chart'),
-    };
-  },
-
-  // A new figure is written once and eased in by a transform; nothing is written frame by frame.
-  async roll() {
-    const p = await page({ motion: true });
-    await p.open();
-    const tile = p.one('.act-tile__n');
-    const texts = [];
-    const raf = p.ctx.requestAnimationFrame;
-    p.ctx.requestAnimationFrame = (fn) => raf((t) => { fn(t); texts.push(tile.textContent); });
-    const was = p.anims.length;
-    p.set({ point: point(NOW + 2, 300 * MB, 90) });
-    await p.tick();
-    const rise = p.anims.slice(was).filter((a) => a.node === tile).map((a) => a.frames[0].transform);
-    const mid = p.anims.length;
-    p.set({ point: point(NOW + 4, 300 * MB, 90) });
-    await p.tick();
-    const same = p.anims.slice(mid).filter((a) => a.node === tile).length;
-    p.set({ point: point(NOW + 6, 50 * MB, 90) });
-    await p.tick();
-    const fall = p.anims.slice(mid).filter((a) => a.node === tile).map((a) => a.frames[0].transform);
-    return { rise, same, fall, texts: [...new Set(texts)], down: tile.textContent };
-  },
-
-  // A bar's segments take their new share at once and are eased there by a transform alone.
-  async barSlide() {
-    const p = await page({ motion: true });
-    // Each segment stands where its share of the 300 px bar puts it.
-    const rect = Node.prototype.getBoundingClientRect;
-    Node.prototype.getBoundingClientRect = function () {
-      if (!/\bact-seg\b/.test(this.className)) return rect.call(this);
-      const all = this.parentNode.children.map((c) => Number(c.style['--v']) || 0);
-      const sum = all.reduce((a, b) => a + b, 0) || 1;
-      const i = this.parentNode.children.indexOf(this);
-      const left = 300 * all.slice(0, i).reduce((a, b) => a + b, 0) / sum;
-      return { top: 0, bottom: 10, left, right: left + 300 * all[i] / sum, width: 300 * all[i] / sum, height: 10 };
-    };
-    await p.open();
-    const bar = p.one('#space-activity .act-res .act-bar');
-    const was = p.anims.length;
-    p.set({ point: { ...point(NOW + 2, 100 * MB, 80), apps: { plex: [40, null], nzbget: [3, 600 * MB], mediaman: [0.5, 140 * MB] } } });
-    await p.tick();
-    const plex = bar.children[0];
-    const slides = p.anims.slice(was).filter((a) => a.node.parentNode === bar);
-    return {
-      plex: slides.filter((a) => a.node === plex).map((a) => [a.frames[0].transform, a.frames[1].transform]),
-      moved: slides.length,
-      share: plex.style['--v'],
-    };
-  },
-
-  // An answer on its way when the tab is hidden does not ask again.
+  // Hidden it asks nothing; shown again it goes on in one round, whatever was still on its way.
   async hidden() {
     const p = await page();
     await p.open();
-    p.timers.filter((t) => t.fn && t.ms === 2000).forEach((t) => { const fn = t.fn; t.fn = null; fn(); });
+    p.server.held = [];
+    await p.pass(2000);
     p.doc.hidden = true;
     p.doc.dispatchEvent({ type: 'visibilitychange' });
+    const was = p.count(live);
+    await p.pass(20000);
+    const away = p.count(live) - was;
+    p.doc.hidden = false;
+    p.doc.dispatchEvent({ type: 'visibilitychange' });
+    const held = p.server.held;
+    p.server.held = null;
+    held.forEach((give) => give());
     await settle();
-    const at = p.asked.length;
-    await p.tick();
-    await p.tick();
-    return { asked: p.asked.length - at };
+    await p.pass(6000);
+    return { away, back: p.count(live) - was };
   },
-
-  // The crosshair stands on the slot under the pointer, and its tip turns back at the right.
-  async slot() {
-    const p = await page();
+  async lines() {
+    const p = await page({
+      needs: [down, stuck, problem('indexer_down', 'indexer', go('Check it'), { id: 3, name: 'ExampleIndexer' }), room,
+        entry('line:x', 'line', 'Something the engine says', { why: 'And more of it' })],
+      sessions: [{ user: 'Mia', device: 'Living room TV', title: 'North Window', transcode: false, paused: false, local: true, own: false, poster: '/api/poster/1?w=100' },
+        { user: 'Jo', device: 'iPhone', title: 'Small Fires · S2 E4', transcode: true, paused: false, local: false, own: false, poster: null },
+        { user: '', device: '', title: 'Harbour Lights', transcode: false, paused: false, local: true, own: true, poster: null }],
+      now: [entry('downloading', 'downloading', 'Downloading 4 titles', { why: 'A, B and 2 more', to: 'downloads', rate: 34 * MB, live: true }),
+        entry('scan', 'scan', 'Scanning the library', { live: true })],
+    });
     await p.open();
-    await p.click(p.one('#space-activity [data-period="1h"]'));
-    const box = p.one('#space-activity .act-net .act-chart');
-    const tip = p.one('#space-activity .act-net .act-tip');
-    Object.defineProperty(tip, 'offsetWidth', { value: 80 });
-    // 160 slots over 300 px: x 149 is slot 79, part way up from 10 to 200 MB/s.
-    await p.pointer(box, 'pointermove', 149);
-    const mid = { text: p.text('#space-activity .act-net .act-tip'), hair: p.one('#space-activity .act-net .act-hair').style.transform };
-    await p.pointer(box, 'pointermove', 0);
-    const left = tip.style.transform;
-    await p.pointer(box, 'pointermove', 300);
-    return { mid, left, right: tip.style.transform };
+    return { title: p.title(), needs: p.needs(), now: p.now(), art: p.doc.querySelectorAll('.act-poster').map((a) => !!a.querySelector('img')) };
   },
-
-  // A card taller than its graph is moved up only as far as the visible pane needs, and never above it.
-  async tipFits() {
-    const p = await page();
+  async few() {
+    const p = await page({ needs: many(8) });
     await p.open();
-    await p.click(p.one('#space-activity [data-period="1h"]'));
-    const box = p.one('#space-activity .act-res .act-chart');
-    const tip = p.one('#space-activity .act-res .act-tip');
-    const pane = p.one('#space-activity');
-    const rect = (top, bottom) => ({ top, bottom, left: 0, right: 300, width: 300, height: bottom - top });
-    box.getBoundingClientRect = () => rect(300, 364);
-    const at = async (paneTop, paneBottom, h) => {
-      pane.getBoundingClientRect = () => rect(paneTop, paneBottom);
-      Object.defineProperty(tip, 'offsetHeight', { value: h, configurable: true });
-      await p.pointer(box, 'pointermove', 100);
-      return tip.style.top;
-    };
-    return { roomy: await at(0, 800, 170), tight: await at(0, 400, 170), tall: await at(280, 400, 170) };
+    const more = p.one('.act-more');
+    const out = { shown: p.needs().length, says: more.textContent };
+    await p.click(more);
+    await p.next();
+    out.all = p.needs().length;
+    out.then = more.textContent;
+    await p.next({ needs: many(6) });
+    return { ...out, six: p.needs().length, button: !more.hidden };
   },
-
-  // Away from today, a 24 h tooltip says the day as well as the time.
-  async day(locale) {
-    const p = await page({ locale });
+  // The keyboard stays on its row over an answer, goes to the next when its line goes, then to the verdict.
+  async focus() {
+    const p = await page({ needs: [stuck, room] });
     await p.open();
-    await p.click(p.one('#space-activity [data-period="24h"]'));
-    const box = p.one('#space-activity .act-net .act-chart');
-    await p.pointer(box, 'pointermove', 10); // 23 hours before noon: the day before
-    const before = p.text('#space-activity .act-net .act-tip__when');
-    await p.pointer(box, 'pointermove', 300);
-    return { before, today: p.text('#space-activity .act-net .act-tip__when') };
+    const at = () => { const a = p.doc.activeElement; return a.tagName === 'H2' ? 'verdict' : a.getAttribute('aria-label'); };
+    const b = p.one('.act-row .btn');
+    b.focus();
+    await p.next({ needs: [{ ...down }, stuck, room] });
+    const out = { same: p.doc.activeElement === b };
+    await p.next({ needs: [room] });
+    out.next = at();
+    await p.next({ needs: [] });
+    out.last = at();
+    return out;
   },
-
-  // The day keeps the locale's own order and punctuation.
-  async dayUs() { return scenarios.day('en-US'); },
-
-  // With the server's size set, memory is in GB and the heading names the server.
-  async sized() {
-    const p = await page();
+  async tick() {
+    const p = await page({ needs: [room] });
     await p.open();
-    const card = p.doc.querySelectorAll('#space-activity .act-res')[1];
-    const keys = card.querySelectorAll('.act-key').map((k) => [k.querySelector('.act-key__name').textContent, k.querySelector('.act-key__val').textContent]);
-    card.querySelector('.act-grow').focus();
-    await p.key('Enter');
-    const ticks = p.doc.querySelectorAll('.act-big__tick').map((t) => t.textContent);
-    return {
-      note: p.doc.querySelectorAll('#space-activity .act-h__note')[1].textContent,
-      tile: p.doc.querySelectorAll('#space-activity .act-tile__sub')[2].textContent,
-      fig: card.querySelector('.act-res__n').textContent,
-      keys, ticks,
-    };
+    const look = () => ['is-ok', 'is-drawn'].map((c) => p.one('.act-head h2').classList.contains(c));
+    const wrong = look();
+    await p.next({ needs: [] });
+    const mended = look();
+    await p.next({ needs: [] });
+    const after = look();
+    const q = await page();
+    await q.open();
+    return { wrong, mended, after, title: p.title(), told: p.told.filter((t) => t === 'mediaman:poll:now').length,
+      found: ['is-ok', 'is-drawn'].map((c) => q.one('.act-head h2').classList.contains(c)) };
   },
-
-  // Without it, the host and Plex are shares of the server, and nothing is turned into GB.
-  async shares() {
-    const p = await page({ live: { mem_total: null, cores: null } });
+  // A press is said to be taken at once, and the line stays until the server has seen the change.
+  async resume() {
+    const p = await page({ needs: [paused, room] });
     await p.open();
-    const card = p.doc.querySelectorAll('#space-activity .act-res')[1];
-    return {
-      note: p.doc.querySelectorAll('#space-activity .act-h__note')[1].textContent,
-      tiles: p.doc.querySelectorAll('#space-activity .act-tile__sub').map((t) => t.textContent),
-      fig: card.querySelector('.act-res__n').textContent,
-      quiet: p.text('.act-quiet'),
-      keys: card.querySelectorAll('.act-key').map((k) => [k.querySelector('.act-key__name').textContent, k.querySelector('.act-key__val').textContent]),
-    };
+    let answered;
+    p.server.post = () => new Promise((resolve) => { answered = resolve; });
+    await p.click(p.one('[data-press="resume"]'));
+    const pressed = p.needs()[0];
+    await p.click(p.one('[data-press="resume"]'));
+    answered({});
+    await settle();
+    await p.next({ needs: [paused, room] });
+    const waits = p.needs()[0];
+    await p.next({ needs: [room] });
+    return { posted: p.posted, pressed, waits, after: p.needs().length };
   },
-
-  // Plex answers but leaves out the host's CPU and its own, in the newest points.
+  async stillPaused() {
+    const p = await page({ needs: [paused] });
+    await p.open();
+    await p.click(p.one('[data-press="resume"]'));
+    await p.pass(18000);
+    const waits = p.needs()[0];
+    await p.pass(6000);
+    return { waits, then: p.needs()[0], heard: p.$('space-live').textContent };
+  },
+  async retry() {
+    const p = await page({ needs: [down] });
+    await p.open();
+    p.server.post = () => Promise.resolve({ failed: [{ code: 'nzbget_down', about: 'nzbget', level: 'stop' }] });
+    await p.click(p.one('[data-press="retry"]'));
+    const still = p.needs()[0];
+    p.server.post = () => Promise.resolve({ failed: [{ code: 'nzbget_login', about: 'nzbget', level: 'stop' }] });
+    await p.click(p.one('[data-press="retry"]'));
+    const other = p.needs()[0];
+    p.server.post = () => Promise.resolve({ status: 429, message: 'Too many checks. Try again in a minute.' });
+    await p.click(p.one('[data-press="retry"]'));
+    const refused = p.needs()[0];
+    await p.pass(40000);
+    return { posted: p.posted[0], still, other, refused, later: p.needs()[0] };
+  },
+  async ways() {
+    const p = await page({ needs: [room], now: [entry('downloading', 'downloading', 'Downloading A', { to: 'downloads' })] });
+    const pressed = [];
+    let back = null;
+    p.ctx.MM.downloads.panel = { returnTo(fn) { back = fn; } };
+    p.one('.dl-chip').addEventListener('click', () => pressed.push(p.$('space').inert));
+    await p.open();
+    await p.click(p.one('.act-row .btn'));
+    const tab = p.$('space-tab-storage').getAttribute('aria-selected');
+    await p.click(p.$('space-tab-activity'));
+    const row = p.one('[data-dl-open]');
+    // As WebKit: a press gives a link no focus.
+    p.one('.space__panel').focus();
+    await p.click(row);
+    back(false);
+    await settle();
+    const again = { open: !p.$('space').inert, on: p.$('space-tab-activity').getAttribute('aria-selected'), focus: p.doc.activeElement === row };
+    // To the search on the page: the panel does not come back over it.
+    await p.click(row);
+    back(true);
+    await settle();
+    return { tab, pressed, again, search: !p.$('space').inert };
+  },
   async unknown() {
-    const pts = [];
-    for (let i = 0; i < 31; i++) pts.push(point(NOW - 60 + i * 2, 100 * MB, 50));
-    for (let i = 25; i < 31; i++) { pts[i].cpu = null; pts[i].apps.plex = [null, null]; }
-    const p = await page({ live: { point: pts[30], live: pts } });
+    const away = { total: null, dl: 12, plex: null, mm: 1, other: null };
+    const p = await page({
+      point: { cpu: away, mem: away }, sources: { plex: 'down', nzbget: 'ok', docker: 'ok' },
+      why: { net: 'Mostly downloads', cpu: 'Plex isn’t answering', mem: 'Plex isn’t answering' },
+      verdict: { title: 'Can’t see everything', line: 'Plex isn’t answering.', ok: false },
+    });
     await p.open();
-    const card = p.doc.querySelectorAll('#space-activity .act-res')[0];
-    const paths = p.doc.querySelectorAll('#space-activity .act-chart--stack path').map((x) => x.getAttribute('d'));
-    return {
-      say: p.text('.act-say'),
-      tile: p.doc.querySelectorAll('#space-activity .act-tile__n')[1].textContent,
-      fig: card.querySelector('.act-res__n').textContent,
-      keys: card.querySelectorAll('.act-key').map((k) => [k.querySelector('.act-key__name').textContent, k.querySelector('.act-key__val').textContent]),
-      nan: /NaN/.test(p.$('space-activity').textContent) || paths.some((d) => /NaN/.test(d)),
-    };
+    await p.click(p.one('[data-measure="cpu"]'));
+    return { title: p.title(), under: p.under(), cpu: p.reads('cpu'), parts: p.parts('cpu') };
   },
-
-  async unpacking() {
+  // Without Docker downloads are in the rest: no part, no 0%, and nothing drawn for them.
+  async apart() {
+    const cut = { total: 41, dl: null, plex: 22, mm: 1, other: 18 };
+    const p = await page({ point: { cpu: cut, mem: cut }, sources: { plex: 'ok', nzbget: 'ok', docker: 'off' }, mem_total: null });
+    p.server.past = (name) => Promise.resolve({ ...history(name), points: history(name).points.map((x) => ({ ...x, cpu: cut })) });
+    await p.open();
+    await p.click(p.one('[data-measure="cpu"]'));
+    const none = [!!p.drawn('cpu', 'dl'), !!p.drawn('cpu', 'plex')];
+    const off = { parts: p.parts('cpu'), note: p.note('cpu'), to: p.one('.act-note a').getAttribute('href') };
+    await p.next({ sources: { plex: 'ok', nzbget: 'ok', docker: 'down' } });
+    return { ...off, drawn: none, down: { downloads: p.parts('cpu').Downloads, drawn: !!p.drawn('cpu', 'dl') } };
+  },
+  // One request for the three small pictures, and the open one's hour with it.
+  async open() {
     const p = await page();
     await p.open();
-    const row = p.doc.querySelectorAll('.act-row.act-c--dl .act-sub')[1];
-    return { sub: row.querySelector('small').textContent, cls: row.querySelector('.act-sub__val').className };
+    const sparks = p.doc.querySelectorAll('.act-spark__line').map((l) => (l.getAttribute('d').match(/M/g) || []).length);
+    await p.click(p.one('[data-measure="mem"]'));
+    for (let i = 0; i < 20; i++) await p.next();
+    const out = { hour: p.count(hour), sparks, open: p.measure('mem').classList.contains('is-open'), note: p.note('mem'), area: (p.drawn('mem', 'plex').match(/M/g) || []).length };
+    await p.click(p.measure('mem').querySelector('[data-period="7d"]'));
+    out.week = p.count('/api/activity/history?period=7d');
+    await p.click(p.one('[data-measure="net"]'));
+    return { ...out, one: ['net', 'cpu', 'mem'].filter((m) => p.measure(m).classList.contains('is-open')),
+      kept: p.measure('net').querySelector('[aria-checked="true"]').textContent };
   },
-
-  // The queue's "to go" and each download's time left, from the figures the write-up met.
-  async queue() {
-    const GIB = 1024 * MB;
-    const item = (title, left) => ({ title, state: 'downloading', done: 10 * GIB - left, size: 10 * GIB });
-    const rows = async (over) => {
-      const p = await page({ live: over });
-      await p.open();
-      return {
-        head: p.text('.act-row.act-c--dl .act-row__sub'),
-        subs: p.doc.querySelectorAll('.act-row.act-c--dl .act-sub small').map((s) => s.textContent),
-      };
-    };
-    // 1 MB/s: 7190 s, 3590 s, 3500 s, 7200 s, none and less than none left.
-    const timed = await rows({ downloads: { rate: MB, left: 1992294400, count: 6, items: [
-      item('a', 7190 * MB), item('b', 3590 * MB), item('c', 3500 * MB), item('d', 7200 * MB), item('e', 0), item('f', -MB)] } });
-    const under = await rows({ downloads: { rate: MB, left: GIB - 1, count: 1, items: [] } });
-    return { head: timed.head, subs: timed.subs, under: under.head };
-  },
-
-  // The row for the running searches: several titles, one, and a count with no names; then the
-  // download moves on while a name stands under the pointer.
-  async searching() {
-    const names = [{ ref: 'tmdb-movie-11', title: 'Heron Lake' }, { ref: 'tmdb-tv-22', title: 'The Long Coast' },
-      { ref: 'tmdb-movie-33', title: 'Kestrel Point' }];
-    const work = (searching, titles) => ({ searching, searching_titles: titles, scanning: false, ai: null, care: [] });
-    const rows = async (over) => {
-      const p = await page({ live: { downloads: { rate: 0, left: 0, count: 0, items: [] }, work: over } });
-      await p.open();
-      const all = p.doc.querySelectorAll('#space-activity .act-work');
-      return {
-        first: all[0].textContent,
-        links: all[0].querySelectorAll('a').map((a) => [a.textContent, a.getAttribute('data-title-ref'), a.getAttribute('href')]),
-      };
-    };
-    const many = await rows(work({ movies: 4, shows: 3 }, names));
-    const one = await rows(work({ shows: 1 }, [names[1]]));
-    const unnamed = await rows(work({ movies: 2, shows: 1 }));
-
-    const p = await page({ live: { work: work({ movies: 1 }, [names[0]]) } });
-    await p.open();
-    const link = p.one('#space-activity .act-work a');
-    const row = link ? link.closest('.act-work') : p.one('#space-activity .act-work');
-    let taken = 0;
-    const remove = row.remove.bind(row);
-    row.remove = () => { taken += 1; remove(); };
-    const before = p.doc.querySelectorAll('#space-activity .act-work__state')[0].textContent;
-    p.set({ work: work({ movies: 1 }, [names[0]]), downloads: { rate: 100 * MB, left: MB, count: 1,
-      items: [{ title: 'Iron Petal Academy · Season 1', state: 'downloading', done: 30 * 1024 * MB, size: 40 * 1024 * MB }] } });
-    await p.tick();
-    const moved = [before, p.doc.querySelectorAll('#space-activity .act-work__state')[0].textContent];
-    return { many, one, unnamed, moved, stayed: !!link && p.one('#space-activity .act-work a') === link && taken === 0 };
-  },
-
-  // A line that counts titles it does not name.
-  async seeAll() {
-    const care = [{ line: 'mediaman can’t tell if Heron Lake and 11 more fit', why: 'Going to a pooled disk', needs_you: false, more: ['See all 12', '/storage'] }];
-    const p = await page({ live: { work: { searching: {}, scanning: false, ai: null, care } } });
-    await p.open();
-    const row = p.doc.querySelectorAll('#space-activity .act-work').find((li) => /can’t tell/.test(li.textContent));
-    return row.querySelectorAll('a').map((a) => [a.textContent, a.getAttribute('href')]);
-  },
-
-  // A line with its reason, and two seasons of one show that say the same; then a third line comes.
-  async alike() {
-    const care = [{ line: 'Salt Road needs attention', needs_you: true }, { line: 'Salt Road needs attention', needs_you: true },
-      { line: 'Heron Lake is waiting for space', why: 'Free some space', needs_you: true }, { line: 'Making room for Kestrel Point', why: 'Evicting titles', needs_you: false }];
-    const work = (lines) => ({ searching: {}, scanning: false, ai: null, care: lines });
-    const p = await page({ live: { downloads: { rate: 0, left: 0, count: 0, items: [] }, work: work(care) } });
-    await p.open();
-    const rows = () => p.doc.querySelectorAll('#space-activity .act-work').map((li) => [li.querySelector('b').textContent, (li.querySelector('small') || { textContent: '' }).textContent]);
-    const first = rows();
-    p.set({ downloads: { rate: 0, left: 0, count: 0, items: [] }, work: work(care.concat({ line: 'Eviction has stopped', needs_you: true })) });
-    await p.tick();
-    return { first, then: rows() };
-  },
-
-  // What the download engine says, under All and under Needs you, and back.
-  async needsYou() {
-    const care = [{ line: 'No indexer can be reached, so nothing new will download.', needs_you: true },
-      { line: 'The download engine is starting. Try again in a minute.', needs_you: false }];
-    const p = await page({ live: { work: { searching: {}, scanning: false, ai: null, care } } });
-    await p.open();
-    const rows = () => p.doc.querySelectorAll('#space-activity .act-work').map((li) => [li.querySelector('b').textContent, (li.querySelector('small') || { textContent: '' }).textContent]);
-    const all = rows();
-    await p.click(p.one('#space-activity [data-show="needs"]'));
-    const needs = rows();
-    const checked = p.one('#space-activity [data-show="needs"]').getAttribute('aria-checked');
-    p.set({ work: { searching: {}, scanning: false, ai: null, care: [care[1]] } });
-    await p.tick();
-    const calm = rows();
-    await p.key('ArrowLeft', p.one('#space-activity [data-show="needs"]'));
-    return { all, needs, checked, calm, back: rows().length, focused: p.doc.activeElement.getAttribute('data-show') };
-  },
-
-  // The AI row's "Last asked", either side of the hour.
-  async asked() {
-    const out = {};
-    for (const s of [3560, 3580, 5400]) {
-      const p = await page({ live: { work: { searching: {}, scanning: false, ai: { running: false, at: NOW - s } } } });
-      await p.open();
-      out[s] = (/Last asked [^A-Z]*ago/.exec(p.$('space-activity').textContent) || [null])[0];
-    }
-    return out;
-  },
-
-  // mediaman's CPU key for a small share, and figures that round up to a whole one.
-  async smallCpu() {
-    const out = {};
-    for (const v of [0.02, 0.06, 0.97, 0.5]) {
-      const pts = [];
-      for (let i = 0; i < 31; i++) { const x = point(NOW - 60 + i * 2, 100 * MB, 50); x.apps.mediaman = [v, 140 * MB]; pts.push(x); }
-      const p = await page({ live: { point: pts[30], live: pts } });
-      await p.open();
-      const card = p.doc.querySelectorAll('#space-activity .act-res')[0];
-      out[v] = card.querySelectorAll('.act-key').map((k) => [k.querySelector('.act-key__name').textContent, k.querySelector('.act-key__val').textContent]).find((k) => k[0] === 'mediaman')[1];
-    }
-    return out;
-  },
-
-  // Every scale the network graph can pick, read from the small graph and the grown one.
-  async scales() {
-    const seen = [];
-    const peaks = [0, 0.03, 0.08, 0.2, 0.4, 0.8, 1.5, 4, 9, 20, 40, 80, 120, 160, 210, 260, 350, 420, 600, 850, 1200, 1700, 2500, 5000];
-    for (const peak of peaks) {
-      const pts = [];
-      for (let i = 0; i < 31; i++) { const x = point(NOW - 60 + i * 2, peak * MB, 50); x.up = peak * MB; pts.push(x); }
-      const p = await page({ live: { point: pts[30], live: pts } });
-      await p.open();
-      p.one('#space-activity .act-net .act-grow').focus();
-      await p.key('Enter');
-      seen.push({ top: p.text('.act-scale--top'), up: p.text('.act-scale--up'), ticks: p.doc.querySelectorAll('.act-big__tick').map((t) => t.textContent) });
-    }
-    return seen;
-  },
-
-  // The scale at the top of the CPU and memory graphs, for a quiet, a middling and a busy server.
-  async stackScales() {
-    const out = [];
-    for (const [cpu, mem] of [[5, 10], [35, 30], [95, 90]]) {
-      const pts = [];
-      for (let i = 0; i < 31; i++) { const x = point(NOW - 60 + i * 2, 100 * MB, cpu); x.mem_pct = mem; pts.push(x); }
-      const p = await page({ live: { point: pts[30], live: pts } });
-      await p.open();
-      out.push(p.doc.querySelectorAll('#space-activity .act-res').map((card) => card.querySelector('.act-scale--top').textContent));
-    }
-    return out;
-  },
-
-  // With Up not known, no Up scale is shown.
-  async noUp() {
-    const pts = [];
-    for (let i = 0; i < 31; i++) { const x = point(NOW - 60 + i * 2, 100 * MB, 50); x.up = null; pts.push(x); }
-    const p = await page({ live: { point: pts[30], live: pts } });
-    await p.open();
-    const small = !!p.one('.act-scale--up').hidden;
-    p.one('#space-activity .act-net .act-grow').focus();
-    await p.key('Enter');
-    return { small, ticks: p.doc.querySelectorAll('.act-big__tick').map((t) => t.textContent) };
-  },
-
-  // Live moves on by one answer: each point keeps its place in the paths and the window slides.
-  async steady() {
-    const answer = (n) => minute(n, () => 0, (i) => 10 + (i * 7) % 40);
-    const p = await page({ motion: true, live: answer(0) });
-    await p.open();
-    const g = p.one('#space-activity .act-net .act-slide');
-    const d = () => p.one('#space-activity .act-net .act-ln--down').getAttribute('d');
-    const before = stretches(d())[0];
-    const at = shiftOf(g.style.transform);
-    p.set(answer(1));
-    await p.tick();
-    const slide = p.anims.filter((a) => a.node === g).pop();
-    return {
-      before, after: stretches(d())[0], moved: shiftOf(g.style.transform) - at,
-      slide: slide && slide.frames.map((f) => shiftOf(f.transform)), linear: slide && slide.o.easing,
-    };
-  },
-
-  // With less motion the window steps on once an answer, without sliding.
-  async stepped() {
-    const answer = (n) => minute(n, () => 0, () => 10);
-    const p = await page({ live: answer(0) });
-    await p.open();
-    const g = p.one('#space-activity .act-net .act-slide');
-    const at = shiftOf(g.style.transform);
-    p.set(answer(1));
-    await p.tick();
-    return { moved: shiftOf(g.style.transform) - at, slides: p.anims.filter((a) => a.node === g).length };
-  },
-
-  // A spike of 460 MB/s, its reading 0.7 s off the even second, as Live moves on past it.
-  async scaleHolds() {
-    const answer = (n) => minute(n, (i) => (i % 2 ? 0.7 : 0), (i) => (i === 3 ? 460 : 10));
-    const p = await page({ live: answer(0) });
-    await p.open();
-    const tops = [p.text('.act-scale--top')];
-    for (let n = 1; n <= 4; n++) { p.set(answer(n)); await p.tick(); tops.push(p.text('.act-scale--top')); }
-    return tops;
-  },
-
-  // Readings at uneven times: the crosshair stands on the one nearest the pointer, and stays on
-  // it as the window slides on.
-  async hoverTime() {
-    const answer = (n) => minute(n, (i) => (i % 3) * 0.5, (i) => 10 + i);
-    const p = await page({ live: answer(0) });
-    await p.open();
-    const box = p.one('#space-activity .act-net .act-chart');
-    const read = () => ({ when: p.text('#space-activity .act-net .act-tip__when'), tip: p.text('#space-activity .act-net .act-tip'),
-      hair: p.one('#space-activity .act-net .act-hair').style.transform });
-    // Reading 17 is at 25 s before noon, 175 px along; the pointer is a pixel past it.
-    await p.pointer(box, 'pointermove', 176);
-    const near = read();
-    p.set(answer(1));
-    await p.tick();
-    return { near, after: read() };
-  },
-
-  async keys() {
+  // The line reads the moment under the finger or the keys, over an answer too, and then now again.
+  async reads() {
     const p = await page();
     await p.open();
-    const wrap = p.one('#space-activity .act-net .act-grow');
-    wrap.focus();
-    const when = () => p.text('#space-activity .act-net .act-tip__when');
-    await p.key('ArrowLeft');
-    await p.key('ArrowLeft');
-    const back = when();
+    await p.click(p.one('[data-measure="cpu"]'));
+    const g = p.graph('cpu');
+    const now = p.reads('cpu');
+    await p.pointer(g, 'pointermove', 150);
+    const middle = p.reads('cpu');
+    await p.next({ point: { cpu: { total: 88, dl: 13, plex: 70, mm: 0, other: 5 } } });
+    const held = p.reads('cpu');
+    await p.pointer(g, 'pointermove', 120);
+    const hole = p.reads('cpu');
+    await p.pointer(g, 'pointerleave', 400);
+    const after = p.reads('cpu')[1];
+    g.focus();
     await p.key('Home');
-    const home = when();
+    const first = { line: p.reads('cpu'), value: g.getAttribute('aria-valuetext'), at: g.getAttribute('aria-valuenow') };
     await p.key('End');
-    return { back, home, end: when() };
+    const last = g.getAttribute('aria-valuetext');
+    await p.pointer(g, 'pointerdown', 150, 'touch');
+    const touched = p.reads('cpu');
+    await p.pointer(g, 'pointerup', 150, 'touch');
+    return { now, middle, held, hole, after, first, last, touched, lifted: p.reads('cpu')[1] };
   },
-
-  // An hour with 20 readings missing after the 39th: the line breaks between the two readings
-  // either side, and stays as drawn while the window slides on.
-  async gap() {
-    const p = await page({ history: (period) => {
-      const h = history(period);
-      h.points = h.points.filter((_, i) => i < 40 || i >= 60);
-      return Promise.resolve(h);
-    } });
+  async periodKeys() {
+    const p = await page();
     await p.open();
-    await p.click(p.one('#space-activity [data-period="1h"]'));
-    const g = p.one('#space-activity .act-net .act-slide');
-    const d = () => p.one('#space-activity .act-net .act-ln--down').getAttribute('d');
-    const shift = shiftOf(g.style.transform);
-    const runs = stretches(d());
-    const drawn = d();
-    p.set({ at: NOW + 2 });
-    await p.tick();
-    return { runs: runs.length, ends: [runs[0].pop()[0] + shift, runs[1][0][0] + shift], same: d() === drawn };
+    await p.click(p.one('[data-measure="cpu"]'));
+    const on = () => p.measure('cpu').querySelector('[aria-checked="true"]');
+    on().focus();
+    await p.key('ArrowLeft');
+    await p.key('ArrowLeft');
+    return { on: on().textContent, focused: p.doc.activeElement === on() };
   },
-
-  // An hour whose newest bucket is still filling, at a rate far above the rest, then fetched
-  // again once it is whole: it is never drawn while it fills, nor counted in the scale.
-  async partial() {
-    let whole = false;
-    const p = await page({ history: (period) => {
-      const h = history(period);
-      h.step = 36;
-      h.points[100].down = 150 * MB;
-      if (whole) h.points.push({ ...point(NOW + 36, 5000 * MB, 50), partial: true });
-      else Object.assign(h.points[100], { partial: true, down: 5000 * MB });
-      return Promise.resolve(h);
-    } });
+  async pastFails() {
+    const p = await page();
+    p.server.past = () => Promise.reject(new Error('no'));
     await p.open();
-    await p.click(p.one('#space-activity [data-period="1h"]'));
-    const line = () => stretches(p.one('#space-activity .act-net .act-ln--down').getAttribute('d'))[0];
-    const first = { line: line(), top: p.text('.act-scale--top') };
-    whole = true;
-    const t = p.timers.filter((x) => x.fn && x.ms === 15000).pop();
-    const fn = t.fn; t.fn = null; fn();
-    await p.tick();
-    const then = line();
-    return { first: first.line.length, then: then.length, kept: JSON.stringify(then.slice(0, 100)) === JSON.stringify(first.line),
-      tops: [first.top, p.text('.act-scale--top')], tails: p.doc.querySelectorAll('#space-activity .act-ln--tail').length };
+    await p.click(p.one('[data-measure="cpu"]'));
+    const failed = p.measure('cpu').querySelector('.act-graph__fail').textContent;
+    p.server.past = (name) => Promise.resolve(history(name));
+    await p.click(p.one('[data-press="past"]'));
+    return { failed, line: p.reads('cpu')[1], gone: !p.one('.act-graph__fail'), drawn: !!p.drawn('cpu', 'plex') };
   },
-
-  // Live opened on 1 h while its history is on its way: the graph that comes is drawn at its
-  // own scale at once, faded in, not stretched from the empty one.
-  async firstDraw() {
-    let answer;
-    const p = await page({ motion: true, history: () => new Promise((ok) => { answer = ok; }) });
+  async lost() {
+    const p = await page({ needs: [room] });
     await p.open();
-    await p.click(p.one('#space-activity [data-period="1h"]'));
-    const was = p.anims.length;
-    answer(history('1h'));
-    await settle();
-    const made = p.anims.slice(was);
-    return { stretches: made.filter((a) => /^matrix/.test(a.frames[0].transform || '')).length,
-      fades: made.filter((a) => a.frames[0].opacity === 0).length / 2 };
+    const state = () => ({ title: p.title(), under: p.under(), off: p.one('.act-body').inert, lines: p.needs().length, button: p.one('.act-again').hidden ? '' : p.one('.act-again').textContent });
+    p.server.refuse = { status: 0 };
+    await p.pass(2000);
+    const once = p.title();
+    await p.pass(120000);
+    const away = state();
+    p.server.refuse = null;
+    await p.click(p.one('.act-again'));
+    return { once, away, count: p.$('space-tab-activity').querySelector('.space-tab__count').textContent, back: state() };
   },
-
-  // Live for 40 answers, two seconds of the clock apiece: the newest reading of each answer is
-  // where the last slide left it when the next slide starts, even when the paths are laid out
-  // again from a new anchor.
-  async reanchor() {
-    const answer = (n) => minute(n, () => 0, (i) => 10 + (i * 7) % 40);
-    const p = await page({ motion: true, live: answer(0) });
+  async neverCame() {
+    const p = await page();
+    p.server.refuse = { status: 0 };
     await p.open();
-    const g = p.one('#space-activity .act-net .act-slide');
-    const d = () => stretches(p.one('#space-activity .act-net .act-ln--down').getAttribute('d'))[0];
-    const jumps = [];
-    let before = null;
-    for (let n = 1; n <= 40; n++) {
-      const was = before;
-      p.clock.now += 2000;
-      p.set(answer(n));
-      await p.tick();
-      const slide = p.anims.filter((a) => a.node === g).pop();
-      const line = d();
-      const from = shiftOf(slide.frames[0].transform);
-      const to = shiftOf(slide.frames[1].transform);
-      if (was) jumps.push(Math.round((line[line.length - 2][0] + from - was) * 10) / 10);
-      before = line[line.length - 1][0] + to;
-    }
-    return jumps.filter((j) => j !== 0);
+    const again = p.one('.act-again');
+    const first = [p.title(), p.under(), p.one('.act-body').hidden, again.textContent];
+    await p.click(again);
+    const trying = again.textContent;
+    await p.pass(700);
+    return { first, trying, then: again.textContent };
   },
-
-  // The times under 1 h and 24 h on either side of Dublin's clock changes.
-  async clockChange() {
+  async signedOut() {
+    const p = await page({ needs: [room] });
+    await p.open();
+    p.server.refuse = { status: 401 };
+    await p.pass(2000);
+    const was = p.count(live);
+    // Nothing else the panel asks takes the page away under the person either.
+    await p.pass(60000);
+    const left = p.went.length;
+    await p.click(p.one('.act-again'));
+    return { title: p.title(), lines: !p.one('.act-body').hidden, asked: p.count(live) - was, left, went: p.went };
+  },
+  // One press refused as signed out says so, too.
+  async pressSignedOut() {
+    const p = await page({ needs: [paused] });
+    await p.open();
+    p.server.post = () => Promise.resolve({ status: 401 });
+    await p.click(p.one('[data-press="resume"]'));
+    return { title: p.title(), went: p.went };
+  },
+  // A server that takes the request and never answers is given up on, and asked again.
+  async hangs() {
+    const p = await page({ needs: [paused] });
+    await p.open();
+    p.server.hangs = /activity$/;
+    await p.pass(30000);
+    const away = { title: p.title(), under: p.under(), off: p.one('.act-body').inert, count: p.$('space-tab-activity').querySelector('.space-tab__count').textContent };
+    p.server.hangs = null;
+    await p.pass(20000);
+    const back = { title: p.title(), off: p.one('.act-body').inert };
+    p.server.hangs = /resume$/;
+    await p.click(p.one('[data-press="resume"]'));
+    const pressed = p.needs()[0].button;
+    await p.pass(60000);
+    return { away, back, pressed, then: p.needs()[0], past: null };
+  },
+  async pastHangs() {
+    const p = await page();
+    p.server.hangs = /history/;
+    await p.open();
+    await p.click(p.one('[data-measure="cpu"]'));
+    await p.pass(60000);
+    const fail = p.one('.act-graph__fail');
+    return { said: fail && fail.textContent };
+  },
+  async whole() {
+    const text = 'Two films were not found. Look for them in Plex, then bring them in again.';
+    const about = { level: 'wait', text };
+    const p = await page({ needs: [
+      { ...problem('not_moved_over', 'folder', go('See why'), about), to: 'settings/downloading', whole: true },
+      { ...problem('something_new', 'folder', go('Check it'), about), to: 'settings/downloading' }] });
+    await p.open();
+    return p.doc.querySelectorAll('.act-row').map((li) => [li.querySelector('small').textContent === text, li.classList.contains('is-whole')]);
+  },
+  async onHold() {
+    const p = await page({ now: [entry('on_hold', 'on_hold', '4 titles are on hold', { why: 'A, B and 2 more', to: 'downloads' })] });
+    await p.open();
+    const icon = p.doc.querySelectorAll('.act-list')[1].querySelector('.act-sign');
+    return { line: p.now()[0], sign: icon.querySelector('use').getAttribute('href'), live: icon.classList.contains('is-live') };
+  },
+  // Opened at Activity by its address, the other tabs' lists are asked for once one of them is.
+  async straight() {
+    const p = await page();
+    const lists = () => p.asked.filter((u) => u.startsWith('/api/dashboard/reclaimable')).length;
+    await p.straight('activity');
+    await p.pass(20000);
+    const on = lists();
+    await p.click(p.$('space-tab-storage'));
+    return { on, then: lists() };
+  },
+  // What comes while a finger or a button is down on it is drawn once that has lifted.
+  async held() {
+    const p = await page({ needs: [room] });
+    await p.open();
+    await p.click(p.one('[data-measure="cpu"]'));
     const out = {};
-    const days = { spring: 1806195600, autumn: 1824944400 }; // 01:00 UTC on each change
-    for (const [name, at] of Object.entries(days)) {
-      out[name] = {};
-      for (const id of ['1h', '24h']) {
-        const end = at + (id === '1h' ? 1800 : 6 * 3600);
-        const p = await page({ zone: 'Europe/Dublin', now: end, live: { at: end } });
-        await p.open();
-        await p.click(p.one('#space-activity [data-period="' + id + '"]'));
-        const track = p.one('#space-activity .act-net .act-x__track');
-        out[name][id] = track.querySelectorAll('.act-x__t').map((t) => [t.textContent, Math.round(parseFloat(t.style.left) + shiftOf(track.style.transform))])
-          .filter((t) => t[1] >= 0 && t[1] <= 300);
-      }
+    for (const [how, down, up] of [['finger', 'touchstart', 'touchend'], ['mouse', 'pointerdown', 'pointerup']]) {
+      const g = p.graph('cpu');
+      const kind = how === 'finger' ? 'touch' : 'mouse';
+      fire(p.doc, g, down, { pointerType: kind, buttons: 1, touches: [{}] });
+      if (kind === 'touch') fire(p.doc, g, 'pointerdown', { pointerType: kind, buttons: 1, clientX: 150 });
+      else fire(p.doc, g, 'pointermove', { pointerType: kind, buttons: 1, clientX: 150 });
+      await p.next({ needs: [down1, room] });
+      await p.next({ needs: [stuck, down1, room] });
+      const still = p.needs().length;
+      const line = p.reads('cpu')[0];
+      fire(p.doc, g, up, { pointerType: kind, buttons: 0, clientX: 150, touches: [] });
+      await p.pass(150);
+      out[how] = { still, reads: line.startsWith('11:'), then: p.needs().length };
+      await p.next({ needs: [room] });
     }
     return out;
   },
-
-  // The day marks under the 30 day graph.
-  async dayMarks() {
-    const end = 1806195600;
-    const p = await page({ zone: 'Europe/Dublin', now: end, live: { at: end } });
-    await p.open();
-    await p.click(p.one('#space-activity [data-period="30d"]'));
-    return p.one('#space-activity .act-net .act-x__track').querySelectorAll('.act-x__t').map((t) => t.textContent);
-  },
-
-  // An hour with a single reading: it is drawn as a dot, with no scale while nothing else is.
-  async lone() {
-    const p = await page({ history: (period) => {
-      const h = history(period);
-      h.points = h.points.slice(50, 51);
-      return Promise.resolve(h);
-    } });
-    await p.open();
-    await p.click(p.one('#space-activity [data-period="1h"]'));
-    const line = p.one('#space-activity .act-net .act-ln--down').getAttribute('d');
-    return { line };
-  },
-
-  // History that began half an hour ago: the line starts at its first reading, and the graph
-  // says from when beside it.
-  async starts() {
-    const p = await page({ live: { since: NOW - 1800 }, history: (period) => {
-      const h = history(period);
-      h.since = NOW - 1800;
-      h.points = h.points.filter((x) => x.at >= NOW - 1800);
-      return Promise.resolve(h);
-    } });
-    await p.open();
-    await p.click(p.one('#space-activity [data-period="1h"]'));
-    const g = p.one('#space-activity .act-net .act-slide');
-    const first = stretches(p.one('#space-activity .act-net .act-ln--down').getAttribute('d'))[0][0][0] + shiftOf(g.style.transform);
-    const note = p.one('#space-activity .act-net .act-chart__empty');
-    return { first, note: note.hidden ? null : note.textContent, aside: note.classList.contains('is-aside') };
-  },
-
-  // A period on its way, then one that could not be had.
-  async waits() {
-    const pending = await page({ history: () => new Promise(() => {}) });
-    await pending.open();
-    await pending.click(pending.one('#space-activity [data-period="1h"]'));
-    const failing = await page({ history: () => Promise.reject(new Error('down')) });
-    await failing.open();
-    await failing.click(failing.one('#space-activity [data-period="1h"]'));
-    const note = (p) => { const n = p.one('#space-activity .act-net .act-chart__empty'); return n.hidden ? null : n.textContent; };
-    return { loading: note(pending), failed: note(failing) };
-  },
-
-  // Another period comes in by one fade, never by moving the old graph into the new.
-  async fade() {
-    const p = await page({ motion: true });
-    await p.open();
-    const at = p.frames();
-    const was = p.anims.length;
-    await p.click(p.one('#space-activity [data-period="1h"]'));
-    const fades = p.anims.slice(was).filter((a) => /act-slide/.test(a.node.className) && a.frames[0].opacity === 0).length;
-    return { frames: p.frames() - at, fades };
-  },
-
-  async emptySaid() {
-    const p = await page({ history: (period) => Promise.resolve({ ...history(period), points: [] }) });
-    await p.open();
-    await p.click(p.one('#space-activity [data-period="1h"]'));
-    return p.one('#space-activity .act-net .act-grow').getAttribute('aria-label');
-  },
-
-  async summary() {
-    const p = await page();
-    await p.open();
-    await p.click(p.one('#space-activity [data-period="1h"]'));
-    return p.one('#space-activity .act-net .act-grow').getAttribute('aria-label');
-  },
-
-  // The times under the graph, and where they stand, for three periods.
-  async ticks() {
-    const p = await page();
-    await p.open();
+  // A finger whose lift the page never hears holds nothing up for ever.
+  async neverLifted() {
     const out = {};
-    for (const id of ['live', '1h', '24h']) {
-      await p.click(p.one('#space-activity [data-period="' + id + '"]'));
-      const track = p.one('#space-activity .act-net .act-x__track');
-      const shift = shiftOf(track.style.transform);
-      out[id] = track.querySelectorAll('.act-x__t').map((t) => [t.textContent, Math.round(parseFloat(t.style.left) + shift)])
-        .filter((t) => t[1] >= 0 && t[1] <= 300);
-      out[id + 'Shown'] = track.querySelectorAll('.act-x__t').filter((t) => !t.classList.contains('is-out')).map((t) => t.textContent);
+    const ways = {
+      tab: async (p) => { await p.click(p.$('space-tab-storage')); await p.click(p.$('space-tab-activity')); },
+      hidden: async (p) => { for (const h of [true, false]) { p.doc.hidden = h; p.doc.dispatchEvent({ type: 'visibilitychange' }); } await settle(); },
+      dragged: async (p) => { fire(p.doc, p.one('.act-row .btn'), 'dragend', {}); await p.pass(150); },
+    };
+    for (const how of Object.keys(ways)) {
+      const p = await page({ needs: [room] });
+      await p.open();
+      fire(p.doc, p.one('.act-row .btn'), 'pointerdown', { pointerType: 'mouse', buttons: 1 });
+      await ways[how](p);
+      await p.next({ needs: [stuck, room] });
+      out[how] = p.needs().length;
     }
     return out;
   },
-
-  // The fade each time label has when it is measured, and once it is laid out.
-  async labelFirstLook() {
-    const p = await page({ motion: true });
+  // A press on its way as a line comes above is not one on the line that slid under it.
+  async slid() {
+    const p = await page({ needs: [paused] });
     await p.open();
-    const track = p.one('#space-activity .act-net .act-x__track');
-    const measured = [];
-    const append = track.append;
-    track.append = (s) => {
-      Object.defineProperty(s, 'offsetWidth', { get() { measured.push(s.style.transition); return 56; } });
-      append.call(track, s);
+    const tap = async () => {
+      const b = p.one('[data-press="resume"]');
+      fire(p.doc, b, 'pointerdown', { pointerType: 'mouse', buttons: 1 });
+      fire(p.doc, b, 'pointerup', { pointerType: 'mouse', buttons: 0 });
+      click(p.doc, b, { detail: 1 });
+      await settle();
+      return p.posted.length;
     };
-    await p.click(p.one('#space-activity [data-period="1h"]'));
-    return { measured, after: [...new Set(track.querySelectorAll('.act-x__t').map((t) => t.style.transition))] };
+    await p.next({ needs: [stuck, paused] });
+    const early = await tap();
+    await p.pass(1000);
+    return { early, later: await tap() };
   },
-
-  // Live's 12:00:00 as answers come two seconds of the clock apart, and after the graph is made
-  // 200 px wide: shown only while it is whole for all of the slide to come.
-  async cutLabel() {
-    const answer = (n) => minute(n, () => 0, () => 10);
-    const p = await page({ motion: true, live: answer(0) });
-    await p.open();
-    const noon = () => {
-      const t = p.one('#space-activity .act-net .act-x__track').querySelectorAll('.act-x__t').find((x) => x.textContent === '12:00:00');
-      return t ? !t.classList.contains('is-out') : null;
-    };
-    const shown = [];
-    for (let n = 1; n <= 4; n++) { p.clock.now += 2000; p.set(answer(n)); await p.tick(); shown.push(noon()); }
-    const box = p.one('#space-activity .act-net .act-chart');
-    Object.defineProperty(box, 'clientWidth', { get() { return 200; } });
-    p.clock.now += 2000;
-    p.set(answer(5));
-    await p.tick();
-    return { shown, wider: noon() };
-  },
-
-  // An answer 90 s on, then the same answer drawn again: the paths are laid out from the window
-  // where it is, and the newest reading stays at the right edge.
-  async sameEnd() {
-    const answer = (n) => minute(n, () => 0, () => 10);
-    const p = await page({ motion: true, live: answer(0) });
-    await p.open();
-    const g = p.one('#space-activity .act-net .act-slide');
-    const edge = () => { const line = stretches(p.one('#space-activity .act-net .act-ln--down').getAttribute('d'))[0]; return line[line.length - 1][0] + shiftOf(g.style.transform); };
-    p.clock.now += 2000;
-    p.set(answer(45));
-    await p.tick();
-    const slid = edge();
-    p.clock.now += 2000;
-    await p.tick();
-    return { slid, again: edge() };
-  },
-
-  // The grown CPU graph's name for a screen reader.
-  async bigSaid() {
+  // The meter's dot goes by the header's own asking, and outlives the meter's figures being drawn again.
+  async dot() {
     const p = await page();
-    await p.open();
-    p.doc.querySelectorAll('#space-activity .act-res')[0].querySelector('.act-grow').focus();
-    await p.key('Enter');
-    return p.one('.act-big .act-chart').getAttribute('aria-label');
+    const meter = p.$('meter');
+    const tell = (server) => { p.strip.forEach((fn) => fn({ chip: { server }, lost: false })); return [meter.classList.contains('has-need'), /something needs you/.test(meter.getAttribute('aria-label') || '')]; };
+    return { yes: tell(true), unknown: tell(null), again: tell(true), no: tell(false) };
   },
 };
 
 (async () => {
   const name = process.argv[2];
+  if (!scenarios[name]) throw new Error('no scenario ' + name);
   process.stdout.write(JSON.stringify(await scenarios[name]()));
-})().catch((e) => { console.error(e.stack || e); process.exit(1); });
+})().catch((e) => { console.error(e); process.exit(1); });

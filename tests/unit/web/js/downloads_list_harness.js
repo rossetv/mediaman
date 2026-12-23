@@ -495,7 +495,7 @@ const scenarios = {
 
   /* A copy that may be another title's: what the row asks, and what each answer sends. */
   async kept() {
-    const kept = { download: 'ref-1', file: 'A.Winter.Post.mkv', videos: 1, bytes: 3221225472, why: 'its name says A Winter Post (1998)', replaces: [], more: 1, found: false };
+    const kept = { download: 'ref-1', file: 'A.Winter.Post.mkv', videos: 1, bytes: 3221225472, why: 'its name says A Winter Post (1998)', replaces: [], more: 1, found: false, evicts: false, pick: '' };
     const asks = (more) => changed(answers.admin, 'movie-502', { title: 'A Winter Post (2021)', stuck: 'doubt', why: '', room: undefined, can: ['look', 'stop', 'use', 'remove'], kept: { ...kept, ...more } });
     const said = (x) => x.q('.dlp [role="status"].sr-only').textContent;
     const p = page({ answer: asks({}) });
@@ -558,12 +558,128 @@ const scenarios = {
     await settle();
     out.replaced = q.sent.posted[0];
 
+    const s = page({ answer: asks({ replaces: [12], more: 0, stops_pick: true, pick: 'A.Winter.Post.2160p-GRP' }) });
+    await s.open();
+    await s.act('movie-502', 'use');
+    out.stopsPick = s.sent.confirms[0].words.body;
+
+    const o = page({ answer: asks({ found: true, more: 0, evicts: false }) });
+    await o.open();
+    const why = o.told('movie-502').why;
+    o.server.post = () => Promise.resolve({ ...asks({ found: true, more: 0 }), waits: true });
+    await o.act('movie-502', 'use');
+    out.noEviction = { why, asked: o.sent.confirms.length, posted: o.sent.posted, said: said(o) };
+
+    // One that is downloaded goes in, or waits for room: the answer to the yes says which.
+    out.goesIn = [];
+    for (const waits of [false, true]) {
+      const g = page({ answer: asks({ more: 0 }) });
+      await g.open();
+      g.server.post = () => Promise.resolve({ ...asks({ more: 0 }), waits });
+      await g.act('movie-502', 'use');
+      out.goesIn.push(said(g));
+    }
+
+    // A picked copy waits for room while another is asked about.
+    const both = asks({ more: 0 });
+    both.items.find((i) => i.key === 'movie-502').can = ['room', 'look', 'stop', 'use', 'remove'];
+    const m = page({ answer: both });
+    m.server.room = { ok: true, plan: 'aaaa', disk: 'Films', need: 8589934592, frees: 1, titles: [
+      { id: '1', title: 'Marble Parade', season: null, bytes: 1, poster_url: '', watched_at: null, copy: 'found' },
+    ] };
+    await m.open();
+    await m.act('movie-502', 'fold');
+    const { help, inside } = m.told('movie-502');
+    await m.act('movie-502', 'room');
+    out.both = { help, inside, got: m.sent.got.slice(-1)[0], plan: m.told('movie-502').help };
+    out.both.words = m.row('movie-502').querySelector('.dlp-plan .dlp-fact').textContent;
+    const uses = () => m.sent.posted.filter((x) => x[0].endsWith('/use')).length;
+    out.both.taps = [];
+    for (const press of ['room-no', 'make']) {
+      if (!m.row('movie-502').querySelector('[data-act="' + press + '"]')) await m.act('movie-502', 'room');
+      await m.advance(1000);
+      m.row('movie-502').querySelector('[data-act="' + press + '"]').focus();
+      await m.tap('movie-502', press);
+      const before = uses();
+      const focus = m.doc.activeElement.getAttribute('data-act');
+      await m.tap('movie-502', 'use');
+      const doubled = uses() - before;
+      await m.advance(1000);
+      await m.tap('movie-502', 'use');
+      out.both.taps.push({ focus, doubled, meant: uses() - before });
+      await m.advance(1000);
+    }
+
+    out.ends = [];
+    for (const more of [{ found: true, evicts: true }, { found: true }, {}]) {
+      const e = page({ answer: asks({ ...more, more: 0, stops_pick: true, pick: 'A.Winter.Post.2160p-GRP' }) });
+      await e.open();
+      const why = e.told('movie-502').why;
+      await e.act('movie-502', 'use');
+      const asked = e.sent.confirms.map((c) => c.words);
+      out.ends.push({ why, posted: e.sent.posted.length, title: asked.length && asked[0].title, body: asked.length && asked[0].body });
+    }
+
+    const fell = asks({ more: 0 });
+    Object.assign(fell.items.find((i) => i.key === 'movie-502'), { room: { disk: 'Films', need: 1, said: 'plex' } });
+    const u = page({ answer: fell });
+    await u.open();
+    out.short = { why: u.told('movie-502').why };
+    u.server.post = () => Promise.reject(Object.assign(new Error('Try again later.'), { error: 'unavailable', status: 503 }));
+    await u.act('movie-502', 'use');
+    out.short.refused = u.told('movie-502').why;
+
+    out.costs = [];
+    for (const replaces of [[], [12]]) {
+      const d = page({ answer: asks({ replaces, more: 0, evicts: true }) });
+      await d.open();
+      const why = d.told('movie-502').why;
+      await d.act('movie-502', 'use');
+      const { title, body } = d.sent.confirms[0].words;
+      const before = d.sent.posted.length;
+      d.sent.confirms[0].answer(true);
+      await settle();
+      out.costs.push({ why, title, body, before, posted: d.sent.posted[0][1], said: said(d) });
+    }
+
+    const v = page({ answer: asks({ more: 0 }) });
+    await v.open();
+    v.server.post = () => {
+      v.server.answer = asks({ more: 0, evicts: true });
+      return Promise.reject(Object.assign(new Error('Titles may be removed now. Look again.'), { error: 'changed', status: 409, data: {} }));
+    };
+    await v.act('movie-502', 'use');
+    await settle();
+    const changedWhy = v.told('movie-502').why;
+    await v.advance(600);
+    await v.act('movie-502', 'use');
+    out.changed = { why: changedWhy, first: v.sent.posted[0][1], asked: v.sent.confirms.map((c) => c.words.title), sent: v.sent.posted.length };
+
+    // What the room is for, beside a question: a picked copy, a new one, a season said yes to.
+    out.rooms = [];
+    const picked = { pick: 'A.Winter.Post.2160p-GRP', stops_pick: true };
+    for (const [more, roomFor] of [[picked], [{}], [{}, 'Season 2']]) {
+      const answer = asks({ more: 0, ...more });
+      Object.assign(answer.items.find((i) => i.key === 'movie-502'), { can: ['room', 'stop', 'use', 'remove'], room: { disk: 'Films', need: 1, said: 'plex' }, room_for: roomFor });
+      const t = page({ answer });
+      t.server.room = { ok: true, plan: 'aaaa', disk: 'Films', need: 8589934592, frees: 1, titles: [
+        { id: '1', title: 'Marble Parade', season: null, bytes: 1, poster_url: '', watched_at: null, copy: 'found' },
+      ] };
+      await t.open();
+      const why = t.told('movie-502').why;
+      await t.act('movie-502', 'fold');
+      const button = t.told('movie-502').inside[0];
+      await t.act('movie-502', 'room');
+      const row = t.row('movie-502');
+      out.rooms.push({ why, button, words: row.querySelector('.dlp-plan .dlp-fact').textContent, label: row.querySelector('.dlp-ask').getAttribute('aria-label') });
+    }
+
     const r = page({ answer: asks({ videos: 0 }) });
     r.server.answer.items.find((i) => i.key === 'movie-502').can = ['stop', 'remove'];
     await r.open();
     out.unplaced = r.told('movie-502');
 
-    const f = page({ answer: asks({ found: true, more: 0 }) });
+    const f = page({ answer: asks({ found: true, more: 0, evicts: true }) });
     await f.open();
     await f.act('movie-502', 'fold');
     out.found = f.told('movie-502').why;

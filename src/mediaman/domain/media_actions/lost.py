@@ -82,8 +82,9 @@ def refusal(
 
 
 def _refused(said: str, status: int) -> AddResult:
-    # Only an admin's say changes what is forbidden: trying again would not.
-    extra = {"unchanged": True} if status != 403 else {"unchanged": True, "retry": False}
+    # Trying again changes neither what is forbidden nor what there is not.
+    final = status in (403, 404)
+    extra = {"unchanged": True, "retry": False} if final else {"unchanged": True}
     return AddResult("refused", said, status=status, reason="refused", extra=extra)
 
 
@@ -139,38 +140,57 @@ def get_again(
     if (over := media_requests.check_limits(user, client_ip)) is not None:
         return over
     admin = get_user_role(conn, user) == "admin"
-    if refused := refusal(conn, title, name, season, episodes, admin=admin):
-        return refused
+
+    def refused() -> AddResult | None:
+        return refusal(conn, title, name, season, episodes, admin=admin)
+
+    if said_no := refused():
+        return said_no
     refs: frozenset[EpisodeRef] = frozenset()
     plays: frozenset[EpisodeRef] = frozenset()
     if season is not None:
+        refs = frozenset(EpisodeRef(season, n) for n in episodes)
+        if not lost.has_any(conn, title.key, refs):
+            return _refused("This show has no such episode.", 404)
         try:
             plays = frozenset(EpisodeRef(season, n) for n in played())
         except Unsure as exc:
             return _unchanged(str(exc))
-        refs = frozenset(EpisodeRef(season, n) for n in episodes)
-    looked = lost.let_go(conn, title.key, refs, plays)
+    # An admin may have stopped it while Plex and the disk were waited for.
+    looked = lost.let_go(conn, title.key, refs, plays, lambda: refused() is not None)
+    if looked is lost.Kept.FORBIDDEN:
+        return refused() or _unchanged(_WHY["busy"])
     if isinstance(looked, lost.Kept):
         return _unchanged(_WHY[looked])
+    # Another press may have let it go, and an admin stopped or deleted it since.
+    if not looked.gone and (said_no := refused()):
+        return said_no
     # Of a file of several episodes, only those pressed count.
     there = refs & (plays | looked.back) if refs else looked.back
     renamed = refs & looked.renamed if refs else looked.renamed
-    if not looked.gone and renamed:
-        return _unchanged(_may_be_there(len(renamed), admin=admin))
-    if not looked.gone and there:
-        said = _ALL_THERE if len(there) > 1 else PLAYS if there <= plays else _THERE_AGAIN
-        return AddResult("already_there", said, ok=True, extra={"back": True})
+    if not looked.gone:
+        if renamed:
+            return _unchanged(_may_be_there(len(renamed), admin=admin))
+        if there:
+            said = _ALL_THERE if len(there) > 1 else PLAYS if there <= plays else _THERE_AGAIN
+            return AddResult("already_there", said, ok=True, extra={"back": True})
+        # Another press was first: what it asked for is joined, and never wanted again by this one.
+        on_its_way = (
+            media_requests.on_its_way(engine, title.key)
+            if season is None
+            else any(e.wanted for e in engine.episodes(title.key, season) if e.episode in refs)
+        )
+        if not on_its_way:
+            return _no_more(max(len(refs), 1))
     forget_built()
     if season is None:
-        return _ask_for_film(conn, engine, title, name, user, secret_key)
+        if not looked.gone:
+            return _join_film(conn, title, name, user)
+        return media_requests.add_title(
+            conn, kind="movie", tmdb_id=title.key.tmdb_id, seasons=None, user=user, via="web",
+            title=name, secret_key=secret_key, limited=False,
+        )  # fmt: skip
     gone = frozenset(e for e in looked.gone if e)
-    if not gone:
-        # Another press was first: what it asked for is only joined.
-        gone = frozenset(
-            e.episode
-            for e in engine.episodes(title.key, season)
-            if e.episode in refs and not e.wanted and not e.has_file
-        )
     result = _ask_for_episodes(conn, engine, title, name, season, gone, user, admin=admin)
     if not result.ok or not (there or renamed):
         return result
@@ -180,6 +200,15 @@ def get_again(
 
 def _unchanged(said: str) -> AddResult:
     return AddResult("refused", said, status=409, extra={"unchanged": True})
+
+
+def _no_more(count: int) -> AddResult:
+    """The answer for what is neither held nor looked for any more: a page that is behind."""
+    isnt, it = ("It isn’t", "it") if count == 1 else ("They aren’t", "them")
+    said = (
+        f"{isnt} looked for any more, so nothing was fetched. Ask for {it} anew if you want {it}."
+    )
+    return AddResult("refused", said, status=409, extra={"unchanged": True, "retry": False})
 
 
 def _may_be_there(count: int, *, admin: bool) -> str:
@@ -207,16 +236,8 @@ def _each(asked: int, there: int, renamed: int, *, admin: bool) -> str:
     return " ".join(said)
 
 
-def _ask_for_film(
-    conn: sqlite3.Connection, engine: Engine, title: Title, name: str, user: str, secret_key: str
-) -> AddResult:
+def _join_film(conn: sqlite3.Connection, title: Title, name: str, user: str) -> AddResult:
     key = title.key
-    if not media_requests.on_its_way(engine, key):
-        return media_requests.add_title(
-            conn, kind="movie", tmdb_id=key.tmdb_id, seasons=None, user=user, via="web",
-            title=name, secret_key=secret_key, limited=False,
-        )  # fmt: skip
-    # Another press was first.
     joined = media_requests._join_ask(
         conn, name, "movie", key.tmdb_id, title.tvdb_id, get_user_email(conn, user), user, None
     )

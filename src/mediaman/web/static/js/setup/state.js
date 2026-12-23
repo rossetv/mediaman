@@ -134,6 +134,12 @@
     var about = ['nzbget', 'library', 'folder'];
     var bad = problems(downloading, about, ['setup', 'stop']);
     if (!saved) return part('Downloads', 'Through NZBGet', '', false);
+    /* Until NZBGet has answered, what it was last heard to fail at is not claimed and nothing is
+       ticked: its row stands with the connected ones. What is known without asking it is said. */
+    if (downloading.checking && downloading.nzbget.enabled !== false) {
+      bad = bad.filter(function (p) { return p.about !== 'nzbget'; });
+      if (!bad.length) return part('Downloads', CHECKING.nzbget, 'now', true);
+    }
     var away = bad.filter(function (p) { return p.what === 'away'; })[0];
     if (away) {
       /* NZBGet is connected: the fault is a disk, named as Downloading names it. */
@@ -145,10 +151,9 @@
       /* Folders come from Plex's libraries: NZBGet has nothing to put right yet. */
       if (bad.every(function (p) { return p.code === 'no_folders'; })) return part('Downloads', 'Waiting for Plex’s folders', '', false);
       return part('Downloads', code === 'nzbget_no_news' ? 'NZBGet has no news server yet'
-        : code === 'nzbget_down' || code === 'nzbget_never' ? 'NZBGet isn’t answering' : 'NZBGet needs a little more', 'bad', false);
+        : code === 'nzbget_down' || code === 'nzbget_paused' ? MM.settings.downloadingWords.problem(bad[0], downloading).title
+        : code === 'nzbget_never' ? 'NZBGet isn’t answering' : 'NZBGet needs a little more', 'bad', false);
     }
-    /* What is known without asking NZBGet: it is not ticked before it has answered. */
-    if (downloading.checking) return part('Downloads', CHECKING.nzbget, 'now', true);
     var waits = problems(downloading, about, ['wait'])[0];
     return part('Downloads', waits ? waits.text : 'Through NZBGet', 'ok', true);
   }

@@ -228,6 +228,64 @@ class TestAsked:
 
         assert [a.title for a in _asked(conn, amy).new] == ["Lamb"]
 
+    def test_a_title_a_ready_mail_told_them_of_since_it_came_is_no_news(self, conn):
+        amy = _person(conn)
+        came = _NOW - timedelta(days=2)
+        for tmdb_id, title in ((5, "Lamb"), (6, "Ronin"), (7, "Heat")):
+            _film(conn, f"m{tmdb_id}", title, tmdb_id=tmdb_id, added=came)
+        # Mailed as it came; mailed about another copy long before; closed with no mail.
+        for tmdb_id, mailed in ((5, came), (6, came - timedelta(days=30)), (7, None)):
+            with conn:
+                conn.execute(
+                    "INSERT INTO download_notifications (email, title, media_type, tmdb_id,"
+                    " service, created_at, username, notified, ready_sent_at)"
+                    " VALUES ('', 'x', 'movie', ?, 'radarr', ?, 'amy', 1, ?)",
+                    (
+                        tmdb_id,
+                        (came - timedelta(days=40)).isoformat(),
+                        mailed and mailed.isoformat(),
+                    ),
+                )
+
+        assert _asked(conn, amy).told == {"m5"}
+
+
+def test_what_they_asked_for_comes_first_and_marked_in_one_list_with_the_rest(conn):
+    from mediaman.domain.mail.newsletter.personal import read_library
+    from mediaman.domain.mail.newsletter.recipients import Shared, week_for
+
+    amy = _person(conn)
+    _film(conn, "m1", "Newest", tmdb_id=1, added=_NOW - timedelta(days=1))
+    _film(conn, "m2", "Asked", tmdb_id=2, added=_NOW - timedelta(days=3))
+    _film(conn, "m3", "Older", tmdb_id=3, added=_NOW - timedelta(days=5))
+    _request(conn, amy, 2, days_ago=4)
+    library = read_library(conn, _SINCE)
+
+    week = week_for(
+        amy.email,
+        amy,
+        Shared(
+            conn=conn,
+            now=_NOW,
+            since=_SINCE,
+            library=library,
+            library_new=library.new(base_url=_BASE_URL, secret_key=_SECRET_KEY),
+            trending=[],
+            calendar={},
+            picks={},
+            can_invite=False,
+            invited=frozenset(),
+            base_url=_BASE_URL,
+            secret_key=_SECRET_KEY,
+        ),
+    )
+
+    assert [(a.title, a.asked) for a in week.new] == [
+        ("Asked", True),
+        ("Newest", False),
+        ("Older", False),
+    ]
+
 
 class TestLibraryAndTrending:
     def test_new_in_the_library_is_each_title_once_newest_first(self, conn):

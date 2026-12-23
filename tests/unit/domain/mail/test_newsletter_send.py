@@ -231,7 +231,7 @@ class TestSendNewsletterWithNewTitles:
         _add_new_title(conn)
 
         mock_mailgun_instance = MagicMock()
-        mock_mailgun_instance.send.side_effect = requests.ConnectionError("Mailgun is down")
+        mock_mailgun_instance.send.side_effect = requests.ConnectTimeout("Mailgun is down")
 
         with patch(_PATCH_MAILGUN, return_value=mock_mailgun_instance):
             result = send_newsletter(conn, _SECRET_KEY)
@@ -303,7 +303,7 @@ class TestSendNewsletterWithNewTitles:
         _add_new_title(conn)
 
         down = MagicMock()
-        down.send.side_effect = requests.ConnectionError("Mailgun is down")
+        down.send.side_effect = requests.ConnectTimeout("Mailgun is down")
         with patch(_PATCH_MAILGUN, return_value=down):
             send_newsletter(conn, _SECRET_KEY)
 
@@ -364,7 +364,7 @@ class TestOnlyTheirOwnPicks:
         rendered: list = []
 
         def capturing_render(self_or_ctx=None, **kwargs):
-            rendered.append(kwargs["week"])
+            rendered.append(kwargs)
             return "<html></html>"
 
         with (
@@ -373,7 +373,7 @@ class TestOnlyTheirOwnPicks:
         ):
             send_newsletter(conn, _SECRET_KEY)
 
-        assert [p.title for p in rendered[0].picks] == ["Own Film"]
+        assert [p["title"] for p in rendered[0]["picks"]] == ["Own Film"]
 
 
 class TestEmptyRecipientsNotFallthrough:
@@ -461,6 +461,7 @@ class TestTheWeeklyMailGoesOncePerWeek:
         _configure_mailgun(conn)
         _add_reader(conn, "alice@example.com")
         _add_reader(conn, "bob@example.com")
+        _add_reader(conn, "cleo@example.com")
         self._arrived(conn, "Heat", self._MONDAY - timedelta(days=1))
 
         class Stopped(BaseException):
@@ -474,11 +475,13 @@ class TestTheWeeklyMailGoesOncePerWeek:
             pytest.raises(Stopped),
         ):
             send_newsletter(conn, _SECRET_KEY)
-        had = mailgun.send.call_args_list[0].kwargs["to"]
+        # The one it was cut at may have got theirs.
+        had = {c.kwargs["to"] for c in mailgun.send.call_args_list}
 
         later = self._send(conn, self._MONDAY + timedelta(hours=1))
 
-        assert set(later) == {"alice@example.com", "bob@example.com"} - {had}
+        assert len(had) == 2
+        assert set(later) == {f"{n}@example.com" for n in ("alice", "bob", "cleo")} - had
 
 
 def test_a_week_whose_only_news_is_an_eviction_sends_nothing(db_path):

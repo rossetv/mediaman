@@ -16,10 +16,10 @@ import json
 import posixpath
 import sqlite3
 import uuid
-from collections.abc import Callable, Collection
-from dataclasses import dataclass, field
+from collections.abc import Callable, Collection, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
-from typing import NamedTuple, cast
+from typing import Any, NamedTuple, cast
 
 from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.api import (
@@ -47,8 +47,8 @@ from mediaman.domain.engine.library.wanted import (
 from mediaman.domain.engine.live import unwritten
 from mediaman.domain.engine.search.context import aired_ids
 from mediaman.domain.engine.search.space import Rooms, free_bytes_for, has_room, needed
-from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.shared.audit import log_audit
+from mediaman.shared.time import parse_iso_utc
 
 #: How long what such a search found is kept, and room is made for it: past the start of the next
 #: day, when the daily eviction limit begins again.
@@ -93,11 +93,16 @@ _WAITING = (
 _CHOSEN = (
     "SELECT j.*, c.rank, c.size_bytes AS size, c.parsed, c.guid, c.indexer_id, c.release_title,"
     " c.published_at, c.expires_at, c.id AS candidate FROM engine_search_jobs j"
-    " JOIN engine_release_candidates c ON c.search_job_id = j.id"
+    # The first post of it stands for them all.
+    " JOIN engine_release_candidates c ON c.id ="
+    " (SELECT MIN(p.id) FROM engine_release_candidates p WHERE p.search_job_id = j.id)"
     f" WHERE j.reason = '{CHOSEN}' ORDER BY j.id"
 )
 _NOT_COMING = "NOT EXISTS (SELECT 1 FROM engine_grab_items i WHERE i.active = 1 AND "
 
+
+#: A row of the searches kept, or one told as such a row.
+type _Row = sqlite3.Row | Mapping[str, Any]
 
 #: Whether the grabber would ask any of the indexers for a release of the title now.
 MayFetch = Callable[[Unit, Collection[int]], bool]
@@ -116,6 +121,8 @@ class Chosen:
     #: How often it could not be fetched though there was room, and until when it is let be.
     tries: int = 0
     after: str = ""
+    #: The posts of it that may still be had, as (indexer id, guid).
+    posts: tuple[tuple[int, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -142,21 +149,29 @@ class Wish:
     name: str = ""
     #: Why it may be another title's, as the end of a sentence; may be empty.
     doubt: str = ""
+    #: Of one a person said is the title's: the searches made with room for it, none of which brought
+    #: it, and until when no other is made.
+    said: bool = False
+    tries: int = 0
+    after: str = ""
 
 
 def waiting(
     conn: sqlite3.Connection, now: datetime, may_fetch: MayFetch | None = None
 ) -> list[Wish]:
     """Every release that waits for room and would be taken now if there were, the longest waiting
-    first."""
-    found = []
+    first. What a person said is the title's waits by itself, and nothing else for the same."""
+    found = said_yes(conn, now, may_fetch)
+    held = {(w.unit.kind, w.unit.title_id, slot) for w in found for slot in w.slots}
     for row in conn.execute(
         _WAITING, (search_state.NO_SPACE, search_state.UNSURE_NO_SPACE, now.isoformat())
     ).fetchall():
         title = _missing(conn, row, now)
         if title is None or not row["size"] or not _is_taken(conn, row, now, may_fetch):
             continue
-        found.append(_wish(row, title, f"wish-{row['id']}-{row['rank']}"))
+        wish = _wish(row, title, f"wish-{row['id']}-{row['rank']}")
+        if held.isdisjoint((wish.unit.kind, wish.unit.title_id, slot) for slot in wish.slots):
+            found.append(wish)
     return found + [
         wish
         for wish, row in _chosen(conn, now)
@@ -164,7 +179,62 @@ def waiting(
     ]
 
 
-def _wish(row: sqlite3.Row, title: sqlite3.Row, ref: str, chosen: Chosen | None = None) -> Wish:
+def said_yes(
+    conn: sqlite3.Connection, now: datetime, may_fetch: MayFetch | None = None
+) -> list[Wish]:
+    """The releases a person said are their title's that are still to be fetched, by what was kept
+    of each as they said so. One that a search looked for where it was, and did not see, waits for
+    nothing until another sees it again, nor does one that nothing was heard of for long. Of two
+    that bring one episode the one that brings more waits, and the other may once that is gone."""
+    found: list[Wish] = []
+    there = {row[0] for row in conn.execute("SELECT id FROM engine_indexers")}
+    for kind, title_id in state.titles_chosen_for(conn):
+        # The last word first, of those that bring as much.
+        chosen = reversed(state.chosen_releases(conn, kind, title_id))
+        taken: set[int] = set()
+        for one in sorted(chosen, key=lambda one: -len(one["episodes"])):
+            kept = one.get("wish")
+            # A word on it does not have it take the place of a file that came since.
+            seen = parse_iso_utc(one.get("seen"))
+            if kept is None or (seen is not None and now - seen >= state.CHOICE_LASTS):
+                continue
+            if kind == "tv" and _own_files(conn, one["episodes"]):
+                continue
+            missing = one.get("missing") or [None] * len(kept["posts"])
+            posts = [
+                post
+                for post, since in zip(kept["posts"], missing, strict=True)
+                if post["indexer_id"] in there and since is None
+            ]
+            row = {
+                "id": 0,
+                "rank": 0,
+                "kind": kind,
+                "title_id": title_id,
+                "season_number": one["season"],
+                "parsed": json.dumps({"episode_ids": one["episodes"]}),
+                "release_title": kept["name"],
+                **{k: kept[k] for k in ("size", "reason", "requested_by")},
+            }
+            title = _missing(conn, row, now)
+            if title is None or not _is_taken(conn, row, now, may_fetch, posts):
+                continue
+            wish = _wish(row, title, kept["ref"])
+            if not taken.isdisjoint(wish.slots):
+                continue
+            taken |= wish.slots
+            found.append(
+                replace(
+                    wish,
+                    said=True,
+                    tries=kept["tries"],
+                    after=kept["after"],
+                )
+            )
+    return found
+
+
+def _wish(row: _Row, title: sqlite3.Row, ref: str, chosen: Chosen | None = None) -> Wish:
     kind: Kind = row["kind"]
     parsed = json.loads(row["parsed"] or "{}")
     return Wish(
@@ -223,8 +293,9 @@ def _chosen(conn: sqlite3.Connection, now: datetime) -> list[tuple[Wish, sqlite3
         )
         titles = tuple(e["title"] or "" for e in episodes)
         about = Chosen(
-            release, titles, kept["picked"], row["created_at"], kept["tries"], kept["after"]
-        )
+            release, titles, kept["picked"], row["created_at"], kept["tries"], kept["after"],
+            tuple(p for p, why in _posts(conn, row) if p[0] is not None and not why),
+        )  # fmt: skip
         found.append((_wish(row, title, kept["ref"], about), row))
     return found
 
@@ -253,6 +324,28 @@ def _to_be_replaced(
     return found
 
 
+def _posts(
+    conn: sqlite3.Connection, row: sqlite3.Row
+) -> list[tuple[tuple[int, str], frozenset[str]]]:
+    """Each post of the chosen copy kept as *row*, as (indexer id, guid), and why it is blocklisted."""
+    return [
+        (
+            (post["indexer_id"], post["guid"]),
+            frozenset(
+                state.block_reasons(
+                    conn, row["kind"], post["release_title"], guid=post["guid"],
+                    indexer_id=post["indexer_id"], published_at=post["published_at"],
+                    title_id=row["title_id"],
+                )
+            ),
+        )
+        for post in conn.execute(
+            "SELECT * FROM engine_release_candidates WHERE search_job_id = ? ORDER BY id",
+            (row["id"],),
+        ).fetchall()
+    ]  # fmt: skip
+
+
 def _is_fetched(conn: sqlite3.Connection, ref: str) -> bool:
     row = conn.execute("SELECT 1 FROM engine_grabs WHERE tracking_id = ?", (ref,)).fetchone()
     return row is not None
@@ -271,6 +364,21 @@ def _is_over(conn: sqlite3.Connection, row: sqlite3.Row, now: datetime) -> str:
     if not files.keys() <= there.keys():
         return "the file it was to replace is gone"
     return NO_ROOM_CAME if kept["until"] <= now.isoformat() else ""
+
+
+def pick_ended(conn: sqlite3.Connection, kind: str, slots: Collection[int]) -> str:
+    """The name of the copy a person picked whose wait for room a download of the episodes *slots*,
+    or of the film, would end, as that then has one on its way for a file it was to replace; "" for
+    none."""
+    for row in conn.execute(_CHOSEN).fetchall():
+        kept = json.loads(row["parsed"])
+        if (
+            row["kind"] == kind
+            and kept["picked"]
+            and not set(map(int, kept["files"])).isdisjoint(slots)
+        ):
+            return str(row["release_title"])
+    return ""
 
 
 def _files_there(
@@ -334,22 +442,25 @@ def keep(
             " finished_at, outcome) VALUES (?, ?, ?, ?, ?, ?, ?)",
             (unit.kind, unit.title_id, unit.season, CHOSEN, at, at, search_state.NO_SPACE),
         ).lastrowid
-        conn.execute(
+        conn.executemany(
             "INSERT INTO engine_release_candidates (search_job_id, guid, indexer_id,"
             " release_title, size_bytes, published_at, parsed, rank, rejection, expires_at)"
             " VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)",
-            (
-                job,
-                candidate.guid,
-                candidate.indexer_id,
-                candidate.name,
-                candidate.size_bytes,
-                candidate.published_at,
-                json.dumps(kept),
-                json.dumps([refusal]),
-                # Past the time it waits, so that its end is told and not only forgotten.
-                (now + 2 * CHOSEN_KEPT).isoformat(),
-            ),
+            [
+                (
+                    job,
+                    post.guid,
+                    post.indexer_id,
+                    post.name,
+                    post.size_bytes,
+                    post.published_at,
+                    json.dumps(kept),
+                    json.dumps([refusal]),
+                    # Past the time it waits, so that its end is told and not only forgotten.
+                    (now + 2 * CHOSEN_KEPT).isoformat(),
+                )
+                for post in (candidate, *candidate.fallbacks)
+            ],
         )
     return ref
 
@@ -471,6 +582,16 @@ def put_off(conn: sqlite3.Connection, ref: str, now: datetime) -> None:
         )
 
 
+def _is_bad(conn: sqlite3.Connection, row: sqlite3.Row) -> bool:
+    """Whether the chosen copy kept as *row* is to be had no more: a post of it is blocklisted for
+    what is in it, which the others hold too, or each as its indexer has it no longer."""
+    # Imported here: the grabber leads back to this module.
+    from mediaman.domain.engine.grab.grabber import GONE, SUSPECT
+
+    whys = [why for _, why in _posts(conn, row)]
+    return all(whys) or any(why - {GONE, SUSPECT} for why in whys)
+
+
 #: What History says of why nothing waits for a copy any more.
 _SAID = {
     ANOTHER_COPY: "Another copy came first",
@@ -492,11 +613,7 @@ def tidy(conn: sqlite3.Connection, now: datetime) -> None:
             end(conn, ref, now, why, stopped=why != NO_ROOM_CAME, said=said)
         elif not _to_be_replaced(conn, row["kind"], row["title_id"], kept["episode_ids"]):
             end(conn, ref, now, "what it was to replace is gone")
-        elif state.is_blocklisted(
-            conn, row["kind"], row["release_title"], guid=row["guid"],
-            indexer_id=row["indexer_id"], published_at=row["published_at"],
-            title_id=row["title_id"],
-        ):  # fmt: skip
+        elif _is_bad(conn, row):
             why = "a download of it failed before"
             end(conn, ref, now, why, stopped=False, said="A download of it failed before")
 
@@ -504,7 +621,7 @@ def tidy(conn: sqlite3.Connection, now: datetime) -> None:
 # --- What is waited for ---------------------------------------------------
 
 
-def _missing(conn: sqlite3.Connection, row: sqlite3.Row, now: datetime) -> sqlite3.Row | None:
+def _missing(conn: sqlite3.Connection, row: _Row, now: datetime) -> sqlite3.Row | None:
     """The title of the release a search kept as *row*, while it would bring something wanted that
     is out and missing, and nothing of it is on its way already."""
     if row["kind"] == "movie":
@@ -536,8 +653,6 @@ def _missing(conn: sqlite3.Connection, row: sqlite3.Row, now: datetime) -> sqlit
 def in_question(conn: sqlite3.Connection, now: datetime) -> list[Wish]:
     """Of those that wait, the ones only a person's word that they are the title's makes room for. Not
     one that holds an episode with a file: a word on it would not have it take that file's place."""
-    if read_eviction_config(conn).mode != "on":
-        return []  # nothing goes for any of them
     return [
         wish
         for wish in waiting(conn, now)
@@ -546,19 +661,28 @@ def in_question(conn: sqlite3.Connection, now: datetime) -> list[Wish]:
 
 
 def _is_taken(
-    conn: sqlite3.Connection, row: sqlite3.Row, now: datetime, may_fetch: MayFetch | None
+    conn: sqlite3.Connection,
+    row: _Row,
+    now: datetime,
+    may_fetch: MayFetch | None,
+    posts: Sequence[_Row] | None = None,
 ) -> bool:
     """Whether the search made again for the release kept as *row* would take it, by what kept it
-    from a grab since it was found: nothing goes for one that stays where it is."""
+    from a grab since it was found: nothing goes for one that stays where it is. *posts* are those
+    of the release, where the search that found them does not hold them."""
     kind, title_id = row["kind"], row["title_id"]
     chosen = row["reason"] == CHOSEN
     pressed = chosen or row["reason"] == "press"
     unit = Unit(kind, title_id, row["season_number"])
-    copies = conn.execute(
-        "SELECT guid, indexer_id, release_title, published_at FROM engine_release_candidates"
-        " WHERE search_job_id = ? AND rank = ?",
-        (row["id"], row["rank"]),
-    ).fetchall()
+    copies = (
+        conn.execute(
+            "SELECT guid, indexer_id, release_title, published_at FROM engine_release_candidates"
+            " WHERE search_job_id = ? AND rank = ?",
+            (row["id"], row["rank"]),
+        ).fetchall()
+        if posts is None
+        else posts
+    )
     offered = [
         copy["indexer_id"]
         for copy in copies
@@ -668,24 +792,28 @@ def claims(
             if not way.apart
         )
         if uses and not uses[0].passing:
-            uses = _beside_old_files(conn, wish, uses)
+            uses = beside_old_files(conn, wish.unit, wish.slots, wish.root, uses)
         out.append((Landing(wish.ref, wish.key, wish.title, wish.folder, wish.size), uses))
     return tuple(out)
 
 
-def _beside_old_files(
-    conn: sqlite3.Connection, wish: Wish, uses: tuple[DiskUse, ...]
+def beside_old_files(
+    conn: sqlite3.Connection,
+    unit: Unit,
+    slots: Collection[int],
+    root: str,
+    uses: tuple[DiskUse, ...],
 ) -> tuple[DiskUse, ...]:
-    """*uses* with the files the release takes the place of: they give back their room."""
-    if wish.unit.kind == "movie":
+    """*uses* with the files that a copy of *slots* takes the place of: they give back their room."""
+    if unit.kind == "movie":
         old = conn.execute(
             "SELECT r.path || '/' || t.path || '/' || f.relative_path, 0 FROM engine_movies t"
             " JOIN engine_movie_files f ON f.id = t.file_id"
             " JOIN engine_root_folders r ON r.id = t.root_folder_id WHERE t.id = ?",
-            (wish.unit.title_id,),
+            (unit.title_id,),
         ).fetchall()
     else:
-        marks = ", ".join("?" for _ in wish.slots)
+        marks = ", ".join("?" for _ in slots)
         old = conn.execute(
             # rationale: only "?" placeholders are interpolated; every value is bound
             "SELECT DISTINCT r.path || '/' || t.path || '/' || f.relative_path,"  # nosec B608
@@ -693,11 +821,11 @@ def _beside_old_files(
             " FROM engine_episodes e JOIN engine_episode_files f ON f.id = e.file_id"
             " JOIN engine_series t ON t.id = e.series_id"
             f" JOIN engine_root_folders r ON r.id = t.root_folder_id WHERE e.id IN ({marks})",
-            (*wish.slots, *wish.slots),
+            (*slots, *slots),
         ).fetchall()
     paths = [(posixpath.normpath(path), bool(shared)) for path, shared in old if path is not None]
     try:
-        return unwritten._replacing(lambda: uses, paths, wish.root, ())
+        return unwritten._replacing(lambda: uses, paths, root, ())
     except OSError:
         return uses
 
@@ -801,7 +929,8 @@ def search_again(
     for wish in found:
         assert rooms is not None
         key = wish.ref if wish.chosen else wish.unit
-        if key in ready or (wish.chosen and wish.chosen.after > now.isoformat()):
+        after = wish.chosen.after if wish.chosen else wish.after
+        if key in ready or after > now.isoformat():
             continue
         if wish.unsure:
             there = wish.size <= (allowance.spare_room(conn, wish.unit) or 0)
@@ -809,6 +938,8 @@ def search_again(
             there = has_room(rooms.into(wish.root, wish.library, wish.key), wish.size)
         if there:
             ready[key] = wish
+        elif wish.tries:
+            _made_with_room(conn, wish, 0, "")  # the next room it gets is looked in at once
     for wish in ready.values():
         if wish.chosen:
             fetch(wish)
@@ -816,4 +947,12 @@ def search_again(
         search_state.enqueue(
             conn, wish.unit, wish.reason, now.isoformat(), requested_by=wish.requested_by
         )
+        if wish.said:
+            tries = wish.tries + 1
+            _made_with_room(conn, wish, tries, (now + planner.backoff(tries)).isoformat())
     return len(ready)
+
+
+def _made_with_room(conn: sqlite3.Connection, wish: Wish, tries: int, after: str) -> None:
+    unit = wish.unit
+    state.put_off_chosen(conn, unit.kind, unit.title_id, wish.ref, tries=tries, after=after)

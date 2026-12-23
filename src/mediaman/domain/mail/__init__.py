@@ -2,7 +2,8 @@
 
 Modules: ``provider`` (which provider sends, and its client built from the
 settings), ``mailgun``, ``ses`` (Amazon SES v2, signed by ``sigv4``) and
-``smtp`` (the clients), ``sending`` (what they share), and ``newsletter``
+``smtp`` (the clients), ``sending`` (what they share), ``links`` (what every
+mail to a person ends with), and ``newsletter``
 (HTML rendering, per-recipient token minting, and bulk dispatch). The
 unsubscribe-token flow is threaded through from ``mediaman.platform.crypto`` so PII
 never appears in server logs or query strings.

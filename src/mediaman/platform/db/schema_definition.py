@@ -907,7 +907,9 @@ CREATE TABLE IF NOT EXISTS download_notifications (
     gave_up_seasons TEXT,
     gave_up_sent_at TEXT,
     -- Of a note whose ask the engine may not have taken: the seasons asked, as JSON, null for all.
-    unread_ask TEXT
+    unread_ask TEXT,
+    -- When the "ready" mail was written down as sent, just before it went; it goes once.
+    ready_sent_at TEXT
 );
 
 -- What a person asked to download, for the top bar to show them their own. done_at: when the

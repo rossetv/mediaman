@@ -8,6 +8,12 @@
  * *view*: {items, admin, outage, stops, setup, asOf, loading, open, pressed, plans, busy, errors, answered, all}, the
  * items as GET /api/downloads gives them, in its order; open and pressed an item key, plans, busy,
  * errors and answered by item key, all by group. The open and the pressed row show however long their group.
+ *
+ *   MM.downloads.flow(box, wants, make, fill, quiet)
+ *
+ * The moving alone, for another list: *wants* are {k: its key, …} in order, make(want) builds a
+ * row and fill(row, want) writes it over. *box* is positioned, and holds no other child.
+ *   MM.downloads.poster(title, 'show' | 'film', url, className) is a title's small picture, or its tint.
  * Needs core/dom.js and downloads/say.js.
  */
 (function () {
@@ -21,6 +27,7 @@
   // [group, its heading, the rows shown before "Show n more"]; "back" has a fold of its own.
   var GROUPS = [['needs', 'Needs you', 8], ['ready', 'Ready to watch', 4], ['way', 'On the way', 6],
     ['looking', 'Still looking', 4], ['coming', 'Coming up', 4]];
+  D.GROUPS = GROUPS; // the search heads its titles with these too
   var BUTTONS = {
     another: ['Try another copy', 'Asking…'], smaller: ['Smaller copy', 'Asking…'],
     make: ['', 'Deleting…'], resume: ['Resume', 'Resuming…'], look: ['Look now', 'Looking…'], room: ['Make room', 'Asking…'],
@@ -67,7 +74,7 @@
     var on = b;
     if (act === 'room' || act === 'room-no') {
       // Not now is never narrower than the Make room it takes the place of, whatever the font.
-      b.setAttribute('data-as', BUTTONS.room[0]);
+      b.setAttribute('data-as', act === 'room' && label ? label : BUTTONS.room[0]);
       on = b.appendChild(el('span', 'dlp-as'));
     }
     if (busy) on.appendChild(el('span', 'btn-spinner', null, { 'aria-hidden': 'true' }));
@@ -102,6 +109,7 @@
     if (can('remove') && !item.kept) {
       add('remove', 'btn--danger', item.size && item.size.total ? 'Remove ' + D.gb(item.size.total) : '');
     }
+    if (can('room')) add('room', 'btn--secondary', item.kept ? 'Make room for ' + D.roomFor(item) : '');
     if (can('look')) add('look', 'btn--secondary', '', item.looking);
     if (can('smaller')) add('smaller', 'btn--secondary');
     if (can('another')) add('another', 'btn--secondary');
@@ -131,8 +139,9 @@
   function planOf(item, plan) {
     var n = plan.titles.length;
     var what = n === 1 ? 'this ' + counted(plan.titles).slice(2) : 'these ' + counted(plan.titles);
-    var words = 'This deletes ' + what + ' for good (' + D.gb(plan.frees) + '). ' +
-      item.title + ' needs ' + D.gb(plan.need) + ' more, then carries on.';
+    var words = 'This deletes ' + what + ' for good (' + D.gb(plan.frees) + '). ' + (item.kept
+      ? D.gb(plan.need) + ' more is needed for ' + D.roomFor(item) + ', then it carries on.'
+      : item.title + ' needs ' + D.gb(plan.need) + ' more, then carries on.');
     if (plan.titles.some(function (t) { return t.copy === 'unchecked'; })) {
       words += ' Not checked whether ' + (n === 1 ? 'it' : 'they') + ' can be downloaded again.';
     }
@@ -161,8 +170,9 @@
     var link = el('a', 'btn btn--sm btn--primary', 'Open the library', { href: '/?you=' + page, 'data-act': 'open' });
     return el('div', 'dlp-acts', [link]);
   }
-  // What would go to make its room, until something else is asked of the title.
-  function planFor(item, view) { return item.kept ? null : view.plans[item.key]; }
+
+  // What would go to make its room. A question about a copy takes its place where no room can be made.
+  function planFor(item, view) { return item.kept && item.can.indexOf('room') < 0 ? null : view.plans[item.key]; }
 
   /* What stands under a stuck row without opening it. */
   function helpOf(item, view) {
@@ -178,7 +188,7 @@
         button('make', 'btn--danger', busy === 'make', 'Delete ' + counted(plan.titles))
       ]);
       return [error, el('div', 'dlp-ask', [planOf(item, plan), buttons],
-        { role: 'group', tabindex: '-1', 'aria-label': 'Make room for ' + item.title })];
+        { role: 'group', tabindex: '-1', 'aria-label': 'Make room for ' + (item.kept ? D.roomFor(item) + ' of ' : '') + item.title })];
     }
     if (item.kept) {
       return [error, el('div', 'dlp-acts', ['use', 'remove'].filter(function (a) { return item.can.indexOf(a) >= 0; }).map(function (a) {
@@ -263,8 +273,9 @@
     text(part('name'), item.title);
     text(part('sub'), s.sub);
     var error = view.errors[item.key];
-    // What the last press came to is no news once another has been refused.
-    var why = error && (item.room || {}).said ? '' : D.why(item);
+    // What the last press came to is no news once another has been refused: a question stays.
+    var stale = error && (item.room || {}).said;
+    var why = !stale ? D.why(item) : item.kept ? D.why(Object.assign({}, item, { room: {} })) : '';
     [['file', needs ? D.copyOf(item, view.answered[item.key] || 0) : ''], ['why', why]].forEach(function (said) {
       var node = part(said[0]);
       node.id = partId(item, said[0]);
@@ -380,7 +391,7 @@
 
   /* ── Rows that move ── */
 
-  function flow(box, wants, view, quiet) {
+  function flow(box, wants, make, fill, quiet) {
     var have = {};
     var before = [];
     Array.prototype.slice.call(box.children).forEach(function (n) {
@@ -390,7 +401,7 @@
     });
     var keys = wants.map(function (w) { return w.k; });
     if (keys.join('\n') === before.join('\n')) {
-      wants.forEach(function (w) { fill(have[w.k], w, view); });
+      wants.forEach(function (w) { fill(have[w.k], w); });
       return;
     }
     var move = !quiet && !window.matchMedia('(prefers-reduced-motion: reduce)').matches && box.getClientRects().length > 0;
@@ -412,7 +423,7 @@
         node.setAttribute('data-k', w.k);
         node._new = true;
       }
-      fill(node, w, view);
+      fill(node, w);
       var next = at ? at.nextSibling : box.firstChild;
       if (node !== next) box.insertBefore(node, next);
       at = node;
@@ -459,6 +470,8 @@
     if (Math.abs(box.offsetHeight - height) > 1) box.animate({ height: [height + 'px', box.offsetHeight + 'px'] }, { duration: 300, easing: push });
   }
 
+  D.flow = flow;
+  D.poster = poster;
   D.list = function (box, home) {
     return {
       /* Which rows there are, which are open and what each is told under it: what else changes moves no other row. */
@@ -471,7 +484,7 @@
       draw: function (view, quiet) {
         var active = document.activeElement;
         var had = active && box.contains(active) ? { node: active, row: active.closest('[data-k]'), act: active.getAttribute('data-act') } : null;
-        flow(box, wantsOf(view), view, quiet);
+        flow(box, wantsOf(view), make, function (node, want) { fill(node, want, view); }, quiet);
         // A question just asked, or asked anew, takes the keyboard from the button that asked it.
         var help = had && had.row && had.row.querySelector('.dlp-row__help');
         if (help && help._ask && !had.row._gone) {

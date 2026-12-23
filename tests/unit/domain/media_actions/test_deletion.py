@@ -59,7 +59,7 @@ def _films(conn, count: int) -> None:
     for number in range(1, count + 1):
         film = _film_path(number)
         film.parent.mkdir()
-        film.write_bytes(b"x")
+        film.write_bytes(b"x" * (1000 + number))
         tracked = [{"path": str(film), "size": 1000 + number}]
         insert_media_item(
             conn,

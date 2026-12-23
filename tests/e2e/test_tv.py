@@ -1,5 +1,5 @@
 """/tv driven by its remote in Chromium and WebKit: pairing, who is watching, Home, a title and
-Search, with the work each costs counted against a budget; and a TV that goes on with its film
+Find, with the work each costs counted against a budget; and a TV that goes on with its film
 where it was when mediaman is killed and started again.
 
 Run as ``python -m tests.e2e.test_tv <data dir> <port>``, it is the stand-in server (server.py)
@@ -30,7 +30,7 @@ from tests.e2e.watch.app import running
 
 pytestmark = pytest.mark.e2e
 
-# The on-screen keyboard's letters, line by line, as Search draws them.
+# The on-screen keyboard's letters, line by line, as Find draws them.
 KEYS = ["abcdef", "ghijkl", "mnopqr", "stuvwx", "yz1234", "567890"]
 POLL = "/api/tv/device/poll"
 # Budgets, counted without the TV's poll, which comes on a timer. Today first Home asks 28 times
@@ -191,15 +191,16 @@ def test_the_dpad_moves_across_rows_into_a_title_and_back(tv):
     assert tv.failed == []
 
 
-def test_search_types_with_the_onscreen_keyboard_and_finds_the_library(tv):
+def test_find_types_with_the_onscreen_keyboard_and_finds_the_library(tv):
     _home(tv)
     tv.press("ArrowUp")
-    while tv.focused() != "Search":
+    while tv.focused() != "Find":
         tv.press("ArrowRight")
     tv.press("Enter")
-    tv.page.wait_for_selector(".tv-k")
-    tv.page.keyboard.press("ArrowDown")
+    # It opens on the first letter, over what amy asked for: nothing yet.
     tv.page.wait_for_function("() => TV.focus.current().classList.contains('tv-k')")
+    tv.page.wait_for_selector("h1:text-is('What would you like to watch?')")
+    tv.focus_shown()
     for letter in "show":
         line, column = next(
             (n, keys.index(letter)) for n, keys in enumerate(KEYS) if letter in keys
@@ -213,10 +214,19 @@ def test_search_types_with_the_onscreen_keyboard_and_finds_the_library(tv):
         assert tv.focused().lower() == letter
         tv.press("Enter")
     assert tv.page.locator("input").first.input_value() == "show"
-    found = ".tv-sr:has(.tv-sr-h:text-is('In your library')) .tv-sc-t"
-    tv.page.wait_for_selector(found)
-    titles = tv.page.locator(found).all_inner_texts()
+    tv.page.wait_for_selector(".tv-f-list h2:text-is('Here')")
+    titles = tv.page.locator(".tv-f-row b").all_inner_texts()
     assert titles and all(re.fullmatch(r"Show \d+", t) for t in titles), titles
+    # Sideways off the letters is the list; down it, the focused row always shows whole.
+    while not tv.focused().startswith("Show"):
+        tv.press("ArrowRight")
+    for _ in titles:
+        tv.press("ArrowDown")
+    row = tv.page.locator(".tv-f-row.is-f").bounding_box()
+    assert row["y"] >= 0 and row["y"] + row["height"] <= VIEWPORT["height"]
+    assert tv.focused().startswith(titles[-1])
+    tv.press("Escape")
+    tv.page.wait_for_selector(".tva-tab.is-f:has-text('Find')")
     assert tv.failed == []
 
 

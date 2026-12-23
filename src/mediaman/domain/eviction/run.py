@@ -119,6 +119,7 @@ from mediaman.domain.library.scanner.repository.scheduled_actions import (
     fetch_eviction_ids,
     fetch_gone_library_ids,
     forget_finished_evictions,
+    is_latest_audit,
     schedule_eviction,
     tracked_paths,
 )
@@ -512,6 +513,8 @@ class _Pass:
     hung: set[str] = field(default_factory=set)
     #: Whether mediaman may delete each file of the titles, as looked at once for the pass.
     may: dict[str, bool] = field(default_factory=dict)
+    #: The titles passed over as a file of theirs is not of the size on record.
+    changed: set[str] = field(default_factory=set)
     #: The admin for whose press titles go now, None while they go by the evictor's own rules.
     by: str | None = None
     #: Whether it only works out what would go, and so keeps nothing of what it reads.
@@ -698,6 +701,7 @@ class _Pass:
             conn.rollback()
             if row is not None and (goes := executor.would_remove(row)):
                 found[candidate.media_item_id] = goes
+        self.changed |= executor.changed
         return found
 
     def all_held(self, disk: LibraryDisk) -> bool:
@@ -1236,6 +1240,8 @@ def _tell(
         held=_held_json(plan, look, named),
         next_bytes=over_limit if too_much else None,
     )
+    if kind == "waiting":
+        _tell_changed(run, room)
     if kind != "making_room":
         _audit_change(
             conn,
@@ -1249,6 +1255,20 @@ def _tell(
             for_title=for_title,
             keep_free=plan.keep_free,
         )
+
+
+def _tell_changed(run: _Pass, room: _Room) -> None:
+    """Say in History, once, where every title in line stays as its files changed."""
+    if not room.line or any(c.media_item_id not in run.changed for c in room.line):
+        return
+    first, more = room.line[0], len(room.line) - 1
+    others = f" and {more} more title{'' if more == 1 else 's'} in line" if more else ""
+    detail = (
+        f"Not deleted: {_named(first)}{others} — their files changed since Plex last read them; "
+        "they can go once Plex has scanned the library"
+    )
+    if not is_latest_audit(run.conn, first.media_item_id, "delete_refused", detail):
+        log_audit(run.conn, first.media_item_id, "delete_refused", detail)
 
 
 def _stop(

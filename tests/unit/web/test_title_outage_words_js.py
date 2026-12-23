@@ -23,10 +23,10 @@ def _said(name: str, admin: bool, outage: str | None) -> tuple[str, str]:
     return button["mode"], line["text"] if line else ""
 
 
-def test_a_download_program_that_does_not_answer_is_said_of_what_waits_on_it() -> None:
+def test_nzbget_that_does_not_answer_is_said_to_an_admin_of_what_waits_on_it() -> None:
     assert _said("ttl_coming", True, "client") == (
         "way",
-        "Nothing is moving. The download program isn’t answering.",
+        "Nothing is moving. NZBGet isn’t answering.",
     )
     # A viewer is told no more than that downloads are not available.
     assert _said("ttl_coming", False, "unavailable") == (
