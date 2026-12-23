@@ -126,6 +126,29 @@ def api_watch_asked(request: Request, username: str = Depends(get_current_user))
     return respond_ok({"items": items, "complete": complete, "setup": setup})
 
 
+def ready_cards(conn: sqlite3.Connection, username: str) -> list[dict[str, Any]]:
+    """The row's ready cards that *username* has not begun, newest first: theirs until they
+    play it, however long ago it came. From the database and the engine's memory alone, so it
+    may be asked often: nothing of Plex or of TMDB."""
+    requests = asked.requests_of(conn, username)
+    if not requests:
+        return []
+    libraries = lib.scanned_library_ids(conn)
+    index = catalog.library_index(conn, None, libraries, lib.library_movies, lib.library_shows)
+    row = _Row(
+        conn,
+        username,
+        libraries,
+        asked.held_library(conn, username, libraries, index),
+        catalog.download_view(),
+        held_fields(conn, username, libraries),
+        None,
+    )
+    there = [r for r in requests if row.is_held(r)]
+    cards = [i for i in row.items(there) if i["state"] == "ready" and not i["started"]]
+    return cards[:_LIMIT]
+
+
 @dataclass(slots=True)
 class _Row:
     conn: sqlite3.Connection
@@ -134,8 +157,8 @@ class _Row:
     held: asked.Held
     view: catalog.DownloadView
     fields: Callable[[str | None], dict[str, object]]
-    #: The list of downloads, which says how far each has come.
-    listed: Callable[[], titles.Built]
+    #: The list of downloads, which says how far each has come; None leaves that unsaid.
+    listed: Callable[[], titles.Built] | None
     now: datetime = field(default_factory=now_utc)
     #: The kinds of title the engine was asked about.
     asked_of: set[str] = field(default_factory=set)
@@ -179,6 +202,12 @@ class _Row:
             shown |= {item["key"], item["ref"]}
         self._set_plays([i for i in unique[:_LIMIT] if i["state"] == "ready"])
         return unique
+
+    def is_held(self, request: asked.Request) -> bool:
+        """Whether the library has what was asked for, or some of it."""
+        request = self._with_ids(request)
+        title = self._title_of(request)
+        return title is not None and self.held.is_there(title, request.season)
 
     def _set_plays(self, ready: Sequence[dict[str, Any]]) -> None:
         """Say where each ready card's poster's ``play`` goes."""
@@ -393,6 +422,8 @@ class _Row:
 
     def _percent(self, kind: asked.Kind, tmdb_id: int, season: int | None) -> int | None:
         """How far the title, or its season *season*, has come, as the list of downloads says."""
+        if self.listed is None:
+            return None
         found = self.listed()
         key = f"{'movie' if kind == 'movie' else 'tv'}-{tmdb_id}"
         if kind == "tv" and season is not None:

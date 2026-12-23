@@ -20,6 +20,7 @@ from typing import Any
 import requests
 
 from mediaman.domain.library.metadata.tmdb import TmdbClient, year_of
+from mediaman.domain.library.seasons import is_still_to_air
 from mediaman.platform.http import SafeHTTPError
 from mediaman.platform.idle_pool import IdlePool
 from mediaman.platform.rate_limit import RateLimiter
@@ -507,13 +508,14 @@ def tmdb_card(
     if kind is None or tmdb_id is None:
         return None
     title = str(item.get("title") or item.get("name") or "")
-    year = year_of(item.get("release_date") or item.get("first_air_date"))
+    released = item.get("release_date") or item.get("first_air_date")
+    year = year_of(released)
     state, pct = view.state(kind, tmdb_id)
     poster = item.get("poster_path")
     if not poster:
         # A list can lack a poster that the title's page, once read, has.
         poster = (held_details(kind, tmdb_id) or {}).get("poster_url")
-    return discover_card(
+    card = discover_card(
         ref=f"tmdb-{kind}-{tmdb_id}",
         kind="movie" if kind == "movie" else "show",
         title=title,
@@ -525,3 +527,6 @@ def tmdb_card(
         download_pct=pct,
         says=view.says(kind, tmdb_id),
     )
+    if isinstance(released, str) and is_still_to_air(released):
+        card["release_date"] = released
+    return card
