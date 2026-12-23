@@ -359,6 +359,15 @@ const scenarios = {
     return [t.said(1), t.said(2)];
   },
 
+  /* What was open of one title is handed back as another is about to be drawn. */
+  async openOfAnotherTitle() {
+    const t = setUp('ttl_mixed');
+    t.state.ref = 'another';
+    t.seasons.comeBack({ ref: 'the-one-left', opened: { 3: true }, runsOpen: {}, picked: {}, episodes: {} });
+    t.draw();
+    return t.host.querySelectorAll('.sl__s').filter((li) => li.classList.contains('is-open')).map((li) => li.id);
+  },
+
   /* An episode found by number in a season nothing of which is here is shown at once. */
   async findAway() {
     const t = setUp('ttl_many');

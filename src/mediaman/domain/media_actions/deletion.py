@@ -1205,6 +1205,39 @@ def _that_stay(seasons: list[int], here: Collection[int] = ()) -> str:
     return said
 
 
+def _numbered_seasons(conn: sqlite3.Connection, show: str | None) -> set[str]:
+    """The ids of the library's seasons of *show*; a row with no season number is none of them,
+    as it can be neither named nor deleted."""
+    rows = conn.execute(
+        "SELECT id FROM media_items WHERE show_rating_key = ? AND season_number IS NOT NULL",
+        (show,),
+    )
+    return {row["id"] for row in rows}
+
+
+def _show_keys(
+    engine: Engine, plan: RemovalPlan, seasons: list[tuple[str, MediaDeleteSnapshot]]
+) -> set[TitleKey]:
+    """The engine's titles of the show *seasons* are of: those whose files go; where it holds the
+    show in a folder with none of them, the one the show's page tells of. Only for whether it is
+    followed: nothing more is removed for it."""
+    ids = {each for each, _ in seasons}
+    if keys := {target.key for target in plan.targets if target.media_id in ids}:
+        return keys
+    for _, snap in seasons:
+        title = engine.title_for(
+            "tv", tmdb_id=snap.tmdb_id, tvdb_id=snap.tvdb_id, path=snap.file_path
+        )
+        if title is None:
+            continue
+        # By its folder alone another show may be found, whose ids say so.
+        pairs = ((snap.tmdb_id, title.key.tmdb_id), (snap.tvdb_id, title.tvdb_id))
+        known = [mine == its for mine, its in pairs if mine is not None and its is not None]
+        if not known or any(known):
+            return {title.key}
+    return set()
+
+
 def _stop_following(
     conn: sqlite3.Connection,
     engine: Engine,
@@ -1220,18 +1253,17 @@ def _stop_following(
     which of them are here already."""
     staying: list[int] = []
     here: list[int] = []
-    ids: dict[str, list[str]] = {}
+    shows: dict[str, list[tuple[str, MediaDeleteSnapshot]]] = {}
     for each, snap in found:
         if snap.media_type != "movie" and snap.show_rating_key:
-            ids.setdefault(snap.show_rating_key, []).append(each)
-    for show, seasons in ids.items():
-        left = conn.execute("SELECT 1 FROM media_items WHERE show_rating_key = ?", (show,))
-        if left.fetchone() is not None or (len(seasons) < 2 and not whole_show):
+            shows.setdefault(snap.show_rating_key, []).append((each, snap))
+    for show, seasons in shows.items():
+        if _numbered_seasons(conn, show) or (len(seasons) < 2 and not whole_show):
             continue
-        for key in {target.key for target in plan.targets if target.media_id in seasons}:
-            try:
+        try:
+            for key in _show_keys(engine, plan, seasons):
                 if whole_show:
-                    gone = {snap.season_number for each, snap in found if each in seasons}
+                    gone = {snap.season_number for _, snap in seasons}
                     staying += (coming := still_to_come(conn, engine, key, gone, username))
                     here += here_already(engine, key, coming)
                     drop = not coming
@@ -1239,9 +1271,9 @@ def _stop_following(
                     drop = not _more_to_come(engine, key)
                 if drop:
                     engine.forget_files(key, None, ())
-            except EngineError as exc:
-                # The seasons are deleted and booked; only what comes later is still wanted.
-                logger.warning("media.delete_still_followed show=%s — %s", show, exc)
+        except EngineError as exc:
+            # The seasons are deleted and booked; only what comes later is still wanted.
+            logger.warning("media.delete_still_followed show=%s — %s", show, exc)
     return staying, here
 
 
@@ -1255,13 +1287,10 @@ def _still_followed(
     """Whether the show of *found* would be followed on with all of them deleted."""
     ids = {each for each, _ in found}
     gone = {snap.season_number for _, snap in found}
-    rows = conn.execute(
-        "SELECT id FROM media_items WHERE show_rating_key = ?", (found[0][1].show_rating_key,)
-    )
-    if any(row["id"] not in ids for row in rows):
+    if _numbered_seasons(conn, found[0][1].show_rating_key) - ids:
         return True
-    keys = {target.key for target in plan.targets}
     try:
+        keys = _show_keys(engine, plan, found)
         return any(still_to_come(conn, engine, key, gone, username) for key in keys)
     except EngineError as exc:
         raise DeleteRefused(

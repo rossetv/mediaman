@@ -294,3 +294,7 @@ def test_a_missing_season_found_has_the_focus_on_its_head_and_not_on_get():
 
 def test_a_held_episode_switched_off_still_says_why_it_does_not_play():
     assert _run("heldOff") == ["Plex isn’t set up", "Not fetched"]
+
+
+def test_what_was_open_of_one_title_is_not_opened_on_another():
+    assert _run("openOfAnotherTitle") == []

@@ -789,10 +789,11 @@ const scenarios = {
       await settle();
       if (answer) answer();
       await settle();
+      p.gets.length = 0;
       p.ctx.history.back();
       const atOnce = { title: p.text('#ttl-title'), open: openSeasons(p), shown: p.text('.ttl__seasons').includes('One One') };
       await settle();
-      return { atOnce, then: p.text('.ttl__seasons').includes('One One') };
+      return { atOnce, then: p.text('.ttl__seasons').includes('One One'), reread: p.gets.includes('/api/watch/title/show-300/season/1') };
     };
     return { read: await run(false), reading: await run(true) };
   },

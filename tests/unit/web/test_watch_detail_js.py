@@ -104,8 +104,9 @@ def test_back_from_another_show_finds_the_seasons_opened_and_their_episodes() ->
     as_left = {"title": "Brightwater", "open": ["sl-1"]}
     # The episodes are there as it comes back, so that the place in them can be found again.
     assert out["read"]["atOnce"] == {**as_left, "shown": True}
-    # A season still being read as the show was left is read again.
-    assert out["reading"] == {"atOnce": {**as_left, "shown": False}, "then": True}
+    # One read before is shown as it was and read again; one still being read is read again.
+    assert out["read"]["reread"]
+    assert out["reading"] == {"atOnce": {**as_left, "shown": False}, "then": True, "reread": True}
 
 
 def test_a_title_found_again_is_brought_up_to_date() -> None:
