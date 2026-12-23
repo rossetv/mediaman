@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -28,10 +29,12 @@ class _Mailer:
     def __init__(self) -> None:
         self.sent: list[tuple[str, str]] = []
         self.refuses: set[str] = set()
+        self.tried: list[str] = []
         self.during = lambda: None
 
     def send(self, *, to: str, subject: str, html: str, unsubscribe_url: str | None = None) -> None:
         self.during()
+        self.tried.append(to)
         if to in self.refuses:
             raise MailTransportError("down")
         self.sent.append((to, html))
@@ -200,3 +203,44 @@ def test_the_job_that_looks_for_silence_sends_it(conn, mailer, monkeypatch):
         scheduler._look_for_silence(conn, KEY)
 
     assert _to(mailer) == ADMINS
+
+
+def _plex(conn, since: int | None) -> None:
+    """Plex silent since *since* minutes after NOW; None while it answers."""
+    silent = {} if since is None else {"plex": (NOW + timedelta(minutes=since)).isoformat()}
+    with conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO engine_meta (key, value) VALUES ('silent_since', ?)",
+            (json.dumps(silent),),
+        )
+
+
+@pytest.mark.parametrize(("answers_at", "mails_before"), [(90, 2), (30, 0)])
+def test_a_plex_fire_ends_when_plex_answers_though_health_is_never_read(
+    conn, mailer, answers_at, mails_before
+):
+    _plex(conn, -180)
+    for minutes in range(0, answers_at, 30):
+        _tick(conn, minutes, None)
+    _plex(conn, None)
+    _tick(conn, answers_at, None)
+    later = 20 * 24 * 60
+    _plex(conn, later - 180)
+
+    _tick(conn, later, None)
+    assert len(mailer.sent) == mails_before
+    _tick(conn, later + 60, None)
+
+    assert len(mailer.sent) == mails_before + 2
+
+
+@pytest.mark.parametrize("refused", [["eve@example.test"], ADMINS])
+def test_an_address_refused_is_tried_three_times_for_one_fire(conn, mailer, refused):
+    mailer.refuses = set(refused)
+    for minutes in range(0, 600, 30):
+        _tick(conn, minutes)
+    _tick(conn, 600, [])
+    _tick(conn, 660)
+    _tick(conn, 720)
+
+    assert [mailer.tried.count(to) for to in ADMINS] == [3 if to in refused else 1 for to in ADMINS]

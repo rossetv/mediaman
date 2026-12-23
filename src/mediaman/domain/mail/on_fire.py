@@ -21,11 +21,13 @@ from mediaman.shared.settings_reader import get_string_setting
 from mediaman.shared.time import parse_iso_utc
 
 #: The key in engine_meta: by the banner's sentence, since when it has stood, when it was last
-#: seen and who has its mail.
+#: seen, who has its mail and how often each address was tried.
 _KEY = "on_fire_mail"
 # An hour, less what the job's ticks are out by.
 _WAIT = timedelta(minutes=59)
 _SAME_FIRE = timedelta(hours=24)
+# An address the server refuses would else be tried as long as the fire lasts.
+_TRIES = 3
 
 
 def mail_on_fire(
@@ -33,8 +35,8 @@ def mail_on_fire(
 ) -> None:
     """Mail the admins what the banner says once it has stood long enough, by health's *found*."""
     fire = on_fire.call(conn, found, now)
-    if fire is None and found is None:
-        return  # health could not be read, so nothing says the fire is out
+    # With health unread only Plex's fire can be known to be out: it is asked apart.
+    unread = fire is None and found is None
     mailer = load_mailer(conn, secret_key) if fire else None
     cause = fire.text if fire else ""
     due: list[str] = []
@@ -47,17 +49,27 @@ def mail_on_fire(
             if (seen := parse_iso_utc(f["seen"])) and now - seen < _SAME_FIRE
         }
         fires: dict[str, dict[str, Any]]
-        fires = {t: {**kept[t], "since": None} for t in recent if t != cause and kept[t]["to"]}
+        fires = {t: {**kept[t], "since": None} for t in recent if t != cause and kept[t]["tries"]}
+        if unread:
+            plex = on_fire.worst((), {"plex"})
+            out = (
+                {plex.text} if plex and "plex" not in kept_json(conn, on_fire.SILENT_KEY) else set()
+            )
+            fires = {t: f for t, f in kept.items() if t not in out} | {
+                t: f for t, f in fires.items() if t in out
+            }
         if fire:
             was = kept.get(cause)
             if was and not was["since"] and cause not in recent:
                 was = None
-            to = was["to"] if was else []
+            to, tries = (was["to"], was["tries"]) if was else ([], {})
             since = (was and was["since"]) or now.isoformat()
             began = parse_iso_utc(since)
             if mailer and began and now - began >= _WAIT:
-                due = [a for a in dict.fromkeys(admin_addresses(conn)) if a not in to]
-            fires[cause] = {"since": since, "seen": now.isoformat(), "to": to + due}
+                admins = dict.fromkeys(admin_addresses(conn))
+                due = [a for a in admins if a not in to and tries.get(a, 0) < _TRIES]
+            tries = tries | {a: tries.get(a, 0) + 1 for a in due}
+            fires[cause] = {"since": since, "seen": now.isoformat(), "to": to + due, "tries": tries}
         _keep(conn, fires)
     if not (fire and mailer and due):
         return
