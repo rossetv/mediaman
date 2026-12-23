@@ -134,7 +134,7 @@ def test_with_no_folders_to_file_into_the_first_button_leads_to_the_plex_row():
 
 def test_a_news_server_fault_stands_at_its_own_check_and_a_folder_fault_asks_for_no_login():
     out = _out()["newsFaults"]
-    for code in ("nzbget_news_server", "nzbget_no_news", "nzbget_news_unproven"):
+    for code in ("nzbget_news_server", "nzbget_no_news"):
         assert out[code] == ["ok", "bad", "ok", "ok"], code
     assert out["folder"] == ["Check its libraries"]
 
@@ -149,3 +149,7 @@ def test_the_keyboard_goes_to_the_field_that_is_at_fault_not_to_the_first_empty_
 
 def test_the_keyboard_waits_with_the_checks_while_nzbget_restarts():
     assert _out()["restarting"] == {"working": "fs-checks", "cancelled": "button"}
+
+
+def test_a_news_server_not_yet_proven_does_not_keep_nzbget_from_being_connected():
+    assert _out()["newsFaults"]["unproven"] == ["NZBGet is connected"]

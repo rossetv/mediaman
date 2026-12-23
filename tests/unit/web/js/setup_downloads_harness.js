@@ -258,10 +258,21 @@ async function typedFolder() {
 // Neither a news server that fails nor one never entered is a fault of the sign-in.
 async function newsFaults() {
   const out = {};
-  for (const code of ['nzbget_news_server', 'nzbget_no_news', 'nzbget_news_unproven']) {
-    const t = await open('nzbget', downloading([problem(code, code === 'nzbget_news_unproven' ? { level: 'warn' } : {})]));
+  for (const code of ['nzbget_news_server', 'nzbget_no_news']) {
+    const t = await open('nzbget', downloading([problem(code)]));
     out[code] = t.checks();
   }
+  // Only the next download proves a news server, so the part is connected meanwhile.
+  const unproven = await open('nzbget', downloading([CATEGORY]), {
+    'POST /api/engine/downloading/categories': () => {
+      unproven.world.data = downloading([problem('nzbget_news_unproven', { level: 'warn' })]);
+      return unproven.world.data;
+    },
+    'POST /api/engine/downloading/check': () => unproven.world.data,
+  });
+  await unproven.submit();
+  await unproven.run();
+  out.unproven = unproven.notes;
   const moved = await open('nzbget', downloading([problem('folder_missing', { about: 'folder', kinds: ['tv'] })]));
   return { ...out, folder: moved.words() };
 }

@@ -95,7 +95,11 @@ def setup_note(conn: sqlite3.Connection, role: str | None, *, refused: bool = Fa
     if role != "admin":
         why = "an admin has to finish setting up downloads"
     else:
-        why = " and ".join(f"{_LACKS[g][0]} (Settings > {_LACKS[g][1]})" for g in gaps)
+        where = [_LACKS[g][1] for g in gaps]
+        why = " and ".join(  # a page two of them share is named once, after the last
+            _LACKS[g][0] + ("" if where[i] in where[i + 1 :] else f" (Settings > {where[i]})")
+            for i, g in enumerate(gaps)
+        )
     return f"It can’t be searched for yet: {why}."
 
 
