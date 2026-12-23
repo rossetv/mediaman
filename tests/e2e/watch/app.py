@@ -66,7 +66,8 @@ class WatchApp:
     def get_json(self, path: str, *, who: str | None = None) -> Any:
         status, body = self.get(path, who=who)
         if status != 200:
-            raise StateError(f"GET {path}: {status} {body.decode(errors='replace')[:500]}")
+            # The end of it: a traceback's cause is its last line.
+            raise StateError(f"GET {path}: {status} {body.decode(errors='replace')[-3000:]}")
         return json.loads(body)
 
     def _call(self, path: str, **params: object) -> dict[str, Any]:

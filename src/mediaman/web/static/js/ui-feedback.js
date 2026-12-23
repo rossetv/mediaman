@@ -447,7 +447,7 @@
 
   // Each thing that lies over a page holds a history entry, so that Back takes the top one only.
   var layers = [];     // what Back closes, the top one last
-  var held = 0;        // the entries added for them
+  var entries = 0;     // the history entries added for them
   var base = 0;        // the depth of the page's own entry under them
   var stepping = null; // while a step back of our own is under way: the address to keep
   var lateStep = null;
@@ -458,9 +458,9 @@
 
   function follow() {
     if (stepping !== null) return;
-    if (layers.length < held) {
+    if (layers.length < entries) {
       var over = here() - base - layers.length;
-      held = layers.length;
+      entries = layers.length;
       // None where the page has since gone on to an entry of its own.
       if (over > 0) {
         stepping = global.location.href;
@@ -469,10 +469,10 @@
         return;
       }
     }
-    if (!held) base = here();
-    while (held < layers.length) {
+    if (!entries) base = here();
+    while (entries < layers.length) {
       var at = global.location.pathname + global.location.search + global.location.hash;
-      global.history.pushState(Object.assign({}, global.history.state, { mmBack: base + ++held }), '', at);
+      global.history.pushState(Object.assign({}, global.history.state, { mmBack: base + ++entries }), '', at);
     }
     settled.splice(0).forEach(function (fn) { fn(); });
   }
@@ -513,14 +513,14 @@
         stepped();
         return;
       }
-      var left = held ? Math.max(0, here() - base) : 0;
-      if (left >= held) {
+      var left = entries ? Math.max(0, here() - base) : 0;
+      if (left >= entries) {
         hearing = true;
         setTimeout(function () { hearing = false; }, 0);
         return;
       }
       e.stopImmediatePropagation();
-      held = left;
+      entries = left;
       while (layers.length > left) layers.pop().close();
       follow();
     }, true);
