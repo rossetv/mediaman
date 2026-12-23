@@ -233,10 +233,10 @@ def test_what_is_wrong_with_an_empty_name_is_told_in_sight(
 
 @pytest.mark.parametrize("width", [820, 1440])
 @pytest.mark.parametrize(
-    ("scene", "tiles"), [("news", ["nzbget"]), ("refused", ["nzbget", "indexers"])]
+    ("scene", "rows"), [("news", ["nzbget"]), ("refused", ["nzbget", "indexer"])]
 )
-def test_overviews_tiles_say_their_word_whole(
-    browser: Any, watch_state: WatchApp, scene: str, tiles: list[str], width: int
+def test_overviews_rows_say_their_fault_whole(
+    browser: Any, watch_state: WatchApp, scene: str, rows: list[str], width: int
 ) -> None:
     context = browser.new_context(viewport={"width": width, "height": 900}, reduced_motion="reduce")
     context.add_cookies(
@@ -246,10 +246,10 @@ def test_overviews_tiles_say_their_word_whole(
     try:
         stand_in(page, scene)
         page.goto(f"{watch_state.url}/?you=settings/overview")
-        for tile in tiles:
-            word = page.locator(f'[data-ov-service="{tile}"] [data-ov-word]')
-            expect(word).not_to_be_empty()
-            assert word.evaluate("el => el.scrollWidth <= el.clientWidth"), word.text_content()
+        for row in rows:
+            line = page.locator(f'[aria-controls="fs-row-{row}"] .fs-item__s.is-bad')
+            expect(line).not_to_be_empty()
+            assert line.evaluate("el => el.scrollWidth <= el.clientWidth"), line.text_content()
     finally:
         capture.close(page)
 
