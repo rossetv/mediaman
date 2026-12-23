@@ -5,6 +5,9 @@ they are still what is missing, and would be taken were there room, the evictor 
 them on the library's disks, and the search is made again once that room is free: nothing is
 fetched on room that is yet to be made. All of it is read from the searches
 kept, so a restart forgets no wish and claims none twice.
+
+A copy a person chose in place of a file waits in the same way (``keep``). It is kept as a search
+that never ran, so nothing counts it as one, and that very copy is fetched once there is room.
 """
 
 from __future__ import annotations
@@ -12,14 +15,24 @@ from __future__ import annotations
 import json
 import posixpath
 import sqlite3
+import uuid
 from collections.abc import Callable, Collection
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import NamedTuple
 
 from mediaman.domain.engine import failures, state
-from mediaman.domain.engine.api import DiskUse, Kind, Landing, TitleKey
-from mediaman.domain.engine.decide import search_state
-from mediaman.domain.engine.decide.types import Unit
+from mediaman.domain.engine.api import (
+    DiskUse,
+    EpisodeRef,
+    GrabRefused,
+    Kind,
+    Landing,
+    Release,
+    TitleKey,
+)
+from mediaman.domain.engine.decide import planner, search_state
+from mediaman.domain.engine.decide.types import Candidate, Unit
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.library.namesakes import NOT_THERE_SQL, waits_for_another
 from mediaman.domain.engine.library.wanted import (
@@ -28,12 +41,17 @@ from mediaman.domain.engine.library.wanted import (
     _MOVIES_FROM,
     _MOVIES_WHERE,
 )
+from mediaman.domain.engine.live import unwritten
 from mediaman.domain.engine.search.context import aired_ids
 from mediaman.domain.engine.search.space import Rooms, free_bytes_for, has_room, needed
 
 #: How long what such a search found is kept, and room is made for it: past the start of the next
 #: day, when the daily eviction limit begins again.
 KEPT = timedelta(days=1)
+#: The same of a copy a person chose: no search looks for it again.
+CHOSEN_KEPT = timedelta(days=7)
+#: What such a copy is kept under in place of the reason of a search.
+CHOSEN = "chosen"
 
 # That a release was kept out for want of room.
 _LACKED_ROOM = 'c.rejection LIKE \'%"reason": "no_space"%\''
@@ -46,13 +64,15 @@ _CUT_SHORT = (
     "client_busy",
     "library_away",
     "not_fetched",
+    search_state.UNHEARD,
 )
 # The last search of each unit, of those that ended for want of room.
 _WAITING = (
     "SELECT j.*, c.rank, MAX(c.size_bytes) AS size, c.parsed FROM engine_search_jobs j"
     " JOIN engine_release_candidates c ON c.search_job_id = j.id"
     # Nothing goes for a better copy nobody asked for.
-    " WHERE j.outcome IN (?, ?) AND j.reason != 'cutoff' AND c.rank IS NOT NULL AND c.expires_at > ?"
+    f" WHERE j.outcome IN (?, ?) AND j.reason NOT IN ('cutoff', '{CHOSEN}')"
+    " AND c.rank IS NOT NULL AND c.expires_at > ?"
     # Nor for one there was room for: it was not taken for something else.
     f" AND {_LACKED_ROOM}"
     " AND NOT EXISTS (SELECT 1 FROM engine_search_jobs l WHERE l.kind = j.kind"
@@ -62,6 +82,13 @@ _WAITING = (
     "   OR l.season_number IS NULL OR j.season_number IS NULL))"
     " GROUP BY j.id, c.rank ORDER BY j.id, c.rank"
 )
+# The copies people chose that are not fetched yet, the longest waiting first.
+_CHOSEN = (
+    "SELECT j.*, c.rank, c.size_bytes AS size, c.parsed, c.guid, c.indexer_id, c.release_title,"
+    " c.published_at, c.expires_at, c.id AS candidate FROM engine_search_jobs j"
+    " JOIN engine_release_candidates c ON c.search_job_id = j.id"
+    f" WHERE j.reason = '{CHOSEN}' ORDER BY j.id"
+)
 _NOT_COMING = "NOT EXISTS (SELECT 1 FROM engine_grab_items i WHERE i.active = 1 AND "
 
 
@@ -69,7 +96,23 @@ _NOT_COMING = "NOT EXISTS (SELECT 1 FROM engine_grab_items i WHERE i.active = 1 
 MayFetch = Callable[[Unit, Collection[int]], bool]
 
 
-class Wish(NamedTuple):
+@dataclass(frozen=True)
+class Chosen:
+    """What a person chose, of a wish that is for one copy alone."""
+
+    release: Release
+    #: Each episode's title, in the order of the release's.
+    episode_titles: tuple[str, ...]
+    #: They chose this very release by hand, and not only that another be fetched.
+    picked: bool
+    since: str
+    #: How often it could not be fetched though there was room, and until when it is let be.
+    tries: int = 0
+    after: str = ""
+
+
+@dataclass(frozen=True)
+class Wish:
     unit: Unit
     size: int
     reason: str
@@ -83,6 +126,9 @@ class Wish(NamedTuple):
     folder: str
     #: It may be another title's, so no title goes for it: it waits for room to spare.
     unsure: bool = False
+    #: The episodes it brings, or the film.
+    slots: frozenset[int] = field(default_factory=frozenset)
+    chosen: Chosen | None = None
 
 
 def waiting(
@@ -97,23 +143,274 @@ def waiting(
         title = _missing(conn, row, now)
         if title is None or not row["size"] or not _is_taken(conn, row, now, may_fetch):
             continue
-        kind: Kind = row["kind"]
-        found.append(
-            Wish(
-                Unit(kind, row["title_id"], row["season_number"]),
-                row["size"],
-                row["reason"],
-                row["requested_by"],
-                f"wish-{row['id']}-{row['rank']}",
-                TitleKey(kind, title["tmdb_id"]),
-                title["title"],
-                title["root"],
-                title["library"],
-                posixpath.join(title["root"], title["path"] or ""),
-                bool(json.loads(row["parsed"] or "{}").get("unsure")),
-            )
+        found.append(_wish(row, title, f"wish-{row['id']}-{row['rank']}"))
+    return found + [
+        wish
+        for wish, row in _chosen(conn, now)
+        if _is_taken(conn, row, now, may_fetch) and not _is_coming(conn, wish)
+    ]
+
+
+def _wish(row: sqlite3.Row, title: sqlite3.Row, ref: str, chosen: Chosen | None = None) -> Wish:
+    kind: Kind = row["kind"]
+    parsed = json.loads(row["parsed"] or "{}")
+    return Wish(
+        Unit(kind, row["title_id"], row["season_number"]),
+        row["size"],
+        row["reason"],
+        row["requested_by"],
+        ref,
+        TitleKey(kind, title["tmdb_id"]),
+        title["title"],
+        title["root"],
+        title["library"],
+        posixpath.join(title["root"], title["path"] or ""),
+        bool(parsed.get("unsure")),
+        frozenset(parsed.get("episode_ids") or [row["title_id"]]),
+        chosen,
+    )
+
+
+# --- A copy a person chose ------------------------------------------------
+
+
+def chosen(conn: sqlite3.Connection, now: datetime) -> list[Wish]:
+    """Every copy a person chose that is not fetched yet, the longest waiting first."""
+    return [wish for wish, _ in _chosen(conn, now)]
+
+
+def _chosen(conn: sqlite3.Connection, now: datetime) -> list[tuple[Wish, sqlite3.Row]]:
+    found = []
+    for row in conn.execute(_CHOSEN).fetchall():
+        if row["expires_at"] <= now.isoformat():
+            continue
+        kept = json.loads(row["parsed"])
+        title = _to_be_replaced(conn, row["kind"], row["title_id"], kept["episode_ids"])
+        sent = conn.execute(
+            "SELECT 1 FROM engine_grabs WHERE tracking_id = ?", (kept["ref"],)
+        ).fetchone()
+        if title is None or sent:
+            continue
+        marks = ", ".join("?" for _ in kept["episode_ids"])
+        episodes = conn.execute(
+            # rationale: only "?" placeholders are interpolated; every value is bound
+            "SELECT season_number, episode_number, title FROM engine_episodes"  # nosec B608
+            f" WHERE id IN ({marks}) ORDER BY season_number, episode_number",
+            kept["episode_ids"],
+        ).fetchall()
+        release = Release(
+            TitleKey(row["kind"], title["tmdb_id"]),
+            row["guid"],
+            row["indexer_id"],
+            "",
+            row["release_title"],
+            kept["quality"],
+            row["size"],
+            0,
+            tuple(EpisodeRef(e["season_number"], e["episode_number"]) for e in episodes),
         )
+        titles = tuple(e["title"] or "" for e in episodes)
+        about = Chosen(
+            release, titles, kept["picked"], row["created_at"], kept["tries"], kept["after"]
+        )
+        found.append((_wish(row, title, kept["ref"], about), row))
     return found
+
+
+def _to_be_replaced(
+    conn: sqlite3.Connection, kind: str, title_id: int, episodes: Collection[int]
+) -> sqlite3.Row | None:
+    """The title of a copy a person chose, while a file it would take the place of is there. A
+    film or episode nobody wants any more may still be given another copy."""
+    marks = ", ".join("?" for _ in episodes)
+    found: sqlite3.Row | None = conn.execute(
+        "SELECT m.tmdb_id, m.title, m.path, r.path AS root, 'movie' AS library"
+        + _MOVIES_FROM
+        + " JOIN engine_root_folders r ON r.id = m.root_folder_id"
+        " WHERE m.id = ? AND m.file_id IS NOT NULL AND m.evicted_at IS NULL"
+        if kind == "movie"
+        # rationale: only "?" placeholders are interpolated; every value is bound
+        else "SELECT s.tmdb_id, s.title, s.path, r.path AS root,"  # nosec B608
+        " CASE s.series_type WHEN 'anime' THEN 'anime' ELSE 'tv' END AS library"
+        + _EPISODES_FROM
+        + " JOIN engine_root_folders r ON r.id = s.root_folder_id"
+        f" WHERE s.id = ? AND e.id IN ({marks}) AND e.file_id IS NOT NULL"
+        " AND n.evicted_at IS NULL LIMIT 1",
+        (title_id, *episodes),
+    ).fetchone()
+    return found
+
+
+def _is_coming(conn: sqlite3.Connection, wish: Wish) -> bool:
+    """Whether a download of any of what *wish* brings is on its way."""
+    marks = ", ".join("?" for _ in wish.slots)
+    item = "movie_id" if wish.unit.kind == "movie" else "episode_id"
+    row = conn.execute(
+        # rationale: only "?" placeholders are interpolated; every value is bound
+        f"SELECT 1 FROM engine_grab_items WHERE active = 1 AND {item} IN ({marks}) LIMIT 1",  # nosec B608
+        (*wish.slots,),
+    ).fetchone()
+    return row is not None
+
+
+def keep(
+    conn: sqlite3.Connection, unit: Unit, candidate: Candidate, now: datetime, *, picked: bool
+) -> str:
+    """Keep the copy a person chose in place of a file, which only want of room keeps out, until
+    it can be fetched. Returns its ref, which its download then has. Raises ``GrabRefused`` where
+    another they chose for the same waits already."""
+    slots = set(candidate.episode_ids) or {unit.title_id}
+    for wish in chosen(conn, now):
+        same = (wish.unit.kind, wish.unit.title_id) == (unit.kind, unit.title_id)
+        if same and not slots.isdisjoint(wish.slots):
+            raise GrabRefused(f"{candidate.name}: another copy already waits for room")
+    ref, at = uuid.uuid4().hex, now.isoformat()
+    refusal = {"kind": "room", "reason": "no_space", "text": "not enough free space to import it"}
+    with state.own_transaction(conn):
+        job = conn.execute(
+            # Never started, it is no search of the title.
+            "INSERT INTO engine_search_jobs (kind, title_id, season_number, reason, created_at,"
+            " finished_at, outcome) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (unit.kind, unit.title_id, unit.season, CHOSEN, at, at, search_state.NO_SPACE),
+        ).lastrowid
+    state.record_candidates(
+        conn,
+        job or 0,
+        [
+            {
+                "guid": candidate.guid,
+                "indexer_id": candidate.indexer_id,
+                "release_title": candidate.name,
+                "size_bytes": candidate.size_bytes,
+                "published_at": candidate.published_at,
+                "parsed": {
+                    "quality": candidate.quality.name,
+                    "episode_ids": list(candidate.episode_ids),
+                    "ref": ref,
+                    "picked": picked,
+                    "tries": 0,
+                    "after": "",
+                },
+                "rank": 0,
+                "rejection": json.dumps([refusal]),
+            }
+        ],
+        (now + CHOSEN_KEPT).isoformat(),
+    )
+    return ref
+
+
+def _row_of(conn: sqlite3.Connection, ref: str) -> sqlite3.Row | None:
+    rows = conn.execute(_CHOSEN).fetchall()
+    return next((row for row in rows if json.loads(row["parsed"])["ref"] == ref), None)
+
+
+def _forget(conn: sqlite3.Connection, row: sqlite3.Row) -> None:
+    conn.execute("DELETE FROM engine_search_jobs WHERE id = ?", (row["id"],))
+
+
+def end(
+    conn: sqlite3.Connection, ref: str, now: datetime, why: str, *, stopped: bool = True
+) -> bool:
+    """Wait no more for the chosen copy *ref*, as it was *stopped* or cannot be had, and tell it
+    as of a download; False when there is none."""
+    row = _row_of(conn, ref)
+    if row is None:
+        return False
+    kept = json.loads(row["parsed"])
+    title = state._title(conn, row["kind"], row["title_id"])
+    marks = ", ".join("?" for _ in kept["episode_ids"])
+    with state.own_transaction(conn):
+        _forget(conn, row)
+        # A download of it that failed has told so itself.
+        told = conn.execute("SELECT 1 FROM engine_events WHERE ref = ? LIMIT 1", (ref,)).fetchone()
+        if title is not None and not told:
+            episodes = conn.execute(
+                # rationale: only "?" placeholders are interpolated; every value is bound
+                "SELECT season_number, episode_number FROM engine_episodes"  # nosec B608
+                f" WHERE id IN ({marks}) ORDER BY season_number, episode_number",
+                kept["episode_ids"],
+            ).fetchall()
+            state._insert_event(
+                conn,
+                "cancelled" if stopped else "failed",
+                now.isoformat(),
+                ref=ref,
+                grab_id=None,
+                title_kind=row["kind"],
+                title=title,
+                episodes=[(e[0], e[1]) for e in episodes],
+                release_name=row["release_title"],
+                quality=kept["quality"],
+                reason=why,
+            )
+    return True
+
+
+def end_for(
+    conn: sqlite3.Connection,
+    unit: Unit,
+    now: datetime,
+    why: str,
+    wanted: Callable[[Wish], bool] = lambda _wish: True,
+) -> None:
+    """``end`` those chosen for the title of *unit* that are *wanted* gone."""
+    for wish in chosen(conn, now):
+        if (wish.unit.kind, wish.unit.title_id) == (unit.kind, unit.title_id) and wanted(wish):
+            end(conn, wish.ref, now, why)
+
+
+def is_sent(conn: sqlite3.Connection, ref: str) -> None:
+    """The chosen copy *ref* is a download now."""
+    if (row := _row_of(conn, ref)) is not None:
+        with state.own_transaction(conn):
+            _forget(conn, row)
+
+
+def put_off(conn: sqlite3.Connection, ref: str, now: datetime) -> None:
+    """Try the chosen copy *ref*, which could not be fetched just now, again after a while. Where a
+    download of it was begun and failed, it goes on under another ref, as what is fetched in that
+    one's place."""
+    if (row := _row_of(conn, ref)) is None:
+        return
+    kept = json.loads(row["parsed"])
+    kept["tries"] += 1
+    kept["after"] = (now + planner.backoff(kept["tries"])).isoformat()
+    with state.own_transaction(conn):
+        if conn.execute("SELECT 1 FROM engine_grabs WHERE tracking_id = ?", (ref,)).fetchone():
+            kept["ref"] = uuid.uuid4().hex
+            conn.execute(
+                "UPDATE engine_events SET retrying = 1 WHERE ref = ? AND kind = 'failed'", (ref,)
+            )
+            conn.execute(
+                "UPDATE engine_search_jobs SET created_at = ? WHERE id = ?",
+                (now.isoformat(), row["id"]),
+            )
+        conn.execute(
+            "UPDATE engine_release_candidates SET parsed = ? WHERE id = ?",
+            (json.dumps(kept), row["candidate"]),
+        )
+
+
+def _tidy(conn: sqlite3.Connection, now: datetime) -> None:
+    """Drop what is kept of the chosen copies that are fetched, or that nothing waits for any
+    more: their title or the file is gone, or their release turned out bad."""
+    for row in conn.execute(_CHOSEN).fetchall():
+        kept = json.loads(row["parsed"])
+        ref = kept["ref"]
+        if conn.execute("SELECT 1 FROM engine_grabs WHERE tracking_id = ?", (ref,)).fetchone():
+            is_sent(conn, ref)
+        elif not _to_be_replaced(conn, row["kind"], row["title_id"], kept["episode_ids"]):
+            end(conn, ref, now, "what it was to replace is gone")
+        elif state.is_blocklisted(
+            conn, row["kind"], row["release_title"], guid=row["guid"],
+            indexer_id=row["indexer_id"], published_at=row["published_at"],
+            title_id=row["title_id"],
+        ):  # fmt: skip
+            end(conn, ref, now, "a download of it failed before", stopped=False)
+
+
+# --- What is waited for ---------------------------------------------------
 
 
 def _missing(conn: sqlite3.Connection, row: sqlite3.Row, now: datetime) -> sqlite3.Row | None:
@@ -150,7 +447,9 @@ def _is_taken(
 ) -> bool:
     """Whether the search made again for the release kept as *row* would take it, by what kept it
     from a grab since it was found: nothing goes for one that stays where it is."""
-    kind, title_id, pressed = row["kind"], row["title_id"], row["reason"] == "press"
+    kind, title_id = row["kind"], row["title_id"]
+    chosen = row["reason"] == CHOSEN
+    pressed = chosen or row["reason"] == "press"
     unit = Unit(kind, title_id, row["season_number"])
     copies = conn.execute(
         "SELECT guid, indexer_id, release_title, published_at FROM engine_release_candidates"
@@ -172,6 +471,8 @@ def _is_taken(
     # The grabber refuses it too: a file of it stays while the other show's disk is away.
     if waits_for_another(conn, kind, title_id, held):
         return False
+    if chosen:
+        return True
     theirs = (
         state.asked_items(conn, kind, title_id, unit.season)
         if row["reason"] == "retry"
@@ -213,7 +514,9 @@ def claims(
     out = []
     for wish in found:
         assert rooms is not None
-        ways = rooms.ways(wish.root, wish.library)
+        # The disk of the library first.
+        there = rooms.ways(wish.root, wish.library) or ()
+        ways = tuple(sorted(there, key=lambda way: way.passing))
         if not ways or not rooms.fits_apart(ways, wish.size):
             continue
         uses = tuple(
@@ -227,14 +530,54 @@ def claims(
             for way in ways
             if not way.apart
         )
+        if uses and not uses[0].passing:
+            uses = _beside_old_files(conn, wish, uses)
         out.append((Landing(wish.ref, wish.key, wish.title, wish.folder, wish.size), uses))
     return tuple(out)
 
 
-def with_room_now(conn: sqlite3.Connection, unit: Unit, job_id: int) -> frozenset[int]:
-    """What the releases bring (episodes, or the film) that the last search of the unit before
-    *job_id* found and only room kept out, and that there is room for by now: titles may have gone
-    for them. None once a search since could have had them."""
+def _beside_old_files(
+    conn: sqlite3.Connection, wish: Wish, uses: tuple[DiskUse, ...]
+) -> tuple[DiskUse, ...]:
+    """*uses* with the files the release takes the place of: they give back their room."""
+    if wish.unit.kind == "movie":
+        old = conn.execute(
+            "SELECT r.path || '/' || t.path || '/' || f.relative_path, 0 FROM engine_movies t"
+            " JOIN engine_movie_files f ON f.id = t.file_id"
+            " JOIN engine_root_folders r ON r.id = t.root_folder_id WHERE t.id = ?",
+            (wish.unit.title_id,),
+        ).fetchall()
+    else:
+        marks = ", ".join("?" for _ in wish.slots)
+        old = conn.execute(
+            # rationale: only "?" placeholders are interpolated; every value is bound
+            "SELECT DISTINCT r.path || '/' || t.path || '/' || f.relative_path,"  # nosec B608
+            f" EXISTS (SELECT 1 FROM engine_episodes o WHERE o.file_id = f.id AND o.id NOT IN ({marks}))"
+            " FROM engine_episodes e JOIN engine_episode_files f ON f.id = e.file_id"
+            " JOIN engine_series t ON t.id = e.series_id"
+            f" JOIN engine_root_folders r ON r.id = t.root_folder_id WHERE e.id IN ({marks})",
+            (*wish.slots, *wish.slots),
+        ).fetchall()
+    paths = [(posixpath.normpath(path), bool(shared)) for path, shared in old if path is not None]
+    try:
+        return unwritten._replacing(lambda: uses, paths, wish.root, ())
+    except OSError:
+        return uses
+
+
+class RoomNow(NamedTuple):
+    """What a search is made again for, as there is room for it now."""
+
+    #: The episodes, or the film.
+    slots: frozenset[int] = frozenset()
+    #: The indexers that had a release of it.
+    indexers: frozenset[int] = frozenset()
+
+
+def with_room_now(conn: sqlite3.Connection, unit: Unit, job_id: int) -> RoomNow:
+    """What the releases bring that the last search of the unit before *job_id* found and only room
+    kept out, and that there is room for by now: titles may have gone for them. Nothing once a
+    search since could have had them, which one that an indexer with them did not answer cannot."""
     marks = ", ".join("?" for _ in _CUT_SHORT)
     last = conn.execute(
         # rationale: only "?" placeholders are interpolated; every value is bound
@@ -244,38 +587,74 @@ def with_room_now(conn: sqlite3.Connection, unit: Unit, job_id: int) -> frozense
         (unit.kind, unit.title_id, unit.season, job_id, *_CUT_SHORT),
     ).fetchone()
     if last is None or last["outcome"] != search_state.NO_SPACE:
-        return frozenset()
+        return RoomNow()
     found = conn.execute(
-        "SELECT size_bytes, parsed FROM engine_release_candidates c WHERE search_job_id = ?"
+        "SELECT size_bytes, parsed, indexer_id FROM engine_release_candidates c"
+        " WHERE search_job_id = ?"
         f" AND rank IS NOT NULL AND {_LACKED_ROOM}",
         (last["id"],),
     ).fetchall()
     free = free_bytes_for(conn, unit) if found else None
-    return frozenset(
-        slot
-        for row in found
-        if has_room(free, row["size_bytes"] or 0)
-        for slot in json.loads(row["parsed"] or "{}").get("episode_ids") or [unit.title_id]
+    fits = [row for row in found if has_room(free, row["size_bytes"] or 0)]
+    return RoomNow(
+        frozenset(
+            slot
+            for row in fits
+            for slot in json.loads(row["parsed"] or "{}").get("episode_ids") or [unit.title_id]
+        ),
+        frozenset(row["indexer_id"] for row in fits if row["indexer_id"] is not None),
     )
 
 
-def search_again(conn: sqlite3.Connection, now: datetime) -> int:
-    """Queue again, as it was asked for, each search whose release there is room for by now;
-    returns how many."""
+def keep_found(conn: sqlite3.Connection, job_id: int, now: datetime) -> None:
+    """Keep what the search *job_id* found as long as what waits for room, though no title goes
+    for it."""
+    with state.own_transaction(conn):
+        conn.execute(
+            "UPDATE engine_release_candidates SET expires_at = ? WHERE search_job_id = ?",
+            ((now + KEPT).isoformat(), job_id),
+        )
+
+
+def size_found(conn: sqlite3.Connection, unit: Unit) -> int:
+    """The size of the release the last search of the unit that ended for want of room would have
+    taken, or of the smallest that only room kept out; 0 where that is not kept."""
+    row = conn.execute(
+        "SELECT c.size_bytes FROM engine_search_jobs j"
+        " JOIN engine_release_candidates c ON c.search_job_id = j.id"
+        " WHERE j.kind = ? AND j.title_id = ? AND (j.season_number IS ? OR j.season_number IS NULL)"
+        f" AND j.outcome = ? AND j.reason != '{CHOSEN}' AND (c.rank IS NOT NULL"
+        f" OR ({_LACKED_ROOM} AND json_array_length(c.rejection) = 1))"
+        " ORDER BY j.id DESC, c.rank IS NULL, c.rank, c.size_bytes LIMIT 1",
+        (unit.kind, unit.title_id, unit.season, search_state.NO_SPACE),
+    ).fetchone()
+    return (row[0] or 0) if row else 0
+
+
+def search_again(
+    conn: sqlite3.Connection, now: datetime, fetch: Callable[[Wish], object] = lambda _wish: None
+) -> int:
+    """Queue again, as it was asked for, each search whose release there is room for by now, and
+    have *fetch* take each such copy a person chose; returns how many."""
+    _tidy(conn, now)
     found = waiting(conn, now)
     rooms = Rooms(conn) if found else None
-    ready = {}
+    ready: dict[Unit | str, Wish] = {}
     for wish in found:
         assert rooms is not None
-        if wish.unit in ready:
+        key = wish.ref if wish.chosen else wish.unit
+        if key in ready or (wish.chosen and wish.chosen.after > now.isoformat()):
             continue
         if wish.unsure:
             there = wish.size <= (allowance.spare_room(conn, wish.unit) or 0)
         else:
             there = has_room(rooms.into(wish.root, wish.library, wish.key), wish.size)
         if there:
-            ready[wish.unit] = wish
+            ready[key] = wish
     for wish in ready.values():
+        if wish.chosen:
+            fetch(wish)
+            continue
         search_state.enqueue(
             conn, wish.unit, wish.reason, now.isoformat(), requested_by=wish.requested_by
         )

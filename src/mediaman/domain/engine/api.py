@@ -323,6 +323,8 @@ class QueueItem:
     finishing: bool = False
     #: Shown as importing, but it waits, as for someone to stop watching what it replaces.
     waits: bool = False
+    #: A copy a person chose that is not fetched yet: it is once there is room for it.
+    unfetched: bool = False
 
     @property
     def stoppable(self) -> bool:
@@ -475,6 +477,8 @@ class RejectionKind(StrEnum):
     OVERRIDE = "override"
     #: The quality profile does not take it: its quality, size, language or age.
     PROFILE = "profile"
+    #: There is no room for it now.
+    ROOM = "room"
 
 
 @dataclass(frozen=True)
@@ -504,12 +508,14 @@ class Release:
     season_pack: bool = False
     rejections: tuple[Rejection, ...] = ()
 
-    def takeable(self, *, replace_existing: bool = False) -> bool:
+    def takeable(self, *, replace_existing: bool = False, waits: bool = False) -> bool:
         """Whether ``grab`` takes it: with no rejection, or with ``replace_existing`` and
-        rejections only about the file already there."""
-        return all(
-            replace_existing and r.kind is RejectionKind.EXISTING_FILE for r in self.rejections
-        )
+        rejections only about the file already there; with *waits*, want of room is none."""
+        passes = {
+            *([RejectionKind.EXISTING_FILE] if replace_existing else []),
+            *([RejectionKind.ROOM] if waits else []),
+        }
+        return all(r.kind in passes for r in self.rejections)
 
 
 @dataclass(frozen=True)
@@ -735,8 +741,11 @@ class Engine(Protocol):
         replace_existing: bool = False,
         pressed: bool = False,
         picked: bool = False,
+        waits: bool = False,
     ) -> str:
-        """Fetch *release* and return the download's ref.
+        """Fetch *release* and return the download's ref. With *waits*, one that only want of
+        room keeps out is taken too: room is made for it by the usual rules, or is waited for, and
+        it is listed as held for room and fetched under that ref once there is some.
 
         Pass ``replace_existing=True`` when the title or season already has files, an upgrade
         release with no rejection included: without it the download lands nothing.

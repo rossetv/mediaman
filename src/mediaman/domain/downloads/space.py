@@ -234,10 +234,12 @@ class Space:
             and room_is_made_on(folder, self._disks)
         )
 
-    def room(self, key: TitleKey, title: str, ref: str) -> dict[str, object]:
+    def room(self, key: TitleKey, title: str, ref: str, size: int = 0) -> dict[str, object]:
         """What the download or search *ref* of the title *key* needs of which disk, as far as
         the evictor's notice tells: the disk's name, the bytes it needs and, while room is made
-        for it, those still to go; each None when not known. With what a person pressed to have
+        for it, those still to go; each None when not known. *size* is that of a copy that is
+        fetched only once there is room for it: with no notice of it, that tells what it needs.
+        With what a person pressed to have
         removed for it: how much of that room is made, or why it was not all made."""
         if (ordered := self._ordered(key)) and (told := self._told(ordered)):
             return told
@@ -247,6 +249,13 @@ class Space:
             found = _by_path(folder, self._disks)
             disk = found.disk_key if found else None
         need = notice.need if notice else None
+        if notice is None and size and (found := self._disk_of(key)):
+            # Imported where used: with downloads off no engine code is loaded.
+            from mediaman.domain.engine.decide.specs import MIN_FREE_AFTER_BYTES
+
+            disk = found.disk_key
+            keep = self._config.keep_free_gb * GB if self._config.mode == "on" else 0
+            need = max(size + max(keep, MIN_FREE_AFTER_BYTES) - found.free_bytes, 0) or None
         making = notice is not None and notice.kind == MAKING_ROOM
         return {
             "disk": disk_name(disk, self._disks) if disk else None,
@@ -255,6 +264,15 @@ class Space:
             "share": None,
             "said": None,
         }
+
+    def _disk_of(self, key: TitleKey) -> LibraryDisk | None:
+        """The disk of the title's library, where it can be read."""
+        try:
+            title = self._engine.title_for(key.kind, tmdb_id=key.tmdb_id)
+        except EngineError:
+            return None
+        disk = _by_path(title.folder, self._disks) if title and title.folder else None
+        return disk if disk is not None and disk.trusted else None
 
     def _told(self, ordered: Sequence[Order]) -> dict[str, object] | None:
         """What *ordered*, all of one title, says of its room; None once that is past."""

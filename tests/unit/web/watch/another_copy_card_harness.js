@@ -227,6 +227,17 @@ const scenarios = {
     p.press('Back');
     return { shown: p.shown(), posts: p.calls.post, back: p.seen.back, waiting: p.waiting() };
   },
+  // The copy found waits for room, then downloads: each is said, and asked after as slowly.
+  async waitsForRoom() {
+    const waits = { ...at('downloading'), waits: true };
+    const p = page({ gets: [waits, waits, at('downloading')] });
+    p.open();
+    await settle();
+    const first = p.shown().steps;
+    await p.tick();
+    await p.tick();
+    return { first, then: p.shown().steps };
+  },
   async end() {
     const out = {};
     for (const step of ['waiting', 'retry', 'limit', 'not_in_arr']) {

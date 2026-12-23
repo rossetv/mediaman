@@ -28,9 +28,12 @@ from mediaman.domain.engine.api import (
     EVENTS_KEPT,
     MAYBE_ANOTHER,
     NO_ROOM,
+    STOPPED,
     UNNAMED_PACKS,
+    UNWANTED,
     EngineUnavailable,
     EpisodeRef,
+    GrabRefused,
     QueueItem,
     QueueStatus,
     TitleKey,
@@ -40,6 +43,7 @@ from mediaman.domain.engine.clients.base import DownloadClientError, DownloadJob
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab import allowance
+from mediaman.domain.engine.grab.grabber import LacksRoom
 from mediaman.domain.engine.importing.run import KEPT_SQL, disk_is_away
 from mediaman.domain.engine.importing.watcher import MISSING, REMOVED_BEFORE_IMPORT
 from mediaman.domain.engine.library import presence, store
@@ -191,7 +195,16 @@ class LiveEngine:
         )
         if not wanted:
             # Else asking for it again would take up the old search, counted from before.
-            _close_waiting(conn, unit_for(conn, key), seasons, now)
+            unit = unit_for(conn, key)
+            _close_waiting(conn, unit, seasons, now)
+
+            def of_seasons(wish: wishes.Wish) -> bool:
+                assert wish.chosen is not None
+                return (
+                    seasons is None or {e.season for e in wish.chosen.release.episodes} <= seasons
+                )
+
+            wishes.end_for(conn, unit, now, UNWANTED, of_seasons)
 
     def unfollow(self, key: TitleKey) -> None:
         actions.unfollow(self._conn(), self._parts.mode, key)
@@ -242,6 +255,14 @@ class LiveEngine:
             copies=copies,
             for_season=for_season,
         )
+        if not wanted:
+
+            def of_these(wish: wishes.Wish) -> bool:
+                assert wish.chosen is not None
+                return episodes.issuperset(wish.chosen.release.episodes)
+
+            conn = self._conn()
+            wishes.end_for(conn, unit_for(conn, key), self._clock(), UNWANTED, of_these)
 
     def ids_of(self, key: TitleKey) -> api.TitleIds:
         return reads.ids_of(self._conn(), key)
@@ -259,7 +280,38 @@ class LiveEngine:
         rows = conn.execute(
             f"SELECT g.* FROM engine_grabs g WHERE {reads.LIVE_SQL} ORDER BY g.id", _ACTIVE
         ).fetchall()
-        return (*self._downloads(conn, rows, jobs, speeds), *self._searching(conn))
+        return (
+            *self._downloads(conn, rows, jobs, speeds),
+            *self._unfetched(conn),
+            *self._searching(conn),
+        )
+
+    def _unfetched(self, conn: sqlite3.Connection) -> list[QueueItem]:
+        """The copies people chose that wait for room, each held for that as a download is."""
+        items = []
+        for wish in wishes.chosen(conn, self._clock()):
+            assert wish.chosen is not None
+            release = wish.chosen.release
+            items.append(
+                QueueItem(
+                    ref=wish.ref,
+                    key=wish.key,
+                    title=wish.title,
+                    status=QueueStatus.NEEDS_ATTENTION,
+                    episodes=release.episodes,
+                    episode_titles=wish.chosen.episode_titles,
+                    release_name=release.name,
+                    quality=release.quality,
+                    size_bytes=wish.size,
+                    remaining_bytes=wish.size,
+                    added_at=parse_iso_utc(wish.chosen.since),
+                    replaces_existing=True,
+                    asked=True,
+                    attention=NO_ROOM,
+                    unfetched=True,
+                )
+            )
+        return items
 
     def kept_downloads(self) -> tuple[QueueItem, ...]:
         conn = self._conn()
@@ -431,16 +483,23 @@ class LiveEngine:
         replace_existing: bool = False,
         pressed: bool = False,
         picked: bool = False,
+        waits: bool = False,
     ) -> str:
         _require_on(self._parts.mode)
         grabber = self._parts.grabber
         if grabber is None:
             raise EngineUnavailable("no download client is set up")
         verdict, ctx = self._parts.runner.verdict_for(release, replace_existing=replace_existing)
-        return grabber.grab(
-            verdict, ctx, origin="press", replace_existing=replace_existing, pressed=pressed,
-            picked=picked,
-        )  # fmt: skip
+        try:
+            return grabber.grab(
+                verdict, ctx, origin="press", replace_existing=replace_existing, pressed=pressed,
+                picked=picked,
+            )  # fmt: skip
+        except LacksRoom:
+            if not waits:
+                raise
+        now = self._clock()
+        return wishes.keep(self._conn(), ctx.unit, verdict.candidate, now, picked=picked)
 
     # --- Downloads ----------------------------------------------------------------
 
@@ -471,6 +530,9 @@ class LiveEngine:
         )
 
     def cancel(self, ref: str) -> None:
+        _require_on(self._parts.mode)
+        if wishes.end(self._conn(), ref, self._clock(), "cancelled by request"):
+            return
         actions.cancel(
             self._conn(),
             self._parts.mode,
@@ -491,6 +553,13 @@ class LiveEngine:
         )
 
     def retry(self, ref: str, *, fetch_next: bool = True) -> str | None:
+        _require_on(self._parts.mode)
+        conn, now = self._conn(), self._clock()
+        if any(wish.ref == ref for wish in wishes.chosen(conn, now)):
+            if fetch_next:
+                raise GrabRefused("nothing of it is fetched yet: it waits for room")
+            wishes.end(conn, ref, now, STOPPED)
+            return None
         # The download client may be slow, so the old job is removed by the search that fetches
         # the next one, before it does. Were this process to stop first, the watcher removes it.
         removals: list[actions.Removal] = []
@@ -738,6 +807,7 @@ class LiveEngine:
                     else UNNAMED_PACKS
                     if progress.unnamed_packs
                     else "",
+                    size_bytes=wishes.size_found(conn, unit) if progress.no_space else 0,
                     looking=progress.looking,
                     outcome="another"
                     if unit in another

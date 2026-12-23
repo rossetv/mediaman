@@ -117,6 +117,7 @@ _TOLD = {
         "client_busy",
         "library_away",
         "not_fetched",
+        "unheard",
         "failed",
         "another",
     )
@@ -368,7 +369,7 @@ def _can(state: State, parts: Sequence[Part], *, outage: str, makes_room: bool) 
     if makes_room and any(p.stuck == "room" for p in parts):
         can.append("room")
     # Only of a copy that is held is there a smaller one to ask for.
-    if any(p.stuck == "room" for p in downloads):
+    if any(p.stuck == "room" and p.download and not p.download.unfetched for p in downloads):
         can.append("smaller")
     if any(p.stuck == "other" for p in downloads):
         can.append("another")
@@ -855,7 +856,8 @@ def _room_of(
                 waiting = bool(card.get("space"))
             else:
                 continue
-            found[q.ref] = (waiting, space.room(q.key, q.title, q.ref))
+            size = q.size_bytes if q.unfetched or q.status is QueueStatus.SEARCHING else 0
+            found[q.ref] = (waiting, space.room(q.key, q.title, q.ref, size))
     return found
 
 

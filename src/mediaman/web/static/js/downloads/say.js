@@ -45,6 +45,7 @@
     unavailable: 'No indexer answered.',
     client_busy: 'The download program was busy. It tries again by itself.',
     library_away: DISK_AWAY,
+    unheard: 'The indexer that had a copy didn’t answer. mediaman asks it again by itself.',
     not_fetched: 'A copy was found but couldn’t be fetched. It tries again by itself.',
     failed: 'The last copy failed. mediaman keeps looking by itself.',
     none_better: 'The copy you have is the best there is right now.',

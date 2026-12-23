@@ -31,6 +31,8 @@
   var DOWNLOAD_POLL_MS = 30000;
   var UNDER_WAY = { looking: 0, downloading: 1, replacing: 2 };
   var STEPS = ['Looking for a copy that plays', 'Downloading it', 'Replacing the old copy'];
+  // The second of them while the copy found is not fetched yet for want of room.
+  var WAITS = 'Waiting for room on the disk';
   var LEAVE = 'You can leave this page — the copy keeps coming.';
   var OFFER_TITLE = 'This file can’t play here';
   // Only a Dolby Vision 5 file has a rule for a copy that plays; any other is a different release, with no proof.
@@ -58,7 +60,8 @@
     var s = data && data.step;
     if (UNDER_WAY[s] !== undefined) {
       var at = UNDER_WAY[s];
-      return { name: 'run-' + s, kind: 'run', at: at, title: 'Getting another copy', line: STEPS[at] + ' (' + (at + 1) + ' of ' + STEPS.length + ')', note: LEAVE };
+      var waits = s === 'downloading' && data.waits === true;
+      return { name: 'run-' + (waits ? 'waiting' : s), kind: 'run', at: at, waits: waits, title: 'Getting another copy', line: (waits ? WAITS : STEPS[at]) + ' (' + (at + 1) + ' of ' + STEPS.length + ')', note: LEAVE };
     }
     if (s === 'done') {
       // The server's own words where it has them, as when the file was changed by someone else meanwhile.
@@ -170,7 +173,7 @@
     function schedule() {
       // Nothing is under way while the offer shows: the press is what starts it.
       if (closed || ended || timer || polling || document.hidden || showing === 'offer') return;
-      timer = setTimeout(MM.api.poll(poll), showing === 'run-downloading' ? DOWNLOAD_POLL_MS : POLL_MS);
+      timer = setTimeout(MM.api.poll(poll), showing === 'run-downloading' || showing === 'run-waiting' ? DOWNLOAD_POLL_MS : POLL_MS);
     }
 
     function onVisible() {
@@ -232,9 +235,9 @@
     return li;
   }
 
-  function steps(at) {
+  function steps(at, waits) {
     var list = el('ol', 'copy-steps');
-    STEPS.forEach(function (text, i) { list.appendChild(row(i < at ? 'done' : i === at ? 'now' : 'next', text)); });
+    STEPS.forEach(function (text, i) { list.appendChild(row(i < at ? 'done' : i === at ? 'now' : 'next', waits && i === at ? WAITS : text)); });
     return list;
   }
 
@@ -265,7 +268,7 @@
       var acts = [['Back', function () { if (o.onBack) o.onBack(); }]];
       var parts;
       if (v.kind === 'run') {
-        parts = [steps(v.at), note(v.note)];
+        parts = [steps(v.at, v.waits), note(v.note)];
       } else if (v.done) {
         var all = el('ol', 'copy-steps');
         STEPS.forEach(function (text) { all.appendChild(row('done', text)); });

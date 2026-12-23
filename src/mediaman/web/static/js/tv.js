@@ -2262,6 +2262,7 @@
   var COPY_POLL_MS = 3000;
   var COPY_DOWNLOAD_POLL_MS = 30000;  // a download takes minutes to hours: nobody waits on it by the second
   var COPY_STEPS = ['Looking for a copy that plays', 'Downloading it', 'Replacing the old copy'];
+  var COPY_WAITS = 'Waiting for room on the disk';  // while the copy found is not fetched yet
   var COPY_UNDER_WAY = { looking: 0, downloading: 1, replacing: 2 };
   var COPY_LEAVE = 'You can leave this page &mdash; the copy keeps coming.';
   var COPY_OFFER = 'Get another copy fetches a different copy of this title. It takes a few minutes.';
@@ -2305,6 +2306,7 @@
   /* *quiet*: the answer was asked for before a press, or while one is on its way, and may not know of it. */
   function copyTake(c, data, quiet) {
     var was = c.data && c.data.step;
+    var waited = Boolean(c.data && c.data.waits);
     var wasOld = c.old;
     if (!c.heard) { c.heard = true; c.old = data.step === 'done'; }
     else if (data.step && data.step !== 'done') c.old = false;
@@ -2324,7 +2326,7 @@
     c.lost = false;
     c.error = null;
     c.data = data;
-    return was !== data.step;
+    return was !== data.step || waited !== Boolean(data.waits);
   }
   function copyPoll(c) {
     c.timer = null;
@@ -2378,11 +2380,11 @@
     copyPoll(c);
     show();
   }
-  function copySteps(at, all) {
+  function copySteps(at, all, waits) {
     var out = '<div class="cst">';
     for (var i = 0; i < COPY_STEPS.length; i++) {
       var mode = all || i < at ? 'done' : i === at ? 'now' : 'next';
-      out += '<div class="cs ' + mode + '"><span class="ci">' + (mode === 'done' ? glyph('tick') : '') + '</span>' + COPY_STEPS[i] + (mode === 'now' ? '<i class="cb"></i>' : '') + '</div>';
+      out += '<div class="cs ' + mode + '"><span class="ci">' + (mode === 'done' ? glyph('tick') : '') + '</span>' + (waits && mode === 'now' ? COPY_WAITS : COPY_STEPS[i]) + (mode === 'now' ? '<i class="cb"></i>' : '') + '</div>';
     }
     return out + '</div>';
   }
@@ -2392,7 +2394,7 @@
     if (!copyOffered()) return null;
     var c = copyNow(), data = c.data, step = data && data.step;
     if (COPY_UNDER_WAY[step] !== undefined) {
-      return page(middle('Getting another copy', copySteps(COPY_UNDER_WAY[step]) + '<div class="cn">' + COPY_LEAVE + '</div>', [['Back', 's']]));
+      return page(middle('Getting another copy', copySteps(COPY_UNDER_WAY[step], false, data.waits) + '<div class="cn">' + COPY_LEAVE + '</div>', [['Back', 's']]));
     }
     if (step === 'done') {
       return page(middle('Another copy is ready', copySteps(0, true) + '<div class="cn">' + (data.reason ? esc(data.reason) : 'The new copy is in. It plays here now.') + '</div>', [['Play', 'r'], ['Back', 's']]));

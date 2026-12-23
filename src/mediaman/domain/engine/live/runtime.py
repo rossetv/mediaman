@@ -421,7 +421,7 @@ class Runtime:
             ticker.queue_due(self._connect(), self._clock())
 
         def room() -> None:
-            wishes.search_again(self._connect(), self._clock())
+            wishes.search_again(self._connect(), self._clock(), runner.take_chosen)
 
         def upgrades() -> None:
             allowance.note_waiting(self._connect())

@@ -99,6 +99,8 @@ _sleep = time.sleep
 _SAYS: dict[str, str] = {
     "looking": "Looking for a copy that plays.",
     "downloading": "Downloading a copy that plays. The old copy stays until it is in.",
+    "waits": "A copy that plays was found. It’s downloaded once there is room for it on the disk."
+    " The old copy stays until it is in.",
     "replacing": "Putting the new copy in place of the old one.",
     "done": "The new copy is in.",
     "waiting": "No copy that plays was found yet. mediaman looks again every day.",
@@ -108,6 +110,7 @@ _SAYS: dict[str, str] = {
 _PLEX_UNREACHABLE = "mediaman couldn’t reach Plex."
 _DOWNLOAD_FAILED = "The download failed."
 _NOT_DOWN = "The download didn’t finish."
+_STILL_NO_ROOM = "There’s no room yet for the copy that was found."
 # Where a swap ends with nothing swapped.
 _REMOVED = "This title was removed from the library, so mediaman stopped getting another copy."
 _CHANGED = "A different copy is in place now, so mediaman left it as it is."
@@ -259,6 +262,8 @@ def state(swap: Swap) -> dict[str, object]:
         "reason": swap.reason,
         "tried": True,
     }
+    if swap.step == "downloading" and swap.reason == _SAYS["waits"]:
+        said["waits"] = True
     # Its reason is then said in place of why the file cannot play.
     return {**said, "gave_up": True} if gave_up else said
 
@@ -1081,7 +1086,7 @@ def _look_engine(
     for release in chosen:
         conn.commit()
         try:
-            ref = engine.grab(release, replace_existing=True, pressed=pressed)
+            ref = engine.grab(release, replace_existing=True, pressed=pressed, waits=True)
         except (GrabRefused, ReleaseGone) as exc:
             logger.info("swap: %s was not taken; the next copy is tried", release.name)
             # Once an indexer says a copy is gone, the ones after it keep to the usual limits.
@@ -1203,6 +1208,7 @@ def _follow_engine(
     since = grabbed - timedelta(minutes=1) if grabbed else None
     after = 0
     until = now_utc() + _DOWNLOAD_FOR
+    item: QueueItem | None = None
     while True:
         if _deleted(conn, swap):
             # Not followed to its end: the engine would put it in, bringing the title back.
@@ -1242,8 +1248,12 @@ def _follow_engine(
                 return _retry(conn, swap, said or _DOWNLOAD_FAILED, release=None, download_id=None)
             if item.status is QueueStatus.IMPORTING and swap.step != "replacing":
                 swap = _save(conn, swap, step="replacing", reason=_SAYS["replacing"])
+            says = _SAYS["waits" if item.unfetched else "downloading"]
+            if swap.step == "downloading" and swap.reason != says:
+                swap = _save(conn, swap, reason=says)
         if now_utc() >= until:
-            return _retry(conn, swap, _NOT_DOWN)
+            waits = item is not None and item.unfetched
+            return _retry(conn, swap, _STILL_NO_ROOM if waits else _NOT_DOWN)
         _sleep(_DOWNLOAD_EVERY_S)
 
 

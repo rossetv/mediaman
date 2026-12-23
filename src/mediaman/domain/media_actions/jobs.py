@@ -772,7 +772,11 @@ def look_now(row: Row) -> None:
 
 def _stuck(row: Row, why: str) -> list[QueueItem]:
     """The downloads of *row* that wait for a person for *why*: "room" or "other"."""
-    return [p.download for p in row.parts if p.download is not None and p.stuck == why]
+    return [
+        p.download
+        for p in row.parts
+        if p.download is not None and p.stuck == why and not p.download.unfetched
+    ]
 
 
 def smaller_copies(row: Row) -> frozenset[str]:

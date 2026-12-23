@@ -795,6 +795,7 @@
         line.appendChild(document.createTextNode(' · keeps ' + andList(have.languages.map(shortName))));
       }
       c.appendChild(line);
+      if (ver.waits && !still) c.appendChild(span('lp-ver-line', 'Waits for room on the disk first'));
       if (!still) c.appendChild(icon('i-chevron-right', 'lp-ver-go'));
       return c;
     }
@@ -976,6 +977,7 @@
       var ul = el('ul', 'lp-facts');
       function li(ic, text, cls) { var x = el('li', cls || ''); x.appendChild(icon(ic)); x.appendChild(span('', text)); ul.appendChild(x); }
       li('i-download', 'Downloads ' + (sizeText(ver.size_bytes) || 'it') + (ver.indexer ? ' from ' + ver.indexer : '') + '. That takes minutes to hours.');
+      if (ver.waits) li('i-clock', 'There’s no room for it yet. It downloads by itself once there is, and older titles may be removed to make room.');
       li('i-play', 'What you have keeps playing until the new copy is in. Then it takes its place, for everyone here.');
       var gone = (ver.loses || []).map(shortName);
       if (gone.length) li('i-triangle-exclamation', andList(gone) + ' audio goes with the old copy. mediaman keeps one copy of each ' + thing() + '.', 'lp-warn');

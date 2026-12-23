@@ -211,6 +211,24 @@ def test_copies_offered_have_the_language_and_would_be_taken_best_first(alice, s
     assert searched == [(SHOW, 1, 7)]
 
 
+def test_a_copy_there_is_no_room_for_is_offered_and_waits_for_room(alice, engine):
+    engine.make_room(3_999)
+    assert [c["waits"] for c in _search(alice).json()["found"]] == [True, True]
+
+    assert _ask(alice).status_code == 200
+    ref = _going(engine)
+    (copy,) = _copies(alice)
+    assert copy["status"] == "waiting_for_space"
+
+    engine.make_room(None)
+    (copy,) = _copies(alice)
+    assert copy["status"] == "downloading" and _going(engine) == ref
+
+    engine.cancel(ref)
+    (copy,) = _copies(alice)
+    assert copy["status"] == "failed", "called back, another can be asked for"
+
+
 def test_a_search_the_daily_limits_stopped_says_so(alice, engine, monkeypatch):
     def used_up(*of):
         raise DailyLimitUsed
@@ -582,7 +600,7 @@ def test_the_copy_a_person_takes_from_the_list_is_their_own_pick(alice, engine, 
     monkeypatch.setattr(engine, "grab", lambda found, **kw: how.append(kw) or grab(found, **kw))
     _search(alice)
     assert _ask(alice).status_code == 200
-    assert how == [{"replace_existing": True, "picked": True}]
+    assert how == [{"replace_existing": True, "picked": True, "waits": True}]
 
 
 @pytest.mark.parametrize(

@@ -21,6 +21,7 @@ from mediaman.domain.engine.api import (
     DELETED_BY_HAND,
     EVENTS_KEPT,
     INDEXER_DOWN,
+    NO_ROOM,
     STOPPED,
     UNWANTED,
     Added,
@@ -137,6 +138,8 @@ class _Grab:
     #: A person asked for this very download.
     asked: bool = False
     finishing: bool = False
+    #: Chosen, and to be fetched once there is room.
+    unfetched: bool = False
 
     @property
     def stoppable(self) -> bool:
@@ -168,6 +171,7 @@ class FakeEngine:
         self._failures: dict[tuple[TitleKey, Unit], int] = {}
         self._trouble: str | None = None
         self._client_paused = False
+        self._room: int | None = None
         self._disk: set[str] = set()
         self._next_ref = itertools.count(1)
 
@@ -491,6 +495,7 @@ class FakeEngine:
                 disk_away=grab.disk_away,
                 asked=grab.asked,
                 finishing=grab.finishing,
+                unfetched=grab.unfetched,
             )
             for grab in grabs.values()
         ]
@@ -607,6 +612,7 @@ class FakeEngine:
         replace_existing: bool = False,
         pressed: bool = False,
         picked: bool = False,
+        waits: bool = False,
     ) -> str:
         self._answering()
         tracked = self._tracked(release.key)
@@ -624,11 +630,25 @@ class FakeEngine:
         if any(_unit(s) in tracked.evicted for s in slots):
             raise Evicted(f"{tracked.title.name} was evicted")
         judged = self._judged(offered)
-        if not judged.takeable(replace_existing=replace_existing):
+        if not judged.takeable(replace_existing=replace_existing, waits=waits):
             raise GrabRefused("; ".join(r.text for r in judged.rejections))
         if any(s in self._covered(release.key) for s in slots):
             raise GrabRefused("a download already covers it")
-        return self._start(offered, replace_existing=replace_existing, asked=True)
+        ref = self._start(offered, replace_existing=replace_existing, asked=True)
+        if not judged.takeable(replace_existing=replace_existing):
+            grab = self._grabs[ref]
+            grab.status, grab.attention = QueueStatus.NEEDS_ATTENTION, NO_ROOM
+            grab.unfetched = True
+        return ref
+
+    def make_room(self, bytes_free: int | None) -> None:
+        """There is room for a release of so many bytes from now on, None for any; each copy that
+        waited for no more is fetched."""
+        self._room = bytes_free
+        for grab in self._grabs.values():
+            if grab.unfetched and (bytes_free is None or grab.release.size_bytes <= bytes_free):
+                grab.status, grab.attention = QueueStatus.QUEUED, ""
+                grab.unfetched = False
 
     def carry_over(self) -> None:
         """The fake keeps no row by another app's id."""
@@ -1024,6 +1044,8 @@ class FakeEngine:
             for term in overrides.refused_terms
             if _words(term) in name
         )
+        if self._room is not None and release.size_bytes > self._room:
+            found.append(Rejection(RejectionKind.ROOM, "not enough free space to import it"))
         if all(s in tracked.files for s in self._slots_of(release)):
             found.append(
                 Rejection(RejectionKind.EXISTING_FILE, "everything it holds has a file already")

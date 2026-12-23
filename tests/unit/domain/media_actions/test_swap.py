@@ -319,6 +319,44 @@ def test_a_copy_a_person_stopped_is_closed_and_no_other_is_looked_for(
     assert after.step == "not_in_arr" and coming(fake) == []
 
 
+def test_a_copy_there_is_no_room_for_waits_and_is_put_in_once_there_is(monkeypatch, conn, plex):
+    fake = film_engine()
+    old = file_of(fake, FILM)
+    fake.make_room(3_999)
+    pressed_film(monkeypatch, conn, plex, fake)
+    said = []
+
+    def sleep(seconds):
+        said.append(swap.state(swap.load(conn, "401")))
+        assert len(coming(fake)) == 1 and len(said) < 4
+        if len(said) == 1:
+            assert file_of(fake, FILM) == old
+            fake.make_room(None)
+        elif len(said) == 2:
+            fake.finish(next(q.ref for q in fake.queue() if q.release_name))
+
+    monkeypatch.setattr(swap, "_sleep", sleep)
+    done = run(conn)
+
+    assert [(one["step"], "waits" in one) for one in said] == [
+        ("downloading", True),
+        ("downloading", False),
+    ]
+    assert "room" in said[0]["reason"] and "old copy stays" in said[0]["reason"]
+    assert done.step == "done" and file_of(fake, FILM) != old
+
+
+def test_a_copy_there_is_room_for_goes_before_a_better_one_there_is_none_for(
+    monkeypatch, conn, plex
+):
+    fake = film_engine()
+    fake.make_room(3_999)
+    fake.offer(replace(release(FILM, "Film.2020.1080p", quality="WEBDL-1080p"), size_bytes=2_000))
+    pressed_film(monkeypatch, conn, plex, fake)
+
+    assert run(conn, follow=False).release == "Film.2020.1080p"
+
+
 def test_a_download_not_in_within_a_day_is_looked_at_again_daily(monkeypatch, conn, plex):
     fake = film_engine()
     pressed_film(monkeypatch, conn, plex, fake)

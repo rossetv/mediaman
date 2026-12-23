@@ -280,8 +280,12 @@ def _engine_reader(
         entries = [q for q in queue if ours(q.episodes)]
         if entries:
             held = [q for q in entries if q.status is QueueStatus.NEEDS_ATTENTION]
-            # One that waits for room on its way is not stuck.
-            if not all(q.attention == NO_ROOM and space.waits(q.key, q.title, q.ref) for q in held):
+            # One that waits for room on its way is not stuck, nor one that is fetched once there
+            # is some.
+            if not all(
+                q.attention == NO_ROOM and (q.unfetched or space.waits(q.key, q.title, q.ref))
+                for q in held
+            ):
                 return "stuck", _engine_progress(entries), None
             if held:
                 return "waiting_for_space", _engine_progress(entries), None
@@ -518,6 +522,8 @@ def _release_shown(release: Release, have: list[str]) -> dict[str, object]:
         "indexer": release.indexer,
         "season_pack": release.season_pack,
         "loses": [code for code in have if code not in languages],
+        # Downloaded only once there is room for it.
+        "waits": not release.takeable(replace_existing=True),
     }
 
 
@@ -647,7 +653,8 @@ def get_copy(
     request: Request, rating_key: str, body: _GetCopy, username: str = Depends(get_current_user)
 ) -> Response:
     """Download the copy at *index* of what this person's last search found, as a new request
-    is: it replaces the file of the episode, season or movie once it is in."""
+    is: it replaces the file of the episode, season or movie once it is in. One there is no room
+    for waits for that."""
     limited = _check_rate_limits(username, request)
     if limited is not None:
         return limited
@@ -675,7 +682,7 @@ def get_copy(
         return respond_err("unreachable", status=502)
     conn.commit()
     try:
-        engine.grab(found, replace_existing=True, picked=True)
+        engine.grab(found, replace_existing=True, picked=True, waits=True)
     except ReleaseGone:
         return respond_err(
             "gone",

@@ -53,6 +53,9 @@ DAILY_LIMIT = "daily_limit"
 NO_SPACE = "no_space"
 #: The same of one that may be another title's, which no title goes to make room for.
 UNSURE_NO_SPACE = "unsure_no_space"
+#: How a search ends that was made as there was room at last, and that an indexer which had the
+#: release did not answer.
+UNHEARD = "unheard"
 #: The ``engine_meta`` key of the turns the indexers owe, as [indexer id, unit, since when].
 _OWED_KEY = "owed_searches"
 #: What the ``engine_meta`` keys of the backlog's last ask by a name start with, one a unit.
@@ -322,6 +325,8 @@ def other_copy(conn: sqlite3.Connection, kind: str, tmdb_id: int) -> str | None:
         "SELECT j.reason, j.finished_at, j.outcome FROM engine_search_jobs j"
         f" JOIN {table} t ON t.id = j.title_id WHERE j.kind = ? AND t.tmdb_id = ?"
         " AND (j.finished_at IS NOT NULL OR j.reason = 'retry')"
+        # A copy a person chose waits by itself: it is no search.
+        " AND j.reason != 'chosen'"
         " ORDER BY j.finished_at IS NOT NULL, j.finished_at DESC, j.id DESC LIMIT 1",
         (kind, tmdb_id),
     ).fetchone()

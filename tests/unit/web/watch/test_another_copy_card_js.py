@@ -74,6 +74,12 @@ def test_a_swap_already_under_way_shows_its_steps_and_asks_for_nothing_again() -
     assert out["posts"] == 0 and out["back"] == 1 and out["waiting"] == 1
 
 
+def test_a_copy_that_waits_for_room_is_not_said_to_be_downloading() -> None:
+    out = _run("waitsForRoom")
+    assert _modes(out["first"]) == _modes(out["then"]) == ["done", "now", "next"]
+    assert "room" in out["first"][1][1] and "Downloading" in out["then"][1][1]
+
+
 def test_a_swap_given_up_on_says_why_and_offers_to_try_again() -> None:
     shown = _run("gaveUp")
     assert "No copy that came could be used." in shown["lines"]

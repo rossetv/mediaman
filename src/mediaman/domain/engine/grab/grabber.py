@@ -136,6 +136,10 @@ class HeldBack(GrabRefused):
         self.for_room = for_room
 
 
+class LacksRoom(GrabRefused):
+    """Only want of room keeps the release out."""
+
+
 class SendTo(Protocol):
     """Where grabs go: the download client, its row and its category for each kind of library."""
 
@@ -263,8 +267,10 @@ class Grabber:
         only_way: bool = False,
         pressed: bool = False,
         picked: bool = False,
+        ref: str | None = None,
     ) -> str:
-        """Take the verdict's release for the title of *ctx* and return the grab's ref.
+        """Take the verdict's release for the title of *ctx* and return the grab's ref, *ref* where
+        it has one already.
 
         *origin* is why it is taken: ``press``, ``rss``, ``backlog``, ``retry``, or
         ``upgrade`` (which needs *replace_existing*). With *replace_existing* it is stored
@@ -277,7 +283,8 @@ class Grabber:
         place of a file only where it is surely the title's, whoever asked.
         A grab the client could not take yet is returned too: it waits for the client.
         A pack whose NZB lists videos nobody could tell apart is not sent (``NamesNoEpisode``).
-        Raises ``Evicted``, ``GrabRefused``, ``ReleaseGone`` and ``EngineUnavailable``, the
+        Raises ``Evicted``, ``GrabRefused`` (as ``LacksRoom`` where only room is wanting),
+        ``ReleaseGone`` and ``EngineUnavailable``, the
         last as ``WaitingFull`` when too many grabs already wait for the client, or as
         ``LibraryAway``.
         """
@@ -290,9 +297,12 @@ class Grabber:
         conn = self._connect()
         if ctx.evicted.intersection(slots) or _evicted(conn, unit, slots):
             raise Evicted(f"{candidate.name}: part of what it holds was evicted")
-        if not all(
-            replace_existing and r.kind is RejectionKind.EXISTING_FILE for r in verdict.rejections
-        ):
+        refused = [
+            r
+            for r in verdict.rejections
+            if not (replace_existing and r.kind is RejectionKind.EXISTING_FILE)
+        ]
+        if any(r.kind is not RejectionKind.ROOM for r in refused):
             if _found_gone(conn, unit, candidate):
                 raise ReleaseGone(f"{candidate.name}: {GONE}")
             if untold := _held_untold(conn, unit, candidate):
@@ -343,7 +353,11 @@ class Grabber:
         fills = any(s not in ctx.standings and s not in others for s in slots)
         limited = not asked and (upgrades or bool(others))
         doubted = not picked and unsure(candidate, ctx)
-        tracking_id = uuid.uuid4().hex
+        if refused:
+            # No title goes for one in doubt, so it does not wait for that.
+            short = GrabRefused if doubted else LacksRoom
+            raise short(f"{candidate.name}: {refused[0].text}")
+        tracking_id = ref or uuid.uuid4().hex
         quality, revision = candidate.quality, candidate.revision
         try:
             # Only these take turns: a person's grab never waits on a disk that hangs.
