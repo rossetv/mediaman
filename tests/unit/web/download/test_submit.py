@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
 from datetime import UTC, datetime
 
 import pytest
@@ -128,22 +127,6 @@ def test_a_show_link_says_which_seasons_stayed_out(app_factory, conn, secret_key
     conn.commit()
     data = _post(app_factory, conn, _make_token(secret_key, "Salt Road", "tv", 602)).json()
     assert data["kept_out"].startswith("Season 2 was deleted by an admin")
-
-
-def test_a_link_for_a_show_here_but_for_a_held_episode_says_so(
-    app_factory, conn, secret_key, engine, monkeypatch
-):
-    engine.add_title(SHOW)
-    state = engine.states([SHOW])[SHOW]
-    here = replace(
-        state,
-        status=TitleStatus.IN_LIBRARY,
-        seasons=tuple(replace(s, with_file=1, missing=0, held=1) for s in state.seasons),
-    )
-    monkeypatch.setattr(engine, "states", lambda keys: {SHOW: here})
-    resp = _post(app_factory, conn, _make_token(secret_key, "Severance", "tv", 601))
-    assert resp.json()["download_state"] == "in_library"
-    assert resp.json()["kept_out"] == "1 episode is still missing."
 
 
 @pytest.mark.parametrize(("role", "status"), [("viewer", 403), ("admin", 200)])

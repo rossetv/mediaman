@@ -20,7 +20,6 @@ from mediaman.domain.engine.api import (
     NO_ROOM,
     Asks,
     EpisodeRef,
-    EpisodeState,
     QueueItem,
     QueueStatus,
     Release,
@@ -88,7 +87,7 @@ VIEWER = {
         "sought", "next_look",
     },
     "season": {
-        "number", "status", "asked", "askable", "refusal", "have", "out", "all", "stopped", "checks",
+        "number", "status", "asked", "askable", "refusal", "have", "out", "all", "stopped",
         "unlisted", "sought", "airs", "evicted", "part", "coming",
     },
     "part": {
@@ -984,27 +983,6 @@ def test_a_held_episode_plex_files_under_another_show_says_so(client, fake, conn
     files[slot] = replace(files[slot], path=EPISODE_FILE)
 
     assert _episode_states(client) == ["misfiled", "unset", "unset", "unset"]
-
-
-def test_an_episode_that_waits_for_a_check_is_not_said_to_be_looked_for(client, fake, monkeypatch):
-    _mixed(fake)
-    states, episodes = fake.states, fake.episodes
-
-    def held(keys):
-        found = states(keys)
-        seasons = tuple(replace(s, held=int(s.number == 1)) for s in found[SHOW].seasons)
-        return {SHOW: replace(found[SHOW], seasons=seasons)}
-
-    def listed(key, season=None):
-        extra = EpisodeState(EpisodeRef(1, 5), "", PAST, True, False, False, held=True)
-        return (*episodes(key, season), extra)
-
-    monkeypatch.setattr(fake, "states", held)
-    monkeypatch.setattr(fake, "episodes", listed)
-
-    assert _seasons(client)[1]["checks"] == 1
-    season = client("alex").get("/api/watch/title/tmdb-tv-601/season/1").json()
-    assert [(m["number"], m["state"]) for m in season["missing"]][-1] == (5, "check")
 
 
 def test_an_episode_is_found_by_three_letters_of_its_name(client, fake):

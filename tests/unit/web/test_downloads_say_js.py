@@ -145,12 +145,8 @@ def test_a_viewer_is_told_nothing_of_an_admin_s() -> None:
     assert _run("made")["viewerNoneTaken"] == "No good copy is out there yet."
 
 
-def test_a_search_held_back_by_another_show_s_copies_says_why_to_an_admin_alone() -> None:
+def test_a_search_for_a_copy_that_may_be_another_title_s_says_why_no_room_is_made() -> None:
     made = _run("made")
-    assert made["anothers"] == [
-        "The copies found so far were of another show. It goes on looking.",
-        "No good copy is out there yet.",
-    ]
     assert made["unsureRoom"] == (
         "A copy was found that may be another title’s, so nothing is removed to make room for it."
         " It goes on once there is room."

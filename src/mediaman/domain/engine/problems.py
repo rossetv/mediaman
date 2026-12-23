@@ -25,7 +25,7 @@ from mediaman.domain.engine.news_server import NOT_PROVEN as NEWS_NOT_PROVEN
 from mediaman.domain.engine.news_server import PROBLEM as NEWS_SERVER_PROBLEM
 
 Level = Literal["setup", "stop", "warn", "wait"]
-State = Literal["ready", "setup", "stop", "care", "trial"]
+State = Literal["ready", "setup", "stop", "care"]
 Kind = Literal["movie", "tv", "anime"]
 #: How NZBGet took being asked. ``silent`` is no usable answer.
 NzbgetAnswer = Literal[
@@ -338,8 +338,6 @@ def judge(facts: Facts) -> list[Problem]:
 
 def state(facts: Facts, problems: Iterable[Problem]) -> State:
     """The verdict: from the first problem that does not pass by itself."""
-    if facts.mode == "shadow":
-        return "trial"
     for problem in problems:
         if problem.level == "warn":
             return "care"

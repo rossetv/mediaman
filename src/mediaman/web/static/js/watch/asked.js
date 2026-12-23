@@ -94,7 +94,7 @@
   /* The server's note of what is there is a sentence, and a card has room for its count alone. */
   function short(note) {
     var here = /^(\d+ of \d+) episodes? (?:is|are) ready/.exec(note);
-    return here ? here[1] + ' ready' : note.replace(/^(\d+) episodes? (?:is|are) still missing.*/, '$1 still missing');
+    return here ? here[1] + ' ready' : note;
   }
 
   /* [what it says, whether with the dot of one just arrived, what is read out where that is more] */

@@ -28,7 +28,6 @@ from mediaman.domain.downloads.space import Space, is_making
 from mediaman.domain.downloads.strip import HOLD_S, STUCK_AFTER_SEARCHES
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
-    ANOTHERS,
     CLIENT_PAUSED,
     NO_ROOM,
     Asks,
@@ -138,8 +137,6 @@ _TOLD = {
 # is why: it goes on by itself once the server answers.
 _NOT_SENT = "client_busy"
 _HELD_UP = "news_server"
-# The same while so many copies were another show's that only one that says whose it is is taken.
-_ANOTHERS = "anothers"
 # What is told of a search that was answered and brought nothing.
 _CAME_TO_NOTHING = frozenset(
     {
@@ -149,7 +146,6 @@ _CAME_TO_NOTHING = frozenset(
         "chosen_gone",
         "chosen_over",
         "failed",
-        _ANOTHERS,
     }
 )
 # The fields every row has, and those a viewer's may have besides ``stuck``.
@@ -445,8 +441,6 @@ def _search_part(
         "given_up" if q.gave_up else "stuck" if q.searches >= STUCK_AFTER_SEARCHES else "searching"
     )
     told = _HELD_UP if server_down and q.outcome == _NOT_SENT else _TOLD.get(q.outcome, "")
-    if q.attention == ANOTHERS and told in ("", "none_found", "none_taken", "failed"):
-        told = _ANOTHERS
     part = Part(
         state=state,
         episodes=q.episodes,

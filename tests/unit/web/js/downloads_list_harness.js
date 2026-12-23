@@ -178,9 +178,8 @@ const scenarios = {
       past: await as({ next_look: '2026-03-05T17:00:00+00:00' }),
       looking: await as({ looking: true }),
       room: await as({ told: 'no_space' }),
-      others: await as({ told: 'anothers' }),
       show: await as({ kind: 'show', seasons: [2, 3], who: ['mia'] }),
-      viewer: await as({ told: 'anothers', look: false, cancel: 'forget' }, { admin: false }),
+      viewer: await as({ told: 'none_found', look: false, cancel: 'forget' }, { admin: false }),
       setup: await as({}, { setup: 'Add an indexer in Settings and it starts looking.' }),
     };
   },

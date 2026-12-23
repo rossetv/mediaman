@@ -14,7 +14,6 @@ from mediaman.domain.downloads.queue.from_engine import engine_queue
 from mediaman.domain.downloads.strip import STUCK_AFTER_SEARCHES
 from mediaman.domain.engine import current, news_server
 from mediaman.domain.engine.api import (
-    ANOTHERS,
     CLIENT_PAUSED,
     NO_ROOM,
     EpisodeRef,
@@ -478,16 +477,6 @@ def test_a_copy_found_that_has_no_room_needs_somebody_unless_room_is_on_its_way(
 
     item = row.item
     assert (item["state"], item["group"], item["can"], item["room"]) == (state, group, can, need)
-
-
-@pytest.mark.parametrize(
-    ("outcome", "told"),
-    [("none_taken", "anothers"), ("", "anothers"), ("daily_limit", "daily_limit")],
-)
-def test_a_search_that_takes_only_what_says_whose_it_is_says_so(outcome, told):
-    (row,) = _gathered(_queued("searching", 1, attention=ANOTHERS, outcome=outcome, searches=1))
-
-    assert row.item["told"] == told
 
 
 def test_a_search_an_indexer_left_unanswered_says_so():

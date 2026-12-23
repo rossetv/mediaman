@@ -94,13 +94,9 @@ def test_a_title_the_strip_does_not_list_is_never_guessed_to_be_on_its_way() -> 
 
 def test_a_show_partly_there_shows_its_count_and_reads_out_the_whole_sentence() -> None:
     out = _run("part_there")
-    assert out["lines"] == ["3 of 10 ready", "1 of 3 ready", "1 still missing"]
-    assert out["shown"] == ["true", "true", "true"]
-    assert out["read"] == [
-        "3 of 10 episodes are ready; 2 episodes are still missing",
-        "1 of 3 episodes is ready",
-        "1 episode is still missing",
-    ]
+    assert out["lines"] == ["3 of 10 ready", "1 of 3 ready"]
+    assert out["shown"] == ["true", "true"]
+    assert out["read"] == ["3 of 10 episodes are ready", "1 of 3 episodes is ready"]
 
 
 def test_a_show_with_several_seasons_coming_counts_no_one_of_them_as_the_whole() -> None:
