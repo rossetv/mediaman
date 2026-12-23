@@ -92,6 +92,27 @@ def test_a_link_in_the_panel_leads_where_it_says_and_back_returns(
         capture.close(page)
 
 
+@pytest.mark.parametrize("viewport", ["390", "1280"])
+def test_forward_returns_to_the_title_a_link_in_the_panel_led_to(
+    browser: Any, watch_state: WatchApp, viewport: str
+) -> None:
+    page = _open(browser, watch_state, viewport)
+    try:
+        _show(page)
+        link = page.locator('.dlp a[href="/movie/salt-lamp-501"]')
+        if not link.is_visible():
+            page.locator(".dlp-row", has_text="Salt Lamp").locator('[data-act="fold"]').click()
+        link.click()
+        page.wait_for_url("**/movie/salt-lamp-501")
+        page.go_back()
+        page.wait_for_url(f"{watch_state.url}/")
+        page.go_forward()
+        page.wait_for_url("**/movie/salt-lamp-501")
+        page.wait_for_selector(".ttl")
+    finally:
+        capture.close(page)
+
+
 def test_a_press_outside_the_panel_goes_on_to_what_it_hit(
     browser: Any, watch_state: WatchApp
 ) -> None:

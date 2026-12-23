@@ -254,10 +254,13 @@
     if (link) {
       // Followed, the page goes on without the panel; in another tab it stays.
       if (!e.button && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
-        // To where the page already is, it would take the panel's entry's place and leave Back a step that does nothing.
+        // The panel's history entry is left before the link is followed: under the page it leads
+        // to, it would stand in the way of Forward. To where the page already is, nothing follows.
         var here = link.href === window.location.href;
-        if (here) e.preventDefault();
-        close(false, !here);
+        var entered = onEntry();
+        if (here || entered) e.preventDefault();
+        close(false);
+        if (entered && !here) waiting = link;
       }
       return;
     }
@@ -345,7 +348,7 @@
 
   // Ahead of the page's own listeners: under the panel nothing changed, and they hear nothing.
   window.addEventListener('popstate', function (e) {
-    // Come back to after a link was followed from the panel: it is passed over.
+    // An entry of the panel's with the panel shut, as after Forward: it is passed over.
     if (onEntry()) {
       gone();
       if (!isOpen()) leave();
@@ -422,8 +425,7 @@
     ask();
   }
 
-  /* *stays*: a link is being followed, which the browser's Back returns from. */
-  function close(returnFocus, stays) {
+  function close(returnFocus) {
     if (!isOpen()) return;
     drops.forEach(function (letGo) { letGo(); });
     root.classList.remove('is-open');
@@ -441,8 +443,7 @@
     if (chip) chip.setAttribute('aria-expanded', 'false');
     var back = returnFocus && [opener, chip, before].filter(reachable)[0];
     if (back) back.focus({ preventScroll: true });
-    if (stays) stoodAt = '';
-    else if (onEntry()) leave();
+    if (onEntry()) leave();
   }
 
   function prefetch() {
