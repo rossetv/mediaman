@@ -1,4 +1,4 @@
-"""Tests for the migration service the setup page and the command share."""
+"""Tests for the migration service behind the setup page."""
 
 from __future__ import annotations
 
@@ -11,12 +11,14 @@ import shutil
 import sqlite3
 import threading
 import time
+from collections import namedtuple
 
 import pytest
 import requests
 
 from mediaman.domain.engine import state
 from mediaman.domain.engine.library import on_disk, store
+from mediaman.domain.engine.metadata.tmdb import FindResult
 from mediaman.domain.engine.migrate import service
 from mediaman.domain.engine.migrate.reroot import RootMapRefused
 from mediaman.domain.engine.migrate.service import ArrTarget
@@ -276,7 +278,6 @@ def test_a_dry_run_sums_up_what_it_would_bring_in_and_changes_nothing(tmp_path, 
     ]
     assert summary["skipped_total"] == 1
     assert not any(str(movies) in note for note in summary["notes"])  # listed in roots
-    assert any("umbering" in note for note in summary["notes"])
     real = sqlite3.connect(db)
     assert real.execute("SELECT COUNT(*) FROM engine_root_folders").fetchone()[0] == 0
     real.close()
@@ -532,7 +533,9 @@ def test_nothing_is_deleted_only_while_an_import_is_being_applied(tmp_path, monk
 def test_the_summary_counts_all_notes_beside_the_ones_it_lists(tmp_path, monkeypatch):
     tv, movies = _roots(tmp_path, "tv")
     tvdb_only = {"id": 90, "title": "Example Show", "tvdbId": 9001, "seasons": [], "path": str(tv)}
-    _apps(monkeypatch, FakeSonarr(tv, 1, extra=[tvdb_only]), FakeRadarr(movies, 1, with_files=0))
+    radarr = FakeRadarr(movies, 1, with_files=0)
+    radarr.notes.append("The films app has no blocklist to read")
+    _apps(monkeypatch, FakeSonarr(tv, 1, extra=[tvdb_only]), radarr)
     monkeypatch.setattr(service, "SUMMARY_LIMIT", 1)
     db = _database(tmp_path)
 
@@ -993,3 +996,82 @@ def test_a_file_radarr_gives_no_size_of_waits_for_the_download_and_can_be_brough
 
         assert waits == (None, "sending")
         assert store.get_movie(conn, film)["file_id"] is not None
+
+
+def test_apply_leaves_the_write_lock_free_while_tmdb_is_asked_and_between_batches(
+    tmp_path, monkeypatch
+):
+    tv, movies = _roots(tmp_path, "tv", "movies")
+    # A show the app holds no TMDB id for, so TMDB is asked.
+    unnumbered = {
+        "id": 9, "title": "Example Show 9", "tvdbId": 70002, "qualityProfileId": 1,
+        "path": f"{tv}/Example Show 9",
+    }  # fmt: skip
+    _apps(monkeypatch, FakeSonarr(tv, 0, extra=[unnumbered]), FakeRadarr(movies, 2, with_files=2))
+    db = _database(tmp_path)
+    asked: list[bool] = []
+    between: list[bool] = []
+
+    class Tmdb:
+        def find_by_tvdb(self, tvdb_id):
+            asked.append(_locked(db))
+            return FindResult(series_tmdb_id=80002)
+
+    monkeypatch.setattr(service, "tmdb_client", lambda conn, key: Tmdb())
+    # A batch ends after its time whatever its count: here, after every title.
+    monkeypatch.setattr(service, "BATCH_TITLES", 1000)
+    monkeypatch.setattr(service, "BATCH_SECONDS", 0.0)
+    monkeypatch.setattr(time, "sleep", lambda seconds: between.append(_locked(db)))
+
+    _apply(db, SONARR, RADARR)
+
+    assert asked == [False]
+    assert len(between) >= 3 and not any(between)
+    assert _query(db, "SELECT tmdb_id FROM engine_series") == [(80002,)]
+
+
+def test_a_root_not_on_disk_that_holds_no_title_does_not_stop_the_move(tmp_path, monkeypatch):
+    _, movies = _roots(tmp_path, "movies")
+
+    class Leftover(FakeRadarr):
+        def root_folders(self):
+            return [*super().root_folders(), {"path": str(tmp_path / "old-movies")}]
+
+    _apps(monkeypatch, radarr=Leftover(movies, 1, with_files=1))
+
+    summary = _apply(_database(tmp_path), radarr=RADARR)
+
+    assert summary["movies"] == 1
+    assert service.unseen_roots(summary) == []
+
+
+def test_a_dry_run_removes_the_copies_a_killed_run_left_but_not_a_live_one(tmp_path, monkeypatch):
+    _, movies = _roots(tmp_path, "movies")
+    _apps(monkeypatch, radarr=FakeRadarr(movies, 1, with_files=1))
+    db = _database(tmp_path)
+    old = time.time() - 2 * 3600
+    for name in (".migrate-dry-run-a.db", ".migrate-dry-run-a.db-wal", ".migrate-dry-run-a.db-shm"):
+        (tmp_path / name).write_bytes(b"x")
+        os.utime(tmp_path / name, (old, old))
+    # A live run's database may be old while its -wal is still being written.
+    for name in (".migrate-dry-run-b.db", ".migrate-dry-run-b.db-wal"):
+        (tmp_path / name).write_bytes(b"x")
+    os.utime(tmp_path / ".migrate-dry-run-b.db", (old, old))
+
+    service.dry_run(db, SECRET_KEY, None, RADARR, _no_progress)
+
+    left = sorted(p.name for p in tmp_path.iterdir() if p.name.startswith(".migrate-dry-run-"))
+    assert left == [".migrate-dry-run-b.db", ".migrate-dry-run-b.db-wal"]
+
+
+def test_a_dry_run_is_refused_when_the_volume_has_no_room_for_the_copy(tmp_path, monkeypatch):
+    _, movies = _roots(tmp_path, "movies")
+    _apps(monkeypatch, radarr=FakeRadarr(movies, 1, with_files=1))
+    db = _database(tmp_path)
+    usage = namedtuple("usage", "total used free")
+    monkeypatch.setattr(service.shutil, "disk_usage", lambda _path: usage(10**9, 10**9, 1024))
+
+    with pytest.raises(service.NoRoomForCopy):
+        service.dry_run(db, SECRET_KEY, None, RADARR, _no_progress)
+
+    assert [p.name for p in tmp_path.iterdir() if p.name.startswith(".migrate-dry-run-")] == []

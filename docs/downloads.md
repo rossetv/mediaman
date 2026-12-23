@@ -38,15 +38,4 @@ If another app looks after your films or series, mediaman can take over from it.
 2. During first-time setup, open **Coming from another app?** and choose **Bring your library from another app**. Give its address and API key; **Add another app** takes a second one.
 3. Add your indexers and NZBGet, and check the quality rules: custom formats do not come over.
 
-From the command line, once TMDB is connected, with one `--url` for each app:
-
-```bash
-read -rs MEDIAMAN_IMPORT_KEY; export MEDIAMAN_IMPORT_KEY
-read -rs MEDIAMAN_IMPORT_KEY_2; export MEDIAMAN_IMPORT_KEY_2
-docker compose exec -e MEDIAMAN_IMPORT_KEY -e MEDIAMAN_IMPORT_KEY_2 mediaman \
-  mediaman-import --url http://192.168.1.20:8000 --url http://192.168.1.20:8001
-```
-
-This only reports; add `--apply` to do it. If the apps see a folder elsewhere, add `--root-map /tv=/media/tv` for each.
-
-To look around before anything downloads, start with `MEDIAMAN_ENGINE: off`. Run the command with `--refresh` just before you switch to `on`.
+To look around before anything downloads, start with `MEDIAMAN_ENGINE: off`.

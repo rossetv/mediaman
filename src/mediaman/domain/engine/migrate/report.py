@@ -1,26 +1,18 @@
-"""What a migration run did, as counts and plain-word lines. Names and counts only."""
+"""What a migration run did, as counts and plain-word notes."""
 
 from __future__ import annotations
 
-# On screen, past this many lines of one sort the rest are counted, not listed.
-_MAX_LINES = 200
-_TITLE_KINDS = frozenset({"series", "movie"})
-
 
 class MigrationReport:
-    """Filled in by the adopters, printed by the command."""
+    """Filled in by the adopters."""
 
     def __init__(self) -> None:
         self._counts: dict[str, dict[str, int]] = {}
-        self._titles: list[str] = []
-        self._unresolved: list[str] = []
-        self._left_out: list[str] = []
-        self._numbering: list[str] = []
         self._notes: list[str] = []
 
     def _bump(self, kind: str, outcome: str, count: int) -> None:
         counts = self._counts.setdefault(kind, {"adopted": 0, "skipped": 0, "unresolved": 0})
-        counts[outcome] = counts.get(outcome, 0) + count
+        counts[outcome] += count
 
     def adopted(self, kind: str, count: int = 1) -> None:
         self._bump(kind, "adopted", count)
@@ -29,18 +21,9 @@ class MigrationReport:
         """Left out on purpose, or already there from an earlier run."""
         self._bump(kind, "skipped", count)
 
-    def unresolved(self, kind: str, line: str, *, left_out: bool = False) -> None:
-        """One that could not be adopted; ``line`` says which and why, in plain words.
-        *left_out*: it never can be, and nothing anyone does here would change that."""
+    def unresolved(self, kind: str, line: str) -> None:
+        """One that could not be adopted; ``line`` says which and why, in plain words."""
         self._bump(kind, "unresolved", 1)
-        if left_out:
-            self._bump(kind, "left out", 1)
-            self._left_out.append(f"{kind}: {line}")
-        else:
-            (self._titles if kind in _TITLE_KINDS else self._unresolved).append(f"{kind}: {line}")
-
-    def numbering_difference(self, line: str) -> None:
-        self._numbering.append(line)
 
     def note(self, line: str) -> None:
         self._notes.append(line)
@@ -54,30 +37,3 @@ class MigrationReport:
     @property
     def notes(self) -> list[str]:
         return list(self._notes)
-
-    def render(self, *, full: bool = False) -> str:
-        """The report in plain words; on screen (not *full*) each list is cut at a length."""
-        limit = None if full else _MAX_LINES
-        lines: list[str] = []
-        if self._counts:
-            lines.append("Adopted, skipped and unresolved, by kind:")
-            for kind, counts in sorted(self._counts.items()):
-                lines.append(
-                    f"  {kind}: {counts['adopted']} adopted, {counts['skipped']} skipped, "
-                    f"{counts['unresolved']} unresolved"
-                )
-        else:
-            lines.append("Nothing was adopted.")
-        for heading, found in (
-            ("Titles not adopted:", self._titles),
-            ("Titles that cannot be adopted, needing nothing from you:", self._left_out),
-            ("Other things not adopted as they were:", self._unresolved),
-            ("Numbering differs from the other source:", self._numbering),
-        ):
-            if found:
-                lines.append(heading)
-                lines.extend(f"  {line}" for line in found[:limit])
-                if limit is not None and len(found) > limit:
-                    lines.append(f"  ... and {len(found) - limit} more")
-        lines.extend(self._notes)
-        return "\n".join(lines)

@@ -88,16 +88,16 @@ def _arr_paths(data: MutableMapping[str, Any]) -> Iterable[tuple[dict[str, Any],
 
 
 def folders_to_look_at(
-    conn: sqlite3.Connection, pairs: RootMap, data: Mapping[str, Any] | None = None
+    conn: sqlite3.Connection, pairs: RootMap, data: Mapping[str, Any]
 ) -> set[str]:
     """Every folder a run with *pairs* asks the disk about: the engine's root folders, the
     apps', and mediaman's names for both. For the caller to look at before it writes, as a disk
     that hangs would else hold the database's write lock."""
-    kept = remembered_root_map(conn) if data is not None else []
+    kept = remembered_root_map(conn)
     whole = sorted({**dict(kept), **dict(pairs)}.items(), key=lambda p: len(p[0]), reverse=True)
     paths = {row[0] for row in conn.execute("SELECT path FROM engine_root_folders")}
     for app in ("sonarr", "radarr"):
-        for folder in (data or {}).get(f"{app}_rootfolders") or []:
+        for folder in data.get(f"{app}_rootfolders") or []:
             if isinstance(path := folder.get("path"), str) and path.startswith("/"):
                 paths.add(posixpath.normpath(path))
     mapped = {map_path(path, some) for path in paths for some in (whole, pairs)}
@@ -107,7 +107,7 @@ def folders_to_look_at(
 def apply_root_map(
     conn: sqlite3.Connection,
     pairs: RootMap,
-    data: MutableMapping[str, Any] | None = None,
+    data: MutableMapping[str, Any],
     kept: RootMap | None = None,
     here: Mapping[str, bool] | None = None,
 ) -> list[tuple[str, str]]:
@@ -137,7 +137,7 @@ def apply_root_map(
         ours = _named_by_us(conn, every_root, data, kept or [], here)
         found = [
             (obj, name, value)
-            for obj, name in _arr_paths(data or {})
+            for obj, name in _arr_paths(data)
             if isinstance(value := obj.get(name), str) and value.startswith("/")
         ]
         used = {
@@ -183,12 +183,12 @@ def apply_root_map(
 def _named_by_us(
     conn: sqlite3.Connection,
     roots: list[tuple[int, str]],
-    data: MutableMapping[str, Any] | None,
+    data: MutableMapping[str, Any],
     kept: RootMap,
     here: Mapping[str, bool],
 ) -> set[int]:
     """The root folders already under mediaman's own name, which a map for the apps' folders
-    must not rename: those an earlier map led to, and, in a run that reads the apps, a folder
+    must not rename: those an earlier map led to, and a folder
     that is here and holds no title of an app being read, as one a person chose. An app may
     well name its folders as mediaman names others."""
     ours = {
@@ -196,8 +196,6 @@ def _named_by_us(
         for root_id, path in roots
         if any(path == folder or path.startswith(folder + "/") for _, folder in kept)
     }
-    if data is None:
-        return ours
     for root_id, path in roots:
         theirs = any(
             conn.execute(
@@ -253,17 +251,10 @@ def keep_root_map(conn: sqlite3.Connection, pairs: RootMap) -> tuple[RootMap, Ro
         given = " ".join(f"{arr}={ours}" for arr, ours in kept)
         raise RootMapRefused(
             f"The other app's folders were mapped to mediaman's before, as {given}."
-            f" {', '.join(changed)} cannot be mapped to another folder now (--root-map), or"
+            f" {', '.join(changed)} cannot be mapped to another folder now, or"
             " its titles would come in twice. Leave it as it was, or leave it out."
         )
     whole = sorted({**before, **dict(pairs)}.items(), key=lambda pair: len(pair[0]), reverse=True)
     if len(whole) > len(kept):
         _remember(conn, whole)
     return whole, kept
-
-
-def rename_kept_root_map(conn: sqlite3.Connection, pairs: RootMap) -> None:
-    """After *pairs* renamed the root folders alone: the remembered map's folders renamed
-    by them too, or *pairs* remembered where none was; joins the caller's transaction."""
-    before = remembered_root_map(conn)
-    _remember(conn, [(arr, map_path(ours, pairs)) for arr, ours in before] if before else pairs)

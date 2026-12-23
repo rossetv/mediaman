@@ -1,4 +1,4 @@
-"""The move from Sonarr and Radarr into the engine's own library, for the command and the web.
+"""The move from Sonarr and Radarr into the engine's own library, for the setup page.
 
 ``dry_run`` reads the apps, tries the whole move on a temporary copy of the database and
 says what it would do; ``apply`` does it on the real database, committing in short steps so
@@ -32,7 +32,6 @@ from typing import Any
 
 from mediaman.domain.engine.library import on_disk
 from mediaman.domain.engine.metadata.tmdb import TmdbMetadataClient
-from mediaman.domain.engine.metadata.tvmaze import TvmazeClient
 from mediaman.domain.engine.migrate import id_map
 from mediaman.domain.engine.migrate.adopt_titles import (
     FilesOnDisk,
@@ -52,7 +51,6 @@ from mediaman.domain.engine.migrate.arr_read import (
     slim_series,
 )
 from mediaman.domain.engine.migrate.config import adopt_blocklist, adopt_config
-from mediaman.domain.engine.migrate.numbering_check import compare_numbering
 from mediaman.domain.engine.migrate.report import MigrationReport
 from mediaman.domain.engine.migrate.reroot import (
     RootMap,
@@ -62,9 +60,9 @@ from mediaman.domain.engine.migrate.reroot import (
     keep_root_map,
     remembered_root_map,
 )
-from mediaman.platform.db import init_db, open_thread_connection, write_transaction
+from mediaman.platform.db import open_thread_connection, write_transaction
 from mediaman.platform.db.connection import SchemaTooOldError, check_schema_version
-from mediaman.platform.db.engine_schema import SWITCHED_ON_KEY, EngineSchemaChangedError
+from mediaman.platform.db.engine_schema import EngineSchemaChangedError
 from mediaman.shared.arr_move import (
     MOVE_APPLIED,
     MOVE_STARTED,
@@ -172,17 +170,6 @@ class FilesMissing(MigrationError):
         )
 
 
-class RefreshRefused(MigrationError):
-    """Titles already adopted are refreshed only before the engine is first switched on:
-    from then on the engine's library is its own, and the apps' copy of it is out of date."""
-
-    def __init__(self) -> None:
-        super().__init__(
-            "The engine has been switched on, so its library is no longer refreshed from the"
-            f" other apps. {_NOTHING_CHANGED}"
-        )
-
-
 class ArrAddressRefused(MigrationError):
     """An app's address is one Settings would refuse."""
 
@@ -209,7 +196,8 @@ def validate_arr_url(url: str) -> str | None:
     that is where the apps live; another scheme, a user name or password in it, a cloud
     metadata address or a name that does not resolve is not.
     """
-    # Imported here: the settings rule lives with the web routes, which the command never loads.
+    # Imported here: the settings rule lives with the web routes, which the domain does not
+    # load at import.
     from mediaman.web.routes.settings.core import _url_refusal
 
     refusal = _url_refusal("sonarr_url", "This address", url.strip())
@@ -366,9 +354,7 @@ def run_adopters(
     refuse_missing_roots: bool = False,
     pause: Callable[[float], None] = no_pause,
     progress: Progress = _no_progress,
-    roots_fix: str = "--apply refuses to start until it is.",
     root_map: RootMap | None = None,
-    refresh: bool = False,
     disk: FilesOnDisk | None = None,
 ) -> dict[str, dict[Any, int]]:
     """Run each adopter in order on ``conn``, committing as it goes: the configuration in
@@ -378,13 +364,10 @@ def run_adopters(
 
     A blocklist entry names a title the engine must already have, so it goes in once its
     title is in, and before the commit that lets the engine see the title.
-    *roots_fix* ends the note on a root folder titles use that is not on disk; empty, no root
-    folder gets a note, for a caller that lists the root folders itself.
 
     *root_map* renames the apps' folders, and the engine's root folders already adopted, in
     the configuration's transaction (``reroot``), and is remembered: a later run uses it too,
-    given or not, and may add to it. With *refresh*, the titles already adopted
-    are made what the apps hold now, each whole, rather than skipped.
+    given or not, and may add to it.
 
     Disks are only looked at with no write open. *disk* is filled in with what was found: a
     file that is not where its app says, or is another, is left out and never wanted for it.
@@ -397,8 +380,6 @@ def run_adopters(
             in is missing; nothing was written.
         RootMapRefused: *root_map* cannot be used, or changes the one used before; nothing
             was written.
-        RefreshRefused: *refresh* is set and the engine has been switched on; nothing was
-            written.
         ArrReadError: an app could not be read for a title's episodes or files.
     """
     now = now_iso()
@@ -408,8 +389,6 @@ def run_adopters(
     disk.roots = here
     try:
         conn.execute("BEGIN IMMEDIATE")
-        if refresh and engine_switched_on(conn):
-            raise RefreshRefused()
         whole_map, kept_map = keep_root_map(conn, root_map or [])
         # Nothing is known of a folder whose disk is silent: it is not one that is not there.
         if asked := silent & {ours for _, ours in whole_map}:
@@ -424,14 +403,6 @@ def run_adopters(
         if used and refuse_missing_roots:
             raise MissingRootsError(used)
         conn.commit()
-        for path, count in missing.items() if roots_fix else ():
-            titles = "1 title goes" if count == 1 else f"{count} titles go"
-            report.note(
-                f"Root folder {path}, which {titles} in, is not a folder mediaman"
-                f" can see; {roots_fix}"
-                if count
-                else f"Root folder {path} is not a folder mediaman can see; no title goes in it."
-            )
         tmdb_ids = None
         if tmdb is not None:
             progress("Looking up TMDB ids", 0, 0)
@@ -463,11 +434,8 @@ def run_adopters(
             profiles=profiles,
             checkpoint=checkpoint,
             idle=idle,
-            refresh=refresh,
             disk=disk,
         )
-        if refresh:
-            _note_titles_gone(conn, data, report)
         blocklists.write_pending()
         conn.commit()
         progress(ADDING_TITLES, total, total)
@@ -539,61 +507,10 @@ def apps_moved(conn: sqlite3.Connection, apps: Sequence[str], data: Mapping[str,
     return [app for app in apps if not data.get(titles[app]) or has_titles_from(conn, app)]
 
 
-def engine_switched_on(conn: sqlite3.Connection) -> bool:
-    """Whether the engine has ever run switched on, downloading and importing for itself."""
-    return (
-        conn.execute("SELECT 1 FROM engine_meta WHERE key = ?", (SWITCHED_ON_KEY,)).fetchone()
-        is not None
-    )
-
-
-def _note_titles_gone(
-    conn: sqlite3.Connection, data: Mapping[str, Any], report: MigrationReport
-) -> None:
-    """Note the titles adopted earlier that an app read no longer lists: they are left as
-    they are, for a person to look at. An app with no titles read is taken as not read."""
-    for app, kind, key, table in (
-        ("sonarr", "series", "sonarr_series", "engine_series"),
-        ("radarr", "movie", "radarr_movies", "engine_movies"),
-    ):
-        listed = {t.get("id") for t in data.get(key) or []}
-        if not listed:
-            continue
-        gone = sum(
-            1
-            for (arr_id,) in conn.execute(
-                f"SELECT m.arr_id FROM arr_id_map m JOIN {table} t ON t.id = m.engine_id"
-                " WHERE m.service = ? AND m.arr_kind = ?",
-                (app, kind),
-            )
-            if arr_id not in listed
-        )
-        if gone:
-            name = _APP_LABELS[app].lower()
-            titles = kind if gone == 1 else ("series" if kind == "series" else "movies")
-            report.note(
-                f"{gone} {titles} adopted earlier {'is' if gone == 1 else 'are'} no longer in"
-                f" {name}; left as {'it is' if gone == 1 else 'they are'}."
-            )
-
-
 def tmdb_client(conn: sqlite3.Connection, secret_key: str) -> TmdbMetadataClient | None:
     """A TMDB client on the saved Read Token, or None when none is saved."""
     token = get_string_setting(conn, "tmdb_read_token", secret_key=secret_key, default="")
     return TmdbMetadataClient(token.strip()) if token.strip() else None
-
-
-def compare_numbering_safely(
-    conn: sqlite3.Connection,
-    data: dict[str, Any],
-    report: MigrationReport,
-    tmdb: TmdbMetadataClient | None,
-) -> None:
-    """Compare the numbering on *conn* with TMDB and TVmaze, noting a failure on *report*."""
-    try:
-        compare_numbering(conn, data, report, tmdb, TvmazeClient() if tmdb else None)
-    except Exception as exc:  # rationale: the comparison only informs; it must not stop the run
-        report.note(f"Numbering could not be compared ({type(exc).__name__}).")
 
 
 def _remove_copy(path: str) -> None:
@@ -631,15 +548,11 @@ def _refuse_without_room_for_copy(db_path: Path) -> None:
 
 
 @contextlib.contextmanager
-def dry_run_copy(db_path: Path, *, upgrade: bool) -> Iterator[sqlite3.Connection]:
+def dry_run_copy(db_path: Path) -> Iterator[sqlite3.Connection]:
     """The database copied to a temporary file beside it, removed when the block ends,
     whatever happens; the real file is never written. The copy is a file, not memory: a
     large database would otherwise sit in the process's heap, and it sits on the data's own
     volume: the system's temporary folder can be a small memory disk.
-
-    *upgrade* brings the copy's schema up to date, for a process that has not done so for
-    the real file. A running app has, and must not: that would point its own connections
-    at the copy.
 
     Raises:
         SchemaTooOld: the database is at a schema this version cannot work on.
@@ -666,7 +579,7 @@ def dry_run_copy(db_path: Path, *, upgrade: bool) -> Iterator[sqlite3.Connection
                 copy.close()
         finally:
             source.close()
-        conn = init_db(work) if upgrade else open_thread_connection(work)
+        conn = open_thread_connection(work)
     except BaseException:
         _remove_copy(work)
         raise
@@ -688,8 +601,8 @@ class _SummaryReport(MigrationReport):
         #: Titles that came without some of their files.
         self.partial_titles: list[dict[str, str]] = []
 
-    def unresolved(self, kind: str, line: str, *, left_out: bool = False) -> None:
-        super().unresolved(kind, line, left_out=left_out)
+    def unresolved(self, kind: str, line: str) -> None:
+        super().unresolved(kind, line)
         if kind in _TITLE_KINDS and len(self.skipped_titles) < SUMMARY_LIMIT:
             self.skipped_titles.append(_title_and_reason(line, self.title))
         if kind in _PARTIAL_KINDS and len(self.partial_titles) < SUMMARY_LIMIT:
@@ -911,9 +824,6 @@ def dry_run(
 ) -> dict[str, Any]:
     """What ``apply`` would do, tried on a temporary copy of the database at *db_path*.
 
-    The numbering comparison with TMDB and TVmaze is left out, so the dry run takes about
-    as long as reading the apps; the summary's notes say so.
-
     Raises:
         ArrUnreachable, NoRoomForCopy, SchemaTooOld, RootMapRefused: nothing was changed.
     """
@@ -921,7 +831,7 @@ def dry_run(
     report, disk = _SummaryReport(), FilesOnDisk(check=resent.again)
     data = _read(sonarr, radarr, report, resent)
     progress("Copying the database", 0, 0)
-    with dry_run_copy(Path(db_path), upgrade=False) as conn:
+    with dry_run_copy(Path(db_path)) as conn:
         try:
             profiles = run_adopters(
                 conn,
@@ -929,7 +839,6 @@ def dry_run(
                 report,
                 tmdb_client(conn, secret_key),
                 progress=_following_titles(progress, report, data),
-                roots_fix="",  # the page lists the root folders itself
                 root_map=root_map,
                 disk=disk,
             )
@@ -937,10 +846,6 @@ def dry_run(
             raise ArrUnreachable(f"{exc}. {_NOTHING_CHANGED}") from exc
         except on_disk.DiskSilent as exc:
             raise MigrationError(f"{_silent(exc)} {_NOTHING_CHANGED}") from exc
-        if data["sonarr_series"]:
-            report.note(
-                "Numbering was not compared with TMDB and TVmaze, to keep this check short."
-            )
         return _summary(conn, report, profiles, data, disk)
 
 
@@ -1016,7 +921,6 @@ def apply(
             refuse_missing_roots=True,
             pause=time.sleep,
             progress=_following_titles(progress, report, data),
-            roots_fix="",
             root_map=root_map,
             disk=disk,
         )
