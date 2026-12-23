@@ -272,7 +272,7 @@ def search_again(conn: sqlite3.Connection, now: datetime) -> int:
         if wish.unsure:
             there = wish.size <= (allowance.spare_room(conn, wish.unit) or 0)
         else:
-            there = has_room(rooms.into(wish.root, wish.library), wish.size)
+            there = has_room(rooms.into(wish.root, wish.library, wish.key), wish.size)
         if there:
             ready[wish.unit] = wish
     for wish in ready.values():

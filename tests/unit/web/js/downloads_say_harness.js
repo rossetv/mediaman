@@ -111,6 +111,21 @@ const scenarios = {
       unsureRoom: D.facts({ ...searching, told: 'unsure_no_space', next_look: null }),
       triedInDoubt: { ...D.say({ ...tried, told: 'maybe_another' }), facts: D.facts({ ...tried, told: 'maybe_another' }) },
       plexSilent: D.why({ ...find('admin', 'movie-502'), room: { disk: 'Films', need: 1073741824, said: 'plex' } }),
+      room: (() => {
+        const stuck = (room) => D.why({ ...find('admin', 'movie-502'), room: { disk: 'Films', need: 1073741824, gone: [], ...room } });
+        const making = (room) => { const s = D.say({ ...find('admin', 'movie-513'), room: { need: 10, togo: 10, share: 0, ...room } }); return [s.when, s.sub]; };
+        const kept = { title: 'Hollow Summer', why: 'was kept meanwhile' };
+        return {
+          kept: stuck({ said: 'stayed', kept_back: [kept], rest: true }),
+          all: stuck({ said: 'stayed', kept_back: [kept, { title: 'Marble Parade', why: 'is playing' }], rest: false }),
+          grown: stuck({ said: 'stayed', kept_back: [], rest: true }),
+          client: stuck({ said: 'client' }), late: stuck({ said: 'late' }),
+          names: making({ titles: ['Hollow Summer', 'The Lantern Year', 'Marble Parade'] }),
+          many: making({ titles: ['A', 'B', 'C', 'D', 'E', 'F'] }),
+          plex: making({ titles: ['A'], waits: 'plex' }), disk: making({ titles: ['A'], waits: 'disk' }),
+          done: making({ titles: [], togo: null, share: 100 }),
+        };
+      })(),
       nothing: D.pill(null),
       held: (() => {
         const item = { ...find('admin', 'movie-501'), percent: 38, size: { done: 1610612736, total: 4294967296 } };

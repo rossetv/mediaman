@@ -339,6 +339,8 @@ mediaman deletes only inside the folders you name, as the container sees them, `
 
 Libraries on one disk share one line and one keep-free amount; each disk keeps its own free space. When a download cannot be covered, it waits, and its card says Waiting for space; the same happens when mediaman cannot tell which disk it will land on or cannot trust a disk (an unplugged drive, say). Admins see this in the storage panel, opened from the meter on Watch. A film larger than the free space is fetched only once its room has been made. Better copies mediaman fetches by itself never evict anything: they wait until the disk has room to spare. If a disk has not given the space back ten minutes after an eviction (a snapshot can hold it), nothing more goes from it until it does.
 
+A download held for want of room has Make room on its row in Downloads, for admins, also with Automatic eviction off. It shows exactly which titles would go; press Delete and it removes those within a minute, and never another in their place. (With Automatic eviction on, that goes on beside it by its own rules.) Meanwhile that room is kept: any other download or new request waits for room of its own. One that was kept, watched or changed since stays, and if the rest is then not enough, nothing more goes and the row says what is missing. What it removes counts toward the daily limit but is not held back by it.
+
 Only admins keep or delete a title.
 
 ## TVs

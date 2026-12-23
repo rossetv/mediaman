@@ -199,8 +199,8 @@
         return;
       case 'make':
         send(act, item, '/room', { plan: state.plans[key].plan }, host, {
-          title: 'Confirm it’s you', descText: 'Enter your password to remove these titles.',
-          confirmLabel: 'Remove', confirmVariant: 'danger'
+          title: 'Confirm it’s you', descText: 'Enter your password to delete these titles.',
+          confirmLabel: 'Delete', confirmVariant: 'danger'
         });
         return;
       case 'remove':

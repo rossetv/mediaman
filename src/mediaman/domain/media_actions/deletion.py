@@ -936,6 +936,36 @@ def _allowance_limiter(per_user: bool) -> RateLimiter:
     return _USER_DELETES_WITHOUT_PASSWORD if per_user else _DELETES_WITHOUT_PASSWORD
 
 
+def spend_allowance(
+    conn: sqlite3.Connection,
+    user: str,
+    ids: list[str],
+    *,
+    session_key: str | None,
+    per_user: bool = False,
+) -> list[float]:
+    """Count the deletes of *ids*, a show once however many of its seasons go, against those that
+    may be made today without the password entered lately, all of them or none; what each was
+    counted at, to be given back.
+
+    Raises:
+        DeleteRefused: where that is more than are left.
+    """
+    limiter = _allowance_limiter(per_user)
+    key = _allowance_key(user, session_key, per_user)
+    titles = len(_title_groups(conn, ids))
+    reserved: list[float] = []
+    while len(reserved) < titles and (at := limiter.reserve(key)) is not None:
+        reserved.append(at)
+    if len(reserved) < titles:
+        left = len(reserved) + limiter.remaining(key)
+        for at in reserved:
+            limiter.release(key, at)
+        logger.info("media.delete_needs_password user=%s", _sanitise_log_field(user))
+        raise _over_allowance(left, titles)
+    return reserved
+
+
 def delete_preview(
     conn: sqlite3.Connection,
     item_refs: list[str],
@@ -1045,15 +1075,9 @@ def delete_confirm(
     groups = _title_groups(conn, list(plan.ids))
     reserved: list[float] = []
     if not reauthed:
-        needed = len(groups)
-        while len(reserved) < needed and (at := limiter.reserve(key)) is not None:
-            reserved.append(at)
-        if len(reserved) < needed:
-            left = len(reserved) + limiter.remaining(key)
-            for at in reserved:
-                limiter.release(key, at)
-            logger.info("media.delete_needs_password user=%s", _sanitise_log_field(user))
-            raise _over_allowance(left, needed)
+        reserved = spend_allowance(
+            conn, user, list(plan.ids), session_key=session_key, per_user=per_user
+        )
     sent: list[str] = []
     try:
         return _delete_all(
