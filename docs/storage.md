@@ -13,7 +13,7 @@ Nothing is deleted on a calendar. Titles go only when a download needs the room.
    ```
 
    Name library folders, not a whole disk: one refused entry, such as `/media` or `/mnt`, stops all eviction.
-2. Give each library its folder in Settings → Libraries & Paths.
+2. Give each library its folder, as mediaman sees it, in Settings → Libraries & Paths. [Plex sees another path?](install.md#folders)
 3. Switch on **Automatic eviction** in Settings → Cleanup.
 
 | In Cleanup | Default |
