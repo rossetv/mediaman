@@ -85,11 +85,11 @@ def _page(said: Sequence[str] = ()) -> JSONResponse:
     unwritable = set(presence.unwritable(conn)) if on else set()
     for root in page["roots"]:
         # mediaman could not write there as it was chosen: the page's button tries once more.
-        root["asks"] = root["unmarked"] = on and presence.is_unmarked(conn, root["path"])
-        # So is one that holds titles, which play all the same.
-        root["unwritable"] = root["path"] in unwritable
+        root["asks"] = on and presence.is_unmarked(conn, root["path"])
+        # So is one that takes no writing now, though what it holds plays all the same.
+        root["unmarked"] = root["path"] in unwritable
         # There or not, it is not the library: its disk is away.
-        root["away"] = root["path"] in away and not root["asks"]
+        root["away"] = root["path"] in away and not root["unmarked"]
     return respond_ok({"trial": engine_mode() == "shadow", "said": said, **page})
 
 
@@ -139,9 +139,9 @@ def save_quality_files(
     chosen = {lib: path for lib, path in now.items() if lib in named}
     if not chosen:
         return _page()
-    # The library's own folder, or one no library had, is a person's word that it is right as it
-    # is; one that another library has says nothing of its disk.
-    again = [p for lib, p in chosen.items() if before.get(lib) == p or p not in before.values()]
+    # Only the library's own folder, named once more, is a person's word that it is right as it
+    # is: the page fills in the folder of a first save by itself.
+    again = [p for lib, p in chosen.items() if before.get(lib) == p]
     setup_import.mark_roots(conn, chosen.values(), again)
     return _page(setup_import.said_of_folders(conn, chosen.values()))
 
@@ -165,4 +165,7 @@ def say_connected(root_id: int, admin: str = Depends(get_current_admin)) -> JSON
         setup_import.mark_roots(conn, [path])
     if path in presence.away(conn):
         return respond_err("cannot_use", status=409, message=presence.why_away(conn, path))
+    if path in presence.unwritable(conn):
+        message = presence.READ_ONLY.format(folder=path)
+        return respond_err("cannot_use", status=409, message=message)
     return respond_ok()

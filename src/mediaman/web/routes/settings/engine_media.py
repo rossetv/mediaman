@@ -106,8 +106,8 @@ def add_root(body: _RootNew, admin: str = Depends(get_current_admin)) -> JSONRes
         return respond_err("invalid_root", message=str(exc))
     from mediaman.web.routes import setup_import
 
-    setup_import.mark_roots(conn)  # an empty folder waits for a person's yes
     root = next(r for r in store.list_root_folders(conn) if r["id"] == root_id)
+    setup_import.mark_roots(conn, [root["path"]])
     return respond_ok({"root": _root_out(root)}, status=201)
 
 

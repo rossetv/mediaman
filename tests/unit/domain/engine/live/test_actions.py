@@ -1264,7 +1264,7 @@ def test_a_press_on_a_download_held_for_a_folder_that_takes_no_writing_says_so(
     conn.commit()
     why = f"the root folder {folder} is not mounted"
     _held(conn, film, why)
-    presence.choose(conn, lambda _: False)
+    presence.choose(conn, lambda _: False, [str(folder)])
 
     with pytest.raises(EngineUnavailable, match="can’t write to the films folder"):
         actions.retry(

@@ -2999,7 +2999,7 @@ def test_the_first_download_of_a_new_empty_library_is_imported_once_it_is_chosen
     films.rounds()
     assert _state(conn, films.gid) == "held"
 
-    presence.choose(conn, mark_root)
+    presence.choose(conn, mark_root, [str(films.root)])
     films.rounds()
     assert _state(conn, films.gid) == "imported" and films.placed()
 
@@ -3023,7 +3023,7 @@ def test_a_download_for_a_new_library_mediaman_cannot_write_to_says_so_and_goes_
     conn, films
 ):
     (films.root / "Other Film (2001)").rmdir()
-    presence.choose(conn, lambda _: False)
+    presence.choose(conn, lambda _: False, [str(films.root)])
     films.download()
     films.rounds()
     assert _state(conn, films.gid) == "held" and "write" in films.why()

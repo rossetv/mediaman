@@ -1268,7 +1268,7 @@ def test_nothing_is_taken_for_a_folder_that_takes_no_writing_and_the_refusal_say
 ):
     world.conn.execute("DELETE FROM media_items")
     world.conn.commit()
-    presence.choose(world.conn, lambda _: False)
+    presence.choose(world.conn, lambda _: False, [str(library)])
     ctx = world.tv()
 
     with pytest.raises(LibraryAsks) as refused:

@@ -9,8 +9,9 @@ something. Nobody is asked, and an empty folder is never marked at a later look.
 A folder that holds something is there, and a missing one is away. An empty one is there only with
 the marker, and with no title recorded in it: a disk that came back over a marked mount point
 leaves that marker behind when it goes again. Each marker written has a word of its own in it, so
-where a disk was seen to come back so, the mount point's marker is known and counts for nothing.
-One a person really emptied is there once they choose it again, until it next holds something.
+once a folder was seen holding something, or was chosen again, another marker than the one it had
+then counts for nothing. One a person really emptied is there once they choose it again, until it
+next holds something.
 """
 
 from __future__ import annotations
@@ -43,6 +44,12 @@ UNMARKED = (
     "mediaman can’t write to the library folder {folder}, so nothing can be added to it. Check"
     " the folder’s permissions, then choose it again in Settings, Quality & Files."
 )
+#: What a person is told of one mediaman may not look into.
+CLOSED = (
+    "mediaman may not open the library folder {folder}, so nothing is downloaded for it. Check the"
+    " folder’s permissions. It goes on by itself after that; an empty folder has to be chosen again"
+    " in Settings, Quality & Files."
+)
 #: What a person is told of one that holds something and takes no writing.
 READ_ONLY = (
     "mediaman can’t write to the library folder {folder}, so nothing new can be added to it."
@@ -53,13 +60,12 @@ SHARED = "{folders} {verb} on the same disk as mediaman itself. That works: they
 #: Said as folders are chosen that hold nothing.
 EMPTY = "{folders} {verb} empty now. New titles go there."
 # The ``engine_meta`` key, before the path, of what is known of a folder: one of these words, with
-# ``:`` and what its marker said where it was chosen.
+# ``:`` and what its marker said then, where that is known.
 _SEEN = "library_seen:"
 #: Seen with something in it; seen empty; chosen empty, and chosen so once more.
 _WAS_SEEN, _WAS_EMPTY, _CHOSEN, _CHOSEN_AGAIN = "1", "empty", "chosen", "again"
-#: Chosen while it took no writing, the second by an earlier version; chosen on a mount point its
-#: disk then came back over.
-_NOT_MARKED, _SAID_NOT_MARKED, _WAS_BARE = "unmarked", "said_unmarked", "bare"
+#: Chosen while it took no writing, the second by an earlier version.
+_NOT_MARKED, _SAID_NOT_MARKED = "unmarked", "said_unmarked"
 #: What a first choice may still follow.
 _NEW = ("", _WAS_EMPTY, _NOT_MARKED, _SAID_NOT_MARKED)
 _TITLES = {"movie": "engine_movies", "tv": "engine_series"}
@@ -72,8 +78,7 @@ SILENT_S = 60.0
 _looks: DiskReads[Look] = DiskReads(16, late_ttl=150.0)
 # Since when each folder has given no answer.
 _silent: dict[str, float] = {}
-_marks: DiskReads[bool] = DiskReads(16)
-_choices: DiskReads[tuple[bool, str]] = DiskReads(16, keeps=False)
+_written: DiskReads[tuple[bool, str]] = DiskReads(16, keeps=False)
 _devices: DiskReads[int] = DiskReads(16)
 
 
@@ -87,6 +92,8 @@ class Look(NamedTuple):
     #: What its marker says; "" for one an earlier version wrote.
     mark: str = ""
     writable: bool = True
+    #: mediaman may not look into it, so nothing of the rest is known.
+    closed: bool = False
 
 
 def look(folder: str) -> Look:
@@ -98,8 +105,16 @@ def look(folder: str) -> Look:
     except (FileNotFoundError, NotADirectoryError):
         return Look(real, False, False, missing=True)
     mark = _read_mark(folder)
-    writable = os.access(folder, os.W_OK)
+    writable = os.access(folder, os.W_OK | os.X_OK)
     return Look(real, holds, mark is not None, mark=mark or "", writable=writable)
+
+
+def _look(folder: str) -> Look:
+    """``look``, where a folder mediaman may not open is not one whose disk is silent."""
+    try:
+        return look(folder)
+    except PermissionError:
+        return Look(folder, False, False, writable=False, closed=True)
 
 
 def _read_mark(folder: str) -> str | None:
@@ -123,25 +138,27 @@ def is_away(conn: sqlite3.Connection, folder: str, seen: Look) -> bool:
     module."""
     if seen.holds:
         return False
-    if seen.missing:
+    if seen.missing or seen.closed:
         return True
     noted, mark = _noted(conn, folder)
-    same = seen.marked and seen.mark == mark
-    if same and noted == _CHOSEN_AGAIN:
-        return False
-    if (same and mark and noted == _WAS_BARE) or (noted and not seen.marked):
+    if noted and not seen.marked:
         return True
+    if noted in (_WAS_SEEN, _CHOSEN_AGAIN) and mark is not None and seen.mark not in ("", mark):
+        return True
+    if noted == _CHOSEN_AGAIN and mark in (None, seen.mark):
+        return False
     here, maybe = plex_paths.recorded(conn, folder, seen.real)
     # A folder new to mediaman is not away for titles that only might be in it.
-    might = maybe and noted in ("", _WAS_SEEN, _WAS_BARE)
+    might = maybe and noted in ("", _WAS_SEEN)
     return bool(here or might) or _has_files(conn, folder)
 
 
-def _noted(conn: sqlite3.Connection, folder: str) -> tuple[str, str]:
-    """What is known of *folder*, "" for nothing, and the marker it was chosen with."""
+def _noted(conn: sqlite3.Connection, folder: str) -> tuple[str, str | None]:
+    """What is known of *folder*, "" for nothing, and what its marker said then, None where that
+    is not known."""
     row = conn.execute("SELECT value FROM engine_meta WHERE key = ?", (_SEEN + folder,)).fetchone()
-    noted, _, mark = ("" if row is None else str(row[0])).partition(":")
-    return noted, mark
+    noted, known, mark = ("" if row is None else str(row[0])).partition(":")
+    return noted, mark if known else None
 
 
 def is_unmarked(conn: sqlite3.Connection, folder: str) -> bool:
@@ -156,13 +173,14 @@ def may_try_again(conn: sqlite3.Connection, folder: str) -> bool:
 
 
 def unwritable(conn: sqlite3.Connection) -> list[str]:
-    """The library folders that are there and that mediaman cannot write to now, or could not
-    when they were chosen."""
-    looks = _looks.read_all(_folders(conn), look)
+    """The library folders that mediaman cannot write to now, or could not when they were
+    chosen; not one that is away."""
+    looks = _looks.read_all(_folders(conn), _look)
     return [
         f
         for f, found in looks.items()
-        if is_unmarked(conn, f) or (found and not found.writable and not is_away(conn, f, found))
+        if is_unmarked(conn, f)
+        or (found and not found.writable and (found.closed or not is_away(conn, f, found)))
     ]
 
 
@@ -185,7 +203,7 @@ def _has_files(conn: sqlite3.Connection, folder: str) -> bool:
 
 
 def _away(conn: sqlite3.Connection, folders: Iterable[str]) -> list[str]:
-    looks = _looks.read_all(folders, look)
+    looks = _looks.read_all(folders, _look)
     for folder, found in looks.items():
         if found is None:
             _silent.setdefault(folder, time.monotonic())
@@ -226,7 +244,9 @@ def waking(folder: str) -> bool:
 
 def why_away(conn: sqlite3.Connection, folder: str) -> str:
     """What to tell a person of a library folder that is away."""
-    return (UNMARKED if is_unmarked(conn, folder) else AWAY).format(folder=folder)
+    found = _looks.read(folder, _look)
+    words = CLOSED if found and found.closed else UNMARKED if is_unmarked(conn, folder) else AWAY
+    return words.format(folder=folder)
 
 
 def library_away(conn: sqlite3.Connection, kind: str, title_id: int) -> str | None:
@@ -239,28 +259,29 @@ def library_away(conn: sqlite3.Connection, kind: str, title_id: int) -> str | No
     return next(iter(_away(conn, [row["path"]])), None) if row is not None else None
 
 
+def _writes(mark: Callable[[str], bool]) -> Callable[[str], tuple[bool, str]]:
+    """Has *mark* leave the marker in a folder: whether it is there, and what it says."""
+    return lambda folder: (mark(folder), _read_mark(folder) or "")
+
+
+def _is_empty(seen: Look | None) -> bool:
+    return seen is not None and not (seen.holds or seen.missing or seen.closed)
+
+
 def choose(
     conn: sqlite3.Connection,
     mark: Callable[[str], bool],
-    named: Iterable[str] = (),
+    named: Iterable[str],
     again: Iterable[str] = (),
 ) -> None:
-    """Take library folders as right: have *mark* leave the marker in each empty one mediaman has
-    never looked at, and in those of *named*, which a person has just chosen, that were not used
-    yet. *again* are those of *named* taken as they are, whatever was in them. One that is
-    missing, or whose disk is silent, is not taken."""
-    named, again = set(named), set(again)
-
-    def is_chosen(folder: str) -> bool:
-        noted = _noted(conn, folder)[0]
-        return not noted or folder in again or (folder in named and noted in _NEW)
-
-    def write(folder: str) -> tuple[bool, str]:
-        return mark(folder), _read_mark(folder) or ""
-
-    looks = _looks.read_all([f for f in _folders(conn) if is_chosen(f)], look)
-    empty = [f for f, found in looks.items() if found and not (found.holds or found.missing)]
-    written = _choices.read_all(empty, write)
+    """Take the library folders *named*, which a person has just chosen, as right: have *mark*
+    leave the marker in each empty one that was not used yet. *again* are those of them taken as
+    they are, whatever was in them. One that is missing or closed, or whose disk is silent, is
+    not taken."""
+    again = set(again)
+    asked = [f for f in dict.fromkeys(named) if f in again or _noted(conn, f)[0] in _NEW]
+    empty = [f for f, found in _looks.read_all(asked, _look).items() if _is_empty(found)]
+    written = _written.read_all(empty, _writes(mark))
     with conn:
         for folder, done in written.items():
             _looks.forget(folder)
@@ -274,7 +295,7 @@ def said_of_choice(conn: sqlite3.Connection, folders: Iterable[str]) -> list[str
     """What to tell a person of the library *folders* they have just chosen: a sentence for each
     that cannot be used, and at most one for all the others."""
     said, shared, empty = [], [], []
-    for folder, found in _looks.read_all(folders, look).items():
+    for folder, found in _looks.read_all(folders, _look).items():
         if found is None or _is_unanswered(conn, folder, found):
             said.append(WAKING.format(folder=folder))
         elif is_away(conn, folder, found):
@@ -295,7 +316,7 @@ def said_of_choice(conn: sqlite3.Connection, folders: Iterable[str]) -> list[str
 def _is_unanswered(conn: sqlite3.Connection, folder: str, seen: Look) -> bool:
     """Whether *folder*, just chosen, is still without its marker as its disk is slow to write."""
     noted = _noted(conn, folder)[0]
-    return noted in ("", _WAS_EMPTY) and not (seen.holds or seen.marked or seen.missing)
+    return noted in ("", _WAS_EMPTY) and _is_empty(seen) and not seen.marked
 
 
 def _is_on_our_disk(conn: sqlite3.Connection, folder: str) -> bool:
@@ -322,22 +343,20 @@ def note_seen(conn: sqlite3.Connection, mark: Callable[[str], bool]) -> None:
     seen. An empty one is noted and never marked here: it may be what a disk left behind, see
     ``choose``. A folder no longer a library is forgotten."""
     folders = _folders(conn)
-    looks = _looks.read_all(folders, look)
+    looks = _looks.read_all(folders, _look)
     for folder, found in looks.items():
         if found is not None:
             _silent.pop(folder, None)
     there = [f for f, found in looks.items() if found and found.holds]
-    empty = [f for f, found in looks.items() if found and not (found.holds or found.missing)]
+    empty = [f for f, found in looks.items() if _is_empty(found)]
     new = [f for f in there if (found := looks[f]) and found.writable and not found.marked]
-    _marks.read_all(new, mark)
+    written = _written.read_all(new, _writes(mark))
     with conn:
         for folder in there:
-            (noted, chosen), found = _noted(conn, folder), looks[folder]
-            # Chosen with another marker than the one here: that was on the bare mount point.
-            if noted in (_CHOSEN, _CHOSEN_AGAIN) and chosen and found and found.mark != chosen:
-                _note(conn, folder, f"{_WAS_BARE}:{chosen}")
-            elif noted != _WAS_BARE:
-                _note(conn, folder, _WAS_SEEN)
+            found, (done, says) = looks[folder], written.get(folder) or (False, "")
+            if found and found.marked:
+                done, says = True, found.mark
+            _note(conn, folder, f"{_WAS_SEEN}:{says}" if done else _WAS_SEEN)
         # What is noted already stands: what was seen is not forgotten while its disk is away.
         conn.executemany(
             "INSERT INTO engine_meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO NOTHING",

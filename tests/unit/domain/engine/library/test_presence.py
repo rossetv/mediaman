@@ -47,7 +47,7 @@ def _said(conn):
 
 
 def test_a_new_empty_folder_is_used_as_soon_as_it_is_chosen(conn, library):
-    presence.choose(conn, mark_root)
+    presence.choose(conn, mark_root, [str(library)])
 
     assert (library / presence.MARKER).is_file()
     assert presence.away(conn) == []
@@ -57,7 +57,7 @@ def test_an_empty_folder_is_not_marked_by_a_start_or_a_regular_look(conn, librar
     """A mount point whose disk is away looks just like this."""
     presence.note_seen(conn, mark_root)
     presence.note_seen(conn, mark_root)
-    presence.choose(conn, mark_root)  # another folder is chosen: that says nothing of this one
+    presence.choose(conn, mark_root, [str(library.with_name("films"))])  # says nothing of this one
 
     assert not (library / presence.MARKER).exists()
     assert presence.away(conn) == [str(library)]
@@ -107,7 +107,7 @@ def test_a_library_emptied_by_hand_is_used_again_once_it_is_chosen_again(conn, l
 
 
 def test_a_folder_chosen_while_its_disk_was_away_is_away_when_the_disk_goes_again(conn, library):
-    presence.choose(conn, mark_root)  # on the bare mount point
+    presence.choose(conn, mark_root, [str(library)])  # on the bare mount point
     mount_point = library.rename(library.with_name("mount-point"))
     (library / "Show").mkdir(parents=True)  # the disk comes back over it
     presence.note_seen(conn, mark_root)
@@ -120,7 +120,7 @@ def test_a_folder_chosen_while_its_disk_was_away_is_away_when_the_disk_goes_agai
 
 def test_an_empty_folder_plex_lists_titles_in_is_away_though_it_was_just_chosen(conn, library):
     insert_media_item(conn, id="t", file_path=f"{library}/Show/s01e01.mkv")
-    presence.choose(conn, mark_root)
+    presence.choose(conn, mark_root, [str(library)])
     assert presence.away(conn) == [str(library)]
     assert _said(conn) == [presence.AWAY.format(folder=library)]
 
@@ -131,7 +131,7 @@ def test_an_empty_folder_plex_lists_titles_in_is_away_though_it_was_just_chosen(
 def test_a_new_folder_is_not_away_for_titles_plex_lists_at_paths_nothing_places(conn, library):
     _plex_elsewhere(conn, library, listed=False)
 
-    presence.choose(conn, mark_root)
+    presence.choose(conn, mark_root, [str(library)])
     presence.note_seen(conn, mark_root)
 
     assert presence.away(conn) == []
@@ -140,7 +140,7 @@ def test_a_new_folder_is_not_away_for_titles_plex_lists_at_paths_nothing_places(
 def test_a_folder_that_takes_no_writing_is_told_so_and_not_called_away(conn, library):
     library.chmod(0o555)
     try:
-        presence.choose(conn, mark_root)
+        presence.choose(conn, mark_root, [str(library)])
         assert list(library.iterdir()) == []
     finally:
         library.chmod(0o755)
@@ -158,7 +158,7 @@ def test_a_folder_that_takes_no_writing_is_told_so_and_not_called_away(conn, lib
 def test_a_folder_on_the_disk_of_the_database_is_told_of_and_used(conn, library, holds):
     if holds:
         (library / "Show").mkdir()
-    presence.choose(conn, mark_root)
+    presence.choose(conn, mark_root, [str(library)])
 
     assert _said(conn) == [presence.SHARED.format(folders=library, verb="is")]
     assert presence.away(conn) == []
@@ -170,7 +170,7 @@ def test_several_folders_chosen_together_get_one_line(conn, library, monkeypatch
     films = library.with_name("films")
     films.mkdir()
     store.add_root_folder(conn, "movie", str(films), ISO)
-    presence.choose(conn, mark_root)
+    presence.choose(conn, mark_root, [str(library), str(films)])
 
     [line] = _said(conn)
 
@@ -181,7 +181,7 @@ def test_several_folders_chosen_together_get_one_line(conn, library, monkeypatch
 def test_a_disk_that_came_back_over_a_chosen_mount_point_is_there_once_its_last_title_is_removed(
     conn, library
 ):
-    presence.choose(conn, mark_root)  # on the bare mount point
+    presence.choose(conn, mark_root, [str(library)])  # on the bare mount point
     mount_point = library.rename(library.with_name("mount-point"))
     (library / "Film").mkdir(parents=True)  # the disk comes back over it
     presence.note_seen(conn, mark_root)
@@ -259,6 +259,47 @@ def test_a_library_that_cannot_be_written_to_is_told_so_and_stays_there(conn, li
     presence.note_seen(conn, mark_root)
     assert presence.unwritable(conn) == []
     assert (library / presence.MARKER).is_file()
+
+
+def test_a_mount_point_is_away_after_its_disk_was_chosen_again(conn, library):
+    presence.choose(conn, mark_root, [str(library)])  # on the bare mount point
+    mount_point = library.rename(library.with_name("mount-point"))
+    library.mkdir()  # the disk comes back over it, and is emptied
+    presence.note_seen(conn, mark_root)
+    presence.choose(conn, mark_root, [str(library)], [str(library)])
+    assert presence.away(conn) == []
+
+    library.rename(library.with_name("disk"))
+    mount_point.rename(library)
+    assert presence.away(conn) == [str(library)]
+
+
+def test_a_choice_marks_no_folder_it_did_not_name(conn, library):
+    films = library.with_name("films")
+    films.mkdir()
+    store.add_root_folder(conn, "movie", str(films), ISO)
+
+    presence.choose(conn, mark_root, [str(library)])
+
+    assert (library / presence.MARKER).is_file() and not (films / presence.MARKER).exists()
+
+
+def test_a_library_mediaman_may_not_open_is_told_of_as_that_until_it_may(conn, library):
+    _film(conn, library)
+    presence.note_seen(conn, mark_root)
+    library.chmod(0)
+    if presence.os.access(library, presence.os.R_OK):
+        pytest.skip("root may read anywhere")
+    try:
+        presence.choose(conn, mark_root, [str(library)], [str(library)])
+        presence.note_seen(conn, mark_root)
+        assert presence.disconnected(conn) == [str(library)]  # so nothing in it is taken as gone
+        for told in (_said(conn), [presence.why_away(conn, str(library))]):
+            assert len(told) == 1 and "permissions" in told[0]
+            assert "connected" not in told[0] and "waking" not in told[0]
+    finally:
+        library.chmod(0o755)
+    assert (presence.away(conn), presence.unwritable(conn)) == ([], [])
 
 
 def test_a_library_that_holds_something_is_marked(conn, library):
