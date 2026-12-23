@@ -580,9 +580,8 @@ class Reason(StrEnum):
     LESSER_COPY = "lesser_copy"
     MAY_BE_ANOTHER = "may_be_another"
     PASSED_OVER = "passed_over"
-    #: Too many others of its release group, or for its season, were another title's.
+    #: Too many others of its release group were another title's.
     GROUP_DOUBT = "group_doubt"
-    SEASON_DOUBT = "season_doubt"
     BLOCKLISTED = "failed_before"
     #: Only under another name, or for when it was posted, is it taken for one that failed.
     REPOST = "repost"
@@ -623,7 +622,6 @@ HOME_RULES = frozenset(
         Reason.MAY_BE_ANOTHER,
         Reason.PASSED_OVER,
         Reason.GROUP_DOUBT,
-        Reason.SEASON_DOUBT,
         Reason.DEAD_GROUP,
         Reason.REPOST,
     }
@@ -668,7 +666,6 @@ _SHORT = {
     Reason.MAY_BE_ANOTHER: "Maybe another title",
     Reason.PASSED_OVER: "Passed over",
     Reason.GROUP_DOUBT: "Doubtful group",
-    Reason.SEASON_DOUBT: "Doubtful season",
     Reason.BLOCKLISTED: "Failed before",
     Reason.DEAD_GROUP: "Failing group",
     Reason.REPOST: "Posted again",

@@ -37,6 +37,7 @@ from typing import NamedTuple
 from mediaman.domain.engine.release.language import is_release_word, names_a_language
 from mediaman.domain.engine.release.parse_movie import LATIN_SPELT, normalise_title
 from mediaman.domain.engine.release.parse_tv import ParsedSeries, normalize_title
+from mediaman.domain.engine.release.parsed import after_show, extra_beside, is_only_extra
 from mediaman.domain.engine.release.quality_parse import is_release_tag
 
 #: A season and the number of an episode in it.
@@ -68,6 +69,10 @@ _PART = re.compile(
 #: A name that ends in the release group alone after its numbers.
 _GROUP_ONLY = re.compile(r"\s*-[^\W_]+\s*")
 _LEFT_OUT = frozenset({"a", "an", "the", "and", "of", "or"})
+#: What may stand with "special" before a special's own title.
+_SPECIAL_WORDS = frozenset(
+    {"special", "christmas", "xmas", "holiday", "halloween", "easter", "new", "years", "eve"}
+)
 #: Titles that many shows give an episode, which say nothing of whose it is.
 _COMMON_TITLE = re.compile(
     r"(?:(?:(?:season|series)(?: \d+)?|grand|semi|quarter|mid|live|christmas|holiday|halloween|easter"
@@ -355,6 +360,57 @@ def places_in(
         if parsed.air_date and other.episodes:
             return other.night(parsed.air_date)
     return places
+
+
+def titled(text: str, titles: Sequence[str | None]) -> int | None:
+    """Which of *titles* the words *text*, after an episode's numbers, give; None where none or
+    several do, as where the words name an extra of it."""
+    keys = [
+        set() if not t or is_only_extra(t) or extra_beside(text, t) else _title_keys(t)
+        for t in titles
+    ]
+    found = _by_title(_words(text), keys)
+    return next(iter(found.who)) if len(found.who) == 1 else None
+
+
+def named_by_title(
+    name: str, shows: Iterable[str], titles: Sequence[tuple[str | None, int | None]]
+) -> tuple[str, int] | None:
+    """For a *name* with no number: the show's name as it has it, and which of *titles*, each with
+    the year it aired, it gives after that. Before the title only years and the words for a special
+    may stand, a year said must be that one, and a title many shows give needs it said. A title of
+    one word is too little to go by."""
+    words = _words(name)
+    keys = [
+        set() if _is_stand_in(t) or len(_words(t or "")) < 2 else _title_keys(t) for t, _ in titles
+    ]
+    for show in shows:
+        lead = [f for _, f in _words(show)]
+        if not lead or [f for _, f in words[: len(lead)]] != lead:
+            continue
+        # Those that tell an episode, then those that many shows give.
+        found: tuple[set[int], set[int]] = (set(), set())
+        for start in range(len(lead), len(words)):
+            between = [f for _, f in words[len(lead) : start]]
+            years = {int(f) for f in between if _YEAR.fullmatch(f)}
+            other = [f for f in between if not _YEAR.fullmatch(f)]
+            if other and ("special" not in other or not _SPECIAL_WORDS.issuperset(other)):
+                continue
+            for at, known in enumerate(keys):
+                if not (end := _titled(words, start, known)):
+                    continue
+                after = words[end][1] if end < len(words) else ""
+                said = years | ({int(after)} if _YEAR.fullmatch(after) else set())
+                common = _common(" ".join(raw for raw, _ in words[start:end]))
+                if titles[at][1] in said if said else not common:
+                    found[common].add(at)
+        posted = " ".join(raw for raw, _ in words[: len(lead)])
+        rest = after_show(name, posted)
+        if len(which := found[0] or found[1]) == 1 and not extra_beside(
+            rest, titles[min(which)][0] or ""
+        ):
+            return posted, min(which)
+    return None
 
 
 def places_titled(parsed: ParsedSeries, show: Show, *, loose: bool = False) -> frozenset[Place]:

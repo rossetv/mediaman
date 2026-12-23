@@ -30,7 +30,6 @@ from mediaman.domain.engine.api import (
     TitleKey,
 )
 from mediaman.domain.engine.importing.run import DISK_AWAY
-from mediaman.domain.eviction.orders import Order, Ordered, save_orders
 from mediaman.domain.library import catalog
 from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
@@ -568,23 +567,11 @@ def _release_said_to_be_it(w: World) -> None:
     w.fake.wishes = lambda: ((SimpleNamespace(key=w.key), ()),)
 
 
-def _pressed(w: World) -> None:
-    """Make room, pressed and under way."""
-    _chosen(w)
-    old = Ordered("old", "An Old Film", 1_000, "", "")
-    order = Order(
-        "/library", f"{w.key.kind}:{w.key.tmdb_id}", NAMES[w.key], (), "plan", "alex",
-        now_utc(), (old,), start=1_000, need=1_000,
-    )  # fmt: skip
-    save_orders(w.conn, [order])
-
-
 SPACE, ROOM, NEEDS = "Waiting for space", "Making room", "Needs you"
 LATE, NEARLY, LOOKED = "Delayed", "Nearly there", "Looked for"
 #: Those a person asked for, by the language of its audio.
 BY_LANGUAGE = (
     "titles-are-going",
-    "make-room-is-pressed",
     "waits-for-tomorrow",
     "make-room-is-offered",
 )

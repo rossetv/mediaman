@@ -11,13 +11,14 @@ from typing import NamedTuple, get_args, get_type_hints
 
 import pytest
 
-from mediaman.domain.engine import current, failures
+from mediaman.domain.engine import current, failures, state
 from mediaman.domain.engine.api import EpisodeRef, TitleKey
 from mediaman.domain.engine.clients import nzbget
-from mediaman.domain.engine.clients.base import DownloadClientError
+from mediaman.domain.engine.clients.base import DownloadClientError, DownloadJob, JobStatus
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.decide.types import Unit
+from mediaman.domain.engine.importing.run import Importer, Result
 from mediaman.domain.engine.indexers.newznab import NewznabCredentialsError, NewznabIndexerError
 from mediaman.domain.engine.library import namesakes, store
 from mediaman.domain.engine.live.engine import LiveEngine
@@ -591,3 +592,36 @@ def test_an_episode_goes_for_its_language_only_where_its_name_and_not_its_title_
     home.poll()
 
     assert home.client.sent == ([copy] if sent else [])
+
+
+@pytest.mark.parametrize(("gb", "fetched"), [(0.1, False), (1.5, True)])
+def test_a_trailer_posted_as_an_episode_is_stopped_by_its_size_or_its_length(
+    home, tmp_path, monkeypatch, gb, fetched
+):
+    monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(tmp_path))
+    series = home.show(episode={"title": "The Harbour"}, runtime_minutes=45)
+    name = "Example.Show.S01E01.Trailer.1080p.WEB-DL.H.264-GRP"
+    home.indexer(post(name, gb=gb))
+    home.press(Unit("tv", series, 1))
+    assert home.client.sent == ([name] if fetched else [])
+    if not fetched:
+        return
+
+    # A trailer large enough to pass for an episode is told by how long it runs once it is here.
+    folder = tmp_path / "tv" / ".mediaman-incoming" / "mm-tv" / "job"
+    folder.mkdir(parents=True)
+    (folder / f"{name}.mkv").write_bytes(b"new video")
+    (grab,) = home.conn.execute("SELECT id, tracking_id FROM engine_grabs").fetchall()
+    state.set_grab_state(home.conn, grab["id"], "completed", home.now.isoformat())
+    importer = Importer(
+        lambda: home.conn,
+        clock=lambda: home.now.isoformat(),
+        read=lambda _path: 120.0,
+        next_release=lambda unit: home.parts[0].retry_next(unit, asked=False),
+    )
+    job = DownloadJob(
+        client_id="1", tracking_id=grab["tracking_id"], name="job", status=JobStatus.COMPLETED,
+        category="mm-tv", total_bytes=0, remaining_bytes=0, in_history=True,
+    )  # fmt: skip
+    assert importer.import_job(job, str(folder)).result is not Result.IMPORTED
+    assert store.list_episodes(home.conn, series)[0]["file_id"] is None

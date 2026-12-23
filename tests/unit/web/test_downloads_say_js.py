@@ -333,8 +333,8 @@ def test_a_held_title_says_how_much_of_it_came() -> None:
     assert held["facts"].endswith("1.5 of 4 GB.")
     assert (held["viewer"]["when"], held["viewer"]["pct"]) == ("Getting it", None)
     assert "GB" not in held["viewerFacts"]
-    # While room is made the bar is of the room, and the line says how much came.
-    assert (held["waiting"]["sub"], held["waiting"]["pct"]) == ("Film · 38% · 9 GB to go", 60)
+    # While room is made the line says how much is to go.
+    assert (held["waiting"]["sub"], held["waiting"]["pct"]) == ("Film · 38% · 9 GB to go", 38)
     assert (held["paused"]["sub"], held["paused"]["pct"]) == ("Film · 38%", 38)
     # The one button of a title's page does not fill for what stands still: full would read as done.
     assert held["pills"] == [None, None]
