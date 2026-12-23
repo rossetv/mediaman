@@ -10,7 +10,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import cast
 
-from mediaman.domain.engine import state
+from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.api import Kind, TitleKey, UnknownTitle
 from mediaman.domain.engine.decide.planner import aired_at, may_air_at
 from mediaman.domain.engine.decide.profiles import base_and_merged, file_standing
@@ -178,6 +178,20 @@ def _known_elsewhere(
         return {n for them in found for n in them if n.title_id != unit.title_id}
 
     return known
+
+
+def _group_is_of(conn: sqlite3.Connection, series_id: int) -> Callable[[str], str | None]:
+    """Tells of which show the downloads by a release group were (``failures.groups_of_others``),
+    read at the first question."""
+    found: dict[str, str] | None = None
+
+    def group_is_of(group: str) -> str | None:
+        nonlocal found
+        if found is None:
+            found = failures.groups_of_others(conn, series_id)
+        return found.get(group.casefold())
+
+    return group_is_of
 
 
 def _source(file: sqlite3.Row) -> tuple[str, int]:
@@ -421,6 +435,7 @@ def _series(
         standings=standings,
         mistaken=frozenset(mistaken),
         sources=sources,
+        group_is_of=_group_is_of(conn, unit.title_id),
         active=frozenset(active),
         stopped=frozenset(stopped),
     )

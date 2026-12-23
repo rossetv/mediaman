@@ -37,6 +37,7 @@ from mediaman.domain.engine.api import DELETED_BY_HAND as DELETED_BY_HAND
 from mediaman.domain.engine.decide.rank import merge_twins, name_key
 from mediaman.domain.engine.decide.search_state import enqueue
 from mediaman.domain.engine.decide.types import Candidate, TitleContext, Unit
+from mediaman.domain.engine.decide.whose import Show
 from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.release.parsed import parse_release
 
@@ -77,6 +78,10 @@ CANNOT_TELL = (f"{UNNAMED}%", f"{UNNAMED_ONE}%", f"{_ONE_NAME}%")
 #: for it, as each fills the disk with videos nobody can place. Single episodes still are.
 PACKS_KEPT = 2
 
+#: So many of a release group's downloads for a show that name another show inside are enough: no
+#: more of the group's are taken for it, but for one whose own name says it is the show's.
+OTHERS_BY_A_GROUP = 3
+
 #: The sizes of a title's unplayable releases, by the words of their names (``_upload_key``).
 BadUploads = dict[tuple[str, ...], list[int]]
 
@@ -109,7 +114,16 @@ def release_failed(
     logger.info("the download of %s %s: %s", grab["release_title"], done, reason)
     if gave_up:
         _mail_given_up(conn, grab["kind"], grab["title_id"], gave_up)
+    stopped: list[Unit] = []
+    try:
+        stopped = _stop_its_group(conn, grab, reason, now)
+    except sqlite3.Error:
+        # What is under way is judged as it comes in all the same; the next release must follow.
+        logger.exception("stopping the others by the group of %s failed", grab["release_title"])
     grab_next(conn, grab_id, now=now, next_release=next_release)
+    for unit in stopped:
+        if not _given_up(conn, unit.kind, unit.title_id, unit.season or 0):
+            _next(conn, unit, now, next_release)
     try:
         state.mark_retrying(conn, grab_id)
     except sqlite3.Error:
@@ -263,6 +277,73 @@ def bad_uploads(conn: sqlite3.Connection, kind: str, title_id: int) -> BadUpload
     ):
         found.setdefault(_upload_key(title), []).append(size)
     return found
+
+
+def groups_of_others(conn: sqlite3.Connection, series_id: int) -> dict[str, str]:
+    """The release groups, in lower case, ``OTHERS_BY_A_GROUP`` of whose downloads for the show were
+    held as the file inside names another, with that show; none that a file of the show is by which
+    its name proves to be the show's, or a person said is."""
+    names = f"{state.MAYBE_OTHER_SHOW}{state.NAMES}"
+    rows = conn.execute(
+        "SELECT release_title, reason FROM engine_blocklist WHERE kind = 'tv' AND title_id = ?"
+        " AND reason LIKE ?",
+        (series_id, f"{names}%"),
+    ).fetchall()
+    if len(rows) < OTHERS_BY_A_GROUP:
+        return {}
+    # Imported here: it leads back to this module.
+    from mediaman.domain.engine.library import namesakes
+
+    ours = conn.execute(
+        "SELECT title, year FROM engine_series WHERE id = ?", (series_id,)
+    ).fetchone()
+    if ours is None:
+        return {}
+    others = {show.label for show in namesakes.namesakes(conn, series_id)}
+    others.discard(Show(*ours).label)
+    held: dict[str, dict[str, str]] = {}
+    for release, reason in rows:
+        other = next((o for o in others if reason.startswith(f"{names}{o}, ")), None)
+        group = parse_release(release, "tv").release_group
+        if other and group:
+            # The same release is blocked once for each indexer that has it.
+            held.setdefault(group.casefold(), {})[name_key(release)] = other
+    found = {g: next(iter(by.values())) for g, by in held.items() if len(by) >= OTHERS_BY_A_GROUP}
+    for file in namesakes.files_of(conn, series_id) if found else ():
+        own = file.kept or file.proved or file.row["picked"]
+        if own and file.row["other_show_state"] not in namesakes.NOT_THERE:
+            found.pop((file.row["release_group"] or "").casefold(), None)
+    return found
+
+
+def _stop_its_group(
+    conn: sqlite3.Connection, grab: sqlite3.Row, reason: str, now: str
+) -> list[Unit]:
+    """Stop the show's downloads by the group of *grab*, held for *reason*, once enough of them were
+    another show's: those no person picked whose names do not say whose they are. The watcher takes
+    their jobs out of the client. Returns the other seasons they were for."""
+    if not reason.startswith(f"{state.MAYBE_OTHER_SHOW}{state.NAMES}"):
+        return []
+
+    def group(name: str) -> str:
+        return (parse_release(name, "tv").release_group or "").casefold()
+
+    by = group(grab["release_title"])
+    if by not in groups_of_others(conn, grab["title_id"]):
+        return []
+    units = []
+    for other in conn.execute(
+        "SELECT id, release_title FROM engine_grabs WHERE kind = 'tv' AND title_id = ?"
+        " AND state IN ('sending', 'queued', 'downloading') AND unsure = 1 AND picked = 0",
+        (grab["title_id"],),
+    ).fetchall():
+        if group(other["release_title"]) == by and state.cancel_grab(
+            conn, other["id"], now, error=state.ANOTHERS_GROUP
+        ):
+            logger.info("%s is stopped: %s", other["release_title"], state.ANOTHERS_GROUP)
+            units += state.grab_units(conn, other["id"])
+    own = state.grab_units(conn, grab["id"])
+    return [Unit("tv", title, season) for _, title, season in sorted(set(units) - set(own))]
 
 
 def is_blocked(

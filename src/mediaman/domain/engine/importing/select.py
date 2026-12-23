@@ -85,6 +85,7 @@ from mediaman.domain.engine.library.namesakes import (
 from mediaman.domain.engine.release.parse_tv import ParsedSeries, parse_series
 from mediaman.domain.engine.release.parsed import ParsedRelease, names_an_extra, parse_release
 from mediaman.domain.engine.release.quality import Kind, rank
+from mediaman.domain.engine.state import NAMES
 
 VIDEO_EXTENSIONS = frozenset(
     {
@@ -644,7 +645,7 @@ class Videos:
             told = "and nothing else tells"
             if by_length is not Says.NOTHING:
                 told = f"but {runs}, as this does" if by_length is Says.OURS else f"and {runs}"
-            return Left(file, Reason.WHOSE, f"its name says {other.label}, {told}")
+            return Left(file, Reason.WHOSE, f"{NAMES}{other.label}, {told}")
         if said.torn and (
             said.titled or self._runs_as(file, ours, said.torn, named=True) is not Says.OURS
         ):
