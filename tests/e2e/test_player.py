@@ -231,6 +231,7 @@ def test_a_double_tap_on_a_copy_does_not_get_it_and_a_tap_on_get_this_copy_does(
         box = yes.bounding_box()
         where = (box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
         page.locator(".lp-back").last.tap()
+        page.wait_for_selector(".lp-view.is-out", state="detached")
         # Once the list is back, the copy lies where the button will come.
         at = "([x, y]) => !!document.elementFromPoint(x, y).closest('.lp-ver')"
         page.wait_for_function(at, arg=where)
