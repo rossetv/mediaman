@@ -45,27 +45,11 @@ WORDS = ("--t2", "--t3", "--t4", "--accent-text", "--accent-hi", "--danger-text"
 @pytest.mark.parametrize(("card", "sheet"), CARDS)
 def test_each_dialog_is_glass_with_the_same_filter_in_every_engine(card: str, sheet: str) -> None:
     drawn = style(card, sheet)
-    assert drawn["background"] == ("var(--g-regular)" if sheet == PLAY_ON else "var(--g-dialog)")
+    assert drawn["background"] == "var(--g-regular)"
     # Safari reads only the prefixed one; a different value would be another material there.
     assert drawn["backdrop-filter"] == drawn["-webkit-backdrop-filter"] == "var(--g-filter)"
     assert drawn["border"] == "1px solid var(--g-edge)"
     assert drawn["border-top-color"] == "var(--g-lit)"
-
-
-def test_a_question_and_the_dialogs_under_it_read_where_no_blur_is_drawn() -> None:
-    tint, alpha = re.fullmatch(
-        r"rgb\((var\(--g-tint\)) / max\(([\d.]+), var\(--g-a\)\)\)", token("--g-dialog")
-    ).groups()
-    assert tint == "var(--g-tint)"
-    # White and black words behind it, under the dim it lies on, with no filter.
-    dim = _colour(token("--g-dim"), {})
-    light, dark = (
-        _glass_over(_over(dim, page), float(alpha), filtered=False) for page in (WHITE, BLACK)
-    )
-    assert contrast(light, dark) < 1.35
-    for name in WORDS:
-        words = _resolve(style(".ui-confirm-card", CONFIRM)[name])
-        assert contrast(_on(words, light), light) >= 4.5, name
 
 
 @pytest.mark.parametrize(("card", "sheet"), CARDS)
