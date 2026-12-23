@@ -258,6 +258,11 @@ def _save(
         **(current or {}),
         **fields,
     }
+    name = fields.get("name")
+    if name is not None and name != (current or {}).get("name"):
+        others = config_store.list_indexers(conn, secret_key)
+        if any(r["id"] != row["id"] and r["name"].casefold() == name.casefold() for r in others):
+            return not_working("name", f"Another indexer is already called {name}", new)
     saved = None if current is None else _saved_key(conn, secret_key, current["id"])
     moved = current is not None and _place(row["base_url"], row["api_path"]) != _place(
         current["base_url"], current["api_path"]
