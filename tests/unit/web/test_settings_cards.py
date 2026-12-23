@@ -569,10 +569,10 @@ def test_a_service_tile_on_the_overview_lifts_under_the_pointer_but_not_with_red
     assert still["transform"] == "none"
 
 
-def test_overview_counts_the_tiles_painted_elsewhere_and_the_integrations_entry_does_not() -> None:
+def test_the_integrations_entry_and_overview_count_the_same_services() -> None:
     got = _cards("standing")
 
     services = "All 6 services connected"
-    assert got["asking"] == ["Checking services…", services]
-    assert got["answered"] == ["NZBGet not answering · 7 of 8 connected", services]
+    assert got["asking"] == ["Checking services…", "Plex, email, AI"]
+    assert got["answered"] == ["NZBGet not answering · 7 of 8 connected"] * 2
     assert got["leftOut"] == [services, services]
