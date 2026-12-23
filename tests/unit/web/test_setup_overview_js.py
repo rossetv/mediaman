@@ -69,7 +69,7 @@ def test_a_fault_learned_while_open_is_said_in_place_and_has_its_card_at_the_nex
 
 
 def test_what_downloading_warns_of_has_no_tick():
-    seen = _out()["warnedOf"]
+    seen = _out()["cards"]["warned"]
 
     assert (seen["warn"]["mark"], seen["warn"]["ticks"]) == ("bad", 4)
     # What is wrong is said beside the mark, in Downloading's own words.

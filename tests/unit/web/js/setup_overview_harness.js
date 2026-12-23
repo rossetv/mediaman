@@ -99,8 +99,19 @@ async function cards() {
   // A finished install that never read its library, and can no longer; and one with a library still to read.
   const closed = await open({ library: { state: 'ask', open: false, apps: [], came: 0 } });
   const unread = await open({ library: { state: 'plex', open: true, apps: [], came: 0, held: true, unread: 1 } });
-  return { full: of(full), bare: of(bare), off: { ...of(off), says: off.q('[data-card="left"]').textContent },
+  return { warned: await warnedOf(), full: of(full), bare: of(bare), off: { ...of(off), says: off.q('[data-card="left"]').textContent },
     closed: of(closed), unread: { ...of(unread), line: unread.q('[aria-controls="fs-row-library"] .fs-item__s').textContent } };
+}
+
+/* What Downloading warns of, and what passes by itself, beside parts that are connected. */
+async function warnedOf() {
+  const about = (code, level, more) => ({ ...down(code, 'nzbget'), level, ...more });
+  const of = async (problems) => { const t = await open({}, nzbget(problems)); return said(t); };
+  return {
+    warn: await of([about('folder_slow', 'warn', { about: 'folder' })]),
+    passes: await of([about('nzbget_busy', 'wait', { text: 'NZBGet is busy' })]),
+    ownRow: await of([about('may_not_delete', 'warn', { about: 'folder' })]),
+  };
 }
 
 async function putOff() {
@@ -238,15 +249,6 @@ async function downloadingUnread() {
 }
 
 const scenarios = { sentWithThePage, healthy, knownFault, learned, pressedUnanswered, stateUnread, downloadingUnread, words: async () => words(), cards, putOff, done, webAddress, unfinished, addressed, back };
-scenarios.warnedOf = async function () {
-  const about = (code, level, more) => ({ ...down(code, 'nzbget'), level, ...more });
-  const of = async (problems) => { const t = await open({}, nzbget(problems)); return said(t); };
-  return {
-    warn: await of([about('folder_slow', 'warn', { about: 'folder' })]),
-    passes: await of([about('nzbget_busy', 'wait', { text: 'NZBGet is busy' })]),
-    ownRow: await of([about('may_not_delete', 'warn', { about: 'folder' })]),
-  };
-};
 (async () => {
   const out = {};
   /* One that breaks says so under its own name and leaves the others to run. */
