@@ -38,6 +38,7 @@ from .base import (
     DownloadNoMatchError,
     DownloadRefusedError,
     JobStatus,
+    category_folder,
 )
 
 #: Largest reply read.
@@ -699,7 +700,7 @@ class NzbgetClient:
         if (
             category
             and category.strip()
-            and category not in (c.name for c in self._categories(config))
+            and category_folder(self._categories(config), category) is None
         ):
             raise DownloadClientError(
                 f"NZBGet has no category '{category}'; create it in NZBGet first"

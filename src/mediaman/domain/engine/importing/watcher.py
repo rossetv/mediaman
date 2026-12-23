@@ -95,6 +95,8 @@ from mediaman.domain.engine.clients.base import (
     DownloadClientError,
     DownloadJob,
     JobStatus,
+    category_folder,
+    same_category,
 )
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide import search_state
@@ -1025,7 +1027,8 @@ class Watcher:
         wanted = {names[k] for names in (self._categories, DEFAULT_CATEGORIES) for k in kinds}
         places = []
         for category in client.categories() if categories is None else categories:
-            if category.name not in wanted or not category.dest_dir.strip():
+            ours = any(same_category(category.name, name) for name in wanted)
+            if not ours or not category.dest_dir.strip():
                 continue
             # NZBGet names a finished job's folder after the NZB.
             with contextlib.suppress(ValueError):
@@ -1629,10 +1632,9 @@ class Watcher:
 
     def _finishes_in(self, client: DownloadClient, job: DownloadJob) -> Path | None:
         """The folder the client finishes *job* in. Raises DownloadClientError."""
-        for category in client.categories():
-            if category.name == job.category:
-                with contextlib.suppress(ValueError):
-                    return Path(self._mapper.map(category.dest_dir))
+        with contextlib.suppress(ValueError):
+            if (dest := category_folder(client.categories(), job.category)) is not None:
+                return Path(self._mapper.map(dest))
         return None
 
     def _lacked_room(self, grab: sqlite3.Row, job: DownloadJob) -> bool:
@@ -2081,7 +2083,7 @@ class Watcher:
         try:
             if not self._may_remove(client, job, what, None if look is None else look[1]):
                 return cleanup.Outcome.ALREADY_GONE  # this grab's entry is not there
-            root = next((c.dest_dir for c in client.categories() if c.name == job.category), None)
+            root = category_folder(client.categories(), job.category)
             if not job.client_id and self._sharer(client, job, jobs) is not cleanup.Sharer.NOBODY:
                 logger.info("the folder of %s was kept: %s", what, cleanup.SHARED)
                 return cleanup.Outcome.KEPT

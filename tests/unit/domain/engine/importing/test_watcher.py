@@ -613,6 +613,21 @@ def test_an_imported_download_leaves_a_folder_another_job_shares(conn, lib, clie
     assert folder.exists() and client.removed == [mine]
 
 
+def test_a_finished_download_goes_from_a_category_the_client_writes_in_capitals(
+    conn, lib, client, imports, make
+):
+    _, folder = lib
+    client.categories = lambda: [ClientCategory("MM-TV", client.dest)]
+    gid = _grab(conn)
+    _at(conn, gid, "downloading")
+    client.finished = [_done()]
+    w = make()
+    w.poll()
+    _imported(imports)
+    w.poll()
+    assert not folder.exists() and client.removed == client.finished
+
+
 def test_a_failed_download_outside_its_category_keeps_its_folder_and_history_entry(
     conn, lib, client, make
 ):
@@ -737,7 +752,11 @@ def test_a_job_gone_from_the_client_with_its_folder_on_disk_is_imported_from_the
     assert not folder.exists() and client.removed == []
 
 
-@pytest.mark.parametrize("category", ["films", "mm-movies"], ids=["named now", "sent before"])
+@pytest.mark.parametrize(
+    "category",
+    ["films", "mm-movies", "MM-Movies"],
+    ids=["named now", "sent before", "in capitals"],
+)
 def test_a_folder_is_found_and_cleaned_up_whether_or_not_it_was_sent_to_the_named_category(
     conn, lib, client, imports, make, category
 ):
@@ -747,7 +766,7 @@ def test_a_folder_is_found_and_cleaned_up_whether_or_not_it_was_sent_to_the_name
     client.queued = [_job(tracking="someone-elses")]
     client.categories = lambda: [
         ClientCategory(name, f"/downloads/.mediaman-incoming/{name}")
-        for name in ("films", "mm-movies")
+        for name in {"films", category}
     ]
     gid = _grab(conn)
     _at(conn, gid, "downloading")
