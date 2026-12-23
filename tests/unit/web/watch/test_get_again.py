@@ -233,6 +233,8 @@ def test_a_disk_that_is_unplugged_or_silent_offers_nothing_again(
             ("engine_series", home.tv, "Harbour Lights"),
         ):
             (library / "second").mkdir()
+            # Made before the disk was first mounted there.
+            os.utime(library / "second", (0, 0))
             home.conn.execute(
                 f"UPDATE {table} SET path = ? WHERE title = ?", (f"second/{name}", name)
             )
@@ -440,6 +442,46 @@ def test_what_a_viewer_may_not_get_again_is_offered_to_admins_alone(client, home
     assert home.sought() == [2]
 
 
+@pytest.mark.parametrize("url", [FILM, SHOW], ids=["film", "episode"])
+def test_a_stop_an_admin_makes_while_the_disk_is_read_holds(
+    client, home, pressed, monkeypatch, url
+):
+    home.film.unlink()
+    home.episode(2).unlink()
+    real = on_disk.look_at_all
+
+    def slow(paths, read, seconds=None):
+        found = real(paths, read, seconds)
+        # The press's own look, and not the page's before it.
+        if seconds == on_disk.SAVE_SECONDS:
+            wanted.unmonitor(title_now.get_db(), "movie", home.film_id, None, STAMP)
+            wanted.set_episodes_wanted(title_now.get_db(), home.show, [(1, 2)], False)
+        return found
+
+    monkeypatch.setattr(on_disk, "look_at_all", slow)
+    body = {} if url == FILM else {"season": 1, "episodes": [2]}
+
+    answer = _again(client, url, "mia", **body)
+
+    assert answer.status_code == 403
+    assert "only an admin" in answer.json()["message"]
+    assert home.film_stands() == (True, False)
+    assert home.held() == [1, 2, 3, 4, 5]
+    assert pressed == []
+
+
+@pytest.mark.parametrize(("season", "episodes"), [(77, [1]), (1, [99])])
+def test_a_made_up_season_or_episode_is_refused_and_nobody_is_noted_as_asking(
+    client, home, pressed, season, episodes
+):
+    answer = _again(client, SHOW, season=season, episodes=episodes)
+
+    assert answer.status_code == 404
+    assert "no such" in answer.json()["message"]
+    assert _asked_by(home) == set()
+    assert _nothing_changed(home, pressed)
+
+
 def test_an_episode_of_an_evicted_season_says_to_get_the_season(client, home, pressed):
     home.episode(2).unlink()
     wanted.mark_evicted(home.conn, "series", home.show, 1, STAMP, files=())
@@ -470,6 +512,20 @@ def test_a_renamed_file_plex_has_not_seen_yet_is_not_fetched(
     assert answer.status_code == 409
     assert "file that may be it" in answer.json()["message"]
     assert said in answer.json()["message"]
+    assert _nothing_changed(home, pressed)
+
+
+@pytest.mark.parametrize("url", [FILM, SHOW], ids=["film", "episode"])
+def test_a_file_converted_to_another_container_is_not_fetched_again(client, home, pressed, url):
+    for path in (home.film, home.episode(2)):
+        home._write(path.with_suffix(".mp4"), 3)
+        path.unlink()
+    body = {} if url == FILM else {"season": 1, "episodes": [2]}
+
+    answer = _again(client, url, **body)
+
+    assert answer.status_code == 409
+    assert "file that may be it" in answer.json()["message"]
     assert _nothing_changed(home, pressed)
 
 
@@ -551,12 +607,13 @@ def plex(client, home, monkeypatch):
         plex_library_id=1, file_path=str(home.episode(1).parent),
     )  # fmt: skip
     catalog.clear_library_index()
-    said = SimpleNamespace(episodes=[1, 2, 3, 4, 5], dropped=False)
+    said = SimpleNamespace(episodes=[1, 2, 3, 4, 5], dropped=False, meanwhile=lambda: None)
     season = PlexSeason("701", 1, "Season 1")
 
     def show(_key):
         if said.episodes is None:
             raise PlexUnavailable("no answer")
+        said.meanwhile()
         if said.dropped:
             raise PlexItemNotFound("700")
         return PlexShow("700", "Harbour Lights", "", 2024, None, None, "1", None, [season])
@@ -590,6 +647,21 @@ def test_an_episode_plex_plays_under_another_name_is_not_fetched(client, home, p
 
     assert answer.json()["message"] == "It can be played already, so nothing was fetched."
     assert answer.json()["back"] is True
+    assert _nothing_changed(home, pressed)
+
+
+def test_a_stop_an_admin_makes_while_plex_is_asked_holds(client, home, pressed, plex):
+    home.episode(2).unlink()
+    plex.episodes = [1, 3, 4, 5]
+
+    def meanwhile():
+        wanted.set_episodes_wanted(title_now.get_db(), home.show, [(1, 2)], False)
+
+    plex.meanwhile = meanwhile
+
+    answer = _again(client, LISTED, season=1, episodes=[2])
+
+    assert answer.status_code == 403
     assert _nothing_changed(home, pressed)
 
 
@@ -711,6 +783,8 @@ def test_an_empty_mount_point_inside_the_library_is_no_deletion(
         home.conn.commit()
         if why == "its disk":
             inner.mkdir()
+            # Made before the disk was first mounted there, and so before the film came.
+            os.utime(inner, (0, 0))
     else:
         # What the link led to is there, and empty: its disk's mount point.
         point = (tmp_path if why == "a link" else home.films) / "point"
@@ -725,6 +799,31 @@ def test_an_empty_mount_point_inside_the_library_is_no_deletion(
 
     assert answer.status_code == 409
     assert "can’t be read just now" in answer.json()["message"]
+    assert _nothing_changed(home, pressed)
+
+
+def test_the_last_film_deleted_from_a_collections_folder_is_lost(client, home):
+    collection = home.films / "Harbour Collection"
+    collection.mkdir()
+    home.film.parent.rename(collection / "Quarry")
+    home.conn.execute("UPDATE engine_movies SET path = 'Harbour Collection/Quarry' WHERE id = 1")
+    home.conn.commit()
+    (collection / "Quarry" / "film.mkv").unlink()
+    (collection / "Quarry").rmdir()
+
+    assert "request" in client().get(f"{FILM}/now").json()["plex"]
+    assert _again(client).status_code == 200
+    assert home.film_stands() == (False, True)
+
+
+def test_an_empty_folder_that_is_a_mount_now_is_no_deletion(client, home, pressed, monkeypatch):
+    collection = home.films / "second"
+    collection.mkdir()
+    home.conn.execute("UPDATE engine_movies SET path = 'second/Quarry' WHERE id = 1")
+    home.conn.commit()
+    monkeypatch.setattr(os.path, "ismount", lambda path: str(path) == str(collection))
+
+    assert _again(client).status_code == 409
     assert _nothing_changed(home, pressed)
 
 

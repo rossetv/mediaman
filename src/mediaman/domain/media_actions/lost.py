@@ -82,8 +82,9 @@ def refusal(
 
 
 def _refused(said: str, status: int) -> AddResult:
-    # Only an admin's say changes what is forbidden: trying again would not.
-    extra = {"unchanged": True} if status != 403 else {"unchanged": True, "retry": False}
+    # Trying again changes neither what is forbidden nor what there is not.
+    final = status in (403, 404)
+    extra = {"unchanged": True, "retry": False} if final else {"unchanged": True}
     return AddResult("refused", said, status=status, reason="refused", extra=extra)
 
 
@@ -139,17 +140,26 @@ def get_again(
     if (over := media_requests.check_limits(user, client_ip)) is not None:
         return over
     admin = get_user_role(conn, user) == "admin"
-    if refused := refusal(conn, title, name, season, episodes, admin=admin):
-        return refused
+
+    def refused() -> AddResult | None:
+        return refusal(conn, title, name, season, episodes, admin=admin)
+
+    if said_no := refused():
+        return said_no
     refs: frozenset[EpisodeRef] = frozenset()
     plays: frozenset[EpisodeRef] = frozenset()
     if season is not None:
+        refs = frozenset(EpisodeRef(season, n) for n in episodes)
+        if not lost.has_any(conn, title.key, refs):
+            return _refused("This show has no such episode.", 404)
         try:
             plays = frozenset(EpisodeRef(season, n) for n in played())
         except Unsure as exc:
             return _unchanged(str(exc))
-        refs = frozenset(EpisodeRef(season, n) for n in episodes)
-    looked = lost.let_go(conn, title.key, refs, plays)
+    # An admin may have stopped it while Plex and the disk were waited for.
+    looked = lost.let_go(conn, title.key, refs, plays, lambda: refused() is not None)
+    if looked is lost.Kept.FORBIDDEN:
+        return refused() or _unchanged(_WHY["busy"])
     if isinstance(looked, lost.Kept):
         return _unchanged(_WHY[looked])
     # Of a file of several episodes, only those pressed count.
