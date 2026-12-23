@@ -17,7 +17,7 @@ An indexer's health is settled once per search from all its answers, so one slow
 counted as failing once, not once per query. All that nobody pressed for, the feed and a copy
 check among it (unless a download a person asked for is under way), shares ``AUTOMATIC_SHARE`` of
 each indexer's daily queries and downloads, counted apart from what a person presses for, so the
-rest is kept for them. The feed goes first: what it has yet to read with of its part
+rest is kept for them (that share is one at least, so a limit of one has no rest). The feed goes first: what it has yet to read with of its part
 (``RSS_SHARE``) is kept from presses and every other search. The backlog
 and the sweep ask an indexer only while their queries are behind an even spread over the day of
 ``BACKLOG_PACE`` of what the feed leaves, so the new episodes find some at any hour. A search
@@ -2077,7 +2077,8 @@ def _claim(conn: sqlite3.Connection, job_id: int, now: str) -> sqlite3.Row | Non
 
 
 def _automatic_part(limit: int) -> int:
-    return int(limit * AUTOMATIC_SHARE)
+    # One at least: a small limit must not leave mediaman fetching nothing by itself.
+    return max(min(1, limit), int(limit * AUTOMATIC_SHARE))
 
 
 def feed_part(limit: int) -> int:
@@ -2125,8 +2126,9 @@ def _day_allows(
     if feed:
         return limit, unasked >= automatic or fed >= feed_part(limit)
     # What the feed has yet to read with is nobody else's; never more than the share still
-    # holds, so a press always has its half.
-    kept = max(0, min(feed_part(limit) - fed, automatic - unasked)) if slot.rss_enabled else 0
+    # holds, so a press has its half. From a press never the only query of the day.
+    most = min(feed_part(limit) - fed, automatic - unasked, limit - automatic if pressed else limit)
+    kept = max(0, most) if slot.rss_enabled else 0
     return limit - kept, not pressed and unasked + kept >= automatic
 
 
@@ -2188,7 +2190,7 @@ def _spares_a_download(conn: sqlite3.Connection, slot: IndexerSlot | None, day: 
         " AND origin != 'press' AND attempt > 0 AND created_at >= ?",
         (slot.id, day.isoformat()),
     ).fetchone()
-    return bool(taken < int(slot.daily_grab_limit * AUTOMATIC_SHARE))
+    return bool(taken < _automatic_part(slot.daily_grab_limit))
 
 
 def _key(c: Candidate) -> tuple[int, str]:

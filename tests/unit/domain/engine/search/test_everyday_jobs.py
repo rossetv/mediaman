@@ -445,7 +445,7 @@ def test_a_limit_of_a_few_searches_still_finds_what_is_missing(home, limit):
     assert sorted(home.client.sent) == films
 
 
-@pytest.mark.parametrize(("limit", "unasked"), [(1, 0), (2, 1), (5, 2), (8, 4)])
+@pytest.mark.parametrize(("limit", "unasked"), [(2, 1), (5, 2), (8, 4)])
 def test_half_of_the_daily_downloads_is_kept_for_presses(home, limit, unasked):
     home.indexer(
         *(post(f"Missing.Film.{n}.2019.1080p.WEB-DL.x264-ALPHA", gb=8) for n in range(10)),
@@ -459,6 +459,24 @@ def test_half_of_the_daily_downloads_is_kept_for_presses(home, limit, unasked):
 
     assert by_itself == unasked
     assert len(home.client.sent) == unasked + 1
+
+
+@pytest.mark.parametrize(
+    "limits", [{"daily_grab_limit": 1}, {"daily_query_limit": 1, "rss_enabled": False}]
+)
+def test_a_limit_of_one_is_still_used_without_anyone_pressing(home, limits):
+    home.indexer(
+        *(post(f"Missing.Film.{n}.2019.1080p.WEB-DL.x264-ALPHA", gb=8) for n in range(2)),
+        **limits,
+    )
+    for n in range(2):
+        home.film(f"Missing Film {n}")
+
+    home.pass_time(timedelta(hours=11))
+    assert len(home.client.sent) == 1
+
+    home.pass_time(timedelta(days=1))
+    assert len(home.client.sent) == 2
 
 
 def test_with_the_days_downloads_spent_what_is_missing_waits_for_the_next_day(home):
@@ -480,18 +498,21 @@ def test_with_the_days_downloads_spent_what_is_missing_waits_for_the_next_day(ho
 
 
 def test_a_copy_held_back_for_presses_is_not_told_as_one_that_could_not_be_fetched(home):
-    post_ = post("Missing.Film.0.2019.1080p.WEB-DL.x264-ALPHA", gb=8)
-    spent = home.indexer(post_, daily_grab_limit=1)
+    first, held = (post(f"Missing.Film.{n}.2019.1080p.WEB-DL.x264-ALPHA", gb=8) for n in range(2))
+    spent = home.indexer(first, held, daily_grab_limit=2)
     home.indexer()
-    unit = home.film("Missing Film 0")
+    home.film("Missing Film 0")
+    home.search_due()
+    searched = spent.searched
+    unit = home.film("Missing Film 1")
 
     home.search_due()
 
-    assert spent.searched == 0 and home.client.sent == []
+    assert spent.searched == searched and home.client.sent == [first.name]
     ended = {r[0] for r in home.conn.execute("SELECT outcome FROM engine_search_jobs")}
     assert "not_fetched" not in ended
     home.press(unit)
-    assert home.client.sent == [post_.name]
+    assert home.client.sent == [first.name, held.name]
 
 
 def test_a_fetch_the_indexer_never_served_is_no_download_of_its_day(home):
