@@ -1008,7 +1008,7 @@ def test_a_person_gets_a_release_deleted_by_hand_and_it_is_as_any_other_again(wo
 
 
 def _blocked(world, ctx: TitleContext, release: Candidate) -> bool:  # type: ignore[no-untyped-def]
-    return failures.is_blocked(world.conn, ctx, release, failures.BadUploads({}, frozenset()))
+    return failures.is_blocked(world.conn, ctx, release, failures.BadUploads({}, {}, {}))
 
 
 @pytest.mark.parametrize("code", [404, 410])
