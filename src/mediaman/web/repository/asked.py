@@ -200,7 +200,6 @@ def close_notices(
     kind: str,
     tmdb_id: int,
     tvdb_id: int | None,
-    now: datetime,
 ) -> None:
     """Close each mail of the title still owed to *username*, by their account or their
     address: none follows. Does not commit."""
@@ -212,17 +211,16 @@ def close_notices(
     # The TMDB id is written where only the TVDB one was, for _cancelled to know the row by.
     conn.execute(
         "UPDATE download_notifications SET notified = 1, claimed_at = NULL,"
-        " gave_up_sent_at = COALESCE(gave_up_sent_at, :now), tmdb_id = COALESCE(tmdb_id, :tmdb)"
+        " tmdb_id = COALESCE(tmdb_id, :tmdb)"
         " WHERE (media_type = 'movie') = (:kind = 'movie')"
         " AND (tmdb_id = :tmdb OR tvdb_id = :tvdb)"
-        " AND (notified != 1 OR (gave_up_at IS NOT NULL AND gave_up_sent_at IS NULL))"
+        " AND notified != 1"
         f" AND (username = :name OR (username IS NULL AND {_BY_ADDRESS}))",
         {
             **_account(conn, user),
             "kind": kind,
             "tmdb": tmdb_id,
             "tvdb": tvdb_id,
-            "now": now.isoformat(),
         },
     )
 

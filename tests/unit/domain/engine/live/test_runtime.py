@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 import mediaman
-from mediaman.domain.engine import config_store, failures, given_up_mail, state, test_run
+from mediaman.domain.engine import config_store, failures, state, test_run
 from mediaman.domain.engine.api import EngineUnavailable, GrabRefused, TitleKey, UnknownTitle
 from mediaman.domain.engine.clients.base import (
     ClientCategory,
@@ -174,7 +174,6 @@ class World:
         self.saved = dict(self.slots)
         self.reloads = 0
         self.client = _Client()
-        self.mailed: list[int] = []
         self.plex_asked: list[object] = []
         monkeypatch.setattr(runtime, "build_slots", self._build_slots)
         #: The download client that answers at each address.
@@ -182,11 +181,6 @@ class World:
         monkeypatch.setattr(config, "NzbgetClient", lambda made: self.clients[made.url])
         monkeypatch.setattr(
             runtime, "build_plex_from_db", lambda conn, key: self.plex_asked.append(conn)
-        )
-        monkeypatch.setattr(
-            given_up_mail,
-            "_mail_given_up",
-            lambda conn, kind, title_id, seasons: self.mailed.append(title_id),
         )
         self.runtime = runtime.Runtime("k" * 64, str(tmp_path), clock=lambda: NOW)
 
@@ -223,9 +217,7 @@ def stopped():
         world.runtime.stop(WAIT)
 
 
-def test_an_on_engine_sends_marks_its_roots_and_closes_the_given_up_requests(
-    conn, monkeypatch, tmp_path, stopped
-):
+def test_an_on_engine_sends_and_marks_its_roots(conn, monkeypatch, tmp_path, stopped):
     world = World(conn, monkeypatch, tmp_path, "on")
     stopped(world)
 
@@ -234,9 +226,6 @@ def test_an_on_engine_sends_marks_its_roots_and_closes_the_given_up_requests(
 
     assert parts is not None and parts.grabber is not None and parts.watcher is not None
     assert any(p.name.startswith(".mediaman-") for p in world.root.iterdir())
-    assert world.mailed == [
-        conn.execute("SELECT id FROM engine_movies WHERE tmdb_id = 903").fetchone()[0]
-    ]
 
 
 def _grabs(conn) -> list[tuple[str, int, str]]:
@@ -608,7 +597,7 @@ def test_a_part_that_reports_it_did_not_stop_in_time_is_warned_about(
     assert real_stop(world.runtime.ticker, WAIT)
 
 
-def test_a_migration_from_the_arrs_leaves_no_given_up_season_for_the_first_start_to_mail(conn):
+def test_a_migration_from_the_arrs_gives_up_on_nothing(conn):
     from mediaman.domain.engine.migrate.adopt_titles import adopt_titles
 
     class _Report:

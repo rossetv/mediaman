@@ -15,10 +15,9 @@
   of a deletion: its grab is held for a time, and what it was for is then fetched again.
 
 After ``FAILURE_CAP`` counted failures a season or movie gives up: nothing is
-grabbed in the failed one's place, the planner searches it only weekly, and its requesters are owed the
-"couldn't find it" mail. A successful import, or a person asking for it again, resets the
-count. Each decision is written in one transaction before anything follows from it, so a
-crash never counts a failure twice or loses one; the mail and the next grab come after.
+grabbed in the failed one's place, and the planner searches it only weekly. A successful import,
+or a person asking for it again, resets the count. Each decision is written in one transaction before anything follows from it, so a
+crash never counts a failure twice or loses one; the next grab comes after.
 
 Adapted from Sonarr (https://github.com/Sonarr/Sonarr) and Radarr (https://github.com/Radarr/Radarr),
 Download/FailedDownloadService.cs and Download/RedownloadFailedDownloadService.cs, Copyright (c)
@@ -145,9 +144,8 @@ def release_failed(
     it never arrived (*dead*, or it stood still), then
     hand each season or movie that has not given up to *next_release* (a retry search is
     queued for it without one, or when it raises), flag the failed event as retrying when
-    another grab now holds what this one held, and owe the requesters of each that just
-    gave up their mail. Returns the seasons (-1 for a movie) that gave up; None when the
-    grab could not fail from where it is, and then nothing follows."""
+    another grab now holds what this one held. Returns the seasons (-1 for a movie) that gave up;
+    None when the grab could not fail from where it is, and then nothing follows."""
     grab = state.get_grab(conn, grab_id)
     if grab is None:
         return None
@@ -165,8 +163,6 @@ def release_failed(
         return None
     done = "failed and was blocklisted" if blamed else "failed"
     logger.info("the download of %s %s: %s", grab["release_title"], done, reason)
-    if gave_up:
-        _mail_given_up(conn, grab["kind"], grab["title_id"], gave_up)
     stopped: list[Unit] = []
     try:
         stopped = _stop_those_like(conn, grab, reason, now)
@@ -810,42 +806,3 @@ def _candidate(entry: dict[str, object], kind: str) -> Candidate:
         parsed=parse_release(title, kind),  # type: ignore[arg-type]
         published_at=entry.get("published_at"),  # type: ignore[arg-type]
     )
-
-
-def _mail_given_up(conn: sqlite3.Connection, kind: str, title_id: int, seasons: list[int]) -> None:
-    """Owe the waiting requesters of what just gave up their "couldn't find it" mail."""
-    # Imported here so the engine loads none of the mail code until a title gives up.
-    from mediaman.domain.downloads.request_updates import close_given_up
-
-    try:
-        if kind == "movie":
-            movie = conn.execute(
-                "SELECT tmdb_id FROM engine_movies WHERE id = ?", (title_id,)
-            ).fetchone()
-            if movie is not None:
-                close_given_up(conn, {"kind": "movie", "tmdb_id": movie["tmdb_id"]}, None)
-            return
-        series = conn.execute(
-            "SELECT tmdb_id, tvdb_id FROM engine_series WHERE id = ?", (title_id,)
-        ).fetchone()
-        if series is None:
-            return
-        rows = conn.execute(
-            "SELECT season_number, monitored, evicted_at FROM engine_seasons WHERE series_id = ?",
-            (title_id,),
-        ).fetchall()
-        card = {
-            "kind": "tv",
-            "tmdb_id": series["tmdb_id"],
-            "tvdb_id": series["tvdb_id"],
-            "stuck_seasons": [
-                {
-                    "number": r["season_number"],
-                    "monitored": bool(r["monitored"]) and r["evicted_at"] is None,
-                }
-                for r in rows
-            ],
-        }
-        close_given_up(conn, card, seasons)
-    except Exception:  # rationale: the give-up is recorded; the mail must not undo it
-        logger.exception("owing the requesters of a title that gave up their mail failed")

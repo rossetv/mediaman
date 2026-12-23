@@ -26,7 +26,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
-from mediaman.domain.engine import failures, given_up_mail, test_run
+from mediaman.domain.engine import failures, test_run
 from mediaman.domain.engine.api import EngineUnavailable, EventKind
 from mediaman.domain.engine.clients.base import DownloadClient
 from mediaman.domain.engine.clients.path_mapping import PathMapper
@@ -288,7 +288,6 @@ class Runtime:
         self._launch(watcher.start, watcher.stop)
         self._launch(scanner.start, scanner.stop)
         self._launch(grabber.start, lambda: grabber.stop(timeout=2))
-        given_up_mail.send_owed(conn)
 
         runner = self.runner = SearchRunner(
             list(slots.values()), status, grabber, connect=self._connect, clock=self._clock
