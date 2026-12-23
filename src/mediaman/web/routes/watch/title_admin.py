@@ -330,21 +330,51 @@ def _library_settings(
     return first.get("tv")
 
 
-def _either(conn: sqlite3.Connection, title: Title | None, ref: str) -> str:
-    """The quality of a title whose library has none; both that it may be for a show that may go
-    with the anime, which only its asking settles."""
+def _rules_of(
+    conn: sqlite3.Connection, ref: str, title: Title | None, settings: dict[str, Any] | None
+) -> list[dict[str, Any]]:
+    """What bounds the quality of the title: its own rules, else its library's; none where
+    neither has any, and both that it may get for a show that may go with the anime, which only
+    its asking settles."""
+    # Imported here, so that a start with downloads off loads no engine.
     from mediaman.domain.engine import config_store
 
-    if title is None and ref.startswith("tmdb-tv-"):
-        names = {p["id"]: p["name"] for p in config_store.list_profiles(conn)}
+    rules = {p["id"]: p for p in config_store.list_profiles(conn)}
+    ids = [
+        (title.overrides.quality_profile_id if title else None)
+        or (settings["profile_id"] if settings else None)
+    ]
+    if title is None and settings is None and ref.startswith("tmdb-tv-"):
         of = {
-            s["kind"]: names.get(s["profile_id"])
+            s["kind"]: s["profile_id"]
             for s in reversed(config_store.list_library_settings(conn))
             if s["root_folder_id"] is not None
         }
-        if both := list(dict.fromkeys(filter(None, (of.get("tv"), of.get("anime"))))):
-            return " or ".join(both)
-    return "Not set"
+        ids = [of.get("tv"), of.get("anime")]
+    fields = ("min_quality", "cutoff_quality", "max_quality", "upgrades_allowed")
+    return [{k: rules[i][k] for k in fields} for i in dict.fromkeys(ids) if i in rules]
+
+
+def _own_quality(
+    conn: sqlite3.Connection, title: Title | None, settings: dict[str, Any] | None
+) -> bool:
+    """Whether the title's quality is its own, as Settings lists them: rules other than its
+    library's, or something laid over those that they do not say themselves."""
+    # Imported here, so that a start with downloads off loads no engine.
+    from mediaman.domain.engine import config_store
+
+    if title is None:
+        return False
+    own, followed = title.overrides, settings["profile_id"] if settings else None
+    if own.quality_profile_id not in (None, followed):
+        return True
+    rules = config_store.get_profile(conn, followed) if followed else None
+    if rules is None:
+        return False
+    laid = own.dolby_vision_allowed
+    return (laid is not None and laid != rules["dolby_vision_allowed"]) or (
+        bool(own.refused_terms) and list(own.refused_terms) != rules["refused_terms"]
+    )
 
 
 def _engine_block(
@@ -363,16 +393,10 @@ def _engine_block(
     deleted by *admin*, and ``here`` those of them that are in already; both absent where the
     engine cannot say."""
     # Imported here, so that a start with downloads off loads no engine.
-    from mediaman.domain.engine import config_store
     from mediaman.domain.media_actions.deletion import fetches_more, here_already, still_to_come
 
     settings = _library_settings(conn, ref, title)
     kind = "movie" if _is_film(ref) else "tv"
-    profiles = {p["id"]: p for p in config_store.list_profiles(conn)}
-    library_profile = profiles.get(settings["profile_id"]) if settings else None
-    # Not the sets made for one other title, which are named after it.
-    offered = {s["profile_id"] for s in config_store.list_library_settings(conn)}
-    offered.add(title.overrides.quality_profile_id if title else None)
     state = engine.states([title.key]).get(title.key) if title else None
     tracked = {s.number: s for s in state.seasons} if state else {}
     wanted = {number: s.wanted for number, s in tracked.items()}
@@ -397,16 +421,10 @@ def _engine_block(
         of = tracked.get(season["number"])
         season["more"] = of is not None and fetches_more(of)
     block = {
-        "profile_id": title.overrides.quality_profile_id if title else None,
-        "library_profile": library_profile["name"]
-        if library_profile
-        else _either(conn, title, ref),
-        # Rules can only be chosen for a title the engine tracks.
-        "profiles": [
-            {"id": p["id"], "name": p["name"], "upgrades": bool(p["upgrades_allowed"])}
-            for p in profiles.values()
-            if p["kind"] == kind and title is not None and p["id"] in offered
-        ],
+        "quality": _rules_of(conn, ref, title, settings),
+        "own_quality": _own_quality(conn, title, settings),
+        # The place of Settings where its quality is set: only a title the engine tracks has one.
+        "quality_page": f"settings/files/title-{kind}-{title.key.tmdb_id}" if title else None,
         "files": len(engine.files_of(title.key)) if title else 0,
         "seasons": sorted(seasons, key=lambda s: s["number"]),
     }

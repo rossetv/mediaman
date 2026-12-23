@@ -26,12 +26,5 @@ def test_a_film_deleted_after_the_password_has_its_page_read_again() -> None:
     }
 
 
-def test_undo_of_a_quality_shows_the_old_one_on_the_card_again() -> None:
-    out = _run("qualityUndone")
-    assert out["set"] == "Quality4K"
-    assert out["before"] != out["set"]
-    assert out["after"] == out["before"]
-
-
 def test_a_question_gives_the_focus_back_to_its_button_as_drawn_since() -> None:
     assert _run("openerDrawnAnew") == {"replaced": True, "onIt": True, "sent": []}

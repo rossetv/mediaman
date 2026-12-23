@@ -9,7 +9,7 @@ const vm = require('vm');
 const { Node, makeDocument, build, click, fire, settle } = require('./fake_dom.js');
 
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
-const SCRIPTS = ['core/reauth.js', 'core/later.js', 'settings/views.js', 'settings/files/core.js', 'settings/files/effect.js',
+const SCRIPTS = ['core/reauth.js', 'core/later.js', 'core/quality-words.js', 'settings/views.js', 'settings/files/core.js', 'settings/files/effect.js',
   'settings/files/meter.js', 'settings/files/rules.js', 'settings/files/home.js', 'settings/files/folders.js',
   'settings/files/paths.js', 'settings/files/titles.js'];
 
@@ -591,6 +591,37 @@ const scenarios = {
     return out;
   },
 
+  /* The pane opened at a title's own address, as its page and a reload do; with "pick" the choice it stands at is pressed. */
+  async byAddress() {
+    const [at, pick] = process.argv[3].split(' ');
+    const p = await page('settings/files/' + at, {}, {}, true, server);
+    const idle = quiet();
+    await idle();
+    const on = () => (p.top().querySelector('[data-seg="pick"] [aria-checked="true"]') || {}).textContent;
+    const out = { heading: p.top().querySelector('h2').textContent, on: on(), says: p.text('p.stxf-foot'), dirty: p.F.isDirty() };
+    if (pick) {
+      await p.press(p.top().querySelector('[data-seg="pick"] [aria-checked="true"]'));
+      out.pressed = p.F.isDirty();
+      await p.press(p.doc.getElementById('setg-files-bar').querySelector('[data-save]'));
+      await idle();
+      Object.assign(out, { left: p.F.isDirty(), after: p.text('p.stxf-foot'), errors: p.errors });
+    }
+    return out;
+  },
+
+  /* The same address while the server does not answer, then tried again. */
+  async byAddressRetried() {
+    let down = true;
+    const p = await page('settings/files/title-movie-1', { profiles: [], qualities: { movie: [{ name: 'SDTV', tier: 1, mb_min: [6, 14] }], tv: [] }, stock: [] },
+      { 'GET /api/engine/quality-files/titles/tmdb-movie-1': () => (down ? new APIError('gone', 'gone', 503)
+        : { title: { ref: 'tmdb-movie-1', kind: 'movie', name: 'Comet', library: '1', profile_id: null } }) }, true);
+    const lost = p.text('b')[0];
+    down = false;
+    await p.press(p.top().querySelector('[data-view-retry]'));
+    await settle();
+    return { lost, heading: p.top().querySelector('h2').textContent };
+  },
+
   /* A save whose set is stored and then not given to the title, pressed again. */
   async retried() {
     const p = await page('settings/files', {}, {}, true, server);
@@ -682,7 +713,7 @@ const scenarios = {
 
 const scenario = scenarios[process.argv[2]];
 // After the requests of a scenario over the real server, its outcome is a line of its own kind.
-scenario().then((got) => { process.stdout.write((['stored', 'swapped', 'retried'].includes(process.argv[2]) ? '=' : '') + JSON.stringify(got)); lines.close(); }).catch((e) => {
+scenario().then((got) => { process.stdout.write((['stored', 'swapped', 'retried', 'byAddress'].includes(process.argv[2]) ? '=' : '') + JSON.stringify(got)); lines.close(); }).catch((e) => {
   process.stderr.write(String(e && e.stack || e));
   process.exit(1);
 });

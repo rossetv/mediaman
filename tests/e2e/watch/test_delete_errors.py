@@ -138,12 +138,12 @@ def test_messages_on_a_title_stay_where_they_stand(
 ) -> None:
     page = _open(browser, watch_state, viewport, FILM)
     try:
-        page.wait_for_selector(".adm-side :is([data-k='manage'], [data-k='quality']):visible")
+        page.wait_for_selector(".adm-side :is([data-k='manage'], [data-k='keep']):visible")
         # With the title's sheet open, as after a choice made in it.
         if page.locator(".adm-one").is_visible():
             page.locator(".adm-one").click()
         else:
-            page.locator(".adm-card [data-k='quality']").click()
+            page.locator(".adm-card [data-k='keep']").click()
         page.wait_for_selector("#title-sheet")
         page.evaluate(_UNDO)
         page.wait_for_selector(".ui-toast--undo.is-visible")

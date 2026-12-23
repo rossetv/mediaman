@@ -3663,15 +3663,16 @@
    }
   },
   "engine": {
-   "profile_id": null,
-   "library_profile": "HD 1080p",
-   "profiles": [
+   "quality": [
     {
-     "id": 2,
-     "name": "HD 1080p",
-     "upgrades": true
+     "min_quality": "HDTV-720p",
+     "cutoff_quality": "Bluray-1080p",
+     "max_quality": "Bluray-1080p",
+     "upgrades_allowed": true
     }
    ],
+   "own_quality": false,
+   "quality_page": "settings/files/title-tv-1234",
    "files": 28,
    "refused": 3,
    "seasons": [

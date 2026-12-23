@@ -23,25 +23,11 @@ const scenarios = {
     return { before, refreshed: p.page.refreshed, sent: p.writes().filter((c) => c[0] === DEL('501')).length, toasts: p.toasts() };
   },
 
-  async qualityUndone() {
-    const p = show();
-    const answer = (id) => { const f = showFacts(); f.engine.profile_id = id; f.engine.profiles.push({ id: 3, name: '4K', upgrades: false }); return [200, f]; };
-    p.page.f.engine.profiles.push({ id: 3, name: '4K', upgrades: false });
-    const was = p.page.f.engine.profile_id;
-    p.replies['POST /api/watch/manage/show-1234/profile'] = [answer(3), answer(was)];
-    const before = p.row('quality').textContent;
-    await p.press(p.row('quality'));
-    await p.press(p.row('pick-3', p.sheet()));
-    const set = p.row('quality').textContent;
-    await p.press(p.doc.querySelector('.ui-toast__action'));
-    return { before, set, after: p.row('quality').textContent };
-  },
-
   async openerDrawnAnew() {
     const p = film();
     const opener = p.row('delete');
     await p.press(opener);
-    p.page.f.engine.profiles = [];
+    p.page.f.engine.quality_page = null;
     p.page.changed();
     await p.answer(false);
     return { replaced: p.row('delete') !== opener, onIt: p.doc.activeElement === p.row('delete'), sent: p.writes() };

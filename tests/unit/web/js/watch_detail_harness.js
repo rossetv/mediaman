@@ -338,7 +338,7 @@ function load(opts = {}) {
     if (e.detail.phase === 'done' && ctx.MM.title.page && ctx.MM.title.page.ref()) ctx.MM.title.page.refresh();
   });
   const run = () => {
-    ['core/dom.js', 'modal-a11y.js'].concat(opts.thumbs ? 'ratings.js' : [], 'watch/core.js', 'watch/address.js', 'watch/keep.js', 'watch/cast.js', opts.collection ? 'watch/collection.js' : [], opts.playOn ? ['watch/another-copy.js', 'watch/play-on.js'] : [], 'core/later.js', 'downloads/say.js', 'title/words.js', 'title/now.js', 'title/go.js', 'title/sheet.js').concat(opts.manage ? ['watch/admin.js', 'title/manage.js'] : [], 'title/episodes.js', 'title/seasons.js', 'watch/detail.js')
+    ['core/dom.js', 'modal-a11y.js'].concat(opts.thumbs ? 'ratings.js' : [], 'watch/core.js', 'watch/address.js', 'watch/keep.js', 'watch/cast.js', opts.collection ? 'watch/collection.js' : [], opts.playOn ? ['watch/another-copy.js', 'watch/play-on.js'] : [], 'core/later.js', 'downloads/say.js', 'title/words.js', 'title/now.js', 'title/go.js', 'title/sheet.js').concat(opts.manage ? ['watch/admin.js', 'core/quality-words.js', 'title/manage.js'] : [], 'title/episodes.js', 'title/seasons.js', 'watch/detail.js')
       .forEach((file) => vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx));
     explore();
     ctx.MMWatch.address.start();

@@ -1,6 +1,6 @@
 /* What an admin looks after on a title's page: a short list of how it stands, beside the text on a wide
  * screen and behind one Manage row on a narrow one, whose rows open the views of the page's sheet: its
- * keep, quality, files, and what of it to delete. On MM.title.manage:
+ * keep, files, and what of it to delete. Its quality is set in Settings, which that row opens. On MM.title.manage:
  *
  *   draw(host)               draws the list in *host*, an <aside> of the page's, and again in place;
  *                            the page calls it, and MM.title.sheet.render(), as anything it shows changes
@@ -13,7 +13,7 @@
  * GET /api/watch/admin/title/{ref}: undefined until it is read, null where there is none, and false
  * where it could not be read. page.refresh() is called after every change to the title.
  *
- * Requires: core/api.js, core/dom.js, ui-feedback.js, title/sheet.js, watch/admin.js.
+ * Requires: core/api.js, core/dom.js, core/quality-words.js, watch/you.js, ui-feedback.js, title/sheet.js, watch/admin.js.
  */
 (function (global) {
   'use strict';
@@ -26,14 +26,13 @@
   var icon = MM.dom.icon;
   var DAY_MS = 864e5;
   var PICKED_MS = 200;  // the tick is seen before the sheet goes on
-  var NOT_SET = 'Not set'; // the library's profile where none is chosen
   var KEEPS = [[0, 'Not kept'], [7, '7 days'], [30, '30 days'], [90, '90 days'], ['forever', 'Forever']];
 
   /* What is only so on this page, of the title on show. */
   var own = { ref: null };
   function mine() {
     var ref = T.page.ref();
-    if (own.ref !== ref) own = { ref: ref, saving: false, picks: {}, files: {}, why: '' };
+    if (own.ref !== ref) own = { ref: ref, picks: {}, files: {}, why: '' };
     return own;
   }
 
@@ -176,8 +175,9 @@
       out[0].setAttribute('data-opens', 'keep');
     }
     if (e) {
-      out.push(e.profiles.length ? opens(row('quality', 'Quality', profileName(e), '', function (b) { open(qualityView(), b); }), 'quality')
-        : el('div', 'yo-row adm-row', [label('Quality'), el('span', 'yo-row__value', profileName(e))]));
+      // One nobody has asked for has no quality of its own to set.
+      out.push(e.quality_page ? row('quality', 'Quality', quality(e) || 'Not set', '', function () { MM.you.go(e.quality_page, { from: T.page.data().title }); })
+        : el('div', 'yo-row adm-row', [label('Quality'), el('span', 'yo-row__value', quality(e) || 'Not set')]));
       if (e.files) {
         out.push(opens(row('files', 'On disk', f.size || many(e.files, 'file'), '', function (b) { open(show ? seasonsView() : filesView(null), b); }), 'files'));
       } else if (isHere()) {
@@ -199,16 +199,10 @@
   function forever(text) { return /forever$/.test(text); }
   function cleanup(c) { return c ? c.label + (c.sub ? ': ' + c.sub : '') : ''; }
 
-  /* What may be chosen, the library's own first; that alone of a title not asked for yet. */
-  function choices(e) {
-    var others = e.profiles.filter(function (p) { return p.name !== e.library_profile || p.id === e.profile_id; });
-    return [e.library_profile === NOT_SET ? [null, 'What the library uses', NOT_SET] : [null, e.library_profile, 'What the library uses']]
-      .concat(others.map(function (p) { return [p.id, p.name]; }));
-  }
-
-  function profileName(e) {
-    var set = e.profiles.filter(function (p) { return p.id === e.profile_id; })[0];
-    return set ? set.name : e.library_profile;
+  /* What the title gets, as Settings says it, and whether that is its own: both that it may be where its library is not known yet. */
+  function quality(e) {
+    var words = e.quality.map(MM.quality.word).filter(function (w, i, all) { return all.indexOf(w) === i; }).join(' or ');
+    return words && e.own_quality ? words + ', its own' : words;
   }
 
   /* A deletion is the download engine's work: without it the server refuses one. */
@@ -239,7 +233,7 @@
 
   function summary() {
     var e = engine();
-    return [e && profileName(e) !== NOT_SET && profileName(e), isHere() && facts().keep.label]
+    return [e && quality(e), isHere() && facts().keep.label]
       .filter(Boolean).join(' · ');
   }
 
@@ -358,67 +352,6 @@
       if (asks && out.ok) leave();
       sheet.render();
       return out;
-    });
-  }
-
-  /* ── Quality ── */
-
-  function qualityView() {
-    return {
-      id: 'quality', title: function () { return 'Quality'; },
-      draw: function (node) {
-        var e = engine();
-        if (!e) return;
-        node.appendChild(radios('Quality', choices(e), e.profile_id, setProfile));
-        var set = e.profiles.filter(function (p) { return p.name === profileName(e); })[0];
-        node.appendChild(note(!e.files ? 'Used from the next search on.'
-          : set && set.upgrades ? 'Used from the next search on. A better copy may then take the place of what is here.'
-            : 'Used the next time something is fetched. What is here stays as it is.'));
-      }
-    };
-  }
-
-  function setProfile(id) {
-    var e = engine();
-    var was = e.profile_id;
-    var path = url('profile'); // the Undo may be pressed on another title's page
-    if (mine().saving) return;
-    e.profile_id = id;
-    changed();
-    leave();
-    save(path, { profile_id: id }, function () {
-      global.UIFeedback.toast('Quality set to ' + profileName(engine()), {
-        variant: 'success', dialog: document.getElementById('ttl'),
-        action: { label: 'Undo', onClick: function () { save(path, { profile_id: was }, function () {}); if (path === url('profile')) backToQuality(); } }
-      });
-    }, function () { e.profile_id = was; });
-  }
-
-  /* An Undo goes with its message: the focus goes back to the row it was of, or to the choice where that is open. */
-  function backTo(at) {
-    var to = MM.dom.qa(at).filter(function (n) { return n.getClientRects().length; })[0];
-    if (to) to.focus({ preventScroll: true });
-  }
-
-  function backToQuality() { backTo('[data-k="quality"], #title-sheet [role="radio"][aria-checked="true"]'); }
-
-  /* One change at a time, whose answer is the facts as they are after it. */
-  function save(path, body, done, failed) {
-    var me = mine();
-    me.saving = true;
-    MM.api.post(path, body).then(function (data) {
-      me.saving = false;
-      if (own !== me || path.indexOf(url('')) !== 0) return;
-      if (T.page.facts()) Object.assign(T.page.facts(), data);
-      done();
-      changed();
-    }, function (err) {
-      me.saving = false;
-      global.UIFeedback.error(MM.api.messageOf(err, 'Couldn’t save that. Try again.'));
-      if (failed) failed();
-      if (own !== me) return;
-      changed();
-      T.page.refresh();
     });
   }
 

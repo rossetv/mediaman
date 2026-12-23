@@ -684,3 +684,16 @@ def test_a_search_finds_any_tracked_title_and_says_which_has_its_own_rules(api, 
         ("tmdb-movie-1", None),
     ]
     assert api.get(f"{URL}/titles", params={"q": ""}).status_code == 422
+    # Its address alone finds it too, with rules of its own or without.
+    for title in found:
+        assert api.get(f"{URL}/titles/{title['ref']}").json()["title"] == title
+    assert api.get(f"{URL}/titles/tmdb-movie-3").status_code == 404
+
+
+def test_only_an_admin_reads_a_title_s_quality(app_factory, viewer_client, conn, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
+    store.add_movie(conn, tmdb_id=1, title="The Salt Road", now=NOW)
+    viewer = viewer_client(app_factory(router, conn=conn), conn)
+
+    assert viewer.get(f"{URL}/titles/tmdb-movie-1").status_code == 403
+    assert viewer.get(URL).status_code == 403

@@ -171,6 +171,7 @@ _WATCH_JS = (
 )
 _WATCH_ADMIN_JS = (
     "js/watch/admin.js",
+    "js/core/quality-words.js",
     "js/title/manage.js",
     "js/watch/space.js",
 )

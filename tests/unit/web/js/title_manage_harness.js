@@ -102,7 +102,7 @@ function load(state, facts) {
   win.MM.title = { page };
   doc.body.appendChild(win.MM.dom.el('h2', '', 'Harbour Lights', { id: 'ttl-title', tabindex: '-1' }));
   const host = doc.body.appendChild(doc.createElement('aside'));
-  ['title/sheet.js', 'title/manage.js'].forEach(run);
+  ['title/sheet.js', 'core/quality-words.js', 'title/manage.js'].forEach(run);
   win.MM.title.manage.draw(host);
 
   const p = {
@@ -586,7 +586,7 @@ const scenarios = {
   },
   async notTracked() {
     const p = film();
-    Object.assign(p.page.f.engine, { files: 0, library_profile: 'Not set', profiles: [] });
+    Object.assign(p.page.f.engine, { files: 0, quality: [], quality_page: null });
     p.page.changed();
     const texts = p.host.querySelectorAll('.adm-card .adm-row').map((r) => r.tagName + ' ' + r.textContent);
     return { texts, sum: p.host.querySelector('.adm-one').textContent };
@@ -702,36 +702,24 @@ const scenarios = {
     await p.press(p.doc.querySelector('.ui-toast__action'));
     return { said, sent: p.writes() };
   },
+  /* Each state of the row: what it says, and where a press on it leads. */
   async quality() {
-    const p = show();
-    const answer = (id) => { const f = showFacts(); f.engine.profile_id = id; f.engine.profiles.push({ id: 3, name: '4K', upgrades: false }); return [200, f]; };
-    p.page.f.engine.profiles.push({ id: 3, name: '4K', upgrades: false });
-    const url = 'POST /api/watch/manage/show-1234/profile';
-    p.replies[url] = [answer(3), answer(null)];
-    await p.press(p.row('quality'));
-    await p.press(p.row('pick-3', p.sheet()));
-    const set = p.row('quality').textContent;
-    const undo = p.doc.querySelector('.ui-toast__action');
-    p.page.d.ref = 'movie-501'; // another title is opened before Undo is pressed
-    p.page.f = filmFacts();
-    await p.press(undo);
-    const refused = show();
-    refused.page.f.engine.profiles.push({ id: 3, name: '4K', upgrades: false });
-    refused.replies[url] = [[503, { ok: false, message: 'The download engine is starting.' }]];
-    await refused.press(refused.row('quality'));
-    await refused.press(refused.row('pick-3', refused.sheet()));
-    return { set, sent: p.writes(), other: p.page.f.engine.profile_id, back: refused.row('quality').textContent, toasts: refused.toasts() };
-  },
-  /* Undo of a quality, whose toast takes the pressed button with it. */
-  async qualityUndoFocus() {
-    const p = show();
-    p.page.f.engine.profiles.push({ id: 3, name: '4K', upgrades: false });
-    p.replies['POST /api/watch/manage/show-1234/profile'] = [[200, showFacts()], [200, showFacts()]];
-    await p.press(p.row('quality'));
-    await p.press(p.row('pick-3', p.sheet()));
-    p.doc.activeElement = p.doc.body;
-    await p.press(p.doc.querySelector('.ui-toast__action'));
-    return p.focus();
+    const uhd = { min_quality: 'WEBDL-1080p', cutoff_quality: 'Bluray-2160p', max_quality: 'Bluray-2160p', upgrades_allowed: true };
+    const odd = { min_quality: 'DVD', cutoff_quality: 'WEBDL-1080p', max_quality: 'WEBDL-1080p', upgrades_allowed: false };
+    const out = {};
+    const states = { set: {}, own: { quality: [uhd], own_quality: true }, odd: { quality: [odd] }, noRules: { quality: [] }, notAsked: { quality_page: null },
+      either: { quality: [uhd, odd, uhd], quality_page: null } };
+    for (const name of Object.keys(states)) {
+      const p = show();
+      const went = [];
+      p.win.MM.you = { go: (path, how) => went.push([path, how.from]) };
+      Object.assign(p.page.f.engine, states[name]);
+      p.page.changed();
+      const line = p.host.querySelectorAll('.adm-card .adm-row').find((r) => r.textContent.startsWith('Quality'));
+      if (line.tagName === 'BUTTON') await p.press(line);
+      out[name] = [line.textContent, line.tagName, went, !!p.sheet()];
+    }
+    return out;
   },
   /* What the sheet's button reads behind each question, and between them. */
   async deletingBehind() {
