@@ -173,9 +173,9 @@ const SCENARIOS = {
   },
 
   // A film here whose other copy is all downloaded.
-  async copyNearly() {
+  async copyStands(state) {
     const f = fixture('ttl_here');
-    f.now.copy = { ...fixture('ttl_coming').now.item, copy: 'another', state: 'almost_ready' };
+    f.now.copy = { ...fixture('ttl_coming').now.item, copy: 'another', state, percent: null, minutes: null };
     const t = await titled(f);
     return { line: t.line(), errors: t.errors };
   },

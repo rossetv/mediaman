@@ -488,6 +488,9 @@ def test_after_a_stop_the_episodes_no_longer_looked_for_say_their_day() -> None:
     assert out["same"] and out["row"][0] == out["row"][1] and out["errors"] == []
 
 
-def test_another_copy_that_is_nearly_there_is_said_in_one_sentence() -> None:
-    out = _run("copyNearly")
-    assert out["line"].startswith("Another copy: nearly there") and out["errors"] == []
+@pytest.mark.parametrize(
+    ("state", "said"), [("almost_ready", "almost ready"), ("downloading", "downloading")]
+)
+def test_how_another_copy_stands_is_said_in_one_sentence(state: str, said: str) -> None:
+    out = _run("copyStands", state)
+    assert out["line"].startswith(f"Another copy: {said}.") and out["errors"] == []

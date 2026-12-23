@@ -50,6 +50,9 @@
   // A TV is everyone's in the room: it says where the title turns up, not whom an email goes to.
   var MAILED = /You’ll get an email when it’s ready\.$/;
   var TURNS_UP = 'You’ll find it under Find when it’s ready.';
+  // "Another copy: Almost ready": not the S of an S3, nor a name such as NZBGet.
+  var COPY_STANDS = /^((?:A better|Another) copy[^:]*: )([A-Z])(?![A-Z0-9])/;
+  function lower(all, name, first) { return name + first.toLowerCase(); }
   var SHARED = 'Still coming. Someone else asked for it too.';
   var ONCE_OUT = 'It’s looked for by itself once it’s out.';
   var HELD = /^(movie|show)-[0-9]+$/;   // a library title's ref
@@ -745,7 +748,7 @@
       told.seasons = s.now.seasons.map(function (n) { return n.askable ? plain(n) : n; });
       var line = W.line(s.data, told, !!s.data.admin);
       // The words for how a copy stands begin with a capital, which the one after its name loses.
-      if (line) { text = line.text.replace(MAILED, TURNS_UP).replace(': Nearly there', ': nearly there'); bad = line.bad; }
+      if (line) { text = line.text.replace(MAILED, TURNS_UP).replace(COPY_STANDS, lower); bad = line.bad; }
       if (!text && s.playGo) text = s.playGo.left;
       // The web's words offer the show "now", as if seasons were on their way.
       var only = onlyNotOut(s);
