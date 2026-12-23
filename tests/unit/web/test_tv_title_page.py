@@ -441,3 +441,12 @@ def test_after_asking_for_the_season_not_out_alone_the_line_offers_no_show() -> 
 
 def test_a_download_with_no_time_left_to_say_is_said_by_how_far_it_is() -> None:
     assert _run("untimed") == "34%"
+
+
+def test_after_a_stop_the_episodes_no_longer_looked_for_say_their_day() -> None:
+    out = _run("stopEpisodes")
+    assert out["at"] == ["btn", "Stop"] and out["after"][0] == "main"
+    assert out["said"][0] == ["Looking for it"]
+    assert out["said"][1] != out["said"][0] and "Oct" in out["said"][1][0]
+    assert out["reads"] == 1
+    assert out["same"] and out["row"][0] == out["row"][1] and out["errors"] == []

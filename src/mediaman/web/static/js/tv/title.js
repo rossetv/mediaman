@@ -1227,6 +1227,33 @@
     });
   }
 
+  /* What is looked for has changed, so what the seasons kept say of their missing episodes is
+     old. The season shown is read again, its cards' words changed where they stand. */
+  function readAgain(s) {
+    var number = s.drawn, had = number !== null && s.seasons[number];
+    // An answer still out says how it was before: it is dropped.
+    s.ahead = {};
+    for (var other in s.seasons) if (other !== String(number) && s.seasons[other].missing.length) delete s.seasons[other];
+    if (!had) {
+      s.waiting = null;
+      content(s);
+      return;
+    }
+    if (!had.missing.length) return;
+    TV.api.get(seasonPath(s, number), function (status, got) {
+      if (s.gone || status !== 200 || got.ok === false) return;
+      s.seasons[number] = kept(got);
+      if (s.drawn !== number) return;
+      var cards = s.parts.eps.track.children, missing = s.seasons[number].missing;
+      for (var i = 0; i < cards.length; i++) {
+        for (var j = 0; cards[i].mmEpisode && j < missing.length; j++) {
+          if (missing[j].number === cards[i].mmEpisode.number) cards[i].mmEpisode = missing[j];
+        }
+      }
+      missingSaid(s, byNumber(seasonsOf(s), number));
+    });
+  }
+
   /* A season beside the one rested on, asked for before the focus comes to it; a failure leaves
      it to be asked again then. */
   function askAhead(s, season) {
@@ -1309,7 +1336,9 @@
   function missing(s, track, season, ep) {
     var made = card(track, 'wide', null, '', ep.title || episodeName(ep.number), '', function () {
       // One that is held and does not play is here already: why is said, as on its card.
-      TV.toast(ep.why ? ep.why + '.' : 'That one isn’t here yet.');
+      // Its episode as last read.
+      var why = made.mmEpisode.why;
+      TV.toast(why ? why + '.' : 'That one isn’t here yet.');
     });
     made.className += ' is-miss';
     made.mmKey = 'episode ' + ep.number;
@@ -1524,7 +1553,10 @@
   function stop(s) {
     if (Date.now() < s.deafTill) return;
     send(s, 'app/stop', { key: s.now.stop }, function (status, got) {
-      if (status === 200 && got.ok !== false) return { words: got.outcome === 'shared' ? SHARED : '', ok: true };
+      if (status === 200 && got.ok !== false) {
+        if (!s.gone) readAgain(s);
+        return { words: got.outcome === 'shared' ? SHARED : '', ok: true };
+      }
       if (status === 409 && NO_VIEWER[got.error]) return null;
       return { words: status === 0 ? OFFLINE : got.message || 'Couldn’t stop it. Try again.' };
     });

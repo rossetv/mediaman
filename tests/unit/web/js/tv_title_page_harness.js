@@ -246,6 +246,38 @@ const SCENARIOS = {
     out.errors = t.errors;
     return out;
   },
+  // Stop on a show partly here, its season's episodes shown: they are read again.
+  async stopEpisodes() {
+    const f = fixture('ttl_mixed');
+    f.now.stop = 'show-501';
+    const looked = copy(FIXTURES.season.missing[0]);
+    f.missing = [looked];
+    const t = await titled(f);
+    await t.press(DOWN, 400);
+    t.win.TV.focus.to(t.all('.tvt-tile')[2]);
+    await t.step(400);
+    await t.press(UP, 400);
+    await t.press(RIGHT, 400);
+    const said = () => t.all('.is-eps .tvt-miss').map((n) => n.textContent);
+    const card = () => t.all('.is-eps .tvt-card')[0];
+    const row = () => t.screen().querySelector('.is-eps .tvt-track').parentNode.style.transform;
+    const read = () => t.paths(t.path + '/season/3').length;
+    const was = { said: said(), read: read(), card: card(), row: row() };
+    t.answers['app/stop'] = () => {
+      f.now = copy(f.now);
+      f.now.stop = null;
+      Object.assign(f.now.seasons.find((n) => n.number === 3), { asked: false, part: null, coming: [] });
+      f.missing = [{ ...looked, state: 'stopped', wanted: false }];
+      return [200, { ok: true, outcome: 'stopped' }];
+    };
+    const at = t.at();
+    await t.press(OK, 1000);
+    await t.step(60000);
+    return {
+      at, after: t.at(), said: [was.said, said()], reads: read() - was.read,
+      same: card() === was.card, row: [was.row, row()], errors: t.errors,
+    };
+  },
   // Only the season that is not out yet has been asked for.
   async askedNotOut() {
     const f = fixture('ttl_none_show');
