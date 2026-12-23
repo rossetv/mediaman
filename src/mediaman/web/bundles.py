@@ -42,6 +42,7 @@ _BASE_CSS = (
     "css/_ui_feedback.css",
     "css/_watch.css",
     "css/_dl_panel.css",
+    "css/_dl_copies.css",
     "css/_on_fire.css",
 )
 #: The remote and the Play on sheet borrow the player's controls, so its sheet comes with them.
@@ -62,6 +63,7 @@ _BASE_JS = (
     "js/downloads/list.js",
     "js/downloads/act.js",
     "js/downloads/panel.js",
+    "js/downloads/copies.js",
     "js/nav.js",
     "js/downloads/chip.js",
     "js/on-fire.js",
@@ -84,6 +86,7 @@ _SIGNED_IN_ONLY = {
     "css/_profile_plex.css",
     "css/_profile_picture.css",
     "css/_dl_panel.css",
+    "css/_dl_copies.css",
     "css/_on_fire.css",
     "js/downloading.js",
     "js/core/later.js",
@@ -92,6 +95,7 @@ _SIGNED_IN_ONLY = {
     "js/downloads/list.js",
     "js/downloads/act.js",
     "js/downloads/panel.js",
+    "js/downloads/copies.js",
     "js/downloads/chip.js",
     "js/on-fire.js",
     "js/ai-budget.js",

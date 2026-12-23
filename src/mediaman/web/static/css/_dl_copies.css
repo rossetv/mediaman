@@ -1,0 +1,82 @@
+/* "See the copies" (js/downloads/copies.js). It is drawn into whatever box its host gives, so it
+   lays itself out by its own width. The wait's placeholders are Watch's (.skel, _watch.css). */
+
+.cp-pane { container-type: inline-size; min-width: 0; padding-bottom: 8px; }
+.cp-head { padding: 4px 4px 0; }
+.cp-title { font-family: var(--font-display); font-size: calc(22rem / 17); font-weight: 700; line-height: 1.15; letter-spacing: -.02em; overflow-wrap: anywhere; }
+.cp-title:focus { outline: none; }
+.cp-head p { margin-top: 3px; font-size: calc(14rem / 17); color: var(--t2); }
+.cp-sum { margin: 6px 4px 12px; font-size: calc(14rem / 17); line-height: 1.45; color: var(--t2); text-wrap: pretty; }
+.cp-note { margin: -4px 4px 12px; font-size: calc(13rem / 17); line-height: 1.45; color: var(--t3); overflow-wrap: anywhere; }
+.cp-wait { display: flex; flex-direction: column; gap: 8px; }
+.cp-wait .skel { height: 92px; border-radius: 14px; }
+
+.cp-none { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 40px 12px; text-align: center; overflow-wrap: anywhere; }
+.cp-none h3 { font-size: calc(20rem / 17); }
+.cp-none p { max-width: 34ch; font-size: calc(14rem / 17); color: var(--t2); text-wrap: balance; }
+.cp-none .btn { margin-top: 14px; }
+
+.cp-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+.cp-pills { display: flex; flex: 1 1 10rem; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; padding-right: 24px; -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); }
+.cp-pills .fpill { flex: none; min-height: 44px; font-variant-numeric: tabular-nums; }
+.cp-pills .fpill:focus-visible { outline-offset: -3px; }
+.cp-tools .cp-pic { flex: none; width: auto; max-width: 100%; min-height: 44px; padding-left: 16px; border-radius: var(--r-pill); }
+.cp-results .yo-group__head { margin-top: 16px; }
+.cp-results .yo-group__head:first-child { margin-top: 4px; }
+
+.cp-list { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.cp { border-radius: 14px; background: var(--s2); transition: background-color var(--dur) var(--ease-out); }
+.cp.is-open { background: var(--s3); }
+.cp__row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 12px; width: 100%; padding: 12px 14px; border-radius: 14px; text-align: left; overflow-wrap: anywhere; }
+.cp__row:focus-visible { outline-offset: -2px; border-radius: 14px; }
+.cp__row > * { grid-column: 1 / -1; }
+.cp__row > .cp__what { grid-column: 1; font-size: calc(15rem / 17); line-height: 1.35; }
+.cp__what > b { font-weight: 700; }
+.cp__row > .cp__gb { grid-column: 2; font-size: calc(15rem / 17); line-height: 1.35; color: var(--t2); font-variant-numeric: tabular-nums; }
+.cp__facts, .cp__why, .cp__now { font-size: calc(13rem / 17); line-height: 1.4; color: var(--t3); }
+.cp__why { color: var(--g-warning-text); }
+.cp__now { color: var(--accent-text); }
+.cp__name { overflow: hidden; margin-top: 2px; font-size: calc(12rem / 17); line-height: 1.4; color: var(--t3); text-overflow: ellipsis; white-space: nowrap; }
+.cp.is-open .cp__name { display: none; }
+.cp.is-never .cp__what, .cp.is-never .cp__gb { color: var(--t3); }
+
+.cp-fold { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 0fr; visibility: hidden; transition: grid-template-rows var(--dur-slow) var(--ease-out), visibility 0s linear var(--dur-slow); }
+.cp-fold.is-open { grid-template-rows: 1fr; visibility: visible; transition: grid-template-rows var(--dur-slow) var(--ease-out); }
+.cp-fold__in { min-height: 0; overflow: hidden; }
+.cp__more { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 0 14px 14px; }
+.cp__full { max-width: 100%; font-size: calc(13rem / 17); line-height: 1.45; overflow-wrap: anywhere; user-select: text; }
+.cp__from { font-size: calc(13rem / 17); line-height: 1.4; color: var(--t3); overflow-wrap: anywhere; }
+.cp__acts { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; align-self: stretch; margin-top: 4px; }
+.cp__acts .btn, .cp-more, .cp-none .btn { height: auto; padding-block: 6px; white-space: normal; text-align: center; }
+.cp__err { font-size: calc(13rem / 17); line-height: 1.4; color: var(--danger-text); overflow-wrap: anywhere; }
+.cp__err:focus { outline: none; }
+
+.cp-more { display: flex; margin: 14px auto 0; }
+.cp-dead { display: flex; align-items: center; justify-content: center; gap: 6px; width: 100%; min-height: 44px; margin: 10px 0 8px; border-radius: var(--r-md); font-size: calc(13rem / 17); color: var(--t3); }
+.cp-dead > .ico { flex: none; font-size: 10px; transition: transform var(--dur) var(--ease-out); }
+.cp-dead[aria-expanded="true"] > .ico { transform: rotate(180deg); }
+
+@media (hover: hover) {
+  .cp:not(.is-open):hover { background: var(--s3); }
+  .cp-dead:hover { color: var(--t1); }
+}
+@media (max-width: 699.98px) {
+  .cp__acts .btn { align-self: stretch; min-height: 44px; }
+}
+@container (min-width: 620px) {
+  .cp__row { grid-template-columns: 200px minmax(0, 1fr) 70px; align-items: baseline; }
+  .cp__row > .cp__what { grid-column: 1; grid-row: 1; }
+  .cp__row > .cp__facts { grid-column: 2; grid-row: 1; }
+  .cp__row > .cp__gb { grid-column: 3; grid-row: 1; text-align: right; }
+  .cp__row > :is(.cp__name, .cp__why, .cp__now) { grid-column: 2 / -1; }
+  .cp__more { padding-left: 226px; }
+  /* The filters stay at the top of the host's box, over its side padding. */
+  .cp-tools { position: sticky; top: 0; z-index: 2; margin-inline: -20px; padding: 8px 20px; background: var(--g-opaque); }
+  .cp__row, .cp__acts .btn { scroll-margin-top: 64px; }
+}
+@media (forced-colors: active) {
+  .cp { border: 1px solid CanvasText; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cp-fold, .cp-fold.is-open, .cp, .cp-dead > .ico { transition: none; }
+}

@@ -1,0 +1,96 @@
+"""downloads/copies.js run under node: every copy on offer of a title, and picking one by hand."""
+
+from __future__ import annotations
+
+import json
+from functools import cache
+from pathlib import Path
+
+from tests.helpers.node_batch import run_node
+
+HARNESS = Path(__file__).parent / "js" / "downloads_copies_harness.js"
+
+
+@cache
+def _run(scenario: str):
+    result = run_node(HARNESS, scenario)
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)
+
+
+def test_a_search_is_sent_once_and_leaving_drops_it() -> None:
+    told = _run("looks")
+    assert told["member"] == 0
+    assert told["got"] == [
+        ["/api/downloads/tv-9/copies?season=2&episode=5", True],
+        ["/api/downloads/movie-7/copies", True],
+    ]
+    assert told["waiting"] == ["Looking for copies…"]
+    assert told["dropped"] is True
+    assert told["drawn"] == 0
+
+
+def test_the_list_is_summed_up_and_can_be_filtered_by_what_is_in_the_way() -> None:
+    told = _run("list")
+    assert told["sum"] == [
+        "9 copies, 2 fit your rules. For most of the others: larger than the maximum size."
+    ]
+    assert told["pills"] == ["All", "Larger than the maximum size 5", "Not in English 2"]
+    assert told["all"] == ["c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8"]
+    assert told["filtered"] == ["c7", "c8"]
+    assert told["notes"] == [
+        "Not every source could be asked. Beacon didn’t answer.",
+        "3 more copies are not listed.",
+    ]
+
+
+def test_only_a_copy_that_can_be_chosen_has_a_press_and_names_are_text() -> None:
+    told = _run("list")
+    assert told["onWay"] == {"get": False, "words": "This is the one on its way"}
+    assert told["dead"] == {"button": False, "why": "A download of it failed before"}
+    assert told["full"].startswith("Copper.Orchard.2016.<img src=x>.xxx")
+    assert told["elements"] == 0
+    assert told["tail"] == "1080p.WEB-DL-GROUP1"
+
+
+def test_a_copy_is_asked_for_at_the_second_press_and_only_once() -> None:
+    told = _run("choose")
+    assert told["opened"] == {"posted": 0, "expanded": "true"}
+    assert told["posted"] == [
+        ["/api/downloads/tv-9/copies", {"id": "c1", "season": 2, "episode": 5}]
+    ]
+    assert told["chosen"] == [{"chosen": {"ref": "tv-9"}, "items": []}]
+    assert told["backs"] == 1
+
+
+def test_a_refused_choice_says_why_what_to_do_and_that_nothing_changed() -> None:
+    told = _run("refused")
+    for code, got in told.items():
+        assert got["said"].startswith(f"Said of {code}."), code
+        assert ("Nothing changed." in got["said"]) is (code != "network_error"), code
+        assert got["backs"] == 0, code
+    assert told["search_again"]["presses"] == ["Search again"]
+    assert told["gone"]["presses"] == ["Search again"]
+    assert told["already_coming"]["presses"] == ["Back to Downloads"]
+    assert told["unavailable"]["presses"] == ["Get this copy"]
+    assert "Try again in 40 seconds." in told["too_many_requests"]["said"]
+
+
+def test_a_search_with_no_copies_says_which_kind_of_nothing_it_is() -> None:
+    told = _run("nothing")
+    assert told["none"]["words"] == [
+        "No copies anywhere yet",
+        "mediaman looks again tomorrow at 19:10, by itself.",
+    ]
+    assert told["unheard"]["words"] == [
+        "Not every source could be asked",
+        "Beacon is at its limit for today.",
+    ]
+    assert told["spent"]["words"] == [
+        "Today’s searches are used up",
+        "Said of day_used.",
+        "Searches start again tomorrow at 02:00.",
+    ]
+    assert told["spent"]["press"] == []
+    assert told["silent"]["press"] == ["Try again"]
+    assert told["untracked"]["press"] == []

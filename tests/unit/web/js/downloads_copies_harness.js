@@ -1,0 +1,148 @@
+// Runs the real downloads/copies.js against the fake DOM, with made-up answers for the two copies
+// calls, and prints one scenario's outcome as JSON. Usage: node downloads_copies_harness.js <scenario>
+'use strict';
+process.env.TZ = 'UTC';
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+const { makeDocument, click, settle } = require('./fake_dom.js');
+
+const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
+const NOW = Date.UTC(2026, 2, 5, 18);
+
+class Clocked extends Date {
+  constructor(...a) { if (a.length) super(...a); else super(NOW); }
+  static now() { return NOW; }
+}
+
+const why = (code, text) => ({ code, text });
+const BIG = why('size', 'larger than the maximum size');
+const FOREIGN = why('language', 'not in English');
+const BROKEN = why('failed_before', 'a download of it failed before');
+const copy = (n, over) => ({ id: 'c' + n, release: 'Copper.Orchard.2016.1080p.WEB-DL-GROUP' + n, picture: '1080p', source: 'web download',
+  dolby_vision: false, size_bytes: 6871947674, age_days: 1210, languages: ['English'], indexer: 'Harbor', pack: false, episodes: [],
+  ref: null, fits: true, why_not: [], waits_for_room: false, can_choose: true, ...over });
+const not = (n, reasons, over) => copy(n, { fits: false, why_not: reasons, ...over });
+const found = (copies, over) => ({ ok: true, season: null, episode: null, next_look: null, coming: [], unheard: [], left_out: 0, copies, ...over });
+const film = { key: 'movie-7:better', kind: 'film', title: 'Copper Orchard', state: 'looking', copies: true };
+
+class APIError extends Error {
+  constructor(error, message, status, data) { super(message); Object.assign(this, { error, status, data: data || { message } }); }
+}
+
+function page() {
+  const doc = makeDocument();
+  const sent = { got: [], posted: [], chosen: [], backs: 0, toasts: [] };
+  const server = { get: () => found([copy(1)]), post: () => ({ chosen: {}, items: [] }) };
+  const win = {
+    performance: { now: () => NOW }, addEventListener() {}, AbortController,
+    setTimeout: (fn, ms) => { const t = setTimeout(fn, ms > 100 ? ms : 0); t.unref(); return t; }, clearTimeout,
+    matchMedia: () => ({ matches: false }),
+  };
+  win.MM = { api: {
+    get: async (url, options) => { sent.got.push({ url, keepalive: options.keepalive, signal: options.signal }); return server.get(); },
+    post: async (url, body) => { sent.posted.push([url, JSON.parse(JSON.stringify(body))]); return server.post(); },
+    messageOf: (err, fallback) => err.message || fallback,
+  } };
+  win.UIFeedback = { error: (m) => sent.toasts.push(m) };
+  const ctx = vm.createContext({ window: win, document: doc, Date: Clocked, console, MM: win.MM });
+  require('./fake_reach')(ctx);
+  ['core/dom.js', 'downloads/say.js', 'downloads/copies.js'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx));
+  const box = doc.body.appendChild(doc.createElement('div'));
+  const host = { box, back: () => { sent.backs += 1; }, wide() {}, chosen: (a) => sent.chosen.push(a) };
+  const pane = win.MM.downloads.copies;
+  const all = (s) => box.querySelectorAll(s);
+  const words = (s) => all(s).map((n) => n.textContent);
+  const byWords = (s, start) => all(s).filter((n) => n.textContent.startsWith(start))[0];
+  const press = async (node) => { click(doc, node); await settle(); };
+  return { doc, box, sent, server, pane, host, all, words, press, byWords,
+    async open(row = film) { pane.open(row, host); await settle(); } };
+}
+
+const scenarios = {
+  async looks() {
+    const p = page();
+    await p.open({ ...film, copies: false });
+    const member = p.sent.got.length;
+    await p.open({ key: 'tv-9', kind: 'show', title: 'Small Hours', season: 2, episode: 5, copies: true });
+    let answer;
+    p.server.get = () => new Promise((resolve) => { answer = resolve; });
+    await p.open();
+    const waiting = p.words('.cp-sum');
+    p.pane.close();
+    answer(found([copy(1)]));
+    await settle();
+    return { member, got: p.sent.got.map((g) => [g.url, g.keepalive]), waiting, dropped: p.sent.got[1].signal.aborted, drawn: p.all('.cp').length };
+  },
+
+  async list() {
+    const p = page();
+    const name = 'Copper.Orchard.2016.<img src=x>.' + 'x'.repeat(300);
+    p.server.get = () => found([
+      copy(1), copy(2, { ref: 'movie-7', pack: true }),
+      not(3, [BIG], { release: name }), not(4, [BIG]), not(5, [BIG]), not(6, [BIG]), not(7, [BIG, FOREIGN]),
+      not(8, [FOREIGN], { picture: '720p' }),
+      not(9, [BROKEN], { can_choose: false }),
+    ], { left_out: 3, unheard: [{ name: 'Beacon', why: 'no_answer' }] });
+    await p.open();
+    const ids = () => p.all('.cp').map((li) => li.getAttribute('data-id'));
+    const out = { sum: p.words('.cp-sum'), notes: p.words('.cp-note'), pills: p.words('.fpill'), all: ids(),
+      full: p.words('.cp__full')[2], elements: p.all('img').length, tail: p.words('.cp__name')[0],
+      onWay: { get: !!p.all('.cp')[1].querySelector('.cp__get'), words: p.all('.cp')[1].querySelector('.cp__now').textContent } };
+    await p.press(p.byWords('.fpill', 'Not in English'));
+    out.filtered = ids();
+    await p.press(p.byWords('.fpill', 'All'));
+    await p.press(p.all('.cp-dead')[0]);
+    const dead = p.all('.cp').filter((li) => li.getAttribute('data-id') === 'c9')[0];
+    out.dead = { button: !!dead.querySelector('.cp__get'), why: dead.querySelector('.cp__why').textContent };
+    return out;
+  },
+
+  async choose() {
+    const p = page();
+    p.server.get = () => found([copy(1)], { season: 2, episode: 5 });
+    await p.open({ key: 'tv-9', kind: 'show', title: 'Small Hours', season: 2, episode: 5, copies: true });
+    await p.press(p.all('.cp__row')[0]);
+    const opened = { posted: p.sent.posted.length, expanded: p.all('.cp__row')[0].getAttribute('aria-expanded') };
+    let answer;
+    p.server.post = () => new Promise((resolve) => { answer = resolve; });
+    await p.press(p.all('.cp__get')[0]);
+    await p.press(p.all('.cp__get')[0]);
+    answer({ chosen: { ref: 'tv-9' }, items: [] });
+    await settle();
+    return { opened, posted: p.sent.posted, chosen: p.sent.chosen, backs: p.sent.backs };
+  },
+
+  async refused() {
+    const out = {};
+    for (const [code, status, data] of [['search_again', 409], ['gone', 409], ['already_coming', 409], ['no_room', 409],
+      ['cannot_choose', 409], ['removed', 409], ['unavailable', 503], ['too_many_requests', 429, { retry_after: 40 }],
+      ['engine_starting', 503], ['not_ready', 409], ['network_error', 0]]) {
+      const p = page();
+      await p.open();
+      p.server.post = () => { throw new APIError(code, 'Said of ' + code + '.', status, data); };
+      await p.press(p.all('.cp__get')[0]);
+      out[code] = { said: p.words('.cp__err')[0], presses: p.words('.cp__acts .btn'), backs: p.sent.backs };
+    }
+    return out;
+  },
+
+  async nothing() {
+    const of = async (get) => {
+      const p = page();
+      p.server.get = get;
+      await p.open();
+      return { words: p.words('.cp-none h3').concat(p.words('.cp-none p')), press: p.words('.cp-none .btn') };
+    };
+    const no = (code, status, data) => () => { throw new APIError(code, 'Said of ' + code + '.', status, data); };
+    return {
+      none: await of(() => found([], { next_look: '2026-03-06T19:10:00+00:00' })),
+      unheard: await of(() => found([], { unheard: [{ name: 'Beacon', why: 'day_used' }] })),
+      spent: await of(no('day_used', 503, { again_at: '2026-03-06T02:00:00+00:00' })),
+      silent: await of(no('no_answer', 503)),
+      untracked: await of(no('not_tracked', 404)),
+    };
+  },
+};
+
+scenarios[process.argv[2]]().then((out) => console.log(JSON.stringify(out)));
