@@ -564,29 +564,37 @@
     }
   }
 
+  /* The episodes of a partly held season that are looked for, as a sentence's subject and verb:
+   * all that are missing, or where the others are not wanted, how many. */
+  function theRest(s) {
+    if (!s.stopped) return 'The rest is';
+    var n = s.out - s.have - s.stopped;
+    return n > 1 ? n + ' more are' : 'One more is';
+  }
+
   /* What is said of the episodes of a partly held season that are not here. */
   function restOf(s, now) {
     var p = s.part;
     var next = s.airs ? 'The next one airs on ' + day(s.airs) : '';
     if (p) {
-      if (onHold(p.state, now.outage) || (p.state === 'downloading' && p.told)) return 'The rest is on hold';
+      if (onHold(p.state, now.outage) || (p.state === 'downloading' && p.told)) return theRest(s) + ' on hold';
       var coming = s.coming || [];
       if (coming.length > 1) return coming.length + ' episodes are coming';
       if (coming.length) return 'Episode ' + coming[0].n + ' is coming' + (known(coming[0].percent) ? ', ' + Math.floor(coming[0].percent) + '%' : '');
-      if (p.state === 'downloading') return 'The rest is coming' + (known(p.percent) ? ', ' + Math.floor(p.percent) + '%' : '');
-      if (p.state === 'almost_ready') return 'The rest is nearly there';
-      if (p.state === 'queued') return 'The rest is up next';
-      if (p.state === 'waiting_for_space') return p.making ? 'Making room for the rest' : 'The rest waits for space';
-      if (p.state === 'paused') return 'The rest is paused';
+      if (p.state === 'downloading') return theRest(s) + ' coming' + (known(p.percent) ? ', ' + Math.floor(p.percent) + '%' : '');
+      if (p.state === 'almost_ready') return theRest(s) + ' nearly there';
+      if (p.state === 'queued') return theRest(s) + ' up next';
+      if (p.state === 'waiting_for_space') return p.making ? 'Making room for the rest' : theRest(s) + ' waiting for space';
+      if (p.state === 'paused') return theRest(s) + ' paused';
       if (p.state === 'coming') return next;
-      if ((p.told === 'news_server' || p.asks) && !isLooking(p)) return 'The rest is on hold';
-      return now.setup ? '' : 'The rest is looked for';
+      if ((p.told === 'news_server' || p.asks) && !isLooking(p)) return theRest(s) + ' on hold';
+      return now.setup ? '' : theRest(s) + ' looked for';
     }
     if (next && s.have >= s.out) return next;
     if (s.checks && s.have >= s.out) return next;
     if (s.stopped && (!s.asked || s.out - s.have <= s.stopped)) return 'The rest isn’t fetched';
     // With no list of downloads what brings it cannot be told, only that it does not move.
-    return !s.asked ? next : W.takes(now) ? 'The rest is looked for' : 'The rest is on hold';
+    return !s.asked ? next : W.takes(now) ? theRest(s) + ' looked for' : theRest(s) + ' on hold';
   }
 
   /* *checks* of a season's episodes, beside those it counts, wait for a person to look at their
@@ -709,7 +717,9 @@
         return Math.floor(coming[i].percent) + '% · ' + (onHold('downloading', now.outage) ? 'on hold' : 'on its way');
       }
     }
-    if (m.state === 'stopped') return 'Not fetched';
+    // Of a season nobody asked for, the day it was on says more than that it is not here.
+    if (m.state === 'stopped') return s.asked || !m.day ? 'Not fetched' : day(m.day, true);
+    if (m.state === 'landed') return 'Nearly there';
     if (m.state === 'check') return 'Waits for a check of its number';
     if (m.state === 'later') return m.day ? 'Out ' + day(m.day, true) : 'Not out yet';
     if (m.state === 'moving') {

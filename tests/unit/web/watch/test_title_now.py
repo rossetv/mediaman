@@ -943,6 +943,24 @@ def test_a_season_names_the_episodes_that_are_not_there_and_where_each_stands(cl
     assert (first["state"], first["wanted"]) == ("stopped", False)
 
 
+def test_a_season_nobody_asked_for_lists_what_tmdb_says_and_offers_no_switch(
+    client, fake, monkeypatch
+):
+    told = {
+        "10": {"title": "Low Water", "aired": SOON.isoformat()},
+        "9": {"title": "The Long Tide", "aired": "2024-01-01"},
+    }
+    monkeypatch.setattr(TmdbClient, "from_db", lambda *_a, **_k: object())
+    monkeypatch.setattr(catalog, "season", lambda *_a, **_k: {"episodes": told})
+
+    listed = client("alex").get("/api/watch/title/tmdb-tv-601/season/1").json()["missing"]
+
+    assert listed == [
+        {"number": 9, "title": "The Long Tide", "day": "2024-01-01", "state": "stopped"},
+        {"number": 10, "title": "Low Water", "day": SOON.isoformat(), "state": "later"},
+    ]
+
+
 def _missing(client) -> list[dict]:
     return client("mia").get("/api/watch/title/tmdb-tv-601/season/1").json()["missing"]
 
@@ -958,10 +976,10 @@ def _episode_states(client) -> list[str]:
         ("disk", "away", "Disk isn’t connected"),
         ("file", "lost", "File can’t be found"),
         ("listing", "unlisted", "Not listed yet"),
-        ("new", "moving", None),
+        ("new", "landed", None),
     ],
 )
-def test_a_held_episode_is_on_its_way_only_where_it_has_just_arrived(
+def test_a_held_episode_waits_to_be_listed_only_where_it_has_just_arrived(
     client, fake, conn, tmp_path, why, state, words
 ):
     fake._roots["tv"] = str(tmp_path / "shows")

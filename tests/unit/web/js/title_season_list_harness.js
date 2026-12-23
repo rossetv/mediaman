@@ -371,11 +371,14 @@ const scenarios = {
     return t.host.querySelectorAll('.sl__s').filter((li) => li.classList.contains('is-open')).map((li) => li.id);
   },
 
-  /* An episode found by number in a season nothing of which is here is shown at once. */
+  /* An episode found by number in a season nothing of which is here. */
   async findAway() {
     const t = setUp('ttl_many');
     t.type('250');
     t.click(t.host.querySelector('.sl-found').querySelector('.sl__open'));
+    await t.wait(300);
+    t.calls.get[t.calls.get.length - 1].resolve(answer([], [miss(9, 'stopped'), miss(10, 'stopped')]));
+    await t.settle();
     await t.wait(300);
     const row = t.row(13).querySelector('[data-k="m10"]');
     return {
@@ -590,23 +593,26 @@ const scenarios = {
     return { before, after: t.calls.post.map((c) => c.body), on: tog().getAttribute('aria-checked') };
   },
 
-  /* Look now on a season a copy of which is already on its way. */
-  async lookComing() {
+  /* A season one missing episode of which is wanted, and one of which has landed: the switches. */
+  async oneWanted() {
     const t = setUp('ttl_mixed', { admin: true, facts: FACTS });
-    t.season(3).part = Object.assign({}, t.season(3).part, { state: 'downloading', percent: 71, minutes: 4 });
-    await t.open(3, answer([held(1)], [miss(2)]));
-    const said = () => { const p = t.row(3).querySelector('.st__said'); return p ? p.textContent : ''; };
-    t.click(t.row(3).querySelector('.st__acts').children[0]);
-    const atOnce = said();
-    t.calls.post[0].resolve({ searching: false });
-    await t.settle();
-    const after = said();
-    t.season(3).part = null;
-    t.draw();
-    return { atOnce, sent: t.calls.post.length, after, landed: said() };
+    Object.assign(t.season(3), { stopped: 3, part: { state: 'searching', looking: true, told: null }, coming: [] });
+    await t.open(3, answer([held(1)], [{ ...miss(2), state: 'landed' }, miss(3), { ...miss(4), state: 'stopped', wanted: false }]));
+    const season = t.row(3).querySelector('.st__f .tog');
+    const out = { row: t.said(3), season: season.getAttribute('aria-checked'), episodes: t.episodes(3).filter((e) => !e.here) };
+    t.click(season.parentNode);
+    return { ...out, sent: t.calls.post[0].body };
   },
 
-  /* What an admin can do to a season, and what Look now comes to. */
+  /* A season nobody has asked for, opened by a viewer: read only then. */
+  async unasked() {
+    const t = setUp('ttl_none_show');
+    const before = t.calls.get.length;
+    await t.open(1, { episodes: [], missing: [{ number: 1, title: 'Low Water', day: '2026-03-14', state: 'stopped' }] });
+    return { before, urls: t.calls.get.map((c) => c.url), episodes: t.episodes(1), band: t.row(1).querySelectorAll('.ttl__season-about').length, get: !!t.press(1) };
+  },
+
+  /* What an admin can do to a season. */
   async tools() {
     const t = setUp('ttl_mixed', { admin: true, facts: FACTS });
     t.season(3).part = null;
@@ -614,17 +620,12 @@ const scenarios = {
     const buttons = () => t.row(3).querySelector('.st__acts').children.map((b) => b.textContent);
     const offered = buttons();
     const press = (label) => t.click(t.row(3).querySelector('.st__acts').children.find((b) => b.textContent === label));
-    press('Look now');
-    const looking = buttons()[0];
-    t.calls.post[0].resolve({ searching: false });
-    await t.settle();
-    const said = t.row(3).querySelector('.st__said').textContent;
     t.click(t.row(3).querySelector('.st__acts .ep-more'));
     press('Keep');
     press('Delete');
     t.state.facts = { engine: FACTS.engine, keep: { state: 'show_kept' } };
     t.draw();
-    return { offered, looking, sent: [t.calls.post[0].url, t.calls.post[0].body], said, more: t.calls.more, keep: t.calls.keep, remove: t.calls.remove, kept: buttons() };
+    return { offered, more: t.calls.more, keep: t.calls.keep, remove: t.calls.remove, kept: buttons() };
   },
 
   /* A season's Delete says it is asking the server, then that it is sent, and takes one press meanwhile. */

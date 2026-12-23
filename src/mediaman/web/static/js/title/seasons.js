@@ -35,7 +35,6 @@
   var sending = {};     // presses on their way, by season number, "rest" or "run<first>"
   var find = '';
   var names = null;     // the server's episodes of that name: { q, items }
-  var sought = null;    // the episode found in a season that opens nothing: {season, episode, name, whole}
   var searching = null; // the timer before the next one is asked
 
   function page() { return MM.title.page; }
@@ -110,12 +109,8 @@
   /* Whether something of it can be watched: Plex lists it, though the downloader may have no file of it. */
   function here(s) { return !!s.key || !!s.now && s.now.have > 0; }
 
-  /* A viewer opens what has something here; an admin also what is on its way, to switch it. */
-  function openable(s) {
-    if (here(s)) return true;
-    var n = s.now;
-    return !!(page().admin && n && n.asked && !n.refusal && n.all);
-  }
+  /* What is known to have episodes shows them, here or not. */
+  function openable(s) { return here(s) || size(s) > 0; }
 
   function words(s) {
     var now = page().now();
@@ -140,7 +135,6 @@
     sending = {};
     find = '';
     names = null;
-    sought = null;
     clearTimeout(searching);
     episodes().reset(was.episodes);
     if (!was.ref) (d.seasons || []).forEach(function (s) { if (s.selected && d.play) opened[s.number] = true; });
@@ -313,7 +307,6 @@
     var w = words(s);
     var can = openable(s);
     var on = can && !!opened[s.number];
-    var found = !can && sought && sought.season === s.number ? sought : null;
     var row = li.firstChild;
     var stood = !!row;
     if (!row) {
@@ -351,7 +344,7 @@
     var chev = row.querySelector('.sl__chev');
     if (can && !chev) row.appendChild(MM.dom.icon('i-chevron-down', 'sl__chev'));
     else if (!can && chev) chev.remove();
-    fold(li.lastChild, s, on || !!found, stood, found);
+    fold(li.lastChild, s, on, stood);
   }
 
   function mark(head, w, s) {
@@ -465,7 +458,7 @@
 
   /* ── Opening ── */
 
-  function fold(box, s, on, stood, found) {
+  function fold(box, s, on, stood) {
     var inner = box.firstChild;
     var panel = inner.firstChild;
     if ((on || closing[s.number]) && !panel) {
@@ -474,27 +467,12 @@
       if (on && stood) void box.offsetHeight;
     }
     if (panel) {
-      if (found) foundRow(panel, found);
-      else if (on || closing[s.number]) episodes().draw(panel, s);
+      if (on || closing[s.number]) episodes().draw(panel, s);
       else panel.remove();
     }
     box.classList.toggle('is-open', on);
     panel = inner.firstChild;
     if (panel) panel.inert = !on;
-  }
-
-  /* A season with nothing to open still shows the episode that was found in it. */
-  function foundRow(panel, found) {
-    var key = 'm' + found.episode;
-    if (panel.querySelector('[data-k="' + key + '"]')) return;
-    panel.textContent = '';
-    panel.appendChild(el('ul', 'watch-episodes', el('li', 'ep-miss', [
-      el('span', 'ep-miss__n', found.episode),
-      el('span', 'ep-miss__t', [
-        el('b', null, found.name || 'Episode ' + found.episode),
-        el('small', null, (found.whole ? 'Episode ' + found.whole + ' · ' : '') + 'Not here')
-      ])
-    ], { 'data-k': key, tabindex: '-1' })));
   }
 
   function toggle(n) {
@@ -695,7 +673,7 @@
       }
       keyed(node, found, function (h) { return h.season.number + '-' + h.episode; }, function (h) {
         var button = el('button', 'sl__open', [el('span', 'gl'), el('span', 'sl__t', [el('b'), el('small')])], { type: 'button' });
-        button.addEventListener('click', function () { jump(h.season.number, h.episode, h); });
+        button.addEventListener('click', function () { jump(h.season.number, h.episode); });
         return el('li', 'sl__s', el('div', 'sl__row', [button, MM.dom.icon('i-chevron-right', 'sl__chev')]));
       }, function (li, h) {
         var head = li.firstChild.firstChild;
@@ -711,7 +689,7 @@
   }
 
   /* Go to a season, or to an episode of it: its run unfolded, it opened, and it scrolled to. */
-  function jump(n, episode, hit) {
+  function jump(n, episode) {
     if (find) {
       find = '';
       var input = host.querySelector('.sl-find input');
@@ -727,7 +705,6 @@
     }
     opened[n] = true;
     delete closing[n];
-    sought = episode !== null && !openable(byNumber(n)) ? { season: n, episode: episode, name: hit.name, whole: hit.whole } : null;
     if (episode !== null) episodes().show(n, episode);
     redraw();
     var calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;

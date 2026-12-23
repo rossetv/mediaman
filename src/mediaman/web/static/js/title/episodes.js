@@ -10,15 +10,8 @@
 
   var STEP = 25;
   var PARTS_FROM = 30; // a season longer than this comes 25 at a time
-  // What Look now says of a season a copy of which is already in hand, by its part's state.
-  var COMING = {
-    downloading: 'It’s already downloading.', almost_ready: 'It’s already downloading.',
-    queued: 'A copy is already in the queue.', paused: 'A copy is already in the queue.', waiting_for_space: 'A copy is already in the queue.'
-  };
   var loaded = {};     // by season number: { data, error, busy, gen, sig, range, jumpTo }
   var fetching = {};   // the admin's switches pressed and not yet read back, by "season" or "season|episode"
-  var looking = {};    // by season number: true while Look now is on its way, else whether it searched
-  var had = {};        // by season number: what was on its way when Look now was pressed, said at once
   var removing = {};   // by season number: its Delete on its way, {visit, state, drop}; state as deleteSeasons says it
   var getting = {};    // by season number: the press for lost files that is on its way, as its episodes
 
@@ -36,8 +29,6 @@
     Object.keys(loaded).forEach(function (n) { loaded[n].busy = loaded[n].error = false; });
     getting = {};
     fetching = {};
-    looking = {};
-    had = {};
     Object.keys(removing).forEach(function (n) { if (removing[n].drop) removing[n].drop(); });
     removing = {};
   }
@@ -151,7 +142,7 @@
       } else load(s);
     }
     var parts = [];
-    if (c.data) {
+    if (c.data && (c.data.year || c.data.summary || (c.data.key && (c.data.episodes || []).length))) {
       parts.push(['about', function () { return el('div', 'ttl__season-about'); }, function (node) { about(node, s, c); }]);
     }
     if (page().admin) parts.push(['tools', function () { return el('div', 'st'); }, function (node) { tools(node, s); }]);
@@ -459,7 +450,9 @@
 
   function paintMissing(li, s, m) {
     var row = page().admin ? cardRow(s.number) : null;
-    var on = page().admin && m.wanted !== undefined ? wanted(m.number, s, m.wanted) : null;
+    // One that has landed has nothing to switch, nor one that comes back only with its season.
+    var on = !row || m.wanted === undefined || m.state === 'landed' || (s.now || {}).evicted ? null
+      : wanted(m.number, s, m.wanted) && !stopping(s);
     li.setAttribute('data-episode', m.number);
     kit().text(li.querySelector('.ep-miss__n'), String(m.number));
     var title = li.querySelector('b');
@@ -467,16 +460,14 @@
     title.classList.toggle('is-un', !m.title);
     // Just switched off, by itself or with its season, it says so before the server does.
     // One that is here still says why it does not play.
-    var off = on === false || (stopping(s) && /^(looking|moving)$/.test(m.state));
-    var state = off && !m.why ? 'stopped' : m.state;
+    var state = on === false && !m.why && m.state !== 'later' ? 'stopped' : m.state;
     kit().text(li.querySelector('small'), MM.title.words.episode({ number: m.number, title: m.title, day: m.day, state: state, why: m.why }, s.now || {}, page().now()));
     var get = li.querySelector('.tl-get');
     if (again({ missing: [m] }).length) {
       paintAgain(get || li.appendChild(againButton()), s, [m.number], MM.title.words.again, 'Get episode ' + m.number + ' again');
     } else if (get) get.remove();
     var tog = li.querySelector('.tog');
-    // Of a season that is not fetched there is nothing to switch.
-    if (on === null || !row || !wanted(null, s, row.wanted)) {
+    if (on === null) {
       if (tog) tog.remove();
       return;
     }
@@ -511,6 +502,14 @@
     return (engine && engine.seasons || []).filter(function (one) { return one.number === number; })[0] || null;
   }
 
+  /* Whether all of a season is fetched. Of one of which only some is, each episode's own switch
+     says which, and the season's turns the rest on. */
+  function isOn(number) {
+    var row = cardRow(number);
+    var now = ((page().now() || {}).seasons || []).filter(function (one) { return one.number === number; })[0] || {};
+    return !!row && row.wanted && !now.stopped;
+  }
+
   /* What a switch shows: what was pressed, until what is read says the same. */
   function wanted(episode, s, read) {
     var key = episode === null ? String(s.number) : s.number + '|' + episode;
@@ -526,8 +525,7 @@
   /* The seasons' switches are held to what is read, whether a season is drawn open or not. */
   function settle() {
     if (page().facts()) Object.keys(fetching).filter(function (key) { return /^\d+$/.test(key); }).forEach(function (key) {
-      var row = cardRow(Number(key));
-      if (row) wanted(null, { number: Number(key) }, row.wanted);
+      if (cardRow(Number(key))) wanted(null, { number: Number(key) }, isOn(Number(key)));
     });
   }
 
@@ -598,51 +596,14 @@
     kit().redraw();
   }
 
-  /* Without upgrades a season that is all here has nothing to fetch. */
-  function upgrades() {
-    var engine = page().facts().engine;
-    return engine.profiles.some(function (p) {
-      return p.upgrades && (engine.profile_id === null ? p.name === engine.library_profile : p.id === engine.profile_id);
-    });
-  }
-
-  function lookNow(s) {
-    var number = s.number;
-    if (looking[number] === true) return;
-    looking[number] = true;
-    had[number] = COMING[((s.now || {}).part || {}).state];
-    var mine = looking;
-    kit().fail(number, '');
-    MM.api.post('/api/watch/manage/' + encodeURIComponent(kit().ref()) + '/search', { season: number }).then(function (got) {
-      if (mine !== looking) return;
-      looking[number] = got.searching === false ? 'none' : 'searched';
-      page().refresh();
-      kit().redraw();
-    }, function (err) {
-      if (mine !== looking) return;
-      delete looking[number];
-      kit().fail(number, MM.api.messageOf(err, 'Couldn’t look just now. Try again.'));
-    });
-    kit().redraw();
-  }
-
-  /* What a Look now came to, once it has: nothing to look for, or why nothing was found. */
-  function lookedSaid(s) {
-    var part = s.now && s.now.part;
-    if (had[s.number] && part && COMING[part.state]) return COMING[part.state];
-    if (looking[s.number] === 'none') return 'Nothing is missing.';
-    if (looking[s.number] !== 'searched' || !part || part.looking || !/^(searching|stuck|given_up)$/.test(part.state)) return '';
-    return MM.title.words.told(part, page().admin, page().now().outage);
-  }
-
-  /* The row over the episodes: fetch this season, look now, keep, delete. */
+  /* The row over the episodes: fetch this season, keep, delete. */
   function tools(box, s) {
     var now = s.now || {};
     var row = cardRow(s.number);
     var engine = (page().facts() || {}).engine;
     var here = kit().here(s);
     var miss = now.all !== null && now.all !== undefined && now.have < now.all;
-    var on = !!row && wanted(null, s, row.wanted);
+    var on = !!row && wanted(null, s, isOn(s.number));
     var parts = [];
     var held = here && (at(s.number).data || {}).episodes || [];
     // The row's place, held till an admin's facts say what it offers.
@@ -651,7 +612,7 @@
       // Its episodes' own press holds the line of buttons by itself.
       if (!held.length) parts.push(['wait-acts', function () { return el('span', 'st__acts is-wait', el('span', 'yo-mini st-b', '\u00a0')); }, function () {}]);
     }
-    if (engine && row && now.refusal !== 'not_listed' && !now.evicted && (miss || upgrades())) {
+    if (engine && row && now.refusal !== 'not_listed' && !now.evicted && miss) {
       parts.push(['fetch', function () {
         // The words press the switch too.
         var label = pressable(el('div', 'st__f', [toggle(), el('span')]));
@@ -659,16 +620,14 @@
         return label;
       }, function (label) {
         var tog = label.firstChild;
-        var words = miss ? 'Fetch this season' : 'Fetch better copies';
-        kit().text(label.lastChild, words);
+        kit().text(label.lastChild, 'Fetch this season');
         tog.classList.toggle('on', on);
         kit().attr(tog, 'aria-checked', on ? 'true' : 'false');
-        kit().attr(tog, 'aria-label', (miss ? 'Fetch ' : 'Fetch better copies of ') + s.name);
+        kit().attr(tog, 'aria-label', 'Fetch ' + s.name);
         label.press = function () { flip(s, null, !on); };
       }]);
     }
     var acts = [];
-    if (engine && miss && on && now.status !== 'not_out') acts.push('look');
     var library = row && row.id;
     var showKept = ((page().facts() || {}).keep || {}).state === 'show_kept';
     var kept = showKept || !!(row && row.keep);
@@ -690,31 +649,28 @@
             return;
           }
           var sent = act === 'delete' && removalOf(s.number) ? removing[s.number].state : false;
-          var busy = sent || (act === 'look' && looking[s.number] === true);
           var face = {
-            look: [busy ? 'Looking…' : 'Look now', 'i-magnifying-glass'],
             keep: [kept ? 'Kept' : 'Keep', 'i-lock'],
             delete: [sent === 'asking' ? 'Asking…' : sent ? 'Deleting…' : 'Delete', 'i-trash-can']
           }[act];
           kit().text(b.lastChild, face[0]);
-          var ico = busy ? 'spin' : face[1];
+          var ico = sent ? 'spin' : face[1];
           if (b.firstChild.getAttribute('data-ico') !== ico) {
             b.firstChild.setAttribute('data-ico', ico);
             b.firstChild.textContent = '';
-            b.firstChild.appendChild(busy ? el('span', 'btn-spinner', null, { 'aria-hidden': 'true' }) : MM.dom.icon(ico));
+            b.firstChild.appendChild(sent ? el('span', 'btn-spinner', null, { 'aria-hidden': 'true' }) : MM.dom.icon(ico));
           }
-          kit().attr(b, 'aria-label', act === 'look' ? face[0] + ' for ' + s.name : face[0] + ' ' + s.name);
+          kit().attr(b, 'aria-label', face[0] + ' ' + s.name);
           kit().attr(b, 'aria-busy', sent ? 'true' : null);
-          if (act !== 'look') b.setAttribute('aria-haspopup', 'dialog');
+          b.setAttribute('aria-haspopup', 'dialog');
           b.press = function () {
-            if (act === 'look') lookNow(s);
-            else if (act === 'keep') keep(s, row, b);
+            if (act === 'keep') keep(s, row, b);
             else remove(s, row, b);
           };
         });
       }]);
     }
-    var said = lookedSaid(s) || MM.title.words.copyOf(now, page().admin, page().now() || {});
+    var said = MM.title.words.copyOf(now, page().admin, page().now() || {});
     if (said) {
       parts.push(['said', function () { return el('p', 'st__said', null, { role: 'status' }); }, function (p) { kit().text(p, said); }]);
     }

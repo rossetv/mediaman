@@ -7,6 +7,7 @@ rows. It asks neither Plex nor TMDB.
 
 from __future__ import annotations
 
+import contextlib
 import sqlite3
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
@@ -19,16 +20,18 @@ from pydantic import BaseModel, ConfigDict, Field
 from mediaman.domain.auth.middleware import get_current_user
 from mediaman.domain.auth.password_hash import get_user_email, get_user_role
 from mediaman.domain.downloads import titles
-from mediaman.domain.engine.api import Engine, EngineError, Title, TitleKey
+from mediaman.domain.engine.api import Engine, EngineError, EpisodeState, Title, TitleKey
 from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.eviction.line import scan_zone
 from mediaman.domain.library import catalog
 from mediaman.domain.library.metadata.plex_watch import PlexError, PlexItemNotFound
+from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.domain.library.seasons import is_still_to_air
 from mediaman.domain.media_actions import lost
 from mediaman.domain.setup.progress import setup_note
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import RateLimiter, get_client_ip
+from mediaman.platform.storage import disk_cache
 from mediaman.shared.time import now_utc
 from mediaman.shared.title_states import unplayed_words
 from mediaman.web.repository import watch_library as lib
@@ -616,6 +619,33 @@ def _last_look(
             told["seen"] = {"n": look.seen.n, "why": look.seen.why}
 
 
+def _guide(
+    conn: sqlite3.Connection, secret_key: str, title: _Title, number: int, there: Collection[int]
+) -> list[dict[str, Any]]:
+    """The episodes TMDB lists of a season nobody has asked for that are not among *there*."""
+    client = TmdbClient.from_db(conn, secret_key)
+    if client is None or title.tmdb_id is None or there:
+        return []
+    try:
+        found = catalog.season(client, title.tmdb_id, number)
+    except (catalog.TmdbUnavailable, disk_cache.Refused):
+        return []
+    return [
+        {
+            "number": int(n),
+            "title": told["title"],
+            "day": told["aired"],
+            "state": "stopped" if is_still_to_air(told["aired"]) is False else "later",
+        }
+        for n, told in sorted((found or {"episodes": {}})["episodes"].items(), key=_by_number)
+        if n.isdecimal()
+    ]
+
+
+def _by_number(told: tuple[str, object]) -> int:
+    return int(told[0]) if told[0].isdecimal() else 0
+
+
 def missing(
     conn: sqlite3.Connection,
     secret_key: str,
@@ -625,18 +655,21 @@ def missing(
     there: Collection[int],
 ) -> list[dict[str, Any]]:
     """The episodes of season *number* that the engine lists and are not among *there*, by
-    number: ``moving`` (a download or a file of it is on its way in), ``later`` (not aired),
+    number: ``moving`` (a download of it is on its way), ``landed`` (its file is here, for Plex to
+    list), ``later`` (not aired),
     ``stopped`` (not wanted), ``check`` (its number waits for a person's check), ``looking``,
     or, of one that is here and did not just come, why it does not play (``_unplayed``), with
     ``again`` where its lost file can be got again. An admin is told of each whether it is
-    wanted."""
+    wanted. Of a season the engine does not list, TMDB's episodes, ``stopped`` or ``later``."""
     title = _title(conn, username, ref)
-    if not isinstance(title, _Title) or title.engine is None or title.tracked is None:
+    if not isinstance(title, _Title):
         return []
-    try:
-        listed = title.engine.episodes(title.tracked.key, number)
-    except (EngineError, ValueError):
-        return []
+    listed: tuple[EpisodeState, ...] = ()
+    if title.engine is not None and title.tracked is not None:
+        with contextlib.suppress(EngineError, ValueError):
+            listed = title.engine.episodes(title.tracked.key, number)
+    if not listed or title.engine is None or title.tracked is None:
+        return _guide(conn, secret_key, title, number, there)
     admin = get_user_role(conn, username) == "admin"
     found = titles.built(conn, secret_key)
     rows = [row for row in found.rows if row.item["key"] == title.key]
@@ -661,7 +694,9 @@ def missing(
             continue
         if n in unplayed:
             state = unplayed[n]
-        elif episode.has_file or n in moving:
+        elif episode.has_file:
+            state = "landed"
+        elif n in moving:
             state = "moving"
         elif episode.air_date is None or episode.air_date > today:
             state = "later"
