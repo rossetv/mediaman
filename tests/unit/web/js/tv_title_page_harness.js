@@ -246,6 +246,14 @@ const SCENARIOS = {
     out.errors = t.errors;
     return out;
   },
+  // Only the season that is not out yet has been asked for.
+  async askedNotOut() {
+    const f = fixture('ttl_none_show');
+    Object.assign(f.now.seasons[2], { asked: true, askable: false, part: { state: 'coming', percent: null, minutes: null, looking: false, told: null, day: '2027-03-14', stuck: null } });
+    f.now = { ...f.now, tracked: true, item: { ...fixture('ttl_coming_show').now.item, state: 'coming', percent: null, minutes: null, season: 3, day: '2027-03-14' } };
+    const t = await titled(f);
+    return { line: t.line(), buttons: t.look().buttons };
+  },
   // What a press on Get sends for a show of `arg` seasons: `whole` keeps every tick, `pick` takes
   // the second off, `tracked` is a show already followed.
   async ask(how) {

@@ -736,9 +736,25 @@
       var line = W.line(s.data, told, !!s.data.admin);
       if (line) { text = line.text.replace(MAILED, TURNS_UP); bad = line.bad; }
       if (!text && s.playGo) text = s.playGo.left;
+      // The web's words offer the show "now", as if seasons were on their way.
+      var only = onlyNotOut(s);
+      if (only.length) { text = who(only) + (only.length > 1 ? ' are' : ' is') + ' asked for. You can get the others below.'; bad = false; }
     }
     say(s.parts.note, text, 'tvt-note' + (bad ? ' is-err' : ''));
     s.parts.head.classList[s.now.plex ? 'add' : 'remove']('is-told');
+  }
+
+  /* The seasons asked for where none of them is out, nothing of the show is here or on its way
+     and others can be got; else none. */
+  function onlyNotOut(s) {
+    var now = s.now, asked = [];
+    if (now.setup || now.outage || now.plex || !seasonsAsked(s).length) return asked;
+    for (var i = 0; i < now.seasons.length; i++) {
+      var n = now.seasons[i];
+      if (n.status === 'held' || n.status === 'partly_held' || (n.part && n.part.state !== 'coming')) return [];
+      if (n.part) asked.push(n.number);
+    }
+    return asked;
   }
 
   /* ── its presses ── */

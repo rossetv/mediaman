@@ -425,3 +425,8 @@ def test_a_title_opens_and_is_asked_for_on_a_tv_of_2016() -> None:
     assert out["ttl_coming"]["button"] == "34% · 12 min left" and out["ttl_coming"]["reads"] >= 1
     assert out["ttl_mixed"]["tiles"] == 18
     assert out["ttl_coming"]["errors"] == [] and out["ttl_mixed"]["errors"] == []
+
+
+def test_after_asking_for_the_season_not_out_alone_the_line_offers_no_show() -> None:
+    out = _run("askedNotOut")
+    assert out["line"] == "Season 3 is asked for. You can get the others below."
