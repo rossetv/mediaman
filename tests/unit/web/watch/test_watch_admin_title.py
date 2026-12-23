@@ -528,6 +528,39 @@ def test_seasons_of_a_show_whose_title_is_this_shows_key_are_not_offered(admin, 
     assert "777" not in [s["id"] for s in _facts(admin, "show-500")["engine"]["seasons"]]
 
 
+def test_a_copy_that_came_since_the_library_was_read_gives_its_size_everywhere(
+    admin, library, engine
+):
+    film = TitleKey("movie", 88)
+    engine.know_movie(88, "The Glasshouse", year=2024)
+    engine.add_title(film)
+    engine.offer(Release(film, "f", 1, "Example Index", "Glasshouse", "WEBDL-1080p", 2 * GIB, 1))
+    engine.run_searches()
+    engine.finish(next(i.ref for i in engine.queue() if i.release_name == "Glasshouse"))
+    folder = engine.title_for("movie", tmdb_id=88).folder
+    before = (NOW - timedelta(hours=1)).isoformat()
+    for item, path in (("100", f"{folder}/old.mkv"), ("501", "/library/tv/Glass Coast/Season 01")):
+        library.execute(
+            "UPDATE media_items SET last_scanned_at = ?, file_path = ? WHERE id = ?",
+            (before, path, item),
+        )
+    library.execute("UPDATE media_items SET tmdb_id = 88 WHERE id = '100'")
+    library.commit()
+
+    assert _facts(admin, "movie-100")["size_bytes"] == 2 * GIB
+    show = _facts(admin, "show-500")
+    assert [s["bytes"] for s in show["engine"]["seasons"]] == [9, GIB, None]
+    assert show["size_bytes"] == 9 + GIB
+    # A delete is held to the size that was shown, which it reads for itself.
+    sizes = library.execute("SELECT id, file_size_bytes FROM media_items ORDER BY id").fetchall()
+    assert dict(map(tuple, sizes)) | {"100": 2 * GIB, "501": 9} == dict(map(tuple, sizes))
+
+    # Read from Plex since, the library's own size holds.
+    library.execute("UPDATE media_items SET file_size_bytes = 7, last_scanned_at = '2999-01-01'")
+    library.commit()
+    assert _facts(admin, "movie-100")["size_bytes"] == 7
+
+
 def test_a_title_on_its_way_has_a_card_with_nothing_of_the_library(admin, engine):
     body = _facts(admin, "tmdb-tv-601")
 

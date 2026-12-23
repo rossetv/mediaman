@@ -416,13 +416,52 @@ def _running_engine() -> Engine | None:
         return None
 
 
+def _catch_up(conn: sqlite3.Connection, engine: Engine, title: Title, ref: str) -> None:
+    """Give the library the size of the files that came since it last read the title from Plex:
+    a copy that took the place of another is read only at the next sync, and a delete is asked
+    about by this size."""
+    try:
+        files, folder = engine.files_of(title.key), title.folder.rstrip("/") + "/"
+        rows = conn.execute(
+            "SELECT id, season_number, file_path, file_size_bytes, last_scanned_at"
+            " FROM media_items WHERE id = ? OR show_rating_key = ?",
+            2 * (ref.partition("-")[2],),
+        ).fetchall()
+        for row in rows:
+            here = [
+                f
+                for f in files
+                if title.key.kind == "movie"
+                or any(e.season == row["season_number"] for e in f.episodes)
+            ]
+            read = parse_iso_utc(row["last_scanned_at"])
+            size = sum(f.size_bytes for f in here)
+            if (
+                not here
+                or read is None
+                or max(f.imported_at for f in here) <= read
+                or size == row["file_size_bytes"]
+                # Another edition of the film, which the engine has no file of.
+                or (row["season_number"] is None and not str(row["file_path"]).startswith(folder))
+            ):
+                continue
+            with conn:
+                conn.execute(
+                    "UPDATE media_items SET file_size_bytes = ? WHERE id = ?", (size, row["id"])
+                )
+    except (EngineError, sqlite3.Error):
+        logger.warning("watch.admin_title_size_unread ref=%s", ref, exc_info=True)
+
+
 def card_of(conn: sqlite3.Connection, ref: str, admin: str) -> dict[str, Any] | None:
     """All that *admin* is told of the title *ref*; None for one neither the library nor the
     engine knows. One in a library that is not scanned is not known."""
     now = now_utc()
-    facts = facts_of(conn, lib.scanned_library_ids(conn), ref, admin)
     engine = _running_engine()
     title = tracked_title(conn, engine, ref) if engine else None
+    if engine and title and not ref.startswith("tmdb-"):
+        _catch_up(conn, engine, title, ref)
+    facts = facts_of(conn, lib.scanned_library_ids(conn), ref, admin)
     if facts is None and not (ref.startswith("tmdb-") and (title or _is_starting_with(conn, ref))):
         return None
     out = dict(_NO_FACTS if facts is None else facts)
