@@ -7,6 +7,7 @@ from __future__ import annotations
 import errno
 import os
 import random
+import threading
 from collections import Counter
 from contextlib import contextmanager
 from datetime import timedelta
@@ -27,6 +28,7 @@ from mediaman.domain.engine.importing.watching import COMING_BACK, IN_DOUBT
 from mediaman.domain.engine.library import mixed, moves, namesakes, presence, store, wanted
 from mediaman.domain.eviction.playing import PlayingNow
 from mediaman.domain.library.activity.sources import PlexSession
+from mediaman.platform.storage import disk_reads
 from mediaman.shared.time import now_utc
 from tests.unit.domain.engine.test_shows_of_one_name import ISO, NEW_S1, OLD_S1, World
 
@@ -2433,6 +2435,44 @@ def test_no_file_is_offered_where_one_nobody_knows_lies_at_its_place(home):
     assert (dict(asked.plan.goes), asked.plan.stays) == ({}, {file: mixed.HAS_FILE})
     stray.unlink()
     assert set(home.question().plan.goes) == {file}
+
+
+def test_the_question_looks_into_no_folder_of_a_disk_that_is_away(home, monkeypatch):
+    home.add_newer()
+    file = home.video("new", 1)
+    home.look_over()
+    theirs = str(home.folder(home.new))
+    os.rename(home.root, f"{home.root}.away")
+    looked = []
+    real = os.path.lexists
+    monkeypatch.setattr(os.path, "lexists", lambda path: looked.append(str(path)) or real(path))
+
+    assert set(home.question().plan.goes) == {file}
+
+    assert not [path for path in looked if path.startswith(theirs)]
+
+
+def test_the_question_does_not_wait_for_a_disk_that_hangs(home, monkeypatch):
+    home.add_newer()
+    file = home.video("new", 1)
+    home.look_over()
+    theirs = str(home.folder(home.new))
+    release, ended = threading.Event(), threading.Event()
+    real = os.path.lexists
+
+    def hangs(path):
+        if str(path).startswith(theirs):
+            release.wait(3)
+            ended.set()
+        return real(path)
+
+    monkeypatch.setattr(os.path, "lexists", hangs)
+    monkeypatch.setattr(disk_reads, "_DEADLINE_SECONDS", 0.05)
+
+    assert set(home.question().plan.goes) == {file}
+
+    assert not ended.is_set()  # it was not waited for
+    release.set()
 
 
 def test_a_disk_that_goes_while_the_viewers_are_asked_is_not_written_under(home, monkeypatch):
