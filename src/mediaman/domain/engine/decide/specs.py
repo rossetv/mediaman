@@ -686,7 +686,9 @@ def _too_early(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
     if posted and dates and all(dates) and posted < min(filter(None, dates)) - _AIR_SLACK:
         text = "it was posted before the episode aired"
         return [Refusal(RejectionKind.GROUP, text, Reason.BEFORE_AIRED)]
-    if not ctx.home_at or not ctx.read_at:
+    # One long after the film's year is a reissue's: there have been copies for ever.
+    reissued = ctx.home_at and ctx.year and ctx.home_at.year > ctx.year + 1
+    if not ctx.home_at or reissued or not ctx.read_at:
         return []
     quality = candidate.quality
     at_home = quality.source in (Source.DVD, Source.WEBDL, Source.WEBRIP, Source.BLURAY)

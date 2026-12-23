@@ -28,6 +28,8 @@ from mediaman.domain.engine.release.upgrade import Standing
 
 MB = 1024 * 1024
 GB = 1024 * MB
+#: When the 2014 film of ``_movie`` was new.
+_IN_2014 = datetime(2014, 3, 1, tzinfo=UTC)
 POSTED = datetime(2026, 12, 14, 10, 0, tzinfo=UTC)
 
 TV_PROFILE = QualityProfile(
@@ -828,7 +830,7 @@ _CASES = [
     (Reason.NOT_AIRED, "Example.Show.S01.1080p.WEB-DL-GRP",
      _tv(episodes=(*EPISODES[:2], Episode(103, 1, 3, aired=False))), {}),
     (Reason.BEFORE_HOME, f"{FILM}.1080p.WEB-DL-GRP",
-     _movie(home_at=POSTED + timedelta(days=30), read_at=POSTED), {}),
+     _movie(home_at=_IN_2014 + timedelta(days=30), read_at=_IN_2014), {}),
     (Reason.BEFORE_AIRED, EPISODE,
      _tv(episodes=(Episode(102, 1, 2, aired_at=POSTED + timedelta(days=400)),)), {}),
     (Reason.EVICTED, EPISODE, _tv(evicted=frozenset({102}), wanted=WANTED - {102}), {}),
@@ -987,11 +989,11 @@ def test_the_few_words_of_a_language_name_the_one_the_home_asks_for(wished, shor
     ],
 )
 def test_a_web_or_disc_name_long_before_the_home_date_is_refused(name, days_off, early) -> None:
-    home_at = None if days_off is None else POSTED + timedelta(days=days_off)
-    verdict = _judge(name, _movie(home_at=home_at, read_at=POSTED))
+    home_at = None if days_off is None else _IN_2014 + timedelta(days=days_off)
+    verdict = _judge(name, _movie(home_at=home_at, read_at=_IN_2014))
 
     assert (Reason.BEFORE_HOME in _reasons(verdict)) is early
-    picked = _movie(home_at=home_at, read_at=POSTED, chosen=frozenset({(3, "guid-1")}))
+    picked = _movie(home_at=home_at, read_at=_IN_2014, chosen=frozenset({(3, "guid-1")}))
     assert Reason.BEFORE_HOME not in _reasons(_judge(name, picked))
 
 
@@ -1104,3 +1106,10 @@ def test_a_copy_the_import_would_turn_away_for_its_titles_language_is_not_fetche
     verdict = _judge("Example.Show.S01E02.Learning.German.1080p.WEB-DL-GRP", ctx)
 
     assert _reasons(verdict) == {Reason.NOT_AN_UPGRADE}
+
+
+def test_a_home_date_far_behind_the_films_year_is_a_reissue_and_holds_nothing_back() -> None:
+    name = "The.Lord.of.Things.2014.1080p.BluRay.x264-GRP"
+    ctx = _movie(home_at=POSTED + timedelta(days=40), read_at=POSTED)
+
+    assert Reason.BEFORE_HOME not in _reasons(_judge(name, ctx))
