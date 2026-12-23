@@ -311,6 +311,7 @@
     var waitTo = document.getElementById('account-email-pending-to');
     var resend = document.getElementById('account-email-resend');
     var cancel = document.getElementById('account-email-cancel');
+    var noAddress = Boolean(document.querySelector('#account-notify-why[data-no-address]'));
 
     function changed() { return input.value.trim() !== saved; }
 
@@ -324,7 +325,7 @@
     // Safari does not focus a button on a press, so the focus may be on the panel the form sits in.
     function follow() {
       if (isBusy(submit)) return;
-      var off = !changed();
+      var off = noAddress || !changed();
       var at = document.activeElement;
       if (off && at && (at === submit || at === form.closest('.you__panel'))) input.focus({ preventScroll: true });
       submit.disabled = off;

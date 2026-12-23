@@ -36,7 +36,7 @@ Node.prototype.getBoundingClientRect = () => ({ top: 300, bottom: 320 });
 
 // `ai` adds the AI section, `tvs` the lists of TVs of a role, and `yes` answers a question.
 // `tiles` puts the hub's tiles of a role: History's for everyone, Settings' for an admin.
-function page(api, { ai = false, yes = true, tvs = '', changed = '', tiles = '', apps = false, scripts = ['password-form.js'], email = 'was@example.com' } = {}) {
+function page(api, { ai = false, yes = true, tvs = '', changed = '', tiles = '', apps = false, scripts = ['password-form.js'], email = 'was@example.com', noAddress = false } = {}) {
   const doc = makeDocument();
   doc.readyState = 'complete';
   doc.documentElement.clientHeight = 600;
@@ -57,7 +57,7 @@ function page(api, { ai = false, yes = true, tvs = '', changed = '', tiles = '',
         ['div', { id: 'account-email-pending', hidden: '' }, ['b', { id: 'account-email-pending-to' }],
           ['button', { id: 'account-email-resend', type: 'button' }, 'Resend'], ['button', { id: 'account-email-cancel', type: 'button' }, 'Cancel']],
         ['div', { id: 'account-notify' }, ...['weekly', 'ready', 'updates'].map((key) => ['button', { class: 'tog on', 'data-notify': key, 'aria-checked': 'true' }])],
-        ['p', { id: 'account-notify-why' }, 'Each one saves as you switch it.'],
+        ['p', { id: 'account-notify-why', ...(noAddress ? { 'data-no-address': '' } : {}) }, 'Each one saves as you switch it.'],
         ['span', { id: 'account-notify-saved' }, ['span', {}]],
         ['button', { id: 'account-submit-email', type: 'submit' }, 'Save']],
       ['ul', { id: 'account-sessions' }, ['li', {}, 'Loading']],
@@ -573,6 +573,13 @@ const scenarios = {
     const bad = [p.say('account-email-result'), p.$('account-email').getAttribute('aria-invalid'), p.focused()];
     p.guard().discard();
     return { out, bad, undone: [p.$('account-email').value, !p.$('account-submit-email').disabled, p.say('account-email-result')[1]] };
+  },
+  async emailNoAddress() {
+    const p = page({ get: () => Promise.resolve({ sessions: [] }) }, { noAddress: true });
+    await settle();
+    p.$('account-email').value = 'new@example.com';
+    p.fire('account-email-form', 'input');
+    return { disabled: p.$('account-submit-email').disabled };
   },
   async onlySession() {
     const p = page({ get: () => Promise.resolve({ sessions: [session(9)] }) });

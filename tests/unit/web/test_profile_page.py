@@ -573,6 +573,21 @@ def test_no_email_is_asked_for_while_no_link_could_be_mailed(
     assert "web address" in html
 
 
+def test_someone_with_an_email_is_told_it_cannot_be_changed_without_a_web_address(
+    app_factory, authed_client, conn, monkeypatch
+):
+    monkeypatch.setattr(account, "link_sender", lambda conn, key: (object(), ""))
+    app = app_factory(account_router, conn=conn, state_extras={"templates": _TEMPLATES})
+    client = authed_client(app, conn)
+    conn.execute("UPDATE admin_users SET email = 'amy@example.com'")
+    conn.commit()
+
+    html = client.get("/account?pane=1").text
+
+    assert "Your email can’t be changed until mediaman has a web address." in html
+    assert "No email can be saved" not in html
+
+
 def test_an_address_waiting_for_its_link_is_shown_beside_the_one_in_use(
     app_factory, authed_client, conn, monkeypatch
 ):
