@@ -140,11 +140,23 @@ def test_only_all_of_a_show_is_deleted_as_the_whole_show() -> None:
 
 
 def test_deleting_all_of_a_followed_show_says_new_episodes_are_no_longer_fetched() -> None:
-    out = _run("followedShow")
+    out = _run("stopsFetching")
     said = "New episodes are no longer fetched."
-    assert said in out["all"]
-    assert said not in out["notFollowed"]
-    assert said not in out["one"]
+    assert said in out["followed"]
+    # a new season still to be announced, with no episode listed, is fetched no more either
+    assert said in out["announced"]
+    assert "no longer fetched" not in out["notFollowed"]
+    assert "no longer fetched" not in out["finishedOne"]
+
+
+def test_deleting_a_season_still_airing_says_so_though_no_new_season_is_followed() -> None:
+    out = _run("stopsFetching")
+    assert "New episodes are no longer fetched." in out["airingAll"]
+    of_it = "New episodes of Season 2 are no longer fetched."
+    assert of_it in out["airingOne"]
+    assert of_it in out["list"]
+    assert "no longer fetched" not in out["switchedOff"]
+    assert "no longer fetched" not in out["stoppedByHand"]
 
 
 def test_a_delete_that_is_not_answered_is_not_sent_again_and_is_not_said_to_have_failed() -> None:

@@ -272,18 +272,39 @@ const scenarios = {
     }
     return out;
   },
-  /* What the question says of a show that is followed, and of one that is not. */
-  async followedShow() {
-    const out = {};
-    for (const [name, follows, key] of [['all', true, 'all'], ['notFollowed', false, 'all'], ['one', true, 'season-4401']]) {
-      const p = show([season(1), season(2)]);
+  /* What the question says is fetched no more: by whether the show is followed, and by which of
+     its seasons have more to come. */
+  async stopsFetching() {
+    const row = (number, more) => ({ number, status: 'held', asked: false, have: 8, out: 8, all: 8, stopped: 0, sought: 0, part: null, coming: [], ...more });
+    const airing = { have: 6, out: 6, all: 10 };
+    const set = ({ follows = false, second = {}, wanted = true, announced = false }) => {
+      const p = show([season(1), { ...season(2), wanted }].concat(announced ? [{ ...season(3), id: null, bytes: null }] : []));
       p.page.n.follows = follows;
+      p.page.n.seasons = [row(1), row(2, second)].concat(announced ? [row(3, { status: 'not_out', have: 0, out: 0, all: 0 })] : []);
+      return p;
+    };
+    const asked = async (how, key = 'all') => {
+      const p = set(how);
       await p.press(p.row('delete'));
       await p.tick(key);
       await p.press(p.row('go', p.sheet()));
-      out[name] = p.question()[1];
-    }
-    return out;
+      return p.question()[1];
+    };
+    // As the season's own Delete in the list of episodes asks.
+    const list = set({ second: airing });
+    list.win.MMWatch.admin.deleteSeasons('1234', 'Harbour Lights', [{ id: '4402', number: 2 }], list.row('delete'));
+    await list.wait(400);
+    return {
+      followed: await asked({ follows: true }),
+      notFollowed: await asked({}),
+      finishedOne: await asked({ follows: true, second: airing }, 'season-4401'),
+      airingAll: await asked({ second: airing }),
+      airingOne: await asked({ follows: true, second: airing }, 'season-4402'),
+      switchedOff: await asked({ second: airing, wanted: false }),
+      stoppedByHand: await asked({ second: { have: 6, out: 8, stopped: 2 } }),
+      announced: await asked({ announced: true }),
+      list: list.question()[1],
+    };
   },
   /* All that is here ticked, with a season downloading, one looked for and one only announced. */
   async stillComing() {
