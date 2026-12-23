@@ -899,8 +899,8 @@
           button.scrollIntoView({ block: 'center' });
         }
       }
-      document.addEventListener('mm:you-hidden', function () {
-        if (failure) window.UIFeedback.dismiss(failure);
+      document.addEventListener('mm:you-hidden', function (e) {
+        if (failure && e.detail.group === 'settings') window.UIFeedback.dismiss(failure);
       });
 
       var syncBtn = document.getElementById('btn-sync-library');

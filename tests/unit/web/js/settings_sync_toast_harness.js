@@ -1,6 +1,6 @@
 // Runs Sync now against the fake DOM and prints how long each toast it raises is asked to stay.
 // With a second argument, prints what became of the button and the message instead.
-// Usage: node settings_sync_toast_harness.js <json reply> [covered|closed|left]
+// Usage: node settings_sync_toast_harness.js <json reply> [covered|closed|left|profile]
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -34,7 +34,7 @@ const SRC = path.resolve(__dirname, '../../../../src/mediaman/web/static/js/sett
       api: { post: () => (/^reject/.test(JSON.parse(process.argv[2])) ? Promise.reject(JSON.parse(process.argv[2]) === 'reject429' ? { status: 429 } : {}) : Promise.resolve(JSON.parse(process.argv[2]))), get: () => Promise.resolve({}), messageOf: (e, w) => w },
       dom: { focusStillIn: () => false },
       settings: { rows: {}, savebar: { isEdited: () => false } },
-      you: { shown: () => how !== 'closed' },
+      you: { shown: () => how !== 'closed' && how !== 'profile' },
     },
   };
   ctx.window = ctx;
@@ -47,5 +47,7 @@ const SRC = path.resolve(__dirname, '../../../../src/mediaman/web/static/js/sett
   click(doc, btn);
   await settle();
   if (how === 'left') doc.dispatchEvent({ type: 'mm:you-hidden', detail: { group: 'settings' } });
+  // It failed while Profile was open: going back to Settings leaves Profile.
+  if (how === 'profile') doc.dispatchEvent({ type: 'mm:you-hidden', detail: { group: 'profile' } });
   console.log(JSON.stringify(how ? { ...seen, stays: toasts[0].stays } : toasts));
 })();

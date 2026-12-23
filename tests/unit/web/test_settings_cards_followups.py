@@ -156,6 +156,7 @@ def test_a_failed_syncs_message_does_not_lie_over_its_button() -> None:
 def test_a_failed_syncs_message_does_not_stay_over_watch() -> None:
     assert _sync_toasts("reject", "left")["dismissed"] == 1
     assert not _sync_toasts("reject", "closed")["stays"]
+    assert _sync_toasts("reject", "profile")["dismissed"] == 0
 
 
 @pytest.mark.parametrize(
