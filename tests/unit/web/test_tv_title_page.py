@@ -240,6 +240,24 @@ def test_the_tile_of_an_evicted_season_says_its_day_in_short(day: str, tile: str
     assert out["errors"] == []
 
 
+@pytest.mark.parametrize(
+    ("what", "tile", "line"),
+    [
+        ("unlisted", "Can’t ask yet", "Can’t be asked for yet"),
+        ("filing", "34% · Can’t file yet", "Can’t be filed yet"),
+        ("nearly", "E10 · Nearly there", "Episode 10 · Nearly there"),
+    ],
+)
+def test_a_tile_says_in_shorter_words_what_it_has_no_room_for(
+    what: str, tile: str, line: str
+) -> None:
+    out = _run("longSaid", what)
+    assert out["tile"] == tile
+    # The line under the focused tile has the room for all of it.
+    assert line in out["line"]
+    assert out["errors"] == []
+
+
 def test_ok_on_a_season_not_here_asks_and_gets_it() -> None:
     out = _run("tileOk")
     assert out.get("dialog") is None

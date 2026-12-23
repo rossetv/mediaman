@@ -683,9 +683,10 @@ def _rows(request: Request, username: str) -> list[tuple[str, str, Callable[[], 
     def continuing() -> tuple[list[dict[str, Any]], None]:
         return _continue(request, username), None
 
-    def downloads() -> tuple[list[dict[str, Any]], None]:
+    def downloads() -> tuple[list[dict[str, Any]] | None, None]:
+        # None while the list cannot be made yet, which is not an empty one.
         answer = api_downloads_strip(request, username=username)
-        return (_body(answer).get("items", []) if answer.status_code == 200 else []), None
+        return (_body(answer).get("items", []) if answer.status_code == 200 else None), None
 
     def recommended() -> tuple[list[dict[str, Any]], None]:
         # Home shows no New, so its reads leave the picks new for the next web visit.
@@ -714,8 +715,8 @@ def _rows(request: Request, username: str) -> list[tuple[str, str, Callable[[], 
 @router.get("/api/tv/device/app/home")
 def app_home(request: Request, viewer: _ReadsViewer) -> Response:
     """Home's rows in one answer, made side by side. A row that fails or is empty is left out;
-    one not made within ``_ROW_DEADLINE_S`` is sent empty and ``pending``, for the TV to fetch
-    from app/row. Home never fails or waits for one."""
+    one not made within ``_ROW_DEADLINE_S``, or that cannot be made yet, is sent empty and
+    ``pending``, for the TV to fetch from app/row. Home never fails or waits for one."""
     if isinstance(viewer, Response):
         return viewer
     made = _rows(request, viewer.username)
@@ -729,12 +730,17 @@ def app_home(request: Request, viewer: _ReadsViewer) -> Response:
     rows: list[dict[str, Any]] = []
     for (row_id, title, _make), future in zip(made, futures, strict=True):
         # A late row is not waited for: one still queued is dropped, one begun ends on its own.
+        empty: dict[str, Any] = {"id": row_id, "title": title, "items": [], "after": None}
+        pending = {**empty, "pending": True}
         if future.cancel() or not future.done():
             logger.warning("tv.app.home row=%s late", row_id)
-            rows.append({"id": row_id, "title": title, "items": [], "after": None, "pending": True})
+            rows.append(pending)
             continue
         try:
             raws, after = future.result()
+            if raws is None:
+                rows.append(pending)
+                continue
             items = _cards(request, viewer.tv, raws, strip_held, row=row_id)
         except Exception:
             logger.warning("tv.app.home row=%s failed", row_id, exc_info=True)
@@ -825,7 +831,7 @@ def app_arrived(request: Request, viewer: _ReadsViewer) -> Response:
 @router.get("/api/tv/device/app/row/{kind}")
 def app_row(request: Request, kind: str, viewer: _ReadsViewer, after: str = "") -> Response:
     """A row of Home: the cards past *after* of one that pages, or the whole of one that does not,
-    as Home sent it pending."""
+    as Home sent it pending; ``pending`` again where it still cannot be made."""
     if isinstance(viewer, Response):
         return viewer
     if kind != "next" and kind not in _LIBRARY_ROWS:
@@ -843,6 +849,8 @@ def app_row(request: Request, kind: str, viewer: _ReadsViewer, after: str = "") 
                 logger.info("tv.app.row row=%s made again", kind, exc_info=True)
         if raws is None:
             raws, _end = whole()
+        if raws is None:
+            return respond_ok({"items": [], "after": None, "pending": True})
         return respond_ok({"items": _cards(request, viewer.tv, raws, row=kind), "after": None})
     running = None if after else _in_flight((viewer.username, kind))
     if running is not None:

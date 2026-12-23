@@ -1039,15 +1039,21 @@
   /* "Evicted on 9 December" as a tile has room for it, "Evicted 9 Dec". */
   function dayInShort(text) { return text.replace(/^Evicted on (\d+) ([A-Z][a-z]{2})[a-z]*/, 'Evicted $1\u00a0$2'); }
 
+  /* The page's words that are too long for a tile, said shorter. */
+  function inShort(text) {
+    return text.replace('Can’t be asked for yet', 'Can’t ask yet').replace('Can’t be filed yet', 'Can’t file yet')
+      .replace(/^Episode (\d+) · (?!\d+%)/, 'E$1 · ');
+  }
+
   /* The few words a tile has room for. */
   function tileWords(s, season) {
     var n = season.now && plain(season.now);
     if (!n) return '';
     var row = W.season(n, !!s.data.admin, s.now);
     // Its number says more than which episode it is of.
-    if (row.mark === 'dl') return row.text.replace(/^(Episode \d+ · \d+%).*$/, '$1');
+    if (row.mark === 'dl') return inShort(row.text.replace(/^(Episode \d+ · \d+%).*$/, '$1'));
     // The rest of the words has no room.
-    if (row.mark === 'off' && n.status !== 'not_out') return dayInShort(W.run([n], s.now).text);
+    if (row.mark === 'off' && n.status !== 'not_out') return inShort(dayInShort(W.run([n], s.now).text));
     if (n.status === 'held' && n.airs && n.out) return episodesSaid(n.out);
     var text = row.text.split(/ · |\. | to make | because /)[0];
     return toldOf(s, n, row, text);
