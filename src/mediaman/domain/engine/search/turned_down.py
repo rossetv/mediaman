@@ -10,16 +10,22 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
+from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator
 from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any
 
 from mediaman.domain.engine import config_store
+from mediaman.domain.engine.decide import planner
 from mediaman.domain.engine.decide.profiles import base_and_merged, quality_named
 from mediaman.domain.engine.decide.types import Candidate, Reason, TitleContext, Verdict
+from mediaman.domain.engine.library.namesakes import FILMS_NOT_THERE_SQL, NOT_THERE_SQL
+from mediaman.domain.engine.live import reads
+from mediaman.domain.engine.release import quality as q
 from mediaman.domain.engine.release.profile import QualityProfile
 from mediaman.platform.db import write_transaction
+from mediaman.shared.time import parse_iso_utc
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +36,21 @@ AT_MOST_A_LOOK = 10
 _MB = 1024 * 1024
 #: The rule of a quality no setting allows, which an admin can do nothing about.
 _NO_SETTING = "never"
+#: Cinema recordings and screeners: a setting can let them in, but nobody is asked to.
+_CINEMA = frozenset(
+    x.name for x in (q.WORKPRINT, q.CAM, q.TELESYNC, q.TELECINE, q.REGIONAL, q.DVDSCR)
+)
+#: What switches each rule off; ``lo`` and ``hi`` move an end of the allowed qualities.
+_LIFTED: dict[str, dict[str, Any]] = {
+    "dv": {"dolby_vision_allowed": True},
+    "terms": {"refused_terms": ()},
+    "language": {"refuse_without_preferred_language": False},
+    "small": {"min_mb_per_minute": None},
+    "big": {"max_mb_per_minute": None},
+}
+_MOVIE_PLACE = (-1, -1)
+#: The season and episode of each thing of a title, and whether it is missing or here.
+_Places = dict[tuple[int, int], tuple[bool, bool]]
 
 _KEEP = (
     "INSERT INTO turned_down (kind, title_id, season, episode, quality, release_title,"
@@ -221,3 +242,120 @@ def _word(profile: QualityProfile, release: dict[str, Any]) -> str | None:
         if refused is not None and refused[0] == "terms":
             return term
     return None
+
+
+def kept_out(conn: sqlite3.Connection, now: datetime) -> dict[str, Any]:
+    """Each title still missing with a copy that one setting alone keeps out, told by the best
+    such copy; and how many titles have only copies nothing can read, or have come since."""
+    refused: dict[tuple[str, int], list[tuple[Any, ...]]] = defaultdict(list)
+    for row, title, profile, release, rule in _still_refused(conn, now):
+        refused[row["kind"], row["title_id"]].append((row, title, profile, release, rule))
+    states = _places(conn, now) if refused else {}
+    items = []
+    unreadable = arrived = 0
+    for key, copies in refused.items():
+        places = states.get(key, {})
+        missing, here = [], False
+        for copy in copies:
+            season, episode = copy[0]["season"], copy[0]["episode"]
+            covered = (
+                [v for place, v in places.items() if place[0] == season]
+                if key[0] == "tv" and episode < 0
+                else [places.get((season, episode), (False, False))]
+            )
+            if any(lacking for lacking, _ in covered):
+                missing.append(copy)
+            here = here or any(there for _, there in covered)
+        if not missing:
+            arrived += here
+            continue
+        unreadable += all(c[3]["quality"] == q.UNKNOWN for c in missing)
+        alone = [c for c in missing if _alone(c[2], c[3], c[4])]
+        if not alone:
+            continue
+        keeps = Counter(c[4] for c in alone)
+        row, title, profile, release, rule = max(
+            alone, key=lambda c: (c[2].rank(c[3]["quality"]), keeps[c[4]])
+        )
+        own = title["profile_id"]
+        items.append(
+            {
+                "ref": f"tmdb-{key[0]}-{title['tmdb_id']}",
+                "title": title["title"],
+                "year": title["year"],
+                "kind": key[0],
+                "what": _what(places) if key[0] == "tv" else "",
+                "rule": rule,
+                "quality": row["quality"],
+                "word": _word(profile, release) if rule == "terms" else None,
+                "library": None if own is not None else title["plex_library_id"],
+                "profile_id": own,
+            }
+        )
+    items.sort(key=lambda i: (i["title"].casefold(), i["ref"]))
+    return {"items": items, "unreadable": unreadable, "arrived": arrived}
+
+
+def _alone(profile: QualityProfile, release: dict[str, Any], rule: str) -> bool:
+    """Whether changing the one setting *rule* names would let the release in."""
+    quality = release["quality"]
+    if quality == q.UNKNOWN or quality.name in _CINEMA or profile.rank(quality) is None:
+        return False
+    change = _LIFTED.get(rule) or {"max_quality" if rule == "hi" else "min_quality": quality}
+    return replace(profile, **change).refusal(**release) is None
+
+
+def _places(conn: sqlite3.Connection, now: datetime) -> dict[tuple[str, int], _Places]:
+    """Of each title with something kept: what is missing (wanted, out, with no right file and
+    none on its way) and what is here. A show's places are its episodes that have aired."""
+    found: dict[tuple[str, int], _Places] = defaultdict(dict)
+    # rationale: the text put into these statements is the module's own constants.
+    for r in conn.execute(
+        "SELECT m.id, m.release_date, m.monitored AND m.evicted_at IS NULL AS wanted,"  # nosec B608
+        f" m.file_id IS NOT NULL AND m.file_id NOT IN ({FILMS_NOT_THERE_SQL}) AS there,"
+        " EXISTS (SELECT 1 FROM engine_grab_items i WHERE i.active = 1 AND i.movie_id = m.id)"
+        " AS coming FROM engine_movies m"
+        " WHERE m.id IN (SELECT title_id FROM turned_down WHERE kind = 'movie')"
+    ):
+        out = parse_iso_utc(r["release_date"])
+        lacking = r["wanted"] and not (r["there"] or r["coming"]) and (out is None or out <= now)
+        found["movie", r["id"]][_MOVIE_PLACE] = (bool(lacking), bool(r["there"]))
+    for r in conn.execute(
+        "SELECT e.series_id, e.season_number, e.episode_number, e.air_date_utc,"  # nosec B608
+        " s.monitored AND n.monitored AND n.evicted_at IS NULL AND e.monitored AS wanted,"
+        f" e.file_id IS NOT NULL AND e.file_id NOT IN ({NOT_THERE_SQL}) AS there,"
+        " EXISTS (SELECT 1 FROM engine_grab_items i WHERE i.active = 1 AND i.episode_id = e.id)"
+        " AS coming FROM engine_episodes e"
+        " JOIN engine_series s ON s.id = e.series_id"
+        " JOIN engine_seasons n ON n.series_id = e.series_id AND n.season_number = e.season_number"
+        " WHERE e.series_id IN (SELECT title_id FROM turned_down WHERE kind = 'tv')"
+        f" AND {reads.COUNTED}",
+        (reads.sql_time(now),),
+    ):
+        aired = planner.aired_at(r["air_date_utc"])
+        if aired is None or aired > now:
+            continue
+        places = found["tv", r["series_id"]]
+        place = (r["season_number"], r["episode_number"])
+        lacking = bool(r["wanted"] and not (r["there"] or r["coming"]))
+        was_lacking, was_there = places.get(place, (False, False))
+        places[place] = (lacking or was_lacking, bool(r["there"]) or was_there)
+    return found
+
+
+def _what(places: _Places) -> str:
+    """Which part of a show is missing, in the app's words; "" for the whole of it."""
+    missing = {place for place, (lacking, _) in places.items() if lacking}
+    regular = {place for place in places if place[0]}
+    if regular and regular <= missing:
+        return ""
+    seasons = sorted({season for season, _ in missing})
+    whole = all(place in missing for place in places if place[0] in seasons)
+    if whole and len(seasons) > 1:
+        return f"{len(seasons)} seasons"
+    if whole:
+        return f"Season {seasons[0]}" if seasons[0] else "Specials"
+    if len(missing) > 1:
+        return f"{len(missing)} episodes"
+    [(season, number)] = missing
+    return f"Season {season}, episode {number}" if season else f"Special {number}"
