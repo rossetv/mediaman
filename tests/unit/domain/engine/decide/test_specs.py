@@ -28,6 +28,8 @@ from mediaman.domain.engine.release.upgrade import Standing
 
 MB = 1024 * 1024
 GB = 1024 * MB
+#: When the 2014 film of ``_movie`` was new.
+_IN_2014 = datetime(2014, 3, 1, tzinfo=UTC)
 POSTED = datetime(2026, 12, 14, 10, 0, tzinfo=UTC)
 
 TV_PROFILE = QualityProfile(
@@ -834,9 +836,9 @@ _CASES = [
     (Reason.NOT_AIRED, "Example.Show.S01.1080p.WEB-DL-GRP",
      _tv(episodes=(*EPISODES[:2], Episode(103, 1, 3, aired=False))), {}),
     (Reason.BEFORE_HOME, f"{FILM}.1080p.WEB-DL-GRP",
-     _movie(home_at=POSTED + timedelta(days=30), read_at=POSTED), {}),
+     _movie(home_at=_IN_2014 + timedelta(days=30), read_at=_IN_2014), {}),
     (Reason.BEFORE_AIRED, EPISODE,
-     _tv(episodes=(Episode(102, 1, 2, aired_at=POSTED + timedelta(days=5)),)), {}),
+     _tv(episodes=(Episode(102, 1, 2, aired_at=POSTED + timedelta(days=400)),)), {}),
     (Reason.EVICTED, EPISODE, _tv(evicted=frozenset({102}), wanted=WANTED - {102}), {}),
     (Reason.NOT_WANTED, EPISODE, _tv(wanted=WANTED - {102}), {}),
     (Reason.QUEUED, EPISODE, _tv(active=frozenset({102})), {}),
@@ -993,23 +995,24 @@ def test_the_few_words_of_a_language_name_the_one_the_home_asks_for(wished, shor
     ],
 )
 def test_a_web_or_disc_name_long_before_the_home_date_is_refused(name, days_off, early) -> None:
-    home_at = None if days_off is None else POSTED + timedelta(days=days_off)
-    verdict = _judge(name, _movie(home_at=home_at, read_at=POSTED))
+    home_at = None if days_off is None else _IN_2014 + timedelta(days=days_off)
+    verdict = _judge(name, _movie(home_at=home_at, read_at=_IN_2014))
 
     assert (Reason.BEFORE_HOME in _reasons(verdict)) is early
-    picked = _movie(home_at=home_at, read_at=POSTED, chosen=frozenset({(3, "guid-1")}))
+    picked = _movie(home_at=home_at, read_at=_IN_2014, chosen=frozenset({(3, "guid-1")}))
     assert Reason.BEFORE_HOME not in _reasons(_judge(name, picked))
 
 
 @pytest.mark.parametrize(
     ("name", "days_after", "early"),
     [
-        ("Example.Show.S01E02.1080p.WEB-DL-GRP", 3, True),
-        ("Example.Show.S01E02.1080p.WEB-DL-GRP", 2, False),
+        ("Example.Show.S01E02.1080p.WEB-DL-GRP", 366, True),
+        # A season may all go online on one day while the guide dates it week by week.
+        ("Example.Show.S01E02.1080p.WEB-DL-GRP", 365, False),
         ("Example.Show.S01E02.1080p.WEB-DL-GRP", None, False),
         # A pack is held to the first of its episodes.
-        ("Example.Show.S01.1080p.WEB-DL-GRP", 3, True),
-        ("Example.Show.S00E01.1080p.WEB-DL-GRP", 30, False),
+        ("Example.Show.S01.1080p.WEB-DL-GRP", 366, True),
+        ("Example.Show.S00E01.1080p.WEB-DL-GRP", 900, False),
     ],
 )
 def test_a_post_older_than_the_episodes_air_date_is_refused(name, days_after, early) -> None:
@@ -1031,22 +1034,6 @@ def test_a_very_small_copy_never_replaces_a_file_whose_title_reads_as_a_language
 
     assert not _sized(copy, 300, standings=there).accepted
     assert _sized(copy, 2000, standings=there).accepted
-
-
-@pytest.mark.parametrize(
-    ("copy", "taken"),
-    [
-        ("Example.Show.S01E02.Learning.German.1080p.WEB-DL-GRP", True),
-        ("Example.Show.S01E02.Learning.German.GERMAN.1080p.WEB-DL-GRP", False),
-        ("Example.Show.S01E02.GERMAN.1080p.WEB-DL-GRP", False),
-    ],
-)
-def test_an_episode_titled_with_a_language_is_upgraded_by_a_copy_that_says_its_title(
-    copy, taken
-) -> None:
-    show = Show("Example Show", 2001, episodes={(1, 2): Told("Learning German", None, None)})
-    there = {102: Standing(q.HDTV_720P)}
-    assert _judge(copy, _tv(show=show, standings=there, original_language="en")).accepted is taken
 
 
 _ANY = QualityProfile(
@@ -1116,3 +1103,65 @@ def test_a_name_of_no_stated_quality_is_left_to_a_search() -> None:
     ctx = _old()
     assert a_surer_may_come(_judge(_BARE, ctx, size=400 * MB).candidate, ctx)
     assert not a_surer_may_come(_judge(EPISODE, ctx).candidate, ctx)
+
+
+def test_a_copy_the_import_would_turn_away_for_its_titles_language_is_not_fetched() -> None:
+    show = Show("Example Show", 2001, episodes={(1, 2): Told("Learning German", None, None)})
+    ctx = _tv(show=show, standings={102: Standing(q.HDTV_720P)}, original_language="en")
+
+    verdict = _judge("Example.Show.S01E02.Learning.German.1080p.WEB-DL-GRP", ctx)
+
+    assert _reasons(verdict) == {Reason.NOT_AN_UPGRADE}
+
+
+def test_a_home_date_far_behind_the_films_year_is_a_reissue_and_holds_nothing_back() -> None:
+    name = "The.Lord.of.Things.2014.1080p.BluRay.x264-GRP"
+    ctx = _movie(home_at=POSTED + timedelta(days=40), read_at=POSTED)
+
+    assert Reason.BEFORE_HOME not in _reasons(_judge(name, ctx))
+
+
+@pytest.mark.parametrize(("home_after", "early"), [(-5, False), (10, True)])
+def test_an_unnamed_copy_posted_before_the_film_was_at_home_is_likely_a_cinema_one(
+    home_after, early
+) -> None:
+    profile = MOVIE_PROFILE.merged({"min_quality": q.WORKPRINT, "cutoff": q.BLURAY_1080P})
+    home_at = POSTED + timedelta(days=home_after)
+    ctx = _movie(
+        profile=profile, merged=profile, runtime_minutes=100, home_at=home_at, out_at=home_at,
+        read_at=POSTED + timedelta(days=90), year=None,
+    )  # fmt: skip
+
+    reasons = _reasons(_judge("The.Lord.of.Things.2014-GRP", ctx, size=900 * MB))
+
+    assert reasons == ({Reason.CINEMA_RECORDING} if early else set())
+
+
+@pytest.mark.parametrize(
+    ("tags", "hinted"),
+    [
+        ("CINEMA", True),
+        ("C1NEMA.LINE", True),
+        ("TS", True),
+        ("PreDVD.XviD", True),
+        ("TS.XviD", True),
+        ("Cam.Trouble", False),
+        ("The.Cam", False),
+        ("TS.Eliot.Night", False),
+        ("The.Old.Cinema", False),
+        ("HC.Andersen", False),
+    ],
+)
+def test_a_cinema_word_in_an_unnamed_episodes_own_title_hints_at_nothing(tags, hinted) -> None:
+    verdict = _judge(f"Example.Show.S01E02.{tags}-GRP", _old(), size=400 * MB)
+
+    assert _reasons(verdict) == ({Reason.CINEMA_RECORDING} if hinted else set())
+
+
+def test_an_unnamed_film_of_no_date_is_not_called_too_new() -> None:
+    profile = MOVIE_PROFILE.merged({"min_quality": q.WORKPRINT, "cutoff": q.BLURAY_1080P})
+    ctx = _movie(profile=profile, merged=profile, runtime_minutes=100, read_at=POSTED)
+
+    ((rejection,),) = [_judge("The.Lord.of.Things.2014-GRP", ctx, size=900 * MB).rejections]
+
+    assert "not known" in rejection.text and "too new" not in rejection.text
