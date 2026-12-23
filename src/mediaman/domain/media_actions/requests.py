@@ -856,6 +856,31 @@ def _asked_seasons(kind: Literal["movie", "tv"], picks: SeasonPicks) -> frozense
     return None if numbers is None else frozenset(numbers)
 
 
+def engine_show_id(
+    view: watch_catalog.DownloadView, tmdb_id: int | None, tvdb_id: int | None
+) -> int | None:
+    """The id the engine holds a show under: *tmdb_id* where it tracks that, else that of the
+    series it tracks under *tvdb_id*, which Plex can file under another; else *tmdb_id*."""
+    if tmdb_id and view.show_tracked(tmdb_id):
+        return tmdb_id
+    return (view.tmdb_id_for_tvdb(tvdb_id) if tvdb_id else None) or tmdb_id
+
+
+def _library_tvdb_id(conn: sqlite3.Connection, tmdb_id: int) -> int | None:
+    """The TVDB id mediaman's own rows give the show *tmdb_id*: its scan, then its removals."""
+    for sql in (
+        "SELECT COALESCE(tvdb_id, last_tvdb_id) FROM media_items"
+        " WHERE COALESCE(tmdb_id, last_tmdb_id) = ? AND media_type != 'movie'"
+        " AND COALESCE(tvdb_id, last_tvdb_id) IS NOT NULL LIMIT 1",
+        "SELECT tvdb_id FROM deleted_media WHERE tmdb_id = ? AND tvdb_id IS NOT NULL"
+        " AND media_type != 'movie' ORDER BY audit_id DESC LIMIT 1",
+    ):
+        row = conn.execute(sql, (tmdb_id,)).fetchone()
+        if row is not None:
+            return int(row[0])
+    return None
+
+
 def add_title(
     conn: sqlite3.Connection,
     *,
@@ -881,6 +906,12 @@ def add_title(
     for a title the service already held. With *ask_held* a title the service already holds
     is noted as the asker's too; a caller that answers it differently passes False.
     """
+    if kind == "tv":
+        # Before anything is noted: the engine's mails and lists go by its own id.
+        held = engine_show_id(
+            watch_catalog.download_view(), tmdb_id, _library_tvdb_id(conn, tmdb_id)
+        )
+        tmdb_id = held or tmdb_id
     picks = seasons or SeasonPicks()
     token = _seasons_dedup_token(picks.monitored_seasons, picks.search_seasons)
     if limited:

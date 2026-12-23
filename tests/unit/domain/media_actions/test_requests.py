@@ -888,3 +888,72 @@ def test_a_missing_special_is_waited_for_only_where_the_specials_are_asked_for(
     result = _show(conn, picks, user="guest")
 
     assert (result.outcome, "setup" in result.extra) == ("already_there", told)
+
+
+# The number Plex files Salt Road under, which is not the engine's.
+PLEX_SHOW = TitleKey("tv", 777)
+
+
+def _plex_files_it_as_777(conn, fake, *, tvdb_id: int | None = 9701, removed: bool = False):
+    fake.know_show(PLEX_SHOW.tmdb_id, "Salt Road", tvdb_id=9701, seasons={1: [PAST], 2: [PAST]})
+    if removed:
+        audit_id = log_audit(conn, "80", "evicted", "keep_free:/media/tv")
+        record_deleted_media(
+            conn, audit_id, media_type="tv_season", tmdb_id=PLEX_SHOW.tmdb_id, tvdb_id=tvdb_id,
+            season_number=2, title="Salt Road",
+        )  # fmt: skip
+    else:
+        insert_media_item(
+            conn, id="81", title="Season 1", show_title="Salt Road",
+            media_type="tv_season", season_number=1,
+        )  # fmt: skip
+        conn.execute(
+            "UPDATE media_items SET tmdb_id = ?, tvdb_id = ? WHERE id = '81'",
+            (PLEX_SHOW.tmdb_id, tvdb_id),
+        )
+    conn.commit()
+
+
+def _ask_plex_s(conn, **kw):
+    return _add(conn, kind="tv", tmdb_id=PLEX_SHOW.tmdb_id, title="Salt Road", **kw)
+
+
+@pytest.mark.parametrize(
+    ("picks", "via", "removed"),
+    [
+        (None, "web", False),
+        (SeasonPicks(monitored_seasons=[2], search_seasons=[2]), "web", True),
+        (None, "mcp", True),
+    ],
+    ids=["from the show page", "a season downloaded again", "without the page"],
+)
+def test_a_show_plex_files_under_another_number_is_asked_of_the_series_the_engine_holds(
+    conn, users, fake, picks, via, removed
+):
+    fake.add_title(SHOW, frozenset({1}))
+    _plex_files_it_as_777(conn, fake, removed=removed)
+
+    result = _ask_plex_s(conn, seasons=picks, via=via)
+
+    assert result.ok
+    assert set(fake.states([SHOW, PLEX_SHOW])) == {SHOW}
+    assert 2 in _wanted(fake)
+    for table in ("user_download_requests", "download_notifications"):
+        noted = {r["tmdb_id"] for r in conn.execute(f"SELECT tmdb_id FROM {table}")}
+        assert noted == {SHOW.tmdb_id}, table
+
+
+@pytest.mark.parametrize(
+    ("held", "tvdb_id"),
+    [(False, 9701), (True, None)],
+    ids=["the engine holds no such show", "no TVDB id is known"],
+)
+def test_a_show_nothing_ties_to_a_held_series_is_added_under_its_own_number(
+    conn, users, fake, held, tvdb_id
+):
+    if held:
+        fake.add_title(SHOW, frozenset({1}))
+    _plex_files_it_as_777(conn, fake, tvdb_id=tvdb_id)
+
+    assert _ask_plex_s(conn).started
+    assert PLEX_SHOW in fake.states([PLEX_SHOW])
