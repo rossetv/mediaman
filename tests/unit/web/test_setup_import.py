@@ -1826,3 +1826,43 @@ def test_a_reading_by_hand_takes_away_the_ended_one_mediaman_started(
     assert client_for().post("/api/setup/import/plex", json={}).status_code == 202
 
     assert client_for().get("/api/setup/import").json()["job"] is None
+
+
+@pytest.mark.parametrize("finished_first", [False, True])
+def test_episodes_an_import_left_out_are_looked_for_again_once_no_import_can_follow(
+    client_for, conn, monkeypatch, tmp_path, finished_first
+):
+    folder = tmp_path / "tv"
+    folder.mkdir()
+    _fake_readers(monkeypatch, sonarr=FakeSonarr(folder, 2))
+    # The second episode of each series is not on disk, so the import stops partway.
+    real = on_disk._size
+    monkeypatch.setattr(on_disk, "_size", lambda p: None if p.endswith("E02.mkv") else real(p))
+    client = client_for()
+    job_id = _start_arr(client, {"apps": [SERIES_APP]})
+    _until(_job(job_id), "ready")
+
+    def not_wanted() -> int:
+        return conn.execute(
+            "SELECT COUNT(*) FROM engine_episodes WHERE file_id IS NULL AND NOT monitored"
+        ).fetchone()[0]
+
+    if finished_first:
+        # Setup finishes while the import is being applied.
+        apply = service.apply
+
+        def apply_as_setup_finishes(own, *args, **kwargs):
+            with write_transaction(own):
+                _finish_setup(own)
+            return apply(own, *args, **kwargs)
+
+        monkeypatch.setattr(service, "apply", apply_as_setup_finishes)
+        client.post(f"/api/setup/import/{job_id}/apply")
+        _until(_job(job_id), "failed")
+    else:
+        client.post(f"/api/setup/import/{job_id}/apply")
+        _until(_job(job_id), "failed")
+        assert not_wanted() == 2  # the import can still be tried again
+        assert client.post("/api/setup/finish", json={}).status_code == 200
+
+    assert not_wanted() == 0

@@ -39,9 +39,9 @@ from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.library.metadata.build import build_plex_from_db, plex_connector
 from mediaman.domain.setup import plex_server
 from mediaman.domain.setup.progress import PENDING, SOURCE_KEY, read_progress
-from mediaman.platform.db import get_db, open_thread_connection
+from mediaman.platform.db import get_db, open_thread_connection, write_transaction
 from mediaman.platform.rate_limit import RateLimiter, get_client_ip
-from mediaman.shared.arr_move import has_titles_from
+from mediaman.shared.arr_move import has_titles_from, library_still_in_arr
 from mediaman.shared.settings_reader import get_string_setting
 from mediaman.shared.time import now_iso
 from mediaman.web.cookies import read_session_token
@@ -301,7 +301,20 @@ def _carry_out(job: _Job, db_path: str, secret_key: str) -> None:
             job.state = "done"
         current.carry_over()
     finally:
+        # Setup may have finished while this import was being applied.
+        look_again_if_no_import_can_follow(conn)
         conn.close()
+
+
+def look_again_if_no_import_can_follow(conn: sqlite3.Connection) -> None:
+    """Once setup has finished, want again the episodes an import left out because it did not
+    find their files: one that stopped partway can no longer be run again. Not while an import
+    is being applied, which may yet find them."""
+    from mediaman.domain.engine.migrate.adopt_titles import want_left_out
+
+    if read_progress(conn)["finished"] and not library_still_in_arr(conn):
+        with write_transaction(conn):
+            want_left_out(conn)
 
 
 def _a_disk_may_mend(exc: Exception) -> bool:

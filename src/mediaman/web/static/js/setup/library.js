@@ -137,7 +137,27 @@
     var sum = ctx.job.job.summary, library = ctx.state.library;
     /* With one app of the two still to bring, the offer of it is something to read. */
     var oneLeft = library.open && brings(library).length === 1;
-    return !!sum && !unfound(library) && !library.unread && !oneLeft;
+    return !!sum && !stayed(sum) && !unfound(library) && !library.unread && !oneLeft;
+  }
+
+  /* Why titles stayed behind, said only where every one of them stayed for the same reason. */
+  function whyNot(sum) {
+    var one = sum.skipped_total === 1;
+    function all(re) {
+      return sum.skipped.length === sum.skipped_total && sum.skipped.every(function (s) { return re.test(s.reason); });
+    }
+    if (all(/^no TMDB id/)) return 'mediaman couldn’t match ' + (one ? 'it' : 'them') + ' in TMDB';
+    if (all(/^(its file|a file of it|none of its files)/)) return 'mediaman couldn’t find or use ' + (one ? 'its' : 'their') + ' files';
+    return 'mediaman couldn’t take ' + (one ? 'it' : 'them') + ' over from your other app';
+  }
+
+  /* What stayed behind, in one line; empty where everything came. `ahead`: said before the move. */
+  function stayed(sum, ahead) {
+    var said = [];
+    function many(n) { return plural(n, 'film or series', 'films or series'); }
+    if (sum.skipped_total) said.push(many(sum.skipped_total) + (ahead ? ' can’t' : ' couldn’t') + ' be brought in: ' + whyNot(sum) + '.');
+    if (sum.partial_total) said.push(many(sum.partial_total) + (ahead ? ' won’t' : ' didn’t') + ' come over completely.');
+    return said.join(' ');
   }
 
   /* What a move is told with where it goes on by itself. */
@@ -431,6 +451,7 @@
     return {
       html: counts([[sum.movies, 'film', 'films'], [sum.series, 'show', 'shows'], [sum.wanted, 'still wanted', 'still wanted'],
         [(sum.profiles || []).length, 'quality profile', 'quality profiles']]) +
+        (stayed(sum, true) ? '<p class="fs-note">' + stayed(sum, true) + '</p>' : '') +
         folders(roots, job.error) +
         '<h4 class="fs-sub">Two things first, so nothing downloads twice</h4><ol class="fs-how fs-how--tight">' +
         '<li><span>In the other app, switch off every indexer.</span></li><li><span>Let NZBGet’s queue finish, or empty it.</span></li></ol>' +
@@ -541,8 +562,9 @@
     var wanted = !sum.wanted ? '' : plural(sum.wanted, 'title is', 'titles are') + ' still wanted. ' +
       (state.mode === 'off' ? 'Downloading is switched off, so mediaman doesn’t look for them yet. '
         : 'mediaman looks for ' + (sum.wanted === 1 ? 'it' : 'them') + ' once downloads are ' + (connected ? 'running' : 'connected') + '. ');
-    view.title = 'Brought in';
-    view.lead = wanted + switchOff(library);
+    var left = stayed(sum), none = !!sum.skipped_total && !sum.movies && !sum.series;
+    view.title = none ? 'Nothing came over' : 'Brought in';
+    view.lead = left ? (left + ' ' + wanted).trim() : wanted + switchOff(library);
     view.html = counts([[sum.movies, 'film', 'films'], [sum.series, 'show', 'shows']]) + notRead(library) + LINE;
     return view;
   }
