@@ -446,19 +446,32 @@ def keep(
 ) -> str:
     """Keep the copy a person chose, which only want of room keeps out, until it can be fetched;
     one chosen *by_hand* is fetched whatever the home's rules say of it. Returns its ref, which its
-    download then has. Raises ``GrabRefused`` where another they chose for the same waits, or is on
-    its way, already."""
+    download then has. One a person *picked* takes the place of those that wait for the same.
+    Raises ``GrabRefused`` where one is on its way already, where this very choice waits, and where
+    nobody picked it and another waits."""
     slots = set(candidate.episode_ids) or {unit.title_id}
     ref, at = uuid.uuid4().hex, now.isoformat()
     refusal = {"kind": "room", "reason": "no_space", "text": "not enough free space to import it"}
     # Looked at while nothing else writes, so that two presses at once keep one copy.
     with state.own_transaction(conn):
-        if _is_coming(conn, unit.kind, slots) or any(
-            (wish.unit.kind, wish.unit.title_id) == (unit.kind, unit.title_id)
-            and not slots.isdisjoint(wish.slots)
+        waits = [
+            wish
             for wish in chosen(conn, now)
-        ):
+            if (wish.unit.kind, wish.unit.title_id) == (unit.kind, unit.title_id)
+            and not slots.isdisjoint(wish.slots)
+        ]
+        posts = {(post.indexer_id, post.guid) for post in (candidate, *candidate.fallbacks)}
+        again = any(
+            (wish.chosen.picked, wish.chosen.by_hand) == (picked, by_hand)
+            and not posts.isdisjoint(wish.chosen.posts)
+            for wish in waits
+            if wish.chosen
+        )
+        if _is_coming(conn, unit.kind, slots) or again or (waits and not picked):
             raise GrabRefused(f"{candidate.name}: another copy already waits for room")
+        for wish in waits:
+            if row := _row_of(conn, wish.ref):
+                _end(conn, row, now, ANOTHER_COPY)
         files = _files_there(conn, unit.kind, unit.title_id, candidate.episode_ids)
         kept = {
             "quality": candidate.quality.name,
@@ -531,42 +544,56 @@ def end(
     row = _row_of(conn, ref)
     if row is None:
         return False
+    with state.own_transaction(conn):
+        _end(conn, row, now, why, stopped=stopped, said=said)
+    return True
+
+
+def _end(
+    conn: sqlite3.Connection,
+    row: sqlite3.Row,
+    now: datetime,
+    why: str,
+    *,
+    stopped: bool = True,
+    said: str = "",
+) -> None:
+    """``end``, of the chosen copy kept as *row*, in the caller's transaction."""
     kept = json.loads(row["parsed"])
+    ref = kept["ref"]
     title = state._title(conn, row["kind"], row["title_id"])
     marks = ", ".join("?" for _ in kept["episode_ids"])
-    with state.own_transaction(conn):
-        _forget(conn, row)
-        if said and title is not None:
-            log_audit(
-                conn,
-                _library_id(conn, row, title),
-                "copy_given_up",
-                f"Stopped waiting for room for a copy of '{title['title']}':"
-                f" {row['release_title']}. {said}.",
-            )
-        # A download of it that failed has told so itself.
-        told = conn.execute("SELECT 1 FROM engine_events WHERE ref = ? LIMIT 1", (ref,)).fetchone()
-        if title is not None and not told:
-            episodes = conn.execute(
-                # rationale: only "?" placeholders are interpolated; every value is bound
-                "SELECT season_number, episode_number FROM engine_episodes"  # nosec B608
-                f" WHERE id IN ({marks}) ORDER BY season_number, episode_number",
-                kept["episode_ids"],
-            ).fetchall()
-            state._insert_event(
-                conn,
-                "cancelled" if stopped else "failed",
-                now.isoformat(),
-                ref=ref,
-                grab_id=None,
-                title_kind=row["kind"],
-                title=title,
-                episodes=[(e[0], e[1]) for e in episodes],
-                release_name=row["release_title"],
-                quality=kept["quality"],
-                reason=why,
-            )
-    return True
+    _forget(conn, row)
+    if said and title is not None:
+        log_audit(
+            conn,
+            _library_id(conn, row, title),
+            "copy_given_up",
+            f"Stopped waiting for room for a copy of '{title['title']}':"
+            f" {row['release_title']}. {said}.",
+        )
+    # A download of it that failed has told so itself.
+    told = conn.execute("SELECT 1 FROM engine_events WHERE ref = ? LIMIT 1", (ref,)).fetchone()
+    if title is not None and not told:
+        episodes = conn.execute(
+            # rationale: only "?" placeholders are interpolated; every value is bound
+            "SELECT season_number, episode_number FROM engine_episodes"  # nosec B608
+            f" WHERE id IN ({marks}) ORDER BY season_number, episode_number",
+            kept["episode_ids"],
+        ).fetchall()
+        state._insert_event(
+            conn,
+            "cancelled" if stopped else "failed",
+            now.isoformat(),
+            ref=ref,
+            grab_id=None,
+            title_kind=row["kind"],
+            title=title,
+            episodes=[(e[0], e[1]) for e in episodes],
+            release_name=row["release_title"],
+            quality=kept["quality"],
+            reason=why,
+        )
 
 
 def _library_id(conn: sqlite3.Connection, row: sqlite3.Row, title: sqlite3.Row) -> str:

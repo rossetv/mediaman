@@ -920,3 +920,20 @@ def test_nothing_else_is_fetched_for_a_season_while_the_choice_of_a_pack_waits(
 
         assert offers.fetched == []
         assert planner.wanted_lists(world.conn, world.now).missing == ()
+
+
+def test_a_new_choice_takes_the_place_of_one_that_only_waits(chosen):
+    world = chosen.world  # noqa: F811
+    _without_a_file(chosen)
+    chosen.indexer.offered = {"g": 12, "h": 13}
+    chosen.indexer.names = {"h": "Glass.Harbour.2020.1080p.WEB-DL.H.264-OTHER"}
+    first = _choose(chosen, "g")
+
+    second = _choose(chosen, "h")
+
+    assert [q.ref for q in chosen.engine().queue() if q.unfetched] == [second]
+    [end] = [e for e in chosen.engine().events() if e.ref == first]
+    assert (end.kind, end.reason) == (EventKind.CANCELLED, ANOTHER_COPY)
+    assert world.evicts() > 0
+    chosen.look()
+    assert chosen.indexer.fetched == ["h"]
