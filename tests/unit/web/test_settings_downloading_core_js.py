@@ -22,7 +22,7 @@ def test_what_came_with_the_page_is_drawn_at_once_and_not_asked_for_again() -> N
     got = _run("sentWithThePage")
 
     assert got["sent"] == ["what http://sent.example was known", 0]
-    assert got["not"] == ["placeholder", 1]
+    assert got["not"] == ["the card, asking", 1]
 
 
 def test_the_bar_is_up_while_the_view_differs_from_what_was_read_and_goes_with_the_view() -> None:

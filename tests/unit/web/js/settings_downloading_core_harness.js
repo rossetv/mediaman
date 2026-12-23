@@ -95,7 +95,7 @@ async function page(answers = {}, known) {
     },
     redraw(v) { if (!D.isDirty()) view.draw(v); },
   };
-  D.register('home', { title: () => 'Downloading', draw() {}, waiting: () => (D.known ? 'what ' + D.known.url + ' was known' : 'placeholder') });
+  D.register('home', { title: () => 'Downloading', draw() {}, waiting: () => (D.known ? 'what ' + D.known.url + ' was known' : 'the card, asking') });
   D.register('nzbget', view);
   D.init();
   const bar = doc.getElementById('setg-downloading-bar');
