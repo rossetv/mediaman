@@ -121,7 +121,9 @@
   }
 
   function lose(how) {
-    if (!state || (state.lost && !how)) return;
+    // Before any answer too: the panel would wait on for one that does not come.
+    state = state || { summary: { active: 0 }, items: [], rows: [], quiet: [], chip: null, own: [], setup: '', unread: true, rate: 0, outage: '', soon: 0, lost: false, at: Date.now() };
+    if (state.lost && !how) return;
     state = Object.assign({}, state, { lost: true }, how);
     tell();
   }
