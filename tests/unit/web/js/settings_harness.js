@@ -168,6 +168,7 @@ function build() {
   doc.body = body;
   const ctx = {
     document: doc, console, JSON, Array, Object, String, Math, Promise, Set, TextEncoder, Event: class { constructor(t) { this.type = t; } },
+    CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail; } },
     setTimeout: (fn, ms) => { const t = { fn, ms }; timers.push(t); return t; },
     requestAnimationFrame: (fn) => { const t = { fn, ms: 16 }; timers.push(t); return t; },
     clearTimeout: (t) => { if (timers.includes(t)) timers.splice(timers.indexOf(t), 1); }, MM: {}, UIFeedback: {},
@@ -178,7 +179,14 @@ function build() {
   ctx.window = ctx;
   ctx.performance = performance;
   vm.createContext(ctx);
-  const load = (f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx);
+  const show = (view) => doc.dispatchEvent({ type: 'mm:you-shown', detail: { group: 'settings', view } });
+  const load = (f) => {
+    vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx);
+    if (f !== 'settings/disk_thresholds.js') return;
+    // The page is open at Libraries & Paths, unless the test says where.
+    const libs = ctx.MM.settings.diskThresholds, init = libs.init;
+    libs.init = (o) => { init(o); if (ctx.at !== null) show('settings/libraries'); };
+  };
   const add = (tag, props, parent) => {
     const e = new El(tag, doc);
     Object.assign(e, props || {});
@@ -190,9 +198,9 @@ function build() {
     return e;
   };
   const flush = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
-  // Runs every timer due so far, and those they set in turn.
-  const drain = () => { while (timers.length) timers.shift().fn(); };
-  return { ctx, doc, body, load, add, timers, flush, drain, docListeners };
+  // Runs every timer due so far, and those they set in turn; a failed service's next test, a minute away, is not.
+  const drain = () => { while (timers.length) { const t = timers.shift(); if (!(t.ms > 50000)) t.fn(); } };
+  return { show, ctx, doc, body, load, add, timers, flush, drain, docListeners };
 }
 
 // Markup from [tag, attrs, ...children] arrays.
@@ -3420,6 +3428,72 @@ const scenarios = {
       out[plex] = { text: line.textContent, bad: line.classList.contains('is-bad') };
     }
     return out;
+  },
+
+  // The page opens with how each service last answered, tests what is due one after another, and
+  // tests again, while it is looked at, what failed.
+  async keptThenTested() {
+    const h = build();
+    let now = 1e9;
+    h.ctx.Date = { now: () => now };
+    h.load('settings/integrations.js');
+    const services = ['docker', 'omdb', 'tmdb', 'plex'];
+    const pills = {};
+    services.forEach((svc) => { pills[svc] = h.add('span', { className: 'conn' }); pills[svc].setAttribute('data-conn', svc); });
+    ['docker_proxy_url', 'omdb_api_key', 'tmdb_read_token', 'plex_url', 'plex_token'].forEach((id) => h.add('input', { id, value: 'v' }));
+    h.add('div', { id: 'ov-status' }).setAttribute('data-answers', JSON.stringify({
+      docker: { ok: false, error: 'timeout', message: 'Slow.', days: 0, due: true },
+      omdb: { ok: true, days: 0, due: false },
+      tmdb: { ok: true, days: 2, due: true },
+    }));
+    const posts = [];
+    h.ctx.MM.api = { poll: (fn) => fn, messageOf: (e, w) => w,
+      post: (u) => new Promise((ok, no) => { posts.push({ service: /test\/(\w+)\?auto=1/.exec(u)[1], ok: () => ok({}), no: () => no({ error: 'timeout' }) }); }) };
+    const titles = () => Object.fromEntries(services.map((svc) => [svc, pills[svc].getAttribute('title')]));
+    const asked = () => posts.map((p) => p.service);
+    h.ctx.MM.settings.integrations.init();
+    const out = { first: titles() };
+    h.drain();
+    out.one = asked();
+    for (const how of ['ok', 'ok', 'no']) { posts[posts.length - 1][how](); await h.flush(); }
+    out.order = asked();
+    out.then = titles();
+    const next = h.timers.pop();
+    now += next.ms;
+    h.doc.hidden = true;
+    next.fn();
+    out.unseen = posts.length;
+    h.doc.hidden = false;
+    h.doc.dispatchEvent({ type: 'visibilitychange' });
+    h.drain();
+    out.again = asked().slice(3);
+    posts[3].ok();
+    await h.flush();
+    out.healed = titles().docker;
+    out.left = h.timers.length;
+    return out;
+  },
+
+  // Plex's libraries and the disks are read once their section is on show, however it is come to.
+  async librariesOnShow() {
+    const h = build();
+    h.ctx.at = null;
+    h.add('div', { id: 'plex-library-pills' });
+    h.add('div', { id: 'disk-threshold-rows' });
+    const asked = [];
+    h.ctx.MM.api = { poll: (fn) => fn, get: (u) => { asked.push(u); return Promise.resolve({ libraries: [] }); } };
+    h.load('settings/rows.js'); h.load('settings/disk_thresholds.js');
+    const libs = h.ctx.MM.settings.diskThresholds;
+    libs.init({ selectedLibs: ['1'], diskThresholds: { 1: { path: '/tv' } } });
+    const kept = libs.state();
+    h.show('settings/overview');
+    libs.loadLibraries();
+    const before = asked.length;
+    h.show('settings/libraries');
+    h.show('settings/overview');
+    h.show('settings/libraries');
+    await h.flush();
+    return { before, after: asked, kept, changes: libs.changes(kept.disk, libs.state().disk) };
   },
 
   // A service that answered but refused the key: its pill and the list say so, apart from one not answering.

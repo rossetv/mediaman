@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import re
+from datetime import timedelta
 from html.parser import HTMLParser
 from pathlib import Path
 
 import pytest
-from fastapi.responses import JSONResponse
 from jinja2 import Environment, FileSystemLoader
 
 from mediaman.app import _TEMPLATE_DIR
@@ -15,17 +15,9 @@ from mediaman.domain.auth.reauth import grant_recent_reauth, revoke_reauth
 from mediaman.platform.rate_limit import limiters
 from mediaman.platform.rate_limit.instances import SETTINGS_WRITE_LIMITER
 from mediaman.web.cookies import HOST_SESSION_COOKIE
-from mediaman.web.routes.settings import router
-from mediaman.web.routes.settings.testers import TEST_CACHE, TESTERS
+from mediaman.web.routes.settings import router, testers
 from tests.helpers.factories import insert_settings
 from tests.helpers.templates import with_app_globals
-
-
-@pytest.fixture(autouse=True)
-def _no_cached_tests():
-    TEST_CACHE.clear()
-    yield
-    TEST_CACHE.clear()
 
 
 @pytest.fixture
@@ -126,7 +118,8 @@ def test_the_test_button_keeps_its_limit_beside_automatic_checks(client) -> None
     assert client.post("/api/settings/test/openai?auto=1").status_code == 200
 
 
-def test_automatic_checks_are_limited_too(client) -> None:
+def test_automatic_checks_are_limited_too(client, monkeypatch) -> None:
+    monkeypatch.setattr(testers, "_FAILED_DUE", timedelta(0))
     codes = [client.post("/api/settings/test/openai?auto=1").status_code for _ in range(50)]
     assert codes[-1] == 429
 
@@ -220,34 +213,6 @@ def test_a_disk_that_cannot_be_read_says_so_in_a_sentence(client, monkeypatch) -
     body = client.get("/api/settings/disk-usage?path=/media/movies").json()
     assert body["error"] == "fetch_failed"
     assert body["message"].endswith(".")
-
-
-def test_a_test_that_outlives_a_save_is_not_kept_for_the_new_settings(client, monkeypatch) -> None:
-    def saved_meanwhile(_settings):
-        body = {"openai_api_key": "a-new-key"}
-        assert client.put("/api/settings", json=body).status_code == 200
-        return JSONResponse({"ok": True})
-
-    monkeypatch.setitem(TESTERS, "openai", saved_meanwhile)
-    assert client.post("/api/settings/test/openai").json()["ok"] is True
-    monkeypatch.setitem(
-        TESTERS, "openai", lambda _settings: JSONResponse({"ok": False, "error": "x"})
-    )
-    assert client.post("/api/settings/test/openai").json()["ok"] is False
-
-
-def test_a_test_that_a_save_did_not_touch_is_kept(client, monkeypatch) -> None:
-    runs = []
-
-    def tester(_settings):
-        runs.append(1)
-        assert client.put("/api/settings", json={"scan_time": "10:00"}).status_code == 200
-        return JSONResponse({"ok": True})
-
-    monkeypatch.setitem(TESTERS, "openai", tester)
-    for _ in range(2):
-        assert client.post("/api/settings/test/openai").json()["ok"] is True
-    assert len(runs) == 1
 
 
 def test_a_secret_of_spaces_alone_never_replaces_the_stored_one(client, conn) -> None:

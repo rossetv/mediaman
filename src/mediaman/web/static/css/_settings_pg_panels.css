@@ -130,7 +130,7 @@
 .setg-pg .ov-scan .when a { display: inline-block; min-width: 44px; padding: 12px 6px; margin: -4px 4px -4px -6px; color: var(--accent-text); }
 
 /* The services: a quiet line saying how they stand, then a tile each, logo, name and dot on one line.
-   A tile is the way to its service's row; one with a problem says it in words. */
+   A tile is the way to its service's row. */
 .setg-pg .ov-services {
   container-type: inline-size;
   margin-top: 16px;
@@ -155,8 +155,8 @@
 }
 @container (min-width: 440px) { .setg-pg .ov-services-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @container (min-width: 600px) { .setg-pg .ov-services-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-/* Logo, name and dot on one line; a word, where the tile has one, goes under the name so a narrow
-   tile never cuts the name short. */
+/* Logo, name and dot on one line, and how it stands under the name, so that nothing in a tile
+   moves as an answer comes. */
 .setg-pg .ov-svc {
   display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; column-gap: 10px;
   min-height: 44px; padding: 6px 8px;
@@ -179,12 +179,10 @@
 }
 .setg-pg .ov-svc .glyph { grid-column: 1; grid-row: 1 / span 2; }
 .setg-pg .ov-svc .conn-dot { grid-column: 3; grid-row: 1 / span 2; }
-.setg-pg .ov-svc .nm { grid-column: 2; grid-row: 1 / span 2; font-size: calc(14rem / 17); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.setg-pg .ov-svc:is(.is-bad, .is-spare) .nm { grid-row: 1; align-self: end; }
-.setg-pg .ov-svc-word { grid-column: 2; grid-row: 2; align-self: start; font-size: calc(12.5rem / 17); font-weight: 600; line-height: 1.3; color: var(--warning); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.setg-pg :is([data-tone="err"], [data-tone="refused"]) > .ov-svc .ov-svc-word { color: var(--danger-text); }
-.setg-pg [data-tone="off"] > .ov-svc .ov-svc-word { color: var(--t3); }
-.setg-pg .ov-svc.is-spare .ov-svc-word { font-weight: 500; color: var(--t3); }
+.setg-pg .ov-svc .nm { grid-column: 2; grid-row: 1; align-self: end; font-size: calc(14rem / 17); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.setg-pg .ov-svc-word { grid-column: 2; grid-row: 2; align-self: start; font-size: calc(12.5rem / 17); font-weight: 500; line-height: 1.3; color: var(--t3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.setg-pg :is([data-tone="err"], [data-tone="refused"]) > .ov-svc .ov-svc-word { font-weight: 600; color: var(--danger-text); }
+.setg-pg [data-tone="warn"] > .ov-svc .ov-svc-word { font-weight: 600; color: var(--warning); }
 
 /* On glass a brand's mark is lifted toward white and its tint gets a floor, so each holds 4.5:1
    over a white page on the lit row of an open card. */

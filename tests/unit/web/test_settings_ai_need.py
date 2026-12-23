@@ -16,7 +16,6 @@ from mediaman.app import _TEMPLATE_DIR
 from mediaman.domain.ai import client as openai_client
 from mediaman.shared.time import now_utc
 from mediaman.web.routes.settings import router
-from mediaman.web.routes.settings.testers import TEST_CACHE
 from tests.helpers.factories import insert_settings
 from tests.helpers.templates import with_app_globals
 
@@ -28,7 +27,6 @@ REFUSED = "OpenAI refused the key. Check it in the AI card."
 @pytest.fixture
 def client(app_factory, authed_client, conn, templates_stub, monkeypatch):
     monkeypatch.setattr(openai_client, "_refused_key", None)
-    TEST_CACHE.clear()
     app = app_factory(router, conn=conn, state_extras={"templates": templates_stub})
     return authed_client(app, conn)
 
@@ -110,10 +108,11 @@ def test_a_refused_key_is_not_hidden_by_a_passing_test_kept_from_before(
     client, conn, monkeypatch
 ) -> None:
     insert_settings(conn, openai_api_key="sk-validkey1234")
-    TEST_CACHE["openai"] = (monotonic() + 100, {"ok": True}, 200)
+    answer = MagicMock(status_code=200, headers={}, _content=b"{}", _content_consumed=True)
+    with patch("mediaman.platform.http.client._core._dispatch", return_value=answer):
+        assert client.post("/api/settings/test/openai").json()["ok"] is True
     monkeypatch.setattr(openai_client, "_refused_key", openai_client._digest("sk-validkey1234"))
     monkeypatch.setattr(openai_client, "_refused_at", monotonic())
-    answer = MagicMock(status_code=200, headers={}, _content=b"{}", _content_consumed=True)
     with patch("mediaman.platform.http.client._core._dispatch", return_value=answer) as sent:
         assert client.post("/api/settings/test/openai?auto=1").json()["ok"] is True
     assert sent.call_count == 1

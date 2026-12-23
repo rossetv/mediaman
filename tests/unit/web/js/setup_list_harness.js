@@ -44,7 +44,7 @@ function state() {
     .map((check) => { const p = of(waiting, null, null, { tmdb: check }).tmdb; return [p.state, p.ok]; });
   const keyed = { ...problem('indexer_key', 'stop', 'indexer', 'It is tried again later.'), id: 1, name: 'Example Indexer' };
   out.refusedKey = of(ready, downloading([keyed])).indexer.line;
-  out.plexUnasked = of(waiting, null).plex.line;
+  out.unasked = ['plex', 'tmdb'].map((name) => { const p = of(waiting, null)[name]; return [p.state, p.line]; });
   const plex = of(waiting, null, null, { libraries: FIXTURES.libraries.folder_not_seen }).plex;
   out.plex = [plex.title, plex.line];
   out.losses = {

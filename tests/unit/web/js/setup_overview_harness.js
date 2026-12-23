@@ -12,13 +12,16 @@ const made = (more) => ({ ...STATE.ready_for_a_title, finished: true, delete: { 
 
 function words() {
   const { MM } = load(['settings/downloading/words.js', 'setup/state.js', 'setup/ui.js', 'setup/overview.js']);
-  const answer = (s, d, more) => MM.setup.overview.answer(MM.setup.partsOf(s, d || null, null, more), s);
+  const heard = { libraries: { libraries: [] }, tmdb: { ok: true } };
+  const answer = (s, d, more) => MM.setup.overview.answer(MM.setup.partsOf(s, d || null, null, { ...heard, ...more }), s);
   const plexAway = { libraries: { error: 'plex_unread' } };
   return {
     ready: answer(made(), nzbget([])),
     nothing: answer(STATE.nothing_connected, null),
     noDownloads: answer(made({ progress: { missing: ['indexer'] } }), { nzbget: { id: 1 }, indexers: [], problems: [] }),
     plexAway: answer(made(), nzbget([]), plexAway),
+    plexRefuses: answer(made(), nzbget([]), { libraries: { error: 'plex_refused' } }),
+    plexAsked: answer(made(), nzbget([]), { libraries: null }),
     nzbgetAway: answer(made(), nzbget([down('nzbget_down', 'nzbget')])),
     nzbgetPaused: answer(made(), nzbget([down('nzbget_paused', 'nzbget')])),
     diskAway: answer(made(), nzbget([{ code: 'folder_missing', level: 'stop', about: 'folder', what: 'away', kinds: ['movie'], text: 'x' }])),
@@ -73,13 +76,19 @@ async function open(over = {}, d = nzbget([]), answers = {}, sent = null) {
     server.fails = !!sent.fails;
   }
   doc.body.appendChild(root);
+  const kept = (sent && sent.kept) || { plex: { ok: true, name: 'Attic Box', libraries: [] }, tmdb: { ok: true } };
+  const heard = [];
+  MM.settings = { ...MM.settings, integrations: { kept: () => kept, answered: (service, answer) => heard.push([service, answer]) } };
   MM.setup.overview.mount(root);
+  /* As the pane tells it once its scripts have run. */
+  const drawnAtOnce = said({ q: (s) => root.querySelector(s), root, row: (n) => root.querySelector('[aria-controls="fs-row-' + n + '"]'), card: () => [] });
+  fire(doc, doc.body, 'mm:you-shown', { detail: { group: 'settings', view: 'settings/overview' } });
   await settle();
   const q = (s) => root.querySelector(s);
   const card = (name) => Array.from(root.querySelectorAll('[data-card="' + name + '"] button.fs-item__hd')).map((b) => b.getAttribute('aria-controls').slice(7));
   const shown = () => Array.from(root.querySelectorAll('[data-card]')).filter((c) => !c.hidden).map((c) => c.getAttribute('data-card'));
   return {
-    server, doc, root, bodies, toasts, q, card, shown, settle, MM,
+    server, doc, root, bodies, heard, drawnAtOnce, toasts, q, card, shown, settle, MM,
     calls: page.calls,
     row: (name) => q('[aria-controls="fs-row-' + name + '"]'),
     openRows: () => Array.from(root.querySelectorAll('.fs-item.is-open .fs-item__hd')).map((b) => b.getAttribute('aria-controls').slice(7)),
@@ -273,7 +282,26 @@ async function downloadingUnread() {
   return { ...said(t), marked: t.q('.conn-dot').classList.contains('lost') };
 }
 
-const scenarios = { knownFaultUnread, knownFaultBesideFolders, recovered, stillDown, sentWithThePage, healthy, knownFault, learned, pressedUnanswered, stateUnread, downloadingUnread, words: async () => words(), cards, putOff, done, webAddress, unfinished, addressed, back };
+const markOf = (t, name) => [t.row(name).querySelector('.fs-item__s').textContent,
+  ['ok', 'now', 'bad', 'wait'].filter((s) => t.row(name).querySelector('.fs-mark.is-' + s)).join('')];
+
+/* Plex and TMDB as they were kept, and as they answer now. */
+async function keptAnswers() {
+  const libraries = [{ name: 'Films', on: true, seen: true }];
+  const never = { 'GET /api/setup/libraries': NEVER, 'POST /api/settings/test/tmdb?auto=1': NEVER };
+  const of = async (kept, answers) => { const t = await open({}, nzbget([]), answers, { known: nzbget([]), kept }); return t; };
+  const two = (t) => [markOf(t, 'plex'), markOf(t, 'tmdb')];
+  const old = await of({ plex: { ok: true, name: 'Attic Box', libraries, days: 3 }, tmdb: { ok: true, days: 1 } }, never);
+  const none = await of({}, never);
+  const reads = none.calls.filter((c) => c[1] === '/api/setup/state').length;
+  const refused = await of({}, { ...never, 'GET /api/setup/libraries': { fail: { status: 502, error: 'plex_refused' } } });
+  const heals = await of({ tmdb: { ok: false, error: 'timeout', message: 'Slow.' } }, never);
+  const failing = markOf(heals, 'tmdb');
+  heals.doc.listeners['mm:service-answered'].forEach((fn) => fn({ detail: { service: 'tmdb', answer: { ok: true } } }));
+  return { old: two(old), none: two(none), reads, refused: [markOf(refused, 'plex'), refused.heard], heals: [failing, markOf(heals, 'tmdb')] };
+}
+
+const scenarios = { keptAnswers, knownFaultUnread, knownFaultBesideFolders, recovered, stillDown, sentWithThePage, healthy, knownFault, learned, pressedUnanswered, stateUnread, downloadingUnread, words: async () => words(), cards, putOff, done, webAddress, unfinished, addressed, back };
 (async () => {
   const out = {};
   /* One that breaks says so under its own name and leaves the others to run. */

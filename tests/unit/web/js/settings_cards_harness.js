@@ -18,10 +18,12 @@ const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js/setti
 
 function load(files, extra) {
   const doc = makeDocument();
+  doc.dispatchEvent = (e) => (doc.listeners[e.type] || []).forEach((fn) => fn(e));
   const p = { doc, said: [], timers: [], folds: [] };
   const say = (kind) => (m) => p.said.push([kind, m]);
   const ctx = {
     document: doc, console, Promise,
+    CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init.detail; } },
     setTimeout: (fn) => { p.timers.push(fn); return fn; },
     clearTimeout: () => {},
     matchMedia: () => ({ matches: false }),
@@ -186,9 +188,7 @@ const scenarios = {
       const word = li.querySelector('[data-ov-word]');
       const dot = li.querySelector('.conn-dot');
       tiles[li.getAttribute('data-ov-service')] = li.hidden ? null : {
-        href: a.getAttribute('href'), word: word.hidden ? null : word.textContent,
-        name: dot.getAttribute('aria-hidden') === 'true' ? null : dot.getAttribute('aria-label'),
-        bad: a.classList.contains('is-bad'), tone: li.getAttribute('data-tone'),
+        href: a.getAttribute('href'), word: word.textContent, tone: li.getAttribute('data-tone'),
         dot: ['ok', 'warn', 'err', 'off'].filter((c) => dot.classList.contains(c)).join(' '),
       };
     });

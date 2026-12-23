@@ -6,7 +6,8 @@
  *     → {plex, tmdb, library, nzbget, indexer: {title, line, state, ok}, missing: [name]}
  *     state: GET /api/setup/state (an admin's); downloading: GET /api/engine/downloading or null;
  *     job: GET /api/setup/import or null; more: {libraries, tmdb}, the answers of GET
- *     /api/setup/libraries and of the stored TMDB check, once they are in, and busy: ctx.busy.
+ *     /api/setup/libraries and of the stored TMDB check, once they are in, or as they were kept,
+ *     with days, how old they are; and busy: ctx.busy. Until then their parts are being checked.
  *     A part's state is '', 'now', 'bad' or 'ok'; ok says it counts as connected. missing holds what
  *     still stands between this install and a first download, in the order it is needed.
  *     nzbget and indexer are null with downloading switched off.
@@ -28,6 +29,11 @@
   function many(n, one, more) { return num(n) + ' ' + (n === 1 ? one : more); }
   function host(url) { return String(url || '').replace(/^\w+:\/\//, '').replace(/\/.*$/, ''); }
 
+  /* What was last known, with its age once that is a day. */
+  function aged(line, days) {
+    return days ? line + ' · checked ' + days + (days === 1 ? ' day ago' : ' days ago') : line;
+  }
+
   function part(title, line, state, ok) { return { title: title, line: line, state: state, ok: ok }; }
 
   /* A part with a fault no connecting puts right: `fix` is what the page's heading says of it. */
@@ -43,26 +49,32 @@
     if (saved === 'none') return part('Plex', 'Your films and shows', '', false);
     if (saved === 'no_libraries') return part(title, 'Choose its libraries', '', false);
     if (saved === 'no_folders') return part(title, 'Check its libraries', '', false);
-    if (read && read.error === 'plex_unread') return part(title, 'Not answering at ' + host(s.plex.url), 'bad', true);
+    if (read && read.error === 'plex_refused') {
+      var turned = part(title, aged('Plex refused the token', read.days), 'bad', true);
+      turned.refused = true;
+      return turned;
+    }
+    if (read && read.error === 'plex_unread') return part(title, aged('Not answering at ' + host(s.plex.url), read.days), 'bad', true);
     var ask = (s.asks || [])[0];
     if (ask) return faulty(title, 'An empty folder waits for your yes', true, 'Is the disk of ' + ask.path + ' connected?');
-    var on = ((read && read.libraries) || []).filter(function (l) { return l.on; });
+    if (!read) return part(title, 'Checking Plex', 'now', true);
+    var on = (read.libraries || []).filter(function (l) { return l.on; });
     var lost = on.filter(function (l) { return !l.seen; })[0];
-    /* Until the libraries are named, a blank line: an address would only be swapped for them. */
     var line = lost ? lost.name + ' has no folder yet'
-      : on.map(function (l) { return l.name; }).join(', ') || (read ? host(s.plex.url) : '\u00a0');
-    return part(title, line, 'ok', true);
+      : on.map(function (l) { return l.name; }).join(', ') || host(s.plex.url);
+    return part(title, aged(line, read.days), 'ok', true);
   }
 
   function tmdb(s, more) {
     if (!s.tmdb) return part('Titles and posters', 'From TMDB', '', false);
     var check = more.tmdb;
-    if (check && check.ok === false) {
+    if (!check) return part('Titles and posters', 'Checking TMDB', 'now', true);
+    if (check.ok === false) {
       /* Only a refused token is not connected: TMDB not answering passes by itself. */
       var refused = String(check.error || '').indexOf('auth_failed') === 0;
-      return part('Titles and posters', check.message || 'TMDB can’t be reached', 'bad', !refused);
+      return part('Titles and posters', aged(check.message || 'TMDB can’t be reached', check.days), 'bad', !refused);
     }
-    return part('Titles and posters', 'From TMDB', 'ok', true);
+    return part('Titles and posters', aged('From TMDB', check.days), 'ok', true);
   }
 
   function count(job) {
