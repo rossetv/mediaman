@@ -97,7 +97,7 @@ def _held_for_room(
 def _listed(dl_id: str, name: str, media_type: str, listed: titles.Item) -> DownloadItem:
     state: str = listed["state"]
     size = listed.get("size")
-    minutes = listed["minutes"]
+    minutes = listed.get("left", listed["minutes"])
     if state == "almost_ready":
         eta = "Post-processing…"
     else:
@@ -150,7 +150,7 @@ def _with_list_fields(
         told["stuck"] = listed["stuck"] if listed["stuck"] in kept else "admin"
     if "asks" in listed:
         told["asks"] = {**listed["asks"], "page": ""}
-    for field in ("day", "looking", "arriving", "told"):
+    for field in ("day", "looking", "arriving", "told", "coming"):
         if field in listed:
             told[field] = listed[field]
     return item

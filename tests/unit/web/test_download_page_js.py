@@ -373,6 +373,7 @@ def test_the_episodes_show_which_are_here_and_none_is_a_button() -> None:
     assert out["oneThere"]["pill"] == "Play" and out["oneThere"]["links"][0] == "/show/film-tmdb7"
     assert out["oneThere"]["pressable"] == 0
     assert "carries on" not in out["oneThere"]["line"]
+    assert (out["several"]["pill"], out["several"]["done"]) == ("5 min left", ["", ""])
 
 
 @pytest.mark.parametrize(

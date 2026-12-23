@@ -83,7 +83,14 @@ def test_a_show_with_many_downloads_says_when_all_are_in_and_when_the_next_one_i
     # Each comes by itself, though all of the season are on their way.
     assert busy["apart"] == "The next one in 4 min."
     # How far all of them are is not said of the one episode that is left.
-    assert busy["last"][1] == "Season 1 · 45%"
+    assert busy["last"][1] == "Season 1 · 45% · next in 4 min"
+
+
+def test_a_show_a_part_of_which_stands_still_is_given_no_time_for_all_of_it() -> None:
+    still = _run("busy")["still"]
+    assert still["say"] == ["Downloading", "2 seasons · 45% · next in 4 min", 45]
+    assert "All downloaded" not in still["facts"] and "84 episodes" in still["facts"]
+    assert still["pill"] == "Downloading"
 
 
 def test_a_question_says_beside_it_how_much_else_of_the_show_is_on_its_way() -> None:

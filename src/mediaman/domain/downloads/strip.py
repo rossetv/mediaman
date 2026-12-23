@@ -321,13 +321,14 @@ def title_of(item: StripItem) -> object:
 
 def _listed(items: Sequence[StripItem], keep: Collection[str]) -> list[StripItem]:
     """Those of *items* a page is told of: of each of the first MAX_ITEMS titles, and of those of
-    *keep*'s keys, the first that is done and the first that is not. A page has one row a title."""
+    *keep*'s keys, all that is done, each with a badge and an asker of its own, and the first that
+    is not. A page has one row a title."""
     titles = dict.fromkeys(title_of(item) for item in items)
     shown = set(list(titles)[:MAX_ITEMS]) | {title_of(i) for i in items if i.key in keep}
     first: dict[object, StripItem] = {}
     for item in items:
         if title_of(item) in shown:
-            first.setdefault((title_of(item), item.state == "ready"), item)
+            first.setdefault((title_of(item), item.key if item.state == "ready" else None), item)
     return list(first.values())
 
 

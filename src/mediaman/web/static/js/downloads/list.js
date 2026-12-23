@@ -111,6 +111,7 @@
       add('remove', 'btn--danger', size ? 'Remove ' + size : item.leftovers ? 'Remove all ' + item.leftovers : '');
     }
     if (can('room')) add('room', 'btn--secondary', item.kept ? 'Make room for ' + D.roomFor(item) : '');
+    if (can('resume')) add('resume', 'btn--secondary');
     if (can('look')) add('look', 'btn--secondary', '', item.looking);
     if (can('smaller')) add('smaller', 'btn--secondary');
     if (can('another')) add('another', 'btn--secondary');

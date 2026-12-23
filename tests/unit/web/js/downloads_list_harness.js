@@ -476,6 +476,17 @@ const scenarios = {
     };
   },
 
+  // A held copy is asked about while another part of the show is paused.
+  async pausedAndHeld() {
+    const kept = { download: 'ref-1', file: 'a.mkv', videos: 1, bytes: 1, why: 'x', replaces: [], more: 0, found: false, evicts: false, pick: '' };
+    const p = page({ answer: changed(answers.admin, 'tv-602', { stuck: 'doubt', why: '', kept, can: ['resume', 'stop', 'use', 'remove'] }) });
+    await p.open();
+    await p.act('tv-602', 'fold');
+    const acts = p.row('tv-602').querySelectorAll('button[data-act]').map((b) => b.getAttribute('data-act'));
+    await p.act('tv-602', 'resume');
+    return { acts, posted: p.sent.posted.map((x) => x[0]) };
+  },
+
   // Seven leftovers of one title in one row.
   async leftovers() {
     const p = page({ answer: changed(answers.admin, 'kept:ab12', { size: { done: null, total: 0 }, leftovers: 7 }) });

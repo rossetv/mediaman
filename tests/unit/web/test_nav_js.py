@@ -277,6 +277,15 @@ def test_the_chip_s_ring_and_word_are_of_the_next_title_to_arrive() -> None:
     assert (out["waiting"]["going"], out["waiting"]["label"]) == (False, "Downloads")
 
 
+def test_the_chip_tells_the_next_to_land_from_all_of_a_show() -> None:
+    out = _run("chip")
+    assert out["several"]["say"] == "4 h 20 min"
+    assert out["several"]["label"] == "Downloads, next one in 2 min, all of it in 4 h 20 min"
+    # A part of it stands still: there is no time for all.
+    assert out["stopped"]["say"] == "Needs you"
+    assert out["stopped"]["label"] == "Downloads, next one in 2 min, 1 needs you"
+
+
 def test_the_chip_s_mark_says_what_wants_a_look_and_its_label_says_it_in_words() -> None:
     out = _run("chip")
     assert out["none"]["label"] == "Downloads"

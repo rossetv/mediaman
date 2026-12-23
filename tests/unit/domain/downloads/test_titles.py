@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
+from functools import partial
 
 import pytest
 
@@ -386,9 +387,9 @@ def test_the_chip_follows_what_moves_though_another_episode_of_the_show_is_stuck
 
     chip = titles.glance(conn, KEY, "alex", admin=True)["chip"]
 
-    # The stuck one has yet to come too.
+    # The stuck one has yet to come too, and the two that are looked for: no time for all.
     assert (chip["next"], chip["needs"]) == (
-        {"state": "downloading", "percent": 37, "minutes": 16},
+        {"state": "downloading", "percent": 18, "minutes": 16, "left": None},
         1,
     )
 
@@ -857,8 +858,8 @@ def test_a_show_coming_in_tells_each_episode_and_plays_the_first_not_watched(con
     assert (item["ready"], item["of"], item["play"]) == (2, 4, "/watch/play/8102?resume=1")
     assert [e["state"] for e in item["episodes"]] == ["ready", "ready", "moving", "waits"]
     own = titles.glance(conn, KEY, "alex", admin=True)["chip"]
-    # Two have landed, and three quarters of the third.
-    assert own["next"] == {"state": "downloading", "percent": 91, "minutes": 1}
+    # Two of four have landed, and three quarters of the third; the last is looked for.
+    assert own["next"] == {"state": "downloading", "percent": 68, "minutes": 1, "left": None}
 
 
 @pytest.mark.parametrize(
@@ -1147,7 +1148,7 @@ def test_the_header_gives_the_time_until_all_of_a_show_is_in(conn, people, fake)
     chip = titles.glance(conn, KEY, "alex", admin=True)["chip"]
 
     # 600 of the first, and five of 4000: not the one minute of the first.
-    assert chip["next"]["minutes"] == 34
+    assert chip["next"]["left"] == 34
 
 
 def test_a_show_with_more_to_come_is_not_nearly_there():
@@ -1156,7 +1157,7 @@ def test_a_show_with_more_to_come_is_not_nearly_there():
     assert (row.item["state"], row.item["percent"]) == ("downloading", 50)
 
 
-def test_the_home_card_fills_with_what_is_there_and_not_twice_with_it(conn, people, fake):
+def test_the_home_card_fills_as_far_as_the_list_says(conn, people, fake):
     _ask(conn, "mia", BUSY)
     first, second, *_ = _busy(fake, 4)
     fake.finish(first)
@@ -1165,8 +1166,7 @@ def test_the_home_card_fills_with_what_is_there_and_not_twice_with_it(conn, peop
 
     (own,) = titles.glance(conn, KEY, "mia", admin=False)["own"]
 
-    # Plex lists none of it yet, so none of it plays.
-    assert (own["percent"], own["fill"]) == (37, 0)
+    assert (own["percent"], own["fill"]) == (37, 37)
 
 
 def _here(fake: FakeEngine, *numbers: int) -> None:
@@ -1229,6 +1229,180 @@ def test_the_leftovers_of_a_title_are_one_row_that_counts_them():
     # A press meant for those shown finds no row once there is another.
     more = titles.gather(empty, [*cards, _leftover("d")], ())  # type: ignore[arg-type]
     assert several.item["key"] not in {r.item["key"] for r in more}
+
+
+def _asked_copy(fake: FakeEngine, number: int) -> str:
+    """Another copy a person asked for of an episode of BUSY that is there."""
+    release = _release(BUSY, f"Copy{number}", episodes=[EpisodeRef(1, number)])
+    return fake._start(release, replace_existing=True, asked=True)
+
+
+def _figures(conn, fake: FakeEngine) -> dict[str, int | None]:
+    """How far BUSY is, as each place that draws it is told."""
+    from mediaman.web.routes.watch import title_now
+
+    titles.forget_built()
+    row = next(i for i in _listed(conn) if i["key"] == "tv-702")
+    glance = titles.glance(conn, KEY, "alex", admin=True)
+    (own,) = [o for o in glance["own"] if o["key"] == "tv-702"]
+    now = title_now.build(conn, KEY, "alex", "tmdb-tv-702")
+    found = {"row": row["percent"], "poster": own["fill"], "title page": now["item"]["percent"]}
+    if part := now["seasons"][0]["part"]:
+        found["its season"] = part["percent"]
+    if (following := glance["chip"]["next"]) and following["state"] == row["state"]:
+        found["chip"] = following["percent"]
+    return found
+
+
+def test_every_place_gives_one_figure_of_a_mixed_show_and_it_never_falls(
+    conn, people, fake, monkeypatch
+):
+    """Two replaced, three new, one paused, one held for a person and one searched for."""
+    monkeypatch.setattr("mediaman.domain.library.catalog.held_details", lambda *_a: None)
+    fake.know_show(BUSY.tmdb_id, "Lantern Row", tvdb_id=72, seasons={1: [AIRED] * 8})
+    fake.add_title(BUSY)
+    _ask(conn, "alex", BUSY)
+    _here(fake, 1, 2)
+    # Those came long before.
+    fake._events = [replace(e, at=e.at - timedelta(days=2)) for e in fake._events]
+    copies = [_asked_copy(fake, n) for n in (1, 2)]
+    new = []
+    for n in (3, 4, 5, 6, 7):
+        release = _release(BUSY, f"E{n}", episodes=[EpisodeRef(1, n)])
+        fake.offer(release)
+        new.append(fake.grab(release))
+    *new, paused, held = new
+    fake.progress(paused, 3000)
+    fake.pause(paused)
+    walked = [_figures(conn, fake)]
+
+    def step(change) -> None:
+        change()
+        walked.append(_figures(conn, fake))
+
+    fake.progress(held, 2000)
+    step(lambda: fake.fail_in_doubt(held, "h.mkv", "its name says another country"))
+    # The last copy to replace one lands while new ones are still to come.
+    for ref in (new[0], *copies, *new[1:]):
+        step(partial(fake.progress, ref, 2000, bytes_per_second=1))
+        step(partial(fake.downloaded, ref))
+        step(partial(fake.finish, ref))
+    late = _release(BUSY, "E8", episodes=[EpisodeRef(1, 8)])
+    fake.offer(late)
+    grabbed: list[str] = []
+    step(lambda: grabbed.append(fake.grab(late)))
+    step(lambda: fake.progress(grabbed[0], 1000, bytes_per_second=1))
+    step(lambda: fake.resume(paused))
+    step(lambda: fake.progress(paused, 1000, bytes_per_second=1))
+    step(lambda: fake.finish(grabbed[0]))
+
+    for told in walked:
+        assert len(set(told.values())) == 1, told
+    assert {"row", "poster", "title page", "its season", "chip"} <= walked[1].keys() | walked[
+        2
+    ].keys()
+    seen = [told["row"] for told in walked]
+    assert seen == sorted(seen)
+    # Seven of eight are in or wait for a word, and three quarters of the last.
+    assert (seen[0], seen[-1]) == (3, 775 // 8)
+
+
+def test_what_nobody_asked_to_have_replaced_is_no_part_of_a_shows_progress():
+    def landed(n: int, ref: str) -> Event:
+        return Event(
+            n, NOW - timedelta(minutes=n), EventKind.IMPORTED, ref, SHOW, "Small Hours",
+            episodes=(EpisodeRef(1, n),), replaced=True,
+        )  # fmt: skip
+
+    coming = _queued("downloading", 1, 9, size_bytes=100, remaining_bytes=90, added_at=NOW)
+    better = _queued("downloading", 1, 8, replaces_existing=True, added_at=NOW)
+
+    rows = _gathered(
+        coming, better, landed=[landed(1, "asked"), landed(2, "unasked")], betters={"unasked"}
+    )
+
+    percents = {r.item["key"]: r.item["percent"] for r in rows}
+    # One landed of the two each; the better copy has fetched nothing yet.
+    assert percents == {"tv-701": 55, "tv-701:better": 50}
+
+
+def test_a_better_copy_nobody_asked_for_is_known_by_its_download_after_it_landed(conn):
+    at = NOW.isoformat()
+    conn.executemany(
+        "INSERT INTO engine_grabs (tracking_id, kind, title_id, release_title, origin, asked,"
+        " state, state_since, created_at, updated_at) VALUES (?, 'tv', 1, 'r', ?, ?, ?, ?, ?, ?)",
+        [
+            (ref, origin, asked, state, at, at, at)
+            for ref, origin, asked, state in (
+                ("better", "upgrade", 0, "imported"),
+                ("asked", "upgrade", 1, "imported"),
+                ("new", "backlog", 0, "imported"),
+                ("coming", "upgrade", 0, "downloading"),
+            )
+        ],
+    )
+
+    assert titles._unasked(conn, NOW - timedelta(days=1)) == {"better"}
+    assert titles._unasked(conn, NOW + timedelta(days=1)) == set()
+
+
+@pytest.mark.parametrize("state", ["paused", "needs_attention", "searching"])
+def test_no_time_is_given_for_all_of_a_show_while_a_part_of_it_stands_still(state):
+    moving = _queued("downloading", 1, 1, size_bytes=600, remaining_bytes=600, bytes_per_second=1)
+    waits = _queued("queued", 1, 2, size_bytes=600, remaining_bytes=600)
+
+    (whole,) = _gathered(moving, waits)
+    (row,) = _gathered(moving, waits, _queued(state, 1, 3))
+
+    assert whole.item["left"] == 20
+    assert (row.item["minutes"], row.item.get("left")) == (10, None)
+
+
+def test_the_chip_tells_when_the_next_one_lands_and_when_all_are_in(conn, people, fake):
+    first, *_ = _busy(fake)
+    fake.progress(first, 600, bytes_per_second=10)
+    titles.forget_built()
+
+    following = titles.glance(conn, KEY, "alex", admin=True)["chip"]["next"]
+
+    assert (following["minutes"], following["left"]) == (1, 34)
+
+
+def test_an_episode_still_looked_for_counts_as_none_of_it_done(conn, people, fake):
+    fake.know_show(BUSY.tmdb_id, "Lantern Row", tvdb_id=72, seasons={1: [AIRED] * 2})
+    fake.add_title(BUSY)
+    one, two = (_release(BUSY, f"E{n}", episodes=[EpisodeRef(1, n)]) for n in (1, 2))
+    fake.offer(one)
+    fake.progress(fake.grab(one), 400, bytes_per_second=1)
+    before = _busy_row(conn)["percent"]
+
+    fake.offer(two)
+    fake.grab(two)
+
+    assert (before, _busy_row(conn)["percent"]) == (45, 45)
+
+
+def test_a_paused_episode_leaves_the_question_about_a_held_copy(conn, people, fake):
+    held, paused, *_ = _busy(fake)
+    fake.fail_in_doubt(held, "a.mkv", "its name says another country")
+    fake.pause(paused)
+
+    row = _busy_row(conn)
+
+    assert (row["stuck"], row["kept"]["download"]) == ("doubt", held)
+    assert {"use", "remove", "resume"} <= set(row["can"])
+
+
+def test_two_sets_of_leftovers_never_share_a_key():
+    empty = {"hero": None, "queue": [], "upcoming": []}
+
+    def key(*refs: str) -> str:
+        (row,) = titles.gather(empty, [_leftover(ref) for ref in refs], ())  # type: ignore[arg-type]
+        return row.item["key"]
+
+    # The last and the count of both are the same.
+    assert key("a", "c") != key("b", "c")
+    assert key("a", "c") == key("a", "c")
 
 
 def test_a_show_of_many_episodes_costs_no_more_statements_than_one_of_few(conn, people, fake):

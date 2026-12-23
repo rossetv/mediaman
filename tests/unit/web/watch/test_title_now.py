@@ -89,7 +89,10 @@ VIEWER = {
         "number", "status", "asked", "askable", "refusal", "have", "out", "all", "stopped", "checks",
         "unlisted", "sought", "airs", "evicted", "part", "coming",
     },
-    "part": {"state", "percent", "minutes", "looking", "told", "day", "stuck", "making"},
+    "part": {
+        "state", "percent", "minutes", "left", "several", "looking", "told", "day", "stuck",
+        "making",
+    },
 }  # fmt: skip
 
 
@@ -452,7 +455,8 @@ def test_each_season_is_told_by_what_is_there_and_what_brings_the_rest(client, f
         1: ("held", (4, 4, 4), None, [], False),
         # All of a season at once: no episode of it is counted by itself.
         2: ("downloading", (0, 4, 4), ("downloading", 25), [], False),
-        3: ("partly_held", (1, 2, 3), ("downloading", 75), [{"n": 2, "percent": 75}], False),
+        # One of the two that are out has landed, and three quarters of the other.
+        3: ("partly_held", (1, 2, 3), ("downloading", 87), [{"n": 2, "percent": 75}], False),
         # The list awaits one episode of a show at a time: the next, of season 3.
         4: ("not_out", (0, 0, 2), None, [], False),
         5: ("not_asked", (0, 2, 2), None, [], True),

@@ -7,6 +7,7 @@ or a time of its own.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import threading
@@ -261,9 +262,10 @@ class Item(TypedDict):
     at: NotRequired[str]
     who: NotRequired[list[str]]
     size: NotRequired[Size]
-    #: Of a show with several downloads: until the last of them is in, and how many episodes come
-    #: by themselves. ``percent`` is then of all of them, and ``minutes`` of the first to land.
-    left: NotRequired[int]
+    #: Of a show with several downloads: until all of them are in, None while a part of it stands
+    #: still or is looked for, and how many episodes come by themselves. ``percent`` is then of all
+    #: of it, and ``minutes`` of the first to land.
+    left: NotRequired[int | None]
     coming: NotRequired[int]
     #: How many downloads a leftover's row stands for, where more than one.
     leftovers: NotRequired[int]
@@ -326,6 +328,9 @@ class Row:
     for_viewers: Item | None = None
     #: The seasons that what an admin is asked about is of; none of a film.
     asks_in: frozenset[int] = frozenset()
+    #: Of a show, what has landed and what waits for a person that its progress counts.
+    landed: tuple[Event, ...] = ()
+    waits: tuple[QueueItem, ...] = ()
 
     @property
     def is_arrival(self) -> bool:
@@ -629,11 +634,14 @@ def _tell_all(
     waits: Sequence[QueueItem],
     outage: str,
 ) -> None:
-    """Tell the *item* of a show several of whose downloads are on their way of all of them: how
-    far they are, with what of this go has landed (*events*) or *waits* for a person counted as
-    here, and when the last is in. By the first to land alone it would start over at each one."""
+    """Tell the *item* of a show, or of a season of it, of all that comes of it: the one figure of
+    how far it is that every page gives. What of this go has landed (*events*) or *waits* for a
+    person counts as here, what is still looked for as not begun. By the first to land alone it
+    would start over at each one."""
     downloads = [p for p in parts if p.download is not None]
-    start = min((p.added for p in downloads), default=0.0)
+    # One given up on is no part of it: it would hold the figure down for good.
+    sought = [p for p in parts if p.search is not None and p.state not in ("stuck", "given_up")]
+    start = min((p.added for p in downloads or sought), default=0.0)
     far: dict[EpisodeRef, int] = {}
     for event in sorted(events, key=lambda e: e.at, reverse=True):
         if event.at.timestamp() < start - _ONE_GO.total_seconds():
@@ -643,12 +651,15 @@ def _tell_all(
     for q in waits:
         if _epoch(q.added_at) >= start - _ONE_GO.total_seconds():
             far |= dict.fromkeys(q.episodes, 100)
-    if not downloads or (len(downloads) == 1 and not far):
+    if not far and (not downloads or len(downloads) + len(sought) == 1):
         return
+    far = {e: 0 for p in sought for e in p.episodes} | far
     far |= {e: p.percent or 0 for p in downloads for e in p.episodes}
     if not far:
         return
     item["percent"] = sum(far.values()) // len(far)
+    if not downloads:
+        return
     item["coming"] = len({e for p in downloads if not p.stuck for e in p.episodes})
     item.pop("size", None)
     going = [p.download for p in downloads if p.state in ("downloading", "queued") and p.download]
@@ -657,8 +668,15 @@ def _tell_all(
         item["state"] = "downloading"
         item["minutes"] = None
     speed = sum(q.bytes_per_second for q in going)
-    if len(downloads) > 1 and speed > 0 and not outage:
-        item["left"] = sum(max(q.remaining_bytes, 0) for q in going) // speed // 60
+    # What stands still, or is yet to be found, has no time; nor then has all of it.
+    timed = not sought and all(
+        p.state in ("downloading", "queued", "almost_ready") for p in downloads
+    )
+    item["left"] = (
+        sum(max(q.remaining_bytes, 0) for q in going) // speed // 60
+        if timed and speed > 0 and not outage
+        else None
+    )
 
 
 def _row(
@@ -680,10 +698,7 @@ def _row(
     kind: Kind = "film" if media.kind == "movie" else "show"
     item = _item(key, kind, title, parts, better=better, outage=outage, makes_room=makes_room)
     if kind == "show" and waits is not None:
-        # A better copy nobody asked for is a go of its own, as what else came is.
-        swaps = better or any(p.replaces for p in parts)
-        fresh = [e for e in landed if (e.replaced or not better) and (swaps or not e.replaced)]
-        _tell_all(item, parts, fresh, waits, outage)
+        _tell_all(item, parts, landed, waits, outage)
     return Row(
         item,
         media,
@@ -692,6 +707,8 @@ def _row(
         parts=tuple(parts),
         arrived=frozenset(e for event in events for e in event.episodes),
         arrived_at=max((event.at for event in events), default=None),
+        landed=tuple(landed),
+        waits=tuple(waits or ()),
     )
 
 
@@ -759,7 +776,9 @@ def _asking(engine: Engine, row: Row, waits: Sequence[QueueItem], *, evicts: boo
     for q in [*waits, *(q for q in row.searches if q.kept is not None and q.kept.found)]:
         if q.kept is not None:
             asked.setdefault(q.kept.ref, []).append(q)
-    if not asked or ("stuck" in row.item and any(p.stuck not in (None, "room") for p in row.parts)):
+    # Nor does one that is paused take the question away: its Resume stands beside it.
+    besides = (None, "room", "paused")
+    if not asked or ("stuck" in row.item and any(p.stuck not in besides for p in row.parts)):
         return row
     # The one just chosen would seem to be what the next question about the same is of. What else
     # of a show is put in its place meanwhile takes no question off an admin.
@@ -776,7 +795,9 @@ def _asking(engine: Engine, row: Row, waits: Sequence[QueueItem], *, evicts: boo
     if short := {e for p in row.parts if p.stuck == "room" for e in p.episodes}:  # none of a film
         item["room_for"] = _part_name(tuple(short))
     if item["state"] not in _MOVES:
-        item["state"], item["percent"] = "needs_attention", None
+        item["state"] = "needs_attention"
+        if not row.parts or item["kind"] == "film":
+            item["percent"] = None
     item["can"] = [*item["can"], *(["use"] if first.videos else []), "remove"]  # type: ignore[list-item]
     item["kept"] = {
         "download": first.ref,
@@ -803,8 +824,10 @@ def _kept_row(title: str, kept: Sequence[QueueItem]) -> Row:
     """The row of the failed downloads of one title *kept* for videos nobody could place."""
     last, more = kept[-1], len(kept) - 1
     kind: Kind = "film" if last.key.kind == "movie" else "show"
-    # Its key goes by which they are, so that no press removes one that came since.
-    key = f"kept:{last.ref}" + (f"+{more}" if more else "")
+    key = f"kept:{last.ref}"
+    if more:
+        # It goes by which they all are, so that no press removes one that was not shown.
+        key += "+" + hashlib.sha256("\n".join(q.ref for q in kept).encode()).hexdigest()[:16]
     item = _blank(key, kind, title, "back", "kept")
     item["can"] = ["remove"]
     item["size"] = {"done": None, "total": sum(q.size_bytes for q in kept)}
@@ -853,6 +876,7 @@ def gather(
     server_down: bool = False,
     there: Mapping[TitleKey, Collection[EpisodeRef]] | None = None,
     landed: Sequence[Event] | None = None,
+    betters: Collection[str] = (),
 ) -> list[Row]:
     """A row a title of *response*, the queue's cards, of the *kept* downloads, of the *tried*
     replacements (title, name, how the try stands and the seasons it was for) and of what
@@ -861,7 +885,8 @@ def gather(
     goes for though an admin asks. *doubted* are the downloads that no title goes for,
     *replacing* the searches short of room for what is there already. *server_down*: NZBGet gets
     nothing from its news server. *there* holds the episodes that are there of the shows that
-    download, and *landed* what came of them, longer ago too: without it, what *arrived*."""
+    download, and *landed* what came of them, longer ago too: without it, what *arrived*. *betters*
+    are the refs of those among these that were better copies nobody asked for."""
     room, there = room or {}, there or {}
     main: defaultdict[TitleKey, list[Part]] = defaultdict(list)
     better: defaultdict[TitleKey, list[Part]] = defaultdict(list)
@@ -918,10 +943,11 @@ def gather(
     for event in arrived:
         came[event.key].append(event)
         names.setdefault(event.key, event.title)
-    of_go: defaultdict[TitleKey, list[Event]] = defaultdict(list)
+    # A better copy nobody asked for is a go of its own, as what else came is.
+    of_go: defaultdict[tuple[TitleKey, bool], list[Event]] = defaultdict(list)
     for event in arrived if landed is None else landed:
         if event.key in main or event.key in better:
-            of_go[event.key].append(event)
+            of_go[event.key, event.ref in betters].append(event)
     rows = [
         _row(
             media,
@@ -936,7 +962,7 @@ def gather(
                 for p in parts
             ),
             waits=asked_about.get(media, ()),
-            landed=of_go.get(media, ()),
+            landed=of_go.get((media, False), ()),
         )
         for media, parts in main.items()
     ]
@@ -949,7 +975,7 @@ def gather(
             better=True,
             outage=outage,
             waits=(),
-            landed=of_go.get(media, ()),
+            landed=of_go.get((media, True), ()),
         )
         for media, parts in better.items()
     ]
@@ -1289,6 +1315,16 @@ def _still_there(engine: Engine, arrived: Sequence[Event]) -> list[Event]:
     return there
 
 
+def _unasked(conn: sqlite3.Connection, since: datetime) -> set[str]:
+    """The refs of the better copies nobody asked for that landed *since*."""
+    rows = conn.execute(
+        "SELECT tracking_id FROM engine_grabs WHERE state = 'imported' AND origin = 'upgrade'"
+        " AND asked = 0 AND state_since >= ?",
+        (since.isoformat(),),
+    )
+    return {ref for (ref,) in rows}
+
+
 def _tried(
     conn: sqlite3.Connection, now: datetime
 ) -> list[tuple[TitleKey, str, str, frozenset[int]]]:
@@ -1339,6 +1375,7 @@ def _gathered(conn: sqlite3.Connection) -> Built:
             server_down=bool(news_server.problems(conn)),
             there=_there(engine, response, kept),
             landed=landed,
+            betters=_unasked(conn, now - _LANDED_FOR),
         )
     except EngineError:
         return Built(response, outage="engine")
@@ -1603,17 +1640,8 @@ def answer(
 
 
 def _fill(item: Item) -> int:
-    """How much of the title's poster is filled: of a show, its episodes there and what has
-    come of those on their way."""
-    if item["state"] == "ready":
-        return 100
-    percent = item["percent"] or 0
-    if not item["of"]:
-        return percent
-    # The percent of several downloads counts what is there already.
-    several = "coming" in item
-    moving = 0 if several else sum(e["state"] == "moving" for e in item.get("episodes", ()))
-    return round((item["ready"] + moving * percent / 100) * 100 / item["of"])
+    """How much of the title's poster is filled: as far as its row says it is."""
+    return 100 if item["state"] == "ready" else item["percent"] or 0
 
 
 def _all_in(item: Item) -> int | None:
@@ -1692,8 +1720,12 @@ def glance(
     return {
         "listed": _listed_rows(conn, found, listed, of, admin=admin),
         "chip": {
+            # The time until all of a show is in only where several come: else there is one time.
             "next": first
-            and {"state": first["state"], "percent": first["percent"], "minutes": _all_in(first)},
+            and {
+                **{k: first[k] for k in ("state", "percent", "minutes")},
+                **({"left": first.get("left")} if "coming" in first else {}),
+            },
             # A better copy that needs a person keeps its place in the background.
             "needs": sum(i["group"] == "needs" or "stuck" in i for i in listed) if admin else 0,
             # The header's badge takes its colour from these, as the list's notes do.
@@ -1776,6 +1808,22 @@ def _of_season(row: Row, season: int) -> list[Part]:
     ]
 
 
+def _tell_season(item: Item, row: Row, number: int, outage: str) -> None:
+    """Tell *item*, season *number* of *row*, of all that comes of that season, as the row is
+    told of all of the show: a copy to replace one counts here as there."""
+
+    def of(episodes: Iterable[EpisodeRef]) -> tuple[EpisodeRef, ...]:
+        return tuple(e for e in episodes if e.season == number)
+
+    _tell_all(
+        item,
+        _of_season(row, number),
+        [replace(e, episodes=of(e.episodes)) for e in row.landed if of(e.episodes)],
+        [replace(q, episodes=of(q.episodes)) for q in row.waits if of(q.episodes)],
+        outage,
+    )
+
+
 def _season_asked(row: Row, number: int, item: Item, *, admin: bool) -> Item:
     """*item*, how season *number* of *row* stands, with what an admin is asked of a copy of it."""
     kept = row.item.get("kept")
@@ -1802,6 +1850,7 @@ def season(
     arrived = frozenset(e for e in row.arrived if e.season == number)
     if parts:
         cut = _row(row.media, row.item["title"], parts, outage=found.outage)
+        _tell_season(cut.item, row, number, found.outage)
         cut = replace(cut, arrived=arrived, arrived_at=row.arrived_at)
     elif arrived:
         event = Event(
@@ -1823,6 +1872,7 @@ def parts(
     found: Built, key: str, out: Mapping[int, int] | None = None, *, admin: bool = False
 ) -> dict[int, dict[str, object]]:
     """By season number, how each season of the row *key* stands: its state, percent, minutes,
+    left, several (how many episodes come, where percent and left are of all of the season),
     looking, told, day, stuck, why, room, last_look and next_look, and ``coming``, each episode
     that downloads with its percent: none of a download with every episode of its season that
     is out, by *out* (season to how many). An *admin* is told too what they are asked of a copy
@@ -1842,6 +1892,7 @@ def parts(
         if not mine:
             continue
         item = _item(key, "show", row.item["title"], mine, outage=found.outage)
+        _tell_season(item, row, number, found.outage)
         item = _season_asked(row, number, item, admin=admin)
         whole = out.get(number, 0)
         said[number] = (
@@ -1851,6 +1902,7 @@ def parts(
                     "state",
                     "percent",
                     "minutes",
+                    "left",
                     "looking",
                     "told",
                     "day",
@@ -1865,6 +1917,7 @@ def parts(
                 )
             }
             | ({"asks": item["asks"]} if "asks" in item else {})
+            | {"several": item.get("coming")}
             | {
                 "coming": [
                     {"n": e.number, "percent": p.percent}
