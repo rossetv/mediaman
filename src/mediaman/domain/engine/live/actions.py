@@ -45,7 +45,6 @@ from mediaman.domain.engine.importing.run import (
     waits_for_disk,
 )
 from mediaman.domain.engine.library import asking, store, wanted
-from mediaman.domain.engine.library.namesakes import FILMS_NOT_THERE_SQL, NOT_THERE_SQL
 from mediaman.domain.engine.live import reads
 from mediaman.domain.engine.metadata.tmdb import TmdbError, TmdbNotFoundError
 from mediaman.domain.engine.metadata.types import MovieInfo, SeriesInfo
@@ -269,7 +268,8 @@ def retry(
     disk_missing: Callable[[str], str | None] = lambda _ref: None,
 ) -> str | None:
     """Stop this download, blocklist its release with its twins and fetch the next one for each
-    season or movie it was for, unless *next_release* is None. Nothing is counted as a failure.
+    season or movie it was for. With *next_release* None nothing is fetched, and only a release
+    that proved bad is blocklisted. Nothing is counted as a failure.
     Returns the new download's ref, None when nothing was taken (the unit is searched for
     then).
 
@@ -304,8 +304,8 @@ def retry(
     # Not TRIED_ANOTHER where nothing follows: that says a person waits for another copy.
     said = state.TRIED_ANOTHER if next_release else STOPPED
     reason = held_as if held_as in failures.PROVED_BAD else said
-    # What a drop with no next brings of what is missing may be the only copy of it.
-    if not next_release and held_as not in failures.PROVED_BAD and _brings_missing(conn, row["id"]):
+    # A stop says nothing against the release: it may be asked for again.
+    if not next_release and held_as not in failures.PROVED_BAD:
         entries = []
     # Blocklisted first, so a stop from here on cannot leave the release free to be taken again.
     added = []
@@ -363,22 +363,6 @@ def retry(
             _search_again(conn, unit, stamp)
         fetched = fetched or _active_ref(conn, unit)
     return fetched
-
-
-def _brings_missing(conn: sqlite3.Connection, grab_id: int) -> bool:
-    """Whether the download is for anything that has no file of its own."""
-    return (
-        conn.execute(
-            "SELECT 1 FROM engine_grab_items i"
-            " LEFT JOIN engine_episodes e ON e.id = i.episode_id"
-            " LEFT JOIN engine_movies m ON m.id = i.movie_id"
-            " WHERE i.grab_id = ? AND (COALESCE(e.file_id, m.file_id) IS NULL"
-            f" OR e.file_id IN ({NOT_THERE_SQL})"
-            f" OR m.file_id IN ({FILMS_NOT_THERE_SQL})) LIMIT 1",
-            (grab_id,),
-        ).fetchone()
-        is not None
-    )
 
 
 def _search_again(conn: sqlite3.Connection, unit: Unit, now: str) -> None:

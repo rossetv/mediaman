@@ -242,6 +242,17 @@ class TestQueue:
         (job,) = client.queue()
         assert job.status is JobStatus.PAUSED and not job.client_paused
 
+    @pytest.mark.parametrize(("files", "left"), [(2, 0), (3, 2**32)])
+    def test_a_group_with_only_spare_repair_files_paused_has_nothing_left_to_fetch(
+        self, client, rpc, files, left
+    ):
+        rpc.results["listgroups"] = [
+            self.group(PausedSizeHi=1, RemainingFileCount=files, RemainingParCount=2)
+        ]
+        rpc.results["status"] = {"DownloadPaused": False}
+        (job,) = client.queue()
+        assert (job.status, job.remaining_bytes) == (JobStatus.PAUSED, left)
+
     def test_a_global_pause_keeps_each_groups_own_status_and_marks_the_client_paused(
         self, client, rpc
     ):

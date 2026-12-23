@@ -1079,6 +1079,19 @@ def test_the_chip_says_when_the_very_next_one_of_any_title_lands(conn, people, f
     assert (following["minutes"], following["soon"], "left" in following) == (20, 2, False)
 
 
+def test_a_paused_download_with_nothing_left_to_fetch_is_told_as_downloaded(conn, people, fake):
+    ref = _download(fake)
+    fake.pause(ref)
+    assert "fetched" not in _one(conn)
+
+    fake.progress(ref, 0)
+    fake.pause(ref)
+    titles.forget_built()
+
+    row = _one(conn)
+    assert row["fetched"] is True and "resume" in row["can"]
+
+
 def test_the_chip_tells_when_the_next_one_lands_and_when_all_are_in(conn, people, fake):
     first, *_ = _busy(fake)
     fake.progress(first, 600, bytes_per_second=10)
