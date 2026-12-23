@@ -371,6 +371,7 @@ def test_every_write_of_the_state_store_is_guarded():
     readers |= {"replacements_asked_again", "asked_items", "asked_of", "parts_since"}
     readers |= {
         "chosen_releases",
+        "waiting_choices",
         "titles_chosen_for",
         "silent_key",
         "grab_slots",

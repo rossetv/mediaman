@@ -36,6 +36,7 @@ from mediaman.domain.engine.release.parse_tv import normalize_title
 from mediaman.domain.engine.release.parsed import parse_release
 from mediaman.domain.engine.release.series_type import SeriesType
 from mediaman.domain.engine.release.upgrade import Standing
+from mediaman.shared.time import parse_iso_utc
 
 #: A season pack is taken once every episode in it has aired, or airs within this. Only the
 #: pack rule has this allowance: a search asks for and grabs only what ``aired_ids`` gives.
@@ -73,17 +74,34 @@ def unit_for(conn: sqlite3.Connection, key: TitleKey, season: int | None = None)
 
 
 def load_context(
-    conn: sqlite3.Connection, unit: Unit, now: datetime, library: _Known | None = None
+    conn: sqlite3.Connection,
+    unit: Unit,
+    now: datetime,
+    library: _Known | None = None,
+    *,
+    holds_waiting: bool = True,
 ) -> TitleContext:
     """The context of *unit*'s title as the store has it at *now*. *library* is what
-    ``titles_known_by`` gives for its aliases, where several titles' are read at once.
+    ``titles_known_by`` gives for its aliases, where several titles' are read at once. What a
+    chosen copy waits for room for is ``active``, as if on its way, unless *holds_waiting* is off:
+    a person's own choice may take its place.
 
     Raises ``UnknownTitle`` when the title is gone, ``NoProfile`` when it has no profile, and
     ``ValueError`` when its profile or overrides cannot be read.
     """
-    if unit.kind == "movie":
-        return _movie(conn, unit, now, library)
-    return _series(conn, unit, now, library)
+    ctx = (
+        _movie(conn, unit, now, library)
+        if unit.kind == "movie"
+        else _series(conn, unit, now, library)
+    )
+    if not holds_waiting:
+        return ctx
+    held = (
+        one.slots
+        for one in state.waiting_choices(conn, now).values()
+        if one.picked and (one.kind, one.title_id) == (unit.kind, unit.title_id)
+    )
+    return replace(ctx, active=ctx.active.union(*held))
 
 
 def still_wanted(
@@ -352,6 +370,15 @@ def _base(
     )
 
 
+def _chosen_grabs(conn: sqlite3.Connection, unit: Unit) -> dict[int, datetime]:
+    """When each grab of the title that a person chose was made, by its id."""
+    rows = conn.execute(
+        "SELECT id, created_at FROM engine_grabs WHERE kind = ? AND title_id = ? AND picked = 1",
+        (unit.kind, unit.title_id),
+    )
+    return {r["id"]: at for r in rows if (at := parse_iso_utc(r["created_at"])) is not None}
+
+
 def _standing(file: sqlite3.Row, base: TitleContext, *, titled: bool = False) -> Standing:
     mark = file["other_show_state"]
     return replace(
@@ -386,6 +413,7 @@ def _movie(
     stopped: set[int] = set()
     mistaken: frozenset[int] = frozenset()
     sources: dict[int, tuple[str, int]] = {}
+    chosen_at: dict[int, datetime] = {}
     if movie["file_id"] is not None:
         file = conn.execute(
             "SELECT * FROM engine_movie_files WHERE id = ?", (movie["file_id"],)
@@ -398,6 +426,8 @@ def _movie(
             standings[slot] = _standing(file, base)
             if file["upgrades_stopped"]:
                 stopped.add(slot)
+            if at := _chosen_grabs(conn, unit).get(file["imported_from_grab_id"]):
+                chosen_at[slot] = at
     active = conn.execute(
         "SELECT 1 FROM engine_grab_items WHERE active = 1 AND movie_id = ? LIMIT 1", (slot,)
     ).fetchone()
@@ -423,6 +453,7 @@ def _movie(
         sources=sources,
         active=frozenset({slot}) if active else frozenset(),
         stopped=frozenset(stopped),
+        chosen_at=chosen_at,
     )
 
 
@@ -470,6 +501,8 @@ def _series(
     mistaken: set[int] = set()
     dubbed: set[int] = set()
     sources: dict[int, tuple[str, int]] = {}
+    chosen_grabs = _chosen_grabs(conn, unit)
+    chosen_at: dict[int, datetime] = {}
     listed = {
         (r["season_number"], r["episode_number"]) for r in rows if r["gone_from_source_at"] is None
     }
@@ -524,6 +557,8 @@ def _series(
             standings[row["id"]] = _standing(file, base, titled=titled)
             if file["upgrades_stopped"]:
                 stopped.add(row["id"])
+            if at := chosen_grabs.get(file["imported_from_grab_id"]):
+                chosen_at[row["id"]] = at
     return replace(
         base,
         tvdb_id=series["tvdb_id"],
@@ -549,4 +584,5 @@ def _series(
         wary=frozenset(s for _, s in failures.seasons_with_wrong_copies(conn, unit.title_id)),
         active=frozenset(active),
         stopped=frozenset(stopped),
+        chosen_at=chosen_at,
     )

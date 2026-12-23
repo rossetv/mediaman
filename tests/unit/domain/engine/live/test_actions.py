@@ -1052,7 +1052,7 @@ def test_no_search_fetches_another_copy_after_a_stop_until_a_person_asks_again(
     assert _swept(conn) and not _better_copy(conn)
 
     _stop_copy(conn, film)
-    assert not _swept(conn) and _better_copy(conn) == {Reason.NOT_AN_UPGRADE}
+    assert not _swept(conn) and _better_copy(conn) == {Reason.COPY_STOPPED}
 
     if by == "a new ask":
         _add(conn, FILM, press=press)
@@ -1173,7 +1173,7 @@ def test_no_better_copy_is_looked_for_of_a_file_a_person_keeps(conn, film):
     _upgradable(conn, film)
     conn.execute("UPDATE engine_movie_files SET other_show_state = 'kept'")
     conn.commit()
-    assert not _swept(conn) and _better_copy(conn) == {Reason.NOT_AN_UPGRADE}
+    assert not _swept(conn) and _better_copy(conn) == {Reason.FILE_KEPT}
 
 
 @pytest.mark.parametrize("copies", [True, False], ids=["an admin", "a viewer"])

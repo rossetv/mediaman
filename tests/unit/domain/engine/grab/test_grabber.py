@@ -320,7 +320,7 @@ def test_an_eviction_the_context_has_not_seen_still_refuses(world, kind):
 
 
 _EXISTING = Refusal(RejectionKind.EXISTING_FILE, "no better", Reason.NOT_AN_UPGRADE)
-_PROFILE = Refusal(RejectionKind.PROFILE, "wrong quality", Reason.PROFILE)
+_PROFILE = Refusal(RejectionKind.PROFILE, "wrong quality", Reason.PICTURE)
 
 
 @pytest.mark.parametrize(

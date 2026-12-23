@@ -10,10 +10,10 @@ from __future__ import annotations
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
-from enum import StrEnum
 from typing import NamedTuple
 
 from mediaman.domain.engine.api import Kind, Rejection
+from mediaman.domain.engine.api import Reason as Reason
 from mediaman.domain.engine.decide.whose import Show, Whose
 from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.release.parsed import ParsedRelease
@@ -157,6 +157,8 @@ class TitleContext:
     active: frozenset[int] = frozenset()
     #: Slots whose file a person stopped a copy of: nothing takes its place by itself.
     stopped: frozenset[int] = frozenset()
+    #: Slots whose file a person chose, and when: what was on offer then, they passed over.
+    chosen_at: Mapping[int, datetime] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -213,38 +215,27 @@ class Candidate:
         return self.parsed.series is not None and self.parsed.series.is_full_season
 
 
-class Reason(StrEnum):
-    """Why a release is refused, finer than the contract's kinds."""
-
-    #: The quality profile (``kind`` PROFILE) or the title's overrides (OVERRIDE) refuse it.
-    PROFILE = "profile"
-    UNPARSED = "unparsed"
-    #: Hardcoded subtitles, 3D, extras, a subtitle pack or part of a season.
-    UNFIT = "unfit"
-    WRONG_TITLE = "wrong_title"
-    NO_EPISODE = "no_episode"
-    WRONG_SEASON = "wrong_season"
-    SAMPLE = "sample"
-    MULTI_SEASON = "multi_season"
-    NOT_AIRED = "not_aired"
-    EVICTED = "evicted"
-    NOT_WANTED = "not_wanted"
-    QUEUED = "queued"
-    #: The only one about the file already there (``kind`` EXISTING_FILE).
-    NOT_AN_UPGRADE = "not_an_upgrade"
-    BLOCKLISTED = "blocklisted"
-    #: Too many downloads of its release group never arrived.
-    DEAD_GROUP = "dead_group"
-    NO_SPACE = "no_space"
-    #: There is too little room that no title would go for, and none is to go for it.
-    NO_SPARE_ROOM = "no_spare_room"
+#: The reasons a quality profile refuses for.
+PROFILE_RULES = frozenset(
+    {
+        Reason.PICTURE,
+        Reason.UNKNOWN_PICTURE,
+        Reason.CINEMA_RECORDING,
+        Reason.RAW_DISC,
+        Reason.DOLBY_VISION,
+        Reason.REFUSED_WORD,
+        Reason.LANGUAGE,
+        Reason.SIZE,
+        Reason.TOO_SMALL,
+    }
+)
 
 
 @dataclass(frozen=True)
 class Refusal(Rejection):
-    """A contract ``Rejection`` that also says which rule refused."""
+    """A contract ``Rejection`` that always says which rule refused."""
 
-    reason: Reason
+    reason: Reason = field()
 
 
 @dataclass(frozen=True)

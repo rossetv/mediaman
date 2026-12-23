@@ -37,6 +37,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
         "search_stopped",
         "download_cancelled",
         "copy_given_up",
+        "copy_chosen",
         "sec:auto_abandon.",
     ),
     "keeps": (*_FILTER_MAP["kept"], *_FILTER_MAP["unkept"]),

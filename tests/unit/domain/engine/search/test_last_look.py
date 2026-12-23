@@ -43,12 +43,12 @@ def _search(conn, seen, *, season=1, outcome="none_taken", ago=1, kind="tv"):
 @pytest.mark.parametrize(
     ("seen", "why"),
     [
-        ([["profile"], ["profile", "no_space"], ["blocklisted"]], "rules"),
-        ([["blocklisted"], ["blocklisted"], ["profile"]], "refused"),
-        ([["dead_group"], ["dead_group"], ["profile"]], "refused"),
-        ([["no_space"], ["no_space", "blocklisted"]], "room"),
+        ([["picture"], ["picture", "no_space"], ["failed_before"]], "rules"),
+        ([["failed_before"], ["failed_before"], ["picture"]], "refused"),
+        ([["dead_group"], ["dead_group"], ["picture"]], "refused"),
+        ([["no_space"], ["no_space", "failed_before"]], "room"),
         ([["not_aired"]], "not_aired"),
-        ([["sample"], ["unfit"], ["profile"]], "other"),
+        ([["sample"], ["unfit"], ["picture"]], "other"),
         ([None], "other"),
     ],
 )
@@ -59,7 +59,7 @@ def test_the_commonest_refusal_is_the_reason_told(conn, seen, why):
 
 
 def test_releases_of_another_title_or_season_are_not_counted(conn):
-    at = _search(conn, [["wrong_title"], ["wrong_season", "profile"], ["no_episode"], ["profile"]])
+    at = _search(conn, [["wrong_title"], ["wrong_season", "picture"], ["no_episode"], ["picture"]])
     assert last_looks(conn, "tv", 5, NOW)[1] == LastLook(at, Seen(1, "rules"))
 
     at = _search(conn, [["wrong_title"], ["unparsed"]], ago=0)
@@ -67,22 +67,22 @@ def test_releases_of_another_title_or_season_are_not_counted(conn):
 
 
 def test_after_six_hours_only_the_time_is_left(conn):
-    at = _search(conn, [["profile"]], ago=6)
+    at = _search(conn, [["picture"]], ago=6)
 
     assert last_looks(conn, "tv", 5, NOW) == {1: LastLook(at)}
 
 
 @pytest.mark.parametrize("outcome", ["unavailable", "daily_limit", "interrupted", "error"])
 def test_a_search_that_heard_from_no_indexer_is_no_look(conn, outcome):
-    at = _search(conn, [["profile"]], ago=3)
+    at = _search(conn, [["picture"]], ago=3)
     _search(conn, [], ago=1, outcome=outcome)
 
     assert last_looks(conn, "tv", 5, NOW) == {1: LastLook(at, Seen(1, "rules"))}
 
 
 def test_each_season_has_its_own_and_one_still_running_has_none(conn):
-    first = _search(conn, [["profile"]], season=1, ago=2)
-    third = _search(conn, [["blocklisted"], ["blocklisted"]], season=3)
+    first = _search(conn, [["picture"]], season=1, ago=2)
+    third = _search(conn, [["failed_before"], ["failed_before"]], season=3)
     search_state.enqueue(conn, Unit("tv", 5, 2), "backlog", NOW.isoformat())
     film = _search(conn, [["no_space"]], season=None, kind="movie")
 

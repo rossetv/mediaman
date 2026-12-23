@@ -31,6 +31,8 @@ Rules every implementation keeps, and every caller may rely on:
 
 from __future__ import annotations
 
+import hashlib
+import re
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
@@ -83,6 +85,8 @@ STOPPED = "stopped by request"
 ANOTHER_COPY = "another copy took its place"
 #: The reason of a ``FAILED`` event of a copy that waited for room as long as one does.
 NO_ROOM_CAME = "no room for it came in time"
+#: The same of one there was room for, that could still not be fetched in that time.
+NOT_FETCHED = "it could not be fetched in time"
 #: The same of a download deleted by hand in the download client.
 DELETED_BY_HAND = "the download was deleted in the download client"
 #: The problem ``health`` names while the whole download client is paused.
@@ -146,6 +150,34 @@ class GrabRefused(EngineError):
 class NamesNoEpisode(GrabRefused):
     """The release is a pack whose videos' names say nothing of their episodes, so it is not
     downloaded again, or at all. The message says so in words for a person."""
+
+
+class AlreadyComing(GrabRefused):
+    """Another copy of what was chosen is downloading: *release*, listed as *ref*."""
+
+    def __init__(self, release: str, ref: str) -> None:
+        super().__init__("Another copy of it is downloading. Stop that one first.")
+        self.release, self.ref = release, ref
+
+
+class NoRoom(GrabRefused):
+    """There is no room for the chosen copy, and none can be made."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "mediaman can’t make room for it: nothing may be removed, or not enough can be."
+        )
+
+
+class ChoiceWaits(GrabRefused):
+    """A copy was chosen by hand for it and waits for room, so no other is taken."""
+
+
+class SearchAgain(EngineError):
+    """The id stands for no copy of what was asked that the engine still holds."""
+
+    def __init__(self) -> None:
+        super().__init__("That copy is not in the last search for this. Search again.")
 
 
 class UnknownDownload(EngineError, LookupError):
@@ -506,20 +538,181 @@ class RejectionKind(StrEnum):
     BLOCKLISTED = "blocklisted"
     #: The title's overrides refuse it: a refused term, or Dolby Vision.
     OVERRIDE = "override"
-    #: The downloads by its release group, or for its season, were another title's: only a person's
-    #: pick takes it.
+    #: A person's pick takes it: others of its release group, or for its season, were another
+    #: title's, or its language or size is not what a copy of this title should have.
     GROUP = "group"
-    #: The quality profile does not take it: its quality, size, language or age.
+    #: The quality profile does not take it, or nothing would, whatever the profile.
     PROFILE = "profile"
     #: There is no room for it now.
     ROOM = "room"
 
 
+class Reason(StrEnum):
+    """Why a release is not taken: a stable code for each reason, finer than ``RejectionKind``."""
+
+    UNPARSED = "unparsed"
+    WRONG_TITLE = "wrong_title"
+    NO_EPISODE = "no_episode"
+    WRONG_SEASON = "wrong_season"
+    PICTURE = "picture"
+    UNKNOWN_PICTURE = "unknown_picture"
+    CINEMA_RECORDING = "cinema_recording"
+    RAW_DISC = "raw_disc"
+    DOLBY_VISION = "dolby_vision"
+    REFUSED_WORD = "refused_word"
+    LANGUAGE = "language"
+    #: Too large; one too small is ``TOO_SMALL``.
+    SIZE = "size"
+    TOO_SMALL = "too_small"
+    SUBTITLE_PACK = "subtitle_pack"
+    HARDCODED_SUBTITLES = "hardcoded_subtitles"
+    THREE_D = "three_d"
+    UPSCALED = "upscaled"
+    PASSWORD = "password"
+    PROGRAM = "program"
+    EXTRAS = "extras"
+    PART_SEASON = "part_season"
+    SAMPLE = "sample"
+    MULTI_SEASON = "multi_season"
+    NOT_AIRED = "not_aired"
+    EVICTED = "evicted"
+    NOT_WANTED = "not_wanted"
+    QUEUED = "queued"
+    CHOICE_WAITS = "choice_waits"
+    #: These seven are about the file already there (``kind`` EXISTING_FILE).
+    NOT_AN_UPGRADE = "not_an_upgrade"
+    SAME_RELEASE = "same_release"
+    COPY_STOPPED = "copy_stopped"
+    FILE_KEPT = "file_kept"
+    LESSER_COPY = "lesser_copy"
+    MAY_BE_ANOTHER = "may_be_another"
+    PASSED_OVER = "passed_over"
+    #: Too many others of its release group, or for its season, were another title's.
+    GROUP_DOUBT = "group_doubt"
+    SEASON_DOUBT = "season_doubt"
+    BLOCKLISTED = "failed_before"
+    #: Only under another name, or for when it was posted, is it taken for one that failed.
+    REPOST = "repost"
+    #: Too many downloads of its release group never arrived.
+    DEAD_GROUP = "dead_group"
+    NO_SPACE = "no_space"
+    #: There is too little room that no title would go for, and none is to go for it.
+    NO_SPARE_ROOM = "no_spare_room"
+    #: Of a copy on offer to be chosen: there is no room for it, and none can be made.
+    NO_ROOM = "no_room"
+
+
+#: The home's own rules: a copy a person chooses by hand is taken though these refuse it. Every
+#: reason not listed here refuses that one too.
+HOME_RULES = frozenset(
+    {
+        Reason.PICTURE,
+        Reason.UNKNOWN_PICTURE,
+        Reason.CINEMA_RECORDING,
+        Reason.DOLBY_VISION,
+        Reason.REFUSED_WORD,
+        Reason.LANGUAGE,
+        Reason.SIZE,
+        Reason.TOO_SMALL,
+        Reason.UPSCALED,
+        Reason.NOT_WANTED,
+        Reason.NOT_AN_UPGRADE,
+        Reason.SAME_RELEASE,
+        Reason.COPY_STOPPED,
+        Reason.FILE_KEPT,
+        Reason.LESSER_COPY,
+        Reason.MAY_BE_ANOTHER,
+        Reason.PASSED_OVER,
+        Reason.GROUP_DOUBT,
+        Reason.SEASON_DOUBT,
+        Reason.DEAD_GROUP,
+        Reason.REPOST,
+    }
+)
+
+
+#: Each reason in a few words, for a button that counts the copies it refuses.
+_SHORT = {
+    Reason.UNPARSED: "Unreadable name",
+    Reason.WRONG_TITLE: "Another title",
+    Reason.NO_EPISODE: "No episode",
+    Reason.WRONG_SEASON: "Another season",
+    Reason.PICTURE: "Quality",
+    Reason.UNKNOWN_PICTURE: "Unknown quality",
+    Reason.CINEMA_RECORDING: "Cinema recording",
+    Reason.RAW_DISC: "Raw disc",
+    Reason.DOLBY_VISION: "Dolby Vision",
+    Reason.REFUSED_WORD: "Refused word",
+    Reason.LANGUAGE: "Wrong language",
+    Reason.SIZE: "Too large",
+    Reason.TOO_SMALL: "Too small",
+    Reason.SUBTITLE_PACK: "Subtitles only",
+    Reason.HARDCODED_SUBTITLES: "Burnt-in subtitles",
+    Reason.THREE_D: "3D copy",
+    Reason.UPSCALED: "Upscaled picture",
+    Reason.PASSWORD: "Needs password",
+    Reason.PROGRAM: "A program",
+    Reason.EXTRAS: "Extras only",
+    Reason.PART_SEASON: "Part season",
+    Reason.SAMPLE: "Only a sample",
+    Reason.MULTI_SEASON: "Several seasons",
+    Reason.NOT_AIRED: "Not aired yet",
+    Reason.EVICTED: "Removed on purpose",
+    Reason.NOT_WANTED: "Not looked for",
+    Reason.QUEUED: "Already coming",
+    Reason.CHOICE_WAITS: "Another chosen",
+    Reason.NOT_AN_UPGRADE: "No better",
+    Reason.SAME_RELEASE: "Same copy",
+    Reason.COPY_STOPPED: "Copy stopped",
+    Reason.FILE_KEPT: "File kept",
+    Reason.LESSER_COPY: "Lesser copy",
+    Reason.MAY_BE_ANOTHER: "Maybe another title",
+    Reason.PASSED_OVER: "Passed over",
+    Reason.GROUP_DOUBT: "Doubtful group",
+    Reason.SEASON_DOUBT: "Doubtful season",
+    Reason.BLOCKLISTED: "Failed before",
+    Reason.DEAD_GROUP: "Failing group",
+    Reason.REPOST: "Posted again",
+    Reason.NO_SPACE: "No room",
+    Reason.NO_SPARE_ROOM: "No spare room",
+    Reason.NO_ROOM: "No room",
+}
+
+
+#: How the History line of a copy chosen by hand ends: the ref of its download and, of a show,
+#: the numbers of the episodes the choice takes.
+CHOICE_TAG = re.compile(r" \[ref:(?P<ref>[^\]\s]+)(?: e:(?P<episodes>[\d,]+))?\]$")
+
+
+@dataclass(frozen=True)
+class LastChoice:
+    """The copy chosen by hand last, of a film or a season."""
+
+    release: str
+    at: datetime
+    #: A file there now, of what was asked, came from a copy chosen by hand.
+    here: bool
+    #: Why that last copy could not be had; "" while it comes or waits, and once it is in.
+    no_good: str = ""
+
+
 @dataclass(frozen=True)
 class Rejection:
     kind: RejectionKind
-    #: In plain words, for a person.
+    #: In plain words, for a person; it may quote words from outside, so it is never HTML.
     text: str
+    reason: Reason | None = None
+    #: Words of this home's in place of the reason's own ``short``.
+    own_short: str = ""
+
+    @property
+    def short(self) -> str:
+        return self.own_short or (_SHORT[self.reason] if self.reason else "")
+
+
+def copy_id(indexer_id: int, guid: str) -> str:
+    """``Release.id``."""
+    return hashlib.sha256(f"{indexer_id} {guid}".encode()).hexdigest()[:16]
 
 
 @dataclass(frozen=True)
@@ -541,6 +734,25 @@ class Release:
     dolby_vision: bool = False
     season_pack: bool = False
     rejections: tuple[Rejection, ...] = ()
+    #: The indexer did not say when it was posted: ``age_days`` is 0 then.
+    age_unknown: bool = False
+    #: Of one in ``offers``: chosen, it comes once older titles were removed to make room.
+    waits_for_room: bool = False
+    #: Of a copy on offer to be chosen: the episodes of a show that choosing it would fetch, and
+    #: those of them with a file here that would go; of a film, whether its file would.
+    takes: tuple[EpisodeRef, ...] = ()
+    replaces: tuple[EpisodeRef, ...] = ()
+    replaces_film: bool = False
+
+    @property
+    def id(self) -> str:
+        """Stands for this post in every search; its guid, often a web address, stays inside."""
+        return copy_id(self.indexer_id, self.guid)
+
+    @property
+    def can_choose(self) -> bool:
+        """Whether only the home's own rules keep it from being taken."""
+        return all(r.reason in HOME_RULES for r in self.rejections)
 
     def takeable(
         self, *, replace_existing: bool = False, waits: bool = False, picked: bool = False
@@ -554,6 +766,38 @@ class Release:
             *([RejectionKind.GROUP] if picked else []),
         }
         return all(r.kind in passes for r in self.rejections)
+
+
+@dataclass(frozen=True)
+class Unheard:
+    """An indexer a look for copies has no full answer from."""
+
+    name: str
+    #: ``no_answer``, or ``day_used`` where it is at a daily limit.
+    why: Literal["no_answer", "day_used"]
+
+
+@dataclass(frozen=True)
+class Offers:
+    """What is on offer for what was asked: what would be taken first, best first, then the rest,
+    each with every rejection."""
+
+    releases: tuple[Release, ...] = ()
+    unheard: tuple[Unheard, ...] = ()
+
+
+@dataclass(frozen=True)
+class Choice:
+    """A copy chosen by hand that is on its way."""
+
+    release: str
+    #: What ``queue`` calls it.
+    ref: str
+    waits_for_room: bool = False
+    #: As ``Release`` has them, of what is on its way.
+    takes: tuple[EpisodeRef, ...] = ()
+    replaces: tuple[EpisodeRef, ...] = ()
+    replaces_film: bool = False
 
 
 @dataclass(frozen=True)
@@ -776,6 +1020,33 @@ class Engine(Protocol):
         each with its rejections. Grabs nothing. Raises ``EngineUnavailable``."""
         ...
 
+    def offers(
+        self, key: TitleKey, season: int | None = None, episode: int | None = None
+    ) -> Offers:
+        """What ``search_releases`` finds, for a person to choose from, with the indexers not
+        heard. A copy that only lacks room ``waits_for_room``, or where none can be made is
+        refused for ``Reason.NO_ROOM``. Raises ``EngineUnavailable``."""
+        ...
+
+    def choose(
+        self,
+        key: TitleKey,
+        copy_id: str,
+        season: int | None = None,
+        episode: int | None = None,
+        *,
+        by: str | None = None,
+    ) -> Choice:
+        """Fetch the copy of ``offers`` whose ``Release.id`` is *copy_id*, over the home's own
+        rules (``HOME_RULES``), for the season or episode given. One already coming is told as
+        it is. Of a season pack it takes the episode or season asked for and the season's other
+        missing episodes. Where only room is wanting it waits for it.
+
+        Raises ``SearchAgain``, ``ReleaseGone``, ``AlreadyComing``, ``NoRoom``, ``Evicted``,
+        ``GrabRefused`` (the rules that bend for nobody) and ``EngineUnavailable``; nothing is
+        asked for then."""
+        ...
+
     def grab(
         self,
         release: Release,
@@ -927,6 +1198,13 @@ class Engine(Protocol):
 
     def ids_of(self, key: TitleKey) -> TitleIds:
         """See ``TitleIds``. Raises ``UnknownTitle``."""
+        ...
+
+    def last_choice(
+        self, key: TitleKey, season: int | None = None, episode: int | None = None
+    ) -> LastChoice | None:
+        """The copy chosen by hand last for the film, or the season or one episode of it, a show
+        needing its season; None where none was."""
         ...
 
     def can_redownload(self, key: TitleKey, season: int | None = None) -> bool:

@@ -4,6 +4,7 @@ and what makes it something other than the picture asked for."""
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 from mediaman.domain.engine.release.entities import unescape_entities
@@ -27,6 +28,16 @@ from mediaman.domain.engine.release.quality_parse import parse_quality, picture_
 def _tags(pattern: str) -> re.Pattern[str]:
     return re.compile(rf"(?<![a-z0-9])(?:{pattern})(?![a-z0-9])", re.I)
 
+
+#: Why a post is not the picture asked for, in words.
+SUBTITLE_PACK = "it is a subtitle pack"
+HARDCODED = "it has hardcoded subtitles"
+THREE_D = "it is a 3D copy"
+UPSCALED = "it is an upscaled picture"
+PASSWORD = "it needs a password"
+PROGRAM = "its name ends like a program"
+EXTRAS = "it holds extras, not the film or the season"
+PART_SEASON = "it is only part of a season"
 
 _HARDCODED = _tags(r"hc|korsubs?|hard[-_. ]?(?:subs?|subbed|coded)")
 _THREE_D = _tags(
@@ -167,40 +178,45 @@ def _is_locked(tail: str, *, episode: bool) -> bool:
     return _LOCKED.search(tail, picture.end() if picture else 0) is not None
 
 
-def _unfit(tail: str, whole: str, series: ParsedSeries | None) -> str | None:
+def _unfit(tail: str, whole: str, series: ParsedSeries | None) -> Iterator[str]:
     """*whole* is what follows the title, *tail* that without the release group."""
     episode = series is not None and not series.is_full_season
     if _is_subtitle_pack(tail):
-        return "it is a subtitle pack"
+        yield SUBTITLE_PACK
     for pattern, why, may_end_one in (
-        (_HARDCODED, "it has hardcoded subtitles", False),
-        (_THREE_D, "it is a 3D copy", True),
-        (_UPSCALED, "it is an upscaled picture", False),
+        (_HARDCODED, HARDCODED, False),
+        (_THREE_D, THREE_D, True),
+        (_UPSCALED, UPSCALED, False),
     ):
         for tag in pattern.finditer(tail):
             # Of the 3D tags only the bare one is a word a title could hold.
             word = episode and (pattern is not _THREE_D or tag[0].lower() == "3d")
             if not (word and _in_episode_title(tail, tag, may_end_one=may_end_one)):
-                return why
+                yield why
+                break
     # A poster puts the password's mark behind the group too.
     if _is_locked(whole, episode=episode):
-        return "it needs a password"
+        yield PASSWORD
     if episode:
-        return None
+        return
     if _is_extras(tail):
-        return "it holds extras, not the film or the season"
+        yield EXTRAS
     if series is not None and _PART_OF_SEASON.search(tail):
-        return "it is only part of a season"
-    return None
+        yield PART_SEASON
+
+
+def unfits_after(release: ParsedRelease, title: str) -> Iterator[str]:
+    """Each way *release* is not the picture asked for, judged by what follows *title* in its
+    name."""
+    end = _title_end(release.name, title)
+    if end:
+        tail = _after_title(release.name, end, release.release_group)
+        yield from _unfit(tail, release.name[end:], release.series)
 
 
 def unfit_after(release: ParsedRelease, title: str) -> str | None:
-    """Why *release* is not the picture asked for, judged by what follows *title* in its name."""
-    end = _title_end(release.name, title)
-    if not end:
-        return None
-    tail = _after_title(release.name, end, release.release_group)
-    return _unfit(tail, release.name[end:], release.series)
+    """The first of ``unfits_after``."""
+    return next(unfits_after(release, title), None)
 
 
 def parse_release(name: str, kind: Kind, series_type: str = "") -> ParsedRelease:
@@ -220,10 +236,10 @@ def parse_release(name: str, kind: Kind, series_type: str = "") -> ParsedRelease
     tail = _after_title(name, title_end, group)
     hdr, dolby_vision = picture_flags(tail)
     if _PROGRAM.search(name):
-        unfit: str | None = "its name ends like a program"
+        unfit: str | None = PROGRAM
     else:
         # With no title found there is no telling a tag from a word of it.
-        unfit = _unfit(tail, name[title_end:], series) if title_end else None
+        unfit = next(_unfit(tail, name[title_end:], series), None) if title_end else None
     anime = series_type == "anime" if kind == "tv" and series_type else None
     languages = parse_languages(name, title_end, anime=anime)
     bare_dub = languages == ["en"] and parse_languages(
