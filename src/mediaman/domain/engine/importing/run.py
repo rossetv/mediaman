@@ -214,7 +214,8 @@ KEPT_SQL = "(g.state = 'held' AND ({}))".format(
 
 #: A row of ``engine_grabs`` named g that waits for a person to fix something. A download kept
 #: only for its video (``KEPT_SQL``) does so only while something it was for is wanted and still
-#: to be had: the film or episode, or for a better copy one imported since.
+#: to be had: the film or episode, or for a better copy one imported since. A better copy a
+#: person asked for is wanted whatever is followed, until they stop it (``state.end_asks``).
 WAITS_FOR_A_FIX_SQL = (
     f"(g.state = 'held' AND g.our_fault = 1 AND (NOT {KEPT_SQL} OR EXISTS ("
     "SELECT 1 FROM engine_grab_items i"
@@ -222,9 +223,11 @@ WAITS_FOR_A_FIX_SQL = (
     " LEFT JOIN engine_episodes e ON e.id = i.episode_id"
     " LEFT JOIN engine_series s ON s.id = e.series_id"
     " LEFT JOIN engine_seasons n ON n.series_id = s.id AND n.season_number = e.season_number"
-    " WHERE i.grab_id = g.id AND (m.monitored = 1 AND m.evicted_at IS NULL"
-    "  OR e.monitored = 1 AND s.monitored = 1 AND n.monitored = 1 AND n.evicted_at IS NULL)"
-    " AND CASE WHEN g.origin = 'upgrade' THEN NOT EXISTS ("
+    " WHERE i.grab_id = g.id AND m.evicted_at IS NULL AND n.evicted_at IS NULL"
+    " AND (m.monitored = 1 OR e.monitored = 1 AND s.monitored = 1 AND n.monitored = 1"
+    "  OR g.origin = 'upgrade' AND g.asked = 1)"
+    " AND CASE WHEN g.origin = 'upgrade' THEN"
+    f"  json_extract(g.kept_file, '{state.ASK_OVER}') IS NULL AND NOT EXISTS ("
     "  SELECT 1 FROM engine_grab_items j JOIN engine_grabs later ON later.id = j.grab_id"
     "  WHERE (j.episode_id = i.episode_id OR j.movie_id = i.movie_id)"
     "  AND later.id > g.id AND later.state = 'imported')"

@@ -516,6 +516,21 @@ def ask_again(conn: sqlite3.Connection, grab_id: int, now: str) -> None:
         )
 
 
+#: Set in a held grab's ``kept_file`` once a person has stopped or switched off what it is for.
+ASK_OVER = "$.ask_over"
+
+
+def end_asks(conn: sqlite3.Connection, items_sql: str, params: Iterable[object]) -> None:
+    """A person stopped or switched off the items of ``engine_grab_items`` that *items_sql*
+    picks: what they had asked for of them is over."""
+    conn.execute(
+        "UPDATE engine_grabs SET kept_file = json_set(COALESCE(kept_file, '{}'), ?, 1)"  # nosec B608
+        " WHERE state = 'held' AND id IN"
+        f" (SELECT grab_id FROM engine_grab_items WHERE {items_sql})",
+        (ASK_OVER, *params),
+    )
+
+
 def hold_failed_grab(
     conn: sqlite3.Connection,
     grab_id: int,

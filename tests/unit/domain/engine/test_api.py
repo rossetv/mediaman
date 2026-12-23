@@ -1205,6 +1205,67 @@ def test_a_download_left_over_by_a_second_copy_is_removed_from_downloads_alone(w
     assert (beside / "video.mkv").exists()
 
 
+_ONE = frozenset({EpisodeRef(1, 1)})
+
+
+def _switch_off(engine: Engine, _driver: Driver) -> None:
+    engine.set_episodes_wanted(SHOW, _ONE, False)
+
+
+def _leave_a_copy_asked_for(engine: Engine, driver: Driver, *, first=None, **grab) -> None:
+    """A person asks for another copy of an episode that is here and unwanted, as adopting a
+    library that follows nothing leaves it, and that copy holds nothing that can be placed."""
+    engine.add_title(SHOW)
+    driver.finish(_grabbed(engine, driver, _pack(1, [1], "a")))
+    rows = driver.conn.execute("SELECT id FROM engine_episodes WHERE file_id IS NOT NULL")
+    store.set_episodes_monitored(driver.conn, [row[0] for row in rows], False)
+    if first:
+        first(engine, driver)
+    better = _pack(1, [1], "b")
+    driver.offer(better)
+    driver.fail_unplaced(engine.grab(better, replace_existing=True, **grab))
+
+
+@pytest.mark.parametrize("world", [_live], indirect=True, ids=["live"])
+@pytest.mark.parametrize(
+    "asked",
+    [{"pressed": True}, {"picked": True, "first": _switch_off}],
+    ids=["another-copy", "picked-after-a-switch-off"],
+)
+def test_a_copy_a_person_asked_for_waits_for_a_fix_though_the_episode_is_unwanted(world, asked):
+    engine, driver = world
+
+    _leave_a_copy_asked_for(engine, driver, **asked)
+
+    assert len(failures.held_problems(driver.conn)) == 1
+
+
+def _get_the_next(engine: Engine, driver: Driver) -> str:
+    release = _pack(1, [1], "c")
+    driver.offer(release)
+    return engine.grab(release, replace_existing=True, pressed=True)
+
+
+@pytest.mark.parametrize("world", [_live], indirect=True, ids=["live"])
+@pytest.mark.parametrize(
+    "then",
+    [
+        _switch_off,
+        lambda engine, driver: engine.retry(_get_the_next(engine, driver), fetch_next=False),
+        lambda engine, driver: driver.finish(_get_the_next(engine, driver)),
+        lambda engine, _driver: engine.forget_files(SHOW),
+    ],
+    ids=["switched-off", "next-copy-stopped", "next-copy-imported", "removed"],
+)
+def test_a_copy_a_person_asked_for_stops_waiting_once_the_ask_is_over(world, then):
+    engine, driver = world
+    _leave_a_copy_asked_for(engine, driver, pressed=True)
+
+    then(engine, driver)
+
+    assert failures.held_problems(driver.conn) == ()
+
+
 def test_evicting_a_title_drops_its_kept_download_too(world):
     engine, driver = world
     _, following = _kept_beside_the_next(engine, driver)
