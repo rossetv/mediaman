@@ -643,3 +643,18 @@ def test_a_german_original_title_is_also_known_with_its_umlauts_written_out() ->
     )
 
     assert "Moewenbruecke" in [a.title for a in client.movie(77).alt_titles]
+
+
+@pytest.mark.parametrize(
+    ("others", "spelt"),
+    [([], ["Die Moewenbruecke"]), ([{"id": 2, "title": "Die Moewenbruecke"}], [])],
+)
+def test_a_films_written_out_spelling_is_left_to_another_film_that_is_named_so(others, spelt):
+    record = {"title": "Die Möwenbrücke", "original_language": "de", "release_date": "2019-05-01"}
+    record["alternative_titles"] = {}
+    found = {"results": [{**o, "release_date": "2019-03-01"} for o in others]}
+    client, _ = _client(
+        lambda path, params: found if path == "/search/movie" else {**_movie([]), **record}
+    )
+
+    assert [a.title for a in client.movie(77).alt_titles if a.source == "tmdb"] == spelt
