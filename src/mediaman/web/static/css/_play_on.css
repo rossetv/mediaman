@@ -56,9 +56,9 @@
 @keyframes play-on-dim { from { opacity: 0; } }
 @keyframes play-on-undim { to { opacity: 0; } }
 
-.play-on__head { display: flex; align-items: center; gap: 4px; min-height: 44px; padding-left: 12px; font-size: 15px; font-weight: 600; }
+.play-on__head { display: flex; align-items: center; gap: 4px; min-height: 44px; padding-left: 12px; font-size: calc(15rem / 17); font-weight: 600; }
 .play-on__head > span { flex: 1; min-width: 0; }
-.play-on__head button { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; font-size: 15px; color: var(--t2); transition: color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out); }
+.play-on__head button { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; font-size: calc(15rem / 17); color: var(--t2); transition: color var(--dur-fast) var(--ease-out), background var(--dur-fast) var(--ease-out); }
 @media (hover: hover) {
   .play-on__head button:hover { color: var(--t1); background: var(--hair); }
 }
@@ -76,9 +76,9 @@
 .play-on__icon { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: var(--r-md); background: var(--s3); color: var(--t2); }
 .play-on__icon .ico { width: 20px; height: 20px; }
 .play-on__row.is-on .play-on__icon { background: var(--rgba-accent-bg); color: var(--accent-text); }
-.play-on__text { flex: 1; min-width: 0; font-size: 15px; line-height: 1.3; }
+.play-on__text { flex: 1; min-width: 0; font-size: calc(15rem / 17); line-height: 1.3; }
 .play-on__text b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-weight: 500; overflow-wrap: anywhere; }
-.play-on__text small { display: block; margin-top: 1px; font-size: 13px; color: var(--t2); overflow-wrap: anywhere; }
+.play-on__text small { display: block; margin-top: 1px; font-size: calc(13rem / 17); color: var(--t2); overflow-wrap: anywhere; }
 .play-on__end { flex: none; display: flex; align-items: center; color: var(--t3); }
 .play-on__end .ico { font-size: 13px; }
 .play-on__row.is-on .play-on__end .ico { font-size: 15px; color: var(--accent); }
@@ -90,14 +90,14 @@
 @keyframes play-on-spin { to { transform: rotate(360deg); } }
 
 .play-on__rule { height: 1px; margin: 6px 12px; background: var(--hair-strong); }
-.play-on__note { padding: 8px 12px 10px; font-size: 13px; line-height: 1.45; color: var(--t2); }
-.play-on__say { margin: 2px 6px 8px; padding: 12px; border-radius: var(--r-md); background: var(--s3); font-size: 14px; line-height: 1.45; color: var(--t2); overflow-wrap: anywhere; }
+.play-on__note { padding: 8px 12px 10px; font-size: calc(13rem / 17); line-height: 1.45; color: var(--t2); }
+.play-on__say { margin: 2px 6px 8px; padding: 12px; border-radius: var(--r-md); background: var(--s3); font-size: calc(14rem / 17); line-height: 1.45; color: var(--t2); overflow-wrap: anywhere; }
 .play-on__say.is-new { animation: play-on-in var(--dur) var(--ease-out); }
 .play-on__say b { display: block; margin-bottom: 2px; font-weight: 600; color: var(--t1); }
 .play-on__say.is-bad b { color: var(--danger-text); }
 .play-on__say code { font: inherit; font-weight: 500; color: var(--t1); }
 /* What its button does, under what it says. */
-.play-on__say-note { display: block; margin-top: 4px; font-size: 13px; color: var(--t3); }
+.play-on__say-note { display: block; margin-top: 4px; font-size: calc(13rem / 17); color: var(--t3); }
 .play-on__say .btn { margin-top: 10px; }
 .play-on__say .btn + .btn { margin-left: 8px; }
 /* The box is in the button's own grey. */
@@ -106,31 +106,31 @@
 .play-on__say .btn--danger { background: var(--danger-solid); color: #fff; }
 .play-on__say .btn,
 .play-on__pair .btn { min-height: 44px; }
-.play-on__wait { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 12px; font-size: 14px; color: var(--t2); }
+.play-on__wait { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 12px; font-size: calc(14rem / 17); color: var(--t2); }
 
 /* Pairing: the code the TV shows, then its name. */
 .play-on__pair { padding: 4px 12px 14px; }
-.play-on__pair p { margin-bottom: 12px; font-size: 14px; line-height: 1.45; color: var(--t2); }
-.play-on__pair ol { margin: 0 0 14px; padding: 0; list-style: none; counter-reset: step; font-size: 14px; line-height: 1.45; color: var(--t2); }
+.play-on__pair p { margin-bottom: 12px; font-size: calc(14rem / 17); line-height: 1.45; color: var(--t2); }
+.play-on__pair ol { margin: 0 0 14px; padding: 0; list-style: none; counter-reset: step; font-size: calc(14rem / 17); line-height: 1.45; color: var(--t2); }
 .play-on__pair li { position: relative; padding: 0 0 8px 32px; counter-increment: step; }
-.play-on__pair li::before { content: counter(step); position: absolute; left: 0; top: -1px; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--s4); font-size: 12px; font-weight: 600; color: var(--t1); }
+.play-on__pair li::before { content: counter(step); position: absolute; left: 0; top: -1px; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--s4); font-size: calc(12rem / 17); font-weight: 600; color: var(--t1); }
 .play-on__pair li b { font-weight: 600; color: var(--t1); overflow-wrap: anywhere; }
 .play-on__code { position: relative; display: flex; gap: 8px; margin-bottom: 10px; }
-.play-on__code i { flex: 1; display: grid; place-items: center; height: 56px; border: 1px solid var(--field-edge); border-radius: var(--r-md); background: var(--s2); font: 600 24px/1 var(--font-display); font-variant-numeric: tabular-nums; transition: border-color var(--dur-fast) var(--ease-out); }
+.play-on__code i { flex: 1; display: grid; place-items: center; height: 56px; border: 1px solid var(--field-edge); border-radius: var(--r-md); background: var(--s2); font: 600 calc(24rem / 17)/1 var(--font-display); font-variant-numeric: tabular-nums; transition: border-color var(--dur-fast) var(--ease-out); }
 .play-on__code i:nth-of-type(4) { margin-left: 10px; }
 .play-on__code i.at { border-color: var(--accent); }
 .play-on__code.is-bad i { border-color: var(--danger-text); }
 .play-on__code:focus-within i.at { outline: 1px solid var(--accent); }
-.play-on__code input { position: absolute; inset: 0; width: 100%; opacity: 0; font-size: 16px; cursor: text; }
-.play-on__pair .play-on__why { min-height: 20px; margin-bottom: 8px; font-size: 13px; }
+.play-on__code input { position: absolute; inset: 0; width: 100%; opacity: 0; font-size: max(16px, calc(16rem / 17)); cursor: text; }
+.play-on__pair .play-on__why { min-height: 20px; margin-bottom: 8px; font-size: calc(13rem / 17); }
 .play-on__pair .play-on__why.is-bad { color: var(--danger-text); }
 .play-on__pair .btn--primary { width: 100%; }
 .play-on__pair .btn + .btn { margin-left: 8px; }
-.play-on__pair .inp { width: 100%; min-height: 44px; margin: 0 0 12px; font-size: 16px; }
+.play-on__pair .inp { width: 100%; min-height: 44px; margin: 0 0 12px; font-size: max(16px, calc(16rem / 17)); }
 .play-on__pair .pill-row { margin-bottom: 12px; }
 .play-on__pair .fpill { min-height: 44px; background: var(--s3); }
 .play-on__pair .fpill.on { background: var(--t1); }
-.play-on__pair .play-on__ok { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; font-size: 15px; font-weight: 600; color: var(--t1); }
+.play-on__pair .play-on__ok { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; font-size: calc(15rem / 17); font-weight: 600; color: var(--t1); }
 .play-on__ok .ico { font-size: 20px; color: var(--success); }
 
 @media (max-width: 699.98px) {

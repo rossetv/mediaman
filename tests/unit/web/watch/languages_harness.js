@@ -200,7 +200,7 @@ const scenarios = {
   /* Of two copies on a title's page the second is only taken as a person picks it: what the offer
      says of each, and the lines of the list of both. */
   async pageTakenOnlyByAPerson() {
-    const why = 'the downloads by ELSE so far were of Another Show (2010)';
+    const why = 'the downloads by ELSE so far were, or may be, of Another Show (2010)';
     const p = titlePage({ found: { '/audio?': { found: [COPIES[0], { ...COPIES[1], why }] } } });
     await p.open();
     press(p.button('pl', 'audio'));
@@ -371,7 +371,7 @@ const scenarios = {
   /* Of two copies found the second is one mediaman does not take by itself: what each card says, and
      what the question before it is asked for says. */
   async takenOnlyByAPerson() {
-    const why = 'the downloads by ELSE so far were of Another Show (2010)';
+    const why = 'the downloads by ELSE so far were, or may be, of Another Show (2010)';
     const copy = (told) => ({ languages: ['fr'], quality: '1080p', size_bytes: 1e9, age_days: 1, indexer: null, season_pack: false, loses: [], waits: false, evicts: false, why: told });
     const p = page([{ ...LANGS, copies: [{ id: 7, language: 'fr', status: 'failed' }] },
       { have: { languages: ['en'] }, found: [copy(null), copy(why)] }]);

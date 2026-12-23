@@ -424,6 +424,60 @@ def test_a_season_is_on_its_way_only_while_something_brings_it(part, outage, sai
     assert line["text"] == said
 
 
+def _replaced(numbers: list[int], **part) -> tuple[dict, dict]:
+    """A show that plays, all of whose Season 1 is here while files of it are to be replaced."""
+    d, now = _title("ttl_here_show")
+    now["seasons"] = [{
+        **now["seasons"][0], "status": "held", "have": 30, "out": 30, "all": 30, "coming": [],
+        "airs": None, "part": {
+            "state": "stuck", "percent": None, "minutes": None, "looking": False,
+            "told": "none_taken", "day": None, "stuck": None, "replacing": numbers, **part,
+        },
+    }]  # fmt: skip
+    return d, now
+
+
+@pytest.mark.parametrize(
+    ("numbers", "part", "row", "line"),
+    [
+        (
+            [1, 2], {},
+            "30 episodes · Another copy of 2 episodes waits its turn",
+            "Another copy of 2 episodes of Season 1 is looked for when its turn comes.",
+        ),
+        (
+            [4], {"looking": True},
+            "30 episodes · Looking for another copy of episode 4",
+            "Looking for another copy of Season 1, episode 4.",
+        ),
+    ],
+)  # fmt: skip
+def test_a_season_that_is_all_here_never_reads_as_not_found(numbers, part, row, line) -> None:
+    for admin in (True, False):
+        d, now = _replaced(numbers, **part)
+        said, under = _ask(["season", now["seasons"][0], admin, now], ["line", d, now, admin])
+        assert (said["mark"], said["text"]) == ("here", row)
+        assert under["text"] == line
+
+
+def test_a_season_that_lacks_episodes_speaks_before_one_that_is_all_here() -> None:
+    d, now = _replaced([1])
+    lacks = {**now["seasons"][0], "number": 2, "status": "asked", "have": 0}
+    lacks["part"] = {**lacks["part"], "replacing": []}
+    now["seasons"].append(lacks)
+    (line,) = _ask(["line", d, now, True])
+    assert line["text"].startswith("Season 2: ")
+
+
+def test_a_stuck_season_says_which_of_its_episodes_and_why_in_a_sentence() -> None:
+    why = "Season 3, episode 11 runs 54 minutes, so it may hold two episodes."
+    d, now = _one_coming({"state": "needs_attention", "stuck": "other", "why": why})
+    line, row = _ask(["line", d, now, True], ["season", now["seasons"][1], True, now])
+    said = "Episode 11 runs 54 minutes, so it may hold two episodes."
+    assert line["text"] == f"Season 3 is stuck. {said}"
+    assert row["text"] == f"Needs you. {said}"
+
+
 def test_a_season_that_comes_in_several_downloads_is_told_of_all_of_them() -> None:
     each = [{"n": n, "percent": p} for n, p in ((1, 41), (2, 12), (3, None))]
     # The first lands in 12 minutes, and all of them in 40.

@@ -488,7 +488,7 @@ def test_a_stuck_part_beside_one_that_moves_leaves_the_state_and_names_the_part(
         "downloading",
         "needs",
         "Episode 2",
-        "The copy is locked",
+        "Season 1, episode 2: The copy is locked.",
     )
 
 
@@ -649,6 +649,18 @@ def test_a_chosen_copy_that_waits_for_room_can_be_stopped_and_has_no_smaller_one
 
     assert (row.item["copy"], row.item["stuck"]) == ("another", "room")
     assert row.item["can"] == ["room", "stop"]
+
+
+def test_a_chosen_copy_no_title_goes_for_offers_no_make_room_and_only_waits():
+    held = _queued(
+        "needs_attention", 1, attention=NO_ROOM, replaces_existing=True, asked=True,
+        unfetched=True, costs_none=True,
+    )  # fmt: skip
+    (row,) = _gathered(held, room={held.ref: (False, {"need": 5})}, makes_room=True)
+
+    item = row.item
+    assert (item["state"], item["can"]) == ("waiting_for_space", ["stop"])
+    assert "stuck" not in item
 
 
 @pytest.mark.parametrize("doubted", [True, False])
@@ -1472,6 +1484,35 @@ def test_a_paused_episode_leaves_the_question_about_a_held_copy(conn, people, fa
 
     assert (row["stuck"], row["kept"]["download"]) == ("doubt", held)
     assert {"use", "remove", "resume"} <= set(row["can"])
+
+
+@pytest.mark.parametrize(
+    ("reason", "said"),
+    [
+        (
+            "it runs 54 minutes, so it may hold two episodes",
+            "Season 1, episode 2 runs 54 minutes, so it may hold two episodes.",
+        ),
+        ("its length is not known", "Season 1, episode 2: its length is not known."),
+        ("The copy is locked", "Season 1, episode 2: The copy is locked."),
+    ],
+)
+def test_why_a_part_of_a_show_is_stuck_is_a_sentence_that_names_the_episode(
+    conn, people, fake, reason, said
+):
+    first, second, *_ = _busy(fake)
+    fake.hold(second, reason)
+
+    row = _busy_row(conn)
+    part = titles.parts(titles.built(conn, KEY), "tv-702")[1]
+
+    assert (row["why"], part["why"]) == (said, said)
+
+
+def test_why_a_film_is_stuck_is_a_sentence(conn, people, fake):
+    fake.hold(_download(fake), "it runs 54 minutes, and may be another film")
+
+    assert _one(conn)["why"] == "The video runs 54 minutes, and may be another film."
 
 
 def test_two_sets_of_leftovers_never_share_a_key():

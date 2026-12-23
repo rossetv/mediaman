@@ -221,12 +221,14 @@ def _episode_ids(
 
 
 def _through(series: ParsedSeries, episodes: tuple[Episode, ...]) -> list[Episode]:
-    """The episodes the absolute numbers count through the whole show."""
+    """The episodes the absolute numbers count through the whole show; a special only where no
+    regular episode has its number."""
+    regular = {e.absolute for e in episodes if e.season > 0}
     return _each(
         series.absolute_episodes,
         episodes,
         lambda e, n: e.scene_absolute == n,
-        lambda e, n: e.absolute == n,
+        lambda e, n: e.absolute == n and (e.season > 0 or n not in regular),
     )
 
 

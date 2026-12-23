@@ -19,6 +19,7 @@ from mediaman.domain.engine.metadata.tmdb import (
     TmdbNotFoundError,
     TmdbRateLimitedError,
     TmdbResponseError,
+    TmdbUnreachableError,
 )
 from mediaman.platform.http.client import SafeHTTPError, SafeHTTPRateLimited
 
@@ -141,6 +142,28 @@ def test_talk_shows_and_news_are_posted_by_date(kind, by_date) -> None:
     route = _series_route({1: 1})
     client, _ = _client(lambda path, params: {**route(path, params), "type": kind})
     assert client.series(42).by_date is by_date
+
+
+@pytest.mark.parametrize(
+    ("genres", "language", "origins", "anime"),
+    [
+        (["Drama", "Comedy", "Animation"], "ja", ["JP"], True),
+        (["Animation"], "en", ["US", "JP"], True),
+        (["Animation"], "ja", None, True),
+        (["Animation"], "en", ["US"], False),
+        (["Drama"], "ja", ["JP"], False),
+        (None, "ja", ["JP"], False),
+    ],
+)
+def test_animation_from_japan_is_anime(genres, language, origins, anime) -> None:
+    route = _series_route({1: 1})
+    record = {
+        "genres": genres and [{"name": g} for g in genres],
+        "original_language": language,
+        "origin_country": origins,
+    }
+    client, _ = _client(lambda path, params: {**route(path, params), **record})
+    assert client.series(42).anime is anime
 
 
 def test_seasons_are_fetched_in_batches_within_the_append_limit() -> None:
@@ -379,7 +402,11 @@ def test_changed_ids_refuses_a_kind_it_does_not_know() -> None:
         (SafeHTTPError(403, "bad", "api.themoviedb.org/3/tv/1"), TmdbAuthError),
         (SafeHTTPError(404, "none", "api.themoviedb.org/3/tv/1"), TmdbNotFoundError),
         (SafeHTTPError(503, "down", "api.themoviedb.org/3/tv/1"), TmdbError),
-        (requests.ConnectionError("reset"), TmdbError),
+        (
+            SafeHTTPError(0, "transport error: ReadTimeout", "api.themoviedb.org/3/tv/1"),
+            TmdbUnreachableError,
+        ),
+        (requests.ConnectionError("reset"), TmdbUnreachableError),
         (ValueError("not json"), TmdbResponseError),
         ([1, 2], TmdbResponseError),
     ],

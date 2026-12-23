@@ -30,7 +30,7 @@ from mediaman.domain.engine.metadata.types import (
 )
 from mediaman.domain.library.metadata.tmdb import dicts_in, year_of
 from mediaman.platform.http import SafeHTTPClient, SafeHTTPError, SSRFRefused
-from mediaman.platform.http.client import SafeHTTPRateLimited
+from mediaman.platform.http.client import SafeHTTPRateLimited, no_answer
 
 _BASE = "https://api.themoviedb.org/3"
 _SOURCE = "tmdb"
@@ -72,6 +72,10 @@ class TmdbRateLimitedError(TmdbError):
     def __init__(self, message: str, retry_after: float | None = None) -> None:
         super().__init__(message)
         self.retry_after = retry_after
+
+
+class TmdbUnreachableError(TmdbError):
+    """TMDB gave no answer."""
 
 
 class TmdbResponseError(TmdbError):
@@ -218,6 +222,15 @@ def _is_whole(show: Mapping[str, Any], seasons: Iterable[SeasonInfo]) -> bool:
     )
 
 
+def _is_anime(show: Mapping[str, Any]) -> bool:
+    genres = {(_text(g.get("name")) or "").lower() for g in dicts_in(show, "genres")}
+    origins = show.get("origin_country")
+    japanese = show.get("original_language") == "ja" or (
+        isinstance(origins, list) and "JP" in origins
+    )
+    return "anime" in genres or ("animation" in genres and japanese)
+
+
 def _season_numbers(show: Mapping[str, Any]) -> list[int]:
     return [
         number
@@ -264,6 +277,7 @@ class TmdbMetadataClient:
                 seasons=seasons,
                 alt_titles=_alt_titles(dicts_in(show.get("alternative_titles"), "results")),
                 by_date=show.get("type") in _BY_DATE,
+                anime=_is_anime(show),
                 whole=_is_whole(show, seasons),
             )
         except (ValueError, TypeError) as exc:
@@ -511,7 +525,9 @@ class TmdbMetadataClient:
         except SafeHTTPError as exc:
             raise _http_error(exc) from None
         except (SSRFRefused, requests.RequestException) as exc:
-            raise TmdbError(f"TMDB could not be reached ({type(exc).__name__})") from None
+            raise TmdbUnreachableError(
+                f"TMDB could not be reached ({type(exc).__name__})"
+            ) from None
         try:
             payload = response.json()
         except ValueError:
@@ -527,4 +543,6 @@ def _http_error(exc: SafeHTTPError) -> TmdbError:
         return TmdbAuthError(f"TMDB refused the read token (HTTP {status})")
     if status == 404:
         return TmdbNotFoundError("TMDB has no such item (HTTP 404)")
+    if no_answer(exc):
+        return TmdbUnreachableError("TMDB did not answer")
     return TmdbError(f"TMDB request failed ({exc.status_words})")

@@ -92,12 +92,14 @@ async function page(first, answer = () => undefined) {
   doc.body.appendChild(build(doc, ['div', { id: 'setg-downloading-bar' }, ['button', { 'data-save': '' }], ['button', { 'data-discard': '' }]]));
   const seen = { requests: [], toasts: [], opened: [], asked: [] };
   const timers = [];
+  const onWindow = {};
   let read = first;
   const ctx = {
     document: doc, console, URL, URLSearchParams,
     CustomEvent: class { constructor(type) { this.type = type; } },
     location: { pathname: '/', search: '', href: 'http://app.example/', origin: 'http://app.example' },
-    addEventListener() {}, removeEventListener() {},
+    innerWidth: 1200, removeEventListener() {},
+    addEventListener: (type, fn) => { (onWindow[type] = onWindow[type] || []).push(fn); },
     setTimeout: (fn) => timers.push(fn), clearTimeout: (id) => { if (id) timers[id - 1] = null; },
     matchMedia: () => ({ matches: false }), requestAnimationFrame: (fn) => fn(),
     fetch: (url, opts) => {
@@ -141,6 +143,7 @@ async function page(first, answer = () => undefined) {
   const texts = (s) => Array.from(all(s)).map((n) => n.textContent);
   return {
     D, W: ctx.MM.settings.downloadingWords, doc, seen, show, $, all, card, texts,
+    resize: (width) => { ctx.innerWidth = width; (onWindow.resize || []).forEach((fn) => fn({})); },
     title: () => card().querySelector('.dlg-now__t').textContent,
     async press(sel) { click(doc, $(sel)); await settle(); },
     async type(value) { const i = $('.dlg-fix .inp'); i.value = value; fire(doc, i, 'input'); },
@@ -238,6 +241,40 @@ const scenarios = {
       await settle();
       out[name] = { early, held: p.$('.dlg-now').style.minHeight || '' };
     }
+    return out;
+  },
+
+  // The height held for a fault that has passed, and what lets it go.
+  async heldLetGo() {
+    const held = async () => {
+      let land;
+      const later = new Promise((resolve) => { land = resolve; });
+      const known = body([problem('nzbget_down')], { checking: true, libraries: [] });
+      const p = await page(body([]), (method, url) => (url === '/api/engine/downloading' ? later : url.endsWith('?known=true') ? known : undefined));
+      Object.defineProperty(p.$('.dlg-now'), 'offsetHeight', { value: 300 });
+      land(body([]));
+      await settle();
+      return p;
+    };
+    const height = (p) => p.card().style.minHeight || '';
+    let p = await held();
+    const out = { answered: height(p) };
+    p.resize(1200);
+    out.sameWidth = height(p);
+    p.resize(390);
+    out.narrower = height(p);
+    p = await held();
+    await p.show('settings/downloading/nzbget');
+    await p.show('settings/downloading');
+    out.backFromNzbget = height(p);
+    p = await held();
+    await p.show('settings/general');
+    await p.show('settings/downloading');
+    out.reopened = height(p);
+    p = await held();
+    p.D.data = body([problem('indexer_key', { level: 'warn' })]);
+    p.D.run.changed();
+    out.anotherCard = height(p);
     return out;
   },
 

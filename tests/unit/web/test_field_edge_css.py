@@ -99,7 +99,7 @@ def test_search_results_and_ask_go_two_across_at_the_width_all_titles_does() -> 
 
 def test_settings_fields_are_16px_on_a_coarse_pointer_at_any_width() -> None:
     # Below 16px a phone zooms the page when a field takes focus.
-    assert style(".setg-pg .inp", "_settings_pg.css", "(pointer: coarse)")["font-size"] == "16px"
+    assert px(style(".setg-pg .inp", "_settings_pg.css", "(pointer: coarse)")["font-size"]) == 16
 
 
 def test_downloading_cards_sit_on_canvas_in_forced_colours() -> None:

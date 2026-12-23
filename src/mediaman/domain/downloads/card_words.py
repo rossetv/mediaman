@@ -69,6 +69,8 @@ def _said(row: titles.Row, outage: str, setup: str) -> Says | None:
             return {"text": text, "icon": icon, "stuck": False, "arriving": False}
         return {"text": "Delayed", "icon": "i-circle-exclamation", "stuck": True, "arriving": False}
     if state in _SEARCHED:
+        if item.get("copy") and not (item.get("looking") or item.get("told") == "another"):
+            return None  # it is here, and only no other copy of it has been found
         text, icon = _search_words(item), "i-magnifying-glass"
         if setup:
             text, icon = "Not looking yet", "i-clock"

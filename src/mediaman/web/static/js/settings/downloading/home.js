@@ -36,6 +36,7 @@
   var allIndexers = false;
   var allHeld = false;
   var typed = null; // {key, value}: typed into the early card's field, until that field is drawn again
+  var heldWidth = 0; // the window's width as the card's height was held
 
   /* ── Small parts ── */
 
@@ -291,6 +292,13 @@
     return acts && acts.length ? '<div class="dlg-acts">' + acts.map(function (act) { return actHtml(act, held); }).join('') + '</div>' : '';
   }
 
+  /* The height held so that nothing moves as the answer comes is let go where nothing under the
+     card is being read: the view come to again, another card in its place, another width. */
+  function release() {
+    var now = view && part('now');
+    if (now) now.style.minHeight = '';
+  }
+
   /* What the early card's field takes back when it is drawn again as *key*. */
   function typedFor(key) { return typed && typed.key === key ? typed.value : ''; }
 
@@ -301,6 +309,7 @@
     var had = now.contains(document.activeElement);
     var fresh = before !== card.key;
     if (fresh) {
+      if (before) release();
       now.setAttribute('data-key', card.key);
       now.innerHTML = cardHtml(!!before, routeHtml(), '', '', '', '');
       if (card.fix) {
@@ -747,7 +756,10 @@
       });
       paint(!!on);
       // A card drawn from what was known is never made shorter by the answer: nothing under it moves.
-      if (waited && D.known) part('now').style.minHeight = held + 'px';
+      if (waited && D.known) {
+        part('now').style.minHeight = held + 'px';
+        heldWidth = window.innerWidth;
+      }
       if (held) grow(part('now'), held);
       if (on && part('now').getAttribute('data-key') === early.getAttribute('data-key')) {
         var again = part('now').querySelector('.dlg-fix .' + on.getAttribute('class').split(' ')[0]);
@@ -779,9 +791,14 @@
     if (d.group !== 'settings') return;
     // Seen to on another page, a refusal here would be out of date.
     if (d.view !== BASE) change.refused = null;
+    else release();
     D.run.show(d.view === BASE, d.view !== BASE && d.view.indexOf(BASE + '/') !== 0);
   });
   document.addEventListener('mm:you-hidden', function (e) {
     if (e.detail && e.detail.group === 'settings') D.run.show(false, true);
+  });
+  // A phone's address bar changes the height alone, as the page under the thumb is scrolled.
+  window.addEventListener('resize', function () {
+    if (window.innerWidth !== heldWidth) release();
   });
 })();

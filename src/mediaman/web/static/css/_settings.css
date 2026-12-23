@@ -22,8 +22,8 @@
   border-bottom: 1px solid var(--hair);
 }
 .setg-row:last-child { border-bottom: 0; }
-.setg-row-lbl { font-weight: 500; font-size: 14px; }
-.setg-row-sub { color: var(--t3); font-size: 13px; margin-top: 2px; }
+.setg-row-lbl { font-weight: 500; font-size: calc(14rem / 17); }
+.setg-row-sub { color: var(--t3); font-size: calc(13rem / 17); margin-top: 2px; }
 
 /* A settings row's inline action (Test, Sync now): a small ghost .btn. */
 .btn-test {
@@ -33,7 +33,7 @@
   gap: 6px;
   min-height: 32px;
   padding: 0 14px;
-  font-size: 12px;
+  font-size: calc(12rem / 17);
   font-weight: 500;
   border: 1px solid var(--hair-strong);
   border-radius: var(--r-pill);

@@ -237,7 +237,7 @@ def test_a_copy_there_is_no_room_for_is_offered_and_waits_for_room(alice, engine
 
 
 def test_a_copy_only_a_person_takes_is_offered_last_with_why_and_can_be_asked_for(alice, engine):
-    why = "the downloads by ELSE so far were of Another Show (2010)"
+    why = "the downloads by ELSE so far were, or may be, of Another Show (2010)"
     engine.offer(
         release(
             SHOW, "Show.S01E07.ENG.2160p", quality="Bluray-2160p", languages=("en",),

@@ -326,8 +326,10 @@ _WRITES = {
     "fail_release": lambda c: state.fail_release(c, 1, NOW, error="x"),
     "take_back_grab": lambda c: state.take_back_grab(c, 1, NOW, client_job_id="7"),
     "hold_failed_grab": lambda c: state.hold_failed_grab(c, 1, NOW, error="x"),
+    "name_kept_file": lambda c: state.name_kept_file(c, 1, "{}"),
     "drop_in_doubt": lambda c: state.drop_in_doubt(c, 1, NOW),
     "use_kept": lambda c: state.use_kept(c, 1, NOW, why="used", replace=[]),
+    "hand_over": lambda c: state.hand_over(c, 1, 2, [1], NOW, why="x"),
     "ask_again": lambda c: state.ask_again(c, 1, NOW),
     "cancel_grab": lambda c: state.cancel_grab(c, 1, NOW, error="x"),
     "release_kept": lambda c: state.release_kept(c, 1, NOW),
@@ -340,9 +342,13 @@ _WRITES = {
     "add_blocklist": lambda c: state.add_blocklist(c, "tv", 1, "r", NOW),
     "choose_release": lambda c: state.choose_release(c, 1, 0, outcome="no_space"),
     "refuse_release": lambda c: state.refuse_release(c, 1, 0, NOW, reason="x"),
+    "narrow_chosen": lambda c: state.narrow_chosen(c, "tv", 1, [(1, "g")], [2]),
     "forget_chosen": lambda c: state.forget_chosen(c, "tv", 1, [(1, "g")]),
     "look_for_chosen": lambda c: state.look_for_chosen(
         c, "tv", 1, [(1, "g")], datetime.now(UTC), [state.Look()]
+    ),
+    "note_silent": lambda c: state.note_silent(
+        c, "tv", 1, [(1, "g")], ["1 way"], datetime.now(UTC)
     ),
     "add_post": lambda c: state.add_post(c, "tv", 1, "wish-1-0", {}, "way"),
     "put_off_chosen": lambda c: state.put_off_chosen(c, "tv", 1, "wish-1-0", tries=1, after=NOW),
@@ -373,6 +379,7 @@ def test_every_write_of_the_state_store_is_guarded():
         "in_doubt_by_slot",
         "chosen_releases",
         "titles_chosen_for",
+        "silent_key",
         "grab_slots",
         "another_copy_of",
         "imported_since",
@@ -381,7 +388,7 @@ def test_every_write_of_the_state_store_is_guarded():
         "given_up_items",
         "import_waits",
         "doubted_since",
-        "seasons_with_wrong_copies",
+        "wrong_copies",
     }
     public = {
         name

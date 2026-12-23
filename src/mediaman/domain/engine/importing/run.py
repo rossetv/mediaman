@@ -565,6 +565,47 @@ def kept_folders(conn: sqlite3.Connection) -> dict[str, dict[str, Any]]:
     return found if isinstance(found, dict) else {}
 
 
+#: Set in a folder's record once a person has said that it may go.
+CLEAR = "clear"
+
+
+def past_folders(conn: sqlite3.Connection) -> dict[str, dict[str, Any]]:
+    """The kept folders that nobody was asked about: all of the downloads they are of are over, and
+    none is held for a person. One whose videos could not be read is left out."""
+    over = {
+        row[0]
+        for row in conn.execute(
+            "SELECT tracking_id FROM engine_grabs WHERE state IN ('imported', 'failed')"
+        )
+    }
+    return {
+        folder: kept
+        for folder, kept in kept_folders(conn).items()
+        if kept.get("videos") and kept.get("by") and set(kept["by"]) <= over and CLEAR not in kept
+    }
+
+
+def past_ref(folders: Mapping[str, Mapping[str, Any]]) -> str:
+    """What stands for *folders* with the videos they hold."""
+    held = sorted((folder, kept["videos"]) for folder, kept in folders.items())
+    return sha256(json.dumps(held).encode()).hexdigest()[:16]
+
+
+def let_go_past(conn: sqlite3.Connection, ref: str) -> bool:
+    """Mark the past folders, for the watcher to delete, where *ref* still stands for them."""
+    with state.own_transaction(conn):
+        going = past_folders(conn)
+        if not going or past_ref(going) != ref:
+            return False
+        kept = kept_folders(conn)
+        for folder, of in going.items():
+            kept[folder] = {k: v for k, v in of.items() if k != "stays"} | {CLEAR: True}
+        conn.execute(
+            "UPDATE engine_meta SET value = ? WHERE key = ?", (json.dumps(kept), KEPT_FOLDERS)
+        )
+    return True
+
+
 def folder_owners(conn: sqlite3.Connection, *, but: str | None = None) -> list[cleanup.Grabbed]:
     """Who may have files in a folder of the client's, besides its jobs (cleanup.sharer_of):
     unfinished_titles, and the finished downloads whose folder is kept for a video. A new
@@ -572,7 +613,7 @@ def folder_owners(conn: sqlite3.Connection, *, but: str | None = None) -> list[c
     return unfinished_titles(conn, but=but) + [
         cleanup.Grabbed(posixpath.basename(folder), tracking, "held")
         for folder, kept in kept_folders(conn).items()
-        if os.path.isdir(folder)
+        if CLEAR not in kept and os.path.isdir(folder)
         for tracking in kept.get("by", [""])
         if tracking != but
     ]
@@ -756,8 +797,11 @@ class Importer:
         """Hold a failed grab whose folder stays for a video, so that a person sees it."""
         if done.result is Result.FAILED and done.folder is Folder.KEPT and done.grab_id is not None:
             reason, now = not_placed_reason(*why_kept(done.flagged)), self._clock()
-            in_doubt = any(f.in_doubt or f.reason is Reason.WHOSE for f in done.flagged)
-            usable = self._usable(grab, done.flagged) if in_doubt else None
+            doubts = [f for f in done.flagged if f.in_doubt or f.reason is Reason.WHOSE]
+            in_doubt = bool(doubts)
+            short = {f.file.relative for f in doubts if f.reason is Reason.PART}
+            by_length = short if len(short) == len(doubts) else set()
+            usable = self._usable(grab, done.flagged, by_length) if in_doubt else None
             if state.hold_failed_grab(
                 conn, done.grab_id, now, error=reason, in_doubt=in_doubt, kept_file=usable
             ):
@@ -765,16 +809,16 @@ class Importer:
                 if held is not None and in_doubt:
                     _trim_in_doubt(conn, held["kind"], held["title_id"], now)
 
-    def _usable(self, grab: GrabMatch, flagged: Sequence[Left]) -> str:
+    def _usable(self, grab: GrabMatch, flagged: Sequence[Left], by_length: Collection[str]) -> str:
         """What would be imported of *flagged*, all that is left of a download, were a person to say
-        that it is the title's, as ``engine_grabs.kept_file`` keeps it."""
+        that it is the title's, as ``engine_grabs.kept_file`` keeps it. *by_length* are
+        the videos they are asked of for their length alone, which then no longer speaks against
+        these."""
         files = [f.file for f in flagged if f.reason is not Reason.DISC]
-        said = dataclasses.replace(grab, picked=True, used=True)
+        said = dataclasses.replace(grab, picked=True, used=True, whole=frozenset(by_length))
         chosen = [c.file for c in select_files(files, said, read=self._read).chosen]
         shown = chosen or sorted(files, key=lambda f: -f.size)[:1]
-        name = shown[0].path.name if len(shown) == 1 else grab.release_title
-        size = sum(f.size for f in shown)
-        return json.dumps({"file": name, "videos": len(chosen), "bytes": size})
+        return _as_kept(grab, shown, len(chosen), by_length)
 
     def _look_through(
         self,
@@ -884,7 +928,7 @@ class Importer:
             if other := look.other_show(file):
                 return other
             if short := look.short(file):
-                return Left(file, Reason.PART, short)
+                return Left(file, Reason.PART, short, in_doubt=look.listed_wrong(file))
             return why.get(file.path, Left(file, Reason.NOT_MAIN))
 
         return [judge(f) for f in videos] + stays
@@ -1050,7 +1094,9 @@ class Importer:
         when that cannot be read, None when it has none, or they hold other episodes too."""
         files = _old_files(conn, grab, ids)
         if any(
-            row is not None and _other_show_state(row) not in (None, namesakes.KEPT)
+            row is not None
+            and _other_show_state(row) not in (None, namesakes.KEPT)
+            and namesakes.DUBBED not in (row["other_show_state"], row["other_show_why"])
             for row in (_file_row(conn, grab.kind, f) for f in files)
         ):
             return None  # another show's, or it may be: it says nothing of this one's length
@@ -1089,7 +1135,7 @@ class Importer:
         files = conn.execute(
             "SELECT f.id FROM engine_episodes e JOIN engine_episode_files f ON f.id = e.file_id"
             f" WHERE e.series_id = ? AND e.season_number > 0 AND e.id NOT IN ({marks})"
-            " AND f.other_show_state IS NULL"
+            f" AND {namesakes.OWN_SQL}"
             " GROUP BY f.id HAVING COUNT(*) = 1 ORDER BY e.season_number != ?, f.id DESC LIMIT 3",
             (grab.title_id, *ids, season),
         ).fetchall()
@@ -1324,7 +1370,7 @@ class Importer:
                 # that may go: nothing has weighed the one against the other.
                 stays = upgrades if known is None else known != namesakes.TAKEN
                 reason = Reason.SPARED if stays else Reason.WHOSE
-                return Left(chosen.file, reason, f"the file there stays: {why}")
+                return Left(chosen.file, reason, f"{state.FILE_STAYS}{why}")
         if chosen.file.path in selection.unproved:
             why = _nothing_tells(conn, grab, ids)
         why = why or self._runs_unlike(conn, grab, ids, chosen.seconds)
@@ -1652,7 +1698,7 @@ class Importer:
                 if (grab.namesakes or grab.used) and not _weighed(conn, grab, file_id):
                     raise _Hold("another file of it came in meanwhile", fail=True)
                 if why := _spared(conn, grab, file_id):
-                    raise _Stop(f"the file there stays: {why}")
+                    raise _Stop(f"{state.FILE_STAYS}{why}")
             self._record(conn, grab, title, step, episode_ids)
             current = self._advance(conn, step_id, "recorded")
             self._announce(conn, title, target)
@@ -1775,7 +1821,10 @@ class Importer:
         if target:
             protected.add(target)
             # What goes with another show's file is of that show: it goes with it.
-            others = _other_show_state(row) in namesakes.NOT_THERE
+            others = (
+                _other_show_state(row) in namesakes.NOT_THERE
+                and row["other_show_why"] != namesakes.DUBBED
+            )
             if aside and others:
                 _move_sidecars(target, aside)
             elif not (aside or others):
@@ -2075,6 +2124,31 @@ class Importer:
         return ImportResult(Result.STOPPED, grab_id, detail)
 
 
+def certain_file(
+    conn: sqlite3.Connection, job: DownloadJob, files: Sequence[VideoFile], read: RuntimeReader
+) -> str | None:
+    """``engine_grabs.kept_file`` for a download kept in doubt before that was: what would be
+    imported of its *files*, were a person to say that it is the title's. None unless each of them
+    is that, or a sample or an extra beside it."""
+    grab = _grab_for(conn, job)
+    if grab is None:
+        return None
+    found = select_files(files, dataclasses.replace(grab, picked=True, used=True), read=read)
+    if not found.chosen or found.flagged or found.unchecked:
+        return None
+    return _as_kept(grab, [c.file for c in found.chosen], len(found.chosen))
+
+
+def _as_kept(
+    grab: GrabMatch, files: Sequence[VideoFile], videos: int, by_length: Collection[str] = ()
+) -> str:
+    name = files[0].path.name if len(files) == 1 else grab.release_title
+    kept: dict[str, object] = {"file": name, "videos": videos, "bytes": sum(f.size for f in files)}
+    if by_length:
+        kept["by_length"] = sorted(by_length)
+    return json.dumps(kept)
+
+
 class _Unjudged(Exception):
     """What a download's folder holds cannot be told now."""
 
@@ -2366,7 +2440,15 @@ def _nothing_tells(conn: sqlite3.Connection, grab: GrabMatch, ids: tuple[int, ..
     if _a_person_says(fetched):
         return None
     rows = [_file_row(conn, grab.kind, f) for f in _old_files(conn, grab, ids)]
-    if all(row is None or _other_show_state(row) not in (None, namesakes.TAKEN) for row in rows):
+    if not any(
+        row is not None
+        and (
+            _other_show_state(row) in (None, namesakes.TAKEN)
+            # A good file but for its language, whoever wants another in its place.
+            or row["other_show_why"] == namesakes.DUBBED
+        )
+        for row in rows
+    ):
         return None
     noun = "film" if grab.kind == "movie" else "episode"
     return f"nothing tells it from {_likeliest(grab).label}, and the {noun} has a file"

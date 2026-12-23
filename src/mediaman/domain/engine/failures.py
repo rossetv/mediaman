@@ -83,6 +83,9 @@ PACKS_KEPT = 2
 #: Once so many of a release group's downloads for a show were another's, or say so inside, no more
 #: of the group's are taken for it, but for one whose own name says it is the show's.
 OTHERS_BY_A_GROUP = 3
+#: Once so many of a season's downloads were another show's, or may be, only a release that says it is
+#: the show's is taken for it, until a person asks for it again.
+WRONG_CAP = 8
 #: How the reasons of those start.
 _ANOTHERS = (state.OTHER_SHOW, state.MAYBE_OTHER_SHOW)
 
@@ -283,6 +286,38 @@ def bad_uploads(conn: sqlite3.Connection, kind: str, title_id: int) -> BadUpload
     return found
 
 
+def _names_another(conn: sqlite3.Connection, series_id: int) -> Callable[[str], str | None]:
+    """Tells which other show of the series' name the reason a download was blocked for names; None
+    where it names none, as for a file there that stays."""
+    # Imported here: it leads back to this module.
+    from mediaman.domain.engine.library import namesakes
+
+    ours = conn.execute(
+        "SELECT title, year FROM engine_series WHERE id = ?", (series_id,)
+    ).fetchone()
+    label = "" if ours is None else Show(*ours).label
+    others = {show.label for show in namesakes.namesakes(conn, series_id)} - {label}
+    longest = sorted(others, key=len, reverse=True)
+
+    def named(reason: str) -> str | None:
+        # The show's own label may hold that of one whose year is not known.
+        return next(
+            (o for o in longest if o in (reason.replace(label, "") if o in label else reason)), None
+        )
+
+    return named
+
+
+def seasons_with_wrong_copies(
+    conn: sqlite3.Connection, series_id: int | None = None
+) -> frozenset[tuple[int, int]]:
+    """The seasons, each as its show's id and number, ``WRONG_CAP`` of whose downloads were another
+    show's, or may be, whether or not the reason names one that is known; those of one show, or of
+    all."""
+    counts = state.wrong_copies(conn, series_id)
+    return frozenset(at for at, count in counts.items() if count >= WRONG_CAP)
+
+
 def groups_of_others(conn: sqlite3.Connection, series_id: int) -> dict[str, str]:
     """The release groups, in lower case, ``OTHERS_BY_A_GROUP`` of whose downloads for the show were
     another's, or may be by a reason that names it, with that show; not counting one a person said
@@ -298,15 +333,7 @@ def groups_of_others(conn: sqlite3.Connection, series_id: int) -> dict[str, str]
     # Imported here: it leads back to this module.
     from mediaman.domain.engine.library import namesakes
 
-    ours = conn.execute(
-        "SELECT title, year FROM engine_series WHERE id = ?", (series_id,)
-    ).fetchone()
-    if ours is None:
-        return {}
-    others = {show.label for show in namesakes.namesakes(conn, series_id)}
-    label = Show(*ours).label
-    others.discard(label)
-    longest = sorted(others, key=len, reverse=True)
+    named = _names_another(conn, series_id)
     said = {
         name_key(name)
         for (name,) in conn.execute(
@@ -317,8 +344,7 @@ def groups_of_others(conn: sqlite3.Connection, series_id: int) -> dict[str, str]
     }
     held: dict[str, dict[str, str]] = {}
     for release, reason in rows:
-        named = (o for o in longest if o in reason.replace(label, ""))
-        other = None if name_key(release) in said else next(named, None)
+        other = None if name_key(release) in said else named(reason)
         group = parse_release(release, "tv").release_group
         if other and group:
             # The same release is blocked once for each indexer that has it.

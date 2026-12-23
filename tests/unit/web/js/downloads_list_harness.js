@@ -476,6 +476,29 @@ const scenarios = {
     };
   },
 
+  // The one row for all the folders of past downloads.
+  async past(change) {
+    const p = page();
+    p.server.answer.items.push({
+      key: 'past:c0ffee', group: 'back', state: 'kept', kind: 'film', title: '7 old downloads', href: '', poster_url: '',
+      percent: null, minutes: null, season: null, episode: null, ready: 0, of: 0, play: null, mine: false,
+      can: ['remove'], size: { done: null, total: 85899345920 }, folders: 7, holds: ['Old.Show.S01', 'Old.Show.S02'],
+    });
+    Object.assign(p.server.answer.items[p.server.answer.items.length - 1], JSON.parse(change || '{}'));
+    await p.open();
+    const head = p.q('[data-g="back"]').textContent;
+    await p.press(p.q('[data-g="back"]'));
+    await p.act('past:c0ffee', 'fold');
+    const row = Object.assign(p.told('past:c0ffee'), { facts: p.row('past:c0ffee').querySelector('.dlp-row__in').textContent });
+    await p.act('past:c0ffee', 'remove');
+    const asked = p.sent.confirms[0].words;
+    p.server.post = () => Promise.reject(Object.assign(new Error('Look again.'), { status: 409, error: 'changed', data: {} }));
+    const read = p.sent.got.length;
+    p.sent.confirms[0].answer(true);
+    await settle();
+    return { head, row, asked, posted: p.sent.posted, reread: p.sent.got.length > read };
+  },
+
   // A held copy is asked about while another part of the show is paused.
   async pausedAndHeld() {
     const kept = { download: 'ref-1', file: 'a.mkv', videos: 1, bytes: 1, why: 'x', replaces: [], more: 0, found: false, evicts: false, pick: '' };
@@ -518,6 +541,51 @@ const scenarios = {
     p.sent.confirms[1].answer(true);
     await settle();
     return { asked, before, no, posted: p.sent.posted };
+  },
+
+  /* Copies that are another show's: all it has already in one answer, and one it lacks sent there. */
+  async others() {
+    const kept = { download: 'ref-1', file: 'A.mkv', videos: 1, bytes: 1073741824, why: 'its name says Ember Coast (1998)', replaces: [], more: 77, found: false, evicts: false, pick: '' };
+    const downloads = Array.from({ length: 77 }, (_, i) => 'ref-' + (i + 2));
+    const asks = (more, ...can) => changed(answers.admin, 'movie-502', { title: 'Ember Coast (2021)', stuck: 'doubt', why: '', room: undefined, can: ['stop', 'use', 'remove', ...can], kept: { ...kept, ...more } });
+    const others = { show: 'Ember Coast (1998)', downloads, bytes: 17179869184 };
+    const said = (x) => x.q('.dlp [role="status"].sr-only').textContent;
+    const p = page({ answer: asks({ others }, 'clear_others') });
+    await p.open();
+    const out = { help: p.told('movie-502').help, says: p.row('movie-502').querySelector('.dlp-fact').textContent };
+    out.about = p.q('#' + p.row('movie-502').querySelector('[data-act="clear_others"]').getAttribute('aria-describedby')).textContent;
+    await p.act('movie-502', 'clear_others');
+    out.asked = p.sent.confirms[0].words;
+    p.sent.confirms[0].answer(false);
+    await settle();
+    out.no = p.sent.posted.length;
+    await p.act('movie-502', 'clear_others');
+    const after = asks({ more: 0 });
+    p.server.answer = { ...after, removed: 76, stay: 1 };
+    p.sent.confirms[1].answer(true);
+    await settle();
+    out.sent = [p.sent.posted.length, p.sent.posted[0][0], p.sent.posted[0][1].downloads.length];
+    out.said = said(p);
+    out.after = p.told('movie-502').help;
+
+    p.server.answer = asks({ more: 2, others: { ...others, downloads: ['ref-2', 'ref-3'] } }, 'clear_others');
+    await p.advance(31000);
+    out.two = p.told('movie-502').help;
+
+    const give = async (evicts) => {
+      const q = page({ answer: asks({ more: 0, give: { show: 'Ember Coast (1998)', evicts } }, 'give') });
+      await q.open();
+      const help = q.told('movie-502').help;
+      const why = q.told('movie-502').why;
+      await q.act('movie-502', 'give');
+      const first = q.sent.posted.length;
+      const words = q.sent.confirms.map((c) => c.words.body);
+      if (words.length) { q.sent.confirms[0].answer(true); await settle(); }
+      return { help, why, first, words, sent: q.sent.posted[0], said: said(q) };
+    };
+    out.give = await give(false);
+    out.giveRoom = await give(true);
+    return out;
   },
 
   /* A copy that may be another title's: what the row asks, and what each answer sends. */
@@ -1026,4 +1094,4 @@ const scenarios = {
   },
 };
 
-scenarios[process.argv[2]]().then((out) => process.stdout.write(JSON.stringify(out)));
+scenarios[process.argv[2]](...process.argv.slice(3)).then((out) => process.stdout.write(JSON.stringify(out)));

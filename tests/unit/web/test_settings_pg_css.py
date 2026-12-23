@@ -8,6 +8,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from tests.unit.web._css import SIZE_16
+
 CSS = Path(__file__).parents[3] / "src" / "mediaman" / "web" / "static" / "css"
 PANELS = re.sub(r"/\*.*?\*/", "", (CSS / "_settings_pg_panels.css").read_text(), flags=re.S)
 
@@ -125,19 +127,17 @@ def test_on_reduced_motion_the_save_bar_keeps_two_lines_for_a_refusal_so_it_does
     assert "min-height" in _declarations(".stx-save .stx-save__note", calm)
 
 
-def test_on_a_phone_an_integration_s_description_wraps_whole_with_no_clamp() -> None:
+def test_an_integration_s_description_wraps_whole_at_every_width() -> None:
     css = re.sub(r"/\*.*?\*/", "", (CSS / "_settings_pg_panels.css").read_text(), flags=re.S)
     assert "line-clamp" not in css
-    phone = re.search(
-        r"@media \(max-width: 699\.98px\) \{\s*\.setg-pg \.intg-card-hd \.h-info \.sub \{([^}]*)\}",
-        css,
-    )
-    assert phone and "white-space: normal" in phone[1]
+    rules = re.findall(r"\.h-info \.sub \{([^}]*)\}", css)
+    assert rules and not any("nowrap" in body for body in rules)
 
 
-def test_a_list_line_that_says_what_is_wrong_wraps_rather_than_being_cut() -> None:
+def test_a_list_line_is_read_whole_rather_than_being_cut() -> None:
     css = re.sub(r"/\*.*?\*/", "", (CSS / "_settings_pg.css").read_text(), flags=re.S)
-    assert "white-space: normal" in _declarations(".stx-link__sub.is-bad", css)
+    line = _declarations(".stx-link__sub", css)
+    assert "nowrap" not in line and "ellipsis" not in line
 
 
 def test_dots_bars_and_the_current_choice_show_in_forced_colours() -> None:
@@ -270,12 +270,16 @@ def _strip(sheet: str) -> str:
 
 def test_the_monospace_settings_field_is_16px_where_touch_would_zoom() -> None:
     css = _strip("_settings_pg.css")
-    base = re.search(r"^\.setg-pg \.inp--mono \{[^{}]*font-size: 13px;[^{}]*\}", css, flags=re.M)
+    base = re.search(
+        r"^\.setg-pg \.inp--mono \{[^{}]*font-size: (13px|calc\(13rem / 17\));[^{}]*\}",
+        css,
+        flags=re.M,
+    )
     assert base
     # Top level and after the 13px rule, or the same-weight 13px rule wins.
     rule = re.compile(
         r"^@media \(max-width: 639\.98px\), \(pointer: coarse\) \{\s*"
-        r"\.setg-pg \.inp--mono \{[^{}]*font-size: 16px[^{}]*\}\s*\}",
+        r"\.setg-pg \.inp--mono \{[^{}]*font-size: " + SIZE_16 + r"[^{}]*\}\s*\}",
         flags=re.M,
     )
     assert rule.search(css, base.end())
@@ -284,11 +288,11 @@ def test_the_monospace_settings_field_is_16px_where_touch_would_zoom() -> None:
 def test_the_history_search_field_is_16px_at_every_width() -> None:
     css = _strip("_history.css")
     base = re.search(r"\n\.hx-search input \{([^{}]*)\}", css)
-    assert base and "font-size: 16px;" in base.group(1)
+    assert base and re.search(f"font-size: {SIZE_16};", base.group(1))
     # no rule, at any width or pointer, makes it smaller
     for head, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
         if ".hx-search input" in head and "font-size" in body:
-            assert "font-size: 16px" in body, head
+            assert re.search(f"font-size: {SIZE_16}", body), head
 
 
 def test_the_share_link_field_and_the_years_select_are_16px_where_touch_would_zoom() -> None:
@@ -300,7 +304,8 @@ def test_the_share_link_field_and_the_years_select_are_16px_where_touch_would_zo
         pattern = (
             r"@media \(max-width: 639\.98px\), \(pointer: coarse\) \{\s*"
             + field
-            + r" \{[^{}]*font-size: 16px"
+            + r" \{[^{}]*font-size: "
+            + SIZE_16
         )
         assert re.search(pattern, css), sheet
 

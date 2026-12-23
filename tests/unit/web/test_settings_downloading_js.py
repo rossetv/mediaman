@@ -111,6 +111,18 @@ def test_the_card_holds_the_room_of_the_old_fault_so_that_nothing_under_it_moves
         assert case["held"] == "300px", name
 
 
+def test_the_height_held_for_a_passed_fault_is_let_go_once_nothing_is_read_under_it(seen) -> None:
+    assert seen["heldLetGo"] == {
+        "answered": "300px",
+        # A height that changes alone is a phone's address bar going, under the reader's thumb.
+        "sameWidth": "300px",
+        "narrower": "",
+        "backFromNzbget": "",
+        "reopened": "",
+        "anotherCard": "",
+    }
+
+
 def test_what_needs_no_answer_from_nzbget_is_drawn_while_it_is_still_asked(seen) -> None:
     got = seen["knownFirst"]
     assert got["title"] == "Checking…"

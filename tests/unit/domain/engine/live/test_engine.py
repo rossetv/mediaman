@@ -23,14 +23,15 @@ from mediaman.domain.engine.api import (
     Overrides,
     QueueStatus,
     TitleKey,
+    UnknownDownload,
 )
 from mediaman.domain.engine.clients.base import ClientCategory, DownloadJob, JobStatus
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.types import Unit
-from mediaman.domain.engine.importing.run import not_placed_reason
+from mediaman.domain.engine.importing.run import KEPT_FOLDERS, not_placed_reason
 from mediaman.domain.engine.importing.watcher import MISSING
-from mediaman.domain.engine.library import presence, store
+from mediaman.domain.engine.library import namesakes, presence, store
 from mediaman.domain.engine.live import unwritten
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
@@ -576,6 +577,35 @@ def test_the_episode_of_this_week_starts_a_go_of_its_own(conn, percent_at):
     assert percent_at(1) is None
 
 
+def test_a_season_that_is_all_here_is_told_as_one_whose_files_are_to_be_replaced(conn, percent_at):
+    """A person wants two of its files replaced, for which the engine looks as if none were there."""
+    show, ids = _show_of_three(conn)
+    for n, episode in enumerate(ids, 1):
+        store.add_episode_file(conn, episode, f"e{n}.mkv", _at(400))
+    store.add_episode(conn, show, 2, 1, air_date_utc=_at(300))  # not here at all
+    conn.execute(
+        "UPDATE engine_episode_files SET other_show_state = 'asked' WHERE id IN"
+        " (SELECT file_id FROM engine_episodes WHERE id IN (?, ?))",
+        ids[:2],
+    )
+    conn.commit()
+    for season in (1, 2):
+        unit = Unit("tv", show, season)
+        _searched(conn, unit, _at(5), started=_at(5), finished=_at(5))
+    percent_at(1)
+
+    found = titles._gathered(conn)
+    parts = titles.parts(found, "tv-77")
+
+    assert found.rows[0].item["seasons"] == [{"n": 1, "replacing": 2}, {"n": 2, "missing": 1}]
+    assert (parts[1]["replacing"], parts[2]["replacing"]) == ([1, 2], [])
+    # With nothing else to look for it is another copy, though still looked for.
+    conn.execute("DELETE FROM engine_episodes WHERE series_id = ? AND season_number = 2", (show,))
+    conn.commit()
+    (row,) = titles._gathered(conn).rows
+    assert (row.item["copy"], row.item["group"]) == ("another", "looking")
+
+
 def _week_of_ten(conn, *, lacks: int | None = None) -> tuple[int, dict[int, int]]:
     """A show whose ten episodes, but *lacks*, landed three days ago: its id and theirs."""
     show = store.add_series(conn, tmdb_id=77, title="Harbour Lights", now=_at(900))
@@ -1012,6 +1042,9 @@ def test_a_season_that_takes_only_what_says_whose_it_is_says_so(conn):
     for season in (1, 2):
         store.add_episode(conn, show, season, 1, air_date_utc=_at(2000))
     episode = store.list_episodes(conn, show)[0]["id"]
+    store.add_series(conn, tmdb_id=802, title="Example Show (2010)", now=_at(9), year=2010)
+    namesakes.link(conn)
+    conn.commit()
     for n in range(8):
         grab = state.begin_grab(
             conn, tracking_id=f"t{n}", kind="tv", title_id=show, release_title=f"Show.S01E01-{n}",
@@ -1249,6 +1282,32 @@ def test_a_season_of_which_only_packs_with_unnamed_videos_are_found_says_so(conn
         told[0].partition(". mediaman")[0]
     ]
     assert not [e["title"] for e in said["now"] if "Harbour Lights" in (e["title"] or "")]
+
+
+def test_the_folders_of_past_downloads_are_told_together_and_let_go_as_told(conn):
+    kept = {}
+    for n, size in ((1, 5), (2, 9)):
+        film = store.add_movie(conn, tmdb_id=600 + n, title=f"Example Film {n}", now=_at(9))
+        grab = state.begin_grab(
+            conn, tracking_id=f"trk-{n}", kind="movie", title_id=film, movie_id=film,
+            release_title=f"Film.{n}", origin="backlog", now=_at(5),
+        )  # fmt: skip
+        state.set_grab_state(conn, grab, "failed", _at(4))
+        kept[f"/in/Film.{n}"] = {"videos": [["a.mkv", size]], "bytes": size, "by": [f"trk-{n}"]}
+    conn.execute("INSERT INTO engine_meta VALUES (?, ?)", (KEPT_FOLDERS, json.dumps(kept)))
+    conn.commit()
+    engine, woken = _on_engine(conn), []
+    watcher = SimpleNamespace(wake=lambda: woken.append(1))
+    engine._parts = replace(engine._parts, watcher=watcher)
+
+    past = engine.past_folders()
+    assert past is not None and (past.names, past.size_bytes) == (("Film.2", "Film.1"), 14)
+    with pytest.raises(UnknownDownload):
+        engine.clear_past_folders("another")
+    assert engine.past_folders() == past and woken == []
+
+    engine.clear_past_folders(past.ref)
+    assert engine.past_folders() is None and woken == [1]
 
 
 def test_a_copy_an_admin_uses_shows_as_being_put_in_its_place_and_wakes_the_watcher(conn):

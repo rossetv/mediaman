@@ -44,7 +44,7 @@
   border: 0;
   background: none;
   color: var(--t3);
-  font-size: 13px;
+  font-size: calc(13rem / 17);
   cursor: pointer;
   pointer-events: auto;
   touch-action: manipulation;
@@ -156,7 +156,7 @@ html.is-grid-moving .card-tool { pointer-events: none; }
   border: 0;
   background: none;
   color: var(--t2);
-  font-size: 15px;
+  font-size: calc(15rem / 17);
   opacity: 0;
   transform: translateY(10px) scale(.7);
   -webkit-tap-highlight-color: transparent;
@@ -174,7 +174,7 @@ html.is-grid-moving .card-tool { pointer-events: none; }
   padding-left: 5px;
   color: var(--t1);
   /* As small as a word of seven letters still fits on the card of a 3-column phone grid. */
-  font-size: clamp(10px, 9cqi, 14px);
+  font-size: clamp(calc(10rem / 17), 9cqi, calc(14rem / 17));
   font-weight: 700;
   line-height: 1.15;
   text-shadow: 0 1px 6px color-mix(in srgb, var(--scrim) 60%, transparent);
@@ -263,7 +263,7 @@ html.is-grid-moving .card-tool { pointer-events: none; }
 .rate__puck.is-down.is-double { --wash: var(--wash-0); }
 .rate--lift.has-at .rate__puck { opacity: 1; }
 /* Its content box is the room for the words of the name, which the query below measures in their own size. */
-.rate__name { position: absolute; right: calc(100% + 7px); top: 0; height: 100%; width: calc(100cqi - 66px); padding-inline: 8px; container-type: inline-size; font-size: 12px; pointer-events: none; }
+.rate__name { position: absolute; right: calc(100% + 7px); top: 0; height: 100%; width: calc(100cqi - 66px); padding-inline: 8px; container-type: inline-size; font-size: calc(12rem / 17); pointer-events: none; }
 .rate__name > span {
   position: absolute;
   right: 0;
@@ -296,7 +296,7 @@ html.is-grid-moving .card-tool { pointer-events: none; }
 }
 /* Beside the levels of a small poster, for the longest word of a name; of the smallest, for none. */
 @container (max-width: 132px) {
-  .card-over .rate__name { right: calc(100% + 3px); width: max(52px, 100cqi - 65px); padding-inline: clamp(2px, (100cqi - 100px) / 4, 8px); font-size: 11px; }
+  .card-over .rate__name { right: calc(100% + 3px); width: max(52px, 100cqi - 65px); padding-inline: clamp(2px, (100cqi - 100px) / 4, 8px); font-size: calc(11rem / 17); }
 }
 @container (max-width: 104px) {
   .card-over .rate__name { display: none; }
@@ -332,7 +332,7 @@ html.is-grid-moving .card-tool { pointer-events: none; }
   .watch-row__scroll > .watch-card > .card-over > .rate--lift { --top: max(-5px, 150cqi - var(--h) - 4px); }
   .card-over .rate__b::after { content: ""; position: absolute; inset: 0 -5px; }
   .card-over .rate__b.pop.is-up.is-double::after { inset: auto; }
-  .card-over .rate__name { right: calc(100% + 4px); top: calc(7px - min(0px, var(--top))); width: max(min(50px, 100cqi - 65px), 100cqi - 70px); padding-inline: 0; font-size: clamp(11px, 10.2cqi, 13px); }
+  .card-over .rate__name { right: calc(100% + 4px); top: calc(7px - min(0px, var(--top))); width: max(min(50px, 100cqi - 65px), 100cqi - 70px); padding-inline: 0; font-size: clamp(calc(11rem / 17), 10.2cqi, calc(13rem / 17)); }
   .card-over .rate__name > span { position: static; display: block; translate: none; width: auto; max-width: none; padding-block: 0; background: none; box-shadow: none; text-align: left; font-weight: 700; line-height: 1.2; }
   /* Back only once the level's name over it has gone. */
   .watch-card__poster > .watch-badge { transition: opacity var(--dur-fast) var(--ease-out) var(--dur-fast); }

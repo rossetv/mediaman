@@ -44,6 +44,7 @@ from tests.helpers.factories import (
     insert_media_item,
     insert_settings,
 )
+from tests.helpers.node_batch import run_node
 
 NOW = datetime.now(UTC).replace(microsecond=0)
 PAST = date(2024, 1, 1)
@@ -91,7 +92,7 @@ VIEWER = {
     },
     "part": {
         "state", "percent", "minutes", "left", "several", "looking", "told", "day", "stuck",
-        "making",
+        "making", "replacing",
     },
 }  # fmt: skip
 
@@ -507,6 +508,28 @@ def test_a_season_all_there_is_not_on_its_way_for_an_episode_yet_to_air_or_a_new
     assert (season["status"], season["part"], season["coming"]) == ("held", None, [])
 
 
+def test_a_new_episode_of_a_season_that_is_all_here_so_far_is_no_copy_of_one(client, fake):
+    fake.add_title(SHOW, frozenset({3}))
+    fake.finish(_grab(fake, SHOW, "s3", (3, 1), (3, 2)))
+    fake.progress(_grab(fake, SHOW, "early", (3, 3)), 6000, bytes_per_second=100)  # not out yet
+
+    now = _now(client, "tmdb-tv-601")
+    season = next(s for s in now["seasons"] if s["number"] == 3)
+    assert (season["status"], season["part"]["replacing"]) == ("held", [])
+    assert [e["n"] for e in season["coming"]] == [3]
+    ran = run_node(
+        Path(__file__).parents[1] / "js" / "title_words_harness.js",
+        json.dumps([
+            ["season", season, True, now],
+            ["line", {"kind": "show", "in_library": True, "play": {"href": "/play"}}, now, True],
+        ]),
+    )  # fmt: skip
+    assert ran.returncode == 0, ran.stderr
+    row, line = json.loads(ran.stdout)
+    assert row["mark"] == "dl" and "copy" not in row["text"]
+    assert line["text"].startswith("Season 3 is on its way")
+
+
 def _came_by_another_way(fake, *numbers: tuple[int, int]) -> None:
     """Files of these episodes, while the downloads of them go on."""
     for number in numbers:
@@ -663,7 +686,7 @@ def test_an_admin_is_told_why_a_season_is_stuck(client, fake):
 
     part = _seasons(client)[2]["part"]
 
-    assert (part["stuck"], part["why"]) == ("other", "It would not unpack")
+    assert (part["stuck"], part["why"]) == ("other", "Season 2: It would not unpack.")
 
 
 @pytest.mark.parametrize(("who", "page"), [("alex", "settings/files/library-7"), ("mia", "")])

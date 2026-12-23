@@ -41,7 +41,7 @@
   var TOLD = {
     none_found: 'No good copy is out there yet. mediaman keeps looking by itself.',
     none_taken: 'The copies out there don’t fit its rules.',
-    anothers: 'Eight copies were another show’s. Only one that says it’s this show is taken now, until someone looks for it again.',
+    anothers: 'Eight copies were, or may be, another show’s. Only one that says it’s this show is taken now, until someone looks for it again.',
     unnamed_packs: 'Only packs whose videos’ names don’t say their episodes were found.',
     no_space: NO_ROOM,
     unsure_no_space: 'A copy was found that may be another title’s, so nothing is removed to make room for it. It goes on once there is room.',
@@ -105,6 +105,18 @@
   D.names = function (all) {
     return all.length > 1 ? all.slice(0, -1).join(', ') + ' and ' + all[all.length - 1] : all[0] || '';
   };
+
+  /* *names*, the first of *count*, each on a line of its own: names of releases are long. */
+  function lines(names, count) {
+    return '\n' + (count > names.length ? names.concat('and ' + (count - names.length) + ' more') : names).join('\n');
+  }
+
+  /* What the row of old downloads says under its name. */
+  function leftBehind(item) {
+    var stays = (item.stays || []).reduce(function (n, s) { return n + s.count; }, 0);
+    if (!stays) return 'Videos the library doesn’t have';
+    return item.folders === 1 ? 'Couldn’t be removed' : stays + ' couldn’t be removed';
+  }
 
   function removing(titles) {
     var few = titles.length > 4 ? titles.slice(0, 3).concat((titles.length - 3) + ' more') : titles;
@@ -303,6 +315,8 @@
         if (item.told === 'news_server') return said('On hold', line(copy || kind, who));
         if (item.told === 'failed' && state !== 'given_up') return said('Last copy failed', line(kind, who));
         if (item.told === 'turn') return said('Not looked for yet', line(kind, who));
+        // Of a title that is here nothing is lacking.
+        if (copy) return said('No other copy yet', line(kind, item.since ? 'since ' + since(item.since) : '', who));
         if (state === 'given_up') return said('Couldn’t find it', line(kind, 'still looks once a week', who));
         return said('Not found yet', line(kind, item.since ? 'since ' + since(item.since) : '', who));
       case 'coming': {
@@ -314,7 +328,8 @@
         if (item.arriving) return said('Nearly there', line(kind, some(item), who), { pct: 100, live: true, soft: false });
         return said('Ready', line(kind, item.at ? 'arrived ' + arrived(item.at) : '', who), { soft: false });
       case 'kept':
-        return said(D.leftoverSize(item), item.leftovers ? item.leftovers + ' leftover downloads' : 'Leftover download');
+        return said(D.leftoverSize(item), item.folders ? leftBehind(item)
+          : item.leftovers ? item.leftovers + ' leftover downloads' : 'Leftover download');
       case 'tried':
         return said('', !item.told || item.told === 'none_better' ? 'No better copy found' : 'The copy you have stays');
       default:
@@ -366,9 +381,20 @@
         + (kept.stops_pick ? ' Using it also stops the copy someone picked.' : '');
     }
     if (!kept.videos) return text + ' Nothing in it can be put in its place, so it can only be removed.';
+    if (kept.give) text += ' ' + kept.give.show + ' has no file of it, so it can go there.';
     var ends = [kept.replaces.length ? 'replaces the copy you have' : '', kept.stops_pick ? 'stops the copy someone picked' : ''].filter(Boolean);
     return text + (kept.evicts ? room : '') + (ends.length ? ' Using it ' + ends.join(' and ') + '.' : '');
   }
+
+  /* The button of the one answer that clears *others*. */
+  D.clears = function (others) {
+    return 'Remove ' + (others.downloads.length === 2 ? 'both' : 'all ' + others.downloads.length);
+  };
+
+  /* What is said of the copies one answer clears. */
+  D.othersSay = function (others) {
+    return others.downloads.length + ' of the copies kept for you are ' + others.show + ', which has those episodes already.';
+  };
 
   /* The very copy a row asks about; *answered* is how many of the title's were just answered for. */
   D.copyOf = function (item, answered) {
@@ -402,7 +428,8 @@
     else if (room.said) text = shortfall(room);
     else if (known(room.need)) text = D.waitsWhy(item);
     else text = 'There’s no room for it on ' + disk + '. It goes on by itself once there is room.';
-    return item.part ? item.part + ': ' + text : text;
+    // The server's own reason names the part it is of.
+    return item.part && text !== item.why ? item.part + ': ' + text : text;
   };
 
   // A viewer's title offers nothing but Cancel request.
@@ -465,6 +492,16 @@
         return ['Expected on ' + weekday(day) + ' ' + day.getDate() + ' ' + MONTHS[day.getMonth()] + '. It’s looked for by itself from then on.'];
       }
       case 'kept':
+        if (item.folders) {
+          var one = item.folders === 1;
+          return (item.stays || []).map(function (s) {
+            return 'Couldn’t be removed, as ' + s.why + (one ? '.' : ':' + lines(s.names, s.count)) + '\n\n';
+          }).concat([
+            (one ? 'This download is over, but its folder holds' : 'These downloads are over, but their folders hold')
+              + ' videos the library doesn’t have:' + lines(item.holds, item.folders) + '\n\n',
+            'Remove deletes ' + (one ? 'this folder' : 'these folders') + ' and nothing else.'
+          ]);
+        }
         return [item.leftovers ? 'It wasn’t clear what these videos belong to, so they were kept for you. Removing them deletes the videos and nothing else.'
           : 'It wasn’t clear what this video belongs to, so it was kept for you. Removing it deletes the video and nothing else.'];
       case 'tried':

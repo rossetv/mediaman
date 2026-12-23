@@ -1,6 +1,6 @@
 /* Watch page: a category's or a person's own page, in the results' place. */
 
-.explore-back { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; margin: -12px 0 4px -8px; padding: 0 12px 0 6px; border-radius: var(--r-pill); color: var(--t2); font-size: 14px; transition: color var(--dur-fast) var(--ease-out); }
+.explore-back { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; margin: -12px 0 4px -8px; padding: 0 12px 0 6px; border-radius: var(--r-pill); color: var(--t2); font-size: calc(14rem / 17); transition: color var(--dur-fast) var(--ease-out); }
 .explore-back > .ico { font-size: 14px; transition: transform var(--dur) var(--ease-spring); }
 .explore-back:active { opacity: .6; }
 @media (hover: hover) {
@@ -10,23 +10,23 @@
 
 .explore-head { display: flex; align-items: center; gap: 24px; margin-bottom: 28px; }
 .explore-head__text { min-width: 0; }
-.explore-title { width: fit-content; max-width: 100%; min-height: 1.1em; font-size: 40px; font-weight: 700; letter-spacing: -.02em; line-height: 1.1; overflow-wrap: anywhere; transform-origin: 0 0; }
+.explore-title { width: fit-content; max-width: 100%; min-height: 1.1em; font-size: calc(40rem / 17); font-weight: 700; letter-spacing: -.02em; line-height: 1.1; overflow-wrap: anywhere; transform-origin: 0 0; }
 .explore-title:focus { outline: none; }
-.explore-facts { min-height: 1.47em; margin-top: 6px; font-size: 15px; color: var(--t2); }
+.explore-facts { min-height: 1.47em; margin-top: 6px; font-size: calc(15rem / 17); color: var(--t2); }
 /* The total comes later and may wrap: room for it from the start. */
 .explore-facts[data-room] { display: grid; }
 .explore-facts[data-room] > span,
 .explore-facts[data-room]::after { grid-area: 1 / 1; }
 .explore-facts[data-room]::after { content: attr(data-room); visibility: hidden; }
-.explore-photo.watch-face { width: 128px; height: 128px; font-size: 46px; transform-origin: 0 0; transition: none; }
+.explore-photo.watch-face { width: 128px; height: 128px; font-size: calc(46rem / 17); transform-origin: 0 0; transition: none; }
 /* A person: what is said of them stands beside the photo where there is room, under it on a phone. */
 .explore--person .explore-head { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto 1fr; gap: 10px 24px; align-items: start; }
 .explore--person .explore-head__text { max-width: 640px; }
 .explore--person .explore-photo { grid-row: 1 / 3; }
 .explore--person .explore-head:has(> .explore-story[hidden]) > .explore-head__text { grid-row: 1 / 3; align-self: center; }
-.explore-born { min-height: 1.47em; margin-top: 2px; font-size: 14px; color: var(--t3); }
+.explore-born { min-height: 1.47em; margin-top: 2px; font-size: calc(14rem / 17); color: var(--t3); }
 .explore-story { grid-area: 2 / 2; max-width: min(640px, 68ch); }
-.explore-bio { font-size: 15px; line-height: 23px; color: var(--t2); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+.explore-bio { font-size: calc(15rem / 17); line-height: calc(23rem / 17); color: var(--t2); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
 .explore-bio:is(.is-whole, .is-closing) { white-space: pre-line; }
 .explore-bio.is-closing { height: 69px; overflow: visible; }
 .explore-bio:is(.is-whole, .is-closing),
@@ -37,7 +37,7 @@
 /* Its margins stay inside, so the line holds the room the date line will. */
 .explore-born:has(> .skel) { display: flow-root; }
 .explore-born > .skel--line { height: 10px; margin: 5px 0; }
-.explore-more { min-width: 44px; min-height: 44px; margin: -8px 0 -14px -8px; padding: 0 8px; border-radius: var(--r-pill); color: var(--accent); font-size: 14px; font-weight: 500; text-align: left; }
+.explore-more { min-width: 44px; min-height: 44px; margin: -8px 0 -14px -8px; padding: 0 8px; border-radius: var(--r-pill); color: var(--accent); font-size: calc(14rem / 17); font-weight: 500; text-align: left; }
 .explore-more.is-unknown { visibility: hidden; }
 @media (hover: hover) {
   .explore-more:hover { color: var(--accent-hi); }
@@ -86,7 +86,7 @@
 .explore-filters { position: relative; display: flex; gap: 12px; margin: -5px calc(-1 * var(--pad)) 19px; padding: 8px var(--pad); overflow-x: auto; scrollbar-width: none; scroll-padding-inline: var(--pad); }
 .explore-filters::-webkit-scrollbar { display: none; }
 .explore-seg { position: relative; display: flex; flex: none; padding: 0 3px; border-radius: var(--r-pill); background: var(--s2); }
-.explore-seg__item { position: relative; height: 44px; padding: 0 16px; border-radius: var(--r-pill); color: var(--t2); font-size: 14px; font-weight: 500; white-space: nowrap; transition: color var(--dur-fast) var(--ease-out); }
+.explore-seg__item { position: relative; height: 44px; padding: 0 16px; border-radius: var(--r-pill); color: var(--t2); font-size: calc(14rem / 17); font-weight: 500; white-space: nowrap; transition: color var(--dur-fast) var(--ease-out); }
 .explore-seg__item[aria-pressed="true"] { color: var(--t1); }
 @media (hover: hover) {
   .explore-seg__item:hover { color: var(--t1); }
@@ -104,10 +104,10 @@
 }
 .explore-gathering__out:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; border-radius: var(--r-xxs); }
 .explore-years { position: relative; flex: none; }
-.explore-years__select { height: 44px; padding: 0 34px 0 16px; border: 0; border-radius: var(--r-pill); background: var(--s2); color: var(--t2); font: 500 14px var(--font-text); appearance: none; -webkit-appearance: none; cursor: pointer; transition: color var(--dur-fast) var(--ease-out); }
+.explore-years__select { height: 44px; padding: 0 34px 0 16px; border: 0; border-radius: var(--r-pill); background: var(--s2); color: var(--t2); font: 500 calc(14rem / 17) var(--font-text); appearance: none; -webkit-appearance: none; cursor: pointer; transition: color var(--dur-fast) var(--ease-out); }
 @media (max-width: 639.98px), (pointer: coarse) {
   /* 16px stops iOS zooming the page when a field is focused */
-  .explore-years__select { font-size: 16px; }
+  .explore-years__select { font-size: max(16px, calc(16rem / 17)); }
 }
 @media (hover: hover) {
   .explore-years__select:hover { color: var(--t1); }
@@ -117,9 +117,9 @@
 
 @media (max-width: 599.98px) {
   .explore-head { gap: 16px; margin-bottom: 22px; }
-  .explore-title { font-size: 28px; }
-  .explore-facts { font-size: 14px; }
-  .explore-photo.watch-face { width: 88px; height: 88px; font-size: 32px; }
+  .explore-title { font-size: calc(28rem / 17); }
+  .explore-facts { font-size: calc(14rem / 17); }
+  .explore-photo.watch-face { width: 88px; height: 88px; font-size: calc(32rem / 17); }
 }
 @media (prefers-reduced-motion: reduce) {
   .explore-back > .ico { transform: none !important; }

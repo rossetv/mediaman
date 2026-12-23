@@ -6,7 +6,7 @@
   padding: 12px 14px;
   border-radius: var(--r-md);
   background: var(--s3);
-  font: 14px/1.4 var(--font-text);
+  font: calc(14rem / 17)/1.4 var(--font-text);
   color: var(--t2);
   text-align: left;
 }
@@ -19,7 +19,7 @@
   display: grid;
   gap: 10px;
   text-align: left;
-  font: 15px/1.35 var(--font-text);
+  font: calc(15rem / 17)/1.35 var(--font-text);
   color: var(--t2);
 }
 .oauth-ask li { display: flex; gap: 10px; }
@@ -39,11 +39,11 @@
 
 .oauth-fine {
   margin: 14px 0 0;
-  font: 12.5px/1.4 var(--font-text);
+  font: calc(12.5rem / 17)/1.4 var(--font-text);
   color: var(--t3);
   text-align: center;
 }
-.oauth-fine--lead { font-size: 14px; }
+.oauth-fine--lead { font-size: calc(14rem / 17); }
 
 .oauth-done { text-align: center; }
 .oauth-ok {
@@ -55,7 +55,7 @@
   display: grid;
   place-items: center;
   margin: 0 auto 14px;
-  font-size: 22px;
+  font-size: calc(22rem / 17);
 }
 
 /* The card keeps the same room around it as the sign-in card, and a little more. */

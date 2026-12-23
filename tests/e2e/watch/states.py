@@ -718,7 +718,14 @@ def _air_dates(year: int) -> list[date]:
 
 
 def _know_show(
-    engine: FakeEngine, key: TitleKey, show: str, tvdb: int, year: int, seasons: dict[int, int]
+    engine: FakeEngine,
+    key: TitleKey,
+    show: str,
+    tvdb: int,
+    year: int,
+    seasons: dict[int, int],
+    *,
+    anime: bool = False,
 ) -> None:
     """Have the metadata source know *show*, begun in *year*, each season of *seasons* aired in
     the year given."""
@@ -729,6 +736,7 @@ def _know_show(
         show,
         tvdb_id=tvdb,
         year=year,
+        anime=anime,
         seasons={n: _air_dates(aired) for n, aired in seasons.items()},
         titles={
             EpisodeRef(n, e): f"Episode {e}" for n in range(1, 10) for e in range(1, EPISODES + 1)
@@ -841,8 +849,9 @@ def _library_engine(world: World) -> FakeEngine:
         assert tvdb is not None
         key = TitleKey("tv", show_tmdb(tvdb))
         year = s.year if s else 2018
-        _know_show(engine, key, show, tvdb, year, {n: year + n - 1 for n in numbers})
-        engine.add_title(key, anime=s is not None and s.anime)
+        aired = {n: year + n - 1 for n in numbers}
+        _know_show(engine, key, show, tvdb, year, aired, anime=s is not None and s.anime)
+        engine.add_title(key)
         for n, gb in sizes.items():
             _land(engine, f"{show} · Season {n}", gb)
         for n in gone:

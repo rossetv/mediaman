@@ -20,6 +20,7 @@ from mediaman.domain.engine.clients.base import (
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.importing.cleanup import (
     MIN_TEMP_AGE,
+    Grabbed,
     Outcome,
     Sharer,
     remove_history,
@@ -315,6 +316,56 @@ def test_jobs_removed_together_spare_a_folder_another_job_shares(lib, mapper, de
     # An entry NZBGet would delete the folder with has to stay too.
     assert client.removed == ([] if deletes else [mine])
     assert done["t"].outcome is (Outcome.KEPT if deletes else Outcome.REMOVED)
+
+
+@pytest.mark.parametrize("known_by", ["mediaman", "the queue"])
+def test_a_folder_another_download_may_wait_in_stays_though_the_client_changed_its_name(
+    lib, mapper, known_by
+):
+    folder = lib / ".mediaman-incoming" / "mm-tv" / "One_ Another"
+    folder.mkdir()
+    client = _Client()
+    # The client moves its files there now.
+    moving = replace(
+        _failed_job(None), client_id="8", tracking_id=None, name="One: Another", in_history=False,
+        status=JobStatus.DOWNLOADING, remaining_bytes=0,
+    )  # fmt: skip
+    client.queue = lambda: [moving] if known_by == "the queue" else []
+    client.history = lambda: [_failed_job(f"{ROOT}/One_ Another", removal_deletes_files=False)]
+    client.categories = lambda: [ClientCategory("mm-tv", ROOT)]
+
+    waits = [Grabbed("One: Another", "waits", "held")] if known_by == "mediaman" else []
+    done = remove_jobs(client, ["t"], mapper=mapper, titles=waits)
+
+    assert folder.is_dir() and done["t"].outcome is Outcome.KEPT
+
+
+@pytest.mark.parametrize(
+    ("place", "fields"),
+    [
+        ("/moved/mm-tv/One_ Another", {}),
+        (f"{ROOT}/Elsewhere", {"status": JobStatus.DELETED}),
+        (f"{ROOT}/Elsewhere", {"duplicate": True}),
+    ],
+    ids=["the same folder by another path", "deleted", "sent twice"],
+)
+def test_a_history_that_does_not_surely_place_a_download_elsewhere_leaves_the_folder(
+    lib, mapper, place, fields
+):
+    folder = lib / ".mediaman-incoming" / "mm-tv" / "One_ Another"
+    folder.mkdir()
+    client = _Client()
+    client.queue = list
+    client.history = lambda: [
+        _failed_job(f"{ROOT}/One_ Another", removal_deletes_files=False),
+        replace(_failed_job(place), client_id="8", tracking_id="waits", **fields),
+    ]
+    client.categories = lambda: [ClientCategory("mm-tv", ROOT)]
+
+    waits = [Grabbed("One: Another", "waits", "held")]
+    done = remove_jobs(client, ["t"], mapper=mapper, titles=waits)
+
+    assert folder.is_dir() and done["t"].outcome is Outcome.KEPT
 
 
 def test_the_last_of_the_jobs_that_share_a_folder_takes_it_along(lib, mapper):

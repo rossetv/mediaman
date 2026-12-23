@@ -16,6 +16,7 @@ from __future__ import annotations
 import functools
 import json
 import logging
+import posixpath
 import sqlite3
 import threading
 from collections import defaultdict
@@ -24,7 +25,7 @@ from datetime import UTC, date, datetime
 from functools import partial
 from typing import TYPE_CHECKING
 
-from mediaman.domain.engine import api, config_store
+from mediaman.domain.engine import api, config_store, failures
 from mediaman.domain.engine.api import (
     ANOTHERS,
     EVENTS_KEPT,
@@ -46,9 +47,17 @@ from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.grab.grabber import LacksRoom
-from mediaman.domain.engine.importing.run import KEPT_SQL, USED, disk_is_away, is_not_placed
+from mediaman.domain.engine.importing.run import (
+    KEPT_SQL,
+    USED,
+    disk_is_away,
+    is_not_placed,
+    let_go_past,
+    past_folders,
+    past_ref,
+)
 from mediaman.domain.engine.importing.watcher import MISSING, REMOVED_BEFORE_IMPORT
-from mediaman.domain.engine.library import asking, presence, store
+from mediaman.domain.engine.library import asking, of_others, presence, store
 from mediaman.domain.engine.library.namesakes import FILMS_NOT_THERE_SQL, NOT_THERE_SQL
 from mediaman.domain.engine.library.wanted import (
     _EPISODES_FROM,
@@ -66,7 +75,6 @@ from mediaman.domain.engine.state import (
     LET_GO_SQL,
     TRIED_ANOTHER,
     own_transaction,
-    seasons_with_wrong_copies,
 )
 from mediaman.platform.storage.disk_reads import DiskReads
 from mediaman.shared.time import now_utc, parse_iso_utc
@@ -158,7 +166,6 @@ class LiveEngine:
         key: TitleKey,
         seasons: frozenset[int] | None = None,
         *,
-        anime: bool = False,
         follow: bool = False,
     ) -> api.Added:
         self._parts.reread_tmdb()
@@ -167,7 +174,6 @@ class LiveEngine:
             self._parts.mode,
             key,
             seasons,
-            anime=anime,
             follow=follow,
             now=self._clock(),
             sources=self._sources,
@@ -321,6 +327,7 @@ class LiveEngine:
                     asked=True,
                     attention=NO_ROOM,
                     unfetched=True,
+                    costs_none=wish.spared,
                 )
             )
         return items
@@ -330,7 +337,9 @@ class LiveEngine:
         rows = conn.execute(
             f"SELECT g.* FROM engine_grabs g WHERE {KEPT_SQL} ORDER BY g.id"
         ).fetchall()
-        return tuple(self._downloads(conn, rows, {}, {}))
+        return tuple(
+            self._downloads(conn, rows, {}, {}, of_others.of_others(conn, rows, all_held=True))
+        )
 
     def events(
         self,
@@ -580,13 +589,24 @@ class LiveEngine:
             self._parts.watcher.wake()  # its next round imports it
         return short
 
-    def room_for_kept(self, ref: str) -> api.RoomLeft:
+    def room_for_kept(self, ref: str, *, given: bool = False) -> api.RoomLeft:
         actions._download(self._conn(), ref, kept=True)
         # Apart, on a connection of its own: a page asks this, and a disk may hang.
         look = _room_reads.read(
-            ref, lambda ref: actions.room_for_kept(self._conn(), ref, self._clock())
+            f"{ref} given" if given else ref,
+            lambda _: actions.room_for_kept(self._conn(), ref, self._clock(), given=given),
         )
         return look or "unknown"
+
+    def give_kept(self, ref: str) -> bool:
+        actions.give_kept(self._conn(), self._parts.mode, ref, now=self._clock())
+        return self.use_kept(ref)
+
+    def remove_others(self, refs: Collection[str]) -> int:
+        gone = actions.remove_others(self._conn(), self._parts.mode, refs, now=self._clock())
+        if gone and self._parts.watcher is not None:
+            self._parts.watcher.wake()  # it removes their folders
+        return gone
 
     def answer_found(self, ref: str, *, use: bool) -> None:
         _require_on(self._parts.mode)
@@ -604,6 +624,25 @@ class LiveEngine:
             client=self._client(),
             mapper=self._parts.mapper,
         )
+
+    def past_folders(self) -> api.PastFolders | None:
+        found = past_folders(self._conn())
+        if not found:
+            return None
+        largest = sorted(found, key=lambda folder: (-found[folder].get("bytes", 0), folder))
+        return api.PastFolders(
+            past_ref(found),
+            tuple(map(posixpath.basename, largest)),
+            sum(kept.get("bytes", 0) for kept in found.values()),
+            {posixpath.basename(at): found[at]["stays"] for at in largest if "stays" in found[at]},
+        )
+
+    def clear_past_folders(self, ref: str) -> None:
+        _require_on(self._parts.mode)
+        if not let_go_past(self._conn(), ref):
+            raise UnknownDownload("the folders of past downloads are others by now")
+        if self._parts.watcher is not None:
+            self._parts.watcher.wake()  # it deletes them
 
     def retry(self, ref: str, *, fetch_next: bool = True) -> str | None:
         _require_on(self._parts.mode)
@@ -753,7 +792,9 @@ class LiveEngine:
         grabs: Sequence[sqlite3.Row],
         jobs: Mapping[str, DownloadJob],
         speeds: Mapping[str, int],
+        others: Mapping[int, of_others.Other] | None = None,
     ) -> list[QueueItem]:
+        """*others* are the shows of ``of_others`` that the kept ones are of."""
         if not grabs:
             return []
         episodes: dict[int, list[tuple[EpisodeRef, str]]] = defaultdict(list)
@@ -809,7 +850,7 @@ class LiveEngine:
                     attention=NO_ROOM if _is_short(g) else attention,
                     disk_away=away,
                     asks=waiting.get(unit) if away else None,
-                    kept=reads.kept_copy(conn, g)
+                    kept=reads.kept_copy(conn, g, (others or {}).get(g["id"]))
                     if is_not_placed(g["state"], g["last_error"])
                     else None,
                 )
@@ -846,7 +887,7 @@ class LiveEngine:
         # One looked for with room for it says how that search ended.
         said = _by_slot(conn, (w for w in wishes.said_yes(conn, now) if not w.after))
         records = planner.attempts(conn)
-        wary = seasons_with_wrong_copies(conn)
+        wary = failures.seasons_with_wrong_copies(conn)
         another = _turned_down(conn, [u for u in missing if progresses[u].retrying])
         waiting = asking.titles(conn) if self._parts.mode == "on" else {}
         items = []

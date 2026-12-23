@@ -39,6 +39,7 @@ from mediaman.domain.engine.api import (
     Event,
     EventKind,
     KeptCopy,
+    PastFolders,
     QueueItem,
     QueueStatus,
     TitleKey,
@@ -88,10 +89,16 @@ State = Literal[
 ]
 #: What a button of a row does; a row's ``can`` names only what would work now.
 Press = Literal[
-    "stop", "another", "smaller", "resume", "look", "room", "use", "remove", "clear", "forget"
+    "stop", "another", "smaller", "resume", "look", "room", "use", "remove", "clear", "forget",
+    "give", "clear_others",
 ]  # fmt: skip
 Kind = Literal["film", "show"]
 Stuck = Literal["room", "disk", "doubt", "paused", "other", "admin"]
+
+#: What the key of the row for the folders of past downloads begins with; then ``PastFolders.ref``.
+PAST = "past:"
+# How many of these are told by name.
+_NAMED = 5
 
 _GROUPS: tuple[Group, ...] = get_args(Group)
 # Within "way": what moves, then what waits. A viewer's stuck title stands here too.
@@ -196,6 +203,22 @@ class Episode(TypedDict):
     play: str | None
 
 
+class Others(TypedDict):
+    """The kept downloads of a title that are of one other show, which has them already."""
+
+    show: str
+    downloads: list[str]
+    bytes: int
+
+
+class Give(TypedDict):
+    """The other show that a kept download is of, and that has no file of it."""
+
+    show: str
+    #: As of ``Kept``, on that show's disk.
+    evicts: bool
+
+
 class Kept(TypedDict):
     """A finished download, or a release found, that may be another title's: an admin says whether
     it is this one's."""
@@ -217,6 +240,9 @@ class Kept(TypedDict):
     found: bool
     #: A yes may have other titles deleted to make room for it, with no further press.
     evicts: bool
+    #: Where two or more of the title's are such, this one or not: one answer clears them.
+    others: NotRequired[Others]
+    give: NotRequired[Give]
 
 
 class Item(TypedDict):
@@ -268,6 +294,11 @@ class Item(TypedDict):
     at: NotRequired[str]
     who: NotRequired[list[str]]
     size: NotRequired[Size]
+    #: Of the one row for the folders of past downloads: how many, and the largest by name.
+    folders: NotRequired[int]
+    holds: NotRequired[list[str]]
+    #: Why some of them could not be removed: each reason, with how many and the largest by name.
+    stays: NotRequired[list[dict[str, object]]]
     #: Of a show with several downloads: until all of them are in, None while a part of it stands
     #: still or is looked for, and how many episodes come by themselves. ``percent`` is then of all
     #: of it, and ``minutes`` of the first to land.
@@ -418,6 +449,7 @@ def _download_part(
         here=here,
         room=needed if waiting or stuck == "room" else None,
         download=q,
+        costs_none=q.costs_none,
     )
 
 
@@ -428,8 +460,11 @@ def _search_part(
     server_down: bool,
     costs_none: bool = False,
     replaces: bool = False,
+    there: Collection[EpisodeRef] = (),
 ) -> Part:
     waiting, needed = room.get(q.ref, (False, None))
+    here = frozenset(e for e in q.episodes if replaces or e in there)
+    replaces = replaces or (bool(here) and here.issuperset(q.episodes))
     state: State = (
         "given_up" if q.gave_up else "stuck" if q.searches >= STUCK_AFTER_SEARCHES else "searching"
     )
@@ -451,7 +486,7 @@ def _search_part(
         next_look=q.next_search_at,
         search=q,
         replaces=replaces,
-        here=frozenset(q.episodes) if replaces else frozenset(),
+        here=here,
     )
     if q.attention != NO_ROOM:
         return part
@@ -475,6 +510,35 @@ def _part_name(episodes: Sequence[EpisodeRef]) -> str:
         season = seasons.pop()
         return f"Season {season}" if season else "Specials"
     return f"{len(seasons)} seasons"
+
+
+def _full_name(episodes: Sequence[EpisodeRef]) -> str:
+    """Which part of a show *episodes* are, in full; "" of a film."""
+    seasons = {e.season for e in episodes}
+    if len(seasons) != 1:
+        return "Several seasons" if seasons else ""
+    season = seasons.pop()
+    if len(episodes) > 1:
+        return f"Season {season}" if season else "Specials"
+    number = episodes[0].number
+    return f"Season {season}, episode {number}" if season else f"Special {number}"
+
+
+def _why(part: Part) -> str:
+    """Why *part* is stuck, as a sentence that says of itself which episode it is about."""
+    why, place = part.why, _full_name(part.episodes)
+    if not why:
+        return ""
+    end = "" if why.endswith((".", "!", "?")) else "."
+    if why.startswith("it "):
+        # The reason of a video, whose name is told beside it elsewhere.
+        video = f"A video of {place[0].lower()}{place[1:]}" if place else "The video"
+        return f"{place if len(part.episodes) == 1 else video}{why[2:]}{end}"
+    if place:
+        return f"{place}: {why}{end}"
+    # The name of mediaman has a small letter everywhere.
+    first = why[0] if why.startswith("mediaman") else why[0].upper()
+    return f"{first}{why[1:]}{end}"
 
 
 def _can(state: State, parts: Sequence[Part], *, outage: str, makes_room: bool) -> list[Press]:
@@ -571,7 +635,7 @@ def _item(
     another = (
         by_itself
         or all(p.another for p in lead)
-        or (state == "waiting_for_space" and all(p.replaces for p in lead))
+        or ((state == "waiting_for_space" or state in _SEARCHED) and all(p.replaces for p in lead))
     )
     told = next((p.told for p in lead if p.told), "")
     if any(p.told == "another" and p.looking for p in parts):
@@ -586,7 +650,7 @@ def _item(
     elif state == "coming":
         group = "coming"
     # By the searches made, so that one that starts by itself does not move the row.
-    elif state in _SEARCHED and told != "another" and not another:
+    elif state in _SEARCHED and told != "another" and not all(p.another for p in lead):
         group = "looking" if any(p.searched for p in parts) else "way"
     item = _blank(key, kind, title, group, state)
     item["percent"], item["minutes"] = first.percent, first.minutes
@@ -600,7 +664,7 @@ def _item(
         item["size"] = first.size
     if stuck:
         worst = stuck[0]
-        item["stuck"], item["why"] = worst.stuck or "other", worst.why
+        item["stuck"], item["why"] = worst.stuck or "other", _why(worst)
         told = worst.told or told
         if worst.room:
             item["room"] = worst.room
@@ -780,12 +844,30 @@ def _with_year(engine: Engine, row: Row) -> str:
     return f"{title} ({known.year})"
 
 
-def _lacks_room(engine: Engine, kept: KeptCopy) -> bool:
-    """Whether room has to be made for *kept* once it is used. One only found waits for just that."""
+def _lacks_room(engine: Engine, kept: KeptCopy, *, given: bool = False) -> bool:
+    """Whether room has to be made for *kept* once it is used, or *given* to the other show it is
+    of. One only found waits for just that."""
     try:
-        return kept.found or engine.room_for_kept(kept.ref) != "enough"
+        return kept.found or engine.room_for_kept(kept.ref, given=given) != "enough"
     except UnknownDownload:
         return True  # gone since the list was read, and a press on it says so
+
+
+def _others(kept: Iterable[KeptCopy]) -> Others | None:
+    """Of the *kept* copies of a title those of one other show, which has them all: of the one that
+    the most are of. None where it is a single one, which is answered as any other."""
+    by: defaultdict[str, list[KeptCopy]] = defaultdict(list)
+    for copy in kept:
+        if copy.other and copy.other_has:
+            by[copy.other].append(copy)
+    show, copies = max(by.items(), key=lambda one: len(one[1]), default=("", []))
+    if len(copies) < 2:
+        return None
+    return {
+        "show": show,
+        "downloads": [copy.ref for copy in copies],
+        "bytes": sum(copy.size_bytes for copy in copies),
+    }
 
 
 def _asking(engine: Engine, row: Row, waits: Sequence[QueueItem], *, evicts: bool) -> Row:
@@ -838,6 +920,13 @@ def _asking(engine: Engine, row: Row, waits: Sequence[QueueItem], *, evicts: boo
         "found": first.found,
         "evicts": evicts and _lacks_room(engine, first),
     }
+    if others := _others(qs[0].kept for qs in asked.values() if qs[0].kept):
+        item["kept"]["others"] = others
+        item["can"].append("clear_others")
+    if first.other and not first.other_has and first.videos:
+        lacks = evicts and _lacks_room(engine, first, given=True)
+        item["kept"]["give"] = {"show": first.other, "evicts": lacks}
+        item["can"].append("give")
     return replace(
         row,
         item=item,
@@ -860,6 +949,25 @@ def _kept_row(title: str, kept: Sequence[QueueItem]) -> Row:
     if more:
         item["leftovers"] = len(kept)
     return Row(item, None, downloads=tuple(kept))
+
+
+def _past_row(past: PastFolders) -> Row:
+    """The one row for all the folders of past downloads kept for videos the library lacks."""
+    many = len(past.names)
+    title = f"{many} old downloads" if many > 1 else "1 old download"
+    item = _blank(f"{PAST}{past.ref}", "film", title, "back", "kept")
+    item["can"] = ["remove"]
+    item["size"] = {"done": None, "total": past.size_bytes}
+    item["folders"], item["holds"] = many, list(past.names[:_NAMED])
+    by_reason: defaultdict[str, list[str]] = defaultdict(list)
+    for name, why in past.stays.items():
+        by_reason[why].append(name)
+    if by_reason:
+        item["stays"] = [
+            {"why": why, "names": names[:_NAMED], "count": len(names)}
+            for why, names in by_reason.items()
+        ]
+    return Row(item, None)
 
 
 def _place(row: Row, item: Item) -> tuple[int, int, float, float, str]:
@@ -900,10 +1008,12 @@ def gather(
     doubted: Collection[str] = (),
     replacing: Collection[str] = (),
     server_down: bool = False,
+    past: PastFolders | None = None,
     there: Mapping[TitleKey, Collection[EpisodeRef]] | None = None,
     landed: Sequence[Event] | None = None,
     betters: Collection[str] = (),
     wanted: Mapping[str, float] | None = None,
+    marked: Mapping[TitleKey, Collection[EpisodeRef]] | None = None,
 ) -> list[Row]:
     """A row a title of *response*, the queue's cards, of the *kept* downloads, of the *tried*
     replacements (title, name, how the try stands and the seasons it was for) and of what
@@ -914,8 +1024,10 @@ def gather(
     nothing from its news server. *there* holds the episodes that are there of the shows that
     download, and *landed* what came of them, longer ago too: without it, what *arrived*. *betters*
     are the refs of those among these that were better copies nobody asked for. *wanted* says, by
-    ref, since when a download or search has been looked for."""
-    room, there, wanted = room or {}, there or {}, wanted or {}
+    ref, since when a download or search has been looked for, and *marked* by show which of its
+    episodes are looked for though they are there, as a person wants their files replaced. All the
+    *past* folders have one row."""
+    room, there, wanted, marked = room or {}, there or {}, wanted or {}, marked or {}
     main: defaultdict[TitleKey, list[Part]] = defaultdict(list)
     better: defaultdict[TitleKey, list[Part]] = defaultdict(list)
     names: dict[TitleKey, str] = {}
@@ -934,6 +1046,7 @@ def gather(
                     server_down=server_down,
                     costs_none=q.ref in costs_none,
                     replaces=q.ref in replacing,
+                    there=marked.get(q.key, ()),
                 )
                 main[q.key].append(replace(part, wanted=wanted.get(q.ref)))
             else:
@@ -1028,6 +1141,8 @@ def gather(
         if q.kept is None:
             leftovers[q.key, str(one["title"])].append(q)
     rows += [_kept_row(title, each) for (_, title), each in leftovers.items()]
+    if past is not None:
+        rows.append(_past_row(past))
     return _ordered(rows)
 
 
@@ -1324,6 +1439,22 @@ def _there(
     return found
 
 
+def _marked(conn: sqlite3.Connection) -> dict[TitleKey, set[EpisodeRef]]:
+    """By show, the episodes whose file a person wants replaced: the engine looks for them as if
+    none were there, though they play meanwhile."""
+    from mediaman.domain.engine.library.namesakes import NOT_THERE_SQL
+
+    found: defaultdict[TitleKey, set[EpisodeRef]] = defaultdict(set)
+    for tmdb_id, season, number in conn.execute(
+        "SELECT s.tmdb_id, e.season_number, e.episode_number FROM engine_episode_files f"  # nosec B608
+        " JOIN engine_series s ON s.id = f.series_id"
+        " JOIN engine_episodes e ON e.series_id = f.series_id AND e.file_id = f.id"
+        f" WHERE f.id IN ({NOT_THERE_SQL})"
+    ):
+        found[TitleKey("tv", tmdb_id)].add(EpisodeRef(season, number))
+    return found
+
+
 def _wanted(
     conn: sqlite3.Connection, response: DownloadsResponse, landed: Sequence[Event]
 ) -> dict[str, float]:
@@ -1470,10 +1601,12 @@ def _gathered(conn: sqlite3.Connection) -> Built:
                 one.ref for each in engine.landing_by_disk().values() for one in each if one.unasked
             },
             server_down=bool(news_server.problems(conn)),
+            past=engine.past_folders(),
             there=_there(engine, response, kept),
             landed=landed,
             betters=_unasked(conn, now - _LANDED_FOR),
             wanted=_wanted(conn, response, landed),
+            marked=_marked(conn),
         )
     except EngineError:
         return Built(response, outage="engine")
@@ -2019,6 +2152,8 @@ def parts(
             }
             | ({"asks": item["asks"]} if "asks" in item else {})
             | {"several": item.get("coming")}
+            # Which of its episodes are there, and looked for or fetched to replace their files.
+            | {"replacing": sorted({e.number for p in mine for e in p.here})}
             | {
                 "coming": [
                     {"n": e.number, "percent": p.percent}

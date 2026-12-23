@@ -127,7 +127,7 @@
   min-height: 44px;
   padding: 0 18px 0 14px;
   border-radius: var(--r-pill);
-  font-size: 14px;
+  font-size: calc(14rem / 17);
   font-weight: 500;
   color: var(--t1);
   transition: background-color var(--dur-fast) var(--ease-out),
@@ -186,7 +186,7 @@
   justify-content: center;
   padding: 0 16px 0 7px;
   border-radius: var(--r-pill);
-  font-size: 13px;
+  font-size: calc(13rem / 17);
   color: var(--t2);
   transition: color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
 }
@@ -296,7 +296,7 @@
   min-height: 44px;
   padding: 0 8px;
   border-radius: var(--r-pill);
-  font-size: 13px;
+  font-size: calc(13rem / 17);
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   color: var(--t2);
@@ -332,10 +332,10 @@
   top: 4px;
   display: grid;
   place-items: center;
-  width: 16px;
-  height: 16px;
+  width: calc(16rem / 17);
+  height: calc(16rem / 17);
   border-radius: 50%;
-  font-size: 11px;
+  font-size: calc(11rem / 17);
   line-height: 1;
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--scrim) 70%, transparent);
   opacity: 0;
@@ -425,8 +425,8 @@
 .profile-who { display: flex; align-items: center; gap: 12px; padding: 12px 12px 14px; }
 .profile-who .avatar { width: 40px; height: 40px; font-size: 14px; }
 .profile-who-text { min-width: 0; }
-.profile-who-name { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.profile-who-role { font-size: 12px; color: var(--t3); }
+.profile-who-name { font-size: calc(14rem / 17); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.profile-who-role { font-size: calc(12rem / 17); color: var(--t3); }
 .profile-close { display: none; }
 #profile-menu-items { border-top: 1px solid var(--hair); padding-top: 6px; }
 .profile-sep { height: 1px; background: var(--hair); margin: 6px 0; }
@@ -438,7 +438,7 @@
   width: 100%;
   min-height: 44px;
   padding: 0 12px;
-  font-size: 14px;
+  font-size: calc(14rem / 17);
   text-align: left;
   color: var(--t2);
   border-radius: var(--r-sm);
@@ -518,14 +518,14 @@
     flex-shrink: 0;
     margin: 0 -8px 0 auto;
     border-radius: 50%;
-    font-size: 16px;
+    font-size: calc(16rem / 17);
     color: var(--t2);
   }
   .profile-close:active { background: var(--s3); color: var(--t1); }
   .profile-close:focus-visible { border-radius: 50%; outline-offset: -2px; }
-  .profile-item { min-height: 50px; font-size: 16px; gap: 14px; }
+  .profile-item { min-height: 50px; font-size: calc(16rem / 17); gap: 14px; }
   .profile-item > .ico { font-size: 17px; }
-  .profile-who-name { font-size: 16px; }
+  .profile-who-name { font-size: calc(16rem / 17); }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -578,7 +578,7 @@
 .ui-toast.ui-toast--ready { gap: 12px; padding: 10px 8px 10px 10px; border-left: 1px solid var(--g-edge); background-image: none; }
 .ui-toast__poster { flex: none; width: 32px; height: 48px; border-radius: 5px; object-fit: cover; background: var(--s3); }
 .ui-toast--ready .ui-toast__msg { font-weight: 600; line-height: 1.35; }
-.ui-toast__sub { display: block; margin-top: 2px; font-size: 13px; font-weight: 400; color: var(--t2); }
+.ui-toast__sub { display: block; margin-top: 2px; font-size: calc(13rem / 17); font-weight: 400; color: var(--t2); }
 /* Play as the chip's: a white pill, drawn inside a target as tall as the toast's other button. */
 .ui-toast--ready .ui-toast__action {
   position: relative;
@@ -591,7 +591,7 @@
   padding: 0 13px 0 11px;
   border-radius: var(--r-pill);
   color: #000;
-  font-size: 13px;
+  font-size: calc(13rem / 17);
 }
 .ui-toast--ready .ui-toast__action::before {
   content: "";
@@ -621,7 +621,7 @@
   height: 32px;
   margin: -4px 0 -4px -6px;
   border-radius: 50%;
-  font-size: 12px;
+  font-size: calc(12rem / 17);
   color: var(--t2);
   transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
@@ -649,7 +649,7 @@
   /* Its field does not grow here, so its fill alone moves. */
   .nav-glass.wbar .watch-search::before { transition: background-color var(--dur-slow) var(--ease-out); }
   .nav-glass .brand { font-size: 20px; }
-  .nav-back { padding: 0 18px 0 14px; font-size: 15px; }
+  .nav-back { padding: 0 18px 0 14px; font-size: calc(15rem / 17); }
   .nav-glass .avatar { width: 32px; height: 32px; }
   /* The meter gives way before the row is too wide, but no further than its 44px beside the
      profile button's (with the gap and the edges): the island is never narrower than both. */

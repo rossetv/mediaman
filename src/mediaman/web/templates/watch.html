@@ -76,9 +76,9 @@
 {# A search, a category or a person in the address opens on its results, so the rows never show first. #}
 {% set asked = request.query_params if request else {} %}
 {% set on_results = q or asked.get("genre") or asked.get("person") %}
-{# At a pane's address the home behind it waits for the pane's own files: watch/behind.js. #}
+{# At a pane's or a title's address the home behind it waits for that one's own files: watch/behind.js. #}
 {% set at = request.url.path if request is defined and request.url is defined else '' %}
-{% set behind = at.split('/')[1:2] | first in ('settings', 'history', 'profile', 'account', 'storage') or (at == '/' and asked.get('you')) %}
+{% set behind = at.split('/')[1:2] | first in ('settings', 'history', 'profile', 'account', 'storage', 'movie', 'show') or (at == '/' and asked.get('you')) %}
 <div class="watch-page{% if behind %} is-behind{% endif %}" id="watch-page">
   <div class="watch-veil" id="watch-veil"></div>
 

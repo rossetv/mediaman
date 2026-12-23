@@ -60,6 +60,7 @@ from mediaman.domain.engine.metadata.tmdb import (
 )
 from mediaman.domain.engine.release.parsed import parse_release
 from mediaman.domain.engine.release.quality import UNKNOWN
+from mediaman.domain.engine.release.series_type import library_type
 from mediaman.platform.db import write_transaction
 
 if TYPE_CHECKING:
@@ -1280,7 +1281,7 @@ def _series(
     home = _show_folder(lib, show, held, [*titles, info.title, *(a.title for a in info.alt_titles)])
     if home is None:
         return "mediaman cannot tell which folder is the show's own, so it is left as it is"
-    series_type = "anime" if first.get("is_anime") else lib.settings["series_type_default"]
+    series_type = library_type(lib.settings)
     plan = plan_refresh(info, "tmdb", series_type=series_type)
     attached = missed = 0
     with _atomic(conn):
@@ -1304,6 +1305,8 @@ def _series(
         for alt in info.alt_titles:
             store.add_alias(conn, "series", series_id, alt.title, "tmdb", alt.season_number)
         store.refresh_episodes(conn, series_id, plan.episodes, lib.now)
+        # So it is refreshed next, which makes it an anime where it is one and its files fit.
+        conn.execute("UPDATE engine_series SET last_refreshed_at = NULL WHERE id = ?", (series_id,))
         rows = store.list_episodes(conn, series_id)
         episode_ids = {(e["season_number"], e["episode_number"]): e["id"] for e in rows}
         dated = {e["id"]: d for e in rows if (d := air_day(e["air_date_utc"])) is not None}

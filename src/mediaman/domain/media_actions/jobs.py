@@ -26,7 +26,7 @@ from mediaman.domain.downloads.queue import (
     downloads_subtitle,
 )
 from mediaman.domain.downloads.queue.from_engine import ID_PREFIX, kept_cards, key_of, ref_of
-from mediaman.domain.downloads.titles import forget_built
+from mediaman.domain.downloads.titles import PAST, forget_built
 from mediaman.domain.engine.api import (
     CLIENT_PAUSED,
     AlreadyImporting,
@@ -610,9 +610,13 @@ def retry(
 
 _NOT_LISTED = "It’s no longer listed."
 _CHANGED = "It has changed since you looked."
+_OTHER_FOLDERS = (
+    "The old downloads have changed since you looked. Look again before you remove them."
+)
 _NOT_STUCK = "It isn’t stuck any more."
 _OLD_PAGE = "Titles may be deleted to make room for it. Reload this page before you use it."
 _MAY_EVICT = "Titles may now be deleted to make room for it. Look again before you use it."
+_NONE_CLEARED = "Nothing was removed: the other show’s files of them can’t be found right now."
 _HAS_A_COPY = "It has a copy now, which this one would replace. Look again before you use it."
 
 
@@ -630,6 +634,8 @@ def find_row(conn: sqlite3.Connection, secret_key: str, key: str) -> Row:
     except EngineError as exc:
         down = "Downloads aren’t answering right now. Try again later."
         raise JobError("unavailable", down) from exc
+    if key.startswith(PAST) and engine.past_folders() is not None:
+        raise JobError("changed", _OTHER_FOLDERS)
     raise JobError("gone", _NOT_LISTED)
 
 
@@ -914,6 +920,52 @@ def use_row(row: Row, download: str, *, replaces: Collection[int], evicts: bool 
         forget_built()
 
 
+def give_row(row: Row, download: str, *, evicts: bool) -> bool:
+    """Put the kept copy *download* in the show it is of, which has no file of it, as an admin said;
+    whether it waits for room first. *evicts* is as in ``use_row``."""
+    give = _kept_shown(row, "give", download).get("give")
+    if give is None:
+        raise JobError("changed", _CHANGED)
+    if give["evicts"] and not evicts:
+        raise JobError("changed", _MAY_EVICT, evicts=True)
+    try:
+        return _engine().give_kept(download)
+    except Evicted as exc:
+        gone = "It was removed to make room. Ask for it again first."
+        raise JobError("changed", gone) from exc
+    except AlreadyImporting as exc:
+        busy = "Another copy is being put in its place right now. Look again in a moment."
+        raise JobError("importing", busy) from exc
+    except EngineError as exc:
+        raise _engine_error(exc) from exc
+    finally:
+        forget_built()
+
+
+def clear_others(row: Row, downloads: Collection[str]) -> tuple[int, int]:
+    """Remove those of *downloads*, the kept copies the page showed as one other show's which has
+    them, that are so still; how many went and how many of them stay."""
+    others = row.item["kept"].get("others") if "kept" in row.item else None
+    _check_offered(row, "clear_others")
+    # What came since the page was drawn was not said, so it stays for the next question.
+    shown = set(downloads)
+    still = [ref for ref in others["downloads"] if ref in shown] if others else []
+    if not still:
+        raise JobError("changed", _CHANGED)
+    try:
+        engine = _engine()
+        gone = engine.remove_others(still)
+        # One that someone else answered for meanwhile is not there to stay.
+        stay = sum(kept.ref in shown for kept in engine.kept_downloads())
+    except EngineError as exc:
+        raise _engine_error(exc) from exc
+    finally:
+        forget_built()
+    if not gone:
+        raise JobError("changed", _NONE_CLEARED if stay else _CHANGED)
+    return gone, stay
+
+
 def _answer_found(download: str, *, use: bool) -> None:
     try:
         _engine().answer_found(download, use=use)
@@ -929,6 +981,17 @@ def _answer_found(download: str, *, use: bool) -> None:
 def remove_row(row: Row, download: str = "") -> None:
     """Remove the download kept for a video nobody could place, with its folder: of a title's row
     the one it asks of, which has to be *download*. A release only found is refused."""
+    if row.item["key"].startswith(PAST):
+        _check_offered(row, "remove")
+        try:
+            _engine().clear_past_folders(row.item["key"].removeprefix(PAST))
+        except UnknownDownload as exc:
+            raise JobError("changed", _OTHER_FOLDERS) from exc
+        except EngineError as exc:
+            raise _engine_error(exc) from exc
+        finally:
+            forget_built()
+        return
     if row.media is None:
         _check_offered(row, "remove")
         refs = [kept.ref for kept in row.downloads]

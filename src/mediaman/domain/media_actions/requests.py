@@ -38,7 +38,6 @@ from mediaman.domain.engine.api import (
     UnknownTitle,
 )
 from mediaman.domain.library import catalog as watch_catalog
-from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.domain.media_actions.seasons import (
     SeasonAnswer,
     SeasonPicks,
@@ -418,7 +417,8 @@ def finish_unread_asks(
             (now_iso(), live_since()),
         )
     sql = (
-        "SELECT id, media_type, tmdb_id, title, username, unread_ask FROM download_notifications"
+        "SELECT id, media_type, tmdb_id, title, username, unread_ask, created_at"
+        " FROM download_notifications"
         " WHERE unread_ask IS NOT NULL AND notified = 0"
     )
     params: tuple[object, ...] = ()
@@ -462,12 +462,27 @@ def _carry_out(conn: sqlite3.Connection, engine: Engine, secret_key: str, row: s
             detail = _added_detail(title, kind, username, "web", tmdb_id)
             log_audit(conn, title, "downloaded", detail, actor=username)
     # Such an ask is of a title that was not tracked, though the read it was cut short in may have
-    # tracked it: this ask is what made it wanted all the same.
+    # tracked it: this ask is what made it wanted all the same. One tracked only later is somebody
+    # else's.
     if username:
+        started = added.outcome is not AddOutcome.ALREADY_TRACKED or not _tracked_after(
+            conn, key, row["created_at"]
+        )
         requested.record(
             conn, username, kind, tmdb_id, now_utc(),
-            started=True, seasons=wanted, asked_for=wanted,
+            started=started, seasons=wanted, asked_for=wanted,
         )  # fmt: skip
+
+
+def _tracked_after(conn: sqlite3.Connection, key: TitleKey, asked_at: str) -> bool:
+    """Whether the title came in well after an ask made at *asked_at*, so not by its read, which
+    tracks it at once."""
+    table = "engine_movies" if key.kind == "movie" else "engine_series"
+    row = conn.execute(
+        f"SELECT julianday(added_at) > julianday(?, '+1 minute') FROM {table} WHERE tmdb_id = ?",  # nosec B608
+        (asked_at, key.tmdb_id),
+    ).fetchone()
+    return row is not None and bool(row[0])
 
 
 def _join_ask(
@@ -573,39 +588,8 @@ def add_show_to_engine(
     key: TitleKey,
     seasons: frozenset[int] | None,
 ) -> Added:
-    """Have the engine add the show, to the anime library where TMDB has it as anime. With no
-    anime library set up the show is added as any other show; where one is, an add the engine
-    cannot do just now is refused, never quietly filed under TV."""
-    from mediaman.domain.engine.config_store import has_anime_library
-
-    if not has_anime_library(conn) or not is_anime_show(conn, secret_key, key.tmdb_id):
-        return engine.add_title(key, seasons)
-    return engine.add_title(key, seasons, anime=True)
-
-
-def is_anime_show(conn: sqlite3.Connection, secret_key: str, tmdb_id: int) -> bool:
-    """Whether TMDB has the show as anime: animation from Japan. False when it cannot tell."""
-    try:
-        client = TmdbClient.from_db(conn, secret_key, timeout=5.0, retry=False)
-        details = client.details("tv", tmdb_id) if client is not None else None
-    # rationale: the guess only picks the library a show goes to; it never stops the ask.
-    except Exception:
-        logger.warning("TMDB could not say whether show %s is anime", tmdb_id, exc_info=True)
-        return False
-    if not details:
-        return False
-    data: Mapping[str, object] = details
-    genres = data.get("genres")
-    names = (
-        {str(g.get("name", "")).lower() for g in genres if isinstance(g, dict)}
-        if isinstance(genres, list)
-        else set()
-    )
-    origin = data.get("origin_country")
-    japanese = (isinstance(origin, list) and "JP" in origin) or data.get(
-        "original_language"
-    ) == "ja"
-    return "anime" in names or ("animation" in names and japanese)
+    """Have the engine add the show; it tells an anime by itself, so nothing here is read."""
+    return engine.add_title(key, seasons)
 
 
 def _ask_engine(

@@ -23,7 +23,7 @@
    for its quiet and red words over a white page. */
 .hist[open] > .hist-sum { background: var(--s2); }
 .hist-sum:active { background: var(--s2); transition-duration: 0s; }
-.hist-date { flex: none; font-size: 13px; color: var(--t3); letter-spacing: -.01em; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.hist-date { flex: none; font-size: calc(13rem / 17); color: var(--t3); letter-spacing: -.01em; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .hist-msg { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; line-height: 1.3; color: var(--t2); }
 .hist-msg b { color: var(--t1); font-weight: 600; }
 .hist-chev { flex: none; display: grid; place-items: center; width: 14px; margin-left: -4px; font-size: 11px; color: var(--t4); transition: transform var(--dur) var(--ease-out), color var(--dur-fast) var(--ease-out); }
@@ -39,7 +39,7 @@
 @keyframes hist-open  { from { opacity: 0; clip-path: inset(0 0 100% 0); } to { opacity: 1; clip-path: inset(0); } }
 @keyframes hist-close { from { opacity: 1; clip-path: inset(0); } to { opacity: 0; clip-path: inset(0 0 100% 0); } }
 
-.hist-fields { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; margin: 0; font-size: 13px; }
+.hist-fields { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; margin: 0; font-size: calc(13rem / 17); }
 .hist-field { display: contents; }
 .hist-field dt { color: var(--t3); }
 .hist-field dd { margin: 0; color: var(--t1); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
@@ -54,7 +54,7 @@
   border-radius: 8px;
   background: var(--s2);
   color: var(--t2);
-  font: 12px/1.5 'SF Mono', Menlo, Consolas, monospace;
+  font: calc(12rem / 17)/1.5 'SF Mono', Menlo, Consolas, monospace;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -110,7 +110,7 @@
   color: var(--t1);
   font: inherit;
   /* 16px stops Safari zooming the page when the field is focused */
-  font-size: 16px;
+  font-size: max(16px, calc(16rem / 17));
   outline: 0;
   appearance: none;
   -webkit-appearance: none;
@@ -128,7 +128,7 @@
   display: grid;
   place-items: center;
   color: var(--t3);
-  font-size: 13px;
+  font-size: calc(13rem / 17);
   border-radius: 50%;
   opacity: 0;
   visibility: hidden;
@@ -194,13 +194,13 @@
   border-radius: var(--r-pill);
   background: var(--s2);
   color: var(--t2);
-  font-size: 14px;
+  font-size: calc(14rem / 17);
   font-weight: 500;
   white-space: nowrap;
   transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), box-shadow var(--dur) var(--ease-out);
 }
 .hx-group { display: inline-flex; align-items: center; gap: 6px; }
-.hx-group small { font-size: 13px; font-weight: 400; color: var(--t2); font-variant-numeric: tabular-nums; }
+.hx-group small { font-size: calc(13rem / 17); font-weight: 400; color: var(--t2); font-variant-numeric: tabular-nums; }
 .hx-group small:empty { display: none; }
 .hx-group[aria-pressed="true"] small { color: rgba(0,0,0,.6); }
 @media (hover: hover) {
@@ -218,7 +218,7 @@
   border: 1px solid var(--hair-strong);
   border-radius: var(--r-pill);
   color: var(--t2);
-  font-size: 13px;
+  font-size: calc(13rem / 17);
   white-space: nowrap;
   transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur) var(--ease-out);
 }
@@ -236,7 +236,7 @@
 .hx-chip.is-set { border-color: transparent; background: var(--rgba-accent-bg); color: var(--t1); }
 .hx-chip.is-set .hx-chip__open { padding-right: 2px; }
 .hx-chip.is-set .hx-chip__open > .ico:last-child { display: none; }
-.hx-chip__clear { width: 34px; display: grid; place-items: center; font-size: 11px; color: var(--t2); }
+.hx-chip__clear { width: 34px; display: grid; place-items: center; font-size: calc(11rem / 17); color: var(--t2); }
 @media (hover: hover) {
   .hx-chip__clear:hover { color: var(--t1); }
 }
@@ -246,7 +246,7 @@
   gap: 4px 12px;
   flex-wrap: wrap;
   margin-left: auto;
-  font-size: 13px;
+  font-size: calc(13rem / 17);
   color: var(--t3);
   font-variant-numeric: tabular-nums;
 }
@@ -255,7 +255,7 @@
 /* Among the filters it only waits for the list: it takes no line of its own. */
 .hx-filters > .hx-sum.is-waiting { display: none; }
 .hx-sum button,
-.hx-newest { position: relative; min-height: 32px; padding: 0 4px; font-size: 13px; color: var(--accent-text); }
+.hx-newest { position: relative; min-height: 32px; padding: 0 4px; font-size: calc(13rem / 17); color: var(--accent-text); }
 .hx-sum button::after { content: ""; position: absolute; inset: -6px -4px; }
 @media (hover: hover) {
   .hx-sum button:hover { color: var(--accent-hi); }
@@ -282,8 +282,8 @@
   transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur) var(--ease-out), box-shadow var(--dur) var(--ease-out), -webkit-backdrop-filter var(--dur) var(--ease-out), backdrop-filter var(--dur) var(--ease-out);
 }
 .hx-day__top.is-stuck { border-bottom-color: var(--hair); }
-.hx-day__h { display: flex; align-items: baseline; gap: 8px; margin: 0; font-size: 15px; font-weight: 600; line-height: 1.3; letter-spacing: -.01em; }
-.hx-day__h small { font-size: 13px; font-weight: 400; color: var(--t3); }
+.hx-day__h { display: flex; align-items: baseline; gap: 8px; margin: 0; font-size: calc(15rem / 17); font-weight: 600; line-height: 1.3; letter-spacing: -.01em; }
+.hx-day__h small { font-size: calc(13rem / 17); font-weight: 400; color: var(--t3); }
 .hx .hx-card { padding: 0; border: 0; border-radius: 14px; background: var(--s2); overflow: clip; }
 
 .hx-who { position: relative; flex: none; display: grid; place-items: center; width: 44px; height: 44px; }
@@ -300,7 +300,7 @@
   background: var(--g-tip);
   box-shadow: 0 0 0 1px var(--g-edge);
   color: #fff;
-  font-size: 8px;
+  font-size: calc(8rem / 17);
 }
 .hx-act--play { background: var(--accent-cta); }
 .hx-act--download { background: #248a3d; }
@@ -309,8 +309,8 @@
 .hx-act--del { background: var(--danger-solid); }
 /* Waiting is never red: its mark is as calm as an eviction's. */
 .hx-act--wait { background: color-mix(in srgb, var(--t1) 30%, var(--s3)); }
-.hx-l1 { display: block; font-size: 15px; overflow-wrap: anywhere; text-wrap: pretty; }
-.hx-l2 { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--t3); text-wrap: pretty; }
+.hx-l1 { display: block; font-size: calc(15rem / 17); overflow-wrap: anywhere; text-wrap: pretty; }
+.hx-l2 { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(13rem / 17); color: var(--t3); text-wrap: pretty; }
 /* What a fault needs is said whole. */
 .hx-l2.is-bad { color: var(--danger-text); white-space: normal; overflow-wrap: anywhere; }
 /* Faint enough that the white word on it holds over a white page; fainter still on a lit row or an
@@ -324,7 +324,7 @@
 .hx-bar { display: block; width: min(160px, 70%); height: 3px; margin-top: 3px; border-radius: var(--r-pill); background: var(--s5); overflow: hidden; }
 .hx-bar i { display: block; height: 100%; background: var(--accent); }
 .hx-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
-.hx-acts .btn { min-height: 36px; padding: 0 12px; border: 0; border-radius: var(--r-pill); background: var(--s3); color: var(--t1); font-size: 13px; }
+.hx-acts .btn { min-height: 36px; padding: 0 12px; border: 0; border-radius: var(--r-pill); background: var(--s3); color: var(--t1); font-size: calc(13rem / 17); }
 /* One step up on the open row's veil, no more: white on --s5 there is under 4.5:1 over a white page. */
 @media (hover: hover) {
   .hx-acts .btn:hover { background: var(--s4); }
@@ -340,7 +340,7 @@
 .hx-skel div i + i { height: 10px; margin-top: 9px; }
 .hx-skel > :last-child { flex: none; width: 40px; height: 10px; }
 .hx-day__h .skel { width: 120px; height: 15px; margin: 2px 0; }
-.hx-end { margin: 0; padding: 4px 0 8px; text-align: center; font-size: 13px; color: var(--t4); }
+.hx-end { margin: 0; padding: 4px 0 8px; text-align: center; font-size: calc(13rem / 17); color: var(--t4); }
 .hx-fail {
   display: flex;
   align-items: center;
@@ -351,7 +351,7 @@
   padding: 10px 16px;
   border: 1px dashed var(--hair-strong);
   border-radius: 14px;
-  font-size: 14px;
+  font-size: calc(14rem / 17);
   color: var(--t2);
 }
 .hx .empty { padding: 56px 20px; }
@@ -424,7 +424,7 @@
   color: var(--t1);
   padding: 0 44px 0 12px;
   font: inherit;
-  font-size: 14px;
+  font-size: calc(14rem / 17);
   outline: 0;
   appearance: none;
   -webkit-appearance: none;
@@ -442,7 +442,7 @@
   min-height: 40px;
   padding: 0 10px;
   border-radius: 9px;
-  font-size: 14px;
+  font-size: calc(14rem / 17);
   color: var(--t2);
   text-align: left;
   transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
@@ -455,7 +455,7 @@
 .hx-opt:focus-visible { outline-offset: -2px; }
 .hx-opt .avatar { width: 24px; height: 24px; font-size: 10px; }
 .hx-opt > span.n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.hx-opt small { min-width: 3ch; font-size: 12px; color: var(--t3); text-align: right; font-variant-numeric: tabular-nums; }
+.hx-opt small { min-width: 3ch; font-size: calc(12rem / 17); color: var(--t3); text-align: right; font-variant-numeric: tabular-nums; }
 /* Its list changes as it is typed in: the menu keeps its height. */
 .hx-menu--titles { height: min(440px, calc(100dvh - 90px)); }
 .hx-opt-skel { display: flex; align-items: center; height: 40px; padding: 0 10px; }
@@ -465,7 +465,7 @@
 .hx-opt-skel:nth-child(even) .skel { width: 40%; }
 .hx-opt .k { width: 20px; text-align: center; color: var(--t3); }
 .hx-opt[aria-checked=true] { color: var(--t1); }
-.hx-opt > .tick { font-size: 12px; color: var(--accent-text); visibility: hidden; margin-right: -4px; }
+.hx-opt > .tick { font-size: calc(12rem / 17); color: var(--accent-text); visibility: hidden; margin-right: -4px; }
 .hx-opt[aria-checked=true] > .tick { visibility: visible; }
 .hx-dates {
   display: grid;
@@ -475,14 +475,14 @@
   margin-top: 4px;
   border-top: 1px solid var(--hair);
 }
-.hx-dates label { font-size: 12px; color: var(--t3); display: grid; gap: 4px; min-width: 0; }
+.hx-dates label { font-size: calc(12rem / 17); color: var(--t3); display: grid; gap: 4px; min-width: 0; }
 .hx-dates input {
   width: 100%;
   min-width: 0;
   height: 40px;
   padding: 0 10px;
   border: 1px solid var(--hair);
-  font-size: 14px;
+  font-size: calc(14rem / 17);
   text-align: left;
   color-scheme: dark;
   -webkit-appearance: none;
@@ -491,13 +491,13 @@
 .hx-dates input::-webkit-date-and-time-value { text-align: left; }
 .hx-dates input::-webkit-calendar-picker-indicator { opacity: .55; cursor: pointer; }
 .hx-dates .btn { grid-column: 1/-1; width: 100%; min-height: 44px; margin-top: 4px; }
-.hx-dates__e { grid-column: 1/-1; font-size: 12px; color: var(--danger-text); }
+.hx-dates__e { grid-column: 1/-1; font-size: calc(12rem / 17); color: var(--danger-text); }
 /* 16px stops iOS zooming the page when a field is focused, on a tablet's menu too. */
 @media (pointer: coarse) {
   .hx-menu__f input,
-  .hx-dates input { font-size: 16px; }
+  .hx-dates input { font-size: max(16px, calc(16rem / 17)); }
 }
-.hx-none { padding: 14px 12px; font-size: 13px; color: var(--t3); }
+.hx-none { padding: 14px 12px; font-size: calc(13rem / 17); color: var(--t3); }
 
 /* A wide pane: the kinds stay on one line, which scrolls sideways where it needs to. */
 @media (min-width: 700px) {
@@ -563,14 +563,14 @@
     align-items: center;
     justify-content: space-between;
     padding-left: 12px;
-    font-size: 16px;
+    font-size: calc(16rem / 17);
     font-weight: 600;
   }
-  .hx-menu__h button { width: 44px; height: 44px; font-size: 15px; color: var(--t2); }
+  .hx-menu__h button { width: 44px; height: 44px; font-size: calc(15rem / 17); color: var(--t2); }
   .hx-menu--titles { height: 80dvh; }
-  .hx-opt, .hx-opt-skel { min-height: 50px; font-size: 16px; }
+  .hx-opt, .hx-opt-skel { min-height: 50px; font-size: calc(16rem / 17); }
   .hx-menu__f input,
-  .hx-dates input { font-size: 16px; height: 44px; }
+  .hx-dates input { font-size: max(16px, calc(16rem / 17)); height: 44px; }
 }
 
 /* Little height: the tools go with the list. */

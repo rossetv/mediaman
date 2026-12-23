@@ -8,23 +8,36 @@ cause is one entry, with a count and names.
 from __future__ import annotations
 
 import logging
+import re
 import sqlite3
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from typing import TYPE_CHECKING, Any, NamedTuple
+from dataclasses import replace
+from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 from mediaman.domain.engine import current
-from mediaman.domain.engine.api import GOES_ON, ROOM_GOES_ON, EngineUnavailable, TitleKey
+from mediaman.domain.engine.api import (
+    GOES_ON,
+    ROOM_GOES_ON,
+    EngineError,
+    EngineUnavailable,
+    QueueStatus,
+    TitleKey,
+)
 from mediaman.platform.db import is_scan_running
 from mediaman.shared.time import now_utc
 
 if TYPE_CHECKING:
     from mediaman.domain.downloads.space import DiskLine
-    from mediaman.domain.downloads.titles import Built, Row
+    from mediaman.domain.downloads.titles import Built, Item, Row
     from mediaman.domain.engine.problems import Problem
 
 logger = logging.getLogger(__name__)
 
 Entry = dict[str, Any]
+
+# The year a title is told from another of its name by.
+_YEAR = re.compile(r" \(\d{4}\)$")
 
 
 class _Read(NamedTuple):
@@ -282,6 +295,68 @@ def _line_entries(lines: Iterable[str], *, needs: bool) -> list[Entry]:
     return entries
 
 
+def _by_one_name(built: Built, read: _Read) -> tuple[Built, _Read]:
+    """*built* and *read* with one name for each title: where a sentence of theirs tells it from
+    another of its name by the year, its year is in all of them."""
+    from mediaman.domain.engine.decide.whose import dated_name
+    from mediaman.domain.eviction.incoming import notice_key
+
+    said = "\n".join(
+        [*read.lines, *(d.line for d in read.disks)]
+        + [text for r in built.rows for text in (r.item["title"], r.item.get("why", ""))]
+    )
+    plain = {r.item["key"]: _YEAR.sub("", r.item["title"]) for r in built.rows}
+    media = {r.media: plain[r.item["key"]] for r in built.rows if r.media}
+    alone = {title for title, count in Counter(media.values()).items() if count == 1}
+    dated: dict[TitleKey, str] = {}
+    try:
+        for key, title in media.items():
+            # A list is long, and most titles are told from no other.
+            if f"{title} (" in said and re.search(rf"\b{re.escape(title)} \(\d{{4}}", said):
+                known = current.engine().title_for(key.kind, tmdb_id=key.tmdb_id)
+                if known and known.year:
+                    dated[key] = dated_name(title, known.year)
+    except EngineError:
+        return built, read
+    if not dated:
+        return built, read
+
+    def of_disk(line: DiskLine) -> DiskLine:
+        keys = {line.key, *line.titles}
+        name = line.name.partition(" · Season ")[0]
+        for key, full in dated.items():
+            title = media[key]
+            mine = notice_key(key) in keys or (not line.key and name == title and title in alone)
+            if mine and full not in line.line:
+                return line._replace(
+                    line=line.line.replace(title, full, 1), name=line.name.replace(title, full, 1)
+                )
+        return line
+
+    def of_line(line: str) -> str:
+        asked = Counter(media.get(key) for key in read.asks_of)
+        for key in read.asks_of & dated.keys():
+            title = media[key]
+            if asked[title] == 1 and line.startswith(f"{title}, season "):
+                return dated[key] + line.removeprefix(title)
+        return line
+
+    rows = tuple(
+        replace(r, item=cast("Item", {**r.item, "title": dated[r.media]}))
+        if r.media in dated
+        else r
+        for r in built.rows
+    )
+    return replace(built, rows=rows), read._replace(
+        lines=tuple(map(of_line, read.lines)), disks=tuple(map(of_disk, read.disks))
+    )
+
+
+def _title_key(item: Item) -> str:
+    """The key of the title *item* is of: a better copy of it has a row of its own."""
+    return item["key"].removesuffix(":better")
+
+
 def _is_stuck(row: Row) -> bool:
     """As the header counts what needs an admin."""
     return row.item["group"] == "needs" or "stuck" in row.item
@@ -363,6 +438,13 @@ _MOVES = frozenset({"downloading", "almost_ready"})
 _HOLDS = frozenset({"paused", "client", "news_server"})
 
 
+def _is_filed(row: Row) -> bool:
+    """Whether mediaman is putting something of *row* in the library, for which it needs no NZBGet."""
+    return bool(row.item.get("arriving")) or any(
+        q.status is QueueStatus.IMPORTING and not q.finishing for q in row.downloads
+    )
+
+
 def _on_the_way(
     built: Built,
     read: _Read,
@@ -371,8 +453,8 @@ def _on_the_way(
     *,
     can_search: bool,
 ) -> list[Entry]:
-    """The line of what is downloading, waits or is on hold, and that of what is looked for, by
-    the Downloads list's own rows."""
+    """The line of what is put in the library, that of what is downloading, waits or is on hold,
+    and that of what is looked for, by the Downloads list's own rows."""
     from mediaman.domain.eviction.incoming import notice_key
 
     told_already = _told_by(read.disks)
@@ -396,23 +478,38 @@ def _on_the_way(
     ]
     entries = []
     # NZBGet's last word of a download stands while it cannot be asked: not that it moves.
-    held = built.outage in _HOLDS or sources.get("nzbget") == "down"
-    moves = [r for r in built.rows if not held and r.item["state"] in _MOVES]
-    # A better copy nobody asked for is no news, but it is what downloads.
-    way += [
-        r.item
-        for r in moves
-        if r.item["group"] == "back" and not _is_stuck(r) and not told_already(r)
-    ]
-    if way:
-        held = held or any(i.get("told") == "news_server" for i in way)
+    # What the news server refuses is told of the download itself: the word of its title may be of
+    # something else of it that is stuck.
+    held = (
+        built.outage in _HOLDS
+        or sources.get("nzbget") == "down"
+        or any(p.told == "news_server" and p.download for r in built.rows for p in r.parts)
+    )
+    # What moves, or would, is told of though a part of it is asked about, a disk's line names it,
+    # or it is only a better copy: the speed is of all of it.
+    known = {id(r) for r in rest}
+    way += [r.item for r in built.rows if r.item["state"] in _MOVES and id(r) not in known]
+    # Of a title of which more still downloads, that is said, while it can.
+    downloads = {_title_key(i) for i in way if i["state"] == "downloading" and not held}
+    filed = {
+        _title_key(r.item): r.item["title"]
+        for r in built.rows
+        if built.outage != "filing" and _title_key(r.item) not in downloads and _is_filed(r)
+    }
+    if filed:
+        names, count = list(filed.values()), len(filed)
+        title = f"Adding {names[0] if count == 1 else f'{count} titles'} to the library"
+        why = "" if count == 1 else _named(names)
+        entries.append(
+            _entry("filing", "downloading", title, why, names=names, to="downloads", live=True)
+        )
+    if way := [i for i in way if _title_key(i) not in filed]:
         moving = sorted(
             (i for i in way if not held and i["state"] in _MOVES),
             key=lambda i: (i["minutes"] is None, i["minutes"] or 0),
         )
-        names = list(
-            dict.fromkeys(i["title"] for i in moving + [i for i in way if i not in moving])
-        )
+        # What moves is named first, and a title once, whichever of its rows it is.
+        names = list({_title_key(i): i["title"] for i in (*moving, *way)}.values())
         one, count = len(names) == 1, len(names)
         if held:
             kind = "on_hold"
@@ -427,12 +524,6 @@ def _on_the_way(
         if moving:
             entry.update(rate=rate, live=True)
         entries.append(entry)
-    elif moves:
-        # Each is named where it is asked about, or by its disk: here is only that it moves.
-        count = len(moves)
-        title = "1 title is downloading" if count == 1 else f"{count} titles are downloading"
-        entry = _entry("downloading", "downloading", title, count=count, to="downloads")
-        entries.append({**entry, "rate": rate, "live": True})
     if looking and can_search:
         one = len(looking) == 1
         entries.append(
@@ -528,6 +619,7 @@ def say(
         off = [_entry("off", "off", "Downloads are switched off", to="settings/downloading")]
     unread = built.outage == "engine"
     read = _read(conn, built) or _Read((), (), ())
+    built, read = _by_one_name(built, read)
 
     first = [p for p in read.problems if p.level in ("stop", "setup")]
     rest = [p for p in read.problems if p.level not in ("stop", "setup")]

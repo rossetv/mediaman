@@ -2,10 +2,6 @@
    refusals, and the list with the first title beside it. The parts themselves are _setup_parts.css's. */
 
 html { scrollbar-gutter: auto; }
-/* The product pins its text at 17px. Here the root follows the browser's own text size, and is 17px
-   at its default, so that a size written as calc(13rem / 17) is 13px there and grows with it. */
-html { font-size: 106.25%; }
-body { font-size: 1rem; }
 /* The shared controls on this page, written the same way; a longer label then takes a second line. */
 .skip-link, .ui-toast, .ui-confirm-body { font-size: calc(14rem / 17); }
 .ui-confirm-title { font-size: calc(18rem / 17); }

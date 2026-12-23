@@ -46,13 +46,14 @@ class _Shown(BaseModel):
 class _DeleteBody(BaseModel):
     """Optional: the other seasons of the same show to delete with this one, a yes to delete
     a title that is playing now, that the whole show is meant, so that nothing more of it is
-    wanted after, and by id what the person was shown of each item, which are then deleted only
+    wanted after, that the person was told its new episodes end with it, and by id what the person was shown of each item, which are then deleted only
     while every one still is that."""
 
     model_config = ConfigDict(extra="forbid")
     seasons: list[str] = Field(default_factory=list, max_length=MAX_SEASONS)
     even_if_playing: bool = False
     whole_show: bool = False
+    ends_following: bool = False
     shown: dict[str, _Shown] | None = Field(default=None, max_length=MAX_SEASONS + 1)
 
 
@@ -89,7 +90,13 @@ def api_media_delete(
     try:
         result = delete_confirm(
             conn,
-            DeletePlan(ids=tuple(ids), digest=None, shown=shown, whole_show=body.whole_show),
+            DeletePlan(
+                ids=tuple(ids),
+                digest=None,
+                shown=shown,
+                whole_show=body.whole_show,
+                ends_following=body.ends_following,
+            ),
             user=username,
             # get_current_admin has already refused anyone who is not an admin.
             role="admin",

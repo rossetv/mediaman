@@ -13,14 +13,14 @@
   display: flex; align-items: flex-start; gap: 10px;
   margin: 0; padding: 12px 14px;
   border-radius: 12px; background: var(--rgba-danger-bg);
-  color: var(--danger-text); font-size: 13px; line-height: 1.45;
+  color: var(--danger-text); font-size: calc(13rem / 17); line-height: 1.45;
   animation: fade-in var(--dur) var(--ease-out);
 }
 .pic-err .ico { flex: none; margin-top: 2px; font-size: 14px; }
 .yo-pick__now > .avatar { overflow: hidden; width: 112px; height: 112px; }
 .yo-pick__acts { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .yo-pick__grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; width: 100%; min-width: 0; margin: 8px 0 0; padding: 0; border: 0; }
-.yo-pick__grid > legend { margin-bottom: 10px; padding: 0; font-size: 13px; font-weight: 600; color: var(--t3); }
+.yo-pick__grid > legend { margin-bottom: 10px; padding: 0; font-size: calc(13rem / 17); font-weight: 600; color: var(--t3); }
 .yo-face { position: relative; display: block; aspect-ratio: 1; border-radius: 50%; cursor: pointer; outline: 2px solid transparent; outline-offset: 3px; transition: outline-color var(--dur) var(--ease-out); }
 .yo-face > input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 .yo-face > img { display: block; width: 100%; height: 100%; border-radius: 50%; background: var(--s3); transition: transform var(--dur-fast) var(--ease-out), opacity var(--dur) var(--ease-out); }
@@ -46,7 +46,7 @@
 .pic-crop::before, .pic-crop::after { content: ""; position: absolute; pointer-events: none; }
 .pic-crop::before { inset: 0; background: radial-gradient(closest-side, transparent 90%, color-mix(in srgb, var(--scrim) 62%, transparent) 90.4%); }
 .pic-crop::after { inset: 5%; border-radius: 50%; border: 1.5px solid rgba(255,255,255,.85); }
-.pic-zoom { display: flex; align-items: center; gap: 12px; width: min(320px, 100%); margin: 4px auto 0; font-size: 13px; color: var(--t3); }
+.pic-zoom { display: flex; align-items: center; gap: 12px; width: min(320px, 100%); margin: 4px auto 0; font-size: calc(13rem / 17); color: var(--t3); }
 .pic-zoom input { -webkit-appearance: none; appearance: none; flex: 1; min-width: 0; height: 44px; margin: 0; background: none; cursor: pointer; }
 /* The line is full up to the middle of the thumb, which is 20px wide. */
 .pic-zoom input::-webkit-slider-runnable-track {

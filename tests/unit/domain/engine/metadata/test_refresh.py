@@ -27,6 +27,7 @@ from mediaman.domain.engine.metadata.tmdb import (
     TmdbAuthError,
     TmdbError,
     TmdbRateLimitedError,
+    TmdbUnreachableError,
 )
 from mediaman.domain.engine.metadata.tvmaze import TvmazeError, TvmazeNotFoundError, TvmazeShow
 from mediaman.domain.engine.metadata.types import (
@@ -595,9 +596,13 @@ def test_one_failing_title_does_not_stop_the_others(conn):
 
 @pytest.mark.parametrize(
     ("error", "minutes"),
-    [(TmdbRateLimitedError("slow down", 120), 2), (TmdbAuthError("refused"), 60)],
+    [
+        (TmdbRateLimitedError("slow down", 120), 2),
+        (TmdbAuthError("refused"), 60),
+        (TmdbUnreachableError("no answer"), 4),
+    ],
 )
-def test_tmdb_refusing_or_limiting_pauses_the_whole_pass(conn, error, minutes):
+def test_tmdb_refusing_limiting_or_not_answering_pauses_the_whole_pass(conn, error, minutes):
     _series(conn, 1)
     _series(conn, 2)
     tmdb = FakeTmdb(conn)

@@ -7,8 +7,8 @@
 .watch-sheet > .watch-sheet__head:first-child,
 .watch-sheet > .watch-recent:first-child .watch-sheet__head { margin-top: 0; }
 .watch-sheet__head > .watch-sheet__title { flex: none; margin: 0; }
-.watch-sheet__head > small { font-size: 12px; color: var(--t3); text-align: right; }
-.txt { position: relative; flex: none; border-radius: var(--r-xxs); color: var(--accent-text); font-size: 13px; font-weight: 500; }
+.watch-sheet__head > small { font-size: calc(12rem / 17); color: var(--t3); text-align: right; }
+.txt { position: relative; flex: none; border-radius: var(--r-xxs); color: var(--accent-text); font-size: calc(13rem / 17); font-weight: 500; }
 /* 44px to press without making the line taller. */
 .txt::after { content: ""; position: absolute; inset: -14px -8px; }
 .txt.is-picked { color: var(--accent-hi); }
@@ -32,21 +32,21 @@
 .tn-box { display: grid; grid-template-rows: 1fr; transition: grid-template-rows var(--dur-slow) var(--ease-out), opacity var(--dur) var(--ease-out), margin-top var(--dur-slow) var(--ease-out); }
 .tn-box > div { min-height: 0; margin: 0 -4px; padding: 0 4px; overflow: hidden; }
 .tn-box.is-gone { grid-template-rows: 0fr; opacity: 0; }
-.tn-note { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; padding: 0 18px 0 16px; border: 1px solid var(--hair); border-radius: 16px; font-size: 13.5px; color: var(--t3); }
+.tn-note { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; padding: 0 18px 0 16px; border: 1px solid var(--hair); border-radius: 16px; font-size: calc(13.5rem / 17); color: var(--t3); }
 .tn-note > .txt { margin-right: -8px; padding: 4px 8px; font: inherit; font-weight: 500; }
 
 .tn { padding: 14px; border: 1px solid var(--hair); border-radius: 16px; background: var(--s2); }
 .tn__head { container-type: inline-size; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 12px; }
-.tn__head > b { font-size: 15px; font-weight: 600; }
+.tn__head > b { font-size: calc(15rem / 17); font-weight: 600; }
 /* Hide: 44px to press, standing out into the box's padding so the title's line keeps its height. */
-.tn__x { grid-area: 1 / 2; display: grid; place-items: center; width: 44px; height: 44px; margin: -12px -8px -12px 0; border-radius: 50%; color: var(--t3); font-size: 15px; transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
+.tn__x { grid-area: 1 / 2; display: grid; place-items: center; width: 44px; height: 44px; margin: -12px -8px -12px 0; border-radius: 50%; color: var(--t3); font-size: calc(15rem / 17); transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
 @media (hover: hover) {
   .tn__x:hover { background: var(--s3); color: var(--t1); }
 }
 .tn__x.is-picked { color: var(--t1); }
 .tn__seg { grid-column: 1 / -1; justify-self: start; position: relative; display: grid; grid-template-columns: repeat(5, 1fr); padding: 3px; border-radius: 22px; background: var(--rgba-overlay-sm); }
 .tn__seg > i { position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc((100% - 6px) / 5); border-radius: 19px; background: var(--s5); opacity: 0; transition: transform var(--dur) var(--ease-out), opacity var(--dur-fast) var(--ease-out); }
-.tn__seg > button { position: relative; min-width: 72px; min-height: 38px; padding: 0 10px; border-radius: 19px; color: var(--t2); font-size: 13px; font-weight: 500; white-space: nowrap; transition: color var(--dur-fast) var(--ease-out); }
+.tn__seg > button { position: relative; min-width: 72px; min-height: 38px; padding: 0 10px; border-radius: 19px; color: var(--t2); font-size: calc(13rem / 17); font-weight: 500; white-space: nowrap; transition: color var(--dur-fast) var(--ease-out); }
 .tn__seg > button::after { content: ""; position: absolute; inset: -3.5px 0; }
 .tn__seg > button:is([aria-checked="true"], .is-picked) { color: var(--t1); }
 @media (hover: hover) {
@@ -56,7 +56,7 @@
 .tn.is-on > .tn__out { grid-template-rows: 1fr; }
 .tn__out > div { min-height: 0; margin: 0 -4px; padding: 0 4px; overflow: hidden; }
 .tn__out .is-old { opacity: .5; transition: opacity var(--dur-fast) var(--ease-out) .1s; }
-.tn__group { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; padding: 16px 0 10px; font-size: 13px; font-weight: 600; color: var(--t2); }
+.tn__group { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; padding: 16px 0 10px; font-size: calc(13rem / 17); font-weight: 600; color: var(--t2); }
 .tn__group > small { font-weight: 400; color: var(--t3); }
 /* As wide as the rows' cards, so a title wraps between its words and never inside one. */
 .tn__list { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 16px 10px; }
@@ -67,11 +67,11 @@
 .tn__card .watch-card__sub:has(> .watch-card__left) { flex-wrap: nowrap; }
 .tn__card .watch-card__sub > :is(.watch-card__tail, .watch-card__left) { flex: none; }
 :is(.tn, .ask) .watch-card__link.is-picked > .watch-card__poster { outline: 2px solid var(--g-focus); outline-offset: 2px; }
-.tn__foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; padding: 0 4px; font-size: 13px; color: var(--t3); }
+.tn__foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; padding: 0 4px; font-size: calc(13rem / 17); color: var(--t3); }
 /* What clips the list cuts whatever reaches out of its line. */
 .tn__foot > .txt { align-self: stretch; }
 .tn__foot > .txt::after { inset: 0 -8px; }
-.tn__none { padding: 16px 4px 2px; font-size: 14px; line-height: 1.45; color: var(--t2); }
+.tn__none { padding: 16px 4px 2px; font-size: calc(14rem / 17); line-height: 1.45; color: var(--t2); }
 .tn__none > button { margin-top: 10px; }
 :is(.tn__seg > button, .tn__x, .txt, .tn__none > .chip).is-picked { outline: 2px solid var(--g-focus); outline-offset: -2px; }
 .txt.is-picked { outline-offset: 4px; }
@@ -91,26 +91,26 @@
 .ask-top.is-picked { outline: 1.5px solid var(--g-focus); outline-offset: -1.5px; }
 .ask-top > .watch-mini { flex: none; width: 64px; height: 96px; border-radius: var(--r-sm); }
 .ask-top__words { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; }
-.ask-top__words > small { font-size: 12.5px; font-weight: 600; color: var(--t3); }
-.ask-top__words > b { overflow: hidden; font: 600 20px/1.25 var(--font-display); text-overflow: ellipsis; white-space: nowrap; }
-.ask-top__words > span { font-size: 13px; color: var(--t3); }
-.ask-top__go { flex: none; padding: 9px 18px; border-radius: var(--r-pill); background: var(--accent); color: var(--color-on-accent); font-size: 14px; font-weight: 600; }
+.ask-top__words > small { font-size: calc(12.5rem / 17); font-weight: 600; color: var(--t3); }
+.ask-top__words > b { overflow: hidden; font: 600 calc(20rem / 17)/1.25 var(--font-display); text-overflow: ellipsis; white-space: nowrap; }
+.ask-top__words > span { font-size: calc(13rem / 17); color: var(--t3); }
+.ask-top__go { flex: none; padding: 9px 18px; border-radius: var(--r-pill); background: var(--accent); color: var(--color-on-accent); font-size: calc(14rem / 17); font-weight: 600; }
 
 /* Its heading: what it is, the AI's words for it, how it stands, and the title it is like. */
 .ask__row { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 16px; }
 .ask__row:focus { outline: none; }
-.ask__orb { position: relative; flex: none; display: grid; place-items: center; width: 32px; height: 32px; margin-top: 1px; border-radius: 10px; background: linear-gradient(135deg, color-mix(in srgb, var(--ai-a) 38%, var(--s1)), color-mix(in srgb, var(--ai-b) 30%, var(--s1))); box-shadow: inset 0 0 0 1px var(--hair-strong); color: var(--ai-pill-text); font-size: 15px; }
+.ask__orb { position: relative; flex: none; display: grid; place-items: center; width: 32px; height: 32px; margin-top: 1px; border-radius: 10px; background: linear-gradient(135deg, color-mix(in srgb, var(--ai-a) 38%, var(--s1)), color-mix(in srgb, var(--ai-b) 30%, var(--s1))); box-shadow: inset 0 0 0 1px var(--hair-strong); color: var(--ai-pill-text); font-size: calc(15rem / 17); }
 .ask__words { display: flex; flex: 1; flex-direction: column; min-width: 0; }
-.ask__kicker { margin-bottom: 1px; background: linear-gradient(90deg, var(--purple-text), color-mix(in srgb, var(--ai-b) 50%, var(--purple-text))); -webkit-background-clip: text; background-clip: text; color: transparent; font-size: 12.5px; font-weight: 600; }
-.ask__title { display: -webkit-box; margin: 0; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; font: 600 20px/1.25 var(--font-display); letter-spacing: -.01em; overflow-wrap: anywhere; }
+.ask__kicker { margin-bottom: 1px; background: linear-gradient(90deg, var(--purple-text), color-mix(in srgb, var(--ai-b) 50%, var(--purple-text))); -webkit-background-clip: text; background-clip: text; color: transparent; font-size: calc(12.5rem / 17); font-weight: 600; }
+.ask__title { display: -webkit-box; margin: 0; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; font: 600 calc(20rem / 17)/1.25 var(--font-display); letter-spacing: -.01em; overflow-wrap: anywhere; }
 .ask__asked,
-.ask__line { margin: 3px 0 0; font-size: 13px; line-height: 1.35; color: var(--t3); }
+.ask__line { margin: 3px 0 0; font-size: calc(13rem / 17); line-height: 1.35; color: var(--t3); }
 .ask__asked.is-held { min-height: 1lh; }
 .ask__asked { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 1; line-clamp: 1; color: var(--t2); }
 /* The next step of the answer takes the place of the one before. */
 .ask__step { animation: watch-ask-step var(--dur) var(--ease-out) backwards; }
 @keyframes watch-ask-step { from { opacity: 0; transform: translateY(4px); } }
-.ask__because { display: inline-flex; align-self: flex-start; align-items: center; gap: 8px; max-width: 100%; margin-top: 10px; padding: 4px 14px 4px 5px; border-radius: var(--r-pill); background: var(--s2); color: var(--t2); font-size: 13px; }
+.ask__because { display: inline-flex; align-self: flex-start; align-items: center; gap: 8px; max-width: 100%; margin-top: 10px; padding: 4px 14px 4px 5px; border-radius: var(--r-pill); background: var(--s2); color: var(--t2); font-size: calc(13rem / 17); }
 .ask__because > span { flex: none; white-space: nowrap; }
 .ask__because > b { overflow: hidden; font-weight: 600; color: var(--t1); text-overflow: ellipsis; white-space: nowrap; }
 .ask__because-pic { position: relative; flex: none; width: 22px; height: 33px; overflow: hidden; border-radius: 4px; background: var(--s4); }
@@ -131,7 +131,7 @@
 .ask__skel .skel { background: var(--s2); }
 .ask__skel .skel::after { display: none; }
 /* A card's sub-line, then its why, line for line: 6px under the poster, 10px between. */
-.ask__skel .skel--line { height: 10px; font-size: 12px; line-height: 1.47; margin-block: calc((1lh - 10px) / 2); }
+.ask__skel .skel--line { height: 10px; font-size: calc(12rem / 17); line-height: 1.47; margin-block: calc((1lh - 10px) / 2); }
 .ask__skel .skel--line:nth-child(2) { width: 52%; margin-top: calc(6px + (1lh - 10px) / 2); }
 .ask__skel .skel--line:nth-child(n + 3) { width: 94%; line-height: 1.35; }
 .ask__skel .skel--line:nth-child(3) { margin-top: calc(10px + (1lh - 10px) / 2); }
@@ -147,16 +147,16 @@
 .is-thinking .ask__skel:nth-child(7) .skel--poster::after { animation-delay: .54s; }
 .is-thinking .ask__skel:nth-child(n + 8) .skel--poster::after { animation-delay: .63s; }
 @keyframes watch-ask-shimmer { from { background-position: 150% 0; } to { background-position: -100% 0; } }
-.ask__none { grid-column: 1 / -1; font-size: 15px; color: var(--t2); }
+.ask__none { grid-column: 1 / -1; font-size: calc(15rem / 17); color: var(--t2); }
 /* An AI pick: a sparkle before its title, which wraps at its words as any card's. */
 .watch-card__spark { display: inline-block; margin-right: 5px; color: color-mix(in srgb, var(--purple) 35%, var(--t1)); font-size: .9em; vertical-align: -.05em; animation: watch-ask-spark var(--dur-slow) var(--ease-out) .12s backwards; }
 @keyframes watch-ask-spark { from { opacity: 0; transform: scale(.4); } }
 
 .refine { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: -2px 0 18px; }
 .refine.is-held { min-height: 40px; }
-.refine > small { margin-right: 4px; font-size: 13px; color: var(--t3); }
+.refine > small { margin-right: 4px; font-size: calc(13rem / 17); color: var(--t3); }
 /* As the panel's own ways to search. */
-.chip { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border: 1px solid transparent; border-radius: 22px; background: var(--s3); color: var(--t2); font-size: 14px; text-align: left; transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
+.chip { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border: 1px solid transparent; border-radius: 22px; background: var(--s3); color: var(--t2); font-size: calc(14rem / 17); text-align: left; transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
 .refine .chip { min-height: 40px; padding: 0 15px; white-space: nowrap; }
 a.chip { text-decoration: none; }
 @media (hover: hover) {
@@ -171,17 +171,17 @@ a.chip { text-decoration: none; }
 .ask__ways { margin: 12px 0 0; }
 .ask__grid .watch-card { transition: opacity var(--dur) var(--ease-out); }
 .is-refining .ask__grid .watch-card { opacity: .45; }
-.ask__note { max-width: 68ch; margin: -6px 0 16px; padding: 10px 14px; border-radius: var(--r-md); background: var(--s1); font-size: 13px; line-height: 1.5; color: var(--t2); overflow-wrap: anywhere; }
-.ask__foot { display: flex; align-items: center; gap: 6px; margin: 16px 0 0; font-size: 12.5px; color: var(--t3); }
+.ask__note { max-width: 68ch; margin: -6px 0 16px; padding: 10px 14px; border-radius: var(--r-md); background: var(--s1); font-size: calc(13rem / 17); line-height: 1.5; color: var(--t2); overflow-wrap: anywhere; }
+.ask__foot { display: flex; align-items: center; gap: 6px; margin: 16px 0 0; font-size: calc(12.5rem / 17); color: var(--t3); }
 .ask__foot > .ico { flex: none; font-size: 11px; color: color-mix(in srgb, var(--purple) 45%, var(--t2)); }
 
 /* No answer to give: one quiet line in its place. */
 .ask__off { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border: 1px dashed var(--hair-strong); border-radius: var(--r-lg); animation: watch-ask-rise var(--dur) var(--ease-out) backwards; }
 .ask__off > .ask__orb { background: var(--s3); box-shadow: none; color: var(--t3); }
 .ask__off-words { flex: 1; min-width: 0; }
-.ask__off-words > b { display: block; font-size: 15px; font-weight: 600; }
-.ask__off-words > span { display: block; margin-top: 1px; font-size: 13px; line-height: 1.35; color: var(--t3); }
-.ask__link { position: relative; flex: none; padding: 4px 2px; border-radius: var(--r-xxs); color: var(--accent-text); font-size: 13px; font-weight: 500; text-decoration: none; }
+.ask__off-words > b { display: block; font-size: calc(15rem / 17); font-weight: 600; }
+.ask__off-words > span { display: block; margin-top: 1px; font-size: calc(13rem / 17); line-height: 1.35; color: var(--t3); }
+.ask__link { position: relative; flex: none; padding: 4px 2px; border-radius: var(--r-xxs); color: var(--accent-text); font-size: calc(13rem / 17); font-weight: 500; text-decoration: none; }
 @media (hover: hover) {
   .ask__link:hover { color: var(--accent-hi); }
 }
@@ -205,7 +205,7 @@ a.chip { text-decoration: none; }
 
 /* Under the chips: the other ways to ask, quieter than them. */
 .ask__tries { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: -8px 0 20px; }
-.ask__tries > small { margin-right: 4px; font-size: 13px; color: var(--t3); }
+.ask__tries > small { margin-right: 4px; font-size: calc(13rem / 17); color: var(--t3); }
 /* Their names hang to the left of chips that wrap, which line up under each other. */
 .ask .refine:not(.is-wrap),
 .ask__tries { position: relative; padding-left: 72px; }
@@ -213,12 +213,12 @@ a.chip { text-decoration: none; }
 .ask__tries > small { position: absolute; top: 0; left: 0; height: 40px; display: flex; align-items: center; margin: 0; }
 .ask__tries > small { height: 36px; }
 .ask .refine:not(.is-wrap):not(:has(> small:not([hidden]))) { padding-left: 0; }
-.ask__try { min-height: 36px; padding: 0 14px 0 12px; border-color: var(--hair-strong); background: transparent; font-size: 13.5px; white-space: nowrap; }
+.ask__try { min-height: 36px; padding: 0 14px 0 12px; border-color: var(--hair-strong); background: transparent; font-size: calc(13.5rem / 17); white-space: nowrap; }
 .ask__try > .ico { font-size: 11px; }
 
 .ask__news { display: flex; align-items: center; gap: 12px; margin: -4px 0 20px; padding: 8px 8px 8px 12px; border-radius: var(--r-lg); background: color-mix(in srgb, var(--purple) 10%, var(--s1)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--purple) 32%, transparent); animation: watch-ask-rise var(--dur) var(--ease-out) backwards; }
-.ask__news > .ask__orb { width: 28px; height: 28px; margin: 0; border-radius: 9px; font-size: 13px; }
-.ask__news-words { flex: 1; min-width: 0; font-size: 14px; font-weight: 600; }
+.ask__news > .ask__orb { width: 28px; height: 28px; margin: 0; border-radius: 9px; font-size: calc(13rem / 17); }
+.ask__news-words { flex: 1; min-width: 0; font-size: calc(14rem / 17); font-weight: 600; }
 .ask__update { flex: none; min-height: 40px; padding: 0 16px 0 14px; background: var(--accent-cta); color: var(--t1); font-weight: 600; }
 .ask__update > .ico { color: inherit; }
 @media (hover: hover) {
@@ -237,16 +237,16 @@ a.chip { text-decoration: none; }
 /* The rows run to the screen's edges, as the page's own rows do. */
 .ask__rows { display: flex; flex-direction: column; gap: 30px; margin-inline: calc(-1 * var(--pad)); }
 .ask__style > .watch-row__head:has(+ .ask__style-sub) { margin-bottom: 2px; }
-.ask__style-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0 0 12px; padding: 0 var(--pad); font-size: 13px; line-height: 1.35; color: var(--t3); }
-.ask__usual { flex: none; padding: 2px 8px; border-radius: var(--r-pill); background: color-mix(in srgb, var(--purple) 18%, transparent); color: var(--purple-text); font-size: 11.5px; font-weight: 600; line-height: 1.35; }
+.ask__style-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin: 0 0 12px; padding: 0 var(--pad); font-size: calc(13rem / 17); line-height: 1.35; color: var(--t3); }
+.ask__usual { flex: none; padding: 2px 8px; border-radius: var(--r-pill); background: color-mix(in srgb, var(--purple) 18%, transparent); color: var(--purple-text); font-size: calc(11.5rem / 17); font-weight: 600; line-height: 1.35; }
 
 /* What parts the answer from the titles that only have the words. */
 .ordinary { display: flex; align-items: baseline; gap: 10px; margin-bottom: 14px; }
-.ordinary__count { font-size: 13px; color: var(--t3); }
-.ordinary__title { margin: 0; font: 600 20px/1.25 var(--font-display); letter-spacing: -.01em; }
+.ordinary__count { font-size: calc(13rem / 17); color: var(--t3); }
+.ordinary__title { margin: 0; font: 600 calc(20rem / 17)/1.25 var(--font-display); letter-spacing: -.01em; }
 .watch-face--art { border-radius: 5px; }
 /* Its sparkle, seen where the title has no poster, is coloured as the For-you suggestion's (above). */
-.watch-search__token .watch-face--art { border-radius: 5px; font-size: 13px; }
+.watch-search__token .watch-face--art { border-radius: 5px; font-size: calc(13rem / 17); }
 
 @media (max-width: 599.98px) {
   .tn__seg { justify-self: stretch; }
@@ -264,13 +264,13 @@ a.chip { text-decoration: none; }
   /* With the "Because you like" chip under the words: its 10px and 33px picture and padding. */
   .ask__row:has(.ask__because) { min-height: calc(1.47 * 12.5px + 1px + 2 * 1.25 * 18px + 3px + 1.35 * 13px + 10px + 33px + 8px); }
   .ask__title,
-  .ordinary__title { font-size: 18px; }
+  .ordinary__title { font-size: calc(18rem / 17); }
   /* A way on as wide as a phone's line goes under the words, which keep the width to be read. */
   .ask__row:has(> .chip) { flex-wrap: wrap; row-gap: 10px; }
   .ask__row:has(> .chip) > .ask__words { flex-basis: calc(100% - 58px); }
   .ask__row > .chip { margin-left: 42px; }
   .ask .watch-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px 10px; }
-  .ask__skel .skel--line:nth-child(n + 3) { font-size: 11.5px; }
+  .ask__skel .skel--line:nth-child(n + 3) { font-size: calc(11.5rem / 17); }
   .ask__skel .skel--line:nth-child(4) { width: 94%; }
   .ask__skel .skel--line:nth-child(5) { display: block; }
   .ask__asked.is-held { display: none; }
@@ -287,7 +287,7 @@ a.chip { text-decoration: none; }
   .ask__row:has(> .ask__taste) { flex-wrap: wrap; row-gap: 10px; }
   .ask__row:has(> .ask__taste) > .ask__words { flex-basis: calc(100% - 58px); }
   .ask__row > .ask__taste { margin-left: 42px; }
-  .ask__news-words { font-size: 13.5px; }
+  .ask__news-words { font-size: calc(13.5rem / 17); }
   .ask__thin { align-items: flex-start; padding: 12px 14px; }
   .ask__hero > .rec-spot { margin-bottom: 24px; }
   /* Its picture is the poster, blurred: a shorter band of it, so the words come up under the chips. */
@@ -296,12 +296,12 @@ a.chip { text-decoration: none; }
   .ask__off > .ask__off-words { flex-basis: calc(100% - 44px); }
   .ask__off > :is(.chip, .ask__link) { margin-left: 44px; }
   .ask-top > .ask-top__go { display: none; }
-  .ask-top__words > b { font-size: 17px; }
+  .ask-top__words > b { font-size: 1rem; }
   .refine { flex-wrap: nowrap; margin-inline: calc(-1 * var(--pad)); padding-inline: var(--pad); overflow-x: auto; scrollbar-width: none; scroll-padding-inline: var(--pad); }
   .refine::-webkit-scrollbar { display: none; }
   .refine > * { flex: none; }
   .refine > small { display: none; }
-  .refine .chip { min-height: 38px; padding: 0 13px; font-size: 13.5px; }
+  .refine .chip { min-height: 38px; padding: 0 13px; font-size: calc(13.5rem / 17); }
   .refine.is-wrap { flex-wrap: wrap; }
   .refine.is-wrap > * { flex: initial; }
 }
@@ -313,7 +313,7 @@ a.chip { text-decoration: none; }
   .refine::-webkit-scrollbar { display: none; }
   .refine > * { flex: none; }
   .refine > small { display: none; }
-  .refine .chip { min-height: 36px; padding: 0 13px; font-size: 13.5px; }
+  .refine .chip { min-height: 36px; padding: 0 13px; font-size: calc(13.5rem / 17); }
   .refine.is-held { min-height: 36px; }
   .ask .refine:not(.is-wrap) { padding-left: 0; }
   .ask .refine:not(.is-wrap) > small { display: none; }
@@ -322,11 +322,11 @@ a.chip { text-decoration: none; }
   .ask__tries > * { flex: none; }
   .ask__tries > small { display: none; }
 }
-@media (max-width: 419.98px) { .tn__seg > button { padding: 0; font-size: 12.5px; } }
+@media (max-width: 419.98px) { .tn__seg > button { padding: 0; font-size: calc(12.5rem / 17); } }
 /* Too narrow for "All evening" on one line: "Evening" shows, and the whole is still read out. */
 @container (max-width: 409.98px) {
   .tn__seg > button[data-short] { font-size: 0; }
-  .tn__seg > button[data-short]::before { content: attr(data-short); content: attr(data-short) / ""; font-size: 12.5px; }
+  .tn__seg > button[data-short]::before { content: attr(data-short); content: attr(data-short) / ""; font-size: calc(12.5rem / 17); }
 }
 /* Too narrow for five 44 px times in a line: they wrap, and the picked one is painted itself, as the sliding pill cannot follow. */
 @container (max-width: 259.98px) {
@@ -338,7 +338,7 @@ a.chip { text-decoration: none; }
 /* The box's own padding gives way so five times keep 44 px each at 320. */
 @media (max-width: 339.98px) {
   .tn { padding-inline: 10px; }
-  .tn__seg > button[data-short]::before { font-size: 11.5px; }
+  .tn__seg > button[data-short]::before { font-size: calc(11.5rem / 17); }
 }
 /* Two where three would cut a long word of a title, as the grid does. */
 @media (max-width: 359.98px) {
@@ -384,6 +384,6 @@ a.chip { text-decoration: none; }
 }
 
 /* Why each title was picked, under its card. */
-.watch-card__why { display: -webkit-box; margin: 4px 0 0; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; font-size: 12px; line-height: 1.35; color: var(--t2); }
+.watch-card__why { display: -webkit-box; margin: 4px 0 0; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; font-size: calc(12rem / 17); line-height: 1.35; color: var(--t2); }
 .watch-card__why > b { font-weight: 600; color: var(--purple-text); }
-@media (max-width: 599.98px) { .watch-card__why { -webkit-line-clamp: 3; line-clamp: 3; font-size: 11.5px; } }
+@media (max-width: 599.98px) { .watch-card__why { -webkit-line-clamp: 3; line-clamp: 3; font-size: calc(11.5rem / 17); } }

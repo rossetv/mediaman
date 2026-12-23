@@ -48,6 +48,7 @@ from mediaman.domain.engine.api import (
     Landing,
     MediaFile,
     Overrides,
+    PastFolders,
     QueueItem,
     QueueStatus,
     Rejection,
@@ -100,6 +101,7 @@ class _Meta:
     release_date: date | None = None
     episodes: dict[EpisodeRef, date | None] = field(default_factory=dict)
     titles: dict[EpisodeRef, str] = field(default_factory=dict)
+    anime: bool = False
 
 
 @dataclass
@@ -151,6 +153,8 @@ class _Grab:
     unfetched: bool = False
     #: Of a kept one: the video a person has to say of, how many there are, and why.
     doubt: tuple[str, int, str] | None = None
+    #: Of such a one: the show it is of, and whether that has it already.
+    other: tuple[str, bool] = ("", False)
 
     @property
     def stoppable(self) -> bool:
@@ -176,6 +180,7 @@ class FakeEngine:
         self._grabs: dict[str, _Grab] = {}
         #: Failed downloads kept for a video nobody could place.
         self._kept: dict[str, _Grab] = {}
+        self._past: PastFolders | None = None
         self._events: list[Event] = []
         self._next_seq = itertools.count(1)
         self._pending: list[TitleKey] = []
@@ -203,6 +208,7 @@ class FakeEngine:
         seasons: Mapping[int, Sequence[date | None]],
         year: int | None = None,
         titles: Mapping[EpisodeRef, str] | None = None,
+        anime: bool = False,
     ) -> None:
         """The metadata source knows this show: each season's episodes' air dates, from 1, and
         the titles of those that have one. Episodes it adds once the show is tracked come
@@ -212,7 +218,7 @@ class FakeEngine:
             for season, dates in seasons.items()
             for number, aired in enumerate(dates, start=1)
         }
-        meta = _Meta(name, year, tvdb_id, episodes=episodes, titles=dict(titles or {}))
+        meta = _Meta(name, year, tvdb_id, episodes=episodes, titles=dict(titles or {}), anime=anime)
         self._catalog[TitleKey("tv", tmdb_id)] = meta
 
     def add_episodes(self, tmdb_id: int, season: int, dates: Sequence[date | None]) -> None:
@@ -320,10 +326,13 @@ class FakeEngine:
             grab, status=QueueStatus.NEEDS_ATTENTION, remaining=0, speed=0, attention=reason
         )
 
-    def fail_in_doubt(self, ref: str, file: str, why: str, *, videos: int = 1) -> None:
-        """The same, of a video that may be another title's."""
+    def fail_in_doubt(
+        self, ref: str, file: str, why: str, *, videos: int = 1, other: str = "", has: bool = False
+    ) -> None:
+        """The same, of a video that may be another title's: of the show *other*, which *has* it."""
         self.fail_unplaced(ref)
-        self._kept[ref] = replace(self._kept[ref], doubt=(file, videos, why))
+        doubt = (file, videos, why)
+        self._kept[ref] = replace(self._kept[ref], doubt=doubt, other=(other, has))
 
     def _kept_copy(self, grab: _Grab) -> KeptCopy | None:
         tracked = self._titles[grab.release.key]
@@ -338,6 +347,8 @@ class FakeEngine:
             grab.release.size_bytes,
             why,
             tuple(sorted({zlib.crc32(there[s].path.encode()) for s in grab.slots if s in there})),
+            other=grab.other[0],
+            other_has=grab.other[1],
         )
 
     def find_in_doubt(
@@ -372,7 +383,6 @@ class FakeEngine:
         key: TitleKey,
         seasons: frozenset[int] | None = None,
         *,
-        anime: bool = False,
         follow: bool = False,
     ) -> Added:
         meta = self._catalog.get(key)
@@ -381,9 +391,9 @@ class FakeEngine:
         units = self._units(key, seasons, specials=seasons is not None)
         tracked = self._titles.get(key)
         if tracked is None:
-            root = self._roots["anime" if anime else key.kind]
+            root = self._roots["anime" if meta.anime else key.kind]
             folder = f"{root}/{meta.name}" + (f" ({meta.year})" if key.kind == "movie" else "")
-            title = Title(key, meta.name, meta.year, meta.tvdb_id, anime, folder,
+            title = Title(key, meta.name, meta.year, meta.tvdb_id, meta.anime, folder,
                           release_date=meta.release_date)  # fmt: skip
             tracked = self._titles[key] = _Tracked(title, root)
             outcome = AddOutcome.ADDED
@@ -527,7 +537,21 @@ class FakeEngine:
         )  # fmt: skip
         return short
 
-    def room_for_kept(self, ref: str) -> RoomLeft:
+    def give_kept(self, ref: str) -> bool:
+        grab = self._kept.get(ref)
+        if grab is None or not grab.other[0] or grab.other[1]:
+            raise UnknownDownload(f"no show lacks {ref}")
+        short = self.room_for_kept(ref) == "short"
+        del self._kept[ref]
+        return short
+
+    def remove_others(self, refs: Collection[str]) -> int:
+        gone = [ref for ref in refs if ref in self._kept and self._kept[ref].other[1]]
+        for ref in gone:
+            del self._kept[ref]
+        return len(gone)
+
+    def room_for_kept(self, ref: str, *, given: bool = False) -> RoomLeft:
         if ref not in self._kept:
             raise UnknownDownload(f"no download {ref}")
         size = self._kept[ref].release.size_bytes
@@ -545,6 +569,20 @@ class FakeEngine:
                     search.asks = None
                     return
         raise UnknownDownload(f"no release waits as {ref}")
+
+    def leave_folders(self, *names: str, size: int, stays: Mapping[str, str] | None = None) -> None:
+        """These folders of past downloads are kept for videos the library lacks; *stays* says why
+        some could not be removed."""
+        self._past = PastFolders(f"past-{len(names)}", names, size, stays or {})
+
+    def past_folders(self) -> PastFolders | None:
+        return self._past
+
+    def clear_past_folders(self, ref: str) -> None:
+        self._answering()
+        if self._past is None or self._past.ref != ref:
+            raise UnknownDownload("the folders of past downloads are others by now")
+        self._past = None
 
     def remove_kept(self, ref: str) -> bool:
         if self._kept.pop(ref, None) is None:

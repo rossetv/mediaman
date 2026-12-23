@@ -65,29 +65,26 @@
 .stx-tone--red { --tone: var(--danger); } .stx-tone--orange { --tone: var(--orange); }
 .stx-tone--yellow { --tone: var(--brand-plex); } .stx-tone--purple { --tone: var(--purple); }
 .stx-link__text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.stx-link__name { font-size: 15px; }
-.stx-link__sub { font-size: 12.5px; color: var(--t3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* What is wrong is read whole: it takes a second line where it needs one. */
-.stx-link__sub.is-bad { color: var(--danger-text); white-space: normal; }
+.stx-link__name { font-size: calc(15rem / 17); }
+.stx-link__sub { font-size: calc(12.5rem / 17); color: var(--t3); overflow-wrap: anywhere; }
+.stx-link__sub.is-bad { color: var(--danger-text); }
 .stx-link__sub.is-warn { color: var(--g-warning-text); }
 .stx-link__chev { flex: none; font-size: 11px; color: var(--t4); }
 .stx-link > .ai-dot { margin-left: 0; }
 .stx-badge {
   flex: none; display: grid; place-items: center;
-  min-width: 20px; height: 20px; padding: 0 6px; border-radius: var(--r-pill);
-  font-size: 12px; font-weight: 600; color: #fff; background: var(--danger-solid);
+  min-width: calc(20rem / 17); height: calc(20rem / 17); padding: 0 6px; border-radius: var(--r-pill);
+  font-size: calc(12rem / 17); font-weight: 600; color: #fff; background: var(--danger-solid);
 }
-/* The badge takes the row's room: its line wraps rather than being cut. */
-.stx-link:has(.stx-badge) .stx-link__sub { white-space: normal; }
 
 /* A section's own heading names it beside the list; on a narrow screen the pane's bar does. */
 .setg-pg .setg-block-hd { display: flex; flex-direction: column; gap: 4px; margin-bottom: 14px; }
-.setg-pg .setg-block-hd h2 { display: none; margin: 0; font: 700 24px var(--font-display); letter-spacing: -.02em; }
-.setg-pg .setg-block-hd .sub { color: var(--t3); font-size: 14px; line-height: 1.45; }
+.setg-pg .setg-block-hd h2 { display: none; margin: 0; font: 700 calc(24rem / 17) var(--font-display); letter-spacing: -.02em; }
+.setg-pg .setg-block-hd .sub { color: var(--t3); font-size: calc(14rem / 17); line-height: 1.45; }
 
 @media (min-width: 1000px) {
-  .stx__nav { right: auto; width: 340px; padding: 4px 14px 24px 20px; border-right: 1px solid var(--hair); }
-  .stx__body, .stx.is-in > .stx__body { left: 340px; padding: 8px 28px 28px; opacity: 1; visibility: visible; transform: none; }
+  .stx__nav { right: auto; width: clamp(340px, 36%, calc(340rem / 17)); padding: 4px 14px 24px 20px; border-right: 1px solid var(--hair); }
+  .stx__body, .stx.is-in > .stx__body { left: clamp(340px, 36%, calc(340rem / 17)); padding: 8px 28px 28px; opacity: 1; visibility: visible; transform: none; }
   .stx.is-in > .stx__nav { opacity: 1; visibility: visible; transform: none; }
   .stx-link[aria-current] { background: var(--s2); }
   .stx-link[aria-current] .stx-link__chev { opacity: 0; }
@@ -130,7 +127,7 @@
 .setg-pg .setg-block-hd h2:focus-visible { outline: 0; }
 .setg-pg [data-own-bar] .setg-block-hd:not(:has(.sub)) { margin-bottom: 0; }
 @media (min-width: 1000px) {
-  .stx-up { align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; min-height: 32px; margin: -4px 0 2px -8px; padding: 0 12px 0 6px; border-radius: var(--r-pill); font-size: 14px; color: var(--accent-text); transition: background-color var(--dur-fast) var(--ease-out); }
+  .stx-up { align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; min-height: 32px; margin: -4px 0 2px -8px; padding: 0 12px 0 6px; border-radius: var(--r-pill); font-size: calc(14rem / 17); color: var(--accent-text); transition: background-color var(--dur-fast) var(--ease-out); }
   .stx-up > .ico { font-size: 12px; }
   .setg-pg [data-own-bar] .setg-block-hd:not(:has(.sub)) { margin-bottom: 14px; }
 }
@@ -160,13 +157,13 @@
   border-bottom: 1px solid var(--hair);
 }
 .setg-pg .setg-card-hd h3 {
-  font-size: 15px; font-weight: 600; letter-spacing: -.01em;
+  font-size: calc(15rem / 17); font-weight: 600; letter-spacing: -.01em;
   font-family: var(--font-text);
 }
-.setg-pg .setg-card-hd .sub { color: var(--t3); font-size: 13px; line-height: 1.45; margin-top: 2px; max-width: 60ch; }
-.setg-pg .setg-card-hd .head-info { flex: 1 1 130px; min-width: 0; }
+.setg-pg .setg-card-hd .sub { color: var(--t3); font-size: calc(13rem / 17); line-height: 1.45; margin-top: 2px; max-width: 60ch; }
+.setg-pg .setg-card-hd .head-info { flex: 1 1 calc(130rem / 17); min-width: 0; }
 .setg-pg .setg-card-hd .head-actions { display: flex; gap: 10px; align-items: center; }
-.setg-pg .setg-card-hd .btn { font-size: 12px; padding: 0 14px; }
+.setg-pg .setg-card-hd .btn { font-size: calc(12rem / 17); padding: 0 14px; }
 .setg-pg .setg-card-bd { padding: 0; }
 .setg-pg .setg-card-bd--pad { padding: 12px 0 14px; }
 /* A card whose only content is a hidden panel shows just its header. */
@@ -198,17 +195,17 @@
    stand beside the control, squeezing the label. */
 .setg-pg .setg-row > .setg-row-note { flex: 1 1 100%; max-width: none; margin: 6px 0 0; padding-right: max(0px, calc(100% - 60ch)); }
 .setg-pg .setg-row > .ai-need p, .setg-pg .setg-row > .fold-more > div { max-width: 60ch; }
-.setg-pg .setg-row-lbl { font-size: 15px; }
-.setg-pg .setg-row-sub { font-size: 12.5px; color: var(--t3); margin-top: 2px; line-height: 1.4; max-width: 60ch; }
+.setg-pg .setg-row-lbl { font-size: calc(15rem / 17); }
+.setg-pg .setg-row-sub { font-size: calc(12.5rem / 17); color: var(--t3); margin-top: 2px; line-height: 1.4; max-width: 60ch; }
 .setg-pg .setg-row-sub a { color: var(--accent-text); }
-.setg-pg .setg-row select.inp, .setg-pg .setg-row input[type="time"].inp { width: auto; max-width: 200px; min-height: 40px; font-size: 15px; }
+.setg-pg .setg-row select.inp, .setg-pg .setg-row input[type="time"].inp { width: auto; max-width: 200px; min-height: 40px; font-size: calc(15rem / 17); }
 /* Beside the section list, one column of controls down a card's right, whatever each one holds. */
 @media (min-width: 1000px) {
   .setg-pg .setg-row select.inp, .setg-pg .setg-row input[type="time"].inp { width: 200px; }
 }
 .setg-pg .thresh-field { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
-.setg-pg .thresh-field .inp--num { min-height: 40px; text-align: center; font-size: 15px; }
-.setg-pg .thresh-field .unit { font-size: 13px; color: var(--t3); }
+.setg-pg .thresh-field .inp--num { min-height: 40px; text-align: center; font-size: calc(15rem / 17); }
+.setg-pg .thresh-field .unit { font-size: calc(13rem / 17); color: var(--t3); }
 /* A field a save was refused for, with why on a line of its own at the foot of its row. */
 .setg-pg .inp[aria-invalid="true"], .setg-pg .inp[aria-invalid="true"]:focus { border-color: var(--danger-text); }
 .setg-pg .setg-row > .setg-refused { flex: 1 1 100%; margin-top: 6px; }
@@ -233,14 +230,14 @@
   border: 1px solid var(--hair);
   border-radius: var(--r-sm);
   padding: 9px 12px;
-  font-size: 14px; color: var(--t1);
+  font-size: calc(14rem / 17); color: var(--t1);
   font-family: var(--font-text);
   transition: border-color var(--dur-fast) var(--ease-out),
               background var(--dur-fast) var(--ease-out);
   width: 100%; min-width: 0;
 }
 @media (max-width: 639.98px), (pointer: coarse) {
-  .setg-pg .inp { font-size: 16px; }
+  .setg-pg .inp { font-size: max(16px, calc(16rem / 17)); }
 }
 .setg-pg .inp:disabled { color: var(--t3); }
 .setg-pg .inp:focus { border-color: var(--accent); background-color: var(--s3); }
@@ -253,9 +250,9 @@
 .setg-pg .inp--fluid { width: 100%; max-width: none; }
 .setg-pg .inp--num  { max-width: 88px; width: 88px; min-width: 0; text-align: right; font-variant-numeric: tabular-nums; }
 /* A path: its mono is a smaller size, so the line height keeps its box as tall as the others. */
-.setg-pg .inp--mono { font-family: 'SF Mono', Menlo, Consolas, monospace; font-size: 13px; line-height: 20px; }
+.setg-pg .inp--mono { font-family: 'SF Mono', Menlo, Consolas, monospace; font-size: calc(13rem / 17); line-height: calc(20rem / 17); }
 @media (max-width: 639.98px), (pointer: coarse) {
-  .setg-pg .inp--mono { font-size: 16px; }
+  .setg-pg .inp--mono { font-size: max(16px, calc(16rem / 17)); }
 }
 
 /* Wrap caps at .inp--lg's max-width so the absolute reveal button anchors
@@ -269,7 +266,7 @@
 }
 .setg-pg :is(.inp-reveal, .inp-cancel, .inp-replace, .inp-remove, .inp-undo) {
   position: relative;
-  padding: 5px 10px; font-size: 11px; color: var(--t3);
+  padding: 5px 10px; font-size: calc(11rem / 17); color: var(--t3);
   border-radius: var(--r-pill); background: transparent;
   transition: background var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
 }
@@ -297,24 +294,24 @@
 .setg-pg .inp-saved-st {
   display: inline-flex; align-items: center; gap: 5px;
   padding: 3px 10px 3px 8px; border-radius: var(--r-pill);
-  font-size: 12px; font-weight: 500; color: var(--t2); background: var(--rgba-overlay-sm);
+  font-size: calc(12rem / 17); font-weight: 500; color: var(--t2); background: var(--rgba-overlay-sm);
 }
 .setg-pg .inp-saved-ico { width: 11px; height: 11px; vertical-align: 0; color: var(--t3); }
-.setg-pg .inp-removed-st { padding-left: 2px; font-size: 13px; color: var(--t2); }
+.setg-pg .inp-removed-st { padding-left: 2px; font-size: calc(13rem / 17); color: var(--t2); }
 .setg-pg .inp-secret.is-swapped > :is(.inp, .inp-saved, .inp-removed) { animation: inp-secret-in var(--dur) var(--ease-out); }
 @keyframes inp-secret-in { from { opacity: 0; } }
 .setg-pg .fld { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .setg-pg .fld-lbl {
-  font-size: 13px; font-weight: 500; color: var(--t2);
+  font-size: calc(13rem / 17); font-weight: 500; color: var(--t2);
   display: flex; align-items: center; gap: 8px;
 }
 .setg-pg .fld-lbl .opt {
-  font-size: 10px; font-weight: 500; color: var(--t2);
+  font-size: calc(10rem / 17); font-weight: 500; color: var(--t2);
   text-transform: none; letter-spacing: 0;
   padding: 1px 7px; border-radius: var(--r-pill);
   background: var(--s3);
 }
-.setg-pg .fld-sub { font-size: 12px; color: var(--t3); line-height: 1.4; }
+.setg-pg .fld-sub { font-size: calc(12rem / 17); color: var(--t3); line-height: 1.4; }
 .setg-pg .fld-sub a { color: var(--accent-text); }
 .setg-pg .fld-row { display: grid; gap: 14px; grid-template-columns: 1fr 1fr; }
 .setg-pg .fld-row--full { grid-template-columns: 1fr; }
@@ -330,7 +327,7 @@
 @media (prefers-reduced-motion: reduce) { .setg-pg .tog:active { transform: none; } }
 .setg-pg .tog.on { background: var(--success); }
 
-.setg-pg .conn { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; color: var(--t2); }
+.setg-pg .conn { display: inline-flex; align-items: center; gap: 7px; font-size: calc(12rem / 17); color: var(--t2); }
 .setg-pg .conn-dot {
   width: 8px; height: 8px; border-radius: 50%;
   background: var(--t4); display: inline-block;
@@ -361,7 +358,7 @@
 @keyframes stx-save-note { from { opacity: 0; } }
 .stx-save.is-error .stx-save__note { animation: stx-save-note var(--dur) var(--ease-out); }
 .stx-save__dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--warning); box-shadow: var(--glow-warning); }
-.stx-save__text { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 13px; }
+.stx-save__text { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: calc(13rem / 17); }
 .stx-save__text > b { font-weight: 600; color: var(--t1); }
 /* Only its colour is eased: a refusal's line-height would slide from its first value, and the bar's height with it. */
 .stx-save .stx-save__note {
@@ -410,23 +407,23 @@
 .reauth-sheet { max-width: 460px; padding: 28px 28px 24px; }
 .reauth-sheet .reauth-title {
   font-family: var(--font-display);
-  font-size: 22px; font-weight: 600; line-height: 1.19;
+  font-size: calc(22rem / 17); font-weight: 600; line-height: 1.19;
   letter-spacing: -.011em; color: var(--t1);
   margin: 0 0 8px;
   overflow-wrap: anywhere; text-wrap: balance;
 }
 .reauth-sheet .reauth-desc {
-  font-size: 14px; line-height: 1.43; letter-spacing: -.224px;
+  font-size: calc(14rem / 17); line-height: 1.43; letter-spacing: -.224px;
   color: var(--t2); margin: 0 0 20px;
 }
 .reauth-sheet .reauth-field { display: flex; flex-direction: column; gap: 6px; }
-.reauth-sheet .reauth-field-lbl { font-size: 12px; font-weight: 500; color: var(--t3); }
+.reauth-sheet .reauth-field-lbl { font-size: calc(12rem / 17); font-weight: 500; color: var(--t3); }
 .reauth-sheet .reauth-actions {
   display: flex; justify-content: flex-end; gap: 8px;
   margin-top: 20px;
 }
 .reauth-sheet .reauth-msg {
-  font-size: 12px; line-height: 1.4; color: var(--danger-text);
+  font-size: calc(12rem / 17); line-height: 1.4; color: var(--danger-text);
   margin-right: auto; align-self: center;
   min-height: 1.4em;
   opacity: 0;
@@ -469,7 +466,7 @@
   /* iOS zooms a focused field under 16px; these out-weigh the 16px set for every field above. */
   .setg-pg .setg-row select.inp,
   .setg-pg .setg-row input[type="time"].inp,
-  .setg-pg .thresh-field .inp--num { font-size: 16px; }
+  .setg-pg .thresh-field .inp--num { font-size: max(16px, calc(16rem / 17)); }
   .setg-pg :is(.inp-reveal, .inp-cancel, .inp-replace, .inp-remove, .inp-undo)::before { content: ""; position: absolute; inset: -9px -4px; }
   .setg-pg .inp-secret.is-saved:not(.is-replacing) > .inp-saved,
   .setg-pg .inp-secret.is-removed > .inp-removed { min-height: 44px; }

@@ -17,6 +17,7 @@
   var D = window.MM.downloads = window.MM.downloads || {};
   var el = window.MM.dom.el;
 
+  var ANSWERS = ['use', 'remove', 'give', 'clear_others']; // to what is asked of a kept copy
   var FAILED = 'That didn’t go through. Nothing was changed.';
   var pending = {}; // by item key: what is said and not yet answered, {seasons: the picked, or null}
 
@@ -39,7 +40,7 @@
     // Said until the server answers again (panel.js).
     host.state.lost[key] = !!err && err.status === 0;
     // What is asked now is another question than the one answered.
-    if (err && (err.error === 'gone' || (err.error === 'changed' && item && item.kept))) host.reread();
+    if (err && (err.error === 'gone' || (err.error === 'changed' && item && (item.kept || item.folders)))) host.reread();
   }
 
   /* What was to go has not: the row that says so may be scrolled away, or the panel shut. */
@@ -64,7 +65,7 @@
       delete state.busy[key];
       delete state.plans[key];
       if (state.open === key && D.holds(item)) state.open = null;
-      if (item.kept && (act === 'use' || act === 'remove')) answered(act, item, host, answer);
+      if (item.kept && ANSWERS.indexOf(act) >= 0) answered(act, item, host, answer);
       took(answer, host, key);
       if (act === 'look' || act === 'another' || act === 'smaller') host.hurry(key, act);
     }, function (err) {
@@ -78,7 +79,7 @@
       }
       host.redraw();
       // A row in sight says it itself.
-      if (state.errors[key] && (act === 'remove' || act === 'use') && !(item.kept && host.shows(key))) tell(item, host);
+      if (state.errors[key] && ANSWERS.indexOf(act) >= 0 && !(item.kept && host.shows(key))) tell(item, host);
     });
   }
 
@@ -89,7 +90,9 @@
     var words = act === 'use' ? (kept.evicts ? 'Room is made for ' + item.title + '.'
         : item.title + (answer.waits ? ' waits for room.' : ' is being put in its place.'))
       : act === 'remove' ? (kept.found ? 'Looking for another copy of ' + item.title + '.' : 'The download is removed.') + (kept.more ? ' Another copy is asked about.' : '')
-      : '';
+      : act === 'give' ? (answer.waits ? 'It waits for room in ' : 'It is being put in ') + kept.give.show + '.'
+      : (answer.removed === 1 ? 'One download is' : answer.removed + ' downloads are') + ' removed.'
+        + (!answer.stay ? '' : answer.stay === 1 ? ' One stays, as that has changed.' : ' ' + answer.stay + ' stay, as that has changed.');
     if (words) host.say(words);
   }
 
@@ -250,16 +253,38 @@
         if (!asked) { use(item, host); return; }
         window.UIFeedback.confirm(asked).then(function (yes) { if (yes && !state.busy[key]) use(item, host); });
         return;
+      case 'give':
+        var give = item.kept.give;
+        var gives = function () { send('give', item, '/give', { download: item.kept.download, evicts: give.evicts }, host); };
+        if (!give.evicts) { gives(); return; }
+        window.UIFeedback.confirm({
+          title: 'Make room and put it there?', confirmLabel: 'Make room', confirmVariant: 'danger',
+          body: 'Titles nobody has kept may be removed to make room for it in ' + give.show + '.'
+        }).then(function (yes) { if (yes && !state.busy[key]) gives(); });
+        return;
+      case 'clear_others':
+        var all = item.kept.others;
+        window.UIFeedback.confirm({
+          title: 'Remove ' + all.downloads.length + ' downloads?',
+          body: 'It deletes ' + all.downloads.length + ' copies of ' + all.show + (all.bytes ? ' (' + D.gb(all.bytes) + ')' : '') + ', kept for ' + item.title + '. '
+            + all.show + ' has a file of each already, which stays. You can’t get the copies back.',
+          confirmLabel: D.clears(all),
+          confirmVariant: 'danger'
+        }).then(function (yes) {
+          if (yes && !state.busy[key]) send(act, item, '/clear-others', { downloads: all.downloads }, host);
+        });
+        return;
       case 'remove':
         // Nothing is deleted with a release that was only found.
         if (item.kept && item.kept.found) { send(act, item, '/remove', { download: item.kept.download }, host); return; }
         var bytes = item.kept ? item.kept.bytes : item.size && item.size.total;
         var many = item.leftovers;
         window.UIFeedback.confirm({
-          title: many ? 'Remove these ' + many + ' downloads?' : 'Remove this download?',
+          title: many ? 'Remove these ' + many + ' downloads?' : item.folders > 1 ? 'Remove these downloads?' : 'Remove this download?',
           body: many ? 'It deletes the ' + many + ' videos that were kept for ' + item.title + '. You can’t get them back.'
             : item.kept
             ? 'It deletes ' + wraps(item.kept.file) + (bytes ? ' (' + D.gb(bytes) + ')' : '') + ', kept for ' + item.title + '. You can’t get it back.'
+            : item.folders ? 'It deletes ' + item.title + ' (' + D.gb(bytes) + ') with the videos in ' + (item.folders > 1 ? 'them' : 'it') + '. You can’t get them back.'
             : 'It deletes the ' + (bytes ? D.gb(bytes) + ' ' : '') + 'video that was kept for ' + item.title + '. You can’t get it back.',
           confirmLabel: 'Remove',
           confirmVariant: 'danger'

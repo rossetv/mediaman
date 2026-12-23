@@ -147,7 +147,7 @@ html.has-ttl:not(.has-player, .has-tv-rem) .ui-toast--error:not(.is-leaving, :ha
   -webkit-backdrop-filter: blur(12px) saturate(1.4);
   backdrop-filter: blur(12px) saturate(1.4);
   color: var(--t1);
-  font-size: 17px;
+  font-size: 1rem;
   transition: background-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out), translate var(--dur) var(--ease-out);
 }
 .ttl.is-trailer .ttl__close { translate: none; }
@@ -269,15 +269,15 @@ html.has-ttl:not(.has-player, .has-tv-rem) .ui-toast--error:not(.is-leaving, :ha
   background: var(--ttl-glass-foot), linear-gradient(0deg, var(--ttl-shade), var(--ttl-shade) var(--ttl-foot), color-mix(in srgb, var(--ttl-shade) 86%, transparent) calc(var(--ttl-foot) + 40px), color-mix(in srgb, var(--ttl-shade) 70%, transparent) calc(100% - 72px), color-mix(in srgb, var(--ttl-shade) 42%, transparent) calc(100% - 46px), color-mix(in srgb, var(--ttl-shade) 14%, transparent) calc(100% - 18px), transparent);
   pointer-events: none;
 }
-.ttl__kind { font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--t2); min-height: 1em; }
-.ttl__title { font-size: clamp(30px, 4.2vw, 46px); font-weight: 700; letter-spacing: -.02em; line-height: 1.05; overflow-wrap: anywhere; max-width: 22ch; }
-.ttl__title--long { font-size: clamp(26px, 3.2vw, 36px); line-height: 1.1; max-width: 30ch; }
+.ttl__kind { font-size: calc(12rem / 17); font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--t2); min-height: 1em; }
+.ttl__title { font-size: clamp(calc(30rem / 17), 4.2vw, calc(46rem / 17)); font-weight: 700; letter-spacing: -.02em; line-height: 1.05; overflow-wrap: anywhere; max-width: 22ch; }
+.ttl__title--long { font-size: clamp(calc(26rem / 17), 3.2vw, calc(36rem / 17)); line-height: 1.1; max-width: 30ch; }
 .ttl__title:focus { outline: none; }
 .ttl__title-skel { width: min(320px, 70%); height: .8em; margin-block: calc((1lh - .8em) / 2); }
 .ttl__tagline {
   max-width: 60ch;
   min-height: 1lh;
-  font-size: 15px;
+  font-size: calc(15rem / 17);
   font-style: italic;
   color: var(--t2);
   display: -webkit-box;
@@ -289,7 +289,7 @@ html.has-ttl:not(.has-player, .has-tv-rem) .ui-toast--error:not(.is-leaving, :ha
 .ttl__tagline:empty { order: 1; }
 .ttl__tagline-skel { width: min(260px, 60%); height: .8em; margin-block: calc((1lh - .8em) / 2); }
 /* Each part carries its dot in front; the dot that starts a line falls in the clipped margin. */
-.ttl__meta { --dot: 17px; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 0; min-height: 22px; margin-left: calc(-1 * var(--dot)); clip-path: inset(-14px -20px -14px var(--dot)); font-size: 15px; color: var(--t2); }
+.ttl__meta { --dot: 17px; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 0; min-height: 22px; margin-left: calc(-1 * var(--dot)); clip-path: inset(-14px -20px -14px var(--dot)); font-size: calc(15rem / 17); color: var(--t2); }
 .ttl__meta > span { position: relative; padding-left: var(--dot); }
 .ttl__meta > span::before { content: "·"; position: absolute; left: 0; width: var(--dot); text-align: center; color: var(--t3); }
 .ttl__meta > .ttl__cert,
@@ -304,7 +304,7 @@ html.has-ttl:not(.has-player, .has-tv-rem) .ui-toast--error:not(.is-leaving, :ha
 .ttl.is-trailer .ttl__genre { visibility: hidden; }
 .ttl__meta > .ttl__meta-skel { width: min(300px, 70%); height: 14px; }
 .ttl__meta > .ttl__meta-skel::before { content: none; }
-.ttl__cert { display: inline-flex; padding: 0 5px; border: 1px solid color-mix(in srgb, var(--t1) 40%, transparent); border-radius: var(--r-xxs); background-image: var(--g-chip-floor); background-repeat: no-repeat; font-size: 12px; line-height: 18px; font-weight: 600; }
+.ttl__cert { display: inline-flex; padding: 0 5px; border: 1px solid color-mix(in srgb, var(--t1) 40%, transparent); border-radius: var(--r-xxs); background-image: var(--g-chip-floor); background-repeat: no-repeat; font-size: calc(12rem / 17); line-height: calc(18rem / 17); font-weight: 600; }
 .ttl__meta > .ttl__cert { padding-left: 5px; }
 .ttl__meta > .ttl__cert::before { content: none; }
 
@@ -476,7 +476,7 @@ html.has-ttl:not(.has-player, .has-tv-rem) .ui-toast--error:not(.is-leaving, :ha
 .ttl__actions .watch-btn--play,
 .ttl__actions .watch-btn--grey,
 .ttl__actions .ttl__like,
-.ttl__actions .btn--primary { padding-inline: 24px; font-size: 16px; }
+.ttl__actions .btn--primary { padding-inline: 24px; font-size: calc(16rem / 17); }
 .ttl__actions .btn--primary { font-weight: 600; }
 .ttl__actions .btn > .ico { font-size: 13px; }
 .ttl__actions .skel--pill { flex: none; }
@@ -497,7 +497,7 @@ html.has-ttl:not(.has-player, .has-tv-rem) .ui-toast--error:not(.is-leaving, :ha
 :is(.ttl__actions, .rec-spot__actions) > .btn.mk-title { border: 1px solid transparent; transition: var(--btn-moves), border-color var(--dur) var(--ease-out); }
 .mk-title__face { display: grid; place-items: center; width: 20px; height: 20px; }
 .mk-title__face > * { grid-area: 1 / 1; transition: opacity 180ms var(--ease-out), transform 220ms var(--ease-out), stroke-dashoffset 220ms var(--ease-out) 40ms; }
-:is(.ttl__actions, .rec-spot__actions) > .btn.mk-title .mk-eye { width: 20px; height: 16px; font-size: 16px; }
+:is(.ttl__actions, .rec-spot__actions) > .btn.mk-title .mk-eye { width: 20px; height: 16px; font-size: calc(16rem / 17); }
 .mk-title .mk-check { width: 20px; height: 20px; opacity: 0; transform: scale(.6); }
 :is(.ttl__actions, .rec-spot__actions) > .btn.mk-title[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 26%, transparent); border-color: color-mix(in srgb, var(--accent-hi) 55%, transparent); color: var(--accent-hi); }
 @media (hover: hover) { :is(.ttl__actions, .rec-spot__actions) > .btn.mk-title[aria-pressed="true"]:hover { background: color-mix(in srgb, var(--accent) 34%, transparent); } }
@@ -505,7 +505,7 @@ html.has-ttl:not(.has-player, .has-tv-rem) .ui-toast--error:not(.is-leaving, :ha
 .mk-title[aria-pressed="true"] .mk-check { opacity: 1; transform: none; }
 /* Keep is a grey button as the others are, and green once the title is kept: its see-through green
    lies on a dark floor, so the word holds over the glass on a light page. */
-.watch-btn--keep { background: color-mix(in srgb, var(--t1) 14%, transparent); color: var(--t1); min-height: 44px; padding-inline: 20px; font-size: 16px; }
+.watch-btn--keep { background: color-mix(in srgb, var(--t1) 14%, transparent); color: var(--t1); min-height: 44px; padding-inline: 20px; font-size: calc(16rem / 17); }
 @media (hover: hover) { .watch-btn--keep:hover { background: color-mix(in srgb, var(--t1) 22%, transparent); } }
 .watch-btn--keep.is-kept { background: var(--rgba-success-bg); background-image: var(--g-chip-floor); background-repeat: no-repeat; color: var(--success); }
 @media (hover: hover) { .watch-btn--keep.is-kept:hover { background-color: color-mix(in srgb, var(--success) 22%, transparent); } }
@@ -524,11 +524,11 @@ html.has-ttl:not(.has-player, .has-tv-rem) .ui-toast--error:not(.is-leaving, :ha
 .watch-btn--keep:focus-visible,
 .ttl__actions .btn:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
 
-.ttl__progress { display: flex; align-items: center; gap: 12px; min-height: 1lh; font-size: 13px; color: var(--t2); }
+.ttl__progress { display: flex; align-items: center; gap: 12px; min-height: 1lh; font-size: calc(13rem / 17); color: var(--t2); }
 .ttl__progress .watch-bar--banner { width: min(240px, 50%); }
 /* How the title stands, a line each under the actions: one size, one icon and one shape, and
    each the colour of what it says. Its icon stands by the first of the lines it wraps to. */
-.ttl__status { display: flex; align-items: flex-start; gap: 8px; font-size: 14px; line-height: 1.45; color: var(--t2); }
+.ttl__status { display: flex; align-items: flex-start; gap: 8px; font-size: calc(14rem / 17); line-height: 1.45; color: var(--t2); }
 .ttl__status > .ico { flex: none; margin-top: .225em; }
 .ttl__status:focus { outline: none; }
 /* No word left alone on a last line. */
@@ -542,7 +542,7 @@ html.has-ttl:not(.has-player, .has-tv-rem) .ui-toast--error:not(.is-leaving, :ha
 .ttl__rate-skel { height: 78px; }
 .ttl__rate-skel > .skel--pill { width: 222px; max-width: 100%; height: 52px; }
 @media (max-width: 599.98px) { .ttl__rate-skel > .skel--pill { width: 100%; } }
-.ttl__ratings-skel { align-items: center; height: calc(1lh + 8px); font-size: 12px; }
+.ttl__ratings-skel { align-items: center; height: calc(1lh + 8px); font-size: calc(12rem / 17); }
 /* The thumbs have the right end of the buttons' row, whatever the buttons are: over the facts
    and as wide as they are, or without them in a corner of their own. */
 @media (min-width: 820px) {
@@ -564,14 +564,14 @@ html.has-ttl:not(.has-player, .has-tv-rem) .ui-toast--error:not(.is-leaving, :ha
   .ttl--admin .ttl__main:has(> .ttl__rate-skel) > :is(.ttl__actions, .ttl__under, .ttl__ratings) { margin-right: 0; }
   .ttl--admin .ttl__under[hidden] + .rate + :not(.ttl__ratings) { margin-top: 0; }
 }
-.ttl__overview { max-width: 68ch; font-size: 15px; line-height: 1.55; color: var(--t2); overflow-wrap: anywhere; }
-.ttl__credit { display: flex; gap: 10px; min-height: 1lh; font-size: 14px; color: var(--t1); }
+.ttl__overview { max-width: 68ch; font-size: calc(15rem / 17); line-height: 1.55; color: var(--t2); overflow-wrap: anywhere; }
+.ttl__credit { display: flex; gap: 10px; min-height: 1lh; font-size: calc(14rem / 17); color: var(--t1); }
 .ttl__credit-label { color: var(--t3); }
-.ttl__reason { display: flex; flex-direction: column; gap: 8px; max-width: 68ch; padding: 14px 16px; background: var(--s2); border-radius: var(--r-lg); font-size: 14px; line-height: 1.5; color: var(--t2); overflow-wrap: anywhere; }
-.ttl__reason-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 13px; font-weight: 600; color: var(--t1); }
-.ttl__because { font-size: 13px; }
+.ttl__reason { display: flex; flex-direction: column; gap: 8px; max-width: 68ch; padding: 14px 16px; background: var(--s2); border-radius: var(--r-lg); font-size: calc(14rem / 17); line-height: 1.5; color: var(--t2); overflow-wrap: anywhere; }
+.ttl__reason-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: calc(13rem / 17); font-weight: 600; color: var(--t1); }
+.ttl__because { font-size: calc(13rem / 17); }
 .ttl__because b { color: var(--t1); font-weight: 600; }
-.ttl__error { display: flex; align-items: baseline; gap: 10px; font-size: 14px; color: var(--danger-text); }
+.ttl__error { display: flex; align-items: baseline; gap: 10px; font-size: calc(14rem / 17); color: var(--danger-text); }
 .ttl__error[inert] { opacity: 0; transition: opacity var(--dur-fast) var(--ease-out); }
 .ttl__error > .ico { flex: none; }
 .ttl__error > span { min-width: 0; overflow-wrap: anywhere; }
@@ -587,7 +587,7 @@ html.has-ttl:not(.has-player, .has-tv-rem) .ui-toast--error:not(.is-leaving, :ha
 /* While Plex is asked: a bar about as long as the usual words, and Add a language's place kept. */
 /* Their 44px boxes reach 12px into the lines around them, so the ring is drawn round the words
    alone and, wrapped, keeps clear of the line above. */
-.ttl__sec-title { font-size: 19px; font-weight: 600; margin-bottom: 14px; }
+.ttl__sec-title { font-size: calc(19rem / 17); font-weight: 600; margin-bottom: 14px; }
 .ttl__sec-title:focus { outline: none; }
 .ttl__sec-skel { width: 80px; height: 18px; margin-bottom: 16px; }
 .ttl-skel-lines { display: flex; flex-direction: column; gap: 10px; max-width: 68ch; }
@@ -617,10 +617,10 @@ html.has-ttl:not(.has-player, .has-tv-rem) .ui-toast--error:not(.is-leaving, :ha
 }
 
 /* The rest of the line is held for those still to come, so it keeps its height when they do or do not. */
-.ttl__ratings-wait { flex: 1 1 0; min-width: 0; height: calc(1lh + 8px); font-size: 12px; }
+.ttl__ratings-wait { flex: 1 1 0; min-width: 0; height: calc(1lh + 8px); font-size: calc(12rem / 17); }
 
 /* Rating pills: each tint on a dark floor, as every see-through chip on glass. */
-.ttl-rating { display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border-radius: var(--r-pill); background-image: var(--g-chip-floor); font-size: 12px; font-weight: 600; }
+.ttl-rating { display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border-radius: var(--r-pill); background-image: var(--g-chip-floor); font-size: calc(12rem / 17); font-weight: 600; }
 .ttl-rating__icon { font-size: 12px; }
 .ttl-rating__words { position: relative; white-space: nowrap; }
 .ttl-rating--imdb { background-color: var(--rgba-warning-bg); color: var(--warning); }
@@ -634,7 +634,7 @@ html.has-ttl:not(.has-player, .has-tv-rem) .ui-toast--error:not(.is-leaving, :ha
 /* ── A show's seasons ── */
 .season-pick__head { display: flex; align-items: baseline; gap: 14px; min-height: 32px; }
 .season-pick__head > .ttl__sec-title { margin: 0 auto 0 0; }
-.season-pick__all { position: relative; color: var(--accent); font-size: 13px; font-weight: 500; }
+.season-pick__all { position: relative; color: var(--accent); font-size: calc(13rem / 17); font-weight: 500; }
 .season-pick__all::after { content: ""; position: absolute; inset: -14px -8px; }
 /* Lit only while it has something to do. */
 .season-pick__all[aria-disabled="true"] { color: var(--t3); opacity: .6; cursor: default; }
@@ -652,11 +652,11 @@ html.has-ttl:not(.has-player, .has-tv-rem) .ui-toast--error:not(.is-leaving, :ha
 
 /* Share link shown to copy by hand when the clipboard is refused. */
 .ttl-share { display: flex; flex-direction: column; gap: 6px; max-width: 520px; }
-.ttl-share__label { font-size: 13px; color: var(--t2); }
-.ttl-share__input { min-height: 44px; font-size: 14px; }
+.ttl-share__label { font-size: calc(13rem / 17); color: var(--t2); }
+.ttl-share__input { min-height: 44px; font-size: calc(14rem / 17); }
 @media (max-width: 639.98px), (pointer: coarse) {
   /* 16px stops iOS zooming the page when a field is focused */
-  .ttl-share__input { font-size: 16px; }
+  .ttl-share__input { font-size: max(16px, calc(16rem / 17)); }
 }
 
 /* ── Admin facts (admins only) ── */
@@ -729,7 +729,7 @@ html.has-ttl:not(.has-player, .has-tv-rem) .ui-toast--error:not(.is-leaving, :ha
    stay told apart where they share a line however narrow the phone. */
 .ttl .watch-ep__fact:not(:last-child)::after { content: "\00a0·"; }
 .ttl .watch-ep__state { order: 1; padding: 3px 10px; background-image: var(--g-chip-floor); font-weight: 600; }
-.ttl .watch-ep__about { grid-area: about; margin-top: 4px; font-size: 14px; color: var(--t2); overflow-wrap: anywhere; }
+.ttl .watch-ep__about { grid-area: about; margin-top: 4px; font-size: calc(14rem / 17); color: var(--t2); overflow-wrap: anywhere; }
 
 /* Two lines, the second fading out where there is more, easing open to the whole text as the
    second comes out whole: what is under it is never masked. */
@@ -755,7 +755,7 @@ html.has-ttl:not(.has-player, .has-tv-rem) .ui-toast--error:not(.is-leaving, :ha
   display: none;
   justify-self: start;
   padding: 4px 0;
-  font-size: 13px;
+  font-size: calc(13rem / 17);
   font-weight: 600;
   color: var(--t1);
   transition: color var(--dur-fast) var(--ease-out), opacity var(--dur-fast) var(--ease-out);
@@ -771,7 +771,7 @@ html.has-ttl:not(.has-player, .has-tv-rem) .ui-toast--error:not(.is-leaving, :ha
 .ttl .watch-ep__more { grid-area: 1 / 1; z-index: 1; align-self: end; margin: 0 0 8px calc(var(--ep-pad) + var(--ep-num) + var(--ep-thumb) + 2 * var(--ep-gap)); }
 
 /* What a picture says of its episode. */
-.watch-ep__noart { position: absolute; inset: 0; margin: auto; font-size: 22px; color: var(--t3); opacity: .5; }
+.watch-ep__noart { position: absolute; inset: 0; margin: auto; font-size: calc(22rem / 17); color: var(--t3); opacity: .5; }
 .ttl .watch-ep__thumb > img { position: relative; transition: opacity var(--dur) var(--ease-out), filter var(--dur) var(--ease-out), transform var(--dur-slow) var(--ease-out); }
 /* Watched, a row steps back a little; its name says so to a screen reader. */
 .ttl .watch-ep--watched .watch-ep__thumb > img { filter: brightness(.72) saturate(.8); }
@@ -783,7 +783,7 @@ html.has-ttl:not(.has-player, .has-tv-rem) .ui-toast--error:not(.is-leaving, :ha
   width: 40px;
   height: 40px;
   margin: auto;
-  font-size: 15px;
+  font-size: calc(15rem / 17);
   opacity: 0;
   transform: scale(.7);
   transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur) var(--ease-out);
@@ -820,7 +820,7 @@ html.has-ttl:not(.has-player, .has-tv-rem) .ui-toast--error:not(.is-leaving, :ha
   padding: 0 10px;
   border-radius: var(--r-pill);
   color: var(--t3);
-  font-size: 13px;
+  font-size: calc(13rem / 17);
   font-weight: 500;
   white-space: nowrap;
   transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out);
@@ -831,7 +831,7 @@ html.has-ttl:not(.has-player, .has-tv-rem) .ui-toast--error:not(.is-leaving, :ha
 .mk-season:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
 .mk-season__ico { display: grid; place-items: center; width: 16px; height: 16px; }
 .mk-season__ico > * { grid-area: 1 / 1; transition: opacity 180ms var(--ease-out), transform 220ms var(--ease-out), stroke-dashoffset 220ms var(--ease-out) 40ms; }
-.mk-season .mk-eye { font-size: 13px; }
+.mk-season .mk-eye { font-size: calc(13rem / 17); }
 .mk-season .mk-check { width: 16px; height: 16px; opacity: 0; transform: scale(.6); }
 .mk-season[aria-pressed="true"] { color: var(--t2); }
 @media (hover: hover) { .mk-season[aria-pressed="true"]:hover { color: var(--t1); } }
@@ -843,8 +843,8 @@ html.has-ttl:not(.has-player, .has-tv-rem) .ui-toast--error:not(.is-leaving, :ha
 .mk-season__off { animation: fade-in 200ms var(--ease-out); }
 /* Its tip stands beside it on its own line: above, it would cover the end of the seasons' row. */
 .mk-season .mk-tip { right: calc(100% + 8px); bottom: auto; top: 50%; translate: 0 -50%; transform: translateX(4px); }
-.ttl__season-facts { font-size: 13px; color: var(--t3); }
-.ttl__season-text { margin-top: 4px; font-size: 15px; color: var(--t2); overflow-wrap: anywhere; }
+.ttl__season-facts { font-size: calc(13rem / 17); color: var(--t3); }
+.ttl__season-text { margin-top: 4px; font-size: calc(15rem / 17); color: var(--t2); overflow-wrap: anywhere; }
 .ttl__season.is-gone { position: absolute; inset-inline: -12px; bottom: 0; overflow: hidden; padding-inline: 12px; pointer-events: none; }
 @keyframes ttl-ep-in { from { opacity: 0; transform: translateY(8px); } }
 /* A season that takes another's place comes once that one has gone (--ttl-after, watch/detail.js),
@@ -881,10 +881,10 @@ html.has-ttl:not(.has-player, .has-tv-rem) .ui-toast--error:not(.is-leaving, :ha
 
 .ttl__failed { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 28px 0 12px; text-align: center; }
 .ttl__failed > .ico { font-size: 26px; color: var(--t3); margin-bottom: 4px; }
-.ttl__failed-line { font-size: 17px; font-weight: 600; }
-.ttl__failed-why { font-size: 14px; color: var(--t2); }
+.ttl__failed-line { font-size: 1rem; font-weight: 600; }
+.ttl__failed-why { font-size: calc(14rem / 17); color: var(--t2); }
 .ttl__failed-actions { display: flex; gap: 10px; margin-top: 12px; }
-.ttl__failed-actions .btn { min-height: 44px; padding-inline: 22px; font-size: 15px; }
+.ttl__failed-actions .btn { min-height: 44px; padding-inline: 22px; font-size: calc(15rem / 17); }
 
 /* ── Phone: a full-screen sheet that rises from the bottom ── */
 
@@ -932,11 +932,11 @@ html.has-ttl:not(.has-player, .has-tv-rem) .ui-toast--error:not(.is-leaving, :ha
   .ttl__bar { padding-top: env(safe-area-inset-top, 0px); }
   .ttl__close { translate: -2px 4px; }
   .ttl__head { gap: 6px; }
-  .ttl__kind { font-size: 11px; }
-  .ttl__title { font-size: 28px; }
-  .ttl__title--long { font-size: 22px; }
-  .ttl__tagline { font-size: 13px; -webkit-line-clamp: 1; }
-  .ttl__meta { font-size: 13px; }
+  .ttl__kind { font-size: calc(11rem / 17); }
+  .ttl__title { font-size: calc(28rem / 17); }
+  .ttl__title--long { font-size: calc(22rem / 17); }
+  .ttl__tagline { font-size: calc(13rem / 17); -webkit-line-clamp: 1; }
+  .ttl__meta { font-size: calc(13rem / 17); }
   .ttl__ratings { gap: 4px; }
   .ttl-rating { padding-inline: 6px; gap: 3px; }
   .ttl-rating__full { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -945,13 +945,13 @@ html.has-ttl:not(.has-player, .has-tv-rem) .ui-toast--error:not(.is-leaving, :ha
   /* Play across the sheet, sharing its row with Play on alone; the rest two to a row, an odd one
      out, or one too wide for half the row, across it. */
   .ttl__actions > .btn,
-  .ttl__actions > .skel--pill { flex: 1 1 calc(50% - 5px); min-width: max-content; padding-inline: 10px; font-size: 15px; }
+  .ttl__actions > .skel--pill { flex: 1 1 calc(50% - 5px); min-width: max-content; padding-inline: 10px; font-size: calc(15rem / 17); }
   .ttl__actions > :first-child { flex-basis: 100%; }
   .ttl .watch-eprow { --ep-thumb: 116px; --ep-num: 20px; --ep-gap: 12px; --ep-pad: 8px; }
   .ttl .watch-ep__text { gap: 3px 8px; }
   /* Over the title, which has little width beside the picture. */
-  .ttl .watch-ep__state { order: -1; padding: 2px 8px; font-size: 11px; }
-  .ttl .watch-ep__num { padding: 0; font-size: 14px; }
+  .ttl .watch-ep__state { order: -1; padding: 2px 8px; font-size: calc(11rem / 17); }
+  .ttl .watch-ep__num { padding: 0; font-size: calc(14rem / 17); }
   .ttl .watch-eprow { margin-inline: -8px; }
   .ttl .watch-eprow { grid-template-columns: minmax(0, 1fr) 48px; }
   .ttl .watch-eprow > .mk-ep { margin-top: 20px; }
@@ -1033,4 +1033,9 @@ html.has-ttl:not(.has-player, .has-tv-rem) .ui-toast--error:not(.is-leaving, :ha
 @media (hover: hover) and (prefers-reduced-motion: reduce) {
   .ttl .watch-eprow:hover,
   .ttl .watch-eprow:hover .watch-ep__thumb > img { transform: none; }
+}
+
+/* Text that is big for the screen, as at a large text size on a phone. */
+@media (max-width: 19.9em) {
+  .ttl__season-line { flex-wrap: wrap; }
 }

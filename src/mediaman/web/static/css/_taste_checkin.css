@@ -34,7 +34,7 @@
 .ck__prog { flex: 1; display: flex; gap: 4px; }
 .ck__prog > i { flex: 1; height: 3px; border-radius: 2px; background: color-mix(in srgb, var(--t1) 18%, transparent); transition: background-color var(--dur) var(--ease-out); }
 .ck__prog > i.is-done, .ck__prog > i.is-on { background: var(--t1); }
-.ck__x { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; color: var(--t2); font-size: 16px; transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
+.ck__x { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; color: var(--t2); font-size: calc(16rem / 17); transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
 @media (hover: hover) { .ck__x:hover { background: var(--s3); color: var(--t1); } }
 
 .ck__stage { position: relative; flex: 1; min-height: 0; }
@@ -56,7 +56,7 @@
 .ck-pp > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .ck-pp__name {
   position: absolute; inset: auto 0 0; display: -webkit-box; padding: 0 7px 7px; overflow: hidden;
-  font-size: 11px; font-weight: 700; line-height: 1.15; color: var(--t1); overflow-wrap: anywhere;
+  font-size: calc(11rem / 17); font-weight: 700; line-height: 1.15; color: var(--t1); overflow-wrap: anywhere;
   -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3;
 }
 
@@ -66,22 +66,22 @@
 .ck-art > .ck-pp:nth-child(2) { order: 1; margin-right: -9%; transform: scale(.9) rotate(-3deg); filter: brightness(.8); }
 .ck-art > .ck-pp:nth-child(3) { order: 3; margin-left: -9%; transform: scale(.9) rotate(3deg); filter: brightness(.8); }
 .ck-art > .ck-pp:nth-child(n + 4) { display: none; }
-.ck-art .ck-pp__name { font-size: 14px; padding: 0 10px 10px; }
+.ck-art .ck-pp__name { font-size: calc(14rem / 17); padding: 0 10px 10px; }
 .ck-step[data-choice="-1"] .ck-art > .ck-pp { opacity: .45; filter: saturate(.3) brightness(.8); }
 
 .ck-words { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
 /* As wide as the card, not as its widest line: the examples scroll in a row of their own. */
 .ck-step.is-plain > .ck-words { width: 100%; }
-.ck-kick { margin: 0; font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--t2); }
-.ck-title { margin: 8px 0 0; font-size: clamp(24px, 2.6vw, 34px); font-weight: 700; letter-spacing: -.02em; line-height: 1.14; text-wrap: balance; overflow-wrap: anywhere; }
-.ck-text { max-width: 58ch; margin: 10px 0 0; font-size: 16px; line-height: 1.5; color: var(--t2); text-wrap: pretty; overflow-wrap: anywhere; }
-.ck-ask { margin: 22px 0 0; font-size: 14px; font-weight: 600; color: var(--t1); }
+.ck-kick { margin: 0; font-size: calc(12rem / 17); font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--t2); }
+.ck-title { margin: 8px 0 0; font-size: clamp(calc(24rem / 17), 2.6vw, calc(34rem / 17)); font-weight: 700; letter-spacing: -.02em; line-height: 1.14; text-wrap: balance; overflow-wrap: anywhere; }
+.ck-text { max-width: 58ch; margin: 10px 0 0; font-size: calc(16rem / 17); line-height: 1.5; color: var(--t2); text-wrap: pretty; overflow-wrap: anywhere; }
+.ck-ask { margin: 22px 0 0; font-size: calc(14rem / 17); font-weight: 600; color: var(--t1); }
 
 /* The answer: three presses the size of a thumb. One is always lit. */
 .ck-pick { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; width: 100%; max-width: 460px; margin-top: 10px; }
 .ck-pick > button {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 64px; padding: 8px 6px;
-  border-radius: 16px; background: var(--s3); color: var(--t1); font-size: 14px; font-weight: 500; line-height: 1.2;
+  border-radius: 16px; background: var(--s3); color: var(--t1); font-size: calc(14rem / 17); font-weight: 500; line-height: 1.2;
   transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
 }
 .ck-pick > button > .ico { font-size: 14px; color: var(--t2); }
@@ -90,7 +90,7 @@
 .ck-pick > button[aria-checked="true"] { background: var(--t1); color: var(--bg); font-weight: 600; }
 .ck-pick > button[aria-checked="true"] > .ico { color: inherit; }
 /* The choice a portrait was made from, said quietly under it. */
-.ck-taken { display: flex; align-items: center; gap: 6px; margin: 12px 0 0; font-size: 13px; color: var(--t2); }
+.ck-taken { display: flex; align-items: center; gap: 6px; margin: 12px 0 0; font-size: calc(13rem / 17); color: var(--t2); }
 .ck-taken[hidden] { display: none; }
 .ck-taken > .ico { font-size: 11px; color: var(--success); }
 
@@ -104,12 +104,12 @@
 .ck-row__pics .ck-pp__name { display: none; }
 .ck-row[data-choice="-1"] > .ck-row__pics { opacity: .4; filter: saturate(.3); }
 .ck-row__text { display: block; min-width: 0; padding: 4px 0; }
-.ck-row__text > b { display: block; font-size: 15px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
-.ck-row__text > small { display: block; margin-top: 1px; font-size: 13px; line-height: 1.35; color: var(--t3); }
+.ck-row__text > b { display: block; font-size: calc(15rem / 17); font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.ck-row__text > small { display: block; margin-top: 1px; font-size: calc(13rem / 17); line-height: 1.35; color: var(--t3); }
 .ck-row__text > small > i { font-style: normal; color: var(--t1); }
 .ck-row__steer { display: flex; gap: 6px; }
 .ck-rb {
-  position: relative; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: var(--s4); color: var(--t1); font-size: 13px;
+  position: relative; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: var(--s4); color: var(--t1); font-size: calc(13rem / 17);
   transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
 }
 .ck-rb::after { content: ""; position: absolute; inset: -2px; }
@@ -121,7 +121,7 @@
 .ck-chips { display: flex; flex-wrap: wrap; gap: 8px; max-width: 640px; margin-top: 16px; }
 .ck-chip {
   display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border: 1px solid transparent; border-radius: 22px;
-  background: var(--s3); color: var(--t2); font-size: 14px; text-align: left;
+  background: var(--s3); color: var(--t2); font-size: calc(14rem / 17); text-align: left;
   transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
 }
 @media (hover: hover) { .ck-chip:hover { background: var(--s4); color: var(--t1); } }
@@ -134,10 +134,10 @@
 .ck-say { width: 100%; max-width: 640px; margin-top: 16px; }
 .ck-said { margin: 0 0 16px; padding: 0; list-style: none; }
 .ck-said__x { animation: fade-in var(--dur) var(--ease-out) backwards; }
-.ck-said__you { display: flex; flex-direction: column-reverse; gap: 3px; margin: 0; font: 600 16px/1.35 var(--font-display); letter-spacing: -.01em; color: var(--t1); overflow-wrap: anywhere; }
-.ck-said__you > time { font: 500 12px/1.3 var(--font-text); letter-spacing: 0; color: var(--t3); }
+.ck-said__you { display: flex; flex-direction: column-reverse; gap: 3px; margin: 0; font: 600 calc(16rem / 17)/1.35 var(--font-display); letter-spacing: -.01em; color: var(--t1); overflow-wrap: anywhere; }
+.ck-said__you > time { font: 500 calc(12rem / 17)/1.3 var(--font-text); letter-spacing: 0; color: var(--t3); }
 .ck-said__you > time::before { content: "You · "; }
-.ck-said__mm { display: flex; gap: 8px; margin: 6px 0 0; font-size: 14px; line-height: 1.45; color: var(--t2); overflow-wrap: anywhere; }
+.ck-said__mm { display: flex; gap: 8px; margin: 6px 0 0; font-size: calc(14rem / 17); line-height: 1.45; color: var(--t2); overflow-wrap: anywhere; }
 .ck-said__mm > .ico { flex: none; margin-top: 4px; font-size: 13px; color: color-mix(in srgb, var(--purple) 55%, var(--t1)); }
 .ck-said__got { display: flex; flex-wrap: wrap; gap: 6px; margin: 9px 0 0 24px; }
 .ck-said__dots { display: inline-flex; gap: 3px; margin-left: 6px; vertical-align: 2px; }
@@ -145,7 +145,7 @@
 
 .ck-got {
   position: relative; display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-height: 28px; padding: 0 11px 0 8px;
-  border-radius: var(--r-pill); background: var(--s3); color: var(--t2); font-size: 12.5px; line-height: 1.2; text-align: left;
+  border-radius: var(--r-pill); background: var(--s3); color: var(--t2); font-size: calc(12.5rem / 17); line-height: 1.2; text-align: left;
 }
 .ck-got > .ico { flex: none; font-size: 10px; color: var(--t3); }
 .ck-got > b { flex: none; font-weight: 600; color: var(--t1); }
@@ -158,7 +158,7 @@
 .ck-tell__ex::-webkit-scrollbar { display: none; }
 .ck-tell__ex[hidden] { display: none; }
 .ck-tell__ex.is-off { opacity: .45; pointer-events: none; }
-.ck-tell__eg { flex: none; min-height: 36px; padding: 0 14px; border-color: var(--hair-strong); background: transparent; font-size: 13.5px; white-space: nowrap; }
+.ck-tell__eg { flex: none; min-height: 36px; padding: 0 14px; border-color: var(--hair-strong); background: transparent; font-size: calc(13.5rem / 17); white-space: nowrap; }
 @media (pointer: coarse) { .ck-tell__eg { min-height: 44px; } }
 .ck-tell__box {
   display: flex; align-items: flex-end; gap: 6px; min-height: 52px; padding: 6px 6px 6px 14px;
@@ -166,41 +166,41 @@
   transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur) var(--ease-out);
 }
 .ck-tell__box:focus-within { border-color: color-mix(in srgb, var(--purple) 70%, var(--pink)); box-shadow: var(--glow-ai); }
-.ck-tell__spark { flex: none; display: grid; place-items: center; width: 22px; height: 38px; font-size: 15px; color: color-mix(in srgb, var(--purple) 55%, var(--t1)); }
+.ck-tell__spark { flex: none; display: grid; place-items: center; width: 22px; height: 38px; font-size: calc(15rem / 17); color: color-mix(in srgb, var(--purple) 55%, var(--t1)); }
 .ck-tell__in {
   flex: 1; min-width: 0; max-height: 114px; padding: 8px 0; border: 0; outline: 0; resize: none; background: transparent;
-  color: var(--t1); font: inherit; font-size: 16px; line-height: 22px; letter-spacing: -.01em;
+  color: var(--t1); font: inherit; font-size: calc(16rem / 17); line-height: calc(22rem / 17); letter-spacing: -.01em;
 }
 .ck-tell__in::placeholder { color: var(--t3); opacity: 1; }
 .ck-tell.is-busy .ck-tell__in { color: var(--t3); }
 .ck-tell__go {
-  position: relative; flex: none; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%; background: var(--t1); color: var(--bg); font-size: 14px;
+  position: relative; flex: none; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 50%; background: var(--t1); color: var(--bg); font-size: calc(14rem / 17);
   transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
 }
 .ck-tell__go::after { content: ""; position: absolute; inset: -3px; }
 .ck-tell__go:active:not(:disabled) { transform: scale(.94); }
 .ck-tell__go:disabled { background: var(--s4); color: var(--t3); cursor: default; }
-.ck-tell__line { min-height: 1lh; margin: 0; padding: 0 14px; font-size: 12.5px; line-height: 1.4; color: var(--t3); }
+.ck-tell__line { min-height: 1lh; margin: 0; padding: 0 14px; font-size: calc(12.5rem / 17); line-height: 1.4; color: var(--t3); }
 .ck-tell__line[data-tone="bad"] { color: var(--danger-text); }
 .ck-tell__line[data-tone="wait"] { color: var(--g-warning-text); }
 
 /* With the AI off: the note itself, to write by hand. */
 .ck-note { display: flex; flex-direction: column; gap: 8px; }
-.ck-note__label { font-size: 13px; font-weight: 600; color: var(--t3); }
-.ck-note__in { width: 100%; min-height: 116px; padding: 12px 14px; border-radius: var(--r-lg); resize: vertical; font-size: 16px; line-height: 1.45; }
+.ck-note__label { font-size: calc(13rem / 17); font-weight: 600; color: var(--t3); }
+.ck-note__in { width: 100%; min-height: 116px; padding: 12px 14px; border-radius: var(--r-lg); resize: vertical; font-size: calc(16rem / 17); line-height: 1.45; }
 .ck-note__foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.ck-note__count { font-size: 12.5px; color: var(--t3); font-variant-numeric: tabular-nums; }
-.ck-note__said { margin: 0; font-size: 13px; line-height: 1.45; color: var(--t2); }
+.ck-note__count { font-size: calc(12.5rem / 17); color: var(--t3); font-variant-numeric: tabular-nums; }
+.ck-note__said { margin: 0; font-size: calc(13rem / 17); line-height: 1.45; color: var(--t2); }
 .ck-note__said:empty { display: none; }
 
 /* The first card: how mediaman sees the person, read at a glance; each part opens its own card. */
 .ck-step.is-overview { align-content: start; padding-top: 22px; }
 .ck-ov { gap: 0; }
 .ck-ov > .ck-title { max-width: 30ch; }
-.ck-ov__sum { max-width: 64ch; color: var(--t1); font-size: 16.5px; line-height: 1.55; }
+.ck-ov__sum { max-width: 64ch; color: var(--t1); font-size: calc(16.5rem / 17); line-height: 1.55; }
 .ck-ov__sum.is-clamped { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; }
 .ck-ov__more, .ck-ov__link {
-  position: relative; margin-top: 6px; padding: 0; color: var(--accent-text); font-size: 14px; font-weight: 500;
+  position: relative; margin-top: 6px; padding: 0; color: var(--accent-text); font-size: calc(14rem / 17); font-weight: 500;
 }
 .ck-ov__more::after, .ck-ov__link::after { content: ""; position: absolute; inset: -12px -8px; }
 .ck-ov__more[hidden] { display: none; }
@@ -212,8 +212,8 @@
 .ck-ov__line { margin-top: 14px; }
 .ck-ov__styles { width: 100%; margin-top: 26px; }
 .ck-ov__head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; }
-.ck-ov__h { margin: 0; font-size: 15px; font-weight: 600; color: var(--t1); }
-.ck-ov__sub { margin: 0; font-size: 13px; color: var(--t3); }
+.ck-ov__h { margin: 0; font-size: calc(15rem / 17); font-weight: 600; color: var(--t1); }
+.ck-ov__sub { margin: 0; font-size: calc(13rem / 17); color: var(--t3); }
 .ck-ov__bar { display: flex; gap: 2px; height: 6px; margin: 10px 0 12px; overflow: hidden; border-radius: 3px; }
 .ck-ov__bar > span { min-width: 4px; background: var(--t1); }
 .ck-ov__grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0; padding: 0; list-style: none; }
@@ -234,21 +234,21 @@
 .ck-tile__pics .ck-pp__name { display: none; }
 .ck-tile[data-choice="-1"] > .ck-tile__pics { opacity: .45; filter: saturate(.3); }
 .ck-tile__text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-.ck-tile__share { display: flex; align-items: center; gap: 7px; font: 700 14px/1.2 var(--font-display); font-variant-numeric: tabular-nums; }
+.ck-tile__share { display: flex; align-items: center; gap: 7px; font: 700 calc(14rem / 17)/1.2 var(--font-display); font-variant-numeric: tabular-nums; }
 .ck-tile__share > i { flex: none; width: 9px; height: 9px; border-radius: 3px; background: var(--t1); }
-.ck-tile__name { font-size: 14.5px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
-.ck-tile__loves { display: -webkit-box; overflow: hidden; font-size: 12.5px; line-height: 1.4; color: var(--t3); -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
-.ck-tile__said { display: inline-flex; align-items: center; gap: 6px; margin-top: 2px; font-size: 12.5px; font-weight: 600; color: var(--t1); }
+.ck-tile__name { font-size: calc(14.5rem / 17); font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.ck-tile__loves { display: -webkit-box; overflow: hidden; font-size: calc(12.5rem / 17); line-height: 1.4; color: var(--t3); -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+.ck-tile__said { display: inline-flex; align-items: center; gap: 6px; margin-top: 2px; font-size: calc(12.5rem / 17); font-weight: 600; color: var(--t1); }
 .ck-tile__said:empty { display: none; }
 .ck-tile__said > .ico { font-size: 10px; }
 .ck-tile__in { font-weight: 500; color: var(--t3); white-space: nowrap; }
 .ck-ov__rows { width: 100%; margin: 22px 0 0; border-top: 1px solid var(--hair); }
 .ck-ov__row { display: grid; grid-template-columns: 190px minmax(0, 1fr) auto; align-items: baseline; gap: 4px 18px; padding: 14px 0; border-bottom: 1px solid var(--hair); }
-.ck-ov__row > dt { font-size: 14px; font-weight: 600; color: var(--t1); }
-.ck-ov__row > dd { margin: 0; font-size: 14px; line-height: 1.5; color: var(--t2); overflow-wrap: anywhere; }
+.ck-ov__row > dt { font-size: calc(14rem / 17); font-weight: 600; color: var(--t1); }
+.ck-ov__row > dd { margin: 0; font-size: calc(14rem / 17); line-height: 1.5; color: var(--t2); overflow-wrap: anywhere; }
 .ck-ov__row > dd.is-none { color: var(--t3); }
 .ck-ov__row > .ck-ov__act > .ck-ov__link { margin: 0; }
-.ck-ov__foot { display: flex; align-items: center; gap: 8px; margin: 16px 0 0; font-size: 12.5px; color: var(--t3); }
+.ck-ov__foot { display: flex; align-items: center; gap: 8px; margin: 16px 0 0; font-size: calc(12.5rem / 17); color: var(--t3); }
 .ck-ov__foot > .ico { flex: none; font-size: 11px; }
 
 /* Getting to know someone: titles of the library to press as loved. */
@@ -256,7 +256,7 @@
 .ck-loved__b { position: relative; display: block; width: 100%; padding: 0; border-radius: var(--r-sm); transition: transform var(--dur-fast) var(--ease-out); }
 .ck-loved__b > .ck-pp { width: 100%; transition: box-shadow var(--dur-fast) var(--ease-out); }
 .ck-loved__b[aria-pressed="true"] > .ck-pp { box-shadow: 0 0 0 3px var(--t1); }
-.ck-loved__tick { position: absolute; top: 6px; right: 6px; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: rgb(0 0 0 / .55); color: var(--t1); font-size: 11px; opacity: 0; transition: opacity var(--dur-fast) var(--ease-out); }
+.ck-loved__tick { position: absolute; top: 6px; right: 6px; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: rgb(0 0 0 / .55); color: var(--t1); font-size: calc(11rem / 17); opacity: 0; transition: opacity var(--dur-fast) var(--ease-out); }
 .ck-loved__b[aria-pressed="true"] > .ck-loved__tick { background: var(--t1); color: var(--bg); opacity: 1; }
 .ck-loved__b:active { transform: scale(.97); }
 .ck-chip:disabled { opacity: .45; cursor: default; }
@@ -266,12 +266,12 @@
 /* Done: what this visit asked for, and what the rewrite is doing. */
 .ck-sum-wrap { display: contents; }
 .ck-sum { display: flex; flex-wrap: wrap; gap: 6px; max-width: 640px; margin-top: 14px; }
-.ck-sum > .ck-got { min-height: 32px; font-size: 13.5px; }
-.ck-sum__none { font-size: 15px; }
-.ck-upd { display: flex; align-items: center; gap: 10px; max-width: 58ch; margin: 16px 0 0; font-size: 14px; line-height: 1.4; color: var(--t2); }
+.ck-sum > .ck-got { min-height: 32px; font-size: calc(13.5rem / 17); }
+.ck-sum__none { font-size: calc(15rem / 17); }
+.ck-upd { display: flex; align-items: center; gap: 10px; max-width: 58ch; margin: 16px 0 0; font-size: calc(14rem / 17); line-height: 1.4; color: var(--t2); }
 .ck-upd > span:last-child > b { color: var(--t1); font-weight: 600; }
 .ck-orb {
-  flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 9px; font-size: 13px;
+  flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 9px; font-size: calc(13rem / 17);
   background: linear-gradient(135deg, color-mix(in srgb, var(--purple) 38%, var(--s1)), color-mix(in srgb, var(--pink) 30%, var(--s1)));
   box-shadow: inset 0 0 0 1px var(--hair-strong); color: var(--t1);
 }
@@ -281,7 +281,7 @@
 .ck__foot > .ck__gap { flex: 1; }
 .ck__foot > .btn { min-height: 44px; }
 .ck__foot > .btn[hidden] { display: none; }
-.ck__hint { font-size: 13px; color: var(--t3); }
+.ck__hint { font-size: calc(13rem / 17); color: var(--t3); }
 
 /* Narrow: the check-in fills the screen, the picture above the words, the answers at the foot. */
 @media (max-width: 759.98px) {
@@ -294,8 +294,8 @@
   .ck-step:not(.is-plain) > .ck-art { flex: none; width: 100%; }
   .ck-step:not(.is-plain) .ck-words { flex: 1; width: 100%; }
   .ck-step:not(.is-plain) .ck-ask { margin-top: auto; padding-top: 22px; }
-  .ck-title { font-size: 25px; }
-  .ck-text { font-size: 15px; }
+  .ck-title { font-size: calc(25rem / 17); }
+  .ck-text { font-size: calc(15rem / 17); }
   .ck-pick { max-width: none; margin-top: 12px; }
   .ck-pick > button { min-height: 68px; }
   .ck__hint { display: none; }

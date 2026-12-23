@@ -14,12 +14,14 @@ from mediaman.domain.engine.api import (
     CLIENT_NOT_ANSWERING,
     CLIENT_PAUSED,
     DAILY_LIMIT,
+    NO_ROOM,
     Asks,
     DiskUse,
     EngineError,
     EpisodeRef,
     Health,
     Landing,
+    QueueStatus,
     Release,
     TitleKey,
 )
@@ -559,32 +561,21 @@ def test_titles_whose_room_cannot_be_told_stand_in_that_line_alone(conn, fake):
     said = say(conn)
 
     # They go ahead all the same, and the speed is of them.
-    disk, way = said["needs"] + said["now"]
-    assert disk["kind"] == "disk"
-    assert (way["title"], way["names"]) == ("2 titles are downloading", [])
-
-
-def _part(fake, number):
-    release = Release(
-        SHOW, f"E{number}", 1, "Indexer A", f"E{number}", "WEBDL-1080p", 1_000, 2,
-        episodes=(EpisodeRef(1, number),),
-    )  # fmt: skip
-    fake.offer(release)
-    return fake.grab(release)
+    assert [e["kind"] for e in said["needs"] + said["now"]] == ["disk", "downloading"]
 
 
 def test_a_show_that_waits_for_a_word_and_downloads_as_well_says_both(conn, fake):
     fake.add_title(SHOW)
-    fake.fail_in_doubt(_part(fake, 1), "a.mkv", "its name says another country")
-    fake.progress(_part(fake, 2), 500, bytes_per_second=5)
+    fake.fail_in_doubt(_episode(fake, 1), "a.mkv", "its name says another country")
+    fake.progress(_episode(fake, 2), 500, bytes_per_second=5)
 
     said = say(conn, rate=5.0)
 
     [asks] = said["needs"]
     assert asks["title"] == "A copy of Salt Road may be another title’s"
     [way] = said["now"]
-    # Named in one line only: the other tells that it moves, and how fast.
-    assert (way["title"], way["names"], way["rate"]) == ("1 title is downloading", [], 5.0)
+    # Asked about in one line, and named in the other, which tells how fast it moves.
+    assert (way["title"], way["rate"]) == ("Downloading Salt Road", 5.0)
 
 
 def test_a_title_stuck_for_something_else_is_not_asked_about_by_the_disk_as_well(conn, fake):
@@ -616,3 +607,258 @@ def test_why_not_everything_came_over_leads_to_where_the_rest_is_brought_in(
     [entry] = say(conn)["needs"]
 
     assert (entry["button"]["label"], entry["to"]) == ("See why", "settings/overview")
+
+
+# ── One show, what comes of it, and its name ──
+
+
+def _episode(fake, number, *, show=SHOW, season=1):
+    name = f"{show.tmdb_id}.S{season}E{number}"
+    release = Release(
+        show, name, 1, "Indexer A", name, "WEBDL-1080p", 1_000, 2,
+        episodes=(EpisodeRef(season, number),),
+    )  # fmt: skip
+    fake.offer(release)
+    return fake.grab(release)
+
+
+def _two_shows_of_one_name(fake):
+    """Salt Road of 2005, and another of 2010."""
+    dates = {1: [PAST] * 12}
+    fake.know_show(SHOW.tmdb_id, "Salt Road", tvdb_id=9701, seasons=dates, year=2005)
+    fake.know_show(602, "Salt Road", tvdb_id=9702, seasons=dates, year=2010)
+    fake.add_title(SHOW)
+
+
+def test_what_downloads_is_named_though_its_show_needs_an_answer_or_the_film_is_there(conn, fake):
+    _two_shows_of_one_name(fake)
+    for number in (1, 2, 3):
+        fake.progress(_episode(fake, number), 500, bytes_per_second=5)
+    fake.hold(_episode(fake, 11), "the file is damaged")
+    # A better copy of a film that is there.
+    fake.finish(grab(fake, FILM))
+    better = Release(FILM, "B", 1, "Indexer A", "B", "WEBDL-2160p", 1_000, 2)
+    fake.unpacking(fake._start(better, replace_existing=True))
+    for tmdb_id in (502, 503):
+        fake.add_title(TitleKey("movie", tmdb_id))
+
+    said = say(conn, rate=5.0)
+
+    assert [e["title"] for e in said["needs"]] == ["Salt Road is stuck"]
+    downloading, looking = said["now"]
+    assert downloading["title"] == "Downloading 2 titles"
+    assert sorted(downloading["names"]) == ["Paper Lanterns", "Salt Road"]
+    assert (downloading["rate"], downloading["live"]) == (5.0, True)
+    assert looking["title"] == "Looking for 2 titles"
+
+
+@pytest.mark.parametrize(
+    ("episodes", "reason", "said"),
+    [
+        (
+            [(1, 11)],
+            "it runs 54 minutes, so it may hold two episodes, or be Another Road (2010)",
+            "Season 1, episode 11 runs 54 minutes, so it may hold two episodes,"
+            " or be Another Road (2010).",
+        ),
+        (
+            [(1, 11), (1, 12)],
+            "it runs 54 minutes, so it may hold two episodes, or be Another Road (2010)",
+            "A video of season 1 runs 54 minutes, so it may hold two episodes,"
+            " or be Another Road (2010).",
+        ),
+        ([(1, 11)], "The copy is damaged", "Season 1, episode 11: The copy is damaged."),
+        ([(0, 2)], "The copy is damaged", "Special 2: The copy is damaged."),
+    ],
+    ids=["length", "pack", "sentence", "special"],
+)
+def test_what_is_stuck_of_a_show_says_which_episode_in_a_whole_sentence(
+    conn, fake, episodes, reason, said
+):
+    dates = {0: [PAST] * 2, 1: [PAST] * 12}
+    fake.know_show(SHOW.tmdb_id, "Salt Road", tvdb_id=9701, seasons=dates, year=2005)
+    fake.add_title(SHOW, frozenset({0, 1}))
+    release = Release(
+        SHOW, "S", 1, "Indexer A", "S", "WEBDL-1080p", 1_000, 2,
+        episodes=tuple(EpisodeRef(*e) for e in episodes),
+    )  # fmt: skip
+    fake.offer(release)
+    fake.hold(fake.grab(release), reason)
+
+    [entry] = say(conn)["needs"]
+
+    assert (entry["title"], entry["why"]) == ("Salt Road is stuck", said)
+
+
+def test_a_film_that_is_stuck_says_why_in_a_whole_sentence(conn, fake):
+    fake.hold(grab(fake, FILM), "it runs 54 minutes, and may be another film")
+
+    [entry] = say(conn)["needs"]
+
+    assert entry["why"] == "The video runs 54 minutes, and may be another film."
+
+
+def test_a_show_told_from_another_of_its_name_has_its_year_in_every_line(conn, fake, monkeypatch):
+    _two_shows_of_one_name(fake)
+    fake.hold(_episode(fake, 11), "it runs 54 minutes, so it may be Salt Road (2010)")
+    fake.progress(_episode(fake, 1), 500, bytes_per_second=5)
+    fake.progress(grab(fake, FILM), 500, bytes_per_second=5)
+    _eviction(conn, "waiting", title="Salt Road · Season 2", key="tv:601")
+    line = "Files of Salt Road (2005) may be of another show of that name. Say what to do."
+    healthy(monkeypatch, fake, lines=(line,))
+
+    said = say(conn)
+
+    titles_said = [e["title"] for e in said["needs"]]
+    assert titles_said[0] == "Salt Road (2005) is stuck"
+    assert titles_said[-1].startswith("Files of Salt Road (2005) ")
+    assert not [t for t in titles_said if "Salt Road" in t and "Salt Road (2005)" not in t]
+    [way] = [e for e in said["now"] if e["kind"] == "downloading"]
+    # One no sentence tells from another keeps its plain name.
+    assert sorted(way["names"]) == ["Paper Lanterns", "Salt Road (2005)"]
+
+
+def test_a_sentence_about_a_show_looked_for_has_its_year_where_another_has_one(
+    conn, fake, monkeypatch
+):
+    _two_shows_of_one_name(fake)
+    said = Health(
+        (
+            "Files of Salt Road (2005) may be of another show of that name. Say what to do.",
+            "Salt Road, season 1: only packs were found. mediaman goes on looking for others.",
+        ),
+        asks_of=frozenset({SHOW}),
+    )
+    monkeypatch.setattr(fake, "health", lambda: said)
+
+    entries = say(conn)["needs"]
+
+    assert entries[1]["title"] == "Salt Road (2005), season 1: only packs were found"
+
+
+def test_a_film_and_a_show_of_one_name_are_two_titles_and_a_better_copy_is_none_of_its_own(
+    conn, fake
+):
+    dates = {1: [PAST] * 12}
+    for tmdb_id, name in ((601, "Paper Lanterns"), (602, "Salt Road"), (603, "Salt Road")):
+        fake.know_show(tmdb_id, name, tvdb_id=9100 + tmdb_id, seasons=dates)
+        fake.add_title(TitleKey("tv", tmdb_id))
+        fake.progress(_episode(fake, 2, show=TitleKey("tv", tmdb_id)), 500)
+    fake.progress(grab(fake, FILM), 500)
+    # A better copy of an episode of the first show, which has a row of its own.
+    fake.finish(_episode(fake, 1))
+    better = Release(
+        SHOW, "B", 1, "Indexer A", "B", "WEBDL-2160p", 1_000, 2, episodes=(EpisodeRef(1, 1),)
+    )
+    fake.progress(fake._start(better, replace_existing=True), 500)
+
+    [way] = [e for e in say(conn)["now"] if e["id"] == "downloading"]
+
+    assert way["title"] == "Downloading 4 titles"
+    assert sorted(way["names"]) == ["Paper Lanterns"] * 2 + ["Salt Road"] * 2
+
+
+def test_mediaman_keeps_its_small_letter_at_the_start_of_a_reason(conn, fake):
+    fake.hold(grab(fake, FILM), "mediaman isn’t allowed to write to the library folder")
+
+    [entry] = say(conn)["needs"]
+
+    assert entry["why"] == "mediaman isn’t allowed to write to the library folder."
+
+
+@pytest.mark.parametrize("both", [False, True])
+def test_a_show_looked_for_has_its_year_beside_another_of_its_name_that_is_listed(
+    conn, fake, monkeypatch, both
+):
+    _two_shows_of_one_name(fake)
+    other = TitleKey("tv", 602)
+    fake.add_title(other)
+    line = "Salt Road, season 1: only packs were found. mediaman goes on looking for others."
+    files = "Files of Salt Road (2005) may be of another show of that name. Say what to do."
+    asks_of = frozenset({SHOW, other} if both else {SHOW})
+    monkeypatch.setattr(fake, "health", lambda: Health((files, line), asks_of=asks_of))
+
+    entries = say(conn)["needs"]
+
+    # Of two that are asked about alike, the sentence does not say which it is.
+    name = "Salt Road" if both else "Salt Road (2005)"
+    assert entries[1]["title"] == f"{name}, season 1: only packs were found"
+
+
+@pytest.mark.parametrize("nzbget", ["ok", "down", "paused"])
+def test_what_mediaman_files_is_said_as_filed_whatever_nzbget_does(conn, fake, monkeypatch, nzbget):
+    _two_shows_of_one_name(fake)
+    fake.downloaded(grab(fake, FILM))
+    fake.hold(_episode(fake, 11), "The copy is damaged")
+    fake.downloaded(_episode(fake, 1))
+    fake.progress(grab(fake, TitleKey("movie", 502), "Heron Lake"), 500)
+    if nzbget == "paused":
+        healthy(monkeypatch, fake, Problem("nzbget_paused", "stop", "get", "nzbget", CLIENT_PAUSED))
+
+    said = say(conn, sources={**ALL_OK, "nzbget": "down" if nzbget == "down" else "ok"}, rate=5.0)
+
+    filing, way = said["now"]
+    assert filing["title"] == "Adding 2 titles to the library"
+    assert sorted(filing["names"]) == ["Paper Lanterns", "Salt Road"]
+    assert filing["live"] is True and "rate" not in filing
+    heron = "Downloading Heron Lake" if nzbget == "ok" else "Heron Lake is on hold"
+    assert way["title"] == heron
+
+
+def test_a_name_with_signs_in_it_is_told_from_another_by_its_year_as_well(conn, fake):
+    # Read as it stands, not as a pattern, and only where a year follows it.
+    fake.know_movie(504, "What? (Part 1)", year=2004)
+    fake.know_movie(505, "Heron", year=2001)
+    fake.hold(
+        grab(fake, TitleKey("movie", 504), "What? (Part 1)"), "it may be What? (Part 1) (2011)"
+    )
+    fake.progress(grab(fake, TitleKey("movie", 505), "Heron (a) x"), 500)
+
+    said = say(conn)
+
+    assert said["needs"][0]["title"] == "What? (Part 1) (2004) is stuck"
+    assert said["now"][0]["names"] == ["Heron"]
+
+
+def test_a_show_with_one_episode_filed_while_a_better_copy_downloads_is_downloading(conn, fake):
+    _two_shows_of_one_name(fake)
+    fake.finish(_episode(fake, 1))
+    better = Release(
+        SHOW, "B", 1, "Indexer A", "B", "WEBDL-2160p", 1_000, 2, episodes=(EpisodeRef(1, 1),)
+    )
+    fake.progress(fake._start(better, replace_existing=True), 500)
+    fake.downloaded(_episode(fake, 2))
+
+    [entry] = say(conn, rate=5.0)["now"]
+
+    assert (entry["title"], entry["rate"]) == ("Downloading Salt Road", 5.0)
+
+
+@pytest.mark.parametrize("stuck", ["for a word", "for room"])
+def test_what_the_news_server_refuses_is_on_hold_though_a_part_of_it_needs_an_answer(
+    conn, fake, monkeypatch, stuck
+):
+    _two_shows_of_one_name(fake)
+    if stuck == "for a word":
+        fake.fail_in_doubt(_episode(fake, 1), "a.mkv", "its name says another country")
+    # Refused already, though the last look at the health has not said so yet.
+    monkeypatch.setattr(news_server, "problems", lambda conn: (news_server.PROBLEM,))
+    fake.progress(_episode(fake, 2), 500, bytes_per_second=5)
+    if stuck == "for room":
+        found = fake.queue
+
+        def short_of_room():
+            return tuple(
+                replace(q, attention=NO_ROOM) if q.status is QueueStatus.SEARCHING else q
+                for q in found()
+            )
+
+        monkeypatch.setattr(fake, "queue", short_of_room)
+
+    said = say(conn, rate=5.0)
+
+    [way] = [e for e in said["now"] if e["to"] == "downloads"]
+    # A question about a copy has the year in it, so every line has.
+    name = "Salt Road (2005)" if stuck == "for a word" else "Salt Road"
+    assert (way["kind"], way["title"]) == ("on_hold", f"{name} is on hold")
+    assert "rate" not in way and "live" not in way

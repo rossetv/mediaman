@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING
 from mediaman.domain.engine.decide.specs import MIN_FREE_AFTER_BYTES, unsure
 from mediaman.domain.engine.decide.types import Candidate, TitleContext, Unit
 from mediaman.domain.engine.library import presence
-from mediaman.domain.engine.library.namesakes import AGAIN
+from mediaman.domain.engine.library.namesakes import NOT_THERE_SQL
 from mediaman.domain.engine.state import LET_GO_SQL, TRIED_ANOTHER, cancel_grab
 from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.eviction.disks import library_disks
@@ -85,15 +85,20 @@ def spare_room(conn: sqlite3.Connection, unit: Unit) -> int | None:
 
 
 def room_for(
-    conn: sqlite3.Connection, ctx: TitleContext, free: int | None
+    conn: sqlite3.Connection,
+    ctx: TitleContext,
+    free: int | None,
+    spared: Collection[tuple[int | None, str]] = (),
 ) -> Callable[[Candidate], int | None]:
-    """Tells how much a release for *ctx* may count on: all that is *free*, or for one that may be
-    another title's only what no title would go for. The disks are read once, and only for such
-    a one."""
+    """Tells how much a release for *ctx* may count on: all that is *free*, or for one of the posts
+    *spared*, or that may be another title's, only what no title would go for. The disks are read
+    once, and only for such a one."""
     spare: list[int] = []
 
     def room(candidate: Candidate) -> int | None:
-        if free is None or not unsure(candidate, ctx):
+        if free is None or not (
+            (candidate.indexer_id, candidate.guid) in spared or unsure(candidate, ctx)
+        ):
             return free
         if not spare:
             spare.append((spare_room(conn, ctx.unit) or 0) + MIN_FREE_AFTER_BYTES)
@@ -103,16 +108,33 @@ def room_for(
 
 
 def with_another_shows_file(conn: sqlite3.Connection, episodes: Iterable[int]) -> frozenset[int]:
-    """Those of *episodes* whose file was taken in doubt and is to be replaced, as a person says:
-    the right copy waits for spare room all the same."""
+    """Those of *episodes* whose file is to be replaced, as a person says, be it another show's or
+    in a language nobody asked for: there still is one, so the right copy waits for spare room."""
     held = tuple(episodes)
     rows = conn.execute(
         # rationale: only "?" placeholders are interpolated; every value is bound
         "SELECT e.id FROM engine_episodes e JOIN engine_episode_files f ON f.id = e.file_id"  # nosec B608
-        f" WHERE f.other_show_state = ? AND e.id IN ({', '.join('?' * len(held))})",
-        (AGAIN, *held),
+        f" WHERE f.id IN ({NOT_THERE_SQL}) AND e.id IN ({', '.join('?' * len(held))})",
+        held,
     )
     return frozenset(row[0] for row in rows)
+
+
+def is_spared(conn: sqlite3.Connection, episodes: Collection[int]) -> bool:
+    """Whether no title goes for a release of these *episodes*, whoever started its search, but where
+    a person picked that very one: it takes the place of a file marked for replacement, and fewer
+    than half of the episodes have no file. ``reads.unasked_upgrades`` asks the same of one on its
+    way."""
+    if not with_another_shows_file(conn, episodes):
+        return False
+    held = tuple(episodes)
+    (lacking,) = conn.execute(
+        # rationale: only "?" placeholders are interpolated; every value is bound
+        "SELECT COUNT(*) FROM engine_episodes WHERE file_id IS NULL"  # nosec B608
+        f" AND id IN ({', '.join('?' * len(held))})",
+        held,
+    ).fetchone()
+    return bool(2 * lacking < len(held))
 
 
 def sweep_passes_over(conn: sqlite3.Connection, now: datetime) -> Callable[[Unit], bool]:

@@ -42,6 +42,10 @@ CLEARED = "cleared"
 UNCLEAR, LENGTH = "unclear", "length"
 
 
+#: Reads a release's name as a show's, with the episodes of it that it gives.
+Reader = Callable[[str], tuple[Reading, list[Place]]]
+
+
 @dataclass
 class Season:
     number: int
@@ -182,9 +186,15 @@ def _is_sure(file: File, label: str | None) -> bool:
     return row["other_show_state"] in namesakes.SURE and row["other_show"] == label
 
 
+def _state(file: File) -> str | None:
+    """What is known of whose the file is: that its language is in question says nothing of that."""
+    state: str | None = file.row["other_show_state"]
+    return None if state == namesakes.DUBBED else state
+
+
 def _told(file: File, other: Show | None) -> tuple[str, str | None]:
     """Whose the file is as far as anyone can tell, and for one that cannot be told why."""
-    state = file.row["other_show_state"]
+    state = _state(file)
     if state == namesakes.KEPT or (
         state is None and file.row["other_show_why"] == namesakes.BESIDE
     ):
@@ -211,7 +221,9 @@ def _told_beside(
 ) -> tuple[str, str | None]:
     """``_told`` for the card about *other*, known as *label*, of a show which has questions about
     *rivals* too. A file of this show on one card is that on all of them."""
-    state = file.row["other_show_state"]
+    state = _state(file)
+    if state == namesakes.ASKED and file.row["other_show_why"] == namesakes.DUBBED:
+        return REPLACING, None
     if state in (*namesakes.IN_DOUBT, *namesakes.NOT_THERE) and file.row["other_show"] != label:
         return ELSEWHERE, None
     kind, why = _told(file, other)
@@ -278,7 +290,7 @@ def _held(conn: sqlite3.Connection, series_id: int) -> set[Place]:
     }
 
 
-def _reader(conn: sqlite3.Connection, other: Show) -> Callable[[str], tuple[Reading, list[Place]]]:
+def _reader(conn: sqlite3.Connection, other: Show) -> Reader:
     """Reads a release's name as the *other* show's, with the episodes of it that it gives."""
     series = None if other.series_id is None else store.get_series(conn, other.series_id)
     if series is not None:
@@ -300,10 +312,11 @@ def _reader(conn: sqlite3.Connection, other: Show) -> Callable[[str], tuple[Read
 
 
 def _place_in(
-    file: File, other: Show, read: Callable[[str], tuple[Reading, list[Place]]]
+    file: File, other: Show, read: Reader, *, by_length: bool = True
 ) -> frozenset[Place] | str:
     """The episodes of *other* the *file* is, or why that cannot be said: by the title its name
-    carries, else by the numbers or the day in it."""
+    carries, else by the numbers or the day in it. Unless *by_length* is off, it has to run as long
+    as they do."""
     if file.common:
         return frozenset(file.theirs(other))  # it is a sign at that very number alone
     found = by_title(file, other)
@@ -321,7 +334,7 @@ def _place_in(
         return UNCLEAR  # two of its episodes are called that
     if not found <= other.episodes.keys():
         return NO_EPISODE
-    if other.runs(found) and not fits(file.row["length_seconds"], other, found):
+    if by_length and other.runs(found) and not fits(file.row["length_seconds"], other, found):
         return LENGTH
     return found
 
@@ -339,9 +352,7 @@ def by_title(file: File, other: Show, *, loose: bool = False) -> frozenset[Place
     return frozenset()
 
 
-def _numbered(
-    file: File, other: Show, read: Callable[[str], tuple[Reading, list[Place]]]
-) -> frozenset[Place] | str:
+def _numbered(file: File, other: Show, read: Reader) -> frozenset[Place] | str:
     release = file.row["release_title"]
     reading, there = read(release) if release else (None, [])
     parsed = None if reading is None else reading.series

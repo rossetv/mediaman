@@ -13,7 +13,7 @@
   gap: 6px;
   min-width: 0;
   margin-bottom: -3px;
-  font-size: min(13px, calc((100cqi - 18px) / 10));
+  font-size: min(calc(13rem / 17), calc((100cqi - 18px) / 10));
   font-weight: 600;
   line-height: 1.3;
   color: var(--t1);
@@ -66,7 +66,7 @@
   border-radius: 50%;
   background: var(--t1);
   color: var(--bg);
-  font-size: 13px;
+  font-size: calc(13rem / 17);
   box-shadow: var(--shadow-card);
   transition: transform var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
 }
@@ -122,20 +122,20 @@
 }
 
 /* The row's place while it loads. */
-.asked-skel .watch-row__title-skel { font-size: 19px; line-height: 1.1; height: 1lh; }
-.asked-skel .watch-card--skel .skel--line { font-size: 12px; margin-block: calc((1lh - 10px) / 2); }
+.asked-skel .watch-row__title-skel { font-size: calc(19rem / 17); line-height: 1.1; height: 1lh; }
+.asked-skel .watch-card--skel .skel--line { font-size: calc(12rem / 17); margin-block: calc((1lh - 10px) / 2); }
 .asked-skel .watch-card--skel::after { content: ""; width: 78%; height: 10px; margin-block: 0 3px; border-radius: var(--r-xxs); background: var(--s2); }
 
 @media (max-width: 1279.98px) {
-  .asked-state { gap: 4px; font-size: min(12px, calc((100cqi - 10px) / 10)); letter-spacing: -.02em; }
+  .asked-state { gap: 4px; font-size: min(calc(12rem / 17), calc((100cqi - 10px) / 10)); letter-spacing: -.02em; }
   .asked-state__dot { margin: 0; }
 }
 @media (max-width: 599.98px) {
   .asked-new { left: 6px; }
-  .asked-play { right: 6px; width: 30px; height: 30px; margin-top: calc(150% - 36px); font-size: 11px; }
+  .asked-play { right: 6px; width: 30px; height: 30px; margin-top: calc(150% - 36px); font-size: calc(11rem / 17); }
   .asked-play::after { inset: -7px; }
   .watch-card--asked.is-playable .watch-card__title { padding-right: 30px; }
-  .asked-skel .watch-row__title-skel { font-size: 17px; }
+  .asked-skel .watch-row__title-skel { font-size: 1rem; }
   .asked-skel .watch-card--skel::after { margin-bottom: 1px; }
 }
 

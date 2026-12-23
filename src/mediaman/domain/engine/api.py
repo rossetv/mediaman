@@ -72,7 +72,7 @@ NO_ROOM = "The library disk is full"
 UNNAMED_PACKS = "Only packs whose videos’ names don’t say their episodes were found"
 #: What the ``attention`` of a season still searched for says when so many copies of it were another
 #: show's that only one that says it is this show's is taken.
-ANOTHERS = "The copies found were another show’s, so only one that says it’s this show is taken"
+ANOTHERS = "The copies found were, or may be, another show’s, so only one that says it’s this show is taken"
 #: What the ``attention`` of what is still searched for says when copies of it wait for an admin.
 MAYBE_ANOTHER = "A copy was found that may be another title. An admin has to say"
 #: The reason of a ``CANCELLED`` event of a download stopped as its title, or what it was for of
@@ -325,10 +325,28 @@ class KeptCopy:
     #: The name of the copy a person picked that using it ends, one that waits for room or only for
     #: who watches; "" for none.
     pick: str = ""
+    #: The other show of the library that it is of by its name, where it is certain which of that
+    #: one's episodes it holds and either it has a file of each already or it lacks them all.
+    other: str = ""
+    #: Of that show: whether it has them already. Where it does not, the download can go to it.
+    other_has: bool = False
 
     @property
     def stops_pick(self) -> bool:
         return bool(self.pick)
+
+
+@dataclass(frozen=True)
+class PastFolders:
+    """The folders of downloads that are over, kept as they hold videos the library lacks."""
+
+    #: Stands for just these, with what they hold.
+    ref: str
+    #: Their names, the largest first.
+    names: tuple[str, ...]
+    size_bytes: int
+    #: Why each that could not be removed stays, by its name.
+    stays: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -384,6 +402,9 @@ class QueueItem:
     waits: bool = False
     #: A copy a person chose that is not fetched yet: it is once there is room for it.
     unfetched: bool = False
+    #: Of an unfetched one: no title goes for it, as it would replace a file marked for
+    #: replacement and nobody picked it.
+    costs_none: bool = False
     #: Of a kept download, what a person has to say of it; None where it is no other title that it
     #: may be. While searching, the first such of what is searched for.
     kept: KeptCopy | None = None
@@ -675,11 +696,11 @@ class Engine(Protocol):
         key: TitleKey,
         seasons: frozenset[int] | None = None,
         *,
-        anime: bool = False,
         follow: bool = False,
     ) -> Added:
         """Track a title a person asked for, want it, and start searching for it at once.
 
+        An anime goes to the anime library, or where none is set up to the TV one.
         For a show, ``None`` wants every season but Specials, and each season the metadata
         source adds later. Idempotent: adding a tracked title wants the seasons asked for,
         except evicted ones, and gives the same title; the outcome says which case it was.
@@ -752,9 +773,21 @@ class Engine(Protocol):
         nothing in it could be placed."""
         ...
 
-    def room_for_kept(self, ref: str) -> RoomLeft:
-        """Whether what using this kept download would write to its library's disk fits there now.
-        Raises ``UnknownDownload``."""
+    def room_for_kept(self, ref: str, *, given: bool = False) -> RoomLeft:
+        """Whether what using this kept download would write to its library's disk fits there now;
+        with *given*, to that of the show ``give_kept`` puts it in. Raises ``UnknownDownload``."""
+        ...
+
+    def give_kept(self, ref: str) -> bool:
+        """A person says that this kept download is of the show that ``KeptCopy.other`` names, which
+        has no file of it: it is put in its place there, as ``use_kept`` does. Returns, and raises,
+        the same, ``UnknownDownload`` too when that show does not lack it any more."""
+        ...
+
+    def remove_others(self, refs: Collection[str]) -> int:
+        """Drop those of these kept downloads that another show of the library has a file of each
+        of, as they and its disk are now; how many went. The rest stay as they are. Their folders
+        go by themselves soon after."""
         ...
 
     def answer_found(self, ref: str, *, use: bool) -> None:
@@ -767,6 +800,16 @@ class Engine(Protocol):
     def remove_kept(self, ref: str) -> bool:
         """Drop this kept download with its folder, and nothing else: nothing is searched for,
         blocked or stopped for it. Raises ``UnknownDownload``."""
+        ...
+
+    def past_folders(self) -> PastFolders | None:
+        """The folders kept of downloads that are over, which nothing else tells of; None where there
+        are none."""
+        ...
+
+    def clear_past_folders(self, ref: str) -> None:
+        """A person says that the folders ``past_folders`` told of as *ref* may go: they are deleted
+        soon after. Raises ``UnknownDownload`` where they are others by now."""
         ...
 
     def events(

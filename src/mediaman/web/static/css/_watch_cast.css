@@ -8,8 +8,8 @@
 .ttl-cast { list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 18px 12px; }
 .ttl-cast__item { display: flex; flex-direction: column; align-items: center; gap: 6px; width: 100%; min-width: 0; padding: 4px 0; border-radius: var(--r-md); text-align: center; }
 .ttl-cast__avatar { position: relative; display: block; width: 64px; height: 64px; border-radius: 50%; font-size: 16px; transition: transform var(--dur) var(--ease-out); }
-.ttl-cast__name { max-width: 100%; overflow-wrap: break-word; hyphens: auto; -webkit-hyphens: auto; font-size: 12px; font-weight: 500; line-height: 16px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
-.ttl-cast__char { max-width: 100%; margin-top: -2px; overflow-wrap: anywhere; hyphens: auto; -webkit-hyphens: auto; font-size: 11px; line-height: 15px; color: var(--t3); }
+.ttl-cast__name { max-width: 100%; overflow-wrap: break-word; hyphens: auto; -webkit-hyphens: auto; font-size: calc(12rem / 17); font-weight: 500; line-height: calc(16rem / 17); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+.ttl-cast__char { max-width: 100%; margin-top: -2px; overflow-wrap: anywhere; hyphens: auto; -webkit-hyphens: auto; font-size: calc(11rem / 17); line-height: calc(15rem / 17); color: var(--t3); }
 .ttl-cast__name-skel { width: 70%; height: 10px; }
 button.ttl-cast__item:focus-visible { outline: 2px solid var(--g-focus); outline-offset: 2px; }
 button.ttl-cast__item:active .ttl-cast__avatar { transform: scale(.96); }
@@ -66,45 +66,45 @@ button.ttl-cast__item > .ttl-cast__char { display: -webkit-box; -webkit-box-orie
 .cast-card.is-open .in--3 { transition-delay: .16s, .14s; }
 
 .cast-card__head { display: flex; align-items: center; gap: 14px; }
-.cast-card__head > .cast-face { width: 88px; height: 88px; font-size: 24px; }
+.cast-card__head > .cast-face { width: 88px; height: 88px; font-size: calc(24rem / 17); }
 .cast-card__text { min-width: 0; }
-.cast-card__name { font-size: 18px; font-weight: 700; letter-spacing: -.01em; line-height: 1.2; overflow-wrap: anywhere; hyphens: auto; -webkit-hyphens: auto; }
-.cast-card__role { margin-top: 4px; font-size: 13px; line-height: 17px; color: var(--t1); overflow-wrap: anywhere; hyphens: auto; -webkit-hyphens: auto; }
-.cast-card__born { min-height: 17px; margin-top: 3px; font-size: 12.5px; line-height: 17px; color: var(--t3); }
-.cast-card__bio { min-height: 38px; font-size: 13px; line-height: 19px; color: var(--t2); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.cast-card__name { font-size: calc(18rem / 17); font-weight: 700; letter-spacing: -.01em; line-height: 1.2; overflow-wrap: anywhere; hyphens: auto; -webkit-hyphens: auto; }
+.cast-card__role { margin-top: 4px; font-size: calc(13rem / 17); line-height: 1rem; color: var(--t1); overflow-wrap: anywhere; hyphens: auto; -webkit-hyphens: auto; }
+.cast-card__born { min-height: 17px; margin-top: 3px; font-size: calc(12.5rem / 17); line-height: 1rem; color: var(--t3); }
+.cast-card__bio { min-height: 38px; font-size: calc(13rem / 17); line-height: calc(19rem / 17); color: var(--t2); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 .cast-card__bio:has(> .skel) { display: block; }
 .cast-card__bio.is-none { color: var(--t3); }
 .cast-card .skel { background: var(--s4); }
 .cast-card .skel--line { height: 11px; margin-block: 4px; }
 .cast-card__bio > .skel--line + .skel--line { margin-top: 8px; }
 .cast-card__known { display: flex; flex-direction: column; gap: 8px; }
-.cast-card__label { font-size: 12px; font-weight: 600; color: var(--t3); }
+.cast-card__label { font-size: calc(12rem / 17); font-weight: 600; color: var(--t3); }
 .cast-card__posters { position: relative; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
 /* Four posters' height, however many there are. */
 .cast-card__posters::before { content: ""; grid-area: 1 / 1; aspect-ratio: 2 / 3; }
 .cast-card__poster { position: relative; grid-row: 1; display: grid; place-items: center; width: 100%; aspect-ratio: 2 / 3; overflow: hidden; border-radius: var(--r-xs); background: var(--s3); transition: transform var(--dur-fast) var(--ease-out); }
 .cast-card__poster:first-child { grid-column: 1; }
 .cast-card__poster > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.cast-card__poster-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; line-clamp: 5; overflow: hidden; padding: 0 4px; font-size: 10.5px; line-height: 13px; color: var(--t2); overflow-wrap: anywhere; hyphens: auto; -webkit-hyphens: auto; }
+.cast-card__poster-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; line-clamp: 5; overflow: hidden; padding: 0 4px; font-size: calc(10.5rem / 17); line-height: calc(13rem / 17); color: var(--t2); overflow-wrap: anywhere; hyphens: auto; -webkit-hyphens: auto; }
 .cast-card__poster > img:not([data-broken]) ~ .cast-card__poster-name { visibility: hidden; }
 @media (hover: hover) { button.cast-card__poster:hover { transform: scale(1.04); } }
 button.cast-card__poster:active { transform: scale(.98); }
 /* No hover to show a tooltip: the title stands on the foot of the picture, over a scrim, and the row keeps its height. */
 @media (hover: none) {
-  .cast-card__poster > .cast-card__poster-name { position: absolute; inset: auto 0 0; z-index: 1; display: -webkit-box; padding: 14px 2px 0; border-bottom: 4px solid transparent; font-size: 10px; line-height: 12px; letter-spacing: -.01em; background: linear-gradient(transparent, color-mix(in srgb, var(--scrim) 85%, transparent)); background-origin: border-box; color: #fff; text-align: center; text-wrap: balance; overflow-wrap: anywhere; -webkit-line-clamp: 3; line-clamp: 3; }
+  .cast-card__poster > .cast-card__poster-name { position: absolute; inset: auto 0 0; z-index: 1; display: -webkit-box; padding: 14px 2px 0; border-bottom: 4px solid transparent; font-size: calc(10rem / 17); line-height: calc(12rem / 17); letter-spacing: -.01em; background: linear-gradient(transparent, color-mix(in srgb, var(--scrim) 85%, transparent)); background-origin: border-box; color: #fff; text-align: center; text-wrap: balance; overflow-wrap: anywhere; -webkit-line-clamp: 3; line-clamp: 3; }
   .cast-card__poster > img:not([data-broken]) ~ .cast-card__poster-name { visibility: visible; }
 }
 .cast-card__known.is-none > .cast-card__label { visibility: hidden; }
-.cast-card__known.is-none p:only-child { position: absolute; inset: 0; display: grid; place-items: center; font-size: 13px; color: var(--t3); }
+.cast-card__known.is-none p:only-child { position: absolute; inset: 0; display: grid; place-items: center; font-size: calc(13rem / 17); color: var(--t3); }
 /* As tall as what it stands in for: the card does not change its height. */
-.cast-card__failed { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 183px; font-size: 13px; color: var(--t2); text-align: center; }
+.cast-card__failed { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 183px; font-size: calc(13rem / 17); color: var(--t2); text-align: center; }
 .cast-card__again { min-height: 44px; padding: 0 12px; border-radius: var(--r-pill); color: var(--accent); font-weight: 500; }
 @media (hover: hover) { .cast-card__again:hover { color: var(--accent-hi); } }
-.cast-card__all { min-height: 38px; font-size: 14px; }
+.cast-card__all { min-height: 38px; font-size: calc(14rem / 17); }
 
 /* ── The flying photo ── */
 
-.cast-fly { position: fixed; z-index: calc(var(--z-modal) + 1); left: 0; top: 0; width: 88px; height: 88px; font-size: 24px; transform-origin: 0 0; pointer-events: none; transition: transform .35s var(--ease-out); will-change: transform; }
+.cast-fly { position: fixed; z-index: calc(var(--z-modal) + 1); left: 0; top: 0; width: 88px; height: 88px; font-size: calc(24rem / 17); transform-origin: 0 0; pointer-events: none; transition: transform .35s var(--ease-out); will-change: transform; }
 
 @media (max-width: 699.98px) {
   .ttl-cast { grid-template-columns: repeat(4, minmax(0, 1fr)); }

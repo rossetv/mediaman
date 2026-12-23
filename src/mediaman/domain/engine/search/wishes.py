@@ -140,6 +140,9 @@ class Wish:
     folder: str
     #: It may be another title's, so no title goes for it: it waits for room to spare.
     unsure: bool = False
+    #: It is to take the place of a file marked for replacement and nobody picked it: no title goes
+    #: for that either.
+    spared: bool = False
     #: The episodes it brings, or the film.
     slots: frozenset[int] = field(default_factory=frozenset)
     chosen: Chosen | None = None
@@ -170,6 +173,8 @@ def waiting(
         if title is None or not row["size"] or not _is_taken(conn, row, now, may_fetch):
             continue
         wish = _wish(row, title, f"wish-{row['id']}-{row['rank']}")
+        if wish.unit.kind == "tv" and allowance.is_spared(conn, wish.slots):
+            wish = replace(wish, spared=True)
         if held.isdisjoint((wish.unit.kind, wish.unit.title_id, slot) for slot in wish.slots):
             found.append(wish)
     return found + [
@@ -184,7 +189,9 @@ def said_yes(
 ) -> list[Wish]:
     """The releases a person said are their title's that are still to be fetched, by what was kept
     of each as they said so. One that a search looked for where it was, and did not see, waits for
-    nothing until another sees it again, nor does one that nothing was heard of for long. Of two
+    nothing until another sees it again, nor does one that nothing was heard of for long. A
+    season's waits for what of it has not come another way (``_still_to_bring``), while titles may
+    go for that (``_makes_room``). Of two
     that bring one episode the one that brings more waits, and the other may once that is gone."""
     found: list[Wish] = []
     there = {row[0] for row in conn.execute("SELECT id FROM engine_indexers")}
@@ -198,7 +205,8 @@ def said_yes(
             seen = parse_iso_utc(one.get("seen"))
             if kept is None or (seen is not None and now - seen >= state.CHOICE_LASTS):
                 continue
-            if kind == "tv" and _own_files(conn, one["episodes"]):
+            episodes = _still_to_bring(conn, one) if kind == "tv" else []
+            if kind == "tv" and not (episodes and _makes_room(conn, one)):
                 continue
             missing = one.get("missing") or [None] * len(kept["posts"])
             posts = [
@@ -212,7 +220,7 @@ def said_yes(
                 "kind": kind,
                 "title_id": title_id,
                 "season_number": one["season"],
-                "parsed": json.dumps({"episode_ids": one["episodes"]}),
+                "parsed": json.dumps({"episode_ids": episodes}),
                 "release_title": kept["name"],
                 **{k: kept[k] for k in ("size", "reason", "requested_by")},
             }
@@ -234,7 +242,14 @@ def said_yes(
     return found
 
 
-def _wish(row: _Row, title: sqlite3.Row, ref: str, chosen: Chosen | None = None) -> Wish:
+def _wish(
+    row: _Row,
+    title: sqlite3.Row,
+    ref: str,
+    chosen: Chosen | None = None,
+    *,
+    spared: bool = False,
+) -> Wish:
     kind: Kind = row["kind"]
     parsed = json.loads(row["parsed"] or "{}")
     return Wish(
@@ -249,6 +264,7 @@ def _wish(row: _Row, title: sqlite3.Row, ref: str, chosen: Chosen | None = None)
         title["library"],
         posixpath.join(title["root"], title["path"] or ""),
         bool(parsed.get("unsure")),
+        spared,
         frozenset(parsed.get("episode_ids") or [row["title_id"]]),
         chosen,
         row["id"],
@@ -296,7 +312,9 @@ def _chosen(conn: sqlite3.Connection, now: datetime) -> list[tuple[Wish, sqlite3
             release, titles, kept["picked"], row["created_at"], kept["tries"], kept["after"],
             tuple(p for p, why in _posts(conn, row) if p[0] is not None and not why),
         )  # fmt: skip
-        found.append((_wish(row, title, kept["ref"], about), row))
+        marked = _is_marked(conn, row["kind"], kept["episode_ids"] or [row["title_id"]])
+        wish = _wish(row, title, kept["ref"], about, spared=marked and not kept["picked"])
+        found.append((wish, row))
     return found
 
 
@@ -738,16 +756,39 @@ def _is_left_alone(conn: sqlite3.Connection, kind: str, slots: Collection[int]) 
     return row is not None
 
 
-def _own_files(conn: sqlite3.Connection, episodes: Collection[int]) -> bool:
-    """Whether any of *episodes* has a file that is not known to be another show's."""
-    marks = ", ".join("?" for _ in episodes)
+def _is_marked(conn: sqlite3.Connection, kind: str, slots: Collection[int]) -> bool:
+    """Whether a file of any of the film or episodes *slots* is marked for replacement."""
+    marks = ", ".join("?" for _ in slots)
+    titles, not_there = (
+        ("engine_movies", FILMS_NOT_THERE_SQL)
+        if kind == "movie"
+        else ("engine_episodes", NOT_THERE_SQL)
+    )
     row = conn.execute(
-        # rationale: only "?" placeholders are interpolated; every value is bound
-        "SELECT 1 FROM engine_episodes WHERE file_id IS NOT NULL"  # nosec B608
-        f" AND file_id NOT IN ({NOT_THERE_SQL}) AND id IN ({marks}) LIMIT 1",
-        (*episodes,),
+        # rationale: only names of tables and "?" placeholders are interpolated
+        f"SELECT 1 FROM {titles} WHERE id IN ({marks}) AND file_id IN ({not_there}) LIMIT 1",  # nosec B608
+        (*slots,),
     ).fetchone()
     return row is not None
+
+
+def _own_files(conn: sqlite3.Connection, episodes: Collection[int]) -> frozenset[int]:
+    """Those of *episodes* that have a file which is not known to be another show's."""
+    marks = ", ".join("?" for _ in episodes)
+    rows = conn.execute(
+        # rationale: only "?" placeholders are interpolated; every value is bound
+        "SELECT id FROM engine_episodes WHERE file_id IS NOT NULL"  # nosec B608
+        f" AND file_id NOT IN ({NOT_THERE_SQL}) AND id IN ({marks})",
+        (*episodes,),
+    )
+    return frozenset(row[0] for row in rows)
+
+
+def _still_to_bring(conn: sqlite3.Connection, one: Mapping[str, Any]) -> list[int]:
+    """What the choice *one* of a show's release is still to bring: of a season's the episodes with
+    no file, and of any other, which may be one file of them all, nothing once one of them has."""
+    came = _own_files(conn, one["episodes"])
+    return [e for e in one["episodes"] if e not in came] if one.get("pack") or not came else []
 
 
 def answer(conn: sqlite3.Connection, ref: str, now: datetime, *, use: bool) -> Wish:
@@ -769,8 +810,8 @@ def claims(
 ) -> tuple[tuple[Landing, tuple[DiskUse, ...]], ...]:
     """``Engine.wishes``, of the releases the grabber *may_fetch*. One that a disk outside the
     library has no room for is left out, as room made in the library would not get it fetched, and
-    so is one that may be another title's."""
-    found = [wish for wish in waiting(conn, now, may_fetch) if not wish.unsure]
+    so is one that no title goes for."""
+    found = [w for w in waiting(conn, now, may_fetch) if not (w.unsure or w.spared)]
     rooms = Rooms(conn) if found else None
     out = []
     for wish in found:
@@ -889,16 +930,46 @@ def size_found(conn: sqlite3.Connection, unit: Unit) -> int:
         " JOIN engine_release_candidates c ON c.search_job_id = j.id"
         " WHERE j.kind = ? AND j.title_id = ? AND (j.season_number IS ? OR j.season_number IS NULL)"
         f" AND j.outcome = ? AND j.reason != '{CHOSEN}' AND (c.rank IS NOT NULL"
-        f" OR ({_LACKED_ROOM} AND json_array_length(c.rejection) = 1))"
+        f' OR (({_LACKED_ROOM} OR c.rejection LIKE \'%"reason": "no_spare_room"%\')'
+        "  AND json_array_length(c.rejection) = 1))"
         " ORDER BY j.id DESC, c.rank IS NULL, c.rank, c.size_bytes LIMIT 1",
         (unit.kind, unit.title_id, unit.season, search_state.NO_SPACE),
     ).fetchone()
     return (row[0] or 0) if row else 0
 
 
+def _makes_room(conn: sqlite3.Connection, one: Mapping[str, Any]) -> bool:
+    """Whether titles may go for the choice *one* of a show's release: for a season's, all of which
+    has to be fetched, only while half the episodes it was chosen for, or more, have no file. For
+    any other, which may be one file of them all, or a season's of before it was noted which it is,
+    only while none has."""
+    marks = ", ".join("?" for _ in one["episodes"])
+    (lacking,) = conn.execute(
+        # rationale: only "?" placeholders are interpolated; every value is bound
+        f"SELECT COUNT(*) FROM engine_episodes WHERE file_id IS NULL AND id IN ({marks})",  # nosec B608
+        tuple(one["episodes"]),
+    ).fetchone()
+    if not one.get("pack"):
+        return bool(lacking == len(one["episodes"]))
+    return "of" in one and 2 * lacking >= one["of"]
+
+
+def spared(conn: sqlite3.Connection, kind: str, title_id: int) -> frozenset[tuple[int | None, str]]:
+    """The posts of the releases chosen for the title that no title goes for any more
+    (``_makes_room``): they take only room that is free anyway."""
+    if kind == "movie":
+        return frozenset()
+    return frozenset(
+        post
+        for one in state.chosen_releases(conn, kind, title_id)
+        if not _makes_room(conn, one)
+        for post in one["copies"]
+    )
+
+
 def _end_choices(conn: sqlite3.Connection, now: datetime) -> None:
     """End each choice of a release for what has come another way, or is not wanted any more, and
-    look at once for what of it is still missing."""
+    look at once for what of it is still missing. A season's stands for the rest of it."""
     for kind, title_id in state.titles_chosen_for(conn):
         for one in state.chosen_releases(conn, kind, title_id):
             unit = Unit(cast(Kind, kind), title_id, one["season"])
@@ -906,7 +977,10 @@ def _end_choices(conn: sqlite3.Connection, now: datetime) -> None:
                 sql = "SELECT 1 FROM engine_movies WHERE id = ? AND file_id IS NOT NULL"
                 came = conn.execute(sql, (title_id,)).fetchone() is not None
             else:
-                came = _own_files(conn, one["episodes"])
+                left = _still_to_bring(conn, one)
+                came = not left
+                if left and left != one["episodes"]:
+                    state.narrow_chosen(conn, kind, title_id, one["copies"], left)
             wanted = search_state.is_wanted(conn, unit)
             if wanted and not came:
                 continue
@@ -932,7 +1006,7 @@ def search_again(
         after = wish.chosen.after if wish.chosen else wish.after
         if key in ready or after > now.isoformat():
             continue
-        if wish.unsure:
+        if wish.unsure or wish.spared:
             there = wish.size <= (allowance.spare_room(conn, wish.unit) or 0)
         else:
             there = has_room(rooms.into(wish.root, wish.library, wish.key), wish.size)

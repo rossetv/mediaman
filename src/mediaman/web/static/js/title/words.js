@@ -114,7 +114,17 @@
     for (var key in s.part) copy[key] = s.part[key];
     copy.copy = 'another';
     copy.season = s.number;
+    var some = copy.replacing || [];
+    if (some.length === 1) copy.episode = some[0];
+    else if (some.length < s.have) copy.some = some.length;
     return copy;
+  }
+
+  /* Whether all of season *s* is here, and what comes of it only takes the place of a file: an
+   * episode may come before it is out, of a season that is all here so far. */
+  function isWhole(s) {
+    if (s.status !== 'held' || !s.have || !s.part) return false;
+    return s.part.state === 'waiting_for_space' || waitsForRoom(s.part) || ((s.part.replacing || []).length > 0 && !(s.coming || []).length);
   }
 
   /* A search looks once it runs, or from a person's press: one that waits its turn, or for the
@@ -130,6 +140,9 @@
     return stopped(D().why(it));
   }
 
+  /* The same of a season's part, beside the season's name. */
+  function whyPart(x) { return whyStuck(x).replace(/^Season \d+, episode /, 'Episode '); }
+
   /* The same as a viewer is told it: whether it goes on by itself, or waits for an admin. */
   function stuckTold(x, admin) { return admin ? whyStuck(x) : D().say(asItem(x, {}, false)).sub; }
 
@@ -139,9 +152,10 @@
 
   function leading(seasons) {
     var best = null;
+    // One that lacks something first.
+    function place(s) { return rank(s.part) + (isWhole(s) ? ORDER.length : 0); }
     for (var i = 0; i < seasons.length; i++) {
-      var p = seasons[i].part;
-      if (p && (!best || rank(p) < rank(best.part))) best = seasons[i];
+      if (seasons[i].part && (!best || place(seasons[i]) < place(best))) best = seasons[i];
     }
     return best;
   }
@@ -302,7 +316,7 @@
   function copyLine(d, copy, now, admin) {
     var name = copy.copy === 'better' ? 'A better copy' : 'Another copy';
     if (d.kind !== 'movie' && known(copy.season)) {
-      name += ' of ' + nameOf(d, copy.season) + (known(copy.episode) ? ', episode ' + copy.episode : '');
+      name += ' of ' + (copy.some ? copy.some + ' episodes of ' : '') + nameOf(d, copy.season) + (known(copy.episode) ? ', episode ' + copy.episode : '');
     }
     // One that only waits for room goes on by itself, and is no trouble.
     if (waitsForRoom(copy)) {
@@ -389,14 +403,14 @@
     }
     if (stuck) {
       var held = thatIs(d, stuck.number) + ' stuck. ';
-      return admin ? say(held + whyStuck(stuck.part), { bad: true, link: { act: 'downloads', text: 'See it in Downloads' } })
+      return admin ? say(held + whyPart(stuck.part), { bad: true, link: { act: 'downloads', text: 'See it in Downloads' } })
         : say(held + stuckTold(stuck.part, false));
     }
     var job = leading(seasons);
     if (job && job.part.state !== 'coming') {
       var name = nameOf(d, job.number);
       var is = thatIs(d, job.number);
-      if (job.part.state === 'waiting_for_space' && job.status === 'held' && job.have) {
+      if (isWhole(job)) {
         return copyLine(d, asCopy(job), now, admin);
       }
       if (have && waitsForRoom(job.part)) return say(is + ' waiting for space.');
@@ -500,7 +514,7 @@
 
   function stuckRow(p, admin, mark, before) {
     if (!admin) return row(mark, before + 'Delayed. ' + stuckTold(p, false));
-    return row(mark, before + 'Needs you. ' + whyStuck(p), { bad: true, press: { act: 'downloads', text: 'Downloads' } });
+    return row(mark, before + 'Needs you. ' + whyPart(p), { bad: true, press: { act: 'downloads', text: 'Downloads' } });
   }
 
   /* The one episode that downloads of a longer season, or null: how far it is, is not how far
@@ -601,7 +615,7 @@
   W.copyOf = function (s, admin, now) {
     var copy = now.copy;
     if (!copy || copy.season !== s.number) return '';
-    var name = (copy.copy === 'better' ? 'A better copy' : 'Another copy') + (known(copy.episode) ? ' of episode ' + copy.episode : '');
+    var name = (copy.copy === 'better' ? 'A better copy' : 'Another copy') + (known(copy.episode) ? ' of episode ' + copy.episode : copy.some ? ' of ' + copy.some + ' episodes' : '');
     if (waitsForRoom(copy)) return name + ' waits for space';
     if (copy.stuck === 'doubt') return '';
     if (isStuck(copy)) return name + ' is stuck';
@@ -633,8 +647,8 @@
       far.press = get('Get');
       return row('part', rest ? here + ' · ' + rest : here, far);
     }
-    // All of it is here, and what is to replace one of its files waits for room.
-    if (s.status === 'held' && s.have && s.part && (s.part.state === 'waiting_for_space' || waitsForRoom(s.part))) {
+    // All of it is here, and only a file of it is to be replaced.
+    if (isWhole(s) && (!isStuck(s.part) || waitsForRoom(s.part))) {
       return row('here', lead + W.copyOf(s, admin, { copy: asCopy(s), outage: now.outage }));
     }
     if (s.part) return broughtRow(s, admin, now);

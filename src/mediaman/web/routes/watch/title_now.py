@@ -60,6 +60,7 @@ _LOST = "Its file can’t be found, so it can’t be played just now."
 # What a viewer is told of a season on its way; an admin is told the rest of it too.
 _VIEWER_PART = (
     "state", "percent", "minutes", "left", "several", "looking", "told", "day", "stuck", "making",
+    "replacing",
 )  # fmt: skip
 _ADMIN_PART = ("why", "room", "last_look", "next_look")
 _SEARCHED = ("searching", "stuck", "given_up")

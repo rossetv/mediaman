@@ -3,6 +3,7 @@ numbers and words, and the moves of such files. Its routes are in ``engine_media
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections.abc import Collection, Iterable
 from typing import TYPE_CHECKING, Any
@@ -104,10 +105,6 @@ def _question(asked: Mixed, title: str) -> dict[str, Any]:
     counts = {kind: asked.count(kind) for kind in kinds}
     sure = {row["file_id"] for row in line.rows if row["why"] in namesakes.SURE}
     rest = set(line.files) - sure
-    # Only where a release's name can say by its year which of the two shows it is, and not for a
-    # file taken in doubt.
-    taken = any(row["why"] == namesakes.TAKEN for row in line.rows)
-    told = line.year is not None and not (line.other or "").endswith(f"({line.year})")
     return {
         **_head(line, title),
         "shown": asked.shown,
@@ -130,7 +127,6 @@ def _question(asked: Mixed, title: str) -> dict[str, Any]:
         "replace": {
             "theirs": _downloads(asked, sure),
             "untold": _downloads(asked, rest),
-            "may_remove": told and not taken,
         },
         "keep": {"files": len(line.files)},
     }
@@ -194,6 +190,52 @@ def _season(season: Season, title: str, other: str | None, kinds: Iterable[str])
             for why, count in sorted(season.why.items())
         ],
     }
+
+
+def dubbed_files(line: Line) -> dict[str, int]:
+    """How many files the question about the languages of a show's files is of, how many of them a
+    yes has replaced, those of episodes that are wanted, and about how much that downloads: the
+    right copies are about as large."""
+    wanted = {row["file_id"]: row["size_bytes"] for row in line.rows if row["wanted"]}
+    return {
+        "files": len(line.files),
+        "downloads": len(wanted),
+        "bytes": sum(wanted.values()),
+    }
+
+
+def dubbed(conn: sqlite3.Connection, line: Line, put_right: str) -> str:
+    """Which languages the files of *line* are in and which the show's is, with what is asked, or
+    what is being done about them (*put_right*)."""
+    from mediaman.domain.engine.library import dubbed
+
+    own, wanted = dubbed.languages_of(conn, line.title_id)
+    tags = {code for row in line.rows for code in json.loads(row["languages"]) if code != "multi"}
+    named = sorted(_language(code) for code in tags)
+    said = " or ".join(filter(None, (", ".join(named[:-1]), *named[-1:])))
+    one = len(line.files) == 1
+    text = "This file is" if one else f"These {len(line.files)} files are"
+    text += f" in {said}, going by {'its release name' if one else 'their release names'}."
+    if own and _language(own) != own:  # a source has codes of its own for a few
+        text += f" The show’s own language is {_language(own)}"
+        text += f", and you want {_language(wanted)}." if wanted and wanted != own else "."
+    if not line.asks:
+        return f"{text} {put_right}"
+    if not any(row["wanted"] for row in line.rows):
+        return (
+            f"{text} {'It isn’t' if one else 'They aren’t'} wanted, so no other copy is looked for."
+        )
+    if rest := len(line.files) - dubbed_files(line)["downloads"]:
+        text += (
+            f" {rest} of them {'isn’t' if rest == 1 else 'aren’t'} wanted, and can only be kept."
+        )
+    return f"{text} {'Replace it, or keep it?' if one else 'Replace them, or keep them?'}"
+
+
+def _language(code: str) -> str:
+    from mediaman.domain.tv.cast.tracks import LANGUAGES
+
+    return LANGUAGES.get(code, code)
 
 
 def _untold(why: str, title: str, other: str | None) -> str:

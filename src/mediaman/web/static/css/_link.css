@@ -22,14 +22,14 @@
 .link-page__bg:has(> img[data-broken]), .link-page__poster[data-broken] { display: none; }
 
 .link-page__body { flex: 0 1 460px; min-width: 0; text-align: center; }
-.link-page__title { font-size: 44px; font-weight: 700; line-height: 1.08; letter-spacing: -.03em; overflow-wrap: anywhere; text-wrap: balance; }
-.link-page__text { min-height: 48px; margin: 14px 0 26px; font-size: 16px; line-height: 1.5; color: var(--t2); overflow-wrap: anywhere; text-wrap: balance; }
+.link-page__title { font-size: calc(44rem / 17); font-weight: 700; line-height: 1.08; letter-spacing: -.03em; overflow-wrap: anywhere; text-wrap: balance; }
+.link-page__text { min-height: 48px; margin: 14px 0 26px; font-size: calc(16rem / 17); line-height: 1.5; color: var(--t2); overflow-wrap: anywhere; text-wrap: balance; }
 .link-page__text b { color: var(--t1); font-weight: 600; }
 .link-page__act { max-width: 340px; margin: 0 auto; }
 .link-page__act .share-pill:focus:not(:focus-visible) { outline: none; }
 /* Its room is kept, so that a press which comes or goes moves nothing. */
 .link-page__under { display: grid; place-items: center; min-height: 44px; margin-top: 12px; }
-.link-page__quiet { min-height: 44px; padding: 0 14px; border: 0; border-radius: var(--r-pill); background: none; font: inherit; font-size: 15px; color: var(--accent-text); cursor: pointer; }
+.link-page__quiet { min-height: 44px; padding: 0 14px; border: 0; border-radius: var(--r-pill); background: none; font: inherit; font-size: calc(15rem / 17); color: var(--accent-text); cursor: pointer; }
 .link-page__quiet[aria-disabled="true"] { color: var(--t2); cursor: progress; }
 @media (hover: hover) { .link-page__quiet:hover { text-decoration: underline; } }
 
@@ -53,13 +53,13 @@
   .link-page { flex-direction: column; gap: 24px; }
   .link-page__poster { width: min(48vw, 216px); }
   .link-page__body { flex: none; width: 100%; }
-  .link-page__title { font-size: 32px; }
+  .link-page__title { font-size: calc(32rem / 17); }
   .link-page__act { max-width: 380px; }
 }
 @media (max-height: 500px) and (orientation: landscape) {
   .link-page { padding-block: 72px 12px; gap: 32px; }
   .link-page__poster { width: 140px; }
-  .link-page__title { font-size: 28px; }
+  .link-page__title { font-size: calc(28rem / 17); }
   .link-page__text { min-height: 0; margin: 8px 0 14px; }
 }
 @media (prefers-reduced-motion: reduce) {

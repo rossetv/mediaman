@@ -8,6 +8,7 @@ import logging
 import sqlite3
 import threading
 from collections.abc import Callable
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
@@ -67,6 +68,17 @@ class UseBody(BaseModel):
     #: Whether the page said that titles may be deleted to make room for it; None where it sent
     #: nothing, as one left open over an update.
     evicts: bool | None = None
+
+
+class GiveBody(BaseModel):
+    download: str = Field(max_length=200)
+    #: Whether the page said that titles may be deleted to make room for it.
+    evicts: bool = False
+
+
+class OthersBody(BaseModel):
+    #: The kept copies the page said it is for.
+    downloads: list[Annotated[str, Field(max_length=200)]] = Field(min_length=1, max_length=5000)
 
 
 def _press(
@@ -166,6 +178,35 @@ def downloads_use(
         waits = jobs.use_row(row, body.download, replaces=body.replaces, evicts=body.evicts)
 
     return _press(request, admin, key, use, more=lambda: {"waits": waits})
+
+
+@router.post("/api/downloads/{key}/give")
+def downloads_give(
+    request: Request, key: str, body: GiveBody, admin: str = Depends(get_current_admin)
+) -> JSONResponse:
+    """Put a kept copy in the other show of the name that it is of and that has no file of it. The
+    answer's ``waits`` is as of ``use``."""
+    waits = False
+
+    def give(_conn: sqlite3.Connection, row: titles.Row) -> None:
+        nonlocal waits
+        waits = jobs.give_row(row, body.download, evicts=body.evicts)
+
+    return _press(request, admin, key, give, more=lambda: {"waits": waits})
+
+
+@router.post("/api/downloads/{key}/clear-others")
+def downloads_clear_others(
+    request: Request, key: str, body: OthersBody, admin: str = Depends(get_current_admin)
+) -> JSONResponse:
+    """Remove the kept copies of a title that are another show's which has them already. The answer
+    says how many went (``removed``) and how many of those shown stay (``stay``)."""
+    said: dict[str, object] = {}
+
+    def clear(_conn: sqlite3.Connection, row: titles.Row) -> None:
+        said["removed"], said["stay"] = jobs.clear_others(row, body.downloads)
+
+    return _press(request, admin, key, clear, more=lambda: said)
 
 
 @router.post("/api/downloads/{key}/remove")

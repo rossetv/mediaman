@@ -47,7 +47,7 @@ from mediaman.domain.engine.importing.transfer import (
     transfer,
 )
 from mediaman.domain.engine.importing.watching import Old, Playing, Watching
-from mediaman.domain.engine.library import asking, mixed, moves, namesakes, store
+from mediaman.domain.engine.library import asking, mixed, moves, namesakes, presence, store
 from mediaman.domain.engine.library.moves import CLAIMED, DONE, LEFT, MOVED, PLANNED, RECORDED
 from mediaman.domain.engine.release.parsed import parse_release
 from mediaman.domain.engine.release.quality import Revision
@@ -55,6 +55,7 @@ from mediaman.domain.engine.state import own_transaction
 from mediaman.domain.eviction.removed import note_removal
 from mediaman.domain.library.scanner._sync_library import mark_replaced
 from mediaman.platform.storage import unavailable_folder
+from mediaman.platform.storage.disk_reads import DiskReads
 from mediaman.shared.time import now_iso
 
 logger = logging.getLogger(__name__)
@@ -104,6 +105,10 @@ class _Leave(Exception):
 
 class _Stopping(Exception):
     """mediaman is being stopped: a copy ends part-way."""
+
+
+# For the page that asks, which a disk that hangs must not hold.
+_places: DiskReads[frozenset[str]] = DiskReads(4, keeps=False)
 
 
 @dataclass(frozen=True)
@@ -741,12 +746,13 @@ def would_refuse(
     conn: sqlite3.Connection, series_id: int, goes: Mapping[int, frozenset[tuple[int, int]]]
 ) -> dict[int, str]:
     """Why a move would leave each of *goes*, by file id, where it is, for what lies in the folder
-    of the show *series_id* that takes them; empty where nothing is in the way."""
+    of the show *series_id* that takes them; empty where nothing is in the way, or where the disk
+    of that folder cannot say."""
     other = _side(conn, series_id)
-    if other is None:
+    if other is None or presence.library_away(conn, "tv", series_id) is not None:
         return {}
     at = _episodes_at(conn, series_id)
-    refused = {}
+    refused, targets = {}, {}
     for file_id, places in goes.items():
         row = store.get_episode_file(conn, file_id)
         if row is None:
@@ -757,9 +763,12 @@ def would_refuse(
         except _Leave as stays:
             refused[file_id] = stays.reason
             continue
-        if os.path.lexists(posixpath.join(other.folder, target)):
-            refused[file_id] = mixed.HAS_FILE
-    return refused
+        targets[file_id] = posixpath.join(other.folder, target)
+    found = _places.read(
+        other.folder, lambda _folder: frozenset(p for p in targets.values() if os.path.lexists(p))
+    )
+    taken = [file_id for file_id, path in targets.items() if path in (found or ())]
+    return {**refused, **dict.fromkeys(taken, mixed.HAS_FILE)}
 
 
 def _episodes_at(conn: sqlite3.Connection, series_id: int) -> dict[tuple[int, int], int]:

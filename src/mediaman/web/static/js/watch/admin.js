@@ -1213,7 +1213,10 @@
     var page = MM.title && MM.title.page;
     var now = (page && page.now()) || {};
     var more = (engine.seasons || []).filter(function (s) { return s.more; }).map(function (s) { return s.number; });
-    if (all && engine.stays && !engine.stays.length && (now.follows || more.length)) return true;
+    var ids = seasons.map(function (s) { return String(s.id); });
+    // A season that came to the library since the page read it is not named, so the show goes on.
+    var unnamed = (engine.seasons || []).some(function (s) { return s.id !== null && ids.indexOf(String(s.id)) === -1; });
+    if (all && !unnamed && engine.stays && !engine.stays.length && (now.follows || more.length)) return true;
     return seasons.map(function (s) { return s.number; }).filter(function (n) { return more.indexOf(n) !== -1; });
   }
 
@@ -1266,6 +1269,7 @@
     }
     /* *items*: the seasons as they are shown in this question. */
     function ask(items, again) {
+      var ends;
       core.clearErrors();
       ids.forEach(function (id) { _asks[id] = { visit: visit, drop: drop }; });
       if (working) working('asking', drop);
@@ -1275,10 +1279,11 @@
         if (working) working(false);
         // Never a question about a title that is closed, or over another.
         if (onShow() !== visit) return null;
+        ends = fetchedNoMore(engine, seasons, whole);
         return window.UIFeedback.confirm({
           title: 'Delete ' + names + ' of ' + title + '?',
           body: (again ? CHANGED_SINCE + ' ' : '') + goesBody(items.reduce(function (sum, i) { return sum + i.bytes; }, 0), items.length > 1,
-            whole && engine.stays, fetchedNoMore(engine, seasons, whole), engine.here),
+            whole && engine.stays, ends, engine.here),
           confirmLabel: 'Delete',
           confirmVariant: 'danger'
         });
@@ -1292,7 +1297,7 @@
         ids.forEach(retireToast);
         emit('busy', detail);
         if (working) working(true);
-        return postDelete(ids[0], ids.slice(1), items, whole).then(function (data) {
+        return postDelete(ids[0], ids.slice(1), items, whole, ends === true).then(function (data) {
           emit('done', detail);
           core.sayDeleted(names + ' of ' + title, data);
           return done(DONE);
@@ -1374,12 +1379,14 @@
      deleted only after a second yes. Rejects with reauth_cancelled or delete_declined (see backedOut)
      when either is turned down. *items* ({id, number, bytes}, number null for a film) are what the
      person was shown as they were asked: with them the server deletes nothing that is no longer
-     that, and refuses with plan_changed. *whole*: of the show nothing more is wanted after. */
-  function postDelete(mediaId, others, items, whole) {
+     that, and refuses with plan_changed. *whole*: of the show nothing more is wanted after.
+     *endsFollowing*: the person was told so; where the show would stay followed, plan_changed too. */
+  function postDelete(mediaId, others, items, whole, endsFollowing) {
     var url = '/api/media/' + encodeURIComponent(mediaId) + '/delete';
     var what = {};
     if (others && others.length) what.seasons = others;
     if (whole) what.whole_show = true;
+    if (endsFollowing) what.ends_following = true;
     if (items) {
       what.shown = {};
       items.forEach(function (i) { what.shown[i.id] = { season: i.number, bytes: i.bytes }; });

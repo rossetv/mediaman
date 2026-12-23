@@ -69,7 +69,7 @@
     var doc = tab.document;
     doc.title = 'Opening Plex…';
     doc.documentElement.style.colorScheme = 'dark';
-    doc.body.style.font = '16px system-ui, sans-serif';
+    doc.body.style.font = '1rem system-ui, sans-serif';
     doc.body.style.margin = '24px';
     doc.body.textContent = 'Opening Plex…';
     return tab;

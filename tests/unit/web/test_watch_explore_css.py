@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from tests.unit.web._css import px
+
 CSS = Path(__file__).parents[3] / "src" / "mediaman" / "web" / "static" / "css"
 TOUCH = r"@media \(hover: none\), \(pointer: coarse\) \{"
 PHONE = (
@@ -41,9 +43,9 @@ def test_a_persons_dates_placeholder_keeps_its_margins_inside_so_it_is_as_tall_a
     assert line
     height = int(re.search(r"height: (\d+)px", line[1])[1])
     margin = int(re.search(r"margin: (\d+)px 0", line[1])[1])
-    born = re.search(r"\.explore-born \{[^}]*min-height: ([\d.]+)em[^}]*font-size: (\d+)px", css)
+    born = re.search(r"\.explore-born \{[^}]*min-height: ([\d.]+)em[^}]*font-size: ([^;}]+)", css)
     assert born
-    assert height + 2 * margin <= float(born[1]) * int(born[2])
+    assert height + 2 * margin <= float(born[1]) * px(born[2])
 
 
 def test_on_a_narrow_poster_a_state_badge_is_tighter_than_its_phone_padding_and_gap() -> None:

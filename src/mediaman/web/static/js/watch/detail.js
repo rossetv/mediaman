@@ -634,6 +634,7 @@
   function keepPlace() {
     if (!cur || !cur.data || cur.data.draft || cur.gone) return;
     cur.at = root.scrollTop;
+    cur.seasonsOpen = window.MM.title.seasons.kept();
     cur.focus = focusKey();
     cur.ring = !!document.activeElement && document.activeElement.matches(':focus-visible');
     delete kept[cur.ref];
@@ -682,6 +683,7 @@
       root.classList.remove('is-short', 'is-late');
       afterPictures(function () { if (c === cur && isOpen) settleHero(); });
     }
+    window.MM.title.seasons.comeBack(c.seasonsOpen);
     renderContent(false);
     root.scrollTop = c.at;
     aboutMiddle();

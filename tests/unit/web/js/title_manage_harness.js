@@ -294,8 +294,9 @@ const scenarios = {
   /* What the question says of what stays and what is fetched no more, from what the server answers
      as it is asked: *more* the seasons with more to come, *stays* those it would follow on. */
   async stopsFetching() {
-    const facts = ({ more = [], stays = [], announced = false }) => {
-      const f = showFacts([season(1), season(2)].concat(announced ? [{ ...season(3), id: null, bytes: null }] : []));
+    const facts = ({ more = [], stays = [], announced = false, arrived = false }) => {
+      const third = announced ? [{ ...season(3), id: null, bytes: null }] : arrived ? [season(3)] : [];
+      const f = showFacts([season(1), season(2)].concat(third));
       f.engine.seasons.forEach((s) => { s.more = more.includes(s.number); });
       if (stays) f.engine.stays = stays;
       else delete f.engine.stays;
@@ -317,8 +318,20 @@ const scenarios = {
       await p.press(p.row('go', p.sheet()));
       const question = p.question()[1];
       await p.answer(true);
-      return { label, question, sent: p.writes().map(([, body]) => body.whole_show || false) };
+      return { label, question, sent: p.writes().map(([, body]) => body.whole_show || false), told: p.writes().map(([, body]) => body.ends_following || false) };
     };
+    /* The server refuses the first yes: season 3 was asked for while the question stood. */
+    const since = set({ follows: true });
+    since.replies['GET /api/watch/admin/title/' + encodeURIComponent(since.page.d.ref)] = [[200, facts({})], [200, facts({ stays: [3] })]];
+    since.replies[DEL('4401')] = [[409, { ok: false, error: 'plan_changed', message: 'Changed' }], [200, { ok: true, message: 'Gone' }]];
+    since.replies['GET /api/show/1234/seasons'] = [[200, { show_kept: null, seasons: [1, 2].map((n) => ({ id: String(4400 + n), season_number: n, kept: false, file_size_bytes: season(n).bytes })) }]];
+    await since.press(since.row('delete'));
+    await since.tick('all');
+    await since.press(since.row('go', since.sheet()));
+    const first = since.question()[1];
+    await since.answer(true);
+    const again = since.question()[1];
+    await since.answer(true);
     // As the season's own Delete in the list of episodes asks.
     const list = set({ more: [2] });
     list.win.MMWatch.admin.deleteSeasons('1234', 'Harbour Lights', [{ id: '4402', number: 2 }], list.row('delete'));
@@ -333,6 +346,8 @@ const scenarios = {
       staysSinceDrawn: await asked({ follows: true, answer: [[200, facts({ stays: [3] })]] }),
       cannotSay: await asked({ follows: true, stays: null }),
       unanswered: await asked({ follows: true, answer: [[500, { ok: false }]] }),
+      arrivedSinceDrawn: await asked({ follows: true, answer: [[200, facts({ arrived: true })]] }),
+      askedSince: { first, again, told: since.writes().map(([, body]) => body.ends_following || false) },
       list: list.question()[1],
     };
   },

@@ -3,7 +3,7 @@
 /* Rows grouped on a card, each a place to go or a thing to set. */
 .yo-ico--grey { --tone: var(--grey); } .yo-ico--blue { --tone: var(--accent); } .yo-ico--green { --tone: var(--success); }
 .yo-ico--orange { --tone: var(--orange); } .yo-ico--yellow { --tone: var(--brand-plex); } .yo-ico--purple { --tone: var(--purple); }
-.yo-group__head { margin: 22px 4px 8px; font-family: var(--font-text); font-size: 13px; font-weight: 600; letter-spacing: 0; color: var(--t3); }
+.yo-group__head { margin: 22px 4px 8px; font-family: var(--font-text); font-size: calc(13rem / 17); font-weight: 600; letter-spacing: 0; color: var(--t3); }
 .yo-group { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; background: var(--s2); border-radius: 14px; overflow: hidden; }
 .yo-group > * { flex-shrink: 0; }
 .yo-group:focus { outline: none; }
@@ -16,28 +16,28 @@
 .yo-group > .yo-fold:last-child:not([open]) > summary { border-radius: 0 0 14px 14px; }
 .yo-row + .yo-row::before { content: ""; position: absolute; top: 0; right: 0; left: 56px; border-top: 1px solid var(--hair); }
 .yo-row__ico { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; font-size: 14px; color: #fff; background: var(--tone, var(--grey)); }
-.yo-row__label { flex: 1; min-width: 0; font-size: 15px; overflow-wrap: anywhere; }
-.yo-row__label > small, .yo-row__sub { display: block; margin-top: 2px; font-size: 13px; line-height: 1.35; color: var(--t3); }
-.yo-row__value { flex: 0 1 auto; min-width: 0; max-width: 55%; font-size: 15px; color: var(--t3); text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.yo-row__label { flex: 1; min-width: 0; font-size: calc(15rem / 17); overflow-wrap: anywhere; }
+.yo-row__label > small, .yo-row__sub { display: block; margin-top: 2px; font-size: calc(13rem / 17); line-height: 1.35; color: var(--t3); }
+.yo-row__value { flex: 0 1 auto; min-width: 0; max-width: 55%; font-size: calc(15rem / 17); color: var(--t3); text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .yo-row__chev { flex: none; font-size: 11px; color: var(--t4); }
 .yo-row .tog { flex: none; }
 /* A fold that closes a group: a quiet row of its own, its lines under the labels above. */
 .yo-fold { position: relative; margin: 0; }
 .yo-row + .yo-fold::before { content: ""; position: absolute; top: 0; right: 0; left: 56px; border-top: 1px solid var(--hair); }
-.yo-fold > summary { display: flex; justify-content: space-between; width: 100%; padding: 0 14px 0 56px; border-radius: 0; font-size: 14px; color: var(--t2); transition: background-color var(--dur-fast) var(--ease-out); }
+.yo-fold > summary { display: flex; justify-content: space-between; width: 100%; padding: 0 14px 0 56px; border-radius: 0; font-size: calc(14rem / 17); color: var(--t2); transition: background-color var(--dur-fast) var(--ease-out); }
 .yo-fold > summary:focus-visible { outline-offset: -2px; }
-.yo-fold__body { padding: 0 14px 14px 56px; font-size: 13px; line-height: 1.4; color: var(--t3); }
-.yo-fold .fold-more-head { margin: 14px 0 4px; font-size: 12px; font-weight: 500; color: var(--t3); }
+.yo-fold__body { padding: 0 14px 14px 56px; font-size: calc(13rem / 17); line-height: 1.4; color: var(--t3); }
+.yo-fold .fold-more-head { margin: 14px 0 4px; font-size: calc(12rem / 17); font-weight: 500; color: var(--t3); }
 .yo-fold .fold-more-head:first-child { margin-top: 0; }
 .yo-fold .fold-more-list { margin: 0; padding: 0; list-style: none; color: var(--t2); }
 .yo-fold .fold-more-list li { position: relative; padding-left: 14px; }
 .yo-fold .fold-more-list li::before { content: ""; position: absolute; top: .6em; left: 2px; width: 4px; height: 4px; border-radius: 50%; background: var(--t4); }
 .yo-fold .fold-more-list li + li { margin-top: 3px; }
 .yo-fold__note { margin: 14px 0 0; padding-top: 12px; border-top: 1px solid var(--hair); }
-.yo-mini { position: relative; flex: none; min-height: 32px; padding: 0 12px; border-radius: var(--r-pill); font-size: 13px; font-weight: 500; color: var(--t1); background: var(--s4); transition: background-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
+.yo-mini { position: relative; flex: none; min-height: 32px; padding: 0 12px; border-radius: var(--r-pill); font-size: calc(13rem / 17); font-weight: 500; color: var(--t1); background: var(--s4); transition: background-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
 /* Drawn short, but reached from 44px. */
 .yo-mini::after { content: ""; position: absolute; inset: min(0px, calc((100% - 44px) / 2)) 0; }
-.yo-note { margin: 0; font-size: 13px; line-height: 1.45; color: var(--t3); }
+.yo-note { margin: 0; font-size: calc(13rem / 17); line-height: 1.45; color: var(--t3); }
 .yo-note--center { text-align: center; }
 .yo-note .yo-link { color: var(--accent-text); font-weight: 500; border-radius: var(--r-xxs); }
 @media (hover: hover) {
@@ -50,13 +50,13 @@
 .yo-pic > .avatar { width: 76px; height: 76px; }
 .yo-pic:focus-visible { outline-offset: 4px; }
 /* Solid, as a label over a picture: a veil would let the picture show through under the camera. */
-.yo-pic__badge { position: absolute; right: -2px; bottom: -2px; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; font-size: 11px; color: #fff; background: var(--g-tip); box-shadow: 0 0 0 1px var(--g-edge); transition: background-color var(--dur-fast) var(--ease-out); }
+.yo-pic__badge { position: absolute; right: -2px; bottom: -2px; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; font-size: calc(11rem / 17); color: #fff; background: var(--g-tip); box-shadow: 0 0 0 1px var(--g-edge); transition: background-color var(--dur-fast) var(--ease-out); }
 .yo-head__text { min-width: 0; }
 /* A long name shrinks a little, then stops at two lines; its whole self is in its title. */
-.yo-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin: 0; font: 700 clamp(20px, 6cqi, 26px)/1.15 var(--font-display); letter-spacing: -.02em; overflow-wrap: anywhere; }
-.yo-role { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; margin: 6px 0 0; font-size: 13px; color: var(--t3); }
+.yo-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin: 0; font: 700 clamp(calc(20rem / 17), 6cqi, calc(26rem / 17))/1.15 var(--font-display); letter-spacing: -.02em; overflow-wrap: anywhere; }
+.yo-role { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; margin: 6px 0 0; font-size: calc(13rem / 17); color: var(--t3); }
 /* A tinted chip on glass takes a floor under its tint, so its coloured word holds over a white page. */
-.yo-role__pill { padding: 2px 9px; border-radius: var(--r-pill); font-size: 12px; font-weight: 600; color: var(--accent-text); background: var(--rgba-accent-bg); background-image: var(--g-chip-floor); }
+.yo-role__pill { padding: 2px 9px; border-radius: var(--r-pill); font-size: calc(12rem / 17); font-weight: 600; color: var(--accent-text); background: var(--rgba-accent-bg); background-image: var(--g-chip-floor); }
 .yo-role__pill.is-admin { color: var(--orange); background-color: var(--rgba-orange-bg); }
 .yo-mail { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .yo-hist { margin-top: 20px; }
@@ -64,11 +64,11 @@
 .yo-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 20px; }
 .yo-tile { display: grid; grid-template-columns: auto 1fr; align-content: start; align-items: center; gap: 8px 10px; min-height: 96px; padding: 14px; border-radius: 14px; background: var(--s2); color: var(--t1); text-align: left; transition: background-color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
 .yo-tile__ico { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; font-size: 16px; color: #fff; background: var(--tone); }
-.yo-tile__name { font-size: 16px; font-weight: 600; }
-.yo-tile__sub { grid-column: 1 / -1; align-self: start; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: 12.5px; line-height: 1.35; color: var(--t3); }
+.yo-tile__name { font-size: calc(16rem / 17); font-weight: 600; }
+.yo-tile__sub { grid-column: 1 / -1; align-self: start; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: calc(12.5rem / 17); line-height: 1.35; color: var(--t3); }
 .yo-tile__sub.is-bad { color: var(--danger-text); }
 .yo-out { margin-top: 24px; }
-.yo-out__btn { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 50px; border-radius: 14px; font-size: 15px; font-weight: 500; color: var(--danger-text); background: var(--s2); transition: background-color var(--dur-fast) var(--ease-out); }
+.yo-out__btn { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-height: 50px; border-radius: 14px; font-size: calc(15rem / 17); font-weight: 500; color: var(--danger-text); background: var(--s2); transition: background-color var(--dur-fast) var(--ease-out); }
 /* A row lights one step over its card's glass, pointed at or pressed: a second step would be too
    light for its quiet words over a white page. */
 @media (hover: hover) {
@@ -93,12 +93,12 @@
 .yo-form { flex: 1 0 auto; display: flex; flex-direction: column; gap: 16px; padding-top: 8px; }
 .yo-form > .pwd-in { display: flex; flex-direction: column; gap: 16px; }
 .yo-field { display: flex; flex-direction: column; gap: 6px; }
-.yo-field__label { font-size: 13px; font-weight: 500; color: var(--t2); }
+.yo-field__label { font-size: calc(13rem / 17); font-weight: 500; color: var(--t2); }
 .yo-form .inp[aria-invalid="true"] { border-color: var(--danger-text); }
 /* What scrolls under the foot is blurred, its top edge fading in over its padding, so words that
    reach the button are a haze, never sharp against it. */
 .yo-foot { position: sticky; bottom: calc(-24px - var(--sa-bottom, env(safe-area-inset-bottom, 0px))); z-index: 1; margin: auto -20px calc(-24px - var(--sa-bottom, env(safe-area-inset-bottom, 0px))); padding: 14px 20px calc(14px + var(--sa-bottom, env(safe-area-inset-bottom, 0px))); background: var(--g-stuck); -webkit-backdrop-filter: blur(var(--g-blur)); backdrop-filter: blur(var(--g-blur)); -webkit-mask-image: linear-gradient(transparent, #000 14px); mask-image: linear-gradient(transparent, #000 14px); }
-.yo-foot .btn { width: 100%; min-height: 48px; font-size: 16px; }
+.yo-foot .btn { width: 100%; min-height: 48px; font-size: calc(16rem / 17); }
 /* Not yet to be pressed: grey, not a dimmed blue that still looks pressable. */
 .yo-foot .btn--primary:is(:disabled, [aria-disabled="true"]) { background: var(--s3); color: var(--t3); opacity: 1; }
 .yo-foot--two { display: flex; gap: 10px; }
@@ -131,7 +131,7 @@
   .yo-foot { margin-right: -16px; margin-left: -16px; padding-right: 16px; padding-left: 16px; }
 }
 /* What a save says, under its field; brought into view it brings the button below it. */
-.me-msg { font-size: 13px; line-height: 1.4; color: var(--t3); scroll-margin-bottom: 20px; }
+.me-msg { font-size: calc(13rem / 17); line-height: 1.4; color: var(--t3); scroll-margin-bottom: 20px; }
 .me-msg:not(:empty) { animation: fade-in var(--dur) var(--ease-out); }
 .me-msg.ok { color: var(--success); }
 .me-msg.err { color: var(--danger-text); }
@@ -151,18 +151,18 @@
   overflow: hidden; pointer-events: none; opacity: 0; padding-block: 0;
   transition: height var(--dur-slow) var(--ease-out), padding var(--dur-slow) var(--ease-out), opacity var(--dur-fast) var(--ease-out);
 }
-.dev--note { font-size: 13px; color: var(--t3); }
-.dev-ico { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; font-size: 14px; color: #fff; background: var(--grey); }
+.dev--note { font-size: calc(13rem / 17); color: var(--t3); }
+.dev-ico { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; font-size: calc(14rem / 17); color: #fff; background: var(--grey); }
 .dev.here .dev-ico { background: var(--accent); }
 .me-txt { flex: 1 1 8.5em; min-width: 0; }
-.me-lbl { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 15px; overflow-wrap: anywhere; }
-.me-sub { margin-top: 2px; font-size: 13px; line-height: 1.35; color: var(--t3); overflow-wrap: anywhere; }
-.dev-here { padding: 1px 8px; border-radius: var(--r-pill); font-size: 11px; font-weight: 600; color: var(--accent-text); background: var(--rgba-accent-bg); background-image: var(--g-chip-floor); white-space: nowrap; }
+.me-lbl { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: calc(15rem / 17); overflow-wrap: anywhere; }
+.me-sub { margin-top: 2px; font-size: calc(13rem / 17); line-height: 1.35; color: var(--t3); overflow-wrap: anywhere; }
+.dev-here { padding: 1px 8px; border-radius: var(--r-pill); font-size: calc(11rem / 17); font-weight: 600; color: var(--accent-text); background: var(--rgba-accent-bg); background-image: var(--g-chip-floor); white-space: nowrap; }
 /* Grey, as it says how a sign-in lasts, where blue marks the one in hand. */
 .dev-kept { color: var(--t2); background-color: var(--s3); }
 .dev-tags { display: flex; margin: 3px 0 2px; }
 .dev-date { white-space: nowrap; }
-.dev .btn { flex: none; min-height: 32px; padding: 0 12px; border-radius: var(--r-pill); font-size: 13px; }
+.dev .btn { flex: none; min-height: 32px; padding: 0 12px; border-radius: var(--r-pill); font-size: calc(13rem / 17); }
 /* One step over the card, as a red word on a lighter veil would not hold over a white page. */
 .dev .btn--ghost { background: var(--s2); color: var(--t1); }
 .dev .btn--danger { background: var(--s2); color: var(--danger-text); }
@@ -173,7 +173,7 @@
 .dev-edit .btn { flex: 1; }
 .dev-foot { display: flex; flex-direction: column; gap: 8px; }
 .dev-foot .me-msg { margin: 0 4px; }
-.yo-wide-btn { width: 100%; min-height: 48px; margin-top: 10px; border-radius: 14px; font-size: 15px; color: var(--danger-text); background: var(--s2); }
+.yo-wide-btn { width: 100%; min-height: 48px; margin-top: 10px; border-radius: 14px; font-size: calc(15rem / 17); color: var(--danger-text); background: var(--s2); }
 .yo-wide-btn[disabled] { color: var(--t4); cursor: default; }
 .dev-skel { width: 150px; height: 12px; border-radius: var(--r-xxs); background: var(--s3); animation: loading-pulse 1.6s ease-in-out infinite; }
 .dev-skel--long { width: 220px; max-width: 90%; margin-top: 9px; }
@@ -190,7 +190,7 @@
 .yo-plex .me-line--stack .me-txt { flex: none; }
 .yo-plex .me-end { flex: none; display: flex; flex-wrap: wrap; gap: 8px; }
 .yo-plex .me-line--stack .me-end { margin-top: 4px; }
-.yo-plex .me-lbl { font-size: 17px; font-weight: 600; }
+.yo-plex .me-lbl { font-size: 1rem; font-weight: 600; }
 .yo-plex .plex-link-go { flex-direction: row; }
 .yo-plex .plex-link-go > [hidden] { display: none !important; }
 
@@ -200,15 +200,15 @@
 @media (hover: hover) { .yo-pick-row:hover { background: var(--s2); } }
 .yo-pick-row:active { background: var(--s2); transition-duration: 0s; }
 .yo-pick-row:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -2px; border-radius: 14px; }
-.yo-pick-row__text { flex: 1; min-width: 0; font-size: 15px; }
-.yo-pick-row__text > small { display: block; margin-top: 2px; font-size: 13px; line-height: 1.35; color: var(--t3); }
+.yo-pick-row__text { flex: 1; min-width: 0; font-size: calc(15rem / 17); }
+.yo-pick-row__text > small { display: block; margin-top: 2px; font-size: calc(13rem / 17); line-height: 1.35; color: var(--t3); }
 .yo-pick-row__tick { flex: none; width: 16px; height: 16px; color: var(--accent-text); visibility: hidden; }
 .yo-pick-row[aria-checked="true"] .yo-pick-row__tick { visibility: visible; }
 /* The tick lands as the row is pressed, so the press is seen to take. */
 .yo-pick-row.is-picked .yo-pick-row__tick { animation: player-av-tick var(--dur-fast) var(--ease-out); }
 .yo-pick-row[hidden], .yo-group[hidden], .yo-group__head[hidden] { display: none; }
 .yo-lang-search { margin: 14px 0 2px; }
-.yo-lang-none { padding: 18px 16px; font-size: 15px; color: var(--t3); text-align: center; }
+.yo-lang-none { padding: 18px 16px; font-size: calc(15rem / 17); color: var(--t3); text-align: center; }
 .yo-lang-none[hidden] { display: none; }
 .yo-watch-note { margin: 10px 4px 0; }
 /* The language row folds out under Always. */
@@ -221,7 +221,7 @@
 .nt-sub { margin: -6px 0 0; min-height: 28px; }
 .nt-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .nt-head .yo-group__head { margin-right: 0; }
-.nt-saved { display: inline-flex; align-items: center; gap: 5px; margin: 22px 4px 8px 0; font-size: 13px; color: var(--success); opacity: 0; transform: translateY(2px); transition: opacity var(--dur) var(--ease-out), transform var(--dur) var(--ease-out); pointer-events: none; }
+.nt-saved { display: inline-flex; align-items: center; gap: 5px; margin: 22px 4px 8px 0; font-size: calc(13rem / 17); color: var(--success); opacity: 0; transform: translateY(2px); transition: opacity var(--dur) var(--ease-out), transform var(--dur) var(--ease-out); pointer-events: none; }
 .nt-saved .ico { font-size: 11px; }
 .nt-saved.is-shown { opacity: 1; transform: none; }
 .nt-group { transition: opacity var(--dur) var(--ease-out); }
@@ -233,9 +233,9 @@
 .nt-wait { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 2px 12px; margin-top: -6px; padding: 10px 14px; border-radius: 14px; background: var(--s2); animation: fade-in var(--dur) var(--ease-out); }
 .nt-wait[hidden] { display: none; }
 .nt-wait__ico { grid-row: 1 / 3; }
-.nt-wait__text { margin: 0; font-size: 14px; line-height: 1.4; color: var(--t2); overflow-wrap: anywhere; }
+.nt-wait__text { margin: 0; font-size: calc(14rem / 17); line-height: 1.4; color: var(--t2); overflow-wrap: anywhere; }
 .nt-wait__text b { font-weight: 600; color: var(--t1); }
-.nt-wait__acts { display: flex; align-items: center; gap: 2px; margin: 0 0 0 -8px; font-size: 13px; color: var(--t4); }
+.nt-wait__acts { display: flex; align-items: center; gap: 2px; margin: 0 0 0 -8px; font-size: calc(13rem / 17); color: var(--t4); }
 .nt-wait .yo-link { min-height: 32px; padding: 0 8px; border-radius: var(--r-xxs); font-weight: 500; color: var(--accent-text); }
 .nt-wait .yo-link[aria-disabled="true"] { cursor: progress; opacity: .6; }
 @media (hover: hover) {
@@ -248,7 +248,7 @@
    page's red (the value of --danger-text outside the panel). */
 .yo-apps .btn--danger { --danger-text: var(--danger-text-flat); }
 /* The same dashed box as the app's other empty states, left-aligned to match the rows. */
-.yo-apps__empty { padding: 18px 14px; text-align: left; font-size: 14px; color: var(--t3); background: var(--s1); border: 1px dashed var(--hair); border-radius: var(--r-lg); }
+.yo-apps__empty { padding: 18px 14px; text-align: left; font-size: calc(14rem / 17); color: var(--t3); background: var(--s1); border: 1px dashed var(--hair); border-radius: var(--r-lg); }
 /* A finger's 44px, reached past the 32px drawn, so the row keeps its look. */
 @media (pointer: coarse) {
   .nt-wait .yo-link { position: relative; }
@@ -263,4 +263,14 @@
 }
 @media (forced-colors: active) {
   .yo-pic__badge, .dev-ico, .dev-here, .yo-row__ico { border: 1px solid CanvasText; }
+}
+
+/* Text that is big for the screen, as at a large text size on a phone. */
+@media (max-width: 19.9em) {
+  .yo-row { flex-wrap: wrap; }
+  .yo-row__label { min-width: min-content; overflow-wrap: break-word; }
+  .yo-row__value { max-width: 100%; margin-left: auto; white-space: normal; }
+  .yo-row__sub--one { white-space: normal; }
+  .yo-tiles { grid-template-columns: minmax(0, 1fr); }
+  .yo-tile__sub { -webkit-line-clamp: 4; }
 }

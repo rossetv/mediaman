@@ -164,6 +164,27 @@ def test_a_show_that_stays_followed_by_the_time_it_is_asked_about_is_said_to() -
     assert stays["sent"] == [True]
 
 
+def test_the_server_is_told_when_the_question_said_new_episodes_end() -> None:
+    out = _run("stopsFetching")
+    assert out["followed"]["told"] == [True]
+    assert out["airingOne"]["told"] == [False], "of one season only"
+    assert out["staysSinceDrawn"]["told"] == [False]
+
+
+def test_a_yes_refused_for_a_season_asked_since_is_asked_again_in_the_true_words() -> None:
+    out = _run("stopsFetching")["askedSince"]
+    assert "New episodes are no longer fetched." in out["first"]
+    assert "Season 3 is still on its way and stays." in out["again"]
+    assert "no longer fetched" not in out["again"]
+    assert out["told"] == [True, False]
+
+
+def test_a_season_in_the_library_that_was_not_named_leaves_no_word_of_the_show_ending() -> None:
+    out = _run("stopsFetching")["arrivedSinceDrawn"]
+    assert "no longer fetched" not in out["question"]
+    assert out["told"] == [False]
+
+
 @pytest.mark.parametrize("name", ["cannotSay", "unanswered"])
 def test_where_the_server_cannot_say_what_stays_the_question_makes_no_claim(name: str) -> None:
     out = _run("stopsFetching")[name]

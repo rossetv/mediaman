@@ -4,8 +4,8 @@
 
 .setg-pg .aio { container-type: inline-size; }
 .setg-pg .aio-hd { padding: 18px 0 8px; border-top: 1px solid var(--hair); }
-.setg-pg .aio-lbl { font-size: 13px; font-weight: 600; letter-spacing: .01em; color: var(--t2); }
-.setg-pg .aio-when { position: relative; margin-top: 6px; padding-left: 20px; font-size: 12.5px; line-height: 1.45; color: var(--t3); max-width: 60ch; }
+.setg-pg .aio-lbl { font-size: calc(13rem / 17); font-weight: 600; letter-spacing: .01em; color: var(--t2); }
+.setg-pg .aio-when { position: relative; margin-top: 6px; padding-left: 20px; font-size: calc(12.5rem / 17); line-height: 1.45; color: var(--t3); max-width: 60ch; }
 .setg-pg .aio-when .ico { position: absolute; top: 2px; left: 0; width: 13px; height: 13px; color: var(--t3); }
 .setg-pg .aio-when b { font-weight: 500; color: var(--t2); }
 .setg-pg .aio-when a, .setg-pg .aio-cost a { color: var(--accent-text); white-space: nowrap; }
@@ -16,7 +16,7 @@
 .setg-pg .setg-row.aio-row > .setg-refused { grid-column: 1 / -1; }
 .setg-pg .aio-t { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
 .setg-pg .aio-reset {
-  font: inherit; font-size: 12px; color: var(--accent-text); background: none; border: 0; padding: 0; cursor: pointer;
+  font: inherit; font-size: calc(12rem / 17); color: var(--accent-text); background: none; border: 0; padding: 0; cursor: pointer;
   border-radius: var(--r-xxs); -webkit-tap-highlight-color: transparent;
   animation: fade-in var(--dur) var(--ease-out);
 }
@@ -48,7 +48,7 @@
 .setg-pg .aio-step-b:disabled { color: var(--t4); cursor: default; }
 .setg-pg .aio-step-v {
   width: 42px; height: 36px; padding: 0; border: 0; border-radius: 0; background: none; outline: none;
-  font: 600 15px/1 var(--font-text); color: var(--t1); text-align: center; font-variant-numeric: tabular-nums;
+  font: 600 calc(15rem / 17)/1 var(--font-text); color: var(--t1); text-align: center; font-variant-numeric: tabular-nums;
   -moz-appearance: textfield; appearance: textfield;
 }
 .setg-pg .aio-step-v::-webkit-inner-spin-button, .setg-pg .aio-step-v::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
@@ -66,13 +66,13 @@
 }
 .setg-pg .aio-seg-b {
   position: relative; min-width: 0; padding: 0 14px; border: 0; border-radius: var(--r-pill); background: none; cursor: pointer;
-  font: 500 13px/1 var(--font-text); color: var(--t2); white-space: nowrap; -webkit-tap-highlight-color: transparent;
+  font: 500 calc(13rem / 17)/1 var(--font-text); color: var(--t2); white-space: nowrap; -webkit-tap-highlight-color: transparent;
   transition: color var(--dur-fast) var(--ease-out);
 }
 .setg-pg .aio-seg-b[aria-checked="true"] { color: var(--t1); font-weight: 600; }
 @media (hover: hover) { .setg-pg .aio-seg-b[aria-checked="false"]:hover { color: var(--t1); } }
 .setg-pg .aio-seg-b:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -2px; }
-.setg-pg .aio-unit { min-width: 58px; font-size: 13px; color: var(--t3); white-space: nowrap; }
+.setg-pg .aio-unit { min-width: 58px; font-size: calc(13rem / 17); color: var(--t3); white-space: nowrap; }
 
 /* More settings: every number, in a fold under the picks, shut until one is changed. */
 .setg-pg .aio-more { margin-top: 0; padding: 4px 0; border-top: 1px solid var(--hair); }
@@ -85,9 +85,9 @@
 .setg-pg .aio-fold.is-gone { visibility: hidden; }
 .setg-pg .aio-fold > div { min-height: 0; overflow: hidden; }
 
-.setg-pg .aio-cost { padding: 14px 0 12px; border-top: 1px solid var(--hair); font-size: 12.5px; line-height: 1.45; color: var(--t2); font-variant-numeric: tabular-nums; }
+.setg-pg .aio-cost { padding: 14px 0 12px; border-top: 1px solid var(--hair); font-size: calc(12.5rem / 17); line-height: 1.45; color: var(--t2); font-variant-numeric: tabular-nums; }
 .setg-pg .aio-cost b { font-weight: 600; color: var(--t1); }
-.setg-pg .aio-cost-most { display: block; margin-top: 2px; font-size: 12px; color: var(--t3); }
+.setg-pg .aio-cost-most { display: block; margin-top: 2px; font-size: calc(12rem / 17); color: var(--t3); }
 .setg-pg .aio-cost:has(#aio-cost:empty) { display: none; }
 
 /* Narrow, the stepper goes under its words. */
@@ -98,11 +98,17 @@
 @media (pointer: coarse) {
   .setg-pg .aio-step, .setg-pg .aio-seg { height: 46px; }
   .setg-pg .aio-step-b { width: 44px; height: 44px; }
-  .setg-pg .aio-step-v { font-size: 16px; }
+  .setg-pg .aio-step-v { font-size: max(16px, calc(16rem / 17)); }
 }
 /* Unadjusted, or the plate the browser lays behind forced text covers the thumb and hides the words. */
 @media (forced-colors: active) { .setg-pg .aio-seg-thumb { background: Highlight; } .setg-pg .aio-seg-b[aria-checked="true"] { forced-color-adjust: none; color: HighlightText; } }
 @media (prefers-reduced-motion: reduce) {
   .setg-pg .aio-fold, .setg-pg .aio-step-b, .setg-pg .aio-seg-thumb { transition: none; }
   .setg-pg .aio-step-v.is-tick, .setg-pg .aio-reset { animation: none; }
+}
+
+/* Text that is big for the screen, as at a large text size on a phone. */
+@media (max-width: 19.9em) {
+  .setg-pg .aio-seg { height: auto; min-height: 38px; }
+  .setg-pg .aio-seg.stx-seg .aio-seg-b, .setg-pg .aio-seg .aio-seg-b { padding: 4px; line-height: 1.15; white-space: normal; overflow-wrap: anywhere; }
 }

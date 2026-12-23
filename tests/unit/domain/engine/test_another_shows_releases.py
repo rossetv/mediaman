@@ -563,6 +563,43 @@ def test_after_eight_wrong_copies_a_season_takes_only_what_says_whose_it_is(duel
     assert duel.search(second) == [second]
 
 
+def test_wrong_copies_by_the_id_alone_end_at_eight_though_no_other_show_shares_the_name(duel):
+    show, duel.eps = duel.show("Quiet Garden", 913, 2015, 45, ("One",), "2015-02-21")
+    old = "Quiet.Garden.S01E01.1080p.WEB-DL.H.264-OLD"
+    file = duel.file(show, duel.eps, old, quality="WEBDL-1080p")
+    # A person has it replaced.
+    duel.conn.execute(
+        "UPDATE engine_episode_files SET other_show_state = 'again', size_bytes = 5 WHERE id = ?",
+        (file,),
+    )
+    duel.conn.commit()
+    duel.old, duel.unit, duel.tags = show, Unit("tv", show, 1), {"tvdbid": 7913}
+    names = [f"BBC.Quiet.Garden.S01E01.v{i}x.720p.WEB-DL.x264-GR{i:02d}" for i in range(12)]
+    # Tagged as the show's, under a name it is not known by, and none runs as it does.
+    assert len(_all_taken(duel, names, "BBC.Quiet.Garden.S01E01.mkv", 75)) == 8
+    right = "Quiet.Garden.S01E01.720p.WEB-DL.H.264-GRP"
+    assert duel.search(right) == [right]
+
+
+@pytest.mark.parametrize("alone", [True, False], ids=["a name of its own", "a shared name"])
+def test_copies_left_as_the_file_there_stays_make_no_season_wary(duel, alone):
+    show, episode = duel.old, duel.eps[0]
+    silent = _name(1, what=GOOD)
+    if alone:
+        show, [episode] = duel.show("Quiet Garden", 913, 2015, 45, ("One",), "2015-02-21")
+        duel.unit, duel.tags = Unit("tv", show, 1), {"tvdbid": 7913}
+        silent = "BBC.Quiet.Garden.S01E01.1080p.WEB-DL.H.264-GRP"
+    for n in range(9):
+        grab = state.begin_grab(
+            duel.conn, tracking_id=f"s{n}", kind="tv", title_id=show, guid=f"s{n}", origin="backlog",
+            release_title=f"{silent}{n}", now=ISO, episode_ids=[episode],
+        )  # fmt: skip
+        state.set_grab_state(duel.conn, grab, "downloading", ISO)
+        why = f"{state.MAYBE_OTHER_SHOW}{state.FILE_STAYS}it is better than what was fetched"
+        failures.release_failed(duel.conn, grab, why, now=ISO, next_release=lambda _unit: None)
+    assert duel.search(silent) == [silent]
+
+
 def test_eight_wrong_seasons_are_enough_for_the_one_episode_missing(duel):
     for episode in duel.eps[:3]:
         duel.file(duel.old, [episode], _uk(1), name=f"{episode}.mkv", quality="WEBDL-1080p")

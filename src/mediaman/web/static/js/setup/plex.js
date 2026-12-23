@@ -61,7 +61,7 @@
     try {
       tab.document.title = 'Opening Plex…';
       tab.document.documentElement.style.colorScheme = 'dark';
-      tab.document.body.style.font = '16px system-ui, sans-serif';
+      tab.document.body.style.font = '1rem system-ui, sans-serif';
       tab.document.body.style.margin = '24px';
       tab.document.body.textContent = 'Opening Plex…';
     } catch (e) { /* A browser that keeps the new tab apart: it opens blank until it is sent on. */ }

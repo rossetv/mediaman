@@ -101,6 +101,8 @@ class SeriesInfo:
     alt_titles: tuple[AltTitle, ...] = ()
     #: News or a talk show, whose episodes are posted by the day they aired.
     by_date: bool = False
+    #: Animation from Japan.
+    anime: bool = False
     #: Every episode the source counts is among them, as far as it says.
     whole: bool = True
 

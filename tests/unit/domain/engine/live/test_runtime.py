@@ -31,7 +31,7 @@ from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.importing import watching, workers
 from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.indexers.search import IndexerSlot
-from mediaman.domain.engine.library import mixed, moves, namesakes, presence, store
+from mediaman.domain.engine.library import dubbed, mixed, moves, namesakes, presence, store
 from mediaman.domain.engine.live import config, runtime
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.ticker import Ticker
@@ -58,6 +58,8 @@ _SHADOW_THREADS = (
     "engine-search",
     "engine-test-leftovers",
     "indexer-search",
+    # One look at a disk, which only reads; whether it has ended by the count is a matter of timing.
+    "disk-read",
 )
 
 
@@ -946,6 +948,43 @@ def test_what_a_test_left_in_nzbget_is_tried_again_only_while_it_is_still_there(
 
 
 @pytest.mark.parametrize(
+    ("series_type", "language", "read"),
+    [("anime", None, True), ("standard", "ja", True), ("standard", "en", False)],
+)
+def test_the_anime_list_is_read_for_an_anime_and_for_a_show_that_may_be_one(
+    conn, monkeypatch, tmp_path, stopped, series_type, language, read
+):
+    world = World(conn, monkeypatch, tmp_path, "on")
+    stopped(world)
+    conn.execute("DELETE FROM engine_series")
+    store.add_series(
+        conn, tmdb_id=71, title="Lantern Tide", now=ISO, series_type=series_type,
+        original_language=language,
+    )  # fmt: skip
+    conn.commit()
+    monkeypatch.setattr(world.runtime.ticker, "start", lambda: None)
+    assert world.runtime.start() is not None
+    asked = []
+    monkeypatch.setattr(world.runtime.sources.anime, "refresh", lambda: asked.append(1))
+
+    job, _due = world.runtime.ticker._due["anime-list"]
+    job.fn()
+
+    assert bool(asked) is read
+
+
+def test_the_anime_list_is_read_before_the_shows_it_may_number(
+    conn, monkeypatch, tmp_path, stopped
+):
+    world = World(conn, monkeypatch, tmp_path, "on")
+    stopped(world)
+    monkeypatch.setattr(world.runtime.ticker, "start", lambda: None)
+    assert world.runtime.start() is not None
+    jobs = list(world.runtime.ticker._due)
+    assert jobs.index("anime-list") < jobs.index("refresh")
+
+
+@pytest.mark.parametrize(
     ("asked_by", "age_s", "forward"),
     [
         ("grab", 90, 1),
@@ -1191,7 +1230,8 @@ def test_files_are_judged_again_soon_after_something_that_judges_them_changed(
     conn, monkeypatch, tmp_path
 ):
     looks = []
-    monkeypatch.setattr(namesakes, "look_over", lambda conn, **_k: looks.append(1))
+    monkeypatch.setattr(namesakes, "look_over", lambda conn, **_k: looks.append("whose"))
+    monkeypatch.setattr(dubbed, "look_over", lambda conn: looks.append("language"))
     monkeypatch.setattr(Ticker, "start", lambda self: None)
     world = World(conn, monkeypatch, tmp_path, "on")
     world.runtime.start()
@@ -1204,4 +1244,4 @@ def test_files_are_judged_again_soon_after_something_that_judges_them_changed(
     conn.commit()
     job.fn()
     world.runtime._looking_over.join(WAIT)
-    assert looks == [1]
+    assert looks == ["whose", "language"]

@@ -25,19 +25,19 @@
 .ep.is-closing .ep__panel { animation: modal-sheet-out var(--dur-fast) var(--ease-out) forwards; }
 .ep__grab { display: none; }
 .ep__body { display: flex; flex-direction: column; padding: 24px; }
-.ep__title { margin: 0 0 6px; font-size: 18px; font-weight: 600; letter-spacing: -.02em; }
-.ep__lede { margin: 0 0 18px; font-size: 14px; line-height: 1.5; color: var(--t2); text-wrap: pretty; }
+.ep__title { margin: 0 0 6px; font-size: calc(18rem / 17); font-weight: 600; letter-spacing: -.02em; }
+.ep__lede { margin: 0 0 18px; font-size: calc(14rem / 17); line-height: 1.5; color: var(--t2); text-wrap: pretty; }
 .ep__field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 16px; }
-.ep__label { font-size: 13px; font-weight: 600; color: var(--t2); }
+.ep__label { font-size: calc(13rem / 17); font-weight: 600; color: var(--t2); }
 /* One line is always kept for the answer, so an error does not move the switches. */
-.ep__msg { min-height: 20px; font-size: 13px; line-height: 20px; color: var(--t3); }
+.ep__msg { min-height: 20px; font-size: calc(13rem / 17); line-height: calc(20rem / 17); color: var(--t3); }
 .ep__msg.is-err { color: var(--danger-text); }
 /* Wrong, the field's border turns red; the keyboard ring stays the glass's, drawn flush on that
    edge so the two read as one edge, not two rings with a gap between. */
 .ep__field .inp[aria-invalid="true"] { border-color: var(--danger-text); }
 .ep__field .inp[aria-invalid="true"]:focus-visible { outline-offset: 0; }
 .ep__group .yo-row { min-height: 56px; }
-.ep__group .yo-row__label > span { display: block; font-size: 14.5px; line-height: 1.3; }
+.ep__group .yo-row__label > span { display: block; font-size: calc(14.5rem / 17); line-height: 1.3; }
 /* Save comes first, so it is the first stop after the form on a phone, where it stands on top;
    side by side it is drawn last, on the right. */
 .ep__actions { display: flex; flex-direction: row-reverse; justify-content: flex-start; gap: 8px; margin-top: 20px; }
@@ -70,7 +70,7 @@
   .ep__actions { flex-direction: column; gap: 4px; }
   .ep__actions .btn { width: 100%; min-height: 50px; }
   .ep__actions .btn--ghost { border-color: transparent; color: var(--t2); }
-  .ep .inp { font-size: 16px; }
+  .ep .inp { font-size: max(16px, calc(16rem / 17)); }
 }
 
 /* Under reduced motion it is there at once and gone at once. */

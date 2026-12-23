@@ -1641,7 +1641,10 @@ def test_fetching_again_a_failed_pack_a_person_asked_for_upgrades_nothing_on_fil
     assert list(_sent(client)) == [E02]
 
 
-def test_the_rest_of_a_press_cut_short_takes_no_old_failed_swap_for_asked(world, monkeypatch):
+@pytest.mark.parametrize("restarted", [False, True])
+def test_the_rest_of_a_press_cut_short_takes_no_old_failed_swap_for_asked(
+    world, monkeypatch, restarted
+):
     # No worker starts the rest of the press beside what is claimed here.
     monkeypatch.setattr(runner_module, "JOB_WORKERS", 0)
     store.add_episode_file(world.conn, world.episodes[0], "e01.mkv", ISO, quality_name="HDTV-720p")
@@ -1664,6 +1667,16 @@ def test_the_rest_of_a_press_cut_short_takes_no_old_failed_swap_for_asked(world,
     world.queue("press")
     runner.run_next()
     pressed = len(grabber.calls)
+    if restarted:
+        # The press sent something, as the stand-in does not record.
+        state.begin_grab(
+            world.conn, tracking_id="sent", kind="tv", title_id=world.series, release_title=E02,
+            origin="press", now=(NOW + timedelta(seconds=1)).isoformat(),
+            episode_ids=[world.episodes[1]],
+        )  # fmt: skip
+        runner = SearchRunner(slots, world.status, grabber, clock=lambda: now[0], **FAST)
+        runner.start()
+        world.runners.append(runner)
 
     runner.run_next()
 
