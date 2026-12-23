@@ -26,7 +26,11 @@
   // What needs someone, the first to show first. A rehearsal downloads nothing, so nothing does.
   function needs(data) {
     if (data.state === 'trial') return [];
-    return (data.problems || []).filter(function (p) { return p.level !== 'wait'; });
+    // What stopped NZBGet when it was last heard may have passed: not said until it answers.
+    var asking = data.checking && !!data.nzbget && data.nzbget.enabled !== false;
+    return (data.problems || []).filter(function (p) {
+      return p.level !== 'wait' && !(asking && p.about === 'nzbget' && p.level === 'stop');
+    });
   }
 
   /* ── The entry in the list ── */
@@ -69,8 +73,10 @@
     // is come to again): coming in or going later, the line would move all under it.
     if (!row.hasAttribute('data-placed')) {
       row.hidden = !show;
+      row.style.visibility = '';
       if (tone('ok') || tone('checking') || tone('warn') || tone('off')) row.setAttribute('data-placed', '');
-    } else if (!p) row.hidden = true;
+    // One whose problem has passed keeps its room, unseen.
+    } else if (!row.hidden) row.style.visibility = p ? '' : 'hidden';
     if (!p) return;
     var words = W.problem(p, data);
     var how = p.level === 'setup' ? 'Downloading isn’t ready yet'
