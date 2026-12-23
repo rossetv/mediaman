@@ -77,8 +77,7 @@ ALL_KEYS: frozenset[str] = (SECRET_FIELDS - _KEPT_SECRETS) | frozenset(
         "ai_phrases",
         "google_cast_enabled",
         "keep_signed_in",
-        "setup_skipped",
-        "setup_finished",
+        "overview_hidden",
     }
 )
 

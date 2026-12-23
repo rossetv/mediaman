@@ -20,6 +20,7 @@ from plexapi.exceptions import Unauthorized
 
 from mediaman.domain.library.metadata.build import build_plex_from_db as _build_plex
 from mediaman.domain.library.scanner import repository
+from mediaman.domain.setup import plex_server
 from mediaman.platform.http import SafeHTTPError, SSRFRefused
 from mediaman.shared.audit import log_audit
 from mediaman.shared.settings_reader import ConfigDecryptError, get_int_setting
@@ -424,6 +425,8 @@ def run_scan_from_db(conn: sqlite3.Connection, secret_key: str) -> ScanSummary:
         logger.warning("Scan skipped — Plex client could not be built")
         return {"skipped_reason": SCAN_SKIPPED_PLEX_UNREACHABLE}
     plex, lib_ids, lib_types, lib_titles = result[:4]
+    if reason := _not_the_known_server(conn, plex):
+        return {"skipped_reason": reason}
 
     engine = ScanEngine(
         conn=conn,
@@ -434,6 +437,14 @@ def run_scan_from_db(conn: sqlite3.Connection, secret_key: str) -> ScanSummary:
         secret_key=secret_key,
     )
     return _say_what_was_left_out(conn, engine.run_scan(), lib_ids, lib_titles)
+
+
+def _not_the_known_server(conn: sqlite3.Connection, plex: PlexClient) -> str | None:
+    """Why nothing of *plex* may be read, which would drop what it does not list; None when it
+    is the server the libraries were chosen on."""
+    if plex_server.is_known_server(conn, plex_server.server_of(plex)):
+        return None
+    return plex_server.trouble(conn)
 
 
 class SyncBusy(Exception):
@@ -464,16 +475,20 @@ def run_library_sync(
         if bundle is None:
             logger.debug("Library sync skipped — Plex not configured")
             return {}
-        engine = ScanEngine(
-            conn=conn,
-            plex_client=bundle.plex,
-            library_ids=bundle.lib_ids,
-            library_types=bundle.lib_types,
-            library_titles=bundle.lib_titles,
-            library_uuids=bundle.lib_uuids,
-            secret_key=secret_key,
-        )
-        result = engine.sync_library(full=full)
+        if reason := _not_the_known_server(conn, bundle.plex):
+            # Nothing of it is stored or dropped; whoever waits for a download still hears.
+            result: object = {"skipped_reason": reason}
+        else:
+            engine = ScanEngine(
+                conn=conn,
+                plex_client=bundle.plex,
+                library_ids=bundle.lib_ids,
+                library_types=bundle.lib_types,
+                library_titles=bundle.lib_titles,
+                library_uuids=bundle.lib_uuids,
+                secret_key=secret_key,
+            )
+            result = engine.sync_library(full=full)
     finally:
         PASS_LOCK.release()
 

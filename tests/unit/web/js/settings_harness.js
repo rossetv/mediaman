@@ -4025,6 +4025,22 @@ const scenarios = {
     return { mixed, mended, next, alone };
   },
 
+  async forgetAsked() {
+    const asked = async (kind) => {
+      const h = build();
+      const card = plant(h, ['section', { 'data-arr-card': kind }, ['button', { 'data-arr-forget': '' }], ['p', { 'data-arr-msg': '' }]]);
+      let said;
+      h.ctx.UIFeedback.confirm = (options) => { said = options; return Promise.resolve(false); };
+      h.ctx.MM.api = { poll: (fn) => fn, get: () => Promise.reject({}) };
+      h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/overview.js');
+      h.ctx.MM.settings.overview.init({ boot: {} });
+      card.children[0].fire('click');
+      await h.flush();
+      return [said.title, said.body];
+    };
+    return { move: await asked('move'), left: await asked('') };
+  },
+
 };
 
 scenarios[process.argv[2]]().then((out) => console.log(JSON.stringify(out)));

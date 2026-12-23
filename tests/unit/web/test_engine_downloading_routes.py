@@ -20,7 +20,7 @@ from mediaman.domain.engine.clients import checks, nzbget_setup
 from mediaman.domain.engine.indexers import search
 from mediaman.domain.engine.indexers.search import IndexerOutcome
 from mediaman.domain.engine.indexers.status import IndexerStatusService
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine.library import presence, store
 from mediaman.domain.engine.live.config import DbStatusStore
 from mediaman.platform.storage import disk_reads
 from mediaman.web.routes.settings import engine_downloading
@@ -898,3 +898,23 @@ def test_switching_nzbget_needs_a_recent_password_check_and_a_client_that_is_the
     assert unproven.post(f"/api/engine/clients/{other}/use").status_code == 403
     assert api.post("/api/engine/clients/999/use").status_code == 404
     assert _enabled(conn) == [working["client"]]
+
+
+def test_a_library_whose_disk_is_away_is_told_though_its_empty_folder_is_still_there(
+    api, working, conn, folders, monkeypatch
+):
+    films = folders / "films"
+    (films / "Harbour Lights (2019)").mkdir()
+    with conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO engine_meta (key, value) VALUES (?, '1')",
+            (f"library_seen:{films}",),
+        )
+    (films / "Harbour Lights (2019)").rmdir()
+    monkeypatch.setattr(presence, "SILENT_S", 0)
+
+    (told,) = [p for p in _read(api)["problems"] if p["code"] == "folder_missing"]
+
+    assert (told["what"], told["level"], told["path"]) == ("away", "stop", str(films))
+    assert told["kinds"] == ["movie"]
+    assert told["text"] == presence.why_away(conn, str(films))

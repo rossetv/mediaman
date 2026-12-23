@@ -18,6 +18,7 @@ from mediaman.domain.auth.middleware import LANDING_PATH, get_optional_user_from
 from mediaman.domain.auth.password_hash import (
     account_name,
     authenticate,
+    get_user_role,
     set_must_change_password,
     user_must_change_password,
 )
@@ -31,6 +32,7 @@ from mediaman.domain.auth.session_store import (
     remembered_until,
     validate_session,
 )
+from mediaman.domain.setup.progress import read_progress
 from mediaman.domain.tv.cast.tickets import get_ticket_store
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import (
@@ -226,6 +228,13 @@ def _flag_weak_password(
     return weak_password
 
 
+def _landing(conn: sqlite3.Connection, username: str) -> str:
+    """Where a sign-in with no page to go back to lands: an admin's unfinished setup, else Watch."""
+    if get_user_role(conn, username) == "admin" and not read_progress(conn)["finished"]:
+        return "/setup"
+    return LANDING_PATH
+
+
 @router.post("/login", response_class=HTMLResponse)
 def login_submit(
     request: Request,
@@ -310,7 +319,7 @@ def login_submit(
             "remembered": remember,
         },
     )
-    target = safe_return_path(next_page) or LANDING_PATH
+    target = safe_return_path(next_page) or _landing(conn, username)
     response = RedirectResponse(target, status_code=302)
     set_session_cookie(
         response, token, secure=is_request_secure(request), ends_at=remembered_until(conn, token)

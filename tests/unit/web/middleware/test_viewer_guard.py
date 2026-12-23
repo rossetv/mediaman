@@ -10,6 +10,7 @@ from mediaman.domain.auth.session_store import create_session
 from mediaman.main import create_app
 from mediaman.platform.db import set_connection
 from mediaman.web.cookies import HOST_SESSION_COOKIE
+from tests.helpers.factories import insert_settings
 
 _ORIGIN = {"origin": "http://testserver"}
 
@@ -226,6 +227,8 @@ def real_app(conn):
 @pytest.mark.parametrize("role", ["viewer", "admin"])
 def test_signing_in_lands_on_watch_whatever_the_role(real_app, conn, role):
     create_user(conn, "someone", "Correct-Horse-9-battery", enforce_policy=False, role=role)
+    # An admin whose setup is not finished is taken to it instead.
+    insert_settings(conn, setup_finished="true")
 
     resp = TestClient(real_app).post(
         "/login",

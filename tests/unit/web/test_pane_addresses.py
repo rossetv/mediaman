@@ -22,6 +22,7 @@ from mediaman.web.routes.account import router as account_router
 from mediaman.web.routes.history import router as history_router
 from mediaman.web.routes.settings import router as settings_router
 from mediaman.web.routes.watch import pages as watch_pages
+from tests.helpers.factories import insert_settings
 from tests.helpers.templates import with_app_globals
 
 _TEMPLATES = with_app_globals(Jinja2Templates(directory=str(_TEMPLATE_DIR)))
@@ -464,6 +465,8 @@ def test_signing_in_returns_to_a_pane_address_and_never_off_the_site(
     real_app, conn, next_page, landing
 ):
     create_user(conn, "a", "Correct-Horse-9-battery", enforce_policy=False)
+    # An admin whose setup is not finished is taken to it instead.
+    insert_settings(conn, setup_finished="true")
 
     resp = TestClient(real_app, follow_redirects=False).post(
         "/login",

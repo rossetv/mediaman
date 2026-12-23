@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import logging
 import os
+import shutil
 import sqlite3
 import threading
 import time
@@ -13,12 +15,17 @@ import time
 import pytest
 import requests
 
-from mediaman.domain.engine.library import store
+from mediaman.domain.engine import state
+from mediaman.domain.engine.library import on_disk, store
 from mediaman.domain.engine.migrate import service
+from mediaman.domain.engine.migrate.adopt_titles import want_left_out
+from mediaman.domain.engine.migrate.reroot import RootMapRefused
 from mediaman.domain.engine.migrate.service import ArrTarget
+from mediaman.domain.setup import adopt_run
 from mediaman.platform.db import get_db, init_db, open_thread_connection
 from mediaman.platform.http.client import _core as http_core
-from mediaman.shared.arr_move import library_still_in_arr
+from mediaman.shared.arr_move import ARR_SETTING_KEYS, library_still_in_arr, moves_with_more
+from mediaman.shared.audit import security_event
 from tests.helpers.factories import insert_settings
 
 SECRET_KEY = "6a1f9c3e8b2d7f405e9c1a6b3d8f2e7c0b5a9d4e1f6c3b8a2d7e0f5c9b4a1e63"
@@ -37,6 +44,20 @@ _PROFILE = {
     "items": [{"quality": {"id": 1, "name": "Bluray-1080p"}, "allowed": True}],
 }
 _QUALITY = {"quality": {"name": "Bluray-1080p"}}
+
+
+def _on_disk(root, folder: str, name: str) -> str:
+    """*name*, also put in the title's folder where the root folder is there."""
+    return _put(root, folder, name)
+
+
+def _put(root, folder: str, name: str) -> str:
+    if os.path.isdir(root):
+        path = os.path.join(root, folder, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(b"x")  # the size the apps list
+    return name
 
 
 class FakeSonarr:
@@ -82,8 +103,10 @@ class FakeSonarr:
     def episode_files(self, series_id):
         return [
             {
-                "id": series_id * 100 + n, "relativePath": f"Season 01/E{n:02d}.mkv",
-                "size": 1, "quality": _QUALITY,
+                "id": series_id * 100 + n, "size": 1, "quality": _QUALITY,
+                "relativePath": _on_disk(
+                    self.root, f"Example Show {series_id}", f"Season 01/E{n:02d}.mkv"
+                ),
             }
             for n in range(1, FILES + 1)
         ]  # fmt: skip
@@ -121,8 +144,8 @@ class FakeRadarr:
 
     def movie_files(self, file_ids):
         return [
-            {"id": f, "movieId": f - 500, "relativePath": f"Film {f}.mkv", "size": 1,
-             "quality": _QUALITY}
+            {"id": f, "movieId": f - 500, "size": 1, "quality": _QUALITY,
+             "relativePath": _on_disk(self.root, f"Example Film {f - 500}", f"Film {f}.mkv")}
             for f in file_ids
         ]  # fmt: skip
 
@@ -222,7 +245,7 @@ def test_apply_with_the_engine_on_lets_a_reader_see_only_whole_titles_with_their
     check.close()
     # The reader watched the library grow a title at a time, never seeing half of one.
     assert set(range(7)) <= set(seen)
-    assert titles == [(n, 7) for n in range(8)]
+    assert list(dict.fromkeys(titles)) == [(n, 7) for n in range(8)]
 
 
 def test_a_dry_run_sums_up_what_it_would_bring_in_and_changes_nothing(tmp_path, monkeypatch):
@@ -244,8 +267,8 @@ def test_a_dry_run_sums_up_what_it_would_bring_in_and_changes_nothing(tmp_path, 
     }
     assert len(summary["profiles"]) == 2
     assert summary["roots"] == [
-        {"path": str(movies), "present": False},
-        {"path": str(tv), "present": True},
+        {"path": str(movies), "was": None, "titles": 3, "present": False},
+        {"path": str(tv), "was": None, "titles": 3, "present": True},
     ]
     assert summary["skipped"] == [
         {"title": "Example Show: The Sequel", "reason": "no TMDB id and no TVDB id to find one by"}
@@ -515,3 +538,473 @@ def test_the_summary_counts_all_notes_beside_the_ones_it_lists(tmp_path, monkeyp
 
     assert len(summary["notes"]) == 1
     assert summary["notes_total"] > 1
+
+
+def _apply(db: str, sonarr=None, radarr=None, root_map=None) -> dict:
+    conn = open_thread_connection(db)
+    try:
+        return service.apply(conn, SECRET_KEY, sonarr, radarr, _no_progress, root_map=root_map)
+    finally:
+        conn.close()
+
+
+def _query(db: str, sql: str) -> list[tuple]:
+    with contextlib.closing(sqlite3.connect(db)) as conn:
+        return conn.execute(sql).fetchall()
+
+
+_TITLES = (
+    "SELECT title, plex_library_id, profile_id, path FROM engine_series UNION ALL"
+    " SELECT title, plex_library_id, profile_id, path FROM engine_movies ORDER BY title"
+)
+_LIBRARIES = (
+    "SELECT l.plex_library_id, l.kind, p.name, r.path FROM engine_library_settings l"
+    " JOIN engine_quality_profiles p ON p.id = l.profile_id"
+    " JOIN engine_root_folders r ON r.id = l.root_folder_id ORDER BY 1"
+)
+
+
+@pytest.mark.parametrize("folders_first", [True, False])
+def test_the_move_gives_the_libraries_its_profiles_whether_their_folders_were_saved_before_or_not(
+    tmp_path, monkeypatch, folders_first
+):
+    tv, movies = _roots(tmp_path, "tv", "movies")
+    _apps(monkeypatch, FakeSonarr(tv, 3), FakeRadarr(movies, 4, with_files=2))
+    db = _database(tmp_path)
+    conn = open_thread_connection(db)
+    insert_settings(conn, plex_libraries='["1", "2"]')
+    for library, media_type, tmdb_id, tvdb_id in (
+        ("1", "movie", 2001, None),
+        ("2", "season", None, 5001),
+    ):
+        conn.execute(
+            "INSERT INTO media_items (id, title, media_type, plex_library_id, plex_rating_key,"
+            " added_at, file_path, file_size_bytes, tmdb_id, tvdb_id)"
+            " VALUES (?, 'x', ?, ?, ?, '2026', '/x', 1, ?, ?)",
+            (f"m{library}", media_type, library, f"rk{library}", tmdb_id, tvdb_id),
+        )
+    conn.commit()
+    if folders_first:
+        adopt_run.prepare(
+            conn,
+            [
+                {"plex_library": "1", "kind": "movie", "folder": str(movies)},
+                {"plex_library": "2", "kind": "tv", "folder": str(tv)},
+            ],
+        )
+    conn.close()
+
+    _apply(db, SONARR, RADARR)
+
+    assert _query(db, _LIBRARIES) == [
+        ("1", "movie", "Example HD (movies)", str(movies)),
+        ("2", "tv", "Example HD", str(tv)),
+    ]
+    titles = _query(db, _TITLES)
+    assert len(titles) == 7
+    # In their library, and with no profile of their own.
+    assert {(library, own) for _, library, own, _ in titles} == {("1", None), ("2", None)}
+
+
+def test_a_second_app_the_next_day_uses_the_folder_map_kept_and_may_add_to_it(
+    tmp_path, monkeypatch
+):
+    ours_tv, ours_movies = _roots(tmp_path, "tv", "movies")
+
+    class Renamed(FakeSonarr):
+        def root_folders(self):
+            return [{"path": "/srv/tv"}]
+
+        def series(self):
+            return [{**s, "path": f"/srv/tv/{s['title']}"} for s in super().series()]
+
+    class RenamedFilms(FakeRadarr):
+        def root_folders(self):
+            return [{"path": "/srv/films"}]
+
+        def movies(self):
+            return [{**m, "path": f"/srv/films/{m['title']}"} for m in super().movies()]
+
+    sonarr = Renamed(ours_tv, 2)
+    _apps(monkeypatch, sonarr, RenamedFilms(ours_movies, 2, with_files=2))
+    db = _database(tmp_path)
+    _apply(db, SONARR, root_map=[("/srv/tv", str(ours_tv))])
+
+    sonarr.count = 3
+    again = _apply(db, SONARR)  # no map given
+    films = _apply(db, None, RADARR, root_map=[("/srv/films", str(ours_movies))])
+
+    assert again["series"] == 3 and films["movies"] == 2
+    assert [(r["path"], r["was"], r["titles"], r["present"]) for r in films["roots"]] == [
+        (str(ours_movies), "/srv/films", 2, True),
+        (str(ours_tv), "/srv/tv", 0, True),
+    ]
+    with pytest.raises(RootMapRefused):
+        _apply(db, SONARR, root_map=[("/srv/tv", str(ours_movies))])
+
+
+def test_a_folder_that_holds_none_of_the_titles_files_is_not_taken_for_theirs(
+    tmp_path, monkeypatch
+):
+    tv, _ = _roots(tmp_path, "tv", "wrong")
+    _apps(monkeypatch, FakeSonarr(tv, 2))
+    wrong = str(tmp_path / "wrong")
+
+    summary = service.dry_run(
+        _database(tmp_path), SECRET_KEY, SONARR, None, _no_progress, root_map=[(str(tv), wrong)]
+    )
+
+    assert service.unseen_roots(summary) == [wrong]
+
+
+def _locked(db: str) -> bool:
+    """Whether another writer is kept out."""
+    with contextlib.closing(sqlite3.connect(db, timeout=0.05)) as other:
+        try:
+            other.execute("BEGIN IMMEDIATE")
+        except sqlite3.OperationalError:
+            return True
+        other.rollback()
+        return False
+
+
+def test_no_disk_is_looked_at_while_the_database_is_held(tmp_path, monkeypatch):
+    tv, movies = _roots(tmp_path, "tv", "movies")
+    _apps(monkeypatch, FakeSonarr(tv, 2), FakeRadarr(movies, 2, with_files=2))
+    db = _database(tmp_path)
+    held: list[bool] = []
+
+    class Looked(on_disk._Look):
+        def _run(self):
+            held.append(_locked(db))
+            super()._run()
+
+    monkeypatch.setattr(on_disk, "_Look", Looked)
+    conn = open_thread_connection(db)
+    # One the engine has without its file, which takes it.
+    root = store.add_root_folder(conn, "movie", str(movies), "2026")
+    store.add_movie(conn, tmdb_id=2001, title="Asked", now="2026", root_folder_id=root, path="A")
+    conn.commit()
+    conn.close()
+
+    _apply(db, SONARR, RADARR)
+
+    assert len(held) > 2 and not any(held)
+    assert _query(db, "SELECT COUNT(*) FROM engine_movies WHERE file_id IS NOT NULL") == [(2,)]
+
+
+def test_a_disk_that_stops_answering_ends_the_move_and_keeps_what_came(tmp_path, monkeypatch):
+    tv, movies = _roots(tmp_path, "tv", "movies")
+    _apps(monkeypatch, FakeSonarr(tv, 2), FakeRadarr(movies, 2, with_files=2))
+    db = _database(tmp_path)
+    real, back = on_disk._size, threading.Event()
+    monkeypatch.setattr(
+        on_disk, "_size", lambda path: real(path) if str(tv) in path else back.wait(10) and None
+    )
+    monkeypatch.setattr(on_disk, "LOOK_SECONDS", 0.2)
+
+    with pytest.raises(service.MigrationError, match="does not answer"):
+        _apply(db, SONARR, RADARR)
+    back.set()
+
+    assert not _locked(db)
+    assert _query(db, "SELECT COUNT(*) FROM engine_series") == [(2,)]
+
+
+def test_a_film_asked_for_while_the_move_runs_takes_its_file_and_its_download_is_stopped(
+    tmp_path, monkeypatch
+):
+    _, movies = _roots(tmp_path, "movies")
+    _apps(monkeypatch, radarr=FakeRadarr(movies, 5, with_files=5))
+    db = _database(tmp_path)
+    monkeypatch.setattr(service, "BATCH_TITLES", 1)
+    grabs: list[int] = []
+
+    def asked_meanwhile(_seconds):
+        if grabs:
+            return
+        with contextlib.closing(open_thread_connection(db)) as other:
+            film = store.add_movie(other, tmdb_id=2005, title="Asked", now="2026")
+            other.commit()
+            grabs.append(
+                state.begin_grab(
+                    other, tracking_id="t", kind="movie", title_id=film, release_title="R",
+                    origin="press", now="2026", movie_id=film,
+                )
+            )  # fmt: skip
+
+    monkeypatch.setattr(time, "sleep", asked_meanwhile)
+
+    _apply(db, None, RADARR)
+
+    assert _query(db, "SELECT COUNT(*) FROM engine_movies WHERE file_id IS NULL") == [(0,)]
+    assert _query(db, "SELECT state FROM engine_grabs") == [("cancelled",)]
+
+
+def _only_there(monkeypatch, *folders: str) -> None:
+    """Only the files of these titles are on disk; with none given, no more are put there."""
+
+    def put(root, folder, name):
+        return _put(root, folder, name) if folder in folders else name
+
+    monkeypatch.setitem(globals(), "_on_disk", put)
+
+
+def _database_with_both_apps(tmp_path) -> str:
+    db = _database(tmp_path)
+    with contextlib.closing(open_thread_connection(db)) as conn:
+        insert_settings(conn, radarr_url="http://radarr", radarr_api_key="k")
+        insert_settings(conn, sonarr_url="http://sonarr", sonarr_api_key="k")
+        conn.commit()
+    return db
+
+
+def _still_guarded(db: str) -> bool:
+    """Whether mediaman deletes nothing for a library still in an app whose settings are saved."""
+    with contextlib.closing(open_thread_connection(db)) as conn:
+        return library_still_in_arr(conn)
+
+
+def test_a_move_most_of_whose_files_are_missing_is_not_finished_until_they_are_back(
+    tmp_path, monkeypatch
+):
+    tv, movies = _roots(tmp_path, "tv", "movies")
+    _apps(monkeypatch, FakeSonarr(tv, 1), FakeRadarr(movies, 10, with_files=10))
+    db = _database_with_both_apps(tmp_path)
+    _apply(db, SONARR)
+    _only_there(monkeypatch, "Example Film 1")
+
+    tried = service.dry_run(db, SECRET_KEY, None, RADARR, _no_progress)
+    with pytest.raises(service.MigrationError, match="9 of the 10 files Radarr lists"):
+        _apply(db, None, RADARR)
+    guarded = _still_guarded(db)
+
+    assert service.unseen_roots(tried) == []  # one of them is there: it is the right folder
+    assert tried["skipped_total"] == 9 and any("9 of the 10" in note for note in tried["notes"])
+    assert _query(db, "SELECT COUNT(*), COUNT(file_id) FROM engine_movies") == [(1, 1)]
+    monkeypatch.setitem(globals(), "_on_disk", _put)
+    assert _apply(db, None, RADARR)["movies"] == 10
+    assert (guarded, _still_guarded(db)) == (True, False)
+
+
+def test_a_disk_unmounted_after_the_check_leaves_the_move_undone(tmp_path, monkeypatch):
+    tv, movies = _roots(tmp_path, "tv", "movies")
+    _apps(monkeypatch, FakeSonarr(tv, 1), FakeRadarr(movies, 1, with_files=1))
+    db = _database_with_both_apps(tmp_path)
+    _apply(db, SONARR)
+    checked = service.dry_run(db, SECRET_KEY, None, RADARR, _no_progress)
+    shutil.rmtree(movies)
+    movies.mkdir()
+    _only_there(monkeypatch)
+
+    with pytest.raises(service.MigrationError, match="not finished"):
+        _apply(db, None, RADARR)
+
+    assert service.unseen_roots(checked) == []
+    assert _still_guarded(db)
+
+
+def test_one_file_gone_for_good_does_not_keep_a_move_from_finishing(tmp_path, monkeypatch):
+    tv, movies = _roots(tmp_path, "tv", "movies")
+    _apps(monkeypatch, FakeSonarr(tv, 1), FakeRadarr(movies, 3, with_files=3))
+    db = _database_with_both_apps(tmp_path)
+    _only_there(monkeypatch, "Example Show 1", "Example Film 1", "Example Film 2")
+
+    came = _apply(db, SONARR, RADARR)
+    again = service.dry_run(db, SECRET_KEY, None, RADARR, _no_progress)
+
+    assert (came["movies"], came["skipped_total"], _still_guarded(db)) == (2, 1, False)
+    assert service.unseen_roots(again) == []
+
+
+def test_episodes_left_out_for_a_disk_that_was_out_come_once_it_is_back(tmp_path, monkeypatch):
+    tv, _ = _roots(tmp_path, "tv")
+    sonarr = FakeSonarr(tv, 2)
+    aired = sonarr.episodes
+    # Nothing else is wanted of either show.
+    sonarr.episodes = lambda i: [e for e in aired(i) if e["episodeFileId"]]
+    _apps(monkeypatch, sonarr)
+    db = _database(tmp_path)
+    real = on_disk._size
+    monkeypatch.setattr(on_disk, "_size", lambda p: None if p.endswith("E02.mkv") else real(p))
+    with pytest.raises(service.MigrationError, match="not finished"):
+        _apply(db, SONARR)
+    monkeypatch.setattr(on_disk, "_size", real)
+
+    _apply(db, SONARR)
+
+    assert _query(db, "SELECT COUNT(*) FROM engine_episodes WHERE file_id IS NULL") == [(0,)]
+
+
+def test_an_app_none_of_whose_titles_came_does_not_count_as_moved_in(tmp_path, monkeypatch):
+    tv, movies = _roots(tmp_path, "tv", "movies")
+    _apps(monkeypatch, FakeSonarr(tv, 1), FakeRadarr(movies, 3, 0, tmdb=False))
+    db = _database_with_both_apps(tmp_path)
+
+    came = _apply(db, SONARR, RADARR)
+
+    assert (came["movies"], came["skipped_total"]) == (0, 3)
+    assert _still_guarded(db)
+
+
+def test_a_root_folder_on_a_disk_that_says_nothing_is_not_called_missing(tmp_path, monkeypatch):
+    _, movies = _roots(tmp_path, "movies")
+    _apps(monkeypatch, radarr=FakeRadarr(movies, 1, with_files=1))
+    db = _database(tmp_path)
+    monkeypatch.setattr(on_disk, "LOOK_SECONDS", 0.05)
+    back = threading.Event()
+    monkeypatch.setattr(on_disk, "_folder", lambda path: back.wait(10) and (True, True))
+
+    with pytest.raises(service.MigrationError, match="does not answer") as ended:
+        _apply(db, None, RADARR)
+    back.set()
+
+    assert not isinstance(ended.value, service.MissingRootsError)
+    assert "Mount" not in str(ended.value)
+
+
+def test_a_move_with_typed_keys_that_did_not_finish_keeps_the_guard_and_can_go_on(
+    tmp_path, monkeypatch
+):
+    _, movies = _roots(tmp_path, "movies")
+    _apps(monkeypatch, radarr=FakeRadarr(movies, 4, with_files=4))
+    db = _database(tmp_path)
+    _only_there(monkeypatch, "Example Film 1")
+
+    with pytest.raises(service.MigrationError):
+        _apply(db, None, RADARR)
+
+    assert _still_guarded(db) and _more_from(db) == ["radarr"]
+
+
+def test_a_move_given_up_and_tried_again_keeps_the_guard_again(tmp_path, monkeypatch):
+    _, movies = _roots(tmp_path, "movies")
+    _apps(monkeypatch, radarr=FakeRadarr(movies, 4, with_files=4))
+    db = _database(tmp_path)
+    _only_there(monkeypatch, "Example Film 1")
+    guarded = []
+
+    for gives_up in (True, False):
+        with pytest.raises(service.MigrationError):
+            _apply(db, None, RADARR)
+        if gives_up:
+            with contextlib.closing(open_thread_connection(db)) as conn:
+                removed = {"removed": list(ARR_SETTING_KEYS)}
+                security_event(conn, event="settings.write", detail=removed)
+        guarded.append(_still_guarded(db))
+
+    assert guarded == [False, True]
+
+
+def _more_from(db: str) -> list[str]:
+    with contextlib.closing(open_thread_connection(db)) as conn:
+        return moves_with_more(conn)
+
+
+def _episodes_of(db: str) -> list[tuple]:
+    return _query(
+        db,
+        "SELECT episode_number, file_id IS NOT NULL, monitored FROM engine_episodes"
+        " WHERE series_id = 1 ORDER BY 1",
+    )
+
+
+def _out(monkeypatch, *ends: str) -> None:
+    monkeypatch.setattr(
+        on_disk,
+        "_size",
+        lambda path: None if path.endswith(ends) else os.path.getsize(path),
+    )
+
+
+def test_a_finished_move_that_left_files_out_brings_them_when_run_again(tmp_path, monkeypatch):
+    tv, _ = _roots(tmp_path, "tv")
+    sonarr = FakeSonarr(tv, 10)
+    aired = sonarr.episodes
+    # Sonarr wants nothing: only the file left out makes the show worth another look.
+    sonarr.episodes = lambda i: [{**e, "monitored": False} for e in aired(i)]
+    _apps(monkeypatch, sonarr)
+    db = _database(tmp_path)
+    _out(monkeypatch, "Example Show 1/Season 01/E02.mkv")
+
+    _apply(db, SONARR)
+    after = _episodes_of(db), _more_from(db)
+    _out(monkeypatch, "none")
+    _apply(db, SONARR)
+
+    assert after == ([(1, 1, 0), (2, 0, 0), (3, 0, 0)], ["sonarr"])
+    assert _episodes_of(db) == [(1, 1, 0), (2, 1, 0), (3, 0, 0)]
+    assert _more_from(db) == []
+
+
+def test_what_the_move_stopped_wanting_for_a_disk_is_wanted_again_and_nothing_else(
+    tmp_path, monkeypatch
+):
+    tv, _ = _roots(tmp_path, "tv")
+    _apps(monkeypatch, FakeSonarr(tv, 2))
+    db = _database(tmp_path)
+    _out(monkeypatch, "E02.mkv")
+    with pytest.raises(service.MigrationError):
+        _apply(db, SONARR)
+    unfinished = _episodes_of(db)
+    with contextlib.closing(open_thread_connection(db)) as conn:
+        # The person wants the first no more.
+        conn.execute("UPDATE engine_episodes SET monitored = 0 WHERE episode_number = 1")
+        conn.commit()
+    _out(monkeypatch, "none")
+
+    _apply(db, SONARR)
+
+    assert unfinished == [(1, 1, 1), (2, 0, 0), (3, 0, 1)]
+    assert _episodes_of(db) == [(1, 1, 0), (2, 1, 1), (3, 0, 1)]
+
+
+def test_an_episode_a_finished_move_did_not_find_is_not_fetched_unless_the_move_is_given_up(
+    tmp_path, monkeypatch
+):
+    tv, _ = _roots(tmp_path, "tv")
+    _apps(monkeypatch, FakeSonarr(tv, 10))
+    db = _database(tmp_path)
+    _out(monkeypatch, "Example Show 1/Season 01/E02.mkv")
+
+    for _ in range(2):
+        _apply(db, SONARR)
+        assert (_episodes_of(db)[1], _more_from(db)) == ((2, 0, 0), ["sonarr"])
+    with contextlib.closing(open_thread_connection(db)) as conn:
+        want_left_out(conn)
+        conn.commit()
+    given_up = _episodes_of(db)[1], _more_from(db)
+    with contextlib.closing(open_thread_connection(db)) as conn:
+        conn.execute("UPDATE engine_episodes SET monitored = 0 WHERE episode_number = 2")
+        conn.commit()
+    _apply(db, SONARR)
+
+    assert given_up == ((2, 0, 1), [])
+    assert _episodes_of(db)[1] == (2, 0, 0)  # the person wants it no more
+
+
+def test_a_file_radarr_gives_no_size_of_waits_for_the_download_and_can_be_brought_later(
+    tmp_path, monkeypatch
+):
+    _, movies = _roots(tmp_path, "movies")
+    radarr = FakeRadarr(movies, 1, with_files=1)
+    listed = radarr.movie_files
+    radarr.movie_files = lambda ids: [{**f, "size": 0} for f in listed(ids)]
+    _apps(monkeypatch, radarr=radarr)
+    db = _database(tmp_path)
+    with contextlib.closing(open_thread_connection(db)) as conn:
+        film = store.add_movie(conn, tmdb_id=2001, title="Asked", now="2026")
+        conn.commit()
+        grab = state.begin_grab(
+            conn, tracking_id="t", kind="movie", title_id=film, release_title="R",
+            origin="press", now="2026", movie_id=film,
+        )  # fmt: skip
+        _apply(db, None, RADARR)
+        waits = store.get_movie(conn, film)["file_id"], state.get_grab(conn, grab)["state"]
+        more = moves_with_more(conn)
+        state.set_grab_state(conn, grab, "failed", "2026")
+        _apply(db, None, RADARR)
+
+        assert (waits, more) == ((None, "sending"), ["radarr"])
+        assert store.get_movie(conn, film)["file_id"] is not None
+        assert moves_with_more(conn) == []
