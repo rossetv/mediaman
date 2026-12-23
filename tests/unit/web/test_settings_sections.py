@@ -398,3 +398,11 @@ def test_the_page_is_given_whether_the_engine_is_on(client, monkeypatch) -> None
     assert client.get("/settings?pane=1").json()["engine_on"] is False
     monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
     assert client.get("/settings?pane=1").json()["engine_on"] is True
+
+
+@pytest.mark.parametrize(
+    ("key", "label"),
+    [("keep_free_gb", "Keep free on each disk"), ("daily_limit_gb", "Most to evict in a day")],
+)
+def test_a_cleanup_number_is_named_as_its_row_is(key: str, label: str) -> None:
+    assert f'aria-label="{label}, in GB"' in _tag(_cleanup(), "input", id=key)
