@@ -67,7 +67,8 @@ def best_set(ranked: Iterable[Candidate], ctx: TitleContext) -> list[Candidate]:
     ahead of the singles it holds only when the ranking puts it there); a candidate is taken
     when it holds a wanted episode and shares no episode at all with one already taken.
     What brings an episode with no file is taken first, so that a better copy of one that is
-    there does not shut out the only release of one that is missing.
+    there does not shut out the only release of one that is missing. One that may be another
+    show's brings what is left of it where a surer one is taken for a part.
     """
     ordered = list(ranked)
     if ctx.unit.kind == "movie":
@@ -78,6 +79,7 @@ def best_set(ranked: Iterable[Candidate], ctx: TitleContext) -> list[Candidate]:
     while pick := _first_for_missing(ordered, missing - covered, covered, ctx):
         taken.append(pick)
         covered.update(pick.episode_ids)
+        ordered = [_beside(c, pick, ctx) for c in ordered]
     for candidate in ordered:
         held = set(candidate.episode_ids)
         if held & covered or not held & ctx.wanted:
@@ -85,6 +87,18 @@ def best_set(ranked: Iterable[Candidate], ctx: TitleContext) -> list[Candidate]:
         taken.append(candidate)
         covered |= held
     return taken
+
+
+def _beside(c: Candidate, taken: Candidate, ctx: TitleContext) -> Candidate:
+    """*c* for what *taken*, a surer release than it, does not bring; as it is where *taken* is no
+    surer, or brings none of it or all."""
+    # Imported here: specs leads back to this module.
+    from mediaman.domain.engine.decide.specs import a_surer_may_come
+
+    rest = tuple(e for e in c.episode_ids if e not in taken.episode_ids)
+    if not rest or len(rest) == len(c.episode_ids) or not a_surer_may_come(c, ctx):
+        return c
+    return replace(c, episode_ids=rest) if _doubt(taken, ctx) < _doubt(c, ctx) else c
 
 
 def _first_for_missing(

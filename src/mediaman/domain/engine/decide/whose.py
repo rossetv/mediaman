@@ -371,6 +371,8 @@ def partly_titled(
     named = {f for s in (ours, *others) for n in (s.title, *s.names) for _, f in _words(n)}
     has = _telling(said, named)
     for other in others:
+        if _share_titles(ours, other):
+            continue  # a remake's own episode is called so too
         for place in places_in(other, (parsed,), places):
             title = other.episodes.get(place, Told()).title or ""
             whole = [f for _, f in _words(_PART.sub("", title))]

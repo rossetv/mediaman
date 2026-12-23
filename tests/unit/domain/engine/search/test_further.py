@@ -333,13 +333,13 @@ def test_a_post_that_carries_no_id_is_found_without_a_press(world):
     assert world.missing() == 0
 
 
-def _shares_its_name(world) -> None:
+def _shares_its_name(world, episodes: int = 3) -> None:
     """Another show of the season's name, whose posts an indexer gives for this one's id too."""
     now, aired = START.isoformat(), (START - timedelta(days=400)).isoformat()
     other = store.add_series(
         world.conn, tmdb_id=902, title="Example Show (2019)", now=now, year=2019
     )
-    for n in range(1, 4):
+    for n in range(1, episodes + 1):
         store.add_episode(world.conn, other, 1, n, air_date_utc=aired, title=f"The Part of {n}")
     # Nothing of it is wanted, or missing.
     world.conn.execute("UPDATE engine_series SET monitored = 0 WHERE id = ?", (other,))
@@ -371,6 +371,17 @@ def test_posts_that_may_be_another_shows_do_not_end_the_look_for_those_that_say(
 
     # What nothing surer brings is taken all the same.
     assert sorted(world.grabber.names) == sorted([*says, silent[2]])
+
+
+@pytest.mark.parametrize("shared", [False, True])
+def test_posts_that_may_be_another_shows_cost_no_other_episode_its_own_question(world, shared):
+    unit = world.season(16)
+    if shared:
+        _shares_its_name(world, 16)
+    # More posts than any search reads: what they leave out is asked for an episode at a time.
+    world.start(_Indexer(*_posts(16, 60)))
+    world.press(unit)
+    assert len(world.grabber.names) == 9
 
 
 def test_a_post_that_carries_no_id_is_in_the_list_a_person_picks_from(world):

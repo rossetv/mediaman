@@ -538,6 +538,8 @@ class RejectionKind(StrEnum):
     BLOCKLISTED = "blocklisted"
     #: The title's overrides refuse it: a refused term, or Dolby Vision.
     OVERRIDE = "override"
+    #: The downloads by its release group were another title's: only a person's pick takes it.
+    GROUP = "group"
     #: The quality profile does not take it: its quality, size, language or age.
     PROFILE = "profile"
     #: There is no room for it now.
@@ -571,12 +573,16 @@ class Release:
     season_pack: bool = False
     rejections: tuple[Rejection, ...] = ()
 
-    def takeable(self, *, replace_existing: bool = False, waits: bool = False) -> bool:
+    def takeable(
+        self, *, replace_existing: bool = False, waits: bool = False, picked: bool = False
+    ) -> bool:
         """Whether ``grab`` takes it: with no rejection, or with ``replace_existing`` and
-        rejections only about the file already there; with *waits*, want of room is none."""
+        rejections only about the file already there; with *waits*, want of room is none, and
+        with *picked*, as a person chose it, nor is what its release group posted before."""
         passes = {
             *([RejectionKind.EXISTING_FILE] if replace_existing else []),
             *([RejectionKind.ROOM] if waits else []),
+            *([RejectionKind.GROUP] if picked else []),
         }
         return all(r.kind in passes for r in self.rejections)
 

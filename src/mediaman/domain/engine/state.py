@@ -83,6 +83,20 @@ _FINISHED = frozenset({"imported", "failed", "cancelled"})
 _SENT = frozenset({"queued", "downloading", "completed"})
 
 FAILURE_CAP = 8
+#: The failures counted for a row of ``engine_wanted_attempts`` named a that were none of the
+#: season's: the download was another show's, or may be.
+_ANOTHERS_SQL = (
+    "(SELECT COUNT(DISTINCT g.id) FROM engine_blocklist b"
+    " JOIN engine_grabs g ON g.kind = b.kind AND g.title_id = b.title_id AND g.guid = b.guid"
+    " JOIN engine_grab_items i ON i.grab_id = g.id JOIN engine_episodes e ON e.id = i.episode_id"
+    " WHERE a.kind = 'tv' AND b.kind = a.kind AND b.title_id = a.title_id"
+    f" AND (b.reason LIKE '{OTHER_SHOW}%' OR b.reason LIKE '{MAYBE_OTHER_SHOW}%')"
+    " AND b.created_at > COALESCE(a.reset_at, '') AND e.season_number = a.season_number"
+    # An upgrade is never counted, and one imported was no failure.
+    " AND g.origin != 'upgrade' AND g.state != 'imported')"
+)
+#: Whether what such a row is of has given up: by as many failures of its own as the cap.
+GAVE_UP_SQL = f"(a.gave_up_at IS NOT NULL AND a.failures - {_ANOTHERS_SQL} >= {FAILURE_CAP})"
 BLOCKLIST_TIME_SLACK = timedelta(minutes=2)
 _KINDS = frozenset({"movie", "tv"})
 _GRAB_COLUMNS = frozenset(
@@ -295,17 +309,26 @@ def asked_items(
     from mediaman.domain.engine.importing.run import KEPT_SQL
 
     row = conn.execute(
-        "SELECT g.id, g.asked OR g.last_error = ? AND g.state = 'cancelled' FROM engine_grabs g"
+        "SELECT g.id, g.asked OR g.state = 'cancelled' FROM engine_grabs g"
         " JOIN engine_grab_items i ON i.grab_id = g.id"
         " LEFT JOIN engine_episodes e ON e.id = i.episode_id"
         " WHERE g.kind = ? AND g.title_id = ?"
-        f" AND (g.state = 'failed' OR {KEPT_SQL}"
-        "  OR (g.state = 'cancelled' AND g.last_error IN (?, ?)))"
+        f" AND (g.state = 'failed' OR {KEPT_SQL} OR (g.state = 'cancelled' AND g.last_error = ?))"
         " AND (? IS NULL OR e.season_number = ?)"
         " ORDER BY g.state_since DESC, g.id DESC LIMIT 1",
-        (TRIED_ANOTHER, kind, title_id, TRIED_ANOTHER, ANOTHERS_GROUP, season, season),
+        (kind, title_id, TRIED_ANOTHER, season, season),
     ).fetchone()
-    return asked_of(conn, row[0]) if row is not None and row[1] else frozenset()
+    # What was stopped for its group is still asked for until anything else is sent for it.
+    stopped = conn.execute(
+        "SELECT DISTINCT g.id FROM engine_grabs g JOIN engine_grab_items i ON i.grab_id = g.id"
+        " JOIN engine_episodes e ON e.id = i.episode_id WHERE g.kind = ? AND g.title_id = ?"
+        " AND g.state = 'cancelled' AND g.last_error = ? AND g.asked"
+        " AND (? IS NULL OR e.season_number = ?) AND NOT EXISTS (SELECT 1"
+        "  FROM engine_grab_items n WHERE n.episode_id = i.episode_id AND n.grab_id > g.id)",
+        (kind, title_id, ANOTHERS_GROUP, season, season),
+    ).fetchall()
+    grabs = [*([row[0]] if row is not None and row[1] else []), *(r[0] for r in stopped)]
+    return frozenset().union(*(asked_of(conn, grab_id) for grab_id in grabs))
 
 
 def parts_since(
@@ -365,9 +388,7 @@ def given_up_items(conn: sqlite3.Connection, kind: str, title_id: int) -> frozen
             "SELECT e.id FROM engine_wanted_attempts a JOIN engine_episodes e"
             " ON e.series_id = a.title_id AND e.season_number = a.season_number WHERE"
         )
-    rows = conn.execute(
-        f"{what} a.kind = ? AND a.title_id = ? AND a.gave_up_at IS NOT NULL", (kind, title_id)
-    )
+    rows = conn.execute(f"{what} a.kind = ? AND a.title_id = ? AND {GAVE_UP_SQL}", (kind, title_id))
     return frozenset(row[0] for row in rows)
 
 
@@ -1361,6 +1382,13 @@ def _count_failure(
     grab_id: int | None = None,
     reason: str = "",
 ) -> bool:
+    row = (kind, title_id, season_number)
+    before = _one(
+        conn,
+        f"SELECT {GAVE_UP_SQL} FROM engine_wanted_attempts a"
+        " WHERE a.kind = ? AND a.title_id = ? AND a.season_number = ?",
+        *row,
+    )
     conn.execute(
         "INSERT INTO engine_wanted_attempts (kind, title_id, season_number, failures,"
         " last_search_at, next_search_at) VALUES (?, ?, ?, 1, ?, ?)"
@@ -1369,11 +1397,15 @@ def _count_failure(
         " next_search_at = excluded.next_search_at",
         (kind, title_id, season_number, now, next_search_at),
     )
+    if (before is not None and before[0]) or (
+        kind == "tv" and reason.startswith((OTHER_SHOW, MAYBE_OTHER_SHOW))
+    ):
+        return False
     cur = conn.execute(
-        "UPDATE engine_wanted_attempts SET gave_up_at = ?"
-        " WHERE kind = ? AND title_id = ? AND season_number = ?"
-        " AND failures >= ? AND gave_up_at IS NULL",
-        (now, kind, title_id, season_number, FAILURE_CAP),
+        "UPDATE engine_wanted_attempts AS a SET gave_up_at = ?"
+        " WHERE a.kind = ? AND a.title_id = ? AND a.season_number = ?"
+        f" AND a.failures - {_ANOTHERS_SQL} >= ?",
+        (now, *row, FAILURE_CAP),
     )
     gave_up = cur.rowcount == 1
     if gave_up:

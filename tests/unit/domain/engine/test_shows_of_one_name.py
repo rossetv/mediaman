@@ -75,10 +75,12 @@ class _Indexer:
 class _Grabber:
     def __init__(self) -> None:
         self.names: list[str] = []
+        self.episodes: list[tuple[int, ...]] = []
         self.picked: list[bool] = []
 
     def grab(self, verdict, _ctx, *, picked=False, **_kw):
         self.names.append(verdict.candidate.name)
+        self.episodes.append(verdict.candidate.episode_ids)
         self.picked.append(picked)
         return "ref"
 

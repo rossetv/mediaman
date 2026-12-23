@@ -6,8 +6,8 @@ title by its name alone, since an indexer asked by an id leaves out the posts th
 then by the other name releases likely carry.
 An indexer gets at most ``MAX_MORE`` of these a search, and no more once one of them fails, is
 refused or, for pages, brings nothing new. What has a release that may be another title's of the name
-is only asked for by the name, which finds the posts that say more, and that goes before each
-episode by itself.
+is asked for by the name at once, which finds the posts that say more: one query beyond the most, so
+that it costs the episodes without a release none of theirs.
 """
 
 from __future__ import annotations
@@ -87,7 +87,8 @@ class Further:
         found: list[SearchCall] = []
         for slot_id, lines in self._lines.items():
             sent = sum(asked == slot_id for asked, _ in self._asked[self._first :])
-            for request in self._next(slot_id, lines, needed, in_doubt)[: self._most - sent]:
+            left = max(0, self._most + bool(in_doubt) - sent)
+            for request in self._next(slot_id, lines, needed, in_doubt)[:left]:
                 found.append((request, self._slots[slot_id]))
         return found
 
@@ -103,13 +104,11 @@ class Further:
         if pages:
             return pages
         by_name = self._by_name.get(slot_id)
-        if by_name and in_doubt:
-            return by_name[0](self._ctx, [*needed, *in_doubt])
+        named = by_name[0](self._ctx, [*needed, *in_doubt]) if by_name else []
         seasons = {n.request.season for n in more if n.request.episode is None}
         singles = single_queries(self._ctx, needed, self._turn, seasons)
-        if singles := [r for r in singles if (slot_id, r) not in self._asked]:
-            return singles
-        return by_name[0](self._ctx, needed) if by_name else []
+        singles = [r for r in singles if (slot_id, r) not in self._asked]
+        return [*named, *singles] if in_doubt else singles or named
 
     def heard(self, calls: Sequence[SearchCall], result: SearchResult) -> None:
         """Take in how the indexers answered *calls*, the latest ``calls`` gave."""

@@ -588,7 +588,7 @@ class SearchRunner:
             stopped = state.given_up_items(conn, unit.kind, unit.title_id)
         follows = follows and asked and job["reason"] == "retry"
         enough = allowance.kept_enough(conn, unit) if follows else frozenset()
-        verdicts = self._judge(conn, hits, ctx, aired)
+        verdicts = _for_what_is_missing(self._judge(conn, hits, ctx, aired), ctx)
         tried = _still_tried(verdicts, ctx, stopped, enough)
         ranked = rank(
             (v.candidate for v in tried if self._may_take(conn, v, ctx, aired, replacing)),
@@ -676,7 +676,8 @@ class SearchRunner:
                 # only way, and after them the upgrades that waited, for what is left.
                 left, held, waiting, only_way = held + waiting, [], [], True
                 continue
-            left = [c for c in left if not any(c is p for p in picks)]
+            tried = {_key(p) for p in picks}
+            left = [c for c in left if _key(c) not in tried]
             for pick in sorted(picks, key=lambda c: others.issuperset(_slots(c, ctx))):
                 if ends is not None and self._clock() >= ends:
                     logger.info("the press ran out of time before %s; queued a retry", pick.name)
@@ -865,7 +866,7 @@ class SearchRunner:
             there = _file_sources(conn, unit)
             hits = [h for h in hits if _hit_key(h) not in there]
         aired = aired_ids(conn, unit, now)
-        verdicts = self._judge(conn, hits, ctx, aired)
+        verdicts = _for_what_is_missing(self._judge(conn, hits, ctx, aired), ctx)
         stopped = state.given_up_items(conn, unit.kind, unit.title_id)
         enough = allowance.kept_enough(conn, unit) if asked else frozenset()
         tried = _still_tried(verdicts, ctx, stopped, enough)
@@ -1865,6 +1866,25 @@ def _end_choices(
             state.forget_chosen(conn, job["kind"], job["title_id"], posts)
             ended = ended or search_state.CHOSEN_OVER if left else search_state.CHOSEN_GONE
     return ended
+
+
+def _for_what_is_missing(verdicts: list[Verdict], ctx: TitleContext) -> list[Verdict]:
+    """*verdicts*, but one that may be another show's, and that only files there keep out, is taken
+    for the episodes without one: nothing surer may ever bring those."""
+
+    def kept_out(v: Verdict) -> bool:
+        return any(r.kind is RejectionKind.EXISTING_FILE for r in v.rejections)
+
+    found = []
+    for v in verdicts:
+        missing = tuple(e for e in v.candidate.episode_ids if e not in ctx.standings)
+        if kept_out(v) and missing and _takeable(v, replace_existing=True):
+            rest = replace(v.candidate, episode_ids=missing)
+            alone = evaluate(rest, ctx, blocklisted=False, free_bytes=None)
+            if a_surer_may_come(rest, ctx) and not kept_out(alone):
+                v = Verdict(rest)
+        found.append(v)
+    return found
 
 
 def _still_tried(

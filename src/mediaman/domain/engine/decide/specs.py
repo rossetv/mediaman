@@ -92,7 +92,7 @@ def evaluate(
         *_unfit(candidate, ctx),
         *_profile(candidate, ctx),
         *_language(candidate, ctx),
-        *_group(candidate, ctx),
+        *refused_group(candidate, ctx),
         *_sample(candidate),
         *_packs(candidate, ctx),
         *_wanted(candidate, ctx),
@@ -406,15 +406,16 @@ def _language(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
     return [Refusal(_PROFILE, text, Reason.PROFILE)]
 
 
-def _group(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
-    """One that does not say whose it is, from a release group whose others were not the title's."""
+def refused_group(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
+    """One that does not say whose it is, from a release group whose others were not the title's: a
+    person may pick it all the same."""
     group = candidate.parsed.release_group
     if not group or not says_not(candidate, ctx):
         return []
     if (other := ctx.group_is_of(group)) is None:
         return []
     text = f"the downloads by {group} so far were of {other}"
-    return [Refusal(RejectionKind.BLOCKLISTED, text, Reason.BLOCKLISTED)]
+    return [Refusal(RejectionKind.GROUP, text, Reason.BLOCKLISTED)]
 
 
 def _raw_disc(candidate: Candidate) -> list[Refusal]:
