@@ -394,6 +394,25 @@ def test_a_pressed_episode_goes_at_once_to_its_last_copy_while_the_title_is_full
     assert home.client.sent[4:] == [_copy(1, 7, "BRAVO").name]
 
 
+def test_a_pressed_episodes_second_copy_goes_before_the_rest_of_its_season(home):
+    home.indexer(*_season(1, 8, gb=2.0), *_season(1, 8, "BRAVO", gb=1.8))
+    show = home.show(episodes=_episodes((1, 8)))
+    grab = home.parts[2].grab
+
+    def refusing(verdict, *args, **kwargs):
+        if verdict.candidate.name == _copy(1, 7, "ALPHA").name:
+            raise GrabRefused("refused")
+        return grab(verdict, *args, **kwargs)
+
+    home.parts[2].grab = refusing
+    _hold(home)
+
+    job = home.parts[0].press(Unit("tv", show, 1), first=frozenset({EpisodeRef(1, 7)}))
+    home.parts[0].run_job(job)
+
+    assert _places(home.client.sent) == ["S01E07", "S01E01", "S01E02", "S01E03"]
+
+
 def test_the_feed_sends_four_and_queues_a_search_for_the_rest(home):
     indexer = home.indexer(post("Filler.S01E01.1080p.WEB-DL.x264-ALPHA", hours=5))
     show = home.show(episodes=_episodes((1, 8)), aired=NOW)

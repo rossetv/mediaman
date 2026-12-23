@@ -797,6 +797,8 @@ class SearchRunner:
                 ],
                 ctx,
             )
+            # What was asked for goes first, to its last copy, before any of the rest.
+            picks = [c for c in picks if not soon.isdisjoint(_slots(c, ctx))] or picks
             if not picks:
                 if not held:
                     break
@@ -806,10 +808,7 @@ class SearchRunner:
                 continue
             tried = {_key(p) for p in picks}
             left = [c for c in left if _key(c) not in tried]
-            for pick in sorted(
-                picks,
-                key=lambda c: (others.issuperset(_slots(c, ctx)), soon.isdisjoint(_slots(c, ctx))),
-            ):
+            for pick in sorted(picks, key=lambda c: others.issuperset(_slots(c, ctx))):
                 if queued and not _goes_ahead(pick, ctx, soon):
                     continue
                 if ends is not None and self._clock() >= ends:
