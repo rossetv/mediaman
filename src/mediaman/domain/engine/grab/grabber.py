@@ -281,6 +281,7 @@ class Grabber:
         only_way: bool = False,
         pressed: bool = False,
         picked: bool = False,
+        spared: bool = False,
         ref: str | None = None,
         still_wanted: Callable[[sqlite3.Connection], bool] | None = None,
     ) -> str:
@@ -296,7 +297,8 @@ class Grabber:
         for is asked for however many of the title's are gone, and though its indexer is backing
         off. *picked* says the same, and that a person chose this very release; any other takes the
         place of a file only where it is surely the title's, whoever asked. One a
-        person chose before counts as picked too, but for taking a file's place.
+        person chose before counts as picked too, but for taking a file's place. *spared* says that
+        no title goes for it all the same: it takes only room that none would go for.
         *still_wanted* is asked last, under the write lock the grab is stored with: where it says
         no, as when a file was recorded since the release was judged, nothing is sent.
         A grab the client could not take yet is returned too: it waits for the client.
@@ -370,7 +372,7 @@ class Grabber:
             others |= ctx.mistaken
         fills = any(s not in ctx.standings and s not in others for s in slots)
         limited = not asked and (upgrades or bool(others))
-        doubted = not picked and unsure(candidate, ctx)
+        doubted = spared or (not picked and unsure(candidate, ctx))
         if refused:
             # No title goes for one in doubt, so it does not wait for that.
             short = GrabRefused if doubted else LacksRoom
@@ -400,9 +402,7 @@ class Grabber:
                         )
                 spare = allowance.spare_room(conn, unit) if doubted else None
                 if spare is not None and candidate.size_bytes > spare:
-                    raise HeldBack(
-                        f"{candidate.name}: it may be another title's, and no title goes for it"
-                    )
+                    raise HeldBack(f"{candidate.name}: no title goes for it, and it does not fit")
                 grab_id = state.begin_grab(
                     conn,
                     tracking_id=tracking_id,
@@ -483,7 +483,8 @@ class Grabber:
         )
         if not self._hand_over(conn, waiting, target.client):
             raise GrabRefused(f"{candidate.name}: the download client refused it")
-        if chosen(candidate, ctx):
+        # One that no title goes for may be taken back for its room: their word stands until it came.
+        if chosen(candidate, ctx) and not spared:
             state.forget_chosen(
                 conn, unit.kind, unit.title_id,
                 [(c.indexer_id, c.guid) for c in (candidate, *candidate.fallbacks)],

@@ -29,9 +29,10 @@ _WHY = {
     Reason.PROFILE: "rules",
     Reason.BLOCKLISTED: "refused",
     Reason.NO_SPACE: "room",
+    Reason.NO_SPARE_ROOM: "room",
     Reason.NOT_AIRED: "not_aired",
 }
-_ORDER = (*_WHY.values(), "other")
+_ORDER = (*dict.fromkeys(_WHY.values()), "other")
 
 
 @dataclass(frozen=True)

@@ -85,15 +85,20 @@ def spare_room(conn: sqlite3.Connection, unit: Unit) -> int | None:
 
 
 def room_for(
-    conn: sqlite3.Connection, ctx: TitleContext, free: int | None
+    conn: sqlite3.Connection,
+    ctx: TitleContext,
+    free: int | None,
+    spared: Collection[tuple[int | None, str]] = (),
 ) -> Callable[[Candidate], int | None]:
-    """Tells how much a release for *ctx* may count on: all that is *free*, or for one that may be
-    another title's only what no title would go for. The disks are read once, and only for such
-    a one."""
+    """Tells how much a release for *ctx* may count on: all that is *free*, or for one of the posts
+    *spared*, or that may be another title's, only what no title would go for. The disks are read
+    once, and only for such a one."""
     spare: list[int] = []
 
     def room(candidate: Candidate) -> int | None:
-        if free is None or not unsure(candidate, ctx):
+        if free is None or not (
+            (candidate.indexer_id, candidate.guid) in spared or unsure(candidate, ctx)
+        ):
             return free
         if not spare:
             spare.append((spare_room(conn, ctx.unit) or 0) + MIN_FREE_AFTER_BYTES)

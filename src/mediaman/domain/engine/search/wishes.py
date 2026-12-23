@@ -185,7 +185,8 @@ def said_yes(
     """The releases a person said are their title's that are still to be fetched, by what was kept
     of each as they said so. One that a search looked for where it was, and did not see, waits for
     nothing until another sees it again, nor does one that nothing was heard of for long. A
-    season's waits for what of it has not come another way (``_still_to_bring``). Of two
+    season's waits for what of it has not come another way (``_still_to_bring``), while titles may
+    go for that (``_makes_room``). Of two
     that bring one episode the one that brings more waits, and the other may once that is gone."""
     found: list[Wish] = []
     there = {row[0] for row in conn.execute("SELECT id FROM engine_indexers")}
@@ -200,7 +201,7 @@ def said_yes(
             if kept is None or (seen is not None and now - seen >= state.CHOICE_LASTS):
                 continue
             episodes = _still_to_bring(conn, one) if kind == "tv" else []
-            if kind == "tv" and not episodes:
+            if kind == "tv" and not (episodes and _makes_room(conn, one)):
                 continue
             missing = one.get("missing") or [None] * len(kept["posts"])
             posts = [
@@ -898,11 +899,39 @@ def size_found(conn: sqlite3.Connection, unit: Unit) -> int:
         " JOIN engine_release_candidates c ON c.search_job_id = j.id"
         " WHERE j.kind = ? AND j.title_id = ? AND (j.season_number IS ? OR j.season_number IS NULL)"
         f" AND j.outcome = ? AND j.reason != '{CHOSEN}' AND (c.rank IS NOT NULL"
-        f" OR ({_LACKED_ROOM} AND json_array_length(c.rejection) = 1))"
+        f' OR (({_LACKED_ROOM} OR c.rejection LIKE \'%"reason": "no_spare_room"%\')'
+        "  AND json_array_length(c.rejection) = 1))"
         " ORDER BY j.id DESC, c.rank IS NULL, c.rank, c.size_bytes LIMIT 1",
         (unit.kind, unit.title_id, unit.season, search_state.NO_SPACE),
     ).fetchone()
     return (row[0] or 0) if row else 0
+
+
+def _makes_room(conn: sqlite3.Connection, one: Mapping[str, Any]) -> bool:
+    """Whether titles may go for the choice *one* of a show's release: for a season's, all of which
+    has to be fetched, only while half the episodes it was chosen for, or more, have no file."""
+    if not one.get("pack"):
+        return True
+    marks = ", ".join("?" for _ in one["episodes"])
+    (lacking,) = conn.execute(
+        # rationale: only "?" placeholders are interpolated; every value is bound
+        f"SELECT COUNT(*) FROM engine_episodes WHERE file_id IS NULL AND id IN ({marks})",  # nosec B608
+        tuple(one["episodes"]),
+    ).fetchone()
+    return "of" in one and 2 * lacking >= one["of"]
+
+
+def spared(conn: sqlite3.Connection, kind: str, title_id: int) -> frozenset[tuple[int | None, str]]:
+    """The posts of the releases chosen for the title that no title goes for any more
+    (``_makes_room``): they take only room that is free anyway."""
+    if kind == "movie":
+        return frozenset()
+    return frozenset(
+        post
+        for one in state.chosen_releases(conn, kind, title_id)
+        if not _makes_room(conn, one)
+        for post in one["copies"]
+    )
 
 
 def _end_choices(conn: sqlite3.Connection, now: datetime) -> None:

@@ -1107,7 +1107,8 @@ GONE_AFTER = timedelta(hours=6)
 
 def chosen_releases(conn: sqlite3.Connection, kind: str, title_id: int) -> list[dict[str, Any]]:
     """The releases a person said are the title's, each as its ``season`` (of the search that found
-    it), the ``episodes`` it is to bring, ``pack``, whether it is a season's, ``copies``, the
+    it), the ``episodes`` it is to bring, ``of`` how many it was chosen for, ``pack``, whether it is
+    a season's, ``copies``, the
     (indexer id, guid) of each post of it, ``ways``, of each the queries that brought it, and
     ``wish``, all it takes to wait for its room whatever later searches find; one an earlier version
     kept lacks the last two. ``looked``, ``missing``, since when each post is, ``gone``, whether it
@@ -1157,8 +1158,8 @@ def choose_release(conn: sqlite3.Connection, job_id: int, rank: int, *, outcome:
         ]
         _set_chosen(
             conn, job["kind"], job["title_id"],
-            [*others, {"season": job["season_number"], "episodes": episodes, "pack": pack,
-                       "copies": posts, "ways": ways, "wish": wish}],
+            [*others, {"season": job["season_number"], "episodes": episodes, "of": len(episodes),
+                       "pack": pack, "copies": posts, "ways": ways, "wish": wish}],
         )  # fmt: skip
         conn.execute(
             "UPDATE engine_release_candidates SET parsed = json_set(parsed, '$.unsure', json('false'))"

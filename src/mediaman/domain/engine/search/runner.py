@@ -182,7 +182,15 @@ _NOT_AIRED = Refusal(
 _NOTHING = ("none_found", "none_taken", search_state.UNNAMED_PACKS)
 #: Why one a person chose is not taken now and may be later.
 #: One chosen in a search of the whole show is also seen in those of its other seasons.
-_PASSES = frozenset({Reason.NO_SPACE, Reason.QUEUED, Reason.NOT_AIRED, Reason.WRONG_SEASON})
+_PASSES = frozenset(
+    {
+        Reason.NO_SPACE,
+        Reason.NO_SPARE_ROOM,
+        Reason.QUEUED,
+        Reason.NOT_AIRED,
+        Reason.WRONG_SEASON,
+    }
+)
 #: The most queries a search asks again for the releases chosen, but for the further pages of one.
 AGAIN_MOST = 6
 #: The searches that keep to an even spread over the day.
@@ -691,6 +699,7 @@ class SearchRunner:
         others = allowance.with_another_shows_file(
             self._connect(), {i for c in ranked for i in c.episode_ids}
         )
+        spared = wishes.spared(self._connect(), ctx.unit.kind, ctx.unit.title_id)
         left = list(ranked)
         #: Packs held for the files they replace, though they also bring something missing, and
         #: upgrades of what those hold, which sent first would shut them out.
@@ -745,6 +754,7 @@ class SearchRunner:
                         requested_by=requested_by,
                         asked=theirs,
                         only_way=only_way and missing,
+                        spared=any(_key(c) in spared for c in (pick, *pick.fallbacks)),
                         still_wanted=partial(still_wanted, ctx=ctx, slots=slots, now=self._clock()),
                     )
                 except HeldBack as exc:
@@ -1670,9 +1680,11 @@ class SearchRunner:
         left out: it could be told apart from no other, nor blocklisted. A release that is not a
         season pack is refused while an episode it holds has not aired. With *any_size* none is
         refused for want of room. With *fills* a season a person chose holds only the episodes with
-        no file, as their word has it take no file's place."""
+        no file, as their word has it take no file's place, and one that no title goes for any
+        more lacks room only beside the others."""
         free = None if any_size else free_bytes_for(conn, ctx.unit)
-        room = allowance.room_for(conn, ctx, free)
+        spared = wishes.spared(conn, ctx.unit.kind, ctx.unit.title_id) if fills else frozenset()
+        room = allowance.room_for(conn, ctx, free, spared)
         bad = failures.bad_uploads(conn, ctx.unit.kind, ctx.unit.title_id)
         verdicts: dict[tuple[int, str], Verdict] = {}
         for hit in hits:
@@ -1691,6 +1703,16 @@ class SearchRunner:
                         # Only now, as its size is that of the whole season.
                         filling = replace(candidate, episode_ids=empty)
                         verdict = replace(verdict, candidate=filling)
+                    if _key(candidate) in spared:
+                        verdict = replace(
+                            verdict,
+                            rejections=tuple(
+                                replace(r, reason=Reason.NO_SPARE_ROOM)
+                                if r.reason is Reason.NO_SPACE
+                                else r
+                                for r in verdict.rejections
+                            ),
+                        )
                     verdicts[_key(candidate)] = verdict
             except sqlite3.Error:
                 # The database failing is no fault of this post's.
@@ -1936,7 +1958,7 @@ def _none_taken(
     conn: sqlite3.Connection, ctx: TitleContext, verdicts: list[Verdict], tried: Iterable[Verdict]
 ) -> str:
     """How a search that took none of *verdicts* ended: ``NO_SPACE`` when only want of room kept
-    one out of those still *tried*, ``UNSURE_NO_SPACE`` when no title is to go for any such,
+    one out of those still *tried*, ``UNSURE_NO_SPACE`` when it may be another title's, as any such,
     ``UNNAMED_PACKS`` when there was nothing else."""
     full = [
         v.candidate
@@ -1946,6 +1968,10 @@ def _none_taken(
     if full:
         spared = all(unsure(c, ctx) for c in full)
         return search_state.UNSURE_NO_SPACE if spared else search_state.NO_SPACE
+    if any(
+        v.rejections and {r.reason for r in v.rejections} == {Reason.NO_SPARE_ROOM} for v in tried
+    ):
+        return search_state.NO_SPACE
     only = _only_unnamed_packs(conn, ctx, verdicts)
     return search_state.UNNAMED_PACKS if only else "none_taken"
 

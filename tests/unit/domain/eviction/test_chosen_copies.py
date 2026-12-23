@@ -31,6 +31,7 @@ from mediaman.domain.engine.api import (
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.decide.types import Unit
+from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.grab.grabber import GONE
 from mediaman.domain.engine.importing.run import not_placed_reason
 from mediaman.domain.engine.indexers.newznab import (
@@ -1245,6 +1246,140 @@ def test_a_word_on_the_rest_of_a_season_ends_its_choice_and_nothing_less_does(wo
 
         [left] = state.chosen_releases(conn, "tv", title)
         assert left["wish"]["ref"] == asked.ref != season["wish"]["ref"]
+
+
+def _came(world, hunt, episodes: int, *, marked: str | None = None) -> None:  # noqa: F811
+    """A file of each of the first *episodes* came another way."""
+    conn = world.conn
+    for n, episode in enumerate(store.list_episodes(conn, hunt.unit.title_id)[:episodes], 1):
+        if episode["file_id"] is not None:
+            continue
+        store.record_episode_file(conn, (episode["id"],), f"{n}.mkv", ISO, size_bytes=UNIT)
+        world.listed(world.library / "Quiet Engines" / f"{n}.mkv", 1)
+    conn.execute("UPDATE engine_episode_files SET other_show_state = ?", (marked,))
+    conn.commit()
+    world.set_free(10)
+    wishes.search_again(conn, world.now)
+
+
+@pytest.mark.parametrize(
+    ("came", "why", "makes_room"),
+    [
+        (0, "", True),
+        (2, "", True),
+        (3, "", False),
+        (2, "chosen before the number was kept", False),
+        (3, "marked for replacement", False),
+    ],
+)
+def test_titles_go_for_a_chosen_season_only_while_half_its_episodes_have_no_file(
+    world,  # noqa: F811
+    search,  # noqa: F811
+    came,
+    why,
+    makes_room,
+):
+    conn, had = world.conn, _Episodes({"S01": 12})
+    with _Hunt(world, [""] * 4, had, _Sent(world)) as hunt:
+        _another_quiet_engines(conn)
+        world.set_free(10)
+        _yes_to_it(world, hunt)
+        if why == "chosen before the number was kept":
+            conn.execute("UPDATE engine_meta SET value = json_remove(value, '$[0].of')")
+            conn.commit()
+        _came(world, hunt, came, marked="again" if why == "marked for replacement" else None)
+
+        world.now += timedelta(hours=1)
+        assert hunt.search() == "no_space"
+        assert wishes.in_question(conn, world.now) == [], "they said yes to it already"
+        assert len(world.engine.wishes()) == makes_room
+        assert world.evicts() == (12 if makes_room else 0)
+        assert state.titles_chosen_for(conn) != []
+
+
+def test_a_season_of_which_little_is_missing_takes_only_room_no_title_goes_for(
+    world,  # noqa: F811
+    search,  # noqa: F811
+    monkeypatch,
+):
+    conn, had = world.conn, _Episodes({"S01": 12})
+    monkeypatch.setattr(downloads_space, "GB", UNIT)
+    monkeypatch.setattr(downloads_space, "library_disks", lambda conn: run.library_disks(conn))
+    monkeypatch.setattr(titles, "now_utc", lambda: world.now)
+    with _Hunt(world, [""] * 4, had, _Sent(world)) as hunt:
+        _another_quiet_engines(conn)
+        world.set_free(10)
+        _yes_to_it(world, hunt)
+        _came(world, hunt, 3)
+        # It would fit, but into the 10 units that are to stay free.
+        world.set_free(14)
+        world.now += timedelta(hours=1)
+        assert hunt.search() == "no_space" and had.fetched == []
+
+        with monkeypatch.context() as shown:
+            shown.setattr(current, "_published", [_live(world, hunt)])
+            titles.reset()
+            [row] = [r for r in titles.built(conn, "0" * 64).rows if r.media == TitleKey("tv", 900)]
+            titles.reset()
+        assert (row.item["told"], row.item["room"]["need"]) == ("no_space", 8 * UNIT)
+        assert "room" not in row.item["can"]
+
+        world.set_free(40)
+        world.now += timedelta(hours=1)
+        assert hunt.search() == "grabbed"
+        last = store.list_episodes(conn, hunt.unit.title_id)[3]["id"]
+        items = conn.execute("SELECT episode_id FROM engine_grab_items").fetchall()
+        assert [tuple(row) for row in items] == [(last,)]
+        # Nor does one go for it on its way, though the room is taken by something else.
+        world.set_free(12)
+        assert world.evicts() == 0
+
+
+def test_a_season_taken_back_as_its_room_was_wanted_is_not_asked_about_again(world, search):  # noqa: F811
+    conn, had = world.conn, _Episodes({"S01": 12})
+    with _Hunt(world, [""] * 4, had, _Sent(world)) as hunt:
+        _another_quiet_engines(conn)
+        world.set_free(10)
+        _yes_to_it(world, hunt)
+        _came(world, hunt, 3)
+        world.set_free(40)
+        assert hunt.search() == "grabbed"
+        [ref] = _states(world)
+
+        world.set_free(10)
+        assert allowance.take_back(conn, ref, world.now)
+        world.now += timedelta(hours=1)
+        assert hunt.search() == "no_space"
+        assert wishes.in_question(conn, world.now) == [] and world.engine.wishes() == ()
+        # It ends with the last of its episodes.
+        _came(world, hunt, 4)
+        assert state.titles_chosen_for(conn) == []
+
+
+@pytest.mark.parametrize("fits", [True, False])
+def test_a_season_of_which_little_is_missing_shuts_out_no_other_release_of_that(
+    world,  # noqa: F811
+    search,  # noqa: F811
+    fits,
+):
+    conn, had = world.conn, _Episodes({"S01": 20})
+    with _Hunt(world, [""] * 4, had, _Sent(world)) as hunt:
+        _another_quiet_engines(conn)
+        world.set_free(10)
+        season = _yes_to_it(world, hunt)
+        _came(world, hunt, 3)
+        had.offered = {"S01": 20, "S01E04": 2}
+        world.set_free(14 if fits else 11)
+        world.now += timedelta(hours=1)
+
+        if fits:
+            assert hunt.search() == "grabbed" and had.fetched == ["S01E04"]
+            return
+        single = _yes_to_it(world, hunt)
+        assert single.name != season.name
+        assert [landing.ref for landing, _ in world.engine.wishes()] == [single.ref]
+        [left] = state.chosen_releases(conn, "tv", hunt.unit.title_id)
+        assert left["wish"]["ref"] == single.ref
 
 
 SILENT = "gone, and the first queries never get an answer"

@@ -199,6 +199,8 @@ class Reason(StrEnum):
     NOT_AN_UPGRADE = "not_an_upgrade"
     BLOCKLISTED = "blocklisted"
     NO_SPACE = "no_space"
+    #: There is too little room that no title would go for, and none is to go for it.
+    NO_SPARE_ROOM = "no_spare_room"
 
 
 @dataclass(frozen=True)
