@@ -49,8 +49,6 @@ class Season:
     #: The show is unwanted as a whole, its seasons as they were: brought over from Sonarr so.
     unmonitored: bool = False
     evicted: bool = False
-    #: This episode's number waits for a check.
-    checked: int = 0
 
 
 HERE = Season((1, 2, 3))
@@ -60,7 +58,6 @@ STANDS = {
     "here": HERE,
     "here, one to air": AIRING,
     "here, the one to air stopped": replace(AIRING, stopped=(3,)),
-    "here, one waits for a check": Season((1, 2), checked=3),
     "here, off": replace(HERE, off=True),
     "here, off, one listed": Season((1,), listed=1, off=True),
     "here, each switched off": replace(HERE, stopped=(1, 2, 3)),
@@ -93,7 +90,6 @@ VIEWER: dict[str, Result] = {
     "here": (ALL, NONE, True),
     "here, one to air": (ALL, NONE, True),
     "here, the one to air stopped": (ALL, NONE, True),
-    "here, one waits for a check": (ALL, NONE, True),
     "here, off": (NONE, NONE, False),
     "here, off, one listed": (NONE, NONE, False),
     "here, each switched off": (NONE, NONE, False),
@@ -133,7 +129,6 @@ def _all_of(stands: str) -> Result:
 NOTHING_TO_BRING = {
     "here",
     "here, one to air",
-    "here, one waits for a check",
     "here, off",
     "here, off, one listed",
     "here, each switched off",
@@ -231,8 +226,6 @@ def _add(conn, engine: LiveEngine, number: int, season: Season) -> None:
         )  # fmt: skip
         if n in season.files:
             store.add_episode_file(conn, episode, f"{number}x{n}.mkv", STAMP, quality_name=LOW)
-        if n == season.checked:
-            conn.execute("UPDATE engine_episodes SET numbering_review = 1 WHERE id = ?", (episode,))
     conn.execute("UPDATE engine_seasons SET monitored = 1 WHERE season_number = ?", (number,))
     if season.unmonitored:
         conn.execute("UPDATE engine_series SET monitored = 0")

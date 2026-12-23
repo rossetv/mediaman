@@ -1,8 +1,7 @@
 """The write side of the engine API: each function changes the engine tables as the matching
 ``Engine`` method says, and refuses unless the engine is on.
 
-In shadow the engine searches and records but changes nothing a person asked for, so every
-function here raises ``EngineUnavailable`` first, before it reads anything. Things that live
+Unless the engine is on, every function here raises ``EngineUnavailable`` first, before it reads anything. Things that live
 elsewhere are handed in: the download client and path mapping, the metadata sources, and the
 search runner's calls. A download's ref is its tracking id.
 """
@@ -68,7 +67,8 @@ RefreshTitle = Callable[
 #: Removes cancelled jobs from the download client, on the connection of the thread that runs it.
 Removal = Callable[[sqlite3.Connection], object]
 #: Starts a search a person asked for.
-Press = Callable[[Unit], object]
+#: Queues and starts a search a person asked for; ``first`` names the episodes to send ahead.
+Press = Callable[..., object]
 #: Grabs the next release for a unit, or queues a search when none is taken. The ids are the
 #: episodes (or the movie) whose files the download was replacing.
 NextRelease = Callable[[Unit, frozenset[int]], object]
@@ -136,10 +136,14 @@ def _units(key: TitleKey, row: sqlite3.Row, seasons: Collection[int]) -> list[Un
     return [Unit("tv", row["id"], s) for s in sorted(seasons)]
 
 
-def _press(press: Press, units: list[Unit]) -> None:
+def _press(press: Press, units: list[Unit], first: frozenset[EpisodeRef] = frozenset()) -> None:
     for unit in units:
+        soon = frozenset(e for e in first if e.season == unit.season)
         try:
-            press(unit)
+            if soon:
+                press(unit, first=soon)
+            else:
+                press(unit)
         except Exception:
             # What was asked for is written; the planner searches for it on its own.
             logger.exception("starting a search for %s failed", unit)
@@ -477,7 +481,7 @@ def set_episodes_wanted(
     if wanted_now:
         state.unblock_reason(conn, key.kind, row["id"], STOPPED)
         if search:
-            _press(press, _units(key, row, {e.season for e in episodes}))
+            _press(press, _units(key, row, {e.season for e in episodes}), episodes)
         return
     stamp = now.isoformat()
     _stop_grabs(conn, grabs, stamp, UNWANTED, client=client, mapper=mapper)

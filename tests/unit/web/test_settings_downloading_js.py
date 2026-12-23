@@ -99,7 +99,6 @@ def test_nothing_of_what_nzbget_was_last_heard_to_fail_at_is_shown_while_it_is_a
     # What the database knows is told; the fault of NZBGet's beside it is not.
     assert got["news"]["early"]["rows"] == []
     assert got["news"]["early"]["titles"] == ["Example Indexer refuses your key"]
-    assert got["trial"]["early"]["rows"] == []
 
 
 def test_the_card_holds_the_room_of_the_old_fault_so_that_nothing_under_it_moves(seen) -> None:

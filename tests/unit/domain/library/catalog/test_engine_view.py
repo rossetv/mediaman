@@ -91,8 +91,8 @@ def _grab(engine: FakeEngine, release: Release) -> str:
     return engine.grab(release)
 
 
-@pytest.mark.parametrize("mode", ["off", "shadow"])
-def test_off_and_shadow_show_no_state_and_never_ask_the_engine(monkeypatch, mode):
+@pytest.mark.parametrize("mode", ["off"])
+def test_off_shows_no_state_and_never_asks_the_engine(monkeypatch, mode):
     monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
     monkeypatch.setattr(current, "_published", [_Boom()])
     view = catalog.download_view()

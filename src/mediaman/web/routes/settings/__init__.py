@@ -46,7 +46,6 @@ from mediaman.web.routes.settings.ai_budget import router as ai_budget_router
 from mediaman.web.routes.settings.api import MODEL_KEYS
 from mediaman.web.routes.settings.api import router as api_router
 from mediaman.web.routes.settings.engine_clients import router as engine_clients_router
-from mediaman.web.routes.settings.engine_doubts import router as engine_doubts_router
 from mediaman.web.routes.settings.engine_downloading import known_body
 from mediaman.web.routes.settings.engine_downloading import router as engine_downloading_router
 from mediaman.web.routes.settings.engine_files import router as engine_files_router
@@ -79,16 +78,6 @@ _ZONE_REGIONS = (
     "Indian/",
     "Pacific/",
 )
-
-
-def _to_check(conn: sqlite3.Connection) -> str:
-    """What waits for a person in Quality & Files, as "7 episodes"; "" for nothing."""
-    if not engine_settings_shown():
-        return ""
-    from mediaman.domain.engine import quality_files
-
-    n = quality_files.episodes_to_check(conn)
-    return f"{n:,} episode{'' if n == 1 else 's'}" if n else ""
 
 
 def _swaps_held_by_arr(conn: sqlite3.Connection) -> bool:
@@ -206,7 +195,6 @@ def settings_page(request: Request) -> Response:
             "ai_picks_people": len(picks_people(conn, now_utc())),
             "engine_settings": engine_settings_shown(),
             "engine_on": engine_mode() == "on",
-            "files_to_check": _to_check(conn),
             "storage_shape": storage_shape(conn),
             # Neither waits on a disk or on NZBGet: the page reads the rest.
             "setup_state": _sent_with_pane(
@@ -232,6 +220,5 @@ router.include_router(engine_indexers_router)
 router.include_router(engine_clients_router)
 router.include_router(engine_media_router)
 router.include_router(engine_files_router)
-router.include_router(engine_doubts_router)
 router.include_router(engine_test_router)
 router.include_router(engine_downloading_router)

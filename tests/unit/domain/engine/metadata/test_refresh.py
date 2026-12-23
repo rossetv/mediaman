@@ -227,7 +227,6 @@ def test_numbers_xem_gave_are_kept_while_it_is_down_and_no_other_count_joins_the
     rows = store.list_episodes(conn, series)
     assert [r["absolute_number"] for r in rows] == [11, 12, 13, None]
     assert [r["scene_season"] for r in rows] == [2, 2, 2, None]
-    assert not any(r["numbering_review"] for r in rows)
 
 
 def test_an_anime_added_while_xem_is_down_is_numbered_once_it_answers_within_the_hour(conn):
@@ -806,46 +805,34 @@ def _list(tmdb, *extra):
     tmdb.infos[1] = replace(stored, seasons=listed)
 
 
-def _review(conn, series):
+def _listed(conn, series):
     return [
         (r["season_number"], r["episode_number"], r["title"])
-        for r in store.episodes_for_review(conn, series)
+        for r in store.list_episodes(conn, series)
     ]
 
 
-def test_a_new_episode_that_cannot_be_placed_is_put_up_for_review_and_logged_once(conn, caplog):
+_STORED = [(1, 1, "Part 1"), (1, 2, "Part 2")]
+
+
+def test_a_new_episode_that_cannot_be_placed_is_wanted_at_the_sources_number(conn, caplog):
     first = EpisodeInfo(3, 1, title="Later", tmdb_episode_id=301, air_date_utc="2020-03-01")
     profile = conn.execute("SELECT id FROM engine_quality_profiles WHERE kind = 'tv'").fetchone()
     series, tmdb, sources = _frozen_listing(conn, first, profile_id=profile["id"])
     for day in (0, 1):
         refresh_title(conn, "series", series, NOW + timedelta(days=day), sources)
-    assert _review(conn, series) == [(3, 1, "Later")]
+    assert _listed(conn, series) == [*_STORED, (3, 1, "Later")]
     assert caplog.text.count("S03E01") == 1
-    # Only shown: no search knows of it, or a pack of its season would be refused for it.
-    shown = store.episodes_for_review(conn, series)[0]["id"]
-    assert shown not in {e.id for e in load_context(conn, Unit("tv", series, 1), NOW).episodes}
-    # The one put up is no proof of how its season is numbered: the next is not taken.
+    added = store.list_episodes(conn, series)[2]["id"]
+    assert added in load_context(conn, Unit("tv", series, 3), NOW).wanted
     then = EpisodeInfo(3, 2, title="Later still", tmdb_episode_id=302, air_date_utc="2020-03-08")
     _list(tmdb, first, then)
     refresh_title(conn, "series", series, NOW + timedelta(days=2), sources)
-    assert _review(conn, series) == [(3, 1, "Later"), (3, 2, "Later still")]
-
-
-def test_a_new_episode_at_a_held_number_is_noted_on_that_episode_which_stays_wanted(conn):
-    other = EpisodeInfo(1, 2, title="Other", tmdb_episode_id=999, air_date_utc="2020-02-01")
-    series, _, sources = _frozen_listing(conn, other)
-    refresh_title(conn, "series", series, NOW, sources)
-    refresh_title(conn, "series", series, NOW + timedelta(days=1), sources)
-    assert _review(conn, series) == [(1, 2, "Part 2")]
-    held = store.episodes_for_review(conn, series)[0]
-    assert not held["numbering_review"]  # what every search goes by
-    store.accept_source_numbering(conn, held["id"])
-    refresh_title(conn, "series", series, NOW + timedelta(days=2), sources)
-    assert _review(conn, series) == []
+    assert _listed(conn, series) == [*_STORED, (3, 1, "Later"), (3, 2, "Later still")]
 
 
 @pytest.mark.parametrize("stored", ["on disk", "with no air date"])
-def test_a_new_episode_at_the_number_of_one_on_disk_or_undated_is_noted(conn, stored):
+def test_a_new_episode_at_the_number_of_one_on_disk_or_undated_changes_nothing(conn, stored):
     series, tmdb, sources = _frozen_listing(conn)
     # The source lists another, later S01E02 and no longer the stored one.
     first = _info(episodes=1).seasons[0].episodes[0]
@@ -859,15 +846,14 @@ def test_a_new_episode_at_the_number_of_one_on_disk_or_undated_is_noted(conn, st
         conn.commit()
     before = store.get_episode(conn, second)
     refresh_title(conn, "series", series, NOW, sources)
-    assert _review(conn, series) == [(1, 2, "Part 2")]
-    held = store.get_episode(conn, second)
-    assert (held["numbering_review"], held["file_id"]) == (0, before["file_id"])
+    assert _listed(conn, series) == _STORED
+    assert store.get_episode(conn, second)["file_id"] == before["file_id"]
 
 
 @pytest.mark.parametrize(
     "ids", [{"tvdb_episode_id": 502}, {"tmdb_episode_id": 102}], ids=["no TMDB id", "made anew"]
 )
-def test_a_stored_episode_listed_under_other_ids_and_title_is_not_put_up(conn, ids):
+def test_a_stored_episode_listed_under_other_ids_and_title_is_not_added_again(conn, ids):
     series = _series(conn, numbering_source="frozen")
     store.add_season(conn, series, 1, True)
     store.add_episode(
@@ -880,7 +866,7 @@ def test_a_stored_episode_listed_under_other_ids_and_title_is_not_put_up(conn, i
     _list(tmdb)
     tmdb.infos[1] = replace(tmdb.infos[1], seasons=(SeasonInfo(1, (first, again)),))
     refresh_title(conn, "series", series, NOW, _sources(conn, tmdb=tmdb))
-    assert _review(conn, series) == []
+    assert _listed(conn, series) == _STORED
 
 
 @pytest.mark.parametrize(
@@ -888,13 +874,11 @@ def test_a_stored_episode_listed_under_other_ids_and_title_is_not_put_up(conn, i
     [("2019-01-01", "all"), ("2020-02-01", "none")],
     ids=["an old one", "a show not followed"],
 )
-def test_nothing_is_put_up_for_an_episode_that_is_not_a_followed_shows_new_one(
-    conn, aired, follows
-):
+def test_nothing_is_added_for_an_episode_that_is_not_a_followed_shows_new_one(conn, aired, follows):
     other = EpisodeInfo(1, 2, title="Other", tmdb_episode_id=999, air_date_utc=aired)
     series, _, sources = _frozen_listing(conn, other, monitor_new=follows)
     refresh_title(conn, "series", series, NOW, sources)
-    assert _review(conn, series) == []
+    assert _listed(conn, series) == _STORED
 
 
 def _rested_movies(conn, *monitored):
