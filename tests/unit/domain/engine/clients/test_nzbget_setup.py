@@ -1102,8 +1102,8 @@ def client_id(database):
             [(f"/dat/films/{DEEP}", f"/media/films/{DEEP}"), ("/data/films", "/media/films")],
             "/data/tv",
         ),
-        # Of two words on one path of NZBGet's the first counts.
-        ([("/data/tv", "/media/tv"), ("/data/tv", "/old/tv")], "/data/tv"),
+        # A later word on one path of NZBGet's takes the earlier one's place.
+        ([("/data/tv", "/old/tv"), ("/data/tv/", "/media/tv")], "/data/tv"),
     ],
 )
 def test_a_category_folder_is_named_as_nzbget_sees_it_or_not_at_all(
@@ -1129,6 +1129,17 @@ def test_two_incoming_folders_in_one_library_each_keep_their_name(database, clie
 
     for name in ("mm-tv", "mm-anime"):
         assert mapper.map(f"/dl/{name}/x") == f"/media/tv/.mediaman-incoming/{name}/x"
+
+
+def test_of_two_words_saved_long_ago_on_one_path_the_first_counts(database, client_id):
+    with database:
+        database.executemany(
+            "INSERT INTO engine_remote_path_mappings (client_id, remote_prefix, local_prefix)"
+            " VALUES (?, '/data/tv', ?)",
+            [(client_id, "/media/tv"), (client_id, "/old/tv")],
+        )
+
+    assert known_names(database, client_id).pairs == [("/data/tv", "/media/tv")]
 
 
 def test_two_names_of_one_folder_both_find_what_nzbget_has_there(database, client_id):

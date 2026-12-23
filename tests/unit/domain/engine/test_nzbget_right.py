@@ -516,9 +516,16 @@ def test_a_folder_nzbget_cannot_use_is_asked_about_again_ever_more_seldom(conn, 
         _look()
         clock.sleep(5)
     assert len(nzbget.tested) == 5
+    for _ in range(200):
+        _look()
+        clock.sleep(1800)
+    asked = len(nzbget.tested)
+    clock.sleep(3600)  # however long it has said no
+    _look()
+    assert len(nzbget.tested) == asked + 1
 
     nzbget.why_not = lambda _folder: ""
-    clock.sleep(500)
+    clock.sleep(3600)
     _look()
 
     assert b"mm-tv" in nzbget.file

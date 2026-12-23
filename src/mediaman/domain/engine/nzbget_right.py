@@ -41,6 +41,8 @@ logger = logging.getLogger(__name__)
 #: How long after a refused save the next is tried, doubled each time up to the longest.
 _AGAIN_S = 30.0
 _LONGEST_S = 86400.0
+#: The same for asking again about a folder NZBGet could not use, which writes nothing.
+_LONGEST_ASK_S = 3600.0
 #: How long what was done is told.
 _TOLD_S = 600.0
 #: The reasons of ``SetupNotDone`` that pass by themselves.
@@ -206,7 +208,7 @@ def _asks(
         return ""
     room = made and shutil.disk_usage(here).free > _ROOM_FOR_TEST
     said = nzbget_setup.sees(client, named) if room else "unknown"
-    pause = min(max(pause * 2, _AGAIN_S), _LONGEST_S)
+    pause = min(max(pause * 2, _AGAIN_S), _LONGEST_ASK_S)
     _seen[named] = (said, now + pause if said in ("no", "shut") else math.inf, pause)
     return said
 

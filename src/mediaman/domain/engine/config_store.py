@@ -640,7 +640,14 @@ def delete_client(conn: sqlite3.Connection, client_id: int) -> None:
 def add_path_mapping(
     conn: sqlite3.Connection, client_id: int, remote_prefix: str, local_prefix: str
 ) -> int:
+    """Save what the client calls a folder, in the place of any earlier word on the same path of
+    its own."""
     with write_transaction(conn):
+        conn.execute(
+            "DELETE FROM engine_remote_path_mappings"
+            " WHERE client_id = ? AND rtrim(remote_prefix, '/') = rtrim(?, '/')",
+            (client_id, remote_prefix),
+        )
         cur = conn.execute(
             "INSERT INTO engine_remote_path_mappings (client_id, remote_prefix, local_prefix)"
             " VALUES (?, ?, ?)",
