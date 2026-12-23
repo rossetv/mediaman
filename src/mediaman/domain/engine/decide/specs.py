@@ -698,8 +698,7 @@ def _too_early(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
     # A special's date is too often wrong to hold a post to it.
     dates = [e.aired_at for e in ctx.episodes if e.id in candidate.episode_ids and e.season]
     posted = parse_iso_utc(candidate.published_at)
-    # Of several the last: a post that old cannot hold them all.
-    if posted and dates and all(dates) and posted < max(filter(None, dates)) - _AIR_SLACK:
+    if posted and dates and all(dates) and posted < min(filter(None, dates)) - _AIR_SLACK:
         text = "it was posted before the episode aired"
         return [Refusal(RejectionKind.GROUP, text, Reason.BEFORE_AIRED)]
     if not ctx.home_at or _reissued(ctx) or not ctx.read_at:

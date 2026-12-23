@@ -139,6 +139,21 @@ def test_the_one_episode_asked_for_comes_from_a_pack_where_only_a_pack_has_it(ho
     assert _brought(home) == {(1, 2)}
 
 
+def test_a_season_with_one_episode_dated_long_after_its_pack_still_takes_it(home):
+    posted = NOW - timedelta(days=900)
+    show = _season(home, 4, aired=posted - timedelta(days=30))
+    home.conn.execute(
+        "UPDATE engine_episodes SET air_date_utc = ? WHERE episode_number = 4",
+        ((posted + timedelta(days=730)).isoformat(),),
+    )
+    home.conn.commit()
+    home.indexer(post(PACK, hours=900 * 24, gb=8))
+
+    home.press(Unit("tv", show, 1))
+
+    assert home.client.sent == [PACK]
+
+
 def test_a_pack_fills_in_for_a_single_episode_that_is_gone(home, monkeypatch):
     show = _season(home, 3, here={1: "Example.Show.S01E01.1080p.WEB-DL.x264-OLD"})
     home.indexer(post(PACK, gb=8), post(_single(2)), post(_single(3)))

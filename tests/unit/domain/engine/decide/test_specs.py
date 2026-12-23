@@ -1010,7 +1010,7 @@ def test_a_web_or_disc_name_long_before_the_home_date_is_refused(name, days_off,
         # A season may all go online on one day while the guide dates it week by week.
         ("Example.Show.S01E02.1080p.WEB-DL-GRP", 365, False),
         ("Example.Show.S01E02.1080p.WEB-DL-GRP", None, False),
-        # A pack is held to the last of its episodes.
+        # A pack is held to the first of its episodes.
         ("Example.Show.S01.1080p.WEB-DL-GRP", 366, True),
         ("Example.Show.S00E01.1080p.WEB-DL-GRP", 900, False),
     ],
@@ -1172,16 +1172,6 @@ def test_a_cinema_word_where_a_group_stands_still_hints_in_an_unnamed_copy(endin
     verdict = _judge(f"Example.Show.S01E02{ending}", _old(), size=400 * MB)
 
     assert _reasons(verdict) == {Reason.CINEMA_RECORDING}
-
-
-def test_a_pack_is_held_to_the_air_date_of_its_last_episode() -> None:
-    episodes = (
-        Episode(101, 1, 1, aired_at=POSTED - timedelta(days=900)),
-        Episode(201, 2, 1, aired_at=POSTED + timedelta(days=400)),
-    )
-    ctx = _tv(unit=Unit("tv", 1), episodes=episodes, wanted=frozenset({101, 201}))
-
-    assert Reason.BEFORE_AIRED in _reasons(_judge("Example.Show.S01-S02.1080p.WEB-DL-GRP", ctx))
 
 
 @pytest.mark.parametrize(
