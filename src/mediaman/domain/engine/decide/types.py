@@ -45,6 +45,8 @@ class Episode:
     scene_absolute: int | None = None
     #: Aired, or airs within a day: a season pack is taken only once all of it has.
     aired: bool = True
+    #: From when it may have aired; None where not known.
+    aired_at: datetime | None = None
     #: The day it aired, or both it may have, where the show's releases are named by it.
     asked_days: tuple[date, ...] = ()
 

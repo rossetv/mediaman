@@ -83,6 +83,8 @@ _SEASON = re.compile(
 
 #: How long before the home date a disc or streaming copy may still be a real one.
 _HOME_SOON = timedelta(days=14)
+#: Air dates are a day out often enough, by time zone.
+_AIR_SLACK = timedelta(days=2)
 _PROFILE = RejectionKind.PROFILE
 _UNFIT = {
     names.SUBTITLE_PACK: Reason.SUBTITLE_PACK,
@@ -632,8 +634,17 @@ def _packs(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
 
 
 def _too_early(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
-    """A name that says a source there cannot be yet."""
-    if chosen(candidate, ctx) or not ctx.home_at or not ctx.read_at:
+    """A post from before there could be any copy, or a name that says a source there cannot be
+    yet."""
+    if chosen(candidate, ctx):
+        return []
+    # A special's date is too often wrong to hold a post to it.
+    dates = [e.aired_at for e in ctx.episodes if e.id in candidate.episode_ids and e.season]
+    posted = parse_iso_utc(candidate.published_at)
+    if posted and dates and all(dates) and posted < min(filter(None, dates)) - _AIR_SLACK:
+        text = "it was posted before the episode aired"
+        return [Refusal(RejectionKind.GROUP, text, Reason.BEFORE_AIRED)]
+    if not ctx.home_at or not ctx.read_at:
         return []
     quality = candidate.quality
     at_home = quality.source in (Source.DVD, Source.WEBDL, Source.WEBRIP, Source.BLURAY)

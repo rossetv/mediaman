@@ -554,6 +554,7 @@ def _series(
                 if aired is None
                 else aired <= now + AIRS_SOON,
                 asked_days=asked_days(row) if by_date else (),
+                aired_at=may_air_at(row["air_date_utc"]),
             )
         )
         if evicted_season:

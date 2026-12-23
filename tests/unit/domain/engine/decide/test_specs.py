@@ -828,6 +828,8 @@ _CASES = [
      _tv(episodes=(*EPISODES[:2], Episode(103, 1, 3, aired=False))), {}),
     (Reason.BEFORE_HOME, f"{FILM}.1080p.WEB-DL-GRP",
      _movie(home_at=POSTED + timedelta(days=30), read_at=POSTED), {}),
+    (Reason.BEFORE_AIRED, EPISODE,
+     _tv(episodes=(Episode(102, 1, 2, aired_at=POSTED + timedelta(days=5)),)), {}),
     (Reason.EVICTED, EPISODE, _tv(evicted=frozenset({102}), wanted=WANTED - {102}), {}),
     (Reason.NOT_WANTED, EPISODE, _tv(wanted=WANTED - {102}), {}),
     (Reason.QUEUED, EPISODE, _tv(active=frozenset({102})), {}),
@@ -989,3 +991,26 @@ def test_a_web_or_disc_name_long_before_the_home_date_is_refused(name, days_off,
     assert (Reason.BEFORE_HOME in _reasons(verdict)) is early
     picked = _movie(home_at=home_at, read_at=POSTED, chosen=frozenset({(3, "guid-1")}))
     assert Reason.BEFORE_HOME not in _reasons(_judge(name, picked))
+
+
+@pytest.mark.parametrize(
+    ("name", "days_after", "early"),
+    [
+        ("Example.Show.S01E02.1080p.WEB-DL-GRP", 3, True),
+        ("Example.Show.S01E02.1080p.WEB-DL-GRP", 2, False),
+        ("Example.Show.S01E02.1080p.WEB-DL-GRP", None, False),
+        # A pack is held to the first of its episodes.
+        ("Example.Show.S01.1080p.WEB-DL-GRP", 3, True),
+        ("Example.Show.S00E01.1080p.WEB-DL-GRP", 30, False),
+    ],
+)
+def test_a_post_older_than_the_episodes_air_date_is_refused(name, days_after, early) -> None:
+    aired = None if days_after is None else POSTED + timedelta(days=days_after)
+    episodes = (
+        Episode(1, 0, 1, aired_at=aired),
+        Episode(101, 1, 1, aired_at=aired),
+        Episode(102, 1, 2, aired_at=aired),
+    )
+    ctx = _tv(unit=Unit("tv", 1), episodes=episodes, wanted=frozenset({1, 101, 102}))
+
+    assert (Reason.BEFORE_AIRED in _reasons(_judge(name, ctx))) is early
