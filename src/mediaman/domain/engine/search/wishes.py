@@ -733,21 +733,22 @@ def record_choice(
     conn: sqlite3.Connection,
     unit: Unit,
     key: TitleKey,
-    asked: tuple[int | None, int | None],
-    release: str,
+    season: int | None,
+    release: Release,
     ref: str,
     by: str | None,
 ) -> None:
-    """Keep in History that *by* chose *release* for the season and episode *asked*."""
-    season, episode = asked
+    """Keep in History that *by* chose *release*, which holds the episodes it takes, for the film
+    or the *season*."""
     title = state._title(conn, unit.kind, unit.title_id)
-    one = "" if episode is None else f" e:{episode}"
+    takes = ",".join(str(e.number) for e in release.episodes)
+    held = f" e:{takes}" if takes else ""
     with state.own_transaction(conn):
         log_audit(
             conn,
             _choice_id(key, season),
             "copy_chosen",
-            f"Chose a copy of '{title['title'] if title else ''}': {release}. [ref:{ref}{one}]",
+            f"Chose a copy of '{title['title'] if title else ''}': {release.name}. [ref:{ref}{held}]",
             actor=by,
         )
 
@@ -765,7 +766,7 @@ def last_choice(
         (_choice_id(key, season),),
     ):
         tag = CHOICE_TAG.search(detail)
-        if tag and (episode is None or tag["episode"] in (None, str(episode))):
+        if tag and (episode is None or str(episode) in (tag["episodes"] or "").split(",")):
             release = detail[: tag.start()].partition("': ")[2].removesuffix(".")
             chosen.append((release, at, tag["ref"]))
     if not chosen:

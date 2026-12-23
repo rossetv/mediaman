@@ -671,9 +671,9 @@ _SHORT = {
 }
 
 
-#: How the History line of a copy chosen by hand ends: the ref of its download and, where one
-#: episode was asked for, its number.
-CHOICE_TAG = re.compile(r" \[ref:(?P<ref>[^\]\s]+)(?: e:(?P<episode>\d+))?\]$")
+#: How the History line of a copy chosen by hand ends: the ref of its download and, of a show,
+#: the numbers of the episodes the choice takes.
+CHOICE_TAG = re.compile(r" \[ref:(?P<ref>[^\]\s]+)(?: e:(?P<episodes>[\d,]+))?\]$")
 
 
 @dataclass(frozen=True)

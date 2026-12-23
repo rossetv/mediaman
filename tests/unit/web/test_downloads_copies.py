@@ -432,7 +432,7 @@ def test_a_chosen_copy_is_on_record_and_so_is_its_failing(home, conn, engine, ad
     assert home.client.sent == [OTHER, WEB]
     assert engine().last_choice(title).no_good == "the files could not be repaired"
     failed = f"{OTHER}: the files could not be repaired"
-    assert ("The copy chosen of", failed) in lines()
+    assert ("The chosen copy of", failed) in lines()
 
 
 def test_the_file_that_came_from_a_chosen_copy_is_known_as_chosen_by_hand(
@@ -453,5 +453,5 @@ def test_the_file_that_came_from_a_chosen_copy_is_known_as_chosen_by_hand(
 
     assert engine().last_choice(title, 1).here
     assert engine().last_choice(title, 1, 1).here
-    assert not engine().last_choice(title, 1, 2).here
+    assert engine().last_choice(title, 1, 2) is None
     assert engine().last_choice(title, 2) is None

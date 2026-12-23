@@ -177,8 +177,10 @@ class FakeEngine:
         self._row_ids: dict[tuple[str, object], int] = {}
         self._grabs: dict[str, _Grab] = {}
         self._events: list[Event] = []
-        #: What was chosen by hand: of what, the release, when, its ref and the episode asked.
-        self._chosen: list[tuple[tuple[TitleKey, int | None], str, datetime, str, int | None]] = []
+        #: What was chosen by hand: of what, the release, when, its ref and the episodes it takes.
+        self._chosen: list[
+            tuple[tuple[TitleKey, int | None], str, datetime, str, tuple[int, ...]]
+        ] = []
         self._next_seq = itertools.count(1)
         self._pending: list[TitleKey] = []
         self._failures: dict[tuple[TitleKey, Unit], int] = {}
@@ -637,8 +639,8 @@ class FakeEngine:
     ) -> LastChoice | None:
         chosen = [
             (release, at, ref)
-            for of, release, at, ref, one in reversed(self._chosen)
-            if of == (key, season) and (episode is None or one in (None, episode))
+            for of, release, at, ref, held in reversed(self._chosen)
+            if of == (key, season) and (episode is None or episode in held)
         ]
         if not chosen:
             return None
@@ -706,7 +708,8 @@ class FakeEngine:
             grab = self._grabs[ref]
             grab.status, grab.attention = QueueStatus.NEEDS_ATTENTION, NO_ROOM
             grab.unfetched = True
-        self._chosen.append(((key, season), offered.name, self._now, ref, episode))
+        held = tuple(e.number for e in offered.episodes)
+        self._chosen.append(((key, season), offered.name, self._now, ref, held))
         return Choice(offered.name, ref, waits_for_room=lacks)
 
     def grab(

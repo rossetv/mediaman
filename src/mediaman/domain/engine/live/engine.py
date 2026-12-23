@@ -560,7 +560,7 @@ class LiveEngine:
                 ref = wishes.keep(
                     conn, ctx.unit, verdict.candidate, self._clock(), picked=True, by_hand=True
                 )
-                wishes.record_choice(conn, ctx.unit, key, (season, episode), release.name, ref, by)
+                wishes.record_choice(conn, ctx.unit, key, season, release, ref, by)
                 return api.Choice(release.name, ref, waits_for_room=True)
             except GrabRefused:
                 # A search of the engine's own may have been quicker.
@@ -569,7 +569,7 @@ class LiveEngine:
                 ):
                     return here
                 raise
-            wishes.record_choice(conn, ctx.unit, key, (season, episode), release.name, ref, by)
+            wishes.record_choice(conn, ctx.unit, key, season, release, ref, by)
             wishes.give_way(conn, ctx.unit, its, self._clock())
             wishes.tidy(conn, self._clock())
         return api.Choice(release.name, ref)

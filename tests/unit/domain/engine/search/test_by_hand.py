@@ -8,7 +8,7 @@ from datetime import UTC, timedelta
 
 import pytest
 
-from mediaman.domain.engine import state
+from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.api import (
     HOME_RULES,
     AlreadyComing,
@@ -451,6 +451,36 @@ def test_a_season_pack_takes_the_missing_episodes_and_the_files_it_betters(
     )
     missing = {1, 2, 3} - set(have)
     assert {row[0] for row in brought} == missing | set(replaced)
+
+
+def test_an_episodes_last_choice_is_not_a_season_copy_that_left_it(home):
+    have = {1: "Example.Show.S01E01.1080p.WEB-DL.H.264-GRP"}
+    key = _key(home, "tv", home.show(episodes=((1, 1), (1, 2)), have=have))
+    home.indexer(post("Example.Show.S01.720p.WEB-DL.H.264-GRP", gb=3))
+    live = _live(home)
+    (listed,) = live.offers(key, 1).releases
+    live.choose(key, listed.id, 1)
+    assert live.last_choice(key, 1, 1) is None
+    assert live.last_choice(key, 1, 2).release == listed.name
+
+
+def test_activity_says_a_chosen_copy_failed_with_no_other_to_fetch(home):
+    key = _film(home)
+    home.indexer(post(WEB))
+    live = _live(home)
+    (listed,) = live.offers(key).releases
+    live.choose(key, listed.id)
+
+    (grab,) = home.conn.execute("SELECT id FROM engine_grabs").fetchone()
+    state.set_grab_state(home.conn, grab, "downloading", home.now.isoformat())
+    why = "the files could not be repaired"
+    # Nothing else is looked for here: the search would run beside the test, on its connection.
+    failures.release_failed(
+        home.conn, grab, why, now=home.now.isoformat(), next_release=lambda _unit: None
+    )
+
+    said = f"{WEB}: the files could not be repaired"
+    assert ("The chosen copy of", "Example Film", said) in _activity(home)
 
 
 def test_the_stand_in_leaves_the_files_there_while_the_season_lacks_an_episode():

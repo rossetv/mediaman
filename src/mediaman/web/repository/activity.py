@@ -52,7 +52,8 @@ _WORDS: dict[str, tuple[tuple[str, str], tuple[str, str]]] = {
     "given_up": (("Stopped waiting for a copy of", ""),) * 2,
     "removed": (("{who} removed", ""), ("", "was removed")),
     "chose": (("{who} chose a copy of", ""), ("A copy was chosen of", "")),
-    "chosen_bad": (("The copy chosen of", "was no good, so another is being fetched"),) * 2,
+    "chosen_bad": (("The chosen copy of", "was no good, so another is being fetched"),) * 2,
+    "chosen_failed": (("The chosen copy of", "was no good"),) * 2,
     "kept": (("{who} kept", ""), ("", "was kept")),
     "watched": (("{who} watched", ""),) * 2,
     "started": (("{who} started", ""),) * 2,
@@ -161,13 +162,16 @@ def _deeds(conn: sqlite3.Connection, viewer: repo.Viewer, since: datetime) -> It
 
 
 def _no_good(conn: sqlite3.Connection, ref: str, title: str, release: str) -> Iterator[Fact]:
-    """That the copy chosen, downloaded as *ref*, failed and another is being fetched."""
-    for at, reason in conn.execute(
-        "SELECT at, reason FROM engine_events WHERE ref = ? AND kind = 'failed' AND retrying = 1",
+    """That the copy chosen, downloaded as *ref*, failed, and whether another is being fetched."""
+    # A choice that only waited has no grab: how it ended is told as given up.
+    for at, reason, retrying in conn.execute(
+        "SELECT at, reason, retrying FROM engine_events WHERE ref = ? AND kind = 'failed'"
+        " AND EXISTS (SELECT 1 FROM engine_grabs WHERE tracking_id = ref)",
         (ref,),
     ):
         if when := parse_iso_utc(at):
-            yield Fact(when, "chosen_bad", title, why=f"{release}: {_clean(reason)}")
+            what = "chosen_bad" if retrying else "chosen_failed"
+            yield Fact(when, what, title, why=f"{release}: {_clean(reason)}")
 
 
 def _ended(conn: sqlite3.Connection, viewer: repo.Viewer, since: datetime) -> Iterator[Fact]:
