@@ -103,6 +103,8 @@ PAGE_SIZE = 100
 MAX_PAGES = 10
 #: The share of an indexer's daily query limit its polls may take.
 RSS_SHARE = 0.5
+#: A gap longer than this is the feed away, not only busy.
+_OUTAGE = timedelta(days=1)
 #: Movie (2000s) and TV (5000s, anime 5070 too) categories: the client's own default is TV only.
 FEED_CATEGORIES = [
     *(2000, 2010, 2020, 2030, 2040, 2045, 2050, 2060, 2070, 2080),
@@ -516,10 +518,14 @@ class RssLoop:
     ) -> None:
         """Queue a search for each missing unit a lost post could have been for: a movie, or a
         show that aired about when the cursor was left. A unit still in the backoff of its last
-        search is left to the planner, so a busy feed cannot spend the day's queries on it."""
+        search is left to the planner, so a busy feed cannot spend the day's queries on it.
+        After a short gap so is one on the weekly rhythm; after a long one anything may have been
+        posted unseen."""
         logger.warning(
             "RSS: posts since %s may have been missed; searching for what is missing", since.at
         )
+        outage = now - since.at > _OUTAGE
+        asked_at = planner.asked_times(conn, (w.unit for w in lists.missing))
         for w in lists.missing:
             aired = w.last_aired
             if w.unit.kind == "tv" and (
@@ -532,6 +538,9 @@ class RssLoop:
                 last_searched_at=progress.last_searched_at,
                 searches=progress.searches,
                 out_at=w.out_at,
+                unit=None if outage else w.unit,
+                asked_at=asked_at(w.unit),
+                counted_from=progress.counted_from,
             )
             if due > now:
                 continue

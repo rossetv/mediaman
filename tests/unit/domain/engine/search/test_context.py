@@ -392,3 +392,19 @@ def test_a_name_is_shared_with_a_title_that_only_adds_its_year_or_country(
 
     assert ctx.known_as == (() if shared else ("Former Title",))
     assert set(ctx.shared) == ({"Former Title"} if shared else set())
+
+
+def test_the_original_name_is_asked_by_after_the_folders_and_a_country_mark_never(conn):
+    root = store.add_root_folder(conn, "tv", "/library", ISO)
+    title = store.add_series(
+        conn, tmdb_id=801, title="Example Title", now=ISO, year=2019, root_folder_id=root,
+        path="Example Title (UK)", profile_id=_profile(conn),
+    )  # fmt: skip
+    for alias, source in (
+        ("Titre Exemple", "original"),
+        ("Example Title (UK)", "country"),
+        ("Foreign", "tmdb"),
+    ):
+        store.add_alias(conn, "series", title, alias, source)
+
+    assert load_context(conn, Unit("tv", title), NOW).known_as == ("Titre Exemple",)

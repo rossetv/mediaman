@@ -286,9 +286,11 @@ def test_a_search_by_date_the_daily_limit_cut_short_was_not_made_and_keeps_its_p
     progress = search_state.search_progress(world.conn, unit)
     # It waits for the limit to start again, so nothing looks meanwhile.
     assert (progress.searches, progress.outcome, progress.looking) == (0, "daily_limit", False)
-    # As the Downloads list counts it.
-    told, in_vain = engine._progress(world.conn, [unit], world.runner.waited_for())
-    assert (told, in_vain) == ({unit: progress}, set())
+    # As the Downloads list counts it: the same, and no search that ended with nothing.
+    assert engine._progress(world.conn, [unit], world.runner.waited_for()) == (
+        {unit: progress},
+        set(),
+    )
 
 
 def test_a_good_copy_behind_a_page_of_bad_ones_is_found(world):
@@ -634,7 +636,8 @@ def test_a_backlog_too_long_for_its_days_gets_to_each_titles_other_name(world, a
     named: set[str] = set()
     world.start(_Known(), limits=(a_day,))
 
-    world.run(days=100, step=timedelta(hours=3))
+    # At six a day a title's turn comes every three weeks or so, its other name after some 100 days.
+    world.run(days=110, step=timedelta(hours=3))
 
     assert sum(q.startswith("Former") for q in named) == 50
     assert sum(q.startswith("Example") for q in named) == 50
