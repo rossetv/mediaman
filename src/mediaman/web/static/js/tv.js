@@ -2328,8 +2328,9 @@
   var COPY_ENDS = {
     waiting: ['No other copy yet', 'No copy that plays here is available yet. Nothing was removed.', 'mediaman checks again daily and swaps it in when one appears.', '', 'No copy without Dolby Vision is available yet. Nothing was removed.'],
     retry: ['Couldn’t finish getting a copy', 'mediaman found a copy but couldn’t finish. The file you have is untouched.', 'mediaman tries again daily.', 'says'],
-    limit: ['Swapped as often as allowed', 'This title has had its copy swapped as many times as mediaman allows. Nothing changed.'],
     not_in_arr: ['This can’t be swapped', 'mediaman has nowhere to get another copy of this title from. Nothing changed.', '', 'says'],
+    // A step this page does not know, from a mediaman of another version.
+    unknown: ['Another copy was asked for', 'See how it’s going on your phone or laptop.'],
   };
   /* {play, key, data, error, asked, lost, timer, heard, old, tried, presses, posting}: the swap of the play's
      title as the server has it: data is its last answer, null while none was asked for. The server
@@ -2363,8 +2364,8 @@
     var wasOld = c.old;
     if (!c.heard) { c.heard = true; c.old = data.step === 'done'; }
     else if (data.step && data.step !== 'done') c.old = false;
-    // The copy that did not play is the last the title may have where the server says so.
-    if (data.step === 'done' && (c.old || quiet && c.oldAtPress)) data = data.spent ? { step: 'limit' } : { step: null };
+    if (data.step === 'done' && (c.old || quiet && c.oldAtPress)) data = { step: null };
+    else if (data.step && !copyEnded(data) && COPY_UNDER_WAY[data.step] === undefined) data = { step: 'unknown' };
     if (data.step === null || data.step === undefined) {
       // One asked for before, as with a download a person stopped, is tried again.
       c.tried = Boolean(data.tried);

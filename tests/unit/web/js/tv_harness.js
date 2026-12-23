@@ -1484,13 +1484,6 @@ const PLAYER = {
     await cannotPlay(t, 'unplayable');
     return { says: t.says(), buttons: t.buttons() };
   },
-  // A film whose swap is done and has had the most replacements, and still cannot play: it opens on the limit.
-  async anotherCopyAtLimit() {
-    const t = await inApp({}, { id: 1, name: 'maren' });
-    t.answers['app/another-copy/101'] = { ok: true, step: 'done', spent: true, reason: 'The new copy is in.', tried: true };
-    await cannotPlay(t, 'unplayable_dolby_vision_5');
-    return { says: t.says().replace(/^mediaman /, ''), buttons: t.buttons() };
-  },
   // A swap the server ends as done with its own words, where the file was changed by someone else meanwhile.
   async anotherCopyDoneWhy() {
     const t = await inApp({}, { id: 1, name: 'maren' });
