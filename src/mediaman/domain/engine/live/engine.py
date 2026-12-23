@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING
 from mediaman.domain.engine import api
 from mediaman.domain.engine.api import (
     EVENTS_KEPT,
+    MAYBE_ANOTHER,
     NO_ROOM,
     UNNAMED_PACKS,
     EngineUnavailable,
@@ -42,7 +43,7 @@ from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.importing.run import KEPT_SQL, disk_is_away
 from mediaman.domain.engine.importing.watcher import MISSING, REMOVED_BEFORE_IMPORT
 from mediaman.domain.engine.library import presence, store
-from mediaman.domain.engine.library.namesakes import NOT_THERE_SQL
+from mediaman.domain.engine.library.namesakes import FILMS_NOT_THERE_SQL, NOT_THERE_SQL
 from mediaman.domain.engine.library.wanted import (
     _EPISODES_FROM,
     _EPISODES_WHERE,
@@ -54,7 +55,7 @@ from mediaman.domain.engine.metadata.refresh import RefreshSources, refresh_titl
 from mediaman.domain.engine.reasons import plain_reason
 from mediaman.domain.engine.search import wishes
 from mediaman.domain.engine.search.context import unit_for
-from mediaman.domain.engine.state import GRAB_STATES, TRIED_ANOTHER, own_transaction
+from mediaman.domain.engine.state import GRAB_STATES, LET_GO_SQL, TRIED_ANOTHER, own_transaction
 from mediaman.shared.time import now_utc, parse_iso_utc
 
 if TYPE_CHECKING:
@@ -319,7 +320,7 @@ class LiveEngine:
     def health(self) -> api.Health:
         from mediaman.domain.engine import health_check
         from mediaman.domain.engine.failures import held_problems
-        from mediaman.domain.engine.library import namesakes
+        from mediaman.domain.engine.library import namesakes, plex_match
         from mediaman.domain.library.scanner.repository.settings import (
             read_delete_allowed_roots_setting,
         )
@@ -354,7 +355,11 @@ class LiveEngine:
         if self._parts.watcher is not None:
             for title in allowance.made_way(conn, self._parts.watcher.refused()):
                 lines.append(api.NOT_REMOVED.format(title=title))
-        lines += [*held_problems(conn), *namesakes.problems(conn)]
+        lines += [
+            *held_problems(conn),
+            *namesakes.problems(conn),
+            *plex_match.problems(conn),
+        ]
         lines += [
             f"{i.title}, season {i.episodes[0].season}: {i.attention[0].lower()}"
             f"{i.attention[1:]}. mediaman goes on looking for others."
@@ -414,7 +419,12 @@ class LiveEngine:
         return self._parts.runner.can_redownload(key, season)
 
     def grab(
-        self, release: api.Release, *, replace_existing: bool = False, picked: bool = False
+        self,
+        release: api.Release,
+        *,
+        replace_existing: bool = False,
+        pressed: bool = False,
+        picked: bool = False,
     ) -> str:
         _require_on(self._parts.mode)
         grabber = self._parts.grabber
@@ -422,8 +432,9 @@ class LiveEngine:
             raise EngineUnavailable("no download client is set up")
         verdict, ctx = self._parts.runner.verdict_for(release, replace_existing=replace_existing)
         return grabber.grab(
-            verdict, ctx, origin="press", replace_existing=replace_existing, picked=picked
-        )
+            verdict, ctx, origin="press", replace_existing=replace_existing, pressed=pressed,
+            picked=picked,
+        )  # fmt: skip
 
     # --- Downloads ----------------------------------------------------------------
 
@@ -684,6 +695,7 @@ class LiveEngine:
             return []
         titles = _titles(conn, {(u.kind, u.title_id) for u in missing})
         progresses = _progress(conn, list(missing))
+        doubted = _in_doubt(conn)
         records = planner.attempts(conn)
         another = _turned_down(conn, [u for u in missing if progresses[u].retrying])
         items = []
@@ -710,6 +722,9 @@ class LiveEngine:
                     last_searched_at=progress.last_searched_at,
                     attention=NO_ROOM
                     if progress.no_space
+                    else MAYBE_ANOTHER
+                    if not doubted.isdisjoint((unit.kind, unit.title_id, e) for e, _ in held)
+                    or (unit.kind, unit.title_id, None) in doubted
                     else UNNAMED_PACKS
                     if progress.unnamed_packs
                     else "",
@@ -733,8 +748,27 @@ class LiveEngine:
         return items
 
 
+def _in_doubt(conn: sqlite3.Connection) -> set[tuple[str, int, EpisodeRef | None]]:
+    """The films, and the episodes of shows, that a download kept in doubt is for."""
+    rows = conn.execute(
+        "SELECT g.kind, g.title_id, e.season_number AS season, e.episode_number AS number"
+        " FROM engine_grabs g JOIN engine_grab_items i ON i.grab_id = g.id"
+        " LEFT JOIN engine_episodes e ON e.id = i.episode_id"
+        " WHERE g.state = 'held' AND g.in_doubt = 1"
+    )
+    return {
+        (
+            r["kind"],
+            r["title_id"],
+            None if r["season"] is None else EpisodeRef(r["season"], r["number"]),
+        )
+        for r in rows
+    }
+
+
 def _turned_down(conn: sqlite3.Connection, units: Sequence[Unit]) -> set[Unit]:
-    """Those of *units* whose latest download a person turned down for another copy."""
+    """Those of *units* whose latest download, those kept unplaced aside, a person turned down for
+    another copy."""
     if not units:
         return set()
     wanted = set(units)
@@ -745,7 +779,7 @@ def _turned_down(conn: sqlite3.Connection, units: Sequence[Unit]) -> set[Unit]:
             "SELECT g.kind, g.title_id, e.season_number, MAX(g.id), g.state, g.last_error"
             " FROM engine_grabs g JOIN engine_grab_items i ON i.grab_id = g.id"
             " LEFT JOIN engine_episodes e ON e.id = i.episode_id"
-            f" WHERE g.title_id IN ({_marks(chunk)})"
+            f" WHERE g.title_id IN ({_marks(chunk)}) AND NOT {KEPT_SQL} AND NOT {LET_GO_SQL}"
             " GROUP BY g.kind, g.title_id, e.season_number",
             chunk,
         ):
@@ -803,7 +837,8 @@ def _missing(
             + _MOVIES_FROM
             + _MOVIES_WHERE
             + ("" if title is None else " AND m.id = ?")
-            + " AND m.file_id IS NULL AND NOT EXISTS (SELECT 1 FROM engine_grab_items i"
+            + f" AND (m.file_id IS NULL OR m.file_id IN ({FILMS_NOT_THERE_SQL}))"
+            " AND NOT EXISTS (SELECT 1 FROM engine_grab_items i"
             " WHERE i.active = 1 AND i.movie_id = m.id)",
             one,
         ):

@@ -310,7 +310,7 @@ function load(opts = {}) {
       person: () => new Promise(() => {}) };
   };
   const run = () => {
-    ['core/dom.js', 'modal-a11y.js'].concat(opts.thumbs ? 'ratings.js' : [], 'watch/core.js', 'watch/address.js', 'watch/keep.js', 'watch/cast.js', opts.collection ? 'watch/collection.js' : [], opts.playOn ? 'watch/play-on.js' : [], opts.languages ? 'watch/languages.js' : [], opts.downloads ? 'watch/downloading.js' : [], 'watch/detail.js')
+    ['core/dom.js', 'modal-a11y.js'].concat(opts.thumbs ? 'ratings.js' : [], 'watch/core.js', 'watch/address.js', 'watch/keep.js', 'watch/cast.js', opts.collection ? 'watch/collection.js' : [],  opts.playOn ? ['watch/another-copy.js', 'watch/play-on.js'] : [], opts.languages ? 'watch/languages.js' : [], opts.downloads ? 'watch/downloading.js' : [], 'watch/detail.js')
       .forEach((file) => vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx));
     explore();
     ctx.MMWatch.address.start();
@@ -2162,6 +2162,18 @@ const scenarios = {
       queued: await run(first, ref, { state: 'queued', pct: 0, answered: true }),
     });
     return { movie: await each(MOVIE_DL, 'tmdb-movie-77'), show: await each(TV_DL, 'tmdb-tv-90') };
+  },
+
+  // A pick's ref says nothing of which title it is: what the page tells of it does.
+  async eventOfAPickNamesItsTitle() {
+    const p = load({ routes: { '/api/watch/title/rec-5': Object.assign({}, REC_DL, { tmdb_ref: 'tmdb-movie-78' }) },
+      posted: { '/api/recommended/5/download': () => Promise.resolve({ ok: true }) } });
+    p.run();
+    p.ctx.MMWatch.detail.open('rec-5', {});
+    await settle();
+    click(p.doc, p.q('[data-ttl-act="primary"]'));
+    await settle();
+    return p.events.map((e) => [e.ref, e.tmdb_ref]);
   },
 
   // A pick accepted, or refused and asked again, while another title is open: the event names its own

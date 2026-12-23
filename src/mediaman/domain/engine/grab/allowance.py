@@ -17,11 +17,11 @@ from collections.abc import Callable, Collection, Iterable
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
-from mediaman.domain.engine.decide.specs import MIN_FREE_AFTER_BYTES
-from mediaman.domain.engine.decide.types import Unit
+from mediaman.domain.engine.decide.specs import MIN_FREE_AFTER_BYTES, unsure
+from mediaman.domain.engine.decide.types import Candidate, TitleContext, Unit
 from mediaman.domain.engine.library import presence
-from mediaman.domain.engine.library.namesakes import REPLACE
-from mediaman.domain.engine.state import TRIED_ANOTHER, cancel_grab
+from mediaman.domain.engine.library.namesakes import AGAIN, REPLACE
+from mediaman.domain.engine.state import LET_GO_SQL, TRIED_ANOTHER, cancel_grab
 from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.eviction.disks import library_disks
 from mediaman.domain.eviction.incoming import _by_path
@@ -73,20 +73,45 @@ def short_of_room(conn: sqlite3.Connection, unit: Unit, size: int) -> str | None
     when they do."""
     if not size:
         return "its size is not known"
-    if size > (_rooms(conn).for_title(unit) or 0):
+    if size > (spare_room(conn, unit) or 0):
         return NO_SPARE_ROOM
     return None
 
 
+def spare_room(conn: sqlite3.Connection, unit: Unit) -> int | None:
+    """The size of the largest release of the title that no other title would go for; None without
+    a library folder."""
+    return _rooms(conn).for_title(unit)
+
+
+def room_for(
+    conn: sqlite3.Connection, ctx: TitleContext, free: int | None
+) -> Callable[[Candidate], int | None]:
+    """Tells how much a release for *ctx* may count on: all that is *free*, or for one that may be
+    another title's only what no title would go for. The disks are read once, and only for such
+    a one."""
+    spare: list[int] = []
+
+    def room(candidate: Candidate) -> int | None:
+        if free is None or not unsure(candidate, ctx):
+            return free
+        if not spare:
+            spare.append((spare_room(conn, ctx.unit) or 0) + MIN_FREE_AFTER_BYTES)
+        return min(free, spare[0])
+
+    return room
+
+
 def with_another_shows_file(conn: sqlite3.Connection, episodes: Iterable[int]) -> frozenset[int]:
     """Those of *episodes* whose file is another show's, but where a person asked for the right
-    copy in its place."""
+    copy in its place: one that was taken and is to be replaced waits for spare room all the
+    same."""
     held = tuple(episodes)
     rows = conn.execute(
         # rationale: only "?" placeholders are interpolated; every value is bound
         "SELECT e.id FROM engine_episodes e JOIN engine_episode_files f ON f.id = e.file_id"  # nosec B608
-        f" WHERE f.other_show_state = ? AND e.id IN ({', '.join('?' * len(held))})",
-        (REPLACE, *held),
+        f" WHERE f.other_show_state IN (?, ?) AND e.id IN ({', '.join('?' * len(held))})",
+        (REPLACE, AGAIN, *held),
     )
     return frozenset(row[0] for row in rows)
 
@@ -116,7 +141,7 @@ def kept_enough(conn: sqlite3.Connection, unit: Unit) -> frozenset[int]:
 
     rows = conn.execute(
         "SELECT COALESCE(i.episode_id, i.movie_id) AS slot,"
-        f" g.origin = 'upgrade' AND g.asked = 1 AND ({KEPT_SQL}"
+        f" g.origin = 'upgrade' AND g.asked = 1 AND ({KEPT_SQL} OR {LET_GO_SQL}"
         "  OR g.state = 'failed' AND COALESCE(g.last_error, '') = ?) AS part,"
         " g.state = 'imported' OR g.priority = ? OR COALESCE(g.last_error, '') LIKE ? AS begins"
         " FROM engine_grabs g JOIN engine_grab_items i ON i.grab_id = g.id"
@@ -146,7 +171,7 @@ def _failing_seasons(conn: sqlite3.Connection, unit: Unit, now: datetime) -> set
         " JOIN engine_grab_items i ON i.grab_id = g.id"
         " LEFT JOIN engine_episodes e ON e.id = i.episode_id"
         " WHERE g.kind = ? AND g.title_id = ? AND g.origin = 'upgrade' AND g.asked = 0"
-        f" AND (g.state = 'failed' AND g.our_fault = 0 OR {KEPT_SQL})"
+        f" AND (g.state = 'failed' AND g.our_fault = 0 OR {KEPT_SQL} OR {LET_GO_SQL})"
         " AND g.client_job_id IS NOT NULL"
         " AND g.state_since > COALESCE((SELECT a.reset_at FROM engine_wanted_attempts a"
         "  WHERE a.kind = g.kind AND a.title_id = g.title_id"

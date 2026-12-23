@@ -1988,7 +1988,10 @@ class Watcher:
             gone = False
         if not gone:
             # Its files are there, or may be on a disk that is away.
-            state.hold_failed_grab(conn, grab["id"], grab["state_since"], error=grab["last_error"])
+            state.hold_failed_grab(
+                conn, grab["id"], grab["state_since"], error=grab["last_error"],
+                in_doubt=bool(grab["in_doubt"]),
+            )  # fmt: skip
             self._stuck.add(grab["tracking_id"])
         else:
             _keep_folder(conn, folder, None)

@@ -771,7 +771,8 @@ def test_a_season_the_id_vouches_for_is_judged_by_what_follows_its_known_title(w
     ctx = replace(_show("Night Harbor", _seasons(8, 8), season=2), tvdb_id=55)
     name = f"Night.Harbor.{words}.S02.1080p.WEB-DL-GRP"
     verdict = evaluate(_candidate(name, ctx, tagged=55), ctx, blocklisted=False, free_bytes=None)
-    assert _outcome(verdict) == "unfit"
+    # Nothing dates it, so the words after the title are another title's.
+    assert _outcome(verdict) == "wrong_title"
 
 
 # --- A tag at the end of a name with no release group -------------------------

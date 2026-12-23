@@ -10,6 +10,7 @@ import pytest
 from mediaman.domain.downloads.queue.from_engine import engine_queue
 from mediaman.domain.engine import state
 from mediaman.domain.engine.api import (
+    MAYBE_ANOTHER,
     UNNAMED_PACKS,
     EngineUnavailable,
     EpisodeRef,
@@ -21,6 +22,7 @@ from mediaman.domain.engine.clients.base import DownloadJob, JobStatus
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.decide import planner, search_state
 from mediaman.domain.engine.decide.types import Unit
+from mediaman.domain.engine.importing.run import not_placed_reason
 from mediaman.domain.engine.importing.watcher import MISSING
 from mediaman.domain.engine.library import presence, store
 from mediaman.domain.engine.live.engine import LiveEngine
@@ -741,6 +743,32 @@ def test_the_clients_folders_are_asked_for_once_in_a_while_and_not_again_at_once
     assert [int((at - NOW).total_seconds()) for at in asked] == [0, 90, 600]
 
 
+def test_what_is_searched_for_says_that_a_copy_of_it_waits_for_an_admin(conn):
+    stamp = NOW.isoformat()
+    films = [store.add_movie(conn, tmdb_id=n, title=f"Film {n}", now=stamp) for n in (1, 2)]
+    grab = state.begin_grab(
+        conn, tracking_id="t1", kind="movie", title_id=films[0], release_title="Film.1.2019",
+        origin="backlog", now=stamp, movie_id=films[0],
+    )  # fmt: skip
+    state.set_grab_state(conn, grab, "failed", stamp)
+    assert state.hold_failed_grab(conn, grab, stamp, error="its name says", in_doubt=True)
+    # The daily limits stopped the search since: none was made, and the copy still waits.
+    later = (NOW + timedelta(minutes=1)).isoformat()
+    conn.execute(
+        "INSERT INTO engine_search_jobs (kind, title_id, reason, priority, created_at, started_at,"
+        " finished_at, outcome) VALUES ('movie', ?, 'backlog', -50, ?, ?, ?, 'daily_limit')",
+        (films[0], later, later, later),
+    )
+    conn.commit()
+    engine = _on(conn, _Client(), _Watcher(None))
+    assert {q.searches for q in engine.queue() if q.status is QueueStatus.SEARCHING} == {0}
+
+    waiting = {q.title: q.attention for q in engine.queue() if q.status is QueueStatus.SEARCHING}
+    assert waiting == {"Film 1": MAYBE_ANOTHER, "Film 2": ""}
+    cards = {card["title"]: card["search_hint"] for card in engine_queue(engine, NOW)[0]}
+    assert cards["Film 1"].startswith(MAYBE_ANOTHER)
+
+
 def _film(conn, tmdb_id: int = 900, released: str | None = None) -> int:
     movie = store.add_movie(conn, tmdb_id=tmdb_id, title="Example Film", now=_at(100))
     conn.execute("UPDATE engine_movies SET release_date = ? WHERE id = ?", (released, movie))
@@ -824,14 +852,29 @@ def test_the_queue_says_whether_a_search_waits_and_how_the_last_one_ended(
     assert (item.looking, item.outcome) == (waiting, outcome)
 
 
-@pytest.mark.parametrize(("error", "outcome"), [(state.TRIED_ANOTHER, "another"), ("broken", "")])
-def test_a_search_for_a_copy_a_person_turned_down_says_another_is_looked_for(conn, error, outcome):
+@pytest.mark.parametrize(
+    ("error", "doubted_since", "outcome"),
+    [(state.TRIED_ANOTHER, False, "another"), (state.TRIED_ANOTHER, True, "another"),
+     ("broken", False, "")],
+)  # fmt: skip
+def test_a_search_for_a_copy_a_person_turned_down_says_another_is_looked_for(
+    conn, error, doubted_since, outcome
+):
     movie = _film(conn)
     grab = state.begin_grab(
         conn, tracking_id="ref-1", kind="movie", title_id=movie, release_title="x",
         origin="press", now=_at(3), movie_id=movie, size_bytes=4_000,
     )  # fmt: skip
     state.cancel_grab(conn, grab, _at(2), error=error)
+    if doubted_since:
+        doubted = state.begin_grab(
+            conn, tracking_id="ref-2", kind="movie", title_id=movie, release_title="y",
+            origin="backlog", now=_at(2), movie_id=movie, size_bytes=4_000,
+        )  # fmt: skip
+        state.set_grab_state(conn, doubted, "failed", _at(2))
+        state.hold_failed_grab(
+            conn, doubted, _at(2), error=not_placed_reason(1, "its name says"), in_doubt=True
+        )
     search_state.enqueue(conn, Unit("movie", movie), "retry", _at(1))
 
     (item,) = _on_engine(conn).queue()

@@ -118,9 +118,12 @@
     return caption;
   }
 
-  /* A card of the title under another ref (a pick, a result): it prints the
-     same title, kind and year. */
+  /* A card of the title under another ref (a pick, a result): known by its ids
+     where both sides have them, else it prints the same title, kind and year. */
   function sameTitle(link, detail) {
+    var marked = link.closest('[data-tmdb-ref]');
+    var byId = core.sameById(detail, { ref: link.getAttribute('data-title-ref'), tmdb_ref: marked && marked.getAttribute('data-tmdb-ref') });
+    if (byId !== null) return byId;
     if (!detail.title || !detail.kind) return false;
     var title = link.querySelector('.watch-card__title');
     var sub = link.querySelector('.watch-card__sub');

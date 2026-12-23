@@ -14,10 +14,10 @@ from mediaman.domain.engine.api import Kind
 from mediaman.domain.engine.decide.dated import aired_then
 from mediaman.domain.engine.decide.reading import read_series
 from mediaman.domain.engine.decide.types import Candidate, TitleContext
-from mediaman.domain.engine.decide.whose import Says, Whose, whose_name
+from mediaman.domain.engine.decide.whose import Says, Whose, whose_film, whose_name
 from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.release.parse_tv import ParsedSeries
-from mediaman.domain.engine.release.parsed import parse_release
+from mediaman.domain.engine.release.parsed import ParsedRelease, parse_release
 
 
 def build_candidate(
@@ -47,26 +47,33 @@ def build_candidate(
         parsed=parsed,
         episode_ids=episode_ids,
         published_at=posted,
-        whose=_whose(item, series, episode_ids, ctx, posted),
+        whose=_whose(item, parsed, episode_ids, ctx, posted),
     )
 
 
 def _whose(
     item: NewznabItem,
-    series: ParsedSeries | None,
+    parsed: ParsedRelease,
     episode_ids: tuple[int, ...],
     ctx: TitleContext,
     posted: str | None,
 ) -> Whose:
     """Whose the release is by the ids it is tagged with, else by its name."""
-    if series is None or series.unparsed or ctx.show is None:
+    if parsed.unparsed or ctx.show is None:
         return Whose()
-    tagged = ids_agree(item, "tv", ctx.tmdb_id, ctx.tvdb_id, ctx.imdb_id)
+    kind = ctx.unit.kind
+    tagged = ids_agree(item, kind, ctx.tmdb_id, ctx.tvdb_id, ctx.imdb_id)
     for other in ctx.namesakes if not tagged else ():
-        if ids_agree(item, "tv", other.tmdb_id, other.tvdb_id, other.imdb_id):
+        if ids_agree(item, kind, other.tmdb_id, other.tvdb_id, other.imdb_id):
             return Whose(Says.OTHER, other)
-    places = [(e.season, e.number) for e in ctx.episodes if e.id in episode_ids]
-    named = whose_name(series, ctx.show, places, ctx.namesakes, posted=posted)
+    if parsed.movie is not None:
+        names = (parsed.movie.title, *parsed.movie.alternative_titles)
+        named = whose_film(names, parsed.movie.year, ctx.show, ctx.namesakes)
+    elif parsed.series is not None:
+        places = [(e.season, e.number) for e in ctx.episodes if e.id in episode_ids]
+        named = whose_name(parsed.series, ctx.show, places, ctx.namesakes, posted=posted)
+    else:
+        return Whose()
     # Indexers often tag a post by its name alone: an id settles what the name leaves open, but not
     # so surely that a file would be given up for it.
     return Whose(among=named.among) if tagged and named.other is None else named
