@@ -15,6 +15,7 @@ import pytest
 
 from tests.e2e.watch import states
 from tests.e2e.watch.app import WatchApp, running
+from tests.e2e.watch.downloading_scenes import send_with_pane
 
 pytestmark = pytest.mark.e2e
 
@@ -210,10 +211,14 @@ def test_a_row_mended_on_the_overview_moves_down_and_keeps_the_keyboard(browser,
     down = {"code": "nzbget_down", "level": "stop", "about": "nzbget", "text": "Away."}
     for app, page, _ in _overview(browser, tmp_path):
         mended: list[bool] = []
+        fault = {**down, "kinds": [], "path": None, "id": None}
+        # The server knows of the fault as the page opens: one found later moves no row.
+        known = page.request.get(f"{app.url}/api/engine/downloading?known=true").json()
+        send_with_pane(page, {**known, "problems": [fault]})
 
-        def answer(route, app=app, page=page, mended=mended) -> None:
+        def answer(route, app=app, page=page, mended=mended, fault=fault) -> None:
             data = page.request.get(f"{app.url}/api/engine/downloading").json()
-            data["problems"] = [] if mended else [{**down, "kinds": [], "path": None, "id": None}]
+            data["problems"] = [] if mended else [fault]
             route.fulfill(json=data)
 
         def check(route, _, mended=mended, answer=answer) -> None:
