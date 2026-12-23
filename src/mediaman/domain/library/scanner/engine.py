@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import sqlite3
 from collections.abc import Iterable
 from datetime import timedelta
@@ -82,6 +83,7 @@ from mediaman.domain.library.scanner.repository.scheduled_actions import fetch_g
 from mediaman.domain.mail.newsletter import NewsletterConfigError
 from mediaman.domain.mail.newsletter import send_newsletter as _send_newsletter
 from mediaman.platform.http import SafeHTTPError
+from mediaman.platform.storage.disk_reads import DiskReads
 from mediaman.shared.settings_reader import get_bool_setting as _get_bool_setting
 from mediaman.shared.time import now_iso, now_utc
 from mediaman.shared.time import parse_iso_utc as _parse_iso_utc
@@ -107,6 +109,8 @@ _GONE_FOR = timedelta(hours=1)
 # Off: what it would do to the file of a kept copy is not yet certain.
 _PRUNE_GONE_LIBRARIES = False
 
+_gone_reads: DiskReads[bool] = DiskReads(8)
+
 # The last library sync's counts; a sync every minute that finds the same says so at DEBUG.
 _last_sync_summary: dict[str, int] | None = None
 
@@ -128,6 +132,20 @@ def _coerce_lib_ids(raw: Iterable[str]) -> set[int]:
         except (ValueError, TypeError):
             raise ValueError(f"malformed library id: {lib_id!r}") from None
     return result
+
+
+def _is_gone(path: str, levels: int) -> bool:
+    """Whether the disk shows that there is no file at *path*, in a library folder at most
+    *levels* above it. The nearest folder left has to hold something: an empty one may be the
+    bare mount point of a disk that is away."""
+    if os.path.lexists(path):
+        return False
+    folder = path
+    for _ in range(levels):
+        folder = os.path.dirname(folder)
+        if os.path.isdir(folder):
+            return folder != os.sep and bool(os.listdir(folder))
+    return False
 
 
 class ScanEngine:
@@ -341,6 +359,8 @@ class ScanEngine:
         A failure rolls back only this item so the rest of the library
         still syncs.
         """
+        if self._was_removed(f):
+            return True
         try:
             with item_savepoint(self._conn):
                 _phase_upsert_item(
@@ -354,6 +374,22 @@ class ScanEngine:
             )
             return False
         return True
+
+    def _was_removed(self, f: PlexItemFetch) -> bool:
+        """Whether mediaman removed the item and none of its files is there: Plex goes on listing
+        it until it has emptied its trash."""
+        key = f.item["plex_rating_key"]
+        removed = self._conn.execute(
+            "SELECT 1 FROM audit_log WHERE media_item_id = ? AND action IN ('deleted', 'evicted')"
+            " AND NOT EXISTS (SELECT 1 FROM media_items WHERE id = ?) LIMIT 1",
+            (key, key),
+        ).fetchone()
+        files = [str(entry["path"]) for entry in f.item.get("tracked_files") or ()]
+        if removed is None or not files:
+            return False
+        levels = 2 if f.media_type == "movie" else 3
+        gone = _gone_reads.read_all(files, lambda path: _is_gone(path, levels))
+        return all(gone.values())
 
     def run_scan(self) -> ScanSummary:
         """Execute a full scan and return a summary dict.
