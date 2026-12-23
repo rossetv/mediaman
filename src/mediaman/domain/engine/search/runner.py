@@ -100,7 +100,6 @@ from mediaman.domain.engine.decide.specs import (
     chosen,
     doubt_of,
     evaluate,
-    hardly_bettered,
     in_doubt,
     unsure,
 )
@@ -124,7 +123,6 @@ from mediaman.domain.engine.grab.grabber import (
     found_gone,
 )
 from mediaman.domain.engine.indexers.search import (
-    NOT_WAITED,
     REFUSED,
     UNSENT,
     IndexerOutcome,
@@ -708,18 +706,7 @@ class SearchRunner:
         roomy = wishes.with_room_now(conn, unit, job["id"])
         spread = job["reason"] in _SPREAD and not roomy.slots
         kept_out = self._out_of_turn() if spread else frozenset[int]()
-        enough = None
-        if job["reason"] == "press" and not replacing and not _choices_for(conn, job):
-            enough = partial(self._will_do, conn, ctx, aired, episodes)
-        # What comes late is kept too: the next copy, after a failure, is chosen from it.
-        found = self._search(
-            requests,
-            pressed=asked,
-            kept_out=kept_out,
-            enough=enough,
-            late_answer=lambda hits: self._keep(unit, hits, now),
-        )
-        left_out = False
+        found, left_out = self._search(requests, pressed=asked, kept_out=kept_out), False
         if found.answered:
             searches = search_state.search_progress(conn, unit).searches
             found, left_out = self._look_further(
@@ -757,12 +744,6 @@ class SearchRunner:
             )  # fmt: skip
         finally:
             self._settle(found.rests)
-        if any(o.error == NOT_WAITED for o in found.outcomes) and (
-            outcome in ("not_fetched", "grab_failed") or _failed_since(conn, unit, now)
-        ):
-            # Not every indexer was heard out: what the others have is tried at once.
-            retry = self._queue_retry(unit, now, frozenset(), asked=asked, kept_first=True)
-            self._start_now(retry)
         had = roomy.indexers & {s.id for s in self._searching()}
         if outcome in _NOTHING and had - found.heard:
             _choices_unheard(conn, job, now)
@@ -1795,24 +1776,16 @@ class SearchRunner:
         *,
         pressed: bool,
         kept_out: frozenset[int] = frozenset(),
-        enough: Callable[[list[SearchHit], list[IndexerSlot]], bool] | None = None,
-        late_answer: Callable[[list[SearchHit]], None] | None = None,
     ) -> _Found:
         """Every query on every indexer that may be asked, bar those of *kept_out*, all at once;
-        what answered by the deadline, or by when *enough* said that would do."""
+        what answered by the deadline."""
         if len(requests) > MAX_QUERIES:
             logger.warning("%d queries left out of a search", len(requests) - MAX_QUERIES)
             requests = requests[:MAX_QUERIES]
         slots = [s for s in self._indexers if s.id not in kept_out]
         calls = [(request, slot) for request in requests for slot in slots]
         ends = time.monotonic() + self._deadline_s
-        result = self._send(
-            calls,
-            pressed=pressed,
-            deadline_s=self._deadline_s,
-            enough=enough,
-            late_answer=late_answer,
-        )
+        result = self._send(calls, pressed=pressed, deadline_s=self._deadline_s)
         unsent = sum(o.error == UNSENT for o in result.outcomes)
         if unsent:
             logger.warning(
@@ -1831,15 +1804,7 @@ class SearchRunner:
             read=_read(result.outcomes),
         )
 
-    def _send(
-        self,
-        calls: list[SearchCall],
-        *,
-        pressed: bool,
-        deadline_s: float,
-        enough: Callable[[list[SearchHit], list[IndexerSlot]], bool] | None = None,
-        late_answer: Callable[[list[SearchHit]], None] | None = None,
-    ) -> SearchResult:
+    def _send(self, calls: list[SearchCall], *, pressed: bool, deadline_s: float) -> SearchResult:
         if self._pool is None:
             raise EngineUnavailable("the search runner is not started")
         return search_calls(
@@ -1847,35 +1812,7 @@ class SearchRunner:
             may_send=lambda slot: self._may_ask(slot, pressed=pressed),
             deadline_s=deadline_s,
             per_indexer_s=min(self._per_indexer_s, deadline_s),
-            enough=enough,
-            late_answer=late_answer,
         )
-
-    def _will_do(
-        self,
-        conn: sqlite3.Connection,
-        ctx: TitleContext,
-        aired: frozenset[int],
-        episodes: Sequence[Episode],
-        hits: list[SearchHit],
-        silent: list[IndexerSlot],
-    ) -> bool:
-        """Whether the film, or each of *episodes* with no file, has a copy among *hits* that no
-        answer of the *silent* indexers could put much behind."""
-        needed = {ctx.unit.title_id}
-        if ctx.unit.kind == "tv":
-            needed = {e.id for e in episodes} - ctx.standings.keys()
-        if not needed:
-            return False
-        # The person's order of indexers stands: one they put first is heard out.
-        worst = min(slot.priority for slot in silent)
-        for v in self._judge(conn, hits, ctx, aired):
-            c = v.candidate
-            if v.accepted and c.indexer_priority <= worst and hardly_bettered(c, ctx):
-                needed -= set(_slots(c, ctx))
-                if not needed:
-                    return True
-        return False
 
     def _look_further(
         self,
@@ -2391,15 +2328,6 @@ class SearchRunner:
             ],
             (now + kept).isoformat(),
         )
-
-
-def _failed_since(conn: sqlite3.Connection, unit: Unit, since: datetime) -> bool:
-    """Whether a download of the title begun at *since* or later has failed."""
-    sql = (
-        "SELECT 1 FROM engine_grabs WHERE kind = ? AND title_id = ? AND state = 'failed'"
-        " AND created_at >= ? LIMIT 1"
-    )
-    return conn.execute(sql, (unit.kind, unit.title_id, since.isoformat())).fetchone() is not None
 
 
 def _on_its_way(conn: sqlite3.Connection, unit: Unit, pack: Candidate) -> int | None:
