@@ -258,10 +258,10 @@ def _base(
     )
 
 
-def _standing(file: sqlite3.Row, base: TitleContext) -> Standing:
+def _standing(file: sqlite3.Row, base: TitleContext, *, titled: bool = False) -> Standing:
     mark = file["other_show_state"]
     return replace(
-        file_standing(file, base.merged, base.original_language),
+        file_standing(file, base.merged, base.original_language, titled=titled),
         left_alone=mark == namesakes.KEPT,
         length=file["length_seconds"] if base.unit.kind == "tv" else None,
     )
@@ -360,6 +360,7 @@ def _series(
     ).fetchall()
     daily = airs_daily(conn, series, rows)
     by_date = posted_by_date(conn, series, daily=daily)
+    show = namesakes.show_of(series, rows, base.aliases)
     episodes: list[Episode] = []
     wanted: set[int] = set()
     evicted: set[int] = set()
@@ -418,13 +419,18 @@ def _series(
             if file["other_show_why"] == namesakes.DUBBED:
                 dubbed.add(row["id"])
         elif file is not None:
-            standings[row["id"]] = _standing(file, base)
+            held = [
+                (r["season_number"], r["episode_number"])
+                for r in rows
+                if r["file_id"] == row["file_id"]
+            ]
+            standings[row["id"]] = _standing(file, base, titled=show.names_a_language(held))
             if file["upgrades_stopped"]:
                 stopped.add(row["id"])
     return replace(
         base,
         tvdb_id=series["tvdb_id"],
-        show=namesakes.show_of(series, rows, base.aliases),
+        show=show,
         daily=daily,
         namesakes=namesakes.namesakes(conn, unit.title_id),
         series_type=cast(SeriesType, series["series_type"]),

@@ -559,3 +559,40 @@ def test_a_file_at_the_installed_cutoff_goes_for_its_language_only_where_that_is
     home.poll()
 
     assert home.client.sent == ([untagged] if sent else [])
+
+
+@pytest.mark.parametrize(
+    ("title", "file", "stored", "offered", "sent"),
+    [
+        ("Learning German", "Learning.German.1080p", "[]", "1080p", False),
+        ("Learning German", "Learning.German.1080p", '["de"]', "1080p", False),
+        ("Pilot", "1080p", '["de"]', "1080p", False),
+        ("Learning German", "Learning.German.720p", "[]", "Learning.German.1080p", True),
+        ("Pilot", "FRENCH.1080p", "[]", "1080p", True),
+    ],
+    ids=[
+        "title read as a language",
+        "title stored as a language",
+        "stored language the name does not say",
+        "title, better picture",
+        "truly foreign",
+    ],
+)
+def test_an_episode_goes_for_its_language_only_where_its_name_and_not_its_title_says_so(
+    home, title, file, stored, offered, sent
+):
+    home.show(
+        have={1: f"Example.Show.S01E01.{file}.WEB-DL.x264-ALPHA"},
+        episode={"title": title},
+        original_language="en",
+        # The file is below the cutoff: at it, none is replaced for its language.
+        profile_id=home.profile("tv", "Bluray-1080p"),
+    )
+    home.conn.execute("UPDATE engine_episode_files SET languages = ?", (stored,))
+    home.conn.commit()
+    copy = f"Example.Show.S01E01.{offered}.WEB-DL.x265-BRAVO"
+    home.indexer(post(copy, gb=0.7))
+
+    home.poll()
+
+    assert home.client.sent == ([copy] if sent else [])
