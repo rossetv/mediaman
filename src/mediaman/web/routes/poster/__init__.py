@@ -442,9 +442,9 @@ def _serve_poster(
 
     One that came at its uploaded size, not at a width, is kept once for every width."""
     cache_dir = _get_cache_dir(config.data_dir)
-    # The card-sized poster keeps the cache name it had before there were widths.
-    name = rating_key if width == _POSTER_WIDTH else f"{rating_key}:w{width}"
-    cached_path = stored_poster(cache_dir, name)
+    cached_path = stored_poster(cache_dir, f"{rating_key}:w{width}")
+    # Under the bare key an older cache holds originals, so it is only a last resort.
+    bare = stored_poster(cache_dir, rating_key)
     original = stored_poster(cache_dir, f"{rating_key}:original")
     path = cached_path
     # The fetch time is read before the picture, which a refresh replaces before it.
@@ -477,8 +477,13 @@ def _serve_poster(
 
     poster = _fetch_poster(config, rating_key, width)
     if isinstance(poster, Response):
-        return poster
+        held = _read_cached(bare) if width == _POSTER_WIDTH else None
+        if held is None:
+            return poster
+        return _cached_response(bare, held, _fetched_at(bare), scope, request)
     content, mime, sized, outage = poster
+    if width == _POSTER_WIDTH:
+        _drop_cache_entry(bare)
     soon = time.time() - _CACHE_REFRESH_SECONDS + _SOON_SECONDS
     return _fresh_response(
         cache_dir,

@@ -182,9 +182,28 @@ class TestWidths:
         assert _get(client, "&w=100").content == b"small"
         assert len(plex.urls) == 2
 
-    def test_the_card_sized_poster_keeps_the_cache_name_it_always_had(self, client, plex, tmp_path):
-        _get(client)
-        assert _cache_file(tmp_path, "12345").exists()
+    def test_an_original_kept_under_the_bare_key_is_not_sent(self, client, plex, tmp_path):
+        bare = _cache_file(tmp_path, "12345")
+        bare.parent.mkdir()
+        bare.write_bytes(b"original")
+        plex.body = b"card"
+
+        assert _get(client).content == b"card"
+        assert plex.asked()["width"] == "600"
+        assert not bare.exists()
+
+    @pytest.mark.parametrize("trouble", ["down", "fails"])
+    def test_an_original_still_shows_when_no_source_has_a_poster(
+        self, client, plex, tmp_path, trouble
+    ):
+        bare = _cache_file(tmp_path, "12345")
+        bare.parent.mkdir()
+        bare.write_bytes(b"original")
+        setattr(plex, trouble, True)
+
+        r = _get(client)
+
+        assert (r.status_code, r.content) == (200, b"original")
 
     @pytest.mark.parametrize(
         ("asked", "width"),
@@ -245,7 +264,7 @@ class TestPlexOutage:
     ):
         plex.body = b"old"
         _get(client)
-        _age(_cache_file(tmp_path, "12345"), 31)
+        _age(_cache_file(tmp_path, "12345:w600"), 31)
         plex.down = True
         _get(client)
         _refreshed()
@@ -414,7 +433,7 @@ class TestFallbackWidths:
         plex.fails = False
         plex.body = b"plex"
         _get(client)
-        _age(_cache_file(tmp_path, "12345"), 31)
+        _age(_cache_file(tmp_path, "12345:w600"), 31)
         plex.down = True
         plex.body = b"tmdb"
 
@@ -429,11 +448,11 @@ class TestCacheAge:
         self, client, plex, tmp_path
     ):
         _get(client)
-        _age(_cache_file(tmp_path, "12345"), 31)
+        _age(_cache_file(tmp_path, "12345:w600"), 31)
 
         assert _get(client).headers["cache-control"] == "public, max-age=300"
 
-    @pytest.mark.parametrize(("query", "name"), [("", "12345"), ("&kind=art", "12345:art")])
+    @pytest.mark.parametrize(("query", "name"), [("", "12345:w600"), ("&kind=art", "12345:art")])
     def test_an_old_picture_keeps_its_own_age_when_the_refresh_lands_first(
         self, client, plex, tmp_path, monkeypatch, query, name
     ):
@@ -452,7 +471,7 @@ class TestCacheAge:
     def test_a_poster_cached_over_a_month_ago_is_fetched_again(self, client, plex, tmp_path):
         plex.body = b"old"
         _get(client)
-        _age(_cache_file(tmp_path, "12345"), 31)
+        _age(_cache_file(tmp_path, "12345:w600"), 31)
         plex.body = b"new"
 
         assert _get(client).content == b"old"
@@ -460,7 +479,7 @@ class TestCacheAge:
         assert _get(client).content == b"new"
         assert len(plex.urls) == 2
 
-    @pytest.mark.parametrize(("query", "name"), [("", "12345"), ("&kind=art", "12345:art")])
+    @pytest.mark.parametrize(("query", "name"), [("", "12345:w600"), ("&kind=art", "12345:art")])
     def test_an_old_picture_is_answered_at_once_while_plex_hangs(
         self, client, plex, tmp_path, query, name
     ):
@@ -484,7 +503,7 @@ class TestCacheAge:
     ):
         plex.body = b"old"
         _get(client)
-        path = _cache_file(tmp_path, "12345")
+        path = _cache_file(tmp_path, "12345:w600")
         _sidecar(path).unlink()
         plex.body = b"new"
 
@@ -494,14 +513,14 @@ class TestCacheAge:
 
     def test_a_poster_cached_this_month_is_not_fetched_again(self, client, plex, tmp_path):
         _get(client)
-        _age(_cache_file(tmp_path, "12345"), 29)
+        _age(_cache_file(tmp_path, "12345:w600"), 29)
         _get(client)
         assert len(plex.urls) == 1
 
     def test_an_old_poster_is_served_still_when_plex_has_none_now(self, client, plex, tmp_path):
         plex.body = b"old"
         _get(client)
-        _age(_cache_file(tmp_path, "12345"), 31)
+        _age(_cache_file(tmp_path, "12345:w600"), 31)
         plex.fails = True
 
         _get(client)
@@ -522,7 +541,7 @@ class TestCacheAge:
 
     def test_a_refresh_that_fails_is_not_tried_again_on_every_hit(self, client, plex, tmp_path):
         _get(client)
-        _age(_cache_file(tmp_path, "12345"), 31)
+        _age(_cache_file(tmp_path, "12345:w600"), 31)
         plex.fails = True
         fetched = len(plex.urls)
         _get(client)
@@ -544,14 +563,14 @@ class TestCacheAge:
         gone = tmp_path / "gone.jpg"
         poster_mod._refresh_failed[gone] = time.time() - 2 * _DAY
         _get(client)
-        _age(_cache_file(tmp_path, "12345"), 31)
+        _age(_cache_file(tmp_path, "12345:w600"), 31)
         plex.fails = True
 
         _get(client)
         _refreshed()
 
         assert gone not in poster_mod._refresh_failed
-        assert _cache_file(tmp_path, "12345") in poster_mod._refresh_failed
+        assert _cache_file(tmp_path, "12345:w600") in poster_mod._refresh_failed
 
 
 def _sent(response) -> bytes:
@@ -577,7 +596,7 @@ class TestServedWhole:
         from mediaman.web.routes import poster as poster_mod
 
         _get(client)
-        path = _cache_file(tmp_path, "12345")
+        path = _cache_file(tmp_path, "12345:w600")
         response = poster_mod._serve_poster(client.app.state.config, "12345", "public")
         if change == "swept":
             path.unlink()
@@ -595,7 +614,7 @@ class TestLeastRecentlyUsed:
 
         _get(client, key="111")
         _get(client, key="222")
-        used, unused = _cache_file(tmp_path, "111"), _cache_file(tmp_path, "222")
+        used, unused = _cache_file(tmp_path, "111:w600"), _cache_file(tmp_path, "222:w600")
         _age(used, 3)
         _age(unused, 2)
         _get(client, key="111")
@@ -614,7 +633,7 @@ class TestLeastRecentlyUsed:
 
         _get(client, key="111")
         _get(client, key="222")
-        used, unused = _cache_file(tmp_path, "111"), _cache_file(tmp_path, "222")
+        used, unused = _cache_file(tmp_path, "111:w600"), _cache_file(tmp_path, "222:w600")
         _age(used, 3)
         _age(unused, 2)
         _get(client, key="111")
@@ -630,7 +649,7 @@ class TestLeastRecentlyUsed:
 
     def test_serving_a_cached_poster_leaves_its_fetch_time_alone(self, client, plex, tmp_path):
         _get(client)
-        path = _cache_file(tmp_path, "12345")
+        path = _cache_file(tmp_path, "12345:w600")
         _age(path, 29)
         fetched = _sidecar(path).stat().st_mtime
 
@@ -642,7 +661,7 @@ class TestLeastRecentlyUsed:
     def test_a_poster_marked_as_served_keeps_its_etag(self, client, plex, tmp_path):
         _get(client)
         etag = _get(client).headers["etag"]
-        path = _cache_file(tmp_path, "12345")
+        path = _cache_file(tmp_path, "12345:w600")
         then = time.time() - 2 * 3600
         os.utime(path, (then, then))
 
@@ -692,7 +711,7 @@ class TestRevalidation:
         _get(client)
         etag = _get(client).headers["etag"]
         # Same size, same fetch time: the moment between the picture's write and its sidecar's.
-        _cache_file(tmp_path, "12345").write_bytes(b"pictur2")
+        _cache_file(tmp_path, "12345:w600").write_bytes(b"pictur2")
 
         r = _get(client, "", {"If-None-Match": etag})
 
