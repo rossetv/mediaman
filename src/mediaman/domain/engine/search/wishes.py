@@ -149,11 +149,10 @@ class Wish:
     #: Why it may be another title's, as the end of a sentence; may be empty.
     doubt: str = ""
     #: Of one a person said is the title's: the searches made with room for it, none of which brought
-    #: it, until when no other is made, and the indexers that have it.
+    #: it, and until when no other is made.
     said: bool = False
     tries: int = 0
     after: str = ""
-    indexers: frozenset[int] = frozenset()
 
 
 def waiting(
@@ -183,14 +182,19 @@ def said_yes(
     conn: sqlite3.Connection, now: datetime, may_fetch: MayFetch | None = None
 ) -> list[Wish]:
     """The releases a person said are their title's that are still to be fetched, by what was kept
-    of each as they said so: a later search need not have asked in a way that finds it."""
+    of each as they said so. One that a search looked for where it was, and did not see, waits for
+    nothing until another sees it again."""
     found: list[Wish] = []
+    there = {row[0] for row in conn.execute("SELECT id FROM engine_indexers")}
     for kind, title_id in state.titles_chosen_for(conn):
         for one in state.chosen_releases(conn, kind, title_id):
             kept = one.get("wish")
             # A word on it does not have it take the place of a file that came since.
-            if kept is None or (kind == "tv" and _own_files(conn, one["episodes"])):
+            if kept is None or one.get("unseen"):
                 continue
+            if kind == "tv" and _own_files(conn, one["episodes"]):
+                continue
+            posts = [post for post in kept["posts"] if post["indexer_id"] in there]
             row = {
                 "id": 0,
                 "rank": 0,
@@ -202,7 +206,7 @@ def said_yes(
                 **{k: kept[k] for k in ("size", "reason", "requested_by")},
             }
             title = _missing(conn, row, now)
-            if title is None or not _is_taken(conn, row, now, may_fetch, kept["posts"]):
+            if title is None or not _is_taken(conn, row, now, may_fetch, posts):
                 continue
             wish = _wish(row, title, kept["ref"])
             found.append(
@@ -211,7 +215,6 @@ def said_yes(
                     said=True,
                     tries=kept["tries"],
                     after=kept["after"],
-                    indexers=frozenset(post["indexer_id"] for post in kept["posts"]),
                 )
             )
     return found
@@ -822,21 +825,18 @@ class RoomNow(NamedTuple):
     indexers: frozenset[int] = frozenset()
 
 
-def with_room_now(conn: sqlite3.Connection, unit: Unit, job_id: int, now: datetime) -> RoomNow:
+def with_room_now(conn: sqlite3.Connection, unit: Unit, job_id: int) -> RoomNow:
     """What the releases bring that the last search of the unit before *job_id* found and only room
     kept out, and that there is room for by now: titles may have gone for them. Nothing once a
     search since could have had them, which one that an indexer with them did not answer cannot. And
-    what those bring that a person said are the title's."""
-    said = [
-        wish
-        for wish in said_yes(conn, now)
-        if (wish.unit.kind, wish.unit.title_id) == (unit.kind, unit.title_id)
-        and (unit.season == wish.unit.season or None in (unit.season, wish.unit.season))
-    ]
-    room = free_bytes_for(conn, unit) if said else None
-    said = [wish for wish in said if has_room(room, wish.size)]
-    slots = frozenset(slot for wish in said for slot in wish.slots)
-    indexers = frozenset(indexer for wish in said for indexer in wish.indexers)
+    what a release brings that a person chose before it was kept how such a one was found, room or
+    no room: only by asking every way does a search tell whether that is still there."""
+    slots = frozenset(
+        slot
+        for one in state.chosen_releases(conn, unit.kind, unit.title_id)
+        if one["season"] == unit.season and not any(one.get("ways") or ())
+        for slot in one["episodes"] or [unit.title_id]
+    )
     marks = ", ".join("?" for _ in _CUT_SHORT)
     last = conn.execute(
         # rationale: only "?" placeholders are interpolated; every value is bound
@@ -846,7 +846,7 @@ def with_room_now(conn: sqlite3.Connection, unit: Unit, job_id: int, now: dateti
         (unit.kind, unit.title_id, unit.season, job_id, *_CUT_SHORT),
     ).fetchone()
     if last is None or last["outcome"] != search_state.NO_SPACE:
-        return RoomNow(slots, indexers)
+        return RoomNow(slots)
     found = conn.execute(
         "SELECT size_bytes, parsed, indexer_id FROM engine_release_candidates c"
         " WHERE search_job_id = ?"
@@ -862,7 +862,7 @@ def with_room_now(conn: sqlite3.Connection, unit: Unit, job_id: int, now: dateti
             for row in fits
             for slot in json.loads(row["parsed"] or "{}").get("episode_ids") or [unit.title_id]
         ),
-        indexers | frozenset(row["indexer_id"] for row in fits if row["indexer_id"] is not None),
+        frozenset(row["indexer_id"] for row in fits if row["indexer_id"] is not None),
     )
 
 

@@ -757,9 +757,7 @@ def test_an_admins_yes_outlasts_the_searches_that_do_not_ask_as_the_release_was_
         assert ended.count("chosen_gone") == 1 and state.titles_chosen_for(conn) == []
 
 
-@pytest.mark.parametrize(
-    "why", ["chosen before it was kept how", "its show has an id since", "too many posts to read"]
-)
+@pytest.mark.parametrize("why", ["chosen before it was kept how", "too many posts to read"])
 def test_a_choice_no_search_can_tell_to_be_gone_ends_once_unseen_for_two_weeks(
     world,  # noqa: F811
     search,  # noqa: F811
@@ -778,18 +776,8 @@ def test_a_choice_no_search_can_tell_to_be_gone_ends_once_unseen_for_two_weeks(
             state._set_chosen(
                 conn, "tv", title, [{k: one[k] for k in ("season", "episodes", "copies")}]
             )
-        elif why == "its show has an id since":
-            conn.execute("UPDATE engine_series SET tvdb_id = 4242 WHERE id = ?", (title,))
         conn.commit()
-        offers = had.search
-
-        def none_of_it(kind, *, offset=0, **_):
-            had.offered = {"S01E01": 1}
-            [post] = offers(kind)
-            return [
-                replace(post, title=f"Other.Show.{offset + n}.S01E01.1080p", guid=f"{offset + n}")
-                for n in range(100 if why == "too many posts to read" else 0)
-            ]
+        none_of_it = _others_alone(had, 100 if why == "too many posts to read" else 0)
 
         def looks(days: int) -> str | None:
             for _ in range(days):
@@ -809,12 +797,135 @@ def test_a_choice_no_search_can_tell_to_be_gone_ends_once_unseen_for_two_weeks(
         assert state.titles_chosen_for(conn) == []
 
 
+def _others_alone(had: _Episodes, a_page: int):
+    """Offers other shows' posts alone, so many on every page there is."""
+    offers = _Episodes({"S01E01": 1}).search
+
+    def pages(kind, *, offset=0, **_):
+        [post] = offers(kind)
+        return [
+            replace(post, title=f"Other.Show.{offset + n}.S01E01.1080p", guid=f"{offset + n}")
+            for n in range(a_page)
+        ]
+
+    return pages
+
+
+@pytest.mark.parametrize("since", ["its show has an id", "the other episode came"])
+def test_a_choice_ends_with_the_first_search_that_asks_as_it_was_found_and_reads_it_gone(
+    world,  # noqa: F811
+    search,  # noqa: F811
+    since,
+):
+    """Though the title itself is asked for in another way by now."""
+    conn, had = world.conn, _Episodes({"S01E01": 12})
+    if since == "the other episode came":
+        # Only the search of the whole season brings it.
+        by_season = had.search
+        had.search = lambda kind, **how: [] if how.get("episode") else by_season(kind, **how)
+    with _Hunt(world, ["", ""], had, _Sent(world)) as hunt:
+        _another_quiet_engines(conn)
+        world.set_free(10)
+        assert hunt.search() == "unsure_no_space"
+        (asked,) = wishes.in_question(conn, world.now)
+        wishes.answer(conn, asked.ref, world.now, use=True)
+        title = hunt.unit.title_id
+        if since == "its show has an id":
+            conn.execute("UPDATE engine_series SET tvdb_id = 4242 WHERE id = ?", (title,))
+        else:
+            second = store.list_episodes(conn, title)[1]["id"]
+            store.record_episode_file(conn, (second,), "2.mkv", ISO, size_bytes=UNIT)
+        conn.commit()
+
+        assert hunt.search() == "no_space" and state.titles_chosen_for(conn) != []
+        had.offered = {}
+        assert hunt.search() == "chosen_gone" and world.engine.wishes() == ()
+
+
+@pytest.mark.parametrize("page", [False, True], ids=["by its name", "on a later page"])
+def test_a_choice_still_offered_outlasts_weekly_searches(world, search, page):  # noqa: F811
+    """As of a title that was given up on."""
+    conn = world.conn
+    had = _Hidden("Quiet Engines", "S01E01", page=page)
+    with _Hunt(world, [""], had, _Sent(world)) as hunt:
+        conn.execute("UPDATE engine_series SET tvdb_id = 4242")
+        _another_quiet_engines(conn)
+        had.posted = True
+        world.set_free(10)
+        while hunt.search() != "unsure_no_space":
+            world.now += timedelta(hours=3)
+        (asked,) = wishes.in_question(conn, world.now)
+        wishes.answer(conn, asked.ref, world.now, use=True)
+        for _ in range(8):
+            world.now += timedelta(days=7)
+            assert hunt.search() == "no_space"
+        assert state.titles_chosen_for(conn) != []
+
+
+@pytest.mark.parametrize("how", ["silent", "switched off", "at its daily limit"])
+def test_a_choice_outlasts_an_indexer_that_tells_nothing_for_weeks(world, search, how):  # noqa: F811
+    conn, had = world.conn, _Episodes({"S01E01": 12})
+    with _Hunt(world, [""], had, _Sent(world)) as hunt:
+        _another_quiet_engines(conn)
+        world.set_free(10)
+        none = SimpleNamespace(search=lambda *_, **__: [])
+        [first] = hunt.runner._indexers
+        second = _second_indexer(conn, hunt.runner, none)
+        assert hunt.search() == "unsure_no_space"
+        (asked,) = wishes.in_question(conn, world.now)
+        wishes.answer(conn, asked.ref, world.now, use=True)
+        as_ever = had.search
+        if how == "silent":
+            had.search = _no_answer
+        elif how == "switched off":
+            hunt.runner.set_indexers([replace(first, enabled=False), second])
+        else:
+            hunt.runner.set_indexers([replace(first, daily_query_limit=0), second])
+        for _ in range(20):
+            world.now += timedelta(days=1)
+            hunt.search()
+        assert state.titles_chosen_for(conn) != []
+
+        had.search = as_ever
+        hunt.runner.set_indexers([first, second])
+        world.now += timedelta(days=1)
+        assert hunt.search() == "no_space"
+
+
+def test_no_title_goes_for_a_chosen_release_from_when_it_is_not_seen_until_it_is_again(
+    world,  # noqa: F811
+    search,  # noqa: F811
+):
+    """Its indexer has more posts than are ever read, so none can tell that it is gone."""
+    conn, had = world.conn, _Episodes({"S01E01": 12})
+    with _Hunt(world, [""], had, _Sent(world)) as hunt:
+        _another_quiet_engines(conn)
+        world.set_free(12)
+        assert hunt.search() == "unsure_no_space"
+        (asked,) = wishes.in_question(conn, world.now)
+        wishes.answer(conn, asked.ref, world.now, use=True)
+        assert world.evicts() == 10
+        as_ever, had.search = had.search, _others_alone(had, 100)
+        assert wishes.search_again(conn, world.now) == 1
+        assert hunt.search() == "none_taken" and state.titles_chosen_for(conn) != []
+
+        # What is free is taken meanwhile: nothing more goes for it, and its row waits for no room.
+        world.set_free(11)
+        assert world.engine.wishes() == () and world.evicts() == 0
+        [row] = [q for q in _live(world).queue() if q.title == "Quiet Engines"]
+        assert (row.attention, row.size_bytes) == ("", 0)
+
+        had.search = as_ever
+        assert hunt.search() == "no_space"
+        assert [landing.ref for landing, _ in world.engine.wishes()] == [asked.ref]
+
+
 def test_a_release_said_to_be_it_is_fetched_by_the_first_search_there_is_room_for(
     world,  # noqa: F811
     search,  # noqa: F811
     home,  # noqa: F811
 ):
-    """Though the search before that one did not find it, as it asked by no name."""
+    """Its title is asked for by an id, which does not bring it."""
     conn, tv = world.conn, TitleKey("tv", 900)
     had = _Hidden("Quiet Engines", "S01E01", page=False)
     with _Hunt(world, [""], had, _Sent(world)) as hunt:
@@ -827,7 +938,7 @@ def test_a_release_said_to_be_it_is_fetched_by_the_first_search_there_is_room_fo
         (asked,) = wishes.in_question(conn, world.now)
         wishes.answer(conn, asked.ref, world.now, use=True)
         world.now += timedelta(hours=9)
-        assert hunt.search() == "none_found"
+        assert hunt.search() == "no_space"
         assert wishes.search_again(conn, world.now) == 0
 
         press.place(conn, show(home, tv, searched=True), by="sam", now=world.now)

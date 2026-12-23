@@ -95,6 +95,12 @@ class SearchRequest:
         ids = sorted((self.ids or {}).items())
         return json.dumps([self.kind.value, ids, self.season, self.episode, self.query])
 
+    @classmethod
+    def asking(cls, way: str) -> SearchRequest:
+        """The request whose ``way`` this is, for its first page."""
+        kind, ids, season, episode, query = json.loads(way)
+        return cls(SearchKind(kind), dict(ids) or None, season, episode, query)
+
 
 #: A query, and the indexer it is for.
 type SearchCall = tuple[SearchRequest, IndexerSlot]

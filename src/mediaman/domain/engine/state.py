@@ -18,7 +18,7 @@ import contextlib
 import json
 import sqlite3
 from collections import Counter
-from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -1128,26 +1128,31 @@ def look_for_chosen(
     conn: sqlite3.Connection,
     kind: str,
     title_id: int,
-    posts: Iterable[tuple[int | None, str]],
+    posts: Sequence[tuple[int | None, str]],
     now: datetime,
     *,
-    seen: bool,
-    answered: bool,
+    seen: Sequence[Sequence[str]],
+    tells: bool,
 ) -> timedelta:
-    """How long the choice of any of *posts* has not been seen, with the search made *now*, which saw
-    it or not. The time before a search that those who have it did not answer, or that came long
-    after the one before, does not count."""
+    """How long the choice of *posts* has not been seen, with the search made *now*: *seen* holds the
+    queries that brought each post, which are kept as further ways to it, and *tells* whether one
+    that brought none shows that it is not there. The time before a search that does not tell, or
+    that came long after the one before, does not count."""
     of, unseen = set(posts), timedelta(0)
     with own_transaction(conn):
         chosen = chosen_releases(conn, kind, title_id)
         for one in chosen:
-            if of.isdisjoint(one["copies"]):
+            if of != set(one["copies"]):
                 continue
             since, looked = parse_iso_utc(one.get("unseen")), parse_iso_utc(one.get("looked"))
             gap = now - looked if looked else timedelta(0)
-            if since is None or seen:
-                since = None if seen or not answered else now
-            elif not answered or not timedelta(0) <= gap <= UNWATCHED:
+            if any(seen):
+                since = None
+                had = one.get("ways") or [[]] * len(posts)
+                one["ways"] = [sorted({*a, *b}) for a, b in zip(had, seen, strict=True)]
+            elif since is None:
+                since = now if tells else None
+            elif not tells or not timedelta(0) <= gap <= UNWATCHED:
                 since += max(gap, timedelta(0))
             unseen = now - since if since else timedelta(0)
             one |= {"looked": now.isoformat(), "unseen": since.isoformat() if since else None}

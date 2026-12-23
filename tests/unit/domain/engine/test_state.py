@@ -342,7 +342,7 @@ _WRITES = {
     "refuse_release": lambda c: state.refuse_release(c, 1, 0, NOW, reason="x"),
     "forget_chosen": lambda c: state.forget_chosen(c, "tv", 1, [(1, "g")]),
     "look_for_chosen": lambda c: state.look_for_chosen(
-        c, "tv", 1, [(1, "g")], datetime.now(UTC), seen=False, answered=True
+        c, "tv", 1, [(1, "g")], datetime.now(UTC), seen=(), tells=True
     ),
     "put_off_chosen": lambda c: state.put_off_chosen(c, "tv", 1, "wish-1-0", tries=1, after=NOW),
     "remove_blocklist": lambda c: state.remove_blocklist(c, "tv", 1),

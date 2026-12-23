@@ -117,7 +117,7 @@ from mediaman.domain.engine.search.context import (
     still_wanted,
     unit_for,
 )
-from mediaman.domain.engine.search.further import MAX_MORE, MORE_FOR_ROOM, Further
+from mediaman.domain.engine.search.further import MAX_MORE, MAX_PAGES, MORE_FOR_ROOM, Further
 from mediaman.domain.engine.search.queries import (
     episode_queries,
     movie_query,
@@ -197,8 +197,10 @@ class _Found:
     rests: tuple[IndexerOutcome, ...] = ()
     #: The indexers that left a later question without an answer.
     unheard: frozenset[int] = frozenset()
-    #: Each query read to its last page, as the indexer and the ``way`` it was asked.
+    #: Each query read to its last page, as the indexer and the ``way`` it was asked, and each read
+    #: at least as far as a search ever does.
     read: frozenset[tuple[int, str]] = frozenset()
+    followed: frozenset[tuple[int, str]] = frozenset()
 
     @property
     def heard(self) -> frozenset[int]:
@@ -490,7 +492,7 @@ class SearchRunner:
                 return "nothing_wanted"
             requests = episode_queries(ctx, episodes)
         # Titles may have gone for this: it is asked for every way it can have been found.
-        roomy = wishes.with_room_now(conn, unit, job["id"], now)
+        roomy = wishes.with_room_now(conn, unit, job["id"])
         spread = job["reason"] in _SPREAD and not roomy.slots
         kept_out = self._out_of_turn() if spread else frozenset[int]()
         found, left_out = self._search(requests, pressed=asked, kept_out=kept_out), False
@@ -514,6 +516,7 @@ class SearchRunner:
                     unheard=found.unheard,
                     read=found.read | more.read,
                 )
+            found = self._as_it_was_found(conn, job, found, asked=asked, kept_out=kept_out)
         answered = frozenset(o.indexer_id for o in found.outcomes if o.status == "ok")
         self._turns[job["id"]] = answered, frozenset() if asked else found.limited
         if not found.answered:
@@ -534,7 +537,7 @@ class SearchRunner:
             return search_state.UNHEARD
         waits = (search_state.NO_SPACE, search_state.UNSURE_NO_SPACE)
         if outcome in (*_NOTHING, "grab_failed", *waits):
-            ended = _end_choices(conn, job, found, now)
+            ended = _end_choices(conn, job, found, roomy.slots, now)
             # What waits for room now is told of before what waited.
             outcome = ended if ended and outcome not in waits else outcome
         if left_out and outcome == "grabbed":
@@ -1371,6 +1374,58 @@ class SearchRunner:
             )
         return found, False
 
+    def _as_it_was_found(
+        self,
+        conn: sqlite3.Connection,
+        job: sqlite3.Row,
+        found: _Found,
+        *,
+        asked: bool,
+        kept_out: frozenset[int],
+    ) -> _Found:
+        """*found* with what each query brings that once brought a release a person chose for the
+        job's unit, where the search itself did not see that: by those alone can it tell."""
+        slots = {s.id: s for s in self._searching() if s.id not in kept_out}
+        seen = {_hit_key(h) for h in found.hits}
+        ways = {
+            (indexer, way)
+            for one in state.chosen_releases(conn, job["kind"], job["title_id"])
+            if one["season"] == job["season_number"] and seen.isdisjoint(one["copies"])
+            for (indexer, _), its in zip(one["copies"], one.get("ways") or (), strict=False)
+            for way in its
+        }
+        calls = [
+            (SearchRequest.asking(way), slots[indexer])
+            for indexer, way in sorted(ways - found.read)
+            if indexer in slots
+        ]
+        for page in range(1, MAX_PAGES + 1):
+            if not calls:
+                break
+            result = self._send(
+                calls, pressed=asked, deadline_s=FURTHER_S if asked else self._deadline_s
+            )
+            last = [
+                (slot.id, request.way)
+                for (request, slot), o in zip(calls, result.outcomes, strict=True)
+                if o.status == "ok" and (o.next_offset is None or page == MAX_PAGES)
+            ]
+            found = replace(
+                found,
+                hits=[*found.hits, *result.hits],
+                limited=found.limited | self._limited(calls, result.outcomes, pressed=asked),
+                rests=(*found.rests, *(o for o in result.outcomes if o.status == "rate_limited")),
+                unheard=found.unheard | {o.indexer_id for o in result.outcomes if o.status != "ok"},
+                read=found.read | _read(result.outcomes),
+                followed=found.followed.union(last),
+            )
+            calls = [
+                (replace(request, offset=o.next_offset), slot)
+                for (request, slot), o in zip(calls, result.outcomes, strict=True)
+                if o.status == "ok" and o.next_offset is not None
+            ]
+        return found
+
     def _by_name(
         self,
         conn: sqlite3.Connection,
@@ -1661,17 +1716,30 @@ def _choices_unheard(conn: sqlite3.Connection, job: sqlite3.Row, now: datetime) 
     for one in state.chosen_releases(conn, job["kind"], job["title_id"]):
         if one["season"] == job["season_number"]:
             state.look_for_chosen(
-                conn, job["kind"], job["title_id"], one["copies"], now, seen=False, answered=False
+                conn, job["kind"], job["title_id"], one["copies"], now, seen=(), tells=False
             )
 
 
-def _end_choices(conn: sqlite3.Connection, job: sqlite3.Row, found: _Found, now: datetime) -> str:
+def _end_choices(
+    conn: sqlite3.Connection,
+    job: sqlite3.Row,
+    found: _Found,
+    everywhere: frozenset[int],
+    now: datetime,
+) -> str:
     """End each choice of a release a person made for the job's unit that this search showed to be
-    gone or to be taken no more; how the search ended then, or "". One stands while any post of it
-    may still be had: only a search that asked for a post in a way that brought it before, and read
-    all of the answer, tells that it is gone, or ``CHOICE_LASTS`` of searches that did not see it."""
+    gone or to be taken no more; how the search ended then, or "".
+
+    Only a search tells that a post is not there which asked for it, of an indexer that answered,
+    in every way that brought it before; of a choice kept without those, one that asked for its
+    episodes *everywhere*. A post is gone once all those answers were read to their end, and a
+    release that they do not hold as far as they are read once it was not seen for
+    ``CHOICE_LASTS``."""
     there = {row[0] for row in conn.execute("SELECT id FROM engine_indexers")}
     offered = {_hit_key(h) for h in found.hits}
+    brought: dict[tuple[int, str], set[str]] = {}
+    for hit in found.hits:
+        brought.setdefault(_hit_key(hit), set()).add(hit.way)
     said = {
         (r["indexer_id"], r["guid"]): {one["reason"] for one in json.loads(r["rejection"] or "[]")}
         for r in conn.execute(
@@ -1685,20 +1753,21 @@ def _end_choices(conn: sqlite3.Connection, job: sqlite3.Row, found: _Found, now:
         posts = one["copies"]
         if one["season"] != job["season_number"]:
             continue
-        left = [
-            (indexer, guid)
-            # A choice an earlier version kept does not say how its posts were found.
-            for (indexer, guid), ways in zip(
-                posts, one.get("ways") or [()] * len(posts), strict=True
-            )
-            if indexer in there
-            and not found_gone(conn, job["kind"], guid)
-            and ((indexer, guid) in offered or all((indexer, w) not in found.read for w in ways))
-        ]
+        slots = one["episodes"] or [job["title_id"]]
+        left, tells = [], True
+        for post, ways in zip(posts, one.get("ways") or [[]] * len(posts), strict=True):
+            asked = {(post[0], way) for way in ways}
+            if post[0] not in there or found_gone(conn, job["kind"], post[1]):
+                continue
+            if post in offered or not asked or not asked <= found.read:
+                left.append(post)
+            if asked:
+                tells &= asked <= found.read | found.followed
+            else:
+                tells &= post[0] in found.heard and everywhere.issuperset(slots)
         unseen = state.look_for_chosen(
             conn, job["kind"], job["title_id"], posts, now,
-            seen=not offered.isdisjoint(posts),
-            answered={indexer for indexer, _ in posts} & there <= found.heard,
+            seen=[sorted(brought.get(post, ())) for post in posts], tells=tells,
         )  # fmt: skip
         if unseen >= CHOICE_LASTS:
             left = []
