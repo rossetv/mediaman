@@ -7,6 +7,7 @@ import shutil
 from datetime import timedelta
 
 import pytest
+import requests
 
 from mediaman.platform.db import init_db
 from mediaman.shared.audit import log_audit
@@ -154,3 +155,94 @@ def test_only_what_was_deleted_is_read_again_while_plex_still_lists_it(home):
     assert home.sync() == set()
 
     assert sorted({key for keys in home.plex.reads for key in keys}) == ["A", "m1"]
+
+
+def _many_deleted(home, count):
+    """*count* films deleted long ago, all in Plex's trash still."""
+    films = []
+    for n in range(count):
+        film = _movie(f"g{n}")
+        folder = home.folders["1"] / film["title"]
+        film["file_path"] = str(folder)
+        film["tracked_files"] = [{"path": str(folder / f"g{n}.mkv"), "size": 5}]
+        log_audit(home.conn, f"g{n}", "deleted", "Deleted")
+        films.append(film)
+    home.conn.commit()
+    home.plex.films += films
+    return films
+
+
+def test_a_pile_of_deleted_titles_is_asked_about_a_page_at_a_time_and_none_for_ever(home):
+    home.sync()
+    films = _many_deleted(home, 250)
+    home.sync()
+    asked = []
+    for _ in range(3):
+        home.plex.reads.clear()
+        home.sync()
+        keys = [key for page in home.plex.reads for key in page if key.startswith("g")]
+        assert 0 < len(keys) <= 100
+        asked += keys
+    assert len(set(asked)) == 250
+
+    back = films[140]
+    (home.folders["1"] / back["title"]).mkdir()
+    home.put(back)
+    for _ in range(3):
+        home.sync()
+
+    assert {key for key in _ids(home.conn) if key.startswith("g")} == {"g140"}
+
+
+def test_a_deleted_title_plex_dates_a_change_of_is_asked_about_at_once(home):
+    home.sync()
+    films = _many_deleted(home, 250)
+    home.sync()
+    for n in (20, 120, 220):
+        (home.folders["1"] / films[n]["title"]).mkdir()
+        home.put(films[n])
+        films[n]["updated_at"] = T0 + timedelta(minutes=2)
+
+    home.sync()
+
+    assert {key for key in _ids(home.conn) if key.startswith("g")} == {"g20", "g120", "g220"}
+
+
+def test_a_new_film_comes_in_though_plex_does_not_say_what_became_of_the_deleted(home, monkeypatch):
+    home.sync()
+    home.delete()
+    read = home.plex.read_movies
+
+    def refuses(library_id, keys):
+        if "m1" in keys:
+            raise requests.ReadTimeout("too slow")
+        return read(library_id, keys)
+
+    monkeypatch.setattr(home.plex, "read_movies", refuses)
+    home.plex.films.append(_movie("n1"))
+
+    assert home.sync() == set()
+
+    assert "n1" in _ids(home.conn)
+
+
+def test_a_film_removed_in_plex_goes_at_once_beside_one_in_its_trash(home):
+    home.sync()
+    home.delete()
+    home.sync()
+    home.plex.films = [film for film in home.plex.films if film["plex_rating_key"] != "f3"]
+
+    home.sync()
+
+    assert "f3" not in _ids(home.conn) and "f2" in _ids(home.conn)
+
+
+def test_films_in_plex_s_trash_do_not_have_all_of_it_listed_each_minute(home):
+    home.sync()
+    home.delete()
+    home.sync()
+    before = home.plex.listed_films
+
+    home.sync()
+
+    assert home.plex.listed_films == before
