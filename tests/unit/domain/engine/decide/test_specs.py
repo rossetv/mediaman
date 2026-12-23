@@ -1015,3 +1015,12 @@ def test_a_post_older_than_the_episodes_air_date_is_refused(name, days_after, ea
     ctx = _tv(unit=Unit("tv", 1), episodes=episodes, wanted=frozenset({1, 101, 102}))
 
     assert (Reason.BEFORE_AIRED in _reasons(_judge(name, ctx))) is early
+
+
+def test_a_very_small_copy_never_replaces_a_file_whose_title_reads_as_a_language() -> None:
+    # As such a file reads in a home that names no language.
+    there = {102: Standing(q.HDTV_720P, sound=2, language_open=True)}
+    copy = "Example.Show.S01E02.1080p.WEB-DL-GRP"
+
+    assert not _sized(copy, 300, standings=there).accepted
+    assert _sized(copy, 2000, standings=there).accepted

@@ -737,7 +737,8 @@ def _against_the_file(
     if not is_upgrade(ctx.merged, current, offered, series_type=ctx.series_type):
         yield Reason.NOT_AN_UPGRADE, _no_better(current, offered)
     # A poor copy in a better language is still worth more than the file.
-    barred = wrong_colours or (only_alone if offered.heard >= current.heard else "")
+    worse_heard = current.language_open or offered.heard >= current.heard
+    barred = wrong_colours or (only_alone if worse_heard else "")
     if barred:
         yield Reason.LESSER_COPY, f"{barred}{_STAYS}"
     if slot in ctx.chosen_at and _posted(candidate) <= ctx.chosen_at[slot]:
