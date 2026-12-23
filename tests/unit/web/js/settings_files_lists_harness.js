@@ -688,7 +688,7 @@ const scenarios = {
     const backedOut = p.calls.length;
     yes = true;
     await p.press(p.top().querySelector('[data-k="replace"]'));
-    return { backedOut, said: asked[0].body, sent: p.calls[p.calls.length - 1][2], left: p.count('[data-mix]'), done: p.count('.stxl-done') };
+    return { backedOut, title: asked[0].title, said: asked[0].body, sent: p.calls[p.calls.length - 1][2], left: p.count('[data-mix]'), done: p.count('.stxl-done') };
   },
 
   async mixedLeftOut() {
@@ -710,6 +710,74 @@ const scenarios = {
       words: cards.map((c) => c.textContent),
       waits: p.waits(),
     };
+  },
+
+  /* None of the other show's files is of a wanted episode; one doubtful file is. */
+  async mixedUnwanted() {
+    const p = await mixedPage(() => ({ shows: [aQuestion({
+      replace: { theirs: { files: 24, downloads: 0, bytes: 0 }, untold: { files: 1, downloads: 1, bytes: 8e8 }, all: { files: 25, downloads: 1, bytes: 8e8 }, may_remove: true },
+    })] }), {});
+    return p.top().querySelectorAll('[data-answer]').map((b) => b.getAttribute('data-answer') + ' ' + (b.getAttribute('data-of') || ''));
+  },
+
+  /* What each answer, and Close, says of taking it back. */
+  async mixedUndo() {
+    const p = await mixedPage(() => ({
+      shows: [aQuestion()],
+      moves: [aMove('moved', { presses: ['move_back', 'get_missing', 'close'] }), aMove('stopped', { id: 5 }), aMove('moving', { id: 6 })],
+    }), {});
+    const [moved, stopped, moving, question] = p.top().querySelectorAll('[data-mix]');
+    return {
+      moved: moved.textContent, stopped: stopped.textContent, moving: moving.textContent,
+      answers: question.querySelectorAll('.stxl-ans').map((a) => a.textContent),
+      untold: question.querySelector('.stxl-untold').textContent,
+    };
+  },
+
+  async mixedGetMissing() {
+    const lacks = { episodes: 200, which: 'Season 1: 10–12', not_wanted: 179, bytes: 154e9 };
+    const p = await mixedPage(() => ({ moves: [aMove('moved', { lacks, presses: ['move_back', 'get_missing', 'close'] })] }), {
+      'POST /api/engine/show-moves/4': { ok: true, others: [], shows: [], moves: [] },
+    });
+    const asked = [];
+    let yes = false;
+    p.feedback.confirm = (how) => { asked.push(how); return Promise.resolve(yes); };
+    await p.press(p.top().querySelector('[data-press="get_missing"]'));
+    const backedOut = p.calls.length;
+    yes = true;
+    await p.press(p.top().querySelector('[data-press="get_missing"]'));
+    return { backedOut, title: asked[0].title, said: asked[0].body, sent: p.calls };
+  },
+
+  /* 15 files can't be told, of which something speaks against 7; 23 seasons, one of them the specials. */
+  async mixedNumbers() {
+    const season = (n) => ({ season: n, name: n ? 'Season ' + n : 'Specials', files: 2, ours: 1, theirs: 0, untold: 1, kept: 0, replacing: 0,
+      ours_which: '1', theirs_which: '', untold_which: '2', why: [] });
+    const p = await mixedPage(() => ({ shows: [aQuestion({
+      untold: 15, seasons: Array.from({ length: 23 }, (_, i) => season((i + 1) % 23)),
+      replace: { theirs: { files: 24, downloads: 24, bytes: 18e9 }, untold: { files: 7, downloads: 7, bytes: 8e8 }, all: { files: 31, downloads: 31, bytes: 18.8e9 }, may_remove: true },
+    })] }), {});
+    const card = p.top().querySelector('[data-mix]');
+    return {
+      counts: card.querySelector('.stxl-count').textContent, untold: card.querySelector('.stxl-untold').textContent,
+      move: card.querySelector('.stxl-ans').textContent, fold: card.querySelector('[data-open="seasons"]').textContent,
+      words: card.textContent,
+    };
+  },
+
+  /* Someone else answered first, and nothing else is asked about files: the episodes stay as they were. */
+  async mixedAnsweredElsewhere() {
+    let there = true;
+    const p = await page('settings/files/doubts', { doubts: { episodes: 1, shows: ['Tidewater'], show_count: 1, other_files: 1, files_to_check: 1 } }, {
+      'GET /api/engine/numbering-review': () => ({ episodes: [episode(2, 'Tidewater', 1, 4)], others: [], moves: [], shows: there ? [aQuestion()] : [] }),
+      'POST /api/engine/mixed-shows/812': () => { there = false; return new APIError('not_found', '', 404, null, { message: 'Dealt with already.' }); },
+    });
+    const before = p.top().querySelector('[data-show="2"]');
+    const keep = p.top().querySelector('[data-answer="keep"]');
+    keep.focus();
+    await p.press(keep);
+    const after = p.top().querySelector('[data-show="2"]');
+    return { drawnAnew: before !== after, focusThere: p.doc.activeElement === after, left: p.count('[data-mix]'), toasts: p.errors };
   },
 
   /* The two shows hold each other's same episodes: no file can move, and the server says why. */

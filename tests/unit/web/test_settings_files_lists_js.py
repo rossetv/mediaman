@@ -201,7 +201,11 @@ def test_files_that_are_only_being_replaced_are_not_headed_as_something_to_check
 def test_the_first_views_row_of_titles_opens_at_the_titles_and_marks_only_what_asks() -> None:
     got = _run("homeRows")
     assert got["asks"] == [["1 episode to check", True], ["1 title to check", True]]
-    assert got["replaced"] == [["1 episode to check", True], ["1 title being put right", False]]
+    # A move finished and not yet closed is among what does not ask: nothing is said to go on.
+    assert got["replaced"] == [
+        ["1 episode to check", True],
+        ["Files of another film or show", False],
+    ]
     assert got["opensAt"] == "Files that may be another title’s"
     # Back from there, the focus is for the row that opened it.
     assert got["backTo"] == ["1 title to check"]
@@ -291,7 +295,7 @@ def test_replacing_a_show_s_files_says_the_figures_first_and_may_be_backed_out()
         "24 new copies",
         "18 GB",
         "deleted once its new copy is in",
-        "removed to make room",
+        "may be deleted to make room",
     ):
         assert said in got["said"]
     assert got["sent"] == {"answer": "replace", "of": "theirs", "shown": "digest"}
@@ -302,11 +306,10 @@ def test_an_answer_that_has_nothing_to_act_on_is_left_out() -> None:
     got = _run("mixedLeftOut")
 
     nameless, doubtful, reading = got["offered"]
-    assert nameless == ["replace theirs"]
+    assert nameless == []
     assert doubtful == ["replace all", "keep all"]
     assert reading == []
     # Nothing is wanted, so nothing is downloaded, deleted or given a size.
-    assert "no new copy is downloaded" in got["words"][0]
     assert "deleted" not in got["words"][0]
     assert "0 B" not in "".join(got["words"])
     assert "4 of 9" in got["words"][2]
@@ -369,3 +372,61 @@ def test_stuck_files_say_why_once_and_what_was_left_behind_is_said() -> None:
         "Season 1: 11",
     ):
         assert said in got["words"]
+
+
+def test_replace_is_not_offered_where_it_would_fetch_nothing() -> None:
+    assert _run("mixedUnwanted") == ["move ", "keep all", "keep untold", "replace untold"]
+
+
+def test_replacing_names_whose_files_go_and_whose_copies_come_instead() -> None:
+    got = _run("mixedReplace")
+
+    assert "Harbour Lights (2024)" in got["title"] and "(2005)" not in got["title"]
+    assert "copies of Harbour Lights (2005) are downloaded instead" in got["said"]
+    assert "Each file here is deleted once its new copy is in" in got["said"]
+
+
+def test_each_answer_says_whether_it_can_be_taken_back() -> None:
+    got = _run("mixedUndo")
+
+    move, replace, keep = got["answers"]
+    assert "move them back until you close" in move
+    assert "Keep takes this back until a new copy is in" in replace
+    assert "can’t be undone" in keep and "can’t be undone" in got["untold"]
+    # What Close takes with it is said beside it, and only where it takes something.
+    assert (
+        "After Close you can’t move the files back or get the missing episodes here."
+        in got["moved"]
+    )
+    assert "After Close you can’t go on or move the files back here." in got["stopped"]
+    assert "After Close" not in got["moving"]
+
+
+def test_the_missing_episodes_are_fetched_only_after_their_size_is_said_and_agreed() -> None:
+    got = _run("mixedGetMissing")
+
+    assert got["backedOut"] == 0
+    assert got["title"] == "Get 179 missing episodes of Harbour Lights (2005)?"
+    assert "154 GB" in got["said"] and "Films and shows may be deleted to make room" in got["said"]
+    assert got["sent"] == [["POST", "/api/engine/show-moves/4", {"press": "get_missing"}]]
+
+
+def test_the_files_nobody_can_tell_are_counted_once_and_specials_are_no_season() -> None:
+    got = _run("mixedNumbers")
+
+    assert "mediaman can’t tell which show these are from15 files" in got["counts"]
+    assert "7" not in got["untold"]
+    assert "15 mediaman can’t tell stay here" in got["move"]
+    assert got["fold"] == "Season by season (22 seasons and specials)"
+    assert "Titles" not in got["words"]
+
+
+def test_a_question_someone_else_answered_leaves_the_view_and_the_focus_in_place() -> None:
+    got = _run("mixedAnsweredElsewhere")
+
+    assert got == {
+        "drawnAnew": False,
+        "focusThere": True,
+        "left": 0,
+        "toasts": ["Dealt with already."],
+    }

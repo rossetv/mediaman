@@ -636,10 +636,20 @@
     return { name: name, key: el.getAttribute(name), top: el.getBoundingClientRect().top };
   }
 
+  /* The focus to what stands where a card was, with the view left where it is. */
+  function near() {
+    var box = view && view.body.querySelector('[data-shows]');
+    var to = view && (view.body.querySelector('[data-file]') || (box && box.children[box.children.length - 1]) || view.body.querySelector('h2'));
+    if (!to) return;
+    if (!to.hasAttribute('tabindex')) to.setAttribute('tabindex', '-1');
+    to.focus({ preventScroll: true });
+  }
+
   /* Draws what has changed, with what was being looked at kept where it was. */
   function repaintFiles() {
     if (!view) return;
-    if (!anyFiles() || !view.body.querySelector('[data-others]')) { paint(); return; }
+    // Drawn whole only where nothing at all is left: what stays is not drawn anew under a person.
+    if (!view.body.querySelector('[data-others]') || (!anyFiles() && !shows().length)) { paint(); return; }
     var was = anchor();
     paintFiles();
     if (!was) return;
@@ -852,7 +862,10 @@
       cards = F.mixed({
         took: took,
         reread: reread,
-        lost: function () { focusOn(''); }
+        lost: function (still) {
+          if (still) near();
+          else focusOn('');
+        }
       });
       v.body.addEventListener('click', function (e) {
         if (e.target.closest('[data-mix]')) { cards.click(e); return; }

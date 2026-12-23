@@ -323,7 +323,9 @@ def test_a_show_is_one_question_told_by_season_and_what_is_replaced_stays_a_row(
     [asked] = got["shows"]
     assert (asked["title"], asked["other"]) == ("Harbour Lights (2005)", "Harbour Lights (2024)")
     assert (asked["state"], asked["files"], asked["theirs"], asked["untold"]) == ("asks", 6, 4, 2)
-    assert asked["reason"] == "4 files here are Harbour Lights (2024), and 2 can’t be told."
+    assert asked["reason"] == (
+        "4 files here are Harbour Lights (2024), and mediaman can’t tell which show 2 are from."
+    )
     assert [(s["name"], s["theirs_which"], s["untold_which"]) for s in asked["seasons"]] == [
         ("Season 1", "1–2 and 4", "3"),
         ("Season 2", "", "1"),
@@ -521,7 +523,8 @@ def test_files_that_are_stuck_and_what_was_left_beside_one_are_said_and_the_miss
     now[0] += timedelta(minutes=6)
     mover.run()
     move = _moving(api)
-    assert (move["state"], move["moved"], move["to_go"]) == ("moving", 1, 2)
+    # Their videos are over there, so they count as moved; only what lies beside them waits.
+    assert (move["state"], move["moved"], move["to_go"]) == ("moving", 3, 0)
     assert [s["which"] for s in move["stuck"]] == ["Season 1: 1", "Season 1: 2"]
     assert {s["reason"] for s in move["stuck"]} == {"fault"}
     assert move["waiting"] == {k: move["stuck"][0][k] for k in ("reason", "text")}

@@ -209,7 +209,7 @@ class Mover:
                 (why, self._clock(), move_id),
             )
             conn.execute(
-                "UPDATE show_moves AS m SET state = ? WHERE id = ? AND state = ?"
+                "UPDATE show_moves AS m SET state = ?, doubted_since = NULL WHERE id = ? AND state = ?"
                 f" AND NOT EXISTS ({_GOING})",
                 (DONE, move_id, moves.RUNNING),
             )
@@ -687,8 +687,7 @@ class Mover:
         if stays and patient:
             raise _Wait(
                 "fault",
-                f"Its subtitles or pictures can’t be moved after it now: {stays}. mediaman tries"
-                " again.",
+                f"Moved, but subtitles or pictures can’t follow yet: {stays}. mediaman tries again.",
             )
         return bool(stays)
 

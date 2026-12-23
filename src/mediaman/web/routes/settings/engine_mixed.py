@@ -134,9 +134,10 @@ def _reason(other: str | None, theirs: int, untold: int) -> str:
         be, tell = ("is", "It") if untold == 1 else ("are", "They")
         may = f"may be {other}" if other else "may be of another show"
         name = "" if other else f" {tell} {be} posted under a name this one isn’t known by."
-        return f"{_files(untold)} here {may}, and nothing tells for sure.{name}"
+        return f"{_files(untold)} here {may}, and mediaman can’t tell for sure.{name}"
     be = "is" if theirs == 1 else "are"
-    also = f", and {untold} can’t be told" if untold else ""
+    are = "is" if untold == 1 else "are"
+    also = f", and mediaman can’t tell which show {untold} {are} from" if untold else ""
     return f"{_files(theirs)} here {be} {other}{also}."
 
 
@@ -209,7 +210,7 @@ def _stays(why: str, other: str) -> str:
         mixed.HAS_FILE: f"{other} has a file of this episode already.",
         mixed.NO_EPISODE: f"{other} has no such episode.",
         mixed.TWO_FILES: f"Two files here would be the same episode of {other}.",
-        mixed.UNCLEAR: f"Which episode of {other} it is can’t be told.",
+        mixed.UNCLEAR: f"mediaman can’t tell which episode of {other} it is.",
         mixed.LENGTH: f"It doesn’t run as long as that episode of {other}.",
     }.get(why, "The file was no longer where it was.")
 
@@ -231,8 +232,14 @@ _STATES = {
 
 def _move(conn: sqlite3.Connection, move: Move) -> dict[str, Any]:
     from mediaman.domain.engine.decide.whose import dated_name
+    from mediaman.domain.engine.library import moves
 
     row, lacks = move.row, move.lacks
+    # A file whose video is there has moved, though what lies beside it still waits.
+    behind = conn.execute(
+        "SELECT COUNT(*) FROM show_move_files WHERE move_id = ? AND back = ? AND step = ?",
+        (row["id"], row["back"], moves.RECORDED),
+    ).fetchone()[0]
     year = conn.execute(
         "SELECT year FROM engine_series WHERE id = ?", (row["series_id"],)
     ).fetchone()
@@ -245,9 +252,9 @@ def _move(conn: sqlite3.Connection, move: Move) -> dict[str, Any]:
         "state": _STATES[row["state"]][row["back"]],
         "waiting": move.waiting and {"reason": move.waiting[0], "text": move.waiting[1]},
         "files": move.moved + len(move.left) + move.to_go,
-        "moved": move.moved,
+        "moved": move.moved + behind,
         "left": len(move.left),
-        "to_go": move.to_go,
+        "to_go": move.to_go - behind,
         "left_files": [
             # On the way back it is the first show that may have a file of the episode.
             {"which": which(at), "reason": why, "text": _stays(why, title if row["back"] else row["other"])}
