@@ -16,8 +16,8 @@ from collections.abc import Callable, Collection, Sequence
 from datetime import date, datetime
 from typing import TYPE_CHECKING, cast
 
+from mediaman.domain.downloads import cancelled, requested, strip, titles, waiting
 from mediaman.domain.downloads import coming_up as upcoming
-from mediaman.domain.downloads import requested, strip, titles
 from mediaman.domain.downloads.notifications import close_stopped
 from mediaman.domain.downloads.queue import (
     VIEWER_OUTAGE,
@@ -42,7 +42,6 @@ from mediaman.domain.engine.api import (
 from mediaman.domain.engine.current import DOWNLOADS_OFF, STARTING
 from mediaman.domain.engine.current import engine as running_engine
 from mediaman.domain.media_actions.requests import forget_asked
-from mediaman.shared.audit import log_audit
 from mediaman.shared.time import now_utc
 from mediaman.web.routes.downloads_strip import current, kind_of, known_year, tmdb_id_of
 
@@ -290,22 +289,6 @@ def _check_cancellable(item: dict[str, object]) -> None:
         raise JobError("not_cancellable", "It’s no longer stuck searching. Reload and try again.")
 
 
-def record_cancel(
-    conn: sqlite3.Connection, item: dict[str, object], *, user: str, via: str
-) -> None:
-    """Write the audit row that says who cancelled *item*, and by what way."""
-    dl_id = str(item.get("id", ""))
-    title = str(item.get("title") or dl_id)
-    with conn:
-        log_audit(
-            conn,
-            dl_id,
-            "download_cancelled",
-            f"Cancelled '{title}' by {user} via {via}",
-            actor=user,
-        )
-
-
 def _stuck_seasons(item: dict[str, object]) -> list[int]:
     seasons = item.get("stuck_seasons")
     if not isinstance(seasons, list):
@@ -429,7 +412,8 @@ def cancel_item(
 
         swaps.stopped_by_a_person(conn, ref_of(item))
     forget_built()
-    _note_cancel(conn, item, user=user, via=via)
+    copy = download is not None and download.replaces_existing
+    cancelled.note(conn, engine, key, user, pressed, via=via, copy=copy)
     done = [0] if key.kind == "movie" else [] if whole else sorted(chosen)
     return {"kind": "movie" if movie else "series", "succeeded": done, "failed": []}
 
@@ -453,16 +437,6 @@ def stopped_by_a_person(
     for event in engine.events(kinds={EventKind.CANCELLED}, since=since):
         if event.key == key:
             swaps.stopped_by_a_person(conn, event.ref)
-
-
-def _note_cancel(conn: sqlite3.Connection, item: dict[str, object], *, user: str, via: str) -> None:
-    if via == "web":
-        return
-    # The engine has already acted: a note that cannot be written must not undo that.
-    try:
-        record_cancel(conn, item, user=user, via=via)
-    except Exception:
-        logger.exception("downloads.cancel_audit_failed dl_id=%s via=%s", item["id"], via)
 
 
 def _download_of(engine: Engine, ref: str) -> QueueItem:
@@ -595,6 +569,32 @@ def stop_row(
     stop_title(conn, row, seasons, user=user)
 
 
+def stop_copy(conn: sqlite3.Connection, row: Row, user: str) -> dict[str, object]:
+    """Stop what mediaman fetches by itself to take the place of files of *row*'s title, and
+    nothing else: the files stay, as do what else comes and who asked, and no other copy is
+    fetched by itself in their place. Answers as cancel_row does."""
+    downloads = [p.download for p in waiting.split(row)[1] if p.download is not None]
+    if not downloads:
+        raise JobError("changed", _CHANGED)
+    _check_importing(downloads, ())
+    engine = _engine()
+    try:
+        _drop_copies(engine, downloads)
+    except EngineError as exc:
+        raise _engine_error(exc) from exc
+    finally:
+        forget_built()
+    from mediaman.domain.media_actions import swap as swaps
+
+    for download in downloads:
+        if download.stoppable:
+            swaps.stopped_by_a_person(conn, download.ref)
+    if row.media is not None:
+        of = {e.season for d in downloads for e in d.episodes} or None
+        cancelled.note(conn, engine, row.media, user, of, copy=True)
+    return {"arrived": 0, "all": False, "again": []}
+
+
 def _here(engine: Engine, key: TitleKey) -> set[EpisodeRef | None]:
     """What of the title has a file or is being put in its place; None stands for a film."""
     going = [q for q in engine.queue() if q.key == key and not q.stoppable]
@@ -698,6 +698,8 @@ def stop_title(
             stopped = row.downloads
         close_stopped(conn, engine, key, user, seasons or None)
         forget_asked(key.kind, key.tmdb_id)
+        if user is not None:
+            cancelled.note(conn, engine, key, user, seasons or None, copy="copy" in row.item)
     except EngineError as exc:
         raise _engine_error(exc) from exc
     except ValueError as exc:
@@ -847,9 +849,12 @@ def cancel_request(
         again = {"search_seasons": sorted(named or {e.season for e in listed})}
     started = requested.forget(conn, user, key.kind, key.tmdb_id, tvdb_id, now_utc(), every)
     forget_asked(key.kind, key.tmdb_id)
+    # What has stopped being fetched: of a film all of it where None.
+    ended: frozenset[int] | None = frozenset()
     if started != frozenset() and not too_late:
         try:
             _stop_started(conn, row, started)
+            ended = started
         except JobError as exc:
             # The request is gone, and the answer is the same: only an admin is told.
             logger.warning("downloads.cancelled_request_not_stopped key=%s: %s", key, exc.message)
@@ -863,6 +868,16 @@ def cancel_request(
             logger.warning("downloads.cancelled_request_not_read_again key=%s", key, exc_info=True)
         # It may have come in while it was pressed.
         too_late = bool(picked - before) and picked <= there
+    # Cancelled is only what stopped: not what goes on for another, nor a copy, which never does.
+    if not too_late and ended != frozenset() and "copy" not in row.item:
+        if ended is None or key.kind == "movie":
+            cancelled.note(conn, engine, key, user, own=True)
+        else:
+            theirs = set(again.get("search_seasons") or {e.season for e in listed})
+            gone = theirs & ended
+            whole = "search_seasons" not in again and gone == theirs
+            if gone or (whole and requested.TO_COME in ended):
+                cancelled.note(conn, engine, key, user, None if whole else gone, own=True)
     return {
         "arrived": 0 if "copy" in row.item else sum(EpisodeRef(*e) in there for e in set(shown)),
         "all": too_late,

@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import smtplib
 import time
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from unittest.mock import MagicMock
 
 import pytest
@@ -19,6 +19,7 @@ from mediaman.domain.mail.sending import MailTransportError
 from mediaman.platform.db import init_db
 from mediaman.platform.http import SafeHTTPError
 from tests.helpers.factories import insert_download_notification
+from tests.helpers.fake_engine import FakeEngine
 
 NOW = time.time()
 HOUR = 3600
@@ -79,6 +80,43 @@ def _subjects(mailgun) -> list[str]:
 
 def _row(conn, row_id):
     return conn.execute("SELECT * FROM download_notifications WHERE id = ?", (row_id,)).fetchone()
+
+
+def test_an_episode_found_and_in_line_is_not_looked_for():
+    engine = FakeEngine(now=datetime(2026, 1, 1, tzinfo=UTC))
+    key = TitleKey("tv", 4)
+    engine.know_show(4, "Salt Road", tvdb_id=99, seasons={1: [date(2020, 1, 1)]})
+    engine.add_title(key)
+    engine.searched(key, 1, outcome="in_line")
+
+    assert request_updates.sought(engine, date(2026, 1, 1)) == []
+
+
+@pytest.mark.parametrize(
+    ("searched_ago", "mails"), [(10, 1), (HOUR, 0)], ids=["since-the-ask", "before-the-ask"]
+)
+def test_only_left_out_posts_are_mailed_at_once_after_a_search_of_the_ask_s_own(
+    conn, mailgun, searched_ago, mails
+):
+    now = datetime.fromtimestamp(NOW - searched_ago, UTC)
+    engine = FakeEngine(now=now)
+    key = TitleKey("movie", 42)
+    engine.know_movie(42, "Dune", year=2024)
+    engine.add_title(key)
+    engine.searched(key, outcome="all_left_out")
+    _ask(conn, created_at=_iso(600))
+
+    _pass(conn, request_updates.sought(engine, now.date()))
+
+    assert mailgun.send.call_count == mails
+
+
+def test_nothing_is_mailed_as_not_found_before_a_search_has_ended_with_nothing(conn, mailgun):
+    _ask(conn)
+
+    _pass(conn, [_film(sought=False)])
+
+    assert mailgun.send.call_count == 0
 
 
 class TestStillLooking:
@@ -226,7 +264,7 @@ class TestWhatItSays:
         assert mailgun.send.call_count == 1
         subject, text = self._told(mailgun)
         assert subject == "Still looking: Dune"
-        assert "Not available yet. We’ll keep looking and tell you." in text
+        assert "No copy found yet. We’ll keep looking and tell you." in text
         assert [r.id for r in _claim_pending_notifications(conn)] == [row_id]
 
     @pytest.mark.parametrize("season", [1, None], ids=["season", "show"])

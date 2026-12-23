@@ -316,7 +316,7 @@ def test_what_radarr_or_sonarr_has_is_never_under_available_to_download() -> Non
 
 def test_a_download_badge_names_its_percentage_and_a_library_one_its_class() -> None:
     out = _run("stateBadges")
-    assert out["texts"] == ["Downloading 95%", "Downloading", "Nearly there"]
+    assert out["texts"] == ["Downloading 95%", "Downloading", "Almost ready"]
     assert out["said"] == [["Downloading "], [], []]
     assert out["owned"].endswith("watch-badge--in")
 
@@ -326,7 +326,7 @@ def test_a_download_that_stands_still_says_so_beside_how_far_it_got() -> None:
 
 
 def test_a_badge_says_importing_by_the_rule_every_page_shares() -> None:
-    assert _run("stateBadges")["shared"] == "Nearly there"
+    assert _run("stateBadges")["shared"] == "Almost ready"
 
 
 def test_a_download_radarr_will_not_import_says_it_needs_attention_and_never_importing() -> None:
@@ -674,8 +674,8 @@ def test_a_persons_page_lists_what_the_library_holds_first_under_its_own_heading
     assert [t.split("Movie")[0] for t in out["second"]] == [
         "T3",
         "Not in your library2 titles",
-        "T4Getting it",
-        "T5Getting it",
+        "T4Waiting its turn",
+        "T5Waiting its turn",
     ]
 
 
@@ -844,7 +844,7 @@ def test_an_evicted_card_is_drawn_as_any_title_s_with_the_badge_of_its_download(
     assert (resting["sub"], resting["badges"], resting["imgs"]) == ("Movie · 2019", [], 1)
     assert all(b.startswith("card-tool ") for b in resting["buttons"])
     assert coming["badges"] == ["Downloading 40%"]
-    assert queued["badges"] == ["Getting it"]
+    assert queued["badges"] == ["Waiting its turn"]
 
 
 def test_a_search_before_the_categories_are_in_waits_for_them_and_lists_its_own() -> None:
@@ -1514,7 +1514,7 @@ def test_a_chip_narrows_the_answer_and_pressed_again_gives_all_of_it_back() -> N
 def test_a_film_of_an_answer_queued_from_its_page_says_so_on_its_card() -> None:
     out = _run("askDownload")
     assert out["before"] == [["Ready"], []]
-    assert out["queued"] == [["Ready"], ["Getting it"]]
+    assert out["queued"] == [["Ready"], ["Waiting its turn"]]
     # the card follows the page's word alone: nothing is read or posted for it
     assert out["calls"] == []
 
@@ -1732,7 +1732,7 @@ def test_where_no_title_has_the_words_return_is_still_said_to_ask() -> None:
 
 def test_a_card_of_an_answer_drawn_again_keeps_the_focus() -> None:
     out = _run("askFocus")
-    assert out == {"ref": "tmdb-movie-2", "there": True, "badge": "Getting it"}
+    assert out == {"ref": "tmdb-movie-2", "there": True, "badge": "Waiting its turn"}
 
 
 def test_clearing_forgets_the_answers_and_the_question_remembered() -> None:
@@ -1807,7 +1807,7 @@ def test_a_title_picked_from_half_its_name_is_kept_by_its_name() -> None:
 def test_what_is_downloading_leads_the_results_from_what_the_page_knows_already() -> None:
     out = _run("downloading")
     gate = ["The Órchard Gate", "42% · 14 min left", "tmdb-movie-9", "/#title=tmdb-movie-9"]
-    salt = ["Salt", "Getting it", None, "/?dl=1"]
+    salt = ["Salt", "Waiting its turn", None, "/?dl=1"]
     # Shown as it is typed, before anything is asked, and nothing is asked for it.
     assert out["typed"] == [gate]
     assert out["calls"] == [0, 4]
@@ -1833,20 +1833,20 @@ def test_only_a_title_coming_in_stands_under_downloading_and_the_rest_as_downloa
         "Downloading",
         ["Orchard Coming In", "42% · 14 min left"],
         "On the way",
-        ["Orchard Sought", "Looking for a copy"],
+        ["Orchard Sought", "Still looking"],
         ["Orchard Waiting", "Waiting for space"],
         ["Orchard Held", "On hold"],
         ["Orchard Stopped", "Getting it"],
         # All in is coming in no more, and says what Downloads says of it.
-        ["Orchard Nearly", "Nearly there"],
+        ["Orchard Nearly", "Almost ready"],
         ["Orchard Unfiled", "Can’t be filed yet"],
         ["Orchard Still Coming", "42% · Can’t be filed yet"],
         ["Orchard Halted", "On hold"],
-        ["Orchard Unlisted", "Nearly there"],
-        ["Orchard Row", "Nearly there"],
+        ["Orchard Unlisted", "Almost ready"],
+        ["Orchard Row", "Almost ready"],
         "Still looking",
-        ["Orchard Wanted", "Not available yet"],
-        ["Orchard Broke", "Not available yet"],
+        ["Orchard Wanted", "Still looking"],
+        ["Orchard Broke", "Still looking"],
         "Coming up",
         ["Orchard Unmade", "Out 10\u00a0Mar 2099"],
     ]

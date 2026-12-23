@@ -1595,7 +1595,7 @@ const scenarios = {
   // A film not out yet: its cards name its day in the badge's few words, not the button's.
   async aFilmNotOutTellsCards() {
     const item = { state: 'coming', group: 'way', mine: true, can: [] };
-    const now = nowOf({ item, airs: '2031-01-15', at_home: true });
+    const now = nowOf({ item, airs: '2031-01-15', at_home: true, comes: 'At home from 15\u00a0Jan\u00a02031', comes_short: 'Home 15\u00a0Jan\u00a02031' });
     const p = load({ routes: { '/api/watch/title/rec-5': Object.assign({}, REC_DL, { now }) } });
     p.run();
     p.ctx.MMWatch.detail.open('rec-5', {});

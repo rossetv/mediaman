@@ -206,7 +206,7 @@ def test_get_is_sent_once_and_every_card_is_told() -> None:
     ]
     assert out["said"] == [["tmdb-movie-9", "queued"]]
     assert out["films"] == ["tmdb-movie-9"]
-    assert out["now"] == "Looking for a copy"
+    assert out["now"] == "Still looking"
 
 
 def test_a_second_asker_and_a_refused_viewer_read_what_the_server_says() -> None:
@@ -237,7 +237,7 @@ def test_a_download_that_fails_can_be_tried_again_and_one_already_there_cannot()
     assert _run("downloadFails") == {
         "500": ["Get this film", True, 1],
         # Its way to Downloads now, which is no second Get.
-        "409": ["Looking for a copy", True, 1],
+        "409": ["Still looking", True, 1],
     }
 
 
@@ -273,7 +273,7 @@ def test_get_on_a_whole_new_show_names_no_season_and_on_some_names_those() -> No
 
 def test_a_press_reads_how_the_title_stands_once_and_a_shut_preview_not_at_all() -> None:
     out = _run("after")
-    assert out["open"] == ["Looking for a copy", 1]
+    assert out["open"] == ["Still looking", 1]
     assert out["shut"] == []
     # Unread, it is not pressed again on what it said before.
     assert out["lost"] == 1
@@ -290,7 +290,7 @@ def test_the_button_and_its_line_say_what_the_titles_page_does() -> None:
     assert viewer == {
         "none": ["Get this film", mail, None],
         # Asked for already with email on: nothing more to say of it.
-        "looking": ["Looking for a copy", None, "/?dl=1"],
+        "looking": ["Still looking", None, "/?dl=1"],
         "downloading": ["34% · 12 min left", None, "/?dl=1"],
         "held": ["Play", None, "/watch/play/1"],
         "stuck": ["Getting it", None, "/?dl=1"],
@@ -600,7 +600,7 @@ def test_a_mark_is_in_the_open_preview_and_in_a_reply_on_its_way() -> None:
 
 
 def test_a_title_asked_for_while_its_reply_is_on_the_way_is_read_again() -> None:
-    assert _run("queuedOnItsWay") == "Getting it"
+    assert _run("queuedOnItsWay") == "Waiting its turn"
 
 
 def test_closing_folds_to_the_card_as_it_settles_not_as_it_is_lifted() -> None:

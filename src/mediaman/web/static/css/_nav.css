@@ -61,8 +61,7 @@
 .nav-noscript,
 .nav-end,
 .nav-glass .watch-search,
-.profile-panel,
-.dlp__panel {
+.profile-panel {
   --s1: var(--g-s1);
   --s2: var(--g-s2);
   --s3: var(--g-s3);
@@ -77,7 +76,6 @@
 }
 /* The keyboard's ring where it lies on an island's glass, light enough to stand out there. */
 .profile-panel :focus-visible,
-.dlp__panel :focus-visible,
 .nav-end :focus-visible { outline-color: var(--g-focus); }
 .brand { display: inline-flex; align-items: center; font-size: 19px; color: var(--t1); }
 /* Its padding is the room its island, when it has one, takes. Its margin pulls that room out past
@@ -282,27 +280,28 @@
 
 .profile-ava { position: relative; display: grid; flex: none; }
 
-/* The download chip (downloads/chip.js): an arrow in a ring that fills as the next title arrives,
-   a mark on its shoulder, and how long beside it. It never comes and goes, so nothing in the bar
-   jumps. */
+/* The Downloads control (downloads/chip.js): at rest an arrow; while something comes, a ring that
+   fills, a word or a time and how many. */
 .dl-chip {
   position: relative;
   isolation: isolate;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  flex: none;
+  /* In a row too narrow for it, its word is cut; the profile button keeps its place. */
+  flex: 0 1 auto;
   min-width: 44px;
   min-height: 44px;
-  padding: 0 8px;
+  padding: 0 9px;
   border-radius: var(--r-pill);
   font-size: calc(13rem / 17);
-  font-weight: 500;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--t2);
   white-space: nowrap;
   transition: color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
 }
+.dl-chip:is(.is-on, .is-ready, .is-stopped, .is-off) { padding-right: 14px; color: var(--t1); }
 .dl-chip[aria-expanded="true"] { color: var(--t1); }
 .dl-chip:active::before { opacity: 1; }
 @media (min-width: 700px) { .dl-chip[aria-expanded="true"]::before { opacity: 1; } }
@@ -313,41 +312,43 @@
   .dl-chip:hover::before,
   .dl-chip:focus-visible::before { opacity: 1; }
 }
-.dl-chip__mark { position: relative; display: grid; place-items: center; flex: none; width: 28px; height: 28px; font-size: 13px; color: var(--t1); }
-.dl-chip__ring { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
-.dl-chip__ring circle { fill: none; stroke-width: 2.5; }
-.dl-chip__track { stroke: color-mix(in srgb, var(--t1) 22%, transparent); }
-.dl-chip__fill {
-  stroke: var(--g-accent);
+.dl-chip__mark { position: relative; display: grid; place-items: center; flex: none; width: 26px; height: 26px; }
+.dl-chip__mark > * { grid-area: 1 / 1; }
+.dl-chip__mark > .ico { font-size: 15px; }
+.dl-chip__ring { width: 26px; height: 26px; transform: rotate(-90deg); }
+.dl-chip__ring circle { fill: none; stroke: transparent; stroke-width: 2.2; }
+.dl-chip__ring .dl-chip__fill {
   stroke-linecap: round;
   stroke-dasharray: 100;
   stroke-dashoffset: calc(100 - var(--dl-p, 0));
-  opacity: 0;
-  transition: stroke-dashoffset var(--dur-draw) var(--ease-out), opacity var(--dur) var(--ease-out);
+  transition: stroke-dashoffset var(--dur-draw) var(--ease-out);
 }
-.dl-chip.is-going .dl-chip__fill { opacity: 1; }
-.dl-chip__badge {
-  position: absolute;
-  left: 25px;
-  top: 4px;
-  display: grid;
-  place-items: center;
-  width: calc(16rem / 17);
-  height: calc(16rem / 17);
-  border-radius: 50%;
-  font-size: calc(11rem / 17);
-  line-height: 1;
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--scrim) 70%, transparent);
-  opacity: 0;
-  transform: scale(.4);
-  transition: opacity var(--dur-fast) var(--ease-out), transform var(--dur-slow) var(--ease-out);
+.dl-chip:is(.is-on, .is-ready) .dl-chip__mark > .ico { font-size: 11px; }
+.dl-chip.is-on .dl-chip__ring circle { stroke: var(--s5); }
+.dl-chip.is-on .dl-chip__ring .dl-chip__fill { stroke: var(--accent-text); }
+.dl-chip.is-wait .dl-chip__ring .dl-chip__fill { stroke: transparent; }
+.dl-chip.is-ready .dl-chip__ring circle { stroke: var(--success); }
+.dl-chip.is-ready .dl-chip__mark { color: var(--success); }
+.dl-chip:is(.is-stopped, .is-off) .dl-chip__mark { color: var(--g-warning-text); }
+.dl-chip:is(.is-stopped, .is-off) .dl-chip__mark > .ico { font-size: 16px; }
+.dl-chip.is-off .dl-chip__mark { color: var(--t3); }
+.dl-chip__say { display: none; }
+.dl-chip.has-say .dl-chip__say { display: block; min-width: 0; margin-left: 8px; }
+.dl-chip__say > span { display: block; overflow: hidden; text-overflow: ellipsis; }
+.dl-chip__n { flex: none; min-width: 18px; margin-left: 8px; padding: 0 5px; border-radius: var(--r-pill); font-size: calc(11rem / 17); line-height: 1.65; text-align: center; background: var(--s4); }
+.dl-chip__n[hidden] { display: none; }
+@media (max-width: 420px) { .dl-chip:is(.is-on, .is-ready, .is-stopped, .is-off) { padding-right: 10px; } }
+/* On a phone the storage meter gives way while the control has something to say. */
+@media (max-width: 699.98px) {
+  .nav-end:has(> .dl-chip.has-say) > .space-meter { display: none; }
+  .nav-end:has(> .dl-chip.has-say) { min-width: 0; }
 }
-.dl-chip__badge > b { font-weight: 800; }
-.dl-chip[data-stopped] .dl-chip__badge { opacity: 1; transform: none; background: var(--danger-solid); color: var(--t1); }
-.dl-chip__say { overflow: hidden; width: 0; transition: width var(--dur-slow) var(--ease-out), margin var(--dur-slow) var(--ease-out); }
-.dl-chip__say > span { display: inline-block; }
-.dl-chip.has-say .dl-chip__say { margin: 0 6px 0 9px; }
-@media (max-width: 899.98px) { .dl-chip__say { display: none; } }
+/* Narrower still, the count goes, and on the narrowest the word too: the ring alone says it. */
+@media (max-width: 359.98px) { .dl-chip__n { display: none; } }
+@media (max-width: 339.98px) {
+  .dl-chip.has-say .dl-chip__say { display: none; }
+  .dl-chip:is(.is-on, .is-ready, .is-stopped, .is-off) { padding: 0 9px; }
+}
 
 /* The AI budget's warning: a red dot on the way into Settings (_components.html ai_dot). It sits
    after the words it marks, and on the avatar's shoulder, as the download pill's does. */
@@ -531,9 +532,7 @@
   .nav-back > .ico { transition: none; }
   .dl-chip,
   .dl-chip:active { transform: none; }
-  .dl-chip__fill,
-  .dl-chip__badge,
-  .dl-chip__say { transition: none; }
+  .dl-chip__ring .dl-chip__fill { transition: none; }
   .nav-glass .brand { transition: none; }
   /* The item still lights, but nothing grows. */
   .profile-btn:focus-visible .profile-ava { transform: none; }
@@ -554,9 +553,8 @@
   .profile-btn.on .avatar,
   .profile-btn[aria-expanded="true"] .avatar { outline-color: Highlight; }
   .profile-sep { background: CanvasText; }
-  .dl-chip__fill { stroke: Highlight; }
-  .dl-chip__track { stroke: GrayText; }
-  .dl-chip__badge { border: 1px solid CanvasText; }
+  .dl-chip.is-on .dl-chip__ring .dl-chip__fill { stroke: Highlight; }
+  .dl-chip.is-on .dl-chip__ring circle.dl-chip__track { stroke: GrayText; }
   .ai-dot { background: Mark; forced-color-adjust: none; }
 }
 

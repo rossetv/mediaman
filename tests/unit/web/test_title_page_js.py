@@ -22,10 +22,10 @@ def _run(scenario: str):
 def test_get_asks_once_and_the_same_button_then_says_how_it_stands() -> None:
     out = _run("askFilm")
     assert out["posts"] == [{"url": "/api/search/download", "body": FILM}]
-    assert out["same"] and out["button"] == "Looking for a copy"
+    assert out["same"] and out["button"] == "Still looking"
     # The page's cards hear of it.
     assert out["told"][-1] == "queued"
-    assert out["says"] == {"text": "Looking for a copy", "icon": "i-magnifying-glass"}
+    assert out["says"] == {"text": "Still looking", "icon": "i-magnifying-glass"}
 
 
 def test_a_new_show_is_asked_for_whole_and_a_followed_one_or_one_season_by_number() -> None:

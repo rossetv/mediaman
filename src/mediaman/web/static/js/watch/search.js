@@ -2909,9 +2909,12 @@
     if (window.ResizeObserver) {
       // In the next frame: it may change the meter's size itself.
       var sized = new window.ResizeObserver(function () { window.requestAnimationFrame(fitBetween); });
-      // The meter too, and the download chip beside it: either can take the meter's room inside an island that stays as wide.
-      [end, bar.querySelector('.brand'), bar, meter, bar.querySelector('.dl-chip-slot')].forEach(function (n) { if (n) sized.observe(n); });
+      // The meter too: it can lose its room inside an island that stays as wide.
+      [end, bar.querySelector('.brand'), bar, meter].forEach(function (n) { if (n) sized.observe(n); });
     }
+    // The Downloads control's word comes and goes, and on a phone the meter with it: what was dropped for the meter comes back.
+    var chip = bar.querySelector('.dl-chip');
+    if (chip && window.MutationObserver) new window.MutationObserver(fitAgain).observe(chip, { attributes: true, attributeFilter: ['class'] });
     bar.addEventListener('focusin', sync);
     bar.addEventListener('focusout', function () { setTimeout(sync); });
     // WebKit still has the old width as it tells of a resize.

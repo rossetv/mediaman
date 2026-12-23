@@ -112,6 +112,8 @@ class SearchProgress:
     counted_from: datetime | None = None
     #: What is missing waits its turn behind the title's downloads under way: nothing looks.
     in_line: bool = False
+    #: The outcome is ``ALL_LEFT_OUT``, which ``outcome`` tells as "none_taken".
+    all_left_out: bool = False
 
 
 def _season_param(unit: Unit) -> int | None:
@@ -810,6 +812,7 @@ def progress_of_jobs(
     last = max(finished, default=("", ""))[1]
     in_line = in_line and not looking
     told = max(ended)[1] if ended else ""
+    all_left_out = not in_line and told == ALL_LEFT_OUT
     if told == ALL_LEFT_OUT:
         told = "none_taken"
     return SearchProgress(
@@ -824,4 +827,5 @@ def progress_of_jobs(
         unanswered=last in (UNAVAILABLE, "not_fetched"),
         counted_from=start,
         in_line=in_line,
+        all_left_out=all_left_out,
     )

@@ -4,9 +4,7 @@
  *   say(item, outage, setup)  {when, sub, pct, live, soft}: when it can be watched, the line under
  *                             its name, how far it is (or null), whether something is at work
  *                             with no end known, and whether *when* is only a remark
- *   holds(item)               whether an admin has to act on it, wherever the list has it
  *   why(item)                 what holds it up, for an admin, else ""
- *   arrival(row, outage)      {when, sub} of a row of Downloads: one time, and what it is of
  *   facts(item, outage, setup)  the sentences of its opened row, "" where there is nothing to add
  *   episodes(item)            {list: [{n, state, name, play}], note}, or null for fewer than two, or
  *                             where of several seasons one comes whole
@@ -20,6 +18,22 @@
  *
  * *outage* is the answer's, or "unreached" where mediaman itself does not answer and
  * "signedout" where it wants a sign-in.
+ *
+ * What a person waits for, *row* one of GET /api/downloads/strip's `rows`; the header, the home
+ * row and the panel say the same of it:
+ *
+ *   tell(row, over)           {big, short, line, time, said, bar, still, done}: when it can be
+ *                             watched (big in the panel, short elsewhere, *time* where it is a
+ *                             time and *said* is it read out), one more fact, and its bar. The
+ *                             panel's own state "ready" is one that finished while it was open
+ *   over(chip)                {stopped, unknown, filing, quota}: what is over all of them, from
+ *                             chip.outage and chip.stops; *quota* is when searches go on, or ''
+ *   part(row)                 "Season 2", "3 seasons", "Specials", "" for a film
+ *   ready(row)                "3 of 9 ready", "All 9 ready", ""
+ *   why(row, admin)           why one that is looked for, or not out, is not here
+ *   since(iso)                "today", "Friday", "2 December"
+ *   when(iso)                 "at 18:30", "tomorrow at 02:00", "on Friday"; "" for a time gone by
+ *   numbers([1, 2, 3, 5])     "1–3 and 5"
  *
  * The TV app loads it too: ES5, no locale formats, and no other script of the pages.
  */
@@ -69,8 +83,6 @@
     library_away: 'An admin has to look at the library’s disk first. This one then goes on by itself.',
     news_server: 'An admin has to look at the downloads first. This one then goes on by itself.'
   };
-
-  D.toldAs = function (word, admin) { return (!admin && VIEWERS[word]) || TOLD[word] || ''; };
 
   /* What is said where the library's folder waits for an admin, not for a disk: it is empty, or
    * takes no writing; '' where it does not. *item.asks* is {folder, page, unwritable}: the page an
@@ -173,9 +185,6 @@
     return item.state === 'needs_attention';
   }
 
-  // A copy nobody asked for keeps its place in the background, stuck or not.
-  D.holds = function (item) { return item.group === 'needs' || (item.group === 'back' && !!item.stuck); };
-
   function share(item) { return known(item.percent) ? item.percent : null; }
 
   // Until all that downloads of it is in: `minutes` is of the first of several to land, and a part
@@ -202,40 +211,6 @@
     return last - first === episodes.length - 1 ? name + ' E' + first + '–' + last : name + ', ' + episodes.length + ' episodes';
   }
 
-  D.arrival = function (row, outage) {
-    var held = outage && outage !== 'unreached' && outage !== 'filing';
-    var copy = row.copy === 'better' ? 'Better copy' : row.copy ? 'Another copy' : '';
-    var of = row.kind === 'film' ? (copy ? '' : 'Film') : row.season === null ? 'Several seasons'
-      : row.episodes.length ? numbered(row.season, row.episodes) : seasonName(row.season);
-    return {
-      when: held ? 'On hold' : row.state === 'almost_ready' ? (outage === 'filing' ? UNFILED : 'Nearly there') : row.state === 'queued' ? 'Getting it'
-        : known(row.minutes) ? duration(row.minutes) + ' left' : 'Downloading',
-      sub: line(copy, of, row.percent > 0 && row.percent < 100 ? row.percent + '%' : '', askers({ who: row.who }))
-    };
-  };
-
-  /* A row of what is still looked for, as GET /api/downloads/strip gives it: `when`, the one line of
-     how that stands, and what it is of. */
-  D.looked = function (row, outage, setup, admin) {
-    var stopped = outage && outage !== 'filing' && outage !== 'unreached' && outage !== 'client' && outage !== 'paused' &&
-      outage !== 'waiting' && outage !== 'news_server';
-    var names = row.seasons.map(seasonName);
-    var word = row.looking ? (row.told === 'another' ? 'Looking for another copy' : 'Looking for a copy')
-      : row.sought ? 'Not available yet' : 'Looking for a copy';
-    var next = row.looking || !row.next_look ? '' : nextLook(row.next_look);
-    var told = row.told;
-    return {
-      when: setup ? 'Not looking yet. ' + setup
-        : waitsFor(row) ? waitsFor(row)
-        : stopped ? 'On hold'
-        : told === 'no_space' || told === 'unsure_no_space' ? NO_ROOM
-        : told === 'news_server' || told === 'library_away' ? D.toldAs(told, admin)
-        : next ? word + '. ' + next : word,
-      sub: line(row.kind === 'film' ? 'Film' : names.length > 3 ? names.length + ' seasons' : names.join(', ') || 'Show',
-        row.since ? 'since ' + since(row.since) : '', askers({ who: row.who }))
-    };
-  };
-
   /* "Searches are used up until 00:00", by an answer's *stops*; '' where they are not. */
   D.usedUp = function (stops) {
     var stop = (stops || []).filter(function (s) { return /^used_up/.test(s); })[0];
@@ -245,6 +220,8 @@
 
   /* What a wait for room is called: "Making room" only while titles are going for it. */
   D.space = function (x) { return x.making ? 'Making room' : 'Waiting for space'; };
+
+  function sought(item) { return item.wait === 'finding' ? 'finding' : 'looking'; }
 
   D.say = function (item, outage, setup) {
     var state = item.state;
@@ -262,12 +239,11 @@
     // How far one that stands still had got.
     var got = some(item) || percent;
     if (isStuck(item)) {
-      if (D.holds(item)) return said('', line(copy || kind, got, who), { pct: share(item) });
       if (misfiled(item)) return said('Can’t play yet', misfiled(item), { pct: null });
       if (item.stuck === 'room') return said(D.space(item), NO_ROOM, { pct: share(item) });
       if (item.stuck === 'disk') return said('On hold', waitsFor(item) || DISK_AWAY, { pct: share(item) });
       // Held for a reason of its own, it is tried again, and then another copy is taken.
-      return said('Getting it', 'It carries on by itself.', { pct: null });
+      return said(D.word('getting'), 'It carries on by itself.', { pct: null });
     }
     switch (state) {
       case 'downloading': {
@@ -287,7 +263,7 @@
           { pct: known(item.percent) ? item.percent : null, soft: !timed || item.copy === 'better' });
       }
       case 'almost_ready':
-        word = held ? onHold : unfiled ? UNFILED : 'Nearly there';
+        word = held ? onHold : unfiled ? UNFILED : D.word('placing');
         return said(word, copy || line(kind, some(item), item.play ? word.toLowerCase() : '', who),
           { pct: known(item.percent) ? item.percent : 100, live: !held, soft: held });
       case 'waiting_for_space': {
@@ -301,7 +277,7 @@
       // Paused, the whole queue is.
       case 'paused':
       case 'queued':
-        word = held ? onHold : state === 'paused' ? 'On hold' : 'Getting it';
+        word = held ? onHold : state === 'paused' ? 'On hold' : D.word(item.wait === 'getting' ? 'getting' : 'waiting');
         return said(word, line(copy || kind, got, item.play ? word.toLowerCase() : '', who), { pct: share(item) });
       case 'searching':
       case 'stuck':
@@ -310,26 +286,167 @@
         if (waitsFor(item)) return said('On hold', waitsFor(item));
         looking = item.looking || item.told === 'another';
         if (looking) {
-          return said('Looking', item.told === 'another' || copy ? 'Finding another copy' : line(kind, who), { live: true });
+          return said(D.word(sought(item)), item.told === 'another' || copy ? 'Finding another copy' : line(kind, who), { live: true });
         }
         if (item.told === 'news_server' || item.told === 'library_away') return said('On hold', line(copy || kind, who));
         if (item.told === 'no_space' || item.told === 'unsure_no_space') return said(D.space(item), line(copy || kind, who));
         // Of a title that is here nothing is lacking.
         if (copy) return said('No other copy yet', line(kind, item.since ? 'since ' + since(item.since) : '', who));
         // Until a search of it has ended with nothing it is looked for, whatever put that off.
-        if (!item.sought) return said('Looking', line(kind, who));
-        return said('Not available yet', line(kind, item.since ? 'since ' + since(item.since) : '', who));
+        if (!item.sought) return said(D.word(sought(item)), line(kind, who));
+        return said(D.word('looking'), line(kind, item.since ? 'since ' + since(item.since) : '', who));
       case 'coming': {
         var day = dayOf(item.day);
         return said(day ? shortDay(day) : 'Coming', line(kind, who));
       }
       case 'ready':
         // In place but not listed yet cannot be played.
-        if (item.arriving) return said('Nearly there', line(kind, some(item), who), { pct: 100, live: true, soft: false });
+        if (item.arriving) return said(D.word('placing'), line(kind, some(item), who), { pct: 100, live: true, soft: false });
         return said('Ready', line(kind, item.at ? 'arrived ' + arrived(item.at) : '', who), { soft: false });
       default:
         return said('', line(kind, who));
     }
+  };
+
+  /* ── What a person waits for ── */
+
+  var MOVES = { finding: true, waiting: true, getting: true, room: true, downloading: true, placing: true };
+
+  /* Whether what stands at *wait* is held by the downloads being stopped, by their *outage*. */
+  D.stops = function (wait, outage) {
+    return !!outage && !/^(filing|unreached|signedout)$/.test(outage) && !!MOVES[wait];
+  };
+
+  D.over = function (chip) {
+    var outage = (chip && chip.outage) || '';
+    var spent = ((chip && chip.stops) || []).filter(function (s) { return /^used_up /.test(s); })[0];
+    var quota = spent ? spent.slice(8) : '';
+    return {
+      stopped: !!outage && outage !== 'filing',
+      unknown: outage === 'unreached' || outage === 'signedout',
+      filing: outage === 'filing',
+      quota: new Date(quota) > Date.now() ? quota : ''
+    };
+  };
+
+  D.when = function (iso) {
+    var at = new Date(iso);
+    if (!iso || !(at > Date.now())) return '';
+    // To ten minutes: a search is not made to the minute.
+    var round = new Date(Math.round(at.getTime() / 600000) * 600000);
+    var days = -daysAgo(round);
+    if (days <= 0) return 'at ' + clock(round);
+    if (days === 1) return 'tomorrow at ' + clock(round);
+    return 'on ' + (days < 7 ? weekday(round) : longDay(round));
+  };
+
+  function longDay(date) {
+    var d = new Date(date);
+    var year = d.getFullYear() === new Date(Date.now()).getFullYear() ? '' : ' ' + d.getFullYear();
+    return d.getDate() + ' ' + MONTHS[d.getMonth()] + year;
+  }
+
+  D.since = waitedSince;
+
+  function waitedSince(iso) {
+    var days = daysAgo(iso);
+    return days <= 0 ? 'today' : days === 1 ? 'yesterday' : days < 7 ? weekday(iso) : longDay(iso);
+  }
+
+  D.numbers = function (a) {
+    var out = [];
+    for (var i = 0, j; i < a.length; i = j + 1) {
+      for (j = i; a[j + 1] === a[j] + 1; j++);
+      if (j - i > 1) out.push(a[i] + '–' + a[j]);
+      else {
+        out.push(a[i]);
+        if (j > i) out.push(a[j]);
+      }
+    }
+    return out.length > 1 ? out.slice(0, -1).join(', ') + ' and ' + out[out.length - 1] : String(out[0]);
+  };
+
+  // Of seconds, to the minute that is not yet over.
+  function countdown(s) {
+    if (s < 20) return 'A few seconds';
+    if (s < 60) return '<1 min';
+    var m = Math.ceil(s / 60);
+    return s < 3600 && m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + two(m % 60);
+  }
+
+  function aloud(s) {
+    if (s < 20) return 'a few seconds';
+    if (s < 60) return 'under a minute';
+    var m = Math.ceil(s / 60);
+    var count = function (n, unit) { return n + ' ' + unit + (n === 1 ? '' : 's'); };
+    if (m < 60) return count(m, 'minute');
+    return count(Math.floor(m / 60), 'hour') + (m % 60 ? ' ' + count(m % 60, 'minute') : '');
+  }
+
+  function told(big, more) {
+    var out = { big: big, short: big, line: '', time: false, said: '', bar: false, still: false, done: false };
+    for (var key in more) out[key] = more[key];
+    return out;
+  }
+
+  function held(row) {
+    var percent = Math.round(row.percent);
+    return told('On hold', { line: percent > 0 ? percent + '% is here already' : 'Carries on by itself', bar: percent > 0, still: true });
+  }
+
+  /* The one word for where a title stands, wherever it is said. */
+  var WORD = { finding: 'Finding it…', waiting: 'Waiting its turn', getting: 'Getting it', placing: 'Almost ready', looking: 'Still looking' };
+  D.word = function (wait) { return WORD[wait]; };
+
+  D.tell = function (row, over) {
+    var state = row.state;
+    if (over && over.stopped && !over.unknown && MOVES[state]) return held(row);
+    var percent = Math.round(row.percent);
+    switch (state) {
+      case 'finding': return told(WORD.finding, { short: 'Finding…' });
+      case 'waiting': return told(WORD.waiting, { short: 'Waiting' });
+      case 'getting': return told(WORD.getting, { bar: percent > 0, still: true });
+      case 'hold': return held(row);
+      case 'room': return told(D.space(row), { line: known(row.room_bytes) ? D.gb(row.room_bytes) + ' still to free' : '' });
+      case 'downloading': {
+        // Until that is mended nobody can watch it, so no time is promised.
+        if (over && over.filing) return told(percent + '%', { line: 'Waits to be put in the library', bar: true });
+        var left = row.left;
+        if (!known(left)) return told(percent + '%', { bar: true });
+        var time = countdown(left);
+        return told(time, { time: true, said: aloud(left), line: left > 100 ? 'Ready around ' + clock(Date.now() + left * 1000) : '', bar: true });
+      }
+      case 'placing': return told(over && over.filing ? UNFILED : WORD.placing, { bar: true, still: !!(over && over.filing) });
+      case 'ready': return told('Ready', { done: true });
+      case 'later': return told(row.comes || 'Not out yet');
+      default: {
+        var next = D.when((over && over.quota) || row.next_look);
+        return told(WORD.looking, { line: next ? 'Looks again ' + next : '' });
+      }
+    }
+  };
+
+  D.part = function (row) {
+    if (row.kind !== 'show') return '';
+    if (known(row.season)) return seasonName(row.season);
+    var seasons = row.seasons || [];
+    return seasons.length > 1 ? seasons.length + ' seasons' : seasons.length ? seasonName(seasons[0]) : '';
+  };
+
+  D.ready = function (row) {
+    if (!row.ready) return '';
+    return row.ready >= row.of ? 'All ' + row.ready + ' ready' : row.ready + ' of ' + row.of + ' ready';
+  };
+
+  D.why = function (row, admin) {
+    // Also asked of one of the list's items, which has no press.
+    if (row.press === undefined) return whyHeld(row);
+    if (row.state === 'later') return 'Not out to watch at home yet. mediaman gets it when it is.';
+    if (row.hand_broken && admin) return 'The copy you chose was broken, so it was thrown away. mediaman is looking for another.';
+    if (row.hand_unfetched && admin) return 'The copy you chose couldn’t be fetched. mediaman keeps looking.';
+    if (!admin || !row.none) return 'mediaman keeps looking by itself.';
+    return (row.none === 'rules' ? 'There are copies, but none fits your rules.' : 'Nobody offers a copy yet.') +
+      (row.since ? ' Looking since ' + waitedSince(row.since) + '.' : '');
   };
 
   /* Why one waits for room, how much of which disk where that is told, and that it goes on. */
@@ -342,8 +459,9 @@
     return text + ' It goes on by itself once there is room.';
   };
 
-  D.why = function (item) {
-    if (!D.holds(item)) return '';
+  function whyHeld(item) {
+    // A viewer's title has no `why`, and is told none.
+    if (!item.stuck || item.why === undefined) return '';
     var room = item.room || {};
     var disk = room.disk || 'the disk';
     var text;
@@ -361,10 +479,7 @@
 
   function factsOf(item, outage) {
     var admin = isAdmins(item);
-    if (isStuck(item)) {
-      if (!D.holds(item)) return [];
-      return [sizeOf(item)];
-    }
+    if (isStuck(item)) return [];
     switch (item.state) {
       case 'downloading': {
         if (item.copy === 'better') return ['You can watch this one now. The better copy takes its place when it’s here.'];
@@ -451,11 +566,18 @@
     var text = s.when || 'Downloading';
     if (isStuck(item)) {
       text = misfiled(item) ? 'Can’t play yet' : item.stuck === 'room' ? D.space(item)
-        : item.stuck === 'disk' ? 'On hold' : 'Getting it';
+        : item.stuck === 'disk' ? 'On hold' : D.word('getting');
     }
     else if (item.state === 'downloading' && !outage && known(ends(item))) text = s.when + ' left';
-    else if (item.state === 'coming' && dayOf(item.day)) text = 'Out ' + s.when;
-    else if (s.when === 'Looking') text = 'Looking for a copy';
+    else if (item.state === 'coming' && (item.comes || dayOf(item.day))) text = item.comes || 'Out ' + s.when;
+    // Where it stands is said as the list's row of it says it.
+    var wait = item.wait;
+    var sought = !item.setup || !/^(searching|stuck|given_up)$/.test(item.state);
+    if (sought && !misfiled(item) && item.state !== 'ready') {
+      if (wait === 'hold' || D.stops(wait, outage)) text = 'On hold';
+      else if (wait === 'room') text = D.space(item);
+      else if (WORD[wait] && !(wait === 'placing' && outage)) text = WORD[wait];
+    }
     if (how && how.percent && item.state === 'downloading' && known(item.percent)) text = Math.floor(item.percent) + '% · ' + text;
     // "ready" is the state that draws a Play button, so nothing that cannot be played answers it.
     var state = item.state !== 'ready' ? item.state : item.arriving ? 'almost_ready' : 'unreached';
