@@ -631,10 +631,9 @@
       'Newznab numbers, with commas between. Empty means the usual film, TV and anime ones.');
   }
 
-  /* What the limits leave mediaman to do: under four searches a day, next to nothing by itself. */
+  /* What the limits leave mediaman to do: under four searches a day, one by itself. */
   function limitNote(row) {
     var searches = row.daily_query_limit;
-    if (searches === 1) return ' With one search a day, mediaman searches here only when you ask.';
     if (searches && searches < 4) {
       return row.rss_enabled
         ? ' With so few searches, mediaman picks up new releases here once a day and searches only when you ask.'

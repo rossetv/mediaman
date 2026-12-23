@@ -130,7 +130,7 @@ def test_the_card_says_what_a_daily_limit_leaves_mediaman_to_do_by_itself(seen) 
         half,
         half,
         "",
-        " With one search a day, mediaman searches here only when you ask.",
+        " With so few searches, mediaman picks up new releases here once a day and searches only when you ask.",
         " With so few searches, mediaman picks up new releases here once a day and searches only when you ask.",
         " With so few searches, mediaman searches here once a day by itself, and otherwise only when you ask.",
         half,
