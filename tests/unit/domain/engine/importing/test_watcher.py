@@ -3359,6 +3359,27 @@ def test_the_copy_kept_from_an_upgrade_nobody_asked_for_is_removed(conn, lib, cl
     assert (grab["state"], grab["our_fault"], grab["state_since"]) == ("failed", 0, EARLIER)
 
 
+def test_a_copy_in_doubt_removed_unseen_still_counts_until_one_comes_in(conn, lib, client, make):
+    gid, folder = _unasked(conn, lib, client)
+    conn.execute("UPDATE engine_grabs SET in_doubt = 1")
+    conn.commit()
+    movie = state.get_grab(conn, gid)["title_id"]
+
+    make().poll()
+
+    # Else the next such copy would be fetched in its place, and removed as well.
+    assert not folder.exists()
+    assert state.in_doubt_by_slot(conn, "movie", movie) == {movie: 1}
+
+    sure = state.begin_grab(
+        conn, tracking_id="sure", kind="movie", title_id=movie, movie_id=movie,
+        release_title="sure", origin="upgrade", now=NOW,
+    )  # fmt: skip
+    for step in ("completed", "importing", "imported"):
+        state.set_grab_state(conn, sure, step, NOW)
+    assert state.in_doubt_by_slot(conn, "movie", movie) == {}
+
+
 def test_a_copy_a_person_may_have_asked_for_stays(conn, lib, client, make):
     # As an admin's "Try again" was stored before grabs said who asked.
     [(gid, folder)] = _kept_downloads(conn, lib, client, 1, origin="upgrade", priority=0)

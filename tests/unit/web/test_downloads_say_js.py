@@ -125,6 +125,23 @@ def test_a_viewer_is_told_nothing_of_an_admin_s() -> None:
     assert _run("made")["viewerNoneTaken"] == "No good copy is out there yet."
 
 
+def test_a_copy_that_may_be_another_titles_waits_for_an_admin_in_every_row_that_tells_of_it():
+    made = _run("made")
+    kept = "A copy was found that may be another title’s, so it was kept for you."
+    assert made["maybeAnother"] == [
+        kept,
+        "A copy was found that may be another title’s. An admin has to look at it first.",
+    ]
+    assert made["unsureRoom"] == (
+        "A copy was found that may be another title’s, so nothing is removed to make room for it."
+        " It goes on once there is room."
+    )
+    assert (made["triedInDoubt"]["sub"], made["triedInDoubt"]["facts"]) == (
+        "The copy you have stays",
+        kept,
+    )
+
+
 def test_no_time_is_told_while_the_download_program_or_mediaman_cannot_be_reached() -> None:
     client, unreached = _run("client"), _run("unreached")
     for key in ("tv-601", "movie-512", "movie-514", "movie-511", "movie-513"):

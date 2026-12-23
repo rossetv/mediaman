@@ -27,6 +27,7 @@ from mediaman.domain.downloads.strip import HOLD_S, STUCK_AFTER_SEARCHES
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import (
     CLIENT_PAUSED,
+    MAYBE_ANOTHER,
     NO_ROOM,
     Engine,
     EngineError,
@@ -110,6 +111,7 @@ _TOLD = {
         "none_taken",
         "unnamed_packs",
         "no_space",
+        "unsure_no_space",
         "daily_limit",
         "unavailable",
         "client_busy",
@@ -123,14 +125,16 @@ _TOLD = {
 # is why: it goes on by itself once the server answers.
 _NOT_SENT = "client_busy"
 _HELD_UP = "news_server"
-# The same of a try for another copy that is over.
+# What is told while a copy that was found waits for a person to say whether it is the title's.
+_IN_DOUBT = "maybe_another"
+# The same as ``_TOLD`` of a try for another copy that is over.
 _TRIED = (
     _TOLD
     | dict.fromkeys(
         ("none_found", "none_taken", "unnamed_packs", "nothing_wanted", "not_wanted"),
         "none_better",
     )
-    | {"error": "unavailable"}
+    | {"error": "unavailable", _IN_DOUBT: _IN_DOUBT}
 )
 
 # The fields every row has, and those a viewer's may have besides ``stuck``.
@@ -326,6 +330,8 @@ def _search_part(
         "given_up" if q.gave_up else "stuck" if q.searches >= STUCK_AFTER_SEARCHES else "searching"
     )
     told = _HELD_UP if server_down and q.outcome == _NOT_SENT else _TOLD.get(q.outcome, "")
+    if q.attention == MAYBE_ANOTHER and told not in (_HELD_UP, "another", "library_away"):
+        told = _IN_DOUBT
     part = Part(
         state=state,
         episodes=q.episodes,
@@ -882,6 +888,10 @@ def _tried(conn: sqlite3.Connection, now: datetime) -> list[tuple[TitleKey, str,
     found = []
     for r in state.replacements_asked_again(conn, (now - _TRIED_FOR).isoformat()):
         said = search_state.other_copy(conn, r["kind"], r["tmdb_id"]) or ""
+        if _TRIED.get(said) == "none_better" and search_state.keeps_in_doubt(
+            conn, r["kind"], r["tmdb_id"]
+        ):
+            said = _IN_DOUBT
         found.append((TitleKey(r["kind"], r["tmdb_id"]), r["title"], said))
     return found
 

@@ -1301,6 +1301,7 @@ def search(world, monkeypatch):
     """Ask for a film of so many units, the only one the indexer has; how the search ends."""
     monkeypatch.setattr(space, "MIN_FREE_AFTER_BYTES", 0)
     monkeypatch.setattr(specs, "MIN_FREE_AFTER_BYTES", 0)
+    monkeypatch.setattr(allowance, "MIN_FREE_AFTER_BYTES", 0)
     monkeypatch.setattr(unwritten, "free_on", world.free)
     # Where a new download first lies: on no library's disk, unless a test says so.
     world.client.inter = str(world.fast / ".inter")
@@ -1464,6 +1465,23 @@ def test_nothing_goes_for_a_film_whose_room_cannot_all_be_made_and_its_title_say
     items, *_ = engine_queue(LiveEngine(parts, clock=lambda: NOW), NOW)
     [card] = [item for item in items if item["title"] == "Glass Harbour"]
     assert card["search_hint"].startswith("No room on the disk")
+
+
+@pytest.mark.parametrize("units", [6, KEEP + 9])
+def test_no_title_goes_for_a_release_that_may_be_another_films(world, search, units):
+    for _ in range(12):
+        world.title()
+    store.add_movie(world.conn, tmdb_id=78, title="Glass Harbour", year=2021, now=ISO)
+    world.conn.commit()
+    world.set_free(KEEP + 5)
+
+    # Also not one that would fit into the space that is kept free.
+    assert search(units) == "unsure_no_space"
+    assert world.evicts() == 0 and world.engine.wishes() == () and _asked_again(world) == 0
+
+    world.set_free(KEEP + units)
+    assert _asked_again(world) == 1
+    assert search(units) == "grabbed"
 
 
 @pytest.mark.parametrize(

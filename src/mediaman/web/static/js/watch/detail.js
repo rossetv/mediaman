@@ -152,8 +152,8 @@
 
   function apiUrl(ref) { return '/api/watch/title/' + encodeURIComponent(ref); }
 
-  /* Cards of the title under another ref (a pick, a result) are found by what
-     they print: its title, kind and year, whichever title is open by now. */
+  /* Cards of the title under another ref (a pick, a result) are found by its TMDB ref,
+     else by the title, kind and year they print, whichever title is open by now. */
   function fire(ref, state, pct) {
     if (typeof CustomEvent !== 'function') return;
     var k = stateOf(ref);
@@ -162,7 +162,7 @@
       document.dispatchEvent(new CustomEvent('mm:title-changed', {
         detail: {
           ref: ref, download_state: state, download_pct: pct === undefined ? null : pct,
-          title: k.title, kind: k.kind, year: k.year
+          title: k.title, kind: k.kind, year: k.year, tmdb_ref: k.tmdbRef
         }
       }));
     } finally {
@@ -175,6 +175,7 @@
     k.title = data.title;
     k.kind = data.kind;
     k.year = data.year;
+    k.tmdbRef = data.tmdb_ref || k.tmdbRef;
     if (data.title) address.name(ref, data.title, data.year, data.kind);
   }
 

@@ -217,7 +217,7 @@ def test_the_episodes_counted_to_check_are_those_the_review_lists(conn):
     }
 
 
-def test_the_files_of_another_show_are_counted_and_those_a_person_decides_on(conn):
+def test_the_titles_with_files_of_another_are_counted_and_those_a_person_decides_on(conn):
     show = store.add_series(conn, tmdb_id=1, title="Harbour Lights (2005)", now=NOW)
     episodes = [store.add_episode(conn, show, 1, number) for number in range(1, 5)]
     # one file of two episodes being replaced, one in doubt, one a person has kept
@@ -231,4 +231,5 @@ def test_the_files_of_another_show_are_counted_and_those_a_person_decides_on(con
 
     doubts = quality_files.read(conn)["doubts"]
 
-    assert (doubts["other_files"], doubts["files_to_check"]) == (2, 1)
+    # Two questions of one show are one title to look at.
+    assert (doubts["other_files"], doubts["files_to_check"]) == (1, 1)

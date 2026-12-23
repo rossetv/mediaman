@@ -22,7 +22,7 @@ from mediaman.domain.engine.metadata.refresh import (
 )
 from mediaman.domain.engine.metadata.tmdb import (
     EpisodeGroupSummary,
-    NamedSeries,
+    NamedTitle,
     TmdbAuthError,
     TmdbError,
     TmdbRateLimitedError,
@@ -68,12 +68,16 @@ class FakeTmdb:
         self.error: Exception | None = None
         self.groups: tuple[EpisodeGroupSummary, ...] = ()
         self.tvdb_asked: list[tuple[int, int]] = []
-        self.found: tuple[NamedSeries, ...] = ()
+        self.found: tuple[NamedTitle, ...] = ()
         self.named_calls: list[str] = []
         self.some_calls: list[tuple[int, tuple[int, ...]]] = []
 
     def named(self, name):
         self.named_calls.append(name)
+        return self.found
+
+    def named_films(self, name, year):
+        self.named_calls.append((name, year))
         return self.found
 
     def some_seasons(self, tmdb_id, seasons):
@@ -672,7 +676,7 @@ def test_a_movie_refresh_with_no_date_keeps_the_stored_one(conn):
 
 
 def test_a_stored_old_release_date_lets_a_movie_rest_after_a_restart(conn):
-    _movie(conn)
+    namesakes.learn_films(conn, _movie(conn), (), NOW.isoformat())
     conn.execute(
         "UPDATE engine_movies SET release_date = '2020-06-01', release_years = '2020',"
         " last_refreshed_at = ?",
@@ -878,7 +882,7 @@ def test_films_awaiting_release_years_take_only_the_slots_left_over(conn):
 
 
 def _named(tmdb_id, name, year=2024, popularity=50.0):
-    return NamedSeries(tmdb_id, (name,), year, popularity)
+    return NamedTitle(tmdb_id, (name,), year, popularity)
 
 
 def _shares_its_name(conn, *found, ended=True):
@@ -905,10 +909,10 @@ def test_a_show_of_the_same_name_is_learned_once_and_asked_about_once_a_month(co
     assert tmdb.some_calls == [(7, (1,))]
 
     refresh_title(conn, "series", series, NOW + timedelta(days=20), sources)
-    assert len(tmdb.named_calls) == 1
+    assert tmdb.named_calls == ["Example Show", "Sample Show"]  # each name it goes by
     refresh_title(conn, "series", series, NOW + timedelta(days=40), sources)
     # One that has ended changes no more.
-    assert (len(tmdb.named_calls), len(tmdb.some_calls)) == (2, 1)
+    assert (len(tmdb.named_calls), len(tmdb.some_calls)) == (4, 1)
 
 
 def test_a_show_of_the_same_name_that_still_runs_is_read_again_a_month_later(conn):
@@ -925,6 +929,51 @@ def test_a_show_of_the_same_name_in_the_library_is_known_without_a_call_for_it(c
     assert tmdb.some_calls == []
     assert [s.series_id for s in namesakes.namesakes(conn, series)] == [other]
     assert [s.series_id for s in namesakes.namesakes(conn, other)] == [series]
+
+
+def test_a_show_whose_title_is_an_alias_of_the_series_is_learned(conn):
+    series, tmdb = _shares_its_name(conn, _named(7, "Sample Show"))
+    refresh_title(conn, "series", series, NOW, _sources(conn, tmdb=tmdb))
+    [other] = namesakes.namesakes(conn, series)
+    assert other.tmdb_id == 7 and other.goes_by(["Sample Show"])
+
+
+def _film_of_one_name(conn, *found):
+    """A film, 100 minutes long and read once before, and a source that knows *found*, each of 92
+    minutes, by a search for its name."""
+    movie = _movie(conn)
+    conn.execute(
+        "UPDATE engine_movies SET release_date = '2019-06-01', last_refreshed_at = ?",
+        ((NOW - timedelta(days=20)).isoformat(),),
+    )
+    conn.commit()
+    tmdb = FakeTmdb(conn)
+    tmdb.movies = {f.tmdb_id: MovieInfo(f.tmdb_id, f.names[0], year=f.year, runtime_minutes=92,
+                   imdb_id=f"tt{f.tmdb_id}") for f in found}  # fmt: skip
+    tmdb.movies[500] = MovieInfo(500, "Lantern", year=2019, digital_date="2019-06-01")
+    tmdb.found = (_named(500, "Lantern", 2019, 100.0), *found)
+    return movie, tmdb
+
+
+def test_the_films_of_a_films_name_and_year_are_learned_with_how_long_they_run(conn):
+    movie, tmdb = _film_of_one_name(
+        conn, _named(7, "Lantern", 2019), _named(8, "Lantern Street", 2019), _named(9, "Lantern", 2019, 1.0),
+        _named(10, "Lantern", None),
+    )  # fmt: skip
+    refresh_title(conn, "movie", movie, NOW, _sources(conn, tmdb=tmdb))
+    _, other = namesakes.films(conn, movie)
+    assert (other.tmdb_id, other.year, other.minutes, other.imdb_id) == (7, 2019, 92, "tt7")
+
+
+def test_a_film_read_long_ago_is_read_once_more_for_the_films_of_its_name(conn):
+    _, tmdb = _film_of_one_name(conn, _named(7, "Lantern", 2019))
+    other = _series(conn)
+    sources = _sources(conn, tmdb=tmdb)
+    # It takes no slot of a title that is due.
+    assert run_due_refreshes(conn, NOW, 1, sources) == 1
+    assert store.get_series(conn, other)["last_refreshed_at"] == NOW.isoformat()
+    assert run_due_refreshes(conn, NOW, 1, sources) == 1
+    assert run_due_refreshes(conn, NOW + timedelta(hours=2), 5, sources) == 0
 
 
 def test_a_refresh_goes_on_when_the_search_for_its_name_fails(conn):

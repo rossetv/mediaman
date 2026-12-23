@@ -174,7 +174,7 @@ def test_a_release_a_person_picked_is_fetched_from_a_resting_indexer_which_goes_
         fetch_first(_candidate(1), _slots(a=source), status, _Pacer())
     assert source.links == []
 
-    fetched = fetch_first(_candidate(1), _slots(a=source), status, _Pacer(), picked=True)
+    fetched = fetch_first(_candidate(1), _slots(a=source), status, _Pacer(), pressed=True)
 
     assert fetched.nzb == NZB
     # Its searches may still be refused.
@@ -187,7 +187,7 @@ def test_a_picked_release_a_resting_indexer_refuses_is_told_and_rests_it_no_long
     refusal = NewznabRateLimitedError("request limit reached")
 
     with pytest.raises(EngineUnavailable, match="A did not hand over .* request limit is used up"):
-        fetch_first(_candidate(1), _slots(a=_Source(refusal)), status, _Pacer(), picked=True)
+        fetch_first(_candidate(1), _slots(a=_Source(refusal)), status, _Pacer(), pressed=True)
 
     assert status.get(1) == before
 
@@ -198,6 +198,6 @@ def test_a_picked_release_keeps_to_the_daily_limit_of_downloads_set_for_the_inde
     slots = {1: replace(_slots(a=source)[1], daily_grab_limit=1)}
 
     with pytest.raises(EngineUnavailable, match="A has used up its daily limit of downloads"):
-        fetch_first(_candidate(1), slots, status, _Pacer(), picked=True)
+        fetch_first(_candidate(1), slots, status, _Pacer(), pressed=True)
 
     assert source.links == []

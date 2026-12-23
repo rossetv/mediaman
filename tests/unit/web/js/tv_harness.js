@@ -2107,8 +2107,11 @@ const scenarios = {
     t.point('b1', 5);
     return [dimmed, t.look()];
   },
-  async failsWith(error) {
+  // `admin`: the person chosen on the TV is one.
+  async failsWith(arg) {
+    const [error, admin] = arg.split(':');
     const t = await playing();
+    t.answers.poll = () => ready({ play: t.now, viewer: { id: 1, name: 'amy' }, admin: Boolean(admin) });
     t.now = film({ state: 'failed', error, url: null });
     await t.step(1000);
     return t.says();

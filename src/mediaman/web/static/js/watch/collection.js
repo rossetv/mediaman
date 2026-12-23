@@ -755,7 +755,7 @@
     if (view && view.coll && hereIn(view.coll, view.ref) && hereIn(view.coll, view.ref).ref === f.ref && view.ref !== f.ref) refs.push(view.ref);
     refs.forEach(function (ref) {
       document.dispatchEvent(new CustomEvent('mm:title-changed', {
-        detail: { ref: ref, download_state: 'queued', download_pct: null, title: f.title, kind: 'movie', year: f.year }
+        detail: { ref: ref, download_state: 'queued', download_pct: null, title: f.title, kind: 'movie', year: f.year, tmdb_ref: f.tmdb_ref }
       }));
     });
   }
@@ -801,7 +801,9 @@
     var all = Object.keys(known).map(function (k) { return known[k]; });
     all.concat((view && view.coll) || [], (job && job.coll) || []).forEach(function (coll) {
       coll.films.forEach(function (f) {
-        if (!isOf(f, d.ref) && !(d.kind === 'movie' && f.title === d.title && f.year === d.year)) return;
+        var byId = core.sameById(d, f);
+        var same = byId !== null ? byId : d.kind === 'movie' && f.title === d.title && f.year === d.year;
+        if (!isOf(f, d.ref) && !same) return;
         if (d.download_state) {
           changed(f, d.download_state, d.download_pct);
           gotElsewhere(f);

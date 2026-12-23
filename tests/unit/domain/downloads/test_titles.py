@@ -12,6 +12,7 @@ from mediaman.domain.downloads import titles
 from mediaman.domain.downloads.strip import STUCK_AFTER_SEARCHES
 from mediaman.domain.engine import current, news_server
 from mediaman.domain.engine.api import (
+    MAYBE_ANOTHER,
     NO_ROOM,
     EpisodeRef,
     Event,
@@ -384,6 +385,30 @@ def test_a_copy_found_that_has_no_room_needs_somebody_unless_room_is_on_its_way(
 
     item = row.item
     assert (item["state"], item["group"], item["can"], item["room"]) == (state, group, can, need)
+
+
+@pytest.mark.parametrize(
+    ("outcome", "server_down", "told"),
+    [
+        ("none_taken", False, "maybe_another"),
+        ("", False, "maybe_another"),
+        ("another", False, "another"),
+        ("client_busy", True, "news_server"),
+        ("library_away", False, "library_away"),
+    ],
+)
+def test_a_search_whose_find_may_be_another_titles_says_so(outcome, server_down, told):
+    q = _queued("searching", 1, attention=MAYBE_ANOTHER, outcome=outcome, looking=True)
+
+    (row,) = _gathered(q, server_down=server_down)
+
+    assert row.item["told"] == told
+
+
+def test_a_search_no_title_makes_room_for_says_why_it_waits():
+    (row,) = _gathered(_queued("searching", 1, outcome="unsure_no_space", searches=1))
+
+    assert (row.item["told"], row.item["state"]) == ("unsure_no_space", "searching")
 
 
 def test_no_title_is_offered_to_go_for_a_better_copy_nobody_asked_for():
