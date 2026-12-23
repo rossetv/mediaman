@@ -462,6 +462,12 @@ def _download(item: Mapping[str, Any] | None) -> dict[str, Any] | None:
     told = {key: value for key, value in item.items() if key not in _NOT_FOR_TV}
     play = _PLAY_HREF.fullmatch(told.get("play") or "")
     told["play"] = play[1] if play else None
+    if told.get("state") == "coming":
+        # The day's sentence is the server's, as on the title's page.
+        kind, _, number = str(told["key"]).partition("-")
+        says = number.isdecimal() and catalog.download_view().says(kind, int(number))
+        if says:
+            told["says"] = says["text"]
     return told
 
 

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -99,6 +100,15 @@ def test_a_title_a_librarys_disk_holds_up_is_on_hold() -> None:
 
 def test_what_only_the_filing_stopped_is_still_on_its_way() -> None:
     assert _js("stopped")["said"][1] == "On its way"
+
+
+def test_a_film_not_out_yet_is_given_the_sentence_its_page_says(monkeypatch) -> None:
+    said = {("movie", 9): {"text": "At home from 1 June"}}
+    view = SimpleNamespace(says=lambda kind, number: said.get((kind, number)))
+    monkeypatch.setattr(tv_app.catalog, "download_view", lambda: view)
+
+    assert tv_app._download({"key": "movie-9", "state": "coming"})["says"] == "At home from 1 June"
+    assert "says" not in tv_app._download({"key": "movie-9", "state": "queued"})
 
 
 def test_a_cards_words_on_its_way_sit_on_one_line_within_the_picture() -> None:

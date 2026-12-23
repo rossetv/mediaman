@@ -15,10 +15,6 @@ HARNESS = Path(__file__).parent / "js" / "tv_title_page_harness.js"
 FIXTURES = json.loads((Path(__file__).parent / "js" / "title_fixtures.json").read_text())["titles"]
 
 
-# What was asked for is said as Find's list says it.
-_ON_TV = {"Out 14\xa0Mar 2027": "Coming 14\xa0March 2027"}
-
-
 def _run(scenario: str, *more: str | int):
     args = (scenario, *map(str, more))
     result = run_node(HARNESS, *args, node_args=("--expose-internals",), timeout=60)
@@ -30,7 +26,7 @@ def _run(scenario: str, *more: str | int):
 def test_the_button_and_its_line_say_what_the_web_page_does_in_the_tvs_words(name: str) -> None:
     out = _run("words", name)
     # A title with nothing to do on it still has one button to stand on: it goes back.
-    assert out["button"] == _ON_TV.get(out["web"], out["web"] or "Back")
+    assert out["button"] == (out["web"] or "Back")
     assert out["at"] == ["main", out["button"]]
     if out["webLine"]:
         assert out["line"] == out["webLine"].replace(
@@ -44,7 +40,7 @@ def test_the_button_and_its_line_say_what_the_web_page_does_in_the_tvs_words(nam
 def test_with_downloads_off_what_is_looked_for_is_on_hold_as_in_finds_list() -> None:
     assert _run("words", "ttl_lost", "", "off")["button"] == "On hold"
     # One only to come out waits for its day, whatever downloads do.
-    assert _run("words", "ttl_soon_asked", "", "off")["button"].startswith("Coming ")
+    assert _run("words", "ttl_soon_asked", "", "off")["button"].startswith("Out ")
 
 
 def test_the_tv_tells_an_admin_and_a_viewer_alike_what_is_being_got() -> None:
@@ -440,7 +436,7 @@ def test_after_asking_for_the_season_not_out_alone_the_line_offers_no_show() -> 
     out = _run("askedNotOut")
     assert out["line"] == "Season 3 is asked for. You can get the others below."
     # A tile has no room for a month spelt out.
-    assert out["tile"] == "Coming 14\xa0Mar 2027"
+    assert out["tile"] == "Out 14\xa0Mar 2027"
 
 
 def test_a_download_with_no_time_left_to_say_is_said_by_how_far_it_is() -> None:

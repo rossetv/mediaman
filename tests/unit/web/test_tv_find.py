@@ -34,7 +34,7 @@ def test_the_list_holds_what_was_asked_for_and_is_one_press_from_either_side_of_
         "Kites [12 min left]",
         "Post [Not available yet]",
         "# Not out yet",
-        "Orbit [Coming 14 March 2026]",
+        "Orbit [In cinemas from 14 March]",
         "# Not found",
         "Moon [Not available yet]",
     ]
@@ -78,8 +78,8 @@ def test_the_right_edge_says_how_each_title_stands_and_its_poster_is_dark_where_
         ["Film · 2024", "!Getting it", 100],
         ["Film · 2024", "Looking for a copy", 100],
         ["Film · 2024", "Not available yet", 100],
-        ["Film · 2024", "Coming 14 March 2026", 100],
-        ["Film · 2024", "Coming, no date yet", 100],
+        ["Film · 2024", "At home from 14 March", 100],
+        ["Film · 2024", "Not out yet", 100],
     ]
     # With downloads off nothing can be got, and all that comes is on hold, as far as it got.
     assert out["off"] == [
@@ -92,7 +92,7 @@ def test_the_right_edge_says_how_each_title_stands_and_its_poster_is_dark_where_
         ["Film · 2024 · 34%", "On hold", 66],
         ["Film · 2024", "On hold", 100],
         ["Film · 2024", "On hold", 100],
-        ["Film · 2024", "Coming 14 March 2026", 100],
+        ["Film · 2024", "At home from 14 March", 100],
     ]
     assert out["heads"] == ["# Not here"]
 

@@ -18,8 +18,8 @@
  * its element, and so the focus, drawn anew only where what it shows has changed.
  * TV.rows.height(section) is the row's height in stage pixels, as tv-rows.css draws it;
  * TV.rows.shown(section) the place of its first card that shows whole.
- * TV.rows.told(text, outage) is js/downloads/say.js's word for something asked for as the app says
- * it, in Find's list and on the title's page alike; TV.rows.day(iso) is a day, "14 March".
+ * TV.rows.told(text, outage) is *text* of something asked for, or "On hold" where downloads are
+ * stopped, in Find's list and on the title's page alike; TV.rows.day(iso) is a day, "14 March".
  * TV.rows.veil(box, percent) darkens what has not come of the picture in `box`: its colour comes up
  * from the foot.
  * TV.rows.pager(holder, track, measure, paged) gives the title and person screens' rows the same
@@ -38,16 +38,13 @@
   var HEIGHT = { poster: 540, wide: 420 };
 
   var MONTHS = { Jan: 'January', Feb: 'February', Mar: 'March', Apr: 'April', Jun: 'June', Jul: 'July', Aug: 'August', Sep: 'September', Oct: 'October', Nov: 'November', Dec: 'December' };
-  var TOLD = { Coming: 'Coming, no date yet', 'Not out yet': 'Coming, no date yet' };
 
   function spelt(day) { return day.replace(/\u00a0([A-Z][a-z]{2})/, function (all, month) { return '\u00a0' + (MONTHS[month] || month); }); }
   // With downloads off or out of reach nothing moves, nor is anything looked for.
   var STOPPED = { off: 1, engine: 1, unavailable: 1 };
-  function told(text, outage) {
-    if (TOLD[text]) return TOLD[text];
-    if (/^Out \d/.test(text)) return 'Coming ' + spelt(text.slice(4));
-    return STOPPED[outage] && !/^(Couldn’t find it|Delayed)$|On hold$/.test(text) ? 'On hold' : text;
-  }
+  // What stands whatever downloads do: a day to come, and what is no longer being got.
+  var KEPT = /^(Couldn’t find it|Delayed|Not out yet)$|^(Out|In cinemas from|At home from)\s|On hold$/;
+  function told(text, outage) { return STOPPED[outage] && !KEPT.test(text) ? 'On hold' : text; }
 
 
   /* {text, pct}: what stands of the row `item` of Downloads, in the words of the web's, and how far
@@ -58,7 +55,7 @@
     it.play = null;
     it.episodes = [];
     it.setup = setup || '';
-    var out = { text: told(window.MM.downloads.pill(it, outage).text, outage), pct: null };
+    var out = { text: it.says || told(window.MM.downloads.pill(it, outage).text, outage), pct: null };
     if (it.state === 'downloading' && typeof it.percent === 'number') {
       out.pct = Math.min(100, Math.max(0, it.percent));
       if (out.text === 'Downloading') out.text = Math.floor(out.pct) + '%';

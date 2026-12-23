@@ -76,7 +76,7 @@ const scenarios = {
   async opens() {
     const t = await onHome();
     t.s.asked = list({ ready: [come('Lanterns')], way: [asked('Kites', HALF), asked('Post', { state: 'searching', told: 'none_found', sought: true, group: 'looking' })],
-      later: [asked('Orbit', { state: 'coming', day: '2026-03-14' })], gone: [asked('Moon', { state: 'given_up', sought: true, group: 'looking' })] });
+      later: [asked('Orbit', { state: 'coming', day: '2026-03-14', says: 'In cinemas from 14 March' })], gone: [asked('Moon', { state: 'given_up', sought: true, group: 'looking' })] });
     await t.go(UP, RIGHT, OK);
     await t.step(400);
     const out = { seen: t.seen(), focused: t.focused(), tabs: t.appDoc.querySelectorAll('.tva-tab').map((n) => n.getAttribute('data-f')) };
@@ -98,7 +98,7 @@ const scenarios = {
       aCard('', {}), aCard('', { evicted: true }), aCard('', { release_date: '2026-03-14' }), aCard('', { release_date: '2026-03-14', at_home: true }), aCard('', { state: 'wanted' }), aCard('', { unplayed: 'Disk isn’t connected' }),
       asked('', HALF), asked('', { state: 'downloading', percent: 52 }), asked('', { state: 'downloading', percent: 9, minutes: 20, season: 4 }, { kind: 'show' }),
       asked('', { state: 'almost_ready' }), asked('', { state: 'queued' }), asked('', { state: 'waiting_for_space' }), asked('', { state: 'needs_attention', stuck: 'admin' }),
-      asked('', { state: 'searching', looking: true }), asked('', { state: 'searching', told: 'none_found', sought: true, group: 'looking' }), asked('', { state: 'coming', day: '2026-03-14' }), asked('', { state: 'coming' }),
+      asked('', { state: 'searching', looking: true }), asked('', { state: 'searching', told: 'none_found', sought: true, group: 'looking' }), asked('', { state: 'coming', day: '2026-03-14', says: 'At home from 14 March' }), asked('', { state: 'coming', says: 'Not out yet' }),
     ]);
     const t = await onFind(found('abc', { library: [held('Here')], elsewhere: cards }));
     await t.input('abc');
@@ -109,7 +109,7 @@ const scenarios = {
     });
     const usual = read();
     // The same with downloads out of reach.
-    t.answers['app/search?q=abcd&only=library'] = t.answers['app/search?q=abcd'] = { library: [], elsewhere: cards.slice(0, 5).concat(cards[5], cards[9], cards[13], cards[14]), outage: 'unavailable' };
+    t.answers['app/search?q=abcd&only=library'] = t.answers['app/search?q=abcd'] = { library: [], elsewhere: cards.slice(0, 6).concat(cards[6], cards[10], cards[14], cards[15]), outage: 'unavailable' };
     await t.input('abcd');
     await t.step(800);
     return { usual, off: read(), heads: t.seen().filter((x) => x[0] === '#'), errors: t.errors };

@@ -1040,8 +1040,6 @@
     if (row.mark === 'off' && n.status !== 'not_out') return W.run([n], s.now).text;
     if (n.status === 'held' && n.airs && n.out) return episodesSaid(n.out);
     var text = row.text.split(/ · |\. | to make | because /)[0];
-    // Find's words spell the month out, which a tile has no room for.
-    if ((n.asked || n.part) && /^Out \d/.test(text)) return 'Coming ' + text.slice(4);
     return toldOf(s, n, row, text);
   }
 
