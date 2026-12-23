@@ -2769,6 +2769,7 @@ def device_step(request: Request, held: _DeviceTv, body: _StepBody) -> Response:
     limited = tv_viewer.limited(tv_viewer.PLAYS, key)
     if limited is not None:
         return limited
+    get_players().heard(key)
     try:
         play = get_players().current(key, body.play_id)
     except (NotPlaying, Stale) as exc:
