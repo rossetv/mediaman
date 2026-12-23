@@ -5,6 +5,7 @@ from __future__ import annotations
 import posixpath
 import re
 import sqlite3
+from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import replace
 from datetime import datetime, timedelta
@@ -361,6 +362,9 @@ def _series(
     daily = airs_daily(conn, series, rows)
     by_date = posted_by_date(conn, series, daily=daily)
     show = namesakes.show_of(series, rows, base.aliases)
+    places: defaultdict[int, list[tuple[int, int]]] = defaultdict(list)
+    for r in rows:
+        places[r["file_id"]].append((r["season_number"], r["episode_number"]))
     episodes: list[Episode] = []
     wanted: set[int] = set()
     evicted: set[int] = set()
@@ -419,12 +423,8 @@ def _series(
             if file["other_show_why"] == namesakes.DUBBED:
                 dubbed.add(row["id"])
         elif file is not None:
-            held = [
-                (r["season_number"], r["episode_number"])
-                for r in rows
-                if r["file_id"] == row["file_id"]
-            ]
-            standings[row["id"]] = _standing(file, base, titled=show.names_a_language(held))
+            titled = show.names_a_language(places[row["file_id"]])
+            standings[row["id"]] = _standing(file, base, titled=titled)
             if file["upgrades_stopped"]:
                 stopped.add(row["id"])
     return replace(
