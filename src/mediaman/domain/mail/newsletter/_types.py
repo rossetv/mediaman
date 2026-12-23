@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from datetime import date
 from typing import NotRequired, TypedDict
 
+from mediaman.domain.library.pictures import PLAIN_BAND
+
 
 class NewsletterRecItem(TypedDict):
     """A recommendation card; download_state is injected later by
@@ -36,6 +38,7 @@ class NewsletterRecItem(TypedDict):
 class UpNext:
     """The episode of a show in progress the person would play next."""
 
+    key: str  # the show's, in Plex
     title: str  # the show's
     url: str  # the show's page
     play_url: str  # plays this episode
@@ -64,12 +67,14 @@ class Pick:
     download_url: str
     #: The state of its download (in_library, downloading, ...), None when it has none.
     download_state: str | None
+    play_url: str = ""  # of a film the library holds
 
 
 @dataclass(frozen=True, slots=True)
 class Arrived:
-    """A title the library holds that came since the last mail, or one asked for and unwatched."""
+    """A title the library holds that came since the last mail."""
 
+    key: str  # the film's or the show's, in Plex
     title: str
     year: int | None
     media_type: str
@@ -78,6 +83,9 @@ class Arrived:
     poster_url: str
     arrived_on: date
     trending: bool  # also on TMDB's trending list this week
+    asked: bool = False  # they asked for it, and have not watched it
+    #: They know of it: they had a ready mail about it, or have watched it.
+    told: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,7 +103,6 @@ class Trending:
 class Links:
     home: str
     picks: str  # Recommended for you
-    asked: str  # what they asked for
     taste: str  # the check-in
     settings: str
     unsubscribe: str
@@ -106,9 +113,10 @@ class Week:
     """One person's weekly mail, its sections in the order they are drawn.
 
     *since* is the day the mail's window opens: what it calls new came after it.
-    *invite* asks someone mediaman knows nothing of yet to the check-in, in the hero's place.
-    *asked* is what they asked for that arrived since the last mail and they have not watched;
-    *asked_earlier* how many more of those came before, the first on *asked_since*.
+    *invite* asks someone mediaman knows nothing of yet to the check-in, in the cover's place.
+    *new* is all that came since the last mail, what they asked for and have not watched first;
+    *asked_earlier* how many more of those came before, the first on *asked_since*. *band* is the
+    colour the cover's poster stands on.
     """
 
     sent_on: date
@@ -116,9 +124,9 @@ class Week:
     invite: bool
     up_next: tuple[UpNext, ...]
     picks: tuple[Pick, ...]  # the best first; the mail draws the first few in full
-    asked: tuple[Arrived, ...]
+    new: tuple[Arrived, ...]
     asked_earlier: int
     asked_since: date | None
-    library: tuple[Arrived, ...]
     trending: tuple[Trending, ...]
     links: Links
+    band: str = PLAIN_BAND

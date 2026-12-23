@@ -85,8 +85,7 @@ def test_a_user_s_copy_links_to_notification_settings_and_unsubscribe(conn):
     mail = _send(conn)["ana@example.com"]
 
     assert _SETTINGS_LINK in mail["html"]
-    assert "weekly email is on" in mail["html"]
-    assert ">Unsubscribe</a>" in mail["html"]
+    assert ">Stop the weekly mail</a>" in mail["html"]
     assert "/unsubscribe?token=" in mail["unsubscribe_url"]
 
 
@@ -119,7 +118,7 @@ def _ai_on(conn) -> None:
         )
 
 
-_INVITE = "Start the check-in"
+_INVITE = "What do you like to watch?"
 
 
 def test_someone_mediaman_knows_nothing_of_is_asked_to_the_check_in_once_then_mailed_as_usual(
@@ -268,7 +267,7 @@ def test_an_address_two_accounts_share_gets_no_one_s_own_sections(conn):
     with patch("mediaman.domain.mail.newsletter.summary.disliked_titles", return_value=set()):
         html = _send(conn)["home@example.com"]["html"]
 
-    assert "Ronin" not in html and "You asked for these" not in html
+    assert "Ronin" not in html and "You asked" not in html
     assert _INVITE not in html and "Notification settings" not in html
     assert "Heat" in html
 

@@ -364,7 +364,7 @@ class TestOnlyTheirOwnPicks:
         rendered: list = []
 
         def capturing_render(self_or_ctx=None, **kwargs):
-            rendered.append(kwargs["week"])
+            rendered.append(kwargs)
             return "<html></html>"
 
         with (
@@ -373,7 +373,7 @@ class TestOnlyTheirOwnPicks:
         ):
             send_newsletter(conn, _SECRET_KEY)
 
-        assert [p.title for p in rendered[0].picks] == ["Own Film"]
+        assert [p["title"] for p in rendered[0]["picks"]] == ["Own Film"]
 
 
 class TestEmptyRecipientsNotFallthrough:

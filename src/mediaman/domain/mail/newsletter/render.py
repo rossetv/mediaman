@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import threading
 from dataclasses import replace
 from datetime import date
@@ -11,7 +12,7 @@ from typing import TYPE_CHECKING, TypeVar
 
 from mediaman.domain.mail.sending import one_line
 
-from ._types import Arrived, Trending, UpNext, Week
+from ._types import Arrived, Pick, Trending, UpNext, Week
 
 if TYPE_CHECKING:
     from jinja2 import Template
@@ -68,7 +69,7 @@ _MAX_BYTES = 102_000
 _TRACKING_BYTES = 300
 
 _MAX_TITLE = 200
-_MAX_REASON = 320
+_MAX_REASON = 200
 
 _NUMBERS = ("no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
 _WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
@@ -88,17 +89,15 @@ _MONTHS = (
 )
 
 # How much of each section the mail draws, and what it gives up, in turn, to stay under the
-# cut: (shows up next, picks in full, posters of what they asked for, library posters,
-# trending posters).
+# cut: (other shows up next, picks, posters of what is new, trending names).
 _FITS = (
-    (5, 6, 8, 8, 8),
-    (5, 6, 8, 8, 0),
-    (5, 6, 8, 4, 0),
-    (5, 6, 4, 4, 0),
-    (5, 3, 4, 4, 0),
-    (5, 3, 4, 0, 0),
-    (1, 3, 4, 0, 0),
-    (1, 0, 4, 0, 0),
+    (3, 6, 9, 4),
+    (3, 6, 9, 0),
+    (3, 6, 6, 0),
+    (3, 3, 6, 0),
+    (3, 3, 3, 0),
+    (0, 3, 3, 0),
+    (0, 0, 3, 0),
 )
 
 _Titled = TypeVar("_Titled", UpNext, Arrived, Trending)
@@ -128,23 +127,6 @@ def _day(d: date, sent_on: date) -> str:
     return _date(d)
 
 
-def _short_day(d: date, sent_on: date) -> str:
-    """The day for a caption with little room: a weekday or a month cut to three letters."""
-    gap = (sent_on - d).days
-    if 1 < gap < 7:
-        return _WEEKDAYS[d.weekday()][:3]
-    if gap >= 7:
-        return f"{d.day} {_MONTHS[d.month - 1][:3]}"
-    return _day(d, sent_on)
-
-
-def _trending_day(d: date, sent_on: date) -> str:
-    """The day beside "Trending ·", where "yesterday" would leave no spare room in a tile."""
-    if (sent_on - d).days == 1:
-        return _WEEKDAYS[d.weekday()][:3]
-    return _short_day(d, sent_on)
-
-
 def _window(week: Week) -> str:
     """When what the mail calls new came: "this week", unless its window is longer."""
     if (week.sent_on - week.since).days <= 7:
@@ -162,13 +144,19 @@ def _noun(kinds: set[str], many: bool) -> str:
     return noun + ("s" if many else "")
 
 
-def _named(titles: list[str]) -> str:
-    """One or two titles by name; more than that, the first two and the rest as "more"."""
-    if len(titles) == 1:
-        return titles[0]
-    if len(titles) == 2:
-        return f"{titles[0]} and {titles[1]}"
-    return f"{titles[0]}, {titles[1]} and more"
+def _and(parts: list[str]) -> str:
+    return " and ".join(filter(None, (", ".join(parts[:-1]), parts[-1])))
+
+
+def _first_sentences(text: str) -> str:
+    """The whole sentences *text* begins with, as many as are read at a glance; its first words
+    where even one is longer."""
+    said = ""
+    for sentence in re.split(r"(?<=[.!?])\s+", text.strip()):
+        if len(said) + len(sentence) > _MAX_REASON:
+            break
+        said = f"{said} {sentence}".strip()
+    return said or _cut(text.strip(), _MAX_REASON)
 
 
 def _trimmed(week: Week) -> Week:
@@ -182,12 +170,11 @@ def _trimmed(week: Week) -> Week:
         up_next=short(week.up_next),
         picks=tuple(
             replace(
-                p, title=_cut(p.title, _MAX_TITLE), reason=p.reason and _cut(p.reason, _MAX_REASON)
+                p, title=_cut(p.title, _MAX_TITLE), reason=p.reason and _first_sentences(p.reason)
             )
             for p in week.picks
         ),
-        asked=short(week.asked),
-        library=short(week.library),
+        new=short(week.new),
         trending=short(week.trending),
     )
 
@@ -196,83 +183,181 @@ def _fits(html: str) -> bool:
     return len(html.encode()) + html.count("<a ") * _TRACKING_BYTES <= _MAX_BYTES
 
 
+def _kind(item: Pick | Arrived) -> str:
+    return "Film" if item.media_type == "movie" else "Show"
+
+
+def _facts(item: Pick | Arrived) -> str:
+    return " · ".join(filter(None, (_kind(item), str(item.year or ""))))
+
+
+def cover_of(week: Week) -> UpNext | Arrived | None:
+    """The title the mail opens with: the next episode, else the first of what is new they have
+    not been told of. None when the check-in takes its place, or nothing is left to open with."""
+    if week.invite:
+        return None
+    if week.up_next:
+        return week.up_next[0]
+    return next((a for a in week.new if not a.told), None)
+
+
+def _lead(week: Week) -> dict[str, object] | None:
+    if week.invite:
+        return {"kind": "checkin", "url": week.links.taste}
+    cover = cover_of(week)
+    if cover is None:
+        return None
+    lead: dict[str, object] = {
+        "title": cover.title,
+        "play_url": cover.play_url,
+        "url": cover.url,
+        "poster_url": cover.poster_url,
+        "band": week.band,
+    }
+    if isinstance(cover, Arrived):
+        others = [a for a in week.new if a is not cover]
+        also = others[0] if len(others) == 1 else None
+        return {**lead, "kind": "new", "facts": _facts(cover), "also": also}
+    line = f"Season {cover.season}, episode {cover.number}"
+    if cover.episode_title:
+        line += f": {cover.episode_title}"
+    note = f"New {_on_day(cover.new_on, week.sent_on)}" if cover.new_on else ""
+    if not note and cover.seen_number and cover.seen_on:
+        season = f"season {cover.seen_season}, " if cover.seen_season != cover.season else ""
+        on = _on_day(cover.seen_on, week.sent_on)
+        note = f"You saw {season}episode {cover.seen_number} {on}"
+    return {**lead, "kind": "next", "line": line, "note": note}
+
+
+def _pick_action(pick: Pick) -> tuple[str, str]:
+    """What the button of a pick does, and where it leads: get it, play it, or open it where it
+    is here already; one on its way has none."""
+    if pick.download_state == "in_library":
+        return ("play", pick.play_url) if pick.play_url else ("open", pick.url)
+    if pick.download_state in (None, "partial"):
+        return ("get", pick.download_url) if pick.download_url else ("open", pick.url)
+    return "way", ""
+
+
+def _dates(week: Week) -> str:
+    """The days the mail covers: "Your week, 2 to 9 March"."""
+    since, to = week.since, week.sent_on
+    first = str(since.day) if (since.year, since.month) == (to.year, to.month) else _date(since)
+    return f"Your week, {first} to {_date(to)}"
+
+
 def render_week(template: Template, week: Week, *, site: str) -> str:
     """One person's weekly mail, small enough that no client cuts it short.
 
-    When it is too long it gives up trending first, then the library's posters and those of
-    what they asked for, then picks drawn in full (each still named), then the other shows up
-    next; what is not drawn is counted. *site* is the base URL the mail's own pictures come
-    from, "" when there is none.
+    When it is too long it gives up trending first, then posters of what is new, picks, and the
+    other shows up next; what is not drawn is counted. *site* is the base URL the mail's own
+    pictures come from, "" when there is none.
     """
     week = _trimmed(week)
-    sent_on = week.sent_on
+    lead = _lead(week)
+    also = lead.get("also") if lead else None
+    cover = cover_of(week)
+    wall = [a for a in week.new if a is not cover and a is not also]
     html = ""
-    for up, picks, asked, library, trending in _FITS:
+    for up, picks, new, trending in _FITS:
         html = template.render(
-            week=week,
             subject=week_subject(week),
-            preheader=week_preheader(week),
+            preview=week_preheader(week),
             site=site,
-            up_next=week.up_next[:up],
-            picks=week.picks[:picks],
-            more_picks=week.picks[picks:],
-            asked=week.asked[:asked],
-            more_asked=len(week.asked[asked:]),
-            library=week.library[:library],
-            more_library=len(week.library[library:]),
+            dates=_dates(week),
+            lead=lead,
+            up_next=[
+                {
+                    "title": u.title,
+                    "caption": f"S{u.season} E{u.number}" + (" · New" if u.new_on else ""),
+                    "play_url": u.play_url,
+                    "url": u.url,
+                    "poster_url": u.poster_url,
+                }
+                for u in week.up_next[1 : up + 1]
+                if not week.invite
+            ],
+            new_title=f"New {_window(week)}",
+            new=[
+                {
+                    "title": a.title,
+                    "mark": "You asked" if a.asked else "Trending" if a.trending else _kind(a),
+                    "url": a.url,
+                    "play_url": a.play_url,
+                    "poster_url": a.poster_url,
+                }
+                for a in wall[:new]
+            ],
+            new_more=len(wall[new:]),
+            waiting=week.asked_earlier,
+            waiting_since=_date(week.asked_since) if week.asked_since else "",
+            picks=[
+                {
+                    "title": p.title,
+                    "facts": _facts(p),
+                    "reason": p.reason or "",
+                    "url": p.url,
+                    "poster_url": p.poster_url,
+                    **dict(zip(("action", "action_url"), _pick_action(p), strict=True)),
+                }
+                for p in week.picks[:picks]
+            ],
+            picks_more=len(week.picks[picks:]),
+            picks_url=week.links.picks,
             trending=week.trending[:trending],
-            window=_window(week),
-            day=lambda d: _day(d, sent_on),
-            short_day=lambda d: _short_day(d, sent_on),
-            trending_day=lambda d: _trending_day(d, sent_on),
-            on_day=lambda d: _on_day(d, sent_on),
-            number=_number,
-            date=_date,
+            home_url=week.links.home,
+            settings_url=week.links.settings,
+            stop_url=week.links.unsubscribe,
         )
         if _fits(html):
             break
     return html
 
 
+def _news(week: Week) -> list[Arrived]:
+    """What is new and no ready mail told them of."""
+    return [a for a in week.new if not a.told]
+
+
+def _and_more(titles: list[str]) -> str:
+    """One or two titles by name; more than that, the first and the number of the rest."""
+    # A line break or other control character in a title would make the header unsendable.
+    names = [one_line(_cut(t, _MAX_TITLE)) for t in titles]
+    return _and(names) if len(names) < 3 else f"{names[0]} and {len(names) - 1} more"
+
+
 def week_subject(week: Week) -> str:
     """The subject: what is most worth opening the mail for this week."""
     first = week.up_next[0] if week.up_next else None
-    asked = len(week.asked)
     if week.invite:
-        return "Tell mediaman what you like"
-    # A line break or other control character in a title would make the header unsendable.
+        return "What do you like to watch?"
     if first and first.new_on:
-        return f"New episode: {one_line(_cut(first.title, _MAX_TITLE))}"
-    noun = _noun({a.media_type for a in week.asked}, asked > 1)
-    if week.picks and asked:
-        return f"New picks for you, and {_number(asked)} {noun} you asked for"
+        return f"{one_line(_cut(first.title, _MAX_TITLE))} has a new episode"
+    if news := _news(week):
+        return f"New: {_and_more([a.title for a in news])}"
     if week.picks:
-        return f"New picks for you {_window(week)}".replace("\xa0", " ")
-    if asked:
-        return f"{_number(asked).capitalize()} {noun} you asked for arrived"
-    if week.library:
-        rest = len(week.library) - 1
-        title = one_line(_cut(week.library[0].title, _MAX_TITLE))
-        return f"New in the library: {title}" + (f" and {rest} more" if rest else "")
+        return f"Picked for you: {_and_more([p.title for p in week.picks])}"
     return "Your week on mediaman"
 
 
 def week_preheader(week: Week) -> str:
     """The line a mail app shows beside the subject, saying what the subject does not."""
     first = week.up_next[0] if week.up_next else None
-    if week.invite:
-        said = "A quick check-in starts your own picks."
-        if week.library:
-            said += f" New at home {_window(week)}: {_named([i.title for i in week.library])}."
-        return one_line(said)
-    if first and first.new_on:
-        return f"Episode {first.number} is here" + (
-            ", plus new picks for you." if week.picks else "."
-        )
-    if first:
-        return one_line(f"Up next: {first.title}, Season {first.season}, Episode {first.number}.")
-    if week.picks:
-        return one_line(f"First up: {week.picks[0].title}.")
-    if week.asked:
-        return one_line(f"{week.asked[0].title} is ready to watch.")
-    return ""
+    news = _news(week)
+    picks = f"{len(week.picks)} pick{'' if len(week.picks) == 1 else 's'}" if week.picks else ""
+    if week.invite or (first and first.new_on):
+        asked = 0 if week.invite else sum(a.asked for a in week.new)
+        rest = len(week.new) - asked
+        also = [
+            f"{asked} you asked for {'is' if asked == 1 else 'are'} here" if asked else "",
+            f"{rest} {'more ' if asked else ''}new title{'' if rest == 1 else 's'}" if rest else "",
+            picks,
+        ]
+        said = "One minute of questions, and the picks become yours. " if week.invite else ""
+        parts = [part for part in also if part]
+        return f"{said}{f'Also: {_and(parts)}.' if parts else ''}".strip()
+    if news:
+        count, noun = len(news), _noun({a.media_type for a in news}, len(news) > 1)
+        said = f"{_number(count).capitalize()} new {noun} in the library."
+        return f"{said} Also: {picks}." if picks else said
+    return f"{picks[0].upper()}{picks[1:]} for you." if picks else ""

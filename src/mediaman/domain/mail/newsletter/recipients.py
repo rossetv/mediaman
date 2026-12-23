@@ -5,16 +5,17 @@ from __future__ import annotations
 import logging
 import sqlite3
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import TYPE_CHECKING
-from urllib.parse import quote as _url_quote
 
 from requests.exceptions import RequestException
 
+from mediaman.domain.library.pictures import library_band
 from mediaman.domain.mail.choices import weekly_recipients
+from mediaman.domain.mail.links import settings_url, signed_in_url, stop_url
 from mediaman.domain.mail.sending import MailTransportError, describe_refusal
-from mediaman.platform.crypto import generate_download_token, generate_unsubscribe_token
+from mediaman.platform.crypto import generate_download_token
 from mediaman.platform.http import SafeHTTPError
 from mediaman.shared.format import mask_email
 from mediaman.shared.title_path import title_path
@@ -29,7 +30,6 @@ from ._types import (
     Week,
 )
 from .personal import (
-    LIBRARY_MOST,
     Asked,
     Calendar,
     Library,
@@ -38,7 +38,7 @@ from .personal import (
     knows_taste,
     up_next,
 )
-from .render import render_week, week_subject
+from .render import cover_of, render_week, week_subject
 
 if TYPE_CHECKING:
     from jinja2 import Template as _JinjaTemplate
@@ -85,7 +85,8 @@ class Shared:
     secret_key: str
 
 
-def _pick(item: NewsletterRecItem, person: Person | None, base_url: str, secret_key: str) -> Pick:
+def _pick(item: NewsletterRecItem, person: Person | None, shared: Shared) -> Pick:
+    base_url, secret_key = shared.base_url, shared.secret_key
     kind = "movie" if item["media_type"] == "movie" else "tv"
     tmdb_id, year = item.get("tmdb_id"), item.get("year")
     download_url = ""
@@ -110,33 +111,26 @@ def _pick(item: NewsletterRecItem, person: Person | None, base_url: str, secret_
         reason=item["reason"],
         download_url=download_url,
         download_state=item.get("download_state"),
+        play_url=shared.library.play_url(kind, tmdb_id, base_url),
     )
 
 
 def _links(email: str, person: Person | None, base_url: str, secret_key: str) -> Links:
-    unsub_token = generate_unsubscribe_token(email=email, secret_key=secret_key)
-    logger.debug("newsletter.unsub_url_minted", extra={"recipient": mask_email(email)})
     if not base_url:
-        return Links("", "", "", "", "", "")
-
-    def signed_in(pane: str) -> str:
-        return f"{base_url}/login?next={_url_quote('/?you=profile/' + pane, safe='')}"
-
+        return Links("", "", "", "", "")
     return Links(
         home=f"{base_url}/",
         picks=f"{base_url}/recommended",
-        asked=f"{base_url}/",
-        taste=signed_in("taste") if person else "",
-        settings=signed_in("notifications") if person else "",
-        # The email is inside the signed token, never a query parameter in server logs.
-        unsubscribe=f"{base_url}/unsubscribe?token={_url_quote(unsub_token, safe='')}",
+        taste=signed_in_url(base_url, "taste") if person else "",
+        settings=settings_url(base_url) if person else "",
+        unsubscribe=stop_url(email, "weekly", base_url, secret_key),
     )
 
 
 def week_for(email: str, person: Person | None, shared: Shared) -> Week:
     """The mail *email* gets this week; *person* is its account, None for an address of none."""
     base_url, secret_key = shared.base_url, shared.secret_key
-    picks = [_pick(i, person, base_url, secret_key) for i in shared.picks.get(email, [])]
+    picks = [_pick(i, person, shared) for i in shared.picks.get(email, [])]
     up: list[UpNext] = []
     mine = Asked([], 0, None)
     invite = False
@@ -156,41 +150,38 @@ def week_for(email: str, person: Person | None, shared: Shared) -> Week:
             and email.lower() not in shared.invited
             and not knows_taste(shared.conn, person)
         )
-    theirs = {(a.media_type, a.url) for a in mine.new}
-    return Week(
+    theirs = {a.key for a in mine.new}
+    week = Week(
         sent_on=shared.now.date(),
         since=shared.since.date(),
         invite=invite,
         up_next=tuple(up),
         picks=tuple(picks),
-        asked=tuple(mine.new),
+        new=tuple(
+            replace(a, asked=a.key in theirs, told=a.key in mine.told)
+            for a in (*mine.new, *(a for a in shared.library_new if a.key not in theirs))
+        ),
         asked_earlier=mine.earlier,
         asked_since=mine.earlier_since,
-        library=tuple(a for a in shared.library_new if (a.media_type, a.url) not in theirs)[
-            :LIBRARY_MOST
-        ],
         trending=tuple(shared.trending),
         links=_links(email, person, base_url, secret_key),
     )
+    cover = cover_of(week)
+    return replace(week, band=library_band(shared.conn, cover.key)) if cover else week
 
 
 def worth_sending(week: Week, *, weekly: bool) -> bool:
     """Whether the mail goes. One asking them to the check-in always goes. Otherwise the weekly
-    one goes when something is new for them: a new episode of a show they watch, a new pick,
-    something they asked for or anything new in the library; one an admin sends goes unless it
+    one goes when something is new for them: a new episode of a show they watch, a new pick, or
+    anything new in the library that no ready mail told them of; one an admin sends goes unless it
     would be empty."""
     if week.invite:
         return True
     if not weekly:
-        return bool(
-            week.up_next
-            or week.picks
-            or week.asked
-            or week.asked_earlier
-            or week.library
-            or week.trending
-        )
-    return bool(week.picks or week.asked or week.library or any(u.new_on for u in week.up_next))
+        return bool(week.up_next or week.picks or week.new or week.asked_earlier or week.trending)
+    return bool(
+        week.picks or any(not a.told for a in week.new) or any(u.new_on for u in week.up_next)
+    )
 
 
 def _send_to_recipients(

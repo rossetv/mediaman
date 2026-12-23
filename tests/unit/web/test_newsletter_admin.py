@@ -458,7 +458,7 @@ class TestSendNewsletterOutcome:
         assert resp.json()["sent_to"] == 1
         mailgun.send.assert_called_once()
         assert mailgun.send.call_args.kwargs["to"] == "a@example.com"
-        assert "Start the check-in" in mailgun.send.call_args.kwargs["html"]
+        assert "What do you like to watch?" in mailgun.send.call_args.kwargs["html"]
         assert len(self._audit_rows(conn)) == 1
 
 
