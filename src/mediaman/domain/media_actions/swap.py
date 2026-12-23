@@ -437,6 +437,10 @@ def lift_stop(engine: Engine, key: TitleKey, episode: EpisodeRef | None) -> None
         logger.warning("swap: %s could not be wanted again", key, exc_info=True)
 
 
+#: What whoever is no admin is told of a title ``copies_stopped`` is true of.
+COPIES_STOPPED = "New copies of this were stopped, so only an admin can get another one."
+
+
 def copies_stopped(conn: sqlite3.Connection, kind: Kind, title: int, episodes: set[int]) -> bool:
     """Whether a person stopped another copy of the film's file, or of the file of any of these
     episodes, by the engine's row ids."""

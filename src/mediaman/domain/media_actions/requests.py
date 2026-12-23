@@ -285,6 +285,10 @@ def removed_film_refusal(
         return None
     if not film_removed_by_hand(conn, tmdb_id):
         return None
+    return removed_film_words(title)
+
+
+def removed_film_words(title: str) -> str:
     return f"'{title}' was deleted by an admin, so only an admin can bring it back."
 
 
@@ -572,18 +576,11 @@ def add_show_to_engine(
     """Have the engine add the show, to the anime library where TMDB has it as anime. With no
     anime library set up the show is added as any other show; where one is, an add the engine
     cannot do just now is refused, never quietly filed under TV."""
-    if not _anime_library_set_up(conn) or not is_anime_show(conn, secret_key, key.tmdb_id):
+    from mediaman.domain.engine.config_store import has_anime_library
+
+    if not has_anime_library(conn) or not is_anime_show(conn, secret_key, key.tmdb_id):
         return engine.add_title(key, seasons)
     return engine.add_title(key, seasons, anime=True)
-
-
-def _anime_library_set_up(conn: sqlite3.Connection) -> bool:
-    from mediaman.domain.engine.config_store import list_library_settings
-
-    return any(
-        lib["kind"] == "anime" and lib["root_folder_id"] is not None
-        for lib in list_library_settings(conn)
-    )
 
 
 def is_anime_show(conn: sqlite3.Connection, secret_key: str, tmdb_id: int) -> bool:

@@ -248,7 +248,7 @@
      seasons come too. */
   function askRequest(d, numbers) {
     var whole = d.download && d.download.request;
-    if (d.kind === 'movie') return (d.now.evicted && d.now.evicted.request) || whole;
+    if (d.kind === 'movie') return (d.now.evicted && d.now.evicted.request) || (d.now.plex && d.now.plex.request) || whole;
     if (!numbers) return whole || d.seasons_request;
     var req = d.seasons_request || whole;
     if (!req) return null;

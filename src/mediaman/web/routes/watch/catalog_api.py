@@ -1577,6 +1577,22 @@ def _why_not_to_request(
     return off
 
 
+def season_in_plex(
+    plex: PlexWatch, libraries: Collection[str], key: str, number: int
+) -> tuple[PlexSeason | None, list[PlexEpisode]]:
+    """The season of the show *key* as Plex lists it now, None where it has none, and its
+    episodes. Raises PlexError, PlexItemNotFound for a show not in *libraries*."""
+    show = plex.get_show(key)
+    if not is_in_libraries(show, libraries):
+        raise PlexItemNotFound(key)
+    season = next((s for s in show.every_season if s.index == number), None)
+    if season is None:
+        return None, []
+    if show.last_episodes is not None and season is show.seasons[-1]:
+        return season, show.last_episodes
+    return season, plex.get_season_episodes(season.rating_key)
+
+
 @router.get("/api/watch/title/{ref}/season/{number}")
 def api_watch_title_season(
     ref: str,
@@ -1608,24 +1624,15 @@ def api_watch_title_season(
     if listed is None:
         return not_found()
     try:
-        plex = open_plex(request, conn)
-        show = plex.get_show(key)
-        if not is_in_libraries(show, libraries):
-            return not_found()
-        season = next((s for s in show.every_season if s.index == number), None)
-        if season is None:
-            # One on its way that Plex lists nothing of yet.
-            coming = missing(())
-            return respond_ok({"episodes": [], "missing": coming}) if coming else not_found()
-        episodes = (
-            show.last_episodes
-            if show.last_episodes is not None and season is show.seasons[-1]
-            else plex.get_season_episodes(season.rating_key)
-        )
+        season, episodes = season_in_plex(open_plex(request, conn), libraries, key, number)
     except PlexItemNotFound:
         return not_found()
     except PlexError as exc:
         return respond_err(plex_error_code(exc), status=503)
+    if season is None:
+        # One on its way that Plex lists nothing of yet.
+        coming = missing(())
+        return respond_ok({"episodes": [], "missing": coming}) if coming else not_found()
     # The player's Back opens the show on this season.
     origin = title_path(ref, listed.title, season=number)
     client = _tmdb_client(request, conn)

@@ -1,4 +1,4 @@
-"""Glass on the dialogs, and the solid confirm card: the shared modal sheet (abandon a download, the password
+"""Glass on the dialogs: the confirm card, the shared modal sheet (abandon a download, the password
 check), the keep dialogs and the sheet of TVs to play on, over a plain dim that lets the glass show the page, faded on the glass
 itself, legible over a white page, and solid on a phone where glass is already open under them."""
 
@@ -29,12 +29,11 @@ BUTTONS = "_buttons.css"
 SIDEWAYS = "(max-height: 500px) and (pointer: coarse)"
 
 CARDS = [
+    (".ui-confirm-card", CONFIRM),
     (".modal-sheet", MODAL),
     (".keep-dialog", MODAL),
     (".play-on", PLAY_ON),
 ]
-# The confirm card is solid, and wears the glass's colours: it may lie on any of them.
-ON_GLASS = [(".ui-confirm-card", CONFIRM), *CARDS]
 DIMS = [
     (".ui-confirm-overlay::before", CONFIRM),
     (".modal-backdrop", MODAL),
@@ -53,17 +52,7 @@ def test_each_dialog_is_glass_with_the_same_filter_in_every_engine(card: str, sh
     assert drawn["border-top-color"] == "var(--g-lit)"
 
 
-def test_a_question_is_solid_wherever_it_opens_so_no_word_behind_it_reads_through() -> None:
-    # A blur cannot be relied on to hide a list under it: a browser may draw none.
-    for _, sels, decls in rules(CONFIRM):
-        if any(s.endswith(".ui-confirm-card") for s in sels):
-            assert decls.get("background", "var(--g-opaque)") == "var(--g-opaque)", sels
-            assert decls.get("backdrop-filter", "none") == "none", sels
-            assert decls.get("-webkit-backdrop-filter", "none") == "none", sels
-    assert style(".ui-confirm-card", CONFIRM)["background"] == "var(--g-opaque)"
-
-
-@pytest.mark.parametrize(("card", "sheet"), ON_GLASS)
+@pytest.mark.parametrize(("card", "sheet"), CARDS)
 def test_every_word_on_a_dialog_takes_a_colour_lifted_for_its_glass(card: str, sheet: str) -> None:
     declared = style(card, sheet)
     glass = _glass_over(WHITE, float(token("--g-a")), filtered=True)
@@ -135,6 +124,8 @@ def test_a_modal_brings_its_dim_in_and_out_and_fades_only_its_sheet() -> None:
 @pytest.mark.parametrize(
     ("over", "card", "sheet"),
     [
+        ("html:is(.has-ttl, .has-space) .ui-confirm-card", ".ui-confirm-card", CONFIRM),
+        (".you.is-open ~ .ui-confirm-overlay .ui-confirm-card", ".ui-confirm-card", CONFIRM),
         ("html:is(.has-ttl, .has-space) :is(.modal-sheet, .keep-dialog)", ".modal-sheet", MODAL),
         (".you.is-open ~ * :is(.modal-sheet, .keep-dialog)", ".modal-sheet", MODAL),
         ("html:is(.has-ttl, .has-tv-rem) .play-on", ".play-on", PLAY_ON),
@@ -155,7 +146,7 @@ def test_the_fill_of_a_dialog_with_no_blur_is_opaque_so_no_word_behind_it_shows(
     assert fill.startswith("rgb(") and "/" not in fill
 
 
-@pytest.mark.parametrize(("card", "sheet"), ON_GLASS)
+@pytest.mark.parametrize(("card", "sheet"), CARDS)
 def test_a_dialog_s_rings_and_ticks_hold_3_to_1_over_its_glass_on_a_white_page(
     card: str, sheet: str
 ) -> None:
@@ -182,7 +173,7 @@ def test_the_keyboard_s_ring_on_a_dialog_is_the_one_lifted_for_glass(ring: str, 
 DISABLED = ':is(.ui-confirm-card, .modal-sheet, .keep-dialog, .play-on, .you__panel) .btn:is(:disabled, [aria-disabled="true"])'
 
 
-@pytest.mark.parametrize(("card", "sheet"), [*ON_GLASS, (".you__panel", "_you.css")])
+@pytest.mark.parametrize(("card", "sheet"), [*CARDS, (".you__panel", "_you.css")])
 @pytest.mark.parametrize("page", [WHITE, BLACK])
 def test_a_button_that_cannot_be_pressed_yet_on_a_dialog_still_reads_4_5_to_1(
     card: str, sheet: str, page: tuple[float, ...]

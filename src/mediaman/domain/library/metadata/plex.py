@@ -95,6 +95,8 @@ _HISTORY_MAX_PAGES = 1000
 
 _LISTING_PAGE_SIZE = 500
 _LISTING_MAX_PAGES = 1000
+# Full records asked for in one request.
+_FULL_PAGE_SIZE = 50
 
 _HISTORY_READ_ERRORS = (
     PlexResponseTooLarge,
@@ -280,7 +282,7 @@ class PlexClient:
             if listed[0].library_id != library_id
         }
         results = []
-        for show in section.all():
+        for show in self._in_full(section.all()):
             for season in show.seasons():
                 if season.index == 0 and not specials:
                     continue
@@ -291,6 +293,21 @@ class PlexClient:
                     [ep["key"] for ep in item["episodes"]],
                 )
         return results
+
+    def _in_full(self, listed: Sequence[Any]) -> Iterator[Any]:
+        """Yield each title of a listing as its full record, read a page at a time.
+
+        A listing gives only two genres a title, too few to tell an anime by.
+        """
+        for start in range(0, len(listed), _FULL_PAGE_SIZE):
+            page = listed[start : start + _FULL_PAGE_SIZE]
+            read = self._read_by_keys([str(title.ratingKey) for title in page])
+            full = {str(title.ratingKey): title for title in read}
+            for title in page:
+                key = str(title.ratingKey)
+                # One the page leaves out is asked for alone, never judged by its short record;
+                # Plex raises for one it no longer has.
+                yield full[key] if key in full else self.server.fetchItem(int(key))  # type: ignore[no-untyped-call]  # rationale: plexapi has no stubs
 
     def get_watch_history(self, rating_key: str) -> list[PlexWatchEntry]:
         """Return watch history for one item via /status/sessions/history/all, which is
