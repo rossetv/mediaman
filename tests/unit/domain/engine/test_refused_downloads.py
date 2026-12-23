@@ -469,6 +469,18 @@ def test_what_is_not_wanted_or_was_picked_is_not_replaced(show):
     assert grab["state"] == "imported" and namesakes.replace_wrong(show.conn) == 0
 
 
+def test_a_file_whose_number_the_guide_dropped_is_not_replaced(show):
+    """Nothing is looked for under that number, so it would stay as one being replaced for good."""
+    file = show.tagged(1)
+    show.set(file, other_show_state="dubbed")
+    show.conn.execute(
+        "UPDATE engine_episodes SET gone_from_source_at = ? WHERE id = ?", (ISO, show.eps[0])
+    )
+    show.conn.commit()
+    assert namesakes.replace_wrong(show.conn) == 0
+    assert show.state_of(file) == "dubbed"
+
+
 # --- What a person refused ----------------------------------------------------
 
 

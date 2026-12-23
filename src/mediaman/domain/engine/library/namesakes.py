@@ -1075,6 +1075,9 @@ def replace_wrong(conn: sqlite3.Connection, now: str | None = None) -> int:
     that is, or once nobody offers it (``_is_over``): that file is left for ``REST``, but for what is
     posted since. Not one a person keeps or picked, nor of what is not wanted. Returns how many are
     new."""
+    # Imported here: it leads back to this module.
+    from mediaman.domain.engine.library.wanted import LOOKED_FOR
+
     now = now or now_iso()
     by_show: dict[int, dict[int, list[sqlite3.Row]]] = defaultdict(lambda: defaultdict(list))
     for row in conn.execute(
@@ -1087,6 +1090,7 @@ def replace_wrong(conn: sqlite3.Connection, now: str | None = None) -> int:
         " WHERE f.other_show_state IS NOT NULL AND f.other_show_state != ?"
         " AND s.monitored AND n.monitored AND n.evicted_at IS NULL AND e.monitored"
         " AND NOT e.numbering_review AND NOT f.upgrades_stopped AND COALESCE(g.picked, 0) = 0"
+        f" AND {LOOKED_FOR}"
         " ORDER BY e.season_number, e.episode_number",
         (KEPT,),
     ).fetchall():
