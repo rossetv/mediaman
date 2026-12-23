@@ -448,6 +448,53 @@ const SCENARIOS = {
     out.errors = t.errors;
     return out;
   },
+  // OK on Play, the film comes and is backed out of after `ms`, and OK again. `early` is one whose
+  // film comes before mediaman has answered.
+  async playAgain(ms, early) {
+    const t = await titled(fixture('ttl_here'));
+    t.answers.play = [200, { ok: true, id: 1 }, null, early ? 30000 : 0];
+    await t.press(OK);
+    t.playing = film();
+    await t.step(1500);
+    const mode = t.win.MMTV.mode();
+    await t.step(Number(ms));
+    t.playing = null;
+    await t.press(BACK, 1500);
+    const left = t.win.MMTV.mode();
+    await t.press(OK);
+    return { mode, left, plays: t.sentTo('play').length, errors: t.errors };
+  },
+  // Two presses while no film has come, and what is said when none does.
+  async playNever() {
+    const t = await titled(fixture('ttl_here'));
+    t.answers.play = { ok: true, id: 1 };
+    await t.press(OK, 1000);
+    await t.press(OK, 1000);
+    const plays = t.sentTo('play').length;
+    await t.step(7000);
+    const said = t.toast();
+    await t.press(OK);
+    return { plays, said, after: t.sentTo('play').length, errors: t.errors };
+  },
+  // A second press after a film that came and went, itself never answered by a film: at the first
+  // press's 8 s nothing is said and the second still holds; at its own, the toast.
+  async playLater(first) {
+    const t = await titled(fixture('ttl_here'));
+    let calls = 0;
+    // `failing` is a first press whose refusal lands only after the second was pressed.
+    t.answers.play = () => (first === 'failing' && !calls++ ? [500, { ok: false }, null, 5000] : [200, { ok: true, id: 1 }]);
+    await t.press(OK);
+    t.playing = film();
+    await t.step(1500);
+    t.playing = null;
+    await t.press(BACK, 1500);
+    await t.press(OK, 5500);
+    const early = t.toast();
+    await t.press(OK);
+    const plays = t.sentTo('play').length;
+    await t.step(3000);
+    return { early, plays, said: t.toast(), errors: t.errors };
+  },
   // A show's episode begun before it was evicted: the server says where each was left.
   async keptEpisode() {
     const f = fixture('ttl_here_show');
