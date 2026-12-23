@@ -10,7 +10,8 @@ import pytest
 from mediaman.domain.engine.decide.candidate import build_candidate
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.indexers.newznab import NewznabItem
-from mediaman.domain.engine.library import namesakes, store
+from mediaman.domain.engine.library import namesakes, store, wanted
+from mediaman.domain.engine.metadata import refresh
 from mediaman.domain.engine.metadata.anime_lists import AnimeEntry, AnimeLookup
 from mediaman.domain.engine.metadata.refresh import (
     RETRY_AFTER,
@@ -626,6 +627,47 @@ def test_an_ended_series_with_nothing_recent_is_not_refreshed_again_soon(conn):
     assert store.get_series(conn, series)["status"] == "Ended"
 
 
+@pytest.mark.parametrize("source", ["tmdb", "frozen"])
+def test_an_episode_tmdb_no_longer_lists_is_looked_for_and_a_short_answer_changes_nothing(
+    conn, source
+):
+    series = _series(conn, numbering_source=source)
+    for n in (1, 2, 3):
+        store.add_episode(conn, series, 1, n, tmdb_episode_id=100 + n, air_date_utc="2020-01-01")
+    sources = _sources(conn, tmdb=FakeTmdb(conn))
+    one = _info(episodes=1)
+    for day, (answer, gone) in enumerate(
+        ((replace(one, whole=False), 0), (replace(one, seasons=()), 0), (one, 2), (_info(), 0))
+    ):
+        sources.tmdb.infos[1] = answer
+        refresh_title(conn, "series", series, NOW + timedelta(days=day), sources)
+        looked_for = wanted.wanted_episodes(conn, lambda *_a: False)
+        assert [r["episode_number"] for r in looked_for] == [1, 2, 3]
+        assert sum(r["gone_from_source_at"] is not None for r in looked_for) == gone
+
+
+def test_no_stored_episode_is_found_gone_while_an_id_of_tmdbs_is_still_to_be_read(
+    conn, monkeypatch
+):
+    monkeypatch.setattr(refresh, "_TVDB_LOOKUPS", 1)
+    series = _series(conn, numbering_source="frozen")
+    for n in (1, 2, 3):
+        store.add_episode(
+            conn, series, 1, n, tvdb_episode_id=500 + n, title=f"Old {n}", air_date_utc="2019-01-01"
+        )
+    sources = _sources(conn, tmdb=FakeTmdb(conn))
+    sources.tmdb.infos[1] = _info(episodes=2)
+    tvdb = {(1, 1): 501, (1, 2): 502}
+    sources.tmdb.tvdb_episode_ids = lambda _id, places: {p: tvdb[p] for p in places}
+
+    def gone(day):
+        refresh_title(conn, "series", series, NOW + timedelta(days=day), sources)
+        rows = store.list_episodes(conn, series)
+        return [r["episode_number"] for r in rows if r["gone_from_source_at"]]
+
+    assert (gone(0), gone(1)) == ([], [3])
+
+
 def test_a_movie_read_before_is_not_due_until_its_release_dates_say_so(conn):
     movie = _movie(conn)
     tmdb = FakeTmdb(conn)
@@ -852,8 +894,8 @@ def test_nothing_is_put_up_for_an_episode_that_is_not_a_followed_shows_new_one(
 
 def _rested_movies(conn, *monitored):
     """Films refreshed two days ago and long since out, which the schedule leaves alone."""
-    for n, wanted in enumerate(monitored):
-        _movie(conn, 500 + n, monitored=wanted)
+    for n, looked_for in enumerate(monitored):
+        _movie(conn, 500 + n, monitored=looked_for)
     conn.execute(
         "UPDATE engine_movies SET release_date = '2020-01-01', last_refreshed_at = ?",
         ((NOW - timedelta(days=2)).isoformat(),),

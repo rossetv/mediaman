@@ -938,6 +938,12 @@ class TestShapes:
             assert fields["title"] == "T"
             json.dumps(fields, allow_nan=False)
 
+    def test_a_show_has_as_many_seasons_as_tmdb_lists(self):
+        seasons = [{"season_number": n, "episode_count": 8} for n in (0, 1, 2, 3)]
+        show = {"name": "S", "number_of_seasons": 1}
+        assert catalog.tmdb_fields({**show, "seasons": seasons}, "tv")["season_count"] == 3
+        assert catalog.tmdb_fields(show, "tv")["season_count"] == 1
+
     def test_a_show_without_an_episode_run_time_runs_as_its_latest_episode(self):
         show = {"name": "S", "episode_run_time": [], "last_episode_to_air": {"runtime": 44}}
         assert catalog.tmdb_fields(show, "tv")["runtime_min"] == 44

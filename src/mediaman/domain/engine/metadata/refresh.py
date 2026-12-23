@@ -360,6 +360,8 @@ class _Series:
     awaits_xem: bool = False
     #: The shows of its name outside the library; None when TMDB was not asked.
     namesakes: tuple[dict[str, Any], ...] | None = None
+    #: As ``store.refresh_episodes`` takes it.
+    untied: frozenset[tuple[int, int]] | None = None
 
 
 def _read_series(
@@ -423,7 +425,13 @@ def _read_series(
     if awaits_xem:
         plan = _without_numbers(plan, frozen=source == "frozen")
     others = _read_namesakes(conn, row["id"], info, tmdb, at)
-    return _Series(info, plan, tvmaze_id, scene_names, reads, xem_mapped, awaits_xem, others)
+    # Of a frozen series, one whose TVDB id is not read yet may be any stored episode.
+    untied = {(e.season_number, e.episode_number) for e in plan.unmatched} if stored else set()
+    whole = info.whole and untied <= (tvdb_ids or {}).keys()
+    return _Series(
+        info, plan, tvmaze_id, scene_names, reads, xem_mapped, awaits_xem, others,
+        frozenset(untied) if whole else None,
+    )  # fmt: skip
 
 
 def _read_namesakes(
@@ -636,7 +644,7 @@ def _write_series(conn: sqlite3.Connection, series_id: int, read: _Series, stamp
     row = store.get_series(conn, series_id)
     if row is None:
         raise LookupError(f"no series {series_id}")
-    store.refresh_episodes(conn, series_id, read.plan.episodes, stamp)
+    store.refresh_episodes(conn, series_id, read.plan.episodes, stamp, untied=read.untied)
     conn.execute(
         "UPDATE engine_series SET status = COALESCE(?, status),"
         " tvdb_id = COALESCE(tvdb_id, ?), imdb_id = COALESCE(imdb_id, ?),"

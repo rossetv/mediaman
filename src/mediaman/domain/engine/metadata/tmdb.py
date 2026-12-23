@@ -208,6 +208,16 @@ def _series_runtime(show: Mapping[str, Any], seasons: Iterable[SeasonInfo]) -> i
     return lengths[(len(lengths) - 1) // 2] if lengths else None
 
 
+def _is_whole(show: Mapping[str, Any], seasons: Iterable[SeasonInfo]) -> bool:
+    """Whether each season came with as many episodes as *show* counts in it."""
+    came = {s.season_number: len(s.episodes) for s in seasons}
+    return bool(came) and all(
+        came.get(number, 0) >= (_int(entry.get("episode_count")) or 0)
+        for entry in dicts_in(show, "seasons")
+        if (number := _int(entry.get("season_number"))) is not None
+    )
+
+
 def _season_numbers(show: Mapping[str, Any]) -> list[int]:
     return [
         number
@@ -254,6 +264,7 @@ class TmdbMetadataClient:
                 seasons=seasons,
                 alt_titles=_alt_titles(dicts_in(show.get("alternative_titles"), "results")),
                 by_date=show.get("type") in _BY_DATE,
+                whole=_is_whole(show, seasons),
             )
         except (ValueError, TypeError) as exc:
             raise TmdbResponseError(f"TMDB's series {tmdb_id} was unusable: {exc}") from None
