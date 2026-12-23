@@ -225,8 +225,10 @@
     if (isStuck(item)) {
       if (D.holds(item)) return said('', line(copy || kind, got, who), { pct: share(item) });
       if (misfiled(item)) return said('Can’t play yet', misfiled(item), { pct: null });
-      return said('Delayed', item.stuck === 'room' ? NO_ROOM : item.stuck === 'disk' ? waitsFor(item) || DISK_AWAY
-        : 'An admin has to sort this one out.', { pct: share(item) });
+      if (item.stuck === 'room') return said(D.space(item), NO_ROOM, { pct: share(item) });
+      if (item.stuck === 'disk') return said('On hold', waitsFor(item) || DISK_AWAY, { pct: share(item) });
+      // Held for a reason of its own, it is tried again, and then another copy is taken.
+      return said('Getting it', 'It carries on by itself.', { pct: null });
     }
     switch (state) {
       case 'downloading': {
@@ -324,7 +326,7 @@
   function factsOf(item, outage) {
     var admin = isAdmins(item);
     if (isStuck(item)) {
-      if (!D.holds(item)) return ['You don’t need to do anything.'];
+      if (!D.holds(item)) return [];
       var next = item.stuck === 'paused' ? 'It stays where it stopped until someone resumes it.'
         : item.stuck === 'other' && item.can.indexOf('another') >= 0 ? 'This copy won’t be tried again. You can allow it on the title’s page.' : '';
       return [next, sizeOf(item)];
@@ -413,7 +415,10 @@
       : !!item.play || (item.episodes || []).some(function (e) { return e.state === 'ready'; });
     if (there && outage !== 'unreached') return { state: 'ready', text: 'Play', pct: null, live: false, play: item.play || null };
     var text = s.when || 'Downloading';
-    if (isStuck(item)) text = misfiled(item) ? 'Can’t play yet' : 'Delayed';
+    if (isStuck(item)) {
+      text = misfiled(item) ? 'Can’t play yet' : item.stuck === 'room' ? D.space(item)
+        : item.stuck === 'disk' || item.stuck === 'paused' ? 'On hold' : 'Getting it';
+    }
     else if (item.state === 'downloading' && !outage && known(ends(item))) text = s.when + ' left';
     else if (item.state === 'coming' && dayOf(item.day)) text = 'Out ' + s.when;
     else if (s.when === 'Looking') text = 'Looking for a copy';

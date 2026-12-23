@@ -47,7 +47,8 @@ def _said(row: titles.Row, outage: str, setup: str) -> Says | None:
     if row.is_arrival:
         return {"text": "Nearly there", "icon": "i-check", "arriving": True}
     if state == "needs_attention" or (state == "paused" and item.get("stuck")):
-        text, icon = "Not available yet", "i-magnifying-glass"
+        # Held for a reason of its own, it is tried again, and then another copy is taken.
+        text, icon = _WORDS["queued"]
         if item.get("stuck") == "room":
             text, icon = _WORDS["waiting_for_space"]
         elif state == "paused" or item.get("stuck") in ("disk", "paused"):

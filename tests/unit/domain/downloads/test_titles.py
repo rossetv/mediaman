@@ -211,10 +211,12 @@ def test_downloads_lists_only_what_arrives_now(conn, people, fake):
         current._published[0] = engine
         set_up(engine)
         states = [row["state"] for row in _arriving(conn)]
-        assert states == ([name] if name in ("queued", "downloading", "almost_ready") else [])
+        # One held for a reason of its own is tried again: it is on its way like any other.
+        told = "queued" if name == "needs_attention" else name
+        assert states == ([told] if told in ("queued", "downloading", "almost_ready") else [])
 
 
-def test_a_show_in_downloads_tells_only_of_the_episodes_that_arrive(conn, people, fake):
+def test_a_show_in_downloads_takes_its_time_from_the_episodes_that_move(conn, people, fake):
     fake.add_title(SHOW, frozenset({1}))
     releases = [_release(SHOW, f"E{n}", episodes=[EpisodeRef(1, n)]) for n in (1, 2)]
     for release in releases:
@@ -225,8 +227,32 @@ def test_a_show_in_downloads_tells_only_of_the_episodes_that_arrive(conn, people
 
     (row,) = _arriving(conn)
 
-    assert (row["state"], row["episodes"], row["minutes"]) == ("downloading", [[1, 1]], 16)
-    assert row["percent"] == _one(conn)["percent"]
+    assert (row["state"], row["episodes"]) == ("downloading", [[1, 1], [1, 2]])
+    # The time is of what moves.
+    assert (row["minutes"], row["percent"]) == (16, _one(conn)["percent"])
+
+
+@pytest.mark.parametrize("why", ["The download is password protected", NO_ROOM, "disk"])
+def test_only_what_is_held_for_a_reason_of_its_own_is_listed_with_no_word_of_it(
+    conn, people, fake, why
+):
+    ref = _download(fake)
+    fake.progress(ref, 1000)
+    fake.hold(ref, "the root folder /media/films is not mounted" if why == "disk" else why)
+
+    rows = _arriving(conn)
+
+    if why in (NO_ROOM, "disk"):
+        assert rows == []
+        return
+    (row,) = rows
+    assert (row["state"], row["percent"], row["minutes"], row["cancel"]) == (
+        "queued",
+        0,
+        None,
+        "stop",
+    )
+    assert "password" not in json.dumps(rows)
 
 
 def test_a_copy_that_waits_for_the_place_of_a_file_is_not_arriving(conn, people, fake):

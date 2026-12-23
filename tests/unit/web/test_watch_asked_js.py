@@ -42,7 +42,7 @@ def test_each_title_asked_for_has_a_card_saying_when_it_can_be_watched() -> None
         "Out 14\xa0Dec",
         "Out 1\xa0Mar 2027",
         "Coming",
-        "Delayed",
+        "Getting it",
     ]
     assert out["lines"] == [
         *ready,
@@ -52,7 +52,7 @@ def test_each_title_asked_for_has_a_card_saying_when_it_can_be_watched() -> None
         "Out 14\xa0Dec",
         "Out 1\xa0Mar 2027",
         "Coming",
-        "Delayed",
+        "Getting it",
     ]
     assert out["news"] == [True, True, True, False, True] + [False] * 8
     assert (out["skeleton"], out["after"]) == (False, "next")

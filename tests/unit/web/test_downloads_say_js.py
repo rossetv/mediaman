@@ -131,16 +131,16 @@ def test_a_viewer_is_told_nothing_of_an_admin_s() -> None:
     told = _run("viewer")
     assert all(t["why"] == "" for t in told.values())
     assert told["movie-502"]["say"] == {
-        "when": "Delayed",
+        "when": "Waiting for space",
         "sub": "There’s no room for it yet. It goes on once there is.",
         "pct": None,
         "live": False,
         "soft": True,
     }
-    assert told["movie-501"]["say"]["sub"] == "An admin has to sort this one out."
+    assert told["movie-501"]["say"]["sub"] == "It carries on by itself."
     assert "disk isn’t connected" in _run("made")["viewersDisk"]["sub"]
-    assert told["movie-501"]["facts"] == "You don’t need to do anything."
-    assert told["movie-501"]["pill"]["text"] == "Delayed"
+    assert told["movie-501"]["facts"] == ""
+    assert told["movie-501"]["pill"]["text"] == "Getting it"
     words = json.dumps(told)
     assert not any(w in words for w in ("password", "Films", "GB", "Asked for", "Next look"))
     assert _run("made")["viewerNoneTaken"] == "No good copy is out there yet."
@@ -266,7 +266,7 @@ def test_the_pill_goes_from_get_it_to_play() -> None:
     assert pills["movie-505"]["text"] == "Looking for a copy"
     assert pills["movie-503"]["text"] == "Not found yet"
     assert pills["tv-604"]["text"] == "Out 10\u00a0Mar"
-    assert pills["movie-501"]["text"] == "Delayed"
+    assert pills["movie-501"]["text"] == "Getting it"
 
 
 def test_rows_only_searched_for_say_so_while_setup_is_not_done() -> None:
@@ -301,7 +301,7 @@ def test_the_pill_says_the_percent_too_where_it_is_asked_to() -> None:
     made = _run("made")
     assert made["percent"] == [
         "63% · 12 min left",
-        "Delayed",
+        "Getting it",
         "Not found yet",
         "Play",
         "Play",
@@ -332,7 +332,7 @@ def test_a_held_title_says_how_much_of_it_came() -> None:
         38,
     )
     assert held["facts"].endswith("1.5 of 4 GB.")
-    assert (held["viewer"]["when"], held["viewer"]["pct"]) == ("Delayed", 38)
+    assert (held["viewer"]["when"], held["viewer"]["pct"]) == ("Getting it", None)
     assert "GB" not in held["viewerFacts"]
     # While room is made the bar is of the room, and the line says how much came.
     assert (held["waiting"]["sub"], held["waiting"]["pct"]) == ("Film · 38% · 9 GB to go", 60)
@@ -346,7 +346,7 @@ def test_a_stuck_better_copy_is_an_admin_s_to_act_on_though_it_stays_in_the_back
     assert better["why"] == "The copy is locked."
     assert (better["say"]["when"], better["say"]["sub"]) == ("", "Better copy")
     assert better["facts"].startswith("This copy won’t be tried again")
-    assert better["pill"]["text"] == "Delayed"
+    assert better["pill"]["text"] == "Getting it"
 
 
 def test_each_thing_that_stops_all_downloading_has_its_note_naming_the_cause() -> None:

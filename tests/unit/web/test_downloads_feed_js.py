@@ -38,8 +38,8 @@ def test_each_state_is_told_in_the_words_of_downloads(out) -> None:
         "GivenUp": "Couldn’t find it",
         "Ready": "Ready to watch",
         "Part": "Some episodes ready",
-        "Told": "Delayed",
-        "Viewer": "Delayed",
+        "Told": "Getting it",
+        "Viewer": "Getting it",
         "NoRow": "Not found yet",
     }
 

@@ -1594,24 +1594,24 @@ def last_listed(
     return _listed_rows(conn, found, items(conn, found, username, admin=admin), of, admin=admin)
 
 
-# What comes in by itself now, in the order Downloads lists it.
+# What comes in now, in the order Downloads lists it.
 _ARRIVES: tuple[State, ...] = ("almost_ready", "downloading", "queued")
 
 
 def _comes_in(part: Part) -> bool:
-    """Whether *part* arrives now. A copy that is downloaded and waits for the place of a file
-    that is there does not: what it is of plays meanwhile."""
-    return (
-        part.download is not None
-        and part.state in _ARRIVES
-        and not (part.state == "almost_ready" and part.replaces)
-    )
+    """Whether *part* arrives now: one held for a reason of its own does too, as it is tried again
+    and then another copy is taken. A copy that is downloaded and waits for the place of a file that
+    is there does not: what it is of plays meanwhile."""
+    if part.download is None or (part.state == "almost_ready" and part.replaces):
+        return False
+    return part.state in _ARRIVES or part.stuck == "other"
 
 
 def _arrival(row: Row, item: Item, now: datetime) -> Arrival | None:
     """*row*, told to somebody as *item*, as Downloads lists it; None where nothing of it arrives
     now."""
-    parts = [p for p in row.parts if _comes_in(p)]
+    # One that is held is told as one that waits its turn, with no reason.
+    parts = [replace(p, state="queued") if p.stuck else p for p in row.parts if _comes_in(p)]
     just_in = (
         "arriving" in item
         and item.get("told") != MISFILED
@@ -1624,7 +1624,14 @@ def _arrival(row: Row, item: Item, now: datetime) -> Arrival | None:
     # One is put in its place while others wait for theirs: more of it is to come.
     if state == "almost_ready" and any(p.state != "almost_ready" for p in parts):
         state = "downloading"
-    downloads = [p.download for p in parts if p.download and p.state in ("downloading", "queued")]
+    percent = item["percent"] or 0
+    if all(p.stuck for p in parts):
+        percent = 0 if parts else 100
+    downloads = [
+        p.download
+        for p in parts
+        if p.download and not p.stuck and p.state in ("downloading", "queued")
+    ]
     speed = sum(q.bytes_per_second for q in downloads)
     left = sum(max(q.remaining_bytes, 0) for q in downloads)
     episodes = sorted(
@@ -1640,7 +1647,7 @@ def _arrival(row: Row, item: Item, now: datetime) -> Arrival | None:
         "href": item["href"],
         "poster_url": item["poster_url"],
         "state": state,
-        "percent": 100 if just_in and not parts else item["percent"] or 0,
+        "percent": percent,
         "minutes": left // speed // 60 if state == "downloading" and speed > 0 else None,
         "season": seasons.pop() if len(seasons) == 1 else None,
         "episodes": [list(e) for e in episodes],
@@ -1700,6 +1707,7 @@ def glance(
                 # By these the card's words for a search are the list's.
                 "group": i["group"],
                 "told": i.get("told", ""),
+                "stuck": i.get("stuck"),
                 "state": i["state"],
                 "percent": i["percent"],
                 "minutes": _all_in(i),

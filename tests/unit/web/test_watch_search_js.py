@@ -1824,7 +1824,7 @@ def test_only_a_title_coming_in_stands_under_downloading_and_the_rest_as_downloa
         ["Orchard Sought", "Looking for a copy"],
         ["Orchard Waiting", "Waiting for space"],
         ["Orchard Held", "Paused"],
-        ["Orchard Stopped", "Delayed"],
+        ["Orchard Stopped", "Getting it"],
         # All in is coming in no more, and says what Downloads says of it.
         ["Orchard Nearly", "Nearly there"],
         ["Orchard Unfiled", "Can’t be filed yet"],
