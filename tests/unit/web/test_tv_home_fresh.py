@@ -55,7 +55,7 @@ def test_an_idle_home_is_read_again_keeping_its_focus_and_unchanged_cards() -> N
     out = _run("idle")
     assert (out["early"], out["read"]) == (out["first"], out["first"] + 1)
     assert out["focused"] == "c2" and out["same"]
-    assert out["downloads"][0] == "Importing" and out["films"] == 13
+    assert out["downloads"][0] == "Nearly there" and out["films"] == 13
     assert out["errors"] == []
 
 

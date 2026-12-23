@@ -1,18 +1,18 @@
 /* Watch: the picks shown large over Recommended's grid, the spotlight first: each with its
- * picture, why it is a pick, its scores, and what can be done with it there and then (Download,
+ * picture, why it is a pick, its scores, and what can be done with it there and then (Get or Play,
  * its trailer, Seen it, the title's page and the ratings). With two or more it is a carousel: a
  * strip of them under the one shown, which turns on by itself until the person takes it over.
  * On MMWatch.spotlight:
  *
  *   node(items)  the hero of cards of /api/watch/recommended, the spotlight first, or null for none
  *   node(items, {act})  the hero of other titles, in their own order: any title ref will do, and
- *                act(item, title) may give the button that stands in Download's place
+ *                act(item, title) may give the button that stands in Get's place
  *   stop(root)   the heroes in *root*, about to be taken off the page, stop listening
  *   parts        its buttons and links, for Recommended's row of top picks (watch/top-picks.js)
  *
  * Its titles and More info are links with the card's data-title-ref, so the detail opens them as
  * it opens a card; the eye is the title page's (watch/marks.js), the thumbs ratings.js's.
- * Needs watch/core.js; watch/detail.js and ratings.js where loaded.
+ * Needs watch/core.js, downloads/say.js and title/words.js; watch/detail.js and ratings.js where loaded.
  */
 (function () {
   'use strict';
@@ -109,80 +109,180 @@
     return line;
   }
 
-  /* ── Download ── */
+  /* ── Get ──
+     The one button of a title off its own page (here, in the row of top picks and in a card's
+     preview): what js/title/words.js says of the title's preview *d* and its `now`. On
+     MMWatch.asking, for watch/preview.js too. */
 
-  /* Download waits for what the title's preview says of it: queued already, a show whose
-     seasons are chosen on its page, or what to ask for. */
+  var LOOKS = { play: 'watch-btn--play', get: 'btn--primary', off: 'btn--primary', way: 'watch-btn--grey', stuck: 'watch-btn--grey' };
+  var DOWNLOADS = '/?dl=1';
+
+  function isAdmin() {
+    var node = document.getElementById('watch-page-data');
+    try { return !!JSON.parse(node ? node.textContent : '{}').is_admin; } catch (e) { return false; }
+  }
+
+  function standOf(d) { return d.now ? window.MM.title.words.stand(d, d.now, isAdmin()) : null; }
+
+  /* *b* made to look and to say what *stand* does, in *text*; *own* and *inner* are the classes
+     of the place it stands in. */
+  function dress(b, own, stand, text, inner) {
+    var downloads = stand.listed && (stand.mode === 'way' || stand.mode === 'stuck');
+    b.className = 'btn ' + own + ' ttl-go is-' + stand.mode + ' ' + LOOKS[stand.mode];
+    b.textContent = '';
+    if (stand.pct > 0) {
+      var fill = b.appendChild(el('span', 'ttl-go__fill'));
+      fill.setAttribute('aria-hidden', 'true');
+      fill.style.transform = 'scaleX(' + Math.min(stand.pct, 100) / 100 + ')';
+    }
+    var said = b.appendChild(el('span', 'ttl-go__face' + (inner ? ' ' + inner : '')));
+    if (stand.icon) said.appendChild(icon(stand.icon));
+    said.appendChild(el('span', 'ttl-go__text', text));
+    if (downloads) b.setAttribute('data-dl-open', '');
+    else b.removeAttribute('data-dl-open');
+    if (downloads) b.setAttribute('aria-label', text + '. See it in Downloads');
+    else b.removeAttribute('aria-label');
+    if (stand.mode === 'off') b.setAttribute('aria-disabled', 'true');
+    else b.removeAttribute('aria-disabled');
+  }
+
+  /* The line under it, or null; *get*(seasons) is the press some lines offer. */
+  function lineOf(d, cls, get) {
+    var line = d.now && window.MM.title.words.line(d, d.now, isAdmin());
+    if (!line) return null;
+    var words = el('span', null, line.text);
+    var link = line.link;
+    if (link) {
+      var href = { downloads: DOWNLOADS, settings: '/settings#setg-downloading', mail: core.settingsUrl }[link.act];
+      var a = el(href ? 'a' : 'button', 'ttl-link', link.text);
+      if (href) a.setAttribute('href', href);
+      else a.setAttribute('type', 'button');
+      if (link.act === 'downloads') a.setAttribute('data-dl-open', '');
+      if (link.act === 'get') a.addEventListener('click', function () { get(link.seasons); });
+      if (line.text) words.appendChild(document.createTextNode(' '));
+      words.appendChild(a);
+    }
+    var p = el('p', cls + (line.bad ? ' ttl-bad' : ''));
+    if (line.bad) p.appendChild(icon('i-triangle-exclamation'));
+    p.appendChild(words);
+    return p;
+  }
+
+  /* Ask for it. Answers {asked, setup}: whether the title is now to be read again, and whether
+     setup keeps it from being looked for; what there is to tell of it is told here. */
+  function send(d, numbers) {
+    var req = core.askRequest(d, numbers);
+    var url = req && safePath(req.url);
+    if (!url) {
+      core.toast('It can’t be asked for just now.', { variant: 'error' });
+      return Promise.resolve({ asked: false });
+    }
+    return MM.api.post(url, req.body).then(function (r) {
+      if (r.setup) core.toast(r.setup, { variant: 'info', duration: 10000 });
+      // Somebody else's asking has it on its way already.
+      else if (r.joined) core.toast(core.takenLine(r, d.title, d.now.mail), { variant: 'success' });
+      if ((r.seasons || []).some(function (s) { return s.result === 'failed' || s.result === 'unrecorded'; })) {
+        core.toast(r.message || 'Couldn’t add all of those.', { variant: 'error' });
+      }
+      return { asked: true, setup: !!r.setup };
+    }, function (err) {
+      var said = err.data || {};
+      if (said.duplicate) return { asked: true };
+      var setup = said.setup;
+      if (err.status === 409) {
+        core.toast(setup ? d.title + ' was asked for already. ' + setup : MM.api.messageOf(err, d.title + ' has already been added.'),
+          { variant: 'info', duration: setup ? 10000 : undefined });
+        return { asked: true, setup: !!setup };
+      }
+      // A 4xx but 429 is final: no try again, and a viewer is not told which service refused.
+      var final = err.status >= 400 && err.status < 500 && err.status !== 429;
+      var why = core.viewerRefusal(err) ||
+        (final && !isAdmin() && err.status !== 403 ? 'It can’t be added right now.' : MM.api.messageOf(err, final ? '' : 'Try again.'));
+      core.toast('Couldn’t add ' + d.title + '.' + (why ? ' ' + why : ''), { variant: 'error', duration: setup ? 10000 : 0 });
+      return { asked: false };
+    });
+  }
+
+  /* How it stands now, read once after a press. */
+  function readNow(d) {
+    return MM.api.get('/api/watch/title/' + encodeURIComponent(d.now.library_ref || d.ref) + '/now').then(function (now) {
+      d.now = now;
+    });
+  }
+
+  watch.asking = { stand: standOf, dress: dress, line: lineOf, send: send, read: readNow };
+
+  /* Get waits for what the title's preview says of it. */
   function download(item, title) {
     var b = button('btn btn--lg btn--primary rec-spot__get');
-    face(b, 'Download', 'i-download');
+    face(b, 'Get', 'i-download');
     // As wide as its widest words from the start, so nothing beside it moves when they change.
-    b.setAttribute('data-widest', 'Ready to watch');
+    b.setAttribute('data-widest', 'Get the whole show');
     b.setAttribute('aria-disabled', 'true');
     b.classList.add('is-waiting');
     var data = null;
+    var line = null;
     var sending = false;
+    var heard; // the state last told of it from elsewhere
 
     function settled(text, iconName) {
       face(b, text, iconName);
       b.className = 'btn btn--lg watch-btn--grey rec-spot__get';
+      b.removeAttribute('data-dl-open');
+      b.removeAttribute('aria-label');
       b.setAttribute('aria-disabled', 'true');
     }
 
-    /* Says how a title already asked for is getting on; false for a *state* that is not one. */
-    function onItsWay(state) {
-      if (state === 'queued' || state === 'needs_attention') settled('Queued', 'i-clock');
-      else if (state === 'downloading') settled('Downloading', 'i-clock');
-      else if (state === 'waiting_for_space') settled(window.MM.downloading.label.waiting_for_space, 'i-clock');
-      else return false;
-      return true;
+    function show() {
+      var stand = standOf(data);
+      if (line) line.remove();
+      line = null;
+      if (!stand || stand.mode === 'none') {
+        if (data.in_library) settled('Ready to watch', 'i-circle-check');
+        else settled('Not available', 'i-circle-info');
+        return;
+      }
+      dress(b, 'btn--lg rec-spot__get', stand, stand.mode === 'play' ? stand.text.split(' ')[0] : stand.text, 'rec-spot__face');
+      // A line only under what a press does not get, and while setup keeps it from being looked for.
+      if (stand.mode === 'play' || (stand.mode === 'get' && !data.now.setup) || !b.parentNode) return;
+      line = lineOf(data, 'rec-spot__line', press);
+      if (line) b.parentNode.after(line);
     }
 
     function draw(d) {
       data = d;
       b.classList.remove('is-waiting');
-      var dl = d && d.download;
-      if (!dl || d.in_library) { settled('Ready to watch', 'i-circle-check'); return; }
-      if (onItsWay(dl.state)) return;
-      if (d.show_tracked) { settled('Already added', 'i-circle-check'); return; }
-      if (!dl.request) { settled('Not available', 'i-circle-info'); return; }
-      if (many(d)) face(b, 'Pick seasons', 'i-download');
-      b.removeAttribute('aria-disabled');
+      show();
     }
 
-    b.addEventListener('click', function () {
-      if (sending || b.getAttribute('aria-disabled') === 'true') return;
-      // Unknown here, or a show whose seasons are chosen: its page is where it is had.
-      if (!data || many(data)) { title.click(); return; }
-      var req = data.download.request;
-      var url = safePath(req.url);
-      if (!url) return;
+    function press(seasons) {
+      if (sending) return;
       sending = true;
       b.setAttribute('aria-busy', 'true');
-      MM.api.post(url, seasonsOf(data, req.body)).then(function (r) {
-        if (r && r.setup) { core.toast(r.setup, { variant: 'info', duration: 10000 }); return; }
-        core.toast(core.takenLine(r, item.title, data.download.mail), { variant: 'success' });
-        settled('Queued', 'i-clock');
-        document.dispatchEvent(new CustomEvent('mm:title-changed', {
-          detail: { ref: item.pick_ref, download_state: 'queued', download_pct: null, title: item.title, kind: item.kind, year: item.year }
-        }));
-      }, function (err) {
-        var setup = err && err.data && err.data.setup;
-        if (setup && err.status === 409) {
-          core.toast(item.title + ' was asked for already. ' + setup, { variant: 'info', duration: 10000 });
-          return;
+      send(data, seasons).then(function (r) {
+        if (!r.asked) return;
+        if (!r.setup) {
+          document.dispatchEvent(new CustomEvent('mm:title-changed', {
+            detail: { ref: item.pick_ref, download_state: 'queued', download_pct: null, title: item.title, kind: item.kind, year: item.year }
+          }));
         }
-        if (err && err.status === 409) {
-          settled('Queued', 'i-clock');
-          core.toast(MM.api.messageOf(err, item.title + ' has already been added.'), { variant: 'info' });
-          return;
-        }
-        var why = core.viewerRefusal(err) || MM.api.messageOf(err, 'Try again.');
-        core.toast('Couldn’t add ' + item.title + '.' + (why ? ' ' + why : ''), { variant: 'error', duration: setup ? 10000 : 0 });
+        return readNow(data).then(show, function () { b.setAttribute('aria-disabled', 'true'); });
       }).then(function () {
         sending = false;
         b.removeAttribute('aria-busy');
       });
+    }
+
+    b.addEventListener('click', function () {
+      if (sending || b.getAttribute('aria-disabled') === 'true') return;
+      // Nothing known of it: its page is where it is had.
+      if (!data) { title.click(); return; }
+      var stand = standOf(data);
+      if (stand.mode === 'get') press(stand.seasons);
+      else if (stand.mode === 'play') {
+        var href = safePath(stand.href);
+        if (href) window.location.assign(href);
+      }
     });
 
     function read() {
@@ -192,15 +292,17 @@
       });
     }
 
+    var asked = false;
+
     /* Fetched or let go elsewhere on the page (its title page, a card): the button follows. */
     function changed(e) {
       if (!b.isConnected) { off(); return; }
       var d = e.detail;
-      if (!d || sending || (d.ref !== item.pick_ref && !sameTitle(d, item))) return;
-      var state = d.download_state;
-      if (onItsWay(state)) return;
-      if (state === 'in_library' || state === 'partial') settled('Ready to watch', 'i-circle-check');
-      else read();
+      if (!asked || !d || sending || (d.ref !== item.pick_ref && !sameTitle(d, item))) return;
+      // The title's page tells of every step of a download: it is asked about again only as it turns.
+      if (d.download_state === heard) return;
+      heard = d.download_state;
+      read();
     }
     function off() {
       document.removeEventListener('mm:title-changed', changed);
@@ -209,7 +311,6 @@
     document.addEventListener('mm:title-changed', changed);
     live.push({ node: b, off: off });
 
-    var asked = false;
     // What the title's preview says is asked for once its pick is about to be shown.
     b.wake = function () {
       if (asked) return;
@@ -226,28 +327,6 @@
 
   function sameTitle(d, item) {
     return !!d.title && d.title === item.title && d.kind === item.kind && (d.year || null) === (item.year || null);
-  }
-
-  /* The seasons of a show still to be had, or null for a film or a show with no choice. */
-  function wanted(d) {
-    if (d.kind === 'movie' || !d.seasons || !d.seasons.length || !d.download.request || !d.download.request.body) return null;
-    return d.seasons.filter(function (s) { return !s.in_library; });
-  }
-
-  function many(d) {
-    var seasons = wanted(d);
-    return !!seasons && seasons.length > 1;
-  }
-
-  function seasonsOf(d, body) {
-    var payload = body ? Object.assign({}, body) : undefined;
-    var seasons = wanted(d);
-    if (seasons) {
-      var numbers = seasons.map(function (s) { return s.number; });
-      payload.monitored_seasons = numbers.concat(d.seasons.filter(function (s) { return s.in_library; }).map(function (s) { return s.number; }));
-      payload.search_seasons = numbers;
-    }
-    return payload;
   }
 
   /* ── The rest ── */

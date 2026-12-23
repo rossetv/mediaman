@@ -346,8 +346,9 @@
       more.hidden = !(left > 0);
       more.querySelector('.rec-top__more-count').textContent = left > 0 ? left + ' more, best first' : '';
     };
-    // Laid out once it stands on the page, whose width it needs: the observer is told then.
-    if (!watching) setTimeout(lay);
+    // The caller puts it on the page before the next frame; laid out in that frame, it is never
+    // painted with more cards than fit, as it would be were the observer waited for.
+    requestAnimationFrame(lay);
     return box;
   }
 

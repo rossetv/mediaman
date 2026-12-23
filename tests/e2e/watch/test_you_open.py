@@ -161,3 +161,21 @@ def test_the_profile_hub_row_opens_notification_settings(
         assert page.url.endswith("/profile/notifications")
     finally:
         context.close()
+
+
+def test_profile_loading_asks_for_the_persons_tvs_once(browser: Any, watch_state: WatchApp) -> None:
+    context = capture.new_context(browser, watch_state.url, token=watch_state.token("amy"))
+    try:
+        page = context.new_page()
+        asked: list[str] = []
+        page.on(
+            "request",
+            lambda r: asked.append(r.url) if r.url.endswith("/api/tvs") else None,
+        )
+        # The list of everyone's is asked beside the person's own, by Profile alone.
+        with page.expect_response("**/api/tvs/all"):
+            page.goto(f"{watch_state.url}/account")
+        capture.settle(page)
+        assert len(asked) == 1, asked
+    finally:
+        context.close()

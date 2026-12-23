@@ -218,11 +218,31 @@ def test_a_pick_already_asked_for_says_how_it_is_getting_on_and_cannot_be_asked_
     out = _run("alreadyAsked")
 
     assert out == {
-        "queued": ["Queued", "true"],
-        "needs_attention": ["Queued", "true"],
-        "downloading": ["Downloading", "true"],
-        "waiting_for_space": ["Waiting for space", "true"],
+        "queued": ["Up next", True, 0],
+        "downloading": ["34% · 12 min left", True, 0],
+        "needs_attention": ["Delayed", True, 0],
     }
+
+
+def test_while_setup_lacks_something_a_pick_says_it_is_not_looked_for() -> None:
+    said = ["Not looking yet", "It can’t be searched for yet."]
+    assert _run("setup") == {"after": said, "reloaded": said}
+
+
+def test_get_on_a_pick_that_is_a_new_show_names_no_season() -> None:
+    assert _run("wholeShow") == {
+        "label": "Get the whole show",
+        "sent": [{"media_type": "tv", "tmdb_id": 7, "title": "Brightwater"}],
+        "after": "Looking for a copy",
+        # The previews of the pick shown and the next, and how this one stands once after.
+        "reads": 3,
+        "told": ["queued"],
+    }
+
+
+def test_a_pick_is_asked_about_again_only_as_it_turns_elsewhere() -> None:
+    # The previews of the pick shown and the next, then once for the first word of the download.
+    assert _run("toldElsewhere") == 3
 
 
 def test_a_pick_somebody_else_has_on_its_way_says_so_and_that_an_email_comes() -> None:

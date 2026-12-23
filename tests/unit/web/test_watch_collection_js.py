@@ -27,7 +27,7 @@ def test_the_row_comes_once_it_is_known_with_the_film_on_show_marked() -> None:
     assert (out["here"], out["current"]) == (["Film 2"], "true")
     assert out["name"] == "The Saga · 7 films · 1 in the library"
     assert out["stops"] == [-1, 0, -1, -1, -1, -1, -1]
-    assert (out["get"], out["brief"]) == ("Download the missing 3", "Get 3 missing")
+    assert (out["get"], out["brief"]) == ("Get the missing 3", "Get 3 missing")
 
 
 def test_there_is_no_row_where_there_is_nothing_to_show() -> None:
@@ -98,7 +98,7 @@ def test_the_dialog_lists_what_is_missing_and_says_what_is_left_out_and_why() ->
         "Not out yet: Film 6 (12\u00a0Jul 2027)",
         "No release date yet: Film 7",
     ]
-    assert (out["go"], out["fewer"], out["posts"]) == ("Download 3", "Download 2", 0)
+    assert (out["go"], out["fewer"], out["posts"]) == ("Get 3", "Get 2", 0)
     assert out["empty"] == ["true", 0, True]
 
 
@@ -112,9 +112,9 @@ def test_the_ticked_films_are_asked_for_one_at_a_time_and_once_though_pressed_tw
         ["/api/search/download", {"media_type": "movie", "tmdb_id": n, "title": f"Film {n}"}]
         for n in (2, 4)
     ]
-    assert out["rows"] == ["Film 2: 2002 · Queued", "Film 3: 2003", "Film 4: 2004 · Queued"]
-    assert out["said"] == "2 films are queued."
-    assert out["left"] == "Download the missing film"
+    assert out["rows"] == ["Film 2: 2002 · Asked for", "Film 3: 2003", "Film 4: 2004 · Asked for"]
+    assert out["said"] == "2 films are asked for."
+    assert out["left"] == "Get the missing film"
 
 
 def test_each_film_added_is_told_to_the_page_as_a_single_download_is() -> None:
@@ -134,10 +134,10 @@ def test_a_failure_is_told_at_its_film_and_only_that_one_is_tried_again() -> Non
     assert out["rows"] == [
         "Film 2: 2002 · Already added",
         "Film 3: 2003 · It didn't work",
-        "Film 4: 2004 · Queued",
+        "Film 4: 2004 · Asked for",
     ]
-    assert out["said"] == "2 of 3 films are queued. 1 was not."
-    assert (out["go"], out["left"]) == ("Try again with 1", "Download the missing film")
+    assert out["said"] == "2 of 3 films are asked for. 1 was not."
+    assert (out["go"], out["left"]) == ("Try again with 1", "Get the missing film")
     assert out["again"] == [2, 3, 4, 3]
     assert out["then"] == ["Done", None]
     # What opened the dialog has gone, so the focus is on the row's heading.
@@ -151,7 +151,7 @@ def test_at_the_limit_the_rest_is_not_asked_for_until_tried_again() -> None:
     assert out["red"] == [False, False, False]
     # The server does not say whether the limit is the minute's or the day's.
     assert out["said"] == (
-        "1 of 3 films is queued. 2 are not asked for yet: "
+        "1 of 3 films is asked for. 2 are not asked for yet: "
         "try again in a minute, or tomorrow if the day’s limit is reached."
     )
     assert out["again"] == [2, 3, 3]
@@ -168,21 +168,21 @@ def test_closing_while_films_are_added_lets_them_go_on_and_opening_shows_them() 
     assert (out["open"], out["running"]) == (False, "Adding 1 of 3…")
     assert out["second"] == [2, 3]
     assert out["reopened"] == [
-        "Film 2: 2002 · Queued",
+        "Film 2: 2002 · Asked for",
         "Film 3: 2003 · Adding…",
         "Film 4: 2004 · Waiting",
     ]
     assert out["ids"] == [2, 3, 4]
-    assert out["toasts"] == [["3 films are queued.", "success"]]
+    assert out["toasts"] == [["3 films are asked for.", "success"]]
     assert out["get"] is None
 
 
 def test_a_film_just_added_is_not_offered_again_before_radarr_lists_it() -> None:
-    assert _run("grace") == {"soon": None, "later": "Download the missing 3"}
+    assert _run("grace") == {"soon": None, "later": "Get the missing 3"}
 
 
 def test_a_film_downloaded_elsewhere_is_no_longer_missing() -> None:
-    assert _run("elsewhere") == {"get": "Download the missing 2"}
+    assert _run("elsewhere") == {"get": "Get the missing 2"}
 
 
 def test_the_title_on_show_is_told_by_its_own_ref_too() -> None:
@@ -209,7 +209,7 @@ def test_leaving_the_page_is_asked_about_while_films_are_left_to_ask_for() -> No
 
 def test_a_second_collection_waits_for_the_first() -> None:
     out = _run("another")
-    assert out["get"] == "Download the missing 2"
+    assert out["get"] == "Get the missing 2"
     assert (out["open"], out["toast"], out["ids"]) == (False, 1, [2])
 
 
@@ -239,7 +239,7 @@ def test_a_film_got_elsewhere_meanwhile_is_done_without_being_asked_for() -> Non
         "Film 3: 2003 · Already asked for",
         "Film 4: 2004 · Already in the library",
     ]
-    assert (out["said"], out["go"]) == ("3 films are queued or in the library.", "Done")
+    assert (out["said"], out["go"]) == ("3 films are asked for or in the library.", "Done")
 
 
 def test_a_failed_refresh_keeps_the_row_and_is_tried_again() -> None:
@@ -259,17 +259,17 @@ def test_what_failed_is_still_told_when_the_dialog_is_opened_again() -> None:
     out = _run("failedClosed")
     assert out["spins"] is True
     assert out["rows"] == [
-        "Film 2: 2002 · Queued",
+        "Film 2: 2002 · Asked for",
         "Film 3: 2003 · It didn't work",
-        "Film 4: 2004 · Queued",
+        "Film 4: 2004 · Asked for",
     ]
     assert (out["said"], out["go"]) == (
-        "2 of 3 films are queued. 1 was not.",
+        "2 of 3 films are asked for. 1 was not.",
         "Try again with 1",
     )
     assert out["ids"] == [2, 3, 4, 3]
     # Got another way it is no failure any more, and what was taken out is missing again.
-    assert out["later"] == [["Film 2: 2002"], "Download 1"]
+    assert out["later"] == [["Film 2: 2002"], "Get 1"]
 
 
 def test_a_session_that_ends_stops_the_run_without_a_question_about_leaving() -> None:
@@ -288,10 +288,10 @@ def test_enter_held_down_does_not_press_what_comes_next() -> None:
 def test_all_films_are_unticked_or_ticked_at_once_while_none_is_added() -> None:
     out = _run("toggleAll")
     assert out["out"] == [
-        ["Select none", [True, True, True], "Download 3"],
+        ["Select none", [True, True, True], "Get 3"],
         ["Select all", [False, False, False], "Pick films"],
-        ["Select all", [False, True, False], "Download 1"],
-        ["Select none", [True, True, True], "Download 3"],
+        ["Select all", [False, True, False], "Get 1"],
+        ["Select none", [True, True, True], "Get 3"],
     ]
     assert out["busy"] is True
     assert out["ids"] == [2, 3, 4]
@@ -315,5 +315,17 @@ def test_a_film_in_the_sheet_asks_for_its_library_poster_at_thumbnail_size() -> 
 def test_while_setup_lacks_something_a_collection_says_so_and_never_queued() -> None:
     out = _run("setup")
     assert "searched for yet" in out["said"]
+    assert out["rows"] and all(row.endswith("Not looking yet") for row in out["rows"])
     assert "queued" not in (str(out["rows"]) + out["said"]).lower()
-    assert not out["events"]
+
+
+def test_a_film_asked_for_before_is_not_said_to_be_queued() -> None:
+    assert _run("askedBefore") == {
+        "setup": ["Not looking yet", "An admin has to finish."],
+        # As the card draws it: nothing of the collection's own.
+        "ready": ["queued", None],
+    }
+
+
+def test_the_film_on_show_says_on_its_card_what_its_page_says_though_the_row_came_later() -> None:
+    assert _run("spoken") == [None, "Not found yet", "searching"]

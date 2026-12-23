@@ -558,6 +558,7 @@
     move(page('.ttl__main .rate__line'), { x: rated ? rated.x : 0, y: rated ? rated.y : 20, fade: rated ? [0.75, 0.9] : [0.5, 0.85] });
     out(own('[data-preview-more]'), 0.04, 0); // gone before the rating passes over it
     out(own('.pv__said'), 0.22, 0, { x1: -first.x, y1: -first.y });
+    out(own('.pv__line'), 0.22, 0);
     out(own('.pv__progress'), 0.22, 0);
     out(own('.pv__hint'), 0.1, 0, { y1: 10 });
 
@@ -658,7 +659,7 @@
     });
     move(page('.ttl__main > .ttl-skel-lines'), { x: rise.x, y: rise.y, fade: [0.35, 0.75] });
     move(page('.ttl__credit'), { x: rise.x, y: rise.y + 40, fade: [0.5, 0.85] });
-    move(page('.ttl__lead > .ttl-facts'), { x: 40, y: rise.y * 0.6, fade: [0.45, 0.85] });
+    move(page('.ttl__lead > aside'), { x: 40, y: rise.y * 0.6, fade: [0.45, 0.85] });
     toArray(root.querySelectorAll('.ttl__body > *')).slice(1).filter(shown).slice(0, 4).forEach(function (n, i) {
       move(n, { x: rise.x * 0.6, y: rise.y * 0.6 + 60 + 30 * i, fade: [0.42 + 0.08 * i, 0.85 + 0.05 * i] });
     });

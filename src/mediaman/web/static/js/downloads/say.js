@@ -60,6 +60,8 @@
     news_server: 'An admin has to look at the downloads first. This one then goes on by itself.'
   };
 
+  D.toldAs = function (word, admin) { return (!admin && VIEWERS[word]) || TOLD[word] || ''; };
+
   function known(n) { return typeof n === 'number' && isFinite(n); }
   function line() { return Array.prototype.filter.call(arguments, Boolean).join(' · '); }
 
@@ -184,6 +186,8 @@
     }
     switch (state) {
       case 'downloading': {
+        // Nothing comes while the news server does not answer.
+        if (item.told === 'news_server') held = true;
         var timed = !held && !unfiled && known(item.minutes);
         var time = timed ? duration(item.minutes) : '';
         var sub = copy ? line(copy, percent) : line(kind, some(item) || percent, who);
@@ -443,6 +447,7 @@
     if (code === 'filing') {
       return out('Downloads can’t be finished', 'They still download, and are added to your library once this is put right.');
     }
+    if (code === 'waiting') return out('Nothing is moving right now', 'You can still ask for things. They come once downloads go on.');
     if (!admin || code === 'unavailable') {
       return out('Downloads aren’t available right now', 'Nothing is lost. They go on once downloads are back.');
     }

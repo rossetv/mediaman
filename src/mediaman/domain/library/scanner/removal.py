@@ -28,11 +28,13 @@ from mediaman.platform.storage import (
 
 
 class RemovalRefused(Exception):
-    """Nothing may be removed, for *media_id*; the message says why, to follow "Not deleted: "."""
+    """Nothing may be removed, for *media_id*; the message says why, to follow "Not deleted: ".
+    ``plain`` says it to a person, with no path."""
 
-    def __init__(self, media_id: str, why: str) -> None:
+    def __init__(self, media_id: str, why: str, plain: str = "") -> None:
         super().__init__(why)
         self.media_id = media_id
+        self.plain = plain or why
 
 
 class RemovalItem(NamedTuple):
@@ -127,21 +129,33 @@ def _is_in(path: str, folder: str) -> bool:
         return False
 
 
-def why_not_deletable(path: str, allowed_roots: list[str]) -> str | None:
-    """Why ``delete_tracked_files`` would refuse or fail to remove *path*, or None when it
-    would not. Read before anything is removed or forgotten, so a title is never left half gone.
+def why_not_deletable(path: str, allowed_roots: list[str]) -> tuple[str, str] | None:
+    """Why ``delete_tracked_files`` would refuse or fail to remove *path*, for the log and in
+    plain words, or None when it would not. Read before anything is removed or forgotten, so a title is never left half gone.
     """
     if not path_within_delete_roots(path, allowed_roots):
-        return f"{path} is not inside a delete folder"
+        return (
+            f"{path} is not inside a delete folder",
+            "one of its files is outside the folders mediaman may delete from",
+        )
     if os.path.islink(path):
-        return f"{path} is a symlink"
+        return f"{path} is a symlink", "one of its files is only a link to a file elsewhere"
     if os.path.lexists(path) and not os.path.isfile(path):
-        return f"{path} is not a regular file"
+        return (
+            f"{path} is not a regular file",
+            "where one of its files should be there is something else, such as a folder",
+        )
     if not path_on_delete_root_device(path, allowed_roots):
-        return f"{path} is on another disk than its delete folder"
+        return (
+            f"{path} is on another disk than its delete folder",
+            "one of its files is on another disk than the folder mediaman may delete from",
+        )
     folder = os.path.dirname(path)
     if os.path.lexists(path) and not os.access(folder, os.W_OK | os.X_OK):
-        return f"mediaman cannot remove files in {folder}: it is not allowed to write there"
+        return (
+            f"mediaman cannot remove files in {folder}: it is not allowed to write there",
+            "mediaman is not allowed to change the folder its files are in",
+        )
     return None
 
 
@@ -232,7 +246,9 @@ def _planned(media_id: str, path: str) -> PlannedFile | None:
             return None
         return PlannedFile(media_id, _plain(path), os.lstat(path).st_size, stamp)
     except OSError as exc:
-        raise RemovalRefused(media_id, f"{path} could not be read ({exc})") from exc
+        raise RemovalRefused(
+            media_id, f"{path} could not be read ({exc})", "one of its files could not be read"
+        ) from exc
 
 
 def plan_removal(
@@ -308,7 +324,7 @@ def plan_removal(
             if real in shared or real in elsewhere:
                 continue
             if (refusal := why_not_deletable(path, allowed_roots)) is not None:
-                raise RemovalRefused(item.media_id, refusal)
+                raise RemovalRefused(item.media_id, *refusal)
             file = _planned(item.media_id, path)
             if file is not None:
                 planned[real] = file
@@ -319,6 +335,7 @@ def plan_removal(
                 raise RemovalRefused(
                     item.media_id,
                     f"{folder} is empty or not mounted, so mediaman cannot tell what is on disk",
+                    "its folder is empty or not mounted, so mediaman cannot tell what is on disk",
                 )
             elif real in mine:
                 lost[real] = _plain(path)

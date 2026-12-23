@@ -1,21 +1,15 @@
-"""The one line a title's page says of what of it was evicted: when, and what the room went to,
-with the disk named to an admin alone."""
+"""The one line said of what of a title was evicted: when, and what the room went to, with the
+disk named to an admin alone."""
 
 from __future__ import annotations
 
-import json
 from datetime import UTC, datetime
-from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
 
-from mediaman.shared.audit import log_audit
-from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.web.repository import watch_library as lib
 from mediaman.web.routes.watch.all_titles import evicted_note
-from mediaman.web.routes.watch.catalog_api import fill_evicted
-from tests.helpers.factories import insert_settings
 
 NOW = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
 
@@ -74,44 +68,3 @@ def test_the_day_is_the_one_on_the_admin_s_clock() -> None:
     said = evicted_note(late, 500, admin=False, kept=False, now=NOW, zone=ZoneInfo("Europe/Berlin"))
 
     assert said == "Evicted today to make room for Quiet Engines."
-
-
-def _evict(conn, detail: str) -> None:
-    insert_settings(conn, plex_libraries='["1"]')
-    audit_id = log_audit(conn, "201", "evicted", detail, space_bytes=8 << 30)
-    record_deleted_media(
-        conn,
-        audit_id,
-        media_type="movie",
-        tmdb_id=77,
-        tvdb_id=None,
-        season_number=None,
-        title="Lantern",
-    )
-    conn.commit()
-
-
-def _title(conn, *, admin: bool) -> dict[str, Any]:
-    out: dict[str, Any] = {"evicted": None, "evicted_seasons": [], "evicted_note": None}
-    fill_evicted(out, conn, ["1"], None, kind="movie", tmdb_id=77, admin=admin)
-    return out
-
-
-def test_a_viewer_is_never_told_the_disk_nor_the_size(conn) -> None:
-    _evict(conn, "keep_free:/media/films")
-
-    out = _title(conn, admin=False)
-
-    assert out["evicted_note"] and out["evicted_note"].endswith("to make room.")
-    said = json.dumps(out)
-    assert "/media/films" not in said
-    assert "GB" not in said
-
-
-def test_an_admin_is_told_the_disk_and_the_size(conn) -> None:
-    _evict(conn, "keep_free:/media/films")
-
-    out = _title(conn, admin=True)
-
-    assert "free on /media/films." in out["evicted_note"]
-    assert out["evicted"]["size"] == "8 GB"

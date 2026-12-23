@@ -3,12 +3,14 @@ grabbed within the deadline, and the looks that grab nothing answer only while t
 
 from __future__ import annotations
 
+import itertools
 import json
 import threading
 import time
 from concurrent.futures import Future
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 
@@ -1197,14 +1199,33 @@ def test_a_search_sends_every_query_to_every_indexer_at_once(world):
     assert len(listed) == 12 * 5
 
 
-def test_the_most_queries_a_search_may_send_are_all_answered_by_its_deadline(world):
+def test_the_most_queries_a_search_may_send_are_all_answered_by_its_deadline(world, monkeypatch):
     _seasons(world, runner_module.MAX_QUERIES)
-    indexers = [_BySeason(delay=0.1) for _ in range(5)]
-    runner = world.runner(world.slots(*indexers), _Grabber(), per_indexer_s=0.5, deadline_s=0.6)
+    calls, at_once = runner_module.MAX_QUERIES * 5, search_module.MAX_CALLS
+    # The search reads a clock that moves only once every call that can be out has been sent,
+    # so the deadline is judged on how the calls are paced, not on how fast this machine is.
+    now = [0.0]
+
+    def answered() -> None:
+        now[0] += 10.0
+
+    waves = [
+        threading.Barrier(min(at_once, calls - first), action=answered, timeout=5)
+        for first in range(0, calls, at_once)
+    ]
+    arrivals = itertools.count()
+    gate = SimpleNamespace(wait=lambda: waves[next(arrivals) // at_once].wait())
+    monkeypatch.setattr(search_module, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    # Every place free, whatever calls other tests have left hanging.
+    monkeypatch.setattr(search_module, "_calls", threading.BoundedSemaphore(at_once))
+    indexers = [_BySeason(gate=gate) for _ in range(5)]
+    slots = world.slots(*indexers)
+    # An answer takes 10 s of that clock: the deadline is six of them.
+    runner = world.runner(slots, _Grabber(), per_indexer_s=50.0, deadline_s=60.0)
 
     listed = runner.search_releases(TitleKey("tv", 901))
 
-    assert len(listed) == runner_module.MAX_QUERIES * 5
+    assert len(listed) == calls
     assert all(world.status.get(i.id).failure_count == 0 for i in indexers)
 
 

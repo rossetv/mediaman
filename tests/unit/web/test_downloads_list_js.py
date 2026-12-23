@@ -330,3 +330,10 @@ def test_escape_an_outside_press_and_a_followed_link_shut_it() -> None:
         assert ways["played"] is False, size
     # A sheet holds the page under it; a menu does not.
     assert (out["desk"]["body"], out["phone"]["body"]) == ("", "hidden")
+
+
+def test_a_press_here_or_on_a_title_s_page_is_read_by_the_other_at_once() -> None:
+    out = _run("oneMoment")
+    assert (out["shut"], out["open"]) == (0, 1), "shut, it reads as it opens"
+    # Told once it is sent, not while its Undo is up; the answer it came with is not read again.
+    assert (out["early"], out["sent"], out["readAgain"]) == ([], ["panel"], 0)

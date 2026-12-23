@@ -1267,6 +1267,8 @@
 @media (max-height: 520px) and (orientation: landscape) {
   /* Above the bar too, which would read through the foot of a menu over it. */
   .player:not(.is-away) .player-menu--up { bottom: calc(100% + 52px); max-height: calc(100vh - 184px); max-height: calc(100dvh - 184px); }
+  /* The quality menu's name gives its line to the last quality: the button under it says what it is. */
+  .player:not(.is-away) .player-menu[data-quality-menu] > .player-menu-title { display: none; }
   .player-rate--beside.player-rate--above { bottom: calc(var(--player-foot) + 154px); max-width: calc(100% - 32px); }
 }
 @media (max-width: 600px) and (max-height: 520px) and (orientation: landscape) {
@@ -1874,7 +1876,7 @@ html.has-player:not(.player-menu-open, .player-av-open) .ui-toast-host:has(.play
 .lp-back:focus-visible { outline: 2px solid var(--g-focus); outline-offset: -2px; }
 .lp-title { flex: 1; min-width: 0; font-size: 15px; font-weight: 600; letter-spacing: -.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lp-x { display: none; }
-.lp-kind-view .lp-head { padding-left: 12px; }
+.lp-page-view .lp-head { padding-left: 12px; }
 .lp-dialog .lp-x { display: grid; width: 44px; height: 44px; place-items: center; border-radius: 50%; color: var(--t2); font-size: 13px; background: radial-gradient(circle, var(--rgba-overlay-lg) 15px, transparent 15.5px); }
 .lp-lede { flex: none; padding: 0 12px 10px; font-size: 13px; line-height: 1.45; color: var(--t2); text-wrap: pretty; }
 
@@ -2163,10 +2165,6 @@ html.has-player:not(.player-menu-open, .player-av-open) .ui-toast-host:has(.play
 .lp-short { flex: 0 1 auto; }
 
 /* ── The title page's way in ── */
-.ttl__credit.lp-langs { flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
-.ttl__credit.lp-langs[hidden] { display: none; }
-.lp-langs-words { color: var(--t1); }
-.lp-langs-add { min-height: 44px; margin: -12px -4px; border-radius: var(--r-sm); font-size: 14px; font-weight: 600; color: var(--g-accent-text); }
 /* Glass, as the chooser is in the player and as the title's other sheets are: what is on the page
    under it is blurred away, never left to show through its words. */
 .player-av.lp-dialog {
@@ -2176,19 +2174,94 @@ html.has-player:not(.player-menu-open, .player-av-open) .ui-toast-host:has(.play
   left: 50%;
   right: auto;
   z-index: calc(var(--z-modal) + 10);
-  width: 520px;
-  margin-left: -260px;
+  width: 440px;
+  margin-left: -220px;
   --pop-y: 10px;
 }
-/* A phone on its side: kept on the screen, its middle scrolling. */
-@media (max-height: 520px) and (orientation: landscape) {
-  .player-av.lp-dialog { max-height: calc(86vh - 12px); max-height: calc(86dvh - 12px); }
+/* Beside what opened it, where title/more.js says; in the middle where it does not. */
+@media (min-width: 700px) {
+  .player-av.lp-dialog {
+    top: var(--lp-top, 14vh);
+    left: var(--lp-left, calc(50% - 220px));
+    margin-left: 0;
+    max-height: calc(100vh - var(--lp-top, 14vh) - 12px);
+    max-height: calc(100dvh - var(--lp-top, 14vh) - 12px);
+    /* Whole, on a phone on its side too: it is no sheet from the screen's edge here. */
+    border: 1px solid var(--g-edge);
+    border-top-color: var(--g-lit);
+    border-radius: var(--r-lg);
+  }
 }
 .player-av-veil.lp-dialog-veil { display: block; position: fixed; inset: 0; z-index: calc(var(--z-modal) + 9); background: var(--g-dim); animation: tv-fade var(--dur-slow) var(--ease-out); }
 .player-av.lp-dialog.is-leaving { animation: player-drop var(--dur-fast) var(--ease-out) forwards; }
 .player-av-veil.lp-dialog-veil.is-leaving { animation: tv-fade-out var(--dur) var(--ease-exit) forwards; }
-.lp-kind { display: flex; flex-direction: column; padding: 0 0 4px; }
-.lp-kind .lp-more { margin-top: 0; min-height: 60px; }
+
+/* ── The line under a film's button, which opens its languages ── */
+.lp-door { align-self: flex-start; display: inline-flex; align-items: center; gap: 8px; max-width: 100%; min-height: 32px; margin-left: -10px; padding: 0 10px; border-radius: var(--r-pill); font-size: 14px; color: var(--t2); position: relative; text-align: left; transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out); }
+.lp-door::after { content: ""; position: absolute; inset: -6px 0; }
+.lp-door > .ico { flex: none; font-size: 14px; }
+.lp-door > .lp-door-go { font-size: 10px; color: var(--t3); }
+.lp-door-words { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lp-door.is-failed { color: var(--t3); }
+@media (hover: hover) { .lp-door:hover { background: var(--s2); color: var(--t1); } }
+.lp-door:active { background: var(--s3); }
+@media (max-width: 699.98px), (pointer: coarse) { .lp-door { min-height: 44px; margin-block: -6px; } }
+
+/* ── A few languages, each with its audio and its subtitles ── */
+.lp-card { flex: none; margin: 0 6px; border-radius: 14px; background: var(--s2); overflow: hidden; }
+.lp-card[hidden] { display: none; }
+.lp-row, .lp-other { position: relative; display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 6px 12px 6px 16px; text-align: left; }
+.lp-card > * + *::before { content: ""; position: absolute; top: 0; right: 0; left: 16px; border-top: 1px solid var(--hair); }
+.lp-row-text { display: block; flex: 1; min-width: 0; font-size: 15px; line-height: 1.3; }
+.lp-row-name { display: block; font-weight: 500; overflow-wrap: anywhere; }
+.lp-row-say { display: block; margin-top: 2px; font-size: 13px; color: var(--t2); font-variant-numeric: tabular-nums; }
+.lp-row-say[hidden], .lp-link[hidden] { display: none; }
+.lp-link { position: relative; margin-left: 4px; color: var(--g-accent-text); font-weight: 600; }
+.lp-link::after { content: ""; position: absolute; inset: -14px -6px; }
+.lp-row-acts { display: flex; flex: none; gap: 6px; }
+.lp-got { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 84px; min-height: 36px; padding: 0 12px; border-radius: var(--r-pill); background: var(--s4); font-size: 13px; font-weight: 600; white-space: nowrap; position: relative; }
+.lp-got[data-part="subs"] { min-width: 104px; }
+.lp-got::after { content: ""; position: absolute; inset: -4px 0; }
+.lp-got > .ico { font-size: 11px; }
+.lp-got[aria-disabled="true"] { background: none; font-weight: 400; color: var(--t2); cursor: default; }
+.lp-got[data-is="here"] > .ico { color: var(--success); }
+@media (hover: hover) { .lp-got[data-is="get"]:hover { background: var(--s5); } }
+.lp-got[data-is="get"]:active { transform: scale(.96); }
+/* The page's ring, drawn inside what would cut it off. */
+.lp-other:focus-visible, .lp-show:focus-visible { outline-offset: -2px; border-radius: 14px; }
+@media (hover: hover) { .lp-other:hover { background: var(--hair-strong); } }
+.lp-other:active { background: var(--hair-strong); }
+.lp-note { flex: none; padding: 12px 14px 8px; font-size: 13px; line-height: 1.45; color: var(--t2); text-wrap: pretty; overflow-wrap: anywhere; }
+.lp-note[hidden] { display: none; }
+.lp-note b { font-weight: 600; }
+@media (max-width: 379.98px) { .lp-row { flex-wrap: wrap; gap: 4px 12px; } .lp-row > .lp-row-text { flex: 1 1 100%; } }
+.lp-find-view .lp-search { margin-bottom: 12px; }
+/* Its height holds as the letters narrow what is under the field. */
+.lp-find-view > .lp-scroll { min-height: min(236px, 40vh); }
+
+/* ── The best copy with a language, and the others a press away ── */
+.lp-offer { flex: none; margin: 0 6px; padding: 14px 16px; border-radius: 14px; background: var(--s2); }
+.lp-offer-top { display: flex; justify-content: space-between; gap: 12px; font-size: 17px; font-weight: 600; }
+.lp-offer-size { flex: none; font-weight: 400; color: var(--t2); font-variant-numeric: tabular-nums; }
+.lp-offer-facts { margin-top: 2px; font-size: 13px; line-height: 1.45; color: var(--t2); overflow-wrap: anywhere; }
+.lp-wide { flex: none; width: 100%; min-height: 44px; margin-top: 4px; }
+.lp-offer-view .lp-wide { width: calc(100% - 12px); margin-inline: 6px; }
+.lp-offer-view .lp-seg { margin-bottom: 10px; }
+.lp-offer-view .lp-seg-btn { min-height: 44px; }
+.lp-show { flex: none; width: 100%; min-height: 44px; margin-top: 6px; border-radius: var(--r-sm); font-size: 14px; font-weight: 600; color: var(--g-accent-text); }
+.lp-others { flex: none; }
+.lp-others > .lp-card { margin-top: 10px; }
+.lp-card > .lp-opt { position: relative; width: 100%; padding-left: 16px; border-radius: 0; }
+
+/* ── The More sheet, and another copy in it ── */
+.play-on__list.lp-deeds { margin-inline: -6px; }
+@media (max-width: 699.98px) { .play-on__list.lp-deeds { margin-inline: -10px; } }
+.lp-copy { padding: 4px 6px 6px; font-size: 14px; line-height: 1.45; color: var(--t2); overflow-wrap: anywhere; }
+.lp-copy > b { display: block; margin-bottom: 4px; font-size: 15px; font-weight: 600; color: var(--t1); }
+.lp-copy > p + p { margin-top: 6px; }
+.lp-copy > .lp-wide { margin-top: 14px; }
+.lp-copy > .copy-steps { margin: 0 0 14px; }
+.lp-copy .copy-bar { display: none; }
 
 /* ── Phones held upright: the chooser's sheet, and its views as tall as it allows ── */
 @media (max-width: 699.98px) {
@@ -2203,6 +2276,8 @@ html.has-player:not(.player-menu-open, .player-av-open) .ui-toast-host:has(.play
   .lp-opt { min-height: 56px; }
   .lp-vers { padding-inline: 0; }
   .lp-ver.is-still, .lp-dw, .lp-fallback { margin-inline: 0; }
+  .lp-card, .lp-offer { margin-inline: 0; }
+  .lp-offer-view .lp-wide { width: 100%; margin-inline: 0; }
   .lp-acts--end { padding-inline: 0; }
   .lp-acts--end .player-pill { flex: 1; height: 52px; }
   .lp-fallback { flex-wrap: wrap; }
@@ -2219,7 +2294,8 @@ html.has-player:not(.player-menu-open, .player-av-open) .ui-toast-host:has(.play
 }
 
 @media (forced-colors: active) {
-  .lp-ver, .lp-search, .lp-fallback { border: 1px solid CanvasText; }
+  .lp-ver, .lp-search, .lp-fallback, .lp-card, .lp-offer { border: 1px solid CanvasText; }
+  .lp-got[data-is="get"] { border: 1px solid ButtonText; }
   .lp-chip--want { outline: 1px solid Highlight; }
 }
 

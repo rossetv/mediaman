@@ -29,6 +29,7 @@ from mediaman.domain.library.metadata.plex_watch import (
     PlexItem,
     PlexItemNotFound,
     PlexMedia,
+    PlexUnavailable,
     PlexWatch,
     SubtitleFound,
 )
@@ -148,6 +149,7 @@ def app(app_factory, conn, monkeypatch, engine, manager):
         ],
     )
     monkeypatch.setattr(PlexWatch, "episode_parts", lambda self, season: dict(PART))
+    _season_of(monkeypatch, "jpn ger", "jpn ger")
     monkeypatch.setattr(languages_api, "get_stream_manager", lambda: manager)
     return app_factory(languages_api.router, conn=conn)
 
@@ -277,6 +279,77 @@ def test_a_copy_asked_for_shows_its_progress_then_says_when_it_came_without_the_
     finally:
         PART["201"] = "501"
     assert [(c["language"], c["status"]) for c in copies] == [("en", "lacks")]
+
+
+def _season_of(monkeypatch, *audio: str, unread: int = 0) -> None:
+    """Season 1 with an episode for each of *audio*, the languages in it, and *unread* more."""
+    nodes = []
+    for n, codes in enumerate(audio):
+        streams = "".join(
+            f'<Stream id="{i}" streamType="2" languageCode="{c}"/>'
+            for i, c in enumerate(codes.split(), 1)
+        )
+        streams += '<Stream id="8" streamType="3" languageCode="por" codec="srt"/>' * (n == 0)
+        streams += '<Stream id="9" streamType="3" languageCode="spa" codec="srt" forced="1"/>'
+        nodes.append(
+            ET.fromstring(
+                f'<Video type="episode" ratingKey="{201 + n}"><Media><Part>{streams}</Part>'
+                "</Media></Video>"
+            )
+        )
+    monkeypatch.setattr(PlexWatch, "season_nodes", lambda *_a: (nodes, len(nodes) + unread))
+
+
+def test_a_season_s_languages_are_those_of_each_of_its_episodes(alice, monkeypatch):
+    _season_of(monkeypatch, "jpn fre", "jpn", unread=1)
+
+    answer = alice.get("/api/watch/languages/201?scope=season").json()
+
+    assert answer["episodes"] == [
+        {"key": "201", "audio": ["ja", "fr"], "subtitles": ["pt"]},
+        {"key": "202", "audio": ["ja"], "subtitles": []},
+    ]
+    assert answer["unread"] == 1
+    assert "episodes" not in alice.get("/api/watch/languages/201").json()
+
+
+def test_a_copy_of_a_season_says_what_any_episode_would_lose_and_how_many(
+    alice, monkeypatch, engine
+):
+    _season_of(monkeypatch, "jpn eng", "jpn fre", "jpn fre", unread=2)
+    engine.offer(
+        release(
+            SHOW, "Show.S01.ENG.JAP.1080p", quality="Bluray-1080p", languages=("en", "ja", "de"),
+            episodes=(EpisodeRef(1, 7), EpisodeRef(1, 8)),
+        )
+    )  # fmt: skip
+
+    answer = _search(alice, scope="season").json()
+
+    [pack] = [f for f in answer["found"] if "de" in f["languages"]]
+    assert (pack["loses"], pack["loses_in"]) == (["fr"], {"fr": 2})
+    assert (answer["files"], answer["unread"]) == (3, 2)
+
+
+def test_no_copy_of_a_season_is_offered_while_its_episodes_cannot_be_read(alice, monkeypatch):
+    def down(*_a):
+        raise PlexUnavailable("Plex could not be reached")
+
+    monkeypatch.setattr(PlexWatch, "season_nodes", down)
+
+    assert _search(alice, scope="season").status_code >= 500
+
+
+def test_a_search_for_subtitles_says_whether_the_title_has_some(alice, monkeypatch):
+    signs = '<Stream id="14" streamType="3" languageCode="{}" codec="srt"{}/>'
+    streams = signs.format("eng", "") + signs.format("por", ' forced="1"')
+    monkeypatch.setitem(ENGLISH, "201", streams)
+
+    def has(language):
+        url = f"/api/watch/languages/201/subtitles?language={language}"
+        return alice.get(url).json()["has"]
+
+    assert (has("en"), has("pt")) == (True, False)
 
 
 def test_subtitles_added_are_only_those_the_person_s_search_found(alice, bob, manager):

@@ -103,6 +103,59 @@ def test_the_top_row_holds_as_many_as_fit_on_one_line_and_the_grid_the_rest(
         capture.close(page)
 
 
+# Keeps how many cards the top row held in each frame as it was painted, and the layout shifts
+# the page has made, summed as Chromium scores them (WebKit scores none). A frame is read where
+# resize observers are told, after its callbacks and layout and before it is painted: a timer set
+# in the frame can run once an answer has since put cards on the page that no frame has shown.
+_PAINTED = """(() => {
+  window.__counts = new Set();
+  window.__shifts = 0;
+  if (PerformanceObserver.supportedEntryTypes.includes('layout-shift')) {
+    new PerformanceObserver((list) => {
+      for (const e of list.getEntries()) if (!e.hadRecentInput) window.__shifts += e.value;
+    }).observe({ type: 'layout-shift', buffered: true });
+  }
+  addEventListener('DOMContentLoaded', () => {
+    // Its width changes every frame, so the observer is told of every frame.
+    const beat = document.body.appendChild(document.createElement('div'));
+    beat.style.position = 'absolute';
+    new ResizeObserver(() => {
+      const cards = document.querySelectorAll('.rec-top__card').length;
+      if (cards) window.__counts.add(cards);
+    }).observe(beat);
+    let turns = 0;
+    const turn = () => {
+      beat.style.width = (++turns % 2 + 1) + 'px';
+      requestAnimationFrame(turn);
+    };
+    turn();
+  });
+})()"""
+
+
+@pytest.mark.parametrize("watch_state", ["picks"], indirect=True)
+@pytest.mark.parametrize("width", [768, 1440])
+def test_the_top_row_is_never_painted_with_more_cards_than_fit(
+    browser: Any, watch_state: WatchApp, width: int
+) -> None:
+    # The browser's own clock, whose frames are the ones painted.
+    context = capture.new_context(
+        browser, watch_state.url, token=watch_state.token("amy"), clock=False
+    )
+    page = context.new_page()
+    try:
+        page.set_viewport_size({"width": width, "height": 900})
+        page.add_init_script(_PAINTED)
+        page.goto(f"{watch_state.url}{_PICKS}")
+        page.wait_for_selector(".rec-top .rec-top__card")
+        capture.settle(page)
+
+        assert page.evaluate("[...window.__counts]") == [page.locator(".rec-top__card").count()]
+        assert page.evaluate("window.__shifts") < 0.02
+    finally:
+        capture.close(page)
+
+
 @pytest.mark.parametrize("watch_state", ["picks"], indirect=True)
 def test_a_narrower_window_takes_cards_out_of_the_row_and_gives_them_to_the_grid(
     browser: Any, watch_state: WatchApp

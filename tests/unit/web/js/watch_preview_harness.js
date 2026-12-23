@@ -30,20 +30,31 @@ Object.defineProperty(Node.prototype, 'naturalWidth', { get: () => 1280 });
 Object.defineProperty(Node.prototype, 'naturalHeight', { get: () => 720 });
 
 const YT = 'https://www.youtube-nocookie.com';
+/* A title's `now`: nothing of it wanted, unless *over* says otherwise. */
+const nowOf = (over = {}) => ({ library_ref: null, tracked: false, follows: false, setup: '', outage: null, mail: 'on', mailed: false,
+  item: null, copy: null, evicted: null, airs: null, seasons: [], ...over });
+/* What is on its way, of a title or of a season. */
+const way = (state, over = {}) => ({ state, percent: null, minutes: null, looking: state === 'searching', told: null, mine: true, can: [], ...over });
 const FILM = {
   ref: 'movie-1', kind: 'movie', title: 'Fieldwork', in_library: true, library_ref: 'movie-1', year: 2024,
   runtime_min: 116, certificate: '15', genres: ['Drama'], ratings: { imdb: '7.4', rt: '88%', tmdb: 7.1 }, overview: 'A field.',
   backdrop_url: '/img/b.jpg', trailer_key: 'AbCdEfGhIjK', reason: null, leaving: null, keep_allowed: false, seasons: [],
   play: { label: 'Play', href: '/watch/play/1', progress_pct: null, minutes_left: null }, download: null,
+  now: nowOf({ library_ref: 'movie-1' }),
 };
 const OUTSIDE = {
   ...FILM, ref: 'tmdb-movie-9', title: 'Salt', in_library: false, library_ref: null, play: null,
-  download: { state: null, pct: null, service: 'radarr', tmdb_id: 9, request: { url: '/api/search/download', body: { media_type: 'movie', tmdb_id: 9, title: 'Salt' } } },
+  download: { request: { url: '/api/search/download', body: { media_type: 'movie', tmdb_id: 9, title: 'Salt' } } },
+  now: nowOf(),
 };
 const season = (number, held) => ({ number, name: 'Season ' + number, in_library: held });
-const showOf = (seasons) => ({
-  ...OUTSIDE, ref: 'tmdb-tv-7', kind: 'show', title: 'Brightwater', season_count: seasons.length, seasons,
-  download: { ...OUTSIDE.download, request: { url: '/api/search/download', body: { media_type: 'tv', tmdb_id: 7, title: 'Brightwater' } } },
+const seasonNow = (s) => ({ number: s.number, status: s.in_library ? 'held' : 'not_asked', asked: false, askable: !s.in_library, refusal: null,
+  have: s.in_library ? 8 : 0, out: 8, all: 8, stopped: 0, airs: null, evicted: null, part: null, coming: [], ...s.now });
+const showOf = (seasons, over) => ({
+  ...OUTSIDE, ref: 'tmdb-tv-7', kind: 'show', title: 'Brightwater', season_count: seasons.length,
+  seasons: seasons.map((s) => ({ number: s.number, in_library: s.in_library })),
+  download: { request: { url: '/api/search/download', body: { media_type: 'tv', tmdb_id: 7, title: 'Brightwater' } } },
+  now: nowOf({ seasons: seasons.map(seasonNow), ...over }),
 });
 
 function card(id, title, over = {}) {
@@ -102,6 +113,7 @@ function load(opts = {}) {
   const drop = (id) => { timers = timers.filter((t) => t.id !== id); };
 
   const gets = [];
+  const nows = []; // the reads of a `now` by itself
   const aborted = [];
   const posts = [];
   const rates = [];
@@ -117,6 +129,12 @@ function load(opts = {}) {
     put(url, body) { rates.push([url, body.level]); if (opts.saving) return opts.saving; return opts.noRating ? Promise.reject(new Error('down')) : Promise.resolve({ media_type: 'movie', tmdb_id: 1 }); },
     get(url, o) {
       if (/ratings/.test(url)) return opts.reading || Promise.resolve({ ratings: { 'movie-1': { level: opts.level || null, rateable: !opts.unrateable } } });
+      const at = /^\/api\/watch\/title\/(.+)\/now$/.exec(url);
+      if (at) {
+        nows.push(at[1]);
+        if (opts.nowFails) return Promise.reject(Object.assign(new Error('http'), { status: 500 }));
+        return Promise.resolve(JSON.parse(JSON.stringify(opts.after || nowOf({ item: way('searching') }))));
+      }
       const ref = url.replace('/api/watch/preview/', '');
       gets.push(ref);
       const answer = answers[ref];
@@ -161,7 +179,7 @@ function load(opts = {}) {
   ctx.MM.downloading = { importing, label, left };
   vm.createContext(ctx);
   if (opts.tvs) ctx.MM.playOn = { button(href, className) { const b = doc.createElement('button'); b.className = className; b.setAttribute('data-play-on', href); return b; } };
-  ['core/dom.js', ...(opts.modals ? ['modal-a11y.js'] : []), 'watch/core.js', 'watch/keep.js', ...(opts.ratings ? ['ratings.js', 'watch/card-tools.js', 'watch/marks.js'] : []), ...(opts.grid ? ['watch/rows-load.js', 'watch/grid.js'] : []), 'watch/carry.js', 'watch/preview.js'].forEach((f) => {
+  ['core/dom.js', ...(opts.modals ? ['modal-a11y.js'] : []), 'downloads/say.js', 'title/words.js', 'watch/core.js', 'watch/spotlight.js', 'watch/keep.js', ...(opts.ratings ? ['ratings.js', 'watch/card-tools.js', 'watch/marks.js'] : []), ...(opts.grid ? ['watch/rows-load.js', 'watch/grid.js'] : []), 'watch/carry.js', 'watch/preview.js'].forEach((f) => {
     vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx, { filename: f });
     if (f === 'watch/core.js') {
       const html = doc.documentElement.classList;
@@ -178,7 +196,7 @@ function load(opts = {}) {
   });
 
   const h = {
-    doc, ctx, ttl, steps, places, gets, aborted, posts, rates, waiting, toasts, details, origins, store, fire, answers,
+    doc, ctx, ttl, steps, places, gets, nows, aborted, posts, rates, waiting, toasts, details, origins, store, fire, answers,
     winFire: (type, e) => (winListeners[type] || []).forEach((fn) => fn(e || {})),
     /* Press *key*, from the document down to *target* and back up to the window. */
     key(key, target, over) {
@@ -661,7 +679,7 @@ const scenarios = {
     const pinch = h.wheel(40, { ctrlKey: true });
     h.away();
     await h.pass(400);
-    const menu = h.ttl.appendChild(build(h.doc, ['div', { class: 'ttl-facts__menu is-open' }]));
+    const menu = h.ttl.appendChild(build(h.doc, ['div', { id: 'title-sheet' }]));
     await h.rest('coll');
     const underMenu = h.title();
     menu.remove();
@@ -871,15 +889,85 @@ const scenarios = {
     }
     return out;
   },
-  async downloadShow() {
-    const one = load({ api: { 'tmdb-tv-7': showOf([season(1, true), season(2, false)]) } });
-    await one.rest('show');
-    one.pv().querySelector('.pv__first').click();
-    const many = load({ api: { 'tmdb-tv-7': showOf([season(1, false), season(2, false)]) } });
-    await many.rest('show');
-    const label = many.text('.pv__first');
-    many.pv().querySelector('.pv__first').click();
-    return { one: one.posts, label, many: many.posts, opened: many.details };
+  /* The button and the line of a preview for each way a title can stand, for a viewer and an admin. */
+  async standings() {
+    const stands = {
+      none: OUTSIDE,
+      looking: { ...OUTSIDE, now: nowOf({ item: way('searching') }) },
+      downloading: { ...OUTSIDE, now: nowOf({ item: way('downloading', { percent: 34.6, minutes: 12 }) }) },
+      held: { ...FILM, ref: 'tmdb-movie-9', title: 'Salt' },
+      stuck: { ...OUTSIDE, now: nowOf({ item: way('needs_attention') }) },
+      partly: showOf([{ number: 1, in_library: true }, { number: 2, in_library: false }], { tracked: true }),
+      off: { ...OUTSIDE, now: nowOf({ outage: 'off' }) },
+    };
+    const out = {};
+    for (const admin of [false, true]) {
+      for (const [name, data] of Object.entries(stands)) {
+        const h = load({ pageData: { is_admin: admin }, api: { 'tmdb-movie-9': data, 'tmdb-tv-7': data } });
+        await h.rest(data.ref === 'tmdb-tv-7' ? 'show' : 'outside', 1000);
+        const first = h.pv().querySelector('.pv__first');
+        out[(admin ? 'admin ' : '') + name] = [h.text('.pv__first'), h.text('.pv__line'), first && first.getAttribute('href')];
+      }
+    }
+    return out;
+  },
+  /* While setup lacks something: said before a press, after it, and by a preview asked anew. */
+  async setup() {
+    const SAID = 'It can’t be searched for yet.';
+    const kept = nowOf({ setup: SAID, item: way('searching') });
+    const h = load({ reply: { setup: SAID }, after: kept });
+    await h.rest('outside');
+    h.pv().querySelector('.pv__first').click();
+    await h.pass(50);
+    const say = (x) => [x.text('.pv__first'), x.text('.pv__line')];
+    const reloaded = load({ api: { 'tmdb-movie-9': { ...OUTSIDE, now: kept } } });
+    await reloaded.rest('outside', 1000);
+    return { after: say(h), reloaded: say(reloaded) };
+  },
+  /* What Get sends for a whole show, and for one season of it. */
+  async asks() {
+    const press = async (data, pick) => {
+      const h = load({ api: { 'tmdb-tv-7': data } });
+      await h.rest('show', 1000);
+      const label = h.text(pick);
+      h.pv().querySelector(pick).click();
+      await h.pass(50);
+      return [label, h.posts.map((p) => p[1])];
+    };
+    return {
+      whole: await press(showOf([{ number: 1, in_library: false }, { number: 2, in_library: false }]), '.pv__first'),
+      oneOfNew: await press(showOf([{ number: 1, in_library: true }, { number: 2, in_library: false }]), '.pv__first'),
+      rest: await press(showOf([{ number: 1, in_library: true }, { number: 2, in_library: false }, { number: 3, in_library: false }], { tracked: true }), '.pv__first'),
+      fromLine: await press(showOf([{ number: 1, in_library: true }, { number: 2, in_library: false }], { tracked: true }), '.pv__line .ttl-link'),
+    };
+  },
+  async after() {
+    const h = load();
+    await h.rest('outside');
+    h.pv().querySelector('.pv__first').click();
+    await h.pass(20000);
+    const open = [h.text('.pv__first'), h.nows.length];
+    const shut = load();
+    await shut.rest('outside');
+    shut.pv().querySelector('.pv__first').click();
+    shut.winFire('blur');
+    shut.doc.hidden = true;
+    shut.fire(shut.doc, 'visibilitychange', {});
+    await shut.pass(20000);
+    const lost = load({ nowFails: true });
+    await lost.rest('outside');
+    lost.pv().querySelector('.pv__first').click();
+    await lost.pass(50);
+    lost.pv().querySelector('.pv__first').click();
+    await lost.pass(50);
+    return { open, shut: shut.nows, lost: lost.posts.length };
+  },
+  /* The title page's sheet lies over the cards: no preview opens under it. */
+  async underTheSheet() {
+    const h = load();
+    h.doc.body.appendChild(build(h.doc, ['div', { id: 'title-sheet' }]));
+    await h.rest('film', 1000);
+    return { gets: h.gets, open: !!h.pv() };
   },
   async going() {
     const h = load({ api: { 'show-2': undefined } });
@@ -1467,61 +1555,15 @@ const scenarios = {
   },
   /* A title queued elsewhere while the reply about it is on the way. */
   /* What the preview says of a download as it goes, and once all of it is in. */
-  async downloadWords() {
-    const of = async (pct) => {
-      const h = load({ api: { 'tmdb-movie-9': { ...OUTSIDE, download: { ...OUTSIDE.download, state: 'downloading', pct } } } });
-      await h.rest('outside', 450);
-      await h.pass(1000);
-      return h.text('.pv__first');
-    };
-    return [await of(40), await of(100)];
-  },
   async queuedOnItsWay() {
     const h = load({ api: { 'tmdb-movie-9': undefined } });
     await h.rest('outside', 450);
     const first = h.waiting['tmdb-movie-9'];
-    h.answers['tmdb-movie-9'] = { ...OUTSIDE, download: { ...OUTSIDE.download, state: 'queued' } };
+    h.answers['tmdb-movie-9'] = { ...OUTSIDE, now: nowOf({ item: way('queued') }) };
     h.doc.dispatchEvent(new h.ctx.CustomEvent('mm:title-changed', { detail: { ref: 'tmdb-movie-9', download_state: 'queued' } }));
     first(OUTSIDE);
     await h.pass(1000);
     return h.text('.pv__first');
-  },
-  /* Radarr or Sonarr has files of it, by the reply or by the card's own badge: there is no Download. */
-  async heldByArr() {
-    const of = async (data, badged) => {
-      const h = load({ api: { [data.ref]: data } });
-      const id = data.kind === 'movie' ? 'outside' : 'show';
-      if (badged) h.doc.querySelector('#' + id + ' .watch-card__poster').appendChild(build(h.doc, ['span', { class: 'watch-badge watch-badge--in' }, 'Ready to watch']));
-      await h.rest(id, 1000);
-      return h.text('.pv__first');
-    };
-    const at = (data, state) => ({ ...data, download: { ...data.download, state } });
-    return [await of(at(OUTSIDE, 'in_library')), await of(OUTSIDE, true), await of(OUTSIDE)];
-  },
-  /* Sonarr has some seasons of it, and the card's own badge says Ready to watch: it offers what its title page does. */
-  async partlyHeld() {
-    const of = async (seasons, tracked) => {
-      const data = showOf(seasons);
-      const h = load({ api: { [data.ref]: { ...data, show_tracked: tracked, download: { ...data.download, state: 'partial' } } } });
-      h.doc.querySelector('#show .watch-card__poster').appendChild(build(h.doc, ['span', { class: 'watch-badge watch-badge--in' }, 'Ready to watch']));
-      await h.rest('show', 1000);
-      return h.text('.pv__first');
-    };
-    const left = [season(1, true), season(2, false), season(3, false)];
-    return [await of(left, false), await of(left, true), await of([season(1, true)], false)];
-  },
-  /* A pill shows a check once the title is there, a clock while it is on its way. */
-  async pillIcons() {
-    const out = {};
-    for (const state of ['in_library', 'queued']) {
-      const h = load({ api: { 'tmdb-movie-9': { ...OUTSIDE, download: { ...OUTSIDE.download, state } } } });
-      await h.rest('outside', 1000);
-      out[state] = h.pv().querySelector('.pv__state use').getAttribute('href');
-    }
-    const h = load({ api: { 'tmdb-movie-9': { ...OUTSIDE, show_tracked: true } } });
-    await h.rest('outside', 1000);
-    out.tracked = h.pv().querySelector('.pv__state use').getAttribute('href');
-    return out;
   },
   /* The card is lifted when it closes: it folds to the card's box as it settles, not the lifted one. */
   async foldsToSettledCard() {
