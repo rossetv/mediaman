@@ -185,6 +185,11 @@ function load(opts = {}) {
   const history = [];
   const routes = Object.assign({}, opts.routes);
   const posted = opts.posted || {};
+  const popstate = () => {
+    let stopped = false;
+    const e = { stopImmediatePropagation() { stopped = true; } };
+    for (const fn of (winListeners.popstate || []).slice()) if (!stopped) fn(e);
+  };
   const loc = { origin: 'https://mediaman.test', pathname: '/', search: '', hash: opts.hash || '' };
   const explored = [];
   const waited = []; // whether a title waited under each Explore page as it closed
@@ -269,7 +274,7 @@ function load(opts = {}) {
         loc.pathname = entries[at].pathname || '/';
         loc.search = entries[at].search;
         loc.hash = entries[at].hash;
-        (winListeners.popstate || []).slice().forEach((fn) => fn({}));
+        popstate();
       },
     },
     navigator: { clipboard: opts.clipboard === false ? undefined : { writeText: () => (opts.clipboardFails ? Promise.reject(new Error('denied')) : Promise.resolve()) } },
@@ -300,7 +305,7 @@ function load(opts = {}) {
       },
       messageOf: (e, f) => (e && e.data && e.data.message) || f,
     } },
-    addEventListener: (t, fn) => { (winListeners[t] = winListeners[t] || []).push(fn); },
+    addEventListener: (t, fn, capture) => { (winListeners[t] = winListeners[t] || [])[capture === true ? 'unshift' : 'push'](fn); },
     removeEventListener: (t, fn) => { winListeners[t] = (winListeners[t] || []).filter((f) => f !== fn); },
     URLSearchParams,
     scrollY: 0,
@@ -354,7 +359,6 @@ function load(opts = {}) {
     return e;
   };
   const fireWindow = (type) => (winListeners[type] || []).slice().forEach((fn) => fn({}));
-  const popstate = () => (winListeners.popstate || []).forEach((fn) => fn({}));
   const message = (e) => (winListeners.message || []).forEach((fn) => fn(e));
   return { mounted, answers, message, ctx, doc, toasts, timers, gets, aheads, posts, events, history, entries, explored, waited, get loc() { return ctx.MMWatch.address.location(); }, routes, clock, run, ttl, q, text, tick, key, popstate, fireWindow };
 }

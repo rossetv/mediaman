@@ -113,6 +113,7 @@
      the top bar, hides what has moved up there. */
   function Page(el) {
     this.y = 0;
+    this.slack = 0;           // how far it may move before what is at its top dims
     this.node = el.appendChild(node('div', 'tvt-page'));
     el.appendChild(node('div', 'tvt-veil'));
   }
@@ -127,7 +128,7 @@
     if (y === this.y) return;
     this.y = y;
     move(this.node, 'translateY(' + y + 'px)');
-    this.node.className = y < 0 ? 'tvt-page is-deep' : 'tvt-page';
+    this.node.className = y < -this.slack ? 'tvt-page is-deep' : 'tvt-page';
   };
 
   /* The focused card or tile at the second place of its row; under a pointer the row stays still,

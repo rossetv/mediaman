@@ -2175,10 +2175,16 @@ class TestHomeLead:
         assert banner["why"]["words"] == "You asked for this · arrived today"
 
     @pytest.mark.parametrize(
-        ("here", "said"), [(3, "3 of 6 episodes are here"), (6, "arrived today")]
+        ("here", "said", "earlier"),
+        [
+            (3, "3 of 6 episodes are here", False),
+            (6, "arrived today", False),
+            # The card goes by the newest ask, though an older one is what came in.
+            (3, "3 of 6 episodes are here", True),
+        ],
     )
     def test_a_season_only_part_of_which_came_leads_with_how_much_of_it_is_here(
-        self, get, conn, monkeypatch, here, said
+        self, get, conn, monkeypatch, here, said, earlier
     ):
         show = TitleKey("tv", 77)
         engine = FakeEngine(now=NOW - timedelta(days=1))
@@ -2191,6 +2197,8 @@ class TestHomeLead:
             )  # fmt: skip
             engine.offer(episode)
             engine.finish(engine.grab(episode))
+        if earlier:
+            engine.set_wanted(show, False, frozenset({2}))
         monkeypatch.setenv("MEDIAMAN_ENGINE", "on")
         monkeypatch.setattr(current, "_published", [engine])
         conn.execute(
@@ -2201,8 +2209,14 @@ class TestHomeLead:
         catalog.clear_library_index()
         insert_download_notification(
             conn, title="The Long Coast", tmdb_id=77, media_type="tv", season_number=2,
-            username="aoife", email="a@example.com", created_at=NOW - timedelta(days=1),
+            username="aoife", email="a@example.com",
+            created_at=NOW - (timedelta(hours=1) if earlier else timedelta(days=1)),
         )  # fmt: skip
+        if earlier:
+            insert_download_notification(
+                conn, title="The Long Coast", tmdb_id=77, media_type="tv", username="aoife",
+                email="a@example.com", created_at=NOW - timedelta(days=1),
+            )  # fmt: skip
 
         banner = get("/").json()["banner"]
 

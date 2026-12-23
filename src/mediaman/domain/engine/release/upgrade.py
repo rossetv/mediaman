@@ -42,6 +42,9 @@ class Standing:
     sound: int = 0
     #: ``QualityProfile.is_third`` of them, which ranks releases of one ``sound``.
     third: bool = False
+    #: The engine fetched it though its quality was not stated: one that states a quality may
+    #: replace it.
+    unknown_gives_way: bool = False
 
     @property
     def heard(self) -> tuple[int, bool]:
@@ -68,10 +71,18 @@ def is_upgrade(
     """True when ``candidate`` should replace ``current``; the caller has checked it is acceptable."""
     if current is None:
         return True
-    # A file of unknown quality, or one off the ladder, is never replaced.
+    # A file off the ladder is never replaced; one of unknown quality only where the engine chose
+    # it knowing that, and only by one of 720p or more, so never twice: it may well be a good copy,
+    # which an SD one would not better.
     current_rank = profile.rank(current.quality)
     candidate_rank = profile.rank(candidate.quality)
-    if current_rank is None or current.quality == q.UNKNOWN or candidate_rank is None:
+    if current_rank is None or candidate_rank is None:
+        return False
+    if current.quality == q.UNKNOWN and not (
+        current.unknown_gives_way
+        and candidate.quality.resolution >= 720
+        and profile.upgrades_allowed
+    ):
         return False
     if gives_up_language(current, candidate.score) or candidate.heard > current.heard:
         return False

@@ -4087,7 +4087,7 @@ scenarios.intentTable = async () => {
   const ai = p.ctx.MMWatch.ask;
   const read = (q, exact) => { const it = ai.intent(q, exact); return [q, it.wish, it.ready]; };
   // *found*: the titles the search found, which what is typed may begin or name with a year.
-  const among = (q, found) => read(q, ai.titled(q, found));
+  const among = (q, found) => read(q, ai.titled(q, found.map((title) => ({ title }))));
   return {
     asks: [
       read('similar to 90 day fiance'), read('netflix originals'), read('feel good pixar movies'),

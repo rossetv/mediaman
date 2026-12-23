@@ -95,6 +95,11 @@
           }, function (err) {
             if (replaced()) { drop(); return; }
             over();
+            /* Keys that slipped over the selected token are not what was refused. */
+            if (input.value && input.value.trim().length < 40) {
+              input.value = token;
+              forget();
+            }
             if (live()) ui.refuse(form, 'tok', why(err));
           });
       }
@@ -112,6 +117,8 @@
         body.after(0, check);
       });
       input.addEventListener('change', function () { check(); });
+      /* A click drops the selection: a paste still replaces what was checked, not adds to it. */
+      input.addEventListener('paste', function () { if (busy || input.value.trim() === tried) input.select(); });
     }
     return {
       lead: 'mediaman looks up every film and show at TMDB. It’s free, and nothing can be asked for without it.',
