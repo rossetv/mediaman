@@ -108,7 +108,7 @@ def test_a_whole_season_is_listed_under_the_season_alone(conn, show):
 
 
 def test_a_double_length_episode_is_judged_by_its_own_length(conn, show):
-    conn.execute("UPDATE engine_quality_profiles SET min_mb_per_minute = 10")
+    conn.execute("UPDATE engine_quality_profiles SET min_mb_per_min = 10")
     conn.execute("UPDATE engine_episodes SET runtime_minutes = 90 WHERE episode_number = 1")
     conn.commit()
 
