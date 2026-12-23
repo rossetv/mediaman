@@ -167,6 +167,44 @@ const SCENARIOS = {
       downloads: t.find('.tvr-trk')[1].children.map((c) => c.mmCard.ref), errors: t.errors,
     };
   },
+  // An answer asked for before the newest one taken comes after it: `how` 'home' is app/home read
+  // again, 'gone' one from when there was no Downloads row, 'row' the first read of that row, and
+  // 'late' the row Home was sent pending, older than a Home that has none.
+  async older(how) {
+    const row = 'app/row/downloads';
+    const got = card('tmdb-movie-9', { state: 'queued' });
+    const items = (more) => HOME().rows[1].items.concat(more);
+    const without = () => { const home = HOME(); home.rows.splice(1, 1); return home; };
+    const withCard = () => { const home = HOME(); home.rows[1].items = items([got]); return home; };
+    const reread = async () => { t.hide(true); await t.step(10); t.hide(false); await t.step(50); };
+    let start = how === 'gone' ? without() : HOME();
+    if (how === 'late') start.rows[1] = { id: 'downloads', title: 'Downloads', items: [], after: null, pending: true };
+    const t = await opened({ answer: start, more: how === 'late' ? { [row]: [200, { items: items([]), after: null }, null, 8000] } : {} });
+    if (how === 'home' || how === 'gone') {
+      const old = how === 'gone' ? without() : HOME();
+      old.rows[old.rows.length - 1].items = cards('f', 13);
+      t.answers['app/home'] = [200, old, null, 8000];
+      await reread();
+      t.answers[row] = { items: items([got]), after: null };
+      t.win.TV.homeDue([got.ref], true);
+    } else if (how === 'row') {
+      t.answers[row] = [200, { items: items([]), after: null }, null, 8000];
+      t.win.TV.homeDue([got.ref], true);
+      t.answers['app/home'] = withCard();
+      await reread();
+    } else {
+      t.answers['app/home'] = without();
+      await reread();
+    }
+    await t.step(100);
+    const newer = t.heads();
+    await t.step(10 * 1000);
+    const at = t.heads().indexOf('Downloads');
+    return {
+      newer, heads: t.heads(), downloads: at < 0 ? [] : t.find('.tvr-trk')[at].children.map((c) => c.mmCard.ref),
+      films: t.find('.tvr-trk')[t.heads().indexOf('Films')].children.length, errors: t.errors,
+    };
+  },
   // Home read again while mediaman cannot say all that is ready: the tab keeps its count.
   async countKept() {
     const t = await opened({ answer: { ...HOME(), ready: 2, ready_complete: true } });
