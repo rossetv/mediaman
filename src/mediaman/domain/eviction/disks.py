@@ -9,12 +9,13 @@ import re
 import shutil
 import sqlite3
 import stat
-from collections.abc import Hashable, Mapping, Sequence
+from collections.abc import Callable, Hashable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from mediaman.domain.library.scanner.repository.settings import read_delete_allowed_roots_setting
+from mediaman.platform.storage.deletion import Stamp, file_stamp
 from mediaman.platform.storage.disk_reads import DiskReads
 from mediaman.platform.storage.disk_usage import is_same_disk
 from mediaman.platform.storage.mounts import disk_key
@@ -52,7 +53,13 @@ _reads: DiskReads[_Reading | str] = DiskReads(16)
 # the answer holds until the title's files or its last scan change.
 _links: dict[str, tuple[object, bool]] = {}
 _link_reads: DiskReads[bool] = DiskReads(4)
-_now_reads: DiskReads[int] = DiskReads(16, keeps=False)
+# With each, the paths it is of: another caller may be given the read under way.
+_now_reads: DiskReads[tuple[tuple[str, ...], int | None]] = DiskReads(16, keeps=False)
+_stamp_reads: DiskReads[tuple[tuple[str, ...], list[Stamp | None] | None]] = DiskReads(
+    16, keeps=False
+)
+#: How many reads of a disk's files are waited for before one's own are not read in time.
+_TURNS = 5
 _root_reads: DiskReads[bool] = DiskReads(16, keeps=False)
 
 
@@ -96,11 +103,35 @@ def linked_titles(
     }
 
 
+def _read_of[T](
+    reads: DiskReads[tuple[tuple[str, ...], T | None]],
+    disk_key: str,
+    paths: Sequence[str],
+    reader: Callable[[Sequence[str]], T],
+) -> T | None:
+    """What *reader* finds of *paths*, by one read of the disk at a time. One already under way may
+    be of another caller's files, and says nothing of these, whatever came of it: they are then
+    read after it. None when these cannot be read, or not in time."""
+    asked = tuple(paths)
+
+    def read(_: str) -> tuple[tuple[str, ...], T | None]:
+        try:
+            return asked, reader(asked)
+        except OSError:
+            return asked, None  # told as of these paths
+
+    for _ in range(_TURNS):
+        found = reads.read(disk_key, read)
+        if found is None or found[0] == asked:
+            return None if found is None else found[1]
+    return None
+
+
 def frees_now(disk_key: str, paths: Sequence[str]) -> int | None:
     """The bytes the files at *paths* free if they go now, read afresh within a deadline. None
     when that is not read in time, or one has another link or lies where mediaman may not write."""
 
-    def read(_: str) -> int:
+    def read(paths: Sequence[str]) -> int:
         freed = 0
         for path in dict.fromkeys(paths):
             try:
@@ -113,7 +144,18 @@ def frees_now(disk_key: str, paths: Sequence[str]) -> int | None:
                 freed += found.st_size
         return freed
 
-    return _now_reads.read(disk_key, read)
+    return _read_of(_now_reads, disk_key, paths, read)
+
+
+def stamps_now(disk_key: str, paths: Sequence[str]) -> list[Stamp | None] | None:
+    """What tells each file at *paths* from any other and from itself once it is changed, moved or
+    linked, read afresh within a deadline; None for a folder, whose files come and go, and for
+    all when they are not read in time."""
+
+    def read(paths: Sequence[str]) -> list[Stamp | None]:
+        return [None if os.path.isdir(path) else file_stamp(path) for path in paths]
+
+    return _read_of(_stamp_reads, disk_key, paths, read)
 
 
 def answering_roots(conn: sqlite3.Connection) -> list[str]:
@@ -345,10 +387,15 @@ _KNOWN_KEY = "disks"
 
 
 def remember_disks(
-    conn: sqlite3.Connection, disks: Sequence[LibraryDisk], now: datetime | None = None
+    conn: sqlite3.Connection,
+    disks: Sequence[LibraryDisk],
+    now: datetime | None = None,
+    *,
+    keep: bool = True,
 ) -> list[LibraryDisk]:
     """Keep what names and places each of *disks*, for a page that must not read a disk; returns
-    them, each that is untrusted with whether it has long been so. Commits."""
+    them, each that is untrusted with whether it has long been so. Commits. Without *keep* it
+    writes nothing."""
     now = now or now_utc()
     before = {d["disk_key"]: d for d in _remembered(conn)}
     found, kept = [], []
@@ -366,6 +413,8 @@ def remember_disks(
                 "looked_at": now.isoformat(),
             }
         )
+    if not keep:
+        return found
     conn.execute(
         "INSERT OR REPLACE INTO eviction_meta (key, value) VALUES (?, ?)",
         (_KNOWN_KEY, json.dumps(kept)),

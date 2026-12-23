@@ -232,8 +232,6 @@
 .setg-pg .intg-card-hd { transition: background var(--dur-fast) var(--ease-out); }
 .setg-pg .intg-card-hd:active { background: var(--rgba-overlay-xs); }
 /* Setup's download card does not fold, so its header is no button. */
-.setg-pg .su-app .intg-card-hd { cursor: auto; }
-.setg-pg .su-app .intg-card-hd:active { background: var(--s2); }
 .setg-pg .intg-card-hd .glyph {
   width: 34px; height: 34px; border-radius: 9px;
   display: grid; place-items: center; flex-shrink: 0;

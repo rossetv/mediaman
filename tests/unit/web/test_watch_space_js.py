@@ -43,7 +43,7 @@ def test_available_is_free_above_keep_free_plus_reclaimable_everywhere():
 def test_with_plex_not_set_up_the_pane_sends_an_admin_to_set_it_up():
     assert _run("plexNotSetUp") == {
         "words": "Then this shows how full your disks are.",
-        "link": ["Set up Plex", "/setup/plex?single=1&back=watch"],
+        "link": ["Set up Plex", "/setup/plex"],
     }
 
 
@@ -93,6 +93,18 @@ def test_a_library_with_no_folder_is_named_as_never_evicted():
     assert out["one"].startswith("Your film library has no folder set.")
     assert "nothing in it is ever evicted" in out["one"]
     assert out["two"].startswith("2 libraries have no folder set: TV and one more.")
+
+
+def test_a_plex_server_that_is_another_one_is_said_with_nothing_being_deleted():
+    (note,) = _run("otherServer")
+    assert note.startswith("mediaman is deleting nothing.")
+    assert "Plex is another server." in note
+
+
+def test_a_library_not_all_brought_in_says_why_nothing_is_evicted():
+    (note,) = _run("notMovedIn")
+    assert note.startswith("Not everything Sonarr or Radarr holds has been brought in.")
+    assert "still set up" not in note
 
 
 def test_a_stopped_disk_does_not_count_and_is_named():

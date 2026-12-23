@@ -18,7 +18,7 @@ import contextlib
 import json
 import sqlite3
 from collections import Counter
-from collections.abc import Collection, Iterable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from datetime import timedelta
 from typing import Any
 
@@ -207,12 +207,13 @@ def begin_grab(
     now: str,
     episode_ids: Iterable[int] = (),
     movie_id: int | None = None,
+    first: Callable[[], None] | None = None,
     **columns: Any,
 ) -> int:
     """Write a grab in state ``sending`` with its active items, before it is sent.
 
     Raises GrabRefused when any episode or the movie already has an active grab;
-    nothing is written then.
+    nothing is written then, nor when *first*, called under the same write lock, raises.
     """
     _check(kind, _KINDS, "kind")
     _check(origin, GRAB_ORIGINS, "grab origin")
@@ -230,6 +231,8 @@ def begin_grab(
     marks = ", ".join("?" * len(names))
     try:
         with own_transaction(conn):
+            if first is not None:
+                first()
             grab_id = int(
                 conn.execute(
                     f"INSERT INTO engine_grabs ({', '.join(names)}) VALUES ({marks})", values

@@ -21,6 +21,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from tests.e2e.watch import library as lib
+from tests.e2e.watch import states_setup
 from tests.e2e.watch.library import GB
 
 if TYPE_CHECKING:
@@ -45,7 +46,7 @@ STATES = (
     "fresh",  # no account yet: the first-visit setup, its code printed in the log
     "fresh_closed",  # ... after its 30 minutes have run out
     "fresh_spent",  # ... after 1000 wrong tries, spread over addresses
-    "setup_partial",  # amy has Plex and libraries; apps and email are skipped
+    "setup_partial",  # amy has Plex and libraries, and no download client or email
     "ai_anthropic",  # keys for OpenAI and Claude, Claude in use, and this month's calls of both
     "mail",
     "no_mail",
@@ -65,6 +66,7 @@ STATES = (
     "files_many",  # seven named rules, 34 refused words and hundreds of numbers in doubt
     "files_long",  # long folders, rules, words and titles
     "files_trial",  # as files, the engine in shadow
+    *states_setup.STATES,
 )
 #: The states with amy's taste portrait.
 TASTE = ("taste", "taste_updating", "taste_held", "taste_moved", "taste_old")
@@ -530,6 +532,7 @@ def _set_secret(conn: sqlite3.Connection, key: str, value: str, secret_key: str)
 
 
 def _settings(conn: sqlite3.Connection, secret_key: str) -> None:
+    _set(conn, "setup_finished", "true")
     _set(conn, "plex_url", PLEX)
     _set(conn, "plex_libraries", json.dumps(list(lib.LIBRARIES)))
     _set(
@@ -1188,7 +1191,7 @@ def _upgrade(conn: sqlite3.Connection, world: World) -> None:
 
 
 def _setup_partial(conn: sqlite3.Connection, world: World) -> None:
-    """Plex and the libraries are saved; apps and email were skipped, and the address is left.
+    """Plex and the libraries are saved; no download client, email or address is.
 
     A new install, already checked at its first start, so it is not taken for an older one
     that finished setup before it was saved as finished.
@@ -1197,6 +1200,7 @@ def _setup_partial(conn: sqlite3.Connection, world: World) -> None:
         "INSERT OR IGNORE INTO eviction_meta (key, value) VALUES ('setup_finished_checked', ?)",
         (lib.NOW,),
     )
+    conn.execute("DELETE FROM settings WHERE key = 'setup_finished'")
     _set(conn, "setup_skipped", '["apps", "email"]')
 
 
@@ -2104,6 +2108,8 @@ _ADDS: dict[str, Callable[[sqlite3.Connection, World], None]] = {
     "files_long": _files_long,
     "files_trial": _files,
 }
+# Theirs take nothing from the world, and want the secret key: see apply.
+_ADDS.update({n: (lambda c, w: None) for n in states_setup.STATES})
 
 
 def apply(conn: sqlite3.Connection, world: World, name: str, secret_key: str) -> None:
@@ -2155,6 +2161,8 @@ def apply(conn: sqlite3.Connection, world: World, name: str, secret_key: str) ->
     _mail_setup(conn, secret_key, on=name in ("mail", "no_mail"))
     _seed_library(conn, world)
     _ADDS[name](conn, world)
+    if name in states_setup.STATES:
+        states_setup.STATES[name](conn, secret_key)
     if name in ("ai_anthropic", *TASTE):
         _ai_anthropic(conn, secret_key)
     # What the evictor's pass keeps of the disks, for Activity to read.

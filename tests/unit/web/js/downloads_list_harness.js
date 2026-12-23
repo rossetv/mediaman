@@ -487,18 +487,60 @@ const scenarios = {
       { id: '2', title: 'The Yellow Letters', season: 2, bytes: 9663676416, poster_url: '', watched_at: null, copy: 'unchecked' },
     ] };
     p.server.room = plan;
-    await p.act('movie-502', 'room');
+    const ask = p.row('movie-502').querySelector('[data-act="room"]');
+    ask.focus();
+    await p.press(ask);
     const shown = p.row('movie-502').querySelector('.dlp-plan').textContent;
     const help = p.told('movie-502').help;
+    const focus = p.doc.activeElement.className;
+    // A second tap, or a held Enter, just after the question comes answers it in no way.
+    await p.act('movie-502', 'make');
+    await p.act('movie-502', 'room-no');
+    await p.advance(599);
+    await p.act('movie-502', 'make');
     const posted = p.sent.posted.length;
+    const stands = p.told('movie-502').help;
+    await p.advance(1);
     p.server.post = () => Promise.reject(Object.assign(new Error('The list changed. Look again before removing.'), {
       error: 'changed', status: 409, data: { room: { ...plan, plan: 'bbbb', titles: plan.titles.slice(0, 1) } },
     }));
     await p.act('movie-502', 'make');
     const afterChange = { help: p.told('movie-502').help, errors: p.told('movie-502').errors };
+    // The list changed under the finger: the same goes for the new one.
+    await p.act('movie-502', 'make');
+    const postedAfterChange = p.sent.posted.length;
+    await p.advance(600);
     p.server.post = () => Promise.resolve(changed(answers.admin, 'movie-502', { group: 'way', state: 'waiting_for_space', stuck: undefined, room: { disk: 'Films', need: 100, togo: 9663676416, share: 0 }, can: ['stop'] }));
     await p.act('movie-502', 'make');
-    return { got: p.sent.got.filter((u) => u.endsWith('/room')), shown, help, posted, afterChange, sent: p.sent.posted, after: p.told('movie-502') };
+    return { got: p.sent.got.filter((u) => u.endsWith('/room')), shown, help, focus, stands, posted, afterChange, postedAfterChange, sent: p.sent.posted, after: p.told('movie-502') };
+  },
+
+  async roomWords() {
+    const p = page();
+    await p.open();
+    const ask = async (titles, more) => {
+      p.server.room = { ok: true, plan: 'p' + JSON.stringify([titles, more]).length, need: 8589934592, frees: 9663676416, titles, ...more };
+      await p.act('movie-502', 'room');
+      const out = [p.row('movie-502').querySelector('.dlp-fact').textContent, p.told('movie-502').help[1]];
+      await p.advance(600);
+      await p.act('movie-502', 'room-no');
+      return out;
+    };
+    const film = { id: '1', title: 'Marble Parade', season: null, bytes: 1, poster_url: '', watched_at: null, copy: 'found' };
+    const season = { ...film, id: '2', title: 'Salt Road', season: 2 };
+    const out = {
+      film: await ask([film]), films: await ask([film, film, film]), season: await ask([season]),
+      mixed: await ask([film, season]), better: await ask([film], { stops: ['Glass Orchard'] }),
+    };
+    // Refused while it still says how the last press ended: one of the two is told.
+    const said = changed(answers.admin, 'movie-502', { room: { disk: 'Films', need: 1, said: 'plex' } });
+    p.server.answer = said;
+    await p.advance(30000);
+    out.ended = p.told('movie-502').why;
+    p.server.room = new Error('Plex didn’t answer.');
+    await p.act('movie-502', 'room');
+    out.again = { why: p.told('movie-502').why, errors: p.told('movie-502').errors };
+    return out;
   },
 
   async poll() {

@@ -128,6 +128,26 @@ class NzbgetSettings(NamedTuple):
     restricted: bool
     #: It renames what it unpacks (``RENAME_OPTION``).
     renames: bool = False
+    #: A news server is entered to download from.
+    news: bool = True
+
+
+#: The sample server a new NZBGet comes with, which downloads nothing.
+_SAMPLE_NEWS_SERVER = "my.newsserver.com"
+_NEWS_HOST_LINE = re.compile(r"Server(\d+)\.Host")
+
+
+def has_news_server(config: Mapping[str, str]) -> bool:
+    """Whether NZBGet's settings *config* have a news server switched on that is its own.
+    Settings that list none at all say nothing either way, and NZBGet's always list one."""
+    listed = [
+        (m[1], host) for name, host in config.items() if (m := _NEWS_HOST_LINE.fullmatch(name))
+    ]
+    return not listed or any(
+        host.strip().lower() not in ("", _SAMPLE_NEWS_SERVER)
+        and config.get(f"Server{number}.Active", "yes").lower() not in _NO
+        for number, host in listed
+    )
 
 
 def renames(config: Mapping[str, str]) -> bool:
@@ -501,6 +521,7 @@ class NzbgetClient:
             tuple(self._categories(config)),
             "***" in config.values(),
             renames(config),
+            has_news_server(config),
         )
 
     def categories(self) -> list[ClientCategory]:

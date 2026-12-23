@@ -12,7 +12,7 @@ import sqlite3
 import threading
 import time
 from collections import defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from typing import Any, Literal, NotRequired, TypedDict, cast, get_args
@@ -44,6 +44,7 @@ from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.library import catalog
 from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.domain.setup.progress import setup_note
+from mediaman.shared.arr_move import library_still_in_arr
 from mediaman.shared.time import now_utc, parse_iso_utc
 from mediaman.shared.title_path import title_path
 from mediaman.shared.title_states import most_telling
@@ -578,12 +579,13 @@ def gather(
     room: Mapping[str, tuple[bool, dict[str, object]]] | None = None,
     outage: str = "",
     makes_room: bool = False,
+    doubted: Collection[str] = (),
     server_down: bool = False,
 ) -> list[Row]:
     """A row a title of *response*, the queue's cards, of the *kept* downloads, of the *tried*
     replacements (title, name, and how the try stands) and of what *arrived*, in the list's
     order. *room* says, by ref, of each download or search short of room whether room is on its
-    way, and what it needs. *server_down*: NZBGet gets nothing from its news server."""
+    way, and what it needs. *doubted* are the downloads that no title goes for. *server_down*: NZBGet gets nothing from its news server."""
     room = room or {}
     main: defaultdict[TitleKey, list[Part]] = defaultdict(list)
     better: defaultdict[TitleKey, list[Part]] = defaultdict(list)
@@ -633,12 +635,16 @@ def gather(
             parts,
             came.get(media, ()),
             outage=outage,
-            makes_room=makes_room,
+            makes_room=makes_room
+            and any(
+                p.stuck == "room" and not (p.download and p.download.ref in doubted) for p in parts
+            ),
         )
         for media, parts in main.items()
     ]
     rows += [
-        _row(media, names[media], parts, better=True, outage=outage, makes_room=makes_room)
+        # No title goes for a better copy nobody asked for.
+        _row(media, names[media], parts, better=True, outage=outage)
         for media, parts in better.items()
     ]
     rows += [
@@ -932,8 +938,10 @@ def _gathered(conn: sqlite3.Connection) -> Built:
             arrived=_still_there(engine, arrived),
             room=_room_of(conn, engine, response),
             outage=outage,
-            # "Make room" is offered nowhere while its routes (downloads_room) do nothing.
-            makes_room=False,
+            makes_room=not library_still_in_arr(conn),
+            doubted={
+                one.ref for each in engine.landing_by_disk().values() for one in each if one.unasked
+            },
             server_down=bool(news_server.problems(conn)),
         )
     except EngineError:

@@ -55,7 +55,7 @@ docker compose up -d
 docker logs mediaman
 ```
 
-Open `http://<host>:8282` in a browser: the first person in makes the admin account, then connects Plex and the rest.
+Open `http://<host>:8282` in a browser: enter the setup code, make the admin account, then connect Plex, TMDB, NZBGet and an indexer, in any order, on the one page that lists them. You can leave once Plex is connected; what is left waits under Settings → Overview.
 
 ### Sign in
 
@@ -244,14 +244,14 @@ NZBGet and mediaman see the library folders under the same paths, and user 1000 
 
 Then, in Settings:
 
-1. **Downloading**: connect NZBGet, unless you did on the setup step Downloads (the storage panel's Activity tab reads it too), and add each Newznab indexer by its URL and API key. Give an indexer its expiry date and mediaman emails the admins 30, 14 and 7 days before it, once [email is set up](#email). **Try a real download** on the same page proves the whole way.
+1. **Downloading**: connect NZBGet, unless you did during setup (the storage panel's Activity tab reads it too), and add each Newznab indexer by its URL and API key. Give an indexer its expiry date and mediaman emails the admins 30, 14 and 7 days before it, once [email is set up](#email). **Try a real download** on the same page proves the whole way.
 2. **Quality & Files**: open each Plex library and set the folder its new titles go in, the lowest and highest quality worth having, and where upgrades stop. Language, file sizes and refused words are optional. Nothing downloads for a library until it is set up.
 
 ## Moving from Sonarr or Radarr
 
 mediaman replaces them, and Prowlarr. It copies your titles, what you still want, root folders, quality profiles and blocked releases, moving no file and only reading the apps. Add indexers and NZBGet yourself, and check the quality rules under Quality & Files: custom formats do not carry over. Before mediaman starts downloading, stop the apps searching and let NZBGet's queue empty.
 
-At first start, choose Import from Sonarr or Radarr on the setup step Bring your library. An install already set up that still has their addresses saved gets Bring the library in under Settings → Overview. Or from the command line, in a shell that has their keys:
+At first start, on the setup page, open Coming from Sonarr or Radarr? and choose Yes, bring it all over. An install already set up that still has their addresses saved gets Bring the library in under Settings → Overview. Or from the command line, in a shell that has their keys:
 
 ```bash
 read -rs MEDIAMAN_MIGRATE_SONARR_KEY; export MEDIAMAN_MIGRATE_SONARR_KEY
@@ -338,6 +338,8 @@ mediaman deletes only inside the folders you name, as the container sees them, `
 | Only evict what can be downloaded again | On | Skips titles your indexers no longer have, or with a hand-picked copy |
 
 Libraries on one disk share one line and one keep-free amount; each disk keeps its own free space. When a download cannot be covered, it waits, and its card says Waiting for space; the same happens when mediaman cannot tell which disk it will land on or cannot trust a disk (an unplugged drive, say). Admins see this in the storage panel, opened from the meter on Watch. A film larger than the free space is fetched only once its room has been made. Better copies mediaman fetches by itself never evict anything: they wait until the disk has room to spare. If a disk has not given the space back ten minutes after an eviction (a snapshot can hold it), nothing more goes from it until it does.
+
+A download held for want of room has Make room on its row in Downloads, for admins, also with Automatic eviction off. It shows exactly which titles would go; press Delete and it removes those within a minute, and never another in their place. (With Automatic eviction on, that goes on beside it by its own rules.) Meanwhile that room is kept: any other download or new request waits for room of its own. One that was kept, watched or changed since stays, and if the rest is then not enough, nothing more goes and the row says what is missing. What it removes counts toward the daily limit but is not held back by it.
 
 Only admins keep or delete a title.
 
