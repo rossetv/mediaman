@@ -212,7 +212,7 @@ def as_mediaman_sees(mapper: PathMapper, path: str) -> str:
         return ""
 
 
-def _library_folders(conn: sqlite3.Connection) -> dict[str, set[str]]:
+def library_folders(conn: sqlite3.Connection) -> dict[str, set[str]]:
     """The folders mediaman has each library in: its root folder, and the one set for its disk."""
     found: dict[str, set[str]] = {}
     for row in conn.execute(
@@ -242,7 +242,7 @@ def recorded(conn: sqlite3.Connection, *folders: str) -> tuple[int, int]:
     folder no library is in may hold those of a library that has none."""
     asked = {os.path.normpath(f) for f in folders}
     mapped = stored_mapper(conn)
-    libraries = _library_folders(conn)
+    libraries = library_folders(conn)
     known = {row[0] for row in conn.execute("SELECT path FROM engine_root_folders")}
     known = {os.path.normpath(f) for f in known.union(*libraries.values())}
     ours = {lib for lib, own in libraries.items() if own & asked}

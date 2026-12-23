@@ -3,6 +3,7 @@ asked to scan the folder it was in."""
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from datetime import UTC, datetime
 
@@ -19,7 +20,12 @@ from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.repository import asked, delete_intents, library_api
 from mediaman.web.routes.watch import catalog_api, pages, title_preview_api
-from tests.helpers.factories import insert_admin_user, insert_media_item, insert_settings
+from tests.helpers.factories import (
+    insert_admin_user,
+    insert_media_item,
+    insert_scheduled_action,
+    insert_settings,
+)
 from tests.helpers.fake_engine import FakeEngine
 from tests.unit.web.watch.test_watch_pages import FakePlex
 
@@ -123,6 +129,45 @@ def test_a_place_left_in_a_removed_season_goes_on_to_the_next_one_kept(viewer, l
     assert _offered(viewer)[0] == "Play S2 · E1"
 
 
+def test_the_preview_does_not_resume_a_place_in_a_removed_season(viewer, library):
+    _evict(library, "501")
+    library.execute(
+        "INSERT INTO watch_progress (username, rating_key, media_item_id, show_rating_key,"
+        " position_s, duration_s, watched, updated_at)"
+        " VALUES ('aoife', '512', '501', '500', 900, 3000, 0, ?)",
+        (datetime.now(UTC).isoformat(),),
+    )
+    library.commit()
+
+    play = viewer.get("/api/watch/preview/show-500").json()["play"]
+
+    assert play["label"] == "Play S2 · E1"
+
+
+def _keep(conn: sqlite3.Connection) -> None:
+    """Part of it went before it was kept: the rest is on the disk still."""
+    insert_scheduled_action(conn, media_item_id="501", action="protected_forever")
+
+
+def _scanned_again(conn: sqlite3.Connection) -> None:
+    """Put back by hand, Plex keeping the same item and date: a scan finds its files."""
+    conn.execute("UPDATE media_items SET last_scanned_at = '2999-01-01' WHERE id = '501'")
+
+
+@pytest.mark.parametrize("still_there", [_keep, _scanned_again])
+def test_an_evicted_season_mediaman_knows_has_files_is_offered(viewer, library, still_there):
+    _evict(library, "501")
+
+    still_there(library)
+    library.commit()
+
+    assert _offered(viewer) == ("Play S1 · E1", [1, 2])
+    library.execute(
+        "UPDATE media_items SET episode_keys = json_array(json_object('number', 1, 'key', id))"
+    )
+    assert [key for _, _, key in asked.listed_episodes(library, ["500"])["500"]] == ["501", "502"]
+
+
 @pytest.mark.parametrize(
     ("remove", "added_at"),
     [
@@ -207,6 +252,26 @@ def test_a_delete_cut_short_and_confirmed_later_asks_for_the_scan_too(library):
     delete_intents.reconcile_pending_delete_intents(library, lambda _intent: True)
 
     assert _planned(library) == ["/media/tv/Glass Coast/Season 1"]
+
+
+@pytest.mark.parametrize(
+    ("there", "asked_for"),
+    [("Glass Coast", "Glass Coast"), ("", "Glass Coast/Season 1")],
+    ids=["the show's folder is left", "only the library's is left"],
+)
+def test_the_scan_of_a_folder_that_is_gone_is_asked_of_the_nearest_one_left(
+    library, tmp_path, there, asked_for
+):
+    root = tmp_path / "tv"
+    (root / there).mkdir(parents=True, exist_ok=True)
+    insert_settings(library, disk_thresholds=json.dumps({"1": {"path": str(root)}}))
+    files = json.dumps([{"path": f"{root}/Glass Coast/Season 1/E01.mkv", "size": 1}])
+    library.execute("UPDATE media_items SET tracked_files = ? WHERE id = '501'", (files,))
+    library.commit()
+
+    _delete_by_hand(library, "501")
+
+    assert _planned(library) == [f"{root}/{asked_for}"]
 
 
 def test_a_delete_goes_through_when_the_scan_cannot_be_planned(library, monkeypatch):

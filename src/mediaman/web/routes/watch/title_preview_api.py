@@ -167,7 +167,7 @@ def _library_title(
         _movie_play(out, conn, username, key)
         if not known:
             _movie_words(out, request, conn, libraries, key, ask)
-    elif not _show_resume(out, conn, username, key) or not known:
+    elif not _show_resume(out, conn, username, libraries, key) or not known:
         _show_from_plex(out, request, conn, username, libraries, key, ask)
     return out
 
@@ -235,11 +235,30 @@ def _movie_words(
     )
 
 
-def _show_resume(out: dict[str, Any], conn: sqlite3.Connection, username: str, key: str) -> bool:
+def _removed(conn: sqlite3.Connection, libraries: list[str], key: str) -> set[int]:
+    listed = lib.find_show(conn, libraries, key)
+    if listed is None:
+        return set()
+    tmdb_id = held_show_tmdb_id(conn, listed)
+    return removed_seasons(conn, key, tmdb_id, listed.tvdb_id, listed.title)
+
+
+def _show_resume(
+    out: dict[str, Any],
+    conn: sqlite3.Connection,
+    username: str,
+    libraries: list[str],
+    key: str,
+) -> bool:
     """Play the episode last played where that is known to be unfinished; False otherwise."""
     played = [p for p in show_progress(conn, username, key).values() if p.played]
     last = max(played, key=lambda p: p.updated_at, default=None)
     if last is None or last.watched or not resumable(last):
+        return False
+    row = conn.execute(
+        "SELECT season_number FROM media_items WHERE id = ?", (last.media_item_id,)
+    ).fetchone()
+    if row is not None and row["season_number"] in _removed(conn, libraries, key):
         return False
     pct, left = progress_fields(last)
     out["play"] = {
@@ -277,10 +296,7 @@ def _show_from_plex(
             out["year_end"] = show.year_last
         if out["play"] is not None:
             return
-        gone: set[int] = set()
-        if listed := lib.find_show(conn, libraries, key):
-            tmdb_id = held_show_tmdb_id(conn, listed)
-            gone = removed_seasons(conn, key, tmdb_id, listed.tvdb_id, listed.title)
+        gone = _removed(conn, libraries, key)
         show = without_seasons(show, gone)
         episodes: dict[str, list[PlexEpisode]] = {}
         if show.seasons and show.last_episodes is not None:

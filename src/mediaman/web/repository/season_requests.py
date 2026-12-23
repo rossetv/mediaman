@@ -12,6 +12,8 @@ from mediaman.domain.downloads.notifications import record_download_notification
 from mediaman.domain.engine.api import Title
 from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import DeletedMedia, redownload_tokens
+from mediaman.shared.evicted import says_files_there
+from mediaman.shared.time import now_utc
 from mediaman.web.repository.watch_library import asked_since, scanned_library_ids
 
 Refusal = Literal["leaving", "removed"]
@@ -90,24 +92,25 @@ def seasons_gone(
     conn: sqlite3.Connection, show: ShowIds, show_key: str, held: Callable[[], set[int]]
 ) -> set[int]:
     """The seasons mediaman removed and does not have again, whatever Plex still lists: not
-    among those *held* answers, the engine's with files, nor listed by a scan of *show_key* since."""
+    among those *held* answers, the engine's with files, nor in a row of *show_key* that says so."""
     latest = _last_deletions(conn, show)
     removed = {n for n in latest if n is not None}
     gone = set()
     for number in removed - held() if removed else ():
-        # A person's delete drops the row, so any row is a new one; after an eviction the old
-        # row stays until the next scan.
-        stale = ""
+        # A person's delete drops the row, so any row is one with files; after an eviction the
+        # old row stays until the next scan.
+        there = "1"
         if _is_automatic(conn, latest[number]):
-            stale = (
-                " AND NOT EXISTS (SELECT 1 FROM audit_log a WHERE a.id = :audit"
-                " AND a.media_item_id = mi.id AND a.created_at >= COALESCE(mi.added_at, ''))"
+            there = says_files_there(
+                "mi",
+                "(SELECT a.created_at FROM audit_log a"
+                " WHERE a.id = :audit AND a.media_item_id = mi.id)",
             )
         # rationale: the interpolated condition is a fixed string; every value is bound
         back = conn.execute(  # nosec B608
             "SELECT 1 FROM media_items mi WHERE show_rating_key = :key AND season_number = :n"
-            f" AND unlisted = 0{stale} LIMIT 1",
-            {"key": show_key, "n": number, "audit": latest[number]},
+            f" AND unlisted = 0 AND {there} LIMIT 1",
+            {"key": show_key, "n": number, "audit": latest[number], "now": now_utc().isoformat()},
         ).fetchone()
         if back is None:
             gone.add(number)

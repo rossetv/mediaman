@@ -31,7 +31,7 @@ from plexapi.exceptions import PlexApiException
 
 from mediaman.domain.engine import state
 from mediaman.domain.engine.clients.path_mapping import PathMapper
-from mediaman.domain.engine.library import plex_paths
+from mediaman.domain.engine.library import on_disk, plex_paths
 from mediaman.platform.http import SSRFRefused
 
 if TYPE_CHECKING:
@@ -108,7 +108,8 @@ def plan_removed(
         folders = {posixpath.dirname(file_path) if media_type == "movie" else file_path}
     try:
         to_plex = plex_paths.ToPlex(lambda: conn)
-        for folder in sorted(folders):
+        roots = {root for found in plex_paths.library_folders(conn).values() for root in found}
+        for folder in sorted({_still_there(f, roots) for f in folders}):
             if posixpath.isabs(folder):
                 state.add_scan(
                     conn,
@@ -119,6 +120,17 @@ def plan_removed(
     except (ValueError, sqlite3.Error) as exc:
         # Plex finds the files gone at its own next scan all the same.
         logger.warning("plex scan of removed files not planned: %s", exc)
+
+
+def _still_there(folder: str, roots: set[str]) -> str:
+    """*folder*, or where it is gone the nearest one above it that is not, short of a library's
+    own: Plex may do nothing with a folder that is not there, and a library's own is a scan of
+    the library."""
+    chain = [posixpath.normpath(folder)]
+    while any(posixpath.dirname(chain[-1]).startswith(r.rstrip("/") + "/") for r in roots):
+        chain.append(posixpath.dirname(chain[-1]))
+    found = on_disk.folders(chain)
+    return next((f for f in chain if f in found), folder)
 
 
 class PlexScanner:
