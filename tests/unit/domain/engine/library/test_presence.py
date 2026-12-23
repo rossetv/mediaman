@@ -33,19 +33,30 @@ def _unplug(folder, *, incoming):
     return kept
 
 
-def test_a_new_empty_library_is_there_and_is_marked(conn, library):
-    assert presence.away(conn) == []
+def test_an_empty_library_a_person_says_is_connected_is_there_and_marked(conn, library):
+    presence.note_seen(conn, mark_root)
+    assert presence.waiting(conn) == [str(library)]
+
+    assert presence.say_connected(conn, str(library), mark_root)
+
+    assert (library / presence.MARKER).is_file()
+    assert (presence.away(conn), presence.waiting(conn)) == ([], [])
+
+
+def test_a_library_that_holds_something_is_marked_without_anyone_being_asked(conn, library):
+    (library / "Show").mkdir()
 
     presence.note_seen(conn, mark_root)
 
     assert (library / presence.MARKER).is_file()
-    assert presence.away(conn) == []
+    assert (presence.away(conn), presence.waiting(conn)) == ([], [])
 
 
 @pytest.mark.parametrize("incoming", [False, True])
 def test_an_emptied_library_is_away_without_its_marker_and_there_again_with_it(
     conn, library, incoming
 ):
+    (library / "Show").mkdir()
     presence.note_seen(conn, mark_root)
     disk = _unplug(library, incoming=incoming)
 
@@ -63,13 +74,14 @@ def test_a_marker_on_a_mount_point_does_not_pass_for_a_library_with_titles(conn,
     insert_media_item(conn, id="t", file_path=f"{library}/Show/s01e01.mkv")
     (library / presence.MARKER).touch()
     assert presence.away(conn) == [str(library)]
+    assert presence.waiting(conn) == []  # a yes would not help: the titles are not there
 
     (library / "Show").mkdir()
     assert presence.away(conn) == []
 
 
 def test_a_folder_that_is_a_library_again_after_it_was_removed_may_be_new(conn, library):
-    presence.note_seen(conn, mark_root)
+    presence.say_connected(conn, str(library), mark_root)
     conn.execute("DELETE FROM engine_root_folders")
     presence.note_seen(conn, mark_root)
     (library / presence.MARKER).unlink()
@@ -166,19 +178,21 @@ def test_a_library_the_engine_has_files_in_is_not_marked_as_new_when_it_is_found
     assert presence.away(conn) == [str(library)]
 
 
-def test_a_new_library_that_cannot_be_marked_is_told_of_until_it_can(conn, library):
-    presence.note_seen(conn, lambda _: False)
-    assert (presence.unmarked(conn), presence.away(conn)) == ([str(library)], [])
+def test_a_library_that_cannot_be_marked_is_told_of_until_it_can(conn, library):
+    assert presence.say_connected(conn, str(library), lambda _: False) is False
+    presence.note_seen(conn, mark_root)  # no yes of its own: the disk may have gone since
+    assert (presence.unmarked(conn), presence.away(conn)) == ([str(library)], [str(library)])
+    assert not (library / presence.MARKER).exists()
 
-    presence.note_seen(conn, mark_root)
-    assert presence.unmarked(conn) == []
+    presence.say_connected(conn, str(library), mark_root)
+    assert (presence.unmarked(conn), presence.away(conn)) == ([], [])
 
 
 def test_a_disk_too_slow_to_mark_is_not_told_of_as_one_mediaman_cannot_write_to(conn, library):
     def slow(folder):
         raise TimeoutError
 
-    presence.note_seen(conn, slow)
+    assert presence.say_connected(conn, str(library), slow) is None
 
     assert presence.unmarked(conn) == []
 
@@ -189,5 +203,30 @@ def test_a_library_folder_that_was_never_there_is_away_until_it_is_made(conn, li
     assert presence.away(conn) == [str(library)]
 
     library.mkdir()
+    (library / "Show").mkdir()
     presence.note_seen(conn, mark_root)
     assert presence.away(conn) == [] and (library / presence.MARKER).is_file()
+
+
+def test_an_empty_folder_the_engine_finds_is_neither_marked_nor_taken_for_the_library(
+    conn, library
+):
+    """A mount point whose disk is away looks just like this."""
+    presence.note_seen(conn, mark_root)
+    presence.note_seen(conn, mark_root)
+
+    assert not (library / presence.MARKER).exists()
+    assert presence.away(conn) == [str(library)]
+    assert presence.why_away(conn, str(library)) == (
+        f"The library folder {library} is empty, so nothing is downloaded for it. If its disk"
+        " is connected, say so in Settings, Quality & Files, in the folder of its library."
+    )
+
+
+def test_a_download_clients_hidden_folder_does_not_make_an_empty_one_the_library(conn, library):
+    (library / ".mediaman-incoming").mkdir()
+
+    presence.note_seen(conn, mark_root)
+
+    assert not (library / presence.MARKER).exists()
+    assert presence.away(conn) == [str(library)]
