@@ -443,6 +443,56 @@ def test_a_file_of_two_episodes_stays_where_the_other_show_lacks_one(home):
     assert home.question().plan.stays == {file: mixed.NO_EPISODE}
 
 
+def test_a_file_of_an_episode_the_other_show_lacks_is_not_taken_for_the_one_it_is_filed_as(home):
+    home.add_newer()
+    file = home.video("new", 1, release="Harbour.Lights.S01E07.1080p.WEB-GRP")
+    _theirs(home, file)
+    assert home.question().plan.stays == {file: mixed.NO_EPISODE}
+
+
+def test_a_move_takes_only_the_files_of_the_show_the_question_names(home):
+    home.add_newer()
+    third, _ = home.show("Harbour Lights (2015)", 903, 2015, 55, NEW_S1, "2015-02-22")
+    namesakes.link(home.conn)
+    newer, of_third = home.video("new", 1), home.video("new", 2)
+    _theirs(home, newer, of_third)
+    home.conn.execute(
+        "UPDATE engine_episode_files SET other_show = 'Harbour Lights (2015)' WHERE id = ?",
+        (of_third,),
+    )
+    home.conn.commit()
+    asked = {line.other: mixed.look(home.conn, line) for line in moves.questions(home.conn)}
+    assert set(asked) == {NEWER, "Harbour Lights (2015)"}
+    assert (set(asked[NEWER].plan.goes), asked[NEWER].count(mixed.THEIRS)) == ({newer}, 1)
+    moves.begin(home.conn, asked[NEWER], ISO)
+    home.mover().run()
+    assert home.on_record(home.new) == {(1, 1): "new"}
+    assert home.on_record(home.old) == {(1, 2): "new"} and home.on_record(third) == {}
+
+
+def test_the_subtitles_of_what_has_filled_the_old_place_since_stay_with_it(home, monkeypatch):
+    _one_to_move(home)
+
+    def unreadable(_video):
+        raise OSError(errno.EIO, "no answer")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(mover_module, "_beside", unreadable)
+        home.mover().run()
+    assert _stuck(home) == [(((1, 1),), "fault")]
+    # The right episode has come in, under the name the other had, with its own subtitles.
+    home.video("old", 1)
+    folder = home.folder(home.old) / "Season 1"
+    subtitles = folder / "Harbour Lights - S01E01 - The Boy on the Pier WEBDL-1080p.en.srt"
+    subtitles.write_text("its own")
+    home.mover().run()
+    assert home.shown().moved == 1
+    assert subtitles.read_text() == "its own"
+    assert home.on_record(home.old) == {(1, 1): "old"} and home.on_record(home.new) == {
+        (1, 1): "new"
+    }
+
+
 @pytest.mark.parametrize("same_size", [False, True])
 def test_another_file_put_in_its_place_stays_and_is_read_again(home, same_size):
     home.add_newer()

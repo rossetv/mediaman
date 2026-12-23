@@ -383,12 +383,14 @@ def test_a_failed_sync_mid_copy_fails_it_and_leaves_no_temp(paths, other_disk, m
     assert os.listdir(dest.parent) == [] and src.exists()
 
 
-def _one_lands_after_the_last_look(monkeypatch, dest):
-    looked = tr._move_aside
+def _one_lands_after_the_last_look(monkeypatch, dest, *, looks=1):
+    looked, made = tr._move_aside, []
 
     def then_one_lands(*args):
         moved = looked(*args)
-        dest.write_bytes(b"an import")
+        made.append(args)
+        if len(made) == looks:
+            dest.write_bytes(b"an import")
         return moved
 
     monkeypatch.setattr(tr, "_move_aside", then_one_lands)
@@ -406,11 +408,44 @@ def test_a_file_that_lands_at_the_target_at_the_last_moment_is_not_replaced(
     assert dest.read_bytes() == b"an import" and src.exists()
 
 
-def test_a_file_system_without_such_a_rename_is_renamed_on_all_the_same(paths, monkeypatch):
+def test_a_file_that_lands_as_a_copy_ends_is_not_replaced_and_no_part_is_left(
+    paths, other_disk, monkeypatch
+):
+    src, dest = paths
+    # The second look is the copy's own, just before it takes the name.
+    _one_lands_after_the_last_look(monkeypatch, dest, looks=2)
+    outcome = transfer(str(src), str(dest))
+    assert isinstance(outcome, Failed) and outcome.failure is Failure.TARGET_EXISTS
+    assert dest.read_bytes() == b"an import" and src.exists()
+    assert _leftovers(dest.parent) == []
+
+
+def test_a_folder_that_permits_no_rename_at_all_is_told_as_that(paths, monkeypatch):
+    src, dest = paths
+
+    def not_permitted(*_args):
+        ctypes.set_errno(errno.EPERM)
+        return -1
+
+    def denied(*_args):
+        raise PermissionError(errno.EPERM, "Operation not permitted")
+
+    monkeypatch.setattr(tr, "_RENAME", not_permitted)
+    monkeypatch.setattr(os, "rename", denied)
+    outcome = transfer(str(src), str(dest))
+    assert isinstance(outcome, Failed) and outcome.failure is Failure.PERMISSION_DENIED
+    assert "not permitted" in outcome.detail
+    assert src.exists() and not dest.exists()
+
+
+@pytest.mark.parametrize("refusal", [errno.EINVAL, errno.EPERM])
+def test_a_file_system_without_such_a_rename_is_renamed_on_all_the_same(
+    paths, monkeypatch, refusal
+):
     src, dest = paths
 
     def not_here(_src, _dest):
-        ctypes.set_errno(errno.EINVAL)
+        ctypes.set_errno(refusal)
         return -1
 
     monkeypatch.setattr(tr, "_RENAME", not_here)

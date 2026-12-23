@@ -136,8 +136,9 @@ def _refusing_rename() -> Callable[[bytes, bytes], int] | None:
 
 
 _RENAME = _refusing_rename()
-# What a system, or the disk's file system, answers that has no such rename.
-_NO_SUCH_RENAME = (errno.ENOSYS, errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP)
+# What a system, or the disk's file system, answers that has no such rename. Some mounts refuse it
+# as not permitted; where that is a folder's own answer, the plain rename meets it again.
+_NO_SUCH_RENAME = (errno.ENOSYS, errno.EINVAL, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EPERM)
 
 
 def rename_new(src: str, dest: str) -> None:
