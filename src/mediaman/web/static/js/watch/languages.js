@@ -1078,9 +1078,11 @@
       var a = el('div', 'dw__link');
       if (s.art) {
         var art = el('img', 'dw__art');
+        art.setAttribute('data-broken-on-error', '');
         art.src = s.art;
         art.alt = '';
         var fill = el('img', 'dw__fill');
+        fill.setAttribute('data-broken-on-error', '');
         fill.src = s.art;
         fill.alt = '';
         a.appendChild(art);
