@@ -96,7 +96,8 @@ class GrabRefused(Exception):
 
 
 class OpenTransactionError(RuntimeError):
-    """A write was called while the connection had a transaction open."""
+    """A write was called with a transaction open that it may not join, or without the one it
+    lands in."""
 
 
 @contextlib.contextmanager
@@ -522,7 +523,10 @@ ASK_OVER = "$.ask_over"
 
 def end_asks(conn: sqlite3.Connection, items_sql: str, params: Iterable[object]) -> None:
     """A person stopped or switched off the items of ``engine_grab_items`` that *items_sql*
-    picks: what they had asked for of them is over."""
+    picks: what they had asked for of them is over. Lands with the caller's change, so only
+    inside its transaction."""
+    if not conn.in_transaction:
+        raise OpenTransactionError("end the ask inside the transaction of the change that ends it")
     conn.execute(
         "UPDATE engine_grabs SET kept_file = json_set(COALESCE(kept_file, '{}'), ?, 1)"  # nosec B608
         " WHERE state = 'held' AND id IN"
