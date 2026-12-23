@@ -16,7 +16,7 @@ from datetime import UTC, datetime, timedelta, tzinfo
 from typing import NamedTuple
 
 from mediaman.domain.downloads.requested import TO_COME
-from mediaman.domain.engine.api import EventKind
+from mediaman.domain.engine.api import CHOICE_TAG, EventKind
 from mediaman.domain.library.scanner.repository.audit import _FILTER_MAP
 from mediaman.shared.format import format_bytes
 from mediaman.shared.time import parse_iso_utc
@@ -31,6 +31,7 @@ _DEEDS = {
     "re_downloaded": "asked",
     "download_cancelled": "cancelled",
     "copy_given_up": "given_up",
+    "copy_chosen": "chose",
     "deleted": "removed",
     "evicted": "removed",
 }
@@ -50,6 +51,8 @@ _WORDS: dict[str, tuple[tuple[str, str], tuple[str, str]]] = {
     "cancelled": (("{who} cancelled", ""), ("", "was cancelled")),
     "given_up": (("Stopped waiting for a copy of", ""),) * 2,
     "removed": (("{who} removed", ""), ("", "was removed")),
+    "chose": (("{who} chose a copy of", ""), ("A copy was chosen of", "")),
+    "chosen_bad": (("The copy chosen of", "was no good, so another is being fetched"),) * 2,
     "kept": (("{who} kept", ""), ("", "was kept")),
     "watched": (("{who} watched", ""),) * 2,
     "started": (("{who} started", ""),) * 2,
@@ -136,6 +139,12 @@ def _deeds(conn: sqlite3.Connection, viewer: repo.Viewer, since: datetime) -> It
             what = _DEEDS.get(row["action"], "kept")
             if what == "asked" and (row["detail"] or "").startswith(_ANOTHER_COPY):
                 what = "another"
+            detail = row["detail"] or ""
+            tag = CHOICE_TAG.search(detail) if what == "chose" else None
+            release = ""
+            if tag:
+                release = detail[: tag.start()].partition("': ")[2].removesuffix(".")
+                yield from _no_good(conn, tag["ref"], _clean(title), _clean(release))
             yield Fact(
                 at,
                 what,
@@ -145,10 +154,20 @@ def _deeds(conn: sqlite3.Connection, viewer: repo.Viewer, since: datetime) -> It
                 to_make_room=row["action"] == "evicted",
                 freed_bytes=(row["freed"] or 0) if what == "removed" else 0,
                 # The stored text ends in the reason, after the release's name.
-                why=_clean((row["detail"] or "").rstrip(".").rpartition(". ")[2])
+                why=_clean(detail.rstrip(".").rpartition(". ")[2])
                 if what == "given_up"
-                else "",
+                else _clean(release),
             )
+
+
+def _no_good(conn: sqlite3.Connection, ref: str, title: str, release: str) -> Iterator[Fact]:
+    """That the copy chosen, downloaded as *ref*, failed and another is being fetched."""
+    for at, reason in conn.execute(
+        "SELECT at, reason FROM engine_events WHERE ref = ? AND kind = 'failed' AND retrying = 1",
+        (ref,),
+    ):
+        if when := parse_iso_utc(at):
+            yield Fact(when, "chosen_bad", title, why=f"{release}: {_clean(reason)}")
 
 
 def _ended(conn: sqlite3.Connection, viewer: repo.Viewer, since: datetime) -> Iterator[Fact]:

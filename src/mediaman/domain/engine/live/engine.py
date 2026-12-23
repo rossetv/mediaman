@@ -521,8 +521,19 @@ class LiveEngine:
     ) -> api.Offers:
         return self._parts.runner.offers(key, season, episode)
 
+    def last_choice(
+        self, key: TitleKey, season: int | None = None, episode: int | None = None
+    ) -> api.LastChoice | None:
+        return wishes.last_choice(self._conn(), key, season, episode)
+
     def choose(
-        self, key: TitleKey, copy_id: str, season: int | None = None, episode: int | None = None
+        self,
+        key: TitleKey,
+        copy_id: str,
+        season: int | None = None,
+        episode: int | None = None,
+        *,
+        by: str | None = None,
     ) -> api.Choice:
         _require_on(self._parts.mode)
         grabber = self._parts.grabber
@@ -549,6 +560,7 @@ class LiveEngine:
                 ref = wishes.keep(
                     conn, ctx.unit, verdict.candidate, self._clock(), picked=True, by_hand=True
                 )
+                wishes.record_choice(conn, ctx.unit, key, (season, episode), release.name, ref, by)
                 return api.Choice(release.name, ref, waits_for_room=True)
             except GrabRefused:
                 # A search of the engine's own may have been quicker.
@@ -557,6 +569,7 @@ class LiveEngine:
                 ):
                     return here
                 raise
+            wishes.record_choice(conn, ctx.unit, key, (season, episode), release.name, ref, by)
             wishes.give_way(conn, ctx.unit, its, self._clock())
             wishes.tidy(conn, self._clock())
         return api.Choice(release.name, ref)

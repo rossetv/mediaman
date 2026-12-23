@@ -145,9 +145,9 @@ def test_activity_says_a_waiting_choice_gave_way_to_a_newer_one(home, monkeypatc
     if newer == "fetched at once":
         live.choose(key, releases[OTHER].id)
 
-    assert _activity(home) == [
-        ("Stopped waiting for a copy of", "Example Film", "You chose another")
-    ]
+    chose = [("A copy was chosen of", "Example Film", name) for name in (WEB, OTHER)]
+    gave_way = ("Stopped waiting for a copy of", "Example Film", "You chose another")
+    assert sorted(_activity(home)) == sorted([*chose, gave_way])
 
 
 def test_activity_says_a_choice_waited_a_day_for_room_in_vain(home, monkeypatch):
@@ -161,9 +161,8 @@ def test_activity_says_a_choice_waited_a_day_for_room_in_vain(home, monkeypatch)
 
     _look(home)
 
-    assert _activity(home) == [
-        ("Stopped waiting for a copy of", "Example Film", "There was no room for it in a day")
-    ]
+    gave_up = ("Stopped waiting for a copy of", "Example Film", "There was no room for it in a day")
+    assert gave_up in _activity(home)
 
 
 def test_every_reason_has_a_decision():

@@ -46,6 +46,7 @@ from mediaman.domain.engine.api import (
     Health,
     Kind,
     Landing,
+    LastChoice,
     MediaFile,
     NoRoom,
     Offers,
@@ -176,6 +177,8 @@ class FakeEngine:
         self._row_ids: dict[tuple[str, object], int] = {}
         self._grabs: dict[str, _Grab] = {}
         self._events: list[Event] = []
+        #: What was chosen by hand: of what, the release, when, its ref and the episode asked.
+        self._chosen: list[tuple[tuple[TitleKey, int | None], str, datetime, str, int | None]] = []
         self._next_seq = itertools.count(1)
         self._pending: list[TitleKey] = []
         self._failures: dict[tuple[TitleKey, Unit], int] = {}
@@ -629,8 +632,31 @@ class FakeEngine:
     def _comes(self, release: Release) -> bool:
         return self._removable is None or release.size_bytes <= self._removable
 
+    def last_choice(
+        self, key: TitleKey, season: int | None = None, episode: int | None = None
+    ) -> LastChoice | None:
+        chosen = [
+            (release, at, ref)
+            for of, release, at, ref, one in reversed(self._chosen)
+            if of == (key, season) and (episode is None or one in (None, episode))
+        ]
+        if not chosen:
+            return None
+        ends = {e.ref: e for e in self._events if e.kind in (EventKind.IMPORTED, EventKind.FAILED)}
+        release, at, ref = chosen[0]
+        end = ends.get(ref)
+        here = any(r in ends and ends[r].kind is EventKind.IMPORTED for _, _, r in chosen)
+        failed = end is not None and end.kind is EventKind.FAILED
+        return LastChoice(release, at, here, end.reason if end and failed else "")
+
     def choose(
-        self, key: TitleKey, copy_id: str, season: int | None = None, episode: int | None = None
+        self,
+        key: TitleKey,
+        copy_id: str,
+        season: int | None = None,
+        episode: int | None = None,
+        *,
+        by: str | None = None,
     ) -> Choice:
         self._answering()
         tracked = self._tracked(key)
@@ -678,6 +704,7 @@ class FakeEngine:
             grab = self._grabs[ref]
             grab.status, grab.attention = QueueStatus.NEEDS_ATTENTION, NO_ROOM
             grab.unfetched = True
+        self._chosen.append(((key, season), offered.name, self._now, ref, episode))
         return Choice(offered.name, ref, waits_for_room=lacks)
 
     def grab(

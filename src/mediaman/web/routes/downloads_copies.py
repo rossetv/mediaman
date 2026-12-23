@@ -126,7 +126,7 @@ def choose_copy(
         return found
     engine, title_key, _title = found
     try:
-        choice = engine.choose(title_key, body.id, body.season, body.episode)
+        choice = engine.choose(title_key, body.id, body.season, body.episode, by=admin)
     except AlreadyComing as exc:
         return respond_err(
             "already_coming", status=409, message=str(exc), release=exc.release, ref=exc.ref

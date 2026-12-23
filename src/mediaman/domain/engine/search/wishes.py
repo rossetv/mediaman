@@ -24,6 +24,7 @@ from typing import Any, NamedTuple, cast
 from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.api import (
     ANOTHER_COPY,
+    CHOICE_TAG,
     NO_ROOM_CAME,
     NOT_FETCHED,
     ChoiceWaits,
@@ -32,6 +33,7 @@ from mediaman.domain.engine.api import (
     GrabRefused,
     Kind,
     Landing,
+    LastChoice,
     Release,
     TitleKey,
 )
@@ -718,6 +720,88 @@ def tidy(conn: sqlite3.Connection, now: datetime) -> None:
         elif _is_bad(conn, row):
             why = "a download of it failed before"
             end(conn, ref, now, why, stopped=False, said="A download of it failed before")
+
+
+# --- The record of the copies chosen by hand ------------------------------
+
+
+def _choice_id(key: TitleKey, season: int | None) -> str:
+    return f"tmdb:{key.tmdb_id}" if key.kind == "movie" else f"tmdb:{key.tmdb_id}:s{season}"
+
+
+def record_choice(
+    conn: sqlite3.Connection,
+    unit: Unit,
+    key: TitleKey,
+    asked: tuple[int | None, int | None],
+    release: str,
+    ref: str,
+    by: str | None,
+) -> None:
+    """Keep in History that *by* chose *release* for the season and episode *asked*."""
+    season, episode = asked
+    title = state._title(conn, unit.kind, unit.title_id)
+    one = "" if episode is None else f" e:{episode}"
+    with state.own_transaction(conn):
+        log_audit(
+            conn,
+            _choice_id(key, season),
+            "copy_chosen",
+            f"Chose a copy of '{title['title'] if title else ''}': {release}. [ref:{ref}{one}]",
+            actor=by,
+        )
+
+
+def last_choice(
+    conn: sqlite3.Connection, key: TitleKey, season: int | None, episode: int | None
+) -> LastChoice | None:
+    """``Engine.last_choice``."""
+    if key.kind == "tv" and season is None:
+        raise ValueError("a show needs its season")
+    chosen = []
+    for detail, at in conn.execute(
+        "SELECT detail, created_at FROM audit_log WHERE action = 'copy_chosen'"
+        " AND media_item_id = ? ORDER BY id DESC",
+        (_choice_id(key, season),),
+    ):
+        tag = CHOICE_TAG.search(detail)
+        if tag and (episode is None or tag["episode"] in (None, str(episode))):
+            release = detail[: tag.start()].partition("': ")[2].removesuffix(".")
+            chosen.append((release, at, tag["ref"]))
+    if not chosen:
+        return None
+    if key.kind == "movie":
+        sql = (
+            "SELECT g.release_title FROM engine_movies t"
+            " JOIN engine_movie_files f ON f.id = t.file_id"
+            " JOIN engine_grabs g ON g.id = f.imported_from_grab_id"
+            " WHERE t.tmdb_id = ? AND g.picked = 1"
+        )
+        values: tuple[int | None, ...] = (key.tmdb_id,)
+    else:
+        sql = (
+            "SELECT g.release_title FROM engine_series t"
+            " JOIN engine_episodes e ON e.series_id = t.id"
+            " JOIN engine_episode_files f ON f.id = e.file_id"
+            " JOIN engine_grabs g ON g.id = f.imported_from_grab_id"
+            " WHERE t.tmdb_id = ? AND e.season_number = ? AND g.picked = 1"
+            " AND (? IS NULL OR e.episode_number = ?)"
+        )
+        values = (key.tmdb_id, season, episode, episode)
+    here = {row[0] for row in conn.execute(sql, values)}
+    release, at, ref = chosen[0]
+    end = conn.execute(
+        "SELECT kind, reason FROM engine_events WHERE ref = ?"
+        " AND kind IN ('failed', 'imported', 'cancelled') ORDER BY id DESC LIMIT 1",
+        (ref,),
+    ).fetchone()
+    no_good = end["reason"] if end and end["kind"] == "failed" and release not in here else ""
+    return LastChoice(
+        release,
+        datetime.fromisoformat(at),
+        any(name in here for name, _, _ in chosen),
+        no_good,
+    )
 
 
 # --- What is waited for ---------------------------------------------------

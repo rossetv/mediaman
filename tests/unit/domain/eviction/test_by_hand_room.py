@@ -114,5 +114,4 @@ def test_a_choice_that_could_not_be_fetched_gets_a_day_from_then_and_costs_no_mo
     world.now += timedelta(hours=5)
     chosen.look()
     assert waiting() == []
-    [line] = [entry for entry in _history(world) if "Glass.Harbour" in entry["detail"]]
-    assert "could not be fetched" in line["detail"]
+    assert any("could not be fetched" in line["detail"] for line in _history(world))

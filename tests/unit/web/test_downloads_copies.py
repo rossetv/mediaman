@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -16,15 +16,25 @@ from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.downloads import titles
 from mediaman.domain.downloads.queue import _reset_previous_queue
 from mediaman.domain.engine import current
-from mediaman.domain.engine.api import Evicted, NamesNoEpisode, NoRoom, PickNotServed
+from mediaman.domain.engine.api import (
+    Evicted,
+    NamesNoEpisode,
+    NoRoom,
+    PickNotServed,
+    TitleKey,
+)
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.indexers.newznab import NewznabError
+from mediaman.domain.engine.library import store
 from mediaman.domain.engine.live import unwritten
 from mediaman.domain.engine.migrate.rekey import REKEYED_KEY
 from mediaman.domain.library.catalog import clear_library_index
 from mediaman.web import register_security_middleware
 from mediaman.web.cookies import HOST_SESSION_COOKIE
+from mediaman.web.repository import activity
+from mediaman.web.repository.history import Filters, Viewer, history_page, viewer_for
 from mediaman.web.routes import downloads_act, downloads_copies
+from mediaman.web.routes.history import _build_item
 from mediaman.web.routes.watch import languages_api
 from tests.unit.domain.engine.search.everyday_home import NOW, post
 from tests.unit.domain.engine.search.test_by_hand import (  # noqa: F401 - fixtures
@@ -321,7 +331,7 @@ def test_a_copy_the_rules_that_bend_for_nobody_refuse_cannot_be_chosen(home, adm
     ],
 )
 def test_each_way_a_press_fails_has_its_code(admin, home, engine, monkeypatch, raised, expected):
-    def fail(*_args):
+    def fail(*_args, **_kwargs):
         raise raised
 
     key = _film(home)
@@ -396,3 +406,52 @@ def test_presses_sent_too_often_are_refused_with_how_long_to_wait(admin, limiter
 
     assert _refused(reply) == (429, "too_many_requests")
     assert reply.json()["retry_after"] > 0
+
+
+def test_a_chosen_copy_is_on_record_and_so_is_its_failing(home, conn, engine, admin):
+    key = _film(home)
+    home.indexer(post(WEB), post(OTHER, hours=48))
+    took = _take(admin, key, _copies(_look(admin, key))[OTHER]["id"])
+    assert took.status_code == 200, took.text
+    title = TitleKey("movie", int(key.removeprefix("movie-")))
+
+    def lines():
+        viewer = Viewer(1, "alex", "2026-01-01", is_admin=True)
+        days = activity.days(conn, viewer, NOW, UTC)
+        return {(line.before, line.more) for day in days for line in day.lines}
+
+    assert ("You chose a copy of", OTHER) in lines()
+    history = history_page(conn, viewer_for(conn, "alex"), Filters(action="downloads"))
+    (told,) = [_build_item(entry)["detail"] for entry in history.entries]
+    assert OTHER in told and "[ref" not in told
+    choice = engine().last_choice(title)
+    assert (choice.release, choice.here, choice.no_good) == (OTHER, False, "")
+
+    home.fail("the files could not be repaired")
+
+    assert home.client.sent == [OTHER, WEB]
+    assert engine().last_choice(title).no_good == "the files could not be repaired"
+    failed = f"{OTHER}: the files could not be repaired"
+    assert ("The copy chosen of", failed) in lines()
+
+
+def test_the_file_that_came_from_a_chosen_copy_is_known_as_chosen_by_hand(
+    home, conn, engine, admin
+):
+    key = _show(home)
+    one = "Example.Show.S01E01.1080p.WEB-DL.H.264-GRP"
+    home.indexer(post(one))
+    took = _take(admin, key, _copies(_look(admin, key, season=1))[one]["id"], season=1)
+    assert took.status_code == 200, took.text
+    title = TitleKey("tv", int(key.removeprefix("tv-")))
+    (grab,) = conn.execute("SELECT id FROM engine_grabs").fetchone()
+    episode = conn.execute("SELECT id FROM engine_episodes WHERE episode_number = 1").fetchone()
+    file = store.add_episode_file(
+        conn, episode["id"], "1.mkv", NOW.isoformat(), imported_from_grab_id=grab
+    )
+    assert file
+
+    assert engine().last_choice(title, 1).here
+    assert engine().last_choice(title, 1, 1).here
+    assert not engine().last_choice(title, 1, 2).here
+    assert engine().last_choice(title, 2) is None

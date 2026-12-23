@@ -32,6 +32,7 @@ Rules every implementation keeps, and every caller may rely on:
 from __future__ import annotations
 
 import hashlib
+import re
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
@@ -670,6 +671,23 @@ _SHORT = {
 }
 
 
+#: How the History line of a copy chosen by hand ends: the ref of its download and, where one
+#: episode was asked for, its number.
+CHOICE_TAG = re.compile(r" \[ref:(?P<ref>[^\]\s]+)(?: e:(?P<episode>\d+))?\]$")
+
+
+@dataclass(frozen=True)
+class LastChoice:
+    """The copy chosen by hand last, of a film or a season."""
+
+    release: str
+    at: datetime
+    #: A file there now, of what was asked, came from a copy chosen by hand.
+    here: bool
+    #: Why that last copy could not be had; "" while it comes or waits, and once it is in.
+    no_good: str = ""
+
+
 @dataclass(frozen=True)
 class Rejection:
     kind: RejectionKind
@@ -988,7 +1006,13 @@ class Engine(Protocol):
         ...
 
     def choose(
-        self, key: TitleKey, copy_id: str, season: int | None = None, episode: int | None = None
+        self,
+        key: TitleKey,
+        copy_id: str,
+        season: int | None = None,
+        episode: int | None = None,
+        *,
+        by: str | None = None,
     ) -> Choice:
         """Fetch the copy of ``offers`` whose ``Release.id`` is *copy_id*, over the home's own
         rules (``HOME_RULES``), for the season or episode given. One already coming is told as
@@ -1151,6 +1175,13 @@ class Engine(Protocol):
 
     def ids_of(self, key: TitleKey) -> TitleIds:
         """See ``TitleIds``. Raises ``UnknownTitle``."""
+        ...
+
+    def last_choice(
+        self, key: TitleKey, season: int | None = None, episode: int | None = None
+    ) -> LastChoice | None:
+        """The copy chosen by hand last for the film, or the season or one episode of it, a show
+        needing its season; None where none was."""
         ...
 
     def can_redownload(self, key: TitleKey, season: int | None = None) -> bool:
