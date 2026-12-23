@@ -898,9 +898,9 @@
       if (held) (tvs.length ? list : document.getElementById('account-sessions')).focus({ preventScroll: true });
     }
 
-    function ask(path, section, take) {
+    function ask(coming, section, take) {
       var turn = asked;
-      return MM.api.get(path).then(function (data) {
+      return coming.then(function (data) {
         if (turn !== asked) return;
         draw(section, data.tvs.filter(function (tv) {
           return !gone[tv.id] && (!take || take(tv));
@@ -911,14 +911,15 @@
       }, function () { /* A list that was not shown stays so. */ });
     }
 
-    function load() {
+    // *first*: as the page loads, when the TV bar has just asked for the person's own.
+    function load(first) {
       asked += 1;
-      ask('/api/tvs', mine);
-      if (others) ask('/api/tvs/all', others, function (tv) { return tv.kind === 'page' && tv.owner && (tv.people || [tv.owner]).indexOf(me) < 0; });
+      ask((first && MM.tvRemote && MM.tvRemote.listed()) || MM.api.get('/api/tvs'), mine);
+      if (others) ask(MM.api.get('/api/tvs/all'), others, function (tv) { return tv.kind === 'page' && tv.owner && (tv.people || [tv.owner]).indexOf(me) < 0; });
     }
 
     var me = mine.getAttribute('data-me');
-    load();
+    load(true);
     return {
       load: load,
       count: function () { return known ? mine.querySelector('.dev-list').children.length : null; },

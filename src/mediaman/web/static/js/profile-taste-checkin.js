@@ -812,6 +812,8 @@
     wire(dlg);
     document.body.appendChild(dlg);
     dlg.showModal();
+    // The page behind stands still: WebKit would scroll it on Space and Page Down.
+    dlg.letPageGo = MM.dom.holdPage();
     if (MM.inertPage) MM.inertPage.hold(dlg);
     show(deck === 'portrait' && !data.updating ? startAt(opts.at) : 0);
     var mine = dlg;
@@ -952,20 +954,22 @@
     setTimeout(function () {
       if (n.open) n.close();
       n.remove();
+      n.letPageGo();
       if (MM.inertPage) MM.inertPage.release(n);
       // Answers can put the picks being made, or where they stand, in the invitation's place.
       var rec = '[data-discover-row="recommended"]';
-      var back = [opener, document.querySelector(rec + ' .rec-line__taste'), document.querySelector(rec + ' .rec-ci__start'),
+      var held = [opener, document.querySelector(rec + ' .rec-line__taste'), document.querySelector(rec + ' .rec-ci__start'),
         document.querySelector(rec + ':not([inert])'), document.querySelector('.profile-btn')].filter(function (b) {
         return b && b.isConnected && !b.closest('[inert]') && b.getClientRects().length;
-      })[0];
+      });
+      // One the person can see, so that they stay where they were; the profile button always is.
+      // A button partly on screen is seen; the section, far taller, only whole.
+      var back = held.filter(function (b) {
+        var r = b.getBoundingClientRect();
+        return b.matches(rec) ? r.top >= 0 && r.bottom <= window.innerHeight : r.bottom > 0 && r.top < window.innerHeight;
+      })[0] || held[0];
       if (back && back.matches(rec) && !back.hasAttribute('tabindex')) back.setAttribute('tabindex', '-1');
-      if (back && typeof back.focus === 'function') {
-        back.focus({ preventScroll: true });
-        // A focus the page is not showing is no focus: bring it in, gently.
-        var r = back.getBoundingClientRect();
-        if (r.top < 0 || r.bottom > window.innerHeight) back.scrollIntoView({ block: 'center', behavior: calm.matches ? 'auto' : 'smooth' });
-      }
+      if (back && typeof back.focus === 'function') back.focus({ preventScroll: true });
       if (then) then();
     }, calm.matches ? 0 : OUT_MS);
   }
