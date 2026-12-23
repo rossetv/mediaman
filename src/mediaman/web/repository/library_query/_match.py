@@ -189,6 +189,13 @@ def _near(a: str, b: str, most: int) -> bool:
     return row[-1] <= most
 
 
+def _swapped(a: str, b: str) -> bool:
+    """Whether *a* is *b* with two neighbouring letters swapped."""
+    return any(
+        a[i] != a[i + 1] and a[:i] + a[i + 1] + a[i] + a[i + 2 :] == b for i in range(len(a) - 1)
+    )
+
+
 def _word_is(typed: str, word: str, last: bool) -> bool:
     return typed == word or (last and len(typed) >= 2 and word.startswith(typed))
 
@@ -199,9 +206,11 @@ def _word_fits(typed: str, word: str, last: bool) -> bool:
     a, b = _stem(typed), _stem(word)
     if a == b:
         return True
-    # A typo is forgiven only in a word long enough that another word is not meant.
-    if len(a) < 5 or typed.isdigit() or word.isdigit():
+    if typed.isdigit() or word.isdigit():
         return False
+    # A typo is forgiven only in a word long enough that another word is not meant.
+    if len(a) < 5:
+        return len(typed) == 4 and _swapped(typed, word)
     return _near(a, b, 2 if len(a) >= 9 else 1)
 
 

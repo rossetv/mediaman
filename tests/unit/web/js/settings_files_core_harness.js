@@ -59,7 +59,7 @@ async function page(answers = {}) {
     UIFeedback: {
       toast(message, opts) {
         const node = build(doc, ['div', { class: 'ui-toast' }]);
-        toasts.push({ message, node, undo: opts.action && opts.action.onClick });
+        toasts.push({ message, node, undo: opts && opts.action && opts.action.onClick });
         return node;
       },
       success(message) { toasts.push({ message }); },
@@ -159,6 +159,14 @@ const scenarios = {
     const before = p.saves().length;
     await p.tick();
     return { counting, before, result, last: p.saves()[1] && p.saves()[1].profiles[0].max_quality };
+  },
+
+  async saidOfFolders() {
+    const p = await page({ [SAVE]: answer({ roots: [{ id: 1, path: '/media/tv', away: true }],
+      said: ['The library folder /media/tv isn’t connected.', 'One sentence.', 'Another.'] }) });
+    p.F.profile(7).max_quality = 'Bluray-1080p';
+    await p.F.save();
+    return p.toasts.map((t) => t.message);
   },
 
   async refused() {

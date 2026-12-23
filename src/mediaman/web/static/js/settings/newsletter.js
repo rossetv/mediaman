@@ -85,7 +85,7 @@
         rows.close(newsletterPanel, clearStatus);
       }
 
-      // A send needs Email, from the provider chosen, and a Base URL; say what is missing in
+      // A send needs Email, from the provider chosen, and a Web address; say what is missing in
       // the words the server answers with, or that a change waits for Save Settings.
       function field(id) { return document.getElementById(id); }
       function fieldText(id) { var f = field(id); return f ? f.value : ''; }
@@ -101,15 +101,15 @@
           needs.push('set up Email under Integrations');
         }
         var url = baseUrlField ? baseUrlField.value.trim() : '';
-        if (baseUrlField && !url) needs.push('set Base URL under General & Schedule');
-        else if (url && !/^https?:\/\//i.test(url)) needs.push('make Base URL start with http:// or https://');
+        if (baseUrlField && !url) needs.push('set a Web address under General & Schedule');
+        else if (url && !/^https?:\/\//i.test(url)) needs.push('make the Web address start with http:// or https://');
         if (needs.length) {
           var text = needs.join(' and ') + ' first';
           return text.charAt(0).toUpperCase() + text.slice(1);
         }
         var sb = MM.settings.savebar;
         var unsaved = sb && sb.isEdited && setupFields.some(function (f) { return f && sb.isEdited(f); });
-        return unsaved ? 'Save Settings first, so the new email or Base URL settings are used' : '';
+        return unsaved ? 'Save Settings first, so the new email or Web address settings are used' : '';
       }
       function noteBaseUrl() {
         if (!baseNote) return;

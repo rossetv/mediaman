@@ -208,9 +208,7 @@ def settings_page(request: Request) -> Response:
             "engine_on": engine_mode() == "on",
             "storage_shape": storage_shape(conn),
             # Neither waits on a disk or on NZBGet: the page reads the rest.
-            "setup_state": _sent_with_pane(
-                "setup", partial(state.admin_state, conn, username, look=False)
-            ),
+            "setup_state": _sent_with_pane("setup", partial(state.admin_state, conn, username)),
             "downloading_known": known,
             "downloads_well": _downloads_well(known),
             "service_answers": _sent_with_pane(

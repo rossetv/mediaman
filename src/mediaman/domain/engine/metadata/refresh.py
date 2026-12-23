@@ -555,7 +555,11 @@ def _of_one_name(
 ) -> list[NamedTitle]:
     """The other titles known by a name of *info*'s, the most popular first: its own name and a few
     of its others are asked for, a call each."""
-    others = {fold(t.title): plain_name(t.title) for t in info.alt_titles if t.title.isascii()}
+    others = {
+        fold(t.title): plain_name(t.title)
+        for t in info.alt_titles
+        if t.title.isascii() and t.source != "country"
+    }
     others = {k: n for k, n in others.items() if k not in ("", fold(info.title))}
     names = [plain_name(info.title), *sorted(others.values(), key=len)[:_OTHER_NAMES]]
     found = {title.tmdb_id: title for name in names for title in ask(name)}

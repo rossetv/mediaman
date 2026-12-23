@@ -817,6 +817,7 @@ def test_mail_says_the_persons_choice_and_whether_a_notice_waits(
     client, fake, conn, monkeypatch, choice
 ):
     monkeypatch.setattr(catalog_api, "load_mailer", lambda *_a: object())
+    insert_settings(conn, base_url="https://watch.example.org")
     conn.execute(
         "UPDATE admin_users SET email = 'mia@example.com', notify_ready = ? WHERE username = 'mia'",
         (int(choice == "on"),),

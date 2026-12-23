@@ -33,6 +33,10 @@ _THREE_D = _tags(
     r"3d|bd3d|3dbd|hsbs|hou|(?:half|h)[-_. ]sbs|half[-_. ]?(?:sbs|ou)|(?:full|f)[-_. ]?(?:sbs|ou)"
 )
 _UPSCALED = _tags(r"(?:ai[-_. ]?)?up-?scal(?:ed?|ing)|ai[-_. ]?enhanced|aius|upsuhd")
+_LOCKED = _tags(
+    r"passworded|(?:password|pw)[-_. ]?protected"
+    r"|(?:password|pass|pw)[-_. ](?:inside|in[-_. ](?:the[-_. ])?(?:nfo|desc(?:ription)?))"
+)
 _SUBTITLE_PACK = _tags(r"sub(?:s|title)?[-_. ]?pack|subspack")
 # A pack too, unless it says which subtitles a release carries ("Forced.Subs.Only", "[Sub Only]").
 _SUBS_ONLY = _tags(r"sub(?:s|titles?)?[-_. ]?only")
@@ -96,7 +100,9 @@ def _title_end(name: str, title: str) -> int:
 def _after_title(name: str, title_end: int, group: str | None) -> str:
     """The tags after the title, without the release group: where a word is a tag, not a name."""
     tail = name[title_end:]
-    if group and not any(p.fullmatch(group) for p in (_EXTRAS, _SUBTITLE_PACK, _UPSCALED)):
+    # "pw-protected" reads as a group "protected", which would take half the tag with it.
+    tags = any(p.fullmatch(group or "") for p in (_EXTRAS, _SUBTITLE_PACK, _UPSCALED))
+    if group and not (tags or group.lower().startswith("protected")):
         tail = re.sub(rf"-{re.escape(group)}(?![a-z0-9]).*$", "", tail, flags=re.I)
     return tail
 
@@ -153,6 +159,7 @@ def _unfit(tail: str, series: ParsedSeries | None) -> str | None:
         (_HARDCODED, "it has hardcoded subtitles", False),
         (_THREE_D, "it is a 3D copy", True),
         (_UPSCALED, "it is an upscaled picture", False),
+        (_LOCKED, "it needs a password", False),
     ):
         for tag in pattern.finditer(tail):
             # Of the 3D tags only the bare one is a word a title could hold.

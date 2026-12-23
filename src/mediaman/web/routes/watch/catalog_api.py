@@ -58,11 +58,13 @@ from mediaman.domain.library.metadata.plex_watch import (
 )
 from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.domain.mail.choices import user_choices
+from mediaman.domain.mail.links import site_of
 from mediaman.domain.mail.provider import load_mailer
 from mediaman.platform.db import get_db
 from mediaman.platform.idle_pool import IdlePool
 from mediaman.platform.rate_limit import RateLimiter
 from mediaman.platform.storage import disk_cache
+from mediaman.shared.settings_reader import get_string_setting
 from mediaman.shared.time import now_iso, now_utc
 from mediaman.shared.title_path import title_path
 from mediaman.shared.title_states import ACTION_IN_LIBRARY, ACTION_PARTIAL
@@ -1158,11 +1160,13 @@ def mail_of(
     conn: sqlite3.Connection, secret_key: str, username: str, email: str | None
 ) -> str | None:
     """Whether a ready email will reach this person: "on" or "off" by their choice, "none"
-    with no address; None where the server sends no mail."""
+    with no address; None where the server sends no mail, or could not mail the link that
+    would confirm an address."""
     if load_mailer(conn, secret_key) is None:
         return None
     if email is None:
-        return "none"
+        site = site_of(get_string_setting(conn, "base_url", secret_key=secret_key))
+        return "none" if site else None
     choices = user_choices(conn, username)
     return "on" if choices and choices["ready"] else "off"
 

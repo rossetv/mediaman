@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import tracemalloc
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -636,6 +637,21 @@ class TestSafePlexSession:
         monkeypatch.setattr(http_requests.Session, "request", fake_super_request)
         with pytest.raises(SafeHTTPError):
             _SafePlexSession().get("http://h.example/streamed")
+
+    def test_holds_a_body_once_while_reading_it(self):
+        size = 7 * 1024 * 1024
+        resp = self._stub_response()
+        resp.iter_content = lambda chunk_size: (
+            b"x" * chunk_size for _ in range(size // chunk_size)
+        )
+        tracemalloc.start()
+        try:
+            body = _SafePlexSession._read_capped(resp, size)
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        assert type(body) is bytes and len(body) == size
+        assert peak < size * 1.5
 
     def test_normalises_int_timeout_to_tuple(self, monkeypatch):
         """plexapi often passes a single int timeout — we coerce to (5, 30)."""

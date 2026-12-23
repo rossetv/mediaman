@@ -155,7 +155,7 @@ class Problem:
     days: int | None = None
     #: Each library's own folder, where the problem has several and ``path`` names only one.
     folders: tuple[tuple[str, str], ...] = ()
-    #: Set where the folder is empty and waits for a person's yes.
+    #: Set where mediaman could not write to the folder when it was chosen.
     asks: Asks | None = None
 
 

@@ -210,10 +210,10 @@ JOBS = [
     ),), [E1, BRAVO], ends=(failures.NO_VIDEO,))),
     _job("a dub nobody asked for: the original", Job(_film(original_language="en"), ((
         post(_fm("GERMAN.1080p.BluRay.x264-BRAVO"), gb=12), post(FILM, gb=8),
-    ),), [FILM]), _xfail("the default profile prefers no language, so a bigger dub is taken")),
+    ),), [FILM])),
     _job("only a dub nobody asked for: nothing", Job(_film(original_language="en"), ((
         post(_fm("GERMAN.1080p.BluRay.x264-BRAVO"), gb=12),
-    ),), []), _xfail("a dub named in another language alone is taken where nothing else is")),
+    ),), [])),
     _job("no language in the name: taken", Job(_film(original_language="en"), ((
         post(FILM, gb=8),
     ),), [FILM])),
@@ -514,3 +514,12 @@ def test_a_copy_that_will_not_play_never_comes_back(home, monkeypatch):
     wont_play()
 
     assert home.client.sent == [second, third]
+
+
+@pytest.mark.parametrize(("tags", "sent"), [("VOSTFR.", 0), ("", 1)])
+def test_another_copy_asked_for_is_no_french_subtitled_one(home, tags, sent):
+    film = home.film(have=_fm("720p.WEB-DL.x264-ALPHA"), original_language="en")
+    home.indexer(post(_fm(f"{tags}1080p.WEB-DL.x264-BRAVO"), gb=8))
+    home.parts[0].retry_later(film, frozenset({film.title_id}))
+    home.run_waiting()
+    assert len(home.client.sent) == sent

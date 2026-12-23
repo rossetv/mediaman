@@ -335,13 +335,13 @@ def test_a_refused_save_brings_the_refused_field_out_from_under_the_bar() -> Non
 
 def test_refused_field_is_named_by_its_label_in_a_sentence() -> None:
     text = _run("fieldError")["text"]
-    assert "Base URL must start with http:// or https://." in text
-    assert "must be between 1 and 365 days." in text
+    assert "Web address: enter an address that starts with http:// or https://." in text
+    assert "enter a number from 1 to 365 days." in text
     # a label that already names the unit does not have it said twice
-    assert "Minimum age must be between 1 and 365 days." in text
+    assert "Minimum age: enter a number from 1 to 365 days." in text
     assert "in days must" not in text
     # a field the page does not show falls back to its key in words
-    assert "Mystery key is not valid." in text
+    assert "Mystery key: that value can’t be saved." in text
     assert "base_url" not in text and "got" not in text
 
 
@@ -351,13 +351,13 @@ def test_each_refused_field_is_marked_with_its_reason_until_it_is_edited() -> No
     assert out["url"] == {
         "invalid": "true",
         "reasonClass": reason_class,
-        "reason": "Base URL needs a server name after http:// or https://.",
+        "reason": "Web address: add a server name after http:// or https://.",
         "describedBy": "base_url-refused",
     }
     assert out["age"] == {
         "invalid": "true",
         "reasonClass": reason_class,
-        "reason": "Minimum age must be between 1 and 365 days.",
+        "reason": "Minimum age: enter a number from 1 to 365 days.",
         "describedBy": "min_age_days-refused",
     }
     assert out["ageReasonEndsRow"] == "min_age_days-refused"
@@ -399,7 +399,7 @@ def test_a_refused_address_is_left_out_and_the_other_edits_are_saved() -> None:
 def test_a_number_outside_its_range_is_refused_before_it_is_sent() -> None:
     out = _run("rangeChecked")
     assert out["sentHigh"] == 0
-    assert out["status"] == "Grace period must be between 1 and 90 days."
+    assert out["status"] == "Grace period: enter a number from 1 to 90 days."
     assert (out["invalid"], out["focus"]) == ("true", True)
     assert out["sentLow"] == 0
     assert out["sentInRange"] == [90]
@@ -1762,7 +1762,7 @@ def test_a_refused_field_of_a_hidden_mail_provider_brings_that_provider_up() -> 
     # the row holds the reason under the field, so it is the row that is brought out from under the bar
     assert out["revealed"] == ["fld-row"]
     # the bar says why, as it does for a refusal over a field in view
-    assert out["status"].endswith("host must be a host name or an IP address.")
+    assert out["status"].endswith("host: enter a host name or an IP address.")
 
 
 def test_bringing_up_a_refused_mail_provider_keeps_what_was_typed_for_the_one_left() -> None:
@@ -1774,10 +1774,10 @@ def test_bringing_up_a_refused_mail_provider_keeps_what_was_typed_for_the_one_le
 
 def test_a_refused_field_is_given_the_servers_reason() -> None:
     out = _run("fieldReasons")
-    assert out["smtp_port"] == "SMTP port must be a number from 1 to 65535."
-    assert out["ses_region"] == "Amazon SES region must be an AWS region, such as eu-west-1."
-    assert out["smtp_host"] == "SMTP server must be a host name or an IP address."
-    assert out["smtp_from_address"] == "SMTP from address must be an email address."
+    assert out["smtp_port"] == "SMTP port: enter a number from 1 to 65535."
+    assert out["ses_region"] == "Amazon SES region: enter an AWS region, such as eu-west-1."
+    assert out["smtp_host"] == "SMTP server: enter a host name or an IP address."
+    assert out["smtp_from_address"] == "SMTP from address: enter an email address."
 
 
 def test_a_shorter_email_card_at_the_end_of_the_list_leaves_the_select_where_it_was() -> None:

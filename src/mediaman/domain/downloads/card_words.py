@@ -37,7 +37,7 @@ def _search_words(item: titles.Item) -> str:
     told = item.get("told", "")
     if item.get("looking") or told in ("another", "turn"):
         return "Looking for a copy"
-    # One whose folder waits for a yes is not looked for, whatever the last search said.
+    # One whose folder takes no writing is not looked for, whatever the last search said.
     if told in ("news_server", "library_away") or item.get("asks"):
         return "On hold"
     if told in ("no_space", "unsure_no_space"):

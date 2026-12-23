@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 from mediaman.domain.auth._password_hash_helpers import _sanitise_log_field
 from mediaman.domain.auth.middleware import get_current_admin
 from mediaman.domain.library.scanner.repository import delete_show_scheduled_deletions
+from mediaman.domain.media_actions.keep import kept_words
 from mediaman.domain.scheduled_actions import resolve_keep_decision
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import RateLimiter
@@ -167,7 +168,7 @@ def _hold_seasons(
             conn,
             season_id,
             "kept" if decision.action == ACTION_PROTECTED_FOREVER else "snoozed",
-            f"Kept for {duration} by {admin} as the show keep ended",
+            f"{kept_words(duration)} by {admin} as the show keep ended",
             actor=admin,
         )
     return set_protected_state(conn, to_update=to_update, to_insert=to_insert, to_delete=to_delete)

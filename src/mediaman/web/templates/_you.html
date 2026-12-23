@@ -9,7 +9,7 @@
 {# Where watch/you.js is sure to open the pane, its frame and the wait in it are drawn before any script has come. #}
 {% set _frame = ('settings' if _opens == 'settings' and is_admin else 'history' if _opens == 'history'
                  else 'profile' if _view in ('profile', 'account') else '') %}
-<div class="you{{ _width }}{% if _frame %} is-open is-loading{% endif %}" id="you"{% if _frame %} data-wait="{{ _frame }}"{% else %} hidden{% endif %}{% if is_admin %} data-admin{% endif %}>
+<div class="you{{ _width }}{% if _frame %} is-open is-loading{% endif %}" id="you"{% if _frame %} data-wait="{{ _frame }}"{% else %} hidden{% endif %}{% if is_admin %} data-admin{% endif %} data-taste-style="/static/css/_taste_checkin.css?v={{ asset_v('css/_taste_checkin.css') }}" data-taste-script="/static/js/profile-taste-checkin.js?v={{ asset_v('js/profile-taste-checkin.js') }}">
   <div class="you__veil" data-you-close></div>
   <section class="you__panel" role="dialog" aria-modal="true" aria-labelledby="you-title" tabindex="-1">
     <div class="you__grab" aria-hidden="true"></div>

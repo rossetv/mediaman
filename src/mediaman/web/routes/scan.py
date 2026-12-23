@@ -214,7 +214,8 @@ def api_library_sync(request: Request, admin: str = Depends(get_current_admin)) 
             ip=get_client_ip(request),
             detail=counts,
         )
-        return respond_ok(counts)
+        left: dict[str, object] = {k: v for k, v in result.items() if k in ("unread", "gone")}
+        return respond_ok({**counts, **left})
     except SyncBusy:
         return respond_err(
             "busy",
