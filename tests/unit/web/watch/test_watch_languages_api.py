@@ -25,7 +25,7 @@ from mediaman.domain.engine.api import (
     RejectionKind,
     ReleaseGone,
 )
-from mediaman.domain.engine.grab.grabber import LibraryAsks, LibraryAway, LibraryWaking
+from mediaman.domain.engine.grab.grabber import LibraryAway, LibraryShut, LibraryWaking
 from mediaman.domain.engine.library import store
 from mediaman.domain.eviction.disks import LibraryDisk
 from mediaman.domain.library.metadata.plex_watch import (
@@ -987,13 +987,16 @@ def test_a_copy_a_person_picked_is_taken_as_picked_by_hand(alice, engine, monkey
 
 @pytest.mark.parametrize(
     ("role", "said"),
-    [("admin", "Check its permissions."), ("viewer", "An admin has to look at it.")],
+    [
+        ("admin", "mediaman can’t write to the films folder. Check its permissions."),
+        ("viewer", "An admin has to look at the library first."),
+    ],
 )
 def test_a_copy_asked_while_the_titles_folder_takes_no_writing_says_that(
     alice, engine, conn, monkeypatch, role, said
 ):
     def refuse(*args, **kwargs):
-        raise LibraryAsks("/media/films is empty", Asks("films", "settings"))
+        raise LibraryShut("/media/films takes no writing", Asks("films", "settings"))
 
     _search(alice)
     monkeypatch.setattr(engine, "grab", refuse)
@@ -1002,4 +1005,4 @@ def test_a_copy_asked_while_the_titles_folder_takes_no_writing_says_that(
 
     message = _ask(alice).json()["message"]
 
-    assert message == (f"mediaman can’t write to the films folder. {said} Nothing was asked for.")
+    assert message == f"{said} Nothing was asked for."
