@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import random
 import re
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -36,7 +36,8 @@ def _guide(places):
     return [
         {
             "tmdb_episode_id": i, "season_number": season, "episode_number": number,
-            "title": TITLES[i], "air_date_utc": f"2020-01-{i - 90:02d}",
+            "title": TITLES.get(i, f"Part {i}"),
+            "air_date_utc": str(date(2020, 1, 1) + timedelta(days=i)),
         }
         for i, (season, number) in places.items()
     ]  # fmt: skip
@@ -388,92 +389,96 @@ def _changed(rng, places):
     if what == "swap":
         other = rng.choice(list(places))
         places[here], places[other] = places[other], places[here]
-    elif what in ("insert", "new"):
-        gone = [i for i in TITLES if i not in places]
-        if what == "insert" or not gone:
-            places = {i: (s, n + (s == season and n >= number)) for i, (s, n) in places.items()}
-        if gone:
-            taken = set(places.values())
-            free = next(n for n in range(1, 20) if (season, n) not in taken)
-            places[rng.choice(gone)] = (season, free)
-    elif what == "drop" and len(places) > 2:
+    elif what == "drop":
         del places[here]
     elif what == "season":
         taken = {n for s, n in places.values() if s == 3 - season}
-        places[here] = (3 - season, next(n for n in range(1, 20) if n not in taken))
+        places[here] = (3 - season, next(n for n in range(1, 60) if n not in taken))
+    else:
+        if what == "insert":
+            places = {i: (s, n + (s == season and n >= number)) for i, (s, n) in places.items()}
+        taken = set(places.values())
+        free = next(n for n in range(1, 60) if (season, n) not in taken)
+        places[rng.choice([i for i in range(100, 160) if i not in places])] = (season, free)
     return places
 
 
-def test_whatever_the_guide_does_each_file_keeps_its_number_and_each_episode_has_a_row(conn):
+def test_whatever_the_guide_does_files_keep_their_numbers_and_wishes_their_episodes(conn):
     rng = random.Random(7)
-    first = {100: (1, 1), 101: (1, 2), 102: (1, 3), 103: (2, 1)}
-    for show in range(40):
+    first = {100 + n: (1 + n // 13, 1 + n % 13) for n in range(26)}
+    for show in range(25):
         series = store.add_series(conn, tmdb_id=show + 1, title=f"Example {show}", now=NOW)
         places, fetched = first, set()
-        for _ in range(6):
+        for _ in range(8):
+            stored = store.list_episodes(conn, series)
+            numbers = {(r["season_number"], r["episode_number"]): r for r in stored}
+            # The row of a number the guide has comes last, and so counts.
+            told = sorted(stored, key=lambda r: r["gone_from_source_at"] is None)
+            wishes = {r["tmdb_episode_id"]: bool(r["monitored"]) for r in told}
             store.refresh_episodes(conn, series, _guide(places), LATER)
-            rows = store.list_episodes(conn, series)
-            at = _by_number(conn, series)
+
+            rows, at = store.list_episodes(conn, series), _by_number(conn, series)
             assert len(at) == len(rows)
-            assert {
-                r["tmdb_episode_id"]: p for p, r in at.items() if p in places.values()
-            } == places
+            assert {at[p]["tmdb_episode_id"]: p for p in places.values()} == places
             assert _files(conn, series) == {(s, n): f"S{s}E{n}.mkv" for s, n in fetched}
-            missing = {p for p, r in at.items() if p in places.values() and p not in fetched}
+            missing = set()
+            for episode, place in places.items():
+                there = numbers.get(place)
+                if episode in wishes:
+                    wish = wishes[episode]
+                elif there is not None and there["tmdb_episode_id"] not in places:
+                    wish = bool(there["monitored"])  # its number's episode, listed anew
+                else:
+                    wish = True
+                if wish and place not in fetched:
+                    missing.add(place)
             looked_for = {
                 (r["season_number"], r["episode_number"])
                 for r in wanted.wanted_episodes(conn, lambda f, p: False)
                 if r["series_id"] == series
             }
-            # A season the guide has nothing of may still be real, and somebody asked for it.
-            seasons = {season for season, _ in places.values()}
-            looked_for = {place for place in looked_for if place[0] in seasons}
             assert looked_for == missing
+
             for season, number in sorted(looked_for):
-                if rng.random() < 0.7:
+                if rng.random() < 0.4:
                     path = f"S{season}E{number}.mkv"
                     store.add_episode_file(conn, at[season, number]["id"], path, NOW)
                     fetched.add((season, number))
+            off = [p for p in sorted(places.values()) if rng.random() < 0.05]
+            store.set_episodes_monitored(conn, [at[p]["id"] for p in off], False)
             places = _changed(rng, places)
 
 
-def _long_show(conn, count, **fields):
-    """A show of *count* episodes, each with a file, and the guide's list with all of them in a
-    second season."""
-    listed = [
-        {"tmdb_episode_id": n, "season_number": 1, "episode_number": n, "title": f"Part {n}"}
-        for n in range(1, count + 1)
-    ]
-    series = store.add_series(conn, tmdb_id=1, title="Example Show", now=NOW, **fields)
-    store.refresh_episodes(conn, series, listed, NOW)
-    for row in store.list_episodes(conn, series):
-        store.add_episode_file(conn, row["id"], f"{row['episode_number']}.mkv", NOW)
-    return series, [{**ep, "season_number": 2} for ep in listed]
+def _long_guide(count, season=1):
+    return _guide({100 + n: (season, n) for n in range(1, count + 1)})
 
 
-def test_a_show_renumbered_at_once_is_looked_for_five_episodes_at_a_time(conn):
-    series, moved = _long_show(conn, 12)
-    for upto in (5, 10, 12, 12):
-        store.refresh_episodes(conn, series, moved, LATER)
-        assert _wanted(conn) == {(2, n) for n in range(1, upto + 1)}
+def test_a_show_renumbered_at_once_is_wanted_whole_at_its_new_numbers(conn):
+    series = _stored(conn, {100 + n: (1, n) for n in range(1, 13)})
+    for _ in range(2):
+        store.refresh_episodes(conn, series, _long_guide(12, season=2), LATER)
+        assert _wanted(conn) == {(2, n) for n in range(1, 13)}
     assert len(_files(conn, series)) == 12
 
 
-def test_what_a_person_says_of_an_episode_that_waits_stands(conn):
-    series, moved = _long_show(conn, 12)
-    store.refresh_episodes(conn, series, moved, LATER)
-    wanted.set_episodes_wanted(conn, series, [(2, 12)], True)
-    assert (2, 12) in _wanted(conn)
-    wanted.set_episodes_wanted(conn, series, [(2, 3)], False)
-    for _ in range(3):
-        store.refresh_episodes(conn, series, moved, LATER)
-    assert _wanted(conn) == {(2, n) for n in range(1, 13) if n != 3}
+@pytest.mark.parametrize("policy", ["future", "none"])
+@pytest.mark.parametrize("asked", [(4, 5, 6), (4,)])
+def test_what_is_still_to_be_fetched_stays_wanted_when_the_season_shifts(conn, policy, asked):
+    series = store.add_series(conn, tmdb_id=1, title="Example Show", now=NOW)
+    store.refresh_episodes(conn, series, _long_guide(6), NOW)
+    ids = [r["id"] for (_, n), r in _by_number(conn, series).items() if n not in asked]
+    store.set_episodes_monitored(conn, ids, False)
+    conn.execute("UPDATE engine_series SET monitor_new = ?", (policy,))
+    conn.commit()
+    shifted = {100 + n: (1, n + (n >= 4)) for n in range(1, 7)}
+    for _ in range(2):
+        store.refresh_episodes(conn, series, _guide({**shifted, 150: (1, 4)}), LATER)
+        assert _wanted(conn) == {(1, n + 1) for n in asked}
 
 
 @pytest.mark.parametrize("off", ["the show", "its season", "its season, evicted", "the episodes"])
 def test_a_move_turns_nothing_on_that_was_off(conn, off):
-    series, moved = _long_show(conn, 7)
-    store.refresh_episodes(conn, series, [*moved[6:], *_long_guide(6)], NOW)
+    series = _stored(conn, {**{100 + n: (1, n) for n in range(1, 7)}, 107: (2, 7)})
     if off == "the show":
         wanted.unmonitor(conn, "series", series, None, NOW)
     elif off == "its season":
@@ -482,13 +487,19 @@ def test_a_move_turns_nothing_on_that_was_off(conn, off):
         wanted.set_episodes_wanted(conn, series, [(1, n) for n in range(1, 7)], False)
     else:
         wanted.mark_evicted(conn, "series", series, 1, NOW)
-    before = _wanted(conn)
     for _ in range(3):
-        store.refresh_episodes(conn, series, moved, LATER)
-        assert _wanted(conn) == before
+        store.refresh_episodes(conn, series, _long_guide(7, season=2), LATER)
+        assert _wanted(conn) == set()
 
 
-def _long_guide(count):
-    return [
-        {"tmdb_episode_id": n, "season_number": 1, "episode_number": n} for n in range(1, count + 1)
-    ]
+def test_a_file_put_back_at_its_number_is_turned_on_only_where_it_was(conn, lib, show):
+    store.refresh_episodes(conn, show, _guide({100: (1, 1), 101: (1, 2)}), NOW)
+    _on_disk(conn, lib[0], show)
+    travelled = _by_number(conn, show)[1, 2]["id"]
+    conn.execute(
+        "UPDATE engine_episodes SET episode_number = 3, monitored = 0 WHERE id = ?", (travelled,)
+    )
+    conn.commit()
+    store.refresh_episodes(conn, show, _guide({100: (1, 1), 104: (1, 2), 101: (1, 3)}), LATER)
+    on = {n: r["monitored"] for (_, n), r in _by_number(conn, show).items()}
+    assert on == {1: 1, 2: 0, 3: 0} and (1, 2) in _files(conn, show)
