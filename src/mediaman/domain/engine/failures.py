@@ -64,6 +64,8 @@ CUT_SHORT = "the download's file was cut short as the disk was full"
 STOOD_STILL = "NZBGet stopped working on the download"
 #: The reasons that say nothing against a release the first time: it is only blocked for a second.
 FORGIVEN_ONCE = (CUT_SHORT, STOOD_STILL)
+#: The reasons of a release a person asked for another copy in place of.
+_BY_A_PERSON = (state.REFUSED, state.TRIED_ANOTHER)
 #: How soon after the first the second must come to say something: months apart they are chance.
 AGAIN_WITHIN = timedelta(days=7)
 #: Why a grab failed that NZBGet turned away as one it has or had already, with no files of it left.
@@ -553,14 +555,20 @@ def bad_uploads(conn: sqlite3.Connection, kind: str, title_id: int) -> BadUpload
     from mediaman.domain.engine.grab.grabber import GONE, SUSPECT
 
     # These say nothing of the post itself, which another may well have whole.
-    not_the_post = (GONE, SUSPECT, SKIPPED, SET_ASIDE, state.REFUSED, state.TRIED_ANOTHER)
+    not_the_post = (GONE, SUSPECT, SKIPPED, SET_ASIDE)
     broken: dict[tuple[str, ...], list[int]] = {}
     dropped: dict[tuple[str, ...], list[tuple[int, str]]] = {}
+    refused: set[tuple[str, ...]] = set()
     for title, size, reason, made in conn.execute(
         "SELECT release_title, size_bytes, reason, created_at FROM engine_blocklist WHERE kind = ?"
-        " AND title_id = ? AND size_bytes IS NOT NULL AND reason NOT LIKE ? AND reason NOT LIKE ?",
+        " AND title_id = ? AND reason NOT LIKE ? AND reason NOT LIKE ?",
         (kind, title_id, *(f"{start}%" for start in _ANOTHERS)),
     ):
+        if reason in _BY_A_PERSON:
+            refused.add(release_key(title, with_year=True))
+            continue
+        if size is None:
+            continue
         if reason in PROVED_BAD:
             broken.setdefault(release_key(title), []).append(size)
         if reason not in not_the_post:
@@ -572,21 +580,10 @@ def bad_uploads(conn: sqlite3.Connection, kind: str, title_id: int) -> BadUpload
         (kind, title_id, *(f"{start}%" for start in _ANOTHERS)),
     ):
         others.setdefault(release_key(title, with_year=True), []).extend([size] if size else [])
-    refused = _refused(conn, kind, title_id)
     if kind == "movie":
-        return BadUploads(broken, others, {}, {}, dropped, refused)
+        return BadUploads(broken, others, {}, {}, dropped, frozenset(refused))
     shut, packs = _shut(conn, title_id), _shut_packs(conn, title_id)
-    return BadUploads(broken, others, shut, packs, dropped, refused)
-
-
-def _refused(conn: sqlite3.Connection, kind: str, title_id: int) -> frozenset[tuple[str, ...]]:
-    """The releases a person asked for another copy in place of, however posted again."""
-    names = conn.execute(
-        "SELECT release_title FROM engine_blocklist WHERE kind = ? AND title_id = ?"
-        " AND reason IN (?, ?)",
-        (kind, title_id, state.REFUSED, state.TRIED_ANOTHER),
-    )
-    return frozenset(release_key(name, with_year=True) for (name,) in names)
+    return BadUploads(broken, others, shut, packs, dropped, frozenset(refused))
 
 
 def _names_another(conn: sqlite3.Connection, series_id: int) -> Callable[[str], str | None]:
@@ -852,7 +849,9 @@ def _is_shut(ctx: TitleContext, candidate: Candidate, bad: BadUploads) -> bool:
     return too_early(bad.shut[e] for e in lacking or held if e in bad.shut)
 
 
-def why_blocked(conn: sqlite3.Connection, ctx: TitleContext, candidate: Candidate) -> str:
+def why_blocked(
+    conn: sqlite3.Connection, ctx: TitleContext, candidate: Candidate, bad: BadUploads
+) -> str:
     """Why ``is_blocked`` holds *candidate*, in words for a person."""
     # Imported here: the grabber leads back to this module.
     from mediaman.domain.engine.grab.grabber import GONE, SUSPECT
@@ -868,12 +867,12 @@ def why_blocked(conn: sqlite3.Connection, ctx: TitleContext, candidate: Candidat
             title_id=ctx.unit.title_id,
         )
     )
-    theirs = _refused(conn, ctx.unit.kind, ctx.unit.title_id)
     if (
         name_key(candidate.name) in ctx.refused
-        or said & {state.REFUSED, state.TRIED_ANOTHER}
+        or not said.isdisjoint(_BY_A_PERSON)
         or (
-            candidate.parsed.release_group and release_key(candidate.name, with_year=True) in theirs
+            candidate.parsed.release_group
+            and release_key(candidate.name, with_year=True) in bad.refused
         )
     ):
         return "a person asked for another copy in its place"

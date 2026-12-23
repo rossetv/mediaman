@@ -2205,7 +2205,7 @@ class SearchRunner:
         blocklisted = failures.is_blocked(conn, ctx, candidate, bad)
         verdict = evaluate(candidate, ctx, blocklisted=blocklisted, free_bytes=free, every=every)
         if blocklisted:
-            why = failures.why_blocked(conn, ctx, candidate)
+            why = failures.why_blocked(conn, ctx, candidate, bad)
             theirs = replace(ctx, chosen=ctx.chosen | {_key(candidate)})
             reason = Reason.BLOCKLISTED
             if not failures.is_blocked(conn, theirs, candidate, bad):
