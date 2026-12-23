@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
+import sqlite3
 from datetime import date, timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 
+from mediaman.domain.downloads import cancelled, requested, titles
 from mediaman.domain.downloads import queue as dl_queue
-from mediaman.domain.downloads import requested, titles
 from mediaman.domain.downloads.queue import VIEWER_OUTAGE
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EngineError, QueueStatus, Release, TitleKey
@@ -206,15 +207,10 @@ def test_a_cancel_with_the_digest_it_was_previewed_in_goes_through(conn, people,
     assert DUNE not in {q.key for q in engine.queue()}
 
 
-def test_a_web_cancel_writes_no_audit_row(conn, people, engine):
-    jobs.cancel(conn, KEY, _ref(conn), user="root", role="admin", via="web")
-
-    assert _audits(conn) == []
-
-
 def test_a_cancel_whose_audit_row_cannot_be_written_still_succeeds(conn, people, engine):
     ref = _ref(conn)
-    with patch.object(jobs, "record_cancel", side_effect=OSError("disk")):
+    broken = sqlite3.OperationalError("disk")
+    with patch.object(cancelled, "log_audit", side_effect=broken):
         done = jobs.cancel(conn, KEY, ref, user="root", role="admin", via="x")
 
     assert done["kind"] == "movie"

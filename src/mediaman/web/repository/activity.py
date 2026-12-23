@@ -2,7 +2,7 @@
 
 An admin is told what came in, was replaced, was removed or could not be got, and who asked for
 what. Anyone else is told the same of what they asked for, and what they themselves watched,
-kept and took away.
+kept and took away, and which of their requests an admin cancelled.
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta, tzinfo
 from typing import NamedTuple
 
+from mediaman.domain.downloads import cancelled
 from mediaman.domain.downloads.requested import TO_COME
 from mediaman.domain.engine.api import EventKind
 from mediaman.domain.library.scanner.repository.audit import _FILTER_MAP
@@ -29,7 +30,7 @@ _ENDS = {EventKind.IMPORTED: "came_in", EventKind.GAVE_UP: "not_got"}
 _DEEDS = {
     "downloaded": "asked",
     "re_downloaded": "asked",
-    "download_cancelled": "cancelled",
+    cancelled.CANCELLED: "cancelled",
     "deleted": "removed",
     "evicted": "removed",
 }
@@ -38,6 +39,8 @@ _SEASON_ID = re.compile(r"(?:tmdb|tvdb):\d+:s(\d+)")
 #: The season of a search that gave up, in the name the engine gives it.
 _SEARCH_SEASON = re.compile(r"^search-tv-\d+-s(\d+)$")
 _ANOTHER_COPY = "Asked for a copy of "
+#: How long after a request's line in the log the request itself is noted, at most.
+_NOTED_WITHIN = timedelta(minutes=1)
 
 #: The words before and after the title, where somebody did it and where mediaman did.
 _WORDS: dict[str, tuple[tuple[str, str], tuple[str, str]]] = {
@@ -47,6 +50,8 @@ _WORDS: dict[str, tuple[tuple[str, str], tuple[str, str]]] = {
     "asked": (("{who} asked for", ""), ("", "was asked for")),
     "another": (("{who} asked for another copy of", ""), ("Another copy of", "was asked for")),
     "cancelled": (("{who} cancelled", ""), ("", "was cancelled")),
+    "cancelled_copy": (("{who} cancelled a new copy of", ""),) * 2,
+    "cancelled_yours": (("{who} cancelled your request for", ""),) * 2,
     "removed": (("{who} removed", ""), ("", "was removed")),
     "kept": (("{who} kept", ""), ("", "was kept")),
     "watched": (("{who} watched", ""),) * 2,
@@ -90,7 +95,7 @@ def days(conn: sqlite3.Connection, viewer: repo.Viewer, now: datetime, zone: tzi
     since = now - KEPT_FOR
     facts = [*_deeds(conn, viewer, since), *_ended(conn, viewer, since)]
     if not viewer.is_admin:
-        facts += _watched(conn, viewer, since)
+        facts += [*_watched(conn, viewer, since), *_cancelled_of(conn, viewer, since)]
     out: list[Day] = []
     today = now.astimezone(zone).date()
     for fact in _joined(facts, zone):
@@ -105,7 +110,11 @@ def days(conn: sqlite3.Connection, viewer: repo.Viewer, now: datetime, zone: tzi
 
 def _deeds(conn: sqlite3.Connection, viewer: repo.Viewer, since: datetime) -> Iterator[Fact]:
     """What was asked for, taken back, removed and, of one's own, kept."""
-    actions = [*_DEEDS] if viewer.is_admin else [*_DEEDS, *_KEEPS]
+    actions, asks = [*_DEEDS], []
+    if not viewer.is_admin:
+        # Their own cancel is no news to them.
+        actions = [*(a for a in _DEEDS if a != cancelled.CANCELLED), *_KEEPS]
+        asks = [ask for of in _asks(conn, viewer).values() for ask in of]
     for where in repo.scopes(viewer):
         where.add(f"al.action IN ({','.join('?' * len(actions))})", *actions)
         where.add("al.created_at >= ?", since.astimezone(UTC).isoformat())
@@ -132,6 +141,10 @@ def _deeds(conn: sqlite3.Connection, viewer: repo.Viewer, since: datetime) -> It
             what = _DEEDS.get(row["action"], "kept")
             if what == "asked" and (row["detail"] or "").startswith(_ANOTHER_COPY):
                 what = "another"
+            if what in ("asked", "another") and _taken_back(asks, at):
+                continue
+            if (row["detail"] or "").startswith(cancelled.OF_A_COPY):
+                what = "cancelled_copy"
             yield Fact(
                 at,
                 what,
@@ -141,6 +154,44 @@ def _deeds(conn: sqlite3.Connection, viewer: repo.Viewer, since: datetime) -> It
                 to_make_room=row["action"] == "evicted",
                 freed_bytes=(row["freed"] or 0) if what == "removed" else 0,
             )
+
+
+def _taken_back(asks: list[_Ask], at: datetime) -> bool:
+    """Whether the request logged *at* was one its person has since taken back."""
+    near = [ask for ask in asks if abs(ask.at - at) <= _NOTED_WITHIN]
+    return bool(near) and min(near, key=lambda ask: abs(ask.at - at)).until is not None
+
+
+def _cancelled_of(conn: sqlite3.Connection, viewer: repo.Viewer, since: datetime) -> Iterator[Fact]:
+    """The requests of *viewer* that an admin cancelled, and has not brought back."""
+    restored = [
+        (row["id"], *row["media_item_id"].partition(":s")[::2])
+        for row in conn.execute(
+            "SELECT id, media_item_id FROM audit_log WHERE action = ?", (cancelled.RESTORED,)
+        )
+    ]
+    for row in conn.execute(
+        "SELECT id, created_at, media_item_id, detail, actor FROM audit_log"
+        " WHERE action = ? AND media_item_id LIKE ? AND created_at >= ?"
+        " AND julianday(created_at) >= julianday(?)",
+        (
+            cancelled.YOURS,
+            f"{viewer.user_id}:%",
+            since.astimezone(UTC).isoformat(),
+            viewer.created_at,
+        ),
+    ):
+        of, _, season = row["media_item_id"].partition(":")[2].partition(":s")
+        at = parse_iso_utc(row["created_at"])
+        title = event_title(cancelled.YOURS, row["media_item_id"], row["detail"])
+        back = any(
+            later > row["id"] and name == of and (not one or not season or one == season)
+            for later, name, one in restored
+        )
+        if at is None or not title or back:
+            continue
+        seasons = {int(season): frozenset[int]()} if season else {}
+        yield Fact(at, "cancelled_yours", _clean(title), _clean(row["actor"] or ""), seasons)
 
 
 def _ended(conn: sqlite3.Connection, viewer: repo.Viewer, since: datetime) -> Iterator[Fact]:

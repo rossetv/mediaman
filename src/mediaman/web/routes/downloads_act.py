@@ -124,7 +124,7 @@ def downloads_stop(
 
     def stop(conn: sqlite3.Connection, row: titles.Row) -> None:
         if copy:
-            said.update(jobs.stop_copy(conn, row))
+            said.update(jobs.stop_copy(conn, row, admin))
         else:
             said.update(jobs.cancel_row(conn, row, frozenset(body.seasons), body.episodes, admin))
 

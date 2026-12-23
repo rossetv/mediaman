@@ -232,11 +232,13 @@ def disclaim(
 ) -> None:
     """An admin wants the title, or these *seasons* of it, for themselves: no open request
     stops that when it is taken back, and the asks a stop ended are open again."""
-    # Imported here: what that module reads imports this one.
+    # Imported here: what those modules read imports this one.
+    from mediaman.domain.downloads.cancelled import restored
     from mediaman.domain.downloads.notifications import reopen_stopped
 
     with write_transaction(conn):
         reopen_stopped(conn, media_type, tmdb_id, seasons)
+        restored(conn, media_type, tmdb_id, seasons)
         rows = conn.execute(
             "SELECT id, started, started_seasons FROM user_download_requests"
             " WHERE media_type = ? AND tmdb_id = ? AND done_at IS NULL AND started = 1",
