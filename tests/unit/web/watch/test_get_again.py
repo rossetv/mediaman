@@ -22,11 +22,17 @@ from mediaman.domain.engine.live import lost
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.library import catalog
+from mediaman.domain.library.metadata.plex_watch import (
+    PlexEpisode,
+    PlexSeason,
+    PlexShow,
+    PlexUnavailable,
+)
 from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.domain.media_actions import requests as media_requests
 from mediaman.shared.time import now_utc
 from mediaman.web.cookies import HOST_SESSION_COOKIE
-from mediaman.web.routes.watch import catalog_api, title_now
+from mediaman.web.routes.watch import catalog_api, pages, title_now
 from tests.helpers.factories import (
     insert_admin_user,
     insert_media_item,
@@ -228,7 +234,7 @@ def test_of_two_presses_at_once_the_slower_asks_for_nothing(client, home, presse
     monkeypatch.setattr(presence, "is_away", meanwhile)
     slower = _again(client, SHOW, season=1, episodes=[2])
 
-    assert others[1] == {EpisodeRef(1, 2)}
+    assert others[1].gone == {EpisodeRef(1, 2)}
     assert slower.json()["message"] == "'Harbour Lights' was asked for already"
     assert pressed == []
 
@@ -266,6 +272,96 @@ def test_a_season_followed_by_itself_still_takes_its_new_episodes(client, home, 
     home.list_episodes(7)
 
     assert home.sought() == [6, 7]
+
+
+# --- What Plex plays already ---------------------------------------------
+
+LISTED = "/api/watch/title/show-700"
+
+
+@pytest.fixture
+def plex(client, home, monkeypatch):
+    """The show is in the library; ``episodes`` are those Plex plays of its first season, None
+    while it does not answer."""
+    insert_media_item(
+        home.conn, id="701", media_type="tv_season", title="Season 1", season_number=1,
+        show_title="Harbour Lights", show_rating_key="700", tmdb_id=601, tvdb_id=9601,
+        plex_library_id=1, file_path=str(home.episode(1).parent),
+    )  # fmt: skip
+    catalog.clear_library_index()
+    said = SimpleNamespace(episodes=[1, 2, 3, 4, 5])
+    season = PlexSeason("701", 1, "Season 1")
+
+    def show(_key):
+        if said.episodes is None:
+            raise PlexUnavailable("no answer")
+        return PlexShow("700", "Harbour Lights", "", 2024, None, None, "1", None, [season])
+
+    asked = SimpleNamespace(
+        get_show=show,
+        get_season_episodes=lambda _key: [
+            PlexEpisode(str(710 + n), n, f"Part {n}", 60, None) for n in said.episodes
+        ],
+    )
+    monkeypatch.setattr(pages, "PlexWatch", lambda *_a, **_k: asked)
+    return said
+
+
+@pytest.mark.parametrize("url", [LISTED, SHOW], ids=["its library page", "a page left open"])
+def test_an_episode_plex_plays_under_another_name_is_not_fetched(client, home, pressed, plex, url):
+    home.episode(2).rename(home.episode(2).with_name("Part Two.mkv"))
+
+    answer = _again(client, url, season=1, episodes=[2])
+
+    assert answer.json()["message"] == "It can be played already, so nothing was fetched."
+    assert answer.json()["back"] is True
+    assert _nothing_changed(home, pressed)
+
+
+def test_of_several_episodes_only_those_really_lost_are_fetched(client, home, plex):
+    home.episode(2).rename(home.episode(2).with_name("Part Two.mkv"))
+    home.episode(3).unlink()
+    # The fourth's file is back, and Plex has not listed it yet.
+    plex.episodes = [1, 2, 5]
+
+    answer = _again(client, LISTED, season=1, episodes=[2, 3, 4])
+
+    assert answer.json()["message"] == (
+        "1 episode was asked for again. 2 are there already, so they were left alone."
+    )
+    assert home.held() == [1, 2, 4, 5]
+    assert home.sought() == [3]
+
+
+def test_a_file_of_two_episodes_is_kept_while_plex_plays_one_of_them(client, home, pressed, plex):
+    rows = {r["episode_number"]: r["id"] for r in store.list_episodes(home.conn, home.show)}
+    store.add_episode_file(home.conn, [rows[2], rows[3]], "Season 1/both.mkv", STAMP)
+    plex.episodes = [1, 2, 4, 5]
+
+    answer = _again(client, LISTED, season=1, episodes=[3])
+
+    assert answer.json()["back"] is True
+    assert _nothing_changed(home, pressed)
+
+
+def test_episodes_that_are_all_there_are_said_to_be(client, home, pressed, plex):
+    plex.episodes = [1, 2]
+    answer = _again(client, LISTED, season=1, episodes=[2, 3])
+    assert answer.json()["message"] == "They are there already, so nothing was fetched."
+    assert _nothing_changed(home, pressed)
+
+
+def test_a_library_that_does_not_answer_is_asked_again_later(client, home, pressed, plex):
+    home.episode(3).unlink()
+    plex.episodes = None
+
+    answer = _again(client, LISTED, season=1, episodes=[3])
+
+    assert answer.status_code == 409
+    assert answer.json()["message"] == (
+        "The library isn’t answering, so nothing was changed. Try again in a minute."
+    )
+    assert _nothing_changed(home, pressed)
 
 
 # --- What leaves everything as it is -------------------------------------

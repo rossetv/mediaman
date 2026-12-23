@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-from collections.abc import Collection
+from collections.abc import Callable, Collection
+from dataclasses import replace
 
 from mediaman.domain.auth.password_hash import get_user_email, get_user_role
 from mediaman.domain.downloads import requested
@@ -17,7 +18,10 @@ from mediaman.web.repository.season_requests import record_season, season_refusa
 
 logger = logging.getLogger(__name__)
 
+PLAYS = "It can be played already, so nothing was fetched."
 _THERE_AGAIN = "Its file is there again, so nothing was fetched."
+_ALL_THERE = "They are there already, so nothing was fetched."
+_NO_ANSWER = "The library isn’t answering, so nothing was changed. Try again in a minute."
 _WHY = {
     "away": "The disk it’s on isn’t connected, so nothing was changed.",
     "silent": "Its disk can’t be read just now, so nothing was changed. Try again in a minute.",
@@ -34,29 +38,39 @@ def get_again(
     name: str,
     season: int | None,
     episodes: Collection[int],
+    played: Callable[[], Collection[int] | None],
     user: str,
     secret_key: str,
     client_ip: str | None,
 ) -> AddResult:
     """Let go of the film's file, or of those of *episodes* of *season*, where they are truly
-    gone, and fetch those alone as any ask of *user*'s. Anything else changes nothing."""
+    gone, and fetch those alone as any ask of *user*'s. Anything else changes nothing. *played*
+    asks Plex which episodes of the season it plays now, whatever their files are called; None
+    where it does not answer."""
     # Imported here, so that a start with downloads off loads no engine.
     from mediaman.domain.engine.live import lost
 
     if (over := media_requests.check_limits(user, client_ip)) is not None:
         return over
     refs: frozenset[EpisodeRef] = frozenset()
+    plays: frozenset[EpisodeRef] = frozenset()
     if season is not None:
         if refused := _season_refusal(conn, title, season, user):
             return refused
+        if (numbers := played()) is None:
+            return AddResult("refused", _NO_ANSWER, status=409, extra={"unchanged": True})
         refs = frozenset(EpisodeRef(season, n) for n in episodes)
-    gone = lost.let_go(conn, title.key, refs)
-    if gone is lost.Kept.THERE:
-        return AddResult("already_there", _THERE_AGAIN, ok=True, extra={"back": True})
-    if gone is lost.Kept.ASKED:
+        plays = frozenset(EpisodeRef(season, n) for n in numbers)
+    looked = lost.let_go(conn, title.key, refs, plays)
+    if isinstance(looked, lost.Kept):
+        return AddResult("refused", _WHY[looked], status=409, extra={"unchanged": True})
+    # Of a file of several episodes, only those pressed count.
+    there = refs & (plays | looked.back) if refs else looked.back
+    if not looked.gone and not there:
         return AddResult("already_requested", f"'{name}' was asked for already", ok=True)
-    if isinstance(gone, lost.Kept):
-        return AddResult("refused", _WHY[gone], status=409, extra={"unchanged": True})
+    if not looked.gone:
+        said = _ALL_THERE if len(there) > 1 else PLAYS if there <= plays else _THERE_AGAIN
+        return AddResult("already_there", said, ok=True, extra={"back": True})
     forget_built()
     if title.key.kind == "movie":
         return media_requests.add_title(
@@ -64,7 +78,21 @@ def get_again(
             title=name, secret_key=secret_key, limited=False,
         )  # fmt: skip
     assert season is not None  # a show is asked for by its episodes
-    return _get_episodes(conn, engine, title, name, season, frozenset(e for e in gone if e), user)
+    gone = frozenset(e for e in looked.gone if e)
+    result = _get_episodes(conn, engine, title, name, season, gone, user)
+    if not result.ok or not there:
+        return result
+    return replace(result, message=_both(len(gone), len(there)), extra={"back": True})
+
+
+def _both(asked: int, there: int) -> str:
+    got = "1 episode was" if asked == 1 else f"{asked} episodes were"
+    left = (
+        "1 is there already, so it was"
+        if there == 1
+        else f"{there} are there already, so they were"
+    )
+    return f"{got} asked for again. {left} left alone."
 
 
 def _season_refusal(

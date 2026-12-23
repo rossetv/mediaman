@@ -24,6 +24,7 @@ from mediaman.domain.engine.api import Engine, EngineError, Title
 from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.eviction.line import scan_zone
 from mediaman.domain.library import catalog
+from mediaman.domain.library.metadata.plex_watch import PlexError
 from mediaman.domain.library.seasons import is_still_to_air
 from mediaman.domain.media_actions import lost
 from mediaman.domain.setup.progress import setup_note
@@ -38,8 +39,14 @@ from mediaman.web.responses import not_found, respond_err, respond_ok
 from mediaman.web.routes.downloads_strip import library_of
 from mediaman.web.routes.search.download import respond
 from mediaman.web.routes.watch import all_titles
-from mediaman.web.routes.watch.catalog_api import REF_RE, _recommended, has_notice, mail_of
-from mediaman.web.routes.watch.pages import held_show_tmdb_id
+from mediaman.web.routes.watch.catalog_api import (
+    REF_RE,
+    _recommended,
+    has_notice,
+    mail_of,
+    season_in_plex,
+)
+from mediaman.web.routes.watch.pages import held_show_tmdb_id, open_plex
 from mediaman.web.routes.watch.title_admin import _running_engine, tracked_title
 from mediaman.web.routes.watch.title_seasons import beside, season_standings
 
@@ -704,14 +711,27 @@ def api_watch_title_again(
         return not_found()
     secret_key = request.app.state.config.secret_key
     # Plex may have listed it since the page was read, under another name.
-    if title.kind == "movie" and (build(conn, secret_key, username, ref) or {}).get("library_ref"):
-        return respond_ok(
-            {"back": True, "message": "It can be played already, so nothing was fetched."}
-        )
+    library_ref = (build(conn, secret_key, username, ref) or {}).get("library_ref")
+    if title.kind == "movie" and library_ref:
+        return respond_ok({"back": True, "message": lost.PLAYS})
+
+    def played() -> set[int] | None:
+        # As the page has it: of a show Plex does not list, the disk alone tells.
+        if not library_ref or body.season is None:
+            return set()
+        key = library_ref.partition("-")[2]
+        try:
+            _season, listed = season_in_plex(
+                open_plex(request, conn), lib.scanned_library_ids(conn), key, body.season
+            )
+        except PlexError:
+            return None
+        return {e.index for e in listed}
+
     return respond(
         lost.get_again(
             conn, title.engine, title.tracked, name=title.name, season=body.season,
-            episodes=body.episodes, user=username,
+            episodes=body.episodes, played=played, user=username,
             secret_key=secret_key, client_ip=get_client_ip(request),
         )
     )  # fmt: skip

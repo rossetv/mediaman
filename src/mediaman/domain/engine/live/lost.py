@@ -9,8 +9,9 @@ from __future__ import annotations
 import contextlib
 import os
 import sqlite3
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from enum import StrEnum
+from typing import NamedTuple
 
 from mediaman.domain.engine.api import EpisodeRef, MediaFile, TitleKey
 from mediaman.domain.engine.library import on_disk, presence, store, wanted
@@ -21,9 +22,6 @@ from mediaman.domain.library.scanner.repository import fetch_unbooked_media_ids
 class Kept(StrEnum):
     """Why nothing was let go."""
 
-    #: The engine holds no file of it any more: another press was first.
-    ASKED = "asked"
-    THERE = "there"
     #: The disk of its library folder is not connected.
     AWAY = "away"
     #: Its disk gave no answer in time, or cannot be read.
@@ -32,12 +30,27 @@ class Kept(StrEnum):
     BUSY = "busy"
 
 
+class Looked(NamedTuple):
+    """What a look at the files found, as episodes, None for a film. With neither, the engine
+    holds none of them any more: another press was first."""
+
+    #: Let go of: nobody wants them until they are asked for.
+    gone: frozenset[EpisodeRef | None] = frozenset()
+    #: Their files are there, or play already.
+    back: frozenset[EpisodeRef | None] = frozenset()
+
+
 def let_go(
-    conn: sqlite3.Connection, key: TitleKey, episodes: Collection[EpisodeRef] = ()
-) -> frozenset[EpisodeRef | None] | Kept:
-    """Hold no longer the film's file, or those of *episodes*, that are truly gone: the episodes
-    let go of (None for the film), which nobody wants until they are asked for, or why none was."""
+    conn: sqlite3.Connection,
+    key: TitleKey,
+    episodes: Collection[EpisodeRef] = (),
+    playable: Collection[EpisodeRef] = (),
+) -> Looked | Kept:
+    """Hold no longer the film's file, or those of *episodes*, that are truly gone. A file with
+    any of the *playable* episodes stays."""
     files = _files(conn, key, episodes)
+    stay = {i for i, f in files.items() if set(f.episodes) & set(playable)}
+    back = _episodes(files.pop(i) for i in stay)
     title = conn.execute(
         "SELECT t.id, r.path FROM "
         f"{'engine_movies' if key.kind == 'movie' else 'engine_series'} t"  # nosec B608
@@ -46,7 +59,7 @@ def let_go(
         (key.tmdb_id,),
     ).fetchone()
     if not files or title is None:
-        return Kept.ASKED
+        return Looked(back=back)
     paths = [f.path for f in files.values()]
     seen = on_disk.look_at_all(
         [title["path"]], lambda root: _look(root, paths), on_disk.SAVE_SECONDS
@@ -59,10 +72,10 @@ def let_go(
     if None in gone.values():
         return Kept.SILENT
     # What moved while the disk was read is not what was looked for.
-    lost = {i: f for i, f in _files(conn, key, episodes).items() if gone.get(f.path)}
-    if not lost:
-        return Kept.ASKED if any(gone.values()) else Kept.THERE
-    if _is_busy(conn, key, title["id"], lost):
+    files = {i: f for i, f in _files(conn, key, episodes).items() if i not in stay}
+    lost = {i: f for i, f in files.items() if gone.get(f.path)}
+    back |= _episodes(f for f in files.values() if gone.get(f.path) is False)
+    if lost and _is_busy(conn, key, title["id"], lost):
         return Kept.BUSY
     kind = "movie" if key.kind == "movie" else "episode"
     freed: set[EpisodeRef | None] = set()
@@ -71,10 +84,14 @@ def let_go(
             store.note_deleted(conn, file_id)
         # Of two presses at once, one lets go of it.
         if wanted.file_vanished(conn, kind, file_id):
-            freed |= set(file.episodes) or {None}
+            freed |= _episodes([file])
         with contextlib.suppress(ValueError):  # an import still names it
             store.remove_file(conn, kind, file_id)
-    return frozenset(freed) or Kept.ASKED
+    return Looked(frozenset(freed), back)
+
+
+def _episodes(files: Iterable[MediaFile]) -> frozenset[EpisodeRef | None]:
+    return frozenset(e for f in files for e in (f.episodes or (None,)))
 
 
 def _files(
