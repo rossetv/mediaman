@@ -387,6 +387,18 @@ def test_a_library_folder_that_is_gone_or_may_not_be_deleted_from_is_told(
     assert refused["kinds"] == ["movie", "tv"]
 
 
+def test_a_library_on_a_full_disk_is_said_full(api, working, folders, monkeypatch):
+    usage = health_check.shutil.disk_usage
+
+    def filled(path):
+        found = usage(path)
+        return found._replace(free=0) if str(path).endswith("/films") else found
+
+    monkeypatch.setattr(health_check.shutil, "disk_usage", filled)
+    libraries = _libraries(_read(api))
+    assert (libraries["movie"]["full"], libraries["tv"]["full"]) == (True, False)
+
+
 def test_an_indexer_row_says_what_it_used_and_what_stops_it(api, working, conn, secret_key):
     full = _indexer(conn, secret_key, "two.example", daily_query_limit=1, priority=1)
     IndexerStatusService(DbStatusStore(lambda: conn)).record_query(full)

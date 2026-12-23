@@ -635,6 +635,7 @@
     var where = (library.folder || '') + (library.more ? ' and ' + library.more + ' more' : '');
     if (state === 'no_folder') return ['off', 'No folder chosen yet'];
     if (state === 'with_tv') return ['off', 'Goes with TV'];
+    if (library.full && ['ok', 'slow', 'unknown'].indexOf(state) !== -1) return ['bad', 'The disk is full'];
     if (state === 'unknown') return ['', where];
     if (state === 'ok') return ['ok', where];
     if (state === 'slow') return ['care', 'Copied from another disk, which is slower'];

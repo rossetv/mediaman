@@ -121,3 +121,11 @@ def test_the_permission_to_delete_is_not_said_again_on_overview_s_line() -> None
     seen = _run("permission")
     assert seen["alone"] is None
     assert seen["beside"] is not None and "more" not in seen["beside"]
+
+
+def test_a_full_disk_is_called_full_in_the_list() -> None:
+    assert _run("fullDisk") == {
+        "alone": ["The disk is full", True, None],
+        "warned": ["The disk is full", True, "1 to look at"],
+        "stopped": ["NZBGet isn’t answering", True, "1 to look at"],
+    }
