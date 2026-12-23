@@ -476,6 +476,26 @@ def test_a_title_and_air_date_that_fit_more_than_one_episode_match_none(stored, 
     assert not any(i.get("title") == "Same" or i.get("frozen_new") for i in plan.episodes)
 
 
+def test_a_frozen_episode_is_not_dropped_while_the_source_has_one_there_that_aired_with_it(conn):
+    sid = store.add_series(conn, tmdb_id=1, title="Example Show", now=NOW,
+                           numbering_source="frozen")  # fmt: skip
+    store.add_episode(conn, sid, 1, 1, tvdb_episode_id=501, title="One", air_date_utc="2020-01-01")
+    renamed = store.add_episode(conn, sid, 1, 2, tvdb_episode_id=502, title="Episode 2",
+                                air_date_utc="2020-01-08")  # fmt: skip
+    dropped = store.add_episode(conn, sid, 1, 3, tvdb_episode_id=503, title="Three",
+                                air_date_utc="2020-01-15")  # fmt: skip
+    tmdb = _series(_ep(1, 1, title="One", air="2020-01-01"),
+                   _ep(1, 2, title="The Long Tide", air="2020-01-08"))  # fmt: skip
+    for at in (NOW, "2026-02-01T12:00:00+00:00"):
+        plan = plan_refresh(tmdb, "frozen", stored=store.list_episodes(conn, sid),
+                            tvdb_ids={(1, 1): 501, (1, 2): 999})  # fmt: skip
+        store.refresh_episodes(conn, sid, plan.episodes, at)
+
+    looked_for = {r["id"] for r in wanted.wanted_episodes(conn, lambda f, p: False)}
+    assert renamed in looked_for and dropped not in looked_for
+    assert store.get_episode(conn, renamed)["title"] == "Episode 2"
+
+
 def test_a_title_ties_nothing_without_both_air_dates():
     stored = [_row(1, 1, 1, tvdb=501, title="One")]
     plan = plan_refresh(_series(_ep(1, 1, title="One", air="2020-01-01")), "frozen", stored=stored)

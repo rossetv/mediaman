@@ -209,6 +209,10 @@ def test_an_unlisted_episode_nobody_has_or_wants_holds_no_season_pack_back(conn)
     there = {e.id for e in ctx.episodes}
     # The filed one and the wanted one stay; the unwanted one with no file does not.
     assert {ep[1, 1], ep[1, 2], ep[2, 2]} <= there and ep[1, 3] not in there
+    # A second answer without it drops the wanted one too.
+    store.refresh_episodes(conn, sid, listed, (NOW + timedelta(days=1)).isoformat())
+    ctx = load_context(conn, unit_for(conn, TitleKey("tv", 901), 2), NOW)
+    assert ep[2, 2] not in ctx.wanted | {e.id for e in ctx.episodes}
 
 
 def test_an_unlisted_episode_with_no_air_date_does_not_count_a_season_as_unaired(conn):

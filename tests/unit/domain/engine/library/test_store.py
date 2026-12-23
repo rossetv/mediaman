@@ -12,6 +12,7 @@ from mediaman.domain.engine.library import store
 
 NOW = "2026-01-01T12:00:00+00:00"
 LATER = "2026-02-01T12:00:00+00:00"
+LATEST = "2026-03-01T12:00:00+00:00"
 
 
 def _ep(tmdb: int, season: int, number: int, **extra):
@@ -131,7 +132,10 @@ def test_an_episode_the_source_lacks_keeps_its_number_and_asks_nothing(conn, ser
     store.refresh_episodes(conn, series, [_ep(102, 1, 3)], LATER)
     kept = store.get_episode(conn, with_file)
     assert (kept["gone_from_source_at"], kept["numbering_review"]) == (LATER, 0)
-    # A TMDB-numbered series drops a wanted episode with no file: TMDB is its numbering.
+    # A TMDB-numbered series drops a wanted episode with no file, as TMDB is its numbering, once
+    # a second answer lacks it too: the first may have come in half.
+    assert store.get_episode(conn, without) is not None and without in _wanted_ids(conn)
+    store.refresh_episodes(conn, series, [_ep(102, 1, 3)], LATEST)
     assert store.get_episode(conn, without) is None
 
 
@@ -696,6 +700,47 @@ def test_an_accepted_episode_stays_settled_through_the_next_refresh(conn, series
     store.accept_source_numbering(conn, moved, 2, 1)
     store.refresh_episodes(conn, series, [_ep(101, 2, 1)], LATER)
     assert store.episodes_for_review(conn, series) == []
+
+
+def _frozen(conn, *numbers):
+    """A series numbered at adoption, with these episodes of season 1; its id and theirs."""
+    sid = store.add_series(conn, tmdb_id=3, title="F", now=NOW, numbering_source="frozen")
+    return sid, [store.add_episode(conn, sid, 1, n, tvdb_episode_id=10 + n) for n in numbers]
+
+
+def _listed(*numbers):
+    return [{"tvdb_episode_id": 10 + n, "season_number": 1, "episode_number": n} for n in numbers]
+
+
+def test_an_episode_the_source_drops_is_not_looked_for_until_it_is_listed_again(conn):
+    sid, (first, dropped, filed) = _frozen(conn, 1, 2, 3)
+    store.add_episode_file(conn, filed, "a.mkv", NOW)
+    store.refresh_episodes(conn, sid, _listed(1, 2, 3), NOW)
+    store.refresh_episodes(conn, sid, _listed(1), LATER)
+    store.refresh_episodes(conn, sid, _listed(1), LATEST)
+    assert dropped not in _wanted_ids(conn) and first in _wanted_ids(conn)
+    assert store.get_episode(conn, filed)["file_id"] is not None
+    store.refresh_episodes(conn, sid, _listed(1, 2), "2026-04-01T12:00:00+00:00")
+    assert dropped in _wanted_ids(conn)
+
+
+@pytest.mark.parametrize("answers", [[(1,)], [(1,), (1, 2, 3)], [(1,), ()], [(), ()]])
+def test_one_poor_answer_of_the_source_drops_no_episode(conn, answers):
+    sid, ids = _frozen(conn, 1, 2, 3)
+    store.refresh_episodes(conn, sid, _listed(1, 2, 3), NOW)
+    for numbers, at in zip(answers, (LATER, LATEST), strict=False):
+        store.refresh_episodes(conn, sid, _listed(*numbers), at)
+    assert set(ids) <= _wanted_ids(conn)
+
+
+def test_an_episode_a_person_kept_is_looked_for_though_the_source_dropped_it(conn):
+    sid, (_, kept) = _frozen(conn, 1, 2)
+    store.refresh_episodes(conn, sid, _listed(1), LATER)
+    conn.execute("UPDATE engine_episodes SET numbering_review = 1 WHERE id = ?", (kept,))
+    conn.commit()
+    store.accept_source_numbering(conn, kept)
+    store.refresh_episodes(conn, sid, _listed(1), LATEST)
+    assert kept in _wanted_ids(conn)
 
 
 def test_an_episode_a_frozen_source_no_longer_lists_is_still_wanted_and_not_asked_about(conn):

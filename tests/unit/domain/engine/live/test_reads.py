@@ -14,6 +14,8 @@ from mediaman.domain.engine.api import (
     TitleStatus,
     UnknownTitle,
 )
+from mediaman.domain.engine.decide import planner, search_state
+from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.live import reads
 from mediaman.domain.library import catalog
@@ -275,19 +277,28 @@ def test_the_calendar_reads_episodes_through_the_air_date_index(conn, show):
     assert "idx_engine_episodes_air_date" in plan
 
 
-def test_an_episode_the_source_lacks_leaves_a_season_it_lists_in_part_finished(conn, show):
+def test_an_episode_the_source_dropped_leaves_a_season_it_lists_in_part_finished(conn, show):
     listed = {"tmdb_episode_id": 1, "season_number": 1, "episode_number": 1}
     conn.execute("UPDATE engine_episodes SET tmdb_episode_id = 1 WHERE episode_number = 1")
     # A frozen series keeps every row the source lacks.
     conn.execute("UPDATE engine_series SET numbering_source = 'frozen'")
     store.add_season(conn, show, 2, now=STAMP)
-    store.add_episode(conn, show, 2, 1, air_date_utc="2026-03-01")
+    two_id = store.add_episode(conn, show, 2, 1, air_date_utc="2026-03-01")
     conn.commit()
     store.refresh_episodes(conn, show, [listed], STAMP)
+    # After one answer that lacks them they are told as they are looked for.
+    assert reads.states(conn, [SHOW], NOW)[SHOW].seasons[0].missing == 1
+    store.refresh_episodes(conn, show, [listed], NOW.isoformat())
 
     one, two = reads.states(conn, [SHOW], NOW)[SHOW].seasons
 
-    assert (one.with_file, one.missing) == (1, 0)
+    assert (one.with_file, one.missing, one.episodes, one.next_airing) == (1, 0, 1, None)
+    assert reads.calendar(conn, date(2026, 3, 5), date(2026, 3, 20)) == ()
+    assert {(u.unit.season, u.slots) for u in planner.wanted_lists(conn, NOW).missing} == {
+        (2, (two_id,))
+    }
+    conn.execute("UPDATE engine_episodes SET monitored = 0 WHERE file_id IS NOT NULL")
+    assert not search_state.is_wanted(conn, Unit("tv", show, 1))
     # A season the source lists none of is still told as missing what it is.
     assert two.missing == 1
 

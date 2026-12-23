@@ -18,6 +18,7 @@ from mediaman.domain.engine.library.namesakes import FILMS_NOT_THERE_SQL, NOT_TH
 from mediaman.domain.engine.library.store import (
     ALONE,
     _table,
+    dropped_sql,
     show_evicted,
     unknown_quality_at_cutoff,
 )
@@ -84,16 +85,9 @@ def _needs_file(
     return below(file_row, profile)
 
 
-# The episodes asking for a season again wants: the listed ones, those with a file or kept
-# by a person, and, in a season the source lacks altogether, all of them, which came with the
-# library and are real. One yet to air, or with no date, is searched for once it has aired.
-# One already wanted is left as it is.
-_ASKABLE = (
-    "(gone_from_source_at IS NULL OR file_id IS NOT NULL OR numbering_settled = 1"
-    " OR NOT EXISTS ("
-    "SELECT 1 FROM engine_episodes l WHERE l.series_id = engine_episodes.series_id"
-    " AND l.season_number = engine_episodes.season_number AND l.gone_from_source_at IS NULL))"
-)
+# The episodes asking for a season again wants: all but those the source has dropped. One yet to
+# air, or with no date, is searched for once it has aired. One already wanted is left as it is.
+_ASKABLE = f"NOT {dropped_sql('engine_episodes')}"
 
 _EPISODES_FROM = (
     " FROM engine_episodes e"
@@ -102,9 +96,8 @@ _EPISODES_FROM = (
 )
 _EPISODES_WHERE = (
     " WHERE s.monitored = 1 AND n.monitored = 1 AND n.evicted_at IS NULL AND e.monitored = 1"
-    # A search under a number in doubt would grab the wrong episode. That the source lacks
-    # one is no doubt: gone_from_source_at holds nothing back.
-    " AND e.numbering_review = 0"
+    # A search under a number in doubt would grab the wrong episode.
+    f" AND e.numbering_review = 0 AND NOT {dropped_sql('e')}"
 )
 _MOVIES_FROM = " FROM engine_movies m"
 _MOVIES_WHERE = " WHERE m.monitored = 1 AND m.evicted_at IS NULL"

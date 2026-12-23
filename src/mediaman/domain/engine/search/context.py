@@ -18,7 +18,7 @@ from mediaman.domain.engine.decide.types import Candidate, Episode, KnownName, T
 from mediaman.domain.engine.decide.whose import bare_name
 from mediaman.domain.engine.library import namesakes
 from mediaman.domain.engine.library.dated import airs_daily, asked_days, posted_by_date
-from mediaman.domain.engine.library.store import NOT_PLACED, normalise_alias
+from mediaman.domain.engine.library.store import NOT_PLACED, dropped_sql, normalise_alias
 from mediaman.domain.engine.metadata.refresh import awaits_xem
 from mediaman.domain.engine.release.parse_movie import normalise_title
 from mediaman.domain.engine.release.parse_tv import normalize_title
@@ -303,7 +303,7 @@ def _series(
         ).fetchall()
     }
     rows = conn.execute(
-        "SELECT * FROM engine_episodes WHERE series_id = ?"
+        f"SELECT e.*, {dropped_sql('e')} AS dropped FROM engine_episodes e WHERE series_id = ?"
         " ORDER BY season_number, episode_number, id",
         (unit.title_id,),
     ).fetchall()
@@ -331,6 +331,7 @@ def _series(
             and season["monitored"]
             and row["monitored"]
             and not row["numbering_review"]
+            and not row["dropped"]
         )
         if row["gone_from_source_at"] is not None and (
             # A listed episode has the number, so releases under it are that one's.

@@ -139,7 +139,7 @@ def test_asking_again_never_wants_an_episode_the_source_no_longer_lists(conn, mo
     engine = _stopped(conn, monkeypatch, filed=0, airing=airing)
     conn.execute(
         "UPDATE engine_episodes SET gone_from_source_at = ? WHERE episode_number = 2",
-        (NOW.isoformat(),),
+        ((NOW - timedelta(days=30)).isoformat(),),
     )
     conn.commit()
 

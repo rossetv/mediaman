@@ -19,6 +19,7 @@ from typing import Any
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.library import presence, wanted
+from mediaman.domain.engine.library.store import dropped_sql
 from mediaman.domain.engine.state import (
     LET_GO_SQL,
     SEARCH_REASONS,
@@ -157,7 +158,7 @@ def _unwanted(conn: sqlite3.Connection, job: sqlite3.Row | Mapping[str, Any]) ->
         " ON n.series_id = e.series_id AND n.season_number = e.season_number"
         " WHERE e.series_id = ? AND (? IS NULL OR e.season_number = ?)"
         " AND n.monitored = 1 AND n.evicted_at IS NULL AND e.monitored = 1"
-        " AND e.numbering_review = 0 LIMIT 1",
+        f" AND e.numbering_review = 0 AND NOT {dropped_sql('e')} LIMIT 1",
         (job["title_id"], season, season),
     ).fetchone()
     if episode is not None:

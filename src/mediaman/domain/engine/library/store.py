@@ -904,6 +904,23 @@ def _number(place: tuple[int, int]) -> str:
     return f"S{place[0]:02d}E{place[1]:02d}"
 
 
+def dropped_sql(e: str) -> str:
+    """The SQL condition of an episode *e* (an alias of ``engine_episodes``) the source has dropped:
+    it has no file, and nobody looks for it, counts it or shows it until the source lists it again.
+
+    One refresh that lacks it says little, as an answer can come in half: a later one must lack it
+    too. A season the source lacks altogether came with the library and is real, and one a person
+    kept is theirs."""
+    return (
+        f"({e}.gone_from_source_at IS NOT NULL AND {e}.file_id IS NULL"
+        f" AND {e}.numbering_settled = 0"
+        f" AND EXISTS (SELECT 1 FROM engine_series d WHERE d.id = {e}.series_id"
+        f" AND d.last_refreshed_at > {e}.gone_from_source_at)"
+        f" AND EXISTS (SELECT 1 FROM engine_episodes l WHERE l.series_id = {e}.series_id"
+        f" AND l.season_number = {e}.season_number AND l.gone_from_source_at IS NULL))"
+    )
+
+
 _DISPUTED = "the sources number this episode differently"
 # Flags that say only that the source lacks an episode, which holds nothing back.
 _ABSENCE_ONLY = (
@@ -1012,9 +1029,10 @@ def refresh_episodes(
     or the number the source gives it, changes; that holds for rows sharing an id too.
 
     An episode the source no longer lists is deleted only when it is monitored, has no
-    file and no active grab, outside an evicted season of a series that is not frozen.
-    A kept one has gone_from_source_at set, which holds nothing back: it keeps its number
-    and is wanted as before. It is flagged only when another episode has its number (see
+    file and no active grab, outside an evicted season of a series that is not frozen, and
+    when an earlier refresh lacked it too or its number is another's now.
+    A kept one has gone_from_source_at set and keeps its number; it is wanted as before until
+    it counts as dropped (see dropped_sql). It is flagged only when another episode has its number (see
     _flag_conflicts). An item marked ``unplaced`` (an episode the picked episode group
     leaves out) is not added, and the row it matches is never deleted. An episode a
     person kept while unlisted is not deleted. A filed episode reissued under other ids
@@ -1194,6 +1212,7 @@ def refresh_episodes(
             if row["id"] in ambiguous:
                 _flag_shared(conn, row, items)
         reissued: set[tuple[str, str]] = set()
+        given = {(ep["season_number"], ep["episode_number"]) for ep in items}
         for row in rows:
             if row["id"] in seen:
                 continue
@@ -1205,6 +1224,7 @@ def refresh_episodes(
                 and row["file_id"] is None
                 and row["monitored"]
                 and row["id"] not in held
+                and (not first_gone or _place(row) in given)
             ):
                 conn.execute("DELETE FROM engine_episodes WHERE id = ?", (row["id"],))
                 continue

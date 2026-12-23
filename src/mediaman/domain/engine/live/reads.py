@@ -34,6 +34,7 @@ from mediaman.domain.engine.api import (
     UnknownTitle,
 )
 from mediaman.domain.engine.importing.run import KEPT_SQL
+from mediaman.domain.engine.library.store import dropped_sql
 from mediaman.domain.engine.reasons import plain_reason
 from mediaman.domain.engine.state import GRAB_STATES
 
@@ -49,14 +50,7 @@ _AIRED = (
     "(CASE WHEN length(trim(e.air_date_utc)) = 10"
     " THEN datetime(trim(e.air_date_utc), '+1 day') ELSE datetime(e.air_date_utc) END <= ?)"
 )
-# An aired episode the source lacks, with no file, is neither counted nor listed where the
-# source lists its season in part: it does not keep the season from being finished.
-_COUNTED = (
-    "NOT (e.gone_from_source_at IS NOT NULL AND e.file_id IS NULL "
-    f"AND COALESCE({_AIRED}, 0) AND EXISTS (SELECT 1 FROM engine_episodes l "
-    "WHERE l.series_id = e.series_id AND l.season_number = e.season_number "
-    "AND l.gone_from_source_at IS NULL))"
-)
+_COUNTED = f"NOT {dropped_sql('e')}"
 # An aired episode held for review with no file is not missing: nothing searches for it until
 # a person settles it, so it keeps no season from being finished.
 _NOT_HELD = f"NOT (e.numbering_review AND e.file_id IS NULL AND COALESCE({_AIRED}, 0))"
@@ -297,7 +291,7 @@ def _seasons_of(
             f"AND {_COUNTED} AND {_NOT_HELD} "
             f"WHERE s.series_id IN ({marks}) GROUP BY s.series_id, s.season_number "
             "ORDER BY s.series_id, s.season_number",
-            (now, now, now, now, now, now, now, now, now, *chunk),
+            (*[now] * 7, *chunk),
         ).fetchall()
         for r in rows:
             wanted = bool(r["monitored"])
@@ -388,7 +382,7 @@ def calendar(conn: sqlite3.Connection, start: date, end: date) -> tuple[Calendar
         "FROM engine_episodes e JOIN engine_series t ON t.id = e.series_id "
         "JOIN engine_seasons s ON s.series_id = e.series_id AND s.season_number = e.season_number "
         "WHERE t.monitored = 1 AND s.monitored = 1 AND e.monitored = 1 "
-        f"AND {_NOT_SHADOWED} AND e.air_date_utc >= ? AND e.air_date_utc < ?",
+        f"AND {_NOT_SHADOWED} AND {_COUNTED} AND e.air_date_utc >= ? AND e.air_date_utc < ?",
         (lo, after),
     ).fetchall()
     movies = conn.execute(
@@ -585,16 +579,16 @@ def episodes(
         raise ValueError(f"no season {season} of {key}")
     rows = conn.execute(
         "SELECT e.season_number, e.episode_number, e.title, e.air_date_utc, e.file_id,"
-        " t.monitored AND n.monitored AND e.monitored AND n.evicted_at IS NULL AS wanted,"
-        f" n.evicted_at IS NOT NULL AS evicted, f.quality_name, NOT ({_NOT_HELD}) AS held"
+        " t.monitored AND s.monitored AND e.monitored AND s.evicted_at IS NULL AS wanted,"
+        f" s.evicted_at IS NOT NULL AS evicted, f.quality_name, NOT ({_NOT_HELD}) AS held"
         " FROM engine_episodes e JOIN engine_series t ON t.id = e.series_id"
-        " JOIN engine_seasons n ON n.series_id = e.series_id"
-        " AND n.season_number = e.season_number"
+        " JOIN engine_seasons s ON s.series_id = e.series_id"
+        " AND s.season_number = e.season_number"
         " LEFT JOIN engine_episode_files f ON f.id = e.file_id"
         f" WHERE e.series_id = ? AND {_NOT_SHADOWED} AND {_COUNTED}"
         + ("" if season is None else " AND e.season_number = ?")
         + " ORDER BY e.season_number, e.episode_number",
-        (_sql_time(now), series_id, _sql_time(now), *(() if season is None else (season,))),
+        (_sql_time(now), series_id, *(() if season is None else (season,))),
     ).fetchall()
     return tuple(
         EpisodeState(
