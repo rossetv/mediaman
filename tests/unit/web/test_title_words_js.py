@@ -697,6 +697,27 @@ def test_a_copy_that_only_waits_its_turn_is_not_said_to_be_looked_for_now():
     assert asked.startswith("Looking for a better copy")
 
 
+def test_a_title_that_only_waits_for_a_yes_is_not_said_to_be_lost_or_without_a_good_copy() -> None:
+    asks = {"folder": "films", "page": "settings/files/library-7"}
+    part = {"state": "given_up", "looking": False, "told": None, "asks": asks}
+    _, now = _title("ttl_mixed")
+    none, some = [
+        {**next(s for s in now["seasons"] if s["number"] == n), "part": part, "coming": []}
+        for n in (5, 3)
+    ]
+    item = {"state": "searching", "looking": False, "told": "none_taken", "asks": asks}
+
+    rows = _ask(["season", none, True, now], ["season", some, True, now], ["run", [none], now])
+    [told] = _ask(["told", {**item, "seen": {"n": 3, "why": None}}, True, ""])
+
+    assert [r["text"] for r in rows] == [
+        "On hold",
+        "6 of 10 here · The rest is on hold",
+        "On hold",
+    ]
+    assert told == "The films folder is empty. Say whether its disk is connected."
+
+
 def test_a_film_plex_keeps_from_playing_is_told_why_and_is_not_got_again() -> None:
     plex = {"note": "It waits for Plex.", "badge": "Can’t play yet"}
 

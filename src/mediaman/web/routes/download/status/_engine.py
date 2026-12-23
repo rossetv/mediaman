@@ -145,7 +145,11 @@ def _with_list_fields(
             {"n": e["n"], "name": e["name"], "state": e["state"]} for e in listed["episodes"]
         ]
     if "stuck" in listed and "part" not in listed:
-        told["stuck"] = "room" if listed["stuck"] == "room" else "admin"
+        # "disk" only where the words are of a folder that waits: the holder is told of no disk.
+        kept = ("room", "disk") if "asks" in listed else ("room",)
+        told["stuck"] = listed["stuck"] if listed["stuck"] in kept else "admin"
+    if "asks" in listed:
+        told["asks"] = {**listed["asks"], "page": ""}
     for field in ("day", "looking", "arriving", "told"):
         if field in listed:
             told[field] = listed[field]

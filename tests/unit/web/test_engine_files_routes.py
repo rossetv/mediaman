@@ -16,6 +16,7 @@ from mediaman.platform.db.engine_schema import DEFAULT_PROFILE_NAMES
 from mediaman.platform.rate_limit.instances import SETTINGS_WRITE_LIMITER
 from mediaman.platform.storage import disk_reads
 from mediaman.web.routes.settings import router
+from tests.helpers.factories import insert_media_item
 
 NOW = "2026-01-01T12:00:00+00:00"
 URL = "/api/engine/quality-files"
@@ -449,3 +450,70 @@ def test_rules_a_title_has_nothing_to_fall_back_from_are_not_deleted(api, conn, 
     assert resp.json()["titles"] == ["Salt Road"]
     assert _stored(conn) == before
     assert api.delete("/api/engine/profiles/999?let_go=1").status_code == 404
+
+
+def test_an_empty_folder_saved_is_asked_about_and_marked_only_by_a_yes(api, conn, tmp_path):
+    films = tmp_path / "films"
+    films.mkdir()
+
+    saved = api.post(URL, json={"libraries": [_setup("1", "movie", films)]})
+
+    assert saved.status_code == 200, saved.text
+    [root] = saved.json()["roots"]
+    assert root["asks"] and not (films / ".mediaman-root").exists()
+    said = api.post(f"/api/engine/roots/{root['id']}/connected")
+    assert said.status_code == 200, said.text
+    assert (films / ".mediaman-root").is_file()
+    assert not api.get(URL).json()["roots"][0]["asks"]
+
+
+@pytest.mark.parametrize(
+    ("then", "status", "code"),
+    [("gone", 409, "not_found_on_disk"), ("read only", 409, "cannot_write")],
+)
+def test_a_yes_that_cannot_be_acted_on_says_why(
+    api, conn, tmp_path, monkeypatch, then, status, code
+):
+    from mediaman.domain.engine.importing import run
+
+    films = tmp_path / "films"
+    films.mkdir()
+    root = store.add_root_folder(conn, "movie", str(films), NOW)
+    if then == "gone":
+        films.rmdir()
+    else:
+        monkeypatch.setattr(run, "mark_root", lambda _: False)
+
+    said = api.post(f"/api/engine/roots/{root}/connected")
+
+    assert (said.status_code, said.json()["error"]) == (status, code)
+    assert str(films) in said.json()["message"]
+
+
+def test_a_folder_the_yes_could_not_mark_is_listed_as_one_that_cannot_be_written_to(
+    api, conn, tmp_path, monkeypatch
+):
+    from mediaman.domain.engine.importing import run
+
+    films = tmp_path / "films"
+    films.mkdir()
+    root = store.add_root_folder(conn, "movie", str(films), NOW)
+    monkeypatch.setattr(run, "mark_root", lambda _: False)
+    [before] = api.get(URL).json()["roots"]
+
+    api.post(f"/api/engine/roots/{root}/connected")
+
+    [after] = api.get(URL).json()["roots"]
+    assert (before["unmarked"], after["unmarked"]) == (False, True)
+
+
+def test_a_folder_asked_about_says_what_plex_still_lists_in_it(api, conn, tmp_path):
+    films = tmp_path / "films"
+    films.mkdir()
+    api.post(URL, json={"libraries": [_setup("1", "movie", films)]})
+    assert api.get(URL).json()["roots"][0]["warning"] == ""  # asked, and Plex lists nothing there
+
+    insert_media_item(conn, id="t", file_path=f"{films}/Film/film.mkv")
+
+    [root] = api.get(URL).json()["roots"]
+    assert root["asks"] and "Plex still lists 1 title in this folder" in root["warning"]

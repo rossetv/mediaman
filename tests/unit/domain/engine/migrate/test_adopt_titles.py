@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+import mediaman.domain.engine.migrate.adopt_titles as moves
 from mediaman.domain.engine import state
 from mediaman.domain.engine.library import namesakes, store
 from mediaman.domain.engine.metadata.tmdb import FindResult, TmdbError, TmdbRateLimitedError
@@ -1066,6 +1067,103 @@ def test_a_film_asked_for_before_the_move_takes_radarrs_file_and_its_download_is
     assert store.get_movie_file(conn, row["file_id"])["relative_path"] == "Quiet Orchard (2018).mkv"
     assert conn.execute("SELECT COUNT(*) FROM engine_movie_files").fetchone()[0] == 1
     assert state.get_grab(conn, grab)["state"] == "cancelled"
+
+
+def _pressed_after_stops(monkeypatch, conn, times=1, **items):
+    """A download asked for right after the move stopped those under way, *times* times over;
+    holds their grabs."""
+    stop, grabs = moves.stop_downloads, []
+    kind = "movie" if "movie_id" in items else "tv"
+    title = items.pop("title_id", items.get("movie_id"))
+
+    def stop_then_press(*args, **kwargs):
+        stopped = stop(*args, **kwargs)
+        if len(grabs) < times:
+            grabs.append(
+                state.begin_grab(
+                    conn,
+                    tracking_id=f"late{len(grabs)}",
+                    kind=kind,
+                    title_id=title,
+                    release_title="R",
+                    origin="press",
+                    now=NOW,
+                    **items,
+                )
+            )
+        return stopped
+
+    monkeypatch.setattr(moves, "stop_downloads", stop_then_press)
+    return grabs
+
+
+def _move(conn, data, tmp_path):
+    @contextmanager
+    def idle():
+        conn.commit()
+        yield
+
+    report = FakeReport()
+    adopt_titles(conn, data, report, NOW, disk=_disk(tmp_path), idle=idle)
+    conn.commit()
+    return report
+
+
+def test_a_download_that_slips_in_under_a_move_is_stopped_and_radarrs_file_taken(
+    conn, on_disk, tmp_path, monkeypatch
+):
+    film = _asked_film(conn, on_disk["movie"][0])
+    state.begin_grab(
+        conn, tracking_id="t1", kind="movie", title_id=film, release_title="R", origin="press",
+        now=NOW, movie_id=film,
+    )  # fmt: skip
+    grabs = _pressed_after_stops(monkeypatch, conn, movie_id=film)
+
+    _move(conn, _their_movie(tmp_path), tmp_path)
+
+    assert [state.get_grab(conn, g)["state"] for g in grabs] == ["cancelled"]
+    assert store.get_movie(conn, film)["file_id"] is not None
+
+
+def test_an_episode_s_download_that_slips_in_under_a_move_is_stopped(
+    conn, on_disk, tmp_path, monkeypatch
+):
+    show = store.add_series(
+        conn, tmdb_id=80001, title="Harbour Lights", now=NOW, monitor_new="none", tvdb_id=70001,
+        root_folder_id=on_disk["anime"][0], path="Harbour Lights",
+    )  # fmt: skip
+    store.add_season(conn, show, 1, False)
+    ids = [store.add_episode(conn, show, 1, n, monitored=0) for n in (1, 2)]
+    state.begin_grab(
+        conn, tracking_id="t1", kind="tv", title_id=show, release_title="R", origin="press",
+        now=NOW, episode_ids=ids[:1],
+    )  # fmt: skip
+    grabs = _pressed_after_stops(monkeypatch, conn, title_id=show, episode_ids=ids[:1])
+    data = _data(
+        [_series(path=f"{tmp_path}/anime/Harbour Lights (2019)")], files=[_episode_file(size=1)]
+    )
+
+    _move(conn, data, tmp_path)
+
+    assert [state.get_grab(conn, g)["state"] for g in grabs] == ["cancelled"]
+    assert store.get_episode(conn, ids[0])["file_id"] is not None
+
+
+def test_a_download_that_slips_in_again_and_again_under_a_move_is_reported(
+    conn, on_disk, tmp_path, monkeypatch
+):
+    film = _asked_film(conn, on_disk["movie"][0])
+    state.begin_grab(
+        conn, tracking_id="t1", kind="movie", title_id=film, release_title="R", origin="press",
+        now=NOW, movie_id=film,
+    )  # fmt: skip
+    grabs = _pressed_after_stops(monkeypatch, conn, times=99, movie_id=film)
+
+    report = _move(conn, _their_movie(tmp_path), tmp_path)
+
+    assert len(grabs) == moves.TRIES
+    assert any("kept starting" in line for line in report.lines)
+    assert store.get_movie(conn, film)["file_id"] is None
 
 
 def test_a_file_radarr_lists_that_is_not_on_disk_is_not_recorded(conn, on_disk, tmp_path):

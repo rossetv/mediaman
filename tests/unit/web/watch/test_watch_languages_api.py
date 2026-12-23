@@ -12,6 +12,7 @@ import pytest
 from mediaman.domain.downloads import space, titles
 from mediaman.domain.engine import current, news_server
 from mediaman.domain.engine.api import (
+    Asks,
     DailyLimitUsed,
     EngineError,
     EngineUnavailable,
@@ -23,7 +24,7 @@ from mediaman.domain.engine.api import (
     ReleaseGone,
 )
 from mediaman.domain.engine.fake import FakeEngine
-from mediaman.domain.engine.grab.grabber import LibraryAway, LibraryWaking
+from mediaman.domain.engine.grab.grabber import LibraryAsks, LibraryAway, LibraryWaking
 from mediaman.domain.engine.library import store
 from mediaman.domain.eviction.disks import LibraryDisk
 from mediaman.domain.library.metadata.plex_watch import (
@@ -973,3 +974,23 @@ def test_a_copy_a_person_picked_is_taken_as_picked_by_hand(alice, engine, monkey
 
     assert _ask(alice).status_code == 200
     assert [how.get("picked") for how in asked] == [True]
+
+
+@pytest.mark.parametrize(
+    ("role", "said"),
+    [("admin", "Say whether its disk is connected."), ("viewer", "It waits for an admin.")],
+)
+def test_a_copy_asked_while_the_titles_folder_waits_for_a_yes_says_that(
+    alice, engine, conn, monkeypatch, role, said
+):
+    def refuse(*args, **kwargs):
+        raise LibraryAsks("/media/films is empty", Asks("films", "settings"))
+
+    _search(alice)
+    monkeypatch.setattr(engine, "grab", refuse)
+    conn.execute("UPDATE admin_users SET role = ? WHERE username = 'alice'", (role,))
+    conn.commit()
+
+    message = _ask(alice).json()["message"]
+
+    assert message == f"The films folder is empty. {said} Nothing was asked for."

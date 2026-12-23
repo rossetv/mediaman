@@ -14,7 +14,7 @@
 /* ---- Words ---- */
 .fs-h2 { font-size: calc(19rem / 17); font-weight: 600; line-height: 1.25; text-wrap: balance; }
 .fs-h2 + .fs-lead { margin-top: 6px; }
-.fs-lead { color: var(--t2); font-size: calc(15rem / 17); line-height: 1.45; text-wrap: pretty; }
+.fs-lead { color: var(--t2); font-size: calc(15rem / 17); line-height: 1.45; text-wrap: pretty; overflow-wrap: anywhere; }
 .fs-sub { margin: 20px 0 8px; font: 600 calc(13rem / 17)/1.35 var(--font-text); letter-spacing: 0; color: var(--t3); }
 .fs-note { margin-top: 16px; font-size: calc(13rem / 17); line-height: 1.45; color: var(--t3); }
 .fs-bad { margin-top: 8px; font-size: calc(13rem / 17); line-height: 1.4; color: var(--danger-text); }
@@ -93,6 +93,10 @@
 .fs-msg.is-warn > .ico { color: var(--warning); }
 .fs-msg.is-ok > .ico { color: var(--success); }
 .fs-msg + .fs-list { margin-top: 12px; }
+/* A question with its own button: the button by its words, the next thing clear of it. */
+.fs-lead + .fs-ask { margin-top: 18px; }
+.fs-ask .fs-acts { margin-top: 10px; }
+.fs-ask + :is(.fs-ask, .fs-list, .fs-msg) { margin-top: 22px; }
 
 /* ---- Lists inside a part ---- */
 .fs-list { background: var(--s2); border-radius: 14px; overflow: hidden; }

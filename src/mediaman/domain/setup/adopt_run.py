@@ -626,6 +626,8 @@ def _summary(conn: sqlite3.Connection, adopted: AdoptSummary) -> dict[str, Any]:
         # Not read this time, titles and whole libraries: another reading may bring them in.
         "owed": _listed_part(adopted.owed),
         "owed_total": len(adopted.owed),
+        # Of those, the ones another reading soon after may take.
+        "late_total": adopted.late,
         "specials": adopted.specials,
     }
 

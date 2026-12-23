@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -12,7 +13,7 @@ from mediaman.domain.auth.session_store import create_session
 from mediaman.domain.downloads import coming_up, requested, strip, titles
 from mediaman.domain.downloads.queue import _reset_previous_queue
 from mediaman.domain.engine import current, news_server, state
-from mediaman.domain.engine.api import QueueStatus, Release, TitleKey
+from mediaman.domain.engine.api import Asks, QueueStatus, Release, TitleKey
 from mediaman.domain.engine.fake import FakeEngine
 from mediaman.domain.engine.library import store
 from mediaman.domain.library.catalog import clear_library_index
@@ -347,3 +348,26 @@ def test_on_a_tmdb_that_fails_leaves_the_page_without_a_poster_and_is_not_asked_
     assert first.status_code == again.status_code == 200
     assert {i["poster_url"] for i in again.json()["items"]} == {""}
     assert asked.count(("movie", FILM.tmdb_id)) == 1
+
+
+def test_a_title_of_an_empty_folder_gives_only_an_admin_the_page_that_asks(
+    fake, admin, conn, monkeypatch
+):
+    fake.know_movie(FILM.tmdb_id, "Ember Coast", year=2025)
+    fake.add_title(FILM)
+    fake.searched(FILM, outcome="library_away")
+    queue = fake.queue
+    page = "settings/files/library-7"
+    monkeypatch.setattr(
+        fake, "queue", lambda: tuple(replace(q, asks=Asks("films", page)) for q in queue())
+    )
+
+    requested.record(conn, "alex", "movie", FILM.tmdb_id, NOW - timedelta(days=1))
+
+    [mine] = _rows(admin)
+    conn.execute("UPDATE admin_users SET role = 'viewer'")
+    conn.commit()
+    [theirs] = _rows(admin)
+
+    assert mine["asks"] == {"folder": "films", "page": page, "unwritable": False}
+    assert theirs["asks"] == {"folder": "films", "page": "", "unwritable": False}
