@@ -35,7 +35,7 @@ from functools import cached_property
 from typing import NamedTuple
 
 from mediaman.domain.engine.release.language import is_release_word, names_a_language
-from mediaman.domain.engine.release.parse_movie import normalise_title
+from mediaman.domain.engine.release.parse_movie import LATIN_SPELT, normalise_title
 from mediaman.domain.engine.release.parse_tv import ParsedSeries, normalize_title
 from mediaman.domain.engine.release.quality_parse import is_release_tag
 
@@ -858,7 +858,7 @@ def length_would_tell(
 
 def _folded(text: str) -> str:
     plain = unicodedata.normalize("NFKD", re.sub(r"['’`]", "", text))
-    return "".join(c for c in plain if not unicodedata.combining(c)).lower()
+    return "".join(c for c in plain if not unicodedata.combining(c)).translate(LATIN_SPELT).lower()
 
 
 def _words(text: str) -> list[tuple[str, str]]:
