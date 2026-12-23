@@ -318,7 +318,7 @@
     if (!head || (head.tagName === 'BUTTON') !== can) {
       var made = can ? el('button', 'sl__open', null, { type: 'button' }) : el('div', 'sl__open');
       made.appendChild(el('span', 'gl'));
-      made.appendChild(el('span', 'sl__t', [el('b'), el('small')]));
+      made.appendChild(el('span', 'sl__t', [el('b'), el('small'), el('small')]));
       if (can) made.addEventListener('click', function () { toggle(s.number); });
       if (head) head.replaceWith(made);
       else row.appendChild(made);
@@ -340,6 +340,7 @@
     small.classList.toggle('is-bad', !why && w.bad);
     small.classList.toggle('tl-err', !!why);
     attr(small, 'role', why ? 'alert' : null);
+    text(small.nextSibling, MM.title.words.unlisted(s.now, page().now()));
     press(row, s, w);
     var chev = row.querySelector('.sl__chev');
     if (can && !chev) row.appendChild(MM.dom.icon('i-chevron-down', 'sl__chev'));

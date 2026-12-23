@@ -18,6 +18,7 @@ button.sl__open:active::after { background: rgb(255 255 255 / .06); }
 .sl__t > b > i { font-style: normal; font-weight: 400; color: var(--t2); margin-left: 4px; }
 /* Read whole: why a season was evicted, or why a press on it did nothing. */
 .sl__t > small { display: block; margin-top: 2px; font-size: 13px; color: var(--t3); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.sl__t > small:empty { display: none; }
 .sl__t > small.is-bad { color: var(--warning); }
 .sl__t > small.tl-err { color: var(--danger-text); }
 .is-away .sl__t > b { color: var(--t2); font-weight: 500; }

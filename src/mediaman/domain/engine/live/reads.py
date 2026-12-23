@@ -51,17 +51,24 @@ _AIRED = (
     "(CASE WHEN length(trim(e.air_date_utc)) = 10"
     " THEN datetime(trim(e.air_date_utc), '+1 day') ELSE datetime(e.air_date_utc) END <= ?)"
 )
-# An aired episode the source lacks, with no file, is neither counted nor listed where the
-# source lists its season in part: it does not keep the season from being finished.
-_COUNTED = (
-    "NOT (e.gone_from_source_at IS NOT NULL AND e.file_id IS NULL "
-    f"AND COALESCE({_AIRED}, 0) AND EXISTS (SELECT 1 FROM engine_episodes l "
-    "WHERE l.series_id = e.series_id AND l.season_number = e.season_number "
-    "AND l.gone_from_source_at IS NULL))"
+# A season is judged by the episodes the source lists now. One it lists no longer, with no file, is
+# told apart (``unlisted``), unless it aired of late or is to, as the source may only be behind, or
+# is on its way. Of a season it lists nothing of, all are counted.
+COUNTED = (
+    "NOT (e.gone_from_source_at IS NOT NULL AND e.file_id IS NULL"
+    " AND NOT COALESCE(datetime(e.air_date_utc) > datetime(?, '-60 days'), 0)"
+    " AND NOT EXISTS (SELECT 1 FROM engine_grab_items d WHERE d.episode_id = e.id AND d.active = 1)"
+    " AND EXISTS (SELECT 1 FROM engine_episodes l"
+    " WHERE l.series_id = e.series_id AND l.season_number = e.season_number"
+    " AND l.gone_from_source_at IS NULL))"
 )
-# An aired episode held for review with no file is not missing: nothing searches for it until
-# a person settles it, so it keeps no season from being finished.
-_NOT_HELD = f"NOT (e.numbering_review AND e.file_id IS NULL AND COALESCE({_AIRED}, 0))"
+# A wanted, aired episode held for review with no file is not missing: nothing searches for it
+# until a person settles it, so it keeps no season from being finished. Nobody is asked about one
+# that is not wanted, so it counts as any other that is not. Of the show t and its season s.
+_HELD = (
+    "(t.monitored AND s.monitored AND e.monitored AND e.numbering_review AND e.file_id IS NULL"
+    f" AND COALESCE({_AIRED}, 0))"
+)
 # Of two episodes at one number, only the one the source lists is shown.
 _NOT_SHADOWED = (
     "(e.gone_from_source_at IS NULL OR NOT EXISTS (SELECT 1 FROM engine_episodes l"
@@ -85,7 +92,7 @@ def chunks[T](items: Sequence[T]) -> Iterator[Sequence[T]]:
         yield items[i : i + _CHUNK]
 
 
-def _sql_time(moment: datetime) -> str:
+def sql_time(moment: datetime) -> str:
     """*moment* in UTC as SQLite's ``datetime()`` writes it, to compare with what it gives."""
     return moment.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S")
 
@@ -218,7 +225,7 @@ def states(
     *remaining* maps a download's tracking id to the bytes the client still has to fetch;
     a download it does not list counts as not started.
     """
-    at = _sql_time(now)
+    at = sql_time(now)
     ids: dict[Kind, list[int]] = {"tv": [], "movie": []}
     for key in dict.fromkeys(keys):
         ids[key.kind].append(key.tmdb_id)
@@ -276,7 +283,7 @@ def _seasons_of(
     conn: sqlite3.Connection, series_ids: list[int], now: str
 ) -> dict[int, list[tuple[SeasonState, int]]]:
     """Per series, its seasons with the count of wanted aired episodes (``wanted_aired``);
-    *now* as ``_sql_time`` writes it."""
+    *now* as ``sql_time`` writes it."""
     out: dict[int, list[tuple[SeasonState, int]]] = defaultdict(list)
     for chunk in chunks(series_ids):
         marks = ", ".join("?" for _ in chunk)
@@ -292,18 +299,33 @@ def _seasons_of(
             "COALESCE(SUM(e.monitored AND e.file_id IS NULL), 0) AS to_come, "
             f"MIN(CASE WHEN NOT {_AIRED} THEN substr(e.air_date_utc, 1, 10) END) AS next_airing, "
             "(SELECT COUNT(*) FROM engine_episodes e WHERE e.series_id = s.series_id "
-            f"AND e.season_number = s.season_number AND {_COUNTED} AND e.monitored "
-            f"AND NOT ({_NOT_HELD})) AS held "
-            "FROM engine_seasons s LEFT JOIN engine_episodes e "
+            f"AND e.season_number = s.season_number AND {COUNTED} AND {_HELD}) AS held "
+            "FROM engine_seasons s JOIN engine_series t ON t.id = s.series_id "
+            "LEFT JOIN engine_episodes e "
             "ON e.series_id = s.series_id AND e.season_number = s.season_number "
-            f"AND {_COUNTED} AND {_NOT_HELD} "
+            f"AND {COUNTED} AND NOT {_HELD} "
             f"WHERE s.series_id IN ({marks}) GROUP BY s.series_id, s.season_number "
             "ORDER BY s.series_id, s.season_number",
-            (now, now, now, now, now, now, now, now, now, *chunk),
+            (*[now] * 9, *chunk),
         ).fetchall()
+        unlisted = {
+            (r["series_id"], r["season_number"]): r
+            for r in conn.execute(
+                "SELECT e.series_id, e.season_number, COUNT(*) AS episodes, SUM(t.monitored"
+                " AND s.monitored AND s.evicted_at IS NULL AND e.monitored"
+                " AND NOT e.numbering_review AND e.air_date_utc IS NOT NULL) AS sought"
+                " FROM engine_episodes e JOIN engine_series t ON t.id = e.series_id"
+                " JOIN engine_seasons s ON s.series_id = e.series_id"
+                " AND s.season_number = e.season_number"
+                f" WHERE e.series_id IN ({marks}) AND NOT {COUNTED} AND {_NOT_SHADOWED}"
+                " GROUP BY e.series_id, e.season_number",
+                (*chunk, now),
+            )
+        }
         for r in rows:
             wanted = bool(r["monitored"])
             stopped = r["stopped"] if wanted else 0
+            more = unlisted.get((r["series_id"], r["season_number"]))
             state = SeasonState(
                 number=r["season_number"],
                 wanted=wanted,
@@ -317,6 +339,8 @@ def _seasons_of(
                 # Worked out, so that an episode a later refresh adds makes it active again.
                 active=wanted and not (stopped and not r["to_come"]),
                 held=r["held"] if wanted else 0,
+                unlisted=more["episodes"] if more else 0,
+                sought=more["sought"] if more else 0,
             )
             out[r["series_id"]].append((state, r["wanted_aired"] if wanted else 0))
     return defaultdict(list, out)
@@ -652,16 +676,16 @@ def episodes(
         raise ValueError(f"no season {season} of {key}")
     rows = conn.execute(
         "SELECT e.season_number, e.episode_number, e.title, e.air_date_utc, e.file_id,"
-        " t.monitored AND n.monitored AND e.monitored AND n.evicted_at IS NULL AS wanted,"
-        f" n.evicted_at IS NOT NULL AS evicted, f.quality_name, NOT ({_NOT_HELD}) AS held"
+        " t.monitored AND s.monitored AND e.monitored AND s.evicted_at IS NULL AS wanted,"
+        f" s.evicted_at IS NOT NULL AS evicted, f.quality_name, {_HELD} AS held"
         " FROM engine_episodes e JOIN engine_series t ON t.id = e.series_id"
-        " JOIN engine_seasons n ON n.series_id = e.series_id"
-        " AND n.season_number = e.season_number"
+        " JOIN engine_seasons s ON s.series_id = e.series_id"
+        " AND s.season_number = e.season_number"
         " LEFT JOIN engine_episode_files f ON f.id = e.file_id"
-        f" WHERE e.series_id = ? AND {_NOT_SHADOWED} AND {_COUNTED}"
+        f" WHERE e.series_id = ? AND {_NOT_SHADOWED} AND {COUNTED}"
         + ("" if season is None else " AND e.season_number = ?")
         + " ORDER BY e.season_number, e.episode_number",
-        (_sql_time(now), series_id, _sql_time(now), *(() if season is None else (season,))),
+        (sql_time(now), series_id, sql_time(now), *(() if season is None else (season,))),
     ).fetchall()
     return tuple(
         EpisodeState(
