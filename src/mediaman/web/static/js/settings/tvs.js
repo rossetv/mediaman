@@ -173,8 +173,8 @@
         x.type = 'button';
         x.appendChild(MM.dom.icon('i-xmark'));
         x.setAttribute('aria-label', 'Unpair ' + who + ' from ' + tv.name);
-        x.addEventListener('click', function () {
-          if (x.disabled) return;
+        x.addEventListener('click', function (e) {
+          if (x.disabled || MM.dom.tooSoon(e)) return;
           x.disabled = true;
           MM.api.delete('/api/tvs/' + tv.id + '/people/' + encodeURIComponent(who)).catch(function (err) {
             // Unpaired already is what was asked for.
@@ -285,8 +285,8 @@
         go(sure, function () { sure.remove(); });
         unpair.focus();
       }
-      function remove() {
-        if (isBusy(yes)) return;
+      function remove(e) {
+        if (isBusy(yes) || MM.dom.tooSoon(e)) return;
         setBusy(yes, 'Unpairing…');
         // An admin among those it is paired with unpairs it for all of them, not just themself.
         MM.api.delete(urlOf(tv) + (tv.people && tv.people.length > 1 ? '?everyone=1' : '')).catch(function (err) {
@@ -309,6 +309,7 @@
         if (e.key === 'Escape') { e.preventDefault(); cancel(); }
       });
       li.appendChild(sure);
+      MM.dom.placed(sure);
       no.focus();
     }
 

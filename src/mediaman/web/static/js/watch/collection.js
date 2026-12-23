@@ -424,9 +424,9 @@
     d.body.appendChild(d.out);
     [d.title, under, d.body, d.said, actions].forEach(function (n) { card.appendChild(n); });
     d.root.appendChild(card);
-    // The rest of a double click on what opened it neither closes it nor answers it.
+    // The rest of a double click or tap on what opened it neither closes it nor answers it.
     d.root.addEventListener('click', function (e) {
-      if (e.detail > 1 && Date.now() - openedAt < DOUBLE_CLICK_MS) {
+      if (window.MM.dom.tooSoon(e) || e.detail > 1 && Date.now() - openedAt < DOUBLE_CLICK_MS) {
         e.preventDefault();
         e.stopPropagation();
       }
@@ -504,6 +504,7 @@
     fill();
     dialog.open = true;
     openedAt = Date.now();
+    window.MM.dom.placed(dialog.root);
     dialog.modal.open();
     dialog.body.scrollTop = 0;
     edges();

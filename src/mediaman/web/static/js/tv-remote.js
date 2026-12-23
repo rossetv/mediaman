@@ -2979,7 +2979,7 @@
     else if (hit('[data-with-who]')) setWith(hit('[data-with-who]').getAttribute('data-with-who'));
     else if (hit('[data-play-on]')) choose();
     else if (hit('[data-bring]')) bring();
-    else if (hit('[data-stop]')) stop();
+    else if (hit('[data-stop]')) { if (!MM.dom.tooSoon(e)) stop(); }
   });
 
   root.addEventListener('pointerdown', function (e) {
@@ -3518,6 +3518,7 @@
       holdBar(true);
       isOpen = true;
       openedAt = now();
+      MM.dom.placed(root);
       openBar = bar || null;
       root.classList.add('is-growing');
       follow();

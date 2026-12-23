@@ -80,6 +80,20 @@
  *     For a dialog that stops the page scrolling: keeps the room of the page's
  *     scrollbar. Returns the function that lets go.
  *
+ *   MM.dom.placed(el)
+ *     el was drawn just now, maybe under a finger that is still tapping.
+ *
+ *   MM.dom.moving()
+ *     The page's buttons begin to slide, as when a row goes from a list.
+ *     Returns the function to call once they are still.
+ *
+ *   MM.dom.tooSoon(e)
+ *     Whether the click e is not meant for the button it landed on: its press
+ *     began before the button was placed or still, or within a double tap's
+ *     time after; or its key is held down from the press before. A key pressed
+ *     afresh acts at once. For a button that deletes, replaces, downloads,
+ *     stops or signs out, where another stood a moment before.
+ *
  * No external dependencies. Safe to load in any order relative to other
  * core modules — no cross-module calls.
  */
@@ -92,6 +106,28 @@
 
   var holders = 0;     // dialogs holding the page
   var barHeld = false; // whether the page had a scrollbar to keep the width of
+
+  // Within this of the first press of a double tap the second begins, and nobody has yet read what is new.
+  var DOUBLE_TAP_MS = 400;
+  // A click this long after the last press seen had none of its own, as some screen readers send it.
+  var PRESS_MS = 1000;
+  var placedAt = new WeakMap();
+  var slide = null; // the last: { until, was: where each button stood }
+  var press = null; // the last seen: { at, held }
+
+  function watchPresses() {
+    if (press) return;
+    press = { at: -Infinity, held: false };
+    document.addEventListener('pointerdown', function () { press.at = global.performance.now(); press.held = false; }, true);
+    document.addEventListener('keydown', function (e) { press.held = e.repeat; }, true);
+    document.addEventListener('keyup', function () { press.held = false; }, true);
+  }
+
+  function slid(button) {
+    var was = slide.was.get(button);
+    var now = button.getBoundingClientRect();
+    return !was || Math.abs(now.top - was.top) > 1 || Math.abs(now.left - was.left) > 1;
+  }
 
   function clock(date) { return new Date(date).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }); }
 
@@ -317,6 +353,30 @@
         if (all[i].getAttribute(attr) === value) return all[i];
       }
       return null;
+    },
+
+    placed: function (el) {
+      watchPresses();
+      placedAt.set(el, global.performance.now());
+    },
+
+    moving: function () {
+      watchPresses();
+      var mine = slide = { until: Infinity, was: new WeakMap() };
+      global.MM.dom.qa('button').forEach(function (b) { mine.was.set(b, b.getBoundingClientRect()); });
+      return function () { mine.until = global.performance.now() + DOUBLE_TAP_MS; };
+    },
+
+    tooSoon: function (e) {
+      if (!press) return false;
+      if (!e.detail) return press.held;
+      var now = global.performance.now();
+      var began = now - press.at > PRESS_MS ? now : press.at;
+      for (var node = e.target; node; node = node.parentNode) {
+        if (placedAt.has(node) && began < placedAt.get(node) + DOUBLE_TAP_MS) return true;
+      }
+      var button = e.target.closest('button');
+      return !!button && !!slide && began < slide.until && slid(button);
     },
 
   };

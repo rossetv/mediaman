@@ -191,6 +191,7 @@
       v.body.addEventListener('click', function (e) {
         var x = e.target.closest('[data-x]');
         var again = e.target.closest('[data-again]');
+        if (x && MM.dom.tooSoon(e)) return;
         if (x) remove(Number(x.getAttribute('data-x')), x.closest('.stxl-map'));
         else if (again && again.getAttribute('aria-disabled') !== 'true') {
           again.setAttribute('aria-disabled', 'true');

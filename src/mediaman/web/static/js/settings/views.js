@@ -131,13 +131,14 @@
 
   /* Folds a row or card away and takes it out; the Promise settles once it is gone. */
   function leave(node) {
+    var settled = MM.dom.moving();
     return new Promise(function (done) {
-      if (still()) { node.remove(); done(); return; }
+      if (still()) { node.remove(); settled(); done(); return; }
       node.style.height = node.offsetHeight + 'px';
       node.classList.add('stx-leaving');
       void node.offsetHeight;
       node.style.height = 0;
-      setTimeout(function () { node.remove(); done(); }, LEAVE_MS);
+      setTimeout(function () { node.remove(); settled(); done(); }, LEAVE_MS);
     });
   }
 

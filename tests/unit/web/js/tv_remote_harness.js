@@ -219,6 +219,7 @@ async function page(opts = {}) {
   // The first remote ever opened says that the TV carries on; a page is one that has (`fresh`: not).
   const local = opts.fresh ? {} : { 'mm.tv.hinted': '1' };
   const win = {
+    performance: { now: () => clock },
     listeners: {}, history,
     location: { href: '', pathname: opts.pathname || '/watch', search: '?q=1', hash: '', replace(to) { history.entries[history.index] = null; win.location.href = to; } }, innerWidth: 1000, innerHeight: 800, navigator: { onLine: true },
     visualViewport: { height: 800, offsetTop: 0, listeners: {}, addEventListener(t, fn) { (this.listeners[t] = this.listeners[t] || []).push(fn); } },
@@ -975,8 +976,10 @@ const scenarios = {
     await p.pass(100);
     await p.press('[data-bring]', { detail: 2 });
     await p.press('[data-stop]', { detail: 2 });
+    p.down();
+    await p.press('[data-stop]', { detail: 1 }); // a touch's second tap is not numbered
     const early = p.sent().map((b) => b.kind);
-    await p.pass(100);
+    await p.pass(300);
     p.down();
     await p.press('[data-stop]', { detail: 1 });
     const late = p.sent().map((b) => b.kind);

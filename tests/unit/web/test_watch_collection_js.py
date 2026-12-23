@@ -225,7 +225,13 @@ def test_an_older_answer_does_not_replace_a_newer_one() -> None:
 
 
 def test_the_rest_of_a_double_click_neither_closes_the_dialog_nor_asks_again() -> None:
-    assert _run("doubleClick") == {"open": True, "ids": [2, 3, 4], "stays": True, "closed": True}
+    assert _run("doubleClick") == {
+        "open": True,
+        "early": 0,
+        "ids": [2, 3, 4],
+        "stays": True,
+        "closed": True,
+    }
 
 
 def test_the_row_is_found_where_it_was_left() -> None:

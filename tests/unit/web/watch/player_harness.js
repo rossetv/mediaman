@@ -549,6 +549,7 @@ function boot(html, reduced, saved, serverPlays, came, elsewhere) {
     removeItem: (k) => { delete held[k]; },
   });
   const win = {
+    performance: { now: () => clock.now },
     document: doc,
     serverPlays: serverPlays,
     Hls: Hls,

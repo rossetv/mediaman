@@ -43,6 +43,7 @@ function load(reply) {
   doc.body.appendChild(build(doc, ['div', { id: 'ttl' }, ['div', { class: 'ttl__sheet' }, ['h2', { id: 'ttl-title', tabindex: '-1' }], ['div', { id: 'body' }, ['p', { id: 'before' }]]]]));
   doc.dispatchEvent = (e) => { events.push(e.detail); (doc.listeners[e.type] || []).slice().forEach((fn) => fn(e)); };
   const ctx = {
+    performance: { now: () => clock.now },
     document: doc, console, JSON, Array, Object, String, Number, Math, Promise,
     Date: class extends Date { static now() { return clock.now; } },
     setTimeout: (fn, ms) => { if (!ms) fn(); return 1; },
@@ -424,13 +425,16 @@ const scenarios = {
     await press(p.q('.coll__get'), 1);
     await press(p.q('.coll-dialog'), 2); // the rest of it, on the backdrop
     const open = p.isOpen();
+    await press(p.go(), 1); // or its second tap, not numbered, on Download
+    const early = ids(p).length;
+    p.clock.now += 1000;
     await press(p.go(), 1);
     await p.answer(0); await p.answer(1); await p.answer(2);
     p.clock.now += 5000;
     await press(p.go(), 2); // Done stands where Download did
     const stays = p.isOpen();
     await press(p.go(), 1);
-    return { open, ids: ids(p), stays, closed: !p.isOpen() };
+    return { open, early, ids: ids(p), stays, closed: !p.isOpen() };
   },
 
   async place() {

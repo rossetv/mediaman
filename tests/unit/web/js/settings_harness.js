@@ -176,6 +176,7 @@ function build() {
     addEventListener: (t, fn) => { (docListeners['window:' + t] = docListeners['window:' + t] || []).push(fn); },
   };
   ctx.window = ctx;
+  ctx.performance = performance;
   vm.createContext(ctx);
   const load = (f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx);
   const add = (tag, props, parent) => {

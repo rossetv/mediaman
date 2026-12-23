@@ -38,7 +38,7 @@ async function page(answers, all = [PAIRED, DEN], reduced = true, clock = Date, 
   const dropped = [];
   const went = [];
   const ctx = {
-    document: doc, console, Promise, Date: clock, setTimeout: (f, ms) => { if (!ms) f(); },
+    document: doc, console, performance, Promise, Date: clock, setTimeout: (f, ms) => { if (!ms) f(); },
     matchMedia: () => ({ matches: reduced }),
     MM: {
       api: { get: call('GET'), post: call('POST'), patch: call('PATCH'), delete: call('DELETE'),

@@ -180,7 +180,7 @@ def test_generals_edits_keep_their_bar_while_downloading_has_its_own(
         asked = page.get_by_role("dialog", name="Discard your changes?")
         expect(asked).to_be_visible()
         # The box takes no answer in its first moments, so a double tap cannot answer it.
-        page.wait_for_timeout(350)
+        page.wait_for_timeout(450)
         asked.get_by_role("button", name="Discard").click()
         page.wait_for_selector(VIEW, state="detached")
         assert writes == []

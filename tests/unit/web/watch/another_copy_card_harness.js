@@ -19,6 +19,7 @@ function page({ gets, post = 'ok' }) {
   const delays = [];
   const calls = { get: 0, post: 0 };
   const ctx = {
+    performance,
     document: doc, Promise, Array, Object, encodeURIComponent,
     setTimeout: (fn, ms) => { timers.push(fn); delays.push(ms); return timers.length; },
     clearTimeout: (id) => { timers[id - 1] = null; },

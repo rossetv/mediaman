@@ -201,6 +201,7 @@ async function clicks(list) {
   list.forEach(([on, ms, detail]) => {
     const target = { main, cancel, backdrop: overlay, title: overlay.querySelector('.ui-confirm-title') }[on];
     now = opened + ms;
+    if (detail) doc.listeners.pointerdown.forEach((fn) => fn({}));
     for (let el = target; el; el = el.parentNode) (el.listeners.click || []).forEach((fn) => fn({ target, detail }));
   });
   await Promise.resolve();
@@ -210,11 +211,11 @@ async function clicks(list) {
 const stray = async () => ({
   // the second click of a double click on what asked
   doubleClick: [await clicked('main', 150, 2), await clicked('backdrop', 150, 2), await clicked('cancel', 150, 2)],
-  // a slow second click, before the dialog could be read
+  // a second tap, which no browser numbers, or a slow click before the dialog could be read
   early: [await clicked('main', 250, 1), await clicked('backdrop', 250, 1), await clicked('cancel', 250, 1)],
   meant: [await clicked('main', 400, 1), await clicked('backdrop', 400, 1), await clicked('cancel', 400, 1)],
   // quick clicks of which the first came too soon, or was on the words, and only the last could be meant
-  run: [await clicks([['main', 200, 1], ['main', 350, 2]]), await clicks([['main', 150, 1], ['main', 250, 2], ['main', 400, 3]]), await clicks([['title', 100, 1], ['backdrop', 350, 2]])],
+  run: [await clicks([['main', 200, 1], ['main', 450, 2]]), await clicks([['main', 150, 1], ['main', 250, 2], ['main', 400, 3]]), await clicks([['title', 100, 1], ['backdrop', 450, 2]])],
   soon: [await clicks([['main', 100, 1], ['main', 250, 2]]), await clicks([['backdrop', 100, 1], ['backdrop', 250, 2]])],
   // a double or triple click on what asked, slow enough to outlast the first moments
   strayRun: [await clicks([['main', 200, 2], ['main', 400, 3]]), await clicks([['backdrop', 200, 2], ['backdrop', 400, 3]]), await clicks([['cancel', 200, 2], ['cancel', 400, 3]])],

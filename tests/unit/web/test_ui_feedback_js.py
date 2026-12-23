@@ -36,8 +36,8 @@ def test_a_confirm_is_named_by_its_title_and_described_by_its_body() -> None:
 def test_a_confirm_is_not_answered_by_the_rest_of_a_double_click_on_what_asked() -> None:
     out = _run("stray")
     assert out["doubleClick"] == [None, None, None]
-    # nor yes, or no by its backdrop, before it could be read; Cancel is always safe
-    assert out["early"] == [None, None, False]
+    # nor by a second tap, which a touch screen does not number
+    assert out["early"] == [None, None, None]
     assert out["meant"] == [True, False, False]
     assert out["byKey"] == [True, False]
 

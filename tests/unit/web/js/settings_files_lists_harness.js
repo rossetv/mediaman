@@ -87,6 +87,7 @@ async function page(view, data, answers) {
     return got instanceof Error ? Promise.reject(got) : Promise.resolve(JSON.parse(JSON.stringify(got)));
   };
   const ctx = {
+    performance,
     document: doc, console,
     setTimeout: (f, ms) => { if (!ms) setImmediate(f); }, clearTimeout() {},
     matchMedia: (query) => ({ matches: query.includes('reduced-motion') }),
@@ -125,7 +126,7 @@ async function page(view, data, answers) {
   };
   ctx.window = ctx;
   vm.createContext(ctx);
-  SCRIPTS.forEach((file) => {
+  ['core/dom.js', ...SCRIPTS].forEach((file) => {
     vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx, { filename: file });
   });
   // The password dialog is stood in for: what asks for it is what is looked at.

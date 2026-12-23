@@ -212,7 +212,9 @@
     list.addEventListener('click', function (e) {
       var bin = e.target.closest('[data-forget]');
       if (bin) {
+        if (MM.dom.tooSoon(e)) return;
         forget(+bin.getAttribute('data-forget'), sync);
+        MM.dom.placed(list);
         input.focus({ preventScroll: true });
         return;
       }
