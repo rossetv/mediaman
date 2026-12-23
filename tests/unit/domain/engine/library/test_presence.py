@@ -33,19 +33,30 @@ def _unplug(folder, *, incoming):
     return kept
 
 
-def test_a_new_empty_library_is_there_and_is_marked(conn, library):
-    assert presence.away(conn) == []
+def test_an_empty_library_a_person_says_is_connected_is_there_and_marked(conn, library):
+    presence.note_seen(conn, mark_root)
+    assert presence.waiting(conn) == [str(library)]
+
+    assert presence.say_connected(conn, str(library), mark_root)
+
+    assert (library / presence.MARKER).is_file()
+    assert (presence.away(conn), presence.waiting(conn)) == ([], [])
+
+
+def test_a_library_that_holds_something_is_marked_without_anyone_being_asked(conn, library):
+    (library / "Show").mkdir()
 
     presence.note_seen(conn, mark_root)
 
     assert (library / presence.MARKER).is_file()
-    assert presence.away(conn) == []
+    assert (presence.away(conn), presence.waiting(conn)) == ([], [])
 
 
 @pytest.mark.parametrize("incoming", [False, True])
 def test_an_emptied_library_is_away_without_its_marker_and_there_again_with_it(
     conn, library, incoming
 ):
+    (library / "Show").mkdir()
     presence.note_seen(conn, mark_root)
     disk = _unplug(library, incoming=incoming)
 
@@ -63,13 +74,14 @@ def test_a_marker_on_a_mount_point_does_not_pass_for_a_library_with_titles(conn,
     insert_media_item(conn, id="t", file_path=f"{library}/Show/s01e01.mkv")
     (library / presence.MARKER).touch()
     assert presence.away(conn) == [str(library)]
+    assert presence.waiting(conn) == []  # a yes would not help: the titles are not there
 
     (library / "Show").mkdir()
     assert presence.away(conn) == []
 
 
 def test_a_folder_that_is_a_library_again_after_it_was_removed_may_be_new(conn, library):
-    presence.note_seen(conn, mark_root)
+    presence.say_connected(conn, str(library), mark_root)
     conn.execute("DELETE FROM engine_root_folders")
     presence.note_seen(conn, mark_root)
     (library / presence.MARKER).unlink()
@@ -164,21 +176,60 @@ def test_a_library_the_engine_has_files_in_is_not_marked_as_new_when_it_is_found
 
     assert not (library / presence.MARKER).exists()
     assert presence.away(conn) == [str(library)]
+    assert presence.waiting(conn) == []  # it waits for its disk, not for a yes
+    assert presence.why_away(conn, str(library)) == presence.AWAY.format(folder=library)
 
 
-def test_a_new_library_that_cannot_be_marked_is_told_of_until_it_can(conn, library):
-    presence.note_seen(conn, lambda _: False)
-    assert (presence.unmarked(conn), presence.away(conn)) == ([str(library)], [])
-
+def test_an_empty_folder_with_titles_recorded_in_it_waits_for_its_disk_not_a_yes(conn, library):
+    insert_media_item(conn, id="t", file_path=f"{library}/Show/s01e01.mkv")
     presence.note_seen(conn, mark_root)
-    assert presence.unmarked(conn) == []
+
+    assert presence.waiting(conn) == []
+
+
+def test_a_question_once_open_stays_though_plex_records_titles_there(conn, library):
+    presence.note_seen(conn, mark_root)
+    insert_media_item(conn, id="t", file_path=f"{library}/Show/s01e01.mkv")
+    presence.note_seen(conn, mark_root)
+
+    assert presence.waiting(conn) == [str(library)]
+    assert not (library / presence.MARKER).exists()
+
+
+@pytest.mark.parametrize("noted", ["before", "by a yes"])
+def test_a_folder_that_could_not_be_marked_still_waits_for_a_yes(conn, library, monkeypatch, noted):
+    writable = [False]
+    monkeypatch.setattr(presence.os, "access", lambda *_: writable[0])
+    if noted == "before":  # what an earlier version noted where its own marking failed
+        conn.execute(
+            "INSERT INTO engine_meta (key, value) VALUES (?, 'unmarked')",
+            (f"library_seen:{library}",),
+        )
+        said = presence.UNMARKED
+    else:
+        assert presence.say_connected(conn, str(library), lambda _: False) is False
+        said = presence.SAID_UNMARKED
+
+    presence.note_seen(conn, mark_root)  # it may be a bare mount point by now
+
+    assert not (library / presence.MARKER).exists()
+    assert (
+        presence.waiting(conn) == presence.away(conn) == presence.unmarked(conn) == [str(library)]
+    )
+    assert presence.why_away(conn, str(library)) == said.format(folder=library)
+    writable[0] = True
+    if noted == "before":  # nobody was refused, so only the question is left
+        assert presence.unmarked(conn) == []
+        assert presence.why_away(conn, str(library)) == presence.EMPTY.format(folder=library)
+    presence.say_connected(conn, str(library), mark_root)
+    assert (presence.unmarked(conn), presence.away(conn)) == ([], [])
 
 
 def test_a_disk_too_slow_to_mark_is_not_told_of_as_one_mediaman_cannot_write_to(conn, library):
     def slow(folder):
         raise TimeoutError
 
-    presence.note_seen(conn, slow)
+    assert presence.say_connected(conn, str(library), slow) is None
 
     assert presence.unmarked(conn) == []
 
@@ -189,5 +240,68 @@ def test_a_library_folder_that_was_never_there_is_away_until_it_is_made(conn, li
     assert presence.away(conn) == [str(library)]
 
     library.mkdir()
+    (library / "Show").mkdir()
     presence.note_seen(conn, mark_root)
     assert presence.away(conn) == [] and (library / presence.MARKER).is_file()
+
+
+def test_an_empty_folder_the_engine_finds_is_neither_marked_nor_taken_for_the_library(
+    conn, library
+):
+    """A mount point whose disk is away looks just like this."""
+    presence.note_seen(conn, mark_root)
+    presence.note_seen(conn, mark_root)
+
+    assert not (library / presence.MARKER).exists()
+    assert presence.away(conn) == [str(library)]
+    assert presence.why_away(conn, str(library)) == (
+        f"The library folder {library} is empty, so nothing is downloaded for it. If its disk"
+        " is connected, say so in Settings, Quality & Files, in the folder of its library."
+    )
+
+
+def test_a_download_clients_hidden_folder_does_not_make_an_empty_one_the_library(conn, library):
+    (library / ".mediaman-incoming").mkdir()
+
+    presence.note_seen(conn, mark_root)
+
+    assert not (library / presence.MARKER).exists()
+    assert presence.away(conn) == [str(library)]
+
+
+def test_a_yes_counts_though_plex_records_titles_under_the_folder(conn, library):
+    presence.note_seen(conn, mark_root)  # the question is opened
+    insert_media_item(conn, id="t", file_path=f"{library}/Show/s01e01.mkv")
+
+    presence.say_connected(conn, str(library), mark_root)
+    presence.note_seen(conn, mark_root)  # the engine's next look keeps the yes
+
+    assert presence.away(conn) == []
+    _unplug(library, incoming=False)  # the disk goes: its mount point has no marker
+    assert presence.away(conn) == [str(library)]
+
+
+def test_whether_a_folder_takes_writing_is_asked_beside_the_caller(conn, library, monkeypatch):
+    """So that a disk that hangs holds nobody."""
+
+    def access(*_args):
+        assert threading.current_thread() is not threading.main_thread()
+        return False
+
+    monkeypatch.setattr(presence.os, "access", access)
+    conn.execute(
+        "INSERT INTO engine_meta (key, value) VALUES (?, 'unmarked')", (f"library_seen:{library}",)
+    )
+
+    assert presence.unmarked(conn) == [str(library)]
+
+
+def test_the_question_warns_where_plex_still_lists_titles_in_the_folder(conn, library):
+    assert presence.warning(conn, str(library)) == ""
+    for n, more in enumerate(({"show_rating_key": "7"}, {"show_rating_key": "7"}, {})):
+        insert_media_item(conn, id=f"t{n}", file_path=f"{library}/Title {n}/file.mkv", **more)
+
+    assert presence.warning(conn, str(library)) == (  # two seasons of one show are one title
+        "Plex still lists 2 titles in this folder, so its disk may not be connected. Only say yes"
+        " if it really is empty now."
+    )

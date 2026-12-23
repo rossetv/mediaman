@@ -1122,10 +1122,14 @@ def _why_not_grabbed(exc: EngineError) -> str:
     """What a person is told of a grab that could not be made."""
     # Imported where used: with downloads off no engine code is loaded.
     from mediaman.domain.engine import news_server
-    from mediaman.domain.engine.grab.grabber import LibraryAway, LibraryWaking
+    from mediaman.domain.engine.grab.grabber import LibraryAsks, LibraryAway, LibraryWaking
+    from mediaman.domain.engine.library import asking
 
     if isinstance(exc, LibraryWaking):
         return _DISK_WAKING
+    if isinstance(exc, LibraryAsks):
+        # Kept with the swap, so whoever opens the title reads it.
+        return asking.viewer_words(exc.asks.folder)
     if isinstance(exc, LibraryAway):
         return _DISK_AWAY
     if isinstance(exc, TooManyGone):

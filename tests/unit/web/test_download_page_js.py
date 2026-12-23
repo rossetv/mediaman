@@ -292,6 +292,14 @@ def test_it_does_not_promise_a_stuck_download_carries_on_by_itself(states: dict)
     assert "no room for it yet" in states["noRoom"]["line"]
 
 
+@pytest.mark.parametrize(("name", "pill"), [("waits", "On hold"), ("waitsHeld", "Delayed")])
+def test_a_folder_that_waits_is_said_as_the_other_places_say_it(
+    states: dict, name: str, pill: str
+) -> None:
+    assert states[name]["pill"] == pill
+    assert "The films folder is empty. It waits for an admin." in states[name]["line"]
+
+
 def test_a_title_that_is_not_coming_soon_says_when_it_might(states: dict) -> None:
     assert states["coming"]["pill"].replace("\xa0", " ").startswith("Out 12 Jan")
     assert "Expected on Tuesday 12 January" in states["coming"]["line"]

@@ -261,6 +261,8 @@ const SCENARIOS = {
       coming: { state: 'coming', progress: 0, day: '2027-01-12' },
       setup: { state: 'searching', progress: 0, setup: 'An admin has to finish setting up downloads.' },
       partly: { ...READY, ready_note: '9 of 10 episodes are ready' },
+      waits: { state: 'searching', progress: 0, looking: false, told: 'library_away', asks: { folder: 'films', page: '', unwritable: false } },
+      waitsHeld: { state: 'needs_attention', progress: 100, stuck: 'disk', asks: { folder: 'films', page: '', unwritable: false } },
     };
     for (const name of Object.keys(STATES)) {
       const p = page();

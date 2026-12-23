@@ -93,10 +93,22 @@
     box.style.setProperty('--lp-top', top + 'px');
   }
 
-  function langs(item, opener, byKey) {
+  function langs(item, opener, byKey, from) {
     var m = of(item);
+    var asked = m.asked = {};
+    m.under = from ? 1 : 0; // the menu it took the place of
+    function back() {
+      if (m.chooser && m.chooser.isOpen()) { m.chooser.back(); return; }
+      // Back before its languages were read: it is not to open.
+      m.asked = null;
+      T.sheet.deep(0);
+      if (from) from();
+    }
+    // Here, in the press itself, though the languages may still be on their way.
+    T.sheet.deep(m.under + 1, back);
     function show() {
-      if (!m.data) return;
+      if (m.asked !== asked) return;
+      if (!m.data) { T.sheet.deep(0); return; }
       if (!m.chooser) {
         m.chooser = MM.tracks.create({
           wraps: [],
@@ -104,13 +116,13 @@
           placed: function (box) { place(box, m.by); },
           pick: function (change) { keep(m, change); },
           changed: function () { read(m); },
-          closed: T.sheet.letBack
+          depth: function (views) { T.sheet.deep(views && m.under + views, m.back); }
         });
+        m.back = m.chooser.back;
       }
       m.by = opener;
       m.chooser.set(state(m));
-      m.chooser.openLanguages(opener, byKey);
-      if (m.chooser.isOpen()) T.sheet.holdBack(function () { m.chooser.close(true); });
+      m.chooser.openLanguages(opener, byKey, from);
     }
     if (m.data) show();
     else read(m).then(show);
@@ -277,7 +289,7 @@
         list.appendChild(row('i-captions', 'Languages and subtitles', item.season && !m.failed ? 'For all its episodes' : said(m), 'lang', function (b, e) {
           /* The chooser takes the sheet's place, and hands the focus back to what opened the sheet. */
           T.sheet.close();
-          langs(item, opener, e.detail === 0);
+          langs(item, opener, e.detail === 0, function () { open(item, opener); });
         }));
         node.appendChild(list);
         if (item.season) return;

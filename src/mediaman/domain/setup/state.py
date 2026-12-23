@@ -205,6 +205,20 @@ def _delete(conn: sqlite3.Connection) -> dict[str, Any]:
     return {"state": "some" if len(lacking) < len(folders) else "none", "line": line}
 
 
+def asks(conn: sqlite3.Connection) -> list[dict[str, Any]]:
+    """The empty library folders a person is to say are connected, as ``{id, path, warning}``."""
+    if engine_mode() != "on":
+        return []
+    from mediaman.domain.engine.library import presence, store
+
+    waiting = set(presence.waiting(conn))
+    return [
+        {"id": r["id"], "path": r["path"], "warning": presence.warning(conn, r["path"])}
+        for r in store.list_root_folders(conn)
+        if r["path"] in waiting
+    ]
+
+
 def read_state(conn: sqlite3.Connection, username: str, source: str | None) -> dict[str, Any]:
     """Everything the page shows the admin *username*; *source* is how the library question was
     answered, or None.
@@ -228,5 +242,6 @@ def read_state(conn: sqlite3.Connection, username: str, source: str | None) -> d
         "email": _email(conn),
         "address": get_string_setting(conn, "base_url") or None,
         "delete": _delete(conn),
+        "asks": asks(conn),
         "hidden": [k for k in HIDEABLE if isinstance(hidden, list) and k in hidden],
     }
