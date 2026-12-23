@@ -60,6 +60,10 @@
       return note('bad', '<b>This folder can’t be found.</b> Finished downloads wait until its disk is back. Nothing is lost.', true);
     }
     if (root.exists === null) return note('warn', '<b>This folder’s disk didn’t answer.</b> mediaman can’t tell how it is.', true);
+    if (root.asks) {
+      return '<div class="stxf-note is-warn" role="status"><p><b>This folder is empty. Is its disk connected?</b> Nothing is downloaded for it until you say so.</p>' +
+        '<button type="button" class="btn-test" data-yes="' + root.id + '">Yes, it is</button></div>';
+    }
     var full = root.free_bytes !== null && root.free_bytes < F.libs.FULL;
     var why = {
       no: 'mediaman may not delete in this folder, so better copies can’t replace what you have. To allow it, add the folder to <code>MEDIAMAN_DELETE_ROOTS</code> where mediaman is set up on your server.',
@@ -269,7 +273,19 @@
       else look(read.path);
     });
     input.addEventListener('input', function () { say(''); });
+    function connected(button) {
+      button.disabled = true;
+      MM.api.post('/api/engine/roots/' + button.getAttribute('data-yes') + '/connected').then(null, function (err) {
+        window.UIFeedback.error(MM.api.messageOf(err, 'mediaman didn’t answer. Try again.'));
+      }).then(F.reload).then(function () {
+        drawn.state = null;
+        sync();
+      });
+    }
+
     el.querySelector('[data-state]').addEventListener('click', function (e) {
+      var yes = e.target.closest('[data-yes]');
+      if (yes) { connected(yes); return; }
       var again = e.target.closest('[data-again]');
       if (!again) return;
       again.disabled = true;

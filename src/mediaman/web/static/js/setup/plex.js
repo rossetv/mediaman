@@ -318,6 +318,24 @@
       (l.seen && !l.typed ? '' : '<div class="fs-lib__lost"' + (l.on ? '' : ' hidden') + '>' + folderField(l, !l.seen, l.typed || '') + '</div>') + '</div>';
   }
 
+  /* Asks of each empty folder in turn; only a yes marks it, and nothing goes into it without. */
+  function askEmpty(empty) {
+    return empty.reduce(function (before, at) {
+      return before.then(function () {
+        return window.UIFeedback.confirm({
+          title: 'This folder is empty. Is its disk connected?',
+          body: at.path + ' gets no downloads without a yes. You can also say it later, in Settings, under Quality & Files.',
+          confirmLabel: 'Yes, it is', cancelLabel: 'No',
+        }).then(function (yes) {
+          if (!yes) return null;
+          return MM.api.post('/api/engine/roots/' + at.id + '/connected').then(null, function (err) {
+            window.UIFeedback.error(why(err, 'mediaman couldn’t use this folder.'));
+          });
+        });
+      });
+    }, Promise.resolve());
+  }
+
   function libs(body, d) {
     var other = button('Use another server', 'ghost', ' data-go="ask" data-dir="-1"');
     var again = button('Look again', 'primary', ' data-go="libs"');
@@ -390,8 +408,12 @@
       reauth(function () { return MM.api.post('/api/setup/libraries', chosen); }, KEEP).then(function (got) {
         folders = {};
         /* The page reads its state again as the part is done. */
-        if (live()) body.done((got.server || 'Plex') + ' is connected');
-        else reread(body.ctx);
+        function finish() {
+          if (live()) body.done((got.server || 'Plex') + ' is connected');
+          else reread(body.ctx);
+        }
+        if (got.empty && got.empty.length) askEmpty(got.empty).then(finish);
+        else finish();
       }, function (err) {
         if (!live()) return;
         undo();
