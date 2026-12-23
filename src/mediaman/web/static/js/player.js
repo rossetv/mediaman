@@ -5217,6 +5217,10 @@
     var plays = !video.paused && video.readyState >= 3;
     playAsWanted();
     if (plays) onPlaying();
+    /* As after a start here: a change this video never started again for ends with what the TV was
+       given, and what was picked behind it follows. */
+    switched(data);
+    pickQueued();
   }
 
   var awayBefore = null; // the episode before, as the Chromecast's stream answer named it
