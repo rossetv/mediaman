@@ -34,6 +34,7 @@ from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.engine.search import runner as search_runner
 from mediaman.domain.engine.search import wishes
+from mediaman.domain.media_actions.releases import engine_copies_with
 from mediaman.platform.db import init_db
 from mediaman.shared.time import now_utc
 from mediaman.web.repository import activity
@@ -545,15 +546,15 @@ def test_a_pack_brings_nothing_unfollowed_that_was_not_asked_for(home, unfollowe
         assert [e.number for e in said] == taken
 
 
-def _split_season(home, first: str) -> TitleKey:
+def _split_season(home, first: str, pack: str = "720p.WEB-DL") -> TitleKey:
     """A season of three, the last posted with the next one: E01 (*first*) and E02 are here."""
     have = {1: f"Example.Show.S01E01.{first}.H.264-GRP", 2: E02_HERE}
-    series = home.show(episodes=((1, 1), (1, 2), (1, 3)), have=have)
+    series = home.show(episodes=((1, 1), (1, 2), (1, 3)), have=have, original_language="en")
     home.conn.execute(
         "UPDATE engine_episodes SET scene_season = 2, scene_episode = 1 WHERE episode_number = 3"
     )
     home.conn.commit()
-    home.indexer(post("Example.Show.S01.720p.WEB-DL.H.264-GRP", gb=3))
+    home.indexer(post(f"Example.Show.S01.{pack}.H.264-GRP", gb=3))
     return _key(home, "tv", series)
 
 
@@ -573,6 +574,17 @@ def test_a_pack_that_would_bring_nothing_cannot_be_chosen(home):
     assert home.client.sent == []
 
 
+def test_a_pack_that_brings_nothing_by_hand_is_still_offered_for_its_language(home):
+    key = _split_season(home, "1080p.WEB-DL", "GERMAN.720p.WEB-DL")
+    live = _live(home)
+
+    found = engine_copies_with(live.search_releases(key, 1), "de")
+
+    assert [r.name for r in found] == ["Example.Show.S01.GERMAN.720p.WEB-DL.H.264-GRP"]
+    (listed,) = live.offers(key, 1).releases
+    assert not listed.can_choose
+
+
 def test_a_pack_without_the_missing_episode_takes_only_the_files_it_betters(home):
     key = _split_season(home, "720p.HDTV")
     live = _live(home)
@@ -590,6 +602,8 @@ def test_the_stand_in_refuses_a_pack_that_would_bring_nothing():
     fake.offer(release(key, "Show.S01.1080p", episodes=both, season_pack=True))
 
     (listed,) = [r for r in fake.offers(key, 1).releases if r.name == "Show.S01.1080p"]
+    (found,) = [r for r in fake.search_releases(key, 1) if r.name == "Show.S01.1080p"]
+    assert Reason.NOTHING_NEW not in [r.reason for r in found.rejections]
 
     assert (listed.can_choose, listed.takes) == (False, ())
     with pytest.raises(GrabRefused):

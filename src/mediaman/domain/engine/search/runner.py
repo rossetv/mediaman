@@ -1344,7 +1344,7 @@ class SearchRunner:
         self, key: TitleKey, season: int | None = None, episode: int | None = None
     ) -> Offers:
         """What ``Engine.offers`` answers."""
-        conn, ctx, offers = self._offered(key, season, episode)
+        conn, ctx, offers = self._offered(key, season, episode, by_hand=True)
         lacking = [
             r for r in offers.releases if any(x.reason is Reason.NO_SPACE for x in r.rejections)
         ]
@@ -1400,12 +1400,18 @@ class SearchRunner:
         return ToTake(release, ctx.unit, asked, free, replaces)
 
     def _offered(
-        self, key: TitleKey, season: int | None = None, episode: int | None = None
+        self,
+        key: TitleKey,
+        season: int | None = None,
+        episode: int | None = None,
+        *,
+        by_hand: bool = False,
     ) -> tuple[sqlite3.Connection, TitleContext, Offers]:
         """What the indexers offer for the title, or one season or episode of it: what the
         engine would take first, best first, then the rest with every rejection, and which
         indexers have not been heard in full. Eviction, wanting and downloads under way are left
-        to ``grab``, as the contract has it."""
+        to ``grab``, as the contract has it. Only a list to choose from *by_hand* says of a pack
+        that it would bring nothing: whoever asks for another language wants the files it has."""
         if episode is not None and season is None:
             raise ValueError("an episode needs its season")
         conn, now, ctx = self._looking(key, season)
@@ -1453,7 +1459,9 @@ class SearchRunner:
         for c in listed:
             verdict = by_key[_key(c)]
             taken, _, free, nothing = _taking(verdict, ctx, live, season, episode)
-            said = (*verdict.rejections, _NOTHING_NEW) if nothing else verdict.rejections
+            said = (
+                (*verdict.rejections, _NOTHING_NEW) if nothing and by_hand else verdict.rejections
+            )
             release = self._release(key, c, said, numbers, now)
             releases.append(_with_takes(release, taken, ctx, free))
         unheard = tuple(

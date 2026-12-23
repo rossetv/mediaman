@@ -622,7 +622,6 @@ class FakeEngine:
         if release.key.kind == "movie":
             return replace(release, replaces_film=None in files)
         takes = release.episodes
-        said = release.rejections
         if release.season_pack:
             of = [e for e in self._slots(release.key) if e is not None]
             its = [e for e in of if season in (None, e.season) and episode in (None, e.number)]
@@ -634,11 +633,8 @@ class FakeEngine:
                 if e is not None and season in (None, e.season)
             ]
             takes = tuple(e for e in takes if e in its or e in missing)
-            if not takes and not self._covered(release.key) & set(release.episodes):
-                nothing = Rejection(RejectionKind.PROFILE, NOTHING_NEW, Reason.NOTHING_NEW)
-                said = (*said, nothing)
         there = tuple(e for e in takes if e in files)
-        return replace(release, rejections=said, takes=takes, replaces=there)
+        return replace(release, takes=takes, replaces=there)
 
     def offers(
         self, key: TitleKey, season: int | None = None, episode: int | None = None
@@ -647,6 +643,9 @@ class FakeEngine:
         for release in self.search_releases(key, season, episode):
             said = tuple(r for r in release.rejections if r.reason is not Reason.NO_SPACE)
             lacks = len(said) < len(release.rejections)
+            covered = self._covered(key) & set(release.episodes)
+            if release.season_pack and episode is None and not release.takes and not covered:
+                said = (*said, Rejection(RejectionKind.PROFILE, NOTHING_NEW, Reason.NOTHING_NEW))
             if lacks and not self._comes(release):
                 said = (
                     *said,
@@ -689,7 +688,7 @@ class FakeEngine:
         self._answering()
         tracked = self._tracked(key)
         offered = next(
-            (r for r in self.search_releases(key, season, episode) if r.id == copy_id), None
+            (r for r in self.offers(key, season, episode).releases if r.id == copy_id), None
         )
         if offered is None:
             raise SearchAgain
