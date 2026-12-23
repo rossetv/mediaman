@@ -305,8 +305,8 @@ def test_a_chosen_copy_that_waits_for_room_is_the_films_copy(client, fake, conn)
 
     now = _now(client, "movie-100")
 
-    assert (now["item"], now["copy"]["state"], now["copy"]["stuck"], now["copy"]["looking"]) == (
-        None, "needs_attention", "room", False,
+    assert (now["item"], now["copy"]["state"], now["copy"]["looking"]) == (
+        None, "waiting_for_space", False,
     )  # fmt: skip
 
 
