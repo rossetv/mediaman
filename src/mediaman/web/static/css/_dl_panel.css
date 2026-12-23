@@ -113,7 +113,7 @@ html.has-you .dlp { z-index: calc(var(--z-modal) + 1); }
 .dlp-row__in:empty { display: none; }
 
 /* What an opened or a stuck row holds */
-.dlp-fact { font-size: 13px; line-height: 1.45; color: var(--t2); text-wrap: pretty; }
+.dlp-fact { font-size: 13px; line-height: 1.45; color: var(--t2); overflow-wrap: anywhere; white-space: pre-line; text-wrap: pretty; }
 .dlp-error { font-size: 13px; color: var(--danger-text); animation: fade-in var(--dur) var(--ease-out); }
 .dlp-acts { display: flex; flex-wrap: wrap; gap: 8px; }
 .dlp-acts .btn { min-height: 34px; padding: 0 14px; font-size: 13px; }

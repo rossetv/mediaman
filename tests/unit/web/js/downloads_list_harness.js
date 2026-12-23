@@ -477,22 +477,25 @@ const scenarios = {
   },
 
   // The one row for all the folders of past downloads.
-  async past() {
+  async past(change) {
     const p = page();
     p.server.answer.items.push({
       key: 'past:c0ffee', group: 'back', state: 'kept', kind: 'film', title: '7 old downloads', href: '', poster_url: '',
       percent: null, minutes: null, season: null, episode: null, ready: 0, of: 0, play: null, mine: false,
       can: ['remove'], size: { done: null, total: 85899345920 }, folders: 7, holds: ['Old.Show.S01', 'Old.Show.S02'],
     });
+    Object.assign(p.server.answer.items[p.server.answer.items.length - 1], JSON.parse(change || '{}'));
     await p.open();
     await p.press(p.q('[data-g="back"]'));
     await p.act('past:c0ffee', 'fold');
     const row = Object.assign(p.told('past:c0ffee'), { facts: p.row('past:c0ffee').querySelector('.dlp-row__in').textContent });
     await p.act('past:c0ffee', 'remove');
     const asked = p.sent.confirms[0].words;
+    p.server.post = () => Promise.reject(Object.assign(new Error('Look again.'), { status: 409, error: 'changed', data: {} }));
+    const read = p.sent.got.length;
     p.sent.confirms[0].answer(true);
     await settle();
-    return { row, asked, posted: p.sent.posted };
+    return { row, asked, posted: p.sent.posted, reread: p.sent.got.length > read };
   },
 
   async remove() {
@@ -1018,4 +1021,4 @@ const scenarios = {
   },
 };
 
-scenarios[process.argv[2]]().then((out) => process.stdout.write(JSON.stringify(out)));
+scenarios[process.argv[2]](...process.argv.slice(3)).then((out) => process.stdout.write(JSON.stringify(out)));

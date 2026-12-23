@@ -610,6 +610,9 @@ def retry(
 
 _NOT_LISTED = "It’s no longer listed."
 _CHANGED = "It has changed since you looked."
+_OTHER_FOLDERS = (
+    "The old downloads have changed since you looked. Look again before you remove them."
+)
 _NOT_STUCK = "It isn’t stuck any more."
 _OLD_PAGE = "Titles may be deleted to make room for it. Reload this page before you use it."
 _MAY_EVICT = "Titles may now be deleted to make room for it. Look again before you use it."
@@ -630,6 +633,8 @@ def find_row(conn: sqlite3.Connection, secret_key: str, key: str) -> Row:
     except EngineError as exc:
         down = "Downloads aren’t answering right now. Try again later."
         raise JobError("unavailable", down) from exc
+    if key.startswith(PAST) and engine.past_folders() is not None:
+        raise JobError("changed", _OTHER_FOLDERS)
     raise JobError("gone", _NOT_LISTED)
 
 
@@ -933,6 +938,8 @@ def remove_row(row: Row, download: str = "") -> None:
         _check_offered(row, "remove")
         try:
             _engine().clear_past_folders(row.item["key"].removeprefix(PAST))
+        except UnknownDownload as exc:
+            raise JobError("changed", _OTHER_FOLDERS) from exc
         except EngineError as exc:
             raise _engine_error(exc) from exc
         finally:

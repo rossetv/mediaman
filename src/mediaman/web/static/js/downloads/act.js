@@ -39,7 +39,7 @@
     // Said until the server answers again (panel.js).
     host.state.lost[key] = !!err && err.status === 0;
     // What is asked now is another question than the one answered.
-    if (err && (err.error === 'gone' || (err.error === 'changed' && item && item.kept))) host.reread();
+    if (err && (err.error === 'gone' || (err.error === 'changed' && item && (item.kept || item.folders)))) host.reread();
   }
 
   /* What was to go has not: the row that says so may be scrolled away, or the panel shut. */

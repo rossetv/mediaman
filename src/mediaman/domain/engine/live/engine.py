@@ -620,6 +620,7 @@ class LiveEngine:
             past_ref(found),
             tuple(map(posixpath.basename, largest)),
             sum(kept.get("bytes", 0) for kept in found.values()),
+            {posixpath.basename(at): found[at]["stays"] for at in largest if "stays" in found[at]},
         )
 
     def clear_past_folders(self, ref: str) -> None:

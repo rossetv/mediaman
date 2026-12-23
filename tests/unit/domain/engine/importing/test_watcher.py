@@ -3415,17 +3415,103 @@ def test_the_folders_of_past_downloads_go_only_once_a_person_says_so(
     assert set(kept_folders(conn)) == {str(later)}
 
 
-def test_a_past_folder_a_person_let_go_stays_if_it_holds_something_else_by_then(
-    conn, lib, client, make
+def _let_go(conn):
+    """A person presses Remove on the folders as they are told of now."""
+    assert run.let_go_past(conn, run.past_ref(run.past_folders(conn)))
+
+
+@pytest.mark.parametrize("fails", [False, True], ids=["looked through", "the look fails"])
+def test_a_past_folder_that_holds_something_else_by_then_stays_and_the_next_press_takes_it(
+    conn, lib, client, make, imports, fails
 ):
     folder = _past(conn, lib, client, "one")
-    told = run.past_ref(run.past_folders(conn))
-    assert run.let_go_past(conn, told)
-    (folder / "came.since.mkv").write_bytes(b"another video")
+    w = make()
+    w.poll()
+    _let_go(conn)
+    new = folder / "came.since.mkv"
+    new.write_bytes(b"another video")
 
+    w.poll()
+    assert new.exists()
+    [(job, at)] = imports.calls
+    assert (job.tracking_id, at) == ("one", str(folder))
+    left = Left(VideoFile(new, new.name, 13), Reason.NOT_MAIN)
+    if fails:
+        imports.futures[0].set_exception(RuntimeError("the look failed"))
+    else:
+        imports.futures[0].set_result(
+            ImportResult(Result.IMPORTED, 1, flagged=(left,), folder=Folder.KEPT)
+        )
+    w.poll()
+
+    [told] = run.past_folders(conn).values()
+    assert new.name in [name for name, _size in told["videos"]] and "changed" in told["stays"]
+    _let_go(conn)
+    w.poll()
+    assert not folder.exists() and kept_folders(conn) == {}
+
+
+def test_a_past_folder_goes_though_the_client_forgot_it_and_it_has_another_name(
+    conn, lib, client, make
+):
+    folder = _past(conn, lib, client, "one", listed=False)
+    conn.execute("UPDATE engine_grabs SET release_title = 'Another.Name'")
+    conn.commit()
+    _let_go(conn)
     make().poll()
+    assert not folder.exists() and kept_folders(conn) == {}
 
-    assert (folder / "came.since.mkv").exists() and list(run.past_folders(conn)) == [str(folder)]
+
+@pytest.mark.parametrize("why", ["a link", "needs the folder", "no such download folder"])
+def test_a_past_folder_that_cannot_go_is_told_of_again_with_why(
+    conn, lib, client, make, imports, why
+):
+    folder = _past(conn, lib, client, "one", listed=why != "no such download folder")
+    if why == "a link":
+        real = folder.with_name("elsewhere")
+        folder.rename(real)
+        folder.symlink_to(real)
+    elif why == "needs the folder":
+        path = "/downloads/.mediaman-incoming/mm-movies/one"
+        client.queued = [_job("new", JobStatus.DOWNLOADING, output_path=path, name="one",
+                              category="mm-movies", client_id="new")]  # fmt: skip
+        client.inter = ""
+    else:
+        kept = kept_folders(conn)[str(folder)]
+        away = lib[0] / "elsewhere" / "one"
+        away.parent.mkdir()
+        folder.rename(away)
+        watcher._keep_folder(conn, str(folder), None)
+        watcher._keep_folder(conn, str(away), kept)
+        folder = away
+    _let_go(conn)
+
+    w = make()
+    w.poll()
+    for future in imports.futures:  # what a start looks through, as a link cannot be
+        future.set_result(ImportResult(Result.IMPORTED, 1, folder=Folder.UNJUDGED))
+    w.poll()
+
+    assert folder.exists()
+    [told] = run.past_folders(conn).values()
+    assert why in told["stays"]
+
+
+def test_many_past_folders_go_a_few_a_round_with_the_client_read_once_for_each(
+    conn, lib, client, make
+):
+    folders = [_past(conn, lib, client, "x" * n) for n in range(1, 2 * watcher.CLEAR_A_ROUND)]
+    w = make()
+    w.poll()
+    _let_go(conn)
+    before = client.reads, client.history_reads
+
+    assert w.poll()  # the next round comes soon, and others are followed in it
+
+    assert sum(not folder.exists() for folder in folders) == watcher.CLEAR_A_ROUND
+    assert (client.reads - before[0], client.history_reads - before[1]) <= (2, 2)
+    w.poll()
+    assert not any(folder.exists() for folder in folders)
 
 
 def test_a_past_folder_two_downloads_left_things_in_goes_as_one(conn, lib, client, make):

@@ -546,9 +546,10 @@ class FakeEngine:
                     return
         raise UnknownDownload(f"no release waits as {ref}")
 
-    def leave_folders(self, *names: str, size: int) -> None:
-        """These folders of past downloads are kept for videos the library lacks."""
-        self._past = PastFolders(f"past-{len(names)}", names, size) if names else None
+    def leave_folders(self, *names: str, size: int, stays: Mapping[str, str] | None = None) -> None:
+        """These folders of past downloads are kept for videos the library lacks; *stays* says why
+        some could not be removed."""
+        self._past = PastFolders(f"past-{len(names)}", names, size, stays or {})
 
     def past_folders(self) -> PastFolders | None:
         return self._past

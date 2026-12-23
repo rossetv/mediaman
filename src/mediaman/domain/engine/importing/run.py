@@ -598,7 +598,8 @@ def let_go_past(conn: sqlite3.Connection, ref: str) -> bool:
         if not going or past_ref(going) != ref:
             return False
         kept = kept_folders(conn)
-        kept.update({folder: {**of, CLEAR: True} for folder, of in going.items()})
+        for folder, of in going.items():
+            kept[folder] = {k: v for k, v in of.items() if k != "stays"} | {CLEAR: True}
         conn.execute(
             "UPDATE engine_meta SET value = ? WHERE key = ?", (json.dumps(kept), KEPT_FOLDERS)
         )

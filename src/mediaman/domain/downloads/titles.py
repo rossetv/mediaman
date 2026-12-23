@@ -263,6 +263,8 @@ class Item(TypedDict):
     #: Of the one row for the folders of past downloads: how many, and the largest by name.
     folders: NotRequired[int]
     holds: NotRequired[list[str]]
+    #: Why some of them could not be removed: each reason, with how many and the largest by name.
+    stays: NotRequired[list[dict[str, object]]]
     seasons: NotRequired[list[dict[str, int]]]
     episodes: NotRequired[list[Episode]]
 
@@ -753,6 +755,14 @@ def _past_row(past: PastFolders) -> Row:
     item["can"] = ["remove"]
     item["size"] = {"done": None, "total": past.size_bytes}
     item["folders"], item["holds"] = many, list(past.names[:_NAMED])
+    by_reason: defaultdict[str, list[str]] = defaultdict(list)
+    for name, why in past.stays.items():
+        by_reason[why].append(name)
+    if by_reason:
+        item["stays"] = [
+            {"why": why, "names": names[:_NAMED], "count": len(names)}
+            for why, names in by_reason.items()
+        ]
     return Row(item, None)
 
 

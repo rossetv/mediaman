@@ -337,6 +337,8 @@ class PastFolders:
     #: Their names, the largest first.
     names: tuple[str, ...]
     size_bytes: int
+    #: Why each that could not be removed stays, by its name.
+    stays: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
