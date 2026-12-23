@@ -130,22 +130,32 @@ def why_unplayed(
     # Imported where used: an app that starts with downloads off loads no engine code.
     from mediaman.domain.engine.library import on_disk, presence
 
+    table = "engine_movies" if kind == "movie" else "engine_series"
+    # rationale: the table name is one of the two constants above; the id is a parameter
+    row = conn.execute(
+        f"SELECT r.path FROM {table} t JOIN engine_root_folders r"  # nosec B608
+        " ON r.id = t.root_folder_id WHERE t.tmdb_id = ?",
+        (tmdb_id,),
+    ).fetchone()
+    root = None if row is None else row["path"]
+
+    def read(_folder: str) -> tuple[set[str], presence.Look | None]:
+        # The library folder is looked at in the same read, so that both take one wait.
+        there = _files_there(files)
+        if root is None or len(there) == len(files):
+            return there, None
+        return there, presence.look(root)
+
     folder = os.path.dirname(files[0])
-    seen = None
+    got = None
     if seconds > 0:
-        looked = on_disk.look_at_all([folder], lambda _: _files_there(files), seconds=seconds)
-        seen = looked.get(folder)
-    if seen is None:
+        got = on_disk.look_at_all([folder], read, seconds=seconds).get(folder)
+    if got is None:
         return dict.fromkeys(files, "unknown")
+    seen, library = got
     unseen = "lost"
-    if len(seen) < len(files):
-        table = "engine_movies" if kind == "movie" else "engine_series"
-        # rationale: the table name is one of the two constants above; the id is a parameter
-        row = conn.execute(f"SELECT id FROM {table} WHERE tmdb_id = ?", (tmdb_id,))  # nosec B608
-        found = row.fetchone()
-        away = None if found is None else presence.library_away(conn, kind, found["id"])
-        if away is not None:
-            unseen = "unknown" if presence.waking(away) else "away"
+    if root is not None and library is not None and presence.is_away(conn, root, library):
+        unseen = "away"
     return {path: "unlisted" if path in seen else unseen for path in files}
 
 
