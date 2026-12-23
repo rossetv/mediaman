@@ -175,3 +175,35 @@ def test_a_post_that_says_it_needs_a_password_is_unfit(tags):
 )
 def test_a_title_about_passwords_needs_none(title):
     assert parse_release(f"{title}.2019.1080p.WEB-DL-GRP", "movie").unfit is None
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        "1080p.WEB.H264-GRP password in nfo",
+        "1080p.WEB.H264-GRP password in comments",
+        "1080p.WEB.H264-GRP.pass.in.NFO",
+        "1080p.WEB.H264-GRP (passworded)",
+        "1080p.WEB.H264-GRP PASSWORD PROTECTED",
+        "1080p.WEB.H264-GRP [PASSWORD PROTECTED]",
+        "1080p.WEB.H264-GRP.PASSWORDED",
+    ],
+)
+@pytest.mark.parametrize(
+    ("name", "kind"),
+    [("Quiet.Orchard.2019.", "movie"), ("Quiet.Orchard.S01E04.", "tv")],
+)
+def test_a_password_said_behind_the_release_group_is_seen(name, kind, tail):
+    assert parse_release(name + tail, kind).unfit == "it needs a password"
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Quiet.Orchard.S01E05.Password.Protected.1080p.WEB.H264-GRP",
+        "Quiet.Orchard.S01E05.Passworded.720p.HDTV.x264-GRP",
+        "Quiet.Orchard.S01E05.The.Password.Inside.WEB.H264-GRP",
+    ],
+)
+def test_an_episode_titled_about_passwords_needs_none(name):
+    assert parse_release(name, "tv").unfit is None
