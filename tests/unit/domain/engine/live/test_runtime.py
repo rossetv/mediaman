@@ -41,6 +41,7 @@ from mediaman.domain.engine.search import space, wishes
 from mediaman.domain.engine.search.runner import SearchRunner
 from mediaman.platform.db import get_db
 from mediaman.platform.storage import disk_reads
+from mediaman.shared.arr_move import applying_an_import
 from tests.helpers.factories import insert_settings
 
 NOW = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
@@ -886,7 +887,8 @@ def test_an_on_engine_that_cannot_move_the_arr_rows_yet_still_starts(
     world = World(conn, monkeypatch, tmp_path, "on")
     stopped(world)
 
-    parts = world.runtime.start()
+    with applying_an_import():
+        parts = world.runtime.start()
 
     assert parts is not None and not _rekeyed(conn)
 

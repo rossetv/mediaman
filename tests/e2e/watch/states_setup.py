@@ -76,32 +76,12 @@ def _tmdb(conn: sqlite3.Connection, secret_key: str) -> None:
     _forget(conn, "tmdb_read_token")
 
 
-def _saved_apps(conn: sqlite3.Connection, secret_key: str) -> None:
-    """Sonarr's and Radarr's addresses and keys saved by an earlier version, neither brought in."""
-    from mediaman.platform.crypto import encrypt_value
-
-    _library(conn, secret_key)
-    for app, port in (("sonarr", 8989), ("radarr", 7878)):
-        conn.execute(
-            "INSERT OR REPLACE INTO settings (key, value, encrypted, updated_at)"
-            " VALUES (?, ?, 0, ?)",
-            (f"{app}_url", f"http://lib-{app}.test:{port}", lib.NOW),
-        )
-        key = f"{app}_api_key"
-        conn.execute(
-            "INSERT OR REPLACE INTO settings (key, value, encrypted, updated_at)"
-            " VALUES (?, ?, 1, ?)",
-            (key, encrypt_value("e2e", secret_key, conn=conn, aad=key.encode()), lib.NOW),
-        )
-
-
 #: By name: what to take away or add, given the database and the app's secret key.
 STATES: dict[str, Callable[[sqlite3.Connection, str], None]] = {
     "setup_new": _new,
     "setup_libraries": _libraries,
     "setup_tmdb": _tmdb,
     "setup_library": _library,
-    "setup_saved_apps": _saved_apps,
 }
 
 

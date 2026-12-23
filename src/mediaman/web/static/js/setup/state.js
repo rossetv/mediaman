@@ -23,7 +23,6 @@
 
   var ORDER = ['plex', 'tmdb', 'library', 'nzbget', 'indexer'];
   var COUNTS = ['No', 'One', 'Two', 'Three', 'Four', 'Five'];
-  var APPS = { sonarr: 'Sonarr', radarr: 'Radarr' };
 
   function num(n) { return Number(n || 0).toLocaleString('en-GB'); }
   function many(n, one, more) { return num(n) + ' ' + (n === 1 ? one : more); }
@@ -91,10 +90,9 @@
       }
     }
     if (lib.state === 'ask') {
-      return lib.open ? part('Coming from Sonarr or Radarr?', 'Bring your library over', '', false)
+      return lib.open ? part('Coming from another app?', 'Bring your library over', '', false)
         : part('Your library', 'Not brought over', '', false);
     }
-    if (lib.state === 'partly') return part('Your library', many(lib.came, 'title', 'titles') + ' came over', '', false);
     if (lib.state === 'reading') {
       if (!s.tmdb) return part('Your library', 'Read from Plex once TMDB is connected', '', false);
       if (!lib.unfound) return part('Your library', 'Still to be read from Plex', '', false);
@@ -111,8 +109,10 @@
         : part('Your library', none, 'bad', true);
     }
     if (lib.state === 'empty') return part('Your library', 'Nothing brought in', 'ok', true);
-    var from = (lib.apps || []).map(function (a) { return APPS[a] || a; }).join(' and ');
-    return part('Your library', 'Brought over' + (from ? ' from ' + from : ''), 'ok', true);
+    var p = part('Your library', 'In mediaman', 'ok', true);
+    /* With nothing left to do about it, Overview gives it no row. */
+    p.quiet = !(j && j.kind === 'arr') && !lib.unfound;
+    return p;
   }
 
   /* The problems that stop something now; a 'wait' one passes by itself and only adds its words. */
@@ -246,9 +246,9 @@
     /* Their saved settings keep the move open afterwards, and an app already brought in is in.
        Reading Plex instead answers the question, unless a move had already brought titles. */
     var j = job && job.job;
-    var unanswered = s.library.came || (s.library.state === 'ask' && !(j && j.kind === 'plex' && j.state === 'running'));
-    if (s.library.open && unanswered && !(s.library.apps || []).length && !s.old) {
-      lines.push('Bringing your library over from Sonarr and Radarr is only possible before you finish.');
+    var unanswered = s.library.state === 'ask' && !(j && j.kind === 'plex' && j.state === 'running');
+    if (s.library.open && unanswered) {
+      lines.push('Bringing your library over from another app is only possible before you finish.');
     }
     if (job && job.job && job.job.state === 'ready') lines.push('What you looked at to bring over is dropped.');
     var asks = (s.asks || []).map(function (a) { return a.path; });

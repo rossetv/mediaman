@@ -36,7 +36,6 @@ from mediaman.domain.library.scanner.repository.scheduled_actions import (
     fetch_ids_without_own_files,
 )
 from mediaman.platform.db import get_db
-from mediaman.shared.arr_move import library_still_in_arr
 from mediaman.shared.format import format_bytes
 from mediaman.shared.time import now_utc, parse_iso_utc
 from mediaman.web.repository import watch_library as lib
@@ -117,8 +116,6 @@ def _never_evictable(conn: sqlite3.Connection, kind: str, facts: lib.TitleFacts)
         return "eviction is off"
     if engine_mode() != "on":
         return "downloads are switched off"
-    if library_still_in_arr(conn):
-        return "the library isn\u2019t brought in yet"
     # A show's earlier seasons stay while its latest one does.
     latest = lib.last_evicted_of(conn, facts.item_ids)
     if latest in fetch_ids_without_own_files(conn):

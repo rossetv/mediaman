@@ -10,7 +10,7 @@
   'use strict';
 
   var setup = window.MM.setup, ui = setup.ui, el = window.MM.dom.el;
-  var TILES = { plex: 'plex', tmdb: 'tmdb', library: 'pair', nzbget: 'nzbget', indexer: 'indexer' };
+  var TILES = { plex: 'plex', tmdb: 'tmdb', library: 'library', nzbget: 'nzbget', indexer: 'indexer' };
 
   var ctx = setup.context('setup');
   var rows = {}, open = null, title = null, parts = null;

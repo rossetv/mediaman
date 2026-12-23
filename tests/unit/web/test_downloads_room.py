@@ -279,7 +279,7 @@ def test_no_room_is_offered_for_a_download_that_may_be_another_titles(site, admi
     assert _room(admin).status_code == 409
 
 
-def test_nothing_is_offered_until_the_library_is_moved_in(site, monkeypatch):
+def test_nothing_is_offered_while_an_import_is_applied(site, monkeypatch):
     monkeypatch.setattr(titles, "library_still_in_arr", lambda conn: True)
     assert "room" not in _row(site)["can"]
 

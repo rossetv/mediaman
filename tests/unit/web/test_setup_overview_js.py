@@ -34,7 +34,7 @@ def test_the_cards_that_came_with_the_page_are_drawn_before_any_read_answers():
     seen = _out()["sentWithThePage"]
 
     assert seen["shown"] == ["on", "more"]
-    assert seen["on"] == ["plex", "tmdb", "library", "nzbget", "indexer"]
+    assert seen["on"] == ["plex", "tmdb", "nzbget", "indexer"]
     assert seen["more"] == ["email", "address"]
 
 
@@ -42,7 +42,7 @@ def test_nothing_is_called_ready_and_nzbget_has_no_tick_until_it_has_answered():
     seen = _out()["sentWithThePage"]
 
     assert seen["answer"] == "Checking NZBGet…"
-    assert (seen["line"], seen["mark"], seen["ticks"]) == ("Checking NZBGet", "now", 4)
+    assert (seen["line"], seen["mark"], seen["ticks"]) == ("Checking NZBGet", "now", 3)
 
 
 def test_once_nzbget_answers_the_row_is_ticked_where_it_stands():
@@ -104,12 +104,12 @@ def test_a_fault_learned_while_open_is_said_in_place_and_has_its_card_at_the_nex
 def test_what_downloading_warns_of_has_no_tick():
     seen = _out()["cards"]["warned"]
 
-    assert (seen["warn"]["mark"], seen["warn"]["ticks"]) == ("bad", 4)
+    assert (seen["warn"]["mark"], seen["warn"]["ticks"]) == ("bad", 3)
     # What is wrong is said beside the mark, in Downloading's own words.
     assert seen["warn"]["line"] not in ("", "Through NZBGet")
-    assert (seen["passes"]["line"], seen["passes"]["ticks"]) == ("NZBGet is busy", 4)
+    assert (seen["passes"]["line"], seen["passes"]["ticks"]) == ("NZBGet is busy", 3)
     # Deleting has a row of its own that says so.
-    assert (seen["ownRow"]["mark"], seen["ownRow"]["ticks"]) == ("ok", 5)
+    assert (seen["ownRow"]["mark"], seen["ownRow"]["ticks"]) == ("ok", 4)
 
 
 def test_nzbgets_row_pressed_before_it_answered_opens_once_it_has():
@@ -123,9 +123,9 @@ def test_a_state_that_cannot_be_read_claims_nothing_and_offers_to_try_again():
     assert (seen["failed"]["retry"], seen["failed"]["ticks"]) == ("Try again", 0)
     assert seen["failed"]["line"] == "Through NZBGet"
     # A blank ring stands where each tick was.
-    assert (seen["failed"]["blank"], seen["failed"]["arrows"]) == (5, 0)
+    assert (seen["failed"]["blank"], seen["failed"]["arrows"]) == (4, 0)
     assert seen["again"]["answer"] == "Ready. Ask for anything."
-    assert seen["again"]["retry"] is None and seen["again"]["ticks"] == 5
+    assert seen["again"]["retry"] is None and seen["again"]["ticks"] == 4
 
 
 def test_downloading_that_cannot_be_read_claims_nothing_either():
@@ -141,14 +141,14 @@ def test_each_row_stands_in_the_card_of_how_it_stands_and_an_empty_card_is_left_
     assert seen["full"] == {
         "shown": ["on", "more"],
         "left": [],
-        "on": ["plex", "tmdb", "library", "nzbget", "indexer"],
+        "on": ["plex", "tmdb", "nzbget", "indexer"],
         "more": ["email", "address"],
     }
     assert seen["bare"]["left"] == ["plex", "tmdb", "nzbget", "indexer"]
     assert seen["bare"]["shown"][0] == "left"
     # With downloading switched off there is nothing to connect for it, and a line says why.
     assert seen["off"]["left"] == [] and "MEDIAMAN_ENGINE" in seen["off"]["says"]
-    assert seen["off"]["on"] == ["plex", "tmdb", "library", "email"]
+    assert seen["off"]["on"] == ["plex", "tmdb", "email"]
     assert seen["off"]["more"] == []
 
 

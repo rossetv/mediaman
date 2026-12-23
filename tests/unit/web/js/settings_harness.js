@@ -3619,7 +3619,7 @@ const scenarios = {
       off: await draw(stats(figures({ would_be: true, available_bytes: 45 * (1 << 30) }), 'off')),
       other: await draw(stats(figures({ kinds: { ...figures().kinds, other: kind(145, 0) } }))),
       // eviction set on, and held up whatever it is set to
-      held: await Promise.all(['downloads_off', 'not_moved_in'].map((state) => draw(Object.assign(stats(figures()), { foot: { state } })))),
+      held: await Promise.all(['downloads_off'].map((state) => draw(Object.assign(stats(figures()), { foot: { state } })))),
       // no library has a folder: the media folder's figures, with nothing reclaimable
       folder: await draw(stats(figures({ configured: false, would_be: true, reclaimable_bytes: 0, available_bytes: 45 * (1 << 30) }))),
       // nothing reclaimable, and all of it free: a part with nothing in it is not drawn
@@ -4078,21 +4078,6 @@ const scenarios = {
     return { mixed, mended, next, alone };
   },
 
-  async forgetAsked() {
-    const asked = async (kind) => {
-      const h = build();
-      const card = plant(h, ['section', { 'data-arr-card': kind }, ['button', { 'data-arr-forget': '' }], ['p', { 'data-arr-msg': '' }]]);
-      let said;
-      h.ctx.UIFeedback.confirm = (options) => { said = options; return Promise.resolve(false); };
-      h.ctx.MM.api = { poll: (fn) => fn, get: () => Promise.reject({}) };
-      h.load('core/dom.js'); h.load('settings/rows.js'); h.load('settings/overview.js');
-      h.ctx.MM.settings.overview.init({ boot: {} });
-      card.children[0].fire('click');
-      await h.flush();
-      return [said.title, said.body];
-    };
-    return { move: await asked('move'), left: await asked('') };
-  },
 
 };
 

@@ -186,8 +186,6 @@
      Tokenised so a brand refresh is a one-line edit and the values are
      greppable. */
   --brand-plex:      #e5a00d;  --brand-plex-bg:    rgba(229,160,13,.14);
-  --brand-sonarr:    #3ea9ed;  --brand-sonarr-bg:  rgba(62,169,237,.14);
-  --brand-radarr:    #ffa500;  --brand-radarr-bg:  rgba(255,165,0,.14);
   --brand-mailgun:   #ff5757;  --brand-mailgun-bg: rgba(255,87,87,.14);
   --brand-email:     #f08a3c;  --brand-email-bg:   rgba(240,138,60,.14);
   --brand-claude:    #e08a6a;
