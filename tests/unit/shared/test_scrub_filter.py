@@ -344,6 +344,56 @@ class TestPercentRArgs:
         assert record.getMessage() == "using Client(token='***REDACTED***')"
 
 
+class TestNamedCredentials:
+    """Values hidden by what they are called, with no secret registered."""
+
+    @pytest.mark.parametrize(
+        ("line", "shown"),
+        [
+            ("GET /a?apikey=Zq7,x}&n=1", "GET /a?apikey=***&n=1"),
+            ("GET /a?api_key=Zq7 (Caused by", "GET /a?api_key=*** (Caused by"),
+            ("/a?n=1&r=Zq7&sig=Zq8", "/a?n=1&r=***&sig=***"),
+            ("/a?back=%3Ftoken%3DZq7", "/a?back=%3Ftoken%3D***"),
+            ("X-Plex-Token=Zq7", "X-Plex-Token=***"),
+            ("X-Plex-Token: Zq7", "X-Plex-Token: ***"),
+            ("login password='Zq 7'", "login password='***'"),
+            ("{'X-Api-Key': 'Zq7', 'n': 1}", "{'X-Api-Key': '***', 'n': 1}"),
+            ("Authorization: Bearer Zq7", "Authorization: Bearer ***"),
+            ("{'Authorization': 'Basic Zq7=='}", "{'Authorization': 'Basic ***'}"),
+            ("http://bob:Zq@7@host.invalid/x", "http://***@host.invalid/x"),
+        ],
+    )
+    def test_the_value_is_hidden_and_the_name_left(self, line: str, shown: str) -> None:
+        record = _make_record("%s", args=(line,))
+        f = ScrubFilter(secrets=[], replacement="***")
+        f.filter(record)
+        f.filter(record)  # A line passes the filter once for each handler.
+        assert record.getMessage() == shown
+
+    def test_a_name_in_the_message_and_its_value_in_an_argument(self) -> None:
+        record = _make_record("%d tries, token=%s", args=(3, "Zq7"))
+        record.color_message = "%d tries, token=%s"
+        ScrubFilter(secrets=[], replacement="***").filter(record)
+        assert record.getMessage() == "3 tries, token=***"
+        assert not hasattr(record, "color_message")
+
+    def test_a_line_with_nothing_to_hide_is_left_as_it_came(self) -> None:
+        line = "bad token: expired, key=%s, 4 tokens: %d, see http://host.invalid/a@2x"
+        record = _make_record(line, args=("title", 2))
+        ScrubFilter(secrets=[]).filter(record)
+        assert (record.msg, record.args) == (line, ("title", 2))
+
+    def test_a_librarys_traceback_is_scrubbed(self, server_logs, capsys) -> None:
+        try:
+            raise ValueError("no answer from http://host.invalid/a?apikey=Zq7madeup")
+        except ValueError:
+            logging.getLogger("apscheduler.executors.default").exception("Job raised")
+        err = capsys.readouterr().err
+        assert "Job raised" in err
+        assert "/a?apikey=***REDACTED***" in err
+        assert "Zq7madeup" not in err
+
+
 @pytest.fixture
 def server_logs():
     """Apply uvicorn's own log config and yield its (stdout, stderr) buffers.

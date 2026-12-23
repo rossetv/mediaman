@@ -1,8 +1,8 @@
 """Defence-in-depth logging redactor.
 
-Scrubs token/key substrings from log records emitted by third-party
-libraries that may otherwise leak credentials in DEBUG mode (urllib3,
-requests).  Idempotent so module re-imports don't stack filters.
+Scrubs credentials from log records, ours and third-party libraries': the
+registered secrets, and whatever a line names as one.  Idempotent so module
+re-imports don't stack filters.
 
 Stdlib only (logging, collections.abc), no I/O, no imports from other
 mediaman modules.
@@ -41,7 +41,9 @@ class ScrubFilter(logging.Filter):
 
     Walks ``record.msg``, ``record.args`` (including the ``str()`` of
     non-string args such as exceptions), the formatted traceback and the
-    stack info, replacing each non-empty secret string with *replacement*.  Returns ``True`` unconditionally so the
+    stack info, replacing each non-empty secret string with *replacement*.  In the
+    formatted line, the traceback and the stack it also replaces the value of anything
+    named as a credential.  Returns ``True`` unconditionally so the
     (scrubbed) record is always emitted — this filter redacts, it does not gate.
 
     The filter must not log anything itself; it runs deep inside the logging
@@ -86,9 +88,10 @@ class ScrubFilter(logging.Filter):
                 # traceback here lets it be scrubbed before any handler prints it.
                 record.exc_text = logging.Formatter().formatException(record.exc_info)
             if record.exc_text:
-                record.exc_text = self._scrub(record.exc_text)
+                record.exc_text = self._scrub_named(self._scrub(record.exc_text))
             if record.stack_info:
-                record.stack_info = self._scrub(record.stack_info)
+                record.stack_info = self._scrub_named(self._scrub(record.stack_info))
+            self._scrub_line(record)
         except Exception:  # rationale: logging filter cannot call logger.* in its own except handler (would recurse infinitely through the filter itself); redaction failure must be swallowed and the record emitted unscrubbed rather than crash logging.
             # A filter that raises silences the log record entirely. Returning True
             # lets the (possibly unscrubbed) record through rather than silencing
@@ -109,6 +112,28 @@ class ScrubFilter(logging.Filter):
         with self._lock:
             if secret not in self._secrets:
                 self._secrets.append(secret)
+
+    def _scrub_line(self, record: logging.LogRecord) -> None:
+        """Hide named credentials in the line as it will read.
+
+        A name in the message and its value in an argument only meet once formatted, and
+        rewriting the template alone would break its placeholders.
+        """
+        line = record.getMessage()
+        scrubbed = self._scrub_named(line)
+        if scrubbed != line:
+            record.msg, record.args = scrubbed, None
+            # uvicorn formats this template in place of msg, with the args now gone.
+            record.__dict__.pop("color_message", None)
+
+    def _scrub_named(self, text: str) -> str:
+        """Return *text* with the value of everything named as a credential replaced."""
+        lowered = text.lower()
+        if not any(hint in lowered for hint in _NAMED_HINTS):
+            return text
+        for pattern in (_USERINFO_RE, _AUTHORIZATION_RE, _NAMED_VALUE_RE):
+            text = pattern.sub(lambda m: m["name"] + self._replacement, text)
+        return text
 
     def _scrub_value(self, value: object) -> object:
         """Return *value* scrubbed, keeping it as is unless it holds a secret.
@@ -223,7 +248,42 @@ _TOKEN_PATH_RE = re.compile(
 )
 # The same ticket anywhere in a line, such as an address an error quotes.
 _CAST_TICKET_RE = re.compile(r"(/api/+cast/+)[A-Za-z0-9_-]{16,}", re.IGNORECASE)
-_TOKEN_NAME_RE = re.compile(r"[\w.-]*token|sig|api_?key|k", re.IGNORECASE)
+# The names a credential goes by, in a query, a header or a printed mapping.
+_SECRET_WORD = r"(?:token|api[_-]?key|secret(?:[_-]?key)?|passw(?:or)?d|pwd)"
+# Too short to mean a credential anywhere but in an address.
+_SHORT_NAMES = r"sig|k"
+_TOKEN_NAME_RE = re.compile(rf"[\w.-]*{_SECRET_WORD}|{_SHORT_NAMES}", re.IGNORECASE)
+# One of these stands in any line the patterns below can change; most lines hold none.
+_NAMED_HINTS = (
+    "token",
+    "key",
+    "secret",
+    "passw",
+    "pwd",
+    "authorization",
+    "@",
+    "sig=",
+    "k=",
+    "r=",
+)
+# An opening quote, which a repr inside another may have escaped.
+_QUOTE = r"""(?:\\{0,8}(?P<q>["']))?"""
+# A value runs to its closing quote; a bare one to whatever ends a parameter.
+_VALUE = r"""(?(q)(?:(?!(?P=q))[^\n])+|[^\s&"'<>]+)"""
+_NAMED_VALUE_RE = re.compile(
+    rf"""(?P<name>(?:{_SECRET_WORD}|(?<=[?&])(?:{_SHORT_NAMES}|r))(?:\\{{0,8}}["'])?\s{{0,4}}"""
+    # A colon counts only before a quoted value or after a header's name: "bad token: expired".
+    rf"""(?:=|%3D|:(?=\s{{0,4}}\\{{0,8}}["'])|(?:(?<=x-plex-token)|(?<=x-api-key)):)"""
+    rf"""\s{{0,4}}{_QUOTE}){_VALUE}""",
+    re.IGNORECASE,
+)
+_AUTHORIZATION_RE = re.compile(
+    rf"""(?P<name>authorization(?:\\{{0,8}}["'])?\s{{0,4}}[:=]\s{{0,4}}{_QUOTE}"""
+    rf"""(?:(?:bearer|basic|digest|token|apikey)[ \t]+)?){_VALUE}""",
+    re.IGNORECASE,
+)
+# The user and password of an address.
+_USERINFO_RE = re.compile(r"""(?P<name>://)[^\s/?#"'<>]+(?=@)""")
 # What a person searched for, and the addresses of a page to go back to that may hold it.
 _SEARCH_NAME = "q"
 _ADDRESS_NAMES = frozenset({"from", "next"})
