@@ -15,7 +15,7 @@ logged and not counted.
 
 An indexer's health is settled once per search from all its answers, so one slow indexer is
 counted as failing once, not once per query. All that nobody pressed for, the feed and a copy
-check among it (under a download a person asked for, it may take up to half of theirs), shares ``AUTOMATIC_SHARE`` of
+check among it (unless a download a person asked for is under way), shares ``AUTOMATIC_SHARE`` of
 each indexer's daily queries and downloads, counted apart from what a person presses for, so the
 rest is kept for them. The feed goes first: what it has yet to read with of its part (``RSS_SHARE``, or
 under ``SMALL_LIMIT`` the whole share) is kept from presses and every other search. The backlog
@@ -1472,7 +1472,7 @@ class SearchRunner:
         if not requests:
             return False
         # Only an eviction asks this; where a person waits for a download, the room may be for it.
-        hits = self._answered(requests, pressed=self._someone_waits(conn), check=True).hits
+        hits = self._answered(requests, pressed=self._someone_waits(conn)).hits
         self._keep(ctx.unit, hits, now)
         # It is asked of titles on a full disk, which their going makes room on.
         verdicts = self._judge(conn, hits, ctx, aired, any_size=True)
@@ -1512,10 +1512,8 @@ class SearchRunner:
             ),
         )
 
-    def _answered(
-        self, requests: list[SearchRequest], *, pressed: bool = True, check: bool = False
-    ) -> _Found:
-        found = self._search(requests, pressed=pressed, check=check)
+    def _answered(self, requests: list[SearchRequest], *, pressed: bool = True) -> _Found:
+        found = self._search(requests, pressed=pressed)
         if not found.answered:
             if pressed and self._limits_used_up():
                 raise DailyLimitUsed
@@ -1559,7 +1557,6 @@ class SearchRunner:
         *,
         pressed: bool,
         kept_out: frozenset[int] = frozenset(),
-        check: bool = False,
     ) -> _Found:
         """Every query on every indexer that may be asked, bar those of *kept_out*, all at once;
         what answered by the deadline."""
@@ -1569,7 +1566,7 @@ class SearchRunner:
         slots = [s for s in self._indexers if s.id not in kept_out]
         calls = [(request, slot) for request in requests for slot in slots]
         ends = time.monotonic() + self._deadline_s
-        result = self._send(calls, pressed=pressed, deadline_s=self._deadline_s, check=check)
+        result = self._send(calls, pressed=pressed, deadline_s=self._deadline_s)
         unsent = sum(o.error == UNSENT for o in result.outcomes)
         if unsent:
             logger.warning(
@@ -1588,14 +1585,12 @@ class SearchRunner:
             read=_read(result.outcomes),
         )
 
-    def _send(
-        self, calls: list[SearchCall], *, pressed: bool, deadline_s: float, check: bool = False
-    ) -> SearchResult:
+    def _send(self, calls: list[SearchCall], *, pressed: bool, deadline_s: float) -> SearchResult:
         if self._pool is None:
             raise EngineUnavailable("the search runner is not started")
         return search_calls(
             calls,
-            may_send=lambda slot: self._may_ask(slot, pressed=pressed, check=check),
+            may_send=lambda slot: self._may_ask(slot, pressed=pressed),
             deadline_s=deadline_s,
             per_indexer_s=min(self._per_indexer_s, deadline_s),
         )
@@ -1911,10 +1906,10 @@ class SearchRunner:
         searching = self._searching()
         return bool(searching) and all(self._used_up(s) for s in searching)
 
-    def _may_ask(self, slot: IndexerSlot, *, pressed: bool, check: bool = False) -> bool:
+    def _may_ask(self, slot: IndexerSlot, *, pressed: bool) -> bool:
         """Whether the indexer may be asked one more query, counting it if so."""
         try:
-            return take_query(self._connect(), self._status, slot, pressed=pressed, check=check)
+            return take_query(self._connect(), self._status, slot, pressed=pressed)
         except Exception:
             # With the store unreadable, ask rather than skip every indexer.
             logger.warning("indexer status store failed", exc_info=True)
@@ -2143,15 +2138,10 @@ def take_query(
     *,
     pressed: bool,
     feed: bool = False,
-    check: bool = False,
 ) -> bool:
-    """Count one more query against the indexer's day, unless it may not be asked. A *check*
-    of a copy, pressed while a person waits, leaves at least half of the presses' half."""
+    """Count one more query against the indexer's day, unless it may not be asked."""
     with _COUNTING:
         most, spent = _day_allows(conn, status, slot, pressed=pressed, feed=feed)
-        if check and pressed and most is not None and (limit := slot.daily_query_limit):
-            unasked, _ = _unasked_today(conn, slot.id, status.today())
-            most = min(most, unasked + (limit - _automatic_part(limit)) // 2)
         if spent or not status.begin_query(
             slot.id, query_limit=most, grab_limit=slot.daily_grab_limit
         ):
