@@ -1,10 +1,20 @@
-"""What mediaman deleted stays away while Plex still lists it, until its file is there again."""
+"""What mediaman deleted is gone while Plex still lists it, until its file is there again."""
 
 from __future__ import annotations
 
+import json
+import shutil
+from datetime import timedelta
+
+import pytest
+
+from mediaman.domain.library.scanner import engine as engine_module
 from mediaman.platform.db import init_db
 from mediaman.shared.audit import log_audit
+from tests.helpers.factories import insert_settings
 from tests.unit.domain.library.scanner.test_sync_incremental import (
+    OLD,
+    T0,
     _ids,
     _movie,
     _Plex,
@@ -13,45 +23,97 @@ from tests.unit.domain.library.scanner.test_sync_incremental import (
 )
 
 
-def _at(item, folder):
-    """*item* with its files in *folder*, which stands beside another title's."""
-    (folder.parent / "Another").mkdir(parents=True)
-    files = [folder / entry["path"].rsplit("/", 1)[-1] for entry in item["tracked_files"]]
-    item["tracked_files"] = [{"path": str(path), "size": 5} for path in files]
-    item["file_path"] = str(folder)
-    for episode, path in zip(item.get("episodes", ()), files, strict=False):
-        episode["path"] = str(path)
-    return files
-
-
-def test_a_deleted_film_and_season_stay_away_until_their_files_are_back(tmp_path):
+@pytest.fixture
+def home(tmp_path, freezer, monkeypatch):
+    """A film and a season beside other titles, each library in a folder of its own."""
+    freezer.move_to(T0)
+    monkeypatch.setattr(engine_module, "_left_out", {})
     conn = init_db(str(tmp_path / "m.db"))
-    film, season = _movie("m1"), _season("A", 1, 2)
-    files = _at(film, tmp_path / "films" / "Film")
-    files += _at(season, tmp_path / "tv" / "Show" / "Season 1")
-    plex = _Plex([film], [season])
-    for key in ("m1", "A1"):
-        log_audit(conn, key, "deleted", "Deleted")
-    conn.commit()
+    folders = {"1": tmp_path / "films", "2": tmp_path / "tv"}
+    insert_settings(
+        conn, disk_thresholds=json.dumps({k: {"path": str(v)} for k, v in folders.items()})
+    )
+    films = [_movie(key) for key in ("m1", *(f"f{n}" for n in range(6)))]
+    seasons = [_season(show, 1, 2) for show in "ABCDEFG"]
+    for item in (*films, *seasons):
+        show = item.get("show_rating_key")
+        folder = folders["2"] / show / "Season 1" if show else folders["1"] / item["title"]
+        folder.mkdir(parents=True)
+        item["file_path"] = str(folder)
+        item["tracked_files"] = [
+            {"path": str(folder / entry["path"].rsplit("/", 1)[-1]), "size": 5}
+            for entry in item["tracked_files"]
+        ]
+        for episode, entry in zip(item.get("episodes", ()), item["tracked_files"], strict=False):
+            episode["path"] = entry["path"]
+    home = _Home(conn, _Plex(films, seasons), folders, freezer)
+    home.put(*films, *seasons)
+    return home
 
-    _sync(conn, plex)
-    assert _ids(conn) == set()
+
+class _Home:
+    def __init__(self, conn, plex, folders, freezer):
+        self.conn, self.plex, self.folders, self.freezer = conn, plex, folders, freezer
+        self.gone = [plex.films[0], plex.seasons[0]]
+
+    def put(self, *items):
+        for item in items:
+            for entry in item["tracked_files"]:
+                open(entry["path"], "w").close()
+
+    def delete(self, *, stored=False):
+        """Delete the film m1 and season A1, whose folders stay, empty; *stored*: a sync that ran
+        across it wrote their rows again."""
+        for item in self.gone:
+            shutil.rmtree(item["file_path"])
+            (self.folders["1"] / "Film m1").mkdir(exist_ok=True)
+            (self.folders["2"] / "A" / "Season 1").mkdir(parents=True, exist_ok=True)
+        for key in ("m1", "A1"):
+            log_audit(self.conn, key, "deleted", "Deleted")
+            if not stored:
+                self.conn.execute("DELETE FROM media_items WHERE id = ?", (key,))
+        self.conn.commit()
+
+    def sync(self, minutes=1):
+        self.freezer.tick(timedelta(minutes=minutes))
+        _sync(self.conn, self.plex)
+        return _ids(self.conn) & {"m1", "A1"}
+
+
+@pytest.mark.parametrize("stored", [False, True], ids=["not stored", "stored by a sync meanwhile"])
+def test_what_was_deleted_stays_away_until_its_file_is_back(home, stored):
+    assert home.sync() == {"m1", "A1"}
+    home.delete(stored=stored)
+
+    assert home.sync() == set()
+    assert home.sync(minutes=10) == set()
 
     # Put there again, by whomever: Plex lists it by the same key.
-    for path in files:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.touch()
-    _sync(conn, plex)
-    assert _ids(conn) == {"m1", "A1"}
+    home.put(*home.gone)
+    assert home.sync() == {"m1", "A1"}
 
 
-def test_a_deleted_title_whose_disk_tells_nothing_is_stored(tmp_path):
-    conn = init_db(str(tmp_path / "m.db"))
-    film = _movie("m1")
-    _at(film, tmp_path / "films" / "Film")
-    (tmp_path / "films" / "Another").rmdir()  # as the bare mount point of a disk that is away
-    log_audit(conn, "m1", "deleted", "Deleted")
-    conn.commit()
+@pytest.mark.parametrize("left", ["nothing", "the title's own folder"])
+def test_a_library_folder_that_holds_nothing_else_proves_nothing(home, left):
+    home.sync()
+    home.delete(stored=True)
+    for folder, own in ((home.folders["1"], "Film m1"), (home.folders["2"], "A")):
+        for each in folder.iterdir():
+            if left == "nothing" or each.name != own:
+                shutil.rmtree(each)
 
-    _sync(conn, _Plex([film], []))
-    assert _ids(conn) == {"m1"}
+    assert home.sync() == {"m1", "A1"}
+
+
+def test_a_title_fetched_again_under_its_key_stays_while_its_file_is_replaced(home, monkeypatch):
+    home.sync()
+    home.delete()
+    home.put(*home.gone)
+    home.freezer.tick(timedelta(hours=1))
+    for item in home.gone:
+        item["added_at"] = OLD + timedelta(days=500)
+    assert home.sync() == {"m1", "A1"}
+    for item in home.gone:
+        shutil.rmtree(item["file_path"])
+
+    assert home.sync() == {"m1", "A1"}
