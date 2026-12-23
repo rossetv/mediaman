@@ -65,6 +65,7 @@ STATES = (
     "files_wrong",  # a full folder that may not be deleted from, two missing, a library not set up
     "files_many",  # seven named rules and 34 refused words
     "files_long",  # long folders, rules and words
+    "files_titles",  # as files, with four of the library's titles in the engine's own tables too
     *states_setup.STATES,
 )
 #: The states with amy's taste portrait.
@@ -1936,6 +1937,35 @@ def _files_long(conn: sqlite3.Connection, world: World) -> None:
     world.folders[here] = (500, 200, "yes")
 
 
+def _files_titles(conn: sqlite3.Connection, world: World) -> None:
+    """Titles in the engine's own tables, which Settings reads, and an engine that keeps what is
+    laid over them there, by the app's own code, so that their pages show it."""
+    from dataclasses import replace
+
+    from mediaman.domain.engine.api import Overrides, Title
+    from mediaman.domain.engine.live import actions, reads
+    from mediaman.platform.db import get_db
+
+    _files(conn, world)
+    shows = {s.title for s in lib.SHOWS}
+    for name in ("Copper Lane", "The Weight of Rain", "Brightwater", "Parish Council"):
+        key, _ = _engine_key(f"{name} · Season 1" if name in shows else name)
+        _title(conn, key.kind, name, key.tmdb_id)
+    engine = world.engine
+    known = engine.title_for
+
+    def title_for(kind: Any, **asked: Any) -> Title | None:
+        title = known(kind, **asked)
+        kept = title and reads.title_for(get_db(), kind, tmdb_id=title.key.tmdb_id)
+        return replace(title, overrides=kept.overrides) if title and kept else title
+
+    def set_overrides(key: TitleKey, overrides: Overrides) -> None:
+        actions.set_overrides(get_db(), "on", key, overrides)
+
+    engine.title_for = title_for  # type: ignore[method-assign]
+    engine.set_overrides = set_overrides  # type: ignore[method-assign]
+
+
 _ADDS: dict[str, Callable[[sqlite3.Connection, World], None]] = {
     "usual": lambda conn, world: None,
     "making_room": _making_room,
@@ -1969,6 +1999,7 @@ _ADDS: dict[str, Callable[[sqlite3.Connection, World], None]] = {
     "files_wrong": _files_wrong,
     "files_many": _files_many,
     "files_long": _files_long,
+    "files_titles": _files_titles,
 }
 # Theirs take nothing from the world, and want the secret key: see apply.
 _ADDS.update({n: (lambda c, w: None) for n in states_setup.STATES})

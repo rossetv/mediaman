@@ -132,6 +132,8 @@ def test_a_refused_delete_is_still_told_where_its_title_was_closed_meanwhile(
         capture.close(page)
 
 
+# Its quality can be chosen only where a library has rules.
+@pytest.mark.parametrize("watch_state", ["files"], indirect=True)
 @pytest.mark.parametrize("viewport", ["768", "1280"])
 def test_messages_on_a_title_stay_where_they_stand(
     browser: Any, watch_state: WatchApp, viewport: str
