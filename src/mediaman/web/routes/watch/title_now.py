@@ -393,7 +393,7 @@ def _engine_row(
     sql = (
         "SELECT id, 0 AS follows FROM engine_movies WHERE tmdb_id = ?"
         if kind == "movie"
-        else "SELECT id, monitored AND monitor_new != 'none' AS follows FROM engine_series"
+        else "SELECT id, monitored AND monitor_new != 'none' AS follows, status FROM engine_series"
         " WHERE tmdb_id = ?"
     )
     row: sqlite3.Row | None = conn.execute(sql, (tmdb_id,)).fetchone()
@@ -403,8 +403,12 @@ def _engine_row(
 def _follows(conn: sqlite3.Connection, title: _Title) -> bool:
     if title.kind != "tv" or title.tracked is None:
         return False
+    # Imported here, so that a start with downloads off loads no engine.
+    from mediaman.domain.engine.metadata.schedule import ENDED
+
     row = _engine_row(conn, title.kind, title.tracked.key.tmdb_id)
-    return row is not None and bool(row["follows"])
+    # None is to come of a show that has ended.
+    return row is not None and bool(row["follows"]) and (row["status"] or "").lower() not in ENDED
 
 
 def _last_look(

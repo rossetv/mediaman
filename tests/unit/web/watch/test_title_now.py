@@ -590,6 +590,16 @@ def test_a_show_says_whether_later_seasons_come_by_themselves(
     assert _now(client, "tmdb-tv-601", "mia")["follows"] is follows
 
 
+@pytest.mark.parametrize("status", ["Ended", "Canceled"])
+def test_no_season_is_said_to_come_of_a_show_that_has_ended(client, fake, conn, status):
+    fake.add_title(SHOW, frozenset({1}))
+    _engine_rows(conn)
+    conn.execute("UPDATE engine_series SET status = ?", (status,))
+    conn.commit()
+
+    assert _now(client, "tmdb-tv-601")["follows"] is False
+
+
 def test_an_admin_alone_is_told_when_it_was_looked_for_and_why_nothing_was_taken(
     client, fake, conn
 ):
