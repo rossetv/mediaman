@@ -642,12 +642,23 @@ class Segment:
     length: int | None
     #: Gives back the room it holds; run once it has been sent or given up.
     close: Callable[[], None] = lambda: None
+    #: Lets go of a body held in memory, which ``chunks`` then ends without; run only once the
+    #: answer is over, as a send that was cancelled leaves a cycle that would hold the body.
+    drop: Callable[[], None] = lambda: None
 
 
-def _in_pieces(body: bytes) -> Iterator[bytes]:
-    """*body* a piece at a time: handed over whole, the server copies what it cannot send at once."""
-    step = _SEGMENT_CHUNK_BYTES
-    return (body[at : at + step] for at in range(0, len(body), step))
+def _in_pieces(body: bytes) -> tuple[Iterator[bytes], Callable[[], None]]:
+    """*body* a piece at a time, and what lets go of it: handed over whole, the server copies what
+    it cannot send at once."""
+    held = [body]
+
+    def pieces() -> Iterator[bytes]:
+        at = 0
+        while held and at < len(held[0]):
+            yield held[0][at : at + _SEGMENT_CHUNK_BYTES]
+            at += _SEGMENT_CHUNK_BYTES
+
+    return pieces(), held.clear
 
 
 def _length(response: requests.Response) -> int | None:
@@ -1237,14 +1248,15 @@ class StreamManager:
                     held.seek(0)
                     so_far = iter(functools.partial(held.read, _SEGMENT_CHUNK_BYTES), b"")
                     rest = itertools.chain(so_far, [chunk], chunks)
-                    return Segment(rest, content_type, declared)
+                    return Segment(rest, content_type, declared, drop=held.close)
                 held.write(chunk)
             # getvalue hands over the buffer itself, so the segment is held once.
             body = self._level(stream, read, int(name[:-3]), held.getvalue())
         except BaseException:
             release()
             raise
-        return Segment(_in_pieces(body), content_type, len(body), release)
+        pieces, drop = _in_pieces(body)
+        return Segment(pieces, content_type, len(body), release, drop)
 
     def _unlevelled(self, stream: _Stream, kind: str) -> None:
         """Say once of *stream* that a segment of it plays unlevelled, and why."""

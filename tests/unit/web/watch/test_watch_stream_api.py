@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import gc
 import inspect
 import json
 import logging
 import threading
 import time
+import tracemalloc
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -23,6 +25,7 @@ from mediaman.app import _start_stream_reaper, create_app
 from mediaman.config import Config
 from mediaman.domain.engine.library import store
 from mediaman.domain.library.metadata import plex_stream
+from mediaman.domain.library.metadata.plex_level import Levelled
 from mediaman.domain.library.metadata.plex_quality import Decodes
 from mediaman.domain.library.metadata.plex_stream import StreamManager
 from mediaman.domain.library.metadata.plex_watch import (
@@ -1162,9 +1165,16 @@ def test_a_waiting_fetch_ends_with_its_stream(alice, held, pool, monkeypatch):
     assert [f.result(5).status_code for f in inside] == [410, 410]
 
 
-def _leaving_client(app, client, stream_id: str, leave: threading.Event) -> int:
-    """GET a segment as a client that goes away once *leave* is set; the status it would get."""
+def _leaving_client(
+    app, client, stream_id: str, leave: threading.Event, *, half_way: bool = False, after=None
+) -> int:
+    """GET a segment as a client that goes away once *leave* is set; the status it would get.
+
+    With *half_way* it sets *leave* itself at the second piece of the body, which it never takes.
+    *after* runs once the app is done with the request, on a loop that goes on, as a server's does.
+    """
     status = []
+    pieces = []
 
     async def receive():
         if not receive.asked:
@@ -1179,6 +1189,11 @@ def _leaving_client(app, client, stream_id: str, leave: threading.Event) -> int:
     async def send(message):
         if message["type"] == "http.response.start":
             status.append(message["status"])
+        elif half_way and message.get("body"):
+            pieces.append(len(message["body"]))
+            if len(pieces) == 2:
+                leave.set()
+                await asyncio.sleep(60)
 
     request = client.build_request("GET", f"/api/watch/stream/{stream_id}/seg/00000.ts")
     scope = {
@@ -1195,8 +1210,69 @@ def _leaving_client(app, client, stream_id: str, leave: threading.Event) -> int:
         "client": ("testclient", 50000),
         "server": ("testserver", 80),
     }
-    asyncio.run(app(scope, receive, send))
+
+    async def serve():
+        await app(scope, receive, send)
+        if after:
+            after()
+
+    asyncio.run(serve())
     return status[0]
+
+
+class _SameLeveller:
+    """Gives a segment back as it is."""
+
+    def level(self, segment, warm_up=(), hold=None, heard=None):
+        return Levelled(segment, ())
+
+
+class _BigSegment(FakeResponse):
+    def __init__(self) -> None:
+        super().__init__(200)
+
+    def iter_content(self, chunk_size: int = 65536):
+        for _ in range(8):
+            yield bytes(1 << 20)
+
+
+@pytest.mark.parametrize("cap", [32 << 20, 6 << 20], ids=["levelled", "too big to level"])
+def test_a_client_that_leaves_half_way_leaves_nothing_of_the_segment_in_memory(
+    app, alice, conn, plex, monkeypatch, cap
+):
+    monkeypatch.setattr(plex_stream, "_SEGMENT_MAX_BYTES", cap)
+    monkeypatch.setattr(plex_stream._manager, "_leveller", _SameLeveller())
+    track_choices.set_reduces_loud(conn, "alice", True)
+    stream_id = _stream(alice)
+    real = plex.request
+    monkeypatch.setattr(
+        plex,
+        "request",
+        lambda method, url, **kwargs: (
+            _BigSegment() if url.endswith(".ts") else real(method, url, **kwargs)
+        ),
+    )
+
+    held: list[int] = []
+
+    # Without the cycle collector, as the cancelled send leaves a cycle it alone would free.
+    gc.disable()
+    tracemalloc.start()
+    try:
+        status = _leaving_client(
+            app,
+            alice,
+            stream_id,
+            threading.Event(),
+            half_way=True,
+            after=lambda: held.append(tracemalloc.get_traced_memory()[0]),
+        )
+    finally:
+        tracemalloc.stop()
+        gc.enable()
+
+    assert status == 200
+    assert held[0] < 2 << 20, f"{held[0]} bytes held"
 
 
 def test_a_fetch_whose_client_left_while_it_waited_never_reaches_plex(
