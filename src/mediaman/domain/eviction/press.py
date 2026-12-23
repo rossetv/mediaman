@@ -126,6 +126,8 @@ class Shown:
     title: str
     refs: tuple[str, ...]
     shares: tuple[Share, ...]
+    #: Every disk as it was read for this.
+    disks: tuple[LibraryDisk, ...]
 
     @property
     def digest(self) -> str:
@@ -364,7 +366,7 @@ def work_out(
         for one in look.incoming.landings
         if one.download_id in covered
     )
-    return Shown(key, title, tuple(covered), goes)
+    return Shown(key, title, tuple(covered), goes, tuple(disks))
 
 
 def _refuse_disks(conn: sqlite3.Connection, disks: Iterable[LibraryDisk]) -> None:
@@ -457,6 +459,8 @@ def _size(size: int) -> str:
 
 def place(conn: sqlite3.Connection, shown: Shown, *, by: str, now: datetime) -> None:
     """Order that what was *shown* goes: the evictor's next pass begins it. Commits."""
+    # With eviction off no pass may have kept them, and the room is kept on its own disk alone.
+    remember_disks(conn, shown.disks, now)
     rest = unfinished(conn)
     before = {order.disk: rest.intersection(order.rest) for order in read_orders(conn)}
     with conn:

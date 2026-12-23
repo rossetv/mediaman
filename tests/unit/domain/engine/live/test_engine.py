@@ -32,7 +32,6 @@ from mediaman.domain.engine.live import unwritten
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.engine.migrate import rekey
-from mediaman.domain.engine.search import wishes
 from mediaman.domain.media_actions import swap
 from tests.helpers.factories import insert_media_item, insert_settings
 
@@ -1069,7 +1068,7 @@ def test_a_copy_an_admin_uses_shows_as_being_put_in_its_place_and_wakes_the_watc
     assert len(failures.held_problems(conn)) == 1
 
 
-def test_once_an_admin_refuses_a_release_found_the_title_is_searched_for_at_once(conn, monkeypatch):
+def test_once_an_admin_refuses_a_release_found_the_title_is_searched_for_at_once(conn):
     film = store.add_movie(conn, tmdb_id=601, title="Example Film", now=_at(9))
     unit = Unit("movie", film)
     root = store.add_root_folder(conn, "movie", "/library/films", _at(9))
@@ -1085,7 +1084,6 @@ def test_once_an_admin_refuses_a_release_found_the_title_is_searched_for_at_once
     found = {"guid": "g", "release_title": "one", "size_bytes": 5, "rank": 0, "rejection": lacked,
              "parsed": {"unsure": True}}  # fmt: skip
     state.record_candidates(conn, job, [found], (NOW + timedelta(days=1)).isoformat())
-    monkeypatch.setattr(wishes, "read_eviction_config", lambda conn: SimpleNamespace(mode="on"))
     engine = _on_engine(conn)
     (asked,) = [q.kept for q in engine.queue()]
 

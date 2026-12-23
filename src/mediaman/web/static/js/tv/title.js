@@ -730,14 +730,18 @@
     else whenSaid(s);
   }
 
+  /* Where an admin answers what is asked of *it*, the title or a season on its way: the TV puts the
+   * question, and has no way to answer it. */
+  function answered(s, it) {
+    return s.data.admin && it && it.stuck === 'doubt' ? ' Answer it in Downloads on your phone.' : '';
+  }
+
   /* OK on a state: when it can be watched. */
   function whenSaid(s) {
     if (s.now.setup) TV.toast(s.now.setup);
     else if (s.main.mode === 'stuck') {
       var said = (W.line(s.data, s.now, !!s.data.admin) || {}).text || 'An admin has to sort this one out.';
-      // The TV puts the question, and has no way to answer it.
-      var asks = s.data.admin && s.now.item && s.now.item.stuck === 'doubt';
-      TV.toast(asks ? said + ' Answer it in Downloads on your phone.' : said);
+      TV.toast(said + answered(s, s.now.item));
     }
     else if (s.now.airs) TV.toast(ONCE_OUT);
     else TV.toast(s.data.title + ': ' + s.main.text + '. You can watch it here as soon as it’s ready.');
@@ -1030,7 +1034,9 @@
     choose(s, number);
     if (here(season)) TV.focus.into(s.parts.eps.track, 'down');
     else if (byNumber(seasonsAsked(s), number)) askFor(s, season);
-    else if (season.now) TV.toast(season.name + ': ' + W.season(season.now, !!s.data.admin, s.now).text);
+    else if (season.now) {
+      TV.toast(season.name + ': ' + W.season(season.now, !!s.data.admin, s.now).text + answered(s, season.now.part));
+    }
   }
 
   function dot(text) { return /[.!?]$/.test(text) ? text : text + '.'; }

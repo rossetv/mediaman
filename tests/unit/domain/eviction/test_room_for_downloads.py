@@ -7,6 +7,7 @@ import json
 import os
 import random
 import shutil
+import sqlite3
 import threading
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -49,7 +50,7 @@ from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.engine.search import space, wishes
 from mediaman.domain.engine.search.runner import SearchRunner
-from mediaman.domain.eviction import removed, run
+from mediaman.domain.eviction import forecast, removed, run
 from mediaman.domain.eviction.config import EvictionConfig
 from mediaman.domain.eviction.copies import CopyResult
 from mediaman.domain.eviction.disks import NO_ANSWER, LibraryDisk
@@ -57,6 +58,7 @@ from mediaman.domain.eviction.playing import PlayingNow
 from mediaman.domain.eviction.removed import WAITS_FOR
 from mediaman.domain.library.scanner import deletions, removal
 from mediaman.domain.library.scanner.repository.scheduled_actions import schedule_eviction
+from mediaman.platform.db import open_thread_connection
 from mediaman.platform.storage import disk_reads
 from mediaman.platform.storage.deletion import delete_tracked_files
 from tests.helpers.factories import insert_media_item, insert_settings
@@ -135,7 +137,8 @@ class World:
     *second*; and a fast disk that holds no library."""
 
     def __init__(self, conn, base: Path) -> None:
-        self.conn = conn
+        self._conn, self._others = conn, threading.local()
+        self._path = conn.execute("PRAGMA database_list").fetchone()[2]
         self.library, self.beside = base / "media", base / "beside"
         self.second, self.fast = base / "second", base / "fast"
         self.disks = {
@@ -171,6 +174,15 @@ class World:
         self.taken_out: dict[str, str] = {}
         #: Whether the grabber would ask any of these indexers for a release of a title now.
         self.may_fetch = lambda unit, indexers: True
+
+    @property
+    def conn(self) -> sqlite3.Connection:
+        """The database, on another thread by a connection of its own, as ``get_db`` gives it."""
+        if threading.current_thread() is threading.main_thread():
+            return self._conn
+        if not hasattr(self._others, "conn"):
+            self._others.conn = open_thread_connection(self._path)
+        return self._others.conn
 
     def disk_of(self, path) -> Path:
         path = str(path)
@@ -433,6 +445,7 @@ def world(conn, tmp_path, monkeypatch):
     monkeypatch.setattr(run, "GB", UNIT)
     monkeypatch.setattr(allowance, "GB", UNIT)
     monkeypatch.setattr(allowance, "library_disks", lambda conn: run.library_disks(conn))
+    monkeypatch.setattr(forecast, "library_disks", lambda conn: run.library_disks(conn))
     monkeypatch.setattr(run, "_SLACK", 0)
     monkeypatch.setattr(run, "_free_now", found.free)
     monkeypatch.setattr(unwritten, "ROOM_MARGIN", UNIT)
@@ -1329,7 +1342,7 @@ def search(world, monkeypatch):
         one = not isinstance(offers, dict)
         slot = IndexerSlot(id=1, name="one", client=_Indexer({OFFERED: offers} if one else offers))
         status = IndexerStatusService(InMemoryStatusStore(), clock=lambda: NOW)
-        runner = SearchRunner([slot], status, _Grabber(world), clock=lambda: NOW)
+        runner = SearchRunner([slot], status, _Grabber(world), clock=lambda: world.now)
         runner.start()
         runners.append(runner)
         ended = runner.run_job(search_state.enqueue(conn, Unit("movie", film), reason, ISO))
@@ -1578,24 +1591,20 @@ def test_a_chosen_release_that_is_gone_is_told_of_once_and_no_other_counts_as_ch
     world, in_doubt
 ):
     wishes.answer(world.conn, _asks(world).ref, NOW, use=True)
+    assert in_doubt({}) == "none_found"
+    world.now += timedelta(hours=6)
     assert in_doubt({}) == "chosen_gone"
     assert in_doubt({}) == "none_found"
     assert in_doubt({BETTER: LARGE}) == "unsure_no_space"
     assert world.evicts() == 0
 
 
-@pytest.mark.parametrize("why", ["its indexer was not asked for all", "of another season"])
-def test_a_choice_stands_where_the_search_does_not_show_that_it_is_gone(
-    world, in_doubt, monkeypatch, why
-):
+def test_a_choice_of_another_season_is_not_ended_by_a_search(world, in_doubt):
     wishes.answer(world.conn, _asks(world).ref, NOW, use=True)
     ((film,),) = world.conn.execute("SELECT id FROM engine_movies WHERE tmdb_id = 77").fetchall()
-    if why == "of another season":
-        (one,) = state.chosen_releases(world.conn, "movie", film)
-        state._set_chosen(world.conn, "movie", film, [{**one, "season": 4}])
-        world.conn.commit()
-    else:
-        monkeypatch.setattr(SearchRunner, "_limited", lambda *a, **k: frozenset({1}))
+    (one,) = state.chosen_releases(world.conn, "movie", film)
+    state._set_chosen(world.conn, "movie", film, [{**one, "season": 4}])
+    world.conn.commit()
     assert in_doubt({}) == "none_found"
     assert len(state.chosen_releases(world.conn, "movie", film)) == 1
 
@@ -1607,11 +1616,15 @@ def test_a_choice_that_cannot_be_taken_any_more_ends_with_a_word(world, in_doubt
     assert state.titles_chosen_for(world.conn) == []
 
 
-def test_with_eviction_off_nobody_is_asked_as_nothing_would_go(world, in_doubt, monkeypatch):
-    monkeypatch.setattr(
-        wishes, "read_eviction_config", lambda conn: EvictionConfig("off", KEEP, 8, True, False)
-    )
-    assert _asks(world) is None
+def test_with_eviction_off_a_person_is_asked_too_and_a_yes_alone_removes_nothing(world, in_doubt):
+    world.conn.execute("UPDATE settings SET value = 'off' WHERE key = 'eviction_mode'")
+    world.conn.commit()
+    asked = _asks(world)
+    assert asked.file == OFFERED
+
+    wishes.answer(world.conn, asked.ref, NOW, use=True)
+
+    assert _asks(world) is None and world.evicts() == 0
 
 
 @pytest.mark.parametrize(

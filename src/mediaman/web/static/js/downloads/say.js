@@ -78,6 +78,12 @@
     return 'The ' + asks.folder + ' folder is empty. ' + (asks.page ? 'Say whether its disk is connected.' : 'It waits for an admin.');
   }
 
+  /* Said to a viewer of a title that is here, but that Plex has under another; as on the title's page. */
+  function misfiled(item) {
+    return item.told !== 'misfiled' ? '' : 'It’s here, but filed as another ' + (item.kind === 'show' ? 'show' : 'film') +
+      ' by mistake, so it can’t be played until an admin puts it right.';
+  }
+
   function known(n) { return typeof n === 'number' && isFinite(n); }
   function line() { return Array.prototype.filter.call(arguments, Boolean).join(' · '); }
 
@@ -226,6 +232,7 @@
     var got = some(item) || percent;
     if (isStuck(item)) {
       if (D.holds(item)) return said('', line(copy || kind, got, who), { pct: share(item) });
+      if (misfiled(item)) return said('Can’t play yet', misfiled(item), { pct: null });
       return said('Delayed', item.stuck === 'room' ? NO_ROOM : item.stuck === 'disk' ? waitsFor(item) || DISK_AWAY
         : item.stuck === 'doubt' ? VIEWERS.maybe_another : 'An admin has to sort this one out.', { pct: share(item) });
     }
@@ -330,10 +337,15 @@
   function doubtOf(item) {
     var kept = item.kept;
     var text = 'Is this ' + item.title + '? mediaman isn’t sure: ' + (kept.why || 'it may be another title’s') + '.';
-    if (kept.found) return text + ' There’s no room for it, so using it may remove titles.';
+    var room = ' There’s no room for it, so using it may remove titles.';
+    // A release only found always waits for room, and with eviction off nothing goes by itself.
+    if (kept.found) {
+      return text + (kept.evicts ? room : ' There’s no room for it, so using it makes it wait. Make room then removes only the titles it lists.')
+        + (kept.stops_pick ? ' Using it also stops the copy someone picked.' : '');
+    }
     if (!kept.videos) return text + ' Nothing in it can be put in its place, so it can only be removed.';
     var ends = [kept.replaces.length ? 'replaces the copy you have' : '', kept.stops_pick ? 'stops the copy someone picked' : ''].filter(Boolean);
-    return text + (ends.length ? ' Using it ' + ends.join(' and ') + '.' : '');
+    return text + (kept.evicts ? room : '') + (ends.length ? ' Using it ' + ends.join(' and ') + '.' : '');
   }
 
   /* The very copy a row asks about; *answered* is how many of the title's were just answered for. */
@@ -349,10 +361,17 @@
     return item.group === 'looking' || item.group === 'coming' || item.state === 'searching' || !!(item.kept && item.kept.found);
   };
 
+  /* What room is made for on a row that asks about a copy, as that room is not the question's. */
+  D.roomFor = function (item) {
+    return item.kept.pick ? 'the picked copy' : item.room_for || 'the new copy';
+  };
+
   D.why = function (item) {
     if (!D.holds(item)) return '';
-    if (item.stuck === 'doubt') return doubtOf(item);
     var room = item.room || {};
+    if (item.stuck === 'doubt') {
+      return doubtOf(item) + (room.said ? ' Making room for ' + D.roomFor(item) + ' fell short. ' + shortfall(room) : '');
+    }
     var disk = room.disk || 'the disk';
     var text;
     if (item.stuck === 'paused') text = 'Paused in the download program.';
@@ -467,7 +486,7 @@
       : !!item.play || (item.episodes || []).some(function (e) { return e.state === 'ready'; });
     if (there && outage !== 'unreached') return { state: 'ready', text: 'Play', pct: null, live: false, play: item.play || null };
     var text = s.when || 'Downloading';
-    if (isStuck(item)) text = D.holds(item) ? 'Needs you' : 'Delayed';
+    if (isStuck(item)) text = D.holds(item) ? 'Needs you' : misfiled(item) ? 'Can’t play yet' : 'Delayed';
     else if (item.state === 'downloading' && !outage && known(item.minutes)) text = s.when + ' left';
     else if (item.state === 'coming' && dayOf(item.day)) text = 'Out ' + s.when;
     else if (s.when === 'Looking') text = 'Looking for a copy';
