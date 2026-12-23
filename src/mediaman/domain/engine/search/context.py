@@ -15,6 +15,7 @@ from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.api import Kind, TitleKey, UnknownTitle
 from mediaman.domain.engine.decide.planner import aired_at, may_air_at
 from mediaman.domain.engine.decide.profiles import base_and_merged, file_standing
+from mediaman.domain.engine.decide.rank import name_key
 from mediaman.domain.engine.decide.types import (
     Candidate,
     Episode,
@@ -207,7 +208,7 @@ def _group_is_of(conn: sqlite3.Connection, series_id: int) -> Callable[[str], st
 
 
 def _record_of(
-    conn: sqlite3.Connection, unit: Unit, series_type: SeriesType, now: datetime
+    conn: sqlite3.Connection, ctx: TitleContext, series_type: SeriesType, now: datetime
 ) -> Callable[[str, int | None], GroupRecord | None]:
     """Tells how the downloads of a release group have gone where a slot is, read at the first
     question."""
@@ -216,7 +217,7 @@ def _record_of(
     def record_of(group: str, slot: int | None) -> GroupRecord | None:
         nonlocal found
         if found is None:
-            found = _group_records(conn, unit, series_type, now)
+            found = _group_records(conn, ctx, series_type, now)
         records, seasons = found
         return records.get((group, seasons.get(slot or 0)))
 
@@ -229,10 +230,11 @@ def _group_of(name: str, kind: Kind, series_type: SeriesType) -> str:
 
 
 def _group_records(
-    conn: sqlite3.Connection, unit: Unit, series_type: SeriesType, now: datetime
+    conn: sqlite3.Connection, ctx: TitleContext, series_type: SeriesType, now: datetime
 ) -> tuple[dict[tuple[str, int | None], GroupRecord], dict[int, int]]:
     """``GroupRecord`` by group and season, None for a film's, of every group with a download for
     the title; and the season of each of a show's episodes."""
+    unit = ctx.unit
     seasons: dict[int, int] = {}
     asked: dict[int | None, str] = {}
     if unit.kind == "movie":
@@ -249,14 +251,6 @@ def _group_records(
                 (unit.title_id,),
             ).fetchall()
         )
-    turned_down = {
-        r[0]
-        for r in conn.execute(
-            "SELECT release_title FROM engine_blocklist WHERE kind = ? AND title_id = ?"
-            " AND reason IN (?, ?)",
-            (unit.kind, unit.title_id, state.REFUSED, state.TRIED_ANOTHER),
-        )
-    }
     rows = conn.execute(
         "SELECT g.id, g.release_title, g.state, g.our_fault, g.last_error, g.state_since,"
         " COALESCE(i.episode_id, i.movie_id) AS slot"
@@ -275,7 +269,7 @@ def _group_records(
         key = group, season
         slots = failed.setdefault(key, set())
         its_fault = row["state"] == "failed" and not row["our_fault"]
-        if its_fault or row["release_title"] in turned_down:
+        if its_fault or name_key(row["release_title"]) in ctx.refused:
             slots.add(row["slot"])
         if row["state_since"] <= asked.get(season, ""):
             continue
@@ -412,7 +406,7 @@ def _movie(
     years = {movie["year"], *(o.year for o in others)}
     return replace(
         base,
-        record_of=_record_of(conn, unit, base.series_type, now),
+        record_of=_record_of(conn, base, base.series_type, now),
         show=film,
         namesakes=tuple(others),
         # A release a year off can be another film of the name that the library does not
@@ -532,7 +526,7 @@ def _series(
         daily=daily,
         namesakes=namesakes.namesakes(conn, unit.title_id),
         series_type=cast(SeriesType, series["series_type"]),
-        record_of=_record_of(conn, unit, series["series_type"], now),
+        record_of=_record_of(conn, base, series["series_type"], now),
         # The first season is numbered alike by the sources and by releases. A frozen series
         # takes no new episode while XEM is silent, and its stored numbers need no XEM.
         awaiting_xem=frozenset(e.id for e in episodes if e.scene_season is None and e.season != 1)
