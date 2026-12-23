@@ -3499,6 +3499,226 @@ def test_a_past_folder_that_cannot_go_is_told_of_again_with_why(
     assert why in told["stays"]
 
 
+def _waiting(conn, title, at=NOW, *, kind="movie", through=("completed", "held")):
+    """A finished download that waits to be imported, which the client lists no more."""
+    if kind == "movie":
+        what = {"title_id": (movie := store.add_movie(conn, tmdb_id=9000, title="Waits", now=NOW))}
+        what["movie_id"] = movie
+    else:
+        what = {"title_id": (show := store.add_series(conn, tmdb_id=9000, title="Waits", now=NOW))}
+        what["episode_ids"] = [store.add_episode(conn, show, 1, 1)]
+    gid = state.begin_grab(
+        conn, tracking_id="waits", kind=kind, release_title=title, origin="press", now=at, **what
+    )
+    for step in through:
+        state.set_grab_state(conn, gid, step, at)
+    return gid
+
+
+@pytest.mark.parametrize("told_by", ["its import", "its name", "nothing"])
+def test_a_past_folder_never_takes_along_the_copy_of_a_download_that_waits(
+    conn, lib, client, make, told_by
+):
+    folder = _past(conn, lib, client, "One_ Another", listed=False)
+    # Sent after the folder last changed, only its import or its name tells of it.
+    sent = NOW if told_by == "nothing" else LONG_AFTER.isoformat()
+    gid = _waiting(conn, "One: Another" if told_by == "its name" else "Wholly.Different", sent)
+    copy = folder / "waits.mkv"
+    if told_by == "its import":
+        state.begin_import_step(conn, gid, str(copy), NOW, target_path="/films/waits.mkv")
+    w = make()
+    w.poll()
+    copy.write_bytes(b"the one copy there is")
+
+    for _ in range(3):
+        _let_go(conn)
+        w.poll()
+        assert copy.exists()
+        [told] = run.past_folders(conn).values()
+        found = "Wholly.Different’s files can’t be found, so they may be in here"
+        assert told["stays"] == (found if told_by == "nothing" else watcher._NEEDED)
+        assert copy.name not in [name for name, _size in told["videos"]]
+
+
+@pytest.mark.parametrize(
+    ("folder", "name", "tracking"),
+    [
+        ("One_ Another", "One: Another", "waits"),
+        ("One_ Another", "One: Another", None),
+        ("Cafe\u0301 Noir", "Caf\u00e9 Noir", "waits"),
+    ],
+    ids=["of mediaman", "of someone else", "an accent"],
+)
+def test_a_past_folder_stays_for_a_job_in_the_queue_that_will_land_in_it(
+    conn, lib, client, make, folder, name, tracking
+):
+    folder = _past(conn, lib, client, folder, listed=False)
+    if tracking:
+        _waiting(conn, name, LONG_AFTER.isoformat(), through=("queued", "downloading"))
+    client.queued = [
+        _job(tracking, JobStatus.DOWNLOADING, name=name, category="mm-movies", client_id="8")
+    ]
+    w = make()
+    for _ in range(2):
+        _let_go(conn)
+        w.poll()
+        assert folder.exists()
+        assert [k["stays"] for k in run.past_folders(conn).values()] == [watcher._NEEDED]
+
+
+@pytest.mark.parametrize("told_by", ["the queue", "the history", "what is kept"])
+def test_a_past_folder_stays_for_a_download_known_to_lie_in_it_whatever_its_name(
+    conn, lib, client, make, told_by
+):
+    folder = _past(conn, lib, client, "one", listed=False)
+    _waiting(conn, "Wholly.Different", LONG_AFTER.isoformat())
+    w = make()
+    w.poll()
+    (folder / "waits.mkv").write_bytes(b"the one copy there is")
+    path = "/downloads/.mediaman-incoming/mm-movies/one"
+    if told_by == "the queue":
+        client.queued = [_job("waits", output_path=path, name="Other", client_id="8")]
+    elif told_by == "the history":
+        client.finished = [_done(path, tracking="waits", name="Other", client_id="8")]
+    _let_go(conn)
+    if told_by == "what is kept":
+        kept = kept_folders(conn)[str(folder)]
+        watcher._keep_folder(conn, str(folder), {**kept, "by": ["one", "waits"]})
+    w._clear_past(conn)
+    assert folder.exists() and kept_folders(conn)[str(folder)]["stays"] == watcher._NEEDED
+
+
+def test_a_past_folder_somebody_deleted_by_hand_is_told_of_no_more(conn, lib, client, make):
+    folder = _past(conn, lib, client, "one", listed=False)
+    kept = kept_folders(conn)[str(folder)]
+    watcher._keep_folder(conn, str(folder), None)
+    (lib[0] / "elsewhere").mkdir()
+    folder.rename(lib[0] / "gone")
+    w = make()
+    w.poll()
+    watcher._keep_folder(conn, str(lib[0] / "elsewhere" / "one"), kept)
+    _let_go(conn)
+    w.poll()
+    assert kept_folders(conn) == {}
+
+
+def test_a_copy_nobody_finds_keeps_no_past_folder_of_another_kind(conn, lib, client, make):
+    folder = _past(conn, lib, client, "one", listed=False)
+    _waiting(conn, "Wholly.Different", kind="tv")
+    _let_go(conn)
+    make().poll()
+    assert not folder.exists()
+
+
+def test_a_past_folder_untouched_since_a_download_was_sent_does_not_wait_for_it(
+    conn, lib, client, make
+):
+    folder = _past(conn, lib, client, "one", listed=False)
+    _waiting(conn, "Wholly.Different", at=LONG_AFTER.isoformat())
+    _let_go(conn)
+    make().poll()
+    assert not folder.exists()
+
+
+def test_a_past_folder_another_finished_download_shares_says_so_though_its_own_entry_went(
+    conn, lib, client, make
+):
+    folder = _past(conn, lib, client, "one")
+    path = "/downloads/.mediaman-incoming/mm-movies/one"
+    client.finished.append(_done(path, tracking=None, category="mm-movies", client_id="other"))
+    _let_go(conn)
+    make().poll()
+    assert folder.exists() and [job.client_id for job in client.removed] == ["one"]
+    [told] = run.past_folders(conn).values()
+    assert "another download" in told["stays"]
+
+
+def test_a_round_over_slow_past_folders_stays_short_and_the_next_comes_soon(
+    conn, lib, client, make, monkeypatch
+):
+    folders = [_past(conn, lib, client, "x" * n) for n in range(1, 8)]
+    w = make()
+    w.poll()
+    _let_go(conn)
+    tried = []
+
+    def slow(folder, *_):
+        tried.append(folder)
+        w.clock[0] += 4
+        raise TimeoutError
+
+    monkeypatch.setattr(w, "_clear_folder", slow)
+    assert w.poll()
+    assert tried == [str(folder) for folder in folders[:3]]
+    # The next goes on behind the slow ones, not with them again.
+    assert w.poll()
+    assert tried[3:] == [str(folder) for folder in folders[3:6]]
+
+
+def test_a_past_folder_that_never_answers_is_asked_less_and_less_often_and_then_told_of(
+    conn, lib, client, make, monkeypatch
+):
+    folder = _past(conn, lib, client, "one")
+    w = make()
+    w.poll()
+    _let_go(conn)
+
+    def slow(*_):
+        raise TimeoutError
+
+    monkeypatch.setattr(w, "_clear_folder", slow)
+    waits, reads = [], []
+    for _ in range(6):
+        before = client.history_reads
+        waits.append(w._wait(w.poll()))
+        w.poll()  # one that comes for another download's sake asks nothing of the folder
+        reads.append(client.history_reads - before)
+        w.clock[0] += waits[-1]
+    assert waits == [5, 10, 20, 40, 45, 45]
+    assert run.past_folders(conn)[str(folder)]["stays"] == "its disk doesn’t answer"
+    assert folder.exists()
+
+
+@pytest.mark.parametrize("ends", ["well", "refused"])
+def test_the_past_folders_behind_a_slow_delete_are_seen_to_as_soon_as_it_ends(
+    conn, lib, client, make, monkeypatch, ends
+):
+    folders = [_past(conn, lib, client, name) for name in ("one", "three")]
+    w = make()
+    w.poll()
+    _let_go(conn)
+    answers, real = threading.Event(), os.unlink
+
+    def hangs(*args, **kwargs):
+        if not answers.is_set():
+            answers.wait(10)
+            if ends == "refused":
+                raise OSError(errno.EIO, "Input/output error")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(os, "unlink", hangs)
+    monkeypatch.setattr(watcher, "REMOVE_SECONDS", 0.05)
+    try:
+        for _ in range(3):
+            w._wake.clear()
+            reads = client.history_reads
+            assert w._wait(w.poll()) == watcher.IDLE_SECONDS and not w._wake.is_set()
+        assert client.history_reads == reads  # while it goes on nothing is asked
+        assert all(folder.exists() for folder in folders)
+        # Nor is any said to have been refused by the disk.
+        assert run.past_folders(conn) == {}
+    finally:
+        answers.set()
+    for thread in [t for t in threading.enumerate() if t.name == "download-remove"]:
+        thread.join(5)
+    assert w._wake.is_set()
+    monkeypatch.setattr(watcher, "REMOVE_SECONDS", 5)
+    w.poll()
+    assert [folder.exists() for folder in folders] == [ends == "refused", False]
+    told = [kept["stays"] for kept in run.past_folders(conn).values()]
+    assert told == (["the disk refused"] if ends == "refused" else [])
+
+
 def test_many_past_folders_go_a_few_a_round_with_the_client_read_once_for_each(
     conn, lib, client, make
 ):
