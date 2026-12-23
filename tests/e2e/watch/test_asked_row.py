@@ -37,3 +37,37 @@ def test_arrived_13_days_ago_shows_whole(
         assert line.evaluate("e => e.scrollWidth <= e.clientWidth")
     finally:
         context.close()
+
+
+@pytest.mark.parametrize(
+    ("note", "shown"),
+    [
+        ("10 of 12 episodes are ready", "10 of 12 ready"),
+        ("12 episodes are still missing and wait for a check", "12 still missing"),
+    ],
+    ids=["count", "missing"],
+)
+def test_what_is_there_of_a_show_shows_whole_on_the_narrowest_card(
+    browser: Any, watch_state: WatchApp, note: str, shown: str
+) -> None:
+    def partly_there(route: Any) -> None:
+        answer = route.fetch()
+        said = answer.json()
+        for item in said["items"]:
+            if item["state"] == "ready":
+                item["ready_note"] = note
+        route.fulfill(response=answer, json=said)
+
+    context = browser.new_context(viewport={"width": 390, "height": 900})
+    context.add_cookies(
+        [{"name": "session_token", "value": watch_state.token("amy"), "url": watch_state.url}]
+    )
+    try:
+        page = context.new_page()
+        page.route("**/api/watch/asked", partly_there)
+        page.goto(f"{watch_state.url}/")
+        capture.settle(page)
+        line = page.locator(".asked-state__text", has_text=shown).first
+        assert line.evaluate("e => e.scrollWidth <= e.clientWidth")
+    finally:
+        context.close()
