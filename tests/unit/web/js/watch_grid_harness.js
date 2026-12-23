@@ -107,11 +107,12 @@ function load(opts = {}) {
     scrollBy: (o) => scroll(win.y + o.top),
     innerHeight: VIEW.height,
     UIFeedback: { toast: (m) => toasts.push(m) },
-    MM: { dom: { icon: (n) => build(doc, ['svg', { class: n }]) } },
+    MM: { dom: { placed() {}, moving: () => () => {}, icon: (n) => build(doc, ['svg', { class: n }]) } },
   };
   Object.defineProperty(ctx, 'scrollY', { get: () => win.y });
   Object.defineProperty(ctx, 'innerWidth', { get: () => win.width });
   ctx.window = ctx;
+  ctx.performance = ctx.performance || performance;
   vm.createContext(ctx);
   const icon = ctx.MM.dom.icon;
   vm.runInContext(fs.readFileSync(path.join(JS, 'core/dom.js'), 'utf8'), ctx);

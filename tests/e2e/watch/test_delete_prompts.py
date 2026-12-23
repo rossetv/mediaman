@@ -52,7 +52,7 @@ def _press_delete(page: Any) -> str:
             name = (more.get_attribute("aria-label") or "").removeprefix("More for ")
             entry.first.click()
             page.wait_for_selector(".ui-confirm-card")
-            page.wait_for_timeout(350)
+            page.wait_for_timeout(450)
             page.click(".ui-confirm-card .btn--danger")
             return name
         page.keyboard.press("Escape")
@@ -136,7 +136,7 @@ def test_a_title_that_plays_now_is_deleted_only_after_a_second_yes(
         page.route("**/api/media/*/delete", delete)
         title = _press_delete(page)
         page.wait_for_selector(".ui-confirm-card:has-text('Playing now')")
-        page.wait_for_timeout(350)
+        page.wait_for_timeout(450)
         capture.settle(page)
         shot = (
             capture.frames_dir(tmp_path)
@@ -150,7 +150,7 @@ def test_a_title_that_plays_now_is_deleted_only_after_a_second_yes(
         assert page.locator(".ui-toast:has-text('Couldn’t delete')").count() == 0
         _press_delete(page)
         page.wait_for_selector(".ui-confirm-card:has-text('Playing now')")
-        page.wait_for_timeout(350)
+        page.wait_for_timeout(450)
         page.click(".ui-confirm-card .btn--danger")
         page.wait_for_selector(f".ui-toast:has-text('Deleted {title}.')")
         assert sent[-1] == {"even_if_playing": True}

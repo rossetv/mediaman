@@ -75,8 +75,10 @@ async function page(answers = {}, known) {
   };
   doc.dispatchEvent = (e) => (doc.listeners[e.type] || []).forEach((fn) => fn(e));
   ctx.window = ctx;
+  ctx.performance = ctx.performance || performance;
   vm.createContext(ctx);
   const load = (file) => vm.runInContext(fs.readFileSync(path.join(JS, 'settings', file), 'utf8'), ctx);
+  vm.runInContext(fs.readFileSync(path.join(JS, 'core', 'dom.js'), 'utf8'), ctx);
   load('views.js');
   load('downloading/core.js');
   const D = ctx.MM.settings.downloading;
@@ -130,6 +132,7 @@ function guard(holds) {
     },
   };
   ctx.window = ctx;
+  ctx.performance = ctx.performance || performance;
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(path.join(JS, 'settings.js'), 'utf8'), ctx);
   return (to) => {

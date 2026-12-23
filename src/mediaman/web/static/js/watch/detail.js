@@ -38,7 +38,6 @@
   /* How long the server's refusal of what is asked ahead holds. */
   var AHEAD_REFUSED_MS = 60000;
   /* How long after a close the next press of a double click can still come. */
-  var DOUBLE_CLICK_MS = 600;
   /* How long a trailer's player has to answer once its frame has loaded, and how long a frame
      that never loads is waited for, before the trailer is taken to have failed. */
   var TRAILER_STUCK_MS = 8000;
@@ -85,12 +84,10 @@
   var telling = false; // this page is saying what it knows of a title
   var isOpen = false;
   var kept = {};       // the titles left, by ref, as they were left: the latest KEPT_MOST, oldest first
-  var closedAt = 0;
   var leaving = null;  // the close still animating, finished early by a new open
   var pictures = '';   // the addresses the hero shows or is trying
   var trying = false;  // the hero's picture is not known yet
   var onSettled = null;
-  var trailerLeftAt = 0;
   var drawnFor = null; // the title whose content stands in the body
   var pageWork = null; // work for the page under a title still loading, done once the title is on screen
   var cameBack = null; // the title Back or Forward has just brought back, while the address settles
@@ -418,6 +415,7 @@
     unveil();
     MM.inertPage.hold(root, cardHolders);
     isOpen = true;
+    MM.dom.placed(root, 'mine');
     growFrom(origin);
     root.classList.add('is-entering');
     if (box) grow(box);
@@ -571,6 +569,7 @@
     var c = cur;
     drawn = null;
     isOpen = true;
+    MM.dom.placed(root, 'mine');
     notePickOpened(c);
     address.push('title', titleUrl(c.ref));
     keepPick();
@@ -656,6 +655,7 @@
     dropPicture();
     var wasOpen = isOpen;
     isOpen = true;
+    MM.dom.placed(root, 'mine');
     afterClose = false;
     if (leaving) leaving(); // it turns round from where it is
     closeDialogs();
@@ -763,7 +763,8 @@
     keepPlace();
     isOpen = false;
     letPageOn();
-    closedAt = Date.now();
+    // What is under Close comes under the finger.
+    MM.dom.placed(document.body, 'mine');
     stopNow();
     closeTrailer(false);
     MM.inertPage.release(root);
@@ -2442,8 +2443,8 @@
       face.appendChild(document.createTextNode(f[1]));
       b.appendChild(face);
     });
-    b.addEventListener('click', function (e) {
-      if (e.detail > 1) return; // the rest of a double click
+    b.addEventListener('click', function () {
+      MM.dom.placed(b); // it does the other thing from here on
       if (trailerOn()) {
         leaveTrailer();
         return;
@@ -2540,7 +2541,7 @@
     easeHero(function () { root.classList.remove('is-trailer'); });
     player.setAttribute('aria-hidden', 'true');
     nameClose();
-    trailerLeftAt = Date.now();
+    MM.dom.placed(root);
     var frame = player.querySelector('iframe');
     if (frame) {
       tellFrame(frame, { event: 'command', func: 'pauseVideo', args: [] });
@@ -2697,17 +2698,9 @@
     if (t.closest && t.closest('[data-ttl-close]')) {
       e.preventDefault();
       if (trailerOn()) leaveTrailer();
-      // The rest of a double click that closed the trailer leaves the title.
-      else if (!(e.detail > 1) || Date.now() - trailerLeftAt > DOUBLE_CLICK_MS) requestClose();
+      else requestClose();
     }
   });
-
-  /* The rest of a double click on Close, which would press what is under it. */
-  document.addEventListener('click', function (e) {
-    if (isOpen || !(e.detail > 1) || Date.now() - closedAt > DOUBLE_CLICK_MS) return;
-    e.preventDefault();
-    e.stopPropagation();
-  }, true);
 
   /* A toast goes with the press of its button, and would take the focus too. */
   document.addEventListener('click', function (e) {

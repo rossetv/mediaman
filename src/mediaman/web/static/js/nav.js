@@ -113,8 +113,6 @@
   var pane = document.getElementById('you');
   var opener = null;
   var held = false;
-  var openedAt = 0;
-  var SETTLE_MS = 450; // a second tap of the one that opened the sheet comes within this
 
   var panel = menu.querySelector('.profile-panel');
   var handle = menu.querySelector('.profile-handle');
@@ -162,7 +160,8 @@
     opener = button;
     atRest(panel);
     menu.inert = false;
-    openedAt = Date.now();
+    // A phone's sheet comes up under the finger, Log out near where the button was.
+    if (phone.matches) window.MM.dom.placed(menu);
     menu.setAttribute('open', '');
     button.setAttribute('aria-expanded', 'true');
     if (phone.matches) holdPage();
@@ -192,11 +191,6 @@
       return;
     }
     if (!isOpen()) return;
-    // The sheet comes up under the finger, Log out near where the button was.
-    if (phone.matches && e.detail && Date.now() - openedAt < SETTLE_MS && menu.contains(e.target)) {
-      e.preventDefault();
-      return;
-    }
     // The sheet's backdrop is the menu's own box around the panel.
     if (e.target === menu || (e.target.closest && e.target.closest('.profile-close'))) close(true);
     else if (e.target.closest && e.target.closest('a[role="menuitem"]')) close(false);

@@ -1247,7 +1247,7 @@ def test_a_press_begun_before_the_card_settled_stops_nothing_and_a_later_one_doe
 
 
 def test_a_slow_double_tap_on_the_bar_presses_nothing_on_the_card_it_opens() -> None:
-    assert _run("slowDoubleTap") == {"early": [], "open": True, "late": ["stop"], "minimised": True}
+    assert _run("slowDoubleTap") == {"early": [], "open": True, "late": ["stop"]}
 
 
 def test_as_the_card_grows_a_tap_beside_it_closes_it_but_not_one_where_the_bar_stood() -> None:

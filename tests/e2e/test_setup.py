@@ -46,6 +46,8 @@ def _create_account(page, app: WatchApp) -> None:
     page.fill(".fs-code__in", CODE)
     page.fill("#su-user", "amy")
     page.fill("#su-pass", PASSWORD)
+    # The form came by itself: a person has read it by the time they press.
+    page.wait_for_timeout(300)
     page.click("form.pwd button[type=submit]")
     page.wait_for_selector("#fs-list:not([hidden])")
 
