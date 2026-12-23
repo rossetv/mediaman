@@ -252,6 +252,7 @@
         v.body = panel.querySelector('[' + spec.attr + ']');
       }
       stack.push(v);
+      MM.dom.placed(v.el, true);
       render(v);
       if (animate && stack.length > 1) {
         void v.el.offsetWidth;
@@ -263,6 +264,7 @@
       var v = stack.pop();
       if (views[v.name].gone && v.drawn) views[v.name].gone(v);
       v.el.inert = true;
+      if (stack.length) MM.dom.placed(stack[stack.length - 1].el, true);
       if (!animate || still()) { v.el.remove(); return; }
       v.el.classList.add('is-ahead');
       setTimeout(function () { v.el.remove(); }, LEAVE_MS);

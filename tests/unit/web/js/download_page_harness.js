@@ -43,6 +43,7 @@ function page() {
     setTimeout: (fn) => { p.timers.push(fn); }, MM: {},
   };
   ctx.window = ctx;
+  ctx.performance = ctx.performance || performance;
   const heard = {};
   ctx.addEventListener = (type, fn) => { (heard[type] = heard[type] || []).push(fn); };
   p.hear = (type, e) => (heard[type] || []).forEach((fn) => fn(e));

@@ -295,7 +295,7 @@ def test_a_session_that_ends_stops_the_run_without_a_question_about_leaving() ->
 
 
 def test_enter_held_down_does_not_press_what_comes_next() -> None:
-    assert _run("held") == {"prevented": [False, True], "soon": True, "later": False}
+    assert _run("held") == {"soon": True, "later": False}
 
 
 def test_all_films_are_unticked_or_ticked_at_once_while_none_is_added() -> None:

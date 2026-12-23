@@ -218,8 +218,7 @@
       input.focus();
     });
     var others = el('button', 'btn btn--sm btn--ghost tl-rest', null, { type: 'button' });
-    others.addEventListener('click', function (e) {
-      if (MM.dom.tooSoon(e)) return;
+    others.addEventListener('click', function () {
       var list = askable(all()).filter(ofMany);
       var d = page().data();
       var now = page().now();
@@ -395,7 +394,7 @@
         // Every way to Downloads opens its panel over the page.
         ? el('a', 'ttl-link', el('span'), { href: '/?dl=1', 'data-dl-open': '', 'data-act': act })
         : el('button', 'btn btn--sm tl-get', el('span'), { type: 'button', 'data-act': act });
-      if (act !== 'downloads') button.addEventListener('click', function (e) { if (!MM.dom.tooSoon(e)) pressed(s.number, act, button); });
+      if (act !== 'downloads') button.addEventListener('click', function () { pressed(s.number, act, button); });
       row.insertBefore(button, row.querySelector('.sl__chev'));
     }
     var busy = !!sending[s.number] || (!!sending.rest && act === 'get' && ofMany(s));
@@ -579,8 +578,7 @@
     var can = (k === 'none' || k === 'evicted') && takes() && others(all()).map(number).join() !== r.map(number).join();
     if (can && !get) {
       get = row.insertBefore(el('button', 'btn btn--sm tl-get', el('span'), { type: 'button' }), row.querySelector('.sl__chev'));
-      get.addEventListener('click', function (e) {
-        if (MM.dom.tooSoon(e)) return;
+      get.addEventListener('click', function () {
         var run = runs(all()).filter(function (one) { return one[0].number === first; })[0];
         if (run) ask('run' + first, run.map(number), run, get);
       });

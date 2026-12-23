@@ -499,7 +499,7 @@
       var button = el('button', 'btn btn--sm btn--danger', 'Revoke');
       button.type = 'button';
       button.setAttribute('aria-label', 'Revoke: ' + c.display_name);
-      button.addEventListener('click', function (e) { if (!MM.dom.tooSoon(e)) revoke(c, row, button); });
+      button.addEventListener('click', function () { revoke(c, row, button); });
       row.appendChild(button);
       return row;
     }
@@ -592,7 +592,7 @@
       var button = el('button', 'btn btn--ghost btn--sm', 'Sign out');
       button.type = 'button';
       button.setAttribute('aria-label', 'Sign out: ' + nameOf(s));
-      button.addEventListener('click', function (e) { if (!MM.dom.tooSoon(e)) signOut(s, row, button); });
+      button.addEventListener('click', function () { signOut(s, row, button); });
       row.appendChild(button);
     }
 
@@ -674,8 +674,8 @@
       result.textContent = text;
     }
 
-    revoke.addEventListener('click', function (e) {
-      if (isBusy(revoke) || MM.dom.tooSoon(e)) return;
+    revoke.addEventListener('click', function () {
+      if (isBusy(revoke)) return;
       setBusy(revoke, 'Signing out…');
       working(result, 'Signing out…');
       reveal(revoke);
@@ -787,10 +787,12 @@
       cancel.type = 'button';
       [input, cancel, save].forEach(function (node) { form.appendChild(node); });
       row.appendChild(form);
+      MM.dom.placed(row);
       function shut() {
         if (isBusy(save)) return;
         var held = MM.dom.focusStillIn(row);
         var opener = fill(tv);
+        MM.dom.placed(row);
         if (held) opener.focus({ preventScroll: true });
       }
       cancel.addEventListener('click', shut);

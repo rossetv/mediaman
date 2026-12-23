@@ -13,9 +13,12 @@ from tests.e2e.watch.app import WatchApp
 pytestmark = pytest.mark.e2e
 
 
-def _phone(browser: Any, watch_state: WatchApp) -> Any:
+both_motions = pytest.mark.parametrize("still", [False, True], ids=["moving", "still"])
+
+
+def _phone(browser: Any, watch_state: WatchApp, still: bool = False) -> Any:
     context = capture.new_context(
-        browser, watch_state.url, viewport="390", token=watch_state.token("amy")
+        browser, watch_state.url, viewport="390", token=watch_state.token("amy"), reduced=still
     )
     return context.new_page()
 
@@ -27,7 +30,7 @@ def _middle(locator: Any) -> tuple[float, float]:
 
 def _hold_clock(page: Any) -> None:
     """From here the page's time passes only as the test moves it on, however slow the machine."""
-    page.clock.pause_at(page.evaluate("() => Date.now() + 1000"))
+    page.clock.pause_at(page.evaluate("() => Date.now() / 1000 + 1"))
 
 
 def _devices(page: Any, watch_state: WatchApp, answered: Any) -> Any:
@@ -56,6 +59,8 @@ def _devices(page: Any, watch_state: WatchApp, answered: Any) -> Any:
     page.goto(f"{watch_state.url}/")
     capture.settle(page)
     page.click(".profile-btn")
+    page.locator('.you-view.is-on [data-you-go="profile/devices"]').wait_for()
+    page.wait_for_timeout(450)  # a person's next press, not the second of a double tap
     page.locator('.you-view.is-on [data-you-go="profile/devices"]').click()
     _left(page, 3)
     # The list may be read afresh as its view opens, and drawn again.
@@ -74,10 +79,11 @@ def _left(page: Any, count: int) -> None:
     )
 
 
+@both_motions
 def test_a_double_tap_on_sign_out_signs_out_one_device_and_not_the_next(
-    browser: Any, watch_state: WatchApp
+    browser: Any, watch_state: WatchApp, still: bool
 ) -> None:
-    page = _phone(browser, watch_state)
+    page = _phone(browser, watch_state, still)
     signed_out: list[str] = []
 
     def answer(route: Any) -> None:
@@ -88,12 +94,12 @@ def test_a_double_tap_on_sign_out_signs_out_one_device_and_not_the_next(
         where = _devices(page, watch_state, answer)
         _hold_clock(page)
         page.touchscreen.tap(*where)
-        # The next row slides up to where the first stood.
+        # The next row comes to where the first stood.
         _left(page, 2)
         assert _middle(page.locator("#account-sessions button").first) == pytest.approx(
             where, abs=2
         )
-        page.clock.run_for(300)
+        page.clock.run_for(290)
         page.touchscreen.tap(*where)
         page.clock.run_for(450)
         assert signed_out == ["device-1"]
@@ -105,21 +111,128 @@ def test_a_double_tap_on_sign_out_signs_out_one_device_and_not_the_next(
         capture.close(page)
 
 
-def test_devices_are_signed_out_one_press_after_another_however_late_the_row_before_closed(
-    browser: Any, watch_state: WatchApp
+@both_motions
+def test_a_tap_just_after_a_late_answer_takes_no_row_it_brought_and_the_next_one_does(
+    browser: Any, watch_state: WatchApp, still: bool
 ) -> None:
-    page = _phone(browser, watch_state)
+    page = _phone(browser, watch_state, still)
     waiting: list[Any] = []
+    signed_out: list[str] = []
     try:
         where = _devices(page, watch_state, waiting.append)
+        page.on(
+            "request",
+            lambda r: signed_out.append(r.url.rsplit("/", 1)[1]) if r.method == "DELETE" else None,
+        )
         _hold_clock(page)
         for left in (2, 1, 0):
-            with page.expect_request("**/api/users/sessions/device-*"):
-                page.touchscreen.tap(*where)
-            page.clock.run_for(300)
+            page.touchscreen.tap(*where)
+            page.wait_for_function(
+                "() => document.querySelector('#account-sessions [aria-disabled]')"
+            )
+            page.clock.run_for(1000)
             waiting.pop().fulfill(json={"ok": True})
             _left(page, left)
-            # 450 ms after the last press, and 150 after the row it took had closed.
-            page.clock.run_for(150)
+            page.clock.run_for(250)
+            page.touchscreen.tap(*where)
+            page.clock.run_for(60)
+            assert len(signed_out) == 3 - left
+    finally:
+        capture.close(page)
+
+
+@both_motions
+def test_a_double_tap_on_devices_signs_out_nobody(
+    browser: Any, watch_state: WatchApp, still: bool
+) -> None:
+    page = _phone(browser, watch_state, still)
+    others: list[Any] = []
+    try:
+        _devices(page, watch_state, lambda route: None)
+        page.route(
+            "**/api/users/sessions/revoke-others",
+            lambda route: (others.append(route), route.fulfill(json={"ok": True})),
+        )
+        button = page.locator("#account-revoke-others")
+        page.locator("[data-you-back]").tap()
+        row = page.locator('.you-view.is-on [data-you-go="profile/devices"]')
+        row.wait_for()
+        capture.settle(page)
+
+        _hold_clock(page)
+        row.tap()
+        page.wait_for_selector('.you-view.is-on[data-view="profile/devices"]')
+        button.evaluate("b => b.scrollIntoView({block: 'center'})")
+        page.wait_for_function(
+            "b => !b.closest('.you-view').getAnimations().length", arg=button.element_handle()
+        )
+        where = _middle(button)
+        page.clock.run_for(200)
+        page.touchscreen.tap(*where)
+        page.clock.run_for(450)
+        assert others == []
+        with page.expect_request("**/api/users/sessions/revoke-others"):
+            page.touchscreen.tap(*where)
+    finally:
+        capture.close(page)
+
+
+@both_motions
+def test_try_another_copy_is_not_pressed_on_the_title_that_took_the_place_of_the_first(
+    browser: Any, watch_state: WatchApp, still: bool
+) -> None:
+    page = _phone(browser, watch_state, still)
+
+    def stuck(key: str, title: str) -> dict[str, Any]:
+        return {
+            "key": key, "group": "needs", "state": "needs_attention", "kind": "film",
+            "title": title, "href": "/", "poster_url": "", "percent": None, "minutes": None,
+            "season": None, "episode": None, "ready": 0, "of": 0, "play": None, "mine": False,
+            "can": ["another", "stop"], "stuck": "other", "why": "It is password protected",
+            "who": [],
+        }  # fmt: skip
+
+    items = [stuck("movie-501", "Salt Lamp"), stuck("movie-502", "Copper Lane")]
+    asked: list[str] = []
+
+    def said(route: Any) -> None:
+        route.fulfill(
+            json={"ok": True, "admin": True, "outage": "", "stops": [], "rate": 0, "items": items}
+        )
+
+    def another(route: Any) -> None:
+        key = route.request.url.split("/")[-2]
+        asked.append(key)
+        item = next(i for i in items if i["key"] == key)
+        item.update(group="way", state="searching", can=["stop"], stuck=None, why=None)
+        said(route)
+
+    try:
+        page.route("**/api/downloads", said)
+        page.route("**/api/downloads/*/another", another)
+        page.goto(f"{watch_state.url}/?dl=1")
+        first = page.locator("[data-k='movie-501'] [data-act='another']")
+        first.wait_for()
+        capture.settle(page)
+        where = _middle(first)
+
+        _hold_clock(page)
+        page.touchscreen.tap(*where)
+        next_one = page.locator("[data-k='movie-502'] [data-act='another']")
+        page.locator("[data-k='movie-501'] [data-act='another']").wait_for(state="detached")
+        # What slides is drawn in its place at once, and only looks to be on its way.
+        page.wait_for_function(
+            "() => !document.querySelector('.dlp__list').getAnimations({subtree: true})"
+            ".some((a) => a.playState === 'running' && isFinite(a.effect.getComputedTiming().endTime))"
+        )
+        where = _middle(next_one)
+        # The slide has just come to its end, or there was none.
+        page.clock.run_for(250 if still else 500)
+        page.touchscreen.tap(*where)
+        page.clock.run_for(450)
+        assert asked == ["movie-501"]
+
+        with page.expect_request("**/api/downloads/movie-502/another"):
+            page.touchscreen.tap(*where)
     finally:
         capture.close(page)

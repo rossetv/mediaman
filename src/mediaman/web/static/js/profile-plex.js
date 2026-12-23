@@ -256,6 +256,7 @@
       errorLine.textContent = '';
       byId('plex-note').textContent = '';
       panels.forEach(function (p) { p.hidden = p.getAttribute('data-plex-panel') !== name; });
+      if (changed) MM.dom.placed(holder);
       if (row) {
         row.querySelector('[data-row-value]').textContent = name === 'linked' ? 'Linked to ' + byId('plex-name').textContent
           : name === 'unset' ? 'Not set up' : name === 'loading' ? '' : 'Not linked';

@@ -30,7 +30,7 @@ function load(files, extra) {
     UIFeedback: { toast: say('toast'), success: say('success'), error: say('error') },
     MM: {
       api: { poll: (fn) => fn, post: (u) => (p.post ? p.post(u) : Promise.resolve({})), get: () => Promise.resolve({}), messageOf: (e, w) => w },
-      dom: { focusStillIn: () => false },
+      dom: { placed() {}, moving: () => () => {}, focusStillIn: () => false },
       settings: {
         rows: { open: (b) => p.folds.push(['open', b.id]), close: (b) => p.folds.push(['close', b.id]) },
         savebar: { isEdited: (el) => !!(extra && extra.edited && extra.edited.includes(el.id)) },
@@ -38,6 +38,7 @@ function load(files, extra) {
     },
   };
   ctx.window = ctx;
+  ctx.performance = ctx.performance || performance;
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(path.join(JS, '../core/dom.js'), 'utf8'), ctx);
   ctx.MM.dom.focusStillIn = () => false;

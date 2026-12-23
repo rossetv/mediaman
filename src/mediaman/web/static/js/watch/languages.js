@@ -693,7 +693,7 @@
           var add = span('lp-add');
           add.appendChild(span('lp-add-word', 'Add'));
           o.appendChild(add);
-          o.addEventListener('click', function (e) { e.stopPropagation(); if (!MM.dom.tooSoon(e)) adding(o, r, i); });
+          o.addEventListener('click', function (e) { e.stopPropagation(); adding(o, r, i); });
           list.appendChild(o);
         });
         MM.dom.placed(list);
@@ -1033,7 +1033,7 @@
       yes.setAttribute('data-first', '');
       yes.addEventListener('click', function (e) {
         e.stopPropagation();
-        if (yes.disabled || MM.dom.tooSoon(e)) return;
+        if (yes.disabled) return;
         yes.disabled = no.disabled = true;
         yes.textContent = 'Asking…';
         MM.api.post(base + '/audio', { language: code, scope: scope, index: index }).then(function (data) {
@@ -1516,7 +1516,7 @@
           words.appendChild(sub);
           o.appendChild(words);
           o.appendChild(icon('i-check', 'player-menu-tick'));
-          o.addEventListener('click', function (e) { e.stopPropagation(); if (!MM.dom.tooSoon(e)) pick(o, i); });
+          o.addEventListener('click', function (e) { e.stopPropagation(); pick(o, i); });
           list.appendChild(o);
         });
       }
@@ -1644,7 +1644,7 @@
 
         yes.addEventListener('click', function (e) {
           e.stopPropagation();
-          if (yes.disabled || MM.dom.tooSoon(e)) return;
+          if (yes.disabled) return;
           yes.disabled = true;
           yes.textContent = 'Asking…';
           note.hidden = true;

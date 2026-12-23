@@ -46,11 +46,9 @@ def test_a_confirm_can_be_answered_after_the_clock_was_put_back_under_it() -> No
     assert _run("stray")["meant"] == [True, False, False]
 
 
-def test_a_confirm_is_answered_by_a_run_of_clicks_that_began_in_it() -> None:
+def test_a_confirm_is_answered_by_a_run_of_clicks_that_began_in_it_and_not_on_what_asked() -> None:
     out = _run("stray")
-    assert out["run"] == [True, True, False]
-    # but still not before it could be read, nor by a run that began on what asked
-    assert out["soon"] == [None, None]
+    assert out["run"] is True
     assert out["strayRun"] == [None, None, None]
 
 

@@ -5,7 +5,7 @@
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
-const { makeDocument, settle } = require('../js/fake_dom.js');
+const { makeDocument, click, settle } = require('../js/fake_dom.js');
 
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
 
@@ -73,9 +73,11 @@ function page({ gets, noTracks = false }) {
   ['watch/another-copy.js', 'watch/languages.js', 'title/more.js']
     .forEach((f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx));
   const rows = () => pane.querySelectorAll('.play-on__row');
-  const press = (b) => b.listeners.click.forEach((fn) => fn({ stopPropagation() {}, target: b, detail: 1 }));
+  // A key's press, which acts at once, and a finger's.
+  const press = (b) => click(doc, b, { detail: 0 });
+  const tap = (b) => click(doc, b, { detail: 1 });
   return {
-    log, press, rows, pane,
+    log, press, tap, rows, pane,
     openOne: async (key) => { ctx.MM.title.more.langs({ key, title: 'Quarry', episode: null }, opener); await settle(); },
     kept: () => made - closed,
     given: () => given,
@@ -102,7 +104,7 @@ const scenarios = {
     const subs = p.subs();
     p.press(p.rows()[1]);
     const offer = p.words();
-    p.press(p.button());
+    p.tap(p.button());
     const tooSoon = p.log.filter((x) => x === 'sent').length;
     p.wait();
     const button = p.button();

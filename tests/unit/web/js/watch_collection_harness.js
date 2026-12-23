@@ -6,7 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-const { Node, makeDocument, build, click, settle } = require('./fake_dom');
+const { Node, makeDocument, build, click, fire, settle } = require('./fake_dom');
 
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
 
@@ -427,26 +427,17 @@ const scenarios = {
   async doubleClick() {
     const p = load(SAGA());
     await p.into('tmdb-movie-2');
-    const press = async (node, detail) => {
-      // The fake DOM has no capture: the dialog's own listeners run in order, up to a stop.
-      const e = { target: node, detail, button: 0, stopped: false, preventDefault() {}, stopPropagation() { this.stopped = true; } };
-      const box = p.q('.coll-dialog');
-      if (box && box.contains(node)) box.listeners.click[0](e);
-      for (let a = node; a && !e.stopped; a = a.parentNode) for (const fn of (a.listeners.click || []).slice(a === box ? 1 : 0)) fn(e);
-      await settle();
-    };
-    await press(p.q('.coll__get'), 1);
-    await press(p.q('.coll-dialog'), 2); // the rest of it, on the backdrop
+    const press = async (node, after = 0) => { p.clock.now += after; fire(p.doc, node, 'pointerdown'); click(p.doc, node, { detail: 1 }); await settle(); };
+    await press(p.q('.coll__get'), 5000);
+    await press(p.q('.coll-dialog'), 200); // the rest of it, on the backdrop
     const open = p.isOpen();
-    await press(p.go(), 1); // or its second tap, not numbered, on Download
+    await press(p.go()); // or on Download
     const early = ids(p).length;
-    p.clock.now += 1000;
-    await press(p.go(), 1);
+    await press(p.go(), 1000);
     await p.answer(0); await p.answer(1); await p.answer(2);
-    p.clock.now += 5000;
-    await press(p.go(), 2); // Done stands where Download did
+    await press(p.go(), 200); // Done stands where Download did
     const stays = p.isOpen();
-    await press(p.go(), 1);
+    await press(p.go(), 5000);
     return { open, early, ids: ids(p), stays, closed: !p.isOpen() };
   },
 
@@ -537,18 +528,15 @@ const scenarios = {
 
   async held() {
     const p = await asked();
-    const enter = (repeat) => {
-      const e = { key: 'Enter', repeat, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } };
-      (p.go().listeners.keydown || []).forEach((fn) => fn(e));
-      return e.defaultPrevented;
-    };
-    const prevented = [enter(false), enter(true)];
-    await p.press(p.go());
+    const enter = async (repeat) => { fire(p.doc, p.go(), 'keydown', { key: 'Enter', repeat }); click(p.doc, p.go(), { detail: 0 }); await settle(); };
+    p.clock.now += 1000;
+    await enter(false);
     await p.answer(0); await p.answer(1); await p.answer(2);
-    click(p.doc, p.go());
+    await enter(true);
     const soon = p.isOpen();
-    await p.press(p.go());
-    return { prevented, soon, later: p.isOpen() };
+    fire(p.doc, p.go(), 'keyup');
+    await enter(false);
+    return { soon, later: p.isOpen() };
   },
 
   async toggleAll() {

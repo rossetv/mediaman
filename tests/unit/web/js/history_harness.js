@@ -70,6 +70,7 @@ function open(opts) {
     replaceState: (_s, _t, url) => own.push('replace ' + url),
   };
   win.window = win;
+  win.performance = win.performance || performance;
   const ctx = {
     window: win, document: doc, URL, URLSearchParams, Date: FixedDate, Node,
     navigator: { clipboard: { writeText: (t) => { copied.push(t); return Promise.resolve(); } } },

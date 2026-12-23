@@ -149,6 +149,7 @@ function load(opts = {}) {
     removeEventListener() {},
   };
   ctx.window = ctx;
+  ctx.performance = ctx.performance || performance;
   ctx.MM.downloading = { importing, label, left };
   const went = [];
   ctx.MM.you = { go: (to) => went.push(to) };

@@ -212,7 +212,6 @@
     list.addEventListener('click', function (e) {
       var bin = e.target.closest('[data-forget]');
       if (bin) {
-        if (MM.dom.tooSoon(e)) return;
         var still = MM.dom.moving();
         forget(+bin.getAttribute('data-forget'), sync);
         still();

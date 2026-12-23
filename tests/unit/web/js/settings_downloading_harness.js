@@ -8,7 +8,7 @@ const vm = require('vm');
 const { Node, makeDocument, build, click, fire, settle } = require('./fake_dom.js');
 
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
-const SCRIPTS = ['core/api.js', 'settings/views.js'].concat(
+const SCRIPTS = ['core/api.js', 'core/dom.js', 'settings/views.js'].concat(
   ['words', 'core', 'fix', 'run', 'home', 'connect', 'indexer'].map((n) => 'settings/downloading/' + n + '.js'),
 );
 
@@ -103,6 +103,7 @@ async function page(first, answer = () => undefined) {
     },
   };
   ctx.window = ctx;
+  ctx.performance = ctx.performance || performance;
   doc.dispatchEvent = () => {};
   ctx.UIFeedback = {
     error: (m) => seen.toasts.push(m),

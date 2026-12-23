@@ -256,8 +256,8 @@
     var help = part('help');
     help.hidden = !needs && !error;
     var asked = needs && view.plans[item.key] ? view.plans[item.key].plan : '';
-    // From when a question stands there, or another list in it (panel.js).
-    if (asked && asked !== help._asked) help._askedAt = Date.now();
+    // The second tap of a double tap on Make room must not answer what it asked.
+    if (asked && asked !== help._asked) window.MM.dom.placed(help);
     help._ask = !!asked && asked !== help._asked;
     help._asked = asked;
     var holds = [needs && item.can, needs && view.plans[item.key], needs && view.busy[item.key], error];
@@ -412,8 +412,6 @@
       var dy = w.y - (r.top - top);
       var dx = w.x - r.left;
       if (Math.abs(dy) <= 0.5 && Math.abs(dx) <= 0.5) return;
-      // A row that has just slid under the finger was not the one meant (panel.js).
-      node._moved = Date.now();
       if (Math.abs(dy) > most) { most = Math.abs(dy); far = node; }
       node.animate({ transform: ['translate(' + dx + 'px,' + dy + 'px)', 'none'] }, { duration: 320, easing: push });
     });
@@ -428,6 +426,13 @@
 
   D.list = function (box, home) {
     return {
+      /* Which rows there are, which are open and what each is told under it: what else changes moves no other row. */
+      stands: function () {
+        return Array.prototype.filter.call(box.children, function (n) { return !n._gone; }).map(function (n) {
+          var help = n.querySelector('.dlp-row__help');
+          return [n.getAttribute('data-k'), n.className, help && !help.hidden ? help.childElementCount + help.textContent : ''].join();
+        }).join('\n');
+      },
       draw: function (view, quiet) {
         var active = document.activeElement;
         var had = active && box.contains(active) ? { node: active, row: active.closest('[data-k]'), act: active.getAttribute('data-act') } : null;

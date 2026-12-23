@@ -237,7 +237,7 @@ def test_a_double_tap_on_a_copy_does_not_get_it_and_a_tap_on_get_this_copy_does(
         page.wait_for_function(at, arg=where)
 
         # From here the page's time passes only as it is moved on, however slow the machine.
-        page.clock.pause_at(page.evaluate("() => Date.now() + 1000"))
+        page.clock.pause_at(page.evaluate("() => Date.now() / 1000 + 1"))
         page.touchscreen.tap(*where)
         yes.wait_for()
         page.clock.run_for(300)

@@ -102,6 +102,7 @@ ctx.Date = class extends Date { static now() { return clock * 1000; } };
 ctx.matchMedia = () => ({ matches: calm });
 ctx.getComputedStyle = () => ({ getPropertyValue: (n) => (n === '--dur-slow' ? ' .25s' : ' ease-out') });
 ctx.window = ctx;
+ctx.performance = { now: () => clock * 1000 };
 vm.createContext(ctx);
 vm.runInContext(fs.readFileSync(path.join(WEB, 'static/js/core/dom.js'), 'utf8'), ctx);
 ctx.MM.dom.inView = () => inView;

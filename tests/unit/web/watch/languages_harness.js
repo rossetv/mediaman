@@ -5,7 +5,7 @@
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
-const { makeDocument, settle } = require('../js/fake_dom.js');
+const { makeDocument, click, settle } = require('../js/fake_dom.js');
 
 const JS = path.resolve(__dirname, '../../../../src/mediaman/web/static/js');
 
@@ -41,7 +41,9 @@ function page(gets) {
   return { doc, host, langs, views };
 }
 
-const press = (b) => b.listeners.click.forEach((fn) => fn({ stopPropagation() {}, target: b, detail: 1 }));
+// A key's press, which acts at once, and a finger's.
+const press = (b) => click(b.ownerDocument, b, { detail: 0 });
+const tap = (b) => click(b.ownerDocument, b, { detail: 1 });
 
 /* What the language list shows: the skeleton, the failure with its buttons, or the languages. */
 function listShows(p) {
@@ -159,7 +161,7 @@ const scenarios = {
       listed: p.host.querySelectorAll('.lp-opt').length,
     };
     const yes = () => p.host.querySelector('.lp-wide');
-    press(yes());
+    tap(yes());
     const tooSoon = p.sent.length;
     if (pick) {
       press(p.host.querySelector('.lp-show'));

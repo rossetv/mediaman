@@ -595,7 +595,6 @@
     var box = el('div', 'play-on__say' + (s.bad ? ' is-bad' : '') + (s.seen ? '' : ' is-new'));
     // On a phone the sheet grows up from its foot, which brings these buttons under the finger.
     if (!s.seen) MM.dom.placed(sheet.node);
-    function meant(act) { return function (e) { if (!MM.dom.tooSoon(e)) act(); }; }
     s.seen = true;
     box.setAttribute('role', s.bad ? 'alert' : 'status');
     box.appendChild(el('b', '', s.title));
@@ -605,11 +604,11 @@
     if (s.note) box.appendChild(el('small', 'play-on__say-note', s.note));
     // A note stands on a line of its own already.
     if ((s.again || s.take || s.another) && !s.note) box.appendChild(el('br'));
-    if (s.another) addKeyed(box, 'another', 'btn btn--primary btn--sm', s.anotherLabel || 'Get another copy', meant(s.another));
+    if (s.another) addKeyed(box, 'another', 'btn btn--primary btn--sm', s.anotherLabel || 'Get another copy', s.another);
     if (s.again) addKeyed(box, 'again', 'btn btn--secondary btn--sm', s.againLabel || 'Try again', s.again);
     if (s.take) {
       addKeyed(box, 'unsay', 'btn btn--ghost btn--sm', 'Cancel', function () { say = null; draw(); });
-      addKeyed(box, 'take', s.shared ? 'btn btn--primary btn--sm' : 'btn btn--danger btn--sm', s.shared ? 'Play mine instead' : 'Play here anyway', meant(s.take));
+      addKeyed(box, 'take', s.shared ? 'btn btn--primary btn--sm' : 'btn btn--danger btn--sm', s.shared ? 'Play mine instead' : 'Play here anyway', s.take);
     }
     return box;
   }
@@ -1050,6 +1049,7 @@
     say = null;
     limit = false;
     (host.into || document.body).appendChild(node);
+    MM.dom.placed(node);
     draw();
     if (host.grow) {
       node.setAttribute('aria-modal', 'true');

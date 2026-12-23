@@ -749,7 +749,6 @@
         var keep = e.target.closest('[data-all]');
         var one = e.target.closest('[data-settle]');
         if (keep && keep.getAttribute('aria-disabled') !== 'true') keepAll(keep);
-        else if (one && MM.dom.tooSoon(e)) return;
         else if (one) settleFile(one.closest('[data-file]').getAttribute('data-file'), one.getAttribute('data-settle') === 'replace');
         else if (e.target.closest('[data-morefiles]')) {
           var first = others[filesShown];

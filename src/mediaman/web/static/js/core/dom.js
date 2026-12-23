@@ -83,22 +83,21 @@
  *     For a dialog that stops the page scrolling: keeps the room of the page's
  *     scrollbar. Returns the function that lets go.
  *
- *   MM.dom.placed(el)
- *     el was drawn just now, maybe under a finger that is still tapping.
+ *   MM.dom.placed(el, asked)
+ *     el was drawn just now, maybe under a finger that is still tapping. *asked*:
+ *     the press itself brought it, as the next view of a pane or the page under
+ *     what closed, and not an answer that came when it came: so it only takes no
+ *     second tap of a double tap.
  *
  *   MM.dom.moving()
  *     The page's buttons begin to slide, or a list is drawn again, as when a
  *     row goes from it. Returns the function to call once they are still.
  *
- *   MM.dom.tooSoon(e)
- *     Whether the click e is not meant for the button it landed on. So it is
- *     where the button came under the finger since the press before, a double
- *     tap's time ago or less; where its press began before what it is in could
- *     be read, or as the button had only begun to slide; and where its key is
- *     held down from the press before. A key pressed afresh acts at once, and so
- *     does the next press of someone working down a list. For a button that
- *     deletes, replaces, downloads, stops or signs out, where another stood a
- *     moment before.
+ * What is told to these two takes no press that was not meant for it, anywhere
+ * on the page and with no more to do: neither within a moment of being drawn,
+ * or of coming to a stop, nor by the second tap of a double tap that began
+ * before it came, nor by a key held down since. Only the buttons that did move
+ * wait, not those beside them. A key pressed afresh acts at once.
  *
  * No external dependencies. Safe to load in any order relative to other
  * core modules — no cross-module calls.
@@ -115,27 +114,73 @@
 
   // The second press of a double tap begins within this of the first.
   var DOUBLE_TAP_MS = 400;
-  // Nobody has read, by then, what was drawn just now.
+  // Nobody has read, by then, what was drawn or came to a stop just now.
   var UNREAD_MS = 300;
-  // By then what slides (--ease-out) is all but where it goes, and a finger on it means it.
-  var ARRIVES_MS = 100;
   // A click this long after the last press seen had none of its own, as some screen readers send it.
   var PRESS_MS = 1000;
-  var placedAt = new WeakMap();
-  var slide = null; // the last: { from, at: when it ended, going, was: where each button stood }
-  var press = { at: -Infinity, before: -Infinity, held: false }; // the last press, and the one before it
+  var PRESSED = 'button, a, [role="switch"]';
+  var drawnAt = new WeakMap(); // each: { at, asked }
+  var movedAt = new WeakMap();
+  var sliding = []; // where all stood as each slide under way began
+  var NEVER = { at: -Infinity, run: -Infinity };
+  // The last press: when it began, and the first of the quick presses it is one of; the one before it; a key or not.
+  var press = { at: -Infinity, run: -Infinity, before: NEVER, key: false, held: false };
 
   document.addEventListener('pointerdown', function () {
-    press = { at: global.performance.now(), before: press.at, held: false };
+    var now = global.performance.now();
+    var before = press.key ? NEVER : { at: press.at, run: press.run };
+    press = { at: now, run: now - before.at < DOUBLE_TAP_MS ? before.run : now, before: before, key: false, held: false };
   }, true);
-  // A tap, a key and a tap are no double tap.
-  document.addEventListener('keydown', function (e) { press = { at: -Infinity, before: -Infinity, held: e.repeat }; }, true);
+  document.addEventListener('keydown', function (e) {
+    if (e.repeat) press.held = true;
+    else press = { at: global.performance.now(), run: -Infinity, before: NEVER, key: true, held: false };
+  }, true);
   document.addEventListener('keyup', function () { press.held = false; }, true);
+  document.addEventListener('click', function (e) {
+    if (!tooSoon(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+  }, true);
 
-  function slid(button) {
-    var was = slide.was.get(button);
+  function nameOf(button) { return button.getAttribute('aria-label') || button.textContent; }
+
+  function places() {
+    var at = new WeakMap();
+    var named = Object.create(null);
+    global.MM.dom.qa(PRESSED).forEach(function (b) {
+      var box = b.getBoundingClientRect();
+      at.set(b, box);
+      var name = nameOf(b);
+      (named[name] = named[name] || []).push(box);
+    });
+    return { at: at, named: named };
+  }
+
+  /* Whether *button* stands elsewhere than it did in *was*. One drawn anew where the same one was has not moved. */
+  function moved(button, was) {
     var now = button.getBoundingClientRect();
-    return !was || Math.abs(now.top - was.top) > 1 || Math.abs(now.left - was.left) > 1;
+    function here(box) { return Math.abs(now.top - box.top) <= 1 && Math.abs(now.left - box.left) <= 1; }
+    var own = was.at.get(button);
+    return own ? !here(own) : !(was.named[nameOf(button)] || []).some(here);
+  }
+
+  /* Whether the click *e* is not meant for what it landed on. */
+  function tooSoon(e) {
+    var button = e.target.closest ? e.target.closest(PRESSED) : null;
+    var came = (button && movedAt.get(button)) || -Infinity;
+    var unread = came; // the last to come by itself
+    for (var node = e.target; node; node = node.parentNode) {
+      var its = drawnAt.get(node);
+      if (its) came = Math.max(came, its.at);
+      if (its && !its.asked) unread = Math.max(unread, its.at);
+    }
+    if (!e.detail) return press.held && came >= press.at;
+    if (button && sliding.some(function (was) { return moved(button, was); })) return true;
+    var now = global.performance.now();
+    var own = !press.key && now - press.at <= PRESS_MS;
+    var began = own ? press.at : now;
+    var before = own ? press.before : press.key ? NEVER : press;
+    return began < unread + UNREAD_MS || (began - before.at < DOUBLE_TAP_MS && came >= before.run);
   }
 
   function clock(date) { return new Date(date).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }); }
@@ -371,41 +416,19 @@
       return null;
     },
 
-    placed: function (el) {
-      placedAt.set(el, global.performance.now());
+    placed: function (el, asked) {
+      drawnAt.set(el, { at: global.performance.now(), asked: !!asked });
     },
 
     moving: function () {
-      // One that ended since the last press goes on: a button is still compared with where it was at that press.
-      if (!slide || slide.at < press.at) {
-        slide = { going: 0, was: new WeakMap() };
-        global.MM.dom.qa('button').forEach(function (b) { slide.was.set(b, b.getBoundingClientRect()); });
-      }
-      var mine = slide;
-      if (!mine.going) mine.from = global.performance.now();
-      mine.at = Infinity;
-      mine.going += 1;
+      var was = places();
+      sliding.push(was);
       return function () {
-        mine.going -= 1;
-        if (!mine.going) mine.at = global.performance.now();
+        sliding.splice(sliding.indexOf(was), 1);
+        global.MM.dom.qa(PRESSED).forEach(function (b) {
+          if (moved(b, was)) movedAt.set(b, global.performance.now());
+        });
       };
-    },
-
-    tooSoon: function (e) {
-      if (!e.detail) return press.held;
-      var now = global.performance.now();
-      var own = now - press.at <= PRESS_MS;
-      var began = own ? press.at : now;
-      var before = own ? press.before : press.at;
-      // Of what came under the finger from *from* on, and had come by *at*: nobody means it for *rest* ms.
-      function early(from, at, rest) {
-        return began < from + rest || (at >= before && began < before + DOUBLE_TAP_MS);
-      }
-      for (var node = e.target; node; node = node.parentNode) {
-        if (placedAt.has(node) && early(placedAt.get(node), placedAt.get(node), UNREAD_MS)) return true;
-      }
-      var button = e.target.closest('button');
-      return !!button && !!slide && early(slide.from, slide.at, slide.going ? ARRIVES_MS : 0) && slid(button);
     },
 
   };

@@ -59,7 +59,7 @@ function page(isPhone, downloading, reduced, pane, stored, who = 'robin', storag
   const store = { ...stored };
   const localStorage = storage || { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } };
   const replaced = [];
-  const win = { performance, listeners: {}, scrollY: extra.scrollY || 0, location: { hash: '', pathname: extra.pathname || '/', search: extra.search || '' }, history: { state: null, replaceState: (st, t, url) => replaced.push(url) }, localStorage, setTimeout: (fn) => fn(), clearTimeout: () => {}, matchMedia: (q) => (/reduced-motion/.test(q) ? { matches: !!reduced } : /forced-colors/.test(q) ? { matches: !!extra.forced } : media), added: {}, addEventListener(t, fn) { (win.added[t] = win.added[t] || []).push(fn); win.listeners[t] = (e) => win.added[t].slice().forEach((f) => f(e)); }, removeEventListener(t, fn) { const at = (win.added[t] || []).indexOf(fn); if (at !== -1) win.added[t].splice(at, 1); }, frames: [], requestAnimationFrame: (fn) => win.frames.push(fn), getComputedStyle: () => ({ borderTopLeftRadius: '999px' }) };
+  const win = { performance: { now: () => clock.now }, listeners: {}, scrollY: extra.scrollY || 0, location: { hash: '', pathname: extra.pathname || '/', search: extra.search || '' }, history: { state: null, replaceState: (st, t, url) => replaced.push(url) }, localStorage, setTimeout: (fn) => fn(), clearTimeout: () => {}, matchMedia: (q) => (/reduced-motion/.test(q) ? { matches: !!reduced } : /forced-colors/.test(q) ? { matches: !!extra.forced } : media), added: {}, addEventListener(t, fn) { (win.added[t] = win.added[t] || []).push(fn); win.listeners[t] = (e) => win.added[t].slice().forEach((f) => f(e)); }, removeEventListener(t, fn) { const at = (win.added[t] || []).indexOf(fn); if (at !== -1) win.added[t].splice(at, 1); }, frames: [], requestAnimationFrame: (fn) => win.frames.push(fn), getComputedStyle: () => ({ borderTopLeftRadius: '999px' }) };
   win.MM = { dom: { icon: () => doc.createElement('svg') } };
   // The observers stand in by name: a test calls what they were handed, as the browser would.
   const observed = [];
@@ -327,12 +327,16 @@ const scenarios = {
   doubleTap() {
     const at = (isPhone, ms, extra) => {
       const p = page(isPhone);
+      const down = () => (p.doc.listeners.pointerdown || []).forEach((fn) => fn({ target: p.doc.body }));
+      down();
+      p.clock.now += 60;
       p.click('button');
       p.clock.now += ms;
-      let prevented = null;
-      p.doc.addEventListener('click', (e) => { prevented = e.defaultPrevented; });
+      if (extra.detail) down();
+      let heard = false;
+      p.doc.addEventListener('click', () => { heard = true; });
       p.click('logout', extra);
-      return prevented;
+      return !heard;
     };
     const p = page(true);
     p.click('button');

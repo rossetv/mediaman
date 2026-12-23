@@ -44,7 +44,7 @@
  *
  *   window.UIFeedback.error(message)  — shorthand for toast(msg, { variant: 'error' })
  *
- * Requires: core/dom.js (MM.dom.holdPage, placed and tooSoon), for confirm().
+ * Requires: core/dom.js (MM.dom.holdPage and placed), for confirm().
  */
 (function (global) {
   'use strict';
@@ -422,20 +422,11 @@
       function cancel() { cleanup(false); }
       overlay.id = id;
       open.push(cancel);
-      // The rest of a double click or tap on what asked lands on the dialog: it answers nothing.
+      // The rest of a double tap on what asked lands on the dialog: it answers nothing.
       window.MM.dom.placed(overlay);
-      // A slow double click may outlast that, and a mouse numbers it (a touch does not): a click
-      // that begins a run of its own here makes the run the dialog's.
-      var begun = false;
-      function stray(e) {
-        if (!(e.detail > 1)) begun = true;
-        return !begun || window.MM.dom.tooSoon(e);
-      }
-      cancelBtn.addEventListener('click', function (e) { if (!stray(e)) cancel(); });
-      confirmBtn.addEventListener('click', function (e) { if (!stray(e)) cleanup(true); });
-      overlay.addEventListener('click', function (e) {
-        if (!stray(e) && e.target === overlay) cancel();
-      });
+      cancelBtn.addEventListener('click', cancel);
+      confirmBtn.addEventListener('click', function () { cleanup(true); });
+      overlay.addEventListener('click', function (e) { if (e.target === overlay) cancel(); });
 
       if (window.ModalA11y) {
         window.ModalA11y.register(id, cancel);

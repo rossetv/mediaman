@@ -173,7 +173,7 @@ function load(opts = {}) {
   const docAdd = doc.addEventListener;
   doc.addEventListener = (t, fn, o) => {
     if (o === true || (o && o.capture)) capturing.add(fn);
-    docAdd(t, fn);
+    docAdd(t, fn, o);
   };
   const toasts = [];
   const timers = [];
@@ -235,7 +235,7 @@ function load(opts = {}) {
   const clock = { now: Date.UTC(2026, 10, 24, 12) };
   class FakeDate extends Date { static now() { return clock.now; } }
   const ctx = {
-    performance,
+    performance: opts.clock ? { now: () => clock.now } : performance,
     document: doc, console, JSON, Array, Object, String, Number, Math, Promise, WeakMap, Error, isNaN,
     Date: opts.clock ? FakeDate : Date,
     parseInt, parseFloat, encodeURIComponent, decodeURIComponent,
@@ -697,10 +697,12 @@ const scenarios = {
     let backs = 0;
     p.ctx.history.go = function () { backs++; };
     await openCard(p, 'tmdb-movie-77');
+    fire(p.doc, p.q('.ttl__close'), 'pointerdown');
     click(p.doc, p.q('.ttl__close'));
     click(p.doc, p.q('.ttl__close'));
     go.call(p.ctx.history, -1);
     const press = (detail) => {
+      fire(p.doc, p.doc.body, 'pointerdown');
       const e = { target: p.doc.querySelector('[data-title-ref="show-300"]'), button: 0, detail, defaultPrevented: false, stopped: false,
         preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; } };
       (p.doc.listeners.click || []).forEach((fn) => fn(e));
@@ -709,7 +711,7 @@ const scenarios = {
     p.clock.now += 250;
     const second = press(2);
     p.clock.now += 2000;
-    const later = press(2);
+    const later = press(1);
     return { backs, second, later };
   },
 
@@ -1070,14 +1072,22 @@ const scenarios = {
     }
     p = await playing();
     out.outside = [1, 2].map(() => { click(p.doc, p.q('.ttl__scrim')); return look(p); });
-    p = await playing();
-    out.doubleClick = [1, 2].map((detail) => { click(p.doc, p.q('.ttl__close'), { detail }); return look(p); });
-    p = await playing();
-    for (const detail of [2, 3]) click(p.doc, p.q('[data-ttl-act="trailer"]'), { detail });
-    out.trailerTwice = look(p);
-    click(p.doc, p.q('[data-ttl-act="trailer"]'), { detail: 1 });
-    click(p.doc, p.q('[data-ttl-act="trailer"]'), { detail: 2 });
-    out.stopTwice = look(p);
+    // The second of two quick taps, on what the first has turned into something else.
+    const twice = (sel) => [1, 2].map(() => {
+      p.clock.now += 200;
+      fire(p.doc, p.q(sel), 'pointerdown');
+      click(p.doc, p.q(sel), { detail: 1 });
+      return look(p);
+    });
+    p = await playing({ clock: true });
+    out.doubleClick = twice('.ttl__close');
+    p = load({ clock: true, routes });
+    p.run();
+    await openCard(p, 'tmdb-movie-77');
+    p.clock.now += 5000;
+    out.trailerTwice = twice('[data-ttl-act="trailer"]')[1];
+    p.clock.now += 5000;
+    out.stopTwice = twice('[data-ttl-act="trailer"]')[1];
     const last = (await playing()).entries;
     p = load({ routes, hash: '#title=tmdb-movie-77', state: last[2].state, before: last.slice(0, 2) });
     p.run();

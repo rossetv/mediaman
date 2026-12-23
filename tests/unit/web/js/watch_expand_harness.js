@@ -146,6 +146,7 @@ async function load(opts = {}) {
     removeEventListener: (t, fn) => { listeners[t] = (listeners[t] || []).filter((f) => f !== fn); },
   };
   ctx.window = ctx;
+  ctx.performance = ctx.performance || performance;
   ctx.MM.downloading = { importing, label, left };
   vm.createContext(ctx);
   ['core/dom.js', 'watch/core.js', 'watch/address.js', 'watch/keep.js', 'watch/search.js', 'watch/rows-load.js', 'watch/grid.js', 'watch/expand.js', 'watch/spotlight.js', 'watch/browse.js', 'watch/top-picks.js', 'watch/library.js']

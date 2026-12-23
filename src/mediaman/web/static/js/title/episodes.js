@@ -402,7 +402,7 @@
 
   /* A control that stays through every redraw: what a press of it does is set by each. */
   function pressable(node) {
-    node.addEventListener('click', function (e) { if (!MM.dom.tooSoon(e)) node.press(); });
+    node.addEventListener('click', function () { node.press(); });
     return node;
   }
 

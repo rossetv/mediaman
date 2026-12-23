@@ -325,7 +325,7 @@
       } else if (v.kind === 'offer') {
         parts = [line(v.line), note(v.note), v.error ? el('span', 'player-card-note copy-error', v.error) : null];
         MM.dom.placed(card);
-        acts.unshift([v.label, function (e) { if (!MM.dom.tooSoon(e)) ctl.press(); }]);
+        acts.unshift([v.label, function () { ctl.press(); }]);
       } else {
         parts = [line(v.line), note(v.note)];
       }

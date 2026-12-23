@@ -53,7 +53,7 @@
     function press() {
       if (stand.mode === 'get') ask(stand.seasons, 'main');
     }
-    button.addEventListener('click', function (e) { if (!dom.tooSoon(e)) press(); });
+    button.addEventListener('click', press);
     // Without an href the browser presses it for neither key.
     button.addEventListener('keydown', function (e) {
       if (button.hasAttribute('href') || (e.key !== 'Enter' && e.key !== ' ')) return;
@@ -131,8 +131,7 @@
       // One made again as its line's words change is no news under the finger.
       var had = under.querySelector('.ttl-link');
       if (!had || had.textContent !== link.text) dom.placed(b);
-      b.addEventListener('click', function (e) {
-        if (dom.tooSoon(e)) return;
+      b.addEventListener('click', function () {
         if (link.act === 'get') ask(link.seasons, 'main');
         else page.refresh();
       });
@@ -154,7 +153,7 @@
       if (!why.final) {
         again = el('button', 'ttl__retry', 'Try again', { type: 'button', 'data-ttl-act': 'retry' });
         dom.placed(again);
-        again.addEventListener('click', function (e) { if (!dom.tooSoon(e)) ask(why.seasons, 'main'); });
+        again.addEventListener('click', function () { ask(why.seasons, 'main'); });
       }
       return el('p', 'ttl__error', [dom.icon('i-circle-exclamation'), el('span', '', why.text), again], { role: 'alert' });
     }

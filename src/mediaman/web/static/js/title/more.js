@@ -190,7 +190,7 @@
       b.setAttribute('data-k', 'copy-press');
       b.addEventListener('click', function (e) {
         e.stopPropagation();
-        if (!MM.dom.tooSoon(e)) run();
+        run();
       });
       return b;
     }

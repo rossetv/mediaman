@@ -149,3 +149,58 @@ def test_the_trailer_button_holds_its_words(page: Any, width: int) -> None:
     spill = page.eval_on_selector(".ttl__trailer", "(b) => b.scrollWidth - b.clientWidth")
 
     assert spill <= 0
+
+
+# The first episode on show under the bar, and the part of the season it is in.
+_PLACE = """() => {
+  const rows = [...document.querySelectorAll('.sl__s.is-open .watch-eprow')];
+  const row = rows.find((li) => li.getBoundingClientRect().bottom > innerHeight / 3);
+  const part = document.querySelector('.ep-range [aria-pressed="true"]');
+  return [part && part.textContent, row && row.querySelector('.watch-ep__title').textContent];
+}"""
+
+
+def test_back_from_another_title_finds_a_huge_season_where_it_was_left(
+    browser: Any, watch_app: WatchApp
+) -> None:
+    def swollen(route: Any) -> None:
+        answer = route.fetch()
+        said = answer.json()
+        if said.get("episodes"):
+            one = said["episodes"][0]
+            said["episodes"] = [
+                {**one, "number": n, "title": f"Episode {n}", "key": f"{one['key']}{n:05d}"}
+                for n in range(1, 1001)
+            ]
+        route.fulfill(response=answer, json=said)
+
+    context = capture.new_context(
+        browser, watch_app.url, viewport="1280", token=watch_app.token("amy"), clock=False
+    )
+    page = context.new_page()
+    try:
+        page.route("**/api/watch/title/show-*", swollen)
+        page.route("**/api/watch/title/show-*/season/*", swollen)
+        page.goto(f"{watch_app.url}/show/little-hours-3015")
+        page.locator(".ep-range .fpill", has_text="376 to 400").click()
+        row = page.locator(".sl__s.is-open .watch-eprow", has_text="Episode 392")
+        row.evaluate("li => li.scrollIntoView({block: 'center'})")
+        capture.settle(page)
+        left = page.evaluate(_PLACE)
+        assert left[0] == "376 to 400"
+
+        title = page.locator("#ttl-title").inner_text()
+        page.evaluate("() => window.MMWatch.detail.open('movie-1021')")
+        page.wait_for_function(
+            "t => document.querySelector('#ttl-title').textContent !== t", arg=title
+        )
+        capture.settle(page)
+        page.go_back()
+        page.wait_for_function(
+            "t => document.querySelector('#ttl-title').textContent === t", arg=title
+        )
+        page.wait_for_selector(".sl__s.is-open .ep-range")
+        capture.settle(page)
+        assert page.evaluate(_PLACE) == left
+    finally:
+        capture.close(page)

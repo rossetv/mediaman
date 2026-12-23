@@ -101,6 +101,7 @@
         void el.offsetWidth;
         el.classList.add('is-arriving');
       }
+      if (mine && !el.classList.contains('is-on')) MM.dom.placed(el, true);
       el.classList.toggle('is-on', mine);
     });
     root.querySelectorAll('.stx-link').forEach(function (a) {

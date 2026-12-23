@@ -2274,7 +2274,8 @@
     root.appendChild(veil);
     card.classList.add('tv-card');
     card.classList.remove('is-leaving');
-    var g = grown = { pill: pill, card: card, veil: veil, width: o.width, down: !!o.down, runs: [], at: now(), settle: calm() ? CARD_FADE_MS : CARD_IN_MS };
+    var g = grown = { pill: pill, card: card, veil: veil, width: o.width, down: !!o.down, runs: [] };
+    MM.dom.placed(card);
     var pr = placeCard(g);
     var ghost = !calm() && typeof card.animate === 'function' ? ghostOf(pill, pr) : null;
     // Under reduced motion the card only fades over it: the pill stays, rather than blink out.
@@ -2326,15 +2327,6 @@
     ];
     g.timer = setTimeout(function () { grownIn(g); }, long);
   }
-
-  /* A press begun as a card grew over its own pill was a second tap of that pill: the row now under
-     the finger is left alone. A click with no press (keys, screen readers) has detail 0 and acts. */
-  root.addEventListener('click', function (e) {
-    var g = grown;
-    if (!g || !e.detail || !g.card.contains(e.target) || pressedAt >= g.at + g.settle) return;
-    e.stopPropagation();
-    e.preventDefault();
-  }, true);
 
   /* Grown: the card draws its own glass again. */
   function grownIn(g) {
@@ -2960,14 +2952,9 @@
     function hit(sel) { return e.target.closest(sel); }
     if (hit('.play-on')) return; // Play on's own
     var pill = hit('[data-menu]');
-    // The second press of a double click on the bar lands on the card as it opens: a press that
-    // began before the card settled does nothing on it, nor beside it where the bar stood. A key
-    // acts at once.
-    // A slow double tap's second press comes later still: as a second click it is let pass only once
-    // the card has stood a while.
-    if (e.detail >= 2 && pressedAt >= openedAt && pressedAt < openedAt + DOUBLE_MS && !hit('[data-close]')) return;
-    if (e.detail && pressedAt >= openedAt && pressedAt < openedAt + SETTLE_MS && !hit('[data-close]')) {
-      var b = e.target === els.veil && openBar;
+    // Beside the card as it opens, a tap where the bar stood is the second of a double tap on it.
+    if (e.detail && e.target === els.veil && pressedAt >= openedAt && pressedAt < openedAt + SETTLE_MS) {
+      var b = openBar;
       if (!b || e.clientX >= b.left && e.clientX <= b.right && e.clientY >= b.top && e.clientY <= b.bottom) return;
     }
     if (hit('[data-close]') || e.target === els.veil) close();
@@ -2985,7 +2972,7 @@
     else if (hit('[data-with-who]')) setWith(hit('[data-with-who]').getAttribute('data-with-who'));
     else if (hit('[data-play-on]')) choose();
     else if (hit('[data-bring]')) bring();
-    else if (hit('[data-stop]')) { if (!MM.dom.tooSoon(e)) stop(); }
+    else if (hit('[data-stop]')) stop();
   });
 
   root.addEventListener('pointerdown', function (e) {
@@ -3193,8 +3180,7 @@
   var PULL_PX = 110; // a sheet pulled down this far closes as it is let go
   var FLICK_PX_MS = 0.5; // and so does one flicked down faster than this
   var LIFT_PX = 24; // a bar drawn up this far opens
-  var SETTLE_MS = 200; // that a press on the card must begin after it opens to act, as the transport comes
-  var DOUBLE_MS = 600; // within which the second click of a double tap on the bar still lands on the card
+  var SETTLE_MS = 400; // the second tap of a double tap on the bar comes within this of the card opening
   var LEAN_MS = 440;
   var UNLEAN_MS = 260;
   var moves = [];
@@ -3524,7 +3510,7 @@
       holdBar(true);
       isOpen = true;
       openedAt = now();
-      MM.dom.placed(root);
+      MM.dom.placed(els.sheet);
       openBar = bar || null;
       root.classList.add('is-growing');
       follow();

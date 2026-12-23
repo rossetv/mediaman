@@ -61,6 +61,7 @@ const ctx = {
   MM: { api: { APIError: Error }, modal: { setupDetail: (_el, o) => { closers.push(o.onClose); return { open() {}, close() { o.onClose(); } }; } } },
 };
 ctx.window = ctx;
+ctx.performance = ctx.performance || performance;
 vm.createContext(ctx);
 ['core/dom.js', 'core/reauth.js'].forEach((file) => vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx));
 
