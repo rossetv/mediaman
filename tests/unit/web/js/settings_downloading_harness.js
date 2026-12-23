@@ -154,6 +154,8 @@ const scenarios = {
         problem('indexer_key', { level: 'warn' }), problem('indexer_down', { level: 'wait' })]),
       waiting: body([problem('indexer_down', { level: 'wait' })]),
       failedRun: body([], { last_run: { at: '2026-12-18T09:00:00+00:00', ok: false } }),
+      proven: body([], { last_run: null, proven_at: '2026-12-03T10:00:00+00:00' }),
+      provenSince: body([], { last_run: { at: '2026-12-18T09:00:00+00:00', ok: false }, proven_at: '2026-12-20T10:00:00+00:00' }),
       warned: body([problem('indexer_expiring', { level: 'warn', days: 9 })]),
       undeletable: body([problem('may_not_delete', {
         level: 'warn', kinds: ['movie', 'tv'], path: '/media/films', folders: [['movie', '/media/films'], ['tv', '/media/tv']],

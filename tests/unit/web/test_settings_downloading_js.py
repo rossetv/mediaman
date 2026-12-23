@@ -99,6 +99,14 @@ def test_a_last_real_download_that_failed_is_said(seen) -> None:
     assert "18 December, didn’t work" in seen["verdicts"]["failedRun"]["card"]
 
 
+def test_a_download_that_went_through_is_said_with_its_day_and_nothing_left_to_prove(seen) -> None:
+    for name, day in (("proven", "3 December"), ("provenSince", "20 December")):
+        card = seen["verdicts"][name]["card"]
+        assert f"went through on {day}" in card
+        assert "proves the whole way" not in card and "didn’t work" not in card
+        assert "btn--secondary" in dict(seen["verdicts"][name]["buttons"])["Try a real download"]
+
+
 def test_a_warning_leaves_the_real_download_and_the_check_at_hand(seen) -> None:
     warned = dict(seen["verdicts"]["warned"]["buttons"])
     assert "btn--ghost" in warned["Try a real download"]

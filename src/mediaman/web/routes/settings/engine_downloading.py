@@ -435,6 +435,7 @@ def _read(request: Request) -> tuple[dict[str, Any], Found]:
         "held": _held(conn),
         "run": None if run is None else run.status(),
         "last_run": _last_run(conn),
+        "proven_at": _proven_at(conn, found.client),
         "suggest": None if run is not None else _suggestion(conn),
     }
     return answer, found
@@ -673,6 +674,20 @@ def _last_run(conn: sqlite3.Connection) -> dict[str, Any] | None:
     except ValueError:
         return None
     return {key: run.get(key) for key in ("at", "ok", "seconds", "title", "code")}
+
+
+def _proven_at(conn: sqlite3.Connection, client: dict[str, Any] | None) -> str | None:
+    """When a download last went from NZBGet into a library, of NZBGet as it is now set."""
+    if client is None:
+        return None
+    from mediaman.domain.engine import config_store
+
+    row = conn.execute(
+        "SELECT MAX(state_since) FROM engine_grabs"
+        " WHERE state = 'imported' AND client_id = ? AND created_at > ?",
+        (client["id"], config_store.changed_at(conn, "client", client["id"])),
+    ).fetchone()
+    return row[0]
 
 
 def _suggestion(conn: sqlite3.Connection) -> dict[str, str] | None:

@@ -166,25 +166,32 @@
 
   function ready(data, waits) {
     var last = data.last_run;
+    // When a download last went the whole way: one of the library's, or a real download tried here.
+    var through = [data.proven_at, last && last.ok && last.at].filter(Boolean)
+      .sort(function (a, b) { return new Date(b) - new Date(a); })[0];
+    var failed = !!last && !last.ok && !(through && new Date(through) > new Date(last.at));
+    var proven = through && !failed ? 'A real download last went through on ' + W.dayOf(through) + '.' : '';
     var unheard = waits.filter(function (p) { return p.code !== 'nzbget_second' && (p.at === 'find' || p.at === 'get'); });
     var text = [];
     if (checked === data) {
       text.push((data.unchecked || []).length ? 'Not everything could be checked just now.'
         : 'Checked just now.' + (unheard.length ? '' : ' Everything answers.'));
+      text.push(proven);
+    } else if (proven) {
+      text.push(proven);
+      var looked = data.indexers.map(function (i) { return i.read_at || i.searched_at; }).filter(Boolean)
+        .sort(function (a, b) { return new Date(b) - new Date(a); })[0];
+      text.push(looked ? 'Last looked for new releases ' + W.ago(looked, data.now) + '.' : 'Nothing has been looked for yet.');
     } else if (!last) {
       var asked = data.indexers.every(function (i) { return i.state !== 'new'; });
       var heard = !unheard.length && asked && data.nzbget && data.nzbget.answered_at;
       text.push((heard ? 'Everything answers. ' : '') + 'One real download proves the whole way works.');
-    } else if (last.ok) {
-      var looked = data.indexers.map(function (i) { return i.read_at || i.searched_at; }).filter(Boolean)
-        .sort(function (a, b) { return new Date(b) - new Date(a); })[0];
-      text.push(looked ? 'Last looked for new releases ' + W.ago(looked, data.now) + '.' : 'Nothing has been looked for yet.');
     }
-    if (last && !last.ok) text.push('The last real download, on ' + W.dayOf(last.at) + ', didn’t work.');
+    if (failed) text.push('The last real download, on ' + W.dayOf(last.at) + ', didn’t work.');
     return {
       key: 'ready',
-      head: headHtml(null, 'Ready to download', [text.join(' ')]),
-      acts: [['test', 'Try a real download', last && last.ok ? 'secondary' : 'primary'], ['check:all', 'Check now', 'ghost']]
+      head: headHtml(null, 'Ready to download', [text.filter(Boolean).join(' ')]),
+      acts: [['test', 'Try a real download', proven ? 'secondary' : 'primary'], ['check:all', 'Check now', 'ghost']]
     };
   }
 

@@ -898,3 +898,20 @@ def test_switching_nzbget_needs_a_recent_password_check_and_a_client_that_is_the
     assert unproven.post(f"/api/engine/clients/{other}/use").status_code == 403
     assert api.post("/api/engine/clients/999/use").status_code == 404
     assert _enabled(conn) == [working["client"]]
+
+
+def test_the_read_says_when_a_download_last_went_through_the_whole_way(
+    api, working, conn, secret_key
+):
+    assert _read(api)["proven_at"] is None
+    _grab(conn, working["client"])
+    assert _read(api)["proven_at"] is None  # taken by NZBGet, not yet imported
+    conn.execute(
+        "UPDATE engine_grabs SET state = 'imported', state_since = '2026-01-02T09:00:00+00:00'"
+    )
+    conn.commit()
+    assert _read(api)["proven_at"] == "2026-01-02T09:00:00+00:00"
+
+    # What went through an NZBGet at another address proves nothing of this one.
+    config_store.update_client(conn, secret_key, working["client"], url="http://other.example:6789")
+    assert _read(api)["proven_at"] is None
