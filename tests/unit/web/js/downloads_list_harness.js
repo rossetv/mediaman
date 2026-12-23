@@ -632,6 +632,25 @@ const scenarios = {
     await v.act('movie-502', 'use');
     out.changed = { why: changedWhy, first: v.sent.posted[0][1], asked: v.sent.confirms.map((c) => c.words.title), sent: v.sent.posted.length };
 
+    // What the room is for, beside a question: a picked copy, a new one, a season said yes to.
+    out.rooms = [];
+    const picked = { pick: 'A.Winter.Post.2160p-GRP', stops_pick: true };
+    for (const [more, roomFor] of [[picked], [{}], [{}, 'Season 2']]) {
+      const answer = asks({ more: 0, ...more });
+      Object.assign(answer.items.find((i) => i.key === 'movie-502'), { can: ['room', 'stop', 'use', 'remove'], room: { disk: 'Films', need: 1, said: 'plex' }, room_for: roomFor });
+      const t = page({ answer });
+      t.server.room = { ok: true, plan: 'aaaa', disk: 'Films', need: 8589934592, frees: 1, titles: [
+        { id: '1', title: 'Marble Parade', season: null, bytes: 1, poster_url: '', watched_at: null, copy: 'found' },
+      ] };
+      await t.open();
+      const why = t.told('movie-502').why;
+      await t.act('movie-502', 'fold');
+      const button = t.told('movie-502').inside[0];
+      await t.act('movie-502', 'room');
+      const row = t.row('movie-502');
+      out.rooms.push({ why, button, words: row.querySelector('.dlp-plan .dlp-fact').textContent, label: row.querySelector('.dlp-ask').getAttribute('aria-label') });
+    }
+
     const r = page({ answer: asks({ videos: 0 }) });
     r.server.answer.items.find((i) => i.key === 'movie-502').can = ['stop', 'remove'];
     await r.open();

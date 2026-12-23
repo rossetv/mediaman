@@ -574,6 +574,10 @@ def test_a_yes_answers_whether_the_copy_waits_for_room(fake, admin, room):
     fake.make_room(room)
     reply = _press(admin, "movie-501", "use", download=ref)
     assert (reply.status_code, reply.json()["waits"]) == (200, room is not None)
+    row = _row(reply, "movie-501")
+    assert (row["state"], row.get("stuck")) == (
+        ("almost_ready", None) if room is None else ("needs_attention", "room")
+    )
 
 
 def test_a_copy_nothing_of_which_could_be_placed_can_only_be_removed(fake, admin):

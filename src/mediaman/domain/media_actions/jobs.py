@@ -895,8 +895,7 @@ def use_row(row: Row, download: str, *, replaces: Collection[int], evicts: bool)
         _answer_found(download, use=True)
         return True
     try:
-        waits = _engine().room_for_kept(download) == "short"
-        _engine().use_kept(download, replace=replaces)
+        return _engine().use_kept(download, replace=replaces)
     except TakesAFilesPlace as exc:
         raise JobError("changed", _HAS_A_COPY) from exc
     except Evicted as exc:
@@ -909,7 +908,6 @@ def use_row(row: Row, download: str, *, replaces: Collection[int], evicts: bool)
         raise _engine_error(exc) from exc
     finally:
         forget_built()
-    return waits
 
 
 def _answer_found(download: str, *, use: bool) -> None:

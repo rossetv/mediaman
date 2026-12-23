@@ -469,11 +469,17 @@ _UNSAID = "picked = CASE WHEN used THEN 0 ELSE picked END, used = 0"
 
 
 def use_kept(
-    conn: sqlite3.Connection, grab_id: int, now: str, *, why: str, replace: Collection[int]
+    conn: sqlite3.Connection,
+    grab_id: int,
+    now: str,
+    *,
+    why: str,
+    replace: Collection[int],
+    short: bool = False,
 ) -> bool:
     """A person said that this download kept in doubt is the title's, told that it takes the place of
-    the files *replace*: it waits with *why* to be imported, and holds again what no other download
-    is for. False when it is no longer kept."""
+    the files *replace*: it waits with *why* to be imported, which *short* says there is no room
+    for yet, and holds again what no other download is for. False when it is no longer kept."""
     from mediaman.domain.engine.importing.run import KEPT_SQL
 
     with own_transaction(conn):
@@ -483,9 +489,9 @@ def use_kept(
             " picked = 1, asked = 1, used = 1, unsure = 0, doubted_since = NULL,"
             " size_bytes = COALESCE(size_bytes, json_extract(kept_file, '$.bytes')),"
             " kept_file = json_set(COALESCE(kept_file, '{}'),"
-            "  '$.held_as', last_error, '$.replaces', json(?))"
+            "  '$.held_as', last_error, '$.replaces', json(?), '$.short', json(?))"
             f" WHERE g.id = ? AND g.in_doubt = 1 AND {KEPT_SQL}",
-            (why, now, now, json.dumps(sorted(replace)), grab_id),
+            (why, now, now, json.dumps(sorted(replace)), json.dumps(short), grab_id),
         ).rowcount
         if moved:
             conn.execute(
@@ -1063,8 +1069,9 @@ _CHOSEN = "chosen:"
 
 def chosen_releases(conn: sqlite3.Connection, kind: str, title_id: int) -> list[dict[str, Any]]:
     """The releases a person said are the title's, each as its ``season`` (of the search that found
-    it), the ``episodes`` it holds, ``copies``, the (indexer id, guid) of each post of it, and
-    ``ways``, of each the queries that brought it."""
+    it), the ``episodes`` it holds, ``copies``, the (indexer id, guid) of each post of it,
+    ``ways``, of each the queries that brought it, and ``wish``, all it takes to wait for its room
+    whatever later searches find; one an earlier version kept lacks the last two."""
     row = _one(conn, "SELECT value FROM engine_meta WHERE key = ?", f"{_CHOSEN}{kind}:{title_id}")
     return [
         {**one, "copies": [(i, g) for i, g in one["copies"]]}
@@ -1090,11 +1097,21 @@ def choose_release(conn: sqlite3.Connection, job_id: int, rank: int, *, outcome:
         kept = [json.loads(c["parsed"] or "{}") for c in copies]
         episodes = kept[0].get("episode_ids") or []
         ways = [one.get("ways") or [] for one in kept]
+        wish = {
+            "ref": f"wish-{job_id}-{rank}",
+            "name": copies[0]["release_title"],
+            "size": max(c["size_bytes"] or 0 for c in copies),
+            "reason": job["reason"],
+            "requested_by": job["requested_by"],
+            "posts": [{k: c[k] for k in _POST} for c in copies],
+            "tries": 0,
+            "after": "",
+        }
         others = _without(chosen_releases(conn, job["kind"], job["title_id"]), posts)
         _set_chosen(
             conn, job["kind"], job["title_id"],
             [*others, {"season": job["season_number"], "episodes": episodes, "copies": posts,
-                       "ways": ways}],
+                       "ways": ways, "wish": wish}],
         )  # fmt: skip
         conn.execute(
             "UPDATE engine_release_candidates SET parsed = json_set(parsed, '$.unsure', json('false'))"
@@ -1102,6 +1119,19 @@ def choose_release(conn: sqlite3.Connection, job_id: int, rank: int, *, outcome:
             (job_id, rank),
         )
         conn.execute("UPDATE engine_search_jobs SET outcome = ? WHERE id = ?", (outcome, job_id))
+
+
+def put_off_chosen(
+    conn: sqlite3.Connection, kind: str, title_id: int, ref: str, *, tries: int, after: str
+) -> None:
+    """No search is to be made for the chosen release that waits as *ref* until *after*, *tries*
+    having been made with room for it."""
+    with own_transaction(conn):
+        chosen = chosen_releases(conn, kind, title_id)
+        for one in chosen:
+            if one.get("wish", {}).get("ref") == ref:
+                one["wish"] |= {"tries": tries, "after": after}
+        _set_chosen(conn, kind, title_id, chosen)
 
 
 def refuse_release(
@@ -1138,9 +1168,13 @@ def forget_chosen(
             _set_chosen(conn, kind, title_id, left)
 
 
+#: What tells a post of a release from another.
+_POST = ("guid", "indexer_id", "release_title", "published_at")
+
+
 def _copies(conn: sqlite3.Connection, job_id: int, rank: int) -> list[sqlite3.Row]:
     return conn.execute(
-        "SELECT indexer_id, guid, parsed FROM engine_release_candidates"
+        f"SELECT {', '.join(_POST)}, size_bytes, parsed FROM engine_release_candidates"  # nosec B608
         " WHERE search_job_id = ? AND rank = ?",
         (job_id, rank),
     ).fetchall()

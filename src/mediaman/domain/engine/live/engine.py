@@ -14,6 +14,7 @@ between the watcher's last two reads.
 from __future__ import annotations
 
 import functools
+import json
 import logging
 import sqlite3
 import threading
@@ -551,8 +552,8 @@ class LiveEngine:
             mapper=self._parts.mapper,
         )
 
-    def use_kept(self, ref: str, *, replace: Collection[int] = ()) -> None:
-        actions.use_kept(
+    def use_kept(self, ref: str, *, replace: Collection[int] = ()) -> bool:
+        waits = actions.use_kept(
             self._conn(),
             self._parts.mode,
             ref,
@@ -563,6 +564,7 @@ class LiveEngine:
         )
         if self._parts.watcher is not None:
             self._parts.watcher.wake()  # its next round imports it
+        return waits
 
     def room_for_kept(self, ref: str) -> api.RoomLeft:
         return actions.room_for_kept(self._conn(), ref)
@@ -776,7 +778,11 @@ class LiveEngine:
                     added_at=parse_iso_utc(g["created_at"]),
                     replaces_existing=g["origin"] == "upgrade",
                     asked=bool(g["asked"]),
-                    attention=plain_reason(g["last_error"] or "") if g["state"] == "held" else "",
+                    attention=NO_ROOM
+                    if _is_short(g)
+                    else plain_reason(g["last_error"] or "")
+                    if g["state"] == "held"
+                    else "",
                     disk_away=disk_is_away(g["state"], g["last_error"]),
                     kept=reads.kept_copy(conn, g)
                     if is_not_placed(g["state"], g["last_error"])
@@ -786,7 +792,7 @@ class LiveEngine:
         return items
 
     def _status(self, grab: sqlite3.Row, job: DownloadJob | None) -> QueueStatus:
-        if grab["state"] == "held" and grab["last_error"] == USED:
+        if grab["state"] == "held" and grab["last_error"] == USED and not _is_short(grab):
             return QueueStatus.IMPORTING
         shown = _SHOWN[grab["state"]]
         if job is None or shown not in (QueueStatus.QUEUED, QueueStatus.DOWNLOADING):
@@ -812,6 +818,8 @@ class LiveEngine:
         progresses = _progress(conn, list(missing), self._parts.runner.waited_for())
         doubted = _in_doubt(conn)
         found_only = _in_question(conn, now)
+        # One looked for with room for it says how that search ended.
+        said = _by_slot(conn, (w for w in wishes.said_yes(conn, now) if not w.after))
         records = planner.attempts(conn)
         another = _turned_down(conn, [u for u in missing if progresses[u].retrying])
         items = []
@@ -825,6 +833,8 @@ class LiveEngine:
             slots = [None] if unit.kind == "movie" else [e for e, _ in held]
             asked = [(unit.kind, unit.title_id, slot) for slot in slots]
             kept = next(filter(None, map(doubted.get, asked)), None)
+            chosen = next(filter(None, map(said.get, asked)), None)
+            no_space = progress.no_space or chosen is not None
             record = records.get(unit)
             gave_up_at = parse_iso_utc(record["gave_up_at"]) if record else None
             failed = record is not None and bool(record["failures"] or gave_up_at)
@@ -840,13 +850,17 @@ class LiveEngine:
                     searches=progress.searches,
                     last_searched_at=progress.last_searched_at,
                     attention=NO_ROOM
-                    if progress.no_space
+                    if no_space
                     else MAYBE_ANOTHER
                     if kept is not None
                     else UNNAMED_PACKS
                     if progress.unnamed_packs
                     else "",
-                    size_bytes=wishes.size_found(conn, unit) if progress.no_space else 0,
+                    size_bytes=chosen.size
+                    if chosen is not None
+                    else wishes.size_found(conn, unit)
+                    if no_space
+                    else 0,
                     # That a person waits for another copy outlasts a restart in the grab.
                     looking=progress.looking or unit in another,
                     outcome="another"
@@ -893,10 +907,29 @@ def _in_question(
     conn: sqlite3.Connection, now: datetime
 ) -> dict[tuple[str, int, EpisodeRef | None], api.KeptCopy]:
     """The same with the first release found that waits for a person's word before room is made."""
-    found: dict[tuple[str, int, EpisodeRef | None], api.KeptCopy] = {}
-    for wish in wishes.in_question(conn, now):
-        pick = wishes.pick_ended(conn, wish.unit.kind, wish.slots)
-        kept = api.KeptCopy(wish.ref, wish.name, 1, wish.size, wish.doubt, found=True, pick=pick)
+    found = _by_slot(conn, wishes.in_question(conn, now))
+    kept = {
+        wish.ref: api.KeptCopy(
+            wish.ref, wish.name, 1, wish.size, wish.doubt, found=True,
+            pick=wishes.pick_ended(conn, wish.unit.kind, wish.slots),
+        )
+        for wish in found.values()
+    }  # fmt: skip
+    return {slot: kept[wish.ref] for slot, wish in found.items()}
+
+
+def _is_short(grab: sqlite3.Row) -> bool:
+    """Whether there was no room for the kept download *grab* as a person said to use it, and no
+    import of it has begun since."""
+    return grab["last_error"] == USED and bool(json.loads(grab["kept_file"] or "{}").get("short"))
+
+
+def _by_slot(
+    conn: sqlite3.Connection, found_for: Iterable[wishes.Wish]
+) -> dict[tuple[str, int, EpisodeRef | None], wishes.Wish]:
+    """By each film, and each episode of a show, the first of *found_for* that brings it."""
+    found: dict[tuple[str, int, EpisodeRef | None], wishes.Wish] = {}
+    for wish in found_for:
         slots: list[EpisodeRef | None] = [None]
         if wish.unit.kind == "tv":
             slots = [
@@ -908,7 +941,7 @@ def _in_question(
                 )
             ]
         for slot in slots:
-            found.setdefault((wish.unit.kind, wish.unit.title_id, slot), kept)
+            found.setdefault((wish.unit.kind, wish.unit.title_id, slot), wish)
     return found
 
 

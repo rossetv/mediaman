@@ -340,6 +340,7 @@ _WRITES = {
     "choose_release": lambda c: state.choose_release(c, 1, 0, outcome="no_space"),
     "refuse_release": lambda c: state.refuse_release(c, 1, 0, NOW, reason="x"),
     "forget_chosen": lambda c: state.forget_chosen(c, "tv", 1, [(1, "g")]),
+    "put_off_chosen": lambda c: state.put_off_chosen(c, "tv", 1, "wish-1-0", tries=1, after=NOW),
     "remove_blocklist": lambda c: state.remove_blocklist(c, "tv", 1),
     "unblock_reason": lambda c: state.unblock_reason(c, "tv", 1, "r"),
     "record_failure": lambda c: state.record_failure(c, "tv", 1, NOW),

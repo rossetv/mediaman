@@ -285,8 +285,7 @@ def test_a_copy_only_found_says_and_asks_first_that_titles_may_go_and_refusing_i
 def test_a_row_that_asks_about_a_copy_can_make_room_for_the_one_that_waits() -> None:
     out = _run("kept")["both"]
     assert out["help"] == ["Use it", "Remove"]
-    assert out["inside"] == ["Make room for the picked copy", "Look now", "Open title", "Stop"]
-    assert "The copy someone picked needs 8 GB more" in out["words"]
+    assert out["inside"] == ["Make room for the new copy", "Look now", "Open title", "Stop"]
     assert out["got"] == "/api/downloads/movie-502/room"
     assert out["plan"] == ["Not now", "Delete 1 film"]
     # The rest of a double press on Not now is no answer to the question that comes back.
@@ -330,7 +329,7 @@ def test_a_row_with_a_question_also_says_why_making_room_fell_short() -> None:
     out = _run("kept")["short"]
     assert out["why"].startswith("Is this A Winter Post (2021)?")
     assert out["why"].endswith(
-        " Making room for the picked copy fell short. Nothing was removed: Plex didn’t answer."
+        " Making room for the new copy fell short. Nothing was removed: Plex didn’t answer."
     )
     # A later refusal takes the old reason away, never the question.
     assert out["refused"].startswith("Is this A Winter Post (2021)?")
@@ -357,6 +356,16 @@ def test_a_yes_refused_as_it_now_removes_titles_is_asked_again_in_the_new_words(
     assert out["asked"] == ["Make room and use it?"]
     # Nothing is sent again before the new question has its own yes.
     assert out["sent"] == 1
+
+
+def test_make_room_beside_a_question_says_what_the_room_is_for() -> None:
+    rooms = _run("kept")["rooms"]
+    named = ("the picked copy", "the new copy", "Season 2")
+    for one, what in zip(rooms, named, strict=True):
+        assert one["button"] == f"Make room for {what}"
+        assert f"8 GB more is needed for {what}, then it carries on." in one["words"]
+        assert f" Making room for {what} fell short." in one["why"]
+        assert one["label"] == f"Make room for {what} of A Winter Post (2021)"
 
 
 def test_make_room_shows_the_titles_first_and_removes_only_what_was_shown() -> None:

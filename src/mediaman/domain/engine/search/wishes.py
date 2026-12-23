@@ -16,10 +16,10 @@ import json
 import posixpath
 import sqlite3
 import uuid
-from collections.abc import Callable, Collection
-from dataclasses import dataclass, field
+from collections.abc import Callable, Collection, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
-from typing import NamedTuple, cast
+from typing import Any, NamedTuple, cast
 
 from mediaman.domain.engine import failures, state
 from mediaman.domain.engine.api import (
@@ -100,6 +100,9 @@ _CHOSEN = (
 _NOT_COMING = "NOT EXISTS (SELECT 1 FROM engine_grab_items i WHERE i.active = 1 AND "
 
 
+#: A row of the searches kept, or one told as such a row.
+type _Row = sqlite3.Row | Mapping[str, Any]
+
 #: Whether the grabber would ask any of the indexers for a release of the title now.
 MayFetch = Callable[[Unit, Collection[int]], bool]
 
@@ -145,21 +148,30 @@ class Wish:
     name: str = ""
     #: Why it may be another title's, as the end of a sentence; may be empty.
     doubt: str = ""
+    #: Of one a person said is the title's: the searches made with room for it, none of which brought
+    #: it, until when no other is made, and the indexers that have it.
+    said: bool = False
+    tries: int = 0
+    after: str = ""
+    indexers: frozenset[int] = frozenset()
 
 
 def waiting(
     conn: sqlite3.Connection, now: datetime, may_fetch: MayFetch | None = None
 ) -> list[Wish]:
     """Every release that waits for room and would be taken now if there were, the longest waiting
-    first."""
-    found = []
+    first. What a person said is the title's waits by itself, and nothing else for the same."""
+    found = said_yes(conn, now, may_fetch)
+    held = {(w.unit.kind, w.unit.title_id, slot) for w in found for slot in w.slots}
     for row in conn.execute(
         _WAITING, (search_state.NO_SPACE, search_state.UNSURE_NO_SPACE, now.isoformat())
     ).fetchall():
         title = _missing(conn, row, now)
         if title is None or not row["size"] or not _is_taken(conn, row, now, may_fetch):
             continue
-        found.append(_wish(row, title, f"wish-{row['id']}-{row['rank']}"))
+        wish = _wish(row, title, f"wish-{row['id']}-{row['rank']}")
+        if held.isdisjoint((wish.unit.kind, wish.unit.title_id, slot) for slot in wish.slots):
+            found.append(wish)
     return found + [
         wish
         for wish, row in _chosen(conn, now)
@@ -167,7 +179,45 @@ def waiting(
     ]
 
 
-def _wish(row: sqlite3.Row, title: sqlite3.Row, ref: str, chosen: Chosen | None = None) -> Wish:
+def said_yes(
+    conn: sqlite3.Connection, now: datetime, may_fetch: MayFetch | None = None
+) -> list[Wish]:
+    """The releases a person said are their title's that are still to be fetched, by what was kept
+    of each as they said so: a later search need not have asked in a way that finds it."""
+    found: list[Wish] = []
+    for kind, title_id in state.titles_chosen_for(conn):
+        for one in state.chosen_releases(conn, kind, title_id):
+            kept = one.get("wish")
+            # A word on it does not have it take the place of a file that came since.
+            if kept is None or (kind == "tv" and _own_files(conn, one["episodes"])):
+                continue
+            row = {
+                "id": 0,
+                "rank": 0,
+                "kind": kind,
+                "title_id": title_id,
+                "season_number": one["season"],
+                "parsed": json.dumps({"episode_ids": one["episodes"]}),
+                "release_title": kept["name"],
+                **{k: kept[k] for k in ("size", "reason", "requested_by")},
+            }
+            title = _missing(conn, row, now)
+            if title is None or not _is_taken(conn, row, now, may_fetch, kept["posts"]):
+                continue
+            wish = _wish(row, title, kept["ref"])
+            found.append(
+                replace(
+                    wish,
+                    said=True,
+                    tries=kept["tries"],
+                    after=kept["after"],
+                    indexers=frozenset(post["indexer_id"] for post in kept["posts"]),
+                )
+            )
+    return found
+
+
+def _wish(row: _Row, title: sqlite3.Row, ref: str, chosen: Chosen | None = None) -> Wish:
     kind: Kind = row["kind"]
     parsed = json.loads(row["parsed"] or "{}")
     return Wish(
@@ -554,7 +604,7 @@ def tidy(conn: sqlite3.Connection, now: datetime) -> None:
 # --- What is waited for ---------------------------------------------------
 
 
-def _missing(conn: sqlite3.Connection, row: sqlite3.Row, now: datetime) -> sqlite3.Row | None:
+def _missing(conn: sqlite3.Connection, row: _Row, now: datetime) -> sqlite3.Row | None:
     """The title of the release a search kept as *row*, while it would bring something wanted that
     is out and missing, and nothing of it is on its way already."""
     if row["kind"] == "movie":
@@ -594,19 +644,28 @@ def in_question(conn: sqlite3.Connection, now: datetime) -> list[Wish]:
 
 
 def _is_taken(
-    conn: sqlite3.Connection, row: sqlite3.Row, now: datetime, may_fetch: MayFetch | None
+    conn: sqlite3.Connection,
+    row: _Row,
+    now: datetime,
+    may_fetch: MayFetch | None,
+    posts: Sequence[_Row] | None = None,
 ) -> bool:
     """Whether the search made again for the release kept as *row* would take it, by what kept it
-    from a grab since it was found: nothing goes for one that stays where it is."""
+    from a grab since it was found: nothing goes for one that stays where it is. *posts* are those
+    of the release, where the search that found them does not hold them."""
     kind, title_id = row["kind"], row["title_id"]
     chosen = row["reason"] == CHOSEN
     pressed = chosen or row["reason"] == "press"
     unit = Unit(kind, title_id, row["season_number"])
-    copies = conn.execute(
-        "SELECT guid, indexer_id, release_title, published_at FROM engine_release_candidates"
-        " WHERE search_job_id = ? AND rank = ?",
-        (row["id"], row["rank"]),
-    ).fetchall()
+    copies = (
+        conn.execute(
+            "SELECT guid, indexer_id, release_title, published_at FROM engine_release_candidates"
+            " WHERE search_job_id = ? AND rank = ?",
+            (row["id"], row["rank"]),
+        ).fetchall()
+        if posts is None
+        else posts
+    )
     offered = [
         copy["indexer_id"]
         for copy in copies
@@ -763,10 +822,21 @@ class RoomNow(NamedTuple):
     indexers: frozenset[int] = frozenset()
 
 
-def with_room_now(conn: sqlite3.Connection, unit: Unit, job_id: int) -> RoomNow:
+def with_room_now(conn: sqlite3.Connection, unit: Unit, job_id: int, now: datetime) -> RoomNow:
     """What the releases bring that the last search of the unit before *job_id* found and only room
     kept out, and that there is room for by now: titles may have gone for them. Nothing once a
-    search since could have had them, which one that an indexer with them did not answer cannot."""
+    search since could have had them, which one that an indexer with them did not answer cannot. And
+    what those bring that a person said are the title's."""
+    said = [
+        wish
+        for wish in said_yes(conn, now)
+        if (wish.unit.kind, wish.unit.title_id) == (unit.kind, unit.title_id)
+        and (unit.season == wish.unit.season or None in (unit.season, wish.unit.season))
+    ]
+    room = free_bytes_for(conn, unit) if said else None
+    said = [wish for wish in said if has_room(room, wish.size)]
+    slots = frozenset(slot for wish in said for slot in wish.slots)
+    indexers = frozenset(indexer for wish in said for indexer in wish.indexers)
     marks = ", ".join("?" for _ in _CUT_SHORT)
     last = conn.execute(
         # rationale: only "?" placeholders are interpolated; every value is bound
@@ -776,7 +846,7 @@ def with_room_now(conn: sqlite3.Connection, unit: Unit, job_id: int) -> RoomNow:
         (unit.kind, unit.title_id, unit.season, job_id, *_CUT_SHORT),
     ).fetchone()
     if last is None or last["outcome"] != search_state.NO_SPACE:
-        return RoomNow()
+        return RoomNow(slots, indexers)
     found = conn.execute(
         "SELECT size_bytes, parsed, indexer_id FROM engine_release_candidates c"
         " WHERE search_job_id = ?"
@@ -786,12 +856,13 @@ def with_room_now(conn: sqlite3.Connection, unit: Unit, job_id: int) -> RoomNow:
     free = free_bytes_for(conn, unit) if found else None
     fits = [row for row in found if has_room(free, row["size_bytes"] or 0)]
     return RoomNow(
-        frozenset(
+        slots
+        | frozenset(
             slot
             for row in fits
             for slot in json.loads(row["parsed"] or "{}").get("episode_ids") or [unit.title_id]
         ),
-        frozenset(row["indexer_id"] for row in fits if row["indexer_id"] is not None),
+        indexers | frozenset(row["indexer_id"] for row in fits if row["indexer_id"] is not None),
     )
 
 
@@ -853,7 +924,8 @@ def search_again(
     for wish in found:
         assert rooms is not None
         key = wish.ref if wish.chosen else wish.unit
-        if key in ready or (wish.chosen and wish.chosen.after > now.isoformat()):
+        after = wish.chosen.after if wish.chosen else wish.after
+        if key in ready or after > now.isoformat():
             continue
         if wish.unsure:
             there = wish.size <= (allowance.spare_room(conn, wish.unit) or 0)
@@ -861,6 +933,8 @@ def search_again(
             there = has_room(rooms.into(wish.root, wish.library, wish.key), wish.size)
         if there:
             ready[key] = wish
+        elif wish.tries:
+            _made_with_room(conn, wish, 0, "")  # the next room it gets is looked in at once
     for wish in ready.values():
         if wish.chosen:
             fetch(wish)
@@ -868,4 +942,12 @@ def search_again(
         search_state.enqueue(
             conn, wish.unit, wish.reason, now.isoformat(), requested_by=wish.requested_by
         )
+        if wish.said:
+            tries = wish.tries + 1
+            _made_with_room(conn, wish, tries, (now + planner.backoff(tries)).isoformat())
     return len(ready)
+
+
+def _made_with_room(conn: sqlite3.Connection, wish: Wish, tries: int, after: str) -> None:
+    unit = wish.unit
+    state.put_off_chosen(conn, unit.kind, unit.title_id, wish.ref, tries=tries, after=after)

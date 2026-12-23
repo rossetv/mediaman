@@ -273,9 +273,9 @@ def use_kept(
     now: datetime,
     client: DownloadClient | None,
     mapper: PathMapper,
-) -> None:
-    """Have this download kept in doubt imported, as a person said that it is its title's. What else
-    is on its way for no more than it holds is stopped first."""
+) -> bool:
+    """Have this download kept in doubt imported, as a person said that it is its title's; whether
+    it waits for room first. What else is on its way for no more than it holds is stopped first."""
     _require_on(mode)
     row = _download(conn, ref, kept=True)
     slots = state.grab_slots(conn, row["id"])
@@ -308,8 +308,11 @@ def use_kept(
         raise AlreadyImporting(f"another copy than {ref} is being imported")
     if _stop_grabs(conn, stop, now.isoformat(), STOPPED, client=client, mapper=mapper):
         raise AlreadyImporting(f"another copy than {ref} is being imported")
-    if not state.use_kept(conn, row["id"], now.isoformat(), why=USED, replace=replace):
+    short = room_for_kept(conn, ref) == "short"
+    at = now.isoformat()
+    if not state.use_kept(conn, row["id"], at, why=USED, replace=replace, short=short):
         raise UnknownDownload(f"no download {ref}")
+    return short
 
 
 def room_for_kept(conn: sqlite3.Connection, ref: str) -> RoomLeft:
@@ -327,7 +330,7 @@ def room_for_kept(conn: sqlite3.Connection, ref: str) -> RoomLeft:
         (unit.title_id,),
     ).fetchone()
     if title is None:
-        return "short"
+        return "unknown"
     root, into = title["root"], posixpath.join(title["root"], title["path"] or "")
     came = next((at for at, by in kept_folders(conn).items() if ref in by.get("by", ())), None)
     if came is not None and unwritten.is_moved(came, into):
@@ -337,7 +340,9 @@ def room_for_kept(conn: sqlite3.Connection, ref: str) -> RoomLeft:
     slots = state.grab_slots(conn, grab["id"])
     use = wishes.beside_old_files(conn, unit, slots, root, uses)[0]
     stays_free, left = allowance.left_beside_kept(conn, root)
-    if left is None or use.at_once > left + stays_free:
+    if left is None:
+        return "unknown"
+    if use.at_once > left + stays_free:
         return "short"
     gives = sum(old.bytes for old in use.replaces if not old.doubt)
     return "tight" if size - gives > left else "enough"

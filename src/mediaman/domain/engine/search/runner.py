@@ -487,7 +487,7 @@ class SearchRunner:
                 return "nothing_wanted"
             requests = episode_queries(ctx, episodes)
         # Titles may have gone for this: it is asked for every way it can have been found.
-        roomy = wishes.with_room_now(conn, unit, job["id"])
+        roomy = wishes.with_room_now(conn, unit, job["id"], now)
         spread = job["reason"] in _SPREAD and not roomy.slots
         kept_out = self._out_of_turn() if spread else frozenset[int]()
         found, left_out = self._search(requests, pressed=asked, kept_out=kept_out), False

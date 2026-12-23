@@ -510,8 +510,15 @@ def test_room_is_made_for_a_copy_kept_in_doubt_once_an_admin_says_to_use_it(
     assert _live(world).room_for_kept("Amber") == left
 
     there = reads.kept_copy(conn, state.get_grab(conn, grab)).replaces
-    actions.use_kept(
+    waits = actions.use_kept(
         conn, "on", "Amber", replace=there, now=NOW, client=None, mapper=PathMapper([])
+    )
+    # Its row says at once that it waits, and not only once the import finds that out.
+    [row] = [q for q in _live(world).queue() if q.ref == "Amber"]
+    assert (waits, row.status, row.attention == NO_ROOM) == (
+        (True, QueueStatus.NEEDS_ATTENTION, True)
+        if left == "short"
+        else (False, QueueStatus.IMPORTING, False)
     )
     world.imports("Amber", [8], error=NO_ROOM_LEFT)
 
@@ -683,6 +690,11 @@ def test_an_admins_yes_outlasts_the_searches_that_do_not_ask_as_the_release_was_
             world.now += timedelta(hours=9)
             assert hunt.search() in ("none_found", "none_taken", "no_space")
             assert wishes.in_question(conn, world.now) == [], "the same is not asked twice"
+            # The row says so all along, and room can be made at any time.
+            [row] = [q for q in _live(world).queue() if q.title == "Quiet Engines"]
+            assert (row.attention, row.size_bytes) == (NO_ROOM, 12 * UNIT)
+            [(landing, _)] = world.engine.wishes()
+            assert (landing.ref, landing.bytes) == (asked.ref, 12 * UNIT)
         assert state.titles_chosen_for(conn) == [("tv", hunt.unit.title_id)]
 
         had.posted, ended = False, []
@@ -690,6 +702,46 @@ def test_an_admins_yes_outlasts_the_searches_that_do_not_ask_as_the_release_was_
             world.now += timedelta(hours=9)
             ended.append(hunt.search())
         assert ended.count("chosen_gone") == 1 and state.titles_chosen_for(conn) == []
+
+
+def test_a_release_said_to_be_it_is_fetched_by_the_first_search_there_is_room_for(
+    world,  # noqa: F811
+    search,  # noqa: F811
+    home,  # noqa: F811
+):
+    """Though the search before that one did not find it, as it asked by no name."""
+    conn, tv = world.conn, TitleKey("tv", 900)
+    had = _Hidden("Quiet Engines", "S01E01", page=False)
+    with _Hunt(world, [""], had, _Sent(world)) as hunt:
+        conn.execute("UPDATE engine_series SET tvdb_id = 4242")
+        _another_quiet_engines(conn)
+        had.posted = True
+        world.set_free(10)
+        while hunt.search() != "unsure_no_space":
+            world.now += timedelta(hours=3)
+        (asked,) = wishes.in_question(conn, world.now)
+        wishes.answer(conn, asked.ref, world.now, use=True)
+        world.now += timedelta(hours=9)
+        assert hunt.search() == "none_found"
+        assert wishes.search_again(conn, world.now) == 0
+
+        press.place(conn, show(home, tv, searched=True), by="sam", now=world.now)
+        home.run_pass()
+        assert gone(home) and wishes.search_again(conn, world.now) == 1
+        # An indexer that does not answer is not asked at every look.
+        search_as_ever, had.search = had.search, _no_answer
+        assert hunt.search() == "unavailable"
+        world.now += timedelta(minutes=1)
+        assert wishes.search_again(conn, world.now) == 0
+        had.search = search_as_ever
+        world.now += timedelta(minutes=30)
+        assert wishes.search_again(conn, world.now) == 1
+        assert hunt.search() == "grabbed" and had.fetched == ["S01E01"]
+    assert world.engine.wishes() == () and state.titles_chosen_for(conn) == []
+
+
+def _no_answer(*_args, **_kwargs):
+    raise NewznabError("no answer")
 
 
 @pytest.mark.parametrize("pack", ["S01", "S01E01"])
