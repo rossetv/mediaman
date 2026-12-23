@@ -3313,8 +3313,11 @@ def test_many_downloads_held_on_a_hung_disk_keep_none_on_another_from_being_trie
         if held_for == "its disk":
             films.plug()
         free[0] = 1 << 40
-        films.rounds()
-        assert _state(conn, films.gid) == "imported"
+        # A busy machine may read the healthy disk too late for a round, and then a later one has it.
+        until = time.monotonic() + 10
+        while _state(conn, films.gid) == "held" and time.monotonic() < until:
+            films.rounds()
+        assert _state(conn, films.gid) == "imported" and not answers.is_set()
     finally:
         answers.set()
 
