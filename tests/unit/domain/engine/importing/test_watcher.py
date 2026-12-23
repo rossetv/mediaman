@@ -2368,6 +2368,25 @@ def test_a_held_download_dropped_after_the_client_forgot_it_loses_its_folder(
     assert folder.exists() is (other == "held")
 
 
+@pytest.mark.parametrize("said", ["unpack FAILURE", "par FAILURE"])
+@pytest.mark.parametrize("stopped", [True, False])
+def test_a_download_nzbget_was_stopped_at_is_finished_again_and_a_bad_one_fails(
+    conn, client, make, said, stopped
+):
+    gid = _grab(conn, "trk-cut")
+    _at(conn, gid, "downloading")
+    cut = _done(tracking="trk-cut", message=said, ended_at=1000)
+    client.finished = [replace(cut, status=JobStatus.FAILED)]
+    client.started_at = lambda: 1002 if stopped else 900
+    w = make()
+    w.poll()
+    assert client.finished_again == (client.finished if stopped else [])
+    assert _state(conn, gid) == ("downloading" if stopped else "failed")
+    w.poll()  # stopped at it again
+    assert len(client.finished_again) == stopped
+    assert _state(conn, gid) == "failed"
+
+
 def test_a_download_stopped_as_the_client_unpacked_it_loses_the_folder_left_behind(
     conn, lib, client, make
 ):

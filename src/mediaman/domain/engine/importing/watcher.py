@@ -202,6 +202,9 @@ _MAY_BE_FULL = frozenset({_UNPACK_FULL, "move FAILURE", "unpack FAILURE"})
 # How the reasons start of the downloads _retry_no_room sees to.
 _FOR_ROOM = (_NO_ROOM[:-1], NOT_FINISHED, _UNPACK_FULL, FINISH_AWAY)
 
+# What it says of one it was stopped at as it repaired or unpacked, as of one it failed at.
+_CUT_OFF = frozenset({"par FAILURE", "unpack FAILURE"})
+
 HandOver = Callable[[DownloadJob, str], "Future[ImportResult]"]
 
 
@@ -1002,6 +1005,8 @@ class Watcher:
         if job.status is JobStatus.FAILED:
             if grab["tracking_id"] in self._pending:
                 return str(grab["state"])
+            if job.message in _CUT_OFF and self._finishes_what_it_was_stopped_at(grab, job):
+                return self._move(conn, grab, "downloading", client_job_id=job.client_id)
             if grab["state"] == "completed":
                 self._move(conn, grab, "importing")  # only from there may it fail
             if self._fail(conn, grab, job):
@@ -1025,6 +1030,23 @@ class Watcher:
         if after in ("completed", "importing") and self._may_import(grab["tracking_id"]):
             return self._import(conn, grab, job, after)
         return after
+
+    def _finishes_what_it_was_stopped_at(self, grab: sqlite3.Row, job: DownloadJob) -> bool:
+        """Whether the client is told to finish *job* again, which it is once: it was stopped as it
+        repaired or unpacked it, and says no more of that than that it failed."""
+        client = self._client_for()
+        if client is None or not job.ended_at or grab["id"] in self._finished_again:
+            return False
+        try:
+            if job.ended_at > client.started_at():
+                return False
+            client.finish_again(job)
+        except DownloadClientError as exc:
+            logger.warning("%s was not finished again: %s", job.name, exc)
+            return False
+        self._finished_again[grab["id"]] = self._clock()
+        logger.info("%s is finished again: NZBGet was stopped at it", job.name)
+        return True
 
     def _files_seen(self, job: DownloadJob) -> bool:
         """Whether the finished *job* is where its files decide: false for one the client could not

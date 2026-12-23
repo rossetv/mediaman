@@ -64,6 +64,7 @@ _HISTORY_FIELDS = frozenset(
         "MarkStatus",
         "SuccessArticles",
         "FailedArticles",
+        "HistoryTime",
     }
 )
 
@@ -433,6 +434,7 @@ class NzbgetClient:
                     nothing_downloaded=h.get("SuccessArticles") == 0,
                     articles_got=_count(h.get("SuccessArticles")),
                     articles_failed=_count(h.get("FailedArticles")),
+                    ended_at=_count(h.get("HistoryTime")),
                     # NZBGet's own rule for deleting DestDir with a history entry
                     # (HistoryCoordinator::HistoryDelete); any other entry goes alone.
                     removal_deletes_files=delete_status not in ("", "NONE")
@@ -520,6 +522,10 @@ class NzbgetClient:
             ).content
         except SafeHTTPError as exc:
             raise DownloadClientError(f"NZBGet call '{method}' failed") from exc
+
+    def started_at(self) -> int:
+        status = self.status()
+        return _count(status.get("ServerTime")) - _count(status.get("UpTimeSec"))
 
     def pauses(self) -> tuple[bool, bool]:
         """Whether all downloading is paused, and whether post-processing is."""

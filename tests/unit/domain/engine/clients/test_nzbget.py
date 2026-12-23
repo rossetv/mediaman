@@ -760,6 +760,13 @@ def test_an_error_reply_to_a_read_of_the_settings_is_not_quoted(
     assert ("secret-value" in str(failed.value)) is (method == "version")
 
 
+def test_when_nzbget_started_and_ended_a_job_are_told_by_its_own_clock(client, rpc):
+    rpc.results["status"] = {"ServerTime": 5000, "UpTimeSec": 60}
+    rpc.results["history"] = [hist(HistoryTime=4900)]
+    assert client.started_at() == 4940
+    assert client.history()[0].ended_at == 4900
+
+
 @pytest.mark.parametrize(
     ("status", "finishing"),
     [
