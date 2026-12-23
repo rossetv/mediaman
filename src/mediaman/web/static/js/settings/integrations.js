@@ -889,9 +889,11 @@
 
       // A failed sync's words stay until closed, or until Settings is left, where they would lie
       // over Watch's buttons; the next press takes them away.
-      var failure = null;
+      var failure = null, unread = null;
       function sayFailed(message, passing) {
         var stays = !passing && window.MM.you.shown('settings');
+        // Said elsewhere in the pane, it goes by itself: it is said again, to stay, back in Settings.
+        unread = !stays && !passing && document.documentElement.classList.contains('has-you') ? message : null;
         failure = window.UIFeedback.toast(message, stays ? { variant: 'error', close: function () {} } : { variant: 'error' });
         var button = document.getElementById('btn-sync-library');
         var over = failure.getBoundingClientRect(), under = button.getBoundingClientRect();
@@ -901,12 +903,19 @@
       }
       document.addEventListener('mm:you-hidden', function (e) {
         if (failure && e.detail.group === 'settings') window.UIFeedback.dismiss(failure);
+        if (!document.documentElement.classList.contains('has-you')) unread = null;
+      });
+      document.addEventListener('mm:you-shown', function (e) {
+        if (!unread || e.detail.group !== 'settings') return;
+        window.UIFeedback.dismiss(failure);
+        sayFailed(unread);
       });
 
       var syncBtn = document.getElementById('btn-sync-library');
       if (syncBtn) syncBtn.addEventListener('click', function () {
         var orig = syncBtn.textContent;
         if (failure) window.UIFeedback.dismiss(failure);
+        unread = null;
         // Build the in-flight label as a spinner + text node so the spinner
         // animates alongside the label. Avoid innerHTML for safety.
         while (syncBtn.firstChild) syncBtn.removeChild(syncBtn.firstChild);
