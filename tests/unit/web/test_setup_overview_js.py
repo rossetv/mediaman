@@ -35,7 +35,57 @@ def test_the_cards_that_came_with_the_page_are_drawn_before_any_read_answers():
     assert seen["shown"] == ["on", "more"]
     assert seen["on"] == ["plex", "tmdb", "library", "nzbget", "indexer"]
     assert seen["more"] == ["email", "address"]
+
+
+def test_nothing_is_called_ready_and_nzbget_has_no_tick_until_it_has_answered():
+    seen = _out()["sentWithThePage"]
+
+    assert seen["answer"] == "Checking NZBGet…"
+    assert (seen["line"], seen["mark"], seen["ticks"]) == ("Checking NZBGet", "now", 4)
+
+
+def test_once_nzbget_answers_the_row_is_ticked_where_it_stands():
+    seen = _out()["healthy"]
+
     assert seen["answer"] == "Ready. Ask for anything."
+    assert (seen["mark"], seen["left"]) == ("ok", [])
+    assert "nzbget" in seen["on"]
+
+
+def test_a_fault_the_server_knows_of_has_its_card_from_the_first_draw():
+    seen = _out()["knownFault"]
+
+    assert seen["left"] == ["nzbget"] and seen["mark"] == "bad"
+
+
+def test_a_fault_learned_while_open_is_said_in_place_and_has_its_card_at_the_next_opening():
+    seen = _out()["learned"]
+
+    assert seen["then"]["left"] == [] and "nzbget" in seen["then"]["on"]
+    assert seen["then"]["answer"] == "Downloads wait: NZBGet isn’t answering"
+    assert seen["then"]["mark"] == "bad"
+    assert seen["again"]["left"] == ["nzbget"]
+
+
+def test_nzbgets_row_pressed_before_it_answered_opens_once_it_has():
+    assert _out()["pressedUnanswered"] == {"before": [], "after": ["nzbget"]}
+
+
+def test_a_state_that_cannot_be_read_claims_nothing_and_offers_to_try_again():
+    seen = _out()["stateUnread"]
+
+    assert seen["failed"]["answer"] == "Couldn’t check just now."
+    assert (seen["failed"]["retry"], seen["failed"]["ticks"]) == ("Try again", 0)
+    assert seen["failed"]["line"] == "Through NZBGet"
+    assert seen["again"]["answer"] == "Ready. Ask for anything."
+    assert seen["again"]["retry"] is None and seen["again"]["ticks"] == 5
+
+
+def test_downloading_that_cannot_be_read_claims_nothing_either():
+    seen = _out()["downloadingUnread"]
+
+    assert seen["answer"] == "Couldn’t check just now."
+    assert (seen["retry"], seen["ticks"], seen["mark"]) == ("Try again", 0, "")
 
 
 def test_each_row_stands_in_the_card_of_how_it_stands_and_an_empty_card_is_left_out():

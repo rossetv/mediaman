@@ -63,10 +63,18 @@
     // Where the answer over Overview's rows already says something is wrong, or is still to
     // come, a second line would say it twice.
     var dot = document.querySelector('[data-ov-setup] .conn-dot');
-    row.hidden = !p || (!!dot && !dot.classList.contains('ok'));
+    function tone(name) { return !!dot && dot.classList.contains(name); }
+    var show = !!p && (!dot || tone('ok') || tone('checking'));
+    // Decided as that answer is first drawn (setup/overview.js takes the mark off when the section
+    // is come to again): coming in or going later, the line would move all under it.
+    if (!row.hasAttribute('data-placed')) {
+      row.hidden = !show;
+      if (tone('ok') || tone('checking') || tone('warn') || tone('off')) row.setAttribute('data-placed', '');
+    } else if (!p) row.hidden = true;
     if (!p) return;
     var words = W.problem(p, data);
     var how = p.level === 'setup' ? 'Downloading isn’t ready yet'
+      : p.level === 'warn' && data.checking ? 'Still checking NZBGet'
       : p.level === 'warn' && ['folder_checking', 'nzbget_news_unproven'].indexOf(p.code) === -1 ? 'Downloading works' : words.lead[1];
     var more = all.length > 1 ? ' · ' + (all.length - 1) + ' more to look at' : '';
     row.querySelector('.ov-alert__i').className = 'yo-row__ico ov-alert__i is-' + p.level;

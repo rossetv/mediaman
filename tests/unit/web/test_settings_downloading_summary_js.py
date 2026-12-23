@@ -77,6 +77,16 @@ def test_what_came_with_the_page_is_said_before_any_read_answers() -> None:
     assert got["line"] is not None and got["line"][2] == "is-stop"
 
 
+def test_the_line_is_there_from_the_first_or_not_until_the_next_opening() -> None:
+    got = _run("decided")
+
+    assert got["first"][1:] == ["Still checking NZBGet", "is-warn"]
+    # It stays, telling the fault learned since, so that nothing under it moves.
+    assert got["faulted"][0] == "NZBGet isn’t answering"
+    assert got["late"] is None
+    assert got["again"] is not None
+
+
 def test_with_no_answer_the_entry_stays_as_it_was_and_overview_has_no_line() -> None:
     got = _run("unread")
 

@@ -28,9 +28,9 @@ function words() {
 }
 
 /* The Overview on a page, against made-up answers. With *sent*, the page came with the state and
-   no read of it has answered yet. */
-async function open(over = {}, d = nzbget([]), sent = false) {
-  const server = { state: made(over) };
+   with what was *sent.known* of downloading; *sent.unread*, no read of the state has answered. */
+async function open(over = {}, d = nzbget([]), sent = null) {
+  const server = { state: made(over), downloading: d, fails: false };
   const bodies = {}, toasts = [];
   const page = load([
     'setup/state.js', 'setup/ui.js',
@@ -51,8 +51,9 @@ async function open(over = {}, d = nzbget([]), sent = false) {
     },
     'setup/overview.js',
   ], {
-    'GET /api/setup/state': () => (sent ? new Promise(() => {}) : { ...server.state }),
-    'GET /api/engine/downloading': () => d,
+    'GET /api/setup/state': () => (sent && sent.unread ? new Promise(() => {})
+      : server.fails ? { fail: { status: 500 } } : { ...server.state }),
+    'GET /api/engine/downloading': () => server.downloading,
     'GET /api/setup/import': { job: null, elsewhere: null },
     'GET /api/setup/libraries': { libraries: [], server: 'Attic Box' },
     'POST /api/settings/test/tmdb?auto=1': { ok: true },
@@ -65,7 +66,11 @@ async function open(over = {}, d = nzbget([]), sent = false) {
   const { doc, MM, click, fire, settle } = page;
   const root = doc.createElement('div');
   root.setAttribute('data-ov-setup', '');
-  if (sent) root.setAttribute('data-state', JSON.stringify(server.state));
+  if (sent) {
+    root.setAttribute('data-state', JSON.stringify(server.state));
+    MM.settings = { ...MM.settings, downloading: { known: { ...sent.known, checking: true } } };
+    server.fails = !!sent.fails;
+  }
   doc.body.appendChild(root);
   MM.setup.overview.mount(root);
   await settle();
@@ -79,6 +84,7 @@ async function open(over = {}, d = nzbget([]), sent = false) {
     openRows: () => Array.from(root.querySelectorAll('.fs-item.is-open .fs-item__hd')).map((b) => b.getAttribute('aria-controls').slice(7)),
     press: async (node) => { click(doc, node); await settle(); },
     submit: async (name) => { fire(doc, q('#fs-row-' + name + ' form'), 'submit'); await settle(); },
+    away: () => fire(doc, doc.body, 'mm:you-hidden', { detail: { group: 'settings' } }),
     emit: async (view) => { fire(doc, doc.body, 'mm:you-shown', { detail: { group: 'settings', view } }); await settle(); },
     puts: () => page.calls.filter((c) => c[0] === 'PUT').map((c) => c[2]),
   };
@@ -156,12 +162,70 @@ async function addressed() {
   return { first, link, then: t.openRows() };
 }
 
-async function sentWithThePage() {
-  const t = await open({}, nzbget([]), true);
-  return { shown: t.shown(), on: t.card('on'), more: t.card('more'), answer: t.q('[data-answer]').textContent };
+const nzbgetDown = () => nzbget([down('nzbget_down', 'nzbget')]);
+const NEVER = new Promise(() => {});
+
+/* What is said, and where NZBGet's row stands and what it shows. */
+function said(t) {
+  const retry = t.q('.ov-answer button');
+  const row = t.row('nzbget');
+  return {
+    answer: t.q('[data-answer]').textContent,
+    retry: retry && !retry.hidden ? retry.textContent : null,
+    left: t.card('left'), on: t.card('on'),
+    line: row && row.querySelector('.fs-item__s').textContent,
+    mark: row && ['ok', 'now', 'bad'].filter((s) => row.querySelector('.fs-mark.is-' + s)).join(''),
+    ticks: t.root.querySelectorAll('.fs-mark.is-ok').length,
+  };
 }
 
-const scenarios = { sentWithThePage, words: async () => words(), cards, putOff, done, webAddress, unfinished, addressed };
+async function sentWithThePage() {
+  const t = await open({}, NEVER, { known: nzbget([]), unread: true });
+  return { shown: t.shown(), more: t.card('more'), ...said(t) };
+}
+
+async function healthy() {
+  const t = await open({}, nzbget([]), { known: nzbget([]) });
+  return said(t);
+}
+
+async function knownFault() {
+  const t = await open({}, NEVER, { known: nzbgetDown(), unread: true });
+  return said(t);
+}
+
+async function learned() {
+  const t = await open({}, nzbgetDown(), { known: nzbget([]) });
+  const open_ = said(t);
+  t.away();
+  await t.emit('settings/overview');
+  return { then: open_, again: said(t) };
+}
+
+async function pressedUnanswered() {
+  let answer;
+  const t = await open({}, new Promise((done) => { answer = done; }), { known: nzbget([]) });
+  await t.press(t.row('nzbget'));
+  const before = t.openRows();
+  answer(nzbget([]));
+  await t.settle();
+  return { before, after: t.openRows() };
+}
+
+async function stateUnread() {
+  const t = await open({}, nzbget([]), { known: nzbget([]), fails: true });
+  const failed = said(t);
+  t.server.fails = false;
+  await t.press(t.q('.ov-answer button'));
+  return { failed, again: said(t) };
+}
+
+async function downloadingUnread() {
+  const t = await open({}, { fail: { status: 500 } }, { known: nzbget([]) });
+  return said(t);
+}
+
+const scenarios = { sentWithThePage, healthy, knownFault, learned, pressedUnanswered, stateUnread, downloadingUnread, words: async () => words(), cards, putOff, done, webAddress, unfinished, addressed };
 (async () => {
   const out = {};
   /* One that breaks says so under its own name and leaves the others to run. */

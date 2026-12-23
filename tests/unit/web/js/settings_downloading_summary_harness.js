@@ -70,6 +70,8 @@ function page(answer, answered) {
   return {
     gets,
     ctx,
+    dot: (tone) => { doc.querySelector('.conn-dot').className = 'conn-dot ' + tone; },
+    reopen: () => row.removeAttribute('data-placed'),
     card: (p, data) => ctx.MM.settings.downloadingWords.problem(p, data).lead[0],
     open: async (view) => { doc.dispatchEvent({ type: 'mm:you-shown', detail: { group: 'settings', view } }); await settle(); },
     entry: () => {
@@ -154,6 +156,31 @@ const scenarios = {
     p.ctx.MM.settings.downloading.known = VERDICTS.stopped;
     p.ctx.MM.settings.downloadingSummary.paint();
     return { gets: p.gets, entry: p.entry(), line: p.line() };
+  },
+
+  // The line as it is first decided, and as what is read afterwards changes it.
+  async decided() {
+    const p = page(() => null, 'checking');
+    const D = p.ctx.MM.settings.downloading;
+    const paint = () => p.ctx.MM.settings.downloadingSummary.paint();
+    D.known = { ...VERDICTS.running_out, checking: true };
+    paint();
+    const first = p.line();
+    p.dot('warn');
+    D.data = VERDICTS.stopped;
+    paint();
+    const faulted = p.line();
+    const q = page(() => null, 'checking');
+    const E = q.ctx.MM.settings.downloading;
+    E.known = { ...VERDICTS.ready, checking: true };
+    q.ctx.MM.settings.downloadingSummary.paint();
+    q.dot('ok');
+    E.data = VERDICTS.running_out;
+    q.ctx.MM.settings.downloadingSummary.paint();
+    const late = q.line();
+    q.reopen();
+    q.ctx.MM.settings.downloadingSummary.paint();
+    return { first, faulted, late, again: q.line() };
   },
 
   async unread() {
