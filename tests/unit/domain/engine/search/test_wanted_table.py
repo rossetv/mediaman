@@ -29,21 +29,7 @@ D = date.fromisoformat
 MISSES = {
     case: why
     for why, cases in {
-        "a dub nobody asked for is taken": "L1 L5 L25",
-        "a dub nobody asked for is the next pick": "L4 L18 L19 L21 L22 L23 L26 L29",
-        "an English dub of a foreign original is taken": "F23 L7 N16",
         "a German title with no language word is taken as the original": "L24",
-        "a German dub of a season is taken": "S29",
-        "a better picture goes before the wished language": "L6 L10 L16 L27",
-        "MULTi goes before the plain copy for its size alone": "L3",
-        "a copy with French subtitles goes before a plain one": "L12",
-        "Dolby Vision without HDR10 goes before HDR10": "F25",
-        "an enormous 1080p file is taken first": "F7",
-        "a starved 4K copy is taken first": "F13",
-        "a starved copy is the next pick": "S28 S30",
-        "an AI upscale is taken for a real 4K copy": "F12 N20",
-        "a program posing as a film is taken": "F14",
-        "a post that needs a password is fetched": "F15",
         "a web copy is taken days after the cinema opening": "F4",
         "a failed release posted again with a poster's tail is taken": "L17 W2",
         "a pack that holds an episode already here is refused": "S5 S6",
@@ -58,7 +44,6 @@ MISSES = {
         "a special is not matched by its title": "N25",
         "a post named with the next episode's title is taken": "S27",
         "untagged anime at 1080p ranks under a 720p web copy": "N17",
-        "a raw with no subtitles is the next pick": "N18",
     }.items()
     for case in cases.split()
 }
@@ -176,6 +161,8 @@ SHOWS = {
         whole(1, 2),
     ),
     "N29": ({1: weekly("2025-06-01", 8)}, only(1, 1)),
+    "B2": ({1: weekly("2025-04-01", 12)}, only(1, 4)),
+    "W3": ({1: weekly("2025-04-01", 12)}, only(1, 4)),
     "W1": ({1: weekly("2019-03-01", 6)}, only(1, 1)),
 }
 TITLES = {
@@ -235,7 +222,10 @@ def profile(home, case, kind):
         return row.fetchone()[0]
     if case["home"] == "B":
         return home.profile(kind, "Bluray-2160p")
-    return home.profile(kind, "Bluray-1080p", preferred_language="en")
+    original = int(case["home"] == "D")
+    return home.profile(
+        kind, "Bluray-1080p", preferred_language="en", prefer_original_language=original
+    )
 
 
 def file_fields(release, gb, hdr):
