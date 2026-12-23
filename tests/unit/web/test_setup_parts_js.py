@@ -6,6 +6,8 @@ import json
 from functools import cache
 from pathlib import Path
 
+import pytest
+
 from tests.helpers.node_batch import run_node
 
 HARNESS = Path(__file__).parent / "js" / "setup_parts_harness.js"
@@ -213,11 +215,35 @@ def test_another_plex_server_is_said_before_its_libraries_are_saved():
     assert "Saving forgets the old one’s ticks, folders and cleanup limits." in words
 
 
-def test_what_did_not_come_over_is_neither_counted_nor_listed():
+def test_what_did_not_come_over_is_counted_but_not_listed():
     seen = _out()["leftBehind"]
     assert seen["title"] == "Brought in"
-    assert "Lantern" not in seen["words"] and "behind" not in seen["words"]
+    assert "3 films or series couldn’t be brought in" in seen["words"]
+    assert "Lantern" not in seen["words"] and "switch" not in seen["words"]
     assert seen["other"] == "Bring in your series too"
+
+
+def test_a_move_that_brought_nothing_says_so_and_why_before_and_after():
+    seen = _out()["whatStayed"]["nothing"]
+    why = "be brought in: mediaman couldn’t match them in TMDB."
+    assert f"5 films or series can’t {why}" in seen["ahead"]
+    assert seen["title"] == "Nothing came over"
+    assert f"5 films or series couldn’t {why}" in seen["after"]
+    assert "switch the other" not in seen["after"]
+
+
+def test_a_move_that_left_some_behind_does_not_advise_switching_the_other_app_off():
+    seen = _out()["whatStayed"]["some"]
+    assert "2 films or series can’t be brought in" in seen["ahead"]
+    assert seen["title"] == "Brought in"
+    assert "2 films or series couldn’t be brought in" in seen["after"]
+    assert "switch the other" not in seen["after"]
+
+
+def test_a_move_that_brought_everything_says_the_other_app_can_go():
+    seen = _out()["whatStayed"]["all"]
+    assert "brought in:" not in seen["ahead"] + seen["after"]
+    assert "You can switch the other" in seen["after"]
 
 
 def test_the_password_box_for_a_press_that_saves_nothing_does_not_offer_to_save():
@@ -314,10 +340,10 @@ def test_a_move_that_brought_everything_goes_on_to_the_next_part_by_itself():
     assert "2 titles are still wanted" in seen["done"][0][1]
 
 
-def test_a_move_that_left_titles_behind_goes_on_too_without_a_word_about_them():
-    seen = _out()["moveEnded"]["leftBehind"]
-    assert seen["done"] and seen["done"][0][0] == "library"
-    assert "Shed" not in seen["done"][0][1]
+@pytest.mark.parametrize("name", ["leftBehind", "partly"])
+def test_a_move_that_left_something_behind_stays_to_say_so(name):
+    seen = _out()["moveEnded"][name]
+    assert (seen["done"], seen["stage"]) == ([], "moved")
 
 
 def test_a_move_of_one_app_stays_to_offer_the_other():
