@@ -106,50 +106,84 @@ async function heldChange() {
   return { p, later, writes };
 }
 
+/* A page in a silence, what it posts, and *up()*: mediaman back, until its reads are answered. */
+async function silence() {
+  const p = page();
+  p.server.how = 'away';
+  const read = p.end(p.api.get('/a', { hold: true }));
+  await p.pass(5000);
+  const posts = () => p.sent.filter((s) => s[0] === 'POST').map((s) => s[1]);
+  const up = async () => {
+    p.server.how = 'up';
+    for (let i = 0; i < 80 && read.is === 'waits'; i++) await p.pass(500);
+    await p.pass(10);
+  };
+  return { p, posts, up };
+}
+
 const scenarios = {
-  async heldWritesInOrder() {
-    const p = page();
-    p.server.how = 'away';
-    p.end(p.api.get('/a', { hold: true }));
-    await p.pass(5000);
-    p.server.takes['/first'] = 3000;
-    const first = p.end(p.api.post('/first', {}));
-    const second = p.end(p.api.post('/second', {}));
-    p.server.how = 'up';
-    const writes = () => p.sent.filter((s) => s[0] === 'POST').map((s) => s[1]);
-    for (let i = 0; i < 20 && !writes().length; i++) await p.pass(500);
-    await p.pass(1000);
-    const early = writes();
-    await p.pass(10000);
-    return { early, sent: writes(), ends: [first.is, second.is] };
+  // A held write that is slow keeps no other address back.
+  async heldWritesGoAtOnce() {
+    const { p, posts, up } = await silence();
+    p.server.takes['/one'] = 1e9;
+    p.end(p.api.post('/one', {}));
+    p.end(p.api.post('/two', {}));
+    await up();
+    const back = posts();
+    await p.pass(3000);
+    p.end(p.api.post('/three', {}));
+    await p.pass(10);
+    return { back, after: posts() };
   },
-  async heldWriteAfterAFailedOne() {
-    const p = page();
-    p.server.how = 'away';
-    p.end(p.api.get('/a', { hold: true }));
-    await p.pass(5000);
-    const first = p.end(p.api.post('/first', {}));
-    const second = p.end(p.api.post('/second', {}));
-    p.server.how = 'cut';
-    p.server.only = '/first';
+  async heldWritesToOneAddress() {
+    const { p, posts, up } = await silence();
+    p.server.takes['/w'] = 1e9;
+    const ends = [p.end(p.api.post('/w', {})), p.end(p.api.post('/w', {}))];
+    await up();
     await p.pass(20000);
-    return { sent: p.sent.filter((s) => s[0] === 'POST').map((s) => s[1]), ends: [first.is, second.is] };
-  },
-  async heldWriteNeverAnswered() {
-    const p = page();
-    p.server.how = 'away';
-    p.end(p.api.get('/a', { hold: true }));
-    await p.pass(5000);
-    p.server.takes['/first'] = 1e9;
-    const first = p.end(p.api.post('/first', {}));
-    const second = p.end(p.api.post('/second', {}));
-    p.server.how = 'up';
-    const writes = () => p.sent.filter((s) => s[0] === 'POST').map((s) => s[1]);
-    for (let i = 0; i < 20 && !writes().length; i++) await p.pass(500);
-    await p.pass(20000);
-    const early = writes();
+    const early = posts().length;
     await p.pass(6000);
-    return { early, sent: writes(), ends: [first.is, second.is] };
+    return { early, then: posts().length, ends: ends.map((e) => e.is) };
+  },
+  async heldWritesGivenUp() {
+    const { p, posts } = await silence();
+    const stop = new AbortController();
+    const first = p.end(p.api.post('/w', {}));
+    const stopped = p.end(p.api.post('/w', {}, { signal: stop.signal }));
+    const third = p.end(p.api.post('/w', {}));
+    stop.abort();
+    await settle();
+    const aborted = stopped.error;
+    for (let i = 0; i < 200 && !p.reach.lost(); i++) await p.pass(500);
+    await p.pass(1);
+    return { aborted, lost: [first.is, third.is], sent: posts().length };
+  },
+  // The machine sleeps on a held press: what it was pressed for is long past.
+  async heldOverANight() {
+    const { p, up } = await silence();
+    const later = withLater(p);
+    const write = p.end(p.api.post('/w', {}));
+    later.change();
+    later.go();
+    await p.pass(1000);
+    await p.sleep(10 * 3600000);
+    p.hear('pagehide');
+    await p.pass(10);
+    const gone = p.sent.filter((s) => s[0] !== 'GET').length;
+    await up();
+    return { gone, sent: p.sent.filter((s) => s[0] !== 'GET').length, said: write.message };
+  },
+  async queuedWritesAsThePageGoes() {
+    const { p, posts, up } = await silence();
+    p.server.takes['/w'] = 1e9;
+    for (let i = 0; i < 3; i++) p.end(p.api.post('/w', {}));
+    await up();
+    const before = posts().length;
+    p.hear('pagehide');
+    await p.pass(10);
+    const gone = posts().length;
+    await p.pass(200000);
+    return { before, gone, kept: p.kept.length, after: posts().length };
   },
   async late() {
     const out = {};
@@ -242,10 +276,12 @@ const scenarios = {
     const lost = { said: p.said[0], read, poll: poll.is };
     const lights = p.lights;
     await p.pass(200000);
-    const slower = p.lights - lights;
+    const early = p.lights - lights;
+    await p.pass(100000);
+    const slower = p.lights - lights - early;
     p.server.how = 'up';
     await p.pass(15000);
-    return { before, lost, slower, poll: poll.is, after: p.reach.lost(), last: p.said.pop() };
+    return { before, lost, early, slower, poll: poll.is, after: p.reach.lost(), last: p.said.pop() };
   },
   // Eighty seconds of silence, then a night asleep: the first failure of the morning says nothing.
   async night() {

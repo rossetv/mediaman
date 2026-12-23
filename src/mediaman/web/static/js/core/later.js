@@ -29,6 +29,7 @@
       var done = false; // past Undo
       var held = null; // aborts the request MM.api still holds
       var sent = false;
+      var pressed = null;
       function forget() {
         var at = pending.indexOf(item);
         if (at >= 0) pending.splice(at, 1);
@@ -41,6 +42,7 @@
           held.abort();
         }
         done = true;
+        pressed = pressed || Date.now();
         var mine = held = new AbortController();
         function over(settle, value) {
           if (held !== mine) return;
@@ -50,6 +52,7 @@
         request(what.method, what.url, body, {
           keepalive: !!keepalive,
           signal: mine.signal,
+          pressed: pressed,
           onSend: function () { sent = true; forget(); }
         }).then(function (answer) { over(resolve, answer); }, function (err) { over(reject, err); });
       };

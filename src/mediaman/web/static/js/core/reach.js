@@ -8,8 +8,9 @@
  *   began()          when the latest silence began, by Date.now()
  *   lost()           whether the silence has gone on long enough to be said
  *   words(asOf)      what is said then: {title, line}; *asOf*: when what is shown was read, if it was
- *   when(fn, hold)   fn(true) once mediaman answers, or fn(false) once it is lost; with *hold* it
- *                    waits on until it answers. Returns what gives the wait up
+ *   when(fn, hold, now)  fn(true) once mediaman answers, or fn(false) once it is lost; with *hold*
+ *                    it waits on until it answers; with *now* it is not spread out among the
+ *                    others. Returns what gives the wait up
  *   ask(fn)          looks now, and calls fn once that look has ended
  *   watch(fn)        fn() as lost() changes, and now and then while it is lost, for its words' age
  *   DOUBT, SILENT    what a write, and a read, are told that got no answer
@@ -73,7 +74,7 @@
   }
 
   function tell(wait, ok) {
-    if (ok) wait.late = setTimeout(function () { wait.fn(true); }, Math.random() * SPREAD_MS);
+    if (ok) wait.late = setTimeout(function () { wait.fn(true); }, wait.now ? 0 : Math.random() * SPREAD_MS);
     else wait.fn(false);
   }
 
@@ -108,7 +109,7 @@
 
   function pace() {
     var gone = Date.now() - since;
-    return (gone < LOST_MS ? 2000 : gone < 300000 ? 10000 : 30000) * (0.8 + Math.random() * 0.4);
+    return (gone < 300000 ? 3000 : 10000) * (0.8 + Math.random() * 0.4);
   }
 
   function next(ms) {
@@ -180,8 +181,8 @@
 
   /* ── Who waits ── */
 
-  function when(fn, hold) {
-    var wait = { fn: fn, hold: !!hold, late: null };
+  function when(fn, hold, now) {
+    var wait = { fn: fn, hold: !!hold, now: !!now, late: null };
     waits.push(wait);
     // Somebody asks anew though it is lost: a look now says whether that still holds.
     if (given && !hold) ask(function () {});
