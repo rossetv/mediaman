@@ -46,7 +46,7 @@
 .setg-pg .dlgf-date__in { width: 200px; min-width: 0; max-width: 100%; min-height: 40px; font-size: calc(15rem / 17); }
 .dlgf-date:focus { outline: none; }
 .setg-pg .dlgf-flds .dlgf-date__in { width: 100%; }
-.setg-pg .dlgf .thresh-field .dlgf-limit { width: 104px; max-width: 104px; }
+.setg-pg .dlgf .thresh-field .dlgf-limit { width: calc(104rem / 17); max-width: calc(104rem / 17); }
 .dlgf-use .setg-row-sub > span { font-variant-numeric: tabular-nums; }
 .dlgf-meter { display: block; width: 100%; max-width: 260px; margin-top: 8px; border-radius: var(--r-pill); background: var(--s4); }
 .dlgf-meter::-webkit-progress-bar { background: var(--s4); border-radius: var(--r-pill); }

@@ -12,7 +12,6 @@ from __future__ import annotations
 import logging
 import os
 import sqlite3
-from collections.abc import Iterable, Sequence
 from datetime import timedelta
 from typing import Any
 
@@ -177,39 +176,18 @@ def _delete(conn: sqlite3.Connection) -> dict[str, Any]:
     return {"state": "some" if len(lacking) < len(folders) else "none", "line": line}
 
 
-def asks(
-    conn: sqlite3.Connection, listed: Iterable[tuple[Sequence[str], int]] = ()
-) -> list[dict[str, Any]]:
-    """The empty library folders a person is to say are connected, as ``{id, path, warning}``;
-    *listed* as ``presence.warning`` takes it."""
-    if engine_mode() != "on":
-        return []
-    from mediaman.domain.engine.library import presence, store
-
-    waiting = set(presence.waiting(conn))
-    return [
-        {"id": r["id"], "path": r["path"], "warning": presence.warning(conn, r["path"], listed)}
-        for r in store.list_root_folders(conn)
-        if r["path"] in waiting
-    ]
-
-
-def admin_state(conn: sqlite3.Connection, username: str, *, look: bool = True) -> dict[str, Any]:
+def admin_state(conn: sqlite3.Connection, username: str) -> dict[str, Any]:
     """What an admin is told of the parts of setup; ``source`` is how the library question was
-    answered (``arr``, ``plex``, ``plex_pending``, ``empty`` or None). Without *look* no disk is
-    waited for, as ``read_state`` says.
+    answered (``arr``, ``plex``, ``plex_pending``, ``empty`` or None).
     """
     source = get_string_setting(conn, SOURCE_KEY) or None
-    state = read_state(conn, username, source, look=look)
+    state = read_state(conn, username, source)
     return {**state, "admin": True, "source": source}
 
 
-def read_state(
-    conn: sqlite3.Connection, username: str, source: str | None, *, look: bool = True
-) -> dict[str, Any]:
+def read_state(conn: sqlite3.Connection, username: str, source: str | None) -> dict[str, Any]:
     """Everything the page shows the admin *username*; *source* is how the library question was
-    answered, or None. Without *look* no disk is waited for, and ``asks``, which needs one, is
-    left empty.
+    answered, or None.
     """
     progress = read_progress(conn)
     hidden = get_setting(conn, "overview_hidden", default=[])
@@ -229,6 +207,5 @@ def read_state(
         "email": _email(conn),
         "address": get_string_setting(conn, "base_url") or None,
         "delete": _delete(conn),
-        "asks": asks(conn) if look else [],
         "hidden": [k for k in HIDEABLE if isinstance(hidden, list) and k in hidden],
     }

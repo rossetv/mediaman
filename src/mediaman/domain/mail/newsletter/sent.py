@@ -17,6 +17,7 @@ logger = logging.getLogger(__name__)
 SENT_KEY = "newsletter_sent"
 MAILED_PICKS_KEY = "newsletter_picks_sent"
 INVITED_KEY = "newsletter_invited"
+LAST_KEY = "newsletter_last"
 _KEPT_PICKS = 60
 WEEK = timedelta(days=7)
 #: A mail that has not gone for weeks covers no more than this.
@@ -68,6 +69,26 @@ def write_sent(conn: sqlite3.Connection, sent: Sent | None) -> None:
         {"since": sent.since.isoformat(), "at": sent.at.isoformat(), "to": sorted(sent.to)}
     )
     _put(conn, SENT_KEY, value or None)
+
+
+def read_last(conn: sqlite3.Connection) -> tuple[datetime, int] | None:
+    """When a weekly mail, sent by hand or planned, last went and to how many; None when none
+    is recorded or the record cannot be read."""
+    row = conn.execute("SELECT value FROM settings WHERE key = ?", (LAST_KEY,)).fetchone()
+    if row is None:
+        return None
+    try:
+        held = json.loads(row["value"])
+        at, to = parse_iso_utc(held["at"]), int(held["to"])
+    except (ValueError, TypeError, KeyError):
+        logger.warning("newsletter.last_unreadable")
+        return None
+    return None if at is None else (at, to)
+
+
+def write_last(conn: sqlite3.Connection, last: tuple[datetime, int] | None) -> None:
+    """Record when the latest send went and to how many. Does not commit."""
+    _put(conn, LAST_KEY, last and json.dumps({"at": last[0].isoformat(), "to": last[1]}))
 
 
 def read_mailed_picks(conn: sqlite3.Connection) -> dict[str, list[tuple[str, int]]]:

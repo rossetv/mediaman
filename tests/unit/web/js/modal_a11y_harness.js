@@ -102,6 +102,15 @@ const scenarios = {
     p.key('Escape');
     return { before, open, closed: p.inert(), focused: p.focused() };
   },
+  // Tab past a dialog's last control to the button of a message that stays, and on round.
+  tabToMessage() {
+    const p = page();
+    p.setup('low').open();
+    p.$('ui-toast-host').append(build(p.doc, ['div', { class: 'ui-toast' }, ['button', { id: 'dismiss' }]]));
+    p.$('low-yes').focus();
+    const go = (shiftKey) => { p.key('Tab', { shiftKey }); return p.focused(); };
+    return [go(false), go(false), go(true)];
+  },
   // Tab in a menu over a dialog, whose own handler gives the focus back to its button.
   menuOver() {
     const p = page();

@@ -157,7 +157,10 @@
       else if (it.seasons && it.seasons.length > 1) out.push(it.seasons.length + ' seasons');
     }
     if (right.pct !== null && right.text.slice(-1) !== '%') out.push(Math.floor(right.pct) + '%');
-    if (!it && !card.group && card.release_date) out.push('Out ' + TV.rows.day(card.release_date));
+    if (!it && !card.group && card.release_date) {
+      var says = card.kind === 'show' ? 'Out ' : card.at_home ? 'At home from ' : 'In cinemas from ';
+      out.push(says + TV.rows.day(card.release_date));
+    }
     return out;
   }
 

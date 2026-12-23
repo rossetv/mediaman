@@ -443,7 +443,91 @@
     });
   }
 
+  /* ── Back ── */
+
+  // Each thing that lies over a page holds a history entry, so that Back takes the top one only.
+  var layers = [];     // what Back closes, the top one last
+  var held = 0;        // the entries added for them
+  var base = 0;        // the depth of the page's own entry under them
+  var stepping = null; // while a step back of our own is under way: the address to keep
+  var lateStep = null;
+  var hearing = false; // a popstate of someone else's is being taken: no entry is added by it
+  var settled = [];    // run once the history is in line
+
+  function here() { var s = global.history.state; return (s && s.mmBack) || 0; }
+
+  function follow() {
+    if (stepping !== null) return;
+    if (layers.length < held) {
+      var over = here() - base - layers.length;
+      held = layers.length;
+      // None where the page has since gone on to an entry of its own.
+      if (over > 0) {
+        stepping = global.location.href;
+        lateStep = setTimeout(stepped, 1000); // a browser that never answers
+        global.history.go(-over);
+        return;
+      }
+    }
+    if (!held) base = here();
+    while (held < layers.length) {
+      var at = global.location.pathname + global.location.search + global.location.hash;
+      global.history.pushState(Object.assign({}, global.history.state, { mmBack: base + ++held }), '', at);
+    }
+    settled.splice(0).forEach(function (fn) { fn(); });
+  }
+
+  function stepped() {
+    clearTimeout(lateStep);
+    var href = stepping;
+    stepping = null;
+    // The entry gone back to may name what has since been replaced, as the episode before.
+    if (href !== global.location.href) global.history.replaceState(global.history.state, '', href);
+    follow();
+  }
+
+  /* Back calls *close* while this is the top. The function returned gives the entry up once it has
+     closed another way, and runs *done* when the history is back in line: navigate from there. */
+  function onBack(close) {
+    var history = global.history;
+    if (!history || !history.pushState || !global.addEventListener || hearing) {
+      return function (done) { if (done) done(); };
+    }
+    var layer = { close: close };
+    layers.push(layer);
+    follow();
+    return function (done) {
+      var at = layers.indexOf(layer);
+      if (at >= 0) layers.splice(at, 1);
+      if (done) settled.push(done);
+      // Once what takes its place has said so.
+      setTimeout(follow, 0);
+    };
+  }
+
+  // Ahead of the page's own listeners: under what is closed nothing changed, and they hear nothing.
+  if (global.addEventListener) {
+    global.addEventListener('popstate', function (e) {
+      if (stepping !== null) {
+        e.stopImmediatePropagation();
+        stepped();
+        return;
+      }
+      var left = held ? Math.max(0, here() - base) : 0;
+      if (left >= held) {
+        hearing = true;
+        setTimeout(function () { hearing = false; }, 0);
+        return;
+      }
+      e.stopImmediatePropagation();
+      held = left;
+      while (layers.length > left) layers.pop().close();
+      follow();
+    }, true);
+  }
+
   global.UIFeedback = {
+    onBack: onBack,
     confirm: confirmDialog,
     dismissConfirm: function () {
       var was = open.length > 0;

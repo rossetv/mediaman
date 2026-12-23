@@ -94,7 +94,7 @@ const scenarios = {
   async stands() {
     const of = (cards) => cards.map((c, i) => ({ ...c, ref: 'tmdb-movie-' + i, key: 'movie-' + i, title: 'T' + i }));
     const cards = of([
-      aCard('', {}), aCard('', { evicted: true }), aCard('', { release_date: '2026-03-14' }), aCard('', { state: 'wanted' }), aCard('', { unplayed: 'Disk isn’t connected' }),
+      aCard('', {}), aCard('', { evicted: true }), aCard('', { release_date: '2026-03-14' }), aCard('', { release_date: '2026-03-14', at_home: true }), aCard('', { state: 'wanted' }), aCard('', { unplayed: 'Disk isn’t connected' }),
       asked('', HALF), asked('', { state: 'downloading', percent: 52 }), asked('', { state: 'downloading', percent: 9, minutes: 20, season: 4 }, { kind: 'show' }),
       asked('', { state: 'almost_ready' }), asked('', { state: 'queued' }), asked('', { state: 'waiting_for_space' }), asked('', { state: 'needs_attention', stuck: 'admin' }),
       asked('', { state: 'searching', looking: true }), asked('', { state: 'searching', told: 'none_found', sought: true, group: 'looking' }), asked('', { state: 'coming', day: '2026-03-14' }), asked('', { state: 'coming' }),
@@ -108,7 +108,7 @@ const scenarios = {
     });
     const usual = read();
     // The same with downloads out of reach.
-    t.answers['app/search?q=abcd&only=library'] = t.answers['app/search?q=abcd'] = { library: [], elsewhere: cards.slice(0, 5).concat(cards[5], cards[9], cards[13], cards[14]), outage: 'unavailable' };
+    t.answers['app/search?q=abcd&only=library'] = t.answers['app/search?q=abcd'] = { library: [], elsewhere: cards.slice(0, 6).concat(cards[6], cards[10], cards[14], cards[15]), outage: 'unavailable' };
     await t.input('abcd');
     await t.step(800);
     return { usual, off: read(), heads: t.seen().filter((x) => x[0] === '#'), errors: t.errors };

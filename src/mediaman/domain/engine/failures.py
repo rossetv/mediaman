@@ -46,7 +46,7 @@ from mediaman.domain.engine.decide.types import TRY_AGAIN, Candidate, TitleConte
 from mediaman.domain.engine.decide.whose import Show
 from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.news_server import SET_ASIDE
-from mediaman.domain.engine.release.parsed import parse_release
+from mediaman.domain.engine.release.parsed import ParsedRelease, parse_release
 from mediaman.domain.engine.release.same import release_key
 
 logger = logging.getLogger(__name__)
@@ -555,6 +555,19 @@ def _round(conn: sqlite3.Connection, series_id: int) -> str:
     return (datetime.fromisoformat(latest) - namesakes.REST).isoformat() if latest else ""
 
 
+def _is_pack(parsed: ParsedRelease) -> bool:
+    """Whether a release brings a whole season, or more episodes than have their turn at once: "E01-E22"
+    is as much a pack as "S01"."""
+    # Imported here: it leads back to this module.
+    from mediaman.domain.engine.library import namesakes
+
+    series = parsed.series
+    return series is not None and (
+        series.is_full_season
+        or max(len(series.episodes), len(series.absolute_episodes)) > namesakes.AT_ONCE
+    )
+
+
 def _shut_packs(conn: sqlite3.Connection, series_id: int) -> dict[int, str]:
     """The seasons of which only a pack posted after the time given is taken, as so many of this
     round were wrong. An episode whose turn has just come opens no season to more of them."""
@@ -564,8 +577,7 @@ def _shut_packs(conn: sqlite3.Connection, series_id: int) -> dict[int, str]:
     since, came = "", dict[int, list[str]]()
     for season, release, at in state.wrong_releases(conn, series_id):
         since = since or _round(conn, series_id)
-        series = parse_release(release, "tv").series
-        if at >= since and series is not None and series.is_full_season:
+        if at >= since and _is_pack(parse_release(release, "tv")):
             came.setdefault(season, []).append(at)
     return {season: at[-1] for season, at in came.items() if len(at) >= namesakes.TRIES}
 
@@ -742,19 +754,21 @@ def _is_left(conn: sqlite3.Connection, grab: sqlite3.Row, reason: str) -> bool:
 def _is_shut(ctx: TitleContext, candidate: Candidate, bad: BadUploads) -> bool:
     """Whether *candidate* was posted too early for what it brings (``_shut``): each episode of it
     that has no file, or one that counts as none; or for a pack of its season (``_shut_packs``)."""
-    shut, held = bad.shut, candidate.episode_ids
-    until = [shut[e] for e in held if e in shut]
-    if any(e not in shut and e not in ctx.standings for e in held):
-        until = []
-    if candidate.season_pack and bad.packs:
+    held, posted = candidate.episode_ids, candidate.published_at
+
+    def too_early(until: Iterable[str]) -> bool:
+        times = [datetime.fromisoformat(at) for at in until]
+        return bool(times) and (posted is None or datetime.fromisoformat(posted) <= min(times))
+
+    if bad.packs and _is_pack(candidate.parsed):
         seasons = {e.season for e in ctx.episodes if e.id in held}
-        until += [bad.packs[s] for s in seasons if s in bad.packs]
-    if not until:
+        if any(too_early([bad.packs[s]]) for s in seasons if s in bad.packs):
+            return True
+    # An episode with a file that counts says nothing where the release brings one without.
+    lacking = [e for e in held if e not in ctx.standings]
+    if any(e not in bad.shut for e in lacking):
         return False
-    posted = candidate.published_at
-    return posted is None or datetime.fromisoformat(posted) <= min(
-        map(datetime.fromisoformat, until)
-    )
+    return too_early(bad.shut[e] for e in lacking or held if e in bad.shut)
 
 
 def blocked_for_its_names(

@@ -134,7 +134,7 @@ class LibraryWaking(LibraryAway):
 
 
 class LibraryAsks(LibraryAway):
-    """That folder is empty and waits for a person to say its disk is connected."""
+    """mediaman could not write to that folder when it was chosen."""
 
     def __init__(self, message: str, asks: Asks) -> None:
         super().__init__(message)

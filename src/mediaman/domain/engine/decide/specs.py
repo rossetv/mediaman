@@ -23,7 +23,7 @@ from dataclasses import replace
 
 from mediaman.domain.engine.api import Kind, RejectionKind
 from mediaman.domain.engine.decide.candidate import ids_agree, imdb_number
-from mediaman.domain.engine.decide.rank import left_out, name_key
+from mediaman.domain.engine.decide.rank import left_out, name_key, picture
 from mediaman.domain.engine.decide.reading import season_aside
 from mediaman.domain.engine.decide.types import (
     Candidate,
@@ -78,8 +78,13 @@ _PROFILE = RejectionKind.PROFILE
 _SIZE_BOUNDS = {720: (3, 150), 1080: (4, 300), 2160: (10, 500)}
 #: MB a minute under which a copy is taken only where there is no other.
 _THIN = {720: 5, 1080: 10, 2160: 25}
+# The same for a codec that needs about half the room; at 4K nearly every copy is in one.
+_THIN_LEAN = {720: 3, 1080: 6, 2160: 25}
+_LEAN_CODEC = re.compile(r"(?<![a-z0-9])(?:x265|h[-_. ]?265|hevc|av1)(?![a-z0-9])", re.I)
 # Anime groups that post the broadcast as it was; Erai-raws adds subtitles despite its name.
-_RAW_GROUP = re.compile(r"(?<!erai)-raws?$", re.I)
+# Without the hyphen only "Raws" as written so: "Straws" is no raw.
+_RAW_GROUP = re.compile(r"(?i:(?<!erai)-raws?)$|(?<![Ee]rai)(?<![Ee]rai-)(?:Raws|RAWS)$")
+_RAW_TAG = re.compile(r"\[raw\]", re.I)
 _FRENCH_SUBTITLES = re.compile(r"(?<![a-z0-9])(?:vostfr|subfrench)(?![a-z0-9])", re.I)
 
 
@@ -460,11 +465,13 @@ def awkward(candidate: Candidate, ctx: TitleContext) -> str:
     if wish != "fr" and _FRENCH_SUBTITLES.search(candidate.name):
         return "it has French subtitles"
     if ctx.series_type == "anime":
-        raw = _RAW_GROUP.search(candidate.parsed.release_group or "")
+        group = candidate.parsed.release_group or ""
+        raw = _RAW_GROUP.search(group) or _RAW_TAG.search(candidate.name)
         # An anime is small for its length, so its size says nothing.
         return "it is a raw, with no subtitles" if raw else ""
     per_minute = _mb_per_minute(candidate, ctx)
-    floor = _THIN.get(candidate.quality.resolution)
+    floors = _THIN_LEAN if _LEAN_CODEC.search(candidate.name) else _THIN
+    floor = floors.get(candidate.quality.resolution)
     if per_minute is None or floor is None or per_minute >= floor:
         return ""
     return "it is a very small file for how long it runs"
@@ -568,17 +575,22 @@ def _upgrade(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
         quality=candidate.quality,
         revision=candidate.revision,
         score=ctx.merged.language_score(list(candidate.languages), ctx.original_language),
+        sound=ctx.merged.sound(list(candidate.languages), ctx.original_language),
+        third=ctx.merged.is_third(list(candidate.languages), ctx.original_language),
         release_group=candidate.parsed.release_group,
     )
     only_alone = "" if chosen(candidate, ctx) else awkward(candidate, ctx)
+    wrong_colours = ""
+    if picture(candidate, ctx) < 0 and not chosen(candidate, ctx):
+        wrong_colours = "it has Dolby Vision alone, wrong in colour on a screen without it"
     for slot in _slots(candidate, ctx):
         current = ctx.standings.get(slot)
         if current is None:
             if _is_of_the_file(candidate, ctx, slot):
                 text = "it is the release of the very file that is to be replaced"
                 return [Refusal(RejectionKind.EXISTING_FILE, text, Reason.NOT_AN_UPGRADE)]
-            if slot in ctx.dubbed and only_alone:
-                text = f"{only_alone}, so it does not replace the file there"
+            if slot in ctx.dubbed and wrong_colours:
+                text = f"{wrong_colours}, so it does not replace the file there"
                 return [Refusal(RejectionKind.EXISTING_FILE, text, Reason.NOT_AN_UPGRADE)]
             if slot in ctx.dubbed and _cannot_tell(candidate, ctx):
                 text = "it may be another title, which nothing in it would tell"
@@ -591,15 +603,17 @@ def _upgrade(candidate: Candidate, ctx: TitleContext) -> list[Refusal]:
         stopped = slot in ctx.stopped
         better = is_upgrade(ctx.merged, current, offered, series_type=ctx.series_type)
         sure = not _cannot_tell(candidate, ctx)
-        if better and not stopped and not own and not only_alone and sure:
+        # A poor copy in a better language is still worth more than the file.
+        barred = wrong_colours or (only_alone if offered.heard >= current.heard else "")
+        if better and not stopped and not own and not barred and sure:
             continue
         text = "it is no better than the file already there"
         if stopped:
             text = "a person stopped another copy of the file already there"
         elif own:
             text = "it is the release the file already there came from"
-        elif better and only_alone:
-            text = f"{only_alone}, so it does not replace the file there"
+        elif better and barred:
+            text = f"{barred}, so it does not replace the file there"
         elif better:
             text = "it may be another title, which nothing in it would tell"
         elif current.score >= PREFERRED_LANGUAGE_SCORE > offered.score:

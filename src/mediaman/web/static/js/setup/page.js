@@ -197,7 +197,7 @@
       onward(asked, true);
       rows[asked].look();
     } else {
-      var next = setup.first(parts, ctx.state);
+      var next = setup.next(parts, ctx.state);
       if (next) onward(next, true);
       if (asked === 'title' && title) want.scrollIntoView({ block: 'nearest' });
     }

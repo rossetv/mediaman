@@ -297,11 +297,11 @@ def test_deleting_rules_is_rate_limited(api, conn):
     assert cs.get_profile(conn, pid) is not None
 
 
-def test_adding_an_empty_root_folder_does_not_mark_it(api, tmp_path):
+def test_adding_an_empty_root_folder_marks_it(api, tmp_path):
     folder = tmp_path / "tv"
     folder.mkdir()
 
     resp = api.post("/api/engine/roots", json={"kind": "tv", "path": str(folder)})
 
     assert resp.status_code == 201
-    assert not (folder / ".mediaman-root").exists()
+    assert (folder / ".mediaman-root").is_file()

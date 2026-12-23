@@ -813,8 +813,11 @@ def test_a_season_that_says_it_includes_its_extras_is_taken():
 def _with_file(languages: list[str], original: str = "en") -> TitleContext:
     ctx = _movie(refuse_without_preferred_language=False)
     score = ctx.merged.language_score(languages, original)
+    sound = ctx.merged.sound(languages, original)
     return replace(
-        ctx, original_language=original, standings={7: Standing(q.WEBDL_720P, score=score)}
+        ctx,
+        original_language=original,
+        standings={7: Standing(q.WEBDL_720P, score=score, sound=sound)},
     )
 
 

@@ -887,11 +887,21 @@
         return said.join(' ');
       }
 
-      // A failed sync's words stay until closed; the next press takes them away.
+      // A failed sync's words stay until closed, or until Settings is left, where they would lie
+      // over Watch's buttons; the next press takes them away.
       var failure = null;
-      function sayFailed(message) {
-        failure = window.UIFeedback.toast(message, { variant: 'error', close: function () {} });
+      function sayFailed(message, passing) {
+        var stays = !passing && window.MM.you.shown('settings');
+        failure = window.UIFeedback.toast(message, stays ? { variant: 'error', close: function () {} } : { variant: 'error' });
+        var button = document.getElementById('btn-sync-library');
+        var over = failure.getBoundingClientRect(), under = button.getBoundingClientRect();
+        if (over.top < under.bottom && over.bottom > under.top && over.left < under.right && over.right > under.left) {
+          button.scrollIntoView({ block: 'center' });
+        }
       }
+      document.addEventListener('mm:you-hidden', function () {
+        if (failure) window.UIFeedback.dismiss(failure);
+      });
 
       var syncBtn = document.getElementById('btn-sync-library');
       if (syncBtn) syncBtn.addEventListener('click', function () {
@@ -925,7 +935,8 @@
           })
           .catch(function (err) {
             syncBtn.textContent = 'Failed';
-            sayFailed(MM.api.messageOf(err, 'Library sync failed'));
+            // How long to wait is soon untrue.
+            sayFailed(MM.api.messageOf(err, 'Library sync failed'), err && err.status === 429);
           })
           .then(function () {
             setTimeout(function () {

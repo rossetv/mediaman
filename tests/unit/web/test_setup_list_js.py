@@ -88,15 +88,6 @@ def test_finishing_names_only_what_would_be_lost():
     assert losses["moved"] == []
 
 
-def test_a_folder_that_waits_for_a_yes_is_shown_on_return_and_named_before_finishing():
-    seen = _out("state")["asks"]
-    assert seen["row"] == ["bad", "An empty folder waits for your yes"]
-    assert seen["heading"] == ["One thing to fix", "Is the disk of /media/films connected?"]
-    assert seen["first"] == "plex"  # as the page opens
-    assert seen["next"] not in ("plex", None)  # after a later step
-    assert any("/media/films" in line for line in seen["losses"])
-
-
 def test_the_code_is_sent_at_its_eighth_letter_once_read_as_the_server_reads_it():
     door = _out("door")
     assert door["early"] == 0

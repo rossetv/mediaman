@@ -73,7 +73,7 @@
 .dlg .yo-row__sub.dlg-t-bad { color: var(--danger-text); }
 .dlg .yo-row__sub.dlg-t-care { color: var(--warning); }
 .dlg-row { min-height: 60px; }
-.dlg-row__n { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.dlg-row__n { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .dlg-row.is-dim .dlg-letter, .dlg-row.is-dim .glyph { opacity: .5; }
 .dlg-row.is-dim .dlg-row__n { color: var(--t3); }
 .dlg-letter { font: 600 15px/1 var(--font-display); background: var(--s5); }

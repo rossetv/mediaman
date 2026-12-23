@@ -320,6 +320,13 @@ def _begin(
         return _record_delete_intent(conn, media_id, "engine", target, files), files
 
 
+def _has_other_links(path: str) -> bool:
+    try:
+        return os.lstat(path).st_nlink > 1
+    except OSError:
+        return False
+
+
 def _run_delete(
     conn: sqlite3.Connection,
     engine: Engine,
@@ -351,8 +358,11 @@ def _run_delete(
     broke: Exception | None = None
     folders, began = _disk_folders(conn, files), time.monotonic()
     noted: dict[str, int] = {}
+    linked: set[str] = set()
     try:
         with entered(folders) as got_on:
+            # Read while the files are there: removing one with other links frees nothing.
+            linked = {path for path in files if _has_other_links(path)}
 
             def note(path: str, size: int) -> None:
                 got_on()
@@ -390,7 +400,7 @@ def _run_delete(
         )
     )
     left = files.keys() - gone
-    freed = sum(files[path].size_bytes for path in gone)
+    freed = sum(files[path].size_bytes for path in gone - linked)
     done = not left and not plan.missing[media_id]
     if done:
         _confirm_delete_intent(conn, intent_id)

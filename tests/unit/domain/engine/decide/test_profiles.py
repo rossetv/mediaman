@@ -134,3 +134,21 @@ def test_a_profile_is_read_from_the_stored_row(conn):
         ("cam",),
         None,
     )
+
+
+@pytest.mark.parametrize(
+    "rules",
+    [
+        {"preferred_language": "en"},
+        {"preferred_language": None, "prefer_original_language": True},
+    ],
+    ids=["english asked for", "the original asked for"],
+)
+def test_a_file_stored_with_no_language_is_not_made_worse_by_a_bare_dub(rules):
+    base, merged = base_and_merged(LIBRARY, None, json.dumps(rules))
+    named = {"languages": '["unknown"]', "release_title": "Example.Show.S01E01.DUBBED.1080p-GRP"}
+    plain = {**named, "release_title": "Example.Show.S01E01.1080p-GRP"}
+    bare, untagged = (
+        file_standing(_file("WEBDL-1080p", **f), merged, "ja") for f in (named, plain)
+    )
+    assert bare.score >= untagged.score

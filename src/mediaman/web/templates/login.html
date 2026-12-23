@@ -5,10 +5,10 @@
 
 {% block title %}Sign in · mediaman{% endblock %}
 
-{% block head %}<link rel="stylesheet" href="/static/css/_password.css?v={{ static_v }}">
+{% block head %}<link rel="stylesheet" href="/static/css/_password.css?v={{ asset_v('css/_password.css') }}">
 {#- A refusal is the answer to a sign-in, which faded away. Not deferred: the fade in must be asked for before the first paint. #}
 {%- if error %}
-<script src="/static/js/fade-in.js?v={{ static_v }}"></script>
+<script src="/static/js/fade-in.js?v={{ asset_v('js/fade-in.js') }}"></script>
 {%- endif %}{% endblock %}
 
 {% block content %}
@@ -77,10 +77,10 @@
     </div>
   </div>
 </div>
-<script src="/static/js/signed-out.js?v={{ static_v }}" defer></script>
-<script src="/static/js/submit-guard.js?v={{ static_v }}" defer></script>
-<script src="/static/js/show-password.js?v={{ static_v }}" defer></script>
+<script src="/static/js/signed-out.js?v={{ asset_v('js/signed-out.js') }}" defer></script>
+<script src="/static/js/submit-guard.js?v={{ asset_v('js/submit-guard.js') }}" defer></script>
+<script src="/static/js/show-password.js?v={{ asset_v('js/show-password.js') }}" defer></script>
 {% endblock %}
 
 {# Not deferred: it makes room for a refusal's line before the page is first drawn. #}
-{% block overlays %}<script src="/static/js/login.js?v={{ static_v }}"></script>{% endblock %}
+{% block overlays %}<script src="/static/js/login.js?v={{ asset_v('js/login.js') }}"></script>{% endblock %}

@@ -86,6 +86,7 @@ _STAYS = {
     "arrived_today": "has something new",
     "unreadable": "can’t be read",
     "outside_folders": "is where mediaman may not delete",
+    "cannot_delete": "has files mediaman can’t delete",
     "hardlinked": "has files linked elsewhere",
     "shared_file": "shares its files with another title",
     "later_season_stays": _LATER_STAYS,

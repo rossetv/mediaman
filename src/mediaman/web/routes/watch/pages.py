@@ -1453,6 +1453,7 @@ def watch_shell(
             "is_admin": is_admin,
             "q": q,
             "tmdb_configured": tmdb_configured,
+            "libraries_picked": bool(libraries),
             "picks_on": picks_on,
             "asked_waiting": set_up and asked_waiting,
             "dl_open": dl_open,

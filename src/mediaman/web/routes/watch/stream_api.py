@@ -898,6 +898,7 @@ class _SegmentResponse(StreamingResponse):
         length = {"Content-Length": str(segment.length)} if segment.length is not None else None
         super().__init__(content, media_type=segment.content_type, headers=length)
         self._give_back: Callable[[], None] | None = done
+        self._drop = segment.drop
 
     def _done(self) -> None:
         # The timer and the answer's end both run on the event loop: one of them gives it back.
@@ -913,6 +914,8 @@ class _SegmentResponse(StreamingResponse):
         finally:
             timer.cancel()
             self._done()
+            # Not in _done: the timer runs that while a slow client is still being sent the body.
+            self._drop()
 
 
 async def _rest_of(first: bytes, chunks: Iterator[bytes]) -> AsyncIterator[bytes]:

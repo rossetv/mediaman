@@ -2278,3 +2278,12 @@ def test_only_an_admin_s_home_has_the_storage_meter_and_keep(
 
     assert ('data-space-open="storage"' in html) is as_admin
     assert ("watch-admin.js" in html) is as_admin
+
+
+def test_an_empty_home_asks_for_libraries_only_while_none_is_ticked(
+    app_factory, conn, plex, monkeypatch, admin
+):
+    insert_settings(conn, plex_url="http://plex.invalid:32400", plex_token="tok")
+    assert "Pick the libraries" in _page(app_factory, conn, monkeypatch, "/", admin).text
+    insert_settings(conn, plex_libraries='["1"]')
+    assert "Pick the libraries" not in _page(app_factory, conn, monkeypatch, "/", admin).text

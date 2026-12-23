@@ -1,5 +1,5 @@
-"""What a person is told of an empty library folder that waits for their yes, and where they
-give it. ``presence.waiting`` says which folders wait: any other folder away has its disk away.
+"""What a person is told of a library folder mediaman could not write to when it was chosen, and
+where they choose it again. Any other folder away has its disk away.
 """
 
 from __future__ import annotations
@@ -18,19 +18,17 @@ _FOLDERS = {"movie": "films", "tv": "TV", "anime": "anime"}
 
 def words(asks: Asks) -> str:
     """What an admin is told of a waiting folder."""
-    if asks.unwritable:
-        return f"mediaman can’t write to the {asks.folder} folder. Check its permissions."
-    return f"The {asks.folder} folder is empty. Say whether its disk is connected."
+    return f"mediaman can’t write to the {asks.folder} folder. Check its permissions."
 
 
 def viewer_words(folder: str) -> str:
-    """The same as whoever cannot answer it is told it."""
-    return f"The {folder} folder is empty. It waits for an admin."
+    """The same as whoever cannot mend it is told it."""
+    return f"mediaman can’t write to the {folder} folder. An admin has to look at it."
 
 
 def pages(conn: sqlite3.Connection) -> dict[str, Asks]:
     """By path, each library folder that waits."""
-    waiting = set(presence.waiting(conn))
+    waiting = set(presence.unmarked(conn))
     if not waiting:
         return {}
     libraries = config_store.list_library_settings(conn)
@@ -43,7 +41,7 @@ def pages(conn: sqlite3.Connection) -> dict[str, Asks]:
         first = min(users, key=lambda s: s["kind"] == "anime", default=None)
         page = f"settings/files/library-{first['plex_library_id']}" if first else "settings/files"
         folder = _FOLDERS[(first or root)["kind"]]
-        found[root["path"]] = Asks(folder, page, presence.is_unmarked(conn, root["path"]))
+        found[root["path"]] = Asks(folder, page, unwritable=True)
     return found
 
 

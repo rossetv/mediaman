@@ -19,6 +19,7 @@ function page({ gets, post = 'ok' }) {
   const delays = [];
   const calls = { get: 0, post: 0 };
   doc.dispatchEvent = () => {};
+  const readers = [];
   const ctx = {
     performance,
     document: doc, Promise, Array, Object, encodeURIComponent,
@@ -30,6 +31,8 @@ function page({ gets, post = 'ok' }) {
   vm.createContext(ctx);
   ['core/dom.js'].forEach((f) => vm.runInContext(fs.readFileSync(path.join(JS, f), 'utf8'), ctx));
   const fail = (status, error) => Object.assign(new Error(error), { status, error });
+  // The header's strip, which the ready notice listens to.
+  ctx.MM.downloading = { subscribe: (fn) => { readers.push(fn); return () => { readers.splice(readers.indexOf(fn), 1); }; } };
   ctx.MM.api = {
     // As the real one does on a page that stays: the poll asks when it comes due.
     poll: (ask) => () => ask(),
@@ -62,6 +65,8 @@ function page({ gets, post = 'ok' }) {
     delay: () => delays[timers.findIndex(Boolean)],
     hide: async (hidden) => { doc.hidden = hidden; (doc.listeners.visibilitychange || []).forEach((f) => f()); await settle(); },
     calls, seen,
+    strip: async (state) => { readers.slice().forEach((f) => f({ items: [{ key: 'movie-9', state }] })); await settle(); },
+    listening: () => readers.length,
   };
   return card;
 }
@@ -85,6 +90,19 @@ const at = (step) => ({ step, reason: null, tried: true });
 const done = at('done');
 
 const scenarios = {
+  // The title comes in on the strip: the sheet asks then, not when its own wait ends, and once.
+  async noticed() {
+    const p = page({ gets: [at('downloading'), at('done')] });
+    p.open();
+    await settle();
+    await p.strip('downloading');
+    const before = p.calls.get;
+    await p.strip('ready');
+    const out = { asked: p.calls.get - before, title: p.shown().title, listening: p.listening() };
+    await p.strip('ready');
+    out.again = p.calls.get - before;
+    return out;
+  },
   // A card opened by a failed play, where the swap is done already: that copy did not play either, so
   // the offer is made again; the old done is not taken for the new swap, and a done that comes while
   // the card watches is the ready card.

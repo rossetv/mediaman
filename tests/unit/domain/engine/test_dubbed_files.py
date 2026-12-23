@@ -180,6 +180,12 @@ def test_a_look_that_finds_nothing_new_writes_nothing(show):
     assert show.conn.total_changes == before
 
 
+def test_a_file_of_a_bare_dub_is_not_marked(show):
+    show.tagged(1, "Harbour.Lights.S01E{:02d}.DUBBED.1080p.WEB.H264-GRP", '["en"]')
+    show.show_is(original_language="ja", profile_overrides='{"preferred_language": "de"}')
+    assert _marked(show) == []
+
+
 @pytest.mark.parametrize("outcome", ["none_taken", search_state.ALL_LEFT_OUT])
 def test_a_search_that_took_nothing_says_that_the_right_copy_is_not_offered(show, outcome):
     job = search_state.enqueue(show.conn, Unit("tv", show.old, 1), "backlog", ISO)

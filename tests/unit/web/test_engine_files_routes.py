@@ -3,14 +3,20 @@ rules that are in use."""
 
 from __future__ import annotations
 
+import json
+import subprocess
 import threading
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 from mediaman.domain.engine import config_store as cs
 from mediaman.domain.engine import quality_files
+from mediaman.domain.engine.api import TitleKey
+from mediaman.domain.engine.importing import run
 from mediaman.domain.engine.library import presence, store, wanted
+from mediaman.domain.engine.live import lost
 from mediaman.domain.engine.migrate import config as migrate_config
 from mediaman.platform.db.engine_schema import DEFAULT_PROFILE_NAMES
 from mediaman.platform.rate_limit.instances import SETTINGS_WRITE_LIMITER
@@ -451,116 +457,219 @@ def test_rules_a_title_has_nothing_to_fall_back_from_are_not_deleted(api, conn, 
     assert api.delete("/api/engine/profiles/999?let_go=1").status_code == 404
 
 
-def test_an_empty_folder_saved_is_asked_about_and_marked_only_by_a_yes(api, conn, tmp_path):
+def _empty_library(api, tmp_path):
     films = tmp_path / "films"
     films.mkdir()
-
     saved = api.post(URL, json={"libraries": [_setup("1", "movie", films)]})
-
     assert saved.status_code == 200, saved.text
-    [root] = saved.json()["roots"]
-    assert root["asks"] and not (films / ".mediaman-root").exists()
-    said = api.post(f"/api/engine/roots/{root['id']}/connected")
-    assert said.status_code == 200, said.text
-    assert (films / ".mediaman-root").is_file()
-    assert not api.get(URL).json()["roots"][0]["asks"]
+    return films, saved.json()
 
 
-@pytest.mark.parametrize(
-    ("then", "status", "code"),
-    [("gone", 409, "not_found_on_disk"), ("read only", 409, "cannot_write")],
-)
-def test_a_yes_that_cannot_be_acted_on_says_why(
-    api, conn, tmp_path, monkeypatch, then, status, code
-):
-    from mediaman.domain.engine.importing import run
-
-    films = tmp_path / "films"
-    films.mkdir()
-    root = store.add_root_folder(conn, "movie", str(films), NOW)
-    if then == "gone":
-        films.rmdir()
-    else:
-        monkeypatch.setattr(run, "mark_root", lambda _: False)
-
-    said = api.post(f"/api/engine/roots/{root}/connected")
-
-    assert (said.status_code, said.json()["error"]) == (status, code)
-    assert str(films) in said.json()["message"]
+def _emptied(conn, films):
+    """The library held a film Plex still lists, and is empty now without its marker."""
+    insert_media_item(conn, id="t", file_path=f"{films}/Film/film.mkv")
+    (films / "Film").mkdir()
+    presence.note_seen(conn, run.mark_root)
+    (films / "Film").rmdir()
+    (films / presence.MARKER).unlink()
 
 
-def test_a_folder_the_yes_could_not_mark_is_listed_as_one_that_cannot_be_written_to(
+def test_an_empty_folder_saved_is_used_at_once_with_a_sentence_and_no_question(api, conn, tmp_path):
+    films, saved = _empty_library(api, tmp_path)
+
+    [root] = saved["roots"]
+    assert (films / presence.MARKER).is_file() and presence.away(conn) == []
+    assert not (root["unmarked"] or root["away"])
+    assert len(saved["said"]) == 1 and str(films) in saved["said"][0]
+
+
+def test_a_folder_emptied_by_hand_is_used_again_once_it_is_saved_again(api, conn, tmp_path):
+    films, saved = _empty_library(api, tmp_path)
+    root = saved["roots"][0]["id"]
+    _emptied(conn, films)
+    assert api.get(URL).json()["roots"][0]["away"]
+
+    # A save that names no folder says nothing of its disk.
+    api.post(URL, json={"libraries": [{"plex_library_id": "1", "monitor_new": "all"}]})
+    assert presence.away(conn) == [str(films)]
+
+    again = {"plex_library_id": "1", "root_folder_id": root}
+    saved = api.post(URL, json={"libraries": [again]}).json()
+    assert not saved["roots"][0]["away"] and presence.away(conn) == []
+
+
+def test_a_folder_saved_is_used_though_the_engine_looks_at_it_before_it_is_marked(
     api, conn, tmp_path, monkeypatch
 ):
-    from mediaman.domain.engine.importing import run
+    save = quality_files.save
 
-    films = tmp_path / "films"
-    films.mkdir()
-    root = store.add_root_folder(conn, "movie", str(films), NOW)
+    def looked_at(*args, **kwargs):
+        added = save(*args, **kwargs)
+        presence.note_seen(args[0], run.mark_root)
+        return added
+
+    monkeypatch.setattr(quality_files, "save", looked_at)
+    films, saved = _empty_library(api, tmp_path)
+
+    assert not saved["roots"][0]["away"]
+    assert (films / presence.MARKER).is_file()
+
+
+def test_a_library_put_in_a_folder_whose_disk_is_away_leaves_it_away(api, conn, tmp_path):
+    films, saved = _empty_library(api, tmp_path)
+    _emptied(conn, films)
+
+    other = {"plex_library_id": "4", "kind": "movie", "root_folder_id": saved["roots"][0]["id"]}
+    saved = api.post(URL, json={"libraries": [other]}).json()
+
+    assert saved["said"] == [presence.AWAY.format(folder=films)]
+    assert not (films / presence.MARKER).exists() and presence.away(conn) == [str(films)]
+
+
+def test_a_folder_that_takes_no_writing_is_told_so_and_tried_again(
+    api, conn, tmp_path, monkeypatch
+):
+    mark = run.mark_root
     monkeypatch.setattr(run, "mark_root", lambda _: False)
-    [before] = api.get(URL).json()["roots"]
+    films, saved = _empty_library(api, tmp_path)
+    [root] = saved["roots"]
+    assert saved["said"] == [presence.UNMARKED.format(folder=films)]
+    assert root["unmarked"] and not root["away"]
 
-    api.post(f"/api/engine/roots/{root}/connected")
+    url = f"/api/engine/roots/{root['id']}/connected"
+    refused = api.post(url)
+    assert refused.status_code == 409 and "can’t write" in refused.json()["message"]
+    monkeypatch.setattr(run, "mark_root", mark)
+    assert api.post(url).status_code == 200
+    assert presence.away(conn) == []
 
-    [after] = api.get(URL).json()["roots"]
-    assert (before["unmarked"], after["unmarked"]) == (False, True)
 
-
-def test_a_folder_asked_about_says_what_plex_still_lists_in_it(api, conn, tmp_path):
-    films = tmp_path / "films"
+def _unplugged_with_a_film(conn, films, root):
+    """The library's disk, with a film the engine has on record, goes and leaves *films* bare."""
+    movie = store.add_movie(conn, tmdb_id=7, title="Film", now=NOW, root_folder_id=root, path="F")
+    store.add_movie_file(conn, movie, "film.mkv", NOW, size_bytes=1)
+    conn.commit()
+    (films / "F").mkdir()
+    (films / "F" / "film.mkv").write_bytes(b"x")
+    presence.note_seen(conn, run.mark_root)
+    films.rename(films.with_name("unplugged"))
     films.mkdir()
-    api.post(URL, json={"libraries": [_setup("1", "movie", films)]})
-    assert api.get(URL).json()["roots"][0]["warning"] == ""  # asked, and Plex lists nothing there
-
-    insert_media_item(conn, id="t", file_path=f"{films}/Film/film.mkv")
-
-    [root] = api.get(URL).json()["roots"]
-    assert root["asks"] and "Plex still lists 1 title in this folder" in root["warning"]
+    return movie
 
 
-def test_a_yes_that_another_path_of_the_folder_contradicts_is_answered_with_why(
+def _film_is_kept(conn, movie):
+    assert lost.let_go(conn, TitleKey("movie", 7)) is lost.Kept.AWAY
+    assert store.get_movie(conn, movie)["file_id"] is not None
+    assert not wanted.wanted_movies(conn, lambda *_: False)
+
+
+def test_the_first_save_of_a_library_leaves_an_away_folder_away_until_it_is_chosen_again(
     api, conn, tmp_path
 ):
-    films, linked = tmp_path / "films", tmp_path / "linked"
-    films.mkdir()
-    linked.symlink_to(films)
-    store.add_root_folder(conn, "movie", str(films), NOW)
-    root = store.add_root_folder(conn, "movie", str(linked), NOW)
-    conn.execute(  # said of a disk that is not there now
-        "INSERT INTO engine_meta (key, value) VALUES (?, 'yes:elsewhere')",
-        (f"library_seen:{films}",),
-    )
-    conn.commit()
-
-    said = api.post(f"/api/engine/roots/{root}/connected")
-
-    assert (said.status_code, said.json()["error"]) == (409, "said_elsewhere")
-    assert str(linked) in said.json()["message"]
-
-
-def test_a_yes_to_a_disk_always_slow_to_write_is_kept_and_lands_late(
-    api, conn, tmp_path, monkeypatch
-):
-    from mediaman.domain.engine.importing import run
-
     films = tmp_path / "films"
     films.mkdir()
     root = store.add_root_folder(conn, "movie", str(films), NOW)
-    written, write = threading.Event(), run.mark_root
+    movie = _unplugged_with_a_film(conn, films, root)
+    first = {"plex_library_id": "1", "kind": "movie", "root_folder_id": root}
 
-    def slow(folder):
-        written.wait(5)
-        return write(folder)
+    saved = api.post(URL, json={"libraries": [first]}).json()
 
-    monkeypatch.setattr(run, "mark_root", slow)
-    monkeypatch.setattr(disk_reads, "_DEADLINE_SECONDS", 0.5)
+    _film_is_kept(conn, movie)
+    assert saved["said"] == [presence.AWAY.format(folder=films)]
+    assert list(films.iterdir()) == []
+    again = api.post(URL, json={"libraries": [{"plex_library_id": "1", "root_folder_id": root}]})
+    assert not again.json()["roots"][0]["away"]
 
-    said = api.post(f"/api/engine/roots/{root}/connected")
 
-    assert (said.status_code, said.json()["error"]) == (409, "disk_silent")
-    assert "Try again in a moment" in said.json()["message"]
-    assert presence.waiting(conn) == [str(films)]  # nothing matches until it lands
-    written.set()
-    for read in [t for t in threading.enumerate() if t.name == "disk-read"]:
-        read.join(5)
-    assert (presence.away(conn), presence.waiting(conn)) == ([], [])
+def test_a_press_left_over_on_an_old_page_takes_no_bare_mount_point_for_the_library(
+    api, conn, tmp_path
+):
+    films, saved = _empty_library(api, tmp_path)
+    root = saved["roots"][0]["id"]
+    movie = _unplugged_with_a_film(conn, films, root)
+
+    pressed = api.post(f"/api/engine/roots/{root}/connected")
+
+    assert pressed.status_code == 409
+    assert pressed.json()["message"] == presence.AWAY.format(folder=films)
+    assert list(films.iterdir()) == []
+    _film_is_kept(conn, movie)
+
+
+@pytest.mark.parametrize("mode", [0o555, 0], ids=["read only", "closed"])
+def test_a_library_that_takes_no_writing_is_told_as_that_by_the_page_and_a_press(
+    api, conn, tmp_path, mode
+):
+    films, saved = _empty_library(api, tmp_path)
+    assert not saved["roots"][0]["unmarked"]
+    (films / "Film").mkdir()
+    films.chmod(mode)
+    if run.os.access(films, run.os.W_OK):
+        pytest.skip("root may write anywhere")
+    try:
+        [root] = api.get(URL).json()["roots"]
+        pressed = api.post(f"/api/engine/roots/{root['id']}/connected")
+    finally:
+        films.chmod(0o755)
+    assert (root["unmarked"], root["away"]) == (True, False)
+    assert pressed.status_code == 409 and "connected" not in pressed.json()["message"]
+    assert api.post(f"/api/engine/roots/{root['id']}/connected").status_code == 200
+
+
+def test_the_page_draws_each_folders_note_from_what_the_server_sends(
+    api, conn, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("MEDIAMAN_DELETE_ROOTS", str(tmp_path))
+    shut, gone, well = (tmp_path / name for name in ("shut", "gone", "well"))
+    for folder in (shut, gone, well):
+        folder.mkdir()
+    libraries = [_setup("1", "movie", shut), _setup("2", "tv", gone), _setup("3", "tv", well)]
+    assert api.post(URL, json={"libraries": libraries}).status_code == 200
+    (shut / "Film").mkdir()
+    _emptied(conn, gone)
+    shut.chmod(0o555)
+    if run.os.access(shut, run.os.W_OK):
+        pytest.skip("root may write anywhere")
+    try:
+        sent = api.get(URL).text
+    finally:
+        shut.chmod(0o755)
+
+    harness = Path(__file__).parent / "js" / "settings_files_lists_harness.js"
+    drawn = subprocess.run(
+        ["node", str(harness), "served", sent], capture_output=True, text=True, timeout=30
+    )
+
+    assert drawn.returncode == 0, drawn.stderr
+    notes = json.loads(drawn.stdout)
+    assert "can’t write to this folder" in notes["1"]
+    assert "isn’t connected" in notes["2"]
+    assert notes["3"] == "", json.loads(sent)["roots"]
+
+
+def test_a_mended_folder_with_files_gone_is_told_as_away_and_one_choice_takes_it(
+    api, conn, tmp_path
+):
+    films, saved = _empty_library(api, tmp_path)
+    root = saved["roots"][0]["id"]
+    movie = store.add_movie(conn, tmdb_id=7, title="Film", now=NOW, root_folder_id=root, path="F")
+    store.add_movie_file(conn, movie, "film.mkv", NOW, size_bytes=1)
+    conn.commit()
+    (films / presence.MARKER).unlink()
+    again = {"libraries": [{"plex_library_id": "1", "root_folder_id": root}]}
+    films.chmod(0o555)
+    try:
+        if run.os.access(films, run.os.W_OK):
+            pytest.skip("root may write anywhere")
+        assert api.post(URL, json=again).json()["roots"][0]["unmarked"]
+    finally:
+        films.chmod(0o755)
+
+    [read] = api.get(URL).json()["roots"]
+    pressed = api.post(f"/api/engine/roots/{root}/connected")
+
+    assert (read["unmarked"], read["away"]) == (False, True)
+    assert pressed.json()["message"] == presence.AWAY.format(folder=films)
+    assert not (films / presence.MARKER).exists()
+    [chosen] = api.post(URL, json=again).json()["roots"]
+    assert (chosen["unmarked"], chosen["away"]) == (False, False)

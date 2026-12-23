@@ -6959,6 +6959,51 @@ const scenarios = {
     return p.elsewhere.sent.filter((s) => /cast\/stream$/.test(s.post)).map((s) => s.body);
   },
 
+  /* Original picked over burned signs and songs, then a TV of the browser's own chosen. */
+  async away_signs_ask(p) {
+    p.replies[0] = answer('1080p-8000', FORCED_BURNED);
+    await streamPlays(p, 600);
+    p.replies.push(answer('original', Object.assign({}, TRACKS, { subtitle: null })));
+    click(p.q('[data-quality="original"]'));
+    p.tick(400);
+    await settle();
+    await streamPlays(p, 600);
+    await settle();
+    if (p.win.serverPlays === 'air') await airPlays(p);
+    else await castPlays(p);
+    return {
+      here: startCalls(p).pop().body.subtitle || null,
+      tv: p.elsewhere.sent.filter((s) => /cast\/stream$/.test(s.post)).map((s) => s.body.subtitle || null),
+    };
+  },
+
+  /* A subtitle picked while this video starts again for another sound, which waits for that start,
+     and the Chromecast chosen before it has answered: the stream the Chromecast is given has the
+     subtitle (`serverPlays` 'had') or not. */
+  async away_pick_while_starting(p) {
+    p.replies[0] = answer('best', TRACKS);
+    await streamPlays(p, 30);
+    const way = castWay();
+    p.win.MM.playOn.register(way);
+    p.replies.push({ ok: new Promise(() => {}) });
+    // With that sound the server already plays these subtitles.
+    if (p.win.serverPlays === 'had') p.held.trackAnswer = { audio: '62', subtitle: '71' };
+    p.elsewhere.castFails.push(() => Promise.resolve(Object.assign({ stream_id: 'cx', url: '/api/cast/Tx/index.m3u8', duration_s: 3000, quality: 'auto' },
+      TRACKS, { audio: '62', subtitle: p.win.serverPlays === 'had' ? '71' : null })));
+    await pickTrack(p, '[data-audio="62"]');
+    await pickTrack(p, '[data-subtitle="71"]');
+    await openSheet(p);
+    await pickRow(p, 'cast');
+    mediaPlays(way.media, 30);
+    await settle();
+    p.tick(1000);
+    await settle();
+    return {
+      kept: p.calls.filter((c) => /\/api\/watch\/tracks\//.test(c.url) && c.body).map((c) => c.body),
+      casts: p.elsewhere.sent.filter((s) => /cast\/stream$/.test(s.post)).map((s) => s.body.subtitle || null),
+    };
+  },
+
   async away_sheet(p) {
     await streamPlays(p, 30);
     if (p.win.WebKitPlaybackTargetAvailabilityEvent) p.elsewhere.nearby();
