@@ -1,7 +1,11 @@
-/* Watch: the Storage panel's Activity tab, for admins: what the server is busy with, the line
- * down and up, CPU and memory by app, now and over a period. Asks /api/activity every two
- * seconds while the tab is on show and nothing when it is not. Every graph is drawn here, in
- * SVG; one grows into the panel to be read closely. Needs watch/core.js and watch/space.js.
+/* Watch: the Storage panel's Activity tab, for admins: how the server is, in a sentence; what
+ * needs them, each with the button that mends it; what goes on right now; and the server's three
+ * measures, each a line that opens to its past and reads the moment under the finger. Asks
+ * /api/activity every two seconds while the tab is on show, and for the past only when it is
+ * looked at. Needs watch/core.js, watch/space.js, downloads/list.js and downloading.js.
+ *
+ *   MMWatch.activity.shown(yes)  the tab is on show, or is not
+ *   MMWatch.activity.peek()      asks once, for the count on the tab
  */
 (function () {
   'use strict';
@@ -10,1794 +14,963 @@
   var core = watch.core;
   var byId = core.byId;
   var el = core.el;
-  var toArray = core.toArray;
   var MM = window.MM;
+  var icon = MM.dom.icon;
 
   var pane = byId('space-activity');
-  var root = byId('space');
-  if (!pane || !root) return;
-  var panel = root.querySelector('.space__panel');
-  var foot = root.querySelector('.act-foot');
-  var SVG = 'http://www.w3.org/2000/svg';
+  var tab = byId('space-tab-activity');
+  if (!pane || !tab) return;
 
   var EVERY = 2000;
-  var ROLL_MS = 420;
-  var ROLL_PX = 4;
-  var BAR_MS = 800;
-  var RETRY_SEEN_MS = 600;
-  var EASE_OUT = 'cubic-bezier(.2,.8,.2,1)'; // --ease-out
+  var TRY_SEEN_MS = 600; // a Try again shows that it asks, however quick the answer
+  var LOST_AFTER = 2; // asks in a row that fail before mediaman is said to be out of reach
+  var KNOWN_MS = 2 * 60 * 1000; // how old an answer may be to be shown while a new one comes
+  var REREAD_MS = 10 * 60 * 1000; // the past on show is read anew this often: readings carry it on meanwhile
+  var KEEP_S = 30; // seconds between the readings kept to carry the past on
+  var DONE_MS = 20000; // how long a press that was taken may be in showing: NZBGet says so some seconds later
+  var MOVED_MS = 350; // a row that has just slid under the finger was not the one meant
+  var FEW = 5; // lines of what needs an admin, before "Show n more"
+  var MIB = 1024 * 1024;
+
   var PERIODS = [
-    { id: 'live', label: 'Live', span: 60, note: 'the last minute', every: EVERY },
-    { id: '1h', label: '1 h', span: 3600, note: 'the last hour', every: 15000 },
-    { id: '24h', label: '24 h', span: 86400, note: 'the last 24 hours', every: 60000 },
-    { id: '7d', label: '7 d', span: 7 * 86400, note: 'the last 7 days', every: 300000 },
-    { id: '30d', label: '30 d', span: 30 * 86400, note: 'the last 30 days', every: 900000 }
+    { id: 'minute', name: 'Minute', span: 60 },
+    { id: '1h', name: 'Hour', span: 3600 },
+    { id: '24h', name: 'Day', span: 86400 },
+    { id: '7d', name: 'Week', span: 7 * 86400 },
+    { id: '30d', name: 'Month', span: 30 * 86400 }
   ];
-  /* One colour per app, the same in the line, the bars, the keys and the graphs. */
-  var APPS = [
-    { id: 'plex', name: 'Plex' },
-    { id: 'nzbget', name: 'NZBGet' },
-    { id: 'mediaman', name: 'mediaman' }
+  /* Each measure, and who it is cut by, from the bottom of its graph up. */
+  var MEASURES = [
+    { id: 'net', name: 'Internet', cut: ['dl', 'plex', 'mm'] },
+    { id: 'cpu', name: 'Processor', cut: ['dl', 'plex', 'mm', 'other'] },
+    { id: 'mem', name: 'Memory', cut: ['dl', 'plex', 'mm', 'other'] }
   ];
-  var KIB = 1024;
-  var GIB = KIB * KIB * KIB;
+  /* What a button says while its press is on its way, and beside it where nothing came of that. */
+  var PRESSES = {
+    retry: { doing: 'Trying…', still: 'Still no answer. Start NZBGet on the machine it runs on.' },
+    resume: { doing: 'Resuming…', still: 'NZBGet is still paused.' }
+  };
+  var WHO = { dl: 'Downloads', plex: 'Plex', mm: 'mediaman', other: 'The rest' };
+  var NET_STEPS = [5, 10, 20, 40, 60, 80, 100, 150, 200, 500, 1024, 2048, 5120].map(function (n) { return n * MIB; });
 
   var on = false; // the tab is on show
-  var data = null; // the newest answer
-  var partial = false; // it is only what was known without asking a source
-  var failed = false;
-  var signedOff = false; // signed out: nothing is asked again until the tab is opened anew
-  var period = PERIODS[0];
-  var SHOWS = [{ id: 'all', label: 'All' }, { id: 'needs', label: 'Needs you' }];
-  var showing = 'all'; // which of Working on's lines are on show
-  var hist = {}; // by period id: { now, points, since }
-  var histFailed = {}; // by period id: the last ask for it failed
-  var slideMs = EVERY; // how long a graph takes to slide on: the time between the last two answers
-  var lastAnswer = 0;
+  var gen = 0; // moves whenever what is on its way is no longer wanted
   var timer = null;
-  var histTimer = null;
-  var gen = 0;
-  var built = false;
-  var N = {}; // the nodes that are filled on every answer
-  var charts = {}; // by name
-  var big = null; // the graph grown into the panel
+  var data = null; // the newest answer
+  var cameAt = 0;
+  var stepMs = EVERY; // the time between the last two answers
+  var fails = 0; // in a row
+  var conn = ''; // '', 'lost' or 'out': signed out
+  var live = []; // the last minute's points
+  var tail = []; // points kept since the page opened, to carry the past on to now
+  var past = {}; // by period: { state: 'wait' | 'ok' | 'failed', points, step, since, at }
+  var trying = false; // Try again, beside the verdict, is on its way
+  var words = null; // MM.settings.downloadingWords, once asked for
 
-  /* ── Small things ── */
+  var N = null; // the nodes that are written over
+  var wasOk = null;
+  var all = false; // every line of what needs an admin
+  var busy = {}; // the entries whose button is at work, by id: until when, once it was answered
+  var said = {}; // what an entry's button got for an answer, by id
+  var open = ''; // the open measure
+  var period = PERIODS[1];
+  var spot = null; // the point under the finger, in the open measure
 
-  function reduce() { return core.reduceMotion(); }
-  function add(node) {
-    for (var i = 1; i < arguments.length; i++) if (arguments[i]) node.append(arguments[i]);
-    return node;
-  }
-  function icon(name) { return MM.dom.icon(name); }
-  function svg(tag, attrs) {
-    var n = document.createElementNS(SVG, tag);
-    Object.keys(attrs || {}).forEach(function (k) { n.setAttribute(k, attrs[k]); });
-    return n;
-  }
+  function calm() { return core.reduceMotion(); }
   function known(v) { return typeof v === 'number' && isFinite(v); }
-  var plural = core.plural;
+  function text(node, to) { MM.dom.setText(node, to); }
+  function measure(id) { return MEASURES.filter(function (m) { return m.id === id; })[0]; }
 
-  var rate = window.MM.dom.rate;
-  function bytes(b) {
-    if (!known(b)) return '—';
-    var gb = b / KIB / KIB / KIB;
-    if (gb >= 100) return Math.round(gb) + ' GB';
-    if (gb >= 1) return gb.toFixed(1) + ' GB';
-    return Math.round(b / KIB / KIB) + ' MB';
-  }
-  /* What is still to come, to the nearest GB: short enough for the queue's line. */
-  function bytesWhole(b) {
-    if (!known(b)) return '—';
-    var gb = b / KIB / KIB / KIB;
-    var mb = Math.round(b / KIB / KIB);
-    return gb >= 1 || mb >= KIB ? Math.round(gb) + '\u00a0GB' : mb + '\u00a0MB';
-  }
-  /* A graph's scale, in the unit its steps were picked in: whole KB below 1 MB, MB, then GB. */
-  function scaleRate(b) {
-    var mb = b / KIB / KIB;
-    if (mb >= 1000) return +(mb / KIB).toFixed(1) + '\u00a0GB/s';
-    return mb < 1 ? Math.round(b / KIB) + '\u00a0KB/s' : +mb.toFixed(1) + '\u00a0MB/s';
-  }
-  /* "1 h 5 min", "2 h", "40 min", with no line break inside a figure. */
-  function hoursMinutes(minutes) {
-    if (minutes < 60) return minutes + '\u00a0min';
-    var rest = minutes % 60;
-    return Math.floor(minutes / 60) + '\u00a0h' + (rest ? ' ' + rest + '\u00a0min' : '');
-  }
-  function gbOnly(b) { return known(b) ? (b / KIB / KIB / KIB).toFixed(1) : '—'; }
-  /* Under 1% to a tenth, so a busy app never reads as "0.0%"; from 1% whole. */
-  function pct(n) {
-    if (!known(n)) return '—';
-    var tenth = Math.round(n * 10) / 10;
-    if (n > 0 && tenth === 0) return '<0.1%';
-    return n > 0 && tenth < 1 ? tenth.toFixed(1) + '%' : Math.round(n) + '%';
-  }
-  function mbps(b) { return Math.round(b * 8 / 1e6) + ' Mbps'; }
+  /* ── Words ── */
 
-  function clock(at, withDay) {
-    var d = new Date(at * 1000);
-    var t = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    return withDay ? shortDay(d) + ', ' + t : t;
-  }
-  /* The locale's own weekday, day and month, with day and month kept on one line. */
-  function shortDay(d) {
-    var parts = new Intl.DateTimeFormat([], { weekday: 'short', day: 'numeric', month: 'short' }).formatToParts(d);
-    return parts.map(function (p, i) {
-      var between = p.type === 'literal' && parts[i - 1] && parts[i + 1] &&
-        ['day', 'month'].indexOf(parts[i - 1].type) >= 0 && ['day', 'month'].indexOf(parts[i + 1].type) >= 0;
-      return between ? p.value.replace(/ /g, '\u00a0') : p.value;
-    }).join('');
-  }
-  function clockSec(at) { return new Date(at * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }); }
-  function ago(at, now) {
-    var s = Math.max(0, now - at);
-    if (s < 90) return 'just now';
-    if (Math.round(s / 60) < 60) return Math.round(s / 60) + ' min ago';
-    if (s < 86400 * 2) return plural(Math.round(s / 3600), 'hour') + ' ago';
-    return plural(Math.round(s / 86400), 'day') + ' ago';
-  }
-  function whenLabel(at) {
-    if (period.span <= 60) return clockSec(at);
-    var today = new Date(at * 1000).toDateString() === new Date().toDateString();
-    return clock(at, period.span > 86400 || !today);
+  function rate(b) {
+    var mb = b / MIB;
+    if (mb >= 1000) return (mb / 1024).toFixed(1).replace('.0', '') + ' GB/s';
+    if (mb >= 9.95) return Math.round(mb) + ' MB/s';
+    if (mb >= 0.95) return mb.toFixed(1).replace('.0', '') + ' MB/s';
+    // To the ten, so that a line nobody uses stands still.
+    return b < 500 ? '0' : Math.max(1, Math.round(b / 10240)) * 10 + ' KB/s';
   }
 
-  /* ── Numbers that roll to their new value ── */
-
-  /* One change of text per answer, eased in on the compositor from the side it moved from: a
-     number counted frame by frame would lay the page out again on every frame. */
-  function count(node, value, fmt) {
-    var was = node._v;
-    node._v = value;
-    var text = fmt(value);
-    if (node.textContent === text) return;
-    node.textContent = text;
-    if (!known(value) || !known(was) || reduce() || !on || !node.animate) return;
-    if (node._roll) node._roll.cancel();
-    var from = value > was ? ROLL_PX : -ROLL_PX;
-    node._roll = node.animate([{ opacity: 0.25, transform: 'translateY(' + from + 'px)' }, { opacity: 1, transform: 'none' }], { duration: ROLL_MS, easing: EASE_OUT });
+  function share(n) {
+    return n > 0 && n < 0.1 ? '<0.1%' : n < 9.95 ? n.toFixed(1).replace('.0', '') + '%' : Math.round(n) + '%';
   }
 
-  function lower(text) { return text.charAt(0).toLowerCase() + text.slice(1); }
-  function setText(node, text) { if (node.textContent !== text) node.textContent = text; }
-
-  /* ── The figures of a point ── */
-
-  /* The server's memory in bytes, when Docker tells it. Plex gives the memory in use,
-     its own too, only as a share: without the size memory is shown in percent, and an app
-     measured in bytes has no share of it. */
-  function memTotal() { return data && known(data.mem_total) && data.mem_total > 0 ? data.mem_total : null; }
-  function share(v) { var total = memTotal(); return !known(v) ? null : total ? v / 100 * total : v; }
-  function memFmt() { return memTotal() ? bytes : pct; }
-
-  function appsOf(p) { return (p && p.apps) || {}; }
-  /* An app's CPU (i 0) or memory (i 1). */
-  function app(p, id, i) {
-    if (i === 1 && id === 'plex' && known(p.plex_mem_pct)) return share(p.plex_mem_pct);
-    if (i === 1 && !memTotal()) return null;
-    var a = appsOf(p)[id];
-    return a && known(a[i]) ? a[i] : null;
-  }
-  /* The whole server's CPU in percent, or its memory. */
-  function whole(p, i) { return i === 0 ? (known(p.cpu) ? p.cpu : null) : share(p.mem_pct); }
-  function knownSum(p, i) { return APPS.reduce(function (s, a) { return s + (app(p, a.id, i) || 0); }, 0); }
-  /* What the host does that no app named here does. */
-  function elseOf(p, i) {
-    var all = whole(p, i);
-    return all !== null ? Math.max(0, all - knownSum(p, i)) : null;
+  /* A measure's figure at a point, or one part's; "–" is not known, never 0. */
+  function figure(id, part, p) {
+    var v = p[id] && p[id][part];
+    if (!known(v)) return '–';
+    return id === 'net' ? rate(v) : part === 'total' ? Math.round(v) + '%' : share(v);
   }
 
-  /* ── Graphs ──
-     A point is drawn once, at its own time, and stays as it was drawn: the paths are laid out
-     from a fixed anchor time and the window slides over them by one transform. Only the scale
-     of a rate redraws them, and then each point keeps its place in time. */
+  function hm(at) { return new Date(at * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }); }
 
-  function niceMax(v, steps) {
-    for (var i = 0; i < steps.length; i++) if (v * 1.1 <= steps[i]) return steps[i];
-    return steps[steps.length - 1] * Math.ceil(v * 1.1 / steps[steps.length - 1]);
+  /* When a point was, for a period's readings: "12 seconds ago", "21:30", "Yesterday, 21:30". */
+  function when(at, now, span) {
+    var ago = Math.round(now - at);
+    if (span <= 60) return ago < 2 ? 'Now' : ago + ' seconds ago';
+    if (ago < 45) return 'Now';
+    var day = function (d) { return new Date(d.getFullYear(), d.getMonth(), d.getDate()); };
+    var then = new Date(at * 1000);
+    var days = Math.round((day(new Date(now * 1000)) - day(then)) / 86400000);
+    if (!days) return span <= 3600 ? hm(at) : 'Today, ' + hm(at);
+    if (days === 1) return 'Yesterday, ' + hm(at);
+    var said2 = days < 7 ? { weekday: 'long' } : { weekday: 'short', day: 'numeric', month: 'short' };
+    return then.toLocaleDateString('en-GB', said2).replace(',', '') + ', ' + hm(at);
   }
-  var MB = KIB * KIB;
-  // Steps under 1 MB are whole KB, and none is 1 MB: its half would read "512 KB/s". From
-  // there on whole GB, or a half, so no scale reads "1000 MB/s".
-  var RATE_STEPS = [500 / KIB, 2, 5, 10, 25, 50, 100, 150, 200, 250, 300, 400, 500, 750, KIB, 1.5 * KIB, 2 * KIB, 3 * KIB, 4 * KIB].map(function (x) { return x * MB; });
-  // Whole steps, so the larger graph's four divisions read whole too.
-  var CPU_STEPS = [20, 40, 60, 80, 100];
-  var MEM_STEPS = [2, 4, 8, 16, 32, 64, 128, 256, 512, 1024].map(function (x) { return x * GIB; });
-  var UP_STEPS = [50 / KIB, 100 / KIB, 250 / KIB, 500 / KIB, 1, 2, 5, 10, 25, 50, 100, 250, 500, 750, KIB, 2 * KIB].map(function (x) { return x * MB; });
-  // How far apart time labels may be: the seconds of Live need more room than "14:00".
-  var TICKS = [10, 15, 20, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400, 2 * 86400, 7 * 86400];
-  var SPANS_KEPT = 2; // spans the paths run on from their anchor before they are laid out again
 
-  /* The stretches a line is drawn through: it breaks where two points are further apart than
-     *gap* seconds, or where *get* has no value. The points alone decide it, not the window. */
-  function runsOf(pts, get, gap) {
+  function agoWords(ms) {
+    var minutes = Math.round(ms / 60000);
+    return minutes < 1 ? 'a moment ago' : minutes < 60 ? core.plural(minutes, 'minute') + ' ago'
+      : core.plural(Math.round(minutes / 60), 'hour') + ' ago';
+  }
+
+  /* ── The lines ── */
+
+  /* The sign of a line: of its kind, or of what its problem is about. */
+  function signOf(entry, needs) {
+    var p = entry.kind === 'problem' && entry.problems && entry.problems[0];
+    if (p) {
+      if (/_(login|key|password_unreadable|key_unreadable)$/.test(p.code)) return 'i-lock';
+      if (p.code === 'nzbget_paused') return 'i-pause';
+      if (p.code === 'nzbget_no_history') return 'i-clock-rotate-left';
+      if (/^nzbget_(news|no_news)/.test(p.code)) return 'i-globe';
+      if (p.about === 'nzbget') return 'i-arrow-down';
+      if (p.about === 'indexer' || /indexer/.test(p.code)) return 'i-magnifying-glass';
+      if (p.code === 'not_moved_over') return 'i-right-from-bracket';
+      return /^(folder|library|may_not|no_folder)/.test(p.code) ? 'i-folder-tree' : 'i-triangle-exclamation';
+    }
+    return {
+      stuck: 'i-arrow-down', downloading: 'i-arrow-down', starting: 'i-arrow-down', off: 'i-arrow-down',
+      looking: 'i-magnifying-glass', disk: 'i-hard-drive', plex_away: 'i-eye', scan: 'i-folder-tree', ai: 'i-sparkles'
+    }[entry.kind] || (needs ? 'i-triangle-exclamation' : 'i-circle-info');
+  }
+
+  /* Where a line or its button leads: the attributes of its link, or null. */
+  function way(to) {
+    if (!to) return null;
+    if (to === 'downloads') return { href: '/?dl=1', 'data-dl-open': '' };
+    if (to === '/storage') return { href: to, 'data-space-go': 'storage' };
+    if (to.charAt(0) === '/') return core.safePath(to) ? { href: to } : null;
+    return { href: '/?you=' + to };
+  }
+
+  function firstOf(sentences) { return (/^.*?[.!?](?=\s|$)/.exec(sentences || '') || [sentences || ''])[0]; }
+
+  /* What the server says of a problem, in Settings' own words; its place, where Settings has one. */
+  function lineOf(entry, needs) {
+    var p = !entry.title && entry.problems && entry.problems[0];
+    var its = p && (words ? words.problem(p, data.settings || {}) : { title: 'Something needs a look', text: p.text });
+    var line = {
+      k: entry.id,
+      id: entry.id,
+      act: '',
+      sign: signOf(entry, needs),
+      look: needs ? 'is-need' : entry.kind === 'ai' ? 'is-ai' : entry.live ? 'is-live' : '',
+      title: its ? its.title : entry.title || '',
+      why: its ? its.brief || its.text || '' : entry.why || '',
+      whole: true, // nothing else says the rest of it
+      value: entry.rate >= 500 ? rate(entry.rate) : '',
+      way: way(entry.to || (its && its.to) || (entry.more && entry.more.to))
+    };
+    // Titles it only counts, listed elsewhere than its button leads.
+    if (needs && entry.more && entry.more.to !== entry.to) line.more = entry.more;
+    var b = needs && entry.button;
+    if (b && (b.act !== 'go' || line.way)) {
+      line.act = b.act;
+      line.busy = !!busy[entry.id];
+      line.label = line.busy ? PRESSES[b.act].doing : b.label;
+      if (said[entry.id]) line.why = said[entry.id];
+    }
+    if (line.way && (!line.act || line.act === 'go')) {
+      line.whole = false;
+      if (its && !its.brief) line.why = firstOf(its.text);
+    }
+    return line;
+  }
+
+  /* Who is watching, a line for each. */
+  function watchers() {
+    var taken = {};
+    return data.sessions.map(function (s) {
+      var k = 'watch:' + [s.user, s.device, s.title].join('|');
+      while (taken[k]) k += '+';
+      taken[k] = true;
+      return {
+        k: k,
+        title: s.title || 'A title',
+        poster: s.poster || '',
+        show: / · (S\d|Season )/.test(s.title || ''),
+        why: s.own ? 'Playing in mediaman'
+          : [s.user || 'Someone', s.device || 'A player', s.paused ? 'paused' : s.transcode && 'converting'].filter(Boolean).join(' · '),
+        value: s.local === false && !s.own ? 'Away' : ''
+      };
+    });
+  }
+
+  function make(line) {
+    var li = el('li', 'act-row');
+    var pressed = !line.act && line.way;
+    var row = el(pressed ? 'a' : 'div', 'act-row__in');
+    row.append(el('span', 'act-row__lead'), el('span', 'act-text', [el('b'), el('small')]), el('span', 'act-row__v'));
+    if (pressed) row.append(icon('i-chevron-right'));
+    li.append(row);
+    if (line.act) li.append(el('span', 'act-row__b'));
+    return li;
+  }
+
+  /* What a line is built as; one that changes it is another line. */
+  function shapeOf(line) { return line.act ? 'button' : line.way ? 'link' : 'plain'; }
+
+  function write(node, name, value) {
+    if (value === null) node.removeAttribute(name);
+    else if (node.getAttribute(name) !== value) node.setAttribute(name, value);
+  }
+
+  function fill(li, line) {
+    li._id = line.id;
+    var row = li.firstChild;
+    var lead = row.firstChild;
+    var look = JSON.stringify([line.sign, line.look, line.poster, line.sign ? '' : line.title]);
+    if (lead._look !== look) {
+      lead._look = look;
+      var art = line.sign ? el('span', 'act-sign' + (line.look ? ' ' + line.look : ''), icon(line.sign))
+        : MM.downloads.poster(line.title, line.show ? 'show' : 'film', line.poster, 'act-poster');
+      lead.replaceChildren(art);
+    }
+    var both = row.childNodes[1];
+    text(both.firstChild, line.title);
+    var small = both.lastChild;
+    var says = JSON.stringify([line.why, line.more]);
+    if (small._says !== says) {
+      small._says = says;
+      small.replaceChildren(line.why);
+      if (line.more) small.append(line.why ? ' ' : '', el('a', '', line.more.label, way(line.more.to)));
+      small.hidden = !line.why && !line.more;
+    }
+    li.classList.toggle('is-whole', !!(line.whole || line.more));
+    var v = row.childNodes[2];
+    text(v, line.value || '');
+    v.hidden = !line.value;
+    if (!line.act) {
+      if (line.way) Object.keys(line.way).forEach(function (a) { write(row, a, line.way[a]); });
+      return;
+    }
+    var box = li.lastChild;
+    var kind = JSON.stringify([line.act, line.way]);
+    if (box._kind !== kind) {
+      box._kind = kind;
+      var goes = line.act === 'go';
+      var b = el(goes ? 'a' : 'button', 'btn btn--secondary btn--sm', el('span'), goes ? line.way : { type: 'button', 'data-press': line.act });
+      box.replaceChildren(b);
+    }
+    var btn = box.firstChild;
+    text(btn.firstChild, line.label);
+    write(btn, 'aria-label', line.label + ': ' + line.title);
+    rest(btn, line.busy);
+  }
+
+  /* A button whose press was taken: it keeps the focus, and takes no other. */
+  function rest(btn, yes) {
+    write(btn, 'aria-busy', yes ? 'true' : null);
+    write(btn, 'aria-disabled', yes ? 'true' : null);
+  }
+
+  /* A list read again keeps its rows; the focus of one that has gone goes to the next, or to the verdict. */
+  function rows(ul, lines, quiet) {
+    var at = document.activeElement;
+    var held = at && ul.contains(at) ? at.closest('li') : null;
+    var was = held ? Array.prototype.indexOf.call(ul.children, held) : -1;
+    lines.forEach(function (line) { line.k += ' ' + shapeOf(line); });
+    MM.downloads.flow(ul, lines, make, fill, quiet);
+    if (!held || (held.isConnected && !held._gone && held.contains(document.activeElement))) return;
+    var left = Array.prototype.filter.call(ul.children, function (li) { return !li._gone && li.querySelector('a, button'); });
+    var next = held._gone || !held.isConnected ? left[Math.min(was, left.length - 1)] : held;
+    (next ? next.querySelector('a, button') : N.title).focus({ preventScroll: true });
+  }
+
+  function fold(node, yes, quiet) {
+    if (node.classList.contains('is-on') === yes) return;
+    if (quiet) node.classList.add('is-now');
+    node.classList.toggle('is-on', yes);
+    node.inert = !yes;
+    if (quiet) { void node.offsetWidth; node.classList.remove('is-now'); }
+  }
+
+  /* ── The past ── */
+
+  function pastOf(p) { return past[p.id] || {}; }
+
+  /* A period's points, up to now. */
+  function points(p) {
+    if (p.id === 'minute') return live;
+    var h = pastOf(p).points || [];
+    var last = h.length ? h[h.length - 1].at : 0;
+    return h.concat(tail.filter(function (t) { return t.at > last && t.at < data.point.at; }), data.point);
+  }
+
+  /* How far apart two points may be with nothing missing between them. */
+  function gap(p) { return p.id === 'minute' ? 4 * EVERY / 1000 : 2.5 * Math.max(KEEP_S, pastOf(p).step || KEEP_S); }
+
+  /* The stretches a line is drawn through, as [x, low, high]: a hole ends one. */
+  function runs(pts, box, low, high) {
     var out = [];
     var run = null;
     var last = null;
     pts.forEach(function (p) {
-      var v = get(p);
-      if (!known(v) || (last && p.at - last.at > gap)) run = null;
-      if (known(v)) {
-        if (!run) out.push(run = []);
-        run.push(p);
-      }
+      if (p.at < box.start - box.gap) return;
+      var top = high(p);
+      if (top === null || (last && p.at - last.at > box.gap)) run = null;
       last = p;
+      if (top === null) return;
+      if (!run) out.push(run = []);
+      var y = function (v) { return box.h - Math.min(1, v / box.max) * box.h; };
+      run.push([(p.at - box.start) / (box.end - box.start) * box.w, y(low(p)), y(top)]);
     });
     return out;
   }
 
-  /* A path through each run; an area closes down to *base*. A line's run of one point is a
-     ring with a smaller one inside it, which even the thinnest stroke fills in to a solid
-     dot, and has no area. */
-  function pathOf(runs, x, y, base) {
-    return runs.map(function (run) {
-      if (run.length === 1) {
-        if (base) return '';
-        var at = Number(x(run[0]));
-        return 'M' + (at - 1).toFixed(1) + ' ' + y(run[0]) + 'a1 1 0 1 0 2 0a1 1 0 1 0 -2 0' +
-          'M' + (at - 0.5).toFixed(1) + ' ' + y(run[0]) + 'a.5 .5 0 1 0 1 0a.5 .5 0 1 0 -1 0';
-      }
-      var d = 'M' + run.map(function (p) { return x(p) + ' ' + y(p); }).join('L');
-      if (!base) return d;
-      for (var k = run.length - 1; k >= 0; k--) d += 'L' + x(run[k]) + ' ' + base(run[k]);
-      return d + 'Z';
+  function curve(run, i) {
+    return run.map(function (p, n) {
+      if (!n) return p[0].toFixed(1) + ' ' + p[i].toFixed(1);
+      var was = run[n - 1];
+      var mid = ((p[0] + was[0]) / 2).toFixed(1);
+      return 'C' + mid + ' ' + was[i].toFixed(1) + ' ' + mid + ' ' + p[i].toFixed(1) + ' ' + p[0].toFixed(1) + ' ' + p[i].toFixed(1);
     }).join('');
   }
 
-  function zone(t) { return -new Date(t * 1000).getTimezoneOffset() * 60; }
-
-  /* A time under a graph, on a boundary of its step: "14:00:20", "14:15", "Tue", "16 Nov". */
-  function tickText(t, step, span) {
-    var d = new Date(t * 1000);
-    if (step < 60) return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-    var midnight = (t + zone(t)) % 86400 === 0;
-    if (step < 86400 && !midnight) return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    if (span <= 7 * 86400) return d.toLocaleDateString([], { weekday: 'short' });
-    return d.toLocaleDateString([], { day: 'numeric', month: 'short' }).replace(/ /g, '\u00a0');
+  function lineOver(list) { return list.map(function (r) { return 'M' + curve(r, 2); }).join(''); }
+  function areaOf(list) {
+    return list.map(function (r) { return 'M' + curve(r, 2) + 'L' + curve(r.slice().reverse(), 1) + 'Z'; }).join('');
   }
 
-  /* A graph: an SVG sized to its box, a time axis under it, and a crosshair that snaps to the
-     nearest point under the pointer, a finger dragged along it or the arrow keys. */
-  function Chart(name, kind, opts) {
-    var self = this;
-    this.name = name;
-    this.kind = kind; // 'net' or 'stack'
-    this.opts = opts || {};
-    this.box = el('div', 'act-chart act-chart--' + kind + (this.opts.big ? ' act-chart--big' : ''));
-    // The grid stands still; the paths slide in a box of their own, which the compositor moves.
-    this.gridSvg = svg('svg', { class: 'act-svg', 'aria-hidden': 'true', focusable: 'false' });
-    this.grid = svg('g', { class: 'act-grid' });
-    this.gridSvg.append(this.grid);
-    this.slide = el('div', 'act-slide');
-    this.svg = svg('svg', { class: 'act-svg', 'aria-hidden': 'true', focusable: 'false' });
-    this.g = svg('g', { class: 'act-g' });
-    this.slide.append(this.svg);
-    if (kind === 'net') {
-      this.fill = 'act-fill-' + name;
-      this.grad = svg('linearGradient', { id: this.fill, x1: 0, y1: 0, x2: 0, y2: 1, gradientUnits: 'userSpaceOnUse' });
-      this.grad.append(svg('stop', { offset: 0, class: 'act-fill-top' }), svg('stop', { offset: 1, class: 'act-fill-end' }));
-      this.svg.append(add(svg('defs'), this.grad));
-      this.gDown = svg('g');
-      this.gUp = svg('g');
-      this.g.append(this.gUp, this.gDown);
-    } else {
-      this.gStack = svg('g');
-      this.g.append(this.gStack);
-    }
-    this.paths = {};
-    this.svg.append(this.g);
-    this.over = el('div', 'act-over'); // slides with the graph, under the crosshair
-    this.hair = el('div', 'act-hair');
-    this.hair.hidden = true;
-    this.dots = el('div', 'act-hair__dots');
-    this.hair.append(this.dots);
-    this.tip = el('div', 'act-tip');
-    this.tip.hidden = true;
-    add(this.over, this.hair, this.tip);
-    this.empty = el('p', 'act-chart__empty');
-    this.empty.hidden = true;
-    add(this.box, this.gridSvg, this.slide, this.over, this.empty);
-    this.axis = el('div', 'act-x');
-    this.axis.setAttribute('aria-hidden', 'true');
-    this.track = el('div', 'act-x__track');
-    this.axis.append(this.track);
-    this.m = null;
-    this.w = 0;
-    this.h = 0;
-    this.anchor = null; // the time at x 0 of the paths
-    this.end = 0; // the time at the right edge, once the slide has ended
-    this.run = null; // the slide under way: { from, t0, ms }
-    this.moves = [];
-    this.scrubAt = null;
-    var down = null;
-    this.box.addEventListener('pointermove', function (e) {
-      if (down && Math.abs(e.clientX - down.x) > 6) down.moved = true;
-      if (e.pointerType === 'mouse' || down) self.point(e.clientX);
+  /* An edge is drawn only where there is something under it: a sliver's would hide what lies below. */
+  function thick(list) {
+    var out = [];
+    list.forEach(function (r) {
+      var part = [];
+      r.concat(null).forEach(function (q) {
+        if (q && q[1] - q[2] > 1.6) { part.push(q); return; }
+        if (part.length > 1) out.push(part);
+        part = [];
+      });
     });
-    this.box.addEventListener('pointerdown', function (e) {
-      down = { x: e.clientX, moved: false };
-      if (e.pointerType !== 'mouse') self.point(e.clientX);
-    });
-    function up(e) {
-      var was = down;
-      down = null;
-      if (e.type === 'pointerup' && was && !was.moved && self.opts.onTap) self.opts.onTap();
-      if (e.pointerType !== 'mouse' || e.type === 'pointerleave') self.point(null);
-    }
-    this.box.addEventListener('pointerup', up);
-    this.box.addEventListener('pointercancel', up);
-    this.box.addEventListener('pointerleave', function (e) { if (e.pointerType === 'mouse') { down = null; self.point(null); } });
+    return out;
   }
 
-  Chart.prototype.size = function () {
-    var w = this.box.clientWidth;
-    var h = this.box.clientHeight;
-    if (w === this.w && h === this.h) return false;
-    this.w = w;
-    this.h = h;
-    this.svg.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
-    this.gridSvg.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
-    return true;
-  };
+  function total(id) { return function (p) { return p[id] && known(p[id].total) ? p[id].total : null; }; }
+  function nought() { return 0; }
 
-  Chart.prototype.path = function (key, parent, cls) {
-    if (!this.paths[key]) parent.append(this.paths[key] = svg('path', { class: cls }));
-    return this.paths[key];
-  };
+  function scale(id, pts) {
+    if (id !== 'net') return 100;
+    var most = Math.max.apply(null, pts.map(total(id)).concat(0)) * 1.08;
+    return NET_STEPS.filter(function (n) { return n >= most; })[0] || most;
+  }
 
-  /* *m*: { pid, span, end, pts, gap, ... } from netModel() or stackModel(). */
-  Chart.prototype.draw = function (m) {
-    var resized = this.size();
-    var w = this.w;
-    var h = this.h;
-    var was = this.m;
-    this.m = m;
-    if (!w || !h) return;
-    // The first graph with points after none is drawn as it is, at its own scale: from an
-    // empty one there is nothing to slide or stretch.
-    var first = m.pts.length > 0 && !this.had;
-    var fresh = resized || this.anchor === null || !was || was.pid !== m.pid || m.end < this.end || first;
-    var fade = m.pts.length > 0 && (first || was.pid !== m.pid);
-    this.had = m.pts.length > 0;
-    // Paths far from their anchor are laid out again from where the window is: the same
-    // place on screen, so the slide goes on through it.
-    var moved = !fresh && m.end - this.anchor > m.span * SPANS_KEPT;
-    if (fresh) {
-      this.anchor = m.end - m.span;
-      this.k = w / m.span;
-      this.end = m.end;
-      this.stop();
-    } else if (moved) {
-      this.anchor = this.end - m.span;
-    }
-    var anchor = this.anchor;
-    var k = this.k;
-    var x = function (p) { return ((p.at - anchor) * k).toFixed(1); };
-    var done = m.pts;
-    var lines;
-    if (this.kind === 'net') {
-      var mid = Math.round(h * 0.69);
-      var top = 6;
-      var room = mid - top;
-      var below = h - mid - 5;
-      var yDown = function (p) { return (mid - Math.min(1, p.down / m.max) * room).toFixed(1); };
-      var yUp = function (p) { return (mid + 1 + Math.min(1, p.up / m.upMax) * below).toFixed(1); };
-      var downRuns = runsOf(done, downOf, m.gap);
-      var upRuns = runsOf(done, upOf, m.gap);
-      this.path('areaUp', this.gUp, 'act-area act-area--up').setAttribute('d', pathOf(upRuns, x, yUp, function () { return mid + 1; }));
-      this.path('lnUp', this.gUp, 'act-ln act-ln--up').setAttribute('d', pathOf(upRuns, x, yUp));
-      this.path('areaDown', this.gDown, 'act-area act-area--down').setAttribute('d', pathOf(downRuns, x, yDown, function () { return mid; }));
-      this.paths.areaDown.setAttribute('fill', 'url(#' + this.fill + ')');
-      this.path('lnDown', this.gDown, 'act-ln act-ln--down').setAttribute('d', pathOf(downRuns, x, yDown));
-      if (!fresh) {
-        this.rescale(this.gDown, this.max, m.max, mid);
-        this.rescale(this.gUp, this.upMax, m.upMax, mid + 1);
+  function shape(tag, attrs) {
+    var n = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    Object.keys(attrs || {}).forEach(function (k) { n.setAttribute(k, attrs[k]); });
+    return n;
+  }
+
+  /* The last hour, in one colour, no bigger than a word. */
+  function drawSpark(m) {
+    var pts = points(PERIODS[1]);
+    var few = pts.filter(function (p, i) { return i % 3 === 0 || i === pts.length - 1; });
+    var end = data.point.at;
+    var box = { start: end - 3600, end: end, w: 72, h: 24, max: scale(m.id, pts), gap: gap(PERIODS[1]) * 2 };
+    var list = runs(few, box, nought, total(m.id));
+    m.area.setAttribute('d', areaOf(list));
+    m.line.setAttribute('d', lineOver(list));
+  }
+
+  /* Who a measure is cut by: all but those whose figures nothing gives, now or in the period. */
+  function parts(m, pts) {
+    var from = { dl: m.id === 'net' ? 'nzbget' : 'docker', plex: 'plex', mm: m.id === 'mem' ? 'docker' : '', other: 'plex' };
+    return m.cut.filter(function (k) {
+      return data.sources[from[k]] !== 'off' ||
+        pts.some(function (p) { return p[m.id] && known(p[m.id][k]); });
+    });
+  }
+
+  /* The open measure's graph. While a point of it is read it stands still. */
+  function drawGraph(m, tick) {
+    var g = m.graph;
+    var state = period.id === 'minute' ? 'ok' : pastOf(period).state || 'wait';
+    var w = g.box.clientWidth;
+    var h = g.box.clientHeight - 16;
+    if (!w || h <= 0) return;
+    var pts = points(period);
+    var seen = pts.some(function (p) { return total(m.id)(p) !== null; });
+    var none = state === 'failed' ? ' ' : state === 'wait' ? '' : seen ? '' : m.id !== 'net' && data.sources.plex !== 'ok'
+      ? 'Can’t be seen without Plex' : 'Nothing recorded yet';
+    text(g.msg, none.trim());
+    g.node.classList.toggle('is-wait', state === 'wait');
+    g.node.classList.toggle('is-none', !!none);
+    if (state === 'failed') {
+      if (!g.fail) {
+        g.fail = el('div', 'act-graph__fail', [el('span', '', 'The past didn’t load.'),
+          el('button', 'btn btn--secondary btn--sm', 'Try again', { type: 'button', 'data-press': 'past' })]);
+        // Beside the graph, not in it: a slider holds no button.
+        g.node.parentNode.insertBefore(g.fail, g.node.nextSibling);
       }
-      this.max = m.max;
-      this.upMax = m.upMax;
-      this.marks = [{ cls: 'is-down', get: function (p) { return p.down; }, y: yDown }, { cls: 'is-up', get: function (p) { return p.up; }, y: yUp }];
-      lines = [[top, ''], [top + room / 2, ''], [mid + 0.5, 'act-base'], [mid + 1 + below, '']];
-      this.grad.setAttribute('y1', top);
-      this.grad.setAttribute('y2', mid);
-    } else {
-      var head = 3;
-      var y = function (v) { return (h - Math.min(1, Math.max(0, v) / m.max) * (h - head)).toFixed(1); };
-      var self = this;
-      m.layers.forEach(function (layer, j) {
-        var lo = function (p) {
-          var s = 0;
-          for (var q = 0; q < j; q++) s += m.layers[q].get(p) || 0;
-          return s;
-        };
-        self.path(layer.id, self.gStack, 'act-stack ' + layer.cls).setAttribute('d',
-          pathOf(runsOf(done, layer.get, m.gap), x, function (p) { return y(lo(p) + layer.get(p)); }, function (p) { return y(lo(p)); }));
+    } else if (g.fail) {
+      if (g.fail.contains(document.activeElement)) g.node.focus({ preventScroll: true });
+      g.fail.remove();
+      g.fail = null;
+    }
+    drawAxis(m);
+    if (state === 'wait') return;
+    var same = g.drawn === period.id;
+    var was = g.end;
+    g.end = data.point.at;
+    g.w = w;
+    // The scale only grows while one looks.
+    g.max = same ? Math.max(g.max, scale(m.id, pts)) : scale(m.id, pts);
+    g.drawn = period.id;
+    g.svg.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
+    var box = { start: g.end - period.span, end: g.end, w: w, h: h - 1, max: g.max, gap: gap(period) };
+    var under = [];
+    var keys = none ? [] : parts(m, pts);
+    m.cut.forEach(function (k) {
+      var below = under.slice();
+      var low = function (p) { return below.reduce(function (sum, b) { return sum + (known(p[m.id][b]) ? p[m.id][b] : 0); }, 0); };
+      var list = keys.indexOf(k) < 0 ? [] : runs(pts, box, low, function (p) {
+        // A part that is not known is not drawn: what it used is in the rest.
+        return total(m.id)(p) === null || !known(p[m.id][k]) ? null : low(p) + p[m.id][k];
       });
-      var yTotal = function (p) { return y(m.total(p)); };
-      this.path('total', this.gStack, 'act-ln act-ln--total').setAttribute('d', pathOf(runsOf(done, m.total, m.gap), x, yTotal));
-      if (!fresh) this.rescale(this.gStack, this.max, m.max, h);
-      this.max = m.max;
-      this.marks = [{ cls: '', get: m.total, y: yTotal }];
-      var parts = this.opts.big ? 4 : 2;
-      lines = [];
-      for (var i = 0; i <= parts; i++) lines.push([head + (h - head) * i / parts - (i === parts ? 0.5 : 0), i === parts ? 'act-base' : '']);
-    }
-    this.lines = lines.map(function (l) { return l[0]; });
-    if (resized) {
-      this.grid.textContent = '';
-      var g = this.grid;
-      lines.forEach(function (l) { g.append(svg('line', { class: l[1], x1: 0, x2: w, y1: l[0], y2: l[0] })); });
-    }
-    if (fresh) this.place();
-    else if (moved && m.end === this.end) { this.stop(); this.place(); }
-    else this.slideTo(m.end);
-    this.ticks(fresh || moved);
-    if (fade && !reduce() && this.slide.animate) {
-      [this.slide, this.track].forEach(function (n) { n.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 260, easing: 'ease-out' }); });
-    }
-    var at = this.scrubAt;
-    var still = at !== null && this.seen().filter(function (p) { return p.at === at; })[0];
-    if (still) this.show(still);
-    else if (at !== null) this.point(null);
-  };
-
-  /* A new scale: what was drawn at the old one is stretched to the new, once. */
-  Chart.prototype.rescale = function (g, was, now, base) {
-    if (!was || was === now || reduce() || !g.animate) return;
-    var s = now / was;
-    g.animate([{ transform: 'matrix(1,0,0,' + s + ',0,' + (base * (1 - s)).toFixed(1) + ')' }, { transform: 'none' }],
-      { duration: s > 1 ? 320 : 700, easing: s > 1 ? 'cubic-bezier(.2,.8,.2,1)' : 'cubic-bezier(.4,0,.2,1)' });
-  };
-
-  /* Where the window's right edge is on screen now, part way through a slide. */
-  Chart.prototype.shownEnd = function () {
-    var r = this.run;
-    if (!r) return this.end;
-    var f = Math.max(0, Math.min(1, (performance.now() - r.t0) / r.ms));
-    return r.from + (this.end - r.from) * f;
-  };
-
-  Chart.prototype.offset = function () { return -(this.end - this.m.span - this.anchor) * this.k; };
-
-  Chart.prototype.place = function () {
-    var t = 'translateX(' + this.offset().toFixed(1) + 'px)';
-    this.slide.style.transform = t;
-    this.track.style.transform = t;
-  };
-
-  Chart.prototype.stop = function () {
-    this.moves.forEach(function (a) { if (a && a.cancel) a.cancel(); });
-    this.moves = [];
-    this.run = null;
-    this.shift = 0;
-  };
-
-  /* Slide the window on to *end* over the time to the next answer; with less motion it steps. */
-  Chart.prototype.slideTo = function (end) {
-    if (end === this.end) return;
-    var from = this.shownEnd();
-    this.stop();
-    this.end = end;
-    this.place();
-    if (reduce() || !this.slide.animate) return;
-    var shift = (end - from) * this.k;
-    this.shift = shift;
-    var base = this.offset();
-    var o = { duration: slideMs, easing: 'linear' };
-    var kf = function (b) { return [{ transform: 'translateX(' + (b + shift).toFixed(1) + 'px)' }, { transform: 'translateX(' + b.toFixed(1) + 'px)' }]; };
-    this.run = { from: from, t0: performance.now(), ms: slideMs };
-    this.moves = [this.slide.animate(kf(base), o), this.track.animate(kf(base), o), this.over.animate(kf(0), o)];
-  };
-
-  /* The time labels, laid out from the same anchor as the paths, so they slide with them. */
-  Chart.prototype.ticks = function (fresh) {
-    var m = this.m;
-    var k = this.k;
-    var room = m.span <= 60 ? 96 : 72;
-    var step = TICKS.filter(function (s) { return s * k >= room; })[0] || TICKS[TICKS.length - 1];
-    var from = this.end - m.span - step;
-    var first = Math.ceil((from + zone(from)) / step) * step - zone(from);
-    if (fresh || this.tickStep !== step) { this.track.textContent = ''; this.tickAt = {}; this.tickStep = step; }
-    var keep = {};
-    var made = [];
-    for (var t = first; t <= this.end + step; t += step) {
-      // A clock change moves a boundary of hours or days by its hour; quarter hours stay put.
-      var at = step >= 3600 ? t - (zone(t) - zone(first)) : t;
-      keep[at] = true;
-      if (this.tickAt[at]) continue;
-      var s = el('span', 'act-x__t', tickText(at, step, m.span));
-      s.style.left = ((at - this.anchor) * k).toFixed(1) + 'px';
-      // Measuring gives it a first look; with its fade on, one born outside would fade out from full.
-      s.style.transition = 'none';
-      this.track.append(s);
-      this.tickAt[at] = s;
-      made.push(s);
-    }
-    // Each label's width is read once, all together, after the new ones are in.
-    made.forEach(function (n) { n._w = n.offsetWidth; });
-    var all = this.tickAt;
-    var anchor = this.anchor;
-    var off = this.offset();
-    var w = this.w;
-    var shift = this.shift || 0;
-    Object.keys(all).forEach(function (key) {
-      var n = all[key];
-      if (!keep[key]) { n.remove(); delete all[key]; return; }
-      // Shown only if it is whole inside the graph from where this slide starts to its end.
-      var x = (key - anchor) * k + off;
-      n.classList.toggle('is-out', x - n._w / 2 < 0 || x + shift + n._w / 2 > w);
+      under.push(k);
+      g.areas[k].setAttribute('d', areaOf(list));
+      g.lines[k].setAttribute('d', lineOver(thick(list)));
     });
-    // Each new label's look is settled before its fade is put back, so it never fades from full.
-    made.forEach(function (n) { void getComputedStyle(n).opacity; n.style.transition = ''; });
-  };
-
-  /* The points inside the window. */
-  Chart.prototype.seen = function () {
-    var m = this.m;
-    if (!m) return [];
-    var start = this.end - m.span;
-    var end = this.end;
-    return m.pts.filter(function (p) { return p.at >= start && p.at <= end; });
-  };
-
-  Chart.prototype.point = function (clientX) {
-    var seen = this.seen();
-    if (clientX === null || !this.w || !seen.length) {
-      this.scrubAt = null;
-      this.hair.hidden = true;
-      this.tip.hidden = true;
-      this.box.classList.remove('is-scrub');
-      return;
+    text(g.maxSay, m.id === 'net' ? rate(g.max) : '100%');
+    if (calm() || !g.svg.animate) return;
+    if (tick && same && period.id === 'minute' && g.end - was < 4 * EVERY / 1000) {
+      // The minute slides on, from wherever the slide before it has got to.
+      var left = g.slide && g.slide.playState === 'running' ? g.by * (1 - g.slide.currentTime / g.ms) : 0;
+      if (g.slide) g.slide.cancel();
+      g.by = left + (g.end - was) / period.span * w;
+      g.ms = stepMs;
+      g.slide = g.svg.animate([{ transform: 'translateX(' + g.by.toFixed(1) + 'px)' }, { transform: 'none' }], { duration: g.ms, easing: 'linear' });
+    } else if (!same) {
+      if (g.slide) g.slide.cancel();
+      g.svg.animate([{ opacity: 0.15 }, { opacity: 1 }], { duration: 220, easing: 'ease-out' });
     }
-    var t = this.shownEnd() - this.m.span + (clientX - this.box.getBoundingClientRect().left) / this.k;
-    var best = seen[0];
-    seen.forEach(function (p) { if (Math.abs(p.at - t) < Math.abs(best.at - t)) best = p; });
-    this.show(best);
-  };
-
-  Chart.prototype.step = function (by) {
-    var seen = this.seen();
-    if (!seen.length) return;
-    var at = this.scrubAt;
-    var i = -1;
-    seen.forEach(function (p, j) { if (p.at === at) i = j; });
-    i = i < 0 ? seen.length - 1 : Math.max(0, Math.min(seen.length - 1, i + by));
-    this.show(seen[i]);
-  };
-
-  Chart.prototype.edge = function (last) {
-    var seen = this.seen();
-    if (seen.length) this.show(seen[last ? seen.length - 1 : 0]);
-  };
-
-  Chart.prototype.show = function (p) {
-    var m = this.m;
-    this.scrubAt = p.at;
-    var x = (p.at - (this.end - m.span)) * this.k;
-    var lines = this.opts.tip(m, p);
-    this.box.classList.add('is-scrub');
-    this.hair.hidden = false;
-    this.hair.style.transform = 'translateX(' + x.toFixed(1) + 'px)';
-    this.dots.textContent = '';
-    var self = this;
-    this.marks.forEach(function (mark) {
-      if (!known(mark.get(p))) return;
-      var d = el('span', 'act-hair__dot' + (mark.cls ? ' ' + mark.cls : ''));
-      d.style.transform = 'translateY(' + mark.y(p) + 'px)';
-      self.dots.append(d);
-    });
-    this.tip.textContent = '';
-    add(this.tip, el('b', 'act-tip__when', lines.when));
-    lines.rows.forEach(function (row) {
-      var line = el('span', 'act-tip__row ' + (row.cls || ''));
-      add(line, el('span', 'space-dot'), el('span', 'act-tip__name', row.name), el('span', 'act-tip__v', row.value));
-      self.tip.append(line);
-    });
-    this.tip.hidden = false;
-    var tw = this.tip.offsetWidth;
-    var left = x + 12 + tw > this.w ? x - 12 - tw : x + 12;
-    this.tip.style.transform = 'translateX(' + Math.max(0, left).toFixed(1) + 'px)';
-    // A card taller than its graph hangs below it: it moves up only as far as the visible pane needs.
-    var pane = this.box.closest('.space-pane');
-    var pr = pane ? pane.getBoundingClientRect() : { top: 0, bottom: window.innerHeight };
-    var top = this.box.getBoundingClientRect().top;
-    var room = Math.min(pr.bottom, window.innerHeight) - 6 - this.tip.offsetHeight - top;
-    var base = this.opts.big ? 8 : 6;
-    this.tip.style.top = Math.max(Math.max(pr.top, 0) + 6 - top, Math.min(base, room)).toFixed(1) + 'px';
-    if (this.opts.said) this.opts.said(lines);
-  };
-
-  /* What a graph says over its box: loading, nothing yet, or how far back it reaches. */
-  Chart.prototype.note = function (text, aside) {
-    this.empty.hidden = !text;
-    setText(this.empty, text || '');
-    this.empty.classList.toggle('is-aside', !!aside);
-  };
-
-  /* ── What each graph draws, for the period on show ── */
-
-  function points() {
-    if (period.id === 'live') return data ? data.live : [];
-    return hist[period.id] ? hist[period.id].points : [];
   }
 
-  /* How far apart two points may be and still be joined: a missing reading breaks the line. */
-  function gapOf(pts) {
-    // Live's minute starts with the history's readings, 15 s apart, before its own 2 s ones.
-    if (period.id === 'live') return 20;
-    var h = hist[period.id];
-    if (h && known(h.step) && h.step > 0) return h.step * 1.5;
-    var dts = [];
-    for (var i = 1; i < pts.length; i++) dts.push(pts[i].at - pts[i - 1].at);
-    dts.sort(function (a, b) { return a - b; });
-    return dts.length ? dts[dts.length >> 1] * 2.5 : period.span;
+  /* What stands under the graph: when it starts, its middle, now. */
+  function drawAxis(m) {
+    var end = data.point.at;
+    var day = function (opts) { return function (at) { return new Date(at * 1000).toLocaleDateString('en-GB', opts); }; };
+    var word = {
+      minute: function (at) { return Math.round(end - at) + ' s ago'; },
+      '1h': hm, '24h': hm, '7d': day({ weekday: 'long' }), '30d': day({ day: 'numeric', month: 'short' })
+    }[period.id];
+    text(m.axis.children[0], word(end - period.span));
+    text(m.axis.children[1], word(end - period.span / 2));
   }
 
-  function windowEnd() { return data && known(data.at) ? data.at : Date.now() / 1000; }
-
-  function model() {
-    // A bucket still filling is left out: what is drawn never changes, and the figures of
-    // now come from the newest reading.
-    var pts = points().filter(function (p) { return !p.partial; });
-    var end = windowEnd();
-    var start = end - period.span;
-    return { pid: period.id, span: period.span, end: end, pts: pts, gap: gapOf(pts),
-      seen: pts.filter(function (p) { return p.at >= start && p.at <= end; }) };
+  /* The point under a place on the graph: null is now, and one with nothing near it says so. */
+  function near(m, x) {
+    var g = m.graph;
+    var box = g.box.getBoundingClientRect();
+    if (!g.end || x > box.right - 4) return null;
+    var end = g.end;
+    var at = end - period.span * (1 - Math.max(0, x - box.left) / box.width);
+    var pts = points(period).filter(function (p) { return p.at <= end; });
+    var best = pts.reduce(function (a, b) { return !a || Math.abs(b.at - at) < Math.abs(a.at - at) ? b : a; }, null);
+    if (!best || Math.abs(best.at - at) > gap(period)) return { at: at, gone: true };
+    return best.at >= end - 1 ? null : best;
   }
 
-  function highest(pts, get) {
-    var best = null;
-    pts.forEach(function (p) { var v = get(p); if (known(v) && (!best || v > get(best))) best = p; });
-    return best;
-  }
-
-  function downOf(p) { return p.down; }
-  function upOf(p) { return p.up; }
-
-  /* The scale is the peak in the window, rounded up: it shrinks only once that peak has gone. */
-  function netModel() {
-    var m = model();
-    var hiDown = highest(m.seen, downOf);
-    var hiUp = highest(m.seen, upOf);
-    m.max = niceMax(hiDown ? hiDown.down : 0, RATE_STEPS);
-    m.upMax = niceMax(hiUp ? hiUp.up : 0, UP_STEPS);
-    m.upKnown = !!hiUp;
-    m.net = true;
-    return m;
-  }
-
-  /* CPU (i 0) or memory (i 1), stacked by app with what else runs on top. */
-  function stackModel(i) {
-    var m = model();
-    m.i = i;
-    m.layers = APPS.map(function (a) {
-      return { id: a.id, cls: 'act-c--' + a.id, get: function (p) { return app(p, a.id, i); } };
-    }).concat([{ id: 'else', cls: 'act-c--other', get: function (p) { return elseOf(p, i); } }]);
-    m.total = function (p) { return whole(p, i); };
-    // The scale is the peak in the window, rounded up and held under what there is, so a quiet
-    // server is not drawn as a line on the floor.
-    var hi = highest(m.seen, m.total);
-    var peak = hi ? m.total(hi) : 0;
-    var cap = i === 0 ? 100 : memTotal();
-    var nice = niceMax(peak, i === 1 && cap ? MEM_STEPS : CPU_STEPS);
-    m.max = cap ? Math.min(cap, nice) : nice;
-    return m;
-  }
-
-  function modelOf(name) {
-    if (name.indexOf('net') === 0) return netModel();
-    return stackModel(name.indexOf('cpu') === 0 ? 0 : 1);
-  }
-
-  function netTip(m, p) {
-    return {
-      when: whenLabel(p.at),
-      rows: [
-        { cls: 'act-c--dl', name: 'Down', value: rate(p.down) },
-        { cls: 'act-c--up', name: 'Up', value: rate(p.up) }
-      ]
+  /* Read a moment: a mouse over the graph, a finger along it, or the arrow keys. */
+  function reads(m) {
+    var node = m.graph.node;
+    var down = false;
+    var can = function () { return open === m.id && (period.id === 'minute' || pastOf(period).state === 'ok'); };
+    var to = function (p) {
+      spot = can() ? p : null;
+      read(m);
+      // It has stood still meanwhile.
+      if (!spot && can()) drawGraph(m, false);
     };
-  }
-
-  function stackTip(m, p) {
-    var fmt = m.i === 0 ? pct : memFmt();
-    var rows = [{ cls: 'act-c--total', name: m.i === 0 ? 'All of the CPU' : 'All in use', value: fmt(m.total(p)) }];
-    m.layers.forEach(function (layer) {
-      var v = layer.get(p);
-      if (!known(v)) return;
-      var a = APPS.filter(function (x) { return x.id === layer.id; })[0];
-      rows.push({ cls: layer.cls, name: a ? a.name : 'Everything else', value: fmt(v) });
-    });
-    return { when: whenLabel(p.at), rows: rows };
-  }
-
-  /* A graph in a sentence, for a screen reader: where it is now and its peak. */
-  function summary(m) {
-    var net = !!m.net;
-    var get = net ? downOf : m.total;
-    var fmt = net ? rate : m.i === 0 ? pct : memFmt();
-    var last = null;
-    m.seen.forEach(function (p) { if (known(get(p))) last = p; });
-    if (!last) return 'Nothing recorded yet.';
-    var hi = highest(m.seen, get);
-    var text = (net ? 'Down ' : '') + 'now ' + fmt(get(last)) + ', at most ' + fmt(get(hi)) + ' at ' + whenLabel(hi.at) + '.';
-    if (net && known(last.up)) text += ' Up now ' + rate(last.up) + '.';
-    return text.charAt(0).toUpperCase() + text.slice(1);
-  }
-
-  /* ── Drawing the tab ── */
-
-  function heading(text, note) {
-    var h = el('h3', 'space-sub act-h');
-    var n = el('span', 'act-h__note', note || '');
-    add(h, el('span', 'act-h__name', text), n);
-    return { node: h, note: n };
-  }
-
-  function tile(name) {
-    var t = el('div', 'act-tile');
-    var n = el('span', 'act-tile__n');
-    var s = el('small', 'act-tile__sub');
-    add(t, el('span', 'act-tile__name', name), n, s);
-    return { node: t, n: n, sub: s };
-  }
-
-  function periodControl() {
-    var box = el('div', 'act-periods');
-    box.setAttribute('role', 'radiogroup');
-    box.setAttribute('aria-label', 'Period');
-    var ink = el('span', 'act-periods__ink');
-    ink.setAttribute('aria-hidden', 'true');
-    box.append(ink);
-    PERIODS.forEach(function (p) {
-      var b = el('button', 'act-period', p.label);
-      b.type = 'button';
-      b.setAttribute('role', 'radio');
-      b.setAttribute('data-period', p.id);
-      b.setAttribute('aria-label', p.id === 'live' ? 'Live, the last minute' : p.note.replace(/^the last/, 'The last'));
-      box.append(b);
-    });
-    box.addEventListener('click', function (e) {
-      var b = e.target.closest('[data-period]');
-      if (b) choose(b.getAttribute('data-period'));
-    });
-    box.addEventListener('keydown', function (e) {
-      var i = PERIODS.indexOf(period);
-      var to = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? i + 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? i - 1 : e.key === 'Home' ? 0 : e.key === 'End' ? PERIODS.length - 1 : null;
-      if (to === null) return;
+    node.addEventListener('pointerdown', function (e) { down = true; if (e.pointerType !== 'mouse') to(near(m, e.clientX)); });
+    node.addEventListener('pointermove', function (e) { if (e.pointerType === 'mouse' || down) to(near(m, e.clientX)); });
+    var up = function (e) { down = false; if (e.pointerType !== 'mouse' || e.type === 'pointerleave') to(null); };
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach(function (type) { node.addEventListener(type, up); });
+    node.addEventListener('blur', function () { if (spot) to(null); });
+    node.addEventListener('keydown', function (e) {
+      var by = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1, PageDown: -10, PageUp: 10, Home: -Infinity, End: Infinity }[e.key];
+      if (!by || !can()) return;
       e.preventDefault();
-      var p = PERIODS[(to + PERIODS.length) % PERIODS.length];
-      choose(p.id);
-      box.querySelector('[data-period="' + p.id + '"]').focus({ preventScroll: true });
+      var end = m.graph.end;
+      var pts = points(period).filter(function (p) { return p.at >= end - period.span && p.at <= end; });
+      var last = pts.length - 1;
+      var i = spot ? pts.findIndex(function (p) { return p.at >= spot.at; }) : last;
+      var n = Math.max(0, Math.min(last, i + by));
+      to(n === last ? null : pts[n]);
     });
-    return box;
   }
 
-  function paintPeriods(move) {
-    toArray(document.querySelectorAll('.act-periods')).forEach(function (box) {
-      var picked = null;
-      toArray(box.querySelectorAll('[data-period]')).forEach(function (b) {
-        var yes = b.getAttribute('data-period') === period.id;
-        b.setAttribute('aria-checked', yes ? 'true' : 'false');
-        b.tabIndex = yes ? 0 : -1;
-        if (yes) picked = b;
+  /* ── The measures ── */
+
+  function note(m) {
+    if (m.id === 'net') return data.sources.nzbget === 'down' ? ['Downloads can’t be seen, so they aren’t counted.'] : since();
+    var docker = data.sources.docker;
+    if (docker === 'off') return ['Downloads count as the rest here.', 'Tell them apart', 'settings/integrations/docker'];
+    if (docker === 'down') return ['Docker isn’t answering, so downloads count as the rest.'];
+    if (m.id === 'mem' && docker === 'ok' && !known(data.mem_total)) {
+      return ['Docker doesn’t say how much memory there is, so downloads count as the rest.'];
+    }
+    var late = since();
+    if (late.length || m.id !== 'mem' || !known(data.mem_total) || !known(data.point.mem.total)) return late;
+    var gb = data.mem_total / MIB / 1024;
+    return [((100 - data.point.mem.total) / 100 * gb).toFixed(1) + ' of ' + Math.round(gb) + ' GB free'];
+  }
+
+  function since() {
+    var h = pastOf(period);
+    var from = data.point.at - period.span * 0.975;
+    return period.id !== 'minute' && h.state === 'ok' && known(h.since) && h.since > from
+      ? ['Kept since ' + when(h.since, data.point.at, 3600) + '. It fills up as time goes by.'] : [];
+  }
+
+  /* A measure's own line reads the moment under the finger, else now. */
+  function read(m) {
+    var here = open === m.id && spot;
+    var p = here || data.point;
+    var why = here ? when(p.at, m.graph.end, period.span) + ' · ' + (p.gone || !p.why ? 'Nothing recorded' : p.why[m.id])
+      : (data.why && data.why[m.id]) || '';
+    text(m.why, why);
+    text(m.value, figure(m.id, 'total', p));
+    if (open !== m.id) return;
+    var keys = parts(m, points(period));
+    var shown = keys.join();
+    if (m.keys._shown !== shown) {
+      m.keys._shown = shown;
+      m.keys.replaceChildren.apply(m.keys, keys.map(function (k) {
+        return el('li', '', [el('i', 'act-k--' + k), el('span', '', m.id === 'net' && k === 'plex' ? 'Watching' : WHO[k]), el('b')]);
+      }));
+    }
+    keys.forEach(function (k, i) { text(m.keys.children[i].lastChild, figure(m.id, k, p)); });
+    var n = note(m);
+    var sig = n.join('|');
+    if (m.note._said !== sig) {
+      m.note._said = sig;
+      m.note.replaceChildren(n[0] || '');
+      if (n[1]) m.note.append(' ', el('a', '', n[1], way(n[2])));
+    }
+    var g = m.graph;
+    g.x.classList.toggle('is-on', !!here);
+    var f = here ? 1 - (g.end - p.at) / period.span : 1;
+    if (here) g.x.style.transform = 'translateX(' + Math.min(g.w - 1, Math.max(0, f * g.w)).toFixed(1) + 'px)';
+    write(g.node, 'aria-valuenow', String(Math.max(0, Math.round(f * 100))));
+    write(g.node, 'aria-valuetext', [here ? '' : 'Now', figure(m.id, 'total', p), why].filter(Boolean).join(', '));
+  }
+
+  function toggle(id) {
+    var was = open;
+    open = open === id ? '' : id;
+    spot = null;
+    MEASURES.forEach(function (m) {
+      var yes = m.id === open;
+      m.node.classList.toggle('is-open', yes);
+      write(m.top, 'aria-expanded', String(yes));
+      fold(m.fold, yes);
+    });
+    if (was) read(measure(was));
+    if (!open) return;
+    choose(period);
+    setTimeout(function () {
+      if (on && open === id) measure(id).node.scrollIntoView({ block: 'nearest', behavior: calm() ? 'auto' : 'smooth' });
+    }, core.tokenMs('--dur-slow', 250) + 10);
+  }
+
+  function choose(p) {
+    period = p;
+    spot = null;
+    MEASURES.forEach(function (m) {
+      m.seg.style.setProperty('--i', PERIODS.indexOf(p));
+      Array.prototype.forEach.call(m.seg.querySelectorAll('button'), function (b, i) {
+        write(b, 'aria-checked', String(PERIODS[i] === p));
+        b.tabIndex = PERIODS[i] === p ? 0 : -1;
       });
-      slideInk(box, picked, move);
+    });
+    loadPast(p);
+    paintOpen(false);
+  }
+
+  function paintOpen(tick) {
+    if (!open || !data) return;
+    var m = measure(open);
+    if (!spot) drawGraph(m, tick);
+    read(m);
+  }
+
+  /* Ask for a period's past, unless what is held of it is new enough. */
+  function loadPast(p) {
+    if (p.id === 'minute') return;
+    var h = past[p.id];
+    if (h && (h.state === 'wait' || (h.state === 'ok' && Date.now() - h.at < Math.max(60, h.step) * 1000))) return;
+    var held = h && h.state === 'ok' ? h : null;
+    if (!held) past[p.id] = { state: 'wait' };
+    else held.at = Date.now(); // asked for now, and shown until the new one comes
+    var mine = past[p.id];
+    MM.api.get('/api/activity/history?period=' + p.id).then(function (got) {
+      if (past[p.id] !== mine) return;
+      past[p.id] = { state: 'ok', points: got.points, step: got.step, since: got.since, at: Date.now() };
+    }, function () {
+      if (past[p.id] === mine && !held) past[p.id] = { state: 'failed' };
+    }).then(function () {
+      if (!data || !N) return;
+      if (p === PERIODS[1]) MEASURES.forEach(drawSpark);
+      if (p === period) paintOpen(false);
     });
   }
 
-  function slideInk(box, picked, move) {
-    var ink = box.querySelector('.act-periods__ink');
-    if (!picked || !picked.offsetWidth) return;
-    var to = 'translateX(' + picked.offsetLeft + 'px) scaleX(' + picked.offsetWidth / 100 + ')';
-    var was = ink.style.transform;
-    ink.style.transform = to;
-    if (move && was && was !== to && ink.animate && !reduce()) {
-      ink.animate([{ transform: was }, { transform: to }], { duration: 260, easing: 'cubic-bezier(.32,.72,0,1)' });
-    }
-  }
-
-  /* All of Working on, or only what needs an admin's hand: the period's control, by the same look. */
-  function showControl() {
-    var box = el('div', 'act-periods act-shows');
-    box.setAttribute('role', 'radiogroup');
-    box.setAttribute('aria-label', 'Show');
-    var ink = el('span', 'act-periods__ink');
-    ink.setAttribute('aria-hidden', 'true');
-    box.append(ink);
-    SHOWS.forEach(function (sh) {
-      var b = el('button', 'act-period', sh.label);
-      b.type = 'button';
-      b.setAttribute('role', 'radio');
-      b.setAttribute('data-show', sh.id);
-      box.append(b);
-    });
-    function pick(id, focus) {
-      if (id === showing) return;
-      showing = id;
-      paintShows(true);
-      if (focus) box.querySelector('[data-show="' + id + '"]').focus({ preventScroll: true });
-      if (data) paintWork(data);
-    }
-    box.addEventListener('click', function (e) {
-      var b = e.target.closest('[data-show]');
-      if (b) pick(b.getAttribute('data-show'));
-    });
-    box.addEventListener('keydown', function (e) {
-      var arrows = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1, Home: 0, End: 0 };
-      if (!(e.key in arrows)) return;
-      e.preventDefault();
-      var i = SHOWS.findIndex(function (sh) { return sh.id === showing; });
-      var to = e.key === 'Home' ? 0 : e.key === 'End' ? SHOWS.length - 1 : (i + arrows[e.key] + SHOWS.length) % SHOWS.length;
-      pick(SHOWS[to].id, true);
-    });
-    return box;
-  }
-
-  function paintShows(move) {
-    var box = N.shows;
-    if (!box) return;
-    var picked = null;
-    toArray(box.querySelectorAll('[data-show]')).forEach(function (b) {
-      var yes = b.getAttribute('data-show') === showing;
-      b.setAttribute('aria-checked', yes ? 'true' : 'false');
-      b.tabIndex = yes ? 0 : -1;
-      if (yes) picked = b;
-    });
-    slideInk(box, picked, move);
-  }
-
-  /* The arrow keys move the crosshair from point to point (by ten with Shift), Home and End
-     to either end. */
-  function readByKeys(chart, e) {
-    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') chart.step((e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 10 : 1));
-    else if (e.key === 'Home' || e.key === 'End') chart.edge(e.key === 'End');
-    else return false;
-    e.preventDefault();
-    return true;
-  }
-
-  /* A graph that grows when it is pressed, or by Enter. */
-  function expandable(chart, label) {
-    var wrap = el('div', 'act-grow');
-    wrap.tabIndex = 0;
-    wrap.setAttribute('role', 'button');
-    wrap.setAttribute('aria-label', label + ', ' + period.note + '. Show larger');
-    var hint = el('span', 'act-grow__hint');
-    hint.setAttribute('aria-hidden', 'true');
-    hint.append(icon('i-expand'));
-    add(wrap, chart.box, chart.axis, hint);
-    chart.opts.onTap = function () { grow(chart.name); };
-    wrap.addEventListener('keydown', function (e) {
-      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); grow(chart.name); }
-      else readByKeys(chart, e);
-    });
-    wrap.addEventListener('focus', function () { if (wrap.matches(':focus-visible')) chart.step(0); });
-    wrap.addEventListener('blur', function () { chart.point(null); });
-    wrap._label = label;
-    return wrap;
-  }
-
-  function row(cls, name) {
-    var li = el('li', 'act-row ' + cls);
-    var dot = el('span', 'space-dot');
-    dot.setAttribute('aria-hidden', 'true');
-    var text = el('span', 'act-row__text');
-    var b = el('b', '', name);
-    var sub = el('small', 'act-row__sub');
-    add(text, b, sub);
-    var val = el('span', 'act-row__val');
-    var subs = el('ul', 'act-subs');
-    add(li, dot, text, val, subs);
-    return { node: li, sub: sub, val: val, subs: subs };
-  }
-
-  function resCard(name, i) {
-    var card = el('div', 'act-res');
-    var head = el('div', 'act-res__head');
-    var n = el('span', 'act-res__n');
-    var fig = el('span', 'act-res__fig');
-    var of = el('small', 'act-res__of');
-    add(n, fig, of);
-    add(head, el('span', 'act-res__name', name), n);
-    var chart = new Chart(i === 0 ? 'cpu' : 'mem', 'stack', { tip: stackTip, said: say });
-    chart.top = el('span', 'act-scale act-scale--top');
-    chart.box.append(chart.top);
-    var grow0 = expandable(chart, name + ' by app');
-    var bar = el('div', 'act-bar');
-    bar.setAttribute('aria-hidden', 'true');
-    var keys = el('ul', 'act-keys');
-    add(card, head, grow0, bar, keys);
-    charts[chart.name] = chart;
-    return { node: card, fig: fig, of: of, bar: bar, keys: keys, grow: grow0 };
-  }
+  /* ── The page ── */
 
   function build() {
-    // A Try again that did its work goes with its notice; the focus goes to the tab.
-    var held = pane.contains(document.activeElement);
     pane.textContent = '';
-    if (held) document.getElementById('space-tab-activity').focus({ preventScroll: true });
-    pane.classList.add('act-pane');
-    var body = el('div', 'act-body');
-    N.say = el('p', 'act-say');
-    N.say.setAttribute('aria-live', 'polite');
-    var tiles = el('div', 'act-tiles');
-    N.tDown = tile('Network down');
-    N.tCpu = tile('CPU');
-    N.tMem = tile('Memory');
-    add(tiles, N.tDown.node, N.tCpu.node, N.tMem.node);
-    N.periods = periodControl();
-
-    var net = heading('Network', period.note);
-    N.netNote = net.note;
-    var netChart = new Chart('net', 'net', { tip: netTip, said: say });
-    charts.net = netChart;
-    var netBox = el('div', 'act-net');
-    N.netMax = el('span', 'act-scale act-scale--top');
-    N.upMax = el('span', 'act-scale act-scale--up');
-    var legend = el('ul', 'act-legend');
-    N.kDown = el('span', 'act-legend__v');
-    N.kUp = el('span', 'act-legend__v');
-    add(legend, add(el('li', 'act-k act-k--down'), el('span', 'act-legend__name', 'Down'), N.kDown),
-      add(el('li', 'act-k act-k--up'), el('span', 'act-legend__name', 'Up'), N.kUp));
-    N.netGrow = expandable(netChart, 'Network');
-    add(netChart.box, N.netMax, N.upMax);
-    add(netBox, N.netGrow, legend);
-
-    var rows = el('ul', 'act-rows');
-    rows.setAttribute('aria-label', 'What’s using the network');
-    N.rDl = row('act-c--dl', 'Downloads');
-    N.rWatch = row('act-c--plex', 'Watching');
-    N.rMm = row('act-c--mediaman', 'mediaman');
-    add(rows, N.rDl.node, N.rWatch.node, N.rMm.node);
-
-    var res = heading('CPU and memory', '');
-    N.resNote = res.note;
-    N.resSay = el('p', 'act-quiet');
-    N.cpu = resCard('CPU', 0);
-    N.mem = resCard('Memory', 1);
-
-    var work = heading('Working on', '');
-    N.shows = showControl();
-    N.works = el('ul', 'act-works');
-    N.works.setAttribute('aria-live', 'polite');
-
-    var parts = [N.say, tiles, N.periods, net.node, netBox, rows, res.node, N.resSay, N.cpu.node, N.mem.node, work.node, N.shows, N.works];
-    parts.forEach(function (p, i) { p.style.setProperty('--i', Math.min(i, 8)); body.append(p); });
-    pane.append(body);
-    N.body = body;
-    built = true;
-    if (!reduce()) body.classList.add('is-arriving');
-    setTimeout(function () { body.classList.remove('is-arriving'); }, 900);
-  }
-
-  /* The words of the line at the top. */
-  function sayLine(d) {
-    var s = d.sources;
-    var watching = d.sessions.length;
-    var people = watching === 1 ? '1 person is watching' : watching + ' people are watching';
-    var dl = d.downloads && d.downloads.rate > 0;
-    if (s.nzbget === 'wait' || s.plex === 'wait') return { text: 'Asking the server…' };
-    if (s.nzbget === 'down') return { warn: true, text: 'NZBGet isn’t answering, so downloads aren’t counted.' + (s.plex === 'ok' ? ' ' + (watching ? people : 'Nobody is watching') + '.' : '') };
-    if (s.plex === 'down') return { warn: true, text: 'Plex isn’t answering, so watching and the server’s CPU aren’t counted.' + (dl ? ' Downloads are running.' : '') };
-    if (dl && watching) return { text: 'Downloading, and ' + people + '.' };
-    if (dl) return { text: 'Downloading. Nobody is watching.' };
-    if (watching) return { text: people.charAt(0).toUpperCase() + people.slice(1) + '.' };
-    return { text: 'All quiet: nothing downloading, nobody watching.' };
-  }
-
-  function sub(o) {
-    var li = el('li', 'act-sub' + (o.icon ? ' has-icon' : ''));
-    if (o.icon) { var ic = el('span', 'act-sub__ic'); ic.append(icon(o.icon)); li.append(ic); }
-    var text = el('span', 'act-sub__text');
-    var name = el('span', 'act-sub__name');
-    name.append(el('span', 'act-sub__title', o.name));
-    if (o.tag) name.append(el('span', 'act-tag' + (o.away ? ' act-tag--away' : ''), o.tag));
-    add(text, name, el('small', '', o.sub));
-    var val = el('span', 'act-sub__val' + (o.valCls ? ' ' + o.valCls : ''));
-    add(li, text, val);
-    if (o.bar !== undefined) {
-      var line = el('span', 'act-line');
-      line.setAttribute('aria-hidden', 'true');
-      var fill = el('span', 'act-line__fill');
-      fill.style.setProperty('--w', o.bar);
-      line.append(fill);
-      li.append(line);
-    }
-    return { node: li, val: val };
-  }
-
-  /* Rows under a row, kept by key so what stays counts on rather than being drawn again. */
-  function fillSubs(list, items) {
-    var keep = {};
-    toArray(list.children).forEach(function (li) { keep[li._key] = li; });
-    var frag = [];
-    items.forEach(function (it) {
-      var made = sub(it);
-      var old = keep[it.key];
-      if (old) {
-        old.replaceChildren.apply(old, toArray(made.node.childNodes));
-        old.className = made.node.className;
-        made.node = old;
-        made.val = old.querySelector('.act-sub__val');
-        made.val._v = old._v;
-      } else {
-        made.node._key = it.key;
-        if (built && N.body && !reduce()) made.node.classList.add('is-new');
-      }
-      if (it.num !== undefined) { made.val._v = made.node._v; count(made.val, it.num, it.fmt); made.node._v = it.num; } else made.val.textContent = it.val || '';
-      frag.push(made.node);
-    });
-    list.replaceChildren.apply(list, frag);
-  }
-
-  var KIND_ICON = { tv: 'i-tv', phone: 'i-phone', tablet: 'i-tablet', web: 'i-laptop', computer: 'i-desktop' };
-  var STATE_WORD = { downloading: 'Downloading', queued: 'Queued', paused: 'Paused', repairing: 'Repairing', unpacking: 'Unpacking', finishing: 'Finishing' };
-
-  /* Nothing once nothing is left: a finished download is not "a minute" away. */
-  function minutesLeft(left, speed) {
-    if (!(speed > 0) || !(left > 0)) return '';
-    var s = left / speed;
-    if (s < 90) return 'a minute left';
-    return hoursMinutes(Math.round(s / 60)) + ' left';
-  }
-
-  function paintRows(d) {
-    var s = d.sources;
-    var p = d.point;
-    // Downloads
-    var dl = N.rDl;
-    dl.node.classList.toggle('act-row--warn', s.nzbget === 'down');
-    dl.node.classList.toggle('act-row--off', s.nzbget === 'off');
-    if (s.nzbget === 'down') {
-      dl.sub.replaceChildren(icon('i-triangle-exclamation'), document.createTextNode('NZBGet isn’t answering. Speeds will show when it’s back.'));
-      dl.val.textContent = '';
-      dl.val._v = null;
-      fillSubs(dl.subs, []);
-    } else if (s.nzbget === 'off' || s.nzbget === 'wait') {
-      setText(dl.sub, s.nzbget === 'off' ? 'NZBGet isn’t set up' : 'Asking NZBGet…');
-      dl.val.textContent = '';
-      fillSubs(dl.subs, []);
-    } else {
-      var q = d.downloads;
-      setText(dl.sub, q.count ? 'NZBGet\u00a0·\u00a0' + q.count + ' in the queue\u00a0·\u00a0' + bytesWhole(q.left) + ' to go' : 'NZBGet\u00a0·\u00a0Queue empty');
-      count(dl.val, q.rate, rate);
-      fillSubs(dl.subs, q.items.map(function (it) {
-        var o = { key: 'dl' + it.title, name: it.title };
-        var share = it.size > 0 ? it.done / it.size : 0;
-        if (it.state === 'downloading') {
-          o.sub = bytes(it.done) + ' of ' + bytes(it.size) + (minutesLeft(it.size - it.done, q.rate) ? '\u00a0·\u00a0' + minutesLeft(it.size - it.done, q.rate) : '');
-          o.num = share * 100;
-          o.fmt = function (v) { return Math.round(v) + '%'; };
-          o.valCls = 'is-num';
-          o.bar = share;
-        } else if (it.state === 'queued' || it.state === 'paused') {
-          o.sub = (it.state === 'paused' ? 'Paused' : 'Next in the queue') + '\u00a0·\u00a0' + bytes(it.size);
-          o.val = STATE_WORD[it.state];
-        } else {
-          o.sub = bytes(it.size) + '\u00a0·\u00a0imported once it’s done';
-          o.val = STATE_WORD[it.state];
-        }
-        return o;
-      }));
-    }
-    // Watching
-    var w = N.rWatch;
-    w.node.classList.toggle('act-row--warn', s.plex === 'down');
-    w.node.classList.toggle('act-row--off', s.plex === 'off');
-    if (s.plex === 'down') {
-      w.sub.replaceChildren(icon('i-triangle-exclamation'), document.createTextNode('Plex isn’t answering. Who’s watching will show when it’s back.'));
-      w.val.textContent = '';
-      w.val._v = null;
-      fillSubs(w.subs, []);
-    } else if (s.plex === 'off' || s.plex === 'wait') {
-      setText(w.sub, s.plex === 'off' ? 'Plex isn’t set up' : 'Asking Plex…');
-      w.val.textContent = '';
-      fillSubs(w.subs, []);
-    } else {
-      var n = d.sessions.length;
-      setText(w.sub, n ? plural(n, 'person', 'people') + ' watching' : 'Nobody watching');
-      count(w.val, p.watch || 0, rate);
-      fillSubs(w.subs, d.sessions.map(function (st, i) {
-        return {
-          key: 'w' + st.user + st.device + i,
-          icon: KIND_ICON[st.kind] || 'i-tv',
-          name: st.own ? 'mediaman player' : st.user + '\u00a0·\u00a0' + st.device,
-          tag: st.local ? 'Home' : 'Away',
-          away: !st.local,
-          sub: st.own ? st.title : st.title + '\u00a0·\u00a0' + (st.transcode ? 'Transcoding' : 'Direct play') + '\u00a0·\u00a0' + mbps(st.rate),
-          num: st.own ? undefined : st.rate,
-          fmt: rate
-        };
-      }));
-    }
-    // mediaman
-    var mm = N.rMm;
-    var busy = d.work.scanning || (d.work.ai && d.work.ai.running);
-    setText(mm.sub, d.work.scanning ? 'Scanning the library' : busy ? 'Asking the AI' : 'Posters, searches and this page');
-    if (known(p.mm)) count(mm.val, p.mm, rate); else setText(mm.val, '');
-  }
-
-  function bar(box, segs) {
-    if (box.children.length !== segs.length) {
-      box.textContent = '';
-      segs.forEach(function (sg) { var b = el('span', 'act-seg ' + sg.cls); b.title = sg.name; box.append(b); });
-    }
-    segs.forEach(function (sg, i) {
-      var b = box.children[i];
-      b.style.setProperty('--v', Math.max(0, sg.v || 0));
-      b.classList.toggle('is-none', !(sg.v > 0));
-    });
-    if (reduce() || !on) { box._at = null; return; }
-    // Measured as the frame begins, in the layout it was going to make anyway.
-    requestAnimationFrame(function () { slideBar(box); });
-  }
-
-  /* Each segment is set at once to its new place, then eased there from its old one by a
-     transform alone, so the bar is laid out once an answer rather than on every frame. */
-  function slideBar(box) {
-    var r = box.getBoundingClientRect();
-    if (!r.width) return;
-    var kids = toArray(box.children);
-    kids.forEach(function (b) { if (b._slide) { b._slide.cancel(); b._slide = null; } });
-    var was = box._at;
-    box._at = kids.map(function (b) { var q = b.getBoundingClientRect(); return [q.left - r.left, q.width, r.width]; });
-    if (!was || was.length !== kids.length || !box.animate) return;
-    kids.forEach(function (b, i) {
-      // Kept as shares of the bar, so a bar that changed width eases from where it was in it.
-      var k = r.width / was[i][2];
-      var x = was[i][0] * k;
-      var w = was[i][1] * k;
-      var now = box._at[i];
-      if (now[1] < 0.5 || Math.abs(x - now[0]) + Math.abs(w - now[1]) < 0.5) return;
-      b._slide = b.animate([{ transform: 'translateX(' + (x - now[0]).toFixed(2) + 'px) scaleX(' + (w / now[1]).toFixed(4) + ')' }, { transform: 'none' }],
-        { duration: BAR_MS, easing: EASE_OUT });
+    N = {};
+    N.word = el('span', 'act-title');
+    var tick = shape('svg', { viewBox: '0 0 20 20', 'aria-hidden': 'true' });
+    tick.append(shape('path', { d: 'M5.2 10.4l3.2 3.2 6.4-7' }));
+    N.title = el('h2', '', [el('span', 'act-tick', tick), N.word], { tabindex: '-1' });
+    N.line = el('p');
+    N.again = el('button', 'btn btn--primary btn--sm act-again', el('span'), { type: 'button', 'data-press': 'again', hidden: '' });
+    N.needs = el('ul', 'act-list');
+    N.more = el('button', 'act-more', [el('span'), icon('i-chevron-down')], { type: 'button', 'data-press': 'more', hidden: '' });
+    N.needsFold = el('section', 'act-fold', el('div', '', el('div', 'yo-group', [N.needs, N.more])), { 'aria-label': 'Needs you' });
+    N.now = el('ul', 'yo-group act-list');
+    N.nowFold = el('section', 'act-fold', el('div', '', [el('h3', 'yo-group__head', 'Right now'), N.now]));
+    N.needsFold.inert = N.nowFold.inert = true;
+    N.skel = el('div', 'act-skel', [el('span', 'skel'), el('span', 'skel'), el('span', 'skel'), el('span', 'skel'), el('span', 'sr-only', 'Loading')], { 'aria-busy': 'true' });
+    N.head = el('header', 'act-head', [N.title, N.line, N.again], { 'aria-live': 'polite' });
+    N.body = el('div', 'act-body', [N.needsFold, N.nowFold,
+      el('section', '', [el('h3', 'yo-group__head', 'The server'), el('div', 'yo-group', MEASURES.map(buildMeasure))])]);
+    pane.append(el('div', 'act', [N.skel, N.head, N.body]));
+    MEASURES.forEach(function (m) {
+      reads(m);
+      if (window.ResizeObserver) new ResizeObserver(function () { if (on && open === m.id && !spot) paintOpen(false); }).observe(m.graph.box);
     });
   }
 
-  function keys(list, items) {
-    var sig = items.map(function (k) { return k.cls; }).join();
-    if (list._sig !== sig) {
-      list.textContent = '';
-      items.forEach(function (k) {
-        var li = el('li', 'act-key ' + k.cls);
-        var dot = el('span', 'space-dot');
-        dot.setAttribute('aria-hidden', 'true');
-        var name = el('span', 'act-key__name', k.name);
-        name.append(el('small', 'act-key__note'));
-        add(li, dot, name, el('span', 'act-key__val'));
-        list.append(li);
-      });
-      list._sig = sig;
-    }
-    items.forEach(function (k, i) {
-      var li = list.children[i];
-      var note = li.querySelector('.act-key__note');
-      setText(note, k.note || '');
-      note.hidden = !k.note;
-      count(li.querySelector('.act-key__val'), k.v, k.fmt);
+  function buildMeasure(m) {
+    m.why = el('small');
+    m.value = el('span', 'act-m__v');
+    m.area = shape('path', { class: 'act-spark__area' });
+    m.line = shape('path', { class: 'act-spark__line' });
+    var spark = shape('svg', { viewBox: '0 -1 72 26', width: 72, height: 26, 'aria-hidden': 'true' });
+    spark.append(m.area, m.line);
+    m.top = el('button', 'act-m__top', [el('span', 'act-text', [el('b', '', m.name), m.why]), el('span', 'act-m__spark', spark), m.value,
+      icon('i-chevron-down')], { type: 'button', 'aria-expanded': 'false', 'aria-controls': 'act-' + m.id, 'data-measure': m.id });
+    m.seg = el('div', 'act-seg', [el('span', 'act-seg__thumb', null, { 'aria-hidden': 'true' })].concat(PERIODS.map(function (p) {
+      return el('button', '', p.name, { type: 'button', role: 'radio', 'data-period': p.id });
+    })), { role: 'radiogroup', 'aria-label': 'How far back' });
+    var svg = shape('svg', { 'aria-hidden': 'true', preserveAspectRatio: 'none' });
+    var g = m.graph = { svg: svg, areas: {}, lines: {}, max: 0, x: el('i', 'act-graph__x'), maxSay: el('span', 'act-graph__max'), msg: el('span', 'act-graph__msg') };
+    m.cut.forEach(function (k) {
+      g.areas[k] = shape('path', { class: 'act-area act-k--' + k });
+      g.lines[k] = shape('path', { class: 'act-line act-k--' + k });
+      svg.append(g.areas[k], g.lines[k]);
     });
+    g.box = el('div', 'act-graph__box', [svg, el('i', 'act-graph__top'), el('i', 'act-graph__half'), g.maxSay, g.msg, g.x]);
+    g.node = el('div', 'act-graph', g.box, { role: 'slider', tabindex: '0', 'aria-label': m.name + ', move through time', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': '100' });
+    m.axis = el('div', 'act-axis', [el('span'), el('span'), el('span', '', 'Now')], { 'aria-hidden': 'true' });
+    m.keys = el('ul', 'act-keys');
+    m.note = el('p', 'act-note');
+    m.fold = el('div', 'act-fold', el('div', '', el('div', 'act-m__in', [m.seg, el('div', 'act-m__graph', [g.node]), m.axis, m.keys, m.note])), { id: 'act-' + m.id });
+    m.fold.inert = true;
+    m.node = el('div', 'act-m', [m.top, m.fold]);
+    return m.node;
   }
 
-  /* The server as Docker tells it: "Server · 10 cores · 16 GB", or nothing. */
-  function serverNote(d) {
-    var parts = [];
-    if (known(d.cores)) parts.push(plural(d.cores, 'core'));
-    if (memTotal()) parts.push(Math.round(memTotal() / GIB) + ' GB');
-    return parts.length ? ['Server'].concat(parts).join('\u00a0·\u00a0') : '';
+  function verdict() {
+    if (conn === 'out') return { title: 'You’re signed out', line: 'Sign in to see what the server is doing.', button: 'Sign in' };
+    if (conn === 'lost') {
+      return { title: 'Can’t reach mediaman', button: 'Try again',
+        line: data ? 'This is how it was ' + agoWords(Date.now() - cameAt) + '.' : 'Check the connection and try again.' };
+    }
+    return data.verdict;
   }
 
-  function paintRes(d) {
-    var p = d.point;
-    var s = d.sources;
-    var total = memTotal();
-    setText(N.resNote, serverNote(d));
-    var quiet = [];
-    if (s.plex === 'down') quiet.push({ warn: true, text: 'Plex isn’t answering, so the server’s CPU and memory aren’t known. The apps below are.' });
-    else if (s.plex === 'off') quiet.push({ text: 'Set up Plex to see the server’s CPU and memory.' });
-    if (s.docker === 'down') quiet.push({ warn: true, text: 'The Docker proxy isn’t answering, so apps in containers count as everything else.' });
-    else if (s.docker === 'off') quiet.push({ text: 'Add a read-only Docker proxy in Settings to tell the apps apart, and to see memory in GB.' });
-    else if (s.docker !== 'wait' && s.plex !== 'off' && !total) quiet.push({ text: 'Docker didn’t say how much memory the server has, so memory is shown as a share.' });
-    N.resSay.textContent = '';
-    quiet.forEach(function (q) {
-      var line = el('span', 'act-quiet__line' + (q.warn ? ' is-warn' : ''));
-      if (q.warn) line.append(icon('i-triangle-exclamation'));
-      line.append(document.createTextNode(q.text));
-      N.resSay.append(line);
-    });
-    N.resSay.hidden = !quiet.length;
-    var listed = APPS.filter(function (a) { return appsOf(p)[a.id]; });
-    var transcoding = d.sessions.filter(function (x) { return x.transcode; }).length;
-    var unpacking = d.downloads && d.downloads.items.some(function (x) { return x.state === 'unpacking'; });
-    function noteOf(id) {
-      if (id === 'plex' && transcoding) return 'transcoding ' + plural(transcoding, 'stream');
-      if (id === 'nzbget' && unpacking) return 'unpacking';
-      return '';
+  /* *quiet*: as it is, with nothing on the move. */
+  function paint(tick, quiet) {
+    if (!N) build();
+    var first = quiet || !N.skel.hidden;
+    var blank = !data && !conn;
+    N.skel.hidden = !blank;
+    N.head.hidden = blank;
+    N.body.hidden = !data || conn === 'out';
+    if (conn && N.body.contains(document.activeElement)) N.title.focus({ preventScroll: true });
+    N.body.inert = !!conn;
+    if (blank) return;
+    var v = verdict();
+    if (N.word.textContent !== v.title) {
+      N.word.textContent = v.title;
+      if (!first && !calm() && N.word.animate) N.word.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200 });
     }
-    var elseName = s.docker === 'ok' ? 'Everything else' : 'Other apps';
-    [0, 1].forEach(function (i) {
-      var card = i === 0 ? N.cpu : N.mem;
-      var fmt = i === 0 ? pct : memFmt();
-      var all = whole(p, i);
-      count(card.fig, all, i === 0 || !total ? pct : gbOnly);
-      setText(card.of, i === 1 && all !== null && total ? ' of ' + Math.round(total / GIB) + ' GB' : '');
-      // In percent, only Plex has a share of the memory to show.
-      var shown = i === 1 && !total ? listed.filter(function (a) { return app(p, a.id, 1) !== null; }) : listed;
-      var segs = shown.map(function (a) { return { cls: 'act-c--' + a.id, name: a.name, v: app(p, a.id, i) }; });
-      var rest = elseOf(p, i);
-      var cap = i === 0 ? 100 : total || 100;
-      if (all !== null) {
-        segs.push({ cls: 'act-c--other', name: elseName, v: rest });
-        segs.push({ cls: 'act-c--free', name: i === 0 ? 'Idle' : 'Free', v: Math.max(0, cap - all) });
-      } else {
-        segs.push({ cls: 'act-c--free', name: 'Not known', v: Math.max(0, cap - knownSum(p, i)) });
-      }
-      bar(card.bar, segs);
-      var items = shown.map(function (a) { return { cls: 'act-c--' + a.id, name: a.name, v: app(p, a.id, i), fmt: fmt, note: i === 0 ? noteOf(a.id) : '' }; });
-      if (all !== null) items.push({ cls: 'act-c--other', name: elseName, v: rest, fmt: fmt });
-      if (i === 1 && all !== null) items.push({ cls: 'act-c--free', name: 'Free', v: Math.max(0, cap - all), fmt: fmt });
-      keys(card.keys, items);
-    });
-  }
-
-  /* A link watch/detail.js opens the title from, over the panel. */
-  function titleLink(cls, t) {
-    var a = el('a', cls);
-    watch.address.name(t.ref, t.title);
-    a.setAttribute('href', watch.address.path('/#title=' + t.ref));
-    a.setAttribute('data-title-ref', t.ref);
-    a.setAttribute('data-title', t.title);
-    a.append(el('span', '', t.title));
-    return a;
-  }
-
-  function work(o) {
-    var li = el('li', 'act-work' + (o.cls ? ' ' + o.cls : ''));
-    var ic = el('span', 'act-work__ic');
-    ic.append(icon(o.icon));
-    var text = el('span', 'act-work__text');
-    var name = el('b', '', o.href ? '' : o.name);
-    if (o.href) {
-      var to = el('a', 'act-work__open', o.name);
-      to.setAttribute('href', o.href);
-      name.append(to);
-    }
-    if (o.opens) name.append(titleLink('act-work__open', o.opens));
-    text.append(name);
-    if (o.sub) text.append(el('small', '', o.sub));
-    var state = el('span', 'act-work__state' + (o.stateCls ? ' ' + o.stateCls : ''), o.state || '');
-    if (o.opens || o.href) state.append(icon('i-chevron-right'));
-    add(li, ic, text, state);
-    if (o.titles) {
-      var titles = el('ul', 'act-work__titles');
-      o.titles.forEach(function (t) {
-        var a = titleLink('act-work__title', t);
-        a.append(icon('i-chevron-right'));
-        titles.append(add(el('li'), a));
-      });
-      li.append(titles);
-    }
-    if (o.all) {
-      var all = el('a', 'act-work__all', o.all[0]);
-      all.setAttribute('href', o.all[1]);
-      all.append(icon('i-chevron-right'));
-      li.append(all);
-    }
-    if (o.bar !== undefined) {
-      var line = el('span', 'act-line');
-      line.setAttribute('aria-hidden', 'true');
-      var fill = el('span', 'act-line__fill');
-      fill.style.setProperty('--w', o.bar);
-      line.append(fill);
-      li.append(line);
-    }
-    li._key = o.key;
-    return li;
-  }
-
-  function paintWork(d) {
-    var list = [];
-    var wk = d.work;
-    var q = d.downloads;
-    var going = q && q.items.filter(function (x) { return x.state === 'downloading'; })[0];
-    if (going) {
-      list.push({ key: 'dl', icon: 'i-download', name: going.title, sub: 'Downloading\u00a0·\u00a0NZBGet\u00a0·\u00a0' + rate(q.rate),
-        state: Math.round(going.done / Math.max(1, going.size) * 100) + '%', stateCls: 'is-num', bar: going.done / Math.max(1, going.size) });
-    }
-    if (d.sources.nzbget === 'down') {
-      list.push({ key: 'nzbdown', icon: 'i-triangle-exclamation', cls: 'act-work--warn', name: 'Downloads', sub: 'Can’t see them while NZBGet isn’t answering.', needs: true });
-    }
-    // What the download engine and eviction say: what waits on an admin, or what goes on by itself.
-    (wk.care || []).forEach(function (c) {
-      var key = 'care:' + c.line + (c.why || '');
-      list.push(c.needs_you
-        // One with a page that puts it right opens it.
-        ? { key: key, icon: 'i-triangle-exclamation', cls: 'act-work--warn' + (c.to ? ' act-work--open' : ''), name: c.line, sub: 'Needs you' + (c.why ? '\u00a0·\u00a0' + c.why : ''), needs: true, href: c.to, all: c.more }
-        : { key: key, icon: 'i-rotate-right', name: c.line, sub: c.why, all: c.more });
-    });
-    var found = Object.keys(wk.searching || {}).reduce(function (s, k) { return s + wk.searching[k]; }, 0);
-    if (found) {
-      // The first few by name; the count is of all of them.
-      var titles = wk.searching_titles || [];
-      var only = found === 1 ? titles[0] : null;
-      list.push({ key: 'search', icon: 'i-magnifying-glass', cls: only ? 'act-work--open' : '',
-        name: only ? 'Searching for ' : 'Searching for ' + plural(found, 'title'),
-        opens: only, titles: !only && titles.length ? titles : null,
-        // Downloads lists every search.
-        all: titles.length && found > titles.length ? ['and ' + (found - titles.length) + ' more', '/downloads'] : null });
-    }
-    if (wk.scanning) list.push({ key: 'scan', icon: 'i-rotate-right', name: 'Scanning the library', sub: 'Reading what is on the disks', state: 'Scanning', stateCls: 'is-busy' });
-    // Not yet asked: nothing is said to be quiet.
-    var asking = { key: 'asking', icon: 'i-rotate-right', name: 'Asking what mediaman is doing…' };
-    if (wk.care === null) list.push(asking);
-    if (!list.length) list.push({ key: 'calm', icon: 'i-circle-check', cls: 'act-work--calm', name: 'Nothing to do right now', sub: 'Downloads and searches show here as they start' });
-    if (wk.ai) {
-      list.push({ key: 'ai', icon: 'i-sparkles', name: 'AI search', sub: wk.ai.running ? 'Answering a search now' : wk.ai.at ? 'Last asked ' + ago(wk.ai.at, d.at) : 'Not asked yet',
-        state: wk.ai.running ? 'Thinking' : 'Idle', stateCls: wk.ai.running ? 'is-busy' : 'is-quiet' });
-    }
-    if (showing === 'needs') {
-      list = list.filter(function (o) { return o.needs; });
-      if (!list.length) list.push(wk.care === null ? asking : { key: 'calm-needs', icon: 'i-circle-check', cls: 'act-work--calm', name: 'Nothing needs you', sub: 'What mediaman can’t sort out by itself shows here' });
-    }
-    // Two seasons of a show can say the same: each row still needs a key of its own.
-    var taken = {};
-    list.forEach(function (o) { while (taken[o.key]) o.key += '+'; taken[o.key] = true; });
-    var sig = JSON.stringify(list);
-    if (N.works._sig === sig) return;
-    N.works._sig = sig;
-    var had = {};
-    toArray(N.works.children).forEach(function (li) { had[li._key] = li; });
-    var rows = list.map(function (o) {
-      var old = had[o.key];
-      var said = JSON.stringify(o);
-      if (old && old._said === said) return old;
-      var li = work(o);
-      li._said = said;
-      if (!old && N.works._drawn && !reduce()) li.classList.add('is-new');
-      return li;
-    });
-    // An unchanged row stays where it is: taken out and put back, it loses the focus and a press on it.
-    toArray(N.works.children).forEach(function (li) { if (rows.indexOf(li) < 0) li.remove(); });
-    rows.forEach(function (li, i) { if (N.works.children[i] !== li) N.works.insertBefore(li, N.works.children[i] || null); });
-    N.works._drawn = true;
-  }
-
-  function paintTiles(d) {
-    var p = d.point;
-    count(N.tDown.n, p.down, rate);
-    setText(N.tDown.sub, 'Up ' + rate(p.up));
-    count(N.tCpu.n, p.cpu, pct);
-    setText(N.tCpu.sub, known(d.cores) ? 'of ' + plural(d.cores, 'core') : 'of the server');
-    count(N.tMem.n, whole(p, 1), memFmt());
-    setText(N.tMem.sub, memTotal() ? 'of ' + Math.round(memTotal() / GIB) + ' GB' : 'of the server');
-    N.tCpu.node.classList.toggle('is-unknown', !known(p.cpu));
-    N.tMem.node.classList.toggle('is-unknown', whole(p, 1) === null);
-  }
-
-  /* Whether the history has come as far back as the period goes. */
-  function collecting() {
-    if (period.id === 'live') return null;
-    var since = data && data.since;
-    var start = windowEnd() - period.span;
-    if (since && since <= start + period.span / 40) return null;
-    var today = new Date(since * 1000).toDateString() === new Date().toDateString();
-    return since ? 'Collecting since ' + clock(since, !today) : 'Collecting from now on';
-  }
-
-  /* What stands in for a graph with nothing to draw yet: on its way, failed or not begun. */
-  function waiting() {
-    if (period.id === 'live') return data.live.length ? null : 'Nothing recorded yet';
-    var h = hist[period.id];
-    if (!h) return histFailed[period.id] ? 'Can’t load ' + period.note + '\u00a0·\u00a0trying again' : 'Loading ' + period.note + '…';
-    return h.points.some(function (p) { return !p.partial; }) ? null : 'Nothing recorded yet';
-  }
-
-  function paintCharts() {
-    var c = collecting();
-    var wait = waiting();
-    setText(N.netNote, period.note);
-    var said = {};
-    Object.keys(charts).forEach(function (k) {
-      var ch = charts[k];
-      var m = modelOf(k);
-      ch.draw(m);
-      ch.note(wait || c, !wait && !!c);
-      said[k] = wait ? wait.replace(/…$/, '') + '.' : summary(m) + (c ? ' ' + c + '.' : '');
-      if (ch.top) {
-        setText(ch.top, k === 'mem' && memTotal() ? gbTick(m.max) : pct(m.max));
-        ch.top.hidden = !!wait;
-      }
-      if (k === 'net') {
-        setText(N.netMax, scaleRate(m.max));
-        setText(N.upMax, scaleRate(m.upMax));
-        // With nothing drawn a scale measures nothing.
-        N.netMax.hidden = !!wait;
-        N.upMax.hidden = !!wait || !m.upKnown;
-      }
-    });
-    setText(N.kDown, rate(data.point.down));
-    setText(N.kUp, rate(data.point.up));
-    N.netGrow.setAttribute('aria-label', 'Network, ' + period.note + '. ' + said.net + ' Show larger');
-    [N.cpu, N.mem].forEach(function (card, i) {
-      card.grow.setAttribute('aria-label', card.grow._label + ', ' + period.note + '. ' + said[i ? 'mem' : 'cpu'] + ' Show larger');
-    });
-    if (big) big.paint();
-  }
-
-  function paint() {
+    // The tick draws itself only where the last thing was mended under one's eyes.
+    N.title.classList.toggle('is-ok', !!v.ok);
+    N.title.classList.toggle('is-drawn', !!v.ok && (wasOk === false || (N.title.classList.contains('is-drawn') && wasOk)));
+    wasOk = conn ? null : !!v.ok;
+    text(N.line, v.line || '');
+    N.again.hidden = !v.button;
+    text(N.again.firstChild, trying && conn === 'lost' ? PRESSES.retry.doing : v.button || '');
+    rest(N.again, trying);
     if (!data) return;
-    if (!built) build();
-    var line = sayLine(data);
-    N.say.classList.toggle('act-say--warn', !!line.warn);
-    setText(N.say, line.text);
-    paintTiles(data);
-    paintRows(data);
-    paintRes(data);
-    paintWork(data);
-    paintPeriods(false);
-    paintShows(false);
-    paintCharts();
+    if (first && !quiet && !calm() && N.body.animate) N.body.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200 });
+    paintNeeds(first);
+    var now = watchers().concat(data.now.map(function (e) { return lineOf(e, false); }));
+    // The last line fades with its box.
+    fold(N.nowFold, now.length > 0, first);
+    if (now.length) rows(N.now, now, first);
+    MEASURES.forEach(function (m) { if (m.id !== open) read(m); });
+    paintOpen(tick);
   }
 
-  function paintFoot() {
-    if (!foot) return;
-    var sayNode = foot.querySelector('.act-foot__say');
-    foot.classList.toggle('is-stale', failed);
-    setText(sayNode, signedOff ? 'Signed out\u00a0·\u00a0sign in again' : failed ? 'Can’t reach mediaman\u00a0·\u00a0retrying' : 'Updated live\u00a0·\u00a0every 2 s');
-  }
-
-  /* A paint that throws leaves the graphs saying so, once in the console, and the asking going on. */
-  var broken = false;
-  function allCharts() {
-    return Object.keys(charts).map(function (k) { return charts[k]; }).concat(big ? [big.chart] : []);
-  }
-  function safely(fn) {
-    try {
-      fn();
-      if (broken) allCharts().forEach(function (ch) { ch.box.classList.remove('is-broken'); });
-      broken = false;
-    } catch (e) {
-      if (!broken && window.console) console.error(e);
-      broken = true;
-      allCharts().forEach(function (ch) {
-        ch.box.classList.add('is-broken');
-        ch.note('Can’t show this graph\u00a0·\u00a0trying again');
-        // What a screen reader hears is put right by the next paint that works.
-        var named = ch.box.closest('.act-grow') || ch.box;
-        named.setAttribute('aria-label', named._label + ', ' + period.note + '. Can’t show this graph. Trying again.' + (named === ch.box ? '' : ' Show larger'));
-      });
-    }
-  }
-
-  /* A 401 that MM.api did not send on to sign-in: asking again would only be refused. */
-  function signedOut(err) {
-    if (!err || err.status !== 401) return false;
-    signedOff = true;
-    failed = true;
-    paintFoot();
-    if (!data) {
-      // With nothing drawn yet, the skeleton would wait for an answer that never comes.
-      pane.textContent = '';
-      var s = el('div', 'space-say');
-      s.setAttribute('role', 'status');
-      pane.append(add(s, el('b', '', 'Signed out'), el('span', '', 'Sign in again to see it live.')));
-      built = false;
-    }
-    return true;
-  }
-
-  function failure() {
-    // Already told: rebuilding it every few seconds would read the alert out again and drop focus.
-    var told = pane.querySelector('.space-say[role="alert"]');
-    if (told) {
-      var asking = told.querySelector('button[aria-busy="true"]');
-      // Busy long enough to be seen, even when the answer is quick.
-      if (asking) setTimeout(function () { ready(asking); }, Math.max(0, RETRY_SEEN_MS - (performance.now() - asking.askedAt)));
+  function paintNeeds(quiet) {
+    var lines = data.needs.map(function (e) { return lineOf(e, true); });
+    fold(N.needsFold, lines.length > 0, quiet);
+    if (!lines.length) {
+      // What was pressed has gone: the verdict says so, and holds the focus.
+      if (N.needsFold.contains(document.activeElement)) N.title.focus({ preventScroll: true });
       return;
     }
-    pane.textContent = '';
-    var s = el('div', 'space-say');
-    s.setAttribute('role', 'alert');
-    var again = el('button', 'btn btn--secondary act-retry', 'Try again');
-    again.type = 'button';
-    again.prepend(icon('i-rotate-right'));
-    again.addEventListener('click', function () {
-      if (again.getAttribute('aria-busy') === 'true') return;
-      again.setAttribute('aria-busy', 'true');
-      again.setAttribute('aria-disabled', 'true');
-      again.askedAt = performance.now();
-      tick();
-    });
-    add(s, el('b', '', 'Couldn’t load activity'), el('span', '', 'Check the connection and try again.'), again);
-    pane.append(s);
-    built = false;
+    var more = lines.length > FEW + 1;
+    rows(N.needs, more && !all ? lines.slice(0, FEW) : lines, quiet);
+    N.more.hidden = !more;
+    text(N.more.firstChild, all ? 'Show fewer' : 'Show ' + (lines.length - FEW) + ' more');
+    write(N.more, 'aria-expanded', String(all));
   }
 
-  function ready(button) {
-    button.removeAttribute('aria-busy');
-    button.removeAttribute('aria-disabled');
+  /* How many things need an admin, on the tab. */
+  function count() {
+    var n = conn ? 0 : data.needs.length;
+    var c = tab.querySelector('.space-tab__count');
+    var is = n ? String(n) : '';
+    if (c.textContent === is) return;
+    c.textContent = is;
+    write(tab, 'aria-label', 'Activity' + (n ? ', ' + n + (n === 1 ? ' needs you' : ' need you') : ''));
+    c.classList.remove('is-pop');
+    void c.offsetWidth;
+    c.classList.toggle('is-pop', !!n);
   }
 
   /* ── Asking ── */
 
-  function tick() {
+  /* The words Settings has for a problem, loaded the first time there is one to say. */
+  function wording(d) {
+    var has = d.needs.concat(d.now).some(function (e) { return !e.title && e.problems; });
+    if (!has || words) return Promise.resolve();
+    if (MM.settings && MM.settings.downloadingWords) { words = MM.settings.downloadingWords; return Promise.resolve(); }
+    return new Promise(function (resolve) {
+      var s = el('script', '', null, { src: pane.getAttribute('data-words') });
+      s.onload = function () { words = MM.settings.downloadingWords; resolve(); };
+      s.onerror = function () { s.remove(); resolve(); }; // the server's own words stand in, and it is tried again
+      document.head.append(s);
+    });
+  }
+
+  function take(d) {
+    var now = Date.now();
+    if (data) stepMs = Math.max(EVERY, Math.min(2 * EVERY, now - cameAt));
+    cameAt = now;
+    // What the server has let go of is kept until it has slid off the left edge.
+    var first = d.live.length ? d.live[0].at : d.point.at;
+    live = live.filter(function (p) { return p.at < first && p.at >= d.at - 60 - 3 * EVERY / 1000; }).concat(d.live);
+    if (!live.length || live[live.length - 1].at < d.point.at) live.push(d.point);
+    var fresh = !tail.length || d.point.at - tail[tail.length - 1].at >= KEEP_S;
+    if (fresh) tail = tail.filter(function (p) { return p.at > d.at - 3600; }).concat(d.point);
+    var was = data ? ids(data) : null;
+    data = d;
+    fails = 0;
+    conn = '';
+    answered(d, now);
+    // The header's dot and chip say the same as soon as they have asked.
+    if (was !== null && was !== ids(d)) document.dispatchEvent(new CustomEvent('mediaman:poll:now', { detail: { by: 'activity' } }));
+    count();
+    return fresh;
+  }
+
+  /* A press is done with once its line has gone, or has stayed too long to believe it. */
+  function answered(d, now) {
+    var stands = {};
+    d.needs.forEach(function (e) { stands[e.id] = e.button && e.button.act; });
+    Object.keys(said).concat(Object.keys(busy)).forEach(function (id) {
+      if (!stands[id]) { delete said[id]; delete busy[id]; return; }
+      if (!(busy[id] < now)) return;
+      delete busy[id];
+      saySo(id, PRESSES[stands[id]].still);
+    });
+  }
+
+  /* On its own line, and to who cannot see it. */
+  function saySo(id, sentence) {
+    said[id] = sentence;
+    byId('space-live').textContent = sentence;
+  }
+
+  function ids(d) { return d.needs.map(function (e) { return e.id; }).join(); }
+
+  function ask() {
     clearTimeout(timer);
-    if (!on || signedOff) return;
+    if (!on || document.hidden || conn === 'out') return Promise.resolve();
     var mine = gen;
-    MM.api.get('/api/activity').then(function (d) {
-      if (mine !== gen || !on) return;
-      var now = performance.now();
-      if (lastAnswer) slideMs = Math.max(EVERY, Math.min(2 * EVERY, now - lastAnswer));
-      lastAnswer = now;
-      // What the server has let go of is kept until it has slid off the left edge.
-      if (data && d.live && d.live.length) {
-        var first = d.live[0].at;
-        var edge = d.at - PERIODS[0].span - 2 * EVERY / 1000;
-        d.live = data.live.filter(function (p) { return p.at < first && p.at >= edge; }).concat(d.live);
-      }
-      data = d;
-      partial = false;
-      failed = false;
-      safely(paint);
-      paintFoot();
+    return MM.api.get('/api/activity').then(function (d) {
+      return wording(d).then(function () {
+        if (mine !== gen) return;
+        var fresh = take(d);
+        paint(true);
+        if (fresh) MEASURES.forEach(drawSpark);
+        PERIODS.slice(1).forEach(function (p) {
+          var h = past[p.id];
+          if ((p === PERIODS[1] || (open && p === period)) && h && h.state === 'ok' && Date.now() - h.at > REREAD_MS) loadPast(p);
+        });
+      });
     }, function (err) {
-      if (mine !== gen || !on) return;
-      if (signedOut(err)) return;
-      failed = true;
-      paintFoot();
-      // With no source heard from, nothing on show would ever stop saying it is being asked.
-      if (!data || partial) failure();
-    }).then(again, again);
-    function again() { if (mine === gen && on) timer = setTimeout(MM.api.poll(tick), EVERY); }
-  }
-
-  function loadHistory(p) {
-    clearTimeout(histTimer);
-    if (!on || signedOff || p.id === 'live') return;
-    var mine = gen;
-    MM.api.get('/api/activity/history?period=' + p.id).then(function (h) {
       if (mine !== gen) return;
-      hist[p.id] = h;
-      histFailed[p.id] = false;
-      if (period === p && data && built) safely(paintCharts);
-    }, function (err) {
-      if (mine !== gen || signedOut(err)) return;
-      histFailed[p.id] = true;
-      if (period === p && data && built) safely(paintCharts);
-    }).then(again, again);
-    function again() { if (mine === gen && on && period === p) histTimer = setTimeout(function () { loadHistory(p); }, p.every); }
+      fails += 1;
+      if (err && err.status === 401) conn = 'out';
+      else if (!data || fails >= LOST_AFTER) conn = 'lost';
+      if (!conn) return;
+      if (data) count();
+      paint(false);
+    }).catch(function (e) {
+      console.error(e); // a line that can't be drawn does not end the asking
+    }).then(function () {
+      if (mine === gen && conn !== 'out') timer = setTimeout(MM.api.poll(ask), EVERY);
+    });
   }
 
-  function choose(id) {
-    var p = PERIODS.filter(function (x) { return x.id === id; })[0];
-    if (!p || p === period) return;
-    period = p;
-    paintPeriods(true);
-    if (data && built) safely(paintCharts);
-    loadHistory(p);
+  /* Once, while another tab is on show: the count, and something to open Activity with. */
+  function peek() {
+    if (on) return;
+    MM.api.get('/api/activity').then(function (d) {
+      return wording(d).then(function () { if (!on) take(d); });
+    }).catch(function () {}); // the tab says so itself once it is opened
   }
 
   function start() {
     if (on) return;
     on = true;
-    signedOff = false;
     gen++;
-    if (!data) {
-      if (!pane.querySelector('.space-skel')) skeleton();
-      showKnown();
-    } else {
-      // Back on show: the graphs are measured again, then counted on from where they were.
-      requestAnimationFrame(function () { Object.keys(charts).forEach(function (k) { charts[k].w = 0; }); safely(paint); });
+    fails = 0;
+    conn = '';
+    wasOk = null;
+    if (data && Date.now() - cameAt > KNOWN_MS) {
+      data = null;
+      live = [];
     }
-    tick();
-    loadHistory(period);
-  }
-
-  /* What the server knows without asking a source, on show until the first whole answer. */
-  function showKnown() {
-    var mine = gen;
-    MM.api.get('/api/activity?known=true').then(function (d) {
-      // Not over the failure notice, which a whole answer alone takes away.
-      if (mine !== gen || !on || data || failed) return;
-      data = d;
-      partial = true;
-      safely(paint);
-      paintFoot();
-    }, function () {});
+    paint(false, true);
+    if (data) MEASURES.forEach(drawSpark);
+    loadPast(PERIODS[1]);
+    if (open) loadPast(period);
+    ask();
   }
 
   function stop() {
     if (!on) return;
     on = false;
     gen++;
-    lastAnswer = 0;
+    spot = null;
     clearTimeout(timer);
-    clearTimeout(histTimer);
-    if (big) shrink(false);
-  }
-
-  function skeleton() {
-    pane.textContent = '';
-    var box = el('div', 'space-skel');
-    box.setAttribute('aria-busy', 'true');
-    var sk = function (cls) { return el('span', 'skel ' + cls); };
-    add(box, sk('space-skel__line'), sk('act-skel__tiles'), sk('act-skel__graph'));
-    for (var i = 0; i < 3; i++) box.append(sk('space-skel__row'));
-    box.append(el('span', 'sr-only', 'Loading'));
-    pane.append(box);
   }
 
   document.addEventListener('visibilitychange', function () {
     if (!on) return;
-    // A new generation, so an answer still on its way does not ask again while hidden.
-    gen++;
+    gen++; // an answer still on its way does not start a second round of asking
     clearTimeout(timer);
-    clearTimeout(histTimer);
-    if (!document.hidden) { tick(); loadHistory(period); }
+    if (document.hidden) return;
+    loadPast(PERIODS[1]);
+    if (open) loadPast(period);
+    ask();
   });
 
-  /* ── One graph, grown into the panel ── */
+  /* ── Presses ── */
 
-  var GROWN = {
-    net: { title: 'Network', legend: [['act-c--dl', 'Down'], ['act-c--up', 'Up']] },
-    cpu: { title: 'CPU by app' },
-    mem: { title: 'Memory by app' }
-  };
-
-  /* A crosshair's values, said once the finger or the keys rest. */
-  var sayTimer = null;
-  function say(lines) {
-    if (!big) return;
-    clearTimeout(sayTimer);
-    sayTimer = setTimeout(function () {
-      if (!big) return;
-      big.live.textContent = lines.when + ': ' + lines.rows.map(function (r) { return r.name + ' ' + r.value; }).join(', ');
-    }, 250);
-  }
-
-  /* Memory up the side of a grown graph, all in GB so its foot reads 0 GB. */
-  function gbTick(b) { var g = b / GIB; return (g >= 10 || g === Math.round(g) ? Math.round(g) : g.toFixed(1)) + '\u00a0GB'; }
-
-  function axisTicks(max, fmt, n) {
-    var out = [];
-    for (var i = n; i >= 0; i--) out.push(fmt(max * i / n));
-    return out;
-  }
-
-  function grow(name) {
-    if (big || !charts[name]) return;
-    var from = charts[name];
-    var spec = GROWN[name];
-    var layer = el('div', 'act-big');
-    layer.setAttribute('role', 'group');
-    layer.setAttribute('aria-label', spec.title + ', larger');
-    var head = el('div', 'act-big__head');
-    var title = el('h3', 'act-big__title', spec.title);
-    var note = el('span', 'act-big__note');
-    var close = el('button', 'act-big__close');
-    close.type = 'button';
-    close.setAttribute('aria-label', 'Show smaller');
-    close.append(icon('i-compress'));
-    close.addEventListener('click', function () { shrink(true); });
-    add(head, add(el('div', 'act-big__titles'), title, note), close);
-    var periods = periodControl();
-    var chart = new Chart(name + '-big', from.kind, { tip: from.opts.tip, said: say, big: true });
-    chart.box.tabIndex = 0;
-    chart.box.setAttribute('role', 'img');
-    chart.box._label = spec.title;
-    var plot = el('div', 'act-big__plot');
-    var yAxis = el('div', 'act-big__y');
-    yAxis.setAttribute('aria-hidden', 'true');
-    add(plot, chart.box, yAxis);
-    var legend = el('ul', 'act-big__legend');
-    var live = el('p', 'sr-only');
-    live.setAttribute('aria-live', 'polite');
-    var help = el('p', 'act-big__help', 'Drag along the graph, or use the arrow keys, to read it.');
-    add(layer, head, periods, plot, chart.axis, legend, help, live);
-    chart.box.addEventListener('keydown', function (e) { readByKeys(chart, e); });
-    chart.box.addEventListener('blur', function () { chart.point(null); });
-
-    var lift = toArray(panel.querySelectorAll(':scope > .space__head, :scope > .space__panes, :scope > .space__foot'));
-    lift.forEach(function (n) { n.inert = true; });
-    panel.append(layer);
-    panel.classList.add('has-big');
-    big = {
-      name: name,
-      layer: layer,
-      chart: chart,
-      from: from,
-      live: live,
-      lift: lift,
-      paint: function () {
-        var m = modelOf(name);
-        chart.draw(m);
-        var c = collecting();
-        var wait = waiting();
-        setText(note, period.note + (c ? '\u00a0·\u00a0' + lower(c) : ''));
-        chart.note(wait || c, !wait && !!c);
-        chart.box.setAttribute('aria-label', spec.title + ', ' + period.note + '. ' + (wait ? wait.replace(/…$/, '') + '.' : summary(m)) + ' Use the arrow keys to read it.');
-        var fmt = name === 'net' ? rate : name === 'cpu' ? pct : memFmt();
-        var ticks = name === 'net' ? [scaleRate(m.max), scaleRate(m.max / 2), '0', m.upKnown ? scaleRate(m.upMax) : '']
-          : axisTicks(m.max, name === 'mem' && memTotal() ? gbTick : fmt, 4);
-        var ys = chart.lines || [];
-        if (wait) ticks = [];
-        yAxis.replaceChildren.apply(yAxis, ticks.map(function (t, i) { var s = el('span', 'act-big__tick', t); s.style.top = (ys[i] || 0) + 'px'; return s; }));
-        var items = name === 'net'
-          ? [['act-c--dl', 'Down', rate(data.point.down)], ['act-c--up', 'Up', rate(data.point.up)]]
-          : APPS.filter(function (a) { return appsOf(data.point)[a.id] && (name === 'cpu' || memTotal() || app(data.point, a.id, 1) !== null); }).map(function (a) { return ['act-c--' + a.id, a.name, fmt(app(data.point, a.id, name === 'cpu' ? 0 : 1))]; })
-            .concat(whole(data.point, name === 'cpu' ? 0 : 1) !== null ? [['act-c--other', data.sources.docker === 'ok' ? 'Everything else' : 'Other apps', fmt(elseOf(data.point, name === 'cpu' ? 0 : 1))]] : []);
-        legend.replaceChildren.apply(legend, items.map(function (it) {
-          var li = el('li', 'act-key ' + it[0]);
-          var dot = el('span', 'space-dot');
-          dot.setAttribute('aria-hidden', 'true');
-          add(li, dot, el('span', 'act-key__name', it[1]), el('span', 'act-key__val', it[2]));
-          return li;
-        }));
+  /* Try again and Resume, done from here. A line goes only once the server has seen the change. */
+  function mend(id, act) {
+    if (busy[id]) return;
+    busy[id] = Infinity; // until it is answered
+    delete said[id];
+    paintNeeds(false);
+    var sent = act === 'resume' ? MM.api.post('/api/engine/downloading/resume')
+      : MM.api.post('/api/engine/downloading/check', { what: 'nzbget' });
+    sent.then(function (got) {
+      var still = act === 'retry' && (got.failed || [])[0];
+      if (still) {
+        var its = words ? words.problem(still, data.settings || {}) : {};
+        delete busy[id];
+        // It may answer now, and have something else against it.
+        saySo(id, still.code === 'nzbget_down' ? PRESSES.retry.still : its.title || still.text || 'NZBGet needs a look.');
+        paintNeeds(false);
+        return;
       }
-    };
-    paintPeriods(false);
-    requestAnimationFrame(function () {
-      big.paint();
-      paintPeriods(false);
-      chart.box.focus({ preventScroll: true });
-      if (reduce() || !layer.animate) return;
-      var a = from.box.getBoundingClientRect();
-      var b = chart.box.getBoundingClientRect();
-      var sx = a.width / Math.max(1, b.width);
-      var sy = a.height / Math.max(1, b.height);
-      var dx = a.left - b.left;
-      var dy = a.top - b.top;
-      chart.box.animate([
-        { transform: 'translate(' + dx + 'px,' + dy + 'px) scale(' + sx + ',' + sy + ')' },
-        { transform: 'none' }
-      ], { duration: 420, easing: 'cubic-bezier(.32,.72,0,1)' });
-      layer.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: 'ease-out' });
-      toArray(layer.children).forEach(function (n, i) {
-        if (n === plot) return;
-        n.animate([{ opacity: 0, transform: 'translateY(' + (8 + i * 2) + 'px)' }, { opacity: 1, transform: 'none' }], { duration: 360, delay: 60 + i * 25, easing: 'cubic-bezier(.2,.8,.2,1)', fill: 'backwards' });
-      });
+      busy[id] = Date.now() + DONE_MS;
+      gen++;
+      ask();
+    }, function (err) {
+      delete busy[id];
+      saySo(id, MM.api.messageOf(err, 'That didn’t work. Try again.'));
+      paintNeeds(false);
     });
   }
 
-  function shrink(focusBack) {
-    if (!big) return;
-    var was = big;
-    big = null;
-    was.lift.forEach(function (n) { n.inert = false; });
-    // The tab's panes but the one on show stay out of reach, as space.js keeps them.
-    toArray(root.querySelectorAll('.space-pane:not(.is-on)')).forEach(function (n) { n.inert = true; });
-    panel.classList.remove('has-big');
-    var target = was.from.box.parentNode;
-    function gone() { was.layer.remove(); }
-    if (reduce() || !was.layer.animate) gone();
-    else {
-      var a = target.getBoundingClientRect();
-      var b = was.chart.box.getBoundingClientRect();
-      was.chart.box.animate([
-        { transform: 'none' },
-        { transform: 'translate(' + (a.left - b.left) + 'px,' + (a.top - b.top) + 'px) scale(' + a.width / Math.max(1, b.width) + ',' + a.height / Math.max(1, b.height) + ')' }
-      ], { duration: 320, easing: 'cubic-bezier(.4,0,.2,1)', fill: 'forwards' });
-      was.layer.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 320, easing: 'ease-in', fill: 'forwards' }).onfinish = gone;
-    }
-    if (focusBack) target.focus({ preventScroll: true });
+  function again() {
+    if (conn === 'out') { window.location.assign(MM.api.loginUrl()); return; }
+    if (trying) return;
+    var held = N.again === document.activeElement;
+    trying = true;
+    paint(false);
+    var seen = new Promise(function (resolve) { setTimeout(resolve, TRY_SEEN_MS); });
+    gen++;
+    ask().then(function () {
+      if (!conn && held) N.title.focus({ preventScroll: true });
+      return conn && seen;
+    }).then(function () {
+      trying = false;
+      paint(false);
+    });
   }
 
-  // Escape puts a grown graph back before it closes the panel (space.js leaves a handled one).
-  root.addEventListener('keydown', function (e) {
-    if (e.key === 'Escape' && big && !e.defaultPrevented) { e.preventDefault(); shrink(true); }
+  // Ahead of whoever would follow it.
+  document.addEventListener('click', function (e) {
+    var li = e.target.closest && e.target.closest('.act-row');
+    if (li && pane.contains(li) && Date.now() - (li._moved || 0) < MOVED_MS) { e.preventDefault(); e.stopPropagation(); }
+  }, true);
+
+  pane.addEventListener('click', function (e) {
+    var at = e.target.closest('a, button');
+    if (!at || !pane.contains(at)) return;
+    if (at.hasAttribute('data-measure')) { toggle(at.getAttribute('data-measure')); return; }
+    if (at.hasAttribute('data-period')) {
+      choose(PERIODS.filter(function (p) { return p.id === at.getAttribute('data-period'); })[0]);
+      return;
+    }
+    var press = at.getAttribute('data-press');
+    if (press === 'more') { all = !all; paintNeeds(false); }
+    else if (press === 'again') again();
+    else if (press === 'past') { loadPast(period); paintOpen(false); }
+    else if (press) mend(at.closest('.act-row')._id, press);
   });
 
-  window.addEventListener('resize', function () {
-    if (!on || !data) return;
-    Object.keys(charts).forEach(function (k) { charts[k].w = 0; });
-    paintPeriods(false);
-    paintShows(false);
-    safely(paintCharts);
+  // The periods, by arrow key as any radio group.
+  pane.addEventListener('keydown', function (e) {
+    var by = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+    var b = e.target.closest('[data-period]');
+    if (!by || !b) return;
+    e.preventDefault();
+    choose(PERIODS[(PERIODS.indexOf(period) + by + PERIODS.length) % PERIODS.length]);
+    b.parentNode.querySelector('[aria-checked="true"]').focus();
   });
+
+  watch.activity = { shown: function (yes) { if (yes) start(); else stop(); }, peek: peek };
 
   // Opened at Activity by its address before this file ran.
-  var tabNow = byId('space-tab-activity');
-  if (root.classList.contains('is-open') && tabNow && tabNow.getAttribute('aria-selected') === 'true') start();
-
-  watch.activity = { shown: function (yes) { if (yes) start(); else stop(); }, periods: PERIODS, choose: choose, grow: grow, shrink: shrink, isGrown: function () { return !!big; } };
+  if (byId('space').classList.contains('is-open')) {
+    if (tab.getAttribute('aria-selected') === 'true') start();
+    else peek();
+  }
 })();

@@ -1,6 +1,6 @@
 """The top bar and what it opens, in real browsers, Chromium and WebKit: the panes under its right
 edge, the phone sheets alike, the fade under it once the page has scrolled, the edge under the
-downloads header, and the Activity filters a finger can hit."""
+downloads header."""
 
 from __future__ import annotations
 
@@ -221,34 +221,6 @@ def test_top_bar_fades_under_what_has_scrolled_and_is_gone_at_the_top(
         page.wait_for_selector(".nav-glass:not(.is-scrolled)")
         capture.settle(page)
         assert veil()[0] == "0"
-    finally:
-        page.context.close()
-
-
-@pytest.mark.parametrize("viewport", ["390", "402", "440"])
-def test_top_bar_activity_filters_are_44px_to_a_finger_on_a_phone(
-    browser: Any, watch_state: WatchApp, viewport: str
-) -> None:
-    # Still: the live graphs slide on with every answer, so with motion the page is never at rest.
-    page = _open(browser, watch_state, viewport, reduced=True)
-    try:
-        page.click(".space-meter")
-        page.wait_for_selector(".space.is-open .space__panel")
-        page.click("#space-tab-activity")
-        page.wait_for_selector(".act-period")
-        capture.settle(page)
-        count = page.locator(".act-period:visible").count()
-        assert count >= 3
-        for n in range(count):
-            button = page.locator(".act-period:visible").nth(n)
-            button.scroll_into_view_if_needed()
-            box = button.bounding_box()
-            for y in (box["y"] - 3.5, box["y"] + box["height"] + 3.5):
-                hit = page.evaluate(
-                    "([x, y]) => !!document.elementFromPoint(x, y).closest('.act-period')",
-                    [box["x"] + box["width"] / 2, y],
-                )
-                assert hit, (n, y)
     finally:
         page.context.close()
 

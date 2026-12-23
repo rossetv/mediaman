@@ -76,6 +76,7 @@
   var knownEvicted = null; // the evicted rows' ids already seen
   var pollTimer = null;
   var misses = 0; // failed asks in a row for the meter's first figures
+  var needed = false; // something other than a download needs an admin: Activity says what
 
   /* ── Small things ── */
 
@@ -578,9 +579,11 @@
       if (!stats && !failed.stats) return; // still loading
       b.removeAttribute('aria-busy');
       var s = stats && stats.storage;
+      var need = needed ? ' has-need' : '';
+      var needs = needed ? ', something needs you' : '';
       if (!s || !s.readable || !s.total_bytes) {
         b.textContent = '';
-        b.className = 'space-meter';
+        b.className = 'space-meter' + need;
         var unset = !!s && stats.show_storage && noPaths();
         // Figures that did not come are asked for again; meanwhile the meter says so.
         var cant = !s ? 'Can’t load' : stats.show_storage && !unset ? 'Can’t read' : '';
@@ -591,10 +594,10 @@
         // The words lie over the blank room the figures would fill, so nothing in the header moves.
         add(b, el('span', 'space-meter__bar space-meter__blank'), el('span', 'space-meter__free space-meter__room space-meter__blank'),
           add(el('span', 'space-meter__off'), MM.dom.icon('i-hard-drive'), said));
-        b.setAttribute('aria-label', !s ? 'Storage: couldn’t load' : cant ? 'Storage: the disks can’t be read' : unset ? 'Storage, not set up' : words);
+        b.setAttribute('aria-label', (!s ? 'Storage: couldn’t load' : cant ? 'Storage: the disks can’t be read' : unset ? 'Storage, not set up' : words) + needs);
         return;
       }
-      b.className = 'space-meter' + (s.level ? ' space-meter--' + s.level : '');
+      b.className = 'space-meter' + (s.level ? ' space-meter--' + s.level : '') + need;
       var bar = b.querySelector('.space-meter__bar');
       var count = b.querySelector('.space-meter__free > .space-count');
       if (!bar || !count) {
@@ -608,7 +611,17 @@
       bar.firstChild.style.setProperty('--held', 1 - s.free_bytes / s.total_bytes);
       bar.lastChild.style.setProperty('--used', Math.max(0, 1 - (s.free_bytes + counted()) / s.total_bytes));
       countTo(count, s.available_bytes);
-      b.setAttribute('aria-label', meterLabel());
+      b.setAttribute('aria-label', meterLabel() + needs);
+    });
+  }
+
+  // The header's own asking says whether the meter has a dot: null is not known, and draws none.
+  if (MM.downloading) {
+    MM.downloading.subscribe(function (state) {
+      var now = !!state.chip && state.chip.server === true;
+      if (now === needed || state.lost) return;
+      needed = now;
+      renderMeters();
     });
   }
 
@@ -684,6 +697,7 @@
       });
     }
     refreshQuietly();
+    if (watch.activity && tab !== 'activity') watch.activity.peek();
   }
 
   /* A toast over the foot of the pane takes room there while it shows: the pane ends above it, so
@@ -1030,9 +1044,20 @@
   // Cleanup settings, or a notice's way to them: the panel gives way to Settings, which opens
   // from the link as it does anywhere.
   root.addEventListener('click', function (e) {
-    var a = e.target.closest && e.target.closest('a[href^="/settings"]');
+    var a = e.target.closest && e.target.closest('a[href^="/settings"], a[href^="/?you="]');
     if (a && isOpen) hide(true);
   }, true);
+
+  // A line's way to another tab, or to Downloads, which takes the panel's place.
+  root.addEventListener('click', function (e) {
+    var a = e.target.closest && e.target.closest('[data-space-go], [data-dl-open]');
+    if (!a || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    if (a.hasAttribute('data-space-go')) { chooseTab(a.getAttribute('data-space-go'), true); return; }
+    e.stopPropagation();
+    // From the page, once the panel has left its place in the history.
+    watch.address.close('storage', function () { document.querySelector('.dl-chip').click(); });
+  });
 
   document.addEventListener('keydown', function (e) {
     if (!isOpen || e.key !== 'Escape' || e.defaultPrevented) return;
@@ -1085,11 +1110,8 @@
     if (move) anim(ink, [{ transform: was }, { transform: to }], dur());
   }
 
-  /* The foot is the rule's, or on Activity that tab's own: how fresh it is, and who sees it. */
-  function footFor() {
-    var own = tab === 'activity';
-    toArray(foot.children).forEach(function (n) { n.hidden = n.classList.contains('act-foot') ? !own : own; });
-  }
+  /* The foot is the rule of evicting, which Activity has nothing to say of. */
+  function footFor() { foot.hidden = tab === 'activity'; }
 
   /* Activity (watch/activity.js) draws itself while it is on show, and stops asking when it is not. */
   function tellTab() {
@@ -1618,6 +1640,7 @@
           rest: data.rise_bytes > 0 ? ' Its free space rose by the ' + nb(size(data.rise_bytes)) + ', so eviction carries on there.' : ' Eviction carries on there.' };
       live.textContent = told[key].head;
       renderNotices();
+      if (watch.activity) watch.activity.peek();
       refreshQuietly();
     }, function (err) {
       done();

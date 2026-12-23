@@ -5,13 +5,13 @@
 function parseCompound(text) {
   const out = { tag: null, id: null, classes: [], attrs: [], not: [] };
   text = text.replace(/:not\(([^)]*)\)/g, (_all, inner) => { out.not.push(parseCompound(inner)); return ''; });
-  const re = /^([a-z][a-z0-9]*)|#([\w-]+)|\.([\w-]+)|\[([\w-]+)(?:="([^"]*)")?\]/gi;
+  const re = /^([a-z][a-z0-9]*)|#([\w-]+)|\.([\w-]+)|\[([\w-]+)(?:(\^?)="([^"]*)")?\]/gi;
   let m;
   while ((m = re.exec(text))) {
     if (m[1]) out.tag = m[1].toUpperCase();
     else if (m[2]) out.id = m[2];
     else if (m[3]) out.classes.push(m[3]);
-    else out.attrs.push([m[4], m[5]]);
+    else out.attrs.push([m[4], m[6], !!m[5]]);
   }
   return out;
 }
@@ -22,7 +22,8 @@ function matchesCompound(el, c) {
   if (c.id && el.id !== c.id) return false;
   if (!c.classes.every((k) => el.classList.contains(k))) return false;
   if (c.not.some((n) => matchesCompound(el, n))) return false;
-  return c.attrs.every(([k, v]) => el.hasAttribute(k) && (v === undefined || el.getAttribute(k) === v));
+  return c.attrs.every(([k, v, starts]) => el.hasAttribute(k) &&
+    (v === undefined || (starts ? el.getAttribute(k).startsWith(v) : el.getAttribute(k) === v)));
 }
 
 function matchesSelector(el, sel) {

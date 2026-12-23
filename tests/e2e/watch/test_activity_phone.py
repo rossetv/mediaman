@@ -1,5 +1,5 @@
-"""The Activity tab and the weekly email card on a phone, Chromium and WebKit: what has to fit in
-one row or inside the panel, and what a finger has to reach."""
+"""The Activity tab and the weekly email card on a phone, Chromium and WebKit: what has to fit
+inside the panel, and what a finger has to reach."""
 
 from __future__ import annotations
 
@@ -12,10 +12,6 @@ from tests.e2e.watch import capture
 from tests.e2e.watch.app import WatchApp
 
 pytestmark = pytest.mark.e2e
-
-# How many rows of text an element's words take.
-_ROWS = """(e) => { const r = document.createRange(); r.selectNodeContents(e);
-  return new Set([...r.getClientRects()].map((c) => Math.round(c.top))).size; }"""
 
 
 def _phone(browser: Any, app: WatchApp, width: int) -> Any:
@@ -32,36 +28,92 @@ def _phone(browser: Any, app: WatchApp, width: int) -> Any:
 
 def _activity(page: Any, app: WatchApp) -> None:
     page.goto(f"{app.url}/storage/activity")
-    page.wait_for_selector("#space-activity .act-work")
+    page.wait_for_selector("#space-activity .act-m")
     capture.settle(page)
 
 
-@pytest.mark.parametrize("width", [320, 360])
-def test_the_live_line_is_one_row(browser: Any, watch_state: WatchApp, width: int) -> None:
-    page = _phone(browser, watch_state, width)
-    _activity(page, watch_state)
+def _with(page: Any, **over: object) -> None:
+    """The app's own answers with *over* laid over them."""
 
-    assert page.locator(".act-foot__say").evaluate(_ROWS) == 1
-    page.context.route("**/api/activity", lambda route: route.abort())
-    page.wait_for_selector(".act-foot.is-stale")
-    assert page.locator(".act-foot__say").evaluate(_ROWS) == 1
+    def answer(route: Any) -> None:
+        got = route.fetch()
+        route.fulfill(response=got, body=json.dumps(got.json() | over))
+
+    page.context.route("**/api/activity", answer)
+
+
+def _entry(n: int, title: str) -> dict[str, object]:
+    return {
+        "id": f"disk:{n}",
+        "kind": "disk",
+        "title": title,
+        "why": "It waits for 24 GB",
+        "count": 1,
+        "names": [],
+        "button": {"label": "Make room", "act": "go"},
+        "to": "/storage",
+    }
+
+
+def test_long_names_and_an_open_measure_stay_inside_the_panel(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _phone(browser, watch_state, 320)
+    _with(page, needs=[_entry(n, "Making room for " + "Very" * 30) for n in range(7)])
+    _activity(page, watch_state)
+    page.click(".act-more")
+    page.click("[data-measure='cpu']")
+    page.wait_for_selector(".act-m.is-open .act-line[d^='M']", state="attached")
+
+    assert page.locator("#space-activity").evaluate("(e) => e.scrollWidth - e.clientWidth") == 0
     page.context.close()
 
 
-def test_a_long_unbroken_name_stays_inside_the_panel(browser: Any, watch_state: WatchApp) -> None:
-    def long_name(route: Any) -> None:
-        got = route.fetch()
-        body = got.json()
-        body["work"]["care"] = [
-            {"line": f"Making room for {'Very' * 30}", "why": "Evicting", "needs_you": False}
-        ]
-        route.fulfill(response=got, body=json.dumps(body))
-
-    page = _phone(browser, watch_state, 360)
-    page.context.route("**/api/activity", long_name)
+def test_every_press_in_activity_is_a_fingers_size(browser: Any, watch_state: WatchApp) -> None:
+    page = _phone(browser, watch_state, 390)
+    _with(page, needs=[_entry(n, f"Disk {n} is full") for n in range(7)])
     _activity(page, watch_state)
+    page.click("[data-measure='cpu']")
+    page.wait_for_selector(".act-m.is-open [data-period]")
+    capture.settle(page)
 
-    assert page.locator("#space-activity").evaluate("(e) => e.scrollWidth - e.clientWidth") == 0
+    presses = page.locator(".act-row__b .btn, .act-more, .act-m__top, .act-m.is-open [data-period]")
+    assert presses.count() == 5 + 1 + 3 + 5
+    for n in range(presses.count()):
+        press = presses.nth(n)
+        # In the middle, clear of the pane's edges, which cut what hangs over them.
+        press.evaluate("(e) => e.scrollIntoView({ block: 'center', behavior: 'instant' })")
+        # What answers a finger 21px above and below its middle is still the button.
+        assert (
+            press.evaluate(
+                """(e) => { const r = e.getBoundingClientRect(), y = r.top + r.height / 2;
+              return [-21, 0, 21].map((d) => { const at = document.elementFromPoint(r.left + r.width / 2, y + d);
+                return e.contains(at) || (at && at.className); }); }"""
+            )
+            == [True] * 3
+        ), press.inner_text()
+    page.context.close()
+
+
+def test_a_measure_reads_the_moment_under_a_finger_and_now_again_once_it_lifts(
+    browser: Any, watch_state: WatchApp
+) -> None:
+    page = _phone(browser, watch_state, 390)
+    _activity(page, watch_state)
+    page.click("[data-measure='net']")
+    page.click(".act-m.is-open [data-period='1h']")
+    graph = page.locator(".act-m.is-open .act-graph")
+    page.wait_for_selector(".act-m.is-open .act-graph:not(.is-wait)")
+    capture.settle(page)
+    line = page.locator("[data-measure='net'] small")
+    now = line.inner_text()
+
+    box = graph.bounding_box()
+    at = {"clientX": box["x"] + box["width"] / 3, "clientY": box["y"] + 60, "pointerType": "touch"}
+    graph.dispatch_event("pointerdown", at)
+    assert " · " in line.inner_text() and " · " not in now
+    graph.dispatch_event("pointerup", at)
+    assert " · " not in line.inner_text()
     page.context.close()
 
 
