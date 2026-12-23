@@ -53,6 +53,15 @@ def test_every_season_to_go_is_named_however_many() -> None:
     assert out["sent"] == []
 
 
+def test_a_show_with_one_season_here_is_asked_about_at_once_with_nothing_to_choose() -> None:
+    out = _run("oneSeason")
+    assert out["open"] is False, "no chooser behind the question"
+    assert out["question"][0] == "Delete Harbour Lights?"
+    assert "Season 1 goes for everyone, and 10 GB comes free" in out["question"][1]
+    one = {"shown": {"4401": {"season": 1, "bytes": 10 * GB}}, "whole_show": True}
+    assert out["sent"] == [[DELETE, one]]
+
+
 def test_a_size_is_written_as_the_server_writes_it() -> None:
     assert _run("sizes") == ["350 MB", "1 GB", "2.6 GB", "26 GB", "124 GB", "1.3 TB"]
 
@@ -276,7 +285,7 @@ def test_a_film_is_asked_about_by_name_with_what_comes_free() -> None:
 def test_delete_of_a_kept_title_opens_its_keep_and_there_is_none_without_the_engine() -> None:
     out = _run("keptIsNotDeleted")
     assert (out["asked"], out["title"]) == (None, "Keep")
-    assert out["off"] == [None, False, "Delete…Not while downloading is off"]
+    assert out["off"] == [None, False, "DeleteNot while downloading is off"]
 
 
 def test_a_show_s_keep_goes_with_its_seasons_keeps_after_a_question_that_says_so() -> None:

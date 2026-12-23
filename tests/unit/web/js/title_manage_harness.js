@@ -162,6 +162,16 @@ const scenarios = {
     await p.answer(true);
     return { kept: kept.hasAttribute('disabled'), all, go, question, focus, before, sent: p.writes(), toasts: p.toasts(), open: !!p.sheet(), refreshed: p.page.refreshed };
   },
+  async oneSeason() {
+    const p = show();
+    p.page.f = showFacts([season(1)]);
+    p.page.f.engine.stays = [];
+    await p.press(p.row('delete'));
+    const question = p.question();
+    const open = !!p.sheet();
+    await p.answer(true);
+    return { question, open, sent: p.writes() };
+  },
   async sizes() {
     const size = show().win.MMWatch.admin.sizeOf;
     const MB = 1048576;
