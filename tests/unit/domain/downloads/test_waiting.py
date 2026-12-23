@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
 from typing import Literal, NotRequired, get_args, get_origin, get_type_hints, is_typeddict
@@ -10,8 +11,9 @@ from typing import Literal, NotRequired, get_args, get_origin, get_type_hints, i
 import pytest
 
 from mediaman.domain.downloads import titles, waiting
-from mediaman.domain.engine.api import NO_ROOM, EpisodeRef, QueueItem, TitleKey
+from mediaman.domain.engine.api import NO_ROOM, EpisodeRef, EpisodeState, QueueItem, TitleKey
 from tests.unit.domain.downloads.test_titles import (
+    AIRED,
     FILM,
     KEY,
     NOW,
@@ -194,9 +196,9 @@ def test_a_download_stands_where_the_list_says(conn, people, part, state):
 @pytest.mark.parametrize(
     ("more", "waits_for", "quiet"),
     [
-        ({"asked": True}, ["person_copy"], 0),
-        ({"asked": False}, [], 1),
-        ({"asked": True, "waits": True}, [], 1),
+        ({"asked": True}, ["person_copy"], []),
+        ({"asked": False}, [], ["tv-701:better:copy"]),
+        ({"asked": True, "waits": True}, [], ["tv-701:copy"]),
     ],
 )
 def test_only_a_copy_somebody_asked_for_is_waited_for(conn, people, more, waits_for, quiet):
@@ -209,9 +211,9 @@ def test_only_a_copy_somebody_asked_for_is_waited_for(conn, people, more, waits_
 
     assert [r["why"] for r in admin.rows] == waits_for
     assert [r["why"] for r in viewer.rows] == waits_for
-    assert [(c["key"].partition(":")[0], c["parts"]) for c in admin.quiet] == [
-        ("tv-701", [{"season": 1, "n": 1, "name": ""}])
-    ] * quiet
+    assert [(c["key"], c["parts"]) for c in admin.quiet] == [
+        (key, [{"season": 1, "n": 1, "name": ""}]) for key in quiet
+    ]
 
 
 def test_an_episode_found_and_in_line_waits_and_is_never_told_as_missing(
@@ -259,3 +261,26 @@ def test_an_episode_aired_since_the_ask_comes_by_itself(conn, people, fake, days
     (row,) = _answer(conn)["rows"]
 
     assert row["why"] == why
+
+
+def test_an_episode_stopped_by_hand_is_not_one_that_comes(conn, people, fake):
+    fake.add_title(SHOW, frozenset({1}))
+    fake.set_episodes_wanted(SHOW, frozenset({EpisodeRef(1, 2)}), False)
+
+    (row,) = _answer(conn)["rows"]
+
+    assert ([e["n"] for e in row["eps"]], row["of"]) == ([1, 3, 4], 3)
+
+
+def test_an_episode_that_nothing_brings_is_not_listed_or_counted(conn, people):
+    (drawn,) = _gathered(_queued("downloading", 1))
+    listed = tuple(
+        EpisodeState(EpisodeRef(1, n), "", AIRED, wanted=True, evicted=False, has_file=False)
+        for n in (1, 2)
+    )
+    found = titles.Built({}, (replace(drawn, listed=listed),))
+
+    told = titles.items(conn, found, "alex", admin=True)
+    (row,) = waiting.waiting(conn, found, told, "alex", admin=True, panel=True).rows
+
+    assert ([e["n"] for e in row["eps"]], row["of"]) == ([1], 1)

@@ -18,6 +18,9 @@ from mediaman.domain.engine.api import EpisodeRef, QueueStatus
 from mediaman.shared.time import now_utc
 from mediaman.shared.title_states import most_telling
 
+#: What ends the key of what is fetched by itself, so that its Stop ends that alone.
+COPY_KEY = ":copy"
+
 #: Where a title stands, in the order the list shows them.
 WaitState = Literal[
     "placing", "downloading", "finding", "getting", "room", "waiting", "hold", "looking", "later"
@@ -136,7 +139,7 @@ def _asked_again(part: Part) -> bool:
     )
 
 
-def _split(row: Row) -> tuple[list[Part], list[Part]]:
+def split(row: Row) -> tuple[list[Part], list[Part]]:
     """The parts of *row* somebody waits for, and the downloads mediaman makes by itself."""
     waited: list[Part] = []
     quiet: list[Part] = []
@@ -225,11 +228,13 @@ def _episodes(
         for listed in titles._episodes(row.listed, row, keys, season, today):
             n = listed["n"]
             its = of.get(EpisodeRef(season, n))
+            if its is None and listed["state"] == "waits":
+                continue  # nothing brings it
             state: Literal["there", "arriving", "waiting", "missing"]
             if listed["state"] == "ready":
                 state = "there"
             elif its is None:
-                state = "arriving" if listed["state"] == "moving" else "waiting"
+                state = "arriving"
             elif its.download is not None:
                 moving = _state(its, outage) in ("downloading", "placing")
                 state = "arriving" if moving else "waiting"
@@ -343,7 +348,7 @@ def _quiet(row: Row, item: Item, parts: Sequence[Part], outage: str) -> QuietCop
     names = {e.episode: e.title for e in row.listed}
     episodes = sorted({e for p in parts for e in p.episodes}, key=lambda e: (e.season, e.number))
     return {
-        "key": item["key"],
+        "key": item["key"] + COPY_KEY,
         "title": item["title"],
         "kind": item["kind"],
         "parts": [{"season": e.season, "n": e.number, "name": names.get(e, "")} for e in episodes],
@@ -373,7 +378,7 @@ def waiting(
     hushed: set[str] = set()
     for item in told:
         row = rows[item["key"]]
-        parts, by_itself = _split(row)
+        parts, by_itself = split(row)
         # Nobody waits for a day to come of what nobody asked for.
         if not (item["mine"] or item.get("who")):
             parts = [p for p in parts if p.state != "coming"]

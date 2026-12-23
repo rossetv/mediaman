@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 from mediaman.domain.auth.middleware import get_current_admin, get_current_user
 from mediaman.domain.auth.password_hash import get_user_role
 from mediaman.domain.downloads import titles
+from mediaman.domain.downloads.waiting import COPY_KEY
 from mediaman.domain.media_actions import jobs
 from mediaman.platform.db import get_db
 from mediaman.platform.rate_limit import RateLimiter
@@ -116,13 +117,18 @@ def downloads_stop(
     """Stop fetching what the row lists and is not here yet, of the seasons given alone. The
     answer's ``arrived`` says how many of the episodes given are here all the same, ``all``
     whether everything is, and ``again`` what the title's ``wanted`` route is to be sent to ask
-    for what was stopped once more: nothing of a copy of what is here."""
+    for what was stopped once more: nothing of a copy of what is here. A key of ``quiet`` stops
+    that copy alone."""
     said: dict[str, object] = {}
+    copy = key.endswith(COPY_KEY)
 
     def stop(conn: sqlite3.Connection, row: titles.Row) -> None:
-        said.update(jobs.cancel_row(conn, row, frozenset(body.seasons), body.episodes, admin))
+        if copy:
+            said.update(jobs.stop_copy(conn, row))
+        else:
+            said.update(jobs.cancel_row(conn, row, frozenset(body.seasons), body.episodes, admin))
 
-    return _press(request, admin, key, stop, more=lambda: said, body=body)
+    return _press(request, admin, key.removesuffix(COPY_KEY), stop, more=lambda: said, body=body)
 
 
 @router.post("/api/downloads/{key}/another")

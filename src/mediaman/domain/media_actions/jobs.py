@@ -17,7 +17,7 @@ from datetime import date, datetime
 from typing import TYPE_CHECKING, cast
 
 from mediaman.domain.downloads import coming_up as upcoming
-from mediaman.domain.downloads import requested, strip, titles
+from mediaman.domain.downloads import requested, strip, titles, waiting
 from mediaman.domain.downloads.notifications import close_stopped
 from mediaman.domain.downloads.queue import (
     VIEWER_OUTAGE,
@@ -593,6 +593,29 @@ def stop_row(
     if of_a_show and not seasons and not _looks_again(row):
         raise JobError("changed", _CHANGED)
     stop_title(conn, row, seasons, user=user)
+
+
+def stop_copy(conn: sqlite3.Connection, row: Row) -> dict[str, object]:
+    """Stop what mediaman fetches by itself to take the place of files of *row*'s title, and
+    nothing else: the files stay, as do what else comes and who asked, and no other copy is
+    fetched by itself in their place. Answers as cancel_row does."""
+    downloads = [p.download for p in waiting.split(row)[1] if p.download is not None]
+    if not downloads:
+        raise JobError("changed", _CHANGED)
+    _check_importing(downloads, ())
+    engine = _engine()
+    try:
+        _drop_copies(engine, downloads)
+    except EngineError as exc:
+        raise _engine_error(exc) from exc
+    finally:
+        forget_built()
+    from mediaman.domain.media_actions import swap as swaps
+
+    for download in downloads:
+        if download.stoppable:
+            swaps.stopped_by_a_person(conn, download.ref)
+    return {"arrived": 0, "all": False, "again": []}
 
 
 def _here(engine: Engine, key: TitleKey) -> set[EpisodeRef | None]:
