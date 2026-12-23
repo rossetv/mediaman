@@ -1,4 +1,4 @@
-"""Tests for the migration service the setup page and the command share."""
+"""Tests for the migration service behind the setup page."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ import requests
 
 from mediaman.domain.engine import state
 from mediaman.domain.engine.library import on_disk, store
+from mediaman.domain.engine.metadata.tmdb import FindResult
 from mediaman.domain.engine.migrate import service
 from mediaman.domain.engine.migrate.service import ArrTarget
 from mediaman.domain.setup import adopt_run
@@ -1018,3 +1019,49 @@ def test_a_folder_on_windows_that_is_not_found_is_named_as_its_app_writes_it(tmp
         _apply(db, SONARR)
 
     assert lost.value.paths == ["D:\\TV"]
+
+
+def test_apply_leaves_the_write_lock_free_while_tmdb_is_asked_and_between_batches(
+    tmp_path, monkeypatch
+):
+    tv, movies = _roots(tmp_path, "tv", "movies")
+    # A show the app holds no TMDB id for, so TMDB is asked.
+    unnumbered = {
+        "id": 9, "title": "Example Show 9", "tvdbId": 70002, "qualityProfileId": 1,
+        "path": f"{tv}/Example Show 9",
+    }  # fmt: skip
+    _apps(monkeypatch, FakeSonarr(tv, 0, extra=[unnumbered]), FakeRadarr(movies, 2, with_files=2))
+    db = _database(tmp_path)
+    asked: list[bool] = []
+    between: list[bool] = []
+
+    class Tmdb:
+        def find_by_tvdb(self, tvdb_id):
+            asked.append(_locked(db))
+            return FindResult(series_tmdb_id=80002)
+
+    monkeypatch.setattr(service, "tmdb_client", lambda conn, key: Tmdb())
+    # A batch ends after its time whatever its count: here, after every title.
+    monkeypatch.setattr(service, "BATCH_TITLES", 1000)
+    monkeypatch.setattr(service, "BATCH_SECONDS", 0.0)
+    monkeypatch.setattr(time, "sleep", lambda seconds: between.append(_locked(db)))
+
+    _apply(db, SONARR, RADARR)
+
+    assert asked == [False]
+    assert len(between) >= 3 and not any(between)
+    assert _query(db, "SELECT tmdb_id FROM engine_series") == [(80002,)]
+
+
+def test_a_root_not_on_disk_that_holds_no_title_does_not_stop_the_move(tmp_path, monkeypatch):
+    _, movies = _roots(tmp_path, "movies")
+
+    class Leftover(FakeRadarr):
+        def root_folders(self):
+            return [*super().root_folders(), {"path": str(tmp_path / "old-movies")}]
+
+    _apps(monkeypatch, radarr=Leftover(movies, 1, with_files=1))
+
+    summary = _apply(_database(tmp_path), radarr=RADARR)
+
+    assert summary["movies"] == 1

@@ -94,7 +94,6 @@ mediaman = "mediaman.main:cli_main"
 mediaman-create-user = "mediaman.cli.accounts:create_user_cli"
 mediaman-unlock-user = "mediaman.cli.accounts:unlock_user_cli"
 mediaman-rotate-key = "mediaman.cli.rotate_key:rotate_key_cli"
-mediaman-import = "mediaman.cli.migrate_arr:migrate_arr_cli"
 
 [tool.setuptools.packages.find]
 where = ["src"]

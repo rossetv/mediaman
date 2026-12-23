@@ -1,7 +1,7 @@
 """Adopt the arrs' configuration: root folders, quality profiles, library settings, blocklist.
 
 ``adopt_config`` comes first and needs no titles. ``adopt_blocklist`` needs the titles to be
-in the engine already, so the command runs it after ``adopt_titles``. Both can be run again:
+in the engine already, so ``service`` runs it after ``adopt_titles``. Both can be run again:
 what is already there is left as it is, so a later edit in Settings is never overwritten. The
 one exception is a library as setup leaves it, with the profile it was given and nothing in it
 yet: it takes the app's profile and folder, and keeps the rest of what the person chose.

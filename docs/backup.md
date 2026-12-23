@@ -50,4 +50,4 @@ If a library folder still holds a hidden `.mediaman-deleted` folder, delete it y
 1. Let any "another copy" swap finish before you update.
 2. Add the [NZBGet categories](downloads.md#1-set-up-nzbget).
 3. Stop those apps, so they do not download again what mediaman deletes.
-4. If their library was never brought in, bring it in [from the command line](downloads.md#coming-from-another-app).
+4. Their library is [brought over](downloads.md#coming-from-another-app) only during first-time setup, not by an update.
