@@ -507,6 +507,45 @@ def test_the_season_told_of_stays_while_another_one_s_episode_is_put_in_its_plac
     assert line["text"].startswith("Season 3 is on its way")
 
 
+@pytest.mark.parametrize(
+    ("item", "outage", "said"),
+    [
+        ({"state": "almost_ready", "wait": "placing", "percent": 100}, "", ("Almost ready", 100)),
+        ({"wait": "hold", "told": "library_away", "percent": 40}, "", ("On hold", 40)),
+        ({"wait": "downloading", "percent": 40}, "paused", ("On hold", 40)),
+        (
+            {"state": "needs_attention", "stuck": "disk", "wait": "hold", "percent": 40},
+            "",
+            ("On hold", 40),
+        ),
+        ({"state": "queued", "wait": "getting", "percent": 40}, "", ("Getting it", 40)),
+        (
+            {"state": "needs_attention", "stuck": "other", "wait": "getting", "percent": 40},
+            "",
+            ("Getting it", 40),
+        ),
+    ],
+    ids=["placing", "library-away", "stopped", "disk-away", "paused-by-itself", "tried-again"],
+)
+def test_the_button_stays_as_full_as_the_bar_of_the_list(item, outage, said) -> None:
+    item = {**TITLES["ttl_coming"]["now"]["item"], **item}
+    button = _stand("ttl_coming", item=item, outage=outage)
+    assert (button["text"], button["pct"]) == said
+
+
+@pytest.mark.parametrize(("outage", "live"), [("", True), ("paused", False)])
+def test_the_button_is_live_only_while_it_says_it_is_finding(outage, live) -> None:
+    item = {**TITLES["ttl_lost"]["now"]["item"], "state": "searching", "wait": "finding"}
+    assert _stand("ttl_lost", item=item, outage=outage)["live"] is live
+
+
+def test_a_season_with_one_episode_almost_ready_says_which_and_how_far_the_season_is() -> None:
+    season = _coming(4, "almost_ready", wait="placing", percent=100)
+    one = {**season, "coming": [{"n": 3, "percent": 100}]}
+    (row,) = _ask(["season", one, False, TITLES["ttl_mixed"]["now"]])
+    assert (row["mark"], row["text"], row["pct"]) == ("dl", "Episode 3 · Almost ready", 12.5)
+
+
 def test_the_bar_of_a_season_is_the_season_s_and_not_that_of_its_next_episode() -> None:
     part = {"state": "downloading", "percent": 80, "minutes": 1}
     d, now = _one_coming(part, [{"n": 1, "percent": 80}, {"n": 2, "percent": 0}])

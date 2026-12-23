@@ -1390,6 +1390,7 @@
       "evicted": null,
       "part": {
        "state": "almost_ready",
+       "wait": "placing",
        "percent": 100,
        "minutes": null,
        "looking": false,

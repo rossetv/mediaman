@@ -189,7 +189,11 @@
     if (p.state === 'ready') return shown('play', 'Play', 'i-play', { href: p.play });
     if (now.setup && SEARCHED[x.state]) return shown('way', p.text, 'i-clock');
     var at = stands(x, now);
-    if (at) return shown('way', at.text, at.icon, { pct: x.wait === 'waiting' ? p.pct : null, live: x.wait === 'finding' });
+    if (at) {
+      // The bar of the list's row, which also shows how far a download that stands still had got.
+      var far = p.pct === null && x.percent > 0 ? x.percent : p.pct;
+      return shown('way', at.text, at.icon, { pct: at.icon === 'i-hard-drive' ? null : far, live: at.text === D().word('finding') });
+    }
     var why = held(x);
     if (why && !stalled(x.state, now.outage)) return shown('way', heldText(x, why), why === 'room' ? 'i-hard-drive' : why === 'none' ? 'i-magnifying-glass' : 'i-clock', { pct: x.state === 'downloading' ? p.pct : null });
     return shown('way', wayText(x, now, p), ICONS[x.state], { pct: p.pct, live: p.live || isLooking(x) });
@@ -546,7 +550,8 @@
     var halted = stalled(p.state, now.outage);
     if (now.setup && SEARCHED[p.state]) return row('wait', 'Not looking yet');
     var at = stands(p, now);
-    if (at) {
+    // One almost ready keeps its ring, below.
+    if (at && !(p.state === 'almost_ready' && p.wait === 'placing')) {
       var mode = { room: 'room', finding: 'look', looking: held(p) === 'none' ? 'lost' : 'look' }[p.wait] || 'wait';
       return row(mode, p.wait === 'room' ? at.text + '. It carries on by itself' : at.text);
     }
