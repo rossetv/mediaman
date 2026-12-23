@@ -613,9 +613,11 @@
   /* Of an answer that lacks shows that are ready, those it lacks stay as they stood. */
   function keptReady(was, got) {
     var there = {}, had = {};
-    ['ready', 'way', 'later', 'gone'].forEach(function (group) {
-      (got[group] || []).forEach(function (card) { if (card && card.ref) there[idOf(card)] = group === 'ready' ? card : null; });
-    });
+    var groups = ['ready', 'way', 'later', 'gone'];
+    for (var g = 0; g < groups.length; g++) {
+      var list = got[groups[g]] || [];
+      for (var i = 0; i < list.length; i++) if (list[i] && list[i].ref) there[idOf(list[i])] = g ? null : list[i];
+    }
     var kept = was.map(function (card) {
       var id = idOf(card);
       had[id] = true;
