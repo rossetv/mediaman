@@ -39,7 +39,7 @@ from mediaman.platform.rate_limit import RateLimiter
 from mediaman.platform.storage import disk_cache
 from mediaman.shared.time import now_utc
 from mediaman.web.repository import watch_library as lib
-from mediaman.web.repository.library_query import FORGIVEN, TitleSearch
+from mediaman.web.repository.library_query import FORGIVEN, TitleSearch, title_distance
 from mediaman.web.responses import respond_err
 from mediaman.web.routes.poster import is_not_modified
 from mediaman.web.routes.poster.fetch import (
@@ -118,9 +118,20 @@ def api_watch_search(q: str = "", username: str = Depends(get_current_user)) -> 
 
         # Merged, not sorted: the held keep search_library's order, a typed year's titles first.
         others = sorted(({**card, "ref": None} for card in unheld), key=rank)
-        items = list(heapq.merge(items, others, key=rank))
+        # Nothing that cannot be opened stands above the very title asked for.
+        asked = [at for at, title in enumerate(found[: len(items)]) if _is_asked_for(term, title)]
+        first = asked[-1] + 1 if asked else 0
+        items = [*items[:first], *heapq.merge(items[first:], others, key=rank)]
         total += len(unheld)
     return JSONResponse({"items": items[:SEARCH_LIMIT], "total": total})
+
+
+def _is_asked_for(term: str, title: lib.LibraryMovie | lib.LibraryShow) -> bool:
+    """Whether *term* names *title*, by its whole title or by that with its year after it."""
+    name, _, year = term.rpartition(" ")
+    ways = [term, *([name] if year == str(title.year) else [])]
+    # 0 is the title as typed, 1 but for a leading article.
+    return any(title_distance(way, title.title) in (0, 1) for way in ways)
 
 
 def library_items(
