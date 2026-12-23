@@ -147,6 +147,35 @@ def test_figures_no_reading_renews_are_told_for_a_minute_and_then_no_more(disks,
     assert disks.answer()[0] == len(disks.reads)
 
 
+def test_a_failure_long_past_does_not_take_the_kept_figures_from_the_next_who_asks(disks, clock):
+    disks.answer()
+    clock[0] += 60
+    disks.fails = True
+    disks.answer()
+    disks.ended()
+    disks.fails = False
+    disks.go.clear()
+    clock[0] += 600
+    assert disks.answer() == (1, True, False)
+
+
+def test_figures_older_than_an_hour_are_told_as_outdated(disks, clock):
+    disks.answer()
+    disks.go.clear()
+    clock[0] += 3599
+    assert disks.answer() == (1, True, False)
+    clock[0] += 1
+    assert disks.answer() == (1, True, True)
+
+
+def test_more_allowed_by_another_admin_is_waited_for_by_all(disks, conn, monkeypatch):
+    monkeypatch.setattr(_one_read, "HOLD_S", 10.0)
+    disks.answer()
+    insert_audit_log(conn, action="eviction_allowed", actor="somebody-else")
+    conn.commit()
+    assert disks.answer() == (2, False, False)
+
+
 def test_only_the_meters_own_answer_reads_the_kept_figures():
     src = Path(mediaman.__file__).parent
     names = ("storage_answer", "KeptRead", "kept-read")

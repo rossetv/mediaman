@@ -6,6 +6,7 @@ Disks are folders in a temporary directory whose sizes the test sets; what plays
 
 from __future__ import annotations
 
+import contextlib
 import json
 import shutil
 import threading
@@ -23,7 +24,8 @@ from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.eviction.disks import disk_name, library_disks
 from mediaman.domain.eviction.line import GB, eviction_day
 from mediaman.domain.eviction.removed import CLIENT_SILENT, FILES_STAY
-from mediaman.domain.eviction.run import CLIENT_KEY
+from mediaman.domain.eviction.run import CLIENT_KEY, LimitState, allow_more_today
+from mediaman.platform.db import open_thread_connection
 from mediaman.shared.audit import log_audit
 from mediaman.shared.deleted_media import record_deleted_media
 from mediaman.shared.time import now_utc
@@ -1018,12 +1020,22 @@ class TestAllowMoreToday:
     def _held(self, conn, world):
         _notice(conn, world.tv, "limit", "for:The Hollow Archive", 262 * GB, "The Hollow Archive")
 
+    def _allowed(self, conn):
+        return conn.execute("SELECT COALESCE(SUM(allowed_bytes), 0) FROM eviction_days").fetchone()[
+            0
+        ]
+
+    def _press(self, get, world):
+        """What the button of the notice now drawn sends."""
+        (limit,) = [n for n in get("/api/dashboard/stats")["notices"] if n["kind"] == "limit"]
+        return {"disk_key": world.tv, "seen": limit["seen"]}
+
     def test_it_lets_one_more_daily_limit_go_clears_the_notice_and_records_who_allowed_it(
         self, post, get, conn, world
     ):
         self._held(conn, world)
 
-        resp = post("/api/eviction/allow", json={"disk_key": world.tv})
+        resp = post("/api/eviction/allow", json=self._press(get, world))
 
         assert resp.json() == {
             "ok": True,
@@ -1061,6 +1073,55 @@ class TestAllowMoreToday:
         assert resp.status_code == 403
         assert conn.execute("SELECT COUNT(*) FROM eviction_days").fetchone()[0] == 0
 
+    def test_the_same_press_twice_allows_once_and_a_new_one_allows_again(
+        self, post, get, conn, world
+    ):
+        self._held(conn, world)
+        press = self._press(get, world)
+
+        assert post("/api/eviction/allow", json=press).status_code == 200
+        again = post("/api/eviction/allow", json=press)
+
+        assert (again.status_code, again.json()["error"]) == (409, "limit_changed")
+        assert again.json()["held"] is False
+        assert self._allowed(conn) == 250 * GB
+        self._held(conn, world)
+        assert post("/api/eviction/allow", json=self._press(get, world)).status_code == 200
+        assert self._allowed(conn) == 500 * GB
+
+    def test_two_presses_at_once_allow_once(self, get, conn, world, db_path):
+        self._held(conn, world)
+        seen = LimitState(**self._press(get, world)["seen"])
+        together = threading.Barrier(2)
+
+        def press():
+            with contextlib.closing(open_thread_connection(str(db_path))) as own:
+                together.wait(10)
+                return allow_more_today(own, world.tv, seen=seen)
+
+        with ThreadPoolExecutor(2) as pool:
+            got = [f.result(20) for f in [pool.submit(press) for _ in range(2)]]
+        assert sorted(got, key=str) == [250 * GB, None]
+        assert self._allowed(conn) == 250 * GB
+
+    @pytest.mark.parametrize("since", ["day", "limit", "older page"])
+    def test_a_press_drawn_with_another_day_or_limit_or_with_nothing_allows_nothing(
+        self, post, get, conn, world, since
+    ):
+        self._held(conn, world)
+        press = self._press(get, world)
+        if since == "day":
+            press["seen"]["day"] = "2020-01-01"
+        elif since == "limit":
+            _set(conn, daily_limit_gb="500")
+        else:
+            del press["seen"]
+
+        resp = post("/api/eviction/allow", json=press)
+
+        assert (resp.status_code, resp.json()["held"]) == (409, True)
+        assert self._allowed(conn) == 0
+
     def test_too_many_presses_are_refused(self, post, conn, world):
         from mediaman.web.routes.dashboard.eviction import _ALLOW_LIMITER
 
@@ -1070,7 +1131,7 @@ class TestAllowMoreToday:
         ]
         _ALLOW_LIMITER.reset()
 
-        assert codes == [200] * 5 + [429]
+        assert codes == [409] * 5 + [429]
 
 
 class TestCheckTheDiskAgain:

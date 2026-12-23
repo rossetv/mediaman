@@ -37,6 +37,7 @@ from mediaman.domain.eviction.line import (
 )
 from mediaman.domain.eviction.playing import playing_now, plex_sessions
 from mediaman.domain.eviction.removed import WAITS_FOR
+from mediaman.domain.eviction.run import limit_state
 from mediaman.domain.library.activity.sources import PlexSession
 from mediaman.domain.library.metadata.plex_watch import PlexError, PlexNotConfigured
 from mediaman.domain.media_actions.swap import held_apart
@@ -436,6 +437,8 @@ def _disk_notices(
                     allow_bytes=cfg.daily_limit_gb * GB,
                     allow_gb=cfg.daily_limit_gb,
                     left_bytes=left_today(conn, key, cfg, now_utc()),
+                    # Sent back with the press, which allows nothing once it has changed.
+                    seen=limit_state(conn, key)._asdict(),
                     # A disk held by the limit can have no notice yet.
                     goes_on=n is None
                     or limit_goes_on(n.need_bytes, n.next_bytes, cfg.daily_limit_gb),

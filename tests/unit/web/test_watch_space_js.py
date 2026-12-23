@@ -165,11 +165,34 @@ def test_a_wait_says_what_is_kept_on_a_disk_that_has_a_name():
 def test_allow_posts_the_disk_and_its_answer_stays_once_the_limit_has_gone():
     out = _run("allow")
     assert "Allow 250 GB more today" in out["before"][0]
-    assert out["posted"] == [["/api/eviction/allow", {"disk_key": "/media/tv"}]]
+    seen = {"day": "2026-12-12", "allowed_bytes": 0, "allow_gb": 250}
+    assert out["posted"] == [["/api/eviction/allow", {"disk_key": "/media/tv", "seen": seen}]]
     assert out["after"] == [
         "Allowed 250 GB more today on /media/tv. The Hollow Archive carries on, and room is"
         " made for it as it arrives."
     ]
+
+
+def test_a_limit_allowed_once_is_not_offered_again_by_figures_from_before_the_press():
+    out = _plain("allowOutdated")
+    assert out["posted"] == 1
+    for said in out["said"]:
+        assert len(said) == 1 and said[0].startswith("Allowed 250 GB more today"), out
+
+
+def test_a_refused_allow_shows_how_the_limit_stands_now():
+    out = _plain("allowRefused")
+    held, free = out["held"], out["free"]
+    # drawn from the refusal itself: the figures did not come
+    assert held["notices"][0].endswith("Allow 500 GB more today")
+    assert held["toasts"] == ["Nothing was allowed."] and held["sent"] == [0, 250]
+    assert free["notices"] == ["/media/tv is not held any more. Nothing more was allowed."]
+    assert free["sent"] == [0]
+
+
+def test_while_newer_figures_are_read_the_open_panel_asks_for_them_alone():
+    out = _run("figuresAlone")
+    assert out == {"soon": ["/api/dashboard/stats"], "listsLater": True}
 
 
 def test_keep_takes_a_title_off_the_line_by_the_admin_route_and_undo_puts_it_back():

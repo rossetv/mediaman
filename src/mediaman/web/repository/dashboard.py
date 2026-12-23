@@ -280,13 +280,15 @@ def storage_mark(conn: sqlite3.Connection, *settings: object) -> StorageMark:
 
 def last_press(conn: sqlite3.Connection, username: str) -> int:
     """The newest line of the history that *username* made, 0 for none: a delete, a keep or an
-    eviction asked for, not a sign-in or the like."""
+    eviction asked for, not a sign-in or the like. More allowed today counts whoever allowed it,
+    so nobody is offered it again by figures from before."""
     row = conn.execute(
-        "SELECT id FROM audit_log WHERE actor = ? AND action NOT LIKE 'sec:%'"
-        " ORDER BY id DESC LIMIT 1",
+        "SELECT MAX(COALESCE((SELECT id FROM audit_log WHERE actor = ? AND action NOT LIKE 'sec:%'"
+        " ORDER BY id DESC LIMIT 1), 0),"
+        " COALESCE((SELECT MAX(id) FROM audit_log WHERE action = 'eviction_allowed'), 0))",
         (username,),
     ).fetchone()
-    return 0 if row is None else int(row["id"])
+    return int(row[0])
 
 
 def read_meta(conn: sqlite3.Connection, key: str) -> str | None:

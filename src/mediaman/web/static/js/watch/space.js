@@ -387,19 +387,23 @@
   var keepGen = 0;
   var refreshSeq = 0;
   var refreshWaiting = false;
+  var listsAsked = 0; // when the open panel's lists were last asked for
 
   function get(url) {
     return MM.api.get(url).then(function (data) { return { data: data }; }, function (err) { return { error: true, silent: err.status === 503 }; });
   }
 
   /* Ask again for everything that is, or will be, on show. Resolves true when the page shows the
-     server's latest, false when a newer refresh does; rejects when it could not be had. */
-  function refresh() {
+     server's latest, false when a newer refresh does; rejects when it could not be had.
+     *figures*: for the figures alone, the lists left as they are. */
+  function refresh(figures) {
     if (keepsInFlight > 0) { refreshWaiting = true; return Promise.resolve(false); }
     refreshWaiting = false;
     var seq = ++refreshSeq;
     var gen = keepGen;
-    var lists = isOpen;
+    var lists = isOpen && !figures;
+    clearTimeout(pollTimer); // or it would cut this one short
+    if (lists) listsAsked = Date.now();
     return Promise.all([
       get('/api/dashboard/stats'),
       lists ? get('/api/dashboard/reclaimable?limit=' + (SHOW + 1)) : null,
@@ -426,7 +430,7 @@
     });
   }
 
-  function refreshQuietly() { refresh().catch(function () {}); }
+  function refreshQuietly(figures) { refresh(figures).catch(function () {}); }
 
   function behind() { return !stats || failed.stats || stats.reading; }
 
@@ -448,12 +452,15 @@
     }
     var now = Date.now();
     var coming = Object.keys(again).filter(function (id) { return !again[id].done; });
-    var busy = stats && (stats.reading || stats.notices.some(function (n) { return n.kind === 'making_room'; })) ||
+    var busy = stats && stats.notices.some(function (n) { return n.kind === 'making_room'; }) ||
       coming.some(function (id) { return now - again[id].since < AGAIN_FAST_MS; });
+    // Newer figures on their way are asked for alone: each list reads the disks anew.
+    var reading = !!stats && stats.reading;
+    var figures = !busy && reading && now - listsAsked < IDLE_MS;
     pollTimer = setTimeout(MM.api.poll(function () {
       if (coming.length) followDownloads();
-      refreshQuietly();
-    }), busy ? LIVE_MS : IDLE_MS);
+      refreshQuietly(figures);
+    }), busy || reading ? LIVE_MS : IDLE_MS);
   }
 
   function heavyUrl(k) {
@@ -1499,6 +1506,7 @@
     stats.notices.forEach(function (n) {
       if ((n.tabs || ['storage']).indexOf(where) < 0) return;
       var key = n.kind + ':' + (n.disk || '');
+      if (stats.outdated && told[key]) return; // the notice from before the press it answers
       keys[key] = true;
       if (n.kind === 'making_room') making[key] = n;
       if (told[key] === 'gone') return;
@@ -1620,7 +1628,7 @@
     }
     if (!n) { done(); return; }
     var url = what === 'allow' ? '/api/eviction/allow' : '/api/eviction/check-again';
-    MM.api.post(url, { disk_key: n.disk }).then(function (data) {
+    MM.api.post(url, { disk_key: n.disk, seen: n.seen }).then(function (data) {
       // The notice answered is gone from the server: one like it that comes after is new.
       stats.notices = stats.notices.filter(function (x) { return x.kind + ':' + (x.disk || '') !== key; });
       told[key] = what === 'allow'
@@ -1633,6 +1641,20 @@
       refreshQuietly();
     }, function (err) {
       done();
+      if (err && err.error === 'limit_changed') {
+        if (err.data.held) {
+          var gb = err.data.seen.allow_gb;
+          Object.assign(n, { seen: err.data.seen, allow_gb: gb, allow_bytes: gb * GIB });
+          core.toast(err.message, { variant: 'info' });
+        } else {
+          stats.notices = stats.notices.filter(function (x) { return x.kind + ':' + (x.disk || '') !== key; });
+          told[key] = { look: 'ok', icon: 'i-circle-check', head: (n.name || n.disk) + ' is not held any more.', rest: ' Nothing more was allowed.' };
+          live.textContent = told[key].head;
+        }
+        renderNotices();
+        refreshQuietly();
+        return;
+      }
       if (err && err.status === 409) {
         core.toast(what === 'allow' ? 'The daily limit is off, so nothing needs allowing.' : (n.name || n.disk) + ' is not stopped any more.', { variant: 'info' });
         refreshQuietly();

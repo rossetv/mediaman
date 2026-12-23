@@ -293,25 +293,53 @@ def _count_evicted(conn: sqlite3.Connection, disk_key: str, freed: int, now: dat
     )
 
 
+class LimitState(NamedTuple):
+    """What more was allowed to go from a disk on a day, and what one more press would allow."""
+
+    day: str
+    allowed_bytes: int
+    allow_gb: int
+
+
+def limit_state(conn: sqlite3.Connection, disk_key: str, now: datetime | None = None) -> LimitState:
+    day = eviction_day(now or now_utc(), scan_zone(conn))
+    row = conn.execute(
+        "SELECT allowed_bytes FROM eviction_days WHERE disk_key = ? AND day = ?", (disk_key, day)
+    ).fetchone()
+    return LimitState(day, row[0] if row else 0, read_eviction_config(conn).daily_limit_gb)
+
+
 def allow_more_today(
     conn: sqlite3.Connection,
     disk_key: str,
     now: datetime | None = None,
     *,
+    seen: LimitState | None = None,
     actor: str | None = None,
-) -> int:
+) -> int | None:
     """Let one more daily limit go from the disk today; return the bytes allowed.
 
-    The disk's limit notice goes at once, so the panel stops saying it is held; the
-    next pass makes the room.
+    None, allowing nothing, when the state is no longer the one *seen* by who presses: the same
+    press twice allows once. The disk's limit notice goes at once, so the panel stops saying it
+    is held; the next pass makes the room.
     """
-    allowed = read_eviction_config(conn).daily_limit_gb * GB
+    state = limit_state(conn, disk_key, now)
+    seen = seen or state
+    if (seen.day, seen.allow_gb) != (state.day, state.allow_gb):
+        return None
+    allowed = state.allow_gb * GB
     with conn:
         conn.execute(
-            "INSERT INTO eviction_days (disk_key, day, allowed_bytes) VALUES (?, ?, ?) "
-            "ON CONFLICT (disk_key, day) DO UPDATE SET allowed_bytes = allowed_bytes + ?",
-            (disk_key, eviction_day(now or now_utc(), scan_zone(conn)), allowed, allowed),
+            "INSERT OR IGNORE INTO eviction_days (disk_key, day) VALUES (?, ?)",
+            (disk_key, state.day),
         )
+        # Compared as it is written, so that of two presses at once one is refused.
+        if not conn.execute(
+            "UPDATE eviction_days SET allowed_bytes = allowed_bytes + ?"
+            " WHERE disk_key = ? AND day = ? AND allowed_bytes = ?",
+            (allowed, disk_key, state.day, seen.allowed_bytes),
+        ).rowcount:
+            return None
         conn.execute(
             "DELETE FROM eviction_notices WHERE disk_key = ? AND kind = 'limit'", (disk_key,)
         )

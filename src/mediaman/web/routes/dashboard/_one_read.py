@@ -74,6 +74,8 @@ KEPT_S = 30.0
 HOLD_S = 1.0
 #: A new answer asked for this long ago and still not here: the kept one is told no more.
 LOST_S = 60.0
+#: An answer older than this is told as one that lacks something.
+OLD_S = 3600.0
 
 
 class KeptRead[M, T]:
@@ -89,18 +91,22 @@ class KeptRead[M, T]:
         self._began: float | None = None  # when the reading under way began
         self._next: M | None = None  # the mark asked for since then
         self._wanted: float | None = None  # when a new answer was first asked for in vain
+        self._asked = 0.0  # when one was last asked for
 
     def get(
         self, mark: M, shows: Callable[[M], bool], read: Callable[[], tuple[M, T]]
     ) -> tuple[T, bool, bool]:
         """The answer, whether a newer one is on its way, and whether it lacks what *shows* asks
-        of its mark. Raises TimeoutError when there is none to tell."""
+        of its mark or is old. Raises TimeoutError when there is none to tell."""
         asked = time.monotonic()
         with self._changed:
             kept = self._kept
             if kept is not None and kept[0] == mark and asked - kept[1] < KEPT_S:
                 return kept[2], False, False
-            if self._wanted is None:
+            # A reading that failed when nobody asked again for long says nothing of the next one.
+            alone = self._began is None and asked - self._asked >= 2 * LOST_S
+            self._asked = asked
+            if self._wanted is None or alone:
                 self._wanted = asked
             elif asked - self._wanted >= LOST_S:
                 self._kept = None
@@ -119,7 +125,7 @@ class KeptRead[M, T]:
             )
             if self._kept is None:
                 raise TimeoutError("the disks are still being read")
-            lacks = not shows(self._kept[0])
+            lacks = not shows(self._kept[0]) or asked - self._kept[1] >= OLD_S
             return self._kept[2], lacks or self._began is not None, lacks
 
     def _run(self, read: Callable[[], tuple[M, T]]) -> None:
