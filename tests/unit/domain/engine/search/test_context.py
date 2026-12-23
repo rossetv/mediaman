@@ -411,3 +411,20 @@ def test_the_original_name_is_asked_by_after_the_folders_and_a_country_mark_neve
         store.add_alias(conn, "series", title, alias, source)
 
     assert load_context(conn, Unit("tv", title), NOW).known_as == ("Titre Exemple",)
+
+
+@pytest.mark.parametrize(
+    ("series_type", "quality"), [("anime", q.WEBDL_1080P), ("standard", q.HDTV_1080P)]
+)
+def test_an_anime_file_stored_as_a_tv_recording_from_an_untagged_name_counts_as_web(
+    conn, series_type, quality
+):
+    sid, ep = _show(conn, profile_id=_profile(conn), series_type=series_type)
+    store.add_episode_file(
+        conn, ep[1, 1], "01.mkv", ISO, quality_name="HDTV-1080p",
+        release_title="[Grp] Example Show - 01 (1080p)",
+    )  # fmt: skip
+
+    ctx = load_context(conn, Unit("tv", sid, 1), NOW)
+
+    assert ctx.standings[ep[1, 1]].quality == quality

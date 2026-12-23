@@ -226,7 +226,7 @@ def parse_release(name: str, kind: Kind, series_type: str = "") -> ParsedRelease
         name = unescape_entities(name)
     if kind == "anime":  # type: ignore[comparison-overlap]
         kind, series_type = "tv", "anime"
-    quality = parse_quality(name, kind)
+    quality = parse_quality(name, kind, anime=series_type == "anime")
     series = parse_series(name, series_type or "standard") if kind == "tv" else None
     movie = None if kind == "tv" else parse_movie(name)
     parsed = series or movie

@@ -34,6 +34,7 @@ from mediaman.domain.engine.metadata.refresh import awaits_xem
 from mediaman.domain.engine.release.parse_movie import normalise_title
 from mediaman.domain.engine.release.parse_tv import normalize_title
 from mediaman.domain.engine.release.parsed import parse_release
+from mediaman.domain.engine.release.quality import Source
 from mediaman.domain.engine.release.series_type import SeriesType
 from mediaman.domain.engine.release.upgrade import Standing
 from mediaman.shared.time import parse_iso_utc
@@ -381,8 +382,15 @@ def _chosen_grabs(conn: sqlite3.Connection, unit: Unit) -> dict[int, datetime]:
 
 def _standing(file: sqlite3.Row, base: TitleContext, *, titled: bool = False) -> Standing:
     mark = file["other_show_state"]
+    standing = file_standing(file, base.merged, base.original_language, titled=titled)
+    name = file["release_title"]
+    # Stored as a TV recording for want of a source: else a like copy would replace it as better.
+    if base.series_type == "anime" and name and standing.quality.source is Source.TV:
+        read = parse_release(name, "tv", "anime").quality
+        if read.source is Source.WEBDL and read.resolution == standing.quality.resolution:
+            standing = replace(standing, quality=read)
     return replace(
-        file_standing(file, base.merged, base.original_language, titled=titled),
+        standing,
         left_alone=mark == namesakes.KEPT,
         length=file["length_seconds"] if base.unit.kind == "tv" else None,
     )
@@ -461,7 +469,10 @@ def _series(
     conn: sqlite3.Connection, unit: Unit, now: datetime, library: _Known | None
 ) -> TitleContext:
     series = _title(conn, "engine_series", unit)
-    base = _base(conn, unit, series, library)
+    base = replace(
+        _base(conn, unit, series, library),
+        series_type=cast(SeriesType, series["series_type"]),
+    )
     seasons = {
         r["season_number"]: r
         for r in conn.execute(
@@ -565,7 +576,6 @@ def _series(
         show=show,
         daily=daily,
         namesakes=namesakes.namesakes(conn, unit.title_id),
-        series_type=cast(SeriesType, series["series_type"]),
         record_of=_record_of(conn, base, series["series_type"], now),
         read_at=now,
         # The first season is numbered alike by the sources and by releases. A frozen series

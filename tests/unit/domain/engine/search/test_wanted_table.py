@@ -41,7 +41,6 @@ MISSES = {
         "a film name without a year is not read": "F22 N8 N19",
         "a special is not matched by its title": "N25",
         "a post named with the next episode's title is taken": "S27",
-        "untagged anime at 1080p ranks under a 720p web copy": "N17",
     }.items()
     for case in cases.split()
 }

@@ -51,6 +51,19 @@ def test_kind_anime_is_read_as_tv_of_the_anime_series_type():
     assert parsed.series.absolute_episodes == (105,) and parsed.series.episodes == ()
 
 
+@pytest.mark.parametrize(
+    ("name", "series_type", "quality"),
+    [
+        ("[Grp] Moon Tide - 05 (1080p) [C0D1E2F3].mkv", "anime", "WEBDL-1080p"),
+        ("[Grp] Moon Tide - 05 (720p).mkv", "anime", "WEBDL-720p"),
+        ("[Grp] Moon Tide - 05 [1080p][HDTV]", "anime", "HDTV-1080p"),
+        ("Moon.Tide.S01E05.1080p.x264-GRP", "standard", "HDTV-1080p"),
+    ],
+)
+def test_an_anime_name_with_a_resolution_and_no_source_is_a_web_copy(name, series_type, quality):
+    assert parse_release(name, "tv", series_type).quality.name == quality
+
+
 def test_entities_are_decoded_before_the_title_is_skipped_for_languages():
     parsed = parse_release("Quiet.Orchard.&amp;.Brook.S02E09.1080p.WEB-DL.GERMAN-GRP", "tv")
     assert (parsed.title, parsed.languages) == ("Quiet Orchard & Brook", ["de"])
