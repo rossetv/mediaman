@@ -214,6 +214,12 @@ const scenarios = {
     return { stale, warned, kept: q.kept() };
   },
 
+  // What is said where TMDB alone is missing, the same to a home that never asked for a title.
+  async noTmdb() {
+    const data = read('stop', []);
+    return page(() => data).ctx.MM.settings.downloadingWords.problem(problem('no_tmdb', 'stop', 'tmdb'), data).text;
+  },
+
   async unread() {
     const p = page(() => null);
     await p.open('settings');

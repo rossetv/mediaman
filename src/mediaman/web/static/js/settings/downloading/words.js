@@ -213,7 +213,7 @@
     },
     no_tmdb: function () {
       return alone('New titles can’t be asked for yet',
-        'mediaman needs a TMDB key to look titles up. What you already wanted still downloads.',
+        'mediaman needs a TMDB key to look titles up. Anything already asked for still downloads.',
         { acts: [go('settings/integrations', 'Open Integrations')], to: 'settings/integrations' });
     },
 
