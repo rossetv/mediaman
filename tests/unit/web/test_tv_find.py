@@ -64,8 +64,8 @@ def test_the_right_edge_says_how_each_title_stands_and_its_poster_is_dark_where_
         ["Film · 2024", "", 0],
         ["Film · 2024", "Get", 0],
         ["Film · 2024", "Get it back", 0],
-        ["Film · 2024 · In cinemas from 14 March 2026", "Get it when it’s out", 0],
-        ["Film · 2024 · At home from 14 March 2026", "Get it when it’s out", 0],
+        ["Film · 2024 · In cinemas from 14 Mar 2026", "Get it when it’s out", 0],
+        ["Film · 2024 · At home from 14 Mar 2026", "Get it when it’s out", 0],
         ["Film · 2024", "On its way", 100],
         # Here already, and there is nothing to get: the reason it cannot play.
         ["Film · 2024", "Disk isn’t connected", 0],
@@ -80,13 +80,15 @@ def test_the_right_edge_says_how_each_title_stands_and_its_poster_is_dark_where_
         ["Film · 2024", "Not available yet", 100],
         ["Film · 2024", "At home from 14 March", 100],
         ["Film · 2024", "Not out yet", 100],
+        # Its day but not the words for it: no date is made up here.
+        ["Film · 2024", "Get it when it’s out", 0],
     ]
     # With downloads off nothing can be got, and all that comes is on hold, as far as it got.
     assert out["off"] == [
         ["Film · 2024", "", 0],
         ["Film · 2024", "", 0],
-        ["Film · 2024 · In cinemas from 14 March 2026", "", 0],
-        ["Film · 2024 · At home from 14 March 2026", "", 0],
+        ["Film · 2024 · In cinemas from 14 Mar 2026", "", 0],
+        ["Film · 2024 · At home from 14 Mar 2026", "", 0],
         ["Film · 2024", "On hold", 100],
         ["Film · 2024", "Disk isn’t connected", 0],
         ["Film · 2024 · 34%", "On hold", 66],

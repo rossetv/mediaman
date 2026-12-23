@@ -95,10 +95,11 @@ const scenarios = {
   async stands() {
     const of = (cards) => cards.map((c, i) => ({ ...c, ref: 'tmdb-movie-' + i, key: 'movie-' + i, title: 'T' + i }));
     const cards = of([
-      aCard('', {}), aCard('', { evicted: true }), aCard('', { release_date: '2026-03-14' }), aCard('', { release_date: '2026-03-14', at_home: true }), aCard('', { state: 'wanted' }), aCard('', { unplayed: 'Disk isn’t connected' }),
+      aCard('', {}), aCard('', { evicted: true }), aCard('', { release_date: '2026-03-14', comes: 'In cinemas from 14\u00a0Mar\u00a02026' }), aCard('', { release_date: '2026-03-14', at_home: true, comes: 'At home from 14\u00a0Mar\u00a02026' }), aCard('', { state: 'wanted' }), aCard('', { unplayed: 'Disk isn’t connected' }),
       asked('', HALF), asked('', { state: 'downloading', percent: 52 }), asked('', { state: 'downloading', percent: 9, minutes: 20, season: 4 }, { kind: 'show' }),
       asked('', { state: 'almost_ready' }), asked('', { state: 'queued' }), asked('', { state: 'waiting_for_space' }), asked('', { state: 'needs_attention', stuck: 'admin' }),
       asked('', { state: 'searching', looking: true }), asked('', { state: 'searching', told: 'none_found', sought: true, group: 'looking' }), asked('', { state: 'coming', day: '2026-03-14', says: 'At home from 14 March' }), asked('', { state: 'coming', says: 'Not out yet' }),
+      aCard('', { release_date: '2026-03-14' }),
     ]);
     const t = await onFind(found('abc', { library: [held('Here')], elsewhere: cards }));
     await t.input('abc');
