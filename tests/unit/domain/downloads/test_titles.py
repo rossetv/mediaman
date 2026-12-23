@@ -1358,6 +1358,20 @@ def test_no_time_is_given_for_all_of_a_show_while_a_part_of_it_stands_still(stat
     assert (row.item["minutes"], row.item.get("left")) == (10, None)
 
 
+def test_a_held_copy_whose_episode_is_looked_for_too_takes_no_time_from_the_rest(
+    conn, people, fake
+):
+    held, first, *_ = _busy(fake)
+    fake.fail_in_doubt(held, "a.mkv", "its name says another country")
+    fake.progress(first, 600, bytes_per_second=10)
+
+    row = _busy_row(conn)
+
+    # The engine goes on looking for the episode, but a copy of it is in.
+    assert any(q.status is QueueStatus.SEARCHING for q in fake.queue())
+    assert (row["kept"]["download"], row["left"]) == (held, 27)
+
+
 def test_the_chip_tells_when_the_next_one_lands_and_when_all_are_in(conn, people, fake):
     first, *_ = _busy(fake)
     fake.progress(first, 600, bytes_per_second=10)

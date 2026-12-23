@@ -653,7 +653,9 @@ def _tell_all(
             far |= dict.fromkeys(q.episodes, 100)
     if not far and (not downloads or len(downloads) + len(sought) == 1):
         return
-    far = {e: 0 for p in sought for e in p.episodes} | far
+    # One whose copy waits for a person is in, though another is looked for meanwhile.
+    unfound = {e: 0 for p in sought for e in p.episodes if e not in far}
+    far |= unfound
     far |= {e: p.percent or 0 for p in downloads for e in p.episodes}
     if not far:
         return
@@ -669,7 +671,7 @@ def _tell_all(
         item["minutes"] = None
     speed = sum(q.bytes_per_second for q in going)
     # What stands still, or is yet to be found, has no time; nor then has all of it.
-    timed = not sought and all(
+    timed = not unfound and all(
         p.state in ("downloading", "queued", "almost_ready") for p in downloads
     )
     item["left"] = (
