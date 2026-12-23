@@ -645,3 +645,30 @@ def test_a_disk_plex_lists_titles_on_is_told_of_as_away_and_still_takes_a_yes(co
 
     assert presence.why_away(conn, str(library)) == presence.AWAY.format(folder=library)
     assert presence.waiting(conn) == [str(library)]
+
+
+def test_one_yes_serves_two_paths_that_are_one_directory(conn, library):
+    linked = library.with_name("films")
+    linked.symlink_to(library)
+    store.add_root_folder(conn, "movie", str(linked), ISO)
+    presence.note_seen(conn, mark_root)
+    both = [str(library), str(linked)]
+    assert presence.waiting(conn) == both
+
+    presence.say_connected(conn, str(library), mark_root)
+
+    assert (presence.away(conn), presence.waiting(conn)) == ([], [])
+    presence.say_connected(conn, str(linked), mark_root)  # a page that still asked of the other
+    assert (presence.away(conn), presence.waiting(conn)) == ([], [])
+
+
+def test_one_yes_serves_two_libraries_in_one_folder(conn, library):
+    [root] = store.list_root_folders(conn)
+    for plex_library in ("1", "2"):
+        config_store.set_library_settings(conn, plex_library, kind="tv", root_folder_id=root["id"])
+    presence.note_seen(conn, mark_root)
+    assert presence.waiting(conn) == [str(library)]
+
+    presence.say_connected(conn, str(library), mark_root)
+
+    assert (presence.away(conn), presence.waiting(conn)) == ([], [])

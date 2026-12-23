@@ -9,9 +9,10 @@ library or a bare mount point, and nothing on the machine tells which: it is lef
 nothing goes into it until a person says its disk is connected.
 
 Each yes writes a mark of its own into ``CONNECTED`` in the folder and keeps it in the database:
-only a folder that carries that mark, and ``MARKER``, is the one the yes was for. A yes is
-forgotten once something is held in a folder without its mark. Of a folder that is there and can
-be read (a missing one is away, and waits to be made):
+only a folder that carries a mark kept there, and ``MARKER``, is one a yes was for. Which
+library's yes is not asked, as two paths may be one directory, which holds one mark. A yes is
+forgotten once something is held in its folder without its mark. Of a folder that is there and
+can be read (a missing one is away, and waits to be made):
 
     holds      the yes's    mediaman's   titles Plex     away      a person
     something  mark         marker       lists there               is asked
@@ -151,9 +152,15 @@ def _read_yes(folder: str) -> str | None:
         return ""
 
 
-def _is_said(conn: sqlite3.Connection, folder: str, seen: Look) -> bool:
-    """Whether *seen* is of the very folder a person said yes about."""
-    return seen.marked and bool(seen.yes) and _noted(conn, folder) == f"{_YES}{seen.yes}"
+def _is_said(conn: sqlite3.Connection, seen: Look) -> bool:
+    """Whether *seen* is of a directory a person said yes about, by this path or another."""
+    if not (seen.marked and seen.yes):
+        return False
+    kept = conn.execute(
+        "SELECT 1 FROM engine_meta WHERE value = ? AND substr(key, 1, ?) = ?",
+        (f"{_YES}{seen.yes}", len(_SEEN), _SEEN),
+    )
+    return kept.fetchone() is not None
 
 
 def is_away(conn: sqlite3.Connection, folder: str, seen: Look) -> bool:
@@ -164,7 +171,7 @@ def is_away(conn: sqlite3.Connection, folder: str, seen: Look) -> bool:
         return False
     if seen.missing:
         return True
-    if _is_said(conn, folder, seen):
+    if _is_said(conn, seen):
         return False
     if seen.yes is not None or plex_paths.may_hold(conn, folder, seen.real):
         return True
@@ -279,7 +286,7 @@ def library_away(conn: sqlite3.Connection, kind: str, title_id: int) -> str | No
 def _asks(conn: sqlite3.Connection, folder: str, seen: Look) -> bool:
     """Whether a person is asked if the disk of *folder* is connected: of every folder that is
     there, empty and not known to be the library, but one the engine records files in."""
-    if seen.holds or seen.missing or _is_said(conn, folder, seen) or _has_files(conn, folder):
+    if seen.holds or seen.missing or _is_said(conn, seen) or _has_files(conn, folder):
         return False
     return not seen.marked or is_away(conn, folder, seen)
 
