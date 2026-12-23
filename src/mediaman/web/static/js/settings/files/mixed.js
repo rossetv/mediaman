@@ -82,7 +82,9 @@
       ['theirs', other(q), of.theirs, of.theirs_which],
       ['untold', 'Can’t tell which show', of.untold, of.untold_which],
       ['kept', 'Kept as they are', of.kept, ''],
-      ['replacing', 'Being replaced', of.replacing, '']
+      ['replacing', 'Being replaced', of.replacing, ''],
+      // Asked about, or being replaced, as a third show's.
+      ['elsewhere', 'About another show of this name', of.elsewhere, '']
     ].filter(function (g) { return g[2] > 0; });
   }
 
@@ -106,10 +108,11 @@
       var all = season.files === 1 ? '' : 'all ';
       if (kind === 'ours' || kind === 'theirs') rest = files(season.files) + ', ' + all + inSeason(q, of[0]);
       else if (kind === 'untold') rest = files(season.files) + ', can’t tell which show';
-      else rest = files(season.files) + (kind === 'kept' ? ', kept as ' + one(season.files, 'it is', 'they are') : ', being replaced');
+      else if (kind === 'kept') rest = files(season.files) + ', kept as ' + one(season.files, 'it is', 'they are');
+      else rest = files(season.files) + (kind === 'replacing' ? ', being replaced' : ', about another show');
     } else {
       rest = files(season.files) + ': ' + of.map(function (g) {
-        var words = { ours: say[0], theirs: say[1], untold: 'unknown', kept: 'kept', replacing: 'being replaced' }[g[0]];
+        var words = { ours: say[0], theirs: say[1], untold: 'unknown', kept: 'kept', replacing: 'being replaced', elsewhere: 'about another show' }[g[0]];
         return g[2] + ' ' + words;
       }).join(', ');
     }
@@ -201,7 +204,7 @@
     var group = q.replace && q.replace.theirs;
     if (!group || !group.downloads) return '';
     return answerHtml('Replace them with ' + q.title, replaceLines(q, group),
-      button('data-answer="replace" data-of="theirs" data-k="replace"', 'Replace ' + files(group.downloads), 'secondary', busy), errorHtml(error, 'replace'));
+      button('data-answer="replace" data-of="theirs" data-k="replace" data-final', 'Replace ' + files(group.downloads), 'secondary', busy), errorHtml(error, 'replace'));
   }
 
   function keepAnswer(q, busy, error) {
@@ -210,7 +213,7 @@
     return answerHtml('Keep them as they are',
       [files(n) + ' ' + one(n, 'stays in ' + q.title + ', and you aren’t asked about it', 'stay in ' + q.title + ', and you aren’t asked about them') +
         ' again. This can’t be undone.', 'A file that comes later is asked about.'],
-      button('data-answer="keep" data-of="all" data-k="keep"', 'Keep ' + files(n), 'ghost', busy), errorHtml(error, 'keep'));
+      button('data-answer="keep" data-of="all" data-k="keep" data-final', 'Keep ' + files(n), 'ghost', busy), errorHtml(error, 'keep'));
   }
 
   /* The doubtful ones on their own: no other answer replaces them. Their number is not said
@@ -223,7 +226,7 @@
     var which = n === q.untold ? one(n, 'The file', 'The files') + ' mediaman can’t tell' : one(n, 'One', 'Some') + ' of the files mediaman can’t tell';
     var named = one(n, 'the file mediaman can’t tell', 'the files mediaman can’t tell');
     var answer = function (name, word) {
-      return button('data-answer="' + name + '" data-of="untold" data-k="' + name + '-untold"', word + ' ' + them, 'ghost',
+      return button('data-answer="' + name + '" data-of="untold" data-k="' + name + '-untold" data-final', word + ' ' + them, 'ghost',
         waiting(name + '-untold'), word + ' ' + them + ', ' + named);
     };
     return '<div class="stxl-untold"><p>' + F.esc(which + ' may be ' + other(q) + '. Keep can’t be undone.') + '</p><div>' +
@@ -328,7 +331,9 @@
       (waits ? '<p class="stxl-unread">' + F.esc(m.waiting.text) + '</p>' : '') + '</div>' : '';
     var presses = ORDER.filter(function (p) { return m.presses.indexOf(p) !== -1; }).map(function (p) {
       var kind = p === 'go_on' || p === 'get_missing' ? 'primary' : p === 'stop' ? 'secondary' : 'ghost';
-      return button('data-press="' + p + '" data-k="' + p + '"', PRESSES[p], kind, busy && (busy === p ? true : 'other'));
+      // A closed move can't be taken back.
+      var final = p === 'close' ? ' data-final' : '';
+      return button('data-press="' + p + '" data-k="' + p + '"' + final, PRESSES[p], kind, busy && (busy === p ? true : 'other'));
     }).join('');
     return headHtml(m.title, statusOf(m)) + now + leftHtml(m) + lacksHtml(card, m, open) +
       errorHtml(error) + (presses ? '<div class="stxl-ft">' + closeNote(m.presses) + presses + '</div>' : '');
