@@ -166,3 +166,7 @@ def test_a_button_that_goes_leaves_the_focus_on_the_line_that_says_why():
         "takes": "-1",
         "said": "It waits to be listed.",
     }
+
+
+def test_looking_again_in_an_outage_does_not_pile_up_reads() -> None:
+    assert _run("shownInAnOutage") == {"held": 1, "afterStop": 0}

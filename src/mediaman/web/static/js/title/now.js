@@ -46,6 +46,7 @@
     var starts = 0;
     var readAt = Date.now();
     var stopped = false;
+    var waiting = null; // aborts the read under way
 
     /* How long until the next read, or null for none. */
     function pace() {
@@ -80,7 +81,10 @@
       clearTimeout(timer);
       if (stopped || presses) return;
       var mine = ++turn;
-      window.MM.api.get(url, { hold: true }).then(function (next) {
+      // A read held while mediaman is away would otherwise be joined by one more at each look.
+      if (waiting) waiting.abort();
+      waiting = new AbortController();
+      window.MM.api.get(url, { hold: true, signal: waiting.signal }).then(function (next) {
         if (mine !== turn || stopped) return;
         readAt = Date.now();
         take(next);
@@ -130,6 +134,7 @@
       },
       stop: function () {
         stopped = true;
+        if (waiting) waiting.abort();
         clearTimeout(timer);
         unwatch();
         document.removeEventListener('visibilitychange', shown);

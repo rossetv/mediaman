@@ -208,6 +208,8 @@
   };
 
   function reach() {
+    // mediaman answers and it is something behind it that is out: a new read says whether it is back.
+    if (!window.MM.reach.lost()) { ask(); return; }
     if (state.busy.outage) return;
     state.busy.outage = 'reach';
     draw();

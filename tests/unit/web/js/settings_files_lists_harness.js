@@ -125,6 +125,7 @@ async function page(view, data, answers, realHome) {
     MMWatch: { core: { tint: () => '2' } },
   };
   ctx.window = ctx;
+  ctx.AbortController = AbortController;
   vm.createContext(ctx);
   ['core/dom.js', ...SCRIPTS].forEach((file) => {
     vm.runInContext(fs.readFileSync(path.join(JS, file), 'utf8'), ctx, { filename: file });

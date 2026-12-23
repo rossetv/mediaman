@@ -24,7 +24,7 @@ function world() {
     MM: {
       api: {
         poll: (fn) => fn,
-        get: (url) => new Promise((resolve, reject) => reads.push({ url, at: clock.at - START, resolve, reject })),
+        get: (url, how) => new Promise((resolve, reject) => reads.push({ url, at: clock.at - START, signal: how && how.signal, resolve, reject })),
       },
     },
   };
@@ -34,6 +34,7 @@ function world() {
     clock,
     setTimeout: (fn, ms) => { clock.timers.push({ id: clock.next, fn, due: clock.at + ms }); return clock.next++; },
     clearTimeout: (id) => { clock.timers = clock.timers.filter((t) => t.id !== id); },
+    AbortController,
   });
   vm.runInContext('Date.now = function () { return clock.at; };', context);
   const lose = require('./fake_reach')(context);
@@ -168,6 +169,19 @@ const SCENARIOS = {
     const whileOneIsOut = w.reads.length;
     second();
     return { changed: w.seen.changed.length, whileOneIsOut, thenReads: w.reads.length - whileOneIsOut };
+  },
+  // None of the reads is answered, as in an outage.
+  async shownInAnOutage() {
+    const w = watching(TITLES.ttl_coming.now);
+    for (let i = 0; i < 4; i++) {
+      w.document.hidden = true;
+      w.document.listeners.visibilitychange.forEach((fn) => fn());
+      w.document.hidden = false;
+      w.document.listeners.visibilitychange.forEach((fn) => fn());
+    }
+    const held = w.reads.filter((r) => !r.signal.aborted).length;
+    w.watch.stop();
+    return { held, afterStop: w.reads.filter((r) => !r.signal.aborted).length };
   },
   async hiddenTab() {
     const w = watching(TITLES.ttl_coming.now);

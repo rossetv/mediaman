@@ -52,6 +52,37 @@ def test_a_read_that_hangs_is_let_go_and_asked_again(out) -> None:
     assert out["hung"] == {"held": 1, "asked": 2, "read": "came"}
 
 
+def test_a_read_that_runs_out_of_time_is_asked_once_more_and_no_longer(out) -> None:
+    late = out["late"]
+    assert late.pop("/a") == [2, 2, "failed"]
+    # These take the server longer, so one is still being waited for after 40 s.
+    assert list(late.values()) == [[1, 2, "failed"]] * 3
+
+
+def test_writes_held_in_a_silence_go_one_after_another_in_the_order_pressed(out) -> None:
+    assert out["heldWritesInOrder"] == {
+        "early": ["/first"],
+        "sent": ["/first", "/second"],
+        "ends": ["came", "came"],
+    }
+    assert out["heldWriteAfterAFailedOne"] == {
+        "sent": ["/first", "/second"],
+        "ends": ["failed", "came"],
+    }
+
+
+def test_a_change_still_held_as_the_page_goes_is_sent_then_and_only_then(out) -> None:
+    assert out["heldChangeAsThePageGoes"] == {"before": 0, "gone": 1, "kept": ["/w"], "after": 1}
+
+
+def test_a_change_still_held_as_the_tab_hides_waits_for_mediaman(out) -> None:
+    assert out["heldChangeAsTheTabHides"] == {"hidden": 0, "after": 1}
+
+
+def test_short_silences_do_not_start_a_slow_read_again_and_again(out) -> None:
+    assert out["gapsOverASlowRead"] == {"young": [1, "came"], "old": [2, "came"]}
+
+
 def test_an_older_read_that_still_hangs_is_asked_anew_once_mediaman_is_back(out) -> None:
     got = out["hungOverARestart"]
     assert (got["old"], got["write"]) == ("came", "waits")

@@ -69,6 +69,7 @@ async function page(answers = {}) {
     },
   };
   ctx.window = ctx;
+  ctx.AbortController = AbortController;
   ctx.performance = ctx.performance || performance;
   vm.createContext(ctx);
   require('./fake_reach')(ctx);

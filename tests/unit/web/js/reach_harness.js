@@ -6,13 +6,17 @@ const path = require('path');
 const vm = require('vm');
 const reach = require('./fake_reach');
 
-const API = fs.readFileSync(path.join(__dirname, '../../../../src/mediaman/web/static/js/core/api.js'), 'utf8');
+const JS = path.join(__dirname, '../../../../src/mediaman/web/static/js/core/');
+const API = fs.readFileSync(JS + 'api.js', 'utf8');
+const LATER = fs.readFileSync(JS + 'later.js', 'utf8');
 const settle = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
 
 /* *server.how*: 'up', 'away' (a proxy says 502), 'cut' (the request fails), 'silent' (it hangs), or
-   an answer, {status, body}. *server.only*: the one address it is so for; the others are up. */
+   an answer, {status, body}. *server.only*: the one address it is so for; the others are up.
+   *server.takes*: the ms an address takes to answer when up; *p.kept*: the writes sent to outlive
+   the page. */
 function page() {
-  const p = { at: 1000000, sent: [], lights: 0, said: [], server: { how: 'up', only: null } };
+  const p = { at: 1000000, sent: [], lights: 0, said: [], kept: [], server: { how: 'up', only: null, takes: {} } };
   let timers = [];
   let ids = 0;
   const heard = {};
@@ -30,7 +34,14 @@ function page() {
     clearTimeout: (id) => { timers = timers.filter((t) => t.id !== id); },
     fetch: (url, o) => {
       p.sent.push([o.method, url, p.at]);
+      if (o.keepalive) p.kept.push(url);
       const is = how(url);
+      if (is === 'up' && p.server.takes[url]) {
+        return new Promise((ok, no) => {
+          window.setTimeout(() => ok(answer(200, {})), p.server.takes[url]);
+          if (o.signal) o.signal.addEventListener('abort', () => no(Object.assign(new Error('aborted'), { name: 'AbortError' })));
+        });
+      }
       if (is === 'up') return Promise.resolve(answer(200, { n: p.sent.length }));
       if (is === 'away') return Promise.resolve(answer(502));
       if (is === 'cut') return Promise.reject(new TypeError('Failed to fetch'));
@@ -68,7 +79,119 @@ function page() {
   return p;
 }
 
+/* core/later.js on *p*, with a toast that goes when *go()* is called. */
+function withLater(p) {
+  const w = p.window;
+  let leave = null;
+  const toast = { classList: { contains: () => true } };
+  w.UIFeedback = { toast: () => toast, dismiss: () => leave(), success() {} };
+  w.MutationObserver = class { constructor(fn) { leave = fn; } observe() {} disconnect() {} };
+  w.document.visibilityState = 'visible';
+  w.AbortController = AbortController;
+  vm.runInNewContext(LATER, Object.assign(w, { MM: w.MM, AbortController }));
+  return { go: () => leave(), change: () => p.end(w.MM.later('Gone.', { method: 'DELETE', url: '/w' })) };
+}
+
+/* A page in a silence, with a change whose toast has gone. */
+async function heldChange() {
+  const p = page();
+  const later = withLater(p);
+  p.server.how = 'away';
+  p.end(p.api.get('/a', { hold: true }));
+  await p.pass(5000);
+  later.change();
+  later.go();
+  await p.pass(5000);
+  const writes = () => p.sent.filter((s) => s[0] === 'DELETE').length;
+  return { p, later, writes };
+}
+
 const scenarios = {
+  async heldWritesInOrder() {
+    const p = page();
+    p.server.how = 'away';
+    p.end(p.api.get('/a', { hold: true }));
+    await p.pass(5000);
+    p.server.takes['/first'] = 3000;
+    const first = p.end(p.api.post('/first', {}));
+    const second = p.end(p.api.post('/second', {}));
+    p.server.how = 'up';
+    const writes = () => p.sent.filter((s) => s[0] === 'POST').map((s) => s[1]);
+    for (let i = 0; i < 20 && !writes().length; i++) await p.pass(500);
+    await p.pass(1000);
+    const early = writes();
+    await p.pass(10000);
+    return { early, sent: writes(), ends: [first.is, second.is] };
+  },
+  async heldWriteAfterAFailedOne() {
+    const p = page();
+    p.server.how = 'away';
+    p.end(p.api.get('/a', { hold: true }));
+    await p.pass(5000);
+    const first = p.end(p.api.post('/first', {}));
+    const second = p.end(p.api.post('/second', {}));
+    p.server.how = 'cut';
+    p.server.only = '/first';
+    await p.pass(20000);
+    return { sent: p.sent.filter((s) => s[0] === 'POST').map((s) => s[1]), ends: [first.is, second.is] };
+  },
+  async late() {
+    const out = {};
+    for (const url of ['/a', '/api/plex/libraries?counts=1', '/api/setup/libraries', '/api/watch/languages/7/audio?language=fr']) {
+      const p = page();
+      p.server.how = 'silent';
+      p.server.only = url;
+      const read = p.end(p.api.get(url));
+      await p.pass(40000);
+      const early = p.sent.length;
+      await p.pass(300000);
+      out[url] = [early, p.sent.length, read.is];
+    }
+    return out;
+  },
+  async heldChangeAsThePageGoes() {
+    const { p, writes } = await heldChange();
+    const before = writes();
+    p.hear('pagehide');
+    await p.pass(100);
+    const gone = writes();
+    p.server.how = 'up';
+    await p.pass(60000);
+    return { before, gone, kept: p.kept, after: writes() };
+  },
+  async heldChangeAsTheTabHides() {
+    const { p, later, writes } = await heldChange();
+    p.window.document.visibilityState = 'hidden';
+    p.hear('visibilitychange');
+    p.window.MM.later.flush();
+    const hidden = writes();
+    p.server.how = 'up';
+    await p.pass(60000);
+    p.hear('pagehide');
+    await p.pass(100);
+    return { hidden, after: writes() };
+  },
+  // Gaps every few seconds, and reads that take longer than the time between them.
+  async gapsOverASlowRead() {
+    const out = {};
+    for (const [name, lead] of [['young', 1000], ['old', 8000]]) {
+      const p = page();
+      p.server.takes['/slow'] = 15000;
+      const read = p.end(p.api.get('/slow'));
+      await p.pass(lead);
+      for (let i = 0; i < 12; i++) {
+        p.server.how = 'away';
+        p.server.only = '/b?' + i;
+        p.end(p.api.get('/b?' + i));
+        await p.pass(10);
+        p.server.only = null;
+        p.server.how = 'up';
+        await p.pass(4000);
+      }
+      out[name] = [p.sent.filter((s) => s[1] === '/slow').length, read.is];
+    }
+    return out;
+  },
   async restart() {
     const p = page();
     p.server.how = 'away';

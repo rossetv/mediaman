@@ -906,6 +906,13 @@ const scenarios = {
     p.server.answer = { ...answers.admin, outage: 'engine', items: [] };
     await p.advance(5000);
     const engine = { said: p.outage(), rows: p.qa('.dlp-row').length, when: p.told('movie-512').when, rate: p.q('.dlp__rate').textContent };
+    p.server.answer = { ...p.server.answer, stops: ['nzbget_down'] };
+    await p.advance(5000);
+    const before = p.sent.got.length;
+    await p.press(p.q('[data-act="reach"]'));
+    const asked = p.sent.got.length - before;
+    p.server.answer = { ...p.server.answer, stops: [] };
+    await p.advance(5000);
     p.lose(true);
     const unreached = { said: p.outage(), play: p.qa('.dlp-play').length, rows: p.qa('.dlp-row').length };
     p.lose(false);
@@ -915,7 +922,7 @@ const scenarios = {
     p.server.refuse = null;
     p.server.answer = answers.admin;
     await p.advance(60000);
-    return { engine, unreached, broken, back: { said: p.outage(), play: p.qa('.dlp-play').length > 0 } };
+    return { engine, asked, unreached, broken, back: { said: p.outage(), play: p.qa('.dlp-play').length > 0 } };
   },
 
   async stops() {

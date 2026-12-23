@@ -38,15 +38,18 @@
  *
  * While mediaman does not answer (core/reach.js), a read waits in silence and is
  * asked again once it does; one that takes longer than ``options.limit`` ms is let
- * go and asked again the same way. Only once mediaman is lost does it reject, with
+ * go and asked once more the same way. Only once mediaman is lost does it reject, with
  * an APIError whose ``.error`` is ``'network_error'``, ``.status`` is 0 and
  * ``.message`` is one plain sentence every page can show as is; with
  * ``options.hold``, for a poll, it waits on even then. Aborts are not mapped.
  *
  * A write is never sent twice. One asked for while mediaman is known not to answer
- * is sent once it does, or rejects as above, unsent; one whose answer was lost
- * rejects as above, and says that it may have gone through. ``options.keepalive``
- * sends it at once, to outlive the page. A write has no time limit but the caller's.
+ * is sent once it does, or rejects as above, unsent; those so held go in the order
+ * they were asked for, each once the one before is answered or has failed. One whose
+ * answer was lost rejects as above, and says that it may have gone through.
+ * ``options.keepalive`` sends it at once, to outlive the page. ``options.onSend`` is
+ * called as a request goes out: until then an abort leaves it unsent. A write has no
+ * time limit but the caller's.
  *
  * A 401 from an admin page sends the browser to /login (and back to the page
  * after signing in) and never settles,
@@ -196,14 +199,18 @@
 
   var READ_MS = 25000; // a proxy may hold a read 20 s while mediaman restarts
   var SLOW_MS = 60000;
-  // These ask plex.tv, or look up many titles, before they answer.
-  var SLOW = /^\/api\/(setup\/plex\/pin\/|account\/plex(\/|$)|search\/assist\/tonight)/;
+  // These ask plex.tv or Plex, search for releases, or look up many titles, before they answer.
+  var SLOW = /^\/api\/(setup\/plex\/pin\/|account\/plex(\/|$)|search\/assist\/tonight|(plex|setup)\/libraries|watch\/languages\/[^\/]+\/audio)/;
   var TRIES = 4; // of one read that gets no answer while mediaman gives others theirs
+  var LATE_TRIES = 2; // of one that ran out of time: the server works on each again
+  var RENEW_AFTER_MS = 5000; // a read younger than this as a silence began is not held on a dead server
   // Of this very moment, and wrong later: where a play is, a press on a remote. Never waits: the
   // player and the remote have an outage of their own.
   var MOMENT = /^\/api\/(watch\/(stream|progress)|cast|tvs)(\/|\?|$)/;
 
   function unanswered(message) { return new APIError('network_error', message, 0); }
+
+  function aborted() { return Object.assign(new Error('Aborted'), { name: 'AbortError' }); }
 
   /* Resolves true once mediaman answers, or false once it is lost. */
   function back(options) {
@@ -211,7 +218,7 @@
     return new Promise(function (resolve, reject) {
       function gaveUp() {
         cancel();
-        reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+        reject(aborted());
       }
       var cancel = MM.reach.when(function (ok) {
         if (signal) signal.removeEventListener('abort', gaveUp);
@@ -224,14 +231,21 @@
   }
 
   /* One request: {resp, data}, *data* null where the body is no JSON, or null for no answer. It is
-   * let go after *limit* ms, if any. With *renew*, one still unanswered as a silence ends is let go
-   * then: a proxy may hold it on a mediaman that is gone. It resolves RENEW. */
+   * let go after *limit* ms, if any, and resolves LATE. With *renew*, one that had waited a while
+   * as a silence began is let go as it ends: a proxy may hold it on a mediaman that is gone. It
+   * resolves RENEW. */
   var RENEW = {};
+  var LATE = {};
   function exchange(endpoint, fetchOpts, signal, limit, renew) {
     var stop = limit ? new AbortController() : null;
     var late = false;
     var stale = false;
-    var unwait = renew ? MM.reach.when(function () { stale = true; letGo(); }, true) : null;
+    var sentAt = Date.now();
+    var unwait = renew ? MM.reach.when(function () {
+      if (MM.reach.began() - sentAt < RENEW_AFTER_MS) return;
+      stale = true;
+      letGo();
+    }, true) : null;
     function letGo() { stop.abort(); }
     var timer = limit ? setTimeout(function () { late = true; letGo(); }, limit) : null;
     if (stop && signal) {
@@ -248,7 +262,8 @@
     function cut(err) {
       if (signal && signal.aborted) throw err;
       if (stale) return RENEW;
-      if (late || (err && err.name === 'TypeError')) return null;
+      if (late) return LATE;
+      if (err && err.name === 'TypeError') return null;
       throw err;
     }
     return fetch(endpoint, fetchOpts).then(function (resp) {
@@ -261,22 +276,32 @@
     }).then(function (got) { over(); return got; }, function (err) { over(); return cut(err); });
   }
 
+  var turn = null; // settles once the newest write that was held is answered or has failed
+
   /* *endpoint*'s answer, waited for as the head of this file says. */
   function answerOf(endpoint, fetchOpts, options, isWrite) {
     var limit = options.limit || (isWrite ? 0 : SLOW.test(endpoint) ? SLOW_MS : READ_MS);
     var atOnce = options.keepalive || MOMENT.test(endpoint);
     var tries = 0;
+    var lates = 0;
+    var renewed = false;
     function send() {
-      return exchange(endpoint, Object.assign({}, fetchOpts), options.signal, limit, !isWrite && !atOnce).then(function (got) {
-        if (got === RENEW) return ask();
-        if (got) {
+      if (options.signal && options.signal.aborted) return Promise.reject(aborted());
+      if (options.onSend) options.onSend();
+      return exchange(endpoint, Object.assign({}, fetchOpts), options.signal, limit, !isWrite && !atOnce && !renewed).then(function (got) {
+        if (got === RENEW) {
+          renewed = true;
+          return ask();
+        }
+        if (got && got !== LATE) {
           MM.reach.answered();
           return got;
         }
         MM.reach.failed();
         if (isWrite) throw unanswered(MM.reach.DOUBT);
         tries += 1;
-        if (atOnce || tries >= TRIES) throw unanswered(MM.reach.SILENT);
+        if (got === LATE) lates += 1;
+        if (atOnce || tries >= TRIES || lates >= LATE_TRIES) throw unanswered(MM.reach.SILENT);
         return ask();
       });
     }
@@ -287,7 +312,11 @@
         throw unanswered(MM.reach.words().title + (isWrite ? '. Nothing was sent.' : '. Try again in a moment.'));
       });
     }
-    return ask();
+    if (!isWrite || atOnce || !(turn || MM.reach.gap())) return ask();
+    var mine = (turn || Promise.resolve()).then(ask);
+    function over() { if (turn === done) turn = null; }
+    var done = turn = mine.then(over, over);
+    return mine;
   }
 
   /* ── One read for two who ask ── */

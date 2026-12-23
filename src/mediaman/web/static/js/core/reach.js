@@ -5,6 +5,7 @@
  *   failed()         a request got none: it failed, hung, or a proxy answered in its place
  *   none(status, data)  whether an answer of *status*, whose JSON is *data* or null, is a proxy's
  *   gap()            whether the last thing heard was silence: nothing is said of it yet
+ *   began()          when the latest silence began, by Date.now()
  *   lost()           whether the silence has gone on long enough to be said
  *   words(asOf)      what is said then: {title, line}; *asOf*: when what is shown was read, if it was
  *   when(fn, hold)   fn(true) once mediaman answers, or fn(false) once it is lost; with *hold* it
@@ -218,6 +219,7 @@
     failed: failed,
     none: none,
     gap: function () { return gap; },
+    began: function () { return since; },
     lost: function () { return said; },
     words: words,
     when: when,

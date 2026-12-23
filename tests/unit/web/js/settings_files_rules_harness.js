@@ -42,6 +42,7 @@ let ctx;
 function load() {
   ctx = { document: makeDocument(), console, matchMedia: () => ({ matches: false }), setTimeout: () => 0, addEventListener() {} };
   ctx.window = ctx;
+  ctx.AbortController = AbortController;
   ctx.MM = { settings: {} };
   vm.createContext(ctx);
   ['core/later.js', 'settings/views.js'].concat(['core', 'effect', 'meter', 'rules', 'home', 'folders']
