@@ -1010,7 +1010,8 @@ def test_a_library_that_cannot_be_placed_is_not_called_reclaimable(house, theirs
     house.listed = {"1": [film("a", f"{house.media / theirs}/Alpha/a.mkv")]}
     house.run()
 
-    assert [c.status for c in _line(house, house.media / "lib")] == ["outside_folders"]
+    # Its folders may be deleted from; it is the file that is not where Plex says.
+    assert [c.status for c in _line(house, house.media / "lib")] == ["unreadable"]
     _stays(house, "a", file)
 
 
