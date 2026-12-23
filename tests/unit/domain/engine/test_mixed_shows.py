@@ -1247,7 +1247,7 @@ def test_a_guide_that_gets_its_titles_after_the_answer_keeps_a_right_file(untitl
     _call(untitled, untitled.old, 1, then)
     untitled.mover().run()
     assert set(untitled.on_record(untitled.new)) == ({(2, 1)} if moved else set())
-    assert [why for _, why in untitled.shown().left] == ([] if moved else [mover_module.CLEARED])
+    assert [why for _, why in untitled.shown().left] == ([] if moved else [mixed.CLEARED])
     assert (untitled.state_of(file) is None) is moved
 
 
@@ -1500,7 +1500,7 @@ def test_files_of_a_season_that_is_mostly_anothers_do_not_vouch_for_one_beside_t
     assert alike.state_of(file) == namesakes.LACKS
 
 
-def test_the_question_about_a_third_show_counts_its_own_files_only(alike):
+def test_the_question_about_a_third_show_has_the_other_questions_files_apart(alike):
     third, _ = alike.show("Harbour Lights (2015)", 903, 2015, 43, (), "2015-02-22")
     for season, n in ((1, 1), (2, 5)):
         store.add_episode(alike.conn, third, season, n, title="Low", air_date_utc="2016-02-01")
@@ -1513,7 +1513,7 @@ def test_the_question_about_a_third_show_counts_its_own_files_only(alike):
     _look(alike)
     asked = {line.other: mixed.look(alike.conn, line) for line in moves.questions(alike.conn)}
     of = asked["Harbour Lights (2015)"]
-    assert [(s.number, dict(s.files)) for s in of.seasons] == [(2, {mixed.UNTOLD: 1})]
+    assert (of.count(mixed.UNTOLD), of.count(mixed.THEIRS), of.count(mixed.ELSEWHERE)) == (2, 0, 3)
     assert asked[NEWER].count(mixed.THEIRS) == 3
 
 
@@ -2262,6 +2262,204 @@ def test_another_file_put_in_its_place_stays_and_is_read_again(home, same_size):
     assert moves.questions(home.conn) == []
 
 
+def _stale(home, file, how="outside"):
+    """Mark a file as the newer show's, as an older guide had it."""
+    row = store.get_episode_file(home.conn, file)
+    namesakes._note(home.conn, row, NEWER, how)
+
+
+def test_the_card_offers_no_file_that_its_move_would_refuse(home):
+    home.outside()
+    theirs = home.video("new", 1)
+    # Its name says the older show by now; where it would go there is still room for it.
+    ours = home.video("new", 3, release="Harbour.Lights.2005.S01E03.1080p.WEB-GRP")
+    home.look_over()
+    _stale(home, ours)
+
+    asked = home.question()
+
+    assert set(asked.plan.goes) == {theirs}
+    assert asked.plan.stays[ours] == mixed.CLEARED
+
+
+def test_a_move_that_ends_has_the_files_judged_again(home):
+    home.outside()
+    home.video("new", 1)
+    ours = home.video("old", 3)
+    home.look_over()
+    home.start()
+    _stale(home, ours)
+    namesakes.take_due(home.conn)
+
+    home.mover().run()
+
+    assert home.shown().row["state"] == moves.DONE
+    assert namesakes.take_due(home.conn)
+
+
+def test_a_guide_read_anew_has_the_files_judged_again_and_one_that_says_the_same_does_not(home):
+    home.outside()
+    assert namesakes.take_due(home.conn)
+    home.outside()
+    assert not namesakes.take_due(home.conn)
+    home.outside(["Another", *NEW_S1[1:]])
+    assert namesakes.take_due(home.conn)
+
+
+def test_a_chosen_release_loses_a_mark_that_holds_no_more(home):
+    home.outside()
+    ours = home.video("old", 3)
+    grab = home.conn.execute(
+        "INSERT INTO engine_grabs (tracking_id, kind, title_id, release_title, origin, state,"
+        " picked, state_since, created_at, updated_at)"
+        " VALUES ('t', 'tv', ?, 'r', 'backlog', 'imported', 1, ?, ?, ?)",
+        (home.old, ISO, ISO, ISO),
+    ).lastrowid
+    home.conn.execute(
+        "UPDATE engine_episode_files SET imported_from_grab_id = ? WHERE id = ?", (grab, ours)
+    )
+    home.conn.commit()
+    _stale(home, ours)
+
+    home.look_over()
+
+    assert store.get_episode_file(home.conn, ours)["other_show_state"] is None
+
+
+@pytest.mark.parametrize("replace", [False, True])
+def test_a_look_writes_nothing_over_an_answer_a_person_gave_while_it_ran(home, replace):
+    home.outside()
+    answered = home.video("new", 1)
+    home.look_over()
+    # The look to come finds the other show in the library, and so would mark the file anew.
+    home.add_newer()
+    home.video("new", 2)
+    home.conn.commit()
+    said = []
+
+    def read(path):
+        if not said:
+            namesakes.settle(home.conn, answered, replace=replace)
+            home.conn.commit()
+            said.append(store.get_episode_file(home.conn, answered)["other_show_state"])
+        return home.runs(path)
+
+    namesakes.look_over(home.conn, read=read)
+
+    assert store.get_episode_file(home.conn, answered)["other_show_state"] == said[0]
+
+
+def _without_its_guide(home):
+    """The newer show is in the library, and its episodes are yet to be read."""
+    home.add_newer()
+    rows = [
+        dict(r)
+        for r in home.conn.execute("SELECT * FROM engine_episodes WHERE series_id = ?", (home.new,))
+    ]
+    home.conn.execute("DELETE FROM engine_episodes WHERE series_id = ?", (home.new,))
+    # Nor how long they run: that comes with the guide.
+    minutes = store.get_series(home.conn, home.new)["runtime_minutes"]
+    how_long = "UPDATE engine_series SET runtime_minutes = ? WHERE id = ?"
+    home.conn.execute(how_long, (None, home.new))
+    home.conn.commit()
+
+    def read_guide():
+        home.conn.execute(how_long, (minutes, home.new))
+        for row in rows:
+            names = ", ".join(row)
+            marks = ", ".join("?" for _ in row)
+            home.conn.execute(
+                f"INSERT INTO engine_episodes ({names}) VALUES ({marks})", tuple(row.values())
+            )
+        home.conn.commit()
+
+    return read_guide
+
+
+def test_a_chosen_release_keeps_its_mark_while_the_other_shows_guide_is_not_in(home):
+    home.outside()
+    ours = home.video("new", 1)
+    home.look_over()
+    grab = home.conn.execute(
+        "INSERT INTO engine_grabs (tracking_id, kind, title_id, release_title, origin, state,"
+        " picked, state_since, created_at, updated_at)"
+        " VALUES ('t', 'tv', ?, 'r', 'backlog', 'imported', 1, ?, ?, ?)",
+        (home.old, ISO, ISO, ISO),
+    ).lastrowid
+    home.conn.execute(
+        "UPDATE engine_episode_files SET imported_from_grab_id = ? WHERE id = ?", (grab, ours)
+    )
+    home.conn.commit()
+    _without_its_guide(home)
+
+    home.look_over()
+
+    assert store.get_episode_file(home.conn, ours)["other_show_state"] == namesakes.OUTSIDE
+
+
+def test_a_move_waits_for_the_other_shows_guide_and_takes_its_files_once_it_is_in(home):
+    home.outside()
+    file = home.video("new", 1)
+    home.look_over()
+    home.start()
+    read_guide = []
+
+    def add_show(conn, *_args):
+        read_guide.append(_without_its_guide(home))
+        home.look_over()  # the hourly one may run just then
+
+    home.add_show = add_show
+    home.mover().run()
+    assert home.shown().waiting[0] == "adding"
+
+    read_guide[0]()
+    home.now += timedelta(hours=1)
+    home.mover().run()
+
+    assert store.get_episode_file(home.conn, file)["series_id"] == home.new
+    assert (home.shown().moved, home.shown().left) == (1, ())
+
+
+def test_no_file_is_offered_where_one_nobody_knows_lies_at_its_place(home):
+    home.add_newer()
+    file = home.video("new", 1)
+    home.look_over()
+    season = home.folder(home.new) / "Season 1"
+    season.mkdir(parents=True)
+    stray = season / f"Harbour Lights (2024) - S01E01 - {NEW_S1[0]} WEBDL-1080p.mkv"
+    stray.write_bytes(b"put there by hand")
+
+    asked = home.question()
+
+    assert (dict(asked.plan.goes), asked.plan.stays) == ({}, {file: mixed.HAS_FILE})
+    stray.unlink()
+    assert set(home.question().plan.goes) == {file}
+
+
+def test_a_disk_that_goes_while_the_viewers_are_asked_is_not_written_under(home, monkeypatch):
+    home.add_newer()
+    home.video("new", 1)
+    home.look_over()
+    home.start()
+    asked = []
+    real = Mover._nobody_watches
+
+    def asks_and_the_disk_goes(mover, conn, way, file):
+        real(mover, conn, way, file)
+        asked.append(file["step"])
+        if file["step"] != "planned":
+            os.rename(home.root, f"{home.root}.away")
+            home.root.mkdir()  # the bare mount point stays
+
+    monkeypatch.setattr(Mover, "_nobody_watches", asks_and_the_disk_goes)
+
+    home.mover().run()
+
+    assert len(asked) == 2
+    assert list(home.root.iterdir()) == []
+    assert home.shown().waiting[0] == "asks"  # an empty library folder waits for a yes
+
+
 def test_a_file_cleared_while_the_move_waits_stays(home):
     home.add_newer()
     file = home.video("new", 1)
@@ -2269,7 +2467,7 @@ def test_a_file_cleared_while_the_move_waits_stays(home):
     home.start()
     namesakes._note(home.conn, store.get_episode_file(home.conn, file), None, None)
     home.mover().run()
-    assert home.shown().left == ((((1, 1),), mover_module.CLEARED),)
+    assert home.shown().left == ((((1, 1),), mixed.CLEARED),)
     assert home.on_record(home.old) == {(1, 1): "new"}
 
 

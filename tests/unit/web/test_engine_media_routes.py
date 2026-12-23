@@ -406,6 +406,76 @@ def test_a_question_says_titles_may_be_removed_only_where_they_may(api, conn, ye
     assert asked["replace"]["may_remove"] is may
 
 
+def test_each_card_of_a_show_with_two_others_of_its_name_adds_up_to_its_files(api, conn, tmp_path):
+    series, files = _files(conn, *[(1, n, None) for n in range(1, 8)], year=2005)
+    root = store.add_root_folder(conn, "tv", str(tmp_path), NOW)
+    conn.execute(
+        "UPDATE engine_series SET root_folder_id = ?, path = 'Harbour Lights' WHERE id = ?",
+        (root, series),
+    )
+    others = {
+        year: {
+            "tmdb_id": year,
+            "tvdb_id": None,
+            "imdb_id": None,
+            "title": "Harbour Lights",
+            "year": year,
+            "minutes": 45,
+            "episodes": [[1, n, f"Tide {n}", None, 45] for n in range(1, last + 1)],
+        }
+        # The last file may be the one other show's by its number, and not the other's.
+        for year, last in ((2015, 7), (2024, 6))
+    }
+    namesakes.learn(conn, series, list(others.values()), NOW)
+    mark = "UPDATE engine_episode_files SET other_show = ?, other_show_state = ? WHERE id = ?"
+    conn.executemany(
+        mark,
+        [
+            ("Harbour Lights (2024)", "unsure", files[0]),
+            ("Harbour Lights (2024)", "asked", files[1]),
+            ("Harbour Lights (2015)", "torn", files[2]),
+        ],
+    )
+    conn.execute(
+        "UPDATE engine_episode_files SET release_title = 'Harbour.Lights.S01E04.1080p-GRP'"
+        " WHERE id = ?",
+        (files[3],),
+    )
+    conn.execute(
+        "UPDATE engine_meta SET value = json_set(value, '$.read_through', 1)"
+        " WHERE key LIKE 'namesakes:%'"
+    )
+    conn.commit()
+
+    asked = {q["other"]: q for q in api.get(REVIEW).json()["shows"]}
+
+    kinds = ("ours", "theirs", "untold", "kept", "replacing", "elsewhere")
+    for card in asked.values():
+        assert card["files"] == sum(card[k] for k in kinds) == len(files)
+        assert sum(season["files"] for season in card["seasons"]) == len(files)
+    main, third = asked["Harbour Lights (2024)"], asked["Harbour Lights (2015)"]
+    # Nobody asks about the last file: it is this show's on both, and no other question's.
+    assert main["ours"] == third["ours"] == 1
+    assert (main["elsewhere"], third["elsewhere"]) == (1, 2)
+    assert (main["replacing"], third["replacing"]) == (1, 0)
+
+
+def test_a_show_that_is_in_the_library_is_not_said_to_be_outside_it(api, conn):
+    _files(conn, (1, 1, "outside"), (1, 2, "outside"), year=2005)
+    _say(api, "replace", of="theirs")
+    [row] = api.get(REVIEW).json()["others"]
+    assert "which isn’t in the library" in row["reason"]
+    newer = store.add_series(conn, tmdb_id=2, title="Harbour Lights", now=NOW, year=2024)
+    store.add_episode(conn, newer, 1, 1)
+    namesakes.link(conn)
+    conn.commit()
+
+    [row] = api.get(REVIEW).json()["others"]
+
+    assert "library" not in row["reason"]
+    assert "seem to be Harbour Lights (2024), not Harbour Lights (2005)." in row["reason"]
+
+
 @pytest.fixture
 def two_shows(conn, tmp_path):
     """Three files of the newer of two shows lie under the older."""
@@ -425,6 +495,26 @@ def two_shows(conn, tmp_path):
     conn.commit()
     namesakes.look_over(conn, read=lambda _path: 3300.0)
     return folder
+
+
+def test_a_file_a_move_would_refuse_is_said_to_stay_in_plain_words(api, conn, two_shows):
+    # Its release says by now that it is the older show's after all.
+    conn.execute(
+        "UPDATE engine_episode_files SET release_title = 'Harbour.Lights.2005.S01E03.1080p-GRP'"
+        " WHERE relative_path = '3.mkv'"
+    )
+    conn.commit()
+
+    [asked] = api.get(REVIEW).json()["shows"]
+
+    assert asked["move"]["files"] == 2
+    assert asked["move"]["stays"] == [
+        {
+            "reason": "cleared",
+            "files": 1,
+            "text": "mediaman couldn’t tell for sure that it is Harbour Lights (2024).",
+        }
+    ]
 
 
 def test_a_question_says_what_a_title_is_a_sign_of_and_where_a_file_goes_under_another_number(
@@ -455,6 +545,11 @@ def test_a_question_says_what_a_title_is_a_sign_of_and_where_a_file_goes_under_a
     assert asked["seasons"][0]["goes_in_as"] == []
 
     titles(["Lost Oar"], ["Salt Lantern"])
+    # Posted anew: its number and title are of the season the other show has it in.
+    conn.execute(
+        "UPDATE engine_episode_files SET release_title ="
+        " 'Harbour.Lights.S02E01.Salt.Lantern.WEB-GRP' WHERE relative_path = '1.mkv'"
+    )
     conn.execute(
         "UPDATE engine_episode_files SET release_title = 'Harbour.Lights.S01E03.Copper.Tide.WEB-GRP'"
         " WHERE relative_path = '3.mkv'"

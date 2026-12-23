@@ -19,7 +19,7 @@ import posixpath
 import sqlite3
 import stat
 import threading
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import partial
@@ -69,8 +69,6 @@ _TRIES_BESIDE = 4
 GONE = "gone"
 #: Another file is at its place than the one whose length was read.
 CHANGED = "changed"
-#: A later look did not find it to be the other show's any more.
-CLEARED = "cleared"
 #: It would be another episode of the other show than a person was told.
 RENUMBERED = "renumbered"
 _EVICTED_NO_MORE = (
@@ -210,11 +208,13 @@ class Mover:
                 "UPDATE show_moves SET waiting = ?, updated_at = ? WHERE id = ?",
                 (why, self._clock(), move_id),
             )
-            conn.execute(
+            ended = conn.execute(
                 "UPDATE show_moves AS m SET state = ?, doubted_since = NULL WHERE id = ? AND state = ?"
                 f" AND NOT EXISTS ({_GOING})",
                 (DONE, move_id, moves.RUNNING),
-            )
+            ).rowcount
+            if ended:
+                namesakes.judge_soon(conn)  # what stayed, or came back, is judged as it lies now
 
     def _go_through(self, conn: sqlite3.Connection, move_id: int) -> None:
         """Move every file that can go now. Raises ``_Wait`` for what holds up all of them; a file
@@ -352,12 +352,7 @@ class Mover:
         ids = {f["file_id"] for f in planned}
         files = [f for f in namesakes.files_of(conn, move["series_id"]) if f.row["id"] in ids]
         plan = mixed.plan_of(conn, files, show)
-        at: dict[tuple[int, int], int] = {}
-        for row in sorted(
-            store.list_episodes(conn, show.series_id or 0),
-            key=lambda e: e["gone_from_source_at"] is None,
-        ):
-            at[row["season_number"], row["episode_number"]] = row["id"]
+        at = _episodes_at(conn, show.series_id or 0)
         with own_transaction(conn):
             for file in planned:
                 places = plan.goes.get(file["file_id"])
@@ -396,19 +391,24 @@ class Mover:
         if file["back"]:
             return _Way(other, first, True, file["target_path"], file["source_path"])
         target = file["target_path"] if file["step"] != PLANNED else None
-        return _Way(
-            first,
-            other,
-            False,
-            file["source_path"],
-            target or self._target(conn, other, file),
-        )
+        source = file["source_path"]
+        if not target:
+            episodes = json.loads(file["to_episodes"])
+            target = self._target(conn, other, file["file_id"], episodes, source)
+        return _Way(first, other, False, source, target)
 
     @staticmethod
-    def _target(conn: sqlite3.Connection, other: _Side, file: sqlite3.Row) -> str:
-        """The file's path in the other show's folder, as an import would name it."""
-        row = store.get_episode_file(conn, file["file_id"])
-        episodes = [store.get_episode(conn, i) for i in json.loads(file["to_episodes"])]
+    def _target(
+        conn: sqlite3.Connection,
+        other: _Side,
+        file_id: int,
+        episode_ids: Collection[int],
+        source: str,
+    ) -> str:
+        """The path in the other show's folder of the file at *source*, as an import would name
+        it."""
+        row = store.get_episode_file(conn, file_id)
+        episodes = [store.get_episode(conn, i) for i in episode_ids]
         named = sorted(
             (
                 naming.NamedEpisode(e["season_number"], e["episode_number"], e["title"])
@@ -426,7 +426,7 @@ class Mover:
             named,
             file_quality(row),
             Revision(int(row["revision_real"]), int(row["revision_version"]), is_repack=repack),
-            Path(file["source_path"]).suffix,
+            Path(source).suffix,
             folder=other.series["path"],
             season_folder=_season_folder(conn, other.id, named[0].season),
         )
@@ -517,7 +517,7 @@ class Mover:
         ):
             raise _Leave(GONE)
         if not way.back and not namesakes.is_anothers(conn, row):
-            raise _Leave(CLEARED)
+            raise _Leave(mixed.CLEARED)
         _free(conn, there)
         marks = ", ".join("?" for _ in _OPEN)
         if conn.execute(
@@ -555,12 +555,13 @@ class Mover:
             with own_transaction(conn):
                 _leave(conn, file, GONE)
             return
+        if file["step"] == CLAIMED and os.path.lexists(way.at):
+            self._nobody_watches(conn, way, file)  # it may have been claimed before a restart
+        # The last thing before anything is written: asking who watches takes a while, and a disk
+        # that has gone meanwhile leaves a bare folder that takes what is written to it.
         self._mounts(conn, way)
-        if file["step"] == CLAIMED:
-            if os.path.lexists(way.at):
-                self._nobody_watches(conn, way, file)  # it may have been claimed before a restart
-            if not self._place(conn, way, file):
-                return
+        if file["step"] == CLAIMED and not self._place(conn, way, file):
+            return
         bare = self._bring_along(conn, way, file, patient=file["tries"] < _TRIES_BESIDE)
         self._announce(conn, way)
         with own_transaction(conn):
@@ -734,6 +735,40 @@ def _series_of(conn: sqlite3.Connection, tmdb_id: int) -> sqlite3.Row | None:
         "SELECT * FROM engine_series WHERE tmdb_id = ?", (tmdb_id,)
     ).fetchone()
     return row
+
+
+def would_refuse(
+    conn: sqlite3.Connection, series_id: int, goes: Mapping[int, frozenset[tuple[int, int]]]
+) -> dict[int, str]:
+    """Why a move would leave each of *goes*, by file id, where it is, for what lies in the folder
+    of the show *series_id* that takes them; empty where nothing is in the way."""
+    other = _side(conn, series_id)
+    if other is None:
+        return {}
+    at = _episodes_at(conn, series_id)
+    refused = {}
+    for file_id, places in goes.items():
+        row = store.get_episode_file(conn, file_id)
+        if row is None:
+            continue
+        episodes = [at[place] for place in sorted(places)]
+        try:
+            target = Mover._target(conn, other, file_id, episodes, row["relative_path"])
+        except _Leave as stays:
+            refused[file_id] = stays.reason
+            continue
+        if os.path.lexists(posixpath.join(other.folder, target)):
+            refused[file_id] = mixed.HAS_FILE
+    return refused
+
+
+def _episodes_at(conn: sqlite3.Connection, series_id: int) -> dict[tuple[int, int], int]:
+    """The show's episodes by their numbers."""
+    # A number the source dropped and gave again: the episode it lists now wins.
+    listed = sorted(
+        store.list_episodes(conn, series_id), key=lambda e: e["gone_from_source_at"] is None
+    )
+    return {(e["season_number"], e["episode_number"]): e["id"] for e in listed}
 
 
 def _side(conn: sqlite3.Connection, series_id: int | None) -> _Side | None:

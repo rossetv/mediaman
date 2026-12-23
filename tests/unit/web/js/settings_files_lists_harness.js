@@ -905,6 +905,27 @@ const scenarios = {
     return { on, inView: brought.includes(on) };
   },
 
+  /* Keep on the only row under episodes to check: the card landed on is held in sight, though it
+     is in sight at once, as the cards above it may yet grow and push it out. */
+  async rowLandsHeld() {
+    let rows = [{ file_id: 7, title_id: 31, film: true, series_title: 'Lantern (2019)', episodes: 1, shown: 's', title: null, reason: 'May be another.', asks: true }];
+    const p = await page('settings/files/doubts', { doubts: { episodes: 1, shows: [], show_count: 1, other_files: 1, files_to_check: 1 } }, {
+      'GET /api/engine/numbering-review': { episodes: [episode(2, 'Tidewater', 1, 4)], others: rows },
+      'POST /api/engine/other-films/7': () => ({ ok: true, reason: '', looked_for: false, others: (rows = []) }),
+    });
+    const button = p.top().querySelector('[data-settle="keep"]');
+    button.focus();
+    const usual = { rect: Node.prototype.getBoundingClientRect, into: Node.prototype.scrollIntoView };
+    const brought = [];
+    Node.prototype.getBoundingClientRect = () => ({ top: 100, bottom: 140, height: 40, left: 0, right: 20, width: 20 });
+    Node.prototype.scrollIntoView = function () { brought.push(this.getAttribute('data-show')); };
+    await p.press(button);
+    Node.prototype.getBoundingClientRect = usual.rect;
+    Node.prototype.scrollIntoView = usual.into;
+    const on = p.doc.activeElement.getAttribute('data-show');
+    return { on, held: brought.includes(on) };
+  },
+
   /* Keep on the only film's row, with a question about a show that has the film's number. */
   async filmLanding() {
     let rows = [{ file_id: 7, title_id: 31, film: true, series_title: 'Lantern (2019)', episodes: 1, shown: 's', title: null, reason: 'May be another.', asks: true }];
@@ -1022,6 +1043,55 @@ const scenarios = {
 
     Node.prototype.getBoundingClientRect = usual;
     return { row, card, question, more, changed };
+  },
+
+  /* A card adds up to the show's files: those of another question have a line of their own. */
+  async mixedElsewhere() {
+    const season = { season: 1, name: 'Season 1', files: 5, ours: 0, theirs: 0, untold: 1, kept: 0, replacing: 0, elsewhere: 4,
+      ours_which: '', theirs_which: '', untold_which: '1', why: [] };
+    const p = await mixedPage(() => ({ shows: [aQuestion({ files: 5, ours: 0, theirs: 0, untold: 1, elsewhere: 4, seasons: [season] })] }));
+    const card = p.top().querySelector('[data-mix]');
+    return { counts: card.querySelectorAll('li').map((li) => li.textContent), card: card.textContent };
+  },
+
+  /* Keep on a card settles it for good: three quick taps on the last of two settle one of them. */
+  async quickTaps() {
+    const run = async (gap, taps) => {
+    let left = [aQuestion(), aQuestion({ series_id: 44, file_id: 900, title: 'Copper Tide (1998)' })];
+    const kept = (id) => () => ({ ok: true, others: [], shows: (left = left.filter((q) => q.file_id !== id)), moves: [] });
+    const p = await mixedPage(() => ({ shows: left }), {
+      'POST /api/engine/mixed-shows/900': kept(900), 'POST /api/engine/mixed-shows/812': kept(812),
+    });
+    const clock = { now: 5000 };
+    p.ctx.performance = { now: () => clock.now };
+    // The cards stand on the foot of the view: with the last gone, the one above comes down to its place.
+    const usual = Node.prototype.getBoundingClientRect;
+    Node.prototype.getBoundingClientRect = function () {
+      const cards = [...p.top().querySelectorAll('[data-mix]')];
+      const at = cards.indexOf(this.closest('[data-mix]'));
+      const top = at < 0 ? 0 : 500 - 100 * (cards.length - at);
+      return { top, bottom: top + 40, height: 40, left: 0, right: 20, width: 20 };
+    };
+    const posts = () => p.calls.filter((c) => c[0] === 'POST').length;
+    const tap = async () => {
+      const keep = p.top().querySelectorAll('[data-k="keep"]').pop();
+      if (!keep) return;
+      fire(p.doc, keep, 'pointerdown');
+      click(p.doc, keep, { detail: 1 });
+      await settle();
+    };
+    await tap();
+    for (let i = 1; i < taps; i += 1) {
+      clock.now += gap;
+      await tap();
+    }
+    const atOnce = posts();
+    clock.now += 700;
+    await tap();
+    Node.prototype.getBoundingClientRect = usual;
+    return { atOnce, later: posts() };
+    };
+    return { three: await run(150, 3), four: await run(150, 4), slower: await run(250, 3) };
   },
 
   /* After Move, where on the screen the move's card is, as the question stood in a view scrolled to 900. */
