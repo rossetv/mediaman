@@ -71,6 +71,8 @@ GONE = "gone"
 CHANGED = "changed"
 #: A later look did not find it to be the other show's any more.
 CLEARED = "cleared"
+#: It would be another episode of the other show than a person was told.
+RENUMBERED = "renumbered"
 _EVICTED_NO_MORE = (
     "UPDATE engine_seasons SET evicted_at = NULL, evicted_by_audit_id = NULL"
     " WHERE evicted_at IS NOT NULL AND (series_id, season_number) IN"
@@ -361,6 +363,8 @@ class Mover:
                 places = plan.goes.get(file["file_id"])
                 if places is None:
                     _leave(conn, file, plan.stays.get(file["file_id"], GONE))
+                elif json.dumps(sorted(places)) != file["shown_at"]:
+                    _leave(conn, file, RENUMBERED)
                 else:
                     conn.execute(
                         "UPDATE show_move_files SET to_episodes = ? WHERE id = ?",

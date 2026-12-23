@@ -856,39 +856,45 @@ def is_anothers(conn: sqlite3.Connection, row: sqlite3.Row) -> bool:
     if row["other_show_state"] not in SURE:
         return False
     for file in files_of(conn, row["series_id"], only=row["id"]):
-        other, how = _judge(conn, file, row["length_seconds"] or 0)
+        other, how = _weigh(file, row["length_seconds"] or 0)
         return how in SURE and other is not None and other.label == row["other_show"]
     return False
 
 
 def _judge(conn: sqlite3.Connection, file: File, length: float) -> tuple[Show | None, str | None]:
     """The other show a file of that *length* is of, or may be, and what is done about it."""
+    other, how = _weigh(file, length)
+    if other is None or how not in SURE:
+        return other, how
+    if other.series_id is None:
+        return other, OUTSIDE
+    own = _has_that_itself(conn, other, file.names, file.places, file.path)
+    return other, HAS_OWN if own else LACKS
+
+
+def _weigh(file: File, length: float) -> tuple[Show | None, str | None]:
+    """The same as ``_judge`` by its names and *length* alone, which no disk is read for: ``LACKS``
+    stands for any file that is surely the other show's."""
 
     def by_length(other: Show, *, named: bool) -> Says:
         return runs_as(length, file.ours, file.places, other, file.theirs(other), named=named)
 
-    def known(other: Show) -> tuple[Show, str]:
-        if other.series_id is None:
-            return other, OUTSIDE
-        own = _has_that_itself(conn, other, file.names, file.places, file.path)
-        return other, HAS_OWN if own else LACKS
-
     if file.named is not None:
         if file.titled:
-            return (file.named, TORN) if file.torn else known(file.named)
+            return file.named, TORN if file.torn else LACKS
         says = by_length(file.named, named=True)
         if file.torn:
             return (None, None) if says is Says.OURS else (file.named, TORN)
         if file.loose and says is Says.OURS:
             return None, None
         if says is Says.OTHER or (file.sign and says is Says.NOTHING):
-            return known(file.named)
+            return file.named, LACKS
         return file.named, LENGTH if says is Says.OURS else UNSURE
     # Only the show whose title it has, where it has one: no third one for its length alone.
     among = file.among if file.leans is None else (file.leans,)
     for other in among:
         if by_length(other, named=False) is Says.OTHER:
-            return (other, RUNS) if file.proved else known(other)
+            return other, RUNS if file.proved else LACKS
     if file.leans is not None and not fits(length, file.ours, file.places):
         return file.leans, UNSURE
     if not file.proved and twice(length, file.ours, file.places):

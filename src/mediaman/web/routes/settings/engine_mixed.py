@@ -168,11 +168,14 @@ def _reason(other: str | None, theirs: int, untold: int, signs: int) -> str:
     if not signs:
         return f"{_files(theirs)} here {be} {other}{also}."
     seem = "seems" if theirs == 1 else "seem"
+    return f"{_files(theirs)} here {seem} to be {other}: {by_signs(theirs, signs)}{also}."
+
+
+def by_signs(files: int, signs: int) -> str:
+    """Why *files* seem to be another show's, *signs* of them for the title they carry alone."""
     if signs == 1:
-        why = f"{'its' if theirs == 1 else 'one'} name carries the title of one of its episodes"
-    else:
-        why = f"{'their' if signs == theirs else signs} names carry titles of its episodes"
-    return f"{_files(theirs)} here {seem} to be {other}: {why}{also}."
+        return f"{'its' if files == 1 else 'one'} name carries the title of one of its episodes"
+    return f"{'their' if signs == files else signs} names carry titles of its episodes"
 
 
 def _downloads(asked: Mixed, files: Collection[int]) -> dict[str, int]:
@@ -241,6 +244,8 @@ def _stays(why: str, other: str) -> str:
     return {
         mover.CHANGED: "Another file has taken its place. mediaman reads it, and asks again if it"
         " has to.",
+        mover.RENUMBERED: f"It would be another episode of {other} than you were told. mediaman"
+        " asks again.",
         mover.CLEARED: f"It turned out not to be sure that it is {other}.",
         mixed.HAS_FILE: f"{other} has a file of this episode already.",
         mixed.NO_EPISODE: f"{other} has no such episode.",

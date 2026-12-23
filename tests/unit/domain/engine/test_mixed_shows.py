@@ -794,6 +794,56 @@ def test_a_guide_that_gets_its_titles_after_the_answer_keeps_a_right_file(untitl
     assert (untitled.state_of(file) is None) is moved
 
 
+def test_a_file_goes_nowhere_else_than_was_shown_when_the_other_show_is_added_with_a_newer_guide(
+    home,
+):
+    home.outside()
+    moved = home.video("new", 1, release="Harbour.Lights.S01E01.Finn.1080p.WEB-GRP")
+    as_shown = home.video("new", 2, release="Harbour.Lights.S01E02.Keepers.1080p.WEB-GRP")
+    home.look_over()
+    assert home.question().plan.goes == {
+        moved: frozenset({(1, 1)}),
+        as_shown: frozenset({(1, 2)}),
+    }
+
+    def add_show(conn, *_args):
+        home.add_newer()
+        for n, title in ((1, "Low Water"), (3, "Finn")):
+            conn.execute(
+                "UPDATE engine_episodes SET title = ? WHERE series_id = ? AND episode_number = ?",
+                (title, home.new, n),
+            )
+        conn.commit()
+
+    home.add_show = add_show
+    home.start()
+    home.mover().run()
+    assert set(home.on_record(home.new)) == {(1, 2)}
+    assert [why for _, why in home.shown().left] == [mover_module.RENUMBERED]
+    assert home.question().plan.goes == {moved: frozenset({(1, 3)})}
+
+
+def test_no_disk_is_read_while_a_move_holds_up_every_other_write(home, monkeypatch):
+    home.add_newer()
+    # The other show has another episode of its own, on its disk.
+    home.file(home.new, [home.new_eps[1]], None, name="own.mkv")
+    home.video("new", 1)
+    home.look_over()
+    home.start()
+    in_the_way = []
+    for owner, name in ((namesakes.os.path, "isfile"), (namesakes.presence, "library_away")):
+        real = getattr(owner, name)
+
+        def reads(*args, _real=real, _name=name):
+            in_the_way.extend([_name] * home.conn.in_transaction)
+            return _real(*args)
+
+        monkeypatch.setattr(owner, name, reads)
+    home.mover().run()
+    assert home.shown().row["state"] == moves.DONE and home.shown().moved == 1
+    assert in_the_way == []
+
+
 def test_a_file_kept_that_only_its_season_spoke_against_is_as_any_other_again(alike):
     for n, title in ((1, "Café Rouge"), (2, "Mr O'Neils Boat"), (3, "Two Storms (1)")):
         _named(alike, n, title)

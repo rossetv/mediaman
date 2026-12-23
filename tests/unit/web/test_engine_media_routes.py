@@ -469,6 +469,43 @@ def test_a_question_says_what_a_title_is_a_sign_of_and_where_a_file_goes_under_a
     assert season["goes_in_as"] == [{"which": "1", "as": "episode 1 of Season 2"}]
 
 
+@pytest.mark.parametrize("known", [(), (1,), (1, 2, 3)])
+def test_a_file_being_replaced_for_a_title_it_carries_is_not_said_to_be_the_other_shows(
+    api, conn, two_shows, known
+):
+    """The guide here has titles of its own for those that are *known*."""
+    names = ["Salt Lantern", "Copper Tide", "Grey Anchor"]
+    for n, name in enumerate(names, 1):
+        here = f"Lost Oar {n}00" if n in known else f"Episode {n}"
+        for tmdb, title in ((1, here), (2, name)):
+            conn.execute(
+                "UPDATE engine_episodes SET title = ? WHERE episode_number = ? AND series_id ="
+                " (SELECT id FROM engine_series WHERE tmdb_id = ?)",
+                (title, n, tmdb),
+            )
+        conn.execute(
+            "UPDATE engine_episode_files SET release_title = ? WHERE relative_path = ?",
+            (f"Harbour.Lights.S01E0{n}.{name.replace(' ', '.')}.1080p.WEB-GRP", f"{n}.mkv"),
+        )
+    conn.commit()
+    namesakes.look_over(conn, read=lambda _path: 3300.0)
+    [row] = _say(api, "replace", of="theirs").json()["others"]
+    told = {
+        0: "These 3 episodes seem to be Harbour Lights (2024): their names carry titles of its episodes.",
+        1: "These 3 episodes seem to be Harbour Lights (2024): 2 names carry titles of its episodes.",
+        3: "3 episodes are Harbour Lights (2024), not Harbour Lights (2005).",
+    }
+    assert row["reason"].startswith(told[len(known)])
+
+    # One alone.
+    conn.execute("UPDATE engine_episode_files SET other_show_state = NULL WHERE id > 1")
+    conn.commit()
+    [row] = api.get(REVIEW).json()["others"]
+    said = "seems to be Harbour Lights (2024): its name carries the title of one of its episodes."
+    fact = "is Harbour Lights (2024), not Harbour Lights (2005)."
+    assert row["reason"].startswith(f"This {fact if known else said}")
+
+
 def _moving(api):
     [move] = api.get(REVIEW).json()["moves"]
     return move

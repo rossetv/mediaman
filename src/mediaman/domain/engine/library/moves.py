@@ -103,14 +103,15 @@ def begin(conn: sqlite3.Connection, asked: Mixed, now: str) -> None:
             held.setdefault(row["id"], []).append((row["episode_id"], row["monitored"]))
         rows = {row["id"]: row for row in files}
         conn.executemany(
-            "INSERT INTO show_move_files (move_id, file_id, source_path, from_episodes, marks)"
-            " VALUES (?, ?, ?, ?, ?)",
+            "INSERT INTO show_move_files (move_id, file_id, source_path, from_episodes, shown_at,"
+            " marks) VALUES (?, ?, ?, ?, ?, ?)",
             [
                 (
                     move_id,
                     file_id,
                     rows[file_id]["relative_path"],
                     json.dumps(episodes),
+                    json.dumps(sorted(asked.plan.goes[file_id])),
                     json.dumps(
                         [
                             rows[file_id][mark]
