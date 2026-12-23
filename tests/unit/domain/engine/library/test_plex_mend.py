@@ -728,16 +728,114 @@ def test_a_film_plex_sees_at_a_path_of_its_own_is_put_right(conn, film, run):
     assert film.matched == [OURS]
 
 
-def test_notes_of_items_plex_has_no_more_are_dropped(conn, film, run):
+@pytest.mark.parametrize("ours_first", [True, False], ids=["seen right", "tried"])
+def test_a_persons_match_stays_when_its_item_was_missing_from_a_scan(conn, film, run, ours_first):
+    if ours_first:
+        _synced(conn, "300", OURS, FILM)
+    run()
+    conn.execute("DELETE FROM media_items")
+    conn.commit()
+    for day in (1, 200):
+        run(after=timedelta(days=day))
+    film.person("300", THEIRS)
+    _synced(conn, "300", THEIRS, FILM)
+
+    run(after=timedelta(days=201))
+
+    assert film.items["300"]["guid"] == THEIRS
+
+
+def test_notes_of_items_missing_for_more_than_a_year_are_dropped(conn, film, run):
     _synced(conn, "300", OURS, FILM)
     run()
-    assert len(plex_match.notes(conn)) == 1
+    run(after=timedelta(days=300))
     conn.execute("DELETE FROM media_items")
     conn.commit()
 
+    run(after=timedelta(days=600))
+    assert len(plex_match.notes(conn)) == 1
+    run(after=timedelta(days=700))
+    assert plex_match.notes(conn) == {}
+
+
+def test_a_sync_with_nothing_new_opens_no_write(conn, film, run):
+    _synced(conn, "300", OURS, FILM)
+    run()
+    asked: list[str] = []
+    conn.set_trace_callback(asked.append)
+
     run()
 
-    assert plex_match.notes(conn) == {}
+    conn.set_trace_callback(None)
+    assert asked
+    assert [sql for sql in asked if sql.startswith("BEGIN")] == []
+
+
+def test_what_a_sync_costs_grows_with_the_library_and_not_with_its_square(conn, film, run):
+    def steps_with(films: range) -> int:
+        conn.executemany(
+            "INSERT INTO engine_movies (tmdb_id, title, added_at) VALUES (?, 'x', '')",
+            [(1000 + n,) for n in films],
+        )
+        conn.executemany(
+            "INSERT INTO media_items (id, title, media_type, plex_library_id, plex_rating_key,"
+            " added_at, file_path, file_size_bytes, tmdb_id)"
+            " VALUES (?1, 'x', 'movie', 1, ?1, '', '', 1, ?1)",
+            [(1000 + n,) for n in films],
+        )
+        conn.commit()
+        steps = 0
+
+        def step() -> int:
+            nonlocal steps
+            steps += 1
+            return 0
+
+        conn.set_progress_handler(step, 100)
+        run()
+        conn.set_progress_handler(None, 0)
+        return steps
+
+    _synced(conn, "300", OURS, FILM)
+    small = steps_with(range(200))
+    assert steps_with(range(200, 1600)) < small * 16
+
+
+def test_an_old_match_a_person_puts_back_before_our_ids_came_stays(conn, film, run):
+    film.ids_take = 600
+    run()
+    film.person("300", THEIRS)
+
+    for day in (0, 1, 30, 300):
+        run(after=timedelta(days=day))
+
+    assert (film.matched, film.items["300"]["guid"]) == ([OURS], THEIRS)
+
+
+@pytest.mark.parametrize("found", [[OURS], []], ids=["a match", "none yet"])
+def test_a_match_a_person_changes_a_second_before_the_first_look_stays(conn, film, run, found):
+    film.found = {"tmdb-31": found}
+    # The new match is there, with the ids of the old one still.
+    film.items["300"].update(guid=THIRD, ids_at=film.time + 1801)
+    run()
+    _synced(conn, "300", THIRD, FILM)
+    film.found = {"tmdb-31": [OURS]}
+
+    for day in (0, 1, 100):
+        run(after=timedelta(days=day))
+
+    assert film.matched == []
+
+
+def test_an_item_whose_ids_plex_does_not_say_yet_waits(conn, film, run):
+    film.items["300"].update(ids=[], ids_at=film.time + 5000)
+    run()
+    assert film.matched == []
+
+    film.time += 5000
+    run(after=timedelta(days=1))
+
+    assert film.matched == [OURS]
 
 
 def test_what_the_wrong_match_was_is_not_kept_as_an_id_it_once_had(conn, film, run):

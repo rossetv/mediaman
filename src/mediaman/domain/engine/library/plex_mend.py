@@ -59,8 +59,12 @@ class _Note:
     was: list[str] | None = None
     had: list[str] | None = None
     right: str | None = None
+    #: Whether Plex was seen to have that one, and mediaman has not put the old one back since.
+    took: bool = False
     #: How often that one was put back; at once ``_PUT_BACKS`` where its ids contradict ours.
     put_back: int = 0
+    #: The month a sync last found the item.
+    seen: str = ""
 
 
 def mend(
@@ -72,7 +76,7 @@ def mend(
     clock: Callable[[], float] = time.monotonic,
 ) -> None:
     """Put a few wrong matches right. Plex is not connected to where there are none."""
-    _remember(conn)
+    _remember(conn, now)
     due = _due(conn, now)[:_AT_ONCE]
     if not due or (plex := connect()) is None:
         return
@@ -92,29 +96,38 @@ def mend(
                 one.wait(began)
 
 
-def _remember(conn: sqlite3.Connection) -> None:
+def _remember(conn: sqlite3.Connection, now: datetime) -> None:
     """Leave for good each item the last sync found under its title's own ids, and drop the notes
-    of those Plex has no more."""
-    with write_transaction(conn):
-        conn.execute(
-            "INSERT INTO engine_meta (key, value)"
-            " SELECT DISTINCT ? || t.kind || ':' || t.tmdb_id || ':' || m.item,"
-            " json_object('state', 'left', 'item', m.item)"
-            " FROM (SELECT 'movie' AS kind, tmdb_id, NULL AS tvdb_id FROM engine_movies"
-            " UNION ALL SELECT 'tv', tmdb_id, tvdb_id FROM engine_series) t"
-            " JOIN (SELECT COALESCE(show_rating_key, id) AS item, tmdb_id, tvdb_id,"
-            " CASE media_type WHEN 'movie' THEN 'movie' ELSE 'tv' END AS kind FROM media_items) m"
-            " ON m.kind = t.kind AND (m.tmdb_id = t.tmdb_id OR m.tvdb_id = t.tvdb_id)"
-            " WHERE true ON CONFLICT (key) DO UPDATE SET value = excluded.value"
-            " WHERE json_extract(value, '$.state') = 'waits'",
-            (plex_match.NOTE_PREFIX,),
-        )
-        conn.execute(
-            "DELETE FROM engine_meta WHERE key >= ?1 AND key < ?1 || '~' AND"
-            " json_extract(value, '$.item')"
-            " NOT IN (SELECT COALESCE(show_rating_key, id) FROM media_items)",
-            (plex_match.NOTE_PREFIX,),
-        )
+    of those no sync has found for a year."""
+    notes = plex_match.notes(conn)
+    month, a_year_ago = f"{now:%Y-%m}", f"{now.year - 1}-{now:%m}"
+    right = conn.execute(
+        "SELECT 'movie', tmdb_id, m.id FROM media_items m JOIN engine_movies USING (tmdb_id)"
+        " WHERE media_type = 'movie'"
+        " UNION SELECT 'tv', tmdb_id, COALESCE(show_rating_key, m.id) FROM media_items m"
+        " JOIN engine_series t USING (tmdb_id) WHERE media_type != 'movie'"
+        " UNION SELECT 'tv', t.tmdb_id, COALESCE(show_rating_key, m.id) FROM media_items m"
+        " JOIN engine_series t USING (tvdb_id) WHERE media_type != 'movie'"
+    )
+    new: dict[str, dict[str, Any]] = {}
+    for kind, tmdb_id, item in right:
+        key = f"{plex_match.NOTE_PREFIX}{kind}:{tmdb_id}:{item}"
+        if key not in notes or notes[key]["state"] == "waits":
+            new[key] = {"state": "left", "item": item}
+    listed = {
+        row[0] for row in conn.execute("SELECT COALESCE(show_rating_key, id) FROM media_items")
+    }
+    for key, note in (notes | new).items():
+        if note["item"] in listed and note.get("seen") != month:
+            new[key] = {**note, "seen": month}
+    gone = [(key,) for key, note in notes.items() if (note.get("seen") or month) < a_year_ago]
+    if new or gone:
+        with write_transaction(conn):
+            conn.executemany(
+                "INSERT OR REPLACE INTO engine_meta (key, value) VALUES (?, ?)",
+                [(key, json.dumps(note)) for key, note in new.items()],
+            )
+            conn.executemany("DELETE FROM engine_meta WHERE key = ?", gone)
 
 
 def _due(conn: sqlite3.Connection, now: datetime) -> list[tuple[str, _Note]]:
@@ -172,19 +185,28 @@ class _Mend:
         elif self._is_ours(live):
             self._store(live)
             self._keep("left")
+        elif not live.ids:
+            self.wait()
         elif self._is_a_persons(live):
             self._keep("left")
         else:
-            note.was = [live.guid, live.title, str(live.year or "")]
             right = self._candidate(live) if self._holds_only_ours(live) else None
+            # A person's change of a moment ago shows by the ids that come after it.
+            self._sleep(2)
+            again = self._plex.read_match(note.item)
+            if again is None or not again.ids:
+                return
+            if (again.guid, again.ids) != (live.guid, live.ids):
+                self._keep("left")
+                return
+            note.was = [live.guid, live.title, str(live.year or "")]
             if right is None:
                 self.wait()
-            elif self._plex.read_match(note.item) != live:
-                self._keep("waits")
-            else:
+            elif again == live:
                 if note.right != right[0]:
                     note.right, note.put_back = right[0], 0
                 note.had, note.due = sorted(live.ids), ""
+                note.took = False
                 self._keep("trying")
                 self._plex.set_match(note.item, *right)
                 self._settle(self._plex.read_match(note.item), just_told=True)
@@ -262,6 +284,9 @@ class _Mend:
         note = self._note
         assert note.was is not None
         while live is not None and live.guid == note.right:
+            if not note.took:
+                note.took = True
+                self._keep("trying")
             confirmed = self._confirms(live)
             if confirmed:
                 self._done(live)
@@ -277,13 +302,14 @@ class _Mend:
                 self._keep("left")
                 return
             note.put_back = _PUT_BACKS if confirmed is False else note.put_back + 1
+            note.took = False
             self._keep("trying")
             self._plex.set_match(note.item, *note.was)
             live = self._plex.read_match(note.item)
             break
         if live is None:
             self._forget()
-        elif live.guid == note.was[0] and note.put_back >= _PUT_BACKS:
+        elif live.guid == note.was[0] and (note.took or note.put_back >= _PUT_BACKS):
             logger.warning("Plex item %s has its old match back; not tried again", note.item)
             self._keep("left")
         elif live.guid == note.was[0]:
