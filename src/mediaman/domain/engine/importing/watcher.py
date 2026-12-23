@@ -1100,7 +1100,12 @@ class Watcher:
             return failures.set_aside(conn, grab["id"], news_server.SET_ASIDE, now=now)
         reason = job.message or "the download failed"
         failed = failures.release_failed(
-            conn, grab["id"], reason, now=now, next_release=self._next_release
+            conn,
+            grab["id"],
+            reason,
+            now=now,
+            next_release=self._next_release,
+            dead=failures.articles_missing(job),
         )
         return failed is not None
 
@@ -1338,12 +1343,13 @@ class Watcher:
             return
         if self._move(conn, grab, "importing") != "importing":
             return
+        dead = job is not None and failures.articles_missing(job)
         job = job or self._seen_on_disk(grab, self._categories_listed())
         ended, following = grab["id"], self._next_release
         if skipped:
             failures.skipped(conn, ended, now=now, next_release=following)
         elif blamed:
-            failures.release_failed(conn, ended, reason, now=now, next_release=following)
+            failures.release_failed(conn, ended, reason, now=now, next_release=following, dead=dead)
         else:
             failures.blameless(conn, ended, reason, now=now, next_release=following)
         if job is not None:

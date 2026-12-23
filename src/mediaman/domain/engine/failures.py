@@ -2,8 +2,10 @@
 
 * The release's fault (the client failed it on a par, unpack or health check, or the import
   found nothing usable in it): it is blocklisted with every copy of the same post other
-  indexers carry, one failure is counted for each season (or the movie) it was for, and the
-  next release recent searches found is grabbed at once, or a retry search queued.
+  indexers carry, and the next release recent searches found is grabbed at once, or a retry
+  search queued. A download that arrived counts one failure for each season (or the movie) it was
+  for; a dead post (``articles_missing``) or one that only stood still (``STOOD_STILL``) never
+  arrived, and counts nothing.
 * Ours, or one that may pass (no space, a permission, a path mapping, an unmounted root folder, a
   folder not there yet): the grab is held with the reason; nothing is blocklisted or counted. It
   goes on, or fails, by itself (importing.watcher).
@@ -12,7 +14,7 @@
   waits as after one that took nothing. A job that is merely gone from the client is no proof
   of a deletion: its grab is held for a time, and what it was for is then fetched again.
 
-Whatever was wrong with them, after ``FAILURE_CAP`` failures a season or movie gives up: nothing is
+After ``FAILURE_CAP`` counted failures a season or movie gives up: nothing is
 grabbed in the failed one's place, the planner searches it only weekly, and its requesters are owed the
 "couldn't find it" mail. A successful import, or a person asking for it again, resets the
 count. Each decision is written in one transaction before anything follows from it, so a
@@ -36,6 +38,7 @@ from datetime import datetime, timedelta
 
 from mediaman.domain.engine import state
 from mediaman.domain.engine.api import DELETED_BY_HAND as DELETED_BY_HAND
+from mediaman.domain.engine.clients.base import DownloadJob
 from mediaman.domain.engine.decide.rank import merge_twins, name_key
 from mediaman.domain.engine.decide.search_state import enqueue
 from mediaman.domain.engine.decide.types import Candidate, TitleContext, Unit
@@ -100,6 +103,16 @@ _ANOTHERS = (state.OTHER_SHOW, state.MAYBE_OTHER_SHOW)
 BadUploads = dict[tuple[str, ...], list[int]]
 
 
+def articles_missing(job: DownloadJob) -> bool:
+    """Whether the client failed *job* because articles of it are gone, so that it never arrived:
+    given up for its health, or not repaired or unpacked with some missing."""
+    said = set(job.message.split("; "))
+    if "deleted HEALTH" in said:
+        return True
+    unmade = said & {"par FAILURE", "unpack FAILURE"}
+    return bool(unmade) and job.articles_failed > 0 and "marked bad" not in said
+
+
 def release_failed(
     conn: sqlite3.Connection,
     grab_id: int,
@@ -107,8 +120,10 @@ def release_failed(
     *,
     now: str,
     next_release: NextRelease | None = None,
+    dead: bool = False,
 ) -> list[int] | None:
-    """The grab's release is bad: fail and blocklist it with its twins, count the failure, then
+    """The grab's release is bad: fail and blocklist it with its twins, count the failure unless
+    it never arrived (*dead*, or it stood still), then
     hand each season or movie that has not given up to *next_release* (a retry search is
     queued for it without one, or when it raises), flag the failed event as retrying when
     another grab now holds what this one held, and owe the requesters of each that just
@@ -120,7 +135,12 @@ def release_failed(
     # Once is the disk's or the client's doing; again, it was posted so.
     blamed = reason not in _FORGIVEN_ONCE or _ended_so_before(conn, grab, reason)
     gave_up = state.fail_release(
-        conn, grab_id, now, error=reason, blocklist=_blocklist_entries(conn, grab) if blamed else ()
+        conn,
+        grab_id,
+        now,
+        error=reason,
+        blocklist=_blocklist_entries(conn, grab) if blamed else (),
+        counted=blamed and not dead and reason != STOOD_STILL,
     )
     if gave_up is None:
         return None
