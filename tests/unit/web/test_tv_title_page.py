@@ -130,6 +130,8 @@ def test_one_press_asks_once_and_stop_takes_it_back_without_ever_taking_the_focu
         assert out["after"][0] == ["Get this film"]
         # OK is deaf only for a moment where Stop left Get under the focus.
         assert (out["atOnce"], out["later"]) == (1, 2)
+    # Home is told that its Downloads row is old: of the Get, of the Stop, of the second Get.
+    assert out["due"][:2] == [[True, True], [True, False]]
     assert out["errors"] == []
 
 

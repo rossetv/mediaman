@@ -215,6 +215,9 @@ const SCENARIOS = {
     const f = fixture('ttl_none');
     f.d.cast = FACES;
     const t = await titled(f);
+    // What Home is told of each press that went through.
+    const due = [];
+    t.win.TV.homeDue = (refs, got) => due.push([refs.indexOf(t.ref) >= 0, got]);
     t.answers['app/request'] = () => {
       f.now = { ...fixture('ttl_coming').now, library_ref: null, stop: 'movie-501' };
       return [200, { ok: true, outcome: 'queued' }];
@@ -243,6 +246,7 @@ const SCENARIOS = {
     await t.step(600);
     await t.press(OK, 40);
     out.later = t.sentTo('app/request').length;
+    out.due = due;
     out.errors = t.errors;
     return out;
   },

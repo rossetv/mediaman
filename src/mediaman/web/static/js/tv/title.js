@@ -332,9 +332,15 @@
 
   function top() { return titles[titles.length - 1]; }
 
+  /* Every ref the title of `s` goes by. */
+  function refsOf(s) {
+    var d = s.data || {};
+    return [s.args.ref, d.ref, d.library_ref, d.tmdb_ref, s.now && s.now.library_ref].filter(Boolean);
+  }
+
   function showing(ref) {
-    var s = top(), d = s && s.data || {};
-    return Boolean(s) && [s.args.ref, d.ref, d.library_ref, d.tmdb_ref, s.now && s.now.library_ref].indexOf(ref) >= 0;
+    var s = top();
+    return Boolean(s) && refsOf(s).indexOf(ref) >= 0;
   }
 
   function nameClass(name) { return name.length > LONG_NAME ? 'tvt-name is-long' : 'tvt-name'; }
@@ -1528,12 +1534,19 @@
     });
   }
 
+  /* Home's Downloads row is old after this press. */
+  function homeDue(s, got) { if (TV.homeDue) TV.homeDue(refsOf(s), got); }
+
   function request(s, numbers) {
     if (s.now.setup) { TV.toast(s.now.setup); return; }
     var body = requestBody(s, numbers);
     if (!body) { TV.toast('It can’t be asked for just now.'); return; }
     var title = s.data.title + (numbers ? ' · ' + who(numbers) : '');
-    send(s, 'app/request', body, function (status, got) { return askedOf(status, got, title); });
+    send(s, 'app/request', body, function (status, got) {
+      var told = askedOf(status, got, title);
+      if (told && told.ok) homeDue(s, true);
+      return told;
+    });
   }
 
   /* An evicted film comes back by Re-download, which anyone may press. */
@@ -1542,7 +1555,10 @@
     var asked = s.now.evicted && s.now.evicted.request, body = asked && asked.body;
     if (!body || !body.tmdb_id) { TV.toast('It can’t be asked for just now.'); return; }
     send(s, 'app/redownload', { title: String(body.title || s.data.title || '').slice(0, 256), tmdb_id: body.tmdb_id }, function (status, got) {
-      if (status === 200 && got.ok !== false) return { words: got.setup || '', ok: true };
+      if (status === 200 && got.ok !== false) {
+        homeDue(s, true);
+        return { words: got.setup || '', ok: true };
+      }
       if (status === 409 && NO_VIEWER[got.error]) return null;
       var told = got.setup || (typeof got.message === 'string' && got.message.length < 200 ? got.message : '');
       return { words: status === 0 ? OFFLINE : told || (status === 429 ? 'Too many tries. Wait a moment.' : 'Couldn’t get it. Try again.') };
@@ -1555,6 +1571,7 @@
     send(s, 'app/stop', { key: s.now.stop }, function (status, got) {
       if (status === 200 && got.ok !== false) {
         if (!s.gone) readAgain(s);
+        homeDue(s, false);
         return { words: got.outcome === 'shared' ? SHARED : '', ok: true };
       }
       if (status === 409 && NO_VIEWER[got.error]) return null;
