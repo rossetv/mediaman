@@ -25,7 +25,7 @@ def test_a_row_says_one_time_and_fills_its_poster_as_far_as_the_title_is() -> No
         "name": "Film 1", "when": "12 min left", "sub": "Film · 40% · for mia", "error": "",
         "fill": "40", "cancel": True,
     }  # fmt: skip
-    assert (show["when"], show["sub"]) == ("<1 min left", "Season 1 · 7%")
+    assert (show["when"], show["sub"]) == ("<1 min left", "S1 E1–4 · 7%")
     assert (queued["when"], queued["sub"]) == ("Getting it", "Film")
     assert (better["when"], better["sub"], better["cancel"]) == (
         "Nearly there",
@@ -45,6 +45,65 @@ def test_an_open_panel_shows_a_new_download_with_the_chip_and_asks_nothing_itsel
     assert (out["empty"], out["chip"]["word"], out["chip"]["going"]) == (["none"], "", False)
     assert out["after"] == {"keys": ["movie-1"], "word": "12 min"}
     assert out["reads"] == 1
+
+
+def test_what_is_still_looked_for_stands_under_what_arrives_and_not_on_the_chip() -> None:
+    out = _run("still")
+    assert out["keys"] == ["movie-1", "still", "movie-5:looked", "movie-6:looked"]
+    assert out["chip"]["word"] == "12 min"
+    # With nothing arriving it is all there is, and nobody is told that nothing is on.
+    assert out["alone"] == ["still", "movie-5:looked"]
+    assert (out["quiet"]["word"], out["quiet"]["going"]) == ("", False)
+
+
+def test_a_title_looked_for_says_in_one_line_how_that_stands_and_when_it_looks_again() -> None:
+    out = _run("still")
+    said = {
+        name: out[name]["when"] for name in out if name not in ("keys", "chip", "alone", "quiet")
+    }
+    assert said == {
+        "found": "Not available yet. Looks again at 00:00.",
+        "never": "Looking for a copy",
+        "spent": "Looking for a copy. Looks again at 00:00.",
+        "past": "Not available yet",
+        "looking": "Looking for a copy",
+        "room": "There’s no room for it yet. It goes on once there is.",
+        "others": "The copies found so far were of another show. It goes on looking."
+        " Looks again at 00:00.",
+        "show": "Not available yet. Looks again at 00:00.",
+        "viewer": "Not available yet. Looks again at 00:00.",
+        "setup": "Not looking yet. Add an indexer in Settings and it starts looking.",
+    }
+    assert out["found"]["sub"] == "Film · since Tuesday"
+    assert out["show"]["sub"] == "Season 2, Season 3 · since Tuesday · for mia"
+    assert (out["found"]["fill"], out["found"]["look"], out["found"]["stop"]) == ("0", True, True)
+    assert (out["viewer"]["look"], out["viewer"]["stop"]) == (False, True)
+
+
+def test_look_now_is_said_at_once_and_never_claimed_with_no_searches_left() -> None:
+    out = _run("lookNow")
+    assert (out["atOnce"], out["again"], out["after"]) == (
+        "Looking for a copy",
+        False,
+        "Looking for a copy",
+    )
+    assert out["sent"] == [["/api/downloads/movie-5/look", {}]]
+    told = ["Searches are used up until 00:00. It goes on by itself."]
+    stands = "Not available yet. Looks again at 00:00."
+    assert out["late"] == [told, stands]
+    assert out["spent"] == [told, [], stands]
+
+
+def test_stop_looking_goes_out_at_the_press_and_its_undo_puts_the_row_where_it_was() -> None:
+    out = _run("stopLooking")
+    assert out["atOnce"] == ["movie-1", "still", "movie-5:looked", "movie-7:looked"]
+    assert out["said"] == ["Film 6 is no longer looked for"]
+    assert out["back"] == ["movie-1", "still", "movie-5:looked", "movie-6:looked", "movie-7:looked"]
+    assert out["toasts"][-1] == "Looking for Film 6 again"
+    assert [url for url, _ in out["sent"]] == [
+        "/api/downloads/movie-6/stop",
+        "/api/watch/manage/tmdb-movie-6/wanted",
+    ]
 
 
 def test_no_row_changes_places_while_the_panel_is_open() -> None:

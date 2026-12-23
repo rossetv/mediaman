@@ -148,8 +148,7 @@ def test_a_viewer_is_told_nothing_of_an_admin_s() -> None:
 def test_a_search_held_back_by_another_show_s_copies_says_why_to_an_admin_alone() -> None:
     made = _run("made")
     assert made["anothers"] == [
-        "Eight copies were, or may be, another show’s. Only one that says it’s this show is taken now, until"
-        " someone looks for it again.",
+        "The copies found so far were of another show. It goes on looking.",
         "No good copy is out there yet.",
     ]
     assert made["unsureRoom"] == (

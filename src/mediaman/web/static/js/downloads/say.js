@@ -40,7 +40,7 @@
   var TOLD = {
     none_found: 'No good copy is out there yet. mediaman keeps looking by itself.',
     none_taken: 'The copies out there don’t fit its rules.',
-    anothers: 'Eight copies were, or may be, another show’s. Only one that says it’s this show is taken now, until someone looks for it again.',
+    anothers: 'The copies found so far were of another show. It goes on looking.',
     unnamed_packs: 'Only packs whose videos’ names don’t say their episodes were found.',
     no_space: NO_ROOM,
     unsure_no_space: 'A copy was found that may be another title’s, so nothing is removed to make room for it. It goes on once there is room.',
@@ -212,6 +212,35 @@
         : known(row.minutes) ? duration(row.minutes) + ' left' : 'Downloading',
       sub: line(copy, of, row.percent > 0 && row.percent < 100 ? row.percent + '%' : '', askers({ who: row.who }))
     };
+  };
+
+  /* A row of what is still looked for, as GET /api/downloads/strip gives it: `when`, the one line of
+     how that stands, and what it is of. */
+  D.looked = function (row, outage, setup, admin) {
+    var stopped = outage && outage !== 'filing' && outage !== 'unreached' && outage !== 'client' && outage !== 'paused' &&
+      outage !== 'waiting' && outage !== 'news_server';
+    var names = row.seasons.map(seasonName);
+    var word = row.looking ? (row.told === 'another' ? 'Looking for another copy' : 'Looking for a copy')
+      : row.sought ? 'Not available yet' : 'Looking for a copy';
+    var next = row.looking || !row.next_look ? '' : nextLook(row.next_look);
+    var told = row.told;
+    return {
+      when: setup ? 'Not looking yet. ' + setup
+        : waitsFor(row) ? waitsFor(row)
+        : stopped ? 'On hold'
+        : told === 'no_space' || told === 'unsure_no_space' ? NO_ROOM
+        : told === 'news_server' || told === 'library_away' || (told === 'anothers' && admin && !row.looking) ? D.toldAs(told, admin) + (told === 'anothers' && next ? ' ' + next : '')
+        : next ? word + '. ' + next : word,
+      sub: line(row.kind === 'film' ? 'Film' : names.length > 3 ? names.length + ' seasons' : names.join(', ') || 'Show',
+        row.since ? 'since ' + since(row.since) : '', askers({ who: row.who }))
+    };
+  };
+
+  /* "Searches are used up until 00:00", by an answer's *stops*; '' where they are not. */
+  D.usedUp = function (stops) {
+    var stop = (stops || []).filter(function (s) { return /^used_up/.test(s); })[0];
+    var note = stop && usedUp(stop, true);
+    return note ? note.title : '';
   };
 
   /* What a wait for room is called: "Making room" only while titles are going for it. */
