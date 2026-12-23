@@ -814,14 +814,20 @@ def _record_engine_add(
         logger.exception("'%s' was asked for but could not be recorded", title)
 
 
-def _waiting(kind: Literal["movie", "tv"], tmdb_id: int) -> bool:
-    """Whether the engine still has something of the title to search for."""
+def _waiting(
+    kind: Literal["movie", "tv"], tmdb_id: int, asked_seasons: frozenset[int] | None
+) -> bool:
+    """Whether the engine still has something to search for of what was asked: the title whole
+    where *asked_seasons* is None."""
     key = TitleKey(kind, tmdb_id)
     try:
         state = current.engine().states([key]).get(key)
     except EngineError:
         return False
-    return state is not None and state.status in (TitleStatus.QUEUED, TitleStatus.PARTIAL)
+    if state is None:
+        return False
+    status = watch_catalog.whole_status(state, asked_seasons)
+    return status in (TitleStatus.QUEUED, TitleStatus.PARTIAL)
 
 
 def _told_setup(
@@ -830,11 +836,12 @@ def _told_setup(
     result: AddResult,
     kind: Literal["movie", "tv"],
     tmdb_id: int,
+    asked_seasons: frozenset[int] | None,
 ) -> AddResult:
     """*result* with the setup sentence, where what was asked for now waits on setup."""
     seasons = result.extra.get("seasons")
     if result.outcome == "already_there":
-        if not _waiting(kind, tmdb_id):
+        if not _waiting(kind, tmdb_id, asked_seasons):
             return result
     elif not result.ok or (
         isinstance(seasons, list)
@@ -927,7 +934,7 @@ def add_title(
                 None, season_number=next(iter(picks.search_seasons or ()), None),
             )  # fmt: skip
             result = replace(joined, started=result.started, started_seasons=result.started_seasons)
-        result = _told_setup(conn, role, result, kind, tmdb_id)
+        result = _told_setup(conn, role, result, kind, tmdb_id, _asked_seasons(kind, picks))
         if result.ok and (reading or being_read(kind, tmdb_id)):
             keep_if_read_fails(conn, kind, tmdb_id, notify_email, user, picks.to_add())
     except BaseException:

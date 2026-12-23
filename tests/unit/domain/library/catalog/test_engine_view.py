@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -357,3 +358,13 @@ def test_a_card_of_a_film_plex_takes_for_another_wants_an_admin(fake, conn):
 
     assert said is not None and said["stuck"]
     assert said["text"] == "Can’t play yet"
+
+
+def test_a_show_that_lacks_only_a_special_is_not_told_as_partly_here(fake):
+    fake.know_show(SHOW.tmdb_id, "Salt Road", tvdb_id=9701, seasons={0: [PAST, PAST], 1: [PAST]})
+    fake.add_title(SHOW, frozenset({0, 1}))
+    for number in (0, 1):
+        release = replace(_season(number, f"s{number}"), episodes=(EpisodeRef(number, 1),))
+        fake.finish(_grab(fake, release))
+
+    assert catalog.download_view().state("tv", SHOW.tmdb_id) == ("in_library", None)

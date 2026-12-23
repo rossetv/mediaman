@@ -753,3 +753,18 @@ def test_on_an_empty_folder_waiting_for_a_yes_is_named_apart_from_one_that_is_aw
     monkeypatch.setattr(fake, "health", lambda: Health((problem.text,), (problem,)))
 
     assert build_downloads_response(conn)["stops"] == ["library_empty"]
+
+
+def test_a_show_that_arrived_and_lacks_only_a_special_is_ready_not_partly(conn, fake, monkeypatch):
+    fake.know_show(SHOW.tmdb_id, "Salt Road", tvdb_id=9502, seasons={0: _past(2), 1: _past(1)})
+    fake.add_title(SHOW, frozenset({0, 1}))
+    for season in (0, 1):
+        release = _release(SHOW, f"Salt.Road.S{season:02d}E01.1080p", (EpisodeRef(season, 1),))
+        fake.offer(release)
+        fake.finish(fake.grab(release))
+    # What arrived is told apart only where the queue says nothing of it.
+    monkeypatch.setattr(fake, "queue", lambda: ())
+
+    (done,) = build_downloads_response(conn)["recent"]
+
+    assert done["readiness"] == "ready"

@@ -77,6 +77,18 @@ def _asked_of(found: TitleState, season_number: int | None) -> list[SeasonState]
     return [s for s in found.seasons if s.number == season_number]
 
 
+def whole_status(found: TitleState, asked: Iterable[int] | None = None) -> TitleStatus:
+    """*found*'s status for an ask of the *asked* seasons, None for the title whole: a show is
+    not partly here for lacking only Specials, unless they are what was asked for."""
+    if found.status is not TitleStatus.PARTIAL or 0 in (asked or ()):
+        return found.status
+    counted = [s for s in _asked_of(found, None) if s.wanted]
+    # With no other season wanted, the Specials are what was asked for.
+    if not counted or any(s.missing for s in counted):
+        return found.status
+    return TitleStatus.IN_LIBRARY
+
+
 def _there(found: TitleState, season_number: int | None) -> str | None:
     seasons = _asked_of(found, season_number)
     if season_number is not None and seasons and not (seasons[0].wanted or seasons[0].evicted):
@@ -170,7 +182,7 @@ class EngineView(DownloadView):
         found = self.title_state(kind, tmdb_id)
         if found is None or found.status is TitleStatus.NOT_WANTED:
             return None, None
-        status: str = found.status.value
+        status: str = whole_status(found).value
         if found.status in (TitleStatus.DOWNLOADING, TitleStatus.NEEDS_ATTENTION):
             # The engine's word says only that there are downloads: they say how they stand.
             live = [
