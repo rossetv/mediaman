@@ -639,7 +639,7 @@
     got.by = by;
     asked = got;
     missed = 0;
-    count(got.ready.length);
+    count(got.ready.length, got.ready_complete);
   }
   function askedSoon(s) {
     clearTimeout(s.tick);
@@ -797,7 +797,7 @@
 
   /* ── what has come: the count on the tab, and a line at the foot ── */
 
-  var checking = null, said = {}, badge = null;
+  var checking = null, said = {}, badge = null, onTab = 0;
 
   /* Someone else watches, or the first one does. */
   function watching(who) {
@@ -826,9 +826,12 @@
     watching(who);
   }
 
-  /* *n* titles are ready to watch. Where that is not known, the count goes but its room stays. */
-  function count(n) {
+  /* *n* titles are ready to watch. Where that is not known, the count goes but its room stays.
+     With *whole* false some were left out of *n*, which then lowers nothing. */
+  function count(n, whole) {
     var tab = document.getElementById('tva-search');
+    if (whole === false && n < onTab) return;
+    onTab = known(n) ? n : 0;
     if (!tab || !(n > 0) && !badge) return;
     if (n > 0) tab.setAttribute('aria-label', 'Find, ' + n + ' ready to watch');
     else tab.removeAttribute('aria-label');
@@ -856,7 +859,7 @@
     if (viewer === null || switching || !idle() || !top || top === 'who' || top === 'wait') return;
     TV.api.get('app/arrived', function (status, got) {
       if (status !== 200 || mine !== turn || !Array.isArray(got.ready)) return;
-      count(got.ready.length);
+      count(got.ready.length, got.ready_complete);
       var news = newsOf(got.ready);
       if (!news.length) return;
       // The list on the screen takes it in first, and may show it.
@@ -940,7 +943,7 @@
     return Boolean(e) && e.y >= now.up && e.y + ROW <= now.up + VIEW;
   }
 
-  TV.asked = { count: function (n) { if (!switching) count(n); }, change: change, watch: watch };
+  TV.asked = { count: function (n, whole) { if (!switching) count(n, whole); }, change: change, watch: watch };
 
   /* ── the screen ── */
 

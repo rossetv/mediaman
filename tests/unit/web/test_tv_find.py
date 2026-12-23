@@ -335,6 +335,12 @@ def test_ready_shows_stay_on_the_screen_while_not_all_of_them_can_be_told() -> N
     assert not any(line.startswith("Harbour") for line in out["played"])
 
 
+def test_the_count_on_the_tab_is_not_lowered_by_an_answer_that_lacks_some_of_what_is_ready():
+    out = _run("countUnwhole")
+    assert (out["whole"], out["checked"], out["find"]) == ("2", "2", "2")
+    assert out["played"] == "1"
+
+
 def test_find_opened_as_someone_else_is_chosen_lists_nothing_of_whoever_watched_before() -> None:
     out = _run("switching")
     assert out["asks"] == 0 and "Lanterns [Play]" not in out["during"]

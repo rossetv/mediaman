@@ -561,6 +561,17 @@ def test_the_newest_season_being_deleted_is_no_news_of_an_older_one(tv, home, co
     assert new.startswith(f"tv-{SHOW}:s3@")
 
 
+@pytest.mark.parametrize("then", [2, None], ids=["a second season", "the whole show"])
+def test_evicting_the_season_asked_for_first_adds_no_name(tv, home, conn, then):
+    _ask_show(conn, 1, days_ago=40)
+    _season(conn, 1)
+    _ask_show(conn, then, days_ago=30)
+    _season(conn, 2)
+    names = _arrival(tv)[0]
+    _delete_season(conn, 1)
+    assert _arrival(tv)[0] < names
+
+
 @pytest.mark.parametrize("outage", ["starting", "one read fails"])
 def test_while_the_engine_cannot_answer_no_show_is_news_or_counted(
     tv, home, conn, monkeypatch, outage
@@ -678,6 +689,9 @@ def test_a_ready_show_left_out_for_an_engine_that_cannot_answer_makes_the_list_i
     catalog.clear_library_index()
     answer = tv.get("app/asked").json()
     assert (answer["ready"], answer["complete"], answer["ready_complete"]) == ([], False, False)
+    # So that no count goes down by what these two leave out.
+    for path in ("app/arrived", "app/home"):
+        assert tv.get(path).json()["ready_complete"] is False
 
 
 def test_a_restart_a_failed_read_and_an_eviction_add_no_name_and_asking_again_adds_one(

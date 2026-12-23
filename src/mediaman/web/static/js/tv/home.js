@@ -501,7 +501,7 @@
   }
 
   /* How many of what the person asked for are ready, on the Find tab. */
-  function counted(got) { if (TV.asked) TV.asked.count(got.ready); }
+  function counted(got) { if (TV.asked) TV.asked.count(got.ready, got.ready_complete); }
 
   /* `then()` once it is answered, whatever the answer. */
   function reread(h, then) {

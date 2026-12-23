@@ -135,11 +135,11 @@ def ready_cards(conn: sqlite3.Connection, username: str) -> tuple[list[dict[str,
 
     A TV says a card is ready once for each of its ``arrivals``, names it notes, each with the
     season to say it of or None. A film has one: the title, and when it was first asked for
-    since it was last deleted. A show has one for the title, and one for each season asked for
-    that is here with nothing more of it on its way, by when that season was asked for. So
-    watching, a file put in anew, a restart or a read that fails adds no name, and a season that
-    goes takes only its own: a name is new when a season lands, or is here again after it was
-    deleted and asked for anew.
+    since it was last deleted. A show has one for the title, by the first ask of it whatever
+    of it is still there, and one for each season asked for that is here with nothing more of it
+    on its way, by when that season was asked for. So watching, a file put in anew, a restart or
+    a read that fails adds no name, and a season that goes takes only its own: a name is new when
+    a season lands, or is here again after it was deleted and asked for anew.
 
     ``arrival`` is the name of the season Plex added last of those, all that a TV kept before it
     noted ``arrivals``. ``new_season`` is that season's number where ``arrivals`` says it: one
@@ -150,10 +150,11 @@ def ready_cards(conn: sqlite3.Connection, username: str) -> tuple[list[dict[str,
     row = _quick_row(conn, username)
     # Every state in one read: asked for title by title, it costs more the longer the history.
     row.view.prime((r.kind, r.tmdb_id) for r in requests if r.kind and r.tmdb_id)
-    there = [r for r in requests if row.may_be_held(r) and row.is_held(r)]
+    near = [r for r in requests if row.may_be_held(r)]
+    there = [r for r in near if row.is_held(r)]
     cards = [i for i in row.items(there) if i["state"] == "ready" and not i["started"]]
     cards = cards[:_LIMIT]
-    row.name_arrivals(cards)
+    row.name_arrivals(cards, near)
     # Asked once the cards are made and named, so that a read that failed for them is known.
     if row.view.off or row.view.answers_for("tv"):
         return cards, True
@@ -290,9 +291,16 @@ class _Row:
         found = self._state_of_show(request.tmdb_id)
         return found is not None and any(s.with_file for s in found.seasons)
 
-    def name_arrivals(self, cards: Sequence[dict[str, Any]]) -> None:
+    def name_arrivals(
+        self, cards: Sequence[dict[str, Any]], requests: Sequence[asked.Request]
+    ) -> None:
         """Give each ready card its ``arrivals``, ``arrival`` and ``new_season``, as
-        ``ready_cards`` says."""
+        ``ready_cards`` says. *requests* have those of a season that is gone among them."""
+        # Seeded from the asks already matched: a read may fail between two looks at one.
+        first = {ref: min(r.asked_at for r in mine) for ref, mine in self.titled.items()}
+        for r in requests:
+            if ref := self._title_of(self._with_ids(r)):
+                first[ref] = min(r.asked_at, first.get(ref, r.asked_at))
         shows = {
             card["held_ref"]: self.held.shows[card["held_ref"].partition("-")[2]]
             for card in cards
@@ -350,8 +358,7 @@ class _Row:
                 card["arrivals"] = {card["arrival"]: None}
                 continue
             # The title's own name, which no season's going makes new.
-            first = min(r.asked_at for r in self.titled[card["held_ref"]])
-            card["arrival"] = f"{name}@{first.isoformat()}"
+            card["arrival"] = f"{name}@{first[card['held_ref']].isoformat()}"
             card["arrivals"] = {card["arrival"]: None}
             there = self.held.seen_shows.get(show.key, lib.ShowSeen()).seasons
             latest = max(present, key=present.__getitem__, default=None)

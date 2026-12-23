@@ -702,12 +702,14 @@ def app_home(request: Request, viewer: _ReadsViewer) -> Response:
             rows.append({"id": row_id, "title": title, "items": items, "after": after})
     hero = next((row["items"][0] for row in rows if row["items"]), None)
     # Asked here, not of the pool: it reads the database alone, and no row then waits on it.
+    ready: int | None = None
+    whole = True
     try:
-        ready: int | None = len(ready_cards(get_db(), viewer.username)[0])
+        cards, whole = ready_cards(get_db(), viewer.username)
+        ready = len(cards)
     except Exception:
         logger.warning("tv.app.home ready failed", exc_info=True)
-        ready = None
-    return respond_ok({"rows": rows, "hero": hero, "ready": ready})
+    return respond_ok({"rows": rows, "hero": hero, "ready": ready, "ready_complete": whole})
 
 
 @router.get("/api/tv/device/app/asked")
@@ -762,7 +764,8 @@ def app_asked(request: Request, viewer: _ReadsViewer) -> Response:
             "stops": listed["stops"],
             "setup": listed["setup"],
             "complete": asked["complete"] and whole,
-            # False where shows that are ready were left out, so the TV keeps those it lists.
+            # False where shows that are ready were left out, so the TV keeps those it lists,
+            # and lowers no count by this answer: so in app/home and app/arrived too.
             "ready_complete": whole,
         }
     )
@@ -774,7 +777,8 @@ def app_arrived(request: Request, viewer: _ReadsViewer) -> Response:
     database and the engine's memory alone."""
     if isinstance(viewer, Response):
         return viewer
-    return respond_ok({"ready": _ready(request, viewer)[0]})
+    ready, whole = _ready(request, viewer)
+    return respond_ok({"ready": ready, "ready_complete": whole})
 
 
 @router.get("/api/tv/device/app/row/{kind}")

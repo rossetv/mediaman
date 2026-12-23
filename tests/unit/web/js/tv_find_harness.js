@@ -456,6 +456,28 @@ const scenarios = {
     out.later = await hear(show('tv-7', { ...seven, 'tv-7:s3@d': 3 }, { arrival: 'tv-7:s3@d', new_season: 3 }), both);
     return { ...out, errors: t.errors };
   },
+  // The tab's count while mediaman cannot say all that is ready: from the light check and from
+  // Find's list, and then from an answer that is whole.
+  async countUnwhole() {
+    const both = [come('Harbour', { kind: 'show', key: 'tv-9' }), come('Lanterns')];
+    const t = await onHome();
+    const tab = t.appDoc.getElementById('tva-search');
+    const count = () => { const n = tab.querySelector('.tva-n'); return n ? n.textContent : ''; };
+    t.s.asked = list({ ready: both });
+    await t.step(3000);
+    const out = { whole: count() };
+    const cut = { ready: [come('Lanterns')], ready_complete: false };
+    t.answers['app/arrived'] = cut;
+    await t.step(32000);
+    out.checked = count();
+    t.answers['app/asked'] = list({ ...cut, complete: false });
+    await t.open();
+    out.find = count();
+    t.answers['app/arrived'] = { ready: [come('Lanterns')], ready_complete: true };
+    await t.step(32000);
+    out.played = count();
+    return { ...out, errors: t.errors };
+  },
   // While mediaman cannot say all that is ready, the shows on the screen stay.
   async keptReady() {
     const t = await onFind({}, { asked: { ready: [come('Harbour', { kind: 'show', key: 'tv-9' }), come('Lanterns')], way: [asked('Kites', HALF)] } });
