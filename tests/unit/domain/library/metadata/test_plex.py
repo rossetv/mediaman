@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
+from urllib.parse import urlsplit
 
 import defusedxml.ElementTree as ET
 import pytest
@@ -312,6 +314,34 @@ class TestPlexClient:
         # A caller that asks for them has the specials too.
         listed = client.get_show_seasons("2", specials=True)
         assert [season["season_number"] for season in listed] == [0, 1]
+
+    @patch("mediaman.domain.library.metadata.plex.PlexServer")
+    def test_get_show_seasons_judges_anime_from_each_shows_full_record(self, mock_cls, monkeypatch):
+        monkeypatch.setattr(plex_module, "_FULL_PAGE_SIZE", 2)
+        mock_server = MagicMock()
+        mock_cls.return_value = mock_server
+
+        def record(key, *genres):
+            show = make_plex_show(rating_key=key, seasons=[make_plex_season(rating_key=key)])
+            show.genres = [SimpleNamespace(tag=genre) for genre in genres]
+            show.studio = "Example Studio"
+            return show
+
+        listed = [record(key, "Animation", "Action") for key in (100, 101, 102)]
+        full = {str(key): record(key, "Animation", "Action", "Anime") for key in (100, 101, 102)}
+        mock_server.library.sectionByID.return_value.all.return_value = listed
+        mock_server.fetchItems.side_effect = lambda path: [
+            full[key] for key in urlsplit(path).path.rsplit("/", 1)[1].split(",")
+        ]
+        client = PlexClient("http://plex:32400", "test-token")
+
+        assert [s["is_anime"] for s in client.get_show_seasons("2")] == [True, True, True]
+        assert mock_server.fetchItems.call_count == 2
+
+        # A page that cannot be read fails the listing: a show is never judged from its short record.
+        mock_server.fetchItems.side_effect = http_requests.ConnectionError("no answer")
+        with pytest.raises(http_requests.ConnectionError):
+            client.get_show_seasons("2")
 
     @pytest.mark.parametrize("season_added", [None, datetime(2026, 1, 1, tzinfo=UTC)])
     @patch("mediaman.domain.library.metadata.plex.PlexServer")
