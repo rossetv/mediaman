@@ -156,7 +156,6 @@ class LiveEngine:
         key: TitleKey,
         seasons: frozenset[int] | None = None,
         *,
-        anime: bool = False,
         follow: bool = False,
     ) -> api.Added:
         self._parts.reread_tmdb()
@@ -165,7 +164,6 @@ class LiveEngine:
             self._parts.mode,
             key,
             seasons,
-            anime=anime,
             follow=follow,
             now=self._clock(),
             sources=self._sources,

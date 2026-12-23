@@ -602,7 +602,11 @@ def _stop_one(stop: Callable[[], object], unstopped: list[bool]) -> None:
 
 
 def _has_anime(conn: sqlite3.Connection) -> bool:
+    """Whether a show is an anime or, as a Japanese one, may be: the list may be what numbers it."""
     return (
-        conn.execute("SELECT 1 FROM engine_series WHERE series_type = 'anime' LIMIT 1").fetchone()
+        conn.execute(
+            "SELECT 1 FROM engine_series WHERE series_type = 'anime' OR original_language = 'ja'"
+            " LIMIT 1"
+        ).fetchone()
         is not None
     )

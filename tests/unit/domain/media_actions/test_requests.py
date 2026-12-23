@@ -19,9 +19,8 @@ from mediaman.domain.engine.api import (
     TitleKey,
     TitleStatus,
 )
-from mediaman.domain.engine.config_store import add_client, add_indexer, set_library_settings
+from mediaman.domain.engine.config_store import add_client, add_indexer
 from mediaman.domain.engine.fake import FakeEngine
-from mediaman.domain.engine.library.store import add_root_folder
 from mediaman.domain.media_actions import requests as svc
 from mediaman.domain.media_actions.seasons import SeasonPicks
 from mediaman.shared.audit import log_audit
@@ -43,7 +42,6 @@ def _fresh(monkeypatch):
         limiter.reset()
     svc._reset_download_dedup_for_tests()
     monkeypatch.setattr(current, "_published", [None])
-    monkeypatch.setattr(svc.TmdbClient, "from_db", classmethod(lambda *_a, **_k: None))
 
 
 @pytest.fixture
@@ -464,64 +462,6 @@ def test_a_whole_show_evicted_is_all_wanted_again(conn, users, fake):
     fake.forget_files(SHOW)
     assert _show(conn).outcome == "added"
     assert _wanted(fake) == {1, 2, 3}
-
-
-def _anime_tmdb(monkeypatch) -> None:
-    tmdb = MagicMock()
-    tmdb.details.return_value = {"genres": [{"name": "Animation"}], "origin_country": ["JP"]}
-    monkeypatch.setattr(svc.TmdbClient, "from_db", classmethod(lambda *_a, **_k: tmdb))
-
-
-def _set_up_anime_library(conn) -> None:
-    root = add_root_folder(conn, "anime", "/library/anime", NOW.isoformat())
-    set_library_settings(conn, "7", kind="anime", root_folder_id=root)
-
-
-def test_a_show_tmdb_calls_japanese_animation_goes_to_the_anime_library(
-    conn, users, fake, monkeypatch
-):
-    _anime_tmdb(monkeypatch)
-    _set_up_anime_library(conn)
-    _show(conn)
-    title = fake.title_for("tv", tmdb_id=SHOW.tmdb_id)
-    assert title is not None and title.anime
-
-
-def test_an_anime_show_is_added_as_any_show_when_no_anime_library_is_set_up(
-    conn, users, fake, monkeypatch
-):
-    _anime_tmdb(monkeypatch)
-    assert _show(conn).status == 200
-    title = fake.title_for("tv", tmdb_id=SHOW.tmdb_id)
-    assert title is not None and not title.anime
-
-
-@pytest.mark.parametrize(
-    ("user", "said"), [("boss", "TMDB did not answer"), ("guest", "Downloads aren’t answering")]
-)
-def test_an_anime_add_the_engine_cannot_do_now_is_refused_not_filed_as_tv(
-    conn, users, fake, monkeypatch, user, said
-):
-    _anime_tmdb(monkeypatch)
-    _set_up_anime_library(conn)
-    real = fake.add_title
-
-    def add(key, seasons=None, *, anime=False):
-        if anime:
-            raise EngineUnavailable("TMDB did not answer: timed out")
-        return real(key, seasons, anime=anime)
-
-    monkeypatch.setattr(fake, "add_title", add)
-    result = _show(conn, user=user)
-    assert result.status == 503
-    assert result.message.startswith(said)
-    assert fake.title_for("tv", tmdb_id=SHOW.tmdb_id) is None
-
-
-def test_a_show_tmdb_cannot_describe_is_not_taken_for_anime(conn, users, fake):
-    _show(conn)
-    title = fake.title_for("tv", tmdb_id=SHOW.tmdb_id)
-    assert title is not None and not title.anime
 
 
 # --- a fresh copy ---------------------------------------------------------------------------

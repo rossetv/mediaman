@@ -57,7 +57,9 @@ from mediaman.domain.engine.library import asking, store, wanted
 from mediaman.domain.engine.library.namesakes import FILMS_NOT_THERE_SQL, NOT_THERE_SQL
 from mediaman.domain.engine.live import reads, unwritten
 from mediaman.domain.engine.metadata.tmdb import TmdbError, TmdbNotFoundError
+from mediaman.domain.engine.metadata.types import MovieInfo, SeriesInfo
 from mediaman.domain.engine.reasons import plain_reason
+from mediaman.domain.engine.release.series_type import series_type_of
 from mediaman.platform.db import write_transaction
 
 if TYPE_CHECKING:
@@ -635,7 +637,6 @@ def add_title(
     key: TitleKey,
     seasons: frozenset[int] | None = None,
     *,
-    anime: bool = False,
     follow: bool = False,
     now: datetime,
     sources: RefreshSources,
@@ -649,7 +650,7 @@ def add_title(
     row = _find(conn, key)
     created = row is None
     if row is None:
-        row, created = _create(conn, key, seasons, anime, now, sources, refresh_title)
+        row, created = _create(conn, key, seasons, now, sources, refresh_title)
     scope = _scope(conn, key, row, seasons, specials=seasons is not None)
     outcome = AddOutcome.ADDED if created else _outcome(conn, key, row, scope)
     followed = not created and _is_followed(conn, key)
@@ -682,8 +683,7 @@ def add_beside(
     key = TitleKey("tv", tmdb_id)
     beside = conn.execute("SELECT * FROM engine_series WHERE id = ?", (series_id,)).fetchone()
     if beside is not None and _find(conn, key) is None:
-        anime = beside["series_type"] == "anime"
-        _create(conn, key, frozenset(), anime, now, sources, refresh_title, beside=beside)
+        _create(conn, key, frozenset(), now, sources, refresh_title, beside=beside)
 
 
 def _is_followed(conn: sqlite3.Connection, key: TitleKey) -> bool:
@@ -733,7 +733,6 @@ def _create(
     conn: sqlite3.Connection,
     key: TitleKey,
     seasons: frozenset[int] | None,
-    anime: bool,
     now: datetime,
     sources: RefreshSources,
     refresh_title: RefreshTitle,
@@ -754,10 +753,15 @@ def _create(
         raise UnknownTitle(f"TMDB has no {key}") from None
     except TmdbError as exc:
         raise EngineUnavailable(f"TMDB did not answer: {exc}") from exc
-    wants = "movie" if key.kind == "movie" else "anime" if anime else "tv"
     library: Mapping[str, Any] | sqlite3.Row | None = beside
-    if library is None:
-        library = next(
+    settings: Mapping[str, Any] | None
+    if beside is not None:
+        settings = config_store.get_library_settings(conn, beside["plex_library_id"] or "")
+    else:
+        # An anime with no anime library to go to lies with TV, and is searched for as one.
+        kind_of = "anime" if isinstance(info, SeriesInfo) and info.anime else key.kind
+        wants = config_store.download_kind(conn, kind_of)
+        library = settings = next(
             (
                 lib
                 for lib in config_store.list_library_settings(conn)
@@ -788,7 +792,7 @@ def _create(
                 tmdb_id=key.tmdb_id,
                 tvdb_id=tvdb_id,
             )
-            if key.kind == "movie":
+            if isinstance(info, MovieInfo):
                 title_id = store.add_movie(
                     conn, tmdb_id=key.tmdb_id, title=info.title, now=stamp, **where
                 )
@@ -798,7 +802,7 @@ def _create(
                     tmdb_id=key.tmdb_id,
                     title=info.title,
                     now=stamp,
-                    series_type="anime" if anime else "standard",
+                    series_type=series_type_of(info, settings),
                     # A whole show is wanted as it is read, so a restart meanwhile loses nothing;
                     # one asked for by season, only once its seasons are chosen.
                     monitor_new="all" if seasons is None else "none",

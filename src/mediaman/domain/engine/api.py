@@ -664,11 +664,11 @@ class Engine(Protocol):
         key: TitleKey,
         seasons: frozenset[int] | None = None,
         *,
-        anime: bool = False,
         follow: bool = False,
     ) -> Added:
         """Track a title a person asked for, want it, and start searching for it at once.
 
+        An anime goes to the anime library, or where none is set up to the TV one.
         For a show, ``None`` wants every season but Specials, and each season the metadata
         source adds later. Idempotent: adding a tracked title wants the seasons asked for,
         except evicted ones, and gives the same title; the outcome says which case it was.

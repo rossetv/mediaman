@@ -218,6 +218,15 @@ def _is_whole(show: Mapping[str, Any], seasons: Iterable[SeasonInfo]) -> bool:
     )
 
 
+def _is_anime(show: Mapping[str, Any]) -> bool:
+    genres = {(_text(g.get("name")) or "").lower() for g in dicts_in(show, "genres")}
+    origins = show.get("origin_country")
+    japanese = show.get("original_language") == "ja" or (
+        isinstance(origins, list) and "JP" in origins
+    )
+    return "anime" in genres or ("animation" in genres and japanese)
+
+
 def _season_numbers(show: Mapping[str, Any]) -> list[int]:
     return [
         number
@@ -264,6 +273,7 @@ class TmdbMetadataClient:
                 seasons=seasons,
                 alt_titles=_alt_titles(dicts_in(show.get("alternative_titles"), "results")),
                 by_date=show.get("type") in _BY_DATE,
+                anime=_is_anime(show),
                 whole=_is_whole(show, seasons),
             )
         except (ValueError, TypeError) as exc:

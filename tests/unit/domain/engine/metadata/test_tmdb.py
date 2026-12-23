@@ -143,6 +143,28 @@ def test_talk_shows_and_news_are_posted_by_date(kind, by_date) -> None:
     assert client.series(42).by_date is by_date
 
 
+@pytest.mark.parametrize(
+    ("genres", "language", "origins", "anime"),
+    [
+        (["Drama", "Comedy", "Animation"], "ja", ["JP"], True),
+        (["Animation"], "en", ["US", "JP"], True),
+        (["Animation"], "ja", None, True),
+        (["Animation"], "en", ["US"], False),
+        (["Drama"], "ja", ["JP"], False),
+        (None, "ja", ["JP"], False),
+    ],
+)
+def test_animation_from_japan_is_anime(genres, language, origins, anime) -> None:
+    route = _series_route({1: 1})
+    record = {
+        "genres": genres and [{"name": g} for g in genres],
+        "original_language": language,
+        "origin_country": origins,
+    }
+    client, _ = _client(lambda path, params: {**route(path, params), **record})
+    assert client.series(42).anime is anime
+
+
 def test_seasons_are_fetched_in_batches_within_the_append_limit() -> None:
     client, http = _client(_series_route(dict.fromkeys(range(0, 25), 1)))
     series = client.series(42)

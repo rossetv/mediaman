@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
-from typing import Literal
+from collections.abc import Mapping
+from typing import Any, Literal
 
-from mediaman.domain.library.metadata.anime_detect import JP_STUDIOS
+from mediaman.domain.engine.metadata.types import SeriesInfo
 
 SeriesType = Literal["standard", "anime"]
 SERIES_TYPES: tuple[SeriesType, ...] = ("standard", "anime")
@@ -19,28 +19,8 @@ def resolve_series_type(title_override: str | None, library_default: str) -> Ser
     return "standard"
 
 
-def suggest_series_type(
-    *,
-    library_kind: str,
-    genres: Iterable[str] = (),
-    original_language: str | None = None,
-    studio: str | None = None,
-) -> SeriesType:
-    """The type to prefill for a new title; the person can change it per title.
-
-    Same rule as ``anime_detect.is_anime`` (an Anime genre, or Animation plus a Japanese
-    studio), also counting Animation plus Japanese as the original language. An anime
-    library makes everything in it anime; a film library has no series type.
-    """
-    if library_kind in ("movie", "movies"):
-        return "standard"
-    if library_kind == "anime":
-        return "anime"
-    tags = {g.lower() for g in genres}
-    if "anime" in tags:
-        return "anime"
-    if "animation" in tags and (
-        (studio or "").lower() in JP_STUDIOS or (original_language or "").lower() == "ja"
-    ):
-        return "anime"
-    return "standard"
+def series_type_of(info: SeriesInfo, library: Mapping[str, Any] | None) -> SeriesType:
+    """The type of a show, the same however it comes to the library: anime where TMDB's own
+    record says so, or where the settings of its *library* have all in it as anime."""
+    held = () if library is None else (library["kind"], library["series_type_default"])
+    return "anime" if info.anime or "anime" in held else "standard"

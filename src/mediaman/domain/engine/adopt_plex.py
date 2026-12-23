@@ -60,6 +60,7 @@ from mediaman.domain.engine.metadata.tmdb import (
 )
 from mediaman.domain.engine.release.parsed import parse_release
 from mediaman.domain.engine.release.quality import UNKNOWN
+from mediaman.domain.engine.release.series_type import series_type_of
 from mediaman.platform.db import write_transaction
 
 if TYPE_CHECKING:
@@ -1280,7 +1281,7 @@ def _series(
     home = _show_folder(lib, show, held, [*titles, info.title, *(a.title for a in info.alt_titles)])
     if home is None:
         return "mediaman cannot tell which folder is the show's own, so it is left as it is"
-    series_type = "anime" if first.get("is_anime") else lib.settings["series_type_default"]
+    series_type = series_type_of(info, lib.settings)
     plan = plan_refresh(info, "tmdb", series_type=series_type)
     attached = missed = 0
     with _atomic(conn):

@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import pytest
 
+from mediaman.domain.engine.metadata.types import SeriesInfo
 from mediaman.domain.engine.release.parsed import parse_release
-from mediaman.domain.engine.release.series_type import resolve_series_type, suggest_series_type
+from mediaman.domain.engine.release.series_type import resolve_series_type, series_type_of
 
 
 @pytest.mark.parametrize(
@@ -22,23 +23,19 @@ def test_resolve(override: str | None, default: str, expected: str) -> None:
 
 
 @pytest.mark.parametrize(
-    ("kw", "expected"),
+    ("anime", "library", "expected"),
     [
-        ({"library_kind": "anime"}, "anime"),
-        ({"library_kind": "movie", "genres": ["Anime"]}, "standard"),
-        ({"library_kind": "movies", "genres": ["Anime"]}, "standard"),
-        ({"library_kind": "tv", "genres": ["Drama"]}, "standard"),
-        ({"library_kind": "tv", "genres": ["Anime"]}, "anime"),
-        ({"library_kind": "tv", "genres": ["animation"]}, "standard"),
-        ({"library_kind": "tv", "genres": ["Animation"], "original_language": "en"}, "standard"),
-        ({"library_kind": "tv", "genres": ["Animation"], "original_language": "ja"}, "anime"),
-        ({"library_kind": "tv", "genres": ["Animation"], "original_language": "JA"}, "anime"),
-        ({"library_kind": "tv", "genres": ["Animation"], "studio": "Madhouse"}, "anime"),
-        ({"library_kind": "tv", "genres": ["Drama"], "original_language": "ja"}, "standard"),
+        (True, {"kind": "tv", "series_type_default": "standard"}, "anime"),
+        (True, None, "anime"),
+        (False, {"kind": "tv", "series_type_default": "standard"}, "standard"),
+        (False, {"kind": "tv", "series_type_default": "anime"}, "anime"),
+        (False, {"kind": "anime", "series_type_default": "standard"}, "anime"),
+        (False, None, "standard"),
     ],
 )
-def test_suggest(kw: dict[str, object], expected: str) -> None:
-    assert suggest_series_type(**kw) == expected  # type: ignore[arg-type]
+def test_a_show_is_an_anime_by_its_own_record_or_by_its_library(anime, library, expected) -> None:
+    info = SeriesInfo(tmdb_id=1, title="Lantern Tide", anime=anime)
+    assert series_type_of(info, library) == expected
 
 
 def test_parse_release_combines_the_parsers() -> None:

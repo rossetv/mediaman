@@ -353,11 +353,43 @@ def test_a_show_asked_for_whole_but_for_some_seasons_follows_the_later_ones(conn
     assert _seasons(conn, SHOW)[2] == (False, True)
 
 
+def _anime_tmdb() -> Tmdb:
+    tmdb = Tmdb()
+    tmdb.series_by_id[11] = replace(tmdb.series_by_id[11], anime=True)
+    return tmdb
+
+
 def test_an_anime_goes_to_the_anime_library_as_an_anime_series(conn, libraries, press):
-    added = _add(conn, SHOW, press=press, anime=True)
+    added = _add(conn, SHOW, press=press, tmdb=_anime_tmdb())
 
     assert added.title.anime and added.title.folder.startswith("/media/anime/")
     assert store.get_series(conn, 1)["series_type"] == "anime"
+
+
+def test_an_anime_with_no_anime_library_lies_with_tv_and_is_an_anime_all_the_same(conn, press):
+    root = store.add_root_folder(conn, "tv", "/media/tv", STAMP)
+    config_store.set_library_settings(conn, "lib-tv", kind="tv", root_folder_id=root)
+
+    added = _add(conn, SHOW, press=press, tmdb=_anime_tmdb())
+
+    assert added.title.anime and added.title.folder.startswith("/media/tv/")
+
+
+@pytest.mark.parametrize("anime", [True, False])
+def test_a_show_added_beside_another_is_an_anime_by_its_own_record(conn, libraries, anime):
+    root = conn.execute("SELECT id FROM engine_root_folders WHERE kind = 'tv'").fetchone()[0]
+    first = store.add_series(
+        conn, tmdb_id=10, title="Harbour Lights", now=STAMP, root_folder_id=root,
+        path="Harbour Lights", series_type="standard" if anime else "anime",
+        plex_library_id="lib-tv",
+    )  # fmt: skip
+    actions.add_beside(
+        conn, "on", 11, first, now=NOW, refresh_title=Refresher(),
+        sources=SimpleNamespace(tmdb=_anime_tmdb() if anime else Tmdb()),
+    )  # fmt: skip
+    [added] = conn.execute("SELECT * FROM engine_series WHERE tmdb_id = 11").fetchall()
+    assert added["series_type"] == ("anime" if anime else "standard")
+    assert added["root_folder_id"] == root
 
 
 @pytest.mark.parametrize(
