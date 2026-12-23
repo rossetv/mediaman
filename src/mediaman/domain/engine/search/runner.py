@@ -350,7 +350,14 @@ class SearchRunner:
         of *first* is sent ahead of the rest."""
         if anew:
             self._count_anew(unit)
+            if unit.kind == "tv" and unit.season is not None:
+                # Its failures count from here, so that a season which gave up can do so again.
+                state.reset_attempts(
+                    self._connect(), "tv", unit.title_id, self._clock().isoformat(),
+                    season_number=unit.season,
+                )  # fmt: skip
         self._pressed.add(unit)
+        # Read after the reset: searches are counted from later than it.
         conn, now = self._connect(), self._clock().isoformat()
         search_state.note_press(conn, unit, now)
         with self._asked_lock:
@@ -1085,9 +1092,6 @@ class SearchRunner:
         hits = _of_its_season(hits, ctx)
         verdicts = _for_what_is_missing(self._judge(conn, hits, ctx, aired, fills=True), ctx)
         stopped = state.given_up_items(conn, unit.kind, unit.title_id)
-        if not replacing and search_state.gave_up_at(conn, unit) is None:
-            # Pressed for since it gave up, a season is worked through again from what was found.
-            stopped -= {e.id for e in ctx.episodes if e.season == unit.season}
         enough = allowance.failed_enough(conn, unit) if asked else frozenset()
         tried = _still_tried(verdicts, ctx, stopped, enough)
         tried = self._past_stopped(conn, tried, ctx, aired, replacing, chosen)
