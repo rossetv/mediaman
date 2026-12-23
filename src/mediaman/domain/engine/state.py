@@ -753,14 +753,14 @@ def clear_replacements_asked_again(conn: sqlite3.Connection, kind: str, tmdb_id:
 
 
 def replacements_asked_again(conn: sqlite3.Connection, since: str) -> list[sqlite3.Row]:
-    """The titles (kind, tmdb_id, title) whose replacement of a file a person had another copy
+    """The grabs (id, kind, tmdb_id, title) whose replacement of a file a person had another copy
     looked for, at or after *since*: while the movie or an episode it was for still has a file,
     and no grab of those since got to the client but one that failed, or is kept as only a part."""
     # Imported here: the import writes through this module.
     from mediaman.domain.engine.importing.run import KEPT_SQL
 
     return conn.execute(
-        "SELECT g.kind, t.tmdb_id, t.title FROM engine_grabs g JOIN ("
+        "SELECT g.id, g.kind, t.tmdb_id, t.title FROM engine_grabs g JOIN ("
         " SELECT 'movie' AS kind, id, tmdb_id, title FROM engine_movies UNION ALL"
         " SELECT 'tv', id, tmdb_id, title FROM engine_series"
         ") t ON t.kind = g.kind AND t.id = g.title_id"

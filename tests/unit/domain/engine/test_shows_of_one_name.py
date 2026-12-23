@@ -27,7 +27,7 @@ from mediaman.domain.engine.importing.run import Folder, Importer, Result, is_no
 from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.indexers.search import IndexerSlot
 from mediaman.domain.engine.indexers.status import IndexerStatusService, InMemoryStatusStore
-from mediaman.domain.engine.library import namesakes, store
+from mediaman.domain.engine.library import namesakes, store, wanted
 from mediaman.domain.engine.search import wishes
 from mediaman.domain.engine.search.context import load_context
 from mediaman.domain.engine.search.rss import RssLoop
@@ -868,6 +868,30 @@ def test_a_file_a_person_keeps_while_the_right_one_downloads_stays(world):
     assert done.result is Result.STOPPED
     assert (world.folder(world.old) / "old.mkv").exists()
     assert store.get_episode(world.conn, world.eps[0])["file_id"] == file
+
+
+@pytest.mark.parametrize("stop", ["the download", "the episode"])
+def test_keeping_a_file_after_its_replacement_was_stopped_wants_the_episode_as_before(world, stop):
+    world.add_newer()
+    world.lengths(24, 24)
+    world.file(world.new, [world.new_eps[0]], None)
+    file = world.file(world.old, [world.eps[0]], YEAR_AFTER)
+    world.look(minutes=24)
+    namesakes.settle(world.conn, file, replace=True)
+    if stop == "the download":
+        grab = state.begin_grab(
+            world.conn, tracking_id="trk", kind="tv", title_id=world.old, release_title=RIGHT,
+            origin="upgrade", now=ISO, episode_ids=[world.eps[0]],
+        )  # fmt: skip
+        wanted.stop_upgrades(world.conn, grab)
+    else:
+        wanted.set_episodes_wanted(world.conn, world.old, [(1, 1)], False)
+    assert not store.get_episode(world.conn, world.eps[0])["monitored"]
+
+    namesakes.settle(world.conn, file, replace=False)
+
+    assert store.get_episode(world.conn, world.eps[0])["monitored"]
+    assert not store.get_episode_file(world.conn, file)["upgrades_stopped"]
 
 
 @pytest.mark.parametrize("theirs", [True, False], ids=["the other show", "this show"])

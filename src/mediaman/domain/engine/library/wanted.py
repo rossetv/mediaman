@@ -14,7 +14,12 @@ from collections.abc import Callable, Collection, Mapping
 from typing import Any
 
 from mediaman.domain.engine.api import STOPPED
-from mediaman.domain.engine.library.namesakes import FILMS_NOT_THERE_SQL, NOT_THERE_SQL, TAKEN
+from mediaman.domain.engine.library.namesakes import (
+    FILMS_NOT_THERE_SQL,
+    NOT_THERE_SQL,
+    TAKEN,
+    remember_before_stop,
+)
 from mediaman.domain.engine.library.store import (
     ALONE,
     _table,
@@ -339,6 +344,9 @@ def stop_upgrades(conn: sqlite3.Connection, grab_id: int) -> None:
         items = conn.execute(
             "SELECT episode_id, movie_id FROM engine_grab_items WHERE grab_id = ?", (grab_id,)
         ).fetchall()
+        # All at once: a file of two episodes is switched off with the first of them.
+        for kind, column in (("movie", "movie_id"), ("tv", "episode_id")):
+            remember_before_stop(conn, kind, [i[column] for i in items if i[column] is not None])
         for item in items:
             if item["movie_id"] is not None:
                 conn.execute(_MOVIE_FILES, (1, item["movie_id"]))
@@ -505,6 +513,7 @@ def unmonitor(
         if kind == "movie":
             if seasons is not None:
                 raise ValueError("a movie has no seasons")
+            remember_before_stop(conn, "movie", [title_id])
             cur = conn.execute("UPDATE engine_movies SET monitored = 0 WHERE id = ?", (title_id,))
             if cur.rowcount == 0:
                 raise LookupError(f"no movie {title_id}")
@@ -661,6 +670,7 @@ def set_episodes_wanted(
         chosen = [ids[e] for e in sorted(picked)]
         marks = ", ".join("?" for _ in chosen)
         if not wanted_now:
+            remember_before_stop(conn, "tv", chosen)
             conn.execute(f"UPDATE engine_episodes SET monitored = 0 WHERE id IN ({marks})", chosen)
             conn.executemany(_EPISODE_FILES + "id = ?)", [(1, episode) for episode in chosen])
             rows = conn.execute(

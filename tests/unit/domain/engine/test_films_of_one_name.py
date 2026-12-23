@@ -16,7 +16,7 @@ from mediaman.domain.engine.decide.whose import Show
 from mediaman.domain.engine.grab import allowance
 from mediaman.domain.engine.grab.grabber import Grabber
 from mediaman.domain.engine.importing.run import Folder, Result, is_not_placed
-from mediaman.domain.engine.library import namesakes, store
+from mediaman.domain.engine.library import namesakes, store, wanted
 from mediaman.domain.engine.search.context import load_context
 from tests.unit.domain.engine.test_shows_of_one_name import ISO, NOW, World
 
@@ -475,6 +475,30 @@ def test_a_film_a_person_has_replaced_is_looked_for_again_without_the_same_relea
     assert world.search(better) == [better]
     done, _ = world.download(better, "b.mkv", minutes=100, there=100, tracking="second")
     assert done.result is Result.IMPORTED and _mark(world) == namesakes.TAKEN
+
+
+@pytest.mark.parametrize("before", [True, False], ids=["wanted", "not-wanted"])
+@pytest.mark.parametrize("stop", ["the download", "the film"])
+def test_keeping_a_film_after_its_replacement_was_stopped_leaves_it_as_before(world, stop, before):
+    file = _take_in_doubt(world, release=HELD)
+    if not before:
+        wanted.unmonitor(world.conn, "movie", world.film, None, ISO)
+    namesakes.settle(world.conn, file, replace=True, film=True)
+    if stop == "the download":
+        grab = state.begin_grab(
+            world.conn, tracking_id="next", kind="movie", title_id=world.film,
+            release_title=SILENT, origin="upgrade", now=ISO, movie_id=world.film,
+        )  # fmt: skip
+        state.cancel_grab(world.conn, grab, ISO, error="stopped")
+        wanted.stop_upgrades(world.conn, grab)
+    else:
+        wanted.unmonitor(world.conn, "movie", world.film, None, ISO)
+
+    namesakes.settle(world.conn, file, replace=False, film=True)
+
+    upgrading = [u.unit for u in planner.wanted_lists(world.conn, NOW).cutoff_unmet]
+    assert bool(store.get_movie(world.conn, world.film)["monitored"]) is before
+    assert upgrading == ([world.unit] if before else [])
 
 
 @pytest.mark.parametrize(("minutes", "mark"), [(100, None), (80, "taken"), (None, "taken")])

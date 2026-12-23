@@ -64,6 +64,9 @@ logger = logging.getLogger(__name__)
 
 _KEY = "namesakes:"
 _FILM_KEY = "film_namesakes:"
+#: In engine_meta, by file and by episode or film: whether it was wanted, and its file open to
+#: upgrades, when a person stopped the file's replacement.
+_BEFORE_STOP = "before_stop:"
 #: In engine_meta, the last file whose length a look read: the next goes on after it, so that files
 #: that cannot be read never keep the others waiting.
 _READ_UP_TO = "namesakes_read_up_to"
@@ -940,6 +943,57 @@ def lines(conn: sqlite3.Connection) -> list[Line]:
     return shows + films
 
 
+def remember_before_stop(conn: sqlite3.Connection, kind: str, slots: Collection[int]) -> None:
+    """Before a person's stop switches off these films or episodes (by id), keep what those whose
+    file is being replaced had, for a Keep to bring back."""
+    titles, files, not_there = (
+        ("engine_movies", "engine_movie_files", FILMS_NOT_THERE_SQL)
+        if kind == "movie"
+        else ("engine_episodes", "engine_episode_files", NOT_THERE_SQL)
+    )
+    marks = ", ".join("?" for _ in slots)
+    rows = conn.execute(
+        f"SELECT t.id, t.file_id, t.monitored, f.upgrades_stopped FROM {titles} t"  # nosec B608
+        f" JOIN {files} f ON f.id = t.file_id WHERE t.id IN ({marks}) AND f.id IN ({not_there})",
+        tuple(slots),
+    ).fetchall()
+    conn.executemany(
+        # The first stop's: a later one finds them switched off already.
+        "INSERT OR IGNORE INTO engine_meta (key, value) VALUES (?, ?)",
+        [
+            (
+                f"{_BEFORE_STOP}{kind}:{row['file_id']}:{row['id']}",
+                json.dumps([row["monitored"], not row["upgrades_stopped"]]),
+            )
+            for row in rows
+            if row["monitored"] or not row["upgrades_stopped"]
+        ],
+    )
+
+
+def _as_before_stop(conn: sqlite3.Connection, kind: str, ids: Sequence[int]) -> None:
+    """Switch on again what a stop of the replacement of these files switched off."""
+    titles, files = (
+        ("engine_movies", "engine_movie_files")
+        if kind == "movie"
+        else ("engine_episodes", "engine_episode_files")
+    )
+    marks = ", ".join("?" for _ in ids)
+    query = f"SELECT id, file_id FROM {titles} WHERE file_id IN ({marks})"  # nosec B608
+    for slot, file_id in conn.execute(query, tuple(ids)).fetchall():
+        key = f"{_BEFORE_STOP}{kind}:{file_id}:{slot}"
+        row = conn.execute("SELECT value FROM engine_meta WHERE key = ?", (key,)).fetchone()
+        if row is None:
+            continue
+        conn.execute("DELETE FROM engine_meta WHERE key = ?", (key,))
+        wanted, upgrading = json.loads(row[0])
+        if wanted:
+            conn.execute(f"UPDATE {titles} SET monitored = 1 WHERE id = ?", (slot,))  # nosec B608
+        if upgrading:
+            query = f"UPDATE {files} SET upgrades_stopped = 0 WHERE id = ?"  # nosec B608
+            conn.execute(query, (file_id,))
+
+
 def settle(
     conn: sqlite3.Connection,
     file_id: int,
@@ -950,11 +1004,11 @@ def settle(
     sure: bool | None = None,
 ) -> None:
     """A person answers the ``Line`` a file is in, of a *film* or of episodes: the right copies
-    replace its files, or they stay and are not asked about again; with *sure*, only those that
-    are surely the other show's, or only the rest. Where nothing tells the files apart, one that
-    stays is a file like any other. A later file is asked about anew. Raises LookupError when there
-    is no such line, and ``Changed``, with nothing done, when it is not of the files *shown* stands
-    for, or more is known of them now."""
+    replace its files, or they stay, wanted as before a stop of that, and are not asked about
+    again; with *sure*, only those that are surely the other show's, or only the rest. Where
+    nothing tells the files apart, one that stays is a file like any other. A later file is asked
+    about anew. Raises LookupError when there is no such line, and ``Changed``, with nothing done,
+    when it is not of the files *shown* stands for, or more is known of them now."""
     table, owner, kind, slots_of = (
         ("engine_movie_files", "movie_id", "movie", "engine_movies")
         if film
@@ -994,6 +1048,8 @@ def settle(
             " WHERE id = ?",
             states,
         )
+        if not replace:
+            _as_before_stop(conn, kind, ids)
     if not replace:
         slots = [slot for (slot,) in conn.execute(
             f"SELECT id FROM {slots_of} WHERE file_id IN ({marks})", ids
