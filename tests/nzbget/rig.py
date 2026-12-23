@@ -340,7 +340,14 @@ class Rig:
                 url=f"http://127.0.0.1:{self.nzbget.port}",
             )
         )  # fmt: skip
-        self.ok(self.app.post("/api/engine/downloading/categories", kinds=["movie", "tv"]))
+        # mediaman adds its categories by itself, and NZBGet restarts for it.
+        wait_until(
+            "NZBGet to be set up",
+            lambda: (
+                not {"category_missing", "nzbget_renames"}
+                & {p["code"] for p in self.ok(self.app.get("/api/engine/downloading"))["problems"]}
+            ),
+        )
         self.ok(
             self.app.post(
                 "/api/engine/indexers", name="Made up", base_url=self.usenet.url, api_key=API_KEY

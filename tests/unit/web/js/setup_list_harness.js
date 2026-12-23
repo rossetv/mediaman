@@ -50,7 +50,14 @@ function state() {
   out.losses = {
     nothing: MM.setup.losses(of(STATE.nothing_connected, null), STATE.nothing_connected, null).length,
     moved: MM.setup.losses(of(STATE.ready_for_a_title, null), STATE.ready_for_a_title, null),
-    news: MM.setup.losses(of(ready, downloading([problem('nzbget_no_news', 'stop', 'nzbget')])), ready, null),
+    ...Object.fromEntries(Object.entries({
+      right: [],
+      setting: [{ ...problem('category_missing', 'wait', 'library'), what: 'setting', kinds: ['tv'] }],
+      refused: [{ ...problem('category_missing', 'stop', 'library', 'It may not.'), what: 'nzbget_login', kinds: ['tv'] }],
+      news: [problem('nzbget_no_news', 'stop', 'nzbget')],
+      silent: [problem('nzbget_never', 'stop', 'nzbget')],
+    }).map(([name, problems]) => [name, MM.setup.losses(of(ready, downloading(problems)), ready, null)])),
+    none: MM.setup.losses(of(ready, { ...downloading([problem('no_nzbget', 'setup', 'nzbget')]), nzbget: null }), ready, null),
   };
   // An empty folder that waits for a yes, after a reload.
   const asking = { ...ready, asks: [{ id: 5, path: '/media/films' }] };

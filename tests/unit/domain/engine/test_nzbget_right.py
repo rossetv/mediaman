@@ -2,11 +2,19 @@
 
 from __future__ import annotations
 
+import sqlite3
 from dataclasses import replace
 
 import pytest
 
-from mediaman.domain.engine import config_store, nzbget_right, problems, read_cache, state
+from mediaman.domain.engine import (
+    config_store,
+    health_check,
+    nzbget_right,
+    problems,
+    read_cache,
+    state,
+)
 from mediaman.domain.engine.clients import nzbget_setup
 from mediaman.domain.engine.decide.search_state import claim_next, enqueue, waiting_units
 from mediaman.domain.engine.decide.types import Unit
@@ -14,6 +22,7 @@ from mediaman.domain.engine.grab.grabber import WaitingFull
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.live.config import SavedClient
 from mediaman.platform.db import init_db, set_connection
+from mediaman.shared.time import now_utc
 from tests.unit.domain.engine.clients.test_nzbget_setup import (
     CONFIG,
     StandInNzbget,
@@ -115,6 +124,105 @@ def test_a_library_added_later_gets_its_category(conn, nzbget, tmp_path):
     assert _changes(nzbget) == ["saveconfig", "reload"] * 2
 
 
+def test_a_folder_written_before_nzbgets_own_name_was_told_is_put_right(conn, nzbget, tmp_path):
+    _look()
+    assert f"DestDir={tmp_path}/tv/".encode() in nzbget.file
+
+    config_store.add_path_mapping(conn, 1, "/data/tv", str(tmp_path / "tv"))
+    _look()
+
+    assert b"DestDir=/data/tv/.mediaman-incoming/mm-tv\n" in nzbget.file
+    assert _changes(nzbget) == ["saveconfig", "reload"] * 2
+    # One a person has set since is theirs.
+    nzbget.file = nzbget.file.replace(b"=/data/tv/", b"=/theirs/")
+    nzbget._running = nzbget._start()
+    config_store.add_path_mapping(conn, 1, "/shows", str(tmp_path / "tv"))
+    _look()
+    assert _changes(nzbget) == ["saveconfig", "reload"] * 2
+
+
+def test_once_right_nothing_is_asked_or_searched_again_for_what_nzbget_said_before(conn, nzbget):
+    _renames(nzbget)
+    health_check.find(conn, KEY, [], mode="on", now=now_utc())  # kept, for a page that cannot wait
+    _look()
+    film = store.add_movie(conn, tmdb_id=1, title="Harbour Lights", now=NOW)
+    job = enqueue(conn, Unit("movie", film, None), "press", NOW)
+    claim_next(conn, NOW)
+    state.finish_search_job(conn, job, "client_busy", NOW)
+    asked = list(nzbget.methods)
+
+    for _ in range(3):
+        _look()
+
+    assert nzbget.methods == asked
+    assert waiting_units(conn) == set()
+
+
+@pytest.mark.parametrize("name", [b"MM-TV", b"mm-tv"])
+def test_a_home_that_downloads_goes_on_while_its_nzbget_waits_or_refuses(
+    conn, nzbget, tmp_path, name
+):
+    """It has a category for its shows, in whatever capitals, and lacks one for its films."""
+    (tmp_path / "films").mkdir()
+    folder = store.add_root_folder(conn, "movie", str(tmp_path / "films"), now=NOW)
+    config_store.set_library_settings(conn, "2", kind="movie", root_folder_id=folder)
+    nzbget.file = CONFIG + b"\nCategory2.Name=" + name + b"\nCategory2.DestDir=/srv/tv\n"
+    _renames(nzbget)
+    _busy(nzbget)
+
+    # The one for its shows is there for NZBGet, which does not mind the capitals.
+    found = health_check.find(conn, KEY, [], mode="on", now=now_utc()).problems
+    assert [p.kinds for p in found if p.code == "category_missing"] == [("movie",)]
+    _look()
+    assert nzbget_right.holds() is None
+    [told] = nzbget_right.told([RENAMES], "on")
+    assert (told.level, told.what) == ("wait", None)
+    nzbget.queue.clear()
+    nzbget.read_only = True
+    _look()
+    assert nzbget_right.holds() is None
+
+
+def test_what_is_asked_for_during_a_change_is_sent_after_it(conn, nzbget):
+    nzbget.file = CONFIG + b"\nCategory2.Name=mm-tv\nCategory2.DestDir=/srv/tv\n"
+    _renames(nzbget)
+    _busy(nzbget)
+    _look()  # it waits, and downloads go on
+    nzbget.queue.clear()
+    film = store.add_movie(conn, tmdb_id=1, title="Harbour Lights", now=NOW)
+    path = conn.execute("PRAGMA database_list").fetchone()[2]
+    seen = []
+
+    def asked_for() -> None:
+        seen.append(nzbget_right.holds())
+        with sqlite3.connect(path) as other:
+            other.execute(
+                "INSERT INTO engine_search_jobs (kind, title_id, reason, created_at, started_at,"
+                " finished_at, outcome) VALUES ('movie', ?, 'press', ?, ?, ?, 'client_busy')",
+                (film, NOW, NOW, NOW),
+            )
+
+    nzbget.after("saveconfig", asked_for)
+    _look()
+
+    assert seen[0]
+    assert waiting_units(conn) == {Unit("movie", film, None)}
+
+
+def test_what_follows_is_known_even_if_nzbget_does_not_come_back(conn, nzbget, tmp_path):
+    (tmp_path / "films").mkdir()
+    folder = store.add_root_folder(conn, "movie", str(tmp_path / "films"), now=NOW)
+    config_store.set_library_settings(conn, "2", kind="movie", root_folder_id=folder)
+    config_store.add_path_mapping(conn, 1, "/data/tv", str(tmp_path / "tv"))
+    nzbget.after("reload", lambda: setattr(nzbget, "_down", 10**6))
+
+    _look()
+
+    assert (nzbget_right._stand or RENAMES).code == "nzbget_not_back"
+    known = {m["remote_prefix"] for m in config_store.list_path_mappings(conn, 1)}
+    assert "/data/films/.mediaman-incoming/mm-movies" in known
+
+
 def test_a_download_waits_until_nzbget_is_right_and_then_goes_on_with_no_press(conn, nzbget):
     saved = SavedClient(lambda: conn, KEY)
     assert saved.send_to()  # not known yet
@@ -162,7 +270,7 @@ def test_only_a_library_whose_folder_nzbget_surely_names_so_gets_its_category(
         folder = store.add_root_folder(conn, kind, str(disk / kind), now=NOW)
         config_store.set_library_settings(conn, str(number), kind=kind, root_folder_id=folder)
     # Known from what was told of another folder on the first disk alone.
-    config_store.add_path_mapping(conn, 1, "/data/in", f"{disks[0]}/in")
+    config_store.add_path_mapping(conn, 1, "/data/tv", f"{disks[0]}/tv")
     config_store.add_path_mapping(conn, 1, "/shows", str(tmp_path / "tv"))
     _renames(nzbget)
 
@@ -201,15 +309,16 @@ def test_an_nzbget_restarting_for_it_is_not_told_as_gone(conn, nzbget, monkeypat
     down = problems.Problem("nzbget_down", "stop", "get", "nzbget", "No answer.")
     seen = []
 
-    def restart(*_args):
+    def restart(_client, _wanted, begin, **_more):
+        begin()
         seen.append(nzbget_right.told([down], "on"))
-        return ["mm-tv"], False
+        return ["mm-tv"], False, []
 
     monkeypatch.setattr(nzbget_setup, "set_right", restart)
     _look()
 
     # The next look finds it broken off by a fault of ours: nothing is being set any more.
-    monkeypatch.setattr(nzbget_setup, "set_right", lambda *a: a[2]() or 1 / 0)
+    monkeypatch.setattr(nzbget_setup, "set_right", lambda *a, **_: a[2]() or 1 / 0)
     nzbget_right._stand = None
     _look()
     assert nzbget_right.told([down], "on") == [down]

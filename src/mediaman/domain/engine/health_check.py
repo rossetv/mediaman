@@ -375,7 +375,7 @@ def find(
     pages = asking.pages(conn) if away else {}
     judged = [
         replace(p, asks=pages.get(p.path or "")) if p.code == "library_away" else p
-        for p in nzbget_right.told(problems.judge(facts), mode)
+        for p in nzbget_right.told(problems.judge(facts), mode, read=probe)
     ]
     return Found(
         today,
@@ -537,11 +537,12 @@ def _libraries(
         for kind in KINDS
     }
     answered = asked is not None and asked.answer == "ok" and client is not None
-    theirs = {c.name: c.dest_dir for c in asked.categories} if answered and asked else {}
+    # NZBGet takes a category's name without its case.
+    theirs = {c.name.lower(): c.dest_dir for c in asked.categories} if answered and asked else {}
     mapper = PathMapper(mappings)
     ours: dict[str, str] = {}
     for kind in KINDS:
-        remote = theirs.get(names[kind], "")
+        remote = theirs.get(names[kind].lower(), "")
         if remote.strip():
             # One that cannot be mapped is no folder of ours, and is told as unseen.
             with contextlib.suppress(ValueError):
@@ -580,7 +581,7 @@ def _libraries(
                 trouble, path = "library_away", own[0]
             elif missing := [p for p in near if gone(p)]:
                 trouble, path = "folder_missing", missing[0]
-            elif answered and names[kind] not in theirs:
+            elif answered and names[kind].lower() not in theirs:
                 trouble = "category_missing"
             # NZBGet makes a category's folder only when a download lands, so one that is not
             # there yet is fine inside a library folder.
@@ -588,7 +589,7 @@ def _libraries(
                 dest is None
                 or (gone(dest) and not _within(dest, [p for p in every if not gone(p)]))
             ):
-                trouble, path = "folder_unseen", theirs[names[kind]]
+                trouble, path = "folder_unseen", theirs[names[kind].lower()]
             elif shut := [p for p in near if shut_to_us(p)]:
                 trouble, path = "not_writable", shut[0]
             elif dest is not None and there(dest) and shut_to_us(dest):

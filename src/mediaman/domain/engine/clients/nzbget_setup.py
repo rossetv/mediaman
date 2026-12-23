@@ -63,7 +63,8 @@ _PAUSES = ("DownloadPaused", "PostPaused", "ScanPaused")
 #: A job in the queue that only waits: a restart finds it again as it was.
 _WAITING_JOBS = frozenset({"QUEUED", "PAUSED"})
 #: Kept in ``engine_meta`` from before a restart that ends a pause of the downloading until it is
-#: paused again: when the pause was to end by itself, in seconds since 1970, or 0.
+#: paused again: when the pause was to end by itself, in seconds since 1970, or 0, and of which
+#: NZBGet.
 _PAUSED_KEY = "nzbget_paused_until"
 #: Written as a comment ahead of the new lines: NZBGet appends them straight after the file's
 #: last line, which may be a comment, or spaces alone, that ends without a line break.
@@ -143,29 +144,41 @@ def name_known(folder: str, mappings: Sequence[tuple[str, str]]) -> bool:
 
 
 def _names(mappings: Iterable[tuple[str, str]]) -> list[tuple[str, str]]:
-    """The (mediaman's, NZBGet's) path prefixes. A mapping that ends in the same folders on both
-    sides says as much of the folder these are in, so a library beside that one is known too."""
+    """The (mediaman's, NZBGet's) path prefixes. A mapping of a library's folder, or of the
+    incoming folder in it, that ends alike on both sides names the folder it is in as well, and
+    so a library beside it; nothing further up."""
     pairs = [(ours, theirs) for theirs, ours in mappings]
     for ours, theirs in tuple(pairs):
-        while (cut := ours.rpartition("/"))[2] == theirs.rpartition("/")[2]:
-            ours, theirs = cut[0], theirs.rpartition("/")[0]
-            if not ours or not theirs:
-                break
-            pairs.append((ours, theirs))
+        library, incoming, _ = ours.partition(f"/{INCOMING}")
+        if incoming and theirs.endswith(ours[len(library) :]):
+            theirs = theirs[: len(library) - len(ours)]
+            pairs.append((library, theirs))
+            ours = library
+        above, _, name = ours.rpartition("/")
+        beside, _, called = theirs.rpartition("/")
+        if above and beside and name == called:
+            pairs.append((above, beside))
     return pairs
 
 
 def set_right(
-    client: NzbgetClient, wanted: Mapping[str, str], begin: Callable[[], object] = lambda: None
-) -> tuple[list[str], bool]:
+    client: NzbgetClient,
+    wanted: Mapping[str, str],
+    begin: Callable[[], object] = lambda: None,
+    *,
+    ours: Mapping[str, str] | None = None,
+    whose: str = "",
+) -> tuple[list[str], bool, list[str]]:
     """Add each category of *wanted* (name to output folder as NZBGet names it) that NZBGet
     lacks, and have it leave the names of what it unpacks alone (``RENAME_OPTION``, which may be
-    missing in the file, being on by itself). Then restart NZBGet and wait until it runs so.
-    *begin* is called once it is known that something is to change and can be.
+    missing in the file, being on by itself). A category that still has the folder *ours* gives
+    for it, which mediaman wrote, gets the one of *wanted*. Then restart NZBGet and wait until it
+    runs so. *begin* is called once it is known that something is to change and can be. *whose*
+    names this NZBGet among others (``pause_again``).
 
-    Returns the categories NZBGet did not list before, and whether it did rename. Writes and
-    restarts nothing when neither is so. Raises SetupNotDone, whose code tells whether anything
-    was written.
+    Returns the categories NZBGet did not list before, whether it did rename, and the categories
+    given another folder. Writes and restarts nothing when there is none of it. Raises
+    SetupNotDone, whose code tells whether anything was written.
     """
     for name, folder in wanted.items():
         _check_writable(name, folder)
@@ -179,13 +192,14 @@ def set_right(
             running = _options(client, "config")
             there = _listed(running)
             added, lines = _new_lines(before, wanted)
-            new = [name for name in wanted if name in added or name not in there]
+            new = [name for name in wanted if name in added or name.lower() not in there]
             renamed = renames(dict(running))
-            if not new and not renamed:
-                return [], False
+            kept, moved = _moved(before, wanted, ours or {})
+            if not new and not renamed and not moved:
+                return [], False, []
             if any(value == "***" for _, value in read):
                 raise _login()
-            options = (_without_renaming(before) if renamed else before) + lines
+            options = (_without_renaming(kept) if renamed else kept) + lines
             if options != read:
                 _check_goes_back_unchanged(client, before, running)
             begin()
@@ -199,14 +213,37 @@ def set_right(
             ) from None
         _restart(
             client,
-            lambda options: _listed(options).issuperset(new) and not renames(dict(options)),
+            lambda options: (
+                _listed(options).issuperset(name.lower() for name in new)
+                and not renames(dict(options))
+                and not _moved(options, wanted, ours or {})[1]
+            ),
+            whose,
         )
     logger.info("added %d categories to NZBGet, renaming switched off: %s", len(new), renamed)
-    return new, renamed
+    return new, renamed, moved
 
 
 def _listed(options: list[Option]) -> set[str]:
-    return {name for name, _ in _categories(options)[0].values()}
+    """The categories' names, in lower case: NZBGet takes them without their case."""
+    return set(_categories(options)[0])
+
+
+def _moved(
+    options: list[Option], wanted: Mapping[str, str], ours: Mapping[str, str]
+) -> tuple[list[Option], list[str]]:
+    """*options* with the folder of *wanted* for each category that has the one of *ours*, and
+    the names of these."""
+    there = _categories(options)[0]
+    at = {f"category{there[n.lower()][1]}.destdir": n for n in ours if n.lower() in there}
+    out, moved = [], []
+    for option, value in options:
+        name = at.get(option.lower())
+        if name is not None and value == ours[name] != wanted.get(name, value):
+            value = wanted[name]
+            moved.append(name)
+        out.append((option, value))
+    return out, moved
 
 
 def _without_renaming(options: list[Option]) -> list[Option]:
@@ -365,14 +402,8 @@ def _new_lines(options: list[Option], wanted: Mapping[str, str]) -> tuple[list[s
     lines: list[Option] = []
     n = gap
     for name, folder in wanted.items():
-        if other := there.get(name.lower()):
-            if other[0] == name:
-                continue
-            # NZBGet takes the first category of a name whatever its case.
-            raise _refused(
-                f"NZBGet's Category{other[1]} has the name mediaman wants, written with other "
-                "capitals. Change one of the two."
-            )
+        if name.lower() in there:
+            continue  # NZBGet takes the first category of a name whatever its case
         while n in used:
             n += 1
         used.add(n)
@@ -398,17 +429,15 @@ def _save(client: NzbgetClient, options: list[Option]) -> None:
         raise DownloadRefusedError("NZBGet did not run saveconfig")
 
 
-def _write_note(key: str, when: int) -> None:
+def _write_note(key: str, note: str) -> None:
     with write_transaction(conn := get_db()):
-        conn.execute(
-            "INSERT OR REPLACE INTO engine_meta (key, value) VALUES (?, ?)", (key, str(when))
-        )
+        conn.execute("INSERT OR REPLACE INTO engine_meta (key, value) VALUES (?, ?)", (key, note))
 
 
 def _note_unsettled(before: list[Option], sent: list[Option]) -> None:
     global _unsettled
     try:
-        _write_note(_UNSETTLED_KEY, int(time.time()))
+        _write_note(_UNSETTLED_KEY, str(int(time.time())))
     except sqlite3.Error:
         logger.exception("could not note that NZBGet's settings are being saved")
         raise _refused(
@@ -444,7 +473,7 @@ def _check_not_forgotten(client: NzbgetClient) -> None:
     if since < int(noted[0]):
         # The change is refused either way, and the next one tries to write it again.
         with contextlib.suppress(sqlite3.Error):
-            _write_note(_UNSETTLED_KEY, since)
+            _write_note(_UNSETTLED_KEY, str(since))
     age = client.status().get("UpTimeSec")
     if not isinstance(age, int) or time.time() - age < since + _SINCE_SECONDS:
         raise SetupNotDone(
@@ -571,13 +600,13 @@ def _shortened(found: list[Option], whole: list[Option]) -> bool:
     )
 
 
-def _restart(client: NzbgetClient, loaded: Callable[[list[Option]], bool]) -> None:
+def _restart(client: NzbgetClient, loaded: Callable[[list[Option]], bool], whose: str) -> None:
     """NZBGet reads its settings only when it starts; ``reload`` starts it over."""
     try:
         status = _check_idle(client)
-        paused = bool(status.get("DownloadPaused"))
-        if paused:
-            _note_pause(status)
+        until = _paused_until(status)
+        if until is not None:
+            _write_note(_PAUSED_KEY, f"{until} {whose}")
     except (SetupNotDone, DownloadClientError, sqlite3.Error):
         raise SetupNotDone(
             "nzbget_restart",
@@ -589,8 +618,8 @@ def _restart(client: NzbgetClient, loaded: Callable[[list[Option]], bool]) -> No
     deadline = time.monotonic() + _COME_BACK_SECONDS
     while True:
         with contextlib.suppress(DownloadClientError):
-            if paused:
-                client.call("pausedownload")
+            if until is not None:
+                _pause(client, until)
             if loaded(_options(client, "config")):
                 break
         if time.monotonic() >= deadline:
@@ -599,30 +628,42 @@ def _restart(client: NzbgetClient, loaded: Callable[[list[Option]], bool]) -> No
                 "The change is saved, but NZBGet has not come back with it. Restart NZBGet.",
             )
         # Paused again before it has fetched much.
-        time.sleep(0.2 if paused else 1)
-    pause_again(client)
-    _check_not_left_paused(client, _PAUSES[1:] if paused else _PAUSES)
+        time.sleep(1 if until is None else 0.2)
+    pause_again(client, whose)
+    _check_not_left_paused(client, _PAUSES if until is None else _PAUSES[1:])
 
 
-def _note_pause(status: dict[str, object]) -> None:
+def _paused_until(status: dict[str, object]) -> int | None:
+    """When the pause of the downloading is to end by itself, 0 for never; None without one."""
+    if not status.get("DownloadPaused"):
+        return None
     ends, now = status.get("ResumeTime"), status.get("ServerTime")
-    left = ends - now if isinstance(ends, int) and isinstance(now, int) and ends else 0
-    _write_note(_PAUSED_KEY, int(time.time()) + left if left > 0 else 0)
+    if not isinstance(ends, int) or not isinstance(now, int) or not ends:
+        return 0
+    return int(time.time()) + ends - now
 
 
-def pause_again(client: NzbgetClient) -> None:
-    """Pause the downloading that a restart of ours has let go on, for as long as it was to be."""
+def _pause(client: NzbgetClient, until: int) -> None:
+    left = until - int(time.time())
+    if until and left <= 0:
+        return  # it is over
+    client.call("pausedownload")
+    if until:
+        client.call("scheduleresume", [left])
+
+
+def pause_again(client: NzbgetClient, whose: str) -> None:
+    """Pause the downloading that a restart of ours has let go on, for as long as it was to be;
+    never that of another NZBGet than *whose*."""
     row = get_db().execute("SELECT value FROM engine_meta WHERE key = ?", (_PAUSED_KEY,)).fetchone()
     if row is None:
         return
-    left = int(row[0]) - int(time.time())
-    try:
-        if left > 0 or not int(row[0]):
-            client.call("pausedownload")
-        if left > 0:
-            client.call("scheduleresume", [left])
-    except DownloadClientError:
-        return  # the note stays, for the next look
+    until, _, of = row[0].partition(" ")
+    if of == whose:
+        try:
+            _pause(client, int(until))
+        except DownloadClientError:
+            return  # the note stays, for the next look
     with write_transaction(conn := get_db()):
         conn.execute("DELETE FROM engine_meta WHERE key = ?", (_PAUSED_KEY,))
 

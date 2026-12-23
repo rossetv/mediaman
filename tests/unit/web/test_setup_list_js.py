@@ -86,9 +86,17 @@ def test_finishing_names_only_what_would_be_lost():
     losses = _out("state")["losses"]
     assert losses["nothing"] == 3
     assert losses["moved"] == []
-    # A connected NZBGet that lacks something is not called unconnected.
-    [news] = losses["news"]
-    assert "news server" in news and "connected" not in news
+
+
+def test_the_closing_question_calls_nzbget_unconnected_only_where_it_is():
+    losses = _out("state")["losses"]
+    assert losses["right"] == losses["setting"] == []
+    for lacks, words in (("refused", "can’t set NZBGet up"), ("news", "no news server")):
+        [line] = losses[lacks]
+        assert words in line and "connected" not in line
+    for name in ("silent", "none"):
+        [line] = losses[name]
+        assert "until NZBGet is connected" in line
 
 
 def test_a_folder_that_waits_for_a_yes_is_shown_on_return_and_named_before_finishing():

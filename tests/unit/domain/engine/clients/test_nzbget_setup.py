@@ -15,6 +15,7 @@ from mediaman.domain.engine.clients.nzbget_setup import (
     pause_again,
     set_right,
 )
+from mediaman.domain.engine.importing.cleanup import INCOMING
 from mediaman.platform.db import init_db, set_connection
 
 SECRETS = ("news-stand-in", "control-stand-in", "token-stand-in", "start-stand-in")
@@ -463,11 +464,23 @@ def test_nothing_is_written_when_saving_would_alter_a_setting(client, nzbget, li
     assert "saveconfig" not in nzbget.methods
 
 
-def test_a_category_differing_only_in_capitals_is_refused(client, nzbget):
-    error = refusal(client, {"films": "/srv/films"})
+def test_a_category_differing_only_in_capitals_is_the_same_one(client, nzbget):
+    assert add_categories(client, {"films": "/srv/films"}) == []
 
-    assert error.code == "nzbget_refused" and "Category1" in str(error)
     assert nzbget.file == CONFIG
+    assert not {"saveconfig", "reload"} & set(nzbget.methods)
+
+
+def test_a_folder_of_ours_is_written_anew_and_one_of_a_persons_is_left(client, nzbget):
+    _holds(nzbget, CONFIG + b"\nCategory2.Name=mm-tv\nCategory2.DestDir=/media/tv\n")
+    wanted = {"mm-tv": "/data/tv", "Films": "/data/films"}
+
+    done = set_right(client, wanted, ours={"mm-tv": "/media/tv", "Films": "/media/films"})
+
+    assert done == ([], False, ["mm-tv"])
+    assert b"Category2.DestDir=/data/tv\n" in nzbget.file
+    assert b"Category1.DestDir=/srv/filmy/films\n" in nzbget.file
+    assert nzbget.methods.count("reload") == 1
 
 
 @pytest.mark.parametrize(
@@ -797,6 +810,15 @@ def test_a_pause_of_the_downloading_is_there_again_after_the_restart(client, nzb
     assert 0 < nzbget.resumes_in <= 600
 
 
+def test_a_pause_that_was_to_end_meanwhile_is_not_set_again(client, nzbget):
+    nzbget.status |= {"DownloadPaused": True, "ServerTime": 5000, "ResumeTime": 5003}
+    nzbget.after("reload", lambda: setattr(nzbget, "_down", 20))  # four seconds of it
+
+    assert add_categories(client, WANTED) == ["mm-tv"]
+
+    assert not nzbget.status["DownloadPaused"]
+
+
 def test_a_pause_is_set_again_by_a_mediaman_stopped_during_the_restart(client, nzbget):
     nzbget.status["DownloadPaused"] = True
     nzbget.after("reload", lambda: setattr(nzbget, "_down", 10**6))
@@ -804,11 +826,22 @@ def test_a_pause_is_set_again_by_a_mediaman_stopped_during_the_restart(client, n
     nzbget._down = 0
     assert not nzbget.status["DownloadPaused"]
 
-    pause_again(client)
+    pause_again(client, "")
     assert nzbget.status["DownloadPaused"]
 
     nzbget.status["DownloadPaused"] = False  # a person resumes it
-    pause_again(client)
+    pause_again(client, "")
+    assert not nzbget.status["DownloadPaused"]
+
+
+def test_the_pause_of_one_nzbget_is_never_set_on_another(client, nzbget):
+    nzbget.status["DownloadPaused"] = True
+    nzbget.after("reload", lambda: setattr(nzbget, "_down", 10**6))
+    refused(lambda: set_right(client, WANTED, whose="1 http://one.example.invalid"))
+    nzbget._down = 0
+
+    pause_again(client, "2 http://two.example.invalid")
+
     assert not nzbget.status["DownloadPaused"]
 
 
@@ -863,7 +896,7 @@ def test_nzbget_not_back_within_thirty_seconds_is_said_with_the_file_saved(clien
 def test_both_are_set_in_one_save_and_one_restart(client, nzbget):
     _renames(nzbget)
 
-    assert set_right(client, WANTED) == (["mm-tv"], True)
+    assert set_right(client, WANTED) == (["mm-tv"], True, [])
 
     assert (nzbget.methods.count("saveconfig"), nzbget.methods.count("reload")) == (1, 1)
     assert nzbget.file == CONFIG + ADDED.replace(
@@ -1002,9 +1035,22 @@ def test_no_value_of_a_setting_is_logged(client, nzbget, caplog):
         ),
         ([("D:\\media", "/media")], "D:\\media\\tv\\.mediaman-incoming\\mm-tv"),
         ([("/elsewhere", "/media/television")], "/media/tv/.mediaman-incoming/mm-tv"),
-        ([("/data/films/in", "/media/films/in")], "/data/tv/.mediaman-incoming/mm-tv"),
+        ([("/data/films", "/media/films")], "/data/tv/.mediaman-incoming/mm-tv"),
+        (
+            [(f"/data/films/{INCOMING}/mm-movies", f"/media/films/{INCOMING}/mm-movies")],
+            "/data/tv/.mediaman-incoming/mm-tv",
+        ),
+        ([("/data/a/films", "/media/a/films")], "/media/tv/.mediaman-incoming/mm-tv"),
     ],
-    ids=["same paths", "longest match", "windows", "no match", "beside a mapped one"],
+    ids=[
+        "same paths",
+        "longest match",
+        "windows",
+        "no match",
+        "beside",
+        "beside, by its incoming",
+        "further up",
+    ],
 )
 def test_a_category_folder_is_named_as_nzbget_sees_it(mappings, expected):
     assert incoming_dest("/media/tv/", "mm-tv", mappings) == expected
