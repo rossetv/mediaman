@@ -1,25 +1,21 @@
-# Security Policy
+# Security
 
-## Reporting a vulnerability
+**Found a problem? [Report it privately](https://github.com/rossetv/mediaman/security/advisories/new)**, never in a public pull request. If you cannot, email the author named in `pyproject.toml`.
 
-Do **not** report security problems in a public pull request. Report them privately through GitHub's [private vulnerability reporting](https://github.com/rossetv/mediaman/security/advisories/new), or if you cannot, email the author listed under `authors` in `pyproject.toml`. Include what the issue is and its impact, steps to reproduce with any relevant configuration, and the commit or image tag (`sha-<commit>`) you ran.
+Say what it is, how to reproduce it, and which image you ran (`sha-<commit>`). We aim to answer within five working days and agree a date with you. Please wait for the fix before talking about it.
 
-We aim to acknowledge reports within five working days and to agree a fix and disclosure timeline with you. Please give us time to ship a fix before talking about it publicly.
+Only the latest image is supported.
 
-## Supported versions
+| In scope | Out of scope |
+|---|---|
+| Sign-in, sessions, passwords | A weak key, or an admin port left open |
+| Encryption and signing | `MEDIAMAN_DELETE_ROOTS` set too wide |
+| Requests and input | Plex, NZBGet and other services themselves |
+| Deleting and scanning files | |
+| Calls to other services | |
 
-There are no versioned releases. Fixes land on `main`, and CI publishes each build as `ghcr.io/rossetv/mediaman:latest`. Only the latest image is supported.
+Known, and by design:
 
-## Scope
-
-In scope: authentication, sessions and password storage (`src/mediaman/domain/auth/`); signing, encryption and key derivation (`src/mediaman/platform/crypto/`, anything reading `MEDIAMAN_SECRET_KEY`); request handling and input validation (`src/mediaman/web/`); filesystem operations during deletion and scanning; and outbound integrations (Plex, NZBGet, Newznab indexers, TVmaze, XEM, the Anime-Lists file, Mailgun, Amazon SES, SMTP, TMDB, OMDb, OpenAI, Anthropic).
-
-Out of scope: self-inflicted misconfiguration (a weak key, an exposed admin port, `MEDIAMAN_DELETE_ROOTS` wider than intended), and third-party services we integrate with.
-
-## Known limitations
-
-By design, not findings:
-
-- One process only; `MEDIAMAN_WORKERS`, `UVICORN_WORKERS` or `WORKERS` above 1 stops the start.
-- The Content Security Policy still allows inline `style` attributes; scripts are same-origin files with per-request nonces.
-- `MEDIAMAN_DELETE_ROOTS` bounds eviction, upgrades and deleting from your library. The download engine also removes its own download folders under `.mediaman-incoming`, listed there or not.
+- mediaman runs as one process and refuses to start with more workers.
+- The Content Security Policy allows inline `style` attributes. Scripts are same-origin, with a nonce per request.
+- The download engine clears its own folders under `.mediaman-incoming`, even outside `MEDIAMAN_DELETE_ROOTS`.
