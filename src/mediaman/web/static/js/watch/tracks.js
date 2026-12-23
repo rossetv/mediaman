@@ -589,6 +589,7 @@
       box = veil = from = first = null;
       stack = [];
       fresh = null;
+      if (opts.depth) opts.depth(0);
       if (langs) langs.closed();
       t.setAttribute('aria-expanded', 'false');
       leave(b);
@@ -611,6 +612,7 @@
       var top = edge();
       var h0 = box.offsetHeight;
       var oldTop = old ? old.offsetTop : 0;
+      if (opts.depth) opts.depth(stack.length);
       box.classList.toggle('lp-deep', !!view.deep);
       box.classList.toggle('lp-sub', stack.length > 1 || !!view.sub);
       box.setAttribute('aria-label', view.label || 'Audio and subtitles');

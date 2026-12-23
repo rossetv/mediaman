@@ -275,6 +275,73 @@ def test_forward_brings_back_no_menu_and_back_still_closes_the_next(
     assert _on_the_title(page)
 
 
+# Says, of each entry added to the history from now on, what was going on as it was.
+_NOTE_PUSHES = """() => {
+  window.pushed = [];
+  const push = history.pushState.bind(history);
+  history.pushState = (...args) => {
+    window.pushed.push(window.event ? window.event.type : 'no event');
+    push(...args);
+  };
+}"""
+
+
+def test_each_view_gets_its_entry_from_the_press_that_opens_it(page: Any) -> None:
+    """Chromium's Back button passes over an entry added with no press, so none is added as a
+    Back is taken; history.back() would not show it."""
+    page.evaluate(_NOTE_PUSHES)
+    start = page.evaluate("() => history.length")
+    seen = []
+
+    def note() -> None:
+        page.wait_for_timeout(500)
+        seen.append(page.evaluate("(n) => [history.length - n, [...window.pushed]]", start))
+
+    _menu(page)
+    note()
+    page.locator('#title-sheet [data-k="file"]').click()
+    note()
+    _back(page)
+    note()
+    _back(page)
+    note()
+
+    two = [2, ["click", "click"]]
+    assert seen == [[1, ["click"]], two, two, two]
+
+
+@pytest.mark.parametrize("way", ["button", "outside", "swipe", "languages"])
+def test_closing_from_a_deeper_view_takes_back_every_entry(
+    page: Any, watch_app: WatchApp, way: str
+) -> None:
+    _menu(page)
+    if way == "languages":
+        page.locator('#title-sheet [data-k="lang"]').click()
+        page.locator(".lp-other").click()
+        page.wait_for_selector(".lp-back")
+        page.locator(".lp-x").click()
+        page.wait_for_selector(".lp-x", state="detached")
+    else:
+        page.locator('#title-sheet [data-k="file"]').click()
+        page.wait_for_timeout(500)
+        if way == "button":
+            page.locator('#title-sheet [aria-label="Close"]').click()
+        elif way == "outside":
+            page.mouse.click(10, 10)
+        else:
+            head = page.locator("#title-sheet .tl-sheet__name").bounding_box()
+            page.mouse.move(head["x"] + 5, head["y"] + 5)
+            page.mouse.down()
+            page.mouse.move(head["x"] + 5, head["y"] + 250, steps=5)
+            page.mouse.up()
+        page.wait_for_selector("#title-sheet", state="detached")
+    page.wait_for_timeout(500)
+    assert _on_the_title(page)
+
+    _back(page)
+    page.wait_for_url(f"{watch_app.url}/")
+
+
 @pytest.mark.parametrize("width", [360, 390])
 def test_the_trailer_button_holds_its_words(page: Any, width: int) -> None:
     page.set_viewport_size({"width": width, "height": 800})

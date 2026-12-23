@@ -15,7 +15,7 @@ async function run(inSheet) {
     document, Array, Object, Math, WeakMap, Map, Set,
     setTimeout: () => 0, clearTimeout: () => {}, requestAnimationFrame: () => 0,
     addEventListener() {}, removeEventListener() {}, innerWidth: 1440, innerHeight: 900,
-    history: { state: null, pushState() {}, replaceState() {}, back() {} },
+    history: { state: null, pushState() {}, go() {} },
     matchMedia: () => ({ matches: false }), getComputedStyle: () => ({ visibility: 'visible' }),
     MMWatch: { core: { reduceMotion: () => true } },
   };
