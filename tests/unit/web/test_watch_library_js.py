@@ -275,11 +275,15 @@ def test_the_detail_can_keep_and_delete_with_a_plain_wrapper_and_no_grid_open() 
     assert out["keys"] == [
         "backedOut",
         "confirmDelete",
+        "deleteSeasons",
+        "goesBody",
         "keep",
+        "keepShow",
         "pickSeasonDelete",
         "postDelete",
         "removeKeep",
         "retireToast",
+        "sizeOf",
     ]
     assert out["calls"] == [
         ["postForm", "/api/media/42/keep", {"duration": "7 days", "read_action": "none"}],

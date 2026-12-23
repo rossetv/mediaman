@@ -174,10 +174,10 @@
     now: now,
     label: {
       needs_attention: 'Needs attention',
-      waiting_for_space: 'Waiting for space',
+      waiting_for_space: 'Making room',
       searching: 'Looking for a copy',
-      stuck: 'Looking for a copy',
-      queued: 'Queued'
+      stuck: 'Not found yet',
+      queued: 'Up next'
     },
     left: function (minutes) { return minutes < 1 ? '<1m left' : window.MM.dom.minutes(minutes) + ' left'; },
     importing: function (state, percent) { return state === 'almost_ready' || (state === 'downloading' && percent >= 100); }

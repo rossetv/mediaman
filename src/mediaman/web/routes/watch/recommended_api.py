@@ -8,7 +8,7 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Callable
 from datetime import date, datetime
-from typing import Annotated, Literal
+from typing import Annotated, Literal, cast
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
@@ -16,6 +16,7 @@ from fastapi.responses import JSONResponse
 from mediaman.domain.ai.picks import user_picks
 from mediaman.domain.ai.picks.taste_portrait import updating_by
 from mediaman.domain.auth.middleware import get_current_user
+from mediaman.domain.downloads.card_words import Says
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.library import catalog
 from mediaman.domain.library.metadata.tmdb import TmdbClient
@@ -76,6 +77,7 @@ def _attach_states(
         if state is not None:
             row["download_state"] = state
             row["download_pct"] = pct
+            row["download_says"] = view.says(media_type, tmdb_id)
         elif row.get("downloaded_at") and view.answers_for(media_type):
             row["downloaded_at"] = None
             stale.append(row["id"])
@@ -118,6 +120,7 @@ def _card(
         library_ref=library_ref,
         download_state=state if isinstance(state, str) else None,
         download_pct=pct if isinstance(pct, int) else None,
+        says=cast("Says | None", row.get("download_says")),
     )
     fields = held(library_ref)
     return {

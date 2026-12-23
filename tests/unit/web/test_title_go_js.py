@@ -1,0 +1,150 @@
+"""A title's one button, the line under it and what keeps them current
+(static/js/title/go.js and now.js), under node over a fake DOM and a hand-stepped clock."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from tests.helpers.node_batch import run_node
+
+HARNESS = Path(__file__).parent / "js" / "title_go_harness.js"
+
+
+def _run(scenario: str):
+    result = run_node(HARNESS, scenario)
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout.replace("\xa0", " "))
+
+
+def test_how_often_a_title_is_read_follows_what_is_wanted_of_it() -> None:
+    assert _run("paces") == {
+        "ttl_coming": 5000,
+        "ttl_lost": 30000,
+        "ttl_soon_asked": 30000,
+        "ttl_here": None,
+        "ttl_none": None,
+        "ttl_off": 30000,
+        "ttl_mixed": 5000,
+    }
+
+
+def test_a_downloader_still_starting_is_asked_five_times_and_then_slowly() -> None:
+    assert _run("starting") == {"delays": [2000] * 5 + [30000] * 3, "stalled": True}
+
+
+def test_after_a_press_it_reads_at_once_and_fast_only_for_a_minute() -> None:
+    assert _run("afterAPress") == {
+        "before": 30000,
+        "during": None,
+        "atOnce": 1,
+        "soon": 2000,
+        "quick": 30,
+        "later": 30000,
+    }
+
+
+def test_an_answer_older_than_a_press_changes_nothing() -> None:
+    assert _run("stale") == {"changed": 0, "whileOneIsOut": 1, "thenReads": 1}
+
+
+def test_a_hidden_tab_and_a_closed_title_are_not_read() -> None:
+    assert _run("hiddenTab") == {
+        "hidden": None,
+        "shown": 1,
+        "afterStop": {"next": None, "changed": 0},
+    }
+
+
+def test_a_press_on_get_and_the_title_landing_are_said_aloud() -> None:
+    assert _run("spoken") == ["", "Looking for a copy", "Ready to play"]
+
+
+def test_what_a_press_brings_a_moment_later_is_read_for_a_minute() -> None:
+    assert _run("pressOnIdle") == {"before": None, "soon": 5000, "after": None}
+
+
+def test_a_page_shown_again_is_read_though_nothing_of_it_was_on_its_way() -> None:
+    assert _run("shownAgain") == {"idle": [None, 1], "off": [30000, 1]}
+
+
+def test_the_page_is_told_it_is_out_of_date_only_after_a_minute_unreached() -> None:
+    assert _run("unreached") == {"first": False, "after": True, "told": 2, "back": False}
+
+
+def test_a_title_that_is_gone_is_not_asked_about_again() -> None:
+    assert _run("gone") == {"next": None}
+
+
+def test_the_title_is_read_again_once_something_of_it_lands() -> None:
+    assert _run("landing") == {"seasons": 1, "film": 1, "changed": 1}
+
+
+def test_one_button_goes_from_get_to_play_where_it_stands() -> None:
+    out = _run("oneButton")
+    assert [(f["text"], f["mode"], f["href"], f["role"]) for f in out["seen"]] == [
+        ("Get this film", "is-get", None, "button"),
+        ("Not found yet", "is-way", "/?dl=1", None),
+        ("34% · 12 min left", "is-way", "/?dl=1", None),
+        ("Play", "is-play", "/watch/play/501", None),
+    ]
+    assert out["fill"] == "scaleX(0.34)"
+    assert out["sameWords"] and out["same"] and out["focused"]
+
+
+def test_a_press_is_sent_once_shows_at_once_and_says_why_it_was_refused() -> None:
+    out = _run("pressed")
+    # Enter sends it; Space and a click while it is out send nothing more. Then Try again.
+    assert out["asked"] == [{"seasons": None, "from": "main"}] * 2
+    assert out["sending"]["busy"] == "true"
+    assert "That is your limit for today.Try again" in out["refused"]
+    assert out["final"] == {"text": "Deleted by an admin.", "retry": False}
+
+
+def test_the_button_takes_the_keyboard_while_it_is_no_link() -> None:
+    out = _run("keyboard")
+    assert out == {"asked": [{"seasons": None, "from": "main"}], "tab": "0"}
+
+
+def test_a_stuck_title_leads_to_downloads_and_its_line_is_not_said_twice() -> None:
+    out = _run("line")
+    assert out["button"] == {"href": "/?dl=1", "label": "Needs you. See it in Downloads"}
+    assert out["text"] == "The download is password protected. See it in Downloads"
+    assert out["bad"] and out["kept"]
+    assert out["link"] == ["/?dl=1", True]
+
+
+def test_the_line_s_get_asks_for_its_season_and_says_why_it_was_refused_under_play() -> None:
+    assert _run("lineGet") == {
+        "button": "Play S2 E1",
+        "asked": [{"seasons": [15], "from": "main"}],
+        "under": "No indexer answered.Try again",
+    }
+
+
+def test_only_a_held_film_has_more_and_its_languages_made_once() -> None:
+    out = _run("held")
+    assert out["before"]["more"] is True and "languages" not in out["before"]["under"]
+    assert out["after"] == {"more": False, "under": "languages of 501"}
+    assert (out["lines"], out["opened"]) == (1, ["501"])
+
+
+def test_an_admin_is_told_what_a_film_would_take_asked_for_once() -> None:
+    out = _run("size")
+    assert out["urls"] == ["/api/watch/admin/title/tmdb-movie-501/size"]
+    assert out["viewer"] == 0
+    assert out["line"] == "Usually 7 to 20 GB. 410 GB is free."
+
+
+def test_try_again_leaves_the_focus_on_the_button_above_it() -> None:
+    assert _run("retryFocus") == {"asked": 2, "onButton": True}
+
+
+def test_a_film_evicted_as_it_is_read_has_the_whole_title_read_again() -> None:
+    assert _run("evicted") == {"changed": 0, "arrived": 1, "held": True}
+
+
+def test_the_line_of_a_show_that_plays_keeps_its_room_while_there_is_nothing_to_say() -> None:
+    out = _run("roomKept")
+    assert (out["quiet"]["text"], out["quiet"]["hidden"]) == ("", False)
+    assert "is on its way" in out["then"]["text"]

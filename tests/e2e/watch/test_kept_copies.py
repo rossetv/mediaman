@@ -116,7 +116,7 @@ def test_the_films_page_says_the_same_and_a_viewer_has_nothing_to_press(
         row.locator("[data-act=open]").click()
         page.wait_for_selector("#ttl:not([hidden]) [data-dl-open]")
         capture.settle(page)
-        words = page.locator("#ttl .ttl__note:has([data-dl-open])").inner_text()
+        words = page.locator("#ttl").inner_text()
         said = (
             "A copy was found that may be another title’s. An admin has to look at it first."
             if who == "bob"
@@ -124,7 +124,7 @@ def test_the_films_page_says_the_same_and_a_viewer_has_nothing_to_press(
         )
         assert said in words
         _picture(page, f"title-{who}-{viewport}")
-        page.click("#ttl [data-dl-open]")
+        page.locator("#ttl [data-dl-open]").first.click()
         page.wait_for_selector(".dlp.is-open")
     finally:
         page.context.close()

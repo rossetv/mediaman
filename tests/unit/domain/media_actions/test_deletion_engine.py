@@ -295,7 +295,9 @@ def test_a_file_outside_the_delete_folders_refuses_before_anything_is_forgotten(
     with pytest.raises(DeleteRefused) as refused:
         _delete(conn, "m1")
 
-    assert "not inside a delete folder" in (refused.value.message or "")
+    said = refused.value.message or ""
+    assert "outside the folders mediaman may delete from" in said
+    assert "/" not in said
     assert all(os.path.exists(p) for p in outside)
     assert not engine.states([FILM])[FILM].evicted
 
@@ -440,7 +442,7 @@ def test_a_file_in_a_folder_mediaman_cannot_write_is_refused_before_anything_is_
     with pytest.raises(DeleteRefused) as refused:
         _delete(conn, "m1")
 
-    assert "cannot remove files" in (refused.value.message or "")
+    assert "not allowed to change the folder" in (refused.value.message or "")
     assert all(os.path.exists(p) for p in paths)
     assert not engine.states([FILM])[FILM].evicted
     assert _intent(conn) is None

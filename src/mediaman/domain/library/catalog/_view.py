@@ -8,11 +8,15 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from mediaman.domain.engine import current
 from mediaman.domain.engine.api import EngineUnavailable, Title
 from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.library.seasons import ShowSeasons
+
+if TYPE_CHECKING:
+    from mediaman.domain.downloads.card_words import Says
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,6 +34,10 @@ class DownloadView:
     def state(self, kind: str, tmdb_id: int) -> tuple[str | None, int | None]:
         """(download state, percent done) of a TMDB title."""
         return None, None
+
+    def says(self, kind: str, tmdb_id: int) -> Says | None:
+        """What a card says of the title while something brings it, as its own page does."""
+        return None
 
     def prime(self, keys: Iterable[tuple[str, int]]) -> None:
         """Read ahead the state of the titles *keys*."""

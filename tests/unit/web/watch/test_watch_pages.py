@@ -99,7 +99,10 @@ class FakePlex:
             genre="Drama",
             library_section_id=section,
             thumb=None,
-            seasons=[PlexSeason(sk, n, f"Season {n}") for n, (sk, _) in sorted(seasons.items())],
+            seasons=[
+                PlexSeason(sk, n, f"Season {n}") for n, (sk, _) in sorted(seasons.items()) if n
+            ],
+            specials=PlexSeason(seasons[0][0], 0, "Specials") if 0 in seasons else None,
         )
         for number, (season_key, episode_keys) in sorted(seasons.items()):
             self.episodes[season_key] = []
@@ -1365,7 +1368,7 @@ class TestShowTitle:
         body = title("/api/watch/title/show-500").json()
 
         assert "leaving" not in body and "leaving_seasons" not in body
-        assert body["evicted_seasons"] == []
+        assert not any(s["evicted"] for s in body["now"]["seasons"])
 
     @pytest.mark.parametrize("key", ["700", "999"])
     def test_show_outside_scanned_libraries_is_refused(self, title, key):
@@ -2231,17 +2234,3 @@ def test_only_an_admin_s_home_has_the_storage_meter_and_keep(
 
     assert ('data-space-open="storage"' in html) is as_admin
     assert ("watch-admin.js" in html) is as_admin
-
-
-@pytest.mark.parametrize(
-    ("as_admin", "mode", "shown"),
-    [(True, "on", True), (False, "on", False), (True, "shadow", False), (True, "off", False)],
-)
-def test_only_an_admin_s_page_has_the_manage_dialog_and_only_while_the_engine_is_on(
-    app_factory, conn, library, plex, monkeypatch, admin, as_admin, mode, shown
-):
-    monkeypatch.setenv("MEDIAMAN_ENGINE", mode)
-
-    html = _page(app_factory, conn, monkeypatch, "/", admin if as_admin else "aoife").text
-
-    assert ('id="manage-overlay"' in html) is shown

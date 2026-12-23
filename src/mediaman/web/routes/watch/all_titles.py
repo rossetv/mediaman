@@ -16,6 +16,7 @@ from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, tzinfo
 from typing import Any, Literal, cast, get_args
 
+from mediaman.domain.downloads import card_words
 from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.eviction.disks import library_disks
 from mediaman.domain.eviction.line import line_for
@@ -172,6 +173,15 @@ def _evicted_when(at: str, now: datetime, zone: tzinfo) -> str:
     if days == 1:
         return " yesterday"
     return f" on {day.day} {day:%B}" + (f" {day.year}" if day.year != today.year else "")
+
+
+def evicted_said(
+    e: lib.Evicted, keep_free_gb: int, *, admin: bool, now: datetime, zone: tzinfo
+) -> str:
+    """One film's or season's eviction as `now` says it, when and what for: "Evicted yesterday
+    to make room for X."; a disk is named to an *admin* alone."""
+    one = replace(e, season_number=None)
+    return str(evicted_note([one], keep_free_gb, admin=admin, kept=False, now=now, zone=zone))
 
 
 def evicted_note(
@@ -432,7 +442,7 @@ def load(
     if seen is None:
         seen = lib.seen_refs(conn, username, libraries)
     held = _held(movies, shows)
-    evicted = _evicted_cards(conn, libraries, shows, view)
+    evicted = _evicted_cards(conn, libraries, shows, view, admin=admin)
     if not admin:
         return Library(list(held.values()), seen, None, evicted)
     rows = {display_key(r): r for r in fetch_display_rows(conn)}
@@ -521,6 +531,8 @@ def _evicted_cards(
     libraries: list[str],
     shows: Sequence[lib.LibraryShow],
     view: DownloadView | None,
+    *,
+    admin: bool,
 ) -> list[dict[str, Any]]:
     """The cards of the Evicted filter, newest first, each as an ordinary title's: it opens its
     title's page, a show's own where the library still holds some of it, and says how its
@@ -549,6 +561,7 @@ def _evicted_cards(
             year = years.get(g["media_key"])
             subtitle = f"{kind} · {year}" if year else kind
         state = _BADGE_OF.get(g["step"])
+        says = view.says("tv" if show else "movie", tmdb_id) if view and state and tmdb_id else None
         cards.append(
             {
                 "key": f"evicted:{g['media_key']}",
@@ -570,6 +583,7 @@ def _evicted_cards(
                 "in_library": False,
                 "download_state": state,
                 "download_pct": g["pct"] if g["step"] == "downloading" else None,
+                "download_says": says and {**says, "text": card_words.as_told(says, admin=admin)},
             }
         )
     return cards
@@ -875,6 +889,7 @@ __all__ = [
     "evicted_fields",
     "evicted_groups",
     "evicted_note",
+    "evicted_said",
     "in_one_read",
     "known_sort",
     "known_type",

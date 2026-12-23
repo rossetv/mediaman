@@ -14,7 +14,7 @@ import json
 import logging
 import sqlite3
 from collections.abc import Callable, Collection, Sequence
-from datetime import date
+from datetime import date, datetime
 from typing import TYPE_CHECKING, cast
 
 from mediaman.domain.downloads import coming_up as upcoming
@@ -34,6 +34,7 @@ from mediaman.domain.engine.api import (
     EngineError,
     EngineUnavailable,
     EpisodeRef,
+    EventKind,
     Evicted,
     QueueItem,
     QueueStatus,
@@ -460,6 +461,19 @@ def cancel_item(
     _note_cancel(conn, item, user=user, via=via)
     done = [0] if key.kind == "movie" else [] if whole else sorted(chosen)
     return {"kind": "movie" if movie else "series", "succeeded": done, "failed": []}
+
+
+def stopped_by_a_person(
+    conn: sqlite3.Connection, engine: Engine, key: TitleKey, since: datetime
+) -> None:
+    """Close the replacements of the title whose downloads were stopped from *since* on, as a
+    person stopped wanting it: no other copy is then looked for in their place."""
+    from mediaman.domain.media_actions import swap as swaps
+
+    # As the engine says it, never by what has left its queue: that may have been imported.
+    for event in engine.events(kinds={EventKind.CANCELLED}, since=since):
+        if event.key == key:
+            swaps.stopped_by_a_person(conn, event.ref)
 
 
 def _note_cancel(conn: sqlite3.Connection, item: dict[str, object], *, user: str, via: str) -> None:

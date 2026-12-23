@@ -199,14 +199,14 @@ def test_the_switch_stops_the_trailer_playing_and_the_ones_to_come() -> None:
     assert out == {"frame": False, "kept": "off", "next": False, "title": "Orbit"}
 
 
-def test_download_is_sent_once_and_every_card_is_told() -> None:
+def test_get_is_sent_once_and_every_card_is_told() -> None:
     out = _run("download")
     assert out["posts"] == [
         ["/api/search/download", {"media_type": "movie", "tmdb_id": 9, "title": "Salt"}]
     ]
     assert out["said"] == [["tmdb-movie-9", "queued"]]
     assert out["films"] == ["tmdb-movie-9"]
-    assert out["now"] == "Queued"
+    assert out["now"] == "Looking for a copy"
 
 
 def test_a_second_asker_and_a_refused_viewer_read_what_the_server_says() -> None:
@@ -218,8 +218,9 @@ def test_a_second_asker_and_a_refused_viewer_read_what_the_server_says() -> None
 
 def test_a_download_that_fails_can_be_tried_again_and_one_already_there_cannot() -> None:
     assert _run("downloadFails") == {
-        "500": ["Download", True, 1],
-        "409": ["Queued", False, 1],
+        "500": ["Get this film", True, 1],
+        # Its way to Downloads now, which is no second Get.
+        "409": ["Looking for a copy", True, 1],
     }
 
 
@@ -240,11 +241,52 @@ def test_a_final_refusal_of_a_preview_add_offers_no_try_again_and_names_no_servi
     ]
 
 
-def test_one_season_downloads_from_here_and_a_choice_of_seasons_opens_the_detail() -> None:
-    out = _run("downloadShow")
-    assert out["one"][0][1]["search_seasons"] == [2]
-    assert out["one"][0][1]["monitored_seasons"] == [2, 1]
-    assert (out["label"], out["many"], out["opened"]) == ("Pick seasons", [], ["tmdb-tv-7"])
+def test_get_on_a_whole_new_show_names_no_season_and_on_some_names_those() -> None:
+    out = _run("asks")
+    show = {"media_type": "tv", "tmdb_id": 7, "title": "Brightwater"}
+    # No list: the seasons announced later are taken too.
+    assert out["whole"] == ["Get the whole show", [show]]
+    assert out["oneOfNew"] == [
+        "Get Season 2",
+        [{**show, "search_seasons": [2], "monitored_seasons": [2, 1]}],
+    ]
+    assert out["rest"] == ["Get the whole show", [{**show, "search_seasons": [2, 3]}]]
+    assert out["fromLine"] == ["Get it", [{**show, "search_seasons": [2]}]]
+
+
+def test_a_press_reads_how_the_title_stands_once_and_a_shut_preview_not_at_all() -> None:
+    out = _run("after")
+    assert out["open"] == ["Looking for a copy", 1]
+    assert out["shut"] == []
+    # Unread, it is not pressed again on what it said before.
+    assert out["lost"] == 1
+
+
+def test_no_preview_opens_under_the_title_pages_sheet() -> None:
+    assert _run("underTheSheet") == {"gets": [], "open": False}
+
+
+def test_the_button_and_its_line_say_what_the_titles_page_does() -> None:
+    mail = "You’ll get an email when it’s ready."
+    out = _run("standings")
+    viewer = {name: out[name] for name in out if not name.startswith("admin ")}
+    assert viewer == {
+        "none": ["Get this film", mail, None],
+        # Asked for already with email on: nothing more to say of it.
+        "looking": ["Looking for a copy", None, "/?dl=1"],
+        "downloading": ["34% · 12 min left", None, "/?dl=1"],
+        "held": ["Play", None, "/watch/play/1"],
+        "stuck": ["Delayed", "An admin has to sort this one out.", "/?dl=1"],
+        "partly": ["Get Season 2", "Season 2 is out, but not here yet. Get it", None],
+        "off": [None, "This isn’t in the library yet.", None],
+    }
+    assert out["admin stuck"][0] == "Needs you"
+    assert out["admin off"] == [None, "Not here, and downloading is switched off. Turn it on", None]
+
+
+def test_while_setup_lacks_something_a_preview_says_it_is_not_looked_for() -> None:
+    said = ["Not looking yet", "It can’t be searched for yet."]
+    assert _run("setup") == {"after": said, "reloaded": said}
 
 
 def test_a_continue_watching_card_resumes_at_once_and_its_menu_works_the_episode() -> None:
@@ -540,24 +582,8 @@ def test_a_mark_is_in_the_open_preview_and_in_a_reply_on_its_way() -> None:
     assert out["onItsWay"] == seen
 
 
-def test_a_title_queued_while_its_reply_is_on_the_way_is_shown_queued() -> None:
-    assert _run("queuedOnItsWay") == "Queued"
-
-
-def test_a_title_radarr_or_sonarr_has_files_of_is_not_offered_for_download() -> None:
-    assert _run("heldByArr") == ["Ready to watch", "Ready to watch", "Download"]
-
-
-def test_a_show_partly_there_offers_what_its_title_page_does() -> None:
-    assert _run("partlyHeld") == ["Pick seasons", "Already added", "Ready to watch"]
-
-
-def test_a_title_already_there_shows_a_check_and_one_on_its_way_a_clock() -> None:
-    assert _run("pillIcons") == {
-        "in_library": "#i-circle-check",
-        "queued": "#i-clock",
-        "tracked": "#i-circle-check",
-    }
+def test_a_title_asked_for_while_its_reply_is_on_the_way_is_read_again() -> None:
+    assert _run("queuedOnItsWay") == "Up next"
 
 
 def test_closing_folds_to_the_card_as_it_settles_not_as_it_is_lifted() -> None:
@@ -795,11 +821,7 @@ def test_small_steps_sideways_over_a_preview_end_on_the_card_they_went_to_and_ne
 
 def test_a_preview_on_its_way_offers_no_download_of_a_kind_that_cannot_be_downloaded() -> None:
     # films cannot be downloaded here, shows can
-    assert _run("waitingWithoutRadarr") == {"film": [], "show": ["Download"]}
-
-
-def test_a_download_all_in_is_importing_in_its_preview() -> None:
-    assert _run("downloadWords") == ["Downloading 40%", "Importing"]
+    assert _run("waitingWithoutRadarr") == {"film": [], "show": ["Get this film"]}
 
 
 def test_the_preview_of_a_card_with_no_poster_stands_in_with_the_card_s_tint_and_kind() -> None:
