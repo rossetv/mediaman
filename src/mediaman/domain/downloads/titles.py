@@ -479,15 +479,21 @@ def _numbers(
     item: Item,
     episodes: Iterable[EpisodeRef],
     counted: Literal["missing", "arrived"] = "missing",
+    replacing: Iterable[EpisodeRef] = (),
 ) -> None:
     """Say which season all of *episodes* are in, or how many of each are *counted* so, and the
-    one episode."""
-    wanted = set(episodes)
+    one episode. A season with none but those a copy is *replacing* says how many of these."""
+    wanted, there = set(episodes), set(replacing)
     seasons = sorted({e.season for e in wanted})
     if len(seasons) == 1:
         item["season"] = seasons[0]
     elif seasons:
-        item["seasons"] = [{"n": n, counted: sum(e.season == n for e in wanted)} for n in seasons]
+        item["seasons"] = []
+        for n in seasons:
+            of = {e for e in wanted if e.season == n}
+            lacked = len(of - there)
+            count = {counted: lacked} if lacked else {"replacing": len(of)}
+            item["seasons"].append({"n": n, **count})
     if len(wanted) == 1:
         item["episode"] = next(iter(wanted)).number
 
@@ -538,7 +544,11 @@ def _item(
         group = "looking" if any(p.searched for p in parts) else "way"
     item = _blank(key, kind, title, group, state)
     item["percent"], item["minutes"] = first.percent, first.minutes
-    _numbers(item, (e for p in parts for e in p.episodes))
+    _numbers(
+        item,
+        (e for p in parts for e in p.episodes),
+        replacing=(e for p in parts if p.replaces for e in p.episodes),
+    )
     item["can"] = can
     if first.size:
         item["size"] = first.size
@@ -825,7 +835,8 @@ def gather(
                 f"{media.kind}-{media.tmdb_id}", "film" if media.kind == "movie" else "show",
                 waits[0].title, "needs", "needs_attention",
             )  # fmt: skip
-            _numbers(item, waits[0].episodes)
+            replaced = waits[0].episodes if waits[0].replaces_existing else ()
+            _numbers(item, waits[0].episodes, replacing=replaced)
             rows.append(Row(item, media))
     rows += [_tried_row(media, names[media], said) for media, said in over.items()]
     rows += [
