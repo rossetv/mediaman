@@ -303,7 +303,10 @@ class PlexClient:
             read = self._read_by_keys([str(title.ratingKey) for title in page])
             full = {str(title.ratingKey): title for title in read}
             for title in page:
-                yield full.get(str(title.ratingKey), title)
+                key = str(title.ratingKey)
+                # One the page leaves out is asked for alone, never judged by its short record;
+                # Plex raises for one it no longer has.
+                yield full[key] if key in full else self.server.fetchItem(int(key))  # type: ignore[no-untyped-call]  # rationale: plexapi has no stubs
 
     def get_watch_history(self, rating_key: str) -> list[PlexWatchEntry]:
         """Return watch history for one item via /status/sessions/history/all, which is

@@ -298,6 +298,7 @@ class TestPlexClient:
 
         section = MagicMock()
         section.all.return_value = [show]
+        mock_server.fetchItems.return_value = [show]
         mock_server.library.sectionByID.return_value = section
 
         client = PlexClient("http://plex:32400", "test-token")
@@ -343,6 +344,23 @@ class TestPlexClient:
         with pytest.raises(http_requests.ConnectionError):
             client.get_show_seasons("2")
 
+    @patch("mediaman.domain.library.metadata.plex.PlexServer")
+    def test_get_show_seasons_asks_alone_for_a_show_its_page_leaves_out(self, mock_cls):
+        mock_server = MagicMock()
+        mock_cls.return_value = mock_server
+        short = make_plex_show(seasons=[make_plex_season()])
+        full = make_plex_show(seasons=[make_plex_season()])
+        short.genres = [SimpleNamespace(tag="Animation")]
+        full.genres = [SimpleNamespace(tag="Anime")]
+        short.studio = full.studio = "Example Studio"
+        mock_server.library.sectionByID.return_value.all.return_value = [short]
+        mock_server.fetchItems.return_value = []
+        mock_server.fetchItem.return_value = full
+        client = PlexClient("http://plex:32400", "test-token")
+
+        assert [s["is_anime"] for s in client.get_show_seasons("2")] == [True]
+        mock_server.fetchItem.assert_called_once_with(100)
+
     @pytest.mark.parametrize("season_added", [None, datetime(2026, 1, 1, tzinfo=UTC)])
     @patch("mediaman.domain.library.metadata.plex.PlexServer")
     def test_get_show_seasons_added_at_is_the_newest_episode(self, mock_cls, season_added):
@@ -375,6 +393,7 @@ class TestPlexClient:
 
         section = MagicMock()
         section.all.return_value = [show]
+        mock_server.fetchItems.return_value = [show]
         mock_server.library.sectionByID.return_value = section
 
         client = PlexClient("http://plex:32400", "test-token")
