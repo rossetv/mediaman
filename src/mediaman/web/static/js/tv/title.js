@@ -746,18 +746,11 @@
     else whenSaid(s);
   }
 
-  /* Where an admin answers what is asked of *it*, the title or a season on its way: the TV puts the
-   * question, and has no way to answer it. */
-  function answered(s, it) {
-    return s.data.admin && it && it.stuck === 'doubt' ? ' Answer it in Downloads on your phone.' : '';
-  }
-
   /* OK on a state: when it can be watched. */
   function whenSaid(s) {
     if (s.now.setup) TV.toast(s.now.setup);
     else if (s.main.mode === 'stuck') {
-      var said = (W.line(s.data, s.now, !!s.data.admin) || {}).text || 'An admin has to sort this one out.';
-      TV.toast(said + answered(s, s.now.item));
+      TV.toast((W.line(s.data, s.now, !!s.data.admin) || {}).text || s.data.title + ' is delayed.');
     }
     else if (s.now.airs) TV.toast(ONCE_OUT);
     else TV.toast(s.data.title + ': ' + s.main.text + '. You can watch it here as soon as it’s ready.');
@@ -1050,7 +1043,7 @@
     if (here(season)) TV.focus.into(s.parts.eps.track, 'down');
     else if (byNumber(seasonsAsked(s), number)) request(s, [number]);
     else if (season.now) {
-      TV.toast(season.name + ': ' + W.season(plain(season.now), !!s.data.admin, s.now).text + answered(s, season.now.part));
+      TV.toast(season.name + ': ' + W.season(plain(season.now), !!s.data.admin, s.now).text );
     }
   }
 

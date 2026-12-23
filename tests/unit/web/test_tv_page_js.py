@@ -1253,17 +1253,13 @@ def test_a_file_plex_cannot_play_says_why_and_offers_no_try_again() -> None:
     assert "Try again" in _run("failsWith", "unreachable")
 
 
-def test_a_file_plex_has_under_another_title_says_so_on_the_tv_with_no_try_again() -> None:
-    said = _run("failsWith", "another_title")
-    assert "Wrong title in Plex" in said and "Try again" not in said
-    assert "An admin can put it right in Plex with Fix Match" in said
+@pytest.mark.parametrize("who", ["another_title", "another_title:admin"])
+def test_a_file_of_another_title_says_so_and_sends_nobody_to_put_it_right(who: str) -> None:
+    said = _run("failsWith", who)
+    assert "Wrong file" in said and "The file here is not this title." in said
+    assert "Fix Match" not in said and "Try again" not in said
     # No other screen would play it.
     assert "play here" not in said
-
-
-def test_an_admin_at_the_tv_is_told_what_to_do_about_a_wrong_title_themselves() -> None:
-    said = _run("failsWith", "another_title:admin")
-    assert "Put it right in Plex with Fix Match" in said and "An admin" not in said
 
 
 def _declared(selector: str) -> dict[str, str]:

@@ -59,25 +59,12 @@ def test_a_lost_film_is_told_of_at_the_tv_and_got_again_only_on_the_web() -> Non
     assert out["line"] == "Its file is lost."
 
 
-@pytest.mark.parametrize("stuck", ["doubt", "other"])
-def test_ok_on_a_question_says_where_the_tv_has_it_answered(stuck: str) -> None:
-    out = _run("needs", "ttl_stuck", stuck)
+def test_ok_on_a_held_title_or_season_sends_nobody_off_to_answer_for_it() -> None:
+    title, season = _run("needs", "ttl_stuck", "doubt"), _run("needsSeason", "doubt", "admin")
 
-    assert (out["button"], out["errors"]) == ("Needs you", [])
-    assert out["toast"].endswith("Answer it in Downloads on your phone.") is (stuck == "doubt")
-
-
-@pytest.mark.parametrize(
-    ("stuck", "who", "answers"),
-    [("doubt", "admin", True), ("other", "admin", False), ("doubt", "viewer", False)],
-)
-def test_ok_on_a_season_in_question_says_where_it_is_answered_too(
-    stuck: str, who: str, answers: bool
-) -> None:
-    out = _run("needsSeason", stuck, who)
-
-    assert out["errors"] == [] and out["toast"].startswith("Season 1: ")
-    assert out["toast"].endswith("Answer it in Downloads on your phone.") is answers
+    assert (title["errors"], season["errors"]) == ([], [])
+    assert title["toast"] and season["toast"].startswith("Season 1: ")
+    assert "phone" not in title["toast"] + season["toast"]
 
 
 @pytest.mark.parametrize("name", ["ttl_none", "ttl_coming", "ttl_here", "ttl_lost", "ttl_room"])
