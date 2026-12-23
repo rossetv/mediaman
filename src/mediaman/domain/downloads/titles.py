@@ -1444,7 +1444,7 @@ def told_outage(outage: str, *, admin: bool) -> str:
     return "waiting" if outage in ("client", "paused", "news_server") else "unavailable"
 
 
-def _stopped(found: Built, *, admin: bool) -> tuple[str, list[str]]:
+def stopped(found: Built, *, admin: bool) -> tuple[str, list[str]]:
     """The outage and what stops all downloading, as *found* has them and this person is told."""
     stops = list(found.response.get("stops", ()))
     outage = told_outage(found.outage, admin=admin)
@@ -1461,7 +1461,7 @@ def answer(
 ) -> dict[str, object]:
     """The body of GET /api/downloads: what *username* may see of the list."""
     found = built(conn, secret_key)
-    outage, stops = _stopped(found, admin=admin)
+    outage, stops = stopped(found, admin=admin)
     body: dict[str, object] = {
         "ok": True,
         "admin": admin,
@@ -1544,7 +1544,7 @@ def glance(
         key=lambda i: place.get(i["key"], len(place)),
     )
     way = [i for i in listed if i["group"] == "way"]
-    outage, stops = _stopped(found, admin=admin)
+    outage, stops = stopped(found, admin=admin)
     # A stuck part puts a title under Needs you while the rest of it still moves. A better copy
     # is nothing anybody waits for.
     moving = [

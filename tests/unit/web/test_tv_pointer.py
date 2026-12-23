@@ -111,7 +111,7 @@ def test_a_click_in_the_tips_first_moments_leaves_it_up_to_be_read() -> None:
     assert out["shown"] == 1 and out["left"] == 1
 
 
-@pytest.mark.parametrize("where", ["home", "title", "tiles", "search"])
+@pytest.mark.parametrize("where", ["home", "title", "tiles"])
 @pytest.mark.parametrize("how", ["still", "drift"])
 def test_a_pointer_held_over_a_card_cut_at_a_rows_end_moves_neither_the_focus_nor_the_row(
     where, how
@@ -123,7 +123,7 @@ def test_a_pointer_held_over_a_card_cut_at_a_rows_end_moves_neither_the_focus_no
         assert out[end]["xs"] == [out["start"]], end
 
 
-@pytest.mark.parametrize("where", ["home", "title", "tiles", "search"])
+@pytest.mark.parametrize("where", ["home", "title", "tiles"])
 def test_a_drifting_pointer_takes_no_focus_from_the_card_keys_moved_it_to(where) -> None:
     out = _run("heldAtEdge", f"{where}:keyed")
     assert out["errors"] == []

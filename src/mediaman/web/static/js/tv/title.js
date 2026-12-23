@@ -5,10 +5,12 @@
  * where it is not here), a panel to ask for several, and the cast, a face opening the person
  * (person.js).
  *
- * The words are js/title/words.js's. How the title stands is its `now`, read again on its own
- * while it may change and the screen is seen; the whole title only once something has arrived.
+ * The words are js/title/words.js's, with what is asked for said as Find's list says it
+ * (TV.rows.told). How the title stands is its `now`, read again on its own while it may change and
+ * the screen is seen; the whole title only once something has arrived.
  *
  * TV.screen.push('title', {ref, title}): `title` is shown while the title is asked for.
+ * TV.detail.showing(ref) says whether the screen on top is that title's.
  * TV.detail holds what person.js draws with too: a page that scrolls to the focused row, rows of
  * cards that slide sideways, and pictures that load only near the focus. As on Home (rows.js), a
  * pointer moves the focus without sliding a row of cards, and pages it by the arrows at its ends.
@@ -39,21 +41,11 @@
   var ROWS = 8;               // rows of the panel in view
   var NO_VIEWER = { viewer_gone: 1, no_viewer: 1 };
   var OFFLINE = 'mediaman is not answering. Check the TV’s connection.';
-  var SHOWS_UP = 'It shows up here when it’s ready.';
+  // A TV is everyone's in the room: it says where the title turns up, not whom an email goes to.
+  var MAILED = /You’ll get an email when it’s ready\.$/;
+  var TURNS_UP = 'You’ll find it under Find when it’s ready.';
   var ONCE_OUT = 'It’s looked for by itself once it’s out.';
   var HELD = /^(movie|show)-[0-9]+$/;   // a library title's ref
-
-  // The site's icons a button here may have (templates/_icons.html): a TV of 2016 draws no <use>
-  // without a namespace, and this page has no sprite.
-  var ICONS = {
-    'i-play': '<path d="M187 37C175 30 160 30 148 38C135 45 128 58 128 72V440C128 454 136 467 148 474C160 482 175 482 187 475L523 291C536 284 544 271 544 256C544 241 536 228 523 221L187 37Z"/>',
-    'i-download': '<path d="M352 32C352 14 338 0 320 0C302 0 288 14 288 32V243L247 201C234 189 214 189 201 201C189 214 189 234 201 247L297 343C310 355 330 355 343 343L439 247C451 234 451 214 439 201C426 189 406 189 393 201L352 243V32ZM160 320C125 320 96 349 96 384V416C96 451 125 480 160 480H480C515 480 544 451 544 416V384C544 349 515 320 480 320H433L377 377C345 408 295 408 263 377L207 320H160ZM464 376C477 376 488 387 488 400C488 413 477 424 464 424C451 424 440 413 440 400C440 387 451 376 464 376Z"/>',
-    'i-check': '<path d="M531 70C545 81 548 101 538 115L282 467C276 474 268 479 259 480C249 481 240 477 233 471L105 343C93 330 93 310 105 297C118 285 138 285 151 297L252 399L486 77C497 63 517 60 531 70Z"/>',
-    'i-clock': '<path d="M320 0C461 0 576 115 576 256C576 397 461 512 320 512C179 512 64 397 64 256C64 115 179 0 320 0ZM296 120V256C296 264 300 272 307 276L403 340C414 347 429 344 436 333C443 322 440 307 429 300L344 243V120C344 107 333 96 320 96C307 96 296 107 296 120Z"/>',
-    'i-hard-drive': '<path fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="48" d="M152 96H488L568 288V384C568 402 554 416 536 416H104C86 416 72 402 72 384V288ZM72 288H568"/><path d="M448 328C466 328 480 338 480 352C480 366 466 376 448 376C430 376 416 366 416 352C416 338 430 328 448 328Z"/>',
-    'i-circle-exclamation': '<path d="M320 512C179 512 64 397 64 256C64 115 179 0 320 0C461 0 576 115 576 256C576 397 461 512 320 512ZM320 320C302 320 288 334 288 352C288 370 302 384 320 384C338 384 352 370 352 352C352 334 338 320 320 320ZM320 128C302 128 287 144 289 162L296 266C297 278 307 288 320 288C333 288 343 278 344 266L351 162C353 144 338 128 320 128Z"/>',
-    'i-magnifying-glass': '<path d="M480 208C480 254 465 296 440 331L567 457C579 470 579 490 567 503C554 515 534 515 521 503L395 376C360 401 318 416 272 416C157 416 64 323 64 208C64 93 157 0 272 0C387 0 480 93 480 208ZM272 352C352 352 416 288 416 208C416 128 352 64 272 64C192 64 128 128 128 208C128 288 192 352 272 352Z"/>'
-  };
 
   /* ── what person.js shares ── */
 
@@ -70,9 +62,9 @@
     button.mmIcon = name;
     var old = button.querySelector('.tvt-ico');
     if (old) button.removeChild(old);
-    if (!ICONS[name]) return;
-    var made = node('i', 'tvt-ico');
-    made.innerHTML = '<svg viewBox="0 0 640 512" aria-hidden="true" focusable="false">' + ICONS[name] + '</svg>';
+    var made = TV.rows.glyph(name);
+    if (!made) return;
+    made.className += ' tvt-ico';
     button.insertBefore(made, before);
   }
 
@@ -304,7 +296,7 @@
   TV.detail = {
     node: node, Page: Page, strip: strip, ready: ready, titleCard: titleCard,
     show: show, usable: usable, unplaced: unplaced, trouble: trouble, failed: failed,
-    plural: plural,
+    plural: plural, showing: showing,
   };
 
   /* ── the title ── */
@@ -330,6 +322,11 @@
   }
 
   function top() { return titles[titles.length - 1]; }
+
+  function showing(ref) {
+    var s = top(), d = s && s.data || {};
+    return Boolean(s) && [s.args.ref, d.ref, d.library_ref, d.tmdb_ref, s.now && s.now.library_ref].indexOf(ref) >= 0;
+  }
 
   function nameClass(name) { return name.length > LONG_NAME ? 'tvt-name is-long' : 'tvt-name'; }
 
@@ -595,12 +592,24 @@
     paintMain(s, mainOf(s, stand));
     paintExtras(s, stand);
     paintLine(s, stand);
+    if (s.data.kind === 'movie') TV.rows.veil(s.parts.blank, come(s));
     paintTiles(s);
     content(s);
   }
 
+  /* How much of a film's colour has come: none of one only asked for, all of one that is here or was not asked for. */
+  function come(s) {
+    var item = s.now.item;
+    if (!item || s.data.in_library || item.arriving || item.state === 'almost_ready') return 100;
+    return typeof item.percent === 'number' ? item.percent : 0;
+  }
+
   /* The one button: the web's, but that something is always there for the focus to stand on. */
   function mainOf(s, stand) {
+    if (stand.mode === 'way') {
+      stand.text = TV.rows.told(stand.text, s.now.outage);
+      if (stand.text === 'On hold') stand.icon = 'i-clock';
+    }
     // A lost file is got again from the web alone.
     if (stand.mode !== 'none' && !(stand.mode === 'get' && s.now.plex && s.now.plex.request)) return stand;
     // Only Plex not answering can change by asking again.
@@ -692,8 +701,13 @@
       text = s.refused.text;
       bad = true;
     } else {
-      var line = W.line(s.data, s.now, !!s.data.admin);
-      if (line) { text = line.text; bad = line.bad; }
+      // Where the web says that an email comes, whether this person gets one or not.
+      var told = {};
+      for (var name in s.now) if (s.now.hasOwnProperty(name)) told[name] = s.now[name];
+      told.mail = 'on';
+      told.mailed = true;
+      var line = W.line(s.data, told, !!s.data.admin);
+      if (line) { text = line.text.replace(MAILED, TURNS_UP); bad = line.bad; }
       if (!text && s.playGo) text = s.playGo.left;
     }
     say(s.parts.note, text, 'tvt-note' + (bad ? ' is-err' : ''));
@@ -934,7 +948,13 @@
     if (row.mark === 'off' && deleted(season)) return 'Deleted';
     if (row.mark === 'off' && n.status !== 'not_out') return W.run([n], s.now).text;
     if (n.status === 'held' && n.airs && n.out) return episodesSaid(n.out);
-    return row.text.split(/ · |\. | to make | because /)[0];
+    return toldOf(s, n, row, row.text.split(/ · |\. | to make | because /)[0]);
+  }
+
+  /* *text* of the row of a season asked for, in the words of Find's list. */
+  function toldOf(s, n, row, text) {
+    if (!n.asked && !n.part) return text;
+    return TV.rows.told(text, n.part && /^(look|lost|wait|room)$/.test(row.mark) ? s.now.outage : null);
   }
 
   function tileOf(s, number) {
@@ -1028,7 +1048,7 @@
     var row = W.season(n, !!s.data.admin, s.now), said;
     if (n.evicted && row.mark === 'off') said = n.evicted.said;
     else if (n.status === 'not_asked' && !n.refusal && !n.part) said = 'Not here yet.' + (row.text ? ' ' + dot(row.text) : '');
-    else said = row.text ? dot(row.text) : '';
+    else said = row.text ? dot(toldOf(s, n, row, row.text)) : '';
     if (n.part && row.mark === 'lost') said += ' ' + W.told(n.part, !!s.data.admin, s.now.outage);
     var count = countOf(season);
     if (count && !/\bepisodes?\b/.test(said)) said += ' ' + episodesSaid(count) + '.';
@@ -1250,7 +1270,7 @@
     var name = s.data.title, evicted = s.now.evicted;
     TV.dialog({
       title: evicted ? 'Get it back?' : 'Get ' + (name.length > LONG_NAME ? 'this film' : name) + '?',
-      text: s.now.setup || (s.now.airs ? ONCE_OUT : SHOWS_UP),
+      text: s.now.setup || (s.now.airs ? ONCE_OUT : TURNS_UP),
       buttons: [{ label: evicted ? 'Get it back' : 'Get it', go: function () { if (evicted) again(s); else request(s, null); } }, { label: 'Not now' }],
     });
   }
@@ -1263,7 +1283,7 @@
     var numbers = seasonsAsked(s).map(function (season) { return season.number; });
     TV.dialog({
       title: 'Get it back?',
-      text: s.now.setup || 'Deleted by an admin. ' + who(numbers) + '. ' + SHOWS_UP,
+      text: s.now.setup || 'Deleted by an admin. ' + who(numbers) + '. ' + TURNS_UP,
       buttons: [{ label: 'Get it back', go: function () { request(s, numbers); } }, { label: 'Not now' }],
     });
   }
@@ -1273,7 +1293,7 @@
     var n = season.now, count = countOf(season), back = n.evicted || deleted(season);
     TV.dialog({
       title: 'Get ' + season.name + (back ? ' back?' : '?'),
-      text: s.now.setup || (deleted(season) ? 'Deleted by an admin. ' : '') + (n.status === 'not_out' ? ONCE_OUT : (count ? episodesSaid(count) + '. ' : '') + SHOWS_UP),
+      text: s.now.setup || (deleted(season) ? 'Deleted by an admin. ' : '') + (n.status === 'not_out' ? ONCE_OUT : (count ? episodesSaid(count) + '. ' : '') + TURNS_UP),
       buttons: [{ label: back ? 'Get it back' : 'Get it', go: function () { request(s, [season.number]); } }, { label: 'Not now' }],
     });
   }
@@ -1431,7 +1451,8 @@
     if (status === 409 && NO_VIEWER[got.error]) return null;
     if (got.setup) return { words: got.setup, ok: true };
     if (status === 200) {
-      return { words: sentence || title + (outcome === 'already_asked' ? ' was asked for already.' : ' is asked for. It shows in Downloads on Home.'), ok: true };
+      // Its button and its line say that it is asked for.
+      return { words: sentence || (outcome === 'already_asked' ? title + ' was asked for already.' : ''), ok: true };
     }
     if (outcome === 'already_downloading') return { words: title + ' is downloading already.', ok: true };
     if (outcome === 'already_asked' || (!outcome && (status === 409 || (status === 429 && got.duplicate)))) {
