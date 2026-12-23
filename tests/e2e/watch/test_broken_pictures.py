@@ -61,3 +61,23 @@ def test_a_top_pick_with_no_poster_to_load_keeps_its_title_beside_a_stand_in(
         _shot(page, browser, frames, f"top-pick-{viewport}")
     finally:
         capture.close(page)
+
+
+@pytest.mark.parametrize("viewport", ["390", "1280"])
+@pytest.mark.parametrize("watch_state", ["taste"], indirect=True)
+def test_a_check_in_poster_that_does_not_load_says_its_title(
+    browser: Any, watch_state: WatchApp, viewport: str, frames: Path
+) -> None:
+    page = _page(browser, watch_state, "amy", viewport)
+    try:
+        _no_pictures(page)
+        page.goto(f"{watch_state.url}/profile/taste")
+        dialog = page.locator("dialog.ck")
+        dialog.locator(".ck-tile").first.click()
+        large = dialog.locator(".ck-art > .ck-pp:has(img)").first
+        expect(large.locator("img")).to_be_hidden()
+        expect(large.locator(".ck-pp__name")).to_be_visible()
+        assert large.locator(".ck-pp__name").inner_text() == large.get_attribute("title")
+        _shot(page, browser, frames, f"check-in-{viewport}")
+    finally:
+        capture.close(page)
