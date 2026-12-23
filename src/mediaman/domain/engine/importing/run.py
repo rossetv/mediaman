@@ -93,6 +93,7 @@ from mediaman.domain.engine.importing.sample import (
     NotAVideo,
     RuntimeReader,
     is_cut_short,
+    read_parts,
     read_runtime,
 )
 from mediaman.domain.engine.importing.select import (
@@ -499,6 +500,23 @@ def disk_away(conn: sqlite3.Connection, path: str) -> bool:
     return not (_listable(path) if library is None else _mounted(conn, library))
 
 
+def _disk_fault(
+    conn: sqlite3.Connection, grab: GrabMatch, local_path: str, flagged: Sequence[Left]
+) -> str:
+    """What is wrong with the disks a download was looked through on, by which nothing found there
+    speaks against its release; "" where they are well."""
+    try:
+        for left in flagged:
+            if left.reason is Reason.UNKNOWN_RUNTIME:
+                read_parts(left.file.path)
+    except OSError as exc:
+        return unreadable_reason(conn, local_path, exc)
+    if disk_away(conn, local_path):
+        return DISK_AWAY
+    title = _title(conn, grab)
+    return "" if title is None else _root_fault(conn, title.root)
+
+
 def _library_of(path: str) -> str | None:
     """The library folder whose incoming folder *path* is in; None outside one."""
     parts = Path(path).parts
@@ -761,7 +779,7 @@ class Importer:
             # of them failed: that one does not wait for it.
             again = flagged is None or grab.state != "importing" or _failed(conn, grab.grab_id)
             if again and local_path:  # not without its job, as when only an old file is to go
-                flagged = self._plan(conn, grab, local_path, job)
+                flagged = self._plan_surely(conn, grab, local_path, job)
         except _Hold as hold:
             return self._held(conn, grab.grab_id, str(hold))
         except _Stop as stop:
@@ -1058,6 +1076,20 @@ class Importer:
         return listed * 60 if listed else None
 
     # --- planning -------------------------------------------------------------
+
+    def _plan_surely(
+        self, conn: sqlite3.Connection, grab: GrabMatch, local_path: str, job: DownloadJob
+    ) -> tuple[Left, ...]:
+        """``_plan``, whose word against the release counts only when a second look says so too and
+        the disks are there after it: a file on one that goes for a moment looks like a bad file."""
+        with contextlib.suppress(_NothingToImport):
+            return self._plan(conn, grab, local_path, job)
+        try:
+            return self._plan(conn, grab, local_path, job)
+        except _NothingToImport as nothing:
+            if fault := _disk_fault(conn, grab, local_path, nothing.flagged):
+                raise _Hold(fault) from None
+            raise
 
     def _plan(
         self, conn: sqlite3.Connection, grab: GrabMatch, local_path: str, job: DownloadJob

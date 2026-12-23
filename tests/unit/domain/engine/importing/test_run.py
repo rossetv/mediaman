@@ -21,7 +21,7 @@ from mediaman.domain.engine.clients.base import (
 )
 from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.failures import UNREAD_RUNTIME
-from mediaman.domain.engine.importing import sample, select
+from mediaman.domain.engine.importing import run, sample, select
 from mediaman.domain.engine.importing.run import (
     NO_VIDEO,
     NOT_A_VIDEO,
@@ -207,6 +207,53 @@ def test_a_video_cut_short_as_it_was_moved_to_a_full_disk_replaces_nothing(
     _grab(conn, [eps[0]], tracking="trk-2")
     assert importer.import_job(_job(tracking="trk-2"), str(job)).result is Result.FAILED
     assert conn.execute(blocked).fetchone()[0] == 1
+
+
+@pytest.mark.parametrize("lost", ["its disk", "the library's disk", "a bad sector"])
+def test_a_disk_lost_as_a_video_is_read_blames_no_release(conn, lib, show, monkeypatch, lost):
+    root, job = lib
+    _, eps = show
+    _video(job / f"{RELEASE}.mkv")
+    gid = _grab(conn, [eps[0]])
+    if lost == "the library's disk":
+        job = root.parent / "downloads" / "Example.Show.S01E01"
+        shutil.move(root / ".mediaman-incoming" / "mm-tv" / "Example.Show.S01E01", job)
+
+    def read(path):
+        if lost == "a bad sector":
+            monkeypatch.setattr(run, "read_parts", _no_answer)
+        elif not root.with_name("unplugged").exists():
+            root.rename(root.with_name("unplugged"))
+            root.mkdir()
+        return None
+
+    done = _importer(conn, minutes=50, read=read).import_job(_job(), str(job))
+
+    assert done.result is Result.HELD
+    how = "waits" if lost != "a bad sector" else "again"
+    assert run.ending(state.get_grab(conn, gid)["last_error"]) == how
+    assert conn.execute("SELECT COUNT(*) FROM engine_blocklist").fetchone()[0] == 0
+
+
+def _no_answer(path):
+    raise OSError(errno.EIO, "Input/output error", str(path))
+
+
+@pytest.mark.parametrize("unread", [1, 9], ids=["once", "each time"])
+def test_a_video_that_cannot_be_read_is_read_once_more_before_its_release_is_blamed(
+    conn, lib, show, unread
+):
+    _, job = lib
+    _, eps = show
+    _video(job / f"{RELEASE}.mkv")
+    gid = _grab(conn, [eps[0]])
+    says = [None] * unread + [3000.0] * 9
+
+    importer = _importer(conn, minutes=50, read=lambda _p: says.pop(0))
+    done = importer.import_job(_job(), str(job))
+
+    assert done.result is (Result.IMPORTED if unread == 1 else Result.FAILED)
+    assert state.get_grab(conn, gid)["last_error"] == (None if unread == 1 else UNREAD_RUNTIME)
 
 
 def test_a_copy_put_back_is_waited_for_like_any_deleted_file(conn, lib, show, monkeypatch):
