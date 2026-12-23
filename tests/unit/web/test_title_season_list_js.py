@@ -233,7 +233,7 @@ def test_a_season_only_some_of_which_is_fetched_offers_the_rest_by_one_press():
     assert out["row"] == "6 of 10 here · One more is looked for"
     assert out["press"] == "Get"
     assert [(e["n"], e["said"], e["on"]) for e in out["episodes"]] == [
-        (2, "Nearly there", None),
+        (2, "Almost ready", None),
         (3, "Looking for it", "true"),
         (4, "Not fetched", "false"),
     ]

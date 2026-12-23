@@ -174,7 +174,7 @@ def test_downloading_on_watch_lists_the_downloads_without_javascript(signed_in, 
     assert "coming soon" not in shown
 
 
-@pytest.mark.parametrize(("running", "said"), [(True, "Looking for a copy"), (False, "Wanted")])
+@pytest.mark.parametrize(("running", "said"), [(True, "Still looking"), (False, "Wanted")])
 def test_downloading_on_watch_without_javascript_says_looking_only_of_a_search_that_runs(
     signed_in, downloading, running, said
 ):

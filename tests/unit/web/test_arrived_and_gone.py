@@ -138,7 +138,7 @@ def test_a_film_deleted_after_it_arrived_is_not_here_and_can_be_asked_anew(
     after = _told(web)
 
     if ago == AT_ONCE:
-        assert (before["rows"], before["card"]) == (["movie-501"], ["Nearly there"])
+        assert (before["rows"], before["card"]) == (["movie-501"], ["Almost ready"])
     assert after == {"rows": [], "home": [], "card": []}
     assert home.film_stands() == (False, False)
     assert _open_asks(conn) == (0, 0)

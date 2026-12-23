@@ -1353,12 +1353,11 @@ def _not_out(
     ]
     if not searched:
         return {}
-    found: dict[TitleKey, date | None] = {}
-    for key in not_out_yet(engine, searched, today):
-        if key.kind == "movie":
-            title = engine.title_for("movie", tmdb_id=key.tmdb_id)
-            found[key] = title.release_date if title else None
-    return found
+    films = [key for key in not_out_yet(engine, searched, today) if key.kind == "movie"]
+    titles = engine.titles_for([("movie", key.tmdb_id, None, None) for key in films])
+    return {
+        key: title.release_date if title else None for key, title in zip(films, titles, strict=True)
+    }
 
 
 def _gathered(conn: sqlite3.Connection) -> Built:

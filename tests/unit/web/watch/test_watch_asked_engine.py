@@ -127,7 +127,7 @@ def test_a_title_still_looked_for_says_what_every_other_page_says_of_it(
 
     assert card["state"] == "queued"
     assert card["says"] == card_words.of_titles(conn)["movie-501"]["text"]
-    assert card["says"] == ("Not available yet" if found_nothing else "Looking for a copy")
+    assert card["says"] == ("Still looking" if found_nothing else "Finding it…")
 
 
 def test_a_title_asked_for_by_name_alone_shows_as_asked_for(conn, aoife, fake):
