@@ -11,10 +11,13 @@ import pytest
 
 from mediaman.domain.engine import config_store, state
 from mediaman.domain.engine.decide import planner
+from mediaman.domain.engine.decide.candidate import build_candidate
 from mediaman.domain.engine.decide.types import Unit
+from mediaman.domain.engine.indexers.newznab import NewznabItem
 from mediaman.domain.engine.library import store
 from mediaman.domain.engine.metadata import refresh
-from mediaman.domain.engine.metadata.refresh import RefreshSources, refresh_title
+from mediaman.domain.engine.metadata.refresh import RefreshSources, refresh_title, run_due_refreshes
+from mediaman.domain.engine.metadata.tvmaze import TvmazeError
 from mediaman.domain.engine.metadata.types import EpisodeInfo, SeasonInfo, SeriesInfo
 from mediaman.domain.engine.metadata.xem import XemError
 from mediaman.domain.engine.search import queries
@@ -50,7 +53,9 @@ class Sources:
     """The sources of one show; TVmaze lists what TMDB does unless told otherwise."""
 
     def __init__(self, seasons, *, anime=True, xem=(), tvmaze=None):
-        self.info = SeriesInfo(tmdb_id=1, title=SHOW, tvdb_id=9, seasons=seasons, anime=anime)
+        self.info = SeriesInfo(
+            tmdb_id=1, title=SHOW, tvdb_id=9, seasons=seasons, anime=anime, status="Ended"
+        )
         self.listing = seasons if tvmaze is None else tvmaze
         self.scene = xem
 
@@ -70,6 +75,8 @@ class Sources:
         return SimpleNamespace(tvmaze_id=77)
 
     def episodes(self, _tvmaze_id):
+        if isinstance(self.listing, Exception):
+            raise self.listing
         return self.listing
 
     def mapping(self, _tvdb_id):
@@ -135,6 +142,21 @@ def _held(conn, series: int) -> tuple:
         ],
         planner.wanted_lists(conn, NOW),
     )
+
+
+def _post(name: str) -> NewznabItem:
+    return NewznabItem(
+        title=name, guid="g", size=None, pubdate=None, indexer_id=1, categories=(), grabs=None,
+        link="https://indexer.example.invalid/get", tvdbid=None, imdbid=None, tmdbid=None,
+        tvmazeid=None,
+    )  # fmt: skip
+
+
+def _numbers(conn, series: int) -> list[tuple]:
+    return [
+        (e["absolute_number"], e["scene_season"], e["scene_episode"], e["scene_absolute"])
+        for e in store.list_episodes(conn, series)
+    ]
 
 
 def _absolute(conn, series: int) -> dict[tuple[int, int], int | None]:
@@ -227,12 +249,21 @@ def test_an_anime_library_makes_its_shows_anime(conn, track):
 # --- Shows that cannot be proven ------------------------------------------------------------
 
 
+def _grab(conn, series: int) -> int:
+    grab = state.begin_grab(
+        conn, tracking_id="t1", kind="tv", title_id=series, release_title="R", origin="press",
+        now=BEFORE, episode_ids=[store.list_episodes(conn, series)[1]["id"]],
+    )  # fmt: skip
+    state.set_grab_state(conn, grab, "downloading", BEFORE)
+    return grab
+
+
 def _stays(conn, series: int, sources: Sources) -> None:
     """A refresh leaves the show as it was, and is a refresh all the same."""
-    before, numbers = _held(conn, series), _absolute(conn, series)
+    before, numbers = _held(conn, series), _numbers(conn, series)
     assert refresh_title(conn, "series", series, NOW, sources.given()) is not None
     assert _type(conn, series) == "standard"
-    assert (_held(conn, series), _absolute(conn, series)) == (before, numbers)
+    assert (_held(conn, series), _numbers(conn, series)) == (before, numbers)
     assert not any(e["numbering_review"] for e in store.list_episodes(conn, series))
     assert store.get_series(conn, series)["last_refreshed_at"] == NOW.isoformat()
 
@@ -262,15 +293,20 @@ def test_a_show_with_a_file_that_does_not_fit_stays_as_it_is(conn, track, place,
     _stays(conn, series, sources)
 
 
-def test_a_split_season_whose_files_go_by_the_guides_numbers_stays_as_it_is(conn, track):
-    scene = tuple(
+def _one_ahead() -> tuple[EpisodeInfo, ...]:
+    """XEM's numbers for three seasons of three, of which releases call each after the first by
+    the number of the next."""
+    return tuple(
         EpisodeInfo(s, n, absolute_number=3 * (s - 1) + n, scene_season=1, scene_episode=3 * (s - 1) + n)
         if s == 1
         else EpisodeInfo(s, n, absolute_number=3 * (s - 1) + n, scene_season=s + 1, scene_episode=n)
         for s in (1, 2, 3)
         for n in (1, 2, 3)
     )  # fmt: skip
-    sources = Sources(_seasons(3, 3, 3), xem=scene)
+
+
+def test_a_split_season_whose_files_go_by_the_guides_numbers_stays_as_it_is(conn, track):
+    sources = Sources(_seasons(3, 3, 3), xem=_one_ahead())
     # Releases call the guide's second season their third, so this name is another's to them.
     series = track(sources, [((3, 1), "Lantern.Tide.S03E01.mkv")])
     _stays(conn, series, sources)
@@ -303,12 +339,7 @@ def test_a_show_waits_for_xem_to_answer(conn, track):
 def test_a_show_waits_for_its_download_to_land(conn, track):
     sources = Sources(_seasons(3))
     series = track(sources)
-    episode = store.list_episodes(conn, series)[0]["id"]
-    grab = state.begin_grab(
-        conn, tracking_id="t1", kind="tv", title_id=series, release_title="R", origin="press",
-        now=BEFORE, episode_ids=[episode],
-    )  # fmt: skip
-    state.set_grab_state(conn, grab, "downloading", BEFORE)
+    grab = _grab(conn, series)
     _stays(conn, series, sources)
 
     state.set_grab_state(conn, grab, "failed", BEFORE)
@@ -330,12 +361,116 @@ def test_a_show_moved_in_with_its_numbers_needs_an_absolute_one_for_each(conn, t
         _stays(conn, series, sources)
 
 
+def test_a_special_that_holds_the_next_number_does_not_hold_back_the_next_episode(conn, track):
+    sources = Sources(_seasons(3, specials=1))
+    series = track(sources, numbering_source="frozen", monitor_new="all")
+    conn.execute(
+        "UPDATE engine_episodes SET absolute_number ="
+        " CASE season_number WHEN 0 THEN 4 ELSE episode_number END"
+    )
+    conn.commit()
+    refresh_title(conn, "series", series, NOW, sources.given())
+    assert _type(conn, series) == "anime"
+
+    later = Sources(_seasons(4, specials=1))
+    refresh_title(conn, "series", series, NOW + timedelta(days=1), later.given())
+    [new] = [e for e in store.list_episodes(conn, series) if e["episode_number"] == 4]
+    assert (new["absolute_number"], new["numbering_review"]) == (4, 0)
+    ctx = load_context(conn, Unit("tv", series), NOW)
+    assert build_candidate(_post("[Kite] Lantern Tide - 04 [1080p]"), ctx).episode_ids == (
+        new["id"],
+    )
+
+
 def test_a_show_moved_in_with_one_number_on_two_episodes_stays_as_it_is(conn, track):
     sources = Sources(_seasons(3))
     series = track(sources, numbering_source="frozen")
     conn.execute("UPDATE engine_episodes SET absolute_number = MIN(episode_number, 2)")
     conn.commit()
     _stays(conn, series, sources)
+
+
+def test_a_show_that_stays_is_searched_for_and_read_by_the_guides_seasons(conn, track):
+    sources = Sources(_seasons(3, 3, 3), xem=_one_ahead())
+    series = track(sources, [((3, 1), "Lantern.Tide.S03E01.mkv")])
+    _stays(conn, series, sources)
+
+    ctx = load_context(conn, Unit("tv", series), NOW)
+    [second] = [e for e in ctx.episodes if (e.season, e.number) == (3, 2)]
+    item = _post("Lantern.Tide.S03E02.1080p.WEB-DL-KITE")
+    assert build_candidate(item, ctx).episode_ids == (second.id,)
+    assert {q.season for q in queries.episode_queries(ctx, [second])} == {3}
+
+
+# --- When it is looked at --------------------------------------------------------------------
+
+
+def _look(conn, sources: Sources, **after: float) -> int:
+    return run_due_refreshes(conn, NOW + timedelta(**after), 5, sources.given())
+
+
+@pytest.fixture
+def ended(conn, track):
+    """Track a Japanese show that ended years ago and was refreshed a day before NOW."""
+
+    def make(sources: Sources, files=(), language="ja") -> int:
+        series = track(sources, files, original_language=language, status="Ended")
+        day_before = (NOW - timedelta(days=1)).isoformat()
+        conn.execute("UPDATE engine_series SET last_refreshed_at = ?", (day_before,))
+        conn.commit()
+        return series
+
+    return make
+
+
+def test_an_ended_show_is_looked_at_soon_and_then_as_seldom_as_any(conn, ended):
+    sources = Sources(_seasons(3))
+    series = ended(sources)
+    assert _look(conn, sources) == 1
+    assert _type(conn, series) == "anime"
+    assert _look(conn, sources, days=1) == 0
+
+
+def test_an_ended_show_in_an_anime_library_is_looked_at_soon_whatever_its_language(conn, ended):
+    sources = Sources(_seasons(3), anime=False)
+    series = ended(sources, language="en")
+    assert _look(conn, sources) == 0
+    conn.execute("UPDATE engine_library_settings SET kind = 'anime'")
+    conn.commit()
+    assert _look(conn, sources) == 1
+    assert _type(conn, series) == "anime"
+
+
+@pytest.mark.parametrize("held_up_by", ["xem", "tvmaze", "download"])
+def test_a_show_only_held_up_is_tried_again_after_some_hours(conn, ended, held_up_by):
+    sources = Sources(_seasons(3))
+    series = ended(sources, [((1, 1), "[Kite] Lantern Tide - 01 [1080p].mkv")])
+    if held_up_by == "xem":
+        sources.scene = XemError("down")
+    elif held_up_by == "tvmaze":
+        sources.listing = TvmazeError("down")
+    else:
+        grab = _grab(conn, series)
+    assert _look(conn, sources) == 1
+    assert _type(conn, series) == "standard"
+
+    if held_up_by == "download":
+        state.set_grab_state(conn, grab, "failed", BEFORE)
+    sources.scene, sources.listing = (), sources.info.seasons
+    assert _look(conn, sources, hours=5) == 0
+    assert _look(conn, sources, hours=7) == 1
+    assert _type(conn, series) == "anime"
+    assert _look(conn, sources, hours=14) == 0
+
+
+@pytest.mark.parametrize("drama", [False, True], ids=["its files do not fit", "it is no anime"])
+def test_a_show_that_stays_is_not_asked_about_again_before_its_turn(conn, ended, drama):
+    sources = Sources(_seasons(3, 3), anime=not drama)
+    series = ended(sources, [((2, 2), "[Kite] Lantern Tide - 02 [1080p].mkv")])
+    assert _look(conn, sources) == 1
+    assert _type(conn, series) == "standard"
+    assert _look(conn, sources, days=1) == 0
+    assert _look(conn, sources, days=31) == 1
 
 
 # --- Cut short ------------------------------------------------------------------------------

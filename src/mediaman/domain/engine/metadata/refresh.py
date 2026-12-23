@@ -19,9 +19,10 @@ kept as aliases.
 
 A show tracked as any other, that is an anime by the one rule for all (``series_type_of``), becomes
 one with a refresh that proves each of its files still the episode it is held as when read so
-(``anime_fit``), and that puts no episode in doubt; else it stays as it is and the next refresh
-looks again. Only its type and the numbers it lacked change: what is wanted, its files and its
-folder stay.
+(``anime_fit``), and that puts no episode in doubt; else it stays as it is, with none of XEM's
+numbers, and the next refresh looks again. One that may be an anime is looked at within hours, and
+again after as many while only a source that is silent or a download holds it up. Only its type and
+the numbers it lacked change: what is wanted, its files and its folder stay.
 
 A series is always refreshed whole: ``refresh_episodes`` drops the episodes a list leaves out, so
 a partial list (the current season only) would delete the rest.
@@ -49,7 +50,7 @@ from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import Any
 
-from mediaman.domain.engine.config_store import get_library_settings
+from mediaman.domain.engine.config_store import get_library_settings, list_library_settings
 from mediaman.domain.engine.decide.whose import Show, Told, film_name_of, name_of, plain_name
 from mediaman.domain.engine.library import anime_fit, namesakes, store
 from mediaman.domain.engine.metadata import schedule
@@ -75,7 +76,7 @@ from mediaman.domain.engine.metadata.types import (
     SeriesInfo,
 )
 from mediaman.domain.engine.metadata.xem import XemClient, XemError
-from mediaman.domain.engine.release.series_type import series_type_of
+from mediaman.domain.engine.release.series_type import library_type, series_type_of
 from mediaman.platform.db import write_transaction
 
 logger = logging.getLogger(__name__)
@@ -86,6 +87,8 @@ RETRY_AFTER = timedelta(hours=1)
 MIN_GAP = timedelta(hours=1)
 _RATE_LIMIT_PAUSE = timedelta(minutes=15)
 _AUTH_PAUSE = timedelta(hours=1)
+#: A show that may be an anime and is not tracked as one is looked at this long after its refresh.
+_ANIME_AGAIN = timedelta(hours=6)
 #: Most per-episode TVDB id reads one frozen series' refresh makes; the rest wait for the next.
 _TVDB_LOOKUPS = 40
 #: An episode TMDB had no TVDB id for is asked about again after this long: it may have one by then.
@@ -112,6 +115,7 @@ _TVDB_IDS = "tvdb_ids:"  # series' TMDB id
 _BY_DATE = "posted_by_date:"  # series id: news or a talk show
 _XEM_UNMAPPED = "xem_unmapped:"  # series id: XEM last had no mapping for it
 _XEM_AWAITED = "xem_awaited:"  # series id: its numbers wait for XEM to answer
+_ANIME_LOOKED = "anime_looked:"  # series id: "1", or "waits" while something only holds it up
 _UNPLACED = "unplaced:"  # frozen series id: the new episodes already put up for review
 #: TMDB's code for an absolute-order episode group.
 _ABSOLUTE_GROUP = 2
@@ -204,10 +208,18 @@ def refresh_title(
     try:
         with write_transaction(conn):
             if isinstance(read, _Series):
-                if read.as_anime and _becomes_anime(conn, title_id, read.as_anime, stamp):
+                # The files of a download are read by the type the show has as they land.
+                held_up = read.as_anime is not None and bool(store.held_episodes(conn, title_id))
+                if (
+                    read.as_anime
+                    and not held_up
+                    and _becomes_anime(conn, title_id, read.as_anime, stamp)
+                ):
                     read = read.as_anime
                 else:
                     _write_series(conn, title_id, read, stamp)
+                waits = held_up or read.anime_waits
+                _remember(conn, f"{_ANIME_LOOKED}{title_id}", "waits" if waits else "1")
             else:
                 _write_movie(conn, title_id, read, stamp)
                 if films is not None:
@@ -265,11 +277,38 @@ def _due(
     asked = namesakes.films_asked(conn)
     recent = _recent_episodes(conn, at)
     awaited = _keys(conn, _XEM_AWAITED)
-    for row in conn.execute("SELECT id, last_refreshed_at, status FROM engine_series"):
+    looked = {
+        r["key"]: r["value"]
+        for r in conn.execute(
+            "SELECT key, value FROM engine_meta WHERE key LIKE ?", (f"{_ANIME_LOOKED}%",)
+        )
+    }
+    of_anime = {
+        lib["plex_library_id"]
+        for lib in list_library_settings(conn)
+        if library_type(lib) == "anime"
+    }
+    for row in conn.execute(
+        "SELECT id, last_refreshed_at, status, series_type, original_language, plex_library_id"
+        " FROM engine_series"
+    ):
         if _skip(sources, ("series", row["id"]), row["last_refreshed_at"], at):
             continue
-        if f"{_XEM_AWAITED}{row['id']}" in awaited or schedule.series_due(
-            row["last_refreshed_at"], row["status"], recent.get(row["id"], ()), at
+        seen = looked.get(f"{_ANIME_LOOKED}{row['id']}")
+        to_look_at = row["series_type"] != "anime" and (
+            seen == "waits"
+            or (
+                seen is None
+                and (row["original_language"] == "ja" or row["plex_library_id"] in of_anime)
+            )
+        )
+        if (
+            f"{_XEM_AWAITED}{row['id']}" in awaited
+            or schedule.series_due(
+                row["last_refreshed_at"], row["status"], recent.get(row["id"], ()), at
+            )
+            # That says yes to one whose time cannot be read.
+            or (to_look_at and _when(row["last_refreshed_at"]) <= at - _ANIME_AGAIN)
         ):
             found.append((row["last_refreshed_at"] or "", "series", row["id"]))
     dated = _keys(conn, _HOME_DATE_KNOWN)
@@ -377,6 +416,8 @@ class _Series:
     #: The same read as an anime's, for a show that is one and is not tracked so; None where that
     #: would put in doubt an episode that is not.
     as_anime: _Series | None = None
+    #: A source that is silent may be all that keeps the show from being read as an anime's.
+    anime_waits: bool = False
 
 
 def _read_series(
@@ -424,14 +465,14 @@ def _read_series(
         source,
         group=group,
         tvmaze=listing,
-        xem=xem,
         absolute_group=absolute_group,
         stored=stored,
         downloading=store.held_episodes(conn, row["id"]) if stored else (),
         tvdb_ids=tvdb_ids,
         anime_entries=_anime_entries(sources, row["tmdb_id"]) if anime else (),
     )
-    plan = numbered(series_type=row["series_type"])
+    # Releases of one that stays as it is are read by the source's own seasons, not by XEM's.
+    plan = numbered(series_type=row["series_type"], xem=xem if tracked_so else ())
     # Those it can only not place are put up for review one by one.
     left_out = [e for e in plan.unmatched if e not in plan.new_unplaced]
     if source == "frozen" and left_out:
@@ -444,20 +485,24 @@ def _read_series(
         plan = _without_numbers(plan, frozen=source == "frozen")
     others = _read_namesakes(conn, row["id"], info, tmdb, at)
 
-    def written(plan: RefreshPlan, as_anime: _Series | None = None) -> _Series:
+    def written(
+        plan: RefreshPlan, as_anime: _Series | None = None, *, waits: bool = False
+    ) -> _Series:
         # Of a frozen series, one whose TVDB id is not read yet may be any stored episode.
         untied = {(e.season_number, e.episode_number) for e in plan.unmatched} if stored else set()
         whole = info.whole and untied <= (tvdb_ids or {}).keys()
         return _Series(
             info, plan, tvmaze_id, scene_names, reads, xem_mapped, awaits_xem and tracked_so,
-            others, frozenset(untied) if whole else None, as_anime,
+            others, frozenset(untied) if whole else None, as_anime, waits,
         )  # fmt: skip
 
-    if anime and not tracked_so and not awaits_xem:
-        renumbered = numbered(series_type="anime")
-        if _doubted(renumbered) <= _doubted(plan):
-            return written(plan, written(renumbered))
-    return written(plan)
+    if not anime or tracked_so:
+        return written(plan)
+    waits = awaits_xem or (sources.tvmaze is not None and listing is None)
+    renumbered = None if awaits_xem else numbered(series_type="anime", xem=xem)
+    if renumbered is None or not _doubted(renumbered) <= _doubted(plan):
+        return written(plan, waits=waits)
+    return written(plan, written(renumbered), waits=waits)
 
 
 def _doubted(plan: RefreshPlan) -> set[tuple[int, int]]:
@@ -670,10 +715,7 @@ def _anime_entries(sources: RefreshSources, tmdb_id: int) -> tuple[AnimeEntry, .
 
 
 def _becomes_anime(conn: sqlite3.Connection, series_id: int, read: _Series, stamp: str) -> bool:
-    """Write a show as the anime it is *read* as, and keep that only where its files fit it. One
-    with a download under way waits: its files are read by the type the show has as they land."""
-    if store.held_episodes(conn, series_id):
-        return False
+    """Write a show as the anime it is *read* as, and keep that only where its files fit it."""
     conn.execute("SAVEPOINT becomes_anime")
     conn.execute("UPDATE engine_series SET series_type = 'anime' WHERE id = ?", (series_id,))
     _write_series(conn, series_id, read, stamp)

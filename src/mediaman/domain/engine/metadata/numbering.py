@@ -798,7 +798,10 @@ class _Absolutes:
         self._in_group = in_group
         self._places = {_place_of(r) for r in rows}
         self._numbers = {
-            _place_of(r): r["absolute_number"] for r in rows if r["absolute_number"] is not None
+            _place_of(r): r["absolute_number"]
+            for r in rows
+            # A special's may be one that the show's own count has yet to reach.
+            if r["season_number"] > 0 and r["absolute_number"] is not None
         }
 
     def give(

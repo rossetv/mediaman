@@ -92,6 +92,7 @@ class Driver(Protocol):
         seasons: Mapping[int, Sequence[date | None]],
         year: int | None = None,
         titles: Mapping[EpisodeRef, str] | None = None,
+        anime: bool = False,
     ) -> None: ...
     def add_episodes(self, tmdb_id: int, season: int, dates: Sequence[date | None]) -> None: ...
     def offer(self, release: Release) -> None: ...
@@ -130,6 +131,9 @@ class _Catalog:
         return ()
 
     def named_films(self, _name: str, _year: int) -> tuple:
+        return ()
+
+    def episode_groups(self, _tmdb_id: int) -> tuple[()]:
         return ()
 
     def series(self, tmdb_id: int) -> SeriesInfo:
@@ -354,10 +358,12 @@ class LiveWorld:
             digital_date=None if release_date is None else release_date.isoformat(),
         )  # fmt: skip
 
-    def know_show(self, tmdb_id, name, *, tvdb_id, seasons, year=None, titles=None) -> None:
+    def know_show(
+        self, tmdb_id, name, *, tvdb_id, seasons, year=None, titles=None, anime=False
+    ) -> None:
         titles = titles or {}
         self.catalog.shows[tmdb_id] = SeriesInfo(
-            tmdb_id, name, tvdb_id=tvdb_id, year=year,
+            tmdb_id, name, tvdb_id=tvdb_id, year=year, anime=anime,
             seasons=tuple(
                 SeasonInfo(number, tuple(
                     EpisodeInfo(number, n, title=titles.get(EpisodeRef(number, n)),
@@ -492,6 +498,13 @@ def world(request):
         titles={EpisodeRef(1, 1): "The Lamp Room", EpisodeRef(1, 2): "Low Tide"},
     )
     return engine, driver
+
+
+def test_a_show_is_an_anime_by_what_the_source_knows_of_it(world):
+    engine, driver = world
+    driver.know_show(602, "Lantern Tide", tvdb_id=9602, seasons={1: [TODAY]}, anime=True)
+    assert engine.add_title(TitleKey("tv", 602)).title.anime
+    assert not engine.add_title(SHOW).title.anime
 
 
 def _film(guid: str = "f1", **changes) -> Release:

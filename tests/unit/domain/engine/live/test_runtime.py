@@ -971,6 +971,17 @@ def test_the_anime_list_is_read_for_an_anime_and_for_a_show_that_may_be_one(
     assert bool(asked) is read
 
 
+def test_the_anime_list_is_read_before_the_shows_it_may_number(
+    conn, monkeypatch, tmp_path, stopped
+):
+    world = World(conn, monkeypatch, tmp_path, "on")
+    stopped(world)
+    monkeypatch.setattr(world.runtime.ticker, "start", lambda: None)
+    assert world.runtime.start() is not None
+    jobs = list(world.runtime.ticker._due)
+    assert jobs.index("anime-list") < jobs.index("refresh")
+
+
 @pytest.mark.parametrize(
     ("asked_by", "age_s", "forward"),
     [

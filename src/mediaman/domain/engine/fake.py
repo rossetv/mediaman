@@ -100,6 +100,7 @@ class _Meta:
     release_date: date | None = None
     episodes: dict[EpisodeRef, date | None] = field(default_factory=dict)
     titles: dict[EpisodeRef, str] = field(default_factory=dict)
+    anime: bool = False
 
 
 @dataclass
@@ -203,6 +204,7 @@ class FakeEngine:
         seasons: Mapping[int, Sequence[date | None]],
         year: int | None = None,
         titles: Mapping[EpisodeRef, str] | None = None,
+        anime: bool = False,
     ) -> None:
         """The metadata source knows this show: each season's episodes' air dates, from 1, and
         the titles of those that have one. Episodes it adds once the show is tracked come
@@ -212,7 +214,7 @@ class FakeEngine:
             for season, dates in seasons.items()
             for number, aired in enumerate(dates, start=1)
         }
-        meta = _Meta(name, year, tvdb_id, episodes=episodes, titles=dict(titles or {}))
+        meta = _Meta(name, year, tvdb_id, episodes=episodes, titles=dict(titles or {}), anime=anime)
         self._catalog[TitleKey("tv", tmdb_id)] = meta
 
     def add_episodes(self, tmdb_id: int, season: int, dates: Sequence[date | None]) -> None:
@@ -378,9 +380,9 @@ class FakeEngine:
         units = self._units(key, seasons, specials=seasons is not None)
         tracked = self._titles.get(key)
         if tracked is None:
-            root = self._roots[key.kind]
+            root = self._roots["anime" if meta.anime else key.kind]
             folder = f"{root}/{meta.name}" + (f" ({meta.year})" if key.kind == "movie" else "")
-            title = Title(key, meta.name, meta.year, meta.tvdb_id, False, folder,
+            title = Title(key, meta.name, meta.year, meta.tvdb_id, meta.anime, folder,
                           release_date=meta.release_date)  # fmt: skip
             tracked = self._titles[key] = _Tracked(title, root)
             outcome = AddOutcome.ADDED

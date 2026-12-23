@@ -19,8 +19,13 @@ def resolve_series_type(title_override: str | None, library_default: str) -> Ser
     return "standard"
 
 
+def library_type(library: Mapping[str, Any] | None) -> SeriesType:
+    """The type the settings of a library give every show in it."""
+    held = () if library is None else (library["kind"], library["series_type_default"])
+    return "anime" if "anime" in held else "standard"
+
+
 def series_type_of(info: SeriesInfo, library: Mapping[str, Any] | None) -> SeriesType:
     """The type of a show, the same however it comes to the library: anime where TMDB's own
-    record says so, or where the settings of its *library* have all in it as anime."""
-    held = () if library is None else (library["kind"], library["series_type_default"])
-    return "anime" if info.anime or "anime" in held else "standard"
+    record says so, or where its *library* has all in it as anime."""
+    return "anime" if info.anime else library_type(library)

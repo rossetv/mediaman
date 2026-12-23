@@ -313,16 +313,19 @@ def _show_plex(*extra):
     return FakePlex(seasons=[_season(1, [(1, EP1), (2, EP2)]), *extra])
 
 
-@pytest.mark.parametrize("anime", [True, False])
-def test_a_show_is_taken_as_anime_by_tmdbs_record_whatever_plex_lists_it_as(conn, libs, anime):
+def test_a_show_is_taken_as_any_other_and_looked_at_next_for_what_its_files_say(conn, libs):
     _tv(conn, libs)
-    season = _season(1, [(1, EP1), (2, EP2)]) | {"is_anime": not anime}
+    adopt_from_plex(conn, _show_plex(), FakeTmdb(replace(_info(), anime=True)), now=NOW)
 
-    info = replace(_info(), anime=anime)
-    adopt_from_plex(conn, FakePlex(seasons=[season]), FakeTmdb(info), now=NOW)
+    show = conn.execute("SELECT * FROM engine_series").fetchone()
+    assert (show["series_type"], show["last_refreshed_at"]) == ("standard", None)
 
-    kind = conn.execute("SELECT series_type FROM engine_series").fetchone()[0]
-    assert kind == ("anime" if anime else "standard")
+
+def test_a_show_in_an_anime_library_is_taken_as_anime(conn, libs):
+    libs(library="2", kind="anime", root="/media/tv")
+    adopt_from_plex(conn, _show_plex(), FakeTmdb(_info()), now=NOW)
+
+    assert conn.execute("SELECT series_type FROM engine_series").fetchone()[0] == "anime"
 
 
 def test_a_show_gets_its_episodes_from_tmdb_and_its_files_attached(conn, libs):

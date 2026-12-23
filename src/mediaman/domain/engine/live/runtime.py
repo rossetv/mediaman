@@ -478,8 +478,9 @@ class Runtime:
             tk.register("room-for-searches", SEARCH_EVERY_S, room)
             tk.register("upgrades-waiting", QUEUE_EVERY_S, upgrades)
         tk.register("search", SEARCH_EVERY_S, search)
-        tk.register("refresh", REFRESH_EVERY_S, refresh)
+        # Before the refresh, which may number a show by it.
         tk.register("anime-list", ANIME_LIST_EVERY_S, anime_list)
+        tk.register("refresh", REFRESH_EVERY_S, refresh)
         tk.register("prune-events", PRUNE_EVERY_S, prune)
         tk.register("show-asked", SEARCH_EVERY_S, show_asked)
         tk.register("settings", SETTINGS_EVERY_S, reload_indexers)
