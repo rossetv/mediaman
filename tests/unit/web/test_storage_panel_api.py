@@ -64,8 +64,8 @@ def _downloads_on(monkeypatch):
 
 
 @pytest.fixture
-def app(app_factory, conn):
-    return app_factory(dashboard_router, conn=conn)
+def app(app_factory, conn, db_path):
+    return app_factory(dashboard_router, conn=conn, state_extras={"db_path": str(db_path)})
 
 
 @pytest.fixture
@@ -74,8 +74,9 @@ def client(app, authed_client, conn):
 
 
 @pytest.fixture
-def get(client):
+def get(app, client):
     def _get(path: str):
+        app.state.storage_answer = None  # what the test changed since is read, not the kept
         resp = client.get(path)
         assert resp.status_code == 200, resp.text
         return resp.json()
@@ -1206,7 +1207,7 @@ class TestOneReadOfTheDisksAtATime:
         monkeypatch.setattr(_data, "available", hung)
         monkeypatch.setattr(_one_read, "WAIT_S", 0.05)
         with ThreadPoolExecutor(1) as pool:
-            stuck = pool.submit(client.get, "/api/dashboard/stats")
+            stuck = pool.submit(client.get, "/api/dashboard/reclaimable")
             assert read.running.wait(10)
             try:
                 codes = [client.get(path).status_code for path in PATHS[:3]]

@@ -71,6 +71,8 @@ _sessions_read: tuple[float, list[PlexSession] | None] | None = None
 _LOW_SHARE = 0.10
 _NEARLY_OUT_SHARE = 0.05
 
+DISKS_SILENT = "The disks are not answering. Try again in a moment."
+
 KIND_ROWS = (*KINDS, "other")
 # What each notice is shown over; a notice about one disk is shown on the Storage tab alone.
 _BOTH_TABS = ("storage", "reclaimable")
@@ -122,7 +124,7 @@ def read_storage(conn: sqlite3.Connection, secret_key: str, cfg: EvictionConfig)
     try:
         return _storage_reads.get(cfg, read)
     except TimeoutError as exc:
-        raise HTTPException(503, "The disks are not answering. Try again in a moment.") from exc
+        raise HTTPException(503, DISKS_SILENT) from exc
 
 
 def _disk_state(figures: DiskFigures, notice: NoticeRow | None) -> str:

@@ -26,6 +26,7 @@
   transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
 }
 .space-meter[aria-expanded="true"] { color: var(--t1); }
+.has-old-figures :is(.space-meter__bar, .space-meter__free, #space-storage) { opacity: .5; }
 .wbar .profile-ava { transition: transform var(--dur-open) var(--ease-spring); }
 /* Under a pointer the bar thickens a hair and its fill brightens; the sign comes forward. */
 @media (hover: hover) {

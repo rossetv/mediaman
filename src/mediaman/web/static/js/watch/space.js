@@ -49,7 +49,7 @@
   var INK_W = 100; // the width the tab's pill is scaled from
   var LIVE_MS = 2000; // how often to ask while room is made or a title comes back
   var IDLE_MS = 15000; // and otherwise, while the panel is open
-  var MISSED_MS = [5000, 15000, 60000]; // from one failed ask for the meter's first figures to the next
+  var AGAIN_MS = [2000, 5000, 15000, 60000]; // while the meter has no figures, or newer ones are read
   var DONE_MS = 150; // keeps and deletes that end within this of each other ask for the figures once
   var AGAIN_FAST_MS = 5 * 60 * 1000; // how long a title asked for again is asked after often: one may never come
   var PLAY_MS = 1300; // from Ready to Play
@@ -76,7 +76,7 @@
   var newCount = 0; // evictions come since the Evicted tab was last looked at
   var knownEvicted = null; // the evicted rows' ids already seen
   var pollTimer = null;
-  var misses = 0; // failed asks in a row for the meter's first figures
+  var asks = 0; // asks in a row that did not bring the newest figures
 
   /* ── Small things ── */
 
@@ -389,7 +389,7 @@
   var refreshWaiting = false;
 
   function get(url) {
-    return MM.api.get(url).then(function (data) { return { data: data }; }, function () { return { error: true }; });
+    return MM.api.get(url).then(function (data) { return { data: data }; }, function (err) { return { error: true, silent: err.status === 503 }; });
   }
 
   /* Ask again for everything that is, or will be, on show. Resolves true when the page shows the
@@ -407,7 +407,8 @@
     ]).then(whenLanded).then(function (got) {
       if (seq !== refreshSeq) return false;
       if (gen !== keepGen) return refresh();
-      failed.stats = got[0].error && !stats;
+      // Told that there are none, the figures from before are shown no longer.
+      failed.stats = got[0].error && (!stats || got[0].silent || failed.stats);
       if (got[0].data) stats = got[0].data;
       if (got[1]) {
         failed.recl = got[1].error && !recl;
@@ -427,24 +428,27 @@
 
   function refreshQuietly() { refresh().catch(function () {}); }
 
-  /* The meter's figures that did not come, asked for again once somebody can see them. */
+  function behind() { return !stats || failed.stats || stats.reading; }
+
+  /* The meter's figures that did not come, or are not the newest, asked for again once somebody
+     can see them. */
   function askWhenSeen() {
     if (document.visibilityState !== 'hidden') { refreshQuietly(); return; }
-    document.addEventListener('visibilitychange', function () { if (!stats) refreshQuietly(); }, { once: true });
+    document.addEventListener('visibilitychange', function () { if (behind()) refreshQuietly(); }, { once: true });
   }
 
   /* While open, the panel follows the server: often while room is made or a title comes back.
-     Closed, it asks only until the meter has its first figures. */
+     Closed, it asks only until the meter has the newest figures. */
   function schedule() {
     clearTimeout(pollTimer);
-    if (stats) misses = 0;
+    if (!behind()) asks = 0;
     if (!isOpen) {
-      if (!stats) pollTimer = setTimeout(MM.api.poll(askWhenSeen), MISSED_MS[Math.min(misses++, MISSED_MS.length - 1)]);
+      if (behind()) pollTimer = setTimeout(MM.api.poll(askWhenSeen), AGAIN_MS[Math.min(asks++, AGAIN_MS.length - 1)]);
       return;
     }
     var now = Date.now();
     var coming = Object.keys(again).filter(function (id) { return !again[id].done; });
-    var busy = stats && stats.notices.some(function (n) { return n.kind === 'making_room'; }) ||
+    var busy = stats && (stats.reading || stats.notices.some(function (n) { return n.kind === 'making_room'; })) ||
       coming.some(function (id) { return now - again[id].since < AGAIN_FAST_MS; });
     pollTimer = setTimeout(MM.api.poll(function () {
       if (coming.length) followDownloads();
@@ -510,6 +514,8 @@
   function cutting(k) { return drill === k && LISTED.indexOf(k) >= 0 && (pinned === 'stays' || pinned === 'room'); }
 
   function render() {
+    // Figures from before the person's own press are drawn dim, until those that show it come.
+    document.documentElement.classList.toggle('has-old-figures', !failed.stats && !!stats && !!stats.outdated);
     renderMeters();
     if (!isOpen) return;
     renderFoot();
@@ -571,14 +577,14 @@
   function meterLabel() {
     var s = stats.storage;
     return 'Storage: ' + size(s.available_bytes) + ' available of ' + size(s.total_bytes) + ': ' +
-      size(s.free_bytes) + ' free and ' + size(counted()) + ' reclaimable';
+      size(s.free_bytes) + ' free and ' + size(counted()) + ' reclaimable' + (stats.outdated ? ', being read again' : '');
   }
 
   function renderMeters() {
     toArray(document.querySelectorAll('.space-meter')).forEach(function (b) {
       if (!stats && !failed.stats) return; // still loading
       b.removeAttribute('aria-busy');
-      var s = stats && stats.storage;
+      var s = !failed.stats && stats && stats.storage;
       if (!s || !s.readable || !s.total_bytes) {
         b.textContent = '';
         b.className = 'space-meter';
@@ -1653,7 +1659,7 @@
 
   function renderStorage() {
     var pane = panes.storage;
-    if (!stats) {
+    if (!stats || failed.stats) {
       if (!failed.stats || storageShape === 'failed') return;
       storageShape = 'failed';
       redraw(pane, function () { pane.append(failure('Couldn’t load storage.', tryAgain)); });

@@ -8,10 +8,10 @@ from __future__ import annotations
 
 import contextlib
 import logging
-from functools import partial
+import sqlite3
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 
 from mediaman.domain.auth.middleware import get_current_admin
@@ -19,9 +19,15 @@ from mediaman.domain.engine.gate import engine_mode
 from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.platform.db import get_db, open_thread_connection
 from mediaman.shared.format import format_bytes
-from mediaman.web.repository.dashboard import fetch_notices, fetch_reclaimed_chart, storage_mark
+from mediaman.web.repository.dashboard import (
+    StorageMark,
+    fetch_notices,
+    fetch_reclaimed_chart,
+    last_press,
+    storage_mark,
+)
 from mediaman.web.routes.dashboard import eviction
-from mediaman.web.routes.dashboard._data import read_storage, space_stats
+from mediaman.web.routes.dashboard._data import DISKS_SILENT, read_storage, space_stats
 from mediaman.web.routes.dashboard._lists import evicted_list, heaviest, reclaimable_lines
 from mediaman.web.routes.dashboard._one_read import KeptRead
 
@@ -35,20 +41,31 @@ router.include_router(eviction.router)
 def api_dashboard_stats(
     request: Request, username: str = Depends(get_current_admin)
 ) -> JSONResponse:
-    """The storage figures, kept a while (``KeptRead``): every admin page asks for them."""
+    """The storage figures, the kept ones at once (``KeptRead``): every admin page asks for them.
+
+    ``reading`` says that newer ones are on their way, ``outdated`` that these do not show what
+    the asker did last; only then, and with none kept, does the ask wait, for a moment.
+    """
     conn, state = get_db(), request.app.state
     secret_key = state.config.secret_key
 
-    def aside() -> dict[str, object]:
+    def mark(of: sqlite3.Connection) -> StorageMark:
+        return storage_mark(of, engine_mode(), read_eviction_config(of))
+
+    def read() -> tuple[StorageMark, dict[str, object]]:
         with contextlib.closing(open_thread_connection(state.db_path)) as own:
-            return space_stats(own, secret_key)
+            return mark(own), space_stats(own, secret_key)
 
     if getattr(state, "storage_answer", None) is None:
         state.storage_answer = KeptRead()
-    key = (engine_mode(), read_eviction_config(conn), *storage_mark(conn))
-    return JSONResponse(
-        state.storage_answer.get(key, partial(space_stats, conn, secret_key), aside)
-    )
+    now, pressed = mark(conn), last_press(conn, username)
+    try:
+        answer, reading, outdated = state.storage_answer.get(
+            now, lambda kept: kept.settings == now.settings and kept.last_line >= pressed, read
+        )
+    except TimeoutError as exc:
+        raise HTTPException(503, DISKS_SILENT) from exc
+    return JSONResponse({**answer, "reading": reading, "outdated": outdated})
 
 
 @router.get("/api/dashboard/reclaimable")

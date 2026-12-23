@@ -592,15 +592,25 @@ def test_the_meter_says_the_figures_did_not_come_and_asks_again_until_they_do() 
     loading = ["space-meter space-meter--off", None]
     # each pause longer than the last, up to a minute, with the panel closed all along
     assert out["missed"] == [
-        [*loading, 1, [5000]],
-        [*loading, 2, [15000]],
-        [*loading, 3, [60000]],
+        [*loading, 1, [2000]],
+        [*loading, 2, [5000]],
+        [*loading, 3, [15000]],
         [*loading, 4, [60000]],
+        [*loading, 5, [60000]],
     ]
     # nobody sees it: it asks once the page is looked at again, and no more once figures come
-    assert out["hidden"] == [*loading, 4, []]
-    assert out["came"] == ["space-meter", None, 5, []]
+    assert out["hidden"] == [*loading, 5, []]
+    assert out["came"] == ["space-meter", None, 6, []]
     assert out["words"] == "1.17 TB available"
+
+
+def test_the_meter_asks_again_for_newer_figures_and_dims_those_from_before_a_press() -> None:
+    out = _run("meterFollows")
+    assert out["kept"] == ["1.17 TB available", False, 1, [2000]]
+    assert out["newest"] == ["500 GB available", False, 2, []]
+    assert out["pressed"] == ["500 GB available", True, 3, [2000]]
+    assert out["shown"] == ["600 GB available", False, 4, []]
+    assert out["silent"] == ["Can’t load storage", False, 5, [2000]]
 
 
 def test_a_notice_is_read_again_when_its_words_change_and_never_for_figures_alone() -> None:

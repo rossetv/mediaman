@@ -330,10 +330,10 @@ const scenarios = {
     const p = await page((s) => { s.fail['/api/dashboard/stats'] = { status: 503 }; });
     const m = p.$('meter');
     const asks = () => p.server.calls.filter((c) => c[1] === '/api/dashboard/stats').length;
-    const next = () => p.waits().filter((ms) => ms >= 5000);
+    const next = () => p.waits().filter((ms) => ms >= 2000);
     const look = () => [m.className, m.getAttribute('aria-busy'), asks(), next()];
     const out = { missed: [look()] };
-    for (const ms of [5000, 15000, 60000]) { await p.run(ms); out.missed.push(look()); }
+    for (const ms of [2000, 5000, 15000, 60000]) { await p.run(ms); out.missed.push(look()); }
     p.doc.visibilityState = 'hidden';
     await p.run(60000);
     out.hidden = look();
@@ -343,6 +343,31 @@ const scenarios = {
     await settle();
     out.came = look();
     out.words = p.text('#meter');
+    return out;
+  },
+
+  // Kept figures come first, then the newest; then a delete the first answer does not show yet;
+  // then none that can be told.
+  async meterFollows() {
+    const p = await page((s) => { s.stats.reading = true; });
+    const asks = () => p.server.calls.filter((c) => c[1] === '/api/dashboard/stats').length;
+    const look = () => [p.text('#meter'), p.doc.documentElement.classList.contains('has-old-figures'), asks(), p.waits().filter((ms) => ms >= 2000)];
+    const tell = (free, reading, outdated) => Object.assign(p.server.stats, { reading, outdated }) && (p.server.stats.storage.available_bytes = free * 1024 ** 3);
+    const out = { kept: look() };
+    tell(500, false, false);
+    await p.run(2000);
+    out.newest = look();
+    tell(500, true, true);
+    p.doc.dispatchEvent({ type: 'mm:watch-admin', detail: { phase: 'done', action: 'delete', id: 'a' } });
+    await p.run(1000);
+    out.pressed = look();
+    tell(600, false, false);
+    await p.run(2000);
+    out.shown = look();
+    p.server.fail['/api/dashboard/stats'] = { status: 503 };
+    p.doc.dispatchEvent({ type: 'mm:watch-admin', detail: { phase: 'done', action: 'keep', id: 'b' } });
+    await p.run(1000);
+    out.silent = look();
     return out;
   },
 
