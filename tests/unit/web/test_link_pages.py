@@ -55,8 +55,8 @@ _ON = {"token": "t0k", "do": "on", "back": "b4ck"}
         ("ask", {}, "Stop the weekly mail?", [(_STOP, "Stop")]),
         ("done", {}, "The weekly mail is off", [(_ON, "Turn it back on")]),
         ("on", {}, "The weekly mail is on", []),
-        ("already", {}, "The weekly mail is already off", [(_ON, "Turn it back on")]),
-        ("already", {"back": ""}, "The weekly mail is already off", []),
+        ("already", {}, "The weekly mail is already off", []),
+        ("unused", {"token": "", "back": ""}, "That address isn’t used any more", []),
         ("failed", {"do": "stop"}, "Stop the weekly mail?", [(_STOP, "Try again")]),
         ("failed", {"do": "on"}, "Turn the weekly mail back on?", [(_ON, "Try again")]),
         ("old", {"email": "", "token": "", "back": ""}, "This link is too old", []),
@@ -79,8 +79,9 @@ def test_stopping_the_mails_about_requests_names_those() -> None:
     assert "still come" in _stop("ask") and "still come" not in _stop("ask", "asked")
 
 
-def test_a_link_too_old_leads_to_the_notifications_after_a_sign_in() -> None:
-    html = _stop("old", email="", token="", back="")
+@pytest.mark.parametrize("state", ["old", "already"])
+def test_where_nothing_is_pressed_the_mail_settings_are_after_a_sign_in(state: str) -> None:
+    html = _stop(state, back="")
 
     assert 'href="/login?next=%2F%3Fyou%3Dprofile%2Fnotifications"' in html
 
@@ -105,7 +106,7 @@ def test_each_state_of_confirming_says_what_is_so_and_offers_what_can_be_done(
     assert ("<b>new@example.com</b>" in html) is (state in ("ask", "changed", "taken"))
 
 
-@pytest.mark.parametrize("state", ["ask", "done", "on", "already"])
+@pytest.mark.parametrize("state", ["ask", "done", "on", "already", "unused"])
 def test_an_address_is_never_read_as_markup(state: str) -> None:
     html = _stop(state, email='"><img src=x>', token='"><b>', back='"><b>')
 

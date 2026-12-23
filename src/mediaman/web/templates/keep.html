@@ -4,7 +4,7 @@
 
 {# The title is still in the library where it has a poster or a page there. #}
 {% set held = state == "retired" and item and (poster_url or watch_href) %}
-{% set heading = "Too many tries" if state == "limited" else item.heading ~ " isn’t going anywhere" if held else "Nothing to keep" %}
+{% set heading = "Too many tries" if state == "limited" else "This link no longer keeps anything" %}
 
 {% block title %}{{ heading }} · mediaman{% endblock %}
 
@@ -15,9 +15,10 @@
 {% block content %}
 {% if state == "limited" %}
 {{ link.many(request.method == "GET") }}
-{% elif held %}
-{% call link.page(heading, "mediaman no longer removes titles by date, so there’s nothing to keep.", poster_url) %}{{ link.open("Open mediaman", watch_href or "/") }}{% endcall %}
 {% else %}
-{% call link.page(heading, "mediaman no longer removes titles by date.") %}{{ link.open() }}{% endcall %}
+{% set text %}mediaman removes a title by itself only when a disk needs room.
+{%- if held %} If <b>{{ item.heading }}</b> ever goes, it can be asked for again, and an admin can keep it for good.
+{%- else %} One that goes can be asked for again, and an admin can keep a title for good.{% endif %}{% endset %}
+{% call link.page(heading, text, poster_url if held else "") %}{{ link.open("Open mediaman", (watch_href if held else "") or "/") }}{% endcall %}
 {% endif %}
 {% endblock %}

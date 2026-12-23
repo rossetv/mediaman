@@ -41,6 +41,8 @@
 @keyframes link-tick { from { stroke-dashoffset: 16; } }
 
 .share-bar:has(~ main [data-opens]) .btn { visibility: hidden; }
+/* The bar's shade is for a picture; here it would dim the words of a page on its side. */
+.share-bar:has(~ main .link-page)::before { content: none; }
 
 @media (min-width: 700px) {
   .has-poster .link-page__body { flex-basis: 400px; text-align: left; }

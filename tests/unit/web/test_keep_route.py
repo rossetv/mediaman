@@ -232,7 +232,7 @@ def _client(conn: sqlite3.Connection) -> TestClient:
 
 
 _HTML = {"accept": "text/html,application/xhtml+xml"}
-_RETIRED = "mediaman no longer removes titles by date"
+_RETIRED = "This link no longer keeps anything"
 
 
 def _unchanged(conn: sqlite3.Connection, action_id: int) -> bool:
@@ -255,8 +255,18 @@ class TestKeepPage:
 
         assert resp.status_code == 200
         html = _shown(resp.text)
-        assert re.search(r"<h1[^>]*>Test isn’t going anywhere</h1>", html)
         assert _RETIRED in html and "<form" not in html
+        assert "If <b>Test</b> ever goes, it can be asked for again" in html
+        assert "an admin can keep it for good" in html
+
+    def test_a_title_that_can_still_be_removed_is_not_said_to_be_staying(self, conn):
+        _insert_media_item(conn)
+        token = _make_keep_token(conn, "mi1", _insert_action(conn))
+
+        html = _shown(_client(conn).get(f"/keep/{token}").text)
+
+        assert "only when a disk needs room" in html
+        assert "going anywhere" not in html and "othing to keep" not in html
 
     def test_a_title_since_removed_is_not_said_to_be_staying(self, conn):
         token = _make_keep_token(conn, "gone", 1)
@@ -274,8 +284,7 @@ class TestKeepPage:
 
         html = _shown(_client(conn).get(f"/keep/{token}").text)
 
-        assert "Nothing to keep" in html and _RETIRED in html
-        assert "isn’t going anywhere" not in html
+        assert _RETIRED in html and "The Long Coast" not in html
 
     def test_a_link_of_a_title_nothing_is_known_of_says_it_keeps_nothing(self, conn):
         token = _make_keep_token(conn, "unknown", 1)
@@ -289,7 +298,7 @@ class TestKeepPage:
         resp = _client(conn).get(f"/keep/{token}")
 
         assert resp.status_code == 200
-        assert "Nothing to keep" in resp.text and "isn’t going anywhere" not in resp.text
+        assert _RETIRED in resp.text and "ever goes" not in resp.text
 
     def test_a_link_past_its_time_says_nothing_leaves_on_a_date(self, conn):
         _insert_media_item(conn)
@@ -299,7 +308,7 @@ class TestKeepPage:
 
         html = _shown(_client(conn).get(f"/keep/{token}").text)
 
-        assert "Nothing to keep" in html and _RETIRED in html
+        assert _RETIRED in html
         # Nothing on the page vouches for the link: it names no title.
         assert "Test" not in html
 
