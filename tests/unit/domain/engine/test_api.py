@@ -8,6 +8,7 @@ run on the test's thread at the test's clock."""
 
 from __future__ import annotations
 
+import inspect
 import itertools
 import os
 import re
@@ -1624,3 +1625,17 @@ def test_a_season_stopped_with_nothing_more_to_come_stays_wanted_and_is_not_acti
     state = engine.states([SHOW])[SHOW]
     found = next(s for s in state.seasons if s.number == season)
     assert (found.wanted, found.active, found.missing, state.status) == (True, active, 0, status)
+
+
+def _public(engine: type) -> dict[str, list[str] | None]:
+    """The parameter names of each public method of *engine*; None for a property."""
+    return {
+        name: None if isinstance(found, property) else list(inspect.signature(found).parameters)
+        for name, found in vars(engine).items()
+        if not name.startswith("_") and (isinstance(found, property) or callable(found))
+    }
+
+
+def test_the_stand_in_engine_has_every_method_the_contract_names():
+    stand_in = _public(FakeEngine)
+    assert {name: stand_in.get(name, "missing") for name in _public(Engine)} == _public(Engine)
