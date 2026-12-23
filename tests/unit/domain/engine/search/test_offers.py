@@ -7,7 +7,9 @@ from dataclasses import replace
 
 import pytest
 
+from mediaman.domain.engine import failures, news_server, state
 from mediaman.domain.engine.api import Reason, TitleKey, Unheard
+from mediaman.domain.engine.grab.grabber import GONE
 from mediaman.domain.engine.search import wishes
 from tests.unit.domain.engine.search.everyday_home import Home, post
 
@@ -121,3 +123,31 @@ def test_a_waiting_choice_is_fetched_only_past_the_homes_own_rules(home, name, f
     (wish,) = wishes.chosen(home.conn, home.now)
     home.parts[0].take_chosen(wish)
     assert home.client.sent == ([name] if fetched else [])
+
+
+@pytest.mark.parametrize(
+    ("stored", "said"),
+    [
+        (state.REFUSED, "a person asked for another copy"),
+        (state.TRIED_ANOTHER, "a person asked for another copy"),
+        (GONE, "the indexer no longer had it"),
+        (news_server.SET_ASIDE, "the news server had nothing of it"),
+        (failures.SKIPPED, "skipped it as one it had before"),
+        (failures.UNNAMED, "did not say which episode"),
+        (state.OTHER_SHOW + "Another Show", "of another show"),
+        (failures.NO_VIDEO, "a download of it failed before"),
+    ],
+)
+def test_a_copy_that_failed_before_says_why(home, stored, said):
+    key, unit = _film(home)
+    home.indexer(post(GOOD))
+    (release,) = _offers(home, key).releases
+    state.add_blocklist(
+        home.conn, "movie", unit.title_id, release.name, home.now.isoformat(),
+        guid=release.guid, indexer_id=release.indexer_id, reason=stored,
+    )  # fmt: skip
+
+    ((rejection,),) = [r.rejections for r in _offers(home, key).releases]
+
+    assert (rejection.reason, rejection.short) == (Reason.BLOCKLISTED, "Failed before")
+    assert said in rejection.text

@@ -504,6 +504,39 @@ def is_blocked(
     )
 
 
+def why_blocked(conn: sqlite3.Connection, ctx: TitleContext, candidate: Candidate) -> str:
+    """Why ``is_blocked`` holds *candidate*, in words for a person."""
+    # Imported here: the grabber leads back to this module.
+    from mediaman.domain.engine.grab.grabber import GONE, SUSPECT
+
+    said = set(
+        state.block_reasons(
+            conn,
+            ctx.unit.kind,
+            candidate.name,
+            guid=candidate.guid,
+            indexer_id=candidate.indexer_id,
+            published_at=candidate.published_at,
+            title_id=ctx.unit.title_id,
+        )
+    )
+    if name_key(candidate.name) in ctx.refused or said & {state.REFUSED, state.TRIED_ANOTHER}:
+        return "a person asked for another copy in its place"
+    if said & {GONE, SUSPECT}:
+        return "the indexer no longer had it"
+    if SET_ASIDE in said:
+        return "the news server had nothing of it"
+    if SKIPPED in said:
+        return "the download program skipped it as one it had before"
+    if any(map(cannot_tell, said)):
+        return "its files did not say which episode each one is"
+    if not said and too_many_untold(conn, candidate):
+        return "other packs of the season did not say which episode each file is"
+    if any(reason.startswith(_ANOTHERS) for reason in said):
+        return "a download of it was of another show, or may have been"
+    return "a download of it failed before"
+
+
 def blocked_for_its_names(
     conn: sqlite3.Connection, ctx: TitleContext, candidate: Candidate
 ) -> bool:

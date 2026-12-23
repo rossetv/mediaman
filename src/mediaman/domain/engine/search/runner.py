@@ -1932,6 +1932,13 @@ class SearchRunner:
     ) -> Verdict:
         blocklisted = failures.is_blocked(conn, ctx, candidate, bad)
         verdict = evaluate(candidate, ctx, blocklisted=blocklisted, free_bytes=free, every=every)
+        if blocklisted:
+            why = failures.why_blocked(conn, ctx, candidate)
+            said = tuple(
+                replace(r, text=why) if r.reason is Reason.BLOCKLISTED else r
+                for r in verdict.rejections
+            )
+            verdict = replace(verdict, rejections=said)
         told = any(r.reason is Reason.NOT_AIRED for r in verdict.rejections)
         if not told and holds_unaired(ctx.unit, candidate, aired):
             verdict = replace(verdict, rejections=(*verdict.rejections, _NOT_AIRED))
