@@ -278,6 +278,34 @@ def test_each_search_in_the_queue_shows_its_progress_as_the_state_store_counts_i
     assert sorted(i.searches for i in items) == [1, 1, 1, 2]
 
 
+@pytest.mark.parametrize(
+    ("ends", "sought"),
+    [
+        ([], False),
+        (["daily_limit"], False),
+        (["unavailable", "unavailable"], False),
+        (["unavailable", "daily_limit"], False),
+        (["none_found"], True),
+        (["none_taken", "daily_limit"], True),
+        (["none_found", "unavailable"], True),
+    ],
+)
+def test_a_search_that_found_nothing_is_told_from_one_that_was_only_put_off(conn, ends, sought):
+    (film, _), _ = _missing_titles(conn, 2)
+    for hour, end in zip((50, 10), ends, strict=False):
+        _searched(
+            conn, Unit("movie", film), _at(hour), started=_at(hour - 1), finished=_at(hour - 2)
+        )
+        conn.execute(
+            "UPDATE engine_search_jobs SET outcome = ? WHERE created_at = ?", (end, _at(hour))
+        )
+        conn.commit()
+
+    (item,) = [i for i in _on_engine(conn).queue() if i.key.tmdb_id == 600]
+
+    assert item.sought is sought
+
+
 def test_a_search_the_daily_limits_stopped_counts_as_none_in_the_queue_and_is_told(conn):
     (film, _), _ = _missing_titles(conn, 2)
     unit = Unit("movie", film)

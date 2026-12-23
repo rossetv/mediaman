@@ -5,7 +5,8 @@
 (function () {
   'use strict';
 
-  if (!document.querySelector('.dl-chip[data-admin]') || !window.MM.downloading) return;
+  var page = document.getElementById('main-content');
+  if (!page || !document.querySelector('.dl-chip[data-admin]') || !window.MM.downloading) return;
 
   var el = window.MM.dom.el;
   var words = el('p', 'on-fire__say');
@@ -18,8 +19,7 @@
     var there = !!fire && /^\/(?![\/\\])/.test(fire.href);
     if (there && words.textContent !== fire.text) words.textContent = fire.text;
     if (there) way.setAttribute('href', fire.href);
-    if (there && !bar.parentNode) document.body.appendChild(bar);
+    if (there && !bar.parentNode) page.before(bar);
     if (!there && bar.parentNode) bar.remove();
-    document.documentElement.classList.toggle('has-fire', there);
   });
 })();

@@ -6,8 +6,11 @@ from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
-from mediaman.domain.engine import on_fire
+from mediaman.domain.engine import config_store, health_check, on_fire
+from mediaman.domain.engine.indexers.status import IndexerStatusService
+from mediaman.domain.engine.live.config import DbStatusStore
 from mediaman.domain.engine.problems import (
+    CannotFile,
     Facts,
     IndexerFacts,
     LibraryFacts,
@@ -57,8 +60,8 @@ def _after(conn, found, hours: float):
         ),
         *(
             (
-                [Problem("cannot_file", "stop", "file", "folder", "x", what=what, path="/shows")],
-                "/settings/downloading",
+                _found(cannot_file=CannotFile(what, NOW, ("tv",), "/shows")),
+                "/settings/downloading/library-tv",
             )
             for what in ("no_folder", "not_unpacked", "not_writable")
         ),
@@ -68,6 +71,23 @@ def test_what_turns_mediaman_away_is_told_at_once_with_where_it_is_mended(conn, 
     told = on_fire.call(conn, KEY, found, NOW)
 
     assert told is not None and told.href == href
+
+
+@pytest.mark.parametrize(
+    ("what", "path", "says"),
+    [
+        ("no_folder", None, "can’t be used"),
+        ("not_unpacked", None, "Unpack"),
+        ("not_writable", "/shows", "/shows"),
+        ("not_writable", None, "the library folder"),
+    ],
+)
+def test_what_keeps_downloads_out_of_the_library_is_told_by_its_cause(conn, what, path, says):
+    found = _found(cannot_file=CannotFile(what, NOW, ("tv",), path))
+
+    told = on_fire.call(conn, KEY, found, NOW)
+
+    assert told is not None and says in told.text and "None" not in told.text
 
 
 def test_nzbget_silent_is_told_after_three_hours_and_goes_when_it_answers(conn):
@@ -100,6 +120,54 @@ def test_an_indexer_down_or_refused_is_silent_while_another_works_or_only_rests(
     for first in ({"failure": "silent"}, {"failure": "key"}):
         found = _found(indexers=(_indexer(1, **first), _indexer(2, **second)))
         assert _after(conn, found, 5) is None
+
+
+@pytest.mark.parametrize("other", [None, "HTTP 503 from indexer", "HTTP 401 from indexer"])
+@pytest.mark.parametrize("rests", ["used up", "limited"])
+def test_indexers_that_only_rest_raise_nothing_by_health_s_own_answer(conn, rests, other):
+    """At their daily limit, or asked to wait, they are searched again by themselves."""
+    ids = [
+        config_store.add_indexer(
+            conn, KEY, name=name, base_url=f"https://{name}.example", api_key="k",
+            now=(NOW - timedelta(days=9)).isoformat(), daily_query_limit=1,
+        )
+        for name in ("alpha", "beta")
+    ]  # fmt: skip
+    kept = IndexerStatusService(DbStatusStore(lambda: conn), clock=lambda: NOW)
+    for n in ids:
+        if rests == "limited":
+            kept.record_rate_limited(n, 24 * 3600)
+        else:
+            kept.record_query(n)
+    if other:
+        kept.record_failure(ids[0], other)
+    seen = set()
+    for half in range(10):
+        now = NOW + timedelta(minutes=30 * half)
+        found = health_check.find(conn, KEY, [], mode="on", now=now, probe=False).problems
+        seen |= {p.code for p in found if p.about == "indexer" and p.level == "stop"}
+        assert on_fire.call(conn, KEY, found, now) is None
+
+    assert {"indexer_used_up" if rests == "used up" else "indexer_limited"} <= seen
+
+
+def test_an_account_past_its_day_that_still_answers_and_is_used_up_has_not_run_out(conn):
+    found = _found(indexers=(_indexer(1, used_up="searches", days=-3),))
+
+    assert _after(conn, found, 5) is None
+
+
+@pytest.mark.parametrize("trouble", ["folder_unseen", "folder_missing"])
+def test_a_folder_that_is_not_there_is_told_after_three_hours(conn, trouble):
+    """Health then leaves cannot_file out, as it says as much."""
+    found = _found(
+        libraries=(LibraryFacts("tv", "/shows", trouble, "/shows"),),
+        cannot_file=CannotFile("no_folder", NOW, ("tv",)),
+    )
+
+    assert _after(conn, found, 2) is None
+    told = _after(conn, found, 3)
+    assert told is not None and told.text.startswith("A folder that finished downloads go through")
 
 
 def test_every_indexer_down_is_told_after_three_hours(conn):

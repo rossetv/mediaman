@@ -19,7 +19,7 @@
 
     {% if role == "admin" %}
     <div class="yo-tiles">
-      <button type="button" class="yo-tile" data-you-go="history"><span class="yo-tile__ico yo-ico--blue">{{ c.icon("i-clock-rotate-left") }}</span><span class="yo-tile__name">Activity</span><span class="yo-tile__sub">What came in, was removed and was asked for</span></button>
+      <button type="button" class="yo-tile" data-you-go="history"><span class="yo-tile__ico yo-ico--blue">{{ c.icon("i-clock-rotate-left") }}</span><span class="yo-tile__name">Activity</span><span class="yo-tile__sub">What came in and what went</span></button>
       <button type="button" class="yo-tile" data-you-go="settings"><span class="yo-tile__ico yo-ico--grey">{{ c.icon("i-gear") }}</span><span class="yo-tile__name">Settings{% if ai_budget_alert %}{{ c.ai_dot(ai_budget_alert.level) }}{% endif %}</span><span class="yo-tile__sub" id="account-tile-settings">Libraries, services, clean-up and people</span></button>
     </div>
     {% else %}

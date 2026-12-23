@@ -30,13 +30,13 @@
   var D = window.MM.downloads = window.MM.downloads || {};
 
   // What stands still while downloads are out of order.
-  var HELD = { downloading: true, almost_ready: true, queued: true, waiting_for_space: true };
+  var HELD = { downloading: true, almost_ready: true, queued: true, waiting_for_space: true, paused: true };
   var WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   var NO_ROOM = 'There’s no room for it yet. It goes on once there is.';
   var UNFILED = 'Can’t be filed yet';
-  var PAUSED = 'Paused in NZBGet.';
   var DISK_AWAY = 'The library’s disk isn’t connected. It goes on once the disk is back.';
+  var LATER = 'It’s looked for again by itself.';
   var TOLD = {
     none_found: 'No good copy is out there yet. mediaman keeps looking by itself.',
     none_taken: 'The copies out there don’t fit its rules.',
@@ -46,7 +46,7 @@
     unsure_no_space: 'A copy was found that may be another title’s, so nothing is removed to make room for it. It goes on once there is room.',
     chosen_gone: 'The copy that was chosen isn’t offered any more. mediaman keeps looking by itself.',
     chosen_over: 'The copy that was chosen can’t be used any more. mediaman keeps looking by itself.',
-    daily_limit: 'The indexers are at their daily limit. It goes on after midnight UTC.',
+    daily_limit: 'Its searches are used up for now. It goes on by itself.',
     unavailable: 'No indexer answered.',
     client_busy: 'The download program was busy. It tries again by itself.',
     library_away: DISK_AWAY,
@@ -63,6 +63,11 @@
     none_taken: 'No good copy is out there yet.',
     anothers: 'No good copy is out there yet.',
     unnamed_packs: 'No good copy is out there yet.',
+    daily_limit: LATER,
+    unavailable: LATER,
+    unheard: LATER,
+    client_busy: LATER,
+    not_fetched: LATER,
     library_away: 'An admin has to look at the library’s disk first. This one then goes on by itself.',
     news_server: 'An admin has to look at the downloads first. This one then goes on by itself.'
   };
@@ -80,10 +85,7 @@
   }
 
   /* Said to a viewer of a title that is here, but that Plex has under another; as on the title's page. */
-  function misfiled(item) {
-    return item.told !== 'misfiled' ? '' : 'It’s here, but filed as another ' + (item.kind === 'show' ? 'show' : 'film') +
-      ' by mistake, so it can’t be played until an admin puts it right.';
-  }
+  function misfiled(item) { return item.told !== 'misfiled' ? '' : 'It’s here, but it can’t be played just now.'; }
 
   function known(n) { return typeof n === 'number' && isFinite(n); }
   function line() { return Array.prototype.filter.call(arguments, Boolean).join(' · '); }
@@ -139,9 +141,8 @@
   function nextLook(iso) {
     var minutes = Math.round((new Date(iso) - Date.now()) / 60000);
     if (!(minutes > 0)) return '';
-    if (minutes < 60) return 'Next look in ' + minutes + ' min.';
-    if (minutes < 1440) return 'Next look in ' + Math.round(minutes / 60) + ' h.';
-    return 'Next look ' + (minutes < 10080 ? 'on ' + weekday(iso) : 'on ' + shortDay(iso)) + '.';
+    if (minutes < 1440) return 'Looks again at ' + clock(iso) + '.';
+    return 'Looks again ' + (minutes < 10080 ? 'on ' + weekday(iso) : 'on ' + shortDay(iso)) + '.';
   }
 
   function seasonName(n) { return n === 0 ? 'Specials' : 'Season ' + n; }
@@ -169,7 +170,7 @@
   }
 
   function isStuck(item) {
-    return item.state === 'needs_attention' || (item.state === 'paused' && !!item.stuck);
+    return item.state === 'needs_attention';
   }
 
   // A copy nobody asked for keeps its place in the background, stuck or not.
@@ -259,27 +260,27 @@
         return said(held ? onHold : D.space(item), line(copy || kind, got, more, who),
           { pct: known(room.share) ? room.share : share(item) });
       }
-      case 'queued':
-        word = held ? onHold : 'Getting it';
-        return said(word, line(copy || kind, got, item.play ? word.toLowerCase() : '', who), { pct: share(item) });
+      // Paused, the whole queue is.
       case 'paused':
-        return said('Paused', line(kind, got, item.play ? 'paused' : '', who), { pct: share(item) });
+      case 'queued':
+        word = held ? onHold : state === 'paused' ? 'On hold' : 'Getting it';
+        return said(word, line(copy || kind, got, item.play ? word.toLowerCase() : '', who), { pct: share(item) });
       case 'searching':
       case 'stuck':
       case 'given_up':
         if (setup) return said('Not looking yet', setup);
         if (waitsFor(item)) return said('On hold', waitsFor(item));
-        looking = item.looking || item.told === 'another' || (state === 'searching' && !item.told && item.group === 'way');
+        looking = item.looking || item.told === 'another';
         if (looking) {
           return said('Looking', item.told === 'another' || copy ? 'Finding another copy' : line(kind, who), { live: true });
         }
         if (item.told === 'news_server') return said('On hold', line(copy || kind, who));
-        if (item.told === 'failed' && state !== 'given_up') return said('Last copy failed', line(kind, who));
-        if (item.told === 'turn') return said('Not looked for yet', line(kind, who));
+        if (item.told === 'no_space' || item.told === 'unsure_no_space') return said(D.space(item), line(copy || kind, who));
         // Of a title that is here nothing is lacking.
         if (copy) return said('No other copy yet', line(kind, item.since ? 'since ' + since(item.since) : '', who));
-        if (state === 'given_up') return said('Couldn’t find it', line(kind, 'still looks once a week', who));
-        return said('Not found yet', line(kind, item.since ? 'since ' + since(item.since) : '', who));
+        // Until a search of it has ended with nothing it is looked for, whatever put that off.
+        if (!item.sought) return said('Looking', line(kind, who));
+        return said('Not available yet', line(kind, item.since ? 'since ' + since(item.since) : '', who));
       case 'coming': {
         var day = dayOf(item.day);
         return said(day ? shortDay(day) : 'Coming', line(kind, who));
@@ -310,8 +311,7 @@
     var room = item.room || {};
     var disk = room.disk || 'the disk';
     var text;
-    if (item.stuck === 'paused') text = isAdmins(item) ? PAUSED : 'Paused in the download program.';
-    else if (item.stuck !== 'room') text = item.why || 'It stopped and can’t go on by itself.';
+    if (item.stuck !== 'room') text = item.why || 'It stopped and can’t go on by itself.';
     else if (known(room.need)) text = D.waitsWhy(item);
     else text = 'There’s no room for it on ' + disk + '. It goes on by itself once there is room.';
     // The server's own reason names the part it is of.
@@ -327,9 +327,7 @@
     var admin = isAdmins(item);
     if (isStuck(item)) {
       if (!D.holds(item)) return [];
-      var next = item.stuck === 'paused' ? 'It stays where it stopped until someone resumes it.'
-        : item.stuck === 'other' && item.can.indexOf('another') >= 0 ? 'This copy won’t be tried again. You can allow it on the title’s page.' : '';
-      return [next, sizeOf(item)];
+      return [sizeOf(item)];
     }
     switch (item.state) {
       case 'downloading': {
@@ -356,9 +354,9 @@
       case 'searching':
       case 'stuck':
         if (waitsFor(item)) return [waitsFor(item)];
-        if (item.looking || (!item.told && item.group === 'way')) {
+        if (item.looking || (!item.told && !item.sought)) {
           if (item.told === 'another' || item.copy) return [TOLD.another];
-          return [!item.told && item.group === 'way' ? 'Looking for a copy. Most are found within a few minutes.' : 'Looking for a copy.'];
+          return [!item.told && !item.sought ? 'Looking for a copy. Most are found within a few minutes.' : 'Looking for a copy.'];
         }
         return [
           (!admin && VIEWERS[item.told]) || TOLD[item.told] || TOLD.none_found,
@@ -417,7 +415,7 @@
     var text = s.when || 'Downloading';
     if (isStuck(item)) {
       text = misfiled(item) ? 'Can’t play yet' : item.stuck === 'room' ? D.space(item)
-        : item.stuck === 'disk' || item.stuck === 'paused' ? 'On hold' : 'Getting it';
+        : item.stuck === 'disk' ? 'On hold' : 'Getting it';
     }
     else if (item.state === 'downloading' && !outage && known(ends(item))) text = s.when + ' left';
     else if (item.state === 'coming' && dayOf(item.day)) text = 'Out ' + s.when;
@@ -446,6 +444,7 @@
     nzbget_password_unreadable: [MOVING, 'NZBGet’s password is needed again.'],
     nzbget_no_history: [FILE, 'NZBGet keeps no history, so nothing can be filed.'],
     nzbget_paused: [MOVING, 'NZBGet is paused.'],
+    nzbget_full: [MOVING, 'The disk is full. It goes on by itself once there is room.'],
     nzbget_no_news: [MOVING, 'NZBGet has no news server yet.'],
     nzbget_news_server: [MOVING, 'NZBGet gets nothing from its news server.'],
     no_indexer: [FIND, 'No indexer is added.'],
@@ -464,15 +463,35 @@
   // Not set up yet: nothing is wrong.
   var UNSET = { no_nzbget: true, no_indexer: true, no_folders: true };
 
+  // Goes on with nobody: there is nothing to press.
+  var ITSELF = { nzbget_full: true };
+
+  /* The note where no searches are left for now; null where that is over. *stop* is "used_up",
+   * with the time they go on after a space, where that is known. */
+  function usedUp(stop, admin) {
+    var at = stop.slice(8);
+    if (at && new Date(at) <= Date.now()) return null;
+    var until = at ? clock(at) : '';
+    return { retry: false, link: null, tone: 'care',
+      title: admin ? 'Searches are used up ' + (until ? 'until ' + until : 'for now') : until ? 'Looking goes on at ' + until : 'Looking goes on by itself',
+      line: admin ? 'It goes on by itself.' : '' };
+  }
+
   D.notes = function (outage, stops, admin, asOf) {
     var cut = outage === 'unreached' || outage === 'signedout';
     if (cut || !stops || !stops.length) return outage ? [D.outage(outage, admin, asOf)] : [];
     // A viewer is told of no cause: only what it means for them.
+    if (!admin && /^used_up/.test(stops[0])) return [usedUp(stops[0])].filter(Boolean);
     if (!admin) return [{ title: 'New titles can’t be found right now', line: 'What’s already on its way carries on.', retry: false, link: null, tone: 'bad' }];
     var out = [];
     var under = {};
     var said = {};
     for (var i = 0; i < stops.length; i++) {
+      if (/^used_up/.test(stops[i])) {
+        var spent = usedUp(stops[i], true);
+        if (spent) out.push(spent);
+        continue;
+      }
       // Each indexer has its own problem: together they are one cause.
       var code = /^indexer_/.test(stops[i]) ? 'indexer' : stops[i];
       var words = STOPS[code] || [DOWNLOAD, 'mediaman says why in Settings.'];
@@ -481,11 +500,12 @@
       var note = under[words[0]];
       if (note) note.line += ' ' + words[1];
       else {
-        note = under[words[0]] = { title: words[0], line: words[1], retry: false, link: { href: '/settings#setg-downloading', text: 'Settings' }, tone: 'off' };
+        note = under[words[0]] = { title: words[0], line: words[1], retry: false, link: ITSELF[code] ? null : { href: '/settings#setg-downloading', text: 'Settings' }, tone: 'off' };
         out.push(note);
       }
       note.retry = note.retry || code === 'nzbget_down';
-      if (!UNSET[code]) note.tone = 'bad';
+      if (ITSELF[code]) note.tone = note.tone === 'bad' ? 'bad' : 'care';
+      else if (!UNSET[code]) note.tone = 'bad';
     }
     return out;
   };

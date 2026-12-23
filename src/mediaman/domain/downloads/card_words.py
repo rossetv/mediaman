@@ -42,7 +42,7 @@ def _search_words(item: titles.Item) -> str:
         return "On hold"
     if told in ("no_space", "unsure_no_space"):
         return label(False)
-    return "Not available yet"
+    return "Not available yet" if item.get("sought") else "Looking for a copy"
 
 
 def _out(day: str | None) -> str:
@@ -57,12 +57,12 @@ def _said(row: titles.Row, outage: str, setup: str) -> Says | None:
     item, state = row.item, row.item["state"]
     if row.is_arrival:
         return {"text": "Nearly there", "icon": "i-check", "arriving": True}
-    if state == "needs_attention" or (state == "paused" and item.get("stuck")):
+    if state == "needs_attention":
         # Held for a reason of its own, it is tried again, and then another copy is taken.
         text, icon = _WORDS["queued"]
         if item.get("stuck") == "room":
             text, icon = _WORDS["waiting_for_space"]
-        elif state == "paused" or item.get("stuck") in ("disk", "paused"):
+        elif item.get("stuck") == "disk":
             text, icon = _WORDS["paused"]
         return {"text": text, "icon": icon, "arriving": False}
     if state == "coming":

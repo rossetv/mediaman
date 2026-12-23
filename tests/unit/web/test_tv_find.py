@@ -32,11 +32,11 @@ def test_the_list_holds_what_was_asked_for_and_is_one_press_from_either_side_of_
         "Lanterns [Play]",
         "# On the way",
         "Kites [12 min left]",
-        "Post [Not found yet]",
+        "Post [Not available yet]",
         "# Not out yet",
         "Orbit [Coming 14 March 2026]",
         "# Not found",
-        "Moon [Couldn’t find it]",
+        "Moon [Not available yet]",
     ]
     assert (out["focused"], out["left"], out["back"], out["right"]) == (
         "A",
@@ -66,11 +66,11 @@ def test_the_right_edge_says_how_each_title_stands_and_its_poster_is_dark_where_
         ["Film · 2024", "52%", 48],
         ["Show · 2024 · Season 4 · 9%", "20 min left", 91],
         ["Film · 2024", "Nearly there", 0],
-        ["Film · 2024", "Up next", 100],
+        ["Film · 2024", "Getting it", 100],
         ["Film · 2024", "Waiting for space", 100],
         ["Film · 2024", "!Getting it", 100],
         ["Film · 2024", "Looking for a copy", 100],
-        ["Film · 2024", "Not found yet", 100],
+        ["Film · 2024", "Not available yet", 100],
         ["Film · 2024", "Coming 14 March 2026", 100],
         ["Film · 2024", "Coming, no date yet", 100],
     ]
@@ -133,7 +133,7 @@ def test_quick_oks_on_play_ask_for_one_play_and_none_reaches_the_film(times, gap
 def test_back_to_a_row_that_has_left_is_on_the_row_that_took_its_place() -> None:
     out = _run("rowGone")
     assert out["under"] == "title" and out["at"] == ["Moon"]
-    assert out["seen"] == ["# On the way", "Kites [12 min left]", "Moon [Up next]"]
+    assert out["seen"] == ["# On the way", "Kites [12 min left]", "Moon [Getting it]"]
 
 
 def test_nothing_of_the_person_before_shows_or_is_counted_once_another_is_chosen() -> None:

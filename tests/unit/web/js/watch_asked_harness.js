@@ -196,7 +196,7 @@ const scenarios = {
     const t = load({ items: [item(8, 'queued'), item(9, 'queued'), item(10, 'queued')] });
     await settle();
     // Not searched yet, searched without a find, and waiting for the news server.
-    await t.strip([own(8, 'searching', { group: 'way', told: '' }), own(9, 'searching', { group: 'looking', told: '' }),
+    await t.strip([own(8, 'searching', { group: 'way', told: '' }), own(9, 'searching', { group: 'looking', told: 'none_found', sought: true }),
       own(10, 'searching', { group: 'looking', told: 'news_server' })]);
     return { lines: t.lines() };
   },

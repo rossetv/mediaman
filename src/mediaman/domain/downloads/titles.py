@@ -21,6 +21,7 @@ from typing import Any, Literal, NotRequired, TypedDict, cast, get_args
 from mediaman.domain.downloads.queue import (
     DownloadsResponse,
     build_downloads_response,
+    goes_on_at,
 )
 from mediaman.domain.downloads.queue.from_engine import label_films
 from mediaman.domain.downloads.space import Space, is_making
@@ -85,7 +86,7 @@ Press = Literal[
     "stop", "another", "look", "forget",
 ]  # fmt: skip
 Kind = Literal["film", "show"]
-Stuck = Literal["room", "disk", "paused", "other", "admin"]
+Stuck = Literal["room", "disk", "other", "admin"]
 
 _GROUPS: tuple[Group, ...] = get_args(Group)
 # Within "way": what moves, then what waits. A viewer's stuck title stands here too.
@@ -102,7 +103,7 @@ _WAY: tuple[State, ...] = (
 )
 _SEARCHED: frozenset[State] = frozenset({"searching", "stuck", "given_up"})
 # Which of a title's stuck parts speaks for it: what only a person can put right first.
-_STUCK: tuple[Stuck, ...] = ("other", "room", "disk", "paused")
+_STUCK: tuple[Stuck, ...] = ("other", "room", "disk")
 
 _STATUS_STATES: Mapping[QueueStatus, State] = {
     QueueStatus.DOWNLOADING: "downloading",
@@ -139,6 +140,18 @@ _NOT_SENT = "client_busy"
 _HELD_UP = "news_server"
 # The same while so many copies were another show's that only one that says whose it is is taken.
 _ANOTHERS = "anothers"
+# What is told of a search that was answered and brought nothing.
+_CAME_TO_NOTHING = frozenset(
+    {
+        "none_found",
+        "none_taken",
+        "unnamed_packs",
+        "chosen_gone",
+        "chosen_over",
+        "failed",
+        _ANOTHERS,
+    }
+)
 # The fields every row has, and those a viewer's may have besides ``stuck``.
 _ALWAYS = (
     "key",
@@ -159,7 +172,7 @@ _ALWAYS = (
     "can",
 )
 _VIEWER_MAY = (
-    "told", "looking", "since", "day", "arriving", "at", "copy", "episodes", "making", "left",
+    "told", "looking", "sought", "next_look", "since", "day", "arriving", "at", "copy", "episodes", "making", "left",
     "coming",
 )  # fmt: skip
 
@@ -180,7 +193,7 @@ class Episode(TypedDict):
 
 class Item(TypedDict):
     """A row as a page is told it. A viewer's has no key of who, why, part, size, seasons,
-    next_look, last_look or room."""
+    last_look or room."""
 
     key: str
     group: Group
@@ -208,6 +221,9 @@ class Item(TypedDict):
     room: NotRequired[dict[str, object]]
     told: NotRequired[str]
     looking: NotRequired[bool]
+    #: Of what is looked for: whether a search of it has really ended with nothing. Until then it
+    #: is still looked for, whatever put its searches off.
+    sought: NotRequired[bool]
     since: NotRequired[str]
     next_look: NotRequired[str]
     last_look: NotRequired[str]
@@ -280,6 +296,8 @@ class Part:
     looking: bool = False
     #: A search of it has ended.
     searched: bool = False
+    #: One of them ended with nothing.
+    sought: bool = False
     since: datetime | None = None
     last_look: datetime | None = None
     next_look: datetime | None = None
@@ -354,9 +372,9 @@ def _download_part(
     if state == "needs_attention":
         stuck = "room" if q.attention == NO_ROOM else "disk" if q.disk_away else "other"
         why = "" if stuck == "room" else q.attention
-    # While the whole client is paused, none is paused by itself.
+    # One paused by itself is resumed, or given up for another, without anybody.
     elif state == "paused" and outage != "paused":
-        stuck = "paused"
+        state = "queued"
     started = state in ("downloading", "paused", "almost_ready")
     # One held or waiting may have fetched any of it, and says so where it has.
     started = started or (state in ("needs_attention", "waiting_for_space") and q.progress > 0)
@@ -393,6 +411,7 @@ def _search_part(
     costs_none: bool = False,
     replaces: bool = False,
     there: Collection[EpisodeRef] = (),
+    goes_on: datetime | None = None,
 ) -> Part:
     waiting, needed = room.get(q.ref, (False, None))
     here = frozenset(e for e in q.episodes if replaces or e in there)
@@ -410,10 +429,12 @@ def _search_part(
         told=told,
         asks=q.asks,
         looking=q.looking,
+        sought=q.sought or q.gave_up or told in _CAME_TO_NOTHING,
         searched=q.searches > 0 or told not in ("", "another"),
         since=q.searching_since,
         last_look=q.last_searched_at,
-        next_look=q.next_search_at,
+        # While no searches are left, none is made before there are.
+        next_look=max(filter(None, (q.next_search_at, goes_on)), default=None),
         search=q,
         replaces=replaces,
         here=here,
@@ -600,6 +621,7 @@ def _item(
         item["making"] = True
     if state in _SEARCHED:
         item["looking"] = any(p.looking for p in parts)
+        item["sought"] = all(p.sought for p in lead)
         # Never searched for yet, and no search of it runs: it waits for its turn.
         if not (item["looking"] or told) and group == "way":
             told = "turn"
@@ -773,6 +795,7 @@ def gather(
     ref, since when a download or search has been looked for, and *marked* by show which of its
     episodes are looked for though they are there, as their files are being replaced."""
     room, there, wanted, marked = room or {}, there or {}, wanted or {}, marked or {}
+    goes_on = goes_on_at(response.get("stops", ()))
     main: defaultdict[TitleKey, list[Part]] = defaultdict(list)
     better: defaultdict[TitleKey, list[Part]] = defaultdict(list)
     names: dict[TitleKey, str] = {}
@@ -792,6 +815,7 @@ def gather(
                     costs_none=q.ref in costs_none,
                     replaces=q.ref in replacing,
                     there=marked.get(q.key, ()),
+                    goes_on=goes_on,
                 )
                 main[q.key].append(replace(part, wanted=wanted.get(q.ref)))
             else:
@@ -1527,8 +1551,10 @@ def stopped(found: Built, *, admin: bool) -> tuple[str, list[str]]:
         return outage, stops
     if outage == "off":
         outage = "unavailable"
-    # Never which; with nothing held up, only that nothing new can be found.
-    return outage, ["find"] if stops and not outage else []
+    if outage or not stops:
+        return outage, []
+    # Never which: only that nothing new can be found, or when it can be again.
+    return outage, stops if all(s.startswith("used_up") for s in stops) else ["find"]
 
 
 def answer(
@@ -1710,6 +1736,7 @@ def glance(
                 "group": i["group"],
                 "told": i.get("told", ""),
                 "stuck": i.get("stuck"),
+                "sought": i.get("sought"),
                 "state": i["state"],
                 "percent": i["percent"],
                 "minutes": _all_in(i),
@@ -1823,7 +1850,7 @@ def parts(
 ) -> dict[int, dict[str, object]]:
     """By season number, how each season of the row *key* stands: its state, percent, minutes,
     left, several (how many episodes come, where percent and left are of all of the season),
-    looking, told, day, stuck, why, room, last_look and next_look, and ``coming``, each episode
+    looking, sought, told, day, stuck, why, room, last_look and next_look, and ``coming``, each episode
     that downloads with its percent: none of a download with every episode of its season that
     is out, by *out* (season to how many). A copy to take the place of one that is there brings
     nothing of a season, and is left out, also of the season alone that is all there."""
@@ -1852,6 +1879,7 @@ def parts(
                     "minutes",
                     "left",
                     "looking",
+                    "sought",
                     "told",
                     "day",
                     "stuck",
