@@ -114,8 +114,13 @@ def downloading(request: Request, known: bool = False) -> JSONResponse:
     """Everything the page shows; with *known*, what needs no wait for NZBGet or a disk, marked
     ``checking``."""
     if known:
-        return respond_ok({**_read(request, probe=False)[0], "checking": True})
+        return respond_ok(known_body(request))
     return respond_ok(_body(request))
+
+
+def known_body(request: Request) -> dict[str, Any]:
+    """What needs no wait for NZBGet or a disk, marked ``checking``."""
+    return {**_read(request, probe=False)[0], "checking": True}
 
 
 @router.post("/downloading/check")

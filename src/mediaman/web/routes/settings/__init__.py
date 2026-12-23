@@ -12,7 +12,7 @@ from __future__ import annotations
 import logging
 import sqlite3
 from functools import cache
-from typing import cast
+from typing import Any, cast
 from zoneinfo import available_timezones
 
 from fastapi import APIRouter, HTTPException, Request
@@ -45,6 +45,7 @@ from mediaman.web.routes.settings.api import MODEL_KEYS
 from mediaman.web.routes.settings.api import router as api_router
 from mediaman.web.routes.settings.engine_clients import router as engine_clients_router
 from mediaman.web.routes.settings.engine_doubts import router as engine_doubts_router
+from mediaman.web.routes.settings.engine_downloading import known_body
 from mediaman.web.routes.settings.engine_downloading import router as engine_downloading_router
 from mediaman.web.routes.settings.engine_files import router as engine_files_router
 from mediaman.web.routes.settings.engine_indexers import router as engine_indexers_router
@@ -98,6 +99,17 @@ def _swaps_held_by_arr(conn: sqlite3.Connection) -> bool:
     from mediaman.domain.engine.migrate import rekey
 
     return rekey.blocked(conn)
+
+
+def _downloading_known(request: Request) -> dict[str, Any] | None:
+    """What Downloading is drawn from as the pane opens, sent with it; None without its section."""
+    if not engine_settings_shown():
+        return None
+    try:
+        return known_body(request)
+    except Exception:  # rationale: only a head start, asked again by the page; Settings, where a fault is put right, must open
+        logger.warning("settings.pane.downloading_unread", exc_info=True)
+        return None
 
 
 @cache
@@ -197,6 +209,7 @@ def settings_page(request: Request) -> Response:
             "engine_settings": engine_settings_shown(),
             "engine_on": engine_mode() == "on",
             "files_to_check": _to_check(conn),
+            "downloading_known": _downloading_known(request),
             "move_in_path": MOVE_IN_PATH if library_still_in_arr(conn) else None,
             "arr_saved": arr_is_configured(conn),
             "arr_held": _swaps_held_by_arr(conn),

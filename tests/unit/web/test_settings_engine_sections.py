@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 
 import pytest
@@ -47,6 +48,35 @@ def test_with_the_engine_off_settings_has_no_engine_section_link_or_asset(admin,
 
     assert not set(_ENGINE) & set(_sections(html))
     assert "downloading" not in html and "settings/files" not in html
+
+
+def _known(html: str) -> dict | None:
+    sent = re.search(r"data-known='([^']*)'", html)
+    return json.loads(sent.group(1)) if sent else None
+
+
+def test_the_pane_carries_what_is_known_of_downloading(admin, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
+
+    sent = _known(admin.get("/settings?pane=1").text)
+    asked = admin.get("/api/engine/downloading?known=true").json()
+
+    assert sent is not None and sent["checking"] is True
+    assert sent.keys() == asked.keys() - {"ok"}
+
+
+def test_the_pane_still_opens_when_downloading_cannot_be_read(admin, monkeypatch):
+    monkeypatch.setenv("MEDIAMAN_ENGINE", "shadow")
+
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("no such table")
+
+    monkeypatch.setattr("mediaman.domain.engine.health_check.find", broken)
+
+    response = admin.get("/settings?pane=1")
+
+    assert response.status_code == 200
+    assert _known(response.text) is None
 
 
 @pytest.mark.parametrize("mode", ["shadow", "on"])
