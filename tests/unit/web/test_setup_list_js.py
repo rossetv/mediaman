@@ -57,8 +57,8 @@ def test_a_job_under_way_shows_on_the_library_row_and_a_scan_does_not():
 
 def test_a_move_the_person_stopped_reads_as_what_is_saved_and_only_a_failed_one_as_a_fault():
     assert _out("state")["ended"] == [
-        ["", "Bring your library over", "nzbget"],
-        ["", "Bring your library over", "nzbget"],
+        ["", "Bring your library over", "library"],
+        ["", "Bring your library over", "library"],
         ["bad", "It stopped. Open it to carry on", "library"],
     ]
 

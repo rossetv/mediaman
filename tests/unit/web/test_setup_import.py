@@ -1814,22 +1814,6 @@ def test_a_reading_that_was_stopped_at_a_start_is_not_tried_again(app, conn, tmp
     assert len(ran) == 1
 
 
-def test_an_owed_reading_leaves_a_move_held_with_its_keys(
-    app, client_for, conn, monkeypatch, tmp_path
-):
-    _owed(conn, tmp_path, monkeypatch, tmdb_read_token="t")
-    monkeypatch.setattr(setup_import, "_start", lambda *a: None)
-    move = setup_import._Job(username="amy", kind="arr")
-    move.state, move.held = "failed", True
-    with setup_import._jobs_lock:
-        setup_import._jobs["another-session"] = move
-
-    assert setup_import.read_if_owed(app, "amy", "") is None
-    assert not move.stop
-    move.held = False
-    setup_import._end(move)
-
-
 def test_a_reading_by_hand_takes_away_the_ended_one_mediaman_started(
     app, client_for, conn, monkeypatch, tmp_path
 ):

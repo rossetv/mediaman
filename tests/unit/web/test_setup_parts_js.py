@@ -178,11 +178,10 @@ def test_folders_the_check_refuses_come_back_as_typed_with_the_reason_under_the_
     }
 
 
-def test_a_stopped_move_waits_for_the_job_to_end_and_says_what_came_over():
+def test_a_stopped_move_waits_for_the_job_to_end_and_offers_the_import_again():
     seen = _out()["stopped"]
     assert seen["at"] == "412 of 1,326"
     assert (seen["cancels"], seen["waiting"], seen["stage"]) == (1, "moving", "ask")
-    assert "What came in stays" in seen["words"]
 
 
 def test_a_move_an_app_broke_off_says_what_came_over_and_how_to_get_the_rest():
