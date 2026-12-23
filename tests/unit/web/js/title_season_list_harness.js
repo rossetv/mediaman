@@ -42,15 +42,16 @@ function setUp(name, { admin = false, facts = null } = {}) {
   Object.defineProperty(context, 'MM', { get: () => window.MM });
   run('core/dom.js');
   run('watch/core.js');
-  // What Downloads says of what is on its way.
-  window.MM.downloads = {
+  // What Downloads says of what is on its way; the rest of it is the real one's.
+  run('downloads/say.js');
+  Object.assign(window.MM.downloads, {
     pill: (item) => ({ state: item.state, text: `${Math.floor(item.percent)}% · ${item.minutes} min left`, pct: item.percent, live: false, play: null }),
     why: (item) => item.why || 'It stopped',
     say: () => ({ when: 'Delayed', sub: 'An admin has to sort this one out.' }),
     facts: (item) => (item.told ? 'None taken.' : ''),
     outage: () => ({ title: 'Down', line: '' }),
     gb: (n) => `${Math.round(n / 1e9)} GB`,
-  };
+  });
   run('title/words.js');
   run('title/seasons.js');
   run('title/episodes.js');

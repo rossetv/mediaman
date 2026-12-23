@@ -97,6 +97,16 @@ async function titled(f, { old = false } = {}) {
 
 const SCENARIOS = {
   // The button and the line, and what the shared words make of the same answer for the web.
+  // An admin's OK on the button of a title that needs them, stuck as *stuck* says.
+  async needs(name, stuck) {
+    const f = fixture(name);
+    f.d.admin = true;
+    Object.assign(f.now.item, { stuck, kept: { why: '', replaces: [], videos: 1 } });
+    const t = await titled(f);
+    await t.press(OK, 100);
+    return { button: t.look().button, toast: t.toast(), errors: t.errors };
+  },
+
   async words(name, who) {
     const f = fixture(name);
     f.d.admin = who === 'admin';

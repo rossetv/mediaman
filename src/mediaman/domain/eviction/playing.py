@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import sqlite3
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from mediaman.domain.library.activity.sources import PlexActivity, PlexSession
 from mediaman.domain.library.metadata.plex_stream import StreamManager, get_stream_manager
@@ -24,6 +24,9 @@ class PlayingNow:
     show_keys: frozenset[str]
     #: False when Plex's sessions could not be read, so what plays there is not known.
     readable: bool
+    #: The rating keys mediaman's own players play, and each session of Plex's.
+    own: frozenset[str] = field(default=frozenset(), compare=False)
+    sessions: tuple[PlexSession, ...] = field(default=(), compare=False)
 
 
 def plex_sessions(conn: sqlite3.Connection, secret_key: str) -> list[PlexSession]:
@@ -79,10 +82,13 @@ def playing_now(
     *streams* and *players* are the process's own unless given.
     """
     keys = own_playing_keys(streams=streams, players=players)
+    own = frozenset(keys)
+    sessions: tuple[PlexSession, ...] = ()
     show_keys: set[str] = set()
     readable = True
     try:
-        for session in read_sessions():
+        sessions = tuple(read_sessions())
+        for session in sessions:
             keys.update(k for k in (session.rating_key, session.season_key) if k)
             if session.show_key:
                 show_keys.add(session.show_key)
@@ -103,4 +109,4 @@ def playing_now(
             media_ids.add(row["id"])
             if row["show_rating_key"]:
                 show_keys.add(row["show_rating_key"])
-    return PlayingNow(frozenset(media_ids), frozenset(show_keys), readable)
+    return PlayingNow(frozenset(media_ids), frozenset(show_keys), readable, own, sessions)

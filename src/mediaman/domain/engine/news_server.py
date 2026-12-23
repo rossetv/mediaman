@@ -142,7 +142,8 @@ def _send_again(conn: sqlite3.Connection, dead: Sequence[int], now: str) -> None
     unsent = conn.execute(
         "SELECT kind, title_id, season_number, reason FROM engine_search_jobs"
         " WHERE outcome = ? AND id IN (SELECT MAX(id) FROM engine_search_jobs"
-        " GROUP BY kind, title_id, season_number)",
+        # A copy a person chose, kept beside the searches, is none.
+        " WHERE reason != 'chosen' GROUP BY kind, title_id, season_number)",
         (NOT_SENT,),
     ).fetchall()
     _give_back(conn, None, dead, now)

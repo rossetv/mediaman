@@ -283,8 +283,8 @@ _PARTS = (
     ),
 )
 
-# What makes a "Part 3" the extras that go with it, not the third episode.
-_PART_EXTRAS = _rx(
+# What makes a "Part 3", or an "S01E03", the extras that go with it, not the third episode.
+EXTRAS_OF_ONE = _rx(
     r"^[-_. )\]]*(?:bonus|interviews|trailers?|teaser)(?![a-z])"
     r"|(?<![a-z])(?:extras|featurettes?|bloopers?|gag[-_. ]reels?|behind[-_. ]the[-_. ]scenes"
     r"|deleted[-_. ]scenes|special[-_. ]features|making[-_. ]of)(?![a-z])"
@@ -738,7 +738,7 @@ def _special_words(rest: str) -> bool:
 
 def _part_is_extras(rest: str) -> bool:
     """Whether what follows a part's number names extras, not as something that comes with it."""
-    found = _PART_EXTRAS.search(rest)
+    found = EXTRAS_OF_ONE.search(rest)
     return found is not None and not BESIDE.search(rest, 0, found.start())
 
 

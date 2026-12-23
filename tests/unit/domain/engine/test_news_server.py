@@ -182,6 +182,25 @@ def test_a_search_whose_find_could_not_be_sent_meanwhile_runs_again_once_an_arti
     assert waiting_units(world.conn) == {films["client_busy"]}
 
 
+def test_a_season_whose_find_could_not_be_sent_is_searched_again_beside_a_copy_kept_for_it(world):
+    news_server.stalled(world.conn, now=NOW)
+    show = store.add_series(world.conn, tmdb_id=1, title="Alpha", now=NOW)
+    job = enqueue(world.conn, Unit("tv", show, 1), "press", NOW)
+    claim_next(world.conn, NOW)
+    state.finish_search_job(world.conn, job, "client_busy", NOW)
+    # One a person chose for an episode there waits for room: it is kept beside the searches.
+    world.conn.execute(
+        "INSERT INTO engine_search_jobs (kind, title_id, season_number, reason, created_at,"
+        " finished_at, outcome) VALUES ('tv', ?, 1, 'chosen', ?, ?, 'no_space')",
+        (show, NOW, NOW),
+    )
+    world.conn.commit()
+
+    news_server.got_through(world.conn, now=NOW)
+
+    assert waiting_units(world.conn) == {Unit("tv", show, 1)}
+
+
 def test_looked_at_again_what_was_set_aside_is_tried_and_the_fault_can_come_back(world):
     first, second = world.dies("Alpha"), world.dies("Beta")
 

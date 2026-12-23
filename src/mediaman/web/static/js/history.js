@@ -47,6 +47,7 @@
     unprotected: ['stopped keeping', 'unkeep', 'i-xmark'],
     removed_show_keep: ['stopped keeping the show', 'unkeep', 'i-xmark'],
     deleted: ['deleted', 'del', 'i-trash-can'],
+    copy_given_up: ['stopped waiting for room for a copy of', 'bad', 'i-clock'],
     downloaded: ['downloaded', 'download', 'i-download'],
     re_downloaded: ['downloaded', 'download', 'i-download', 'again'],
     evicted: ['evicted', 'evict', 'i-eject'],

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import unicodedata
 from collections.abc import Callable
 from dataclasses import replace
@@ -22,6 +23,7 @@ from mediaman.domain.engine.clients.path_mapping import PathMapper
 from mediaman.domain.engine.library import store, wanted
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
+from mediaman.domain.eviction import removing
 from mediaman.domain.eviction.playing import PlayingNow
 from mediaman.domain.library.scanner import deletions
 from mediaman.domain.library.scanner.deletions import DeletionExecutor, recover_stuck_deletions
@@ -48,6 +50,7 @@ from tests.helpers.factories import (
     insert_admin_user,
     insert_media_item,
     insert_scheduled_action,
+    insert_settings,
 )
 
 NOW = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
@@ -207,6 +210,8 @@ def _meanwhile(monkeypatch, then: Callable[[], object]) -> None:
 
     monkeypatch.setattr(deletion, "delete_tracked_files", remove)
     monkeypatch.setattr(deletions, "delete_tracked_files", remove)
+    # *then* uses the test's own connection.
+    monkeypatch.setattr(deletions, "remove", lambda work, note, **_: work(note))
 
 
 def _before_the_removal(monkeypatch, then: Callable[[], object]) -> None:
@@ -1047,3 +1052,30 @@ def test_a_show_of_one_season_deleted_as_a_whole_is_followed_no_more(world):
     store.add_season(world.conn, show, 3, now=STAMP)
 
     assert not _third(world).wanted
+
+
+def test_nothing_is_deleted_from_a_disk_an_eviction_hangs_on_and_another_disk_goes_on(
+    world, monkeypatch
+):
+    folders = {"1": {"path": str(world.films)}, "2": {"path": str(world.tv)}}
+    insert_settings(world.conn, plex_libraries='["1", "2"]', disk_thresholds=json.dumps(folders))
+    film = world.film("Glass Harbour", 1, "Glass Harbour (2020)", "film.mkv")
+    series = world.show(11, "Salt Road")
+    episode = world.episode(series, 1, 1)
+    world.item("season", [episode], tmdb=11, season=1)
+    monkeypatch.setattr(removing, "ANSWERS_WITHIN", 0.05)
+    answers = threading.Event()
+    with pytest.raises(removing.DiskHangs):
+        removing.remove(
+            lambda _: answers.wait(3), lambda *_: None, folders=[str(world.films)], rows=[]
+        )
+
+    try:
+        said = press(world.conn, "Glass Harbour")
+        press(world.conn, "season")
+    finally:
+        answers.set()
+
+    assert "does not answer" in said
+    assert Path(film).exists() and not Path(episode).exists()
+    assert world.booked() == 1

@@ -300,6 +300,12 @@ def test_a_title_that_is_not_coming_soon_says_when_it_might(states: dict) -> Non
     assert states["room"]["pill"] == "Making room"
 
 
+def test_a_copy_that_waits_for_room_is_not_said_to_be_downloaded(states: dict) -> None:
+    assert states["quietRoom"]["pill"] == "Waiting for space"
+    assert "no room for it yet" in states["quietRoom"]["line"]
+    assert "Downloaded" not in states["quietRoom"]["line"]
+
+
 def test_a_copy_that_waits_for_the_download_program_is_not_told_as_not_found(states: dict) -> None:
     assert states["serverDown"]["pill"] == "On hold"
     assert "This one then goes on by itself." in states["serverDown"]["line"]
