@@ -28,6 +28,8 @@ from mediaman.domain.engine.release.parse_movie import LATIN_SPELT
 EPISODE_QUERY_CAP = 4
 
 _APOSTROPHES = str.maketrans("", "", "'’‘`´ʼ")
+#: A number written in groups of three, which posts write as one.
+_GROUPED = re.compile(r"(?<![\d.,])\d{1,3}(?:[,.]\d{3})+(?!\d)")
 
 
 def searched_episodes(ctx: TitleContext, aired: Collection[int]) -> list[Episode]:
@@ -183,6 +185,7 @@ def _sent(name: str) -> str:
     """*name* as an indexer is asked for it: indexers match words as written, and post names
     carry no accents or punctuation."""
     text = unicodedata.normalize("NFC", name).translate(_APOSTROPHES).replace("&", " and ")
+    text = _GROUPED.sub(lambda n: re.sub(r"[,.]", "", n[0]), text)
     # Letter by letter: decomposing the whole name would split Hangul and unvoice kana.
     spelt = (
         c if not (b := _plain(c).translate(LATIN_SPELT)) or not b.isascii() else b for c in text
