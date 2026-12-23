@@ -34,6 +34,7 @@ from mediaman.domain.engine.api import (
     UnknownTitle,
 )
 from mediaman.domain.library import catalog as watch_catalog
+from mediaman.domain.mail.choices import goes_to
 from mediaman.domain.media_actions.requests import (
     add_show_to_engine,
     being_read,
@@ -247,7 +248,7 @@ def _ask_for_mail(
             season_number=season_number,
             username=payload["username"],
         )
-    return has_unsent_notification(
+    return goes_to(conn, email, "ready") and has_unsent_notification(
         conn,
         email=email,
         service=service,

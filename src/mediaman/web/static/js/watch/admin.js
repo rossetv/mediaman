@@ -121,6 +121,19 @@
   }
 
   var STILL_SAVING = 'Still saving the last change to this title. Try again in a moment.';
+  var STILL_ASKING = 'Still asking about deleting this. Try again in a moment.';
+  var _asks = {};   // by id: the delete still being asked about, {visit, drop}
+
+  /* Whether the question about any of *ids* is still being asked about, then said. One asked in a
+     title since left is never put, and is given up here. */
+  function beingAsked(ids) {
+    ids.forEach(function (id) {
+      if (_asks[id] && _asks[id].visit !== onShow()) _asks[id].drop();
+    });
+    var held = ids.some(function (id) { return _asks[id]; });
+    if (held) window.UIFeedback.toast(STILL_ASKING);
+    return held;
+  }
   var KEEP_CHANGED = 'Its keep was changed meanwhile, so it was left as it is now.';
 
   /* The toast of each title's last keep change, taken away as a later one starts: it
@@ -1162,11 +1175,14 @@
   }
 
   /* What a delete is asked about with: *bytes* is what the library last saw, so it is said as about so
-     much; *stays*: the numbers of the seasons still to come, which it leaves; *ends*: what is fetched no
-     more, as fetchedNoMore gives it. */
-  function goesBody(bytes, many, stays, ends) {
+     much; *stays*: the numbers of the seasons it leaves, of which *here* are in already and the rest
+     still to come; *ends*: what is fetched no more, as fetchedNoMore gives it. */
+  function goesBody(bytes, many, stays, ends, here) {
+    function left(list, one, more) { return list.length ? seasonNames(list) + (list.length > 1 ? more : one) : ''; }
+    var isHere = function (n) { return (here || []).indexOf(n) !== -1; };
     return (many ? 'They go' : 'It goes') + ' for everyone' + (bytes ? ', and about ' + sizeOf(bytes, true) + ' comes free' : '') + '. ' +
-      (stays && stays.length ? seasonNames(stays) + (stays.length > 1 ? ' are still on their way and stay. ' : ' is still on its way and stays. ') : '') +
+      left((stays || []).filter(function (n) { return !isHere(n); }), ' is still on its way and stays. ', ' are still on their way and stay. ') +
+      left((stays || []).filter(isHere), ' is here already and stays. ', ' are here already and stay. ') +
       noMore(ends) + 'This can’t be undone.';
   }
 
@@ -1174,6 +1190,12 @@
   function noMore(ends) {
     if (ends === true) return 'New episodes are no longer fetched. ';
     return ends && ends.length ? 'New episodes of ' + seasonNames(ends) + ' are no longer fetched. ' : '';
+  }
+
+  /* Which opening of a title is on show, to tell whether it still is once the server has answered. */
+  function onShow() {
+    var page = MM.title && MM.title.page;
+    return page && page.visit ? page.visit() : null;
   }
 
   /* What the server says the engine holds of the title, read as a delete is asked about: nothing
@@ -1199,12 +1221,16 @@
      request: the password and "it is playing" are asked for the whole. What is sent are the ids the
      question was asked for, and nothing where the page has read since that one of them is kept or is
      no longer the season named. *all* says they are all there is of the show here: the show is then
-     meant, not its seasons, and the server works out what of it stays. */
+     meant, not its seasons, and the server works out what of it stays. *working* hears 'asking' while
+     the server is asked about them, with what gives the question up, then false, and true as the
+     delete is sent. */
   function deleteSeasons(showRk, title, seasons, opener, all, working, say) {
     var whole = !!all;
+    var visit = onShow();
     var ids = seasons.map(function (s) { return String(s.id); });
     var names = seasonNames(seasons.map(function (s) { return s.number; }));
     if (!ids.length) return Promise.resolve(CANCELLED);
+    if (beingAsked(ids)) return Promise.resolve(REFUSED);
     if (_keepChains[chainKeyFor(showRk, title)] || ids.some(function (id) { return _busy[id]; })) {
       window.UIFeedback.toast(STILL_SAVING);
       return Promise.resolve(REFUSED);
@@ -1230,18 +1256,37 @@
     }
     takeFocus(opener);
     ids.forEach(function (id) { _busy[id] = 'delete'; });
+    var dropped = false;
+    function answered() { ids.forEach(function (id) { delete _asks[id]; }); }
+    /* What was pressed in is closed while the server is asked: nothing is asked then. */
+    function drop() {
+      dropped = true;
+      answered();
+      ids.forEach(function (id) { delete _busy[id]; });
+    }
     /* *items*: the seasons as they are shown in this question. */
     function ask(items, again) {
       core.clearErrors();
+      ids.forEach(function (id) { _asks[id] = { visit: visit, drop: drop }; });
+      if (working) working('asking', drop);
       return engineNow().then(function (engine) {
+        if (dropped) return null;
+        answered();
+        if (working) working(false);
+        // Never a question about a title that is closed, or over another.
+        if (onShow() !== visit) return null;
         return window.UIFeedback.confirm({
           title: 'Delete ' + names + ' of ' + title + '?',
           body: (again ? CHANGED_SINCE + ' ' : '') + goesBody(items.reduce(function (sum, i) { return sum + i.bytes; }, 0), items.length > 1,
-            whole && engine.stays, fetchedNoMore(engine, seasons, whole)),
+            whole && engine.stays, fetchedNoMore(engine, seasons, whole), engine.here),
           confirmLabel: 'Delete',
           confirmVariant: 'danger'
         });
       }).then(function (ok) {
+        // A yes already given is not left looking as if it went through.
+        if (ok === null && again) refused(CHANGED_SINCE + ' Look at ' + title + ' again.');
+        // What was dropped is free already, and may be a later press's by now.
+        if (dropped) return CANCELLED;
         if (!ok) return done(CANCELLED);
         if (!stillAsNamed(seasons)) return changed(title + ' changed while this was open, so nothing was deleted.');
         ids.forEach(retireToast);
@@ -1260,7 +1305,6 @@
           return readAgain(items, showRk).then(function (now) {
             if (!now) return changed(CHANGED_SINCE + ' Look at ' + title + ' again.');
             emit('done', Object.assign({}, detail, { action: 'changed' }));
-            if (working) working(false);
             return ask(now, true);
           });
         });
@@ -1369,11 +1413,13 @@
     opts = opts || {};
     var id = mediaId == null ? '' : String(mediaId);
     if (!id) return Promise.resolve(false);
+    if (beingAsked([id])) return Promise.resolve(false);
     if (_busy[id]) {
       window.UIFeedback.toast(STILL_SAVING);
       return Promise.resolve(false);
     }
     var detail = { action: 'delete', id: id, showRk: opts.showRk || '' };
+    var visit = onShow();
     function ask(items, body) {
       core.clearErrors();
       return window.UIFeedback.confirm({
@@ -1400,7 +1446,8 @@
           else notSaved(detail, ['plan_changed', 'kept', 'delete_unconfirmed'].indexOf(code) !== -1);
           if (code === 'plan_changed') {
             return readAgain(items, opts.showRk).then(function (now) {
-              if (now) return ask(now, CHANGED_SINCE + ' ' + goesBody(now[0].bytes, false, null, opts.ends));
+              // Never a question about a title that is closed, or over another.
+              if (now && onShow() === visit) return ask(now, CHANGED_SINCE + ' ' + goesBody(now[0].bytes, false, null, opts.ends));
               var why = CHANGED_SINCE + ' Look at ' + (title || 'the item') + ' again.';
               if (!opts.say || !opts.say(why)) window.UIFeedback.error(why);
               return false;

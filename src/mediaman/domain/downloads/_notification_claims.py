@@ -1,8 +1,10 @@
 """Claim/release mechanics for download notification rows.
 
-Provides atomic claim, per-row and bulk release, a claim re-stamp, a reconcile sweep
-that resets rows left stuck at ``notified=2`` by a crashed worker (the claim runs it
-first, so a stranded row is freed on the next tick), and the release at shutdown.
+A row is 0 while it waits, 2 while a tick has it and 1 once it is done with. A row whose mail
+is about to go is stamped ``ready_sent_at`` first. Provides atomic claim, per-row and bulk
+release, that stamp, a reconcile sweep of the rows a crashed worker left at 2 (the claim runs
+it first), which frees one no mail went for and closes one that may have been mailed, and the
+release at shutdown.
 """
 
 from __future__ import annotations
@@ -12,6 +14,7 @@ import sqlite3
 import threading
 from dataclasses import dataclass, replace
 from datetime import timedelta
+from typing import Literal
 
 from mediaman.shared.time import now_iso, now_utc
 
@@ -139,7 +142,7 @@ def _claim_pending_notifications(conn: sqlite3.Connection) -> list[ClaimedNotifi
 
 
 # The stamps of this process's claims within the grace; a row still carrying one has not
-# begun to send, since a send restamps its row first.
+# begun to send, since begin_send restamps its row first.
 _batch_stamps: set[str] = set()
 _stamps_lock = threading.Lock()
 
@@ -160,12 +163,11 @@ def _note_claim(claim_iso: str, count: int) -> None:
 
 
 def release_claims_on_shutdown(conn: sqlite3.Connection) -> int:
-    """Write down the emails that went out, then free the rows this process claimed and has
-    not begun to send, and stop new claims, so the next start sends them at once rather than an hour on. A row
-    whose email is on its way out keeps its claim. Returns the number freed.
+    """Free the rows this process claimed and has not begun to send, and stop new claims, so
+    the next start sends them at once rather than an hour on. A row whose email is on its way
+    out keeps its claim. Returns the number freed.
     """
     _ending.set()
-    record_sent(conn)
     with _stamps_lock:
         stamps = sorted(_batch_stamps)
         _batch_stamps.clear()
@@ -204,7 +206,8 @@ def _release_claims_bulk(conn: sqlite3.Connection, rows: list[ClaimedNotificatio
     try:
         with conn:
             conn.executemany(
-                "UPDATE download_notifications SET notified=0, claimed_at=NULL "
+                "UPDATE download_notifications "
+                "SET notified=0, claimed_at=NULL, ready_sent_at=NULL "
                 "WHERE id=? AND notified=2 AND claimed_at=?",
                 [(row.id, row.claimed_at) for row in rows],
             )
@@ -213,57 +216,45 @@ def _release_claims_bulk(conn: sqlite3.Connection, rows: list[ClaimedNotificatio
         logger.warning("failed to release notification claims (n=%d)", len(rows), exc_info=True)
 
 
-def restamp_claim(
-    conn: sqlite3.Connection, row: ClaimedNotificationRow
-) -> ClaimedNotificationRow | None:
-    """Refresh a claimed row's claimed_at, so a slow batch does not age a row past the
-    stranded-claim grace before its turn to send comes up. Returns the row with its new
-    stamp, or None when the claim is no longer this one: another tick has the row.
+def begin_send(
+    conn: sqlite3.Connection, rows: list[ClaimedNotificationRow]
+) -> list[ClaimedNotificationRow]:
+    """Write *rows* down as mailed, before their mail goes: a crash in the middle then loses the
+    mail rather than sending it twice. Returns those whose claim is still this one, with their
+    new stamp; another tick, or the person who took the request back, has the others.
     """
-    claimed_at = now_iso()
+    stamp = now_iso()
+    taken = []
     with conn:
-        cur = conn.execute(
-            "UPDATE download_notifications SET claimed_at=? "
-            "WHERE id=? AND notified=2 AND claimed_at=?",
-            (claimed_at, row.id, row.claimed_at),
-        )
-    return replace(row, claimed_at=claimed_at) if cur.rowcount else None
+        for row in rows:
+            cur = conn.execute(
+                "UPDATE download_notifications SET claimed_at=?, ready_sent_at=? "
+                "WHERE id=? AND notified=2 AND ready_sent_at IS NULL AND claimed_at=?",
+                (stamp, stamp, row.id, row.claimed_at),
+            )
+            if cur.rowcount:
+                taken.append(replace(row, claimed_at=stamp))
+    return taken
 
 
-# Rows whose email went out, by id with their claim, until that is written.
-_sent_unrecorded: dict[int, str] = {}
-_sent_lock = threading.Lock()
+def end_send(
+    conn: sqlite3.Connection, rows: list[ClaimedNotificationRow], outcome: Literal["sent", "again"]
+) -> None:
+    """Close *rows* once their mail is out, or free them for another try of one that is not.
 
-
-def note_sent(row: ClaimedNotificationRow) -> None:
-    """Remember that the email of *row* went out; record_sent writes it down."""
-    with _sent_lock:
-        _sent_unrecorded[row.id] = row.claimed_at
-
-
-def record_sent(conn: sqlite3.Connection) -> bool:
-    """Mark every row whose email went out as notified; False when that could not be written,
-    and the rows are kept for the next try, so none is sent a second time.
+    Where that cannot be written, they stay as mailed: ``reconcile_stranded_notifications``
+    closes them later.
     """
-    with _sent_lock:
-        sent = list(_sent_unrecorded.items())
-    if not sent:
-        return True
+    state = "notified=1" if outcome == "sent" else "notified=0, claimed_at=NULL, ready_sent_at=NULL"
     try:
         with conn:
             conn.executemany(
-                "UPDATE download_notifications SET notified=1 "
-                "WHERE id=? AND notified=2 AND claimed_at=?",
-                sent,
+                f"UPDATE download_notifications SET {state} "
+                "WHERE id=? AND notified=2 AND ready_sent_at=?",
+                [(row.id, row.claimed_at) for row in rows],
             )
     except sqlite3.Error:
-        logger.exception("failed to record %d sent notification(s)", len(sent))
-        return False
-    with _sent_lock:
-        for row_id, claimed_at in sent:
-            if _sent_unrecorded.get(row_id) == claimed_at:
-                del _sent_unrecorded[row_id]
-    return True
+        logger.exception("Could not write how the mail of %d notification(s) went", len(rows))
 
 
 def reconcile_stranded_notifications(
@@ -271,19 +262,24 @@ def reconcile_stranded_notifications(
     *,
     grace_seconds: int = STRANDED_CLAIM_GRACE_SECONDS,
 ) -> int:
-    """Reset rows stranded at notified=2 after a crashed worker.
+    """Free the rows a crashed worker left at notified=2, once older than *grace_seconds*, and
+    close those among them whose mail had begun to go, since it may be out.
 
     The claim flips notified 0 to 2 before the send, so an OOM, restart or SIGKILL in
     between pins the row; the in-process release only fires on Python exceptions. Runs at
-    the start of every claim, so a stranded row is freed on the next tick. Rows whose claimed_at is older than *grace_seconds* go back to
-    notified=0; returns the number reset.
+    the start of every claim, so a stranded row is freed on the next tick. Returns the number
+    freed.
     """
     cutoff = (now_utc() - timedelta(seconds=grace_seconds)).isoformat()
     with conn:
+        conn.execute(
+            "UPDATE download_notifications SET notified=1 WHERE notified=2 AND ready_sent_at < ?",
+            (cutoff,),
+        )
         cur = conn.execute(
             "UPDATE download_notifications "
             "SET notified=0, claimed_at=NULL "
-            "WHERE notified=2 "
+            "WHERE notified=2 AND ready_sent_at IS NULL "
             "  AND (claimed_at IS NULL OR claimed_at < ?)",
             (cutoff,),
         )

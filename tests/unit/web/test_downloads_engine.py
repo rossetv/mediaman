@@ -21,6 +21,7 @@ from mediaman.domain.media_actions.jobs import forget_built
 from mediaman.web.cookies import HOST_SESSION_COOKIE
 from mediaman.web.routes.downloads import router as downloads_router
 from mediaman.web.routes.downloads_strip import router as strip_router
+from tests.helpers.factories import insert_settings
 
 NOW = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
 FILM, DONE = TitleKey("movie", 601), TitleKey("movie", 602)
@@ -121,6 +122,33 @@ def test_on_the_strip_tells_a_title_the_engines_year_and_a_ready_films_size(fake
     assert items["Dry Harbour"]["size_bytes"] == 4096
 
 
+def test_on_the_strip_tells_each_title_as_the_downloads_list_has_it(fake, admin):
+    _fill(fake)
+    fake.know_movie(603, "Still Water", year=2024)
+    fake.add_title(TitleKey("movie", 603))
+    fake.run_searches()  # nothing is offered, so it is only wanted
+
+    items = {i["title"]: i for i in admin.get("/api/downloads/strip").json()["items"]}
+    listed = {r["title"]: r for r in _rows(admin)}
+
+    for title, group in (("Still Water", "looking"), ("Ember Coast", "way")):
+        told = items[title]["listed"]
+        assert told["group"] == group
+        assert (told["key"], told["state"]) == (listed[title]["key"], listed[title]["state"])
+        assert "episodes" not in told
+
+
+def test_on_the_page_is_drawn_with_each_download_as_the_list_has_it(fake, admin, templates_stub):
+    _fill(fake)
+    told = {i["title"]: i["listed"] for i in admin.get("/api/downloads/strip").json()["items"]}
+
+    admin.app.state.templates = templates_stub
+    page = admin.get("/downloads").json()["page_data"]
+
+    drawn = {i["title"]: i["listed"] for i in page["downloading"]["items"]}
+    assert drawn == told and drawn["Ember Coast"]["group"] == "way"
+
+
 def test_on_while_starting_the_strip_leaves_every_open_request_open(on, admin, conn):
     requested.record(conn, "alex", "movie", FILM.tmdb_id, NOW - timedelta(days=1))
 
@@ -192,6 +220,17 @@ def test_a_try_for_another_copy_that_brought_one_in_doubt_asks_in_the_titles_one
     asks = [row["kept"]["file"] for row in rows if row.get("stuck") == "doubt"]
     # One removed is a try that brought nothing: the row does not vanish with it.
     assert (tried, asks) == ((["none_better"], []) if let_go else ([], ["two.mkv"]))
+
+
+def test_the_page_is_told_that_with_eviction_off_a_yes_removes_no_title(fake, admin, conn):
+    insert_settings(conn, eviction_mode="off")
+    fake.know_movie(FILM.tmdb_id, "Ember Coast", year=2025)
+    fake.add_title(FILM)
+    fake.find_in_doubt(FILM, "one", "its name could also mean another")
+
+    (row,) = _rows(admin)
+
+    assert (row["kept"]["found"], row["kept"]["evicts"]) == (True, False)
 
 
 @pytest.mark.parametrize("kept", [1, 3], ids=["another-seasons-copy", "its-own-seasons-copy"])

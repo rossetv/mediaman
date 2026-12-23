@@ -2498,6 +2498,39 @@ const scenarios = {
     return out;
   },
 
+  // A library Plex keeps at a path of its own: its folder is judged by where mediaman has it.
+  async folderPlexNamesItsOwnWay() {
+    const asked = [];
+    const usage = (path, files) => { asked.push(files); return Promise.resolve({ total_bytes: 1000, free_bytes: 500, used_bytes: 500, usage_pct: 50, deletable: {} }); };
+    const p = await openLibraries(() => Promise.resolve({ libraries: [
+      { id: '1', title: 'Films', folders: ['/Volumes/one/films'], folders_here: ['/media/films'] },
+      { id: '2', title: 'Shows', folders: ['/Volumes/one/shows', '/Volumes/two/more'], folders_here: ['/media/shows', '/Volumes/two/more'] },
+      { id: '3', title: 'Anime', folders: ['/Volumes/one/anime'], folders_here: ['/Volumes/one/anime'] },
+    ] }), {
+      selectedLibs: ['1', '2', '3'], usage,
+      diskThresholds: { 1: { path: '/media/films' }, 2: { path: '/media/shows' }, 3: { path: '/media/anime' } },
+    });
+    await p.h.flush();
+    const warn = (id) => p.card(id).querySelector('[data-role="warn"]').textContent;
+    const out = { placed: warn(1), judged: asked[0], partly: warn(2), notPlaced: warn(3) };
+    p.type(1, '/media/movies');
+    out.anotherFolder = warn(1);
+    const lost = { id: '1', title: 'Films', folders: ['/lib/films'], folders_here: ['/lib/films'], lost: true };
+    const card = async (lib, path, refuse) => {
+      const q = await openLibraries(() => Promise.resolve({ libraries: [lib] }), {
+        selectedLibs: ['1'], diskThresholds: { 1: { path } },
+        usage: () => (refuse ? Promise.reject({ error: refuse }) : usage(path, [])),
+      });
+      await q.h.flush();
+      return q.card(1).querySelector('[data-role="warn"]').textContent;
+    };
+    out.lost = await card(Object.assign({ found_in: null }, lost), '/lib');
+    out.foundElsewhere = await card(Object.assign({ found_in: '/media/films' }, lost), '/lib/films');
+    out.typedAsPlexs = [];
+    for (const refuse of ['not_found', 'not_allowed']) out.typedAsPlexs.push(await card(Object.assign({}, lost, { lost: undefined }), '/lib/films', refuse));
+    return out;
+  },
+
   // What is stored may be no object of libraries at all, and the page still edits and saves.
   async strayThresholds() {
     const out = {};

@@ -92,7 +92,6 @@ SHEET_ORDER = [
     "_profile",
     "_profile_plex",
     "_profile_picture",
-    "_keep",
     "_ui_feedback",
     "_watch",
     "_player",

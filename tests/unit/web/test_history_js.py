@@ -153,6 +153,7 @@ def test_a_line_says_who_did_what_and_names_no_typed_name_or_address() -> None:
         "Sign-in failed for an unknown name",
         "Sign-in failed for bob",
         "a subscriber · Label",
+        "a subscriber · Label",
         "ana · Label",
         "ana added eve as a viewer",
         "ana added root as an admin",

@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import logging
 import os
-import re
 import sqlite3
 from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, field, replace
@@ -56,6 +55,7 @@ from mediaman.domain.library.scanner.repository.rekeyed import (
     ids_match,
     is_kept_deletion,
     is_watched_lately,
+    season_of_folder,
     title_files,
     title_ids,
     was_held_since_scheduled,
@@ -117,18 +117,6 @@ class DeletionResult(TypedDict):
     reclaimed_bytes: int
 
 
-_SEASON_FOLDER = re.compile(r"(?:season|series|s)[ ._-]*(\d+)", re.IGNORECASE)
-
-
-def _season_of_folder(folder: str) -> int | None:
-    """Return the season number *folder*'s name plainly gives, else None."""
-    name = os.path.basename(folder)
-    if name.lower() == "specials":
-        return 0
-    match = _SEASON_FOLDER.fullmatch(name)
-    return int(match.group(1)) if match else None
-
-
 def _folder_limit(row: DeletionRow, path: str) -> str:
     """Return the highest folder a bare-folder walk from tracked file *path* may remove.
 
@@ -144,8 +132,8 @@ def _folder_limit(row: DeletionRow, path: str) -> str:
     if (
         row.media_type != "movie"
         and row.season_number is not None
-        and _season_of_folder(folder) == row.season_number
-        and _season_of_folder(parent) is None
+        and season_of_folder(folder) == row.season_number
+        and season_of_folder(parent) is None
     ):
         return parent
     return folder
@@ -889,6 +877,8 @@ class DeletionExecutor:
         self._inactivity_days = inactivity_days
         # Action row id -> the folder found missing or empty that holds it back.
         self._waiting: dict[int, str] = {}
+        #: The items refused as a file of theirs is not of the size on record.
+        self.changed: set[str] = set()
         self._unread_libraries: Collection[str] = ()
         self._gone_libraries: Collection[str] = ()
         # The titles of the libraries Plex does not list now.
@@ -1642,6 +1632,8 @@ class DeletionExecutor:
             logger.warning("engine.delete.engine_refused id=%s — %s", closing[0].id, exc)
             raise _MayNotGo(f"the download engine could not be asked ({exc})", waits=True) from None
         except RemovalRefused as exc:
+            if exc.changed:
+                self.changed.add(exc.media_id)
             raise _MayNotGo(str(exc)) from None
 
     def _forget_booked(self, rows: Sequence[DeletionRow]) -> None:

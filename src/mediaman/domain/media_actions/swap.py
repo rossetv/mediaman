@@ -556,9 +556,8 @@ class _NotInPlex(Exception):
 
 
 def _plays(plex: Any, rating_key: str) -> _File | None:
-    """The file *plex* plays for the item, by the path mediaman's own disk has it at, as every
-    deletion names a file; None where Plex could not say. Raises ``_NotInPlex`` where Plex no
-    longer has the item."""
+    """The file *plex* plays for the item, by Plex's own path; None where Plex could not say.
+    Raises ``_NotInPlex`` where Plex no longer has the item."""
     try:
         item = plex.server.fetchItem(int(rating_key))
         part = item.media[0].parts[0]
@@ -571,10 +570,17 @@ def _plays(plex: Any, rating_key: str) -> _File | None:
     return _File(0, path, None, size=_file_id(getattr(part, "size", None))) if path else None
 
 
-def _plex_file(conn: sqlite3.Connection, secret_key: str, rating_key: str) -> _File | None:
-    """The file Plex plays for the item, as ``_plays`` gives it; None where Plex is not set up."""
+def _plex_file(conn: sqlite3.Connection, secret_key: str, swap: Swap) -> _File | None:
+    """The file Plex plays for the item, as ``_plays`` gives it but by the path mediaman's own
+    disk has it at, as every deletion names a file; None too where Plex is not set up."""
     plex = build_plex_from_db(conn, secret_key)
-    return None if plex is None else _plays(plex, rating_key)
+    plays = None if plex is None else _plays(plex, swap.rating_key)
+    if plays is None or not plays.path:
+        return plays
+    from mediaman.domain.engine.library import plex_paths
+
+    mapper = plex_paths.found_mapper(conn, swap.section_id or "")
+    return replace(plays, path=plex_paths.placed(mapper, plays.path))
 
 
 def _same_file(kept: _File, plex: _File) -> bool:
@@ -810,7 +816,10 @@ def _scan(conn: sqlite3.Connection, secret_key: str, section_id: str | None, fol
     try:
         plex = build_plex_from_db(conn, secret_key)
         if plex is not None:
-            plex.server.library.sectionByID(int(section_id)).update(path=folder)
+            from mediaman.domain.engine.library import plex_paths
+
+            theirs = plex_paths.ToPlex(lambda: conn).map(folder)
+            plex.server.library.sectionByID(int(section_id)).update(path=theirs)
     except Exception:  # rationale: Plex finds the new file at its own next scan all the same
         logger.warning("swap: Plex was not asked to scan %s", folder, exc_info=True)
 
@@ -1018,7 +1027,7 @@ def _look_engine(
     if key.kind == "tv" and episode is None:
         return _closed(conn, engine, swap, "not_in_arr", not_tracked_reason(key.kind))
     try:
-        plays = _plex_file(conn, secret_key, swap.rating_key)
+        plays = _plex_file(conn, secret_key, swap)
     except _NotInPlex:
         return _closed(conn, engine, swap, "not_in_arr", _REMOVED)
     try:

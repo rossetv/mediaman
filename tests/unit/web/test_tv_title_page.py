@@ -55,6 +55,19 @@ def test_ok_on_a_question_says_where_the_tv_has_it_answered(stuck: str) -> None:
     assert out["toast"].endswith("Answer it in Downloads on your phone.") is (stuck == "doubt")
 
 
+@pytest.mark.parametrize(
+    ("stuck", "who", "answers"),
+    [("doubt", "admin", True), ("other", "admin", False), ("doubt", "viewer", False)],
+)
+def test_ok_on_a_season_in_question_says_where_it_is_answered_too(
+    stuck: str, who: str, answers: bool
+) -> None:
+    out = _run("needsSeason", stuck, who)
+
+    assert out["errors"] == [] and out["toast"].startswith("Season 1: ")
+    assert out["toast"].endswith("Answer it in Downloads on your phone.") is answers
+
+
 @pytest.mark.parametrize("name", ["ttl_none", "ttl_coming", "ttl_here", "ttl_lost", "ttl_room"])
 def test_the_button_has_the_icon_the_web_s_has(name: str) -> None:
     out = _run("words", name)

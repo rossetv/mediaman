@@ -1,4 +1,4 @@
-"""Login, first-login and unsubscribe pages: kept username, submit guard, headings."""
+"""Login and first-login pages: kept username, submit guard, headings."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ import mediaman.web
 from mediaman.domain.auth.password_hash import create_user
 from mediaman.web.routes.auth import _limiter
 from mediaman.web.routes.auth import router as auth_router
-from tests.unit.web._css import contrast, px, rgb, style, token
+from tests.unit.web._css import px, style
 
 _WEB = Path(mediaman.web.__file__).parent
 
@@ -73,17 +73,6 @@ def test_login_form_is_guarded_against_double_submit(client):
     assert "/static/js/submit-guard.js" in text
 
 
-def test_unsubscribe_pages_have_a_heading_and_no_dead_cancel_link():
-    templates = Jinja2Templates(directory=str(_WEB / "templates"))
-    for name, ctx in (
-        ("subscribers/unsubscribe_confirm.html", {"email": "a@b.c", "token": "t"}),
-        ("subscribers/unsubscribe_result.html", {"message": "m", "success": True}),
-    ):
-        html = templates.get_template(name).render(ctx)
-        assert "<h1" in html
-        assert "Cancel" not in html
-
-
 def test_rate_limited_login_keeps_the_escaped_username_and_never_the_password(client):
     for _ in range(5):
         _limiter.check("testclient")
@@ -95,20 +84,7 @@ def test_rate_limited_login_keeps_the_escaped_username_and_never_the_password(cl
     assert "hunter2-secret" not in resp.text
 
 
-def _colour(value: str) -> tuple[float, ...]:
-    """The channels of a colour declared as is or through a token."""
-    return rgb(token(value[4:-1]) if value.startswith("var(") else value)
-
-
-def _over(colour: str, under: tuple[float, ...]) -> tuple[float, ...]:
-    """*colour* as it shows over the opaque *under*."""
-    *fg, alpha = (*_colour(colour), 1.0)[:4]
-    return tuple(alpha * f + (1 - alpha) * b for f, b in zip(fg, under, strict=True))
-
-
-def test_text_stays_readable_and_phone_inputs_do_not_trigger_zoom():
-    # The card is glass: test_glass_css.py measures its words over a white page.
-    assert "color" not in style(".share-note .share-note__small", "_share.css")
+def test_phone_inputs_do_not_trigger_zoom():
     # under 16px, iOS zooms the page when a field is focused, on a narrow screen or a wide touch one
     for selector, sheet, narrow in (
         (".inp", "_forms.css", "(max-width: 639.98px)"),
@@ -117,52 +93,6 @@ def test_text_stays_readable_and_phone_inputs_do_not_trigger_zoom():
     ):
         for phone in (narrow, "(pointer: coarse)"):
             assert px(style(selector, sheet, phone)["font-size"]) >= 16, (selector, phone)
-
-
-_UNSUB_PAGES = (
-    ("subscribers/unsubscribe_confirm.html", {"email": "a@b.c", "token": "t"}),
-    ("subscribers/unsubscribe_result.html", {"message": "m", "success": True}),
-    ("subscribers/unsubscribe_result.html", {"message": "m", "success": False}),
-)
-
-
-def test_unsubscribe_pages_sit_in_the_sign_in_card_with_icon_font_glyphs():
-    templates = Jinja2Templates(directory=str(_WEB / "templates"))
-    for name, ctx in _UNSUB_PAGES:
-        html = templates.get_template(name).render(ctx)
-        assert "login-card" in html
-        assert "&#10003;" not in html and "&#10007;" not in html
-
-
-def test_unsubscribe_confirm_keeps_the_address_on_its_own_line_and_guards_the_form():
-    templates = Jinja2Templates(directory=str(_WEB / "templates"))
-    html = templates.get_template(_UNSUB_PAGES[0][0]).render(_UNSUB_PAGES[0][1])
-
-    assert "<br" not in html
-    assert "data-submit-guard" in html
-    assert "/static/js/submit-guard.js" in html
-
-
-def test_unsubscribe_pages_open_with_the_wordmark_and_the_button_names_its_busy_state():
-    templates = Jinja2Templates(directory=str(_WEB / "templates"))
-    for name, ctx in _UNSUB_PAGES:
-        html = templates.get_template(name).render(ctx)
-        assert html.index('class="brand"') < html.index("share-note__mark") < html.index("<h1")
-    confirm = templates.get_template(_UNSUB_PAGES[0][0]).render(_UNSUB_PAGES[0][1])
-    assert 'data-busy-label="Unsubscribing…"' in confirm
-    # it keeps its width for the busy label, and fades into the busy state
-    button = style(".unsub-btn-danger", "_unsubscribe.css")
-    assert "min-width" in button
-    assert "opacity" in button["transition"]
-
-
-def test_unsubscribe_button_text_is_readable_in_every_state():
-    text = _colour(style(".unsub-btn-danger", "_unsubscribe.css")["color"])
-    for state in ("", ":hover", ":active"):
-        media = "(hover: hover)" if state == ":hover" else None
-        fill = style(f".unsub-btn-danger{state}", "_unsubscribe.css", media)["background"]
-        assert contrast(text, _colour(fill)) >= 4.5, state
-    assert style(".unsub-btn-danger:focus-visible", "_unsubscribe.css")
 
 
 def _eye(html: str, field: str) -> str:

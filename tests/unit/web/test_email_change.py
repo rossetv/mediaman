@@ -167,7 +167,7 @@ class TestTheLink:
         # Back to the old address by hand, so the second use would be a change again.
         set_user_email(conn, "amy", "amy@example.com")
         resp = _confirm(app, token)
-        assert "no longer works" in resp.text
+        assert "doesn’t work any more" in resp.text
         assert get_user_email(conn, "amy") == "amy@example.com"
 
     def test_a_resent_link_ends_the_one_before_it(self, app, conn, mailer):
@@ -219,7 +219,7 @@ class TestTheLink:
             ttl_s=-1,
         )
         resp = _confirm(app, token)
-        assert "no longer works" in resp.text
+        assert "doesn’t work any more" in resp.text
         assert get_user_email(conn, "amy") == "amy@example.com"
 
     def test_a_change_asked_for_over_a_day_ago_cannot_be_confirmed(self, app, conn, mailer):
@@ -237,7 +237,7 @@ class TestTheLink:
         token = _link(mailer.sent[0])
         payload, sig = token.split(".")
         resp = _confirm(app, payload + "." + sig[:-2] + ("AA" if sig[-2:] != "AA" else "BB"))
-        assert "no longer works" in resp.text
+        assert "doesn’t work any more" in resp.text
         assert get_user_email(conn, "amy") == "amy@example.com"
 
     def test_an_address_taken_by_then_is_not_given(self, app, conn, mailer):
@@ -245,7 +245,7 @@ class TestTheLink:
         create_user(conn, "bob", "password1234", enforce_policy=False)
         set_user_email(conn, "bob", "new@example.com")
         resp = _confirm(app, _link(mailer.sent[0]))
-        assert "can’t be used" in resp.text
+        assert "That address is taken" in resp.text
         assert get_user_email(conn, "amy") == "amy@example.com"
 
 
@@ -301,12 +301,12 @@ class TestWithoutTheSiteAddress:
 
 
 class TestTheWording:
-    def test_the_mail_and_the_page_say_to_confirm_only_ones_own_request(self, app, conn, mailer):
+    def test_the_mail_says_it_may_be_ignored_and_neither_names_the_account(self, app, conn, mailer):
         _ask(_signed_in(app, conn), "new@example.com")
         page = TestClient(app).get("/email/confirm", params={"token": _link(mailer.sent[0])})
+        assert "ignore this mail and nothing changes" in mailer.sent[0]["html"]
         for text in (mailer.sent[0]["html"], page.text):
-            assert "Only confirm if you asked for this on your own account" in text
-            assert "amy" not in text.replace("amy@example.com", "")
+            assert "new@example.com" in text and "amy" not in text
 
 
 class TestCancel:

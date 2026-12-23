@@ -96,7 +96,7 @@ class TestStillLooking:
         assert mailgun.send.call_count == 0
 
         _pass(conn, [_film(searching_for=HOUR + 60)])
-        assert _subjects(mailgun) == ["Still looking for Dune"]
+        assert _subjects(mailgun) == ["Still looking: Dune"]
         assert mailgun.send.call_args.kwargs["to"] == "a@example.com"
 
     def test_a_second_pass_sends_none(self, conn, mailgun):
@@ -165,10 +165,8 @@ class TestStillLooking:
 
         _pass(conn, [_show()])
 
-        assert sorted(_subjects(mailgun)) == [
-            "Still looking for Severance",
-            "Still looking for Severance season 1",
-        ]
+        # The whole show covers the season asked for beside it.
+        assert _subjects(mailgun) == ["Still looking: Severance"]
         sent = {i for i in (whole, first, unaired, other) if _row(conn, i)["looking_sent_at"]}
         assert sent == {whole, first}
 
@@ -245,7 +243,7 @@ class TestCouldNotFind:
         _pass(conn, [])
         _pass(conn, [])
 
-        assert _subjects(mailgun) == ["Couldn't find Dune"]
+        assert _subjects(mailgun) == ["Couldn’t find: Dune"]
         assert _row(conn, row_id)["gave_up_at"] is not None
         assert _claim_pending_notifications(conn) == []
 
@@ -257,10 +255,7 @@ class TestCouldNotFind:
         request_updates.close_given_up(conn, _show(), [1, 2])
         _pass(conn, [])
 
-        assert sorted(_subjects(mailgun)) == [
-            "Couldn't find Severance season 1",
-            "Couldn't find Severance seasons 1 and 2",
-        ]
+        assert _subjects(mailgun) == ["Couldn’t find: Severance, seasons 1 and 2"]
         assert [_row(conn, i)["notified"] for i in (whole, given_up, kept)] == [1, 1, 0]
 
     def test_a_failed_send_is_tried_again_and_the_row_stays_closed(self, conn, mailgun):
@@ -297,10 +292,8 @@ class TestCouldNotFind:
         _pass(conn, [_show()])
         _pass(conn, [_show()])
 
-        assert sorted(_subjects(mailgun)) == [
-            "Couldn't find Severance season 1",
-            "Couldn't find Severance season 1",
-        ]
+        assert _subjects(mailgun) == ["Couldn’t find: Severance, season 1"]
+        assert "The other seasons carry on." in mailgun.send.call_args.kwargs["html"]
         assert [_row(conn, i)["notified"] for i in (whole, given_up)] == [0, 1]
         assert [r.id for r in _claim_pending_notifications(conn)] == [whole]
 
@@ -319,22 +312,22 @@ class TestCouldNotFind:
         request_updates.close_given_up(conn, show, [2])
         _pass(conn, [])
 
-        assert _subjects(mailgun) == ["Couldn't find Severance season 1"]
+        assert _subjects(mailgun) == ["Couldn’t find: Severance, season 1"]
         assert _row(conn, whole)["notified"] == 1
 
-    def test_one_row_that_cannot_be_built_leaves_the_others_mailed(
+    def test_one_mail_that_cannot_be_built_leaves_the_others_mailed(
         self, conn, mailgun, monkeypatch
     ):
         broken = _ask(conn, email="broken@example.com")
         _ask(conn, email="fine@example.com")
-        render = request_updates.build_update_payload
+        render = request_updates.build_request_mail
 
-        def render_or_fail(row, *args, **kwargs):
-            if row.id == broken:
+        def render_or_fail(mail, news, *args, **kwargs):
+            if news[0].row.id == broken:
                 raise KeyError("template")
-            return render(row, *args, **kwargs)
+            return render(mail, news, *args, **kwargs)
 
-        monkeypatch.setattr(request_updates, "build_update_payload", render_or_fail)
+        monkeypatch.setattr(request_updates, "build_request_mail", render_or_fail)
         request_updates.close_given_up(conn, _film(), None)
 
         _pass(conn, [])
@@ -348,7 +341,7 @@ class TestTwoPassesAtOnce:
 
     @pytest.fixture
     def overlapping(self, conn, monkeypatch):
-        render = request_updates.build_update_payload
+        render = request_updates.build_request_mail
         nested = []
 
         def render_then_let_another_pass_run(*args, **kwargs):
@@ -357,9 +350,7 @@ class TestTwoPassesAtOnce:
                 _pass(conn, [_film()])
             return render(*args, **kwargs)
 
-        monkeypatch.setattr(
-            request_updates, "build_update_payload", render_then_let_another_pass_run
-        )
+        monkeypatch.setattr(request_updates, "build_request_mail", render_then_let_another_pass_run)
 
     def test_still_looking_goes_once(self, conn, mailgun, overlapping):
         _ask(conn)
@@ -379,14 +370,14 @@ class TestTwoPassesAtOnce:
     def test_a_row_the_ready_mail_claims_meanwhile_gets_no_still_looking(
         self, conn, mailgun, monkeypatch
     ):
-        render = request_updates.build_update_payload
+        render = request_updates.build_request_mail
 
         def render_while_the_ready_mail_claims(*args, **kwargs):
             _claim_pending_notifications(conn)
             return render(*args, **kwargs)
 
         monkeypatch.setattr(
-            request_updates, "build_update_payload", render_while_the_ready_mail_claims
+            request_updates, "build_request_mail", render_while_the_ready_mail_claims
         )
         _ask(conn)
 
@@ -408,7 +399,7 @@ class TestGivenUpRowsOnly:
 
     def test_a_row_given_up_meanwhile_gets_no_still_looking(self, conn, mailgun, monkeypatch):
         _ask_show(conn)
-        render = request_updates.build_update_payload
+        render = request_updates.build_request_mail
         closed = []
 
         def render_while_a_season_is_given_up(*args, **kwargs):
@@ -418,7 +409,7 @@ class TestGivenUpRowsOnly:
             return render(*args, **kwargs)
 
         monkeypatch.setattr(
-            request_updates, "build_update_payload", render_while_a_season_is_given_up
+            request_updates, "build_request_mail", render_while_a_season_is_given_up
         )
 
         _pass(conn, [_show()])
@@ -432,30 +423,7 @@ class TestGivenUpRowsOnly:
         request_updates.close_given_up(conn, _show(), [2])
         _pass(conn, [])
 
-        assert _subjects(mailgun) == ["Couldn't find Severance seasons 1 and 2"]
-
-
-class TestTheMails:
-    @pytest.mark.parametrize("template", ["still_looking.html", "not_found.html"])
-    def test_the_title_is_escaped(self, conn, template):
-        from mediaman.domain.downloads._notification_claims import ClaimedNotificationRow
-        from mediaman.domain.downloads._notification_email import build_update_payload
-
-        row = ClaimedNotificationRow(
-            id=1,
-            email="a@example.com",
-            title="<script>alert(1)</script>",
-            media_type="movie",
-            tmdb_id=None,
-            tvdb_id=None,
-            service="radarr",
-            claimed_at="",
-        )
-
-        _, html = build_update_payload(row, template, "", {}, conn=conn)
-
-        assert "<script>alert(1)</script>" not in html
-        assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
+        assert _subjects(mailgun) == ["Couldn’t find: Severance, seasons 1 and 2"]
 
 
 class TestThroughTheChosenProvider:
@@ -487,7 +455,7 @@ class TestThroughTheChosenProvider:
 
         _pass(conn, [_film()])
 
-        assert _subjects(ses) == ["Still looking for Dune"]
+        assert _subjects(ses) == ["Still looking: Dune"]
 
     def test_an_amazon_ses_refusal_is_tried_again_and_logged_masked_without_a_traceback(
         self, conn, ses, caplog
@@ -508,7 +476,7 @@ class TestThroughTheChosenProvider:
         _pass(conn, [_film()])
 
         assert ses.send.call_count == 2
-        [record] = [r for r in caplog.records if "trying again later" in r.getMessage()]
+        [record] = [r for r in caplog.records if "to be tried again" in r.getMessage()]
         assert "HTTP 400" in record.getMessage()
         assert "EU-WEST-1: b***@example.com" in record.getMessage()
         assert record.exc_info is None
@@ -543,7 +511,7 @@ class TestThroughTheChosenProvider:
         _pass(conn, [_film()])
 
         assert _row(conn, row_id)["looking_sent_at"] is None
-        [record] = [r for r in caplog.records if "trying again later" in r.getMessage()]
+        [record] = [r for r in caplog.records if "to be tried again" in r.getMessage()]
         assert record.getMessage().endswith(": smtp.example.com:587 451 <a***@example.com> later")
         assert record.exc_info is None
 

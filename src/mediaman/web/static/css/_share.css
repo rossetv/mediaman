@@ -1,6 +1,6 @@
 /* SHARE — the pages a link in a mail or a chat opens: download, keep, unsubscribe. They stand on
    the Watch banner, the title page's parts and the buttons; this file adds what they have in
-   common, and _download_page.css, _keep.css and _unsubscribe.css what is each one's own. */
+   common, and _download_page.css and _link.css what is their own. */
 
 .share-bar {
   position: absolute;
@@ -147,10 +147,8 @@
 .share-note { min-height: 100vh; min-height: 100svh; padding-top: 88px; }
 .share-note .login-card { max-width: 460px; padding: 40px 36px; text-align: center; overflow-wrap: anywhere; animation: share-in calc(var(--dur) * 2) var(--ease-out) backwards; }
 .share-note__mark { width: 64px; height: 64px; margin: 0 auto 20px; display: block; fill: none; stroke: var(--t2); stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
-.share-note__mark.is-good { stroke: var(--success); }
 .share-note__mark .ring { stroke-dasharray: 182; transform: rotate(-90deg); transform-origin: 50% 50%; animation: share-ring2 calc(var(--dur-slow) * 2.8) var(--ease-out) backwards; }
 .share-note__mark .line { stroke-dasharray: 60; animation: share-line calc(var(--dur) * 2) calc(var(--dur) * 2) var(--ease-out) backwards; }
-.share-note__mark .line--long { stroke-dasharray: 140; }
 .share-note__mark .hand { transform-origin: 32px 32px; animation: share-hand calc(var(--dur) * 5) var(--dur) var(--ease-out) backwards; }
 @keyframes share-ring2 { from { stroke-dashoffset: 182; } }
 @keyframes share-hand { from { transform: rotate(-300deg); } }
@@ -164,7 +162,6 @@
 .share-note .share-note__acts > p { margin: 0; }
 .share-note .btn { min-height: 46px; }
 .share-note .btn[data-count] { min-width: 11.5rem; font-variant-numeric: tabular-nums; }
-.share-note .share-note__small { margin-top: 18px; font-size: 13px; }
 
 /* ── Phone ── */
 
@@ -207,7 +204,7 @@
   .share-page .share-hero { padding-top: 88px !important; }
   /* No poster either where it stands over the words' place. */
   @media (max-width: 699.98px) { .share-page .watch-banner__poster { display: none; } }
-  .share-tick, .share-note__mark, .share-note__mark.is-good { stroke: CanvasText; }
+  .share-tick, .share-note__mark { stroke: CanvasText; }
 }
 
 /* Nothing travels, pulses or draws itself; what changes fades. */

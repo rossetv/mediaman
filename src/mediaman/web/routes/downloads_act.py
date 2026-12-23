@@ -64,6 +64,9 @@ class UseBody(BaseModel):
     download: str = Field(max_length=200)
     #: The copies that are there which the page said it takes the place of.
     replaces: list[int] = Field(default_factory=list, max_length=1000)
+    #: Whether the page said that titles may be deleted to make room for it; None where it sent
+    #: nothing, as one left open over an update.
+    evicts: bool | None = None
 
 
 def _press(
@@ -73,11 +76,12 @@ def _press(
     act: Callable[[sqlite3.Connection, titles.Row], None],
     *,
     ahead: Callable[[titles.Row], None] | None = None,
+    more: Callable[[], dict[str, object]] = dict,
     limiter: RateLimiter = _ITEM_ACTION_LIMITER,
     admin: bool = True,
 ) -> JSONResponse:
     """Run *act* on the row *key*. *ahead* runs on it first, outside the lock, for what takes
-    seconds and changes nothing."""
+    seconds and changes nothing. *more* is told with the list once it is done."""
     if not limiter.check(username):
         logger.warning("downloads.press_throttled user=%r", username)
         return respond_err(
@@ -94,9 +98,9 @@ def _press(
         with _PRESS_LOCK:
             act(conn, jobs.find_row(conn, secret_key, key))
     except jobs.JobError as exc:
-        return respond_err(exc.code, status=_STATUS[exc.code], message=exc.message)
+        return respond_err(exc.code, status=_STATUS[exc.code], message=exc.message, **exc.extra)
     logger.info("downloads.pressed path=%r by=%r", request.url.path, username)
-    return JSONResponse(titles.answer(conn, secret_key, username, admin=admin))
+    return JSONResponse({**titles.answer(conn, secret_key, username, admin=admin), **more()})
 
 
 @router.post("/api/downloads/{key}/stop")
@@ -153,13 +157,15 @@ def downloads_clear(
 def downloads_use(
     request: Request, key: str, body: UseBody, admin: str = Depends(get_current_admin)
 ) -> JSONResponse:
-    """Take a kept copy that may be another title's for this title, as its admin says it is."""
-    return _press(
-        request,
-        admin,
-        key,
-        lambda _conn, row: jobs.use_row(row, body.download, replaces=body.replaces),
-    )
+    """Take a kept copy that may be another title's for this title, as its admin says it is. The
+    answer's ``waits`` says whether it waits for room before it goes in."""
+    waits = False
+
+    def use(_conn: sqlite3.Connection, row: titles.Row) -> None:
+        nonlocal waits
+        waits = jobs.use_row(row, body.download, replaces=body.replaces, evicts=body.evicts)
+
+    return _press(request, admin, key, use, more=lambda: {"waits": waits})
 
 
 @router.post("/api/downloads/{key}/remove")

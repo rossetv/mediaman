@@ -1,5 +1,5 @@
-"""What one person's weekly mail holds: their next episodes, what they asked for that came and
-they have not watched, what is new in the library, and what is trending on TMDB."""
+"""What one person's weekly mail holds: their next episodes, what is new in the library, which
+of it they asked for and have not watched, and what is trending on TMDB."""
 
 from __future__ import annotations
 
@@ -25,7 +25,6 @@ ACTIVE = timedelta(days=60)
 UP_NEXT_MOST = 4
 #: A request made longer ago than this before the mail's window is no longer read.
 ASKED_LONGEST = timedelta(days=90)
-LIBRARY_MOST = 12
 TRENDING_MOST = 4
 
 
@@ -219,6 +218,7 @@ def up_next(
         found.append(
             (
                 UpNext(
+                    key=key,
                     title=show.title,
                     url=_url(base_url, title_path(f"show-{key}", show.title, season=season)),
                     play_url=_url(base_url, f"/watch/play/{episode_key}"),
@@ -293,6 +293,7 @@ def _arrived(
 ) -> Arrived:
     kind = "movie" if held.movie else "tv"
     return Arrived(
+        key=held.key,
         title=held.title,
         year=held.year,
         media_type=kind,
@@ -320,6 +321,13 @@ class Library:
 
     def holds(self, media_type: str, tmdb_id: int) -> bool:
         return any(t.tmdb_id == tmdb_id and t.movie == (media_type == "movie") for t in self.titles)
+
+    def play_url(self, media_type: str, tmdb_id: int | None, base_url: str) -> str:
+        """What plays the film *tmdb_id*; "" for a show, or a title the library does not hold."""
+        key = next(
+            (t.key for t in self.titles if t.movie and tmdb_id and t.tmdb_id == tmdb_id), None
+        )
+        return _url(base_url, f"/watch/play/{key}") if key and media_type == "movie" else ""
 
     def new(self, *, base_url: str, secret_key: str) -> list[Arrived]:
         """The titles that came since the last mail, a show for a season new to it, newest first."""
@@ -350,16 +358,20 @@ class Asked:
     new: list[Arrived]  # came since the last mail
     earlier: int
     earlier_since: date | None
+    #: The Plex keys of those they had a ready mail about since it came, and of those they asked
+    #: for and have watched: no news to them.
+    told: frozenset[str] = frozenset()
 
 
 def _requests(
     conn: sqlite3.Connection, person: Person, oldest: str
-) -> list[tuple[str, int | None, int | None, int | None, str]]:
-    """(kind, TMDB id, TVDB id, season, when) of each request the person made at or after
-    *oldest*: those the app records with their account, and the notifications of a ready title
-    with their name or, made from a mailed link before names were kept, their address alone."""
-    found: list[tuple[str, int | None, int | None, int | None, str]] = [
-        (r["media_type"], r["tmdb_id"], None, None, r["requested_at"])
+) -> list[tuple[str, int | None, int | None, int | None, str, str | None]]:
+    """(kind, TMDB id, TVDB id, season, when, when its ready mail went) of each request the person
+    made at or after *oldest*: those the app records with their account, and the notifications of
+    a ready title with their name or, made from a mailed link before names were kept, their
+    address alone."""
+    found: list[tuple[str, int | None, int | None, int | None, str, str | None]] = [
+        (r["media_type"], r["tmdb_id"], None, None, r["requested_at"], None)
         for r in conn.execute(
             "SELECT media_type, tmdb_id, requested_at FROM user_download_requests"
             " WHERE user_id = ? AND requested_at >= ?",
@@ -373,9 +385,10 @@ def _requests(
             r["tvdb_id"],
             r["season_number"],
             r["created_at"],
+            r["ready_sent_at"],
         )
         for r in conn.execute(
-            "SELECT media_type, tmdb_id, tvdb_id, season_number, created_at"
+            "SELECT media_type, tmdb_id, tvdb_id, season_number, created_at, ready_sent_at"
             " FROM download_notifications WHERE gave_up_at IS NULL AND created_at >= :oldest"
             " AND (username = :name"
             " OR (username IS NULL AND email = :email COLLATE NOCASE"
@@ -423,8 +436,9 @@ def asked(
     have not begun, the newest first: a film, a season of a show, or a whole show by when its
     last asked-for part came."""
     came: dict[tuple[bool, str], tuple[_Title, str]] = {}
+    mailed: dict[tuple[bool, str], str] = {}
     oldest = (library.since - ASKED_LONGEST).isoformat()
-    for kind, tmdb_id, tvdb_id, season, at in _requests(conn, person, oldest):
+    for kind, tmdb_id, tvdb_id, season, at, mailed_at in _requests(conn, person, oldest):
         movie = kind == "movie"
         for held in library.titles:
             if held.movie != movie or not (
@@ -437,19 +451,25 @@ def asked(
             if on is None:
                 continue
             ref = (movie, held.key)
+            mailed[ref] = max(mailed.get(ref, ""), mailed_at or "")
             if ref not in came or on > came[ref][1]:
                 came[ref] = (held, on)
     new: list[Arrived] = []
     earlier: list[str] = []
-    for held, on in came.values():
+    told: set[str] = set()
+    for ref, (held, on) in came.items():
+        # Of a show, a mail about an earlier season says nothing of the one that came since.
+        if mailed[ref][:10] >= on[:10]:
+            told.add(held.key)
         if _watched(conn, person.username, held):
+            told.add(held.key)
             continue
         if (parse_iso_utc(on) or library.since) >= library.since:
             new.append(_arrived(held, on, library.trending, base_url, secret_key))
         else:
             earlier.append(on)
     new.sort(key=lambda c: c.arrived_on, reverse=True)
-    return Asked(new, len(earlier), _day(min(earlier)) if earlier else None)
+    return Asked(new, len(earlier), _day(min(earlier)) if earlier else None, frozenset(told))
 
 
 def read_trending(client: object) -> list[dict[str, object]]:

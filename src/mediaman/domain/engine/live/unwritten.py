@@ -72,6 +72,7 @@ _temp_reads: DiskReads[int] = DiskReads(4, keeps=False)
 _way_reads: DiskReads[tuple[Way, ...]] = DiskReads(16, keeps=False)
 _part_reads: DiskReads[dict[str, int]] = DiskReads(16, keeps=False)
 _use_reads: DiskReads[bool] = DiskReads(32, keeps=False)
+_moves: DiskReads[bool] = DiskReads(16, keeps=False)
 #: Held while downloads are measured: a read found under way is then one that hangs, never one
 #: another caller began before this one read the free space.
 _measuring = threading.Lock()
@@ -612,6 +613,17 @@ def _in_sight(dest: str) -> bool:
         return True
     parts = Path(dest).parts
     return INCOMING in parts and Path(*parts[: parts.index(INCOMING)]).is_dir()
+
+
+def to_copy(root: str, size: int) -> DiskUse:
+    """What a finished download of *size* does to the disk of the library folder *root*, copied."""
+    return DiskUse(root, size, at_once=size + ROOM_MARGIN, fetched=True)
+
+
+def is_moved(folder: str, into: str) -> bool:
+    """Whether what is in *folder* only takes another name as it is put in the title's folder *into*;
+    False where a disk does not answer."""
+    return bool(_moves.read(f"{folder}\0{into}", lambda _: same_mount(folder, _nearest(into))))
 
 
 def _nearest(folder: str) -> str:

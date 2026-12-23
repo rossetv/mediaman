@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
+import requests
 
 from mediaman.domain.auth.password_hash import create_user, set_user_email
 from mediaman.domain.mail.choices import set_choices
 from mediaman.domain.mail.newsletter import send_newsletter
+from mediaman.domain.mail.newsletter.sent import MAILED_PICKS_KEY
 from mediaman.platform.db import init_db
+from mediaman.platform.http import SafeHTTPError
 from tests.helpers.factories import insert_media_item
 
 _SECRET_KEY = "0123456789abcdef" * 4
@@ -85,8 +89,7 @@ def test_a_user_s_copy_links_to_notification_settings_and_unsubscribe(conn):
     mail = _send(conn)["ana@example.com"]
 
     assert _SETTINGS_LINK in mail["html"]
-    assert "weekly email is on" in mail["html"]
-    assert ">Unsubscribe</a>" in mail["html"]
+    assert ">Stop the weekly mail</a>" in mail["html"]
     assert "/unsubscribe?token=" in mail["unsubscribe_url"]
 
 
@@ -99,6 +102,171 @@ def test_an_address_mailed_is_not_mailed_again_that_week_written_another_way(con
 
     assert set(first) == {"Ana@Example.com"}
     assert later == {}
+
+
+@pytest.mark.parametrize(
+    ("failure", "sends"),
+    [
+        (requests.exceptions.ReadTimeout("no answer"), 1),
+        (requests.exceptions.ConnectTimeout("no route"), 2),
+    ],
+)
+def test_a_copy_is_sent_again_only_when_the_provider_surely_has_not_taken_it(conn, failure, sends):
+    _user(conn, "ana", "ana@example.com")
+    mailgun = MagicMock()
+    mailgun.send.side_effect = [failure, None]
+    with (
+        patch("mediaman.domain.mail.mailgun.MailgunClient", return_value=mailgun),
+        patch("mediaman.domain.mail.newsletter.now_utc", return_value=_MONDAY),
+    ):
+        send_newsletter(conn, _SECRET_KEY)
+        send_newsletter(conn, _SECRET_KEY)
+
+    assert mailgun.send.call_count == sends
+
+
+class _Killed(BaseException):
+    """The process ended here."""
+
+
+def _sends(conn, send, *, at: datetime = _MONDAY) -> None:
+    mailgun = MagicMock()
+    mailgun.send.side_effect = send
+    with (
+        patch("mediaman.domain.mail.mailgun.MailgunClient", return_value=mailgun),
+        patch("mediaman.domain.mail.newsletter.now_utc", return_value=at),
+    ):
+        send_newsletter(conn, _SECRET_KEY)
+
+
+def test_a_kill_while_a_copy_goes_out_sends_nobody_a_second_one(conn):
+    _user(conn, "ana", "ana@example.com")
+    _user(conn, "bea", "bea@example.com")
+    out: list[str] = []
+
+    def killed(**mail):
+        out.append(mail["to"])
+        raise _Killed
+
+    with pytest.raises(_Killed):
+        _sends(conn, killed)
+    _sends(conn, lambda **mail: out.append(mail["to"]))
+
+    assert out == ["ana@example.com", "bea@example.com"]
+
+
+def test_a_copy_that_cannot_be_written_down_does_not_go_and_the_others_do(conn):
+    for name in ("ana", "bea"):
+        _user(conn, name, f"{name}@example.com")
+    conn.execute(
+        "CREATE TRIGGER busy BEFORE INSERT ON settings WHEN NEW.key = 'newsletter_sent'"
+        " AND NEW.value LIKE '%ana@%' BEGIN SELECT RAISE(ABORT, 'database is locked'); END"
+    )
+    out: list[str] = []
+
+    _sends(conn, lambda **mail: out.append(mail["to"]))
+    assert out == ["bea@example.com"]
+
+    conn.execute("DROP TRIGGER busy")
+    _sends(conn, lambda **mail: out.append(mail["to"]))
+    assert out == ["bea@example.com", "ana@example.com"]
+
+
+@pytest.mark.parametrize("at", ["load_own_picks", "recipients.week_for", "recipients.render_week"])
+def test_a_fault_in_one_person_s_mail_stops_nobody_after_them(conn, at):
+    import importlib
+
+    for name in ("ana", "bea", "cleo"):
+        _user(conn, name, f"{name}@example.com")
+    module, _, name = f"mediaman.domain.mail.newsletter.{at}".rpartition(".")
+    real = getattr(importlib.import_module(module), name)
+    calls = []
+
+    def bad_at_first(*args, **kwargs):
+        calls.append(args)
+        if len(calls) == 1:
+            raise KeyError("bad")
+        return real(*args, **kwargs)
+
+    out: list[str] = []
+    with patch(f"{module}.{name}", side_effect=bad_at_first):
+        _sends(conn, lambda **mail: out.append(mail["to"]))
+
+    assert out[-2:] == ["bea@example.com", "cleo@example.com"]
+
+
+def test_a_refused_copy_takes_back_all_that_was_written_of_it(conn):
+    """The next one asks to the check-in again and holds the same picks, and a week whose mail
+    reached nobody is told of in the next."""
+    from tests.helpers.factories import insert_user_pick
+
+    _ai_on(conn)
+    _user(conn, "ana", "ana@example.com")
+    _user(conn, "bea", "bea@example.com")
+    insert_user_pick(
+        conn, "bea", title="Ronin", tmdb_id=8195, batch_id=_MONDAY.strftime("%Y-%m-%d")
+    )
+    before = {r[0]: r[1] for r in conn.execute("SELECT key, value FROM settings")}
+
+    def refused(**_mail):
+        raise SafeHTTPError(500, "down", "https://mail.example")
+
+    _sends(conn, refused)
+    after = {r[0]: r[1] for r in conn.execute("SELECT key, value FROM settings")}
+    assert after == before
+
+    first: list[dict] = []
+    _sends(conn, lambda **mail: first.append(mail))
+    assert {m["to"] for m in first} == {"ana@example.com", "bea@example.com"}
+    assert _INVITE in first[0]["html"] and "Ronin" in first[1]["html"]
+
+
+def _bea_with_picks(conn, count: int) -> set[str]:
+    from tests.helpers.factories import insert_user_pick
+
+    _user(conn, "bea", "bea@example.com")
+    titles = [f"Pick {n:02d}" for n in range(count)]
+    for n, title in enumerate(titles, start=1):
+        insert_user_pick(conn, "bea", title=title, tmdb_id=n, batch_id=_MONDAY.strftime("%Y-%m-%d"))
+    return set(titles)
+
+
+def _picks_drawn(mail: dict) -> set[str]:
+    return set(re.findall(r'aria-label="Get (Pick \d\d)"', mail["html"]))
+
+
+def test_a_pick_no_mail_has_drawn_is_still_to_come(conn):
+    picks = _bea_with_picks(conn, 5)
+
+    first = _picks_drawn(_send(conn)["bea@example.com"])
+    later = _picks_drawn(_send(conn, _MONDAY + timedelta(days=7))["bea@example.com"])
+
+    assert len(first) == 3
+    assert later == picks - first
+
+
+def test_a_mail_refused_while_picks_are_off_forgets_none_they_have_had(conn):
+    _bea_with_picks(conn, 3)
+    _send(conn)
+    _picks_off(conn)
+    had = conn.execute("SELECT value FROM settings WHERE key = ?", (MAILED_PICKS_KEY,)).fetchone()
+
+    def refused(**_mail):
+        raise SafeHTTPError(500, "down", "https://mail.example")
+
+    insert_media_item(
+        conn,
+        id="mi2",
+        title="Ronin",
+        plex_rating_key="rk2",
+        file_path="/media/ronin.mkv",
+        file_size_bytes=1,
+        added_at=(_MONDAY + timedelta(days=6)).isoformat(),
+    )
+    _sends(conn, refused, at=_MONDAY + timedelta(days=7))
+
+    held = conn.execute("SELECT value FROM settings WHERE key = ?", (MAILED_PICKS_KEY,)).fetchone()
+    assert held is not None and tuple(held) == tuple(had)
 
 
 def _plays(conn, username: str) -> None:
@@ -119,7 +287,7 @@ def _ai_on(conn) -> None:
         )
 
 
-_INVITE = "Start the check-in"
+_INVITE = "What do you like to watch?"
 
 
 def test_someone_mediaman_knows_nothing_of_is_asked_to_the_check_in_once_then_mailed_as_usual(
@@ -268,7 +436,7 @@ def test_an_address_two_accounts_share_gets_no_one_s_own_sections(conn):
     with patch("mediaman.domain.mail.newsletter.summary.disliked_titles", return_value=set()):
         html = _send(conn)["home@example.com"]["html"]
 
-    assert "Ronin" not in html and "You asked for these" not in html
+    assert "Ronin" not in html and "You asked" not in html
     assert _INVITE not in html and "Notification settings" not in html
     assert "Heat" in html
 
@@ -311,3 +479,21 @@ def test_a_pick_s_download_link_names_the_account_and_not_the_address(conn):
     payload = validate_download_token(token, _SECRET_KEY)
     assert payload["uid"] == ana_id
     assert "email" not in payload
+
+
+def test_a_pick_carries_its_running_time_where_it_is_stored(conn):
+    from mediaman.domain.mail.newsletter import recipients
+    from tests.helpers.factories import insert_user_pick
+
+    _user(conn, "ana", "ana@example.com")
+    day = _MONDAY.strftime("%Y-%m-%d")
+    insert_user_pick(conn, "ana", title="Ronin", tmdb_id=1, batch_id=day)
+    insert_user_pick(conn, "ana", title="Salt", tmdb_id=2, batch_id=day)
+    with conn:
+        conn.execute("UPDATE user_picks SET runtime = 117 WHERE tmdb_id = 1")
+
+    with patch.object(recipients, "render_week", return_value=("", 0)) as drawn:
+        _send(conn)
+
+    week = drawn.call_args.args[1]
+    assert {p.title: p.runtime for p in week.picks} == {"Ronin": 117, "Salt": None}

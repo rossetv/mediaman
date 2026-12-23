@@ -1,202 +1,73 @@
 {%- import "_mail_base.html" as m -%}
-{#- One person's weekly mail, drawn as the Watch page: black, poster-led, the app's row names and
-    buttons. It is dark in every inbox, by design: every colour is inline and solid (Outlook on
-    Windows ignores rgba() and custom properties), so no client has a light half to swap in. If
-    the app's palette changes, change it here by hand. -#}
-{%- set page="#000000" -%}{%- set card="#1d1d1f" -%}{%- set grey="#2e2e33" -%}{%- set hair="#2c2c2e" -%}
-{%- set t1="#ffffff" -%}{%- set t2="#b8b8bb" -%}{%- set t3="#8e8e93" -%}{%- set link="#2997ff" -%}{%- set ai="#d18bf7" -%}{%- set cta="#0071e3" -%}
-{%- macro ts(size,lh,colour,weight=400) -%}{{ m.ff }};font-size:{{ size }}px;line-height:{{ lh }}px;font-weight:{{ weight }};color:{{ colour }}{%- endmacro -%}
-{%- macro row(pad,cls="px") -%}<tr><td class="{{ cls }}" style="padding:{{ pad }}">{{ caller() }}</td></tr>
-{% endmacro -%}
-{%- macro a(href,text,colour=t1,weight=600,cls="") -%}<a{% if cls %} class="{{ cls }}"{% endif %} href="{{ href }}" target="_blank" style="color:{{ colour }};font-weight:{{ weight }};text-decoration:none">{{ text }}</a>{%- endmacro -%}
-{#- A poster, which opens *href*. In a poster's place its name on a grey tile (its first letter
-    when the tile is too narrow for words), at the same size, so the rows keep their shape. -#}
-{%- macro poster(src,title,href,w,h,r=8,cls="") -%}
-{%- if src -%}<a href="{{ href }}" target="_blank" style="display:block"><img class="pic{% if cls %} {{ cls }}{% endif %}" src="{{ src }}" alt="{{ title }}" width="{{ w }}" height="{{ h }}" style="display:block;width:{{ w }}px;height:{{ h }}px;aspect-ratio:{{ w }}/{{ h }};border:0;border-radius:{{ r }}px;background:{{ grey }};{{ ts(12,16,t2) }}"></a>
-{%- else -%}<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td class="tile{% if cls %} {{ cls }}{% endif %}" aria-hidden="true" width="{{ w }}" height="{{ h }}" align="center" valign="middle" bgcolor="{{ grey }}" style="width:{{ w }}px;height:{{ h }}px;padding:0 6px;border-radius:{{ r }}px;background:{{ grey }};{{ ts(24 if w < 80 else 12 if w <= 100 else 14, 18 if w < 80 else 16 if w <= 100 else 19, t1, 600) }};{{ m.wrap }}">{{ title[:1]|upper if w < 80 else title|truncate(60) }}</td></tr></table>
-{%- endif -%}
+{#- One person's weekly mail: one cover, what is new as a wall of posters, picks with a reason, and
+    what is trending as names. -#}
+{%- macro posters(items,said,play=false) -%}
+{%- set drawn=[] -%}
+{%- for i in items -%}{%- set _=drawn.append({"title":i.title,"caption":i[said],"poster_src":i.poster_url,"href":i.play_url if play and i.play_url else i.url}) -%}{%- endfor -%}
+{{ m.wall(drawn) }}
 {%- endmacro -%}
-{#- A button. The cell holds the colour and the font, the link the padding, so a thumb finds
-    it and every client draws it the same. -#}
-{%- macro pill(href,label,bg,fg,size=15,padv=10,padh=20,name="") -%}
-<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td bgcolor="{{ bg }}" style="background:{{ bg }};border-radius:980px;{{ m.ff }}"><a href="{{ href }}" target="_blank"{% if name %} aria-label="{{ label }}: {{ name }}"{% endif %} style="display:block;padding:{{ padv }}px {{ padh }}px;{{ ts(size,20,fg,600) }};border-radius:980px;text-decoration:none;white-space:nowrap">{{ label }}</a></td></tr></table>
+{%- macro section(title,foot_pad="26px") -%}
+{%- set inside=caller() -%}
+{{ m.gap() }}{% call m.card() %}{% call m.cell("28px 22px " ~ foot_pad) %}{{ m.h2(title) }}{{ inside }}{% endcall %}{% endcall %}
 {%- endmacro -%}
-{%- macro section(title,sub="",top=44) -%}
-{%- call row(top ~ "px 24px 4px") %}<div class="h2" style="{{ ts(24,28,t1,700) }};letter-spacing:-0.3px">{{ title }}</div>{% if sub %}<div style="padding-top:6px;{{ ts(14,20,t3) }}">{{ sub.rsplit(" ",1)|join("\u00a0") }}</div>{% endif %}{% endcall -%}
+{%- macro see_more(href,n) -%}<div style="padding-top:12px;">{{ m.link(href,"See " ~ n ~ " more","lk","display:inline-block;padding:10px 16px;" ~ m.ff ~ "font-size:15px;line-height:22px;") }}</div>{%- endmacro -%}
+{%- macro press(play_url,url,title) -%}
+{%- if play_url %}{{ m.go(play_url,"Play","Play " ~ title) }}{% elif url %}{{ m.go(url,"Open","Open " ~ title) }}{% endif -%}
 {%- endmacro -%}
-{%- macro kind(i) -%}{{ "TV" if i.media_type == "tv" else "Movie" }}{% if i.year %} · {{ i.year }}{% endif %}{%- endmacro -%}
-{#- When the person last watched the show, and when its next episode came, if that was new and the
-    card has not said so already. -#}
-{%- macro seen(s,arrival=true) -%}
-{%- set said = arrival and s.new_on -%}
-{%- if said %}New {{ on_day(s.new_on) }}.{% endif -%}
-{%- if s.seen_number and s.seen_on %}{% if said %} {% endif %}You watched {% if s.seen_season and s.seen_season != s.season %}season {{ s.seen_season }}, {% endif %}episode {{ s.seen_number }} {{ on_day(s.seen_on) }}.{% endif -%}
-{%- endmacro -%}
-{#- A poster in a row of them, with its name, its line and its one action. Side by side where
-    there is room and wrapping where there is not; Outlook, which cannot wrap, gets a table. -#}
-{%- macro strip(items,mode) -%}
-{%- call row("18px 15px 0","sx") -%}<div style="font-size:0;line-height:0;text-align:left"><!--[if mso]><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><![endif]-->
-{%- for i in items %}{% set go = i.play_url if mode != "trending" and i.play_url else i.url %}
-<!--[if mso]><td width="142" valign="top"><![endif]--><div class="s4" style="display:inline-block;width:100%;max-width:142px;vertical-align:top"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="table-layout:fixed"><tr><td style="padding:0 9px 24px;{{ m.wrap }}">{{ poster(i.poster_url,i.title,go,120,180,8,"si") }}
-<div style="height:38px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;padding-top:10px;box-sizing:content-box;{{ ts(14,19,t1,600) }}">{{ a(i.url,i.title) }}</div>
-<div style="width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;padding-top:2px;{{ ts(13,18,t3) }}">{% if mode == "trending" %}{{ kind(i) }}{% elif mode == "library" and i.trending %}Trending · {{ trending_day(i.arrived_on) }}{% else %}Arrived {{ short_day(i.arrived_on) }}{% endif %}</div>
-<div style="padding-top:6px;{{ ts(14,20,link,600) }}">{% if go == i.play_url %}<a href="{{ go }}" target="_blank" aria-label="Play {{ i.title }}" style="color:{{ link }};text-decoration:none">▶︎&nbsp;Play</a>{% else %}<a href="{{ go }}" target="_blank" aria-label="Details of {{ i.title }}" style="color:{{ link }};text-decoration:none">Details</a>{% endif %}</div></td></tr></table></div><!--[if mso]></td><![endif]-->
-{%- endfor %}<!--[if mso]></tr></table><![endif]--></div>
+{%- call m.shell(subject,preview,site) -%}
+<tr><td align="center" style="padding:0 0 14px;"><p {{ m.tx("t3",13,"line-height:1.5;") }}>{{ dates }}</p></td></tr>
+{% if lead %}
+{%- call m.card() -%}
+{%- if lead.kind == "checkin" -%}
+{%- call m.cell("40px 32px 40px") -%}
+{{ m.h1("What do you like to watch?") }}{{ m.line("One minute of questions, and the picks here become yours.","t2",10) }}{{ m.go(lead.url,"Start") }}
 {%- endcall -%}
-{%- endmacro -%}
-{%- macro state(label,dot) -%}<div style="padding:8px 0;{{ ts(13,20,t2,600) }};white-space:nowrap"><span aria-hidden="true" style="display:inline-block;width:8px;height:8px;margin-right:8px;border-radius:4px;background:{{ dot }};vertical-align:1px"></span>{{ label }}</div>{%- endmacro -%}
-{%- macro action(p) -%}
-{%- if p.download_state == "in_library" %}{{ state("In the library","#30d158") }}
-{%- elif p.download_state == "downloading" %}{{ state("Downloading","#2997ff") }}
-{%- elif p.download_state == "waiting_for_space" %}{{ state("Waiting for space","#ff9f0a") }}
-{%- elif p.download_state == "queued" %}{{ state("Queued","#ff9f0a") }}
-{%- elif p.download_state == "needs_attention" %}{{ state("Needs attention","#ff453a") }}
-{%- elif p.download_url %}{{ pill(p.download_url,"Download",cta,"#ffffff",14,8,16,p.title) }}{% endif -%}
-{%- endmacro -%}
-<!DOCTYPE html>
-<html lang="en" xmlns="http://www.w3.org/1999/xhtml" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="x-apple-disable-message-reformatting">
-<meta name="format-detection" content="telephone=no,date=no,address=no,email=no,url=no">
-<meta name="color-scheme" content="light dark">
-<meta name="supported-color-schemes" content="light dark">
-<title>{{ subject }}</title>
-<!--[if mso]><noscript><xml><o:OfficeDocumentSettings><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml></noscript><style>table,td,div,p,a,span{font-family:Arial,Helvetica,sans-serif!important}</style><![endif]-->
-{#- Blocks of their own: a client that cannot read one rule drops the whole block it is in. -#}
-<style>
-:root{color-scheme:light dark;supported-color-schemes:light dark}
-body{margin:0;padding:0;width:100%!important;-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%}
-table{border-collapse:collapse;mso-table-lspace:0;mso-table-rspace:0}
-img{border:0;outline:none;text-decoration:none;-ms-interpolation-mode:bicubic}
-</style>
-<style>
-@media only screen and (max-width:520px){
-.px{padding-left:20px!important;padding-right:20px!important}.sx{padding-left:11px!important;padding-right:11px!important}
-.s4{max-width:50%!important}.si{width:150px!important;height:225px!important}
-.hi{width:104px!important;height:156px!important}.hp{width:104px!important;padding:16px 0 16px 16px!important}
-.hx{padding:16px!important}.ht{font-size:21px!important;line-height:25px!important}
-.pi{width:84px!important;height:126px!important}.pw{width:84px!important}
-.h2{font-size:22px!important;line-height:26px!important}
-}
-</style>
-</head>
-<body id="body" style="margin:0;padding:0;background:{{ page }}">
-<div style="display:none;font-size:1px;line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;mso-hide:all">{{ preheader }}{% for _ in range(80) %}&#847;&zwnj;&nbsp;{% endfor %}</div>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="{{ page }}" style="background:{{ page }}"><tr><td align="center" style="padding:0">
-<!--[if mso]><table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" align="center"><tr><td><![endif]-->
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="{{ page }}" style="max-width:600px;margin:0 auto;background:{{ page }}">
-{% call row("28px 24px 20px") -%}
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td>
-{%- if site %}<a href="{{ week.links.home }}" target="_blank" style="display:block;width:104px"><img src="{{ site }}/static/mail/wordmark-dark.png" alt="mediaman" width="104" height="24" style="display:block;border:0;{{ ts(18,24,t1,700) }}"></a>
-{%- else %}<a href="{{ week.links.home }}" target="_blank" style="{{ ts(20,24,t1,700) }};letter-spacing:-0.4px;text-decoration:none">media<span style="color:{{ link }}">man</span></a>{% endif -%}
-</td><td align="right" style="{{ ts(13,18,t3) }}">Your week · {{ date(week.sent_on) }}</td></tr></table>
-{%- endcall %}
-{#- The hero: for someone mediaman does not know yet, the check-in; else the next episode, a new
-    one first. -#}
-{%- if week.invite %}
-{% call row("4px 24px 0") -%}
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="{{ card }}" style="background:{{ card }};border-radius:16px"><tr><td class="hx" style="padding:24px">
-<div style="{{ ts(13,18,ai,600) }}"><span aria-hidden="true">✦</span> Your own picks</div>
-<div class="ht" style="padding-top:8px;{{ ts(26,30,t1,700) }};letter-spacing:-0.4px">Tell mediaman what you like</div>
-<div style="padding-top:10px;{{ ts(15,22,t2) }}">It doesn’t know your taste yet. Answer a quick check-in, about a minute, and it starts picking things for you. Once you watch something, this mail shows your next episodes too.</div>
-<div style="padding-top:18px">{{ pill(week.links.taste,"Start the check-in",cta,"#ffffff") }}</div></td></tr></table>
-{%- endcall %}
-{%- elif up_next %}{% set s = up_next[0] %}
-{% call row("4px 24px 0") -%}
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="{{ card }}" style="background:{{ card }};border-radius:16px"><tr>
-<td width="140" valign="top" class="hp" style="padding:20px 0 20px 20px">{{ poster(s.poster_url,s.title,s.play_url,140,210,10,"hi") }}</td>
-<td valign="middle" class="hx" style="padding:20px;{{ m.wrap }}">
-<div style="{{ ts(13,18,link,600) }}">{% if s.new_on %}New episode · arrived {{ short_day(s.new_on).replace(" ", "\u00a0") }}{% else %}Up next{% endif %}</div>
-<div class="ht" style="padding-top:6px;{{ ts(26,30,t1,700) }};letter-spacing:-0.4px">{{ a(s.url,s.title,t1,700) }}</div>
-<div style="padding-top:8px;{{ ts(14,19,t3) }}">Season {{ s.season }}, Episode {{ s.number }}</div>
-{%- if s.episode_title %}<div style="padding-top:2px;{{ ts(17,22,t1,600) }}">{{ s.episode_title }}</div>{% endif %}
-{%- set note = seen(s,false) %}{% if note %}<div style="padding-top:8px;{{ ts(14,20,t2) }}">{{ note }}</div>{% endif %}
-{%- if s.play_url %}<div style="padding-top:16px">{{ pill(s.play_url,"▶︎  Play episode " ~ s.number,cta,"#ffffff",15,10,20,s.title) }}</div>{% endif %}</td></tr></table>
-{%- endcall %}
-{%- endif %}
-{#- The person's other shows, each at its next episode. -#}
-{%- if up_next|length > 1 and not week.invite %}
-{% call row("24px 24px 0") -%}
-<div style="padding-bottom:2px;{{ ts(13,18,t3,600) }}">Also waiting for you</div>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
-{%- for s in up_next[1:] %}{% set top = "border-top:1px solid " ~ hair ~ ";" if not loop.first else "" %}
-<tr><td width="52" valign="top" style="padding:14px 0;{{ top }}">{{ poster(s.poster_url,s.title,s.play_url,52,78,6) }}</td>
-<td valign="top" style="padding:14px 0 14px 14px;{{ top }}{{ m.wrap }}"><div style="{{ ts(15,20,t1,600) }}">{{ a(s.url,s.title) }}</div>
-<div style="padding-top:2px;{{ ts(14,19,t2) }}">S{{ s.season }}&nbsp;·&nbsp;E{{ s.number }}{% if s.episode_title %} · {{ s.episode_title }}{% endif %}</div>
-{%- set note = seen(s) %}{% if note %}<div style="padding-top:2px;{{ ts(13,18,t3) }}">{{ note }}</div>{% endif %}</td>
-<td width="64" align="right" valign="middle" style="padding:14px 0 14px 8px;{{ top }}">{% if s.play_url %}<a href="{{ s.play_url }}" target="_blank" aria-label="Play {{ s.title }}" style="display:inline-block;padding:12px 0;{{ ts(15,20,link,600) }};text-decoration:none;white-space:nowrap">▶︎&nbsp;Play</a>{% endif %}</td></tr>
-{%- endfor %}
-</table>
-{%- endcall %}
-{%- endif %}
-{#- Recommended for you: the person's own new picks, the best first, each with its reason. -#}
-{%- if picks or more_picks %}
-{%- set sub %}<span aria-hidden="true" style="color:{{ ai }}">✦</span>&nbsp; New {{ window }}, picked from what you watch, the best first{% endset %}
-{{ section("Recommended for you",sub) }}
-{%- if picks %}
-{% call row("6px 24px 0") -%}
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
-{%- for p in picks %}{% set top = "border-top:1px solid " ~ hair ~ ";" if not loop.first else "" %}
-<tr><td width="100" valign="top" class="pw" style="padding:18px 0;{{ top }}">{{ poster(p.poster_url,p.title,p.url,100,150,8,"pi") }}</td>
-<td valign="top" style="padding:18px 0 18px 16px;{{ top }}{{ m.wrap }}"><div style="{{ ts(17,22,t1,600) }}">{{ a(p.url,p.title) }}</div>
-<div style="padding-top:2px;{{ ts(13,18,t3) }}">{{ kind(p) }}</div>
-{%- if p.reason %}<div style="padding-top:8px;{{ ts(14,21,t2) }}">{{ p.reason }}</div>{% endif %}
-{%- set act = action(p) %}{% if act %}<div style="padding-top:12px">{{ act }}</div>{% endif %}</td></tr>
-{%- endfor %}
-</table>
-{%- endcall %}
-{%- endif %}
-{%- if more_picks %}
-{% call row("6px 24px 0") -%}
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
-{%- for p in more_picks[:2] %}<td width="44" style="padding-right:6px">{{ poster(p.poster_url,p.title,p.url,40,60,4) }}</td>{% endfor %}
-<td valign="middle" style="padding-left:8px;{{ ts(14,20,t2) }};{{ m.wrap }}">{{ number(more_picks|length)|capitalize }} {{ "more" if picks else ("pick" if more_picks|length == 1 else "picks") }} for you:
-{% if more_picks|length <= 3 %}{% for p in more_picks %}{{ a(p.url,p.title) }}{{ " and " if loop.revindex == 2 else ", " if not loop.last else "." }}{% endfor %}
-{%- else %}{{ a(more_picks[0].url,more_picks[0].title) }}, {{ a(more_picks[1].url,more_picks[1].title) }} and {{ more_picks|length - 2 }} more.{% endif %}
-<a href="{{ week.links.picks }}" target="_blank" style="color:{{ link }};font-weight:600;text-decoration:none;white-space:nowrap">See all your picks</a></td></tr></table>
-{%- endcall %}
-{%- endif %}
-{%- endif %}
-{#- What they asked for that arrived and they have not watched. -#}
-{%- if week.asked %}
-{{ section("You asked for these", number(week.asked|length)|capitalize ~ " arrived " ~ window ~ ". You haven’t watched " ~ ("them" if week.asked|length > 1 else "it") ~ " yet.") }}
-{{ strip(asked,"asked") }}
-{%- if more_asked %}
-{% call row("0 24px 0") -%}
-<div style="{{ ts(14,20,t2) }}">{{ number(more_asked)|capitalize }} more you asked for arrived {{ window }}.{% if not week.asked_earlier %} <a href="{{ week.links.asked }}" target="_blank" style="color:{{ link }};font-weight:600;text-decoration:none;white-space:nowrap">See them all</a>{% endif %}</div>
-{%- endcall %}
-{%- endif %}
-{%- endif %}
-{%- if week.asked_earlier %}
-{% call row("0 24px 0" if week.asked else "36px 24px 0") -%}
-<div style="{{ ts(14,20,t2) }}"><span style="color:{{ t1 }};font-weight:600">{{ "Still waiting" if week.asked else "You asked for these" }}:</span> {{ week.asked_earlier }} more you asked for{% if week.asked_since %}, the earliest here since {{ day(week.asked_since) }}{% endif %}. <a href="{{ week.links.asked }}" target="_blank" style="color:{{ link }};font-weight:600;text-decoration:none;white-space:nowrap">See them all</a></div>
-{%- endcall %}
-{%- endif %}
-{%- if library %}
-{{ section("New in the library","Arrived " ~ window ~ ", for everyone at home.") }}
-{{ strip(library,"library") }}
-{%- if more_library %}
-{% call row("0 24px 0") -%}
-<div style="{{ ts(14,20,t2) }}">{{ number(more_library)|capitalize }} more arrived {{ window }}. <a href="{{ week.links.home }}" target="_blank" style="color:{{ link }};font-weight:600;text-decoration:none;white-space:nowrap">Open mediaman</a></div>
-{%- endcall %}
-{%- endif %}
-{%- endif %}
-{%- if trending %}
-{{ section("Trending this week","What people are watching, from TMDB.",28 if library or week.asked else 44) }}
-{{ strip(trending,"trending") }}
-{%- endif %}
-{% call row("28px 24px 44px") -%}
-<div style="border-top:1px solid {{ hair }};padding-top:28px">{{ pill(week.links.home,"Open mediaman",grey,"#ffffff") }}</div>
-<div style="padding-top:22px;{{ ts(12,18,t3) }}">You get this because the weekly email is on for your account.</div>
-<div style="{{ ts(12,18,t3) }}">
-{%- if week.links.settings %}<a href="{{ week.links.settings }}" target="_blank" style="display:inline-block;padding:12px 0;color:{{ link }};text-decoration:none">Notification settings</a>{% endif %}
-{%- if week.links.settings and week.links.unsubscribe %}<span aria-hidden="true"> &nbsp;·&nbsp; </span>{% endif %}
-{%- if week.links.unsubscribe %}<a href="{{ week.links.unsubscribe }}" target="_blank" style="display:inline-block;padding:12px 0;color:{{ link }};text-decoration:none">Unsubscribe</a>{% endif %}</div>
-{%- endcall %}
-</table>
-<!--[if mso]></td></tr></table><![endif]-->
-</td></tr></table>
-</body>
-</html>
+{%- else -%}
+{{ m.art(lead.poster_url,lead.title,lead.band,lead.play_url or lead.url) }}
+{%- call m.cell() -%}
+{{ m.h1(lead.title) }}
+{%- if lead.kind == "next" -%}
+{{ m.name(lead.line) }}{% if lead.note %}{{ m.line(lead.note,"t2",4) }}{% endif %}{{ press(lead.play_url,lead.url,lead.title) }}
+{%- else -%}
+{% if lead.facts %}{{ m.line(lead.facts) }}{% endif %}{{ press(lead.play_url,lead.url,lead.title) }}
+{%- if lead.also %}{% set also %}Also new: {{ m.link(lead.also.url,lead.also.title,"lk","display:inline-block;padding:10px 0;") }}{% endset %}{{ m.line(also,"t2",14) }}{% endif %}
+{%- endif -%}
+{%- if up_next %}<div style="padding-top:28px;">{{ posters(up_next,"caption",true) }}</div>{% endif %}
+{%- endcall -%}
+{%- endif -%}
+{%- endcall -%}
+{%- endif -%}
+{%- set waits -%}
+{%- if waiting -%}{{ waiting }}{{ " more" if new else " title" if waiting == 1 else " titles" }} you asked for {{ "is" if waiting == 1 else "are" }} waiting{% if waiting_since %}, {{ "" if waiting == 1 else "the first " }}since {{ waiting_since|replace(" ","\u00a0") }}{% endif %}.{%- endif -%}
+{%- endset -%}
+{%- if new or new_more -%}
+{%- call section(new_title) -%}
+{%- if new %}<div style="padding-top:18px;">{{ posters(new,"mark") }}</div>{% endif %}
+{%- if new_more %}{{ see_more(home_url,new_more) }}{% endif %}
+{%- if waits %}<p {{ m.tx("t3",13,"padding-top:" ~ (6 if new_more else 16) ~ "px;line-height:1.5;") }}>{{ waits }}</p>{% endif %}
+{%- endcall -%}
+{%- elif waits -%}
+{%- call section("Waiting for you") -%}{{ m.line(waits) }}{%- endcall -%}
+{%- endif -%}
+{%- if picks or picks_more -%}
+{%- call section("Picked for you") -%}
+{%- if picks %}<div style="padding-top:18px;"><table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;table-layout:fixed;">
+{%- for p in picks %}{% set top=20 if not loop.first else 0 %}<tr><td width="96" valign="top" style="width:96px;padding:{{ top }}px 0 0;">{{ m.poster(p.poster_url,p.title,96,p.url) }}</td><td valign="top" align="left" style="padding:{{ top }}px 0 0 16px;"><p {{ m.tx("t1",17,"line-height:1.25;font-weight:600;") }}>{{ m.link(p.url,p.title,"t1") }}</p>
+{%- if p.facts %}<p {{ m.tx("t3",13,"padding-top:3px;line-height:1.4;") }}>{{ p.facts }}</p>{% endif %}
+{%- if p.reason %}<p {{ m.tx("t2",14,"padding-top:7px;line-height:1.45;") }}>{{ p.reason }}</p>{% endif %}
+{%- set label={"get":"Get it","play":"Play","open":"Open"}.get(p.action) %}
+{%- if label and p.action_url %}<div style="padding-top:10px;">{{ m.button(p.action_url,label,label|replace(" it","") ~ " " ~ p.title,soft=true) }}</div>
+{%- elif p.action == "way" %}<div style="padding-top:10px;"><p {{ m.tx("t3",14,"line-height:1.4;") }}>On its way</p></div>{% endif %}</td></tr>{% endfor -%}
+</table></div>{% endif %}
+{%- if picks_more %}{{ see_more(picks_url,picks_more) }}{% endif %}
+{%- endcall -%}
+{%- endif -%}
+{%- if trending -%}
+{%- call section("Trending, not in the library","14px") -%}
+<div style="padding-top:8px;"><table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="width:100%;table-layout:fixed;">
+{%- for t in trending %}<tr><td align="center"{% if not loop.first %} class="ln" style="border-top:1px solid {{ m.C.ln }};"{% endif %}><p {{ m.tx("t1",15,"line-height:22px;") }}>{{ m.link(t.url,t.title,"t1","display:block;padding:11px 0;font-weight:600;") }}</p></td></tr>{% endfor -%}
+</table></div>
+{%- endcall -%}
+{%- endif -%}
+{{ m.foot("",((home_url,"Open mediaman"),(settings_url,"Notification settings"),(stop_url,"Stop the weekly mail"))) }}
+{%- endcall -%}

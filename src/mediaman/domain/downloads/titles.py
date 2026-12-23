@@ -35,13 +35,16 @@ from mediaman.domain.engine.api import (
     EpisodeRef,
     Event,
     EventKind,
+    KeptCopy,
     QueueItem,
     QueueStatus,
     TitleKey,
     TitleStatus,
+    UnknownDownload,
 )
 from mediaman.domain.engine.current import DOWNLOADS_OFF, STARTING
 from mediaman.domain.engine.gate import engine_mode
+from mediaman.domain.eviction.config import read_eviction_config
 from mediaman.domain.library import catalog
 from mediaman.domain.library.metadata.tmdb import TmdbClient
 from mediaman.domain.setup.progress import setup_note
@@ -193,12 +196,15 @@ class Kept(TypedDict):
     why: str
     #: Which copies that are there using it takes the place of.
     replaces: list[int]
-    #: Using it also stops a copy a person picked.
+    #: Using it also stops a copy a person picked, and which: "" for none.
     stops_pick: bool
+    pick: str
     #: How many more of the title wait after this one.
     more: int
-    #: Only found, and not downloaded: titles may go to make room for it.
+    #: Only found, and not downloaded: it waits for room.
     found: bool
+    #: A yes may have other titles deleted to make room for it, with no further press.
+    evicts: bool
 
 
 class Item(TypedDict):
@@ -228,6 +234,8 @@ class Item(TypedDict):
     #: ``Asks`` of its library's empty folder; a viewer's has "" for the page.
     asks: NotRequired[dict[str, str]]
     part: NotRequired[str]
+    #: On a show's row that asks about a copy, what waits for room: the question is not of it.
+    room_for: NotRequired[str]
     room: NotRequired[dict[str, object]]
     kept: NotRequired[Kept]
     told: NotRequired[str]
@@ -421,10 +429,10 @@ def _search_part(
     )
 
 
-def _part_name(part: Part) -> str:
-    seasons = {e.season for e in part.episodes}
-    if len(part.episodes) == 1:
-        return f"Episode {part.episodes[0].number}"
+def _part_name(episodes: Sequence[EpisodeRef]) -> str:
+    seasons = {e.season for e in episodes}
+    if len(episodes) == 1:
+        return f"Episode {episodes[0].number}"
     if len(seasons) == 1:
         season = seasons.pop()
         return f"Season {season}" if season else "Specials"
@@ -559,7 +567,7 @@ def _item(
         if worst.room:
             item["room"] = worst.room
         if worst.state != state:
-            item["part"] = _part_name(worst)
+            item["part"] = _part_name(worst.episodes)
     elif state == "waiting_for_space" and first.room:
         item["room"] = first.room
     # Where something is stuck, the row speaks for that.
@@ -636,6 +644,8 @@ def _tried_row(media: TitleKey, title: str, said: str) -> Row:
     return Row(item, media)
 
 
+#: What is told of a title that is here, but whose files Plex has under another.
+MISFILED = "misfiled"
 # What of a title still moves by itself while a copy of it waits for a person.
 _MOVES: frozenset[State] = frozenset(
     {"downloading", "almost_ready", "waiting_for_space", "queued", "paused"}
@@ -661,20 +671,36 @@ def _with_year(engine: Engine, row: Row) -> str:
     return f"{title} ({known.year})"
 
 
-def _asking(engine: Engine, row: Row, waits: Sequence[QueueItem]) -> Row:
-    """*row* with the first of *waits*, or else of the releases found for it, put to an admin, unless
-    something else of it is stuck: that comes first."""
-    if not waits:
-        waits = [q for q in row.searches if q.kept is not None and q.kept.found]
-    if not waits or "stuck" in row.item:
+def _lacks_room(engine: Engine, kept: KeptCopy) -> bool:
+    """Whether room has to be made for *kept* once it is used. One only found waits for just that."""
+    try:
+        return kept.found or engine.room_for_kept(kept.ref) != "enough"
+    except UnknownDownload:
+        return True  # gone since the list was read, and a press on it says so
+
+
+def _asking(engine: Engine, row: Row, waits: Sequence[QueueItem], *, evicts: bool) -> Row:
+    """*row* with the first of *waits*, and then of the releases found for it, put to an admin,
+    unless something else of it is stuck: that comes first, but for want of room, which could take
+    days."""
+    # A release found may be for several seasons, each searched for.
+    asked: dict[str, list[QueueItem]] = {}
+    for q in [*waits, *(q for q in row.searches if q.kept is not None and q.kept.found)]:
+        if q.kept is not None:
+            asked.setdefault(q.kept.ref, []).append(q)
+    if not asked or ("stuck" in row.item and any(p.stuck not in (None, "room") for p in row.parts)):
         return row
     # The one just chosen would seem to be what the next question is about.
     if any(q.status is QueueStatus.IMPORTING and not q.finishing for q in row.downloads):
         return row
-    first = waits[0].kept
-    assert first is not None  # _doubted gives no other
+    about = next(iter(asked.values()))
+    first = about[0].kept
+    assert first is not None  # none other is among them
     item = cast(Item, dict(row.item))
     item["group"], item["stuck"], item["title"] = "needs", "doubt", _with_year(engine, row)
+    item.pop("part", None)  # that was of what waits for room
+    if short := {e for p in row.parts if p.stuck == "room" for e in p.episodes}:  # none of a film
+        item["room_for"] = _part_name(tuple(short))
     if item["state"] not in _MOVES:
         item["state"], item["percent"] = "needs_attention", None
     item["can"] = [*item["can"], *(["use"] if first.videos else []), "remove"]  # type: ignore[list-item]
@@ -686,14 +712,16 @@ def _asking(engine: Engine, row: Row, waits: Sequence[QueueItem]) -> Row:
         "why": first.why,
         "replaces": list(first.replaces),
         "stops_pick": first.stops_pick,
-        "more": len(waits) - 1,
+        "pick": first.pick,
+        "more": len(asked) - 1,
         "found": first.found,
+        "evicts": evicts and _lacks_room(engine, first),
     }
     return replace(
         row,
         item=item,
         for_viewers=row.item if first.found else None,
-        asks_in=frozenset(e.season for e in waits[0].episodes),
+        asks_in=frozenset(e.season for q in about for e in q.episodes),
     )
 
 
@@ -941,7 +969,8 @@ def _dress(
     ask_posters: bool,
 ) -> list[Row]:
     """*rows* with the address and poster of each title, the episodes of a show and what of it
-    plays; a title that arrived and that Plex does not list yet is almost ready, not ready.
+    plays; a title that arrived and that Plex does not list yet is almost ready, not ready, and one
+    whose files Plex has under another title waits for an admin to put that right.
     Without *ask_posters* a poster not held is left out, and TMDB is not waited for."""
     from mediaman.web.routes.downloads_strip import (
         SMALL_DRAWN_WIDTH,
@@ -970,6 +999,13 @@ def _dress(
         conn,
         [ref.partition("-")[2] for m, ref in refs.items() if ref and m.kind == "tv"],
     )
+
+    misfiled: dict[tuple[str, int], str] = {}
+    if any(row.is_arrival for row, _ in titled):
+        # Imported where used: an app that starts with downloads off loads no engine code.
+        from mediaman.domain.engine.library import plex_match
+
+        misfiled = {(m.kind, m.tmdb_id): plex_match.told(m) for m in plex_match.mismatches(conn)}
 
     def dressed(row: Row) -> Row:
         media = row.media
@@ -1002,6 +1038,9 @@ def _dress(
                 item["episodes"] = listed
         if row.is_arrival and not plays:
             item["state"], item["group"], item["arriving"] = "almost_ready", "way", True
+            if wrong := misfiled.get((media.kind, media.tmdb_id)):
+                item["state"], item["group"], item["stuck"] = "needs_attention", "needs", "other"
+                item["told"], item["why"], item["percent"] = MISFILED, wrong, None
         return replace(row, item=item, plays=tuple(plays))
 
     return [dressed(row) for row in rows]
@@ -1179,10 +1218,13 @@ def _gathered(conn: sqlite3.Connection) -> Built:
     return Built(response, tuple(rows), outage, _doubted(kept))
 
 
-def _asked_of(engine: Engine, found: Built) -> Built:
+def _asked_of(conn: sqlite3.Connection, engine: Engine, found: Built) -> Built:
     """*found* with what a person has to say of a copy put to an admin in its title's row."""
     waits = {f"{key.kind}-{key.tmdb_id}": kept for key, kept in found.doubted.items()}
-    rows = [_asking(engine, row, waits.get(row.item["key"], ())) for row in found.rows]
+    evicts = read_eviction_config(conn).mode == "on"
+    rows = [
+        _asking(engine, row, waits.get(row.item["key"], ()), evicts=evicts) for row in found.rows
+    ]
     return replace(found, rows=tuple(_ordered(rows)), doubted={})
 
 
@@ -1194,7 +1236,7 @@ def _build(conn: sqlite3.Connection, secret_key: str, *, ask_posters: bool = Tru
     try:
         engine = current.engine()
         rows = _dress(conn, secret_key, engine, found.rows, today, ask_posters=ask_posters)
-        return _asked_of(engine, replace(found, rows=tuple(_labelled(conn, engine, rows))))
+        return _asked_of(conn, engine, replace(found, rows=tuple(_labelled(conn, engine, rows))))
     except EngineError:
         return Built(found.response, outage="engine")
 
@@ -1359,7 +1401,7 @@ def _tell(
         seen.pop("part", None)
         if item["state"] == "needs_attention":
             seen["state"] = "waiting_for_space"
-    done = item["state"] in ("almost_ready", "ready")
+    done = item["state"] in ("almost_ready", "ready") or "arriving" in item
     seen["can"] = ["forget"] if mine and not done else []
     return cast(Item, seen)
 
@@ -1445,6 +1487,42 @@ def _fill(item: Item) -> int:
     return round((item["ready"] + moving * percent / 100) * 100 / item["of"])
 
 
+def _listed_rows(
+    conn: sqlite3.Connection,
+    found: Built,
+    told: Sequence[Item],
+    of: Collection[str],
+    *,
+    admin: bool,
+) -> dict[str, object]:
+    """The rows of *told* with the keys *of*, without their episodes, each with the list's setup
+    note and outage, which its words go by."""
+    wanted = [i for i in told if i["key"] in of]
+    if not wanted:
+        return {}
+    setup = setup_note(conn, "admin" if admin else "viewer") or ""
+    outage = _stopped(found, admin=admin)[0]
+    return {
+        i["key"]: {
+            **{k: v for k, v in i.items() if k != "episodes"},
+            "setup": setup,
+            "outage": outage,
+        }
+        for i in wanted
+    }
+
+
+def last_listed(
+    conn: sqlite3.Connection, username: str, of: Collection[str], *, admin: bool
+) -> dict[str, object] | None:
+    """As glance's "listed", of the last list built, however old: nobody is asked. None where
+    none has been built."""
+    if _held is None:
+        return None
+    found = _held[2]
+    return _listed_rows(conn, found, items(conn, found, username, admin=admin), of, admin=admin)
+
+
 def glance(
     conn: sqlite3.Connection,
     secret_key: str,
@@ -1452,10 +1530,12 @@ def glance(
     *,
     admin: bool,
     row: Sequence[str] = (),
+    of: Collection[str] = (),
 ) -> dict[str, object]:
-    """What the header's chip and the home page's row are told: the title that lands first and
-    how many need an admin, and *username*'s own titles, at most twenty. *row* is the keys of
-    the cards of their home page's row, in its order: those come first."""
+    """What the header's chip, the home page's row and the search are told: the title that
+    lands first and how many need an admin, *username*'s own titles, at most twenty, and as
+    "listed" the rows of the list with the keys *of*, without their episodes. *row* is the keys
+    of the cards of their home page's row, in its order: those come first."""
     place = {key: n for n, key in enumerate(row)}
     found = built(conn, secret_key)
     listed = items(conn, found, username, admin=admin)
@@ -1476,6 +1556,7 @@ def glance(
         default=way[0] if way else None,
     )
     return {
+        "listed": _listed_rows(conn, found, listed, of, admin=admin),
         "chip": {
             "next": first and {k: first[k] for k in ("state", "percent", "minutes")},
             # A better copy that needs a person keeps its place in the background.
@@ -1520,7 +1601,7 @@ def standing(conn: sqlite3.Connection) -> Built:
         return held
     found = _gathered(conn)
     try:
-        return _asked_of(current.engine(), found) if found.rows else found
+        return _asked_of(conn, current.engine(), found) if found.rows else found
     except EngineError:
         return Built(found.response, outage="engine")
 
@@ -1542,6 +1623,9 @@ def one(
     row = _row_of(found, key)
     if row is None:
         return None
+    if username is None and row.for_viewers is not None:
+        # Of a release found an admin alone is asked: for the others it is looked for.
+        row = replace(row, item=cast(Item, {**row.for_viewers, "title": row.item["title"]}))
     names = _names(row, _asked(conn))
     if username and username not in names:
         names = _asked_by_mail(row, names, username, list_keys(conn, username, {key}))

@@ -49,17 +49,25 @@ def _search_words(item: titles.Item) -> str:
 def _said(row: titles.Row, outage: str, setup: str) -> Says | None:
     item, state = row.item, row.item["state"]
     if "kept" in item and state == "needs_attention":
-        # For anyone but an admin a title is still looked for while only a release was found.
-        seen = row.for_viewers
-        text = "Delayed" if seen is None else "Not looking yet" if setup else _search_words(seen)
+        # For anyone but an admin a title is still looked for while only a release was found, and
+        # what takes the place of a file that plays waits for room as if nothing was asked.
+        seen = row.for_viewers or item
+        if seen.get("by_itself"):
+            text = _WORDS["waiting_for_space"][0]
+        elif seen.get("stuck"):
+            text = "Delayed"
+        else:
+            text = "Not looking yet" if setup else _search_words(seen)
         return {"text": text, "icon": "i-circle-exclamation", "stuck": True, "arriving": False}
     if row.is_arrival:
         return {"text": "Nearly there", "icon": "i-check", "stuck": False, "arriving": True}
     if state == "needs_attention" or (state == "paused" and item.get("stuck")):
-        said, icon = "Delayed", "i-circle-exclamation"
+        # What takes the place of a file that plays goes on by itself, as its page says: only
+        # Downloads asks about it, where a press can make the room.
         if item.get("by_itself"):
-            said, icon = _WORDS["waiting_for_space"]
-        return {"text": said, "icon": icon, "stuck": True, "arriving": False}
+            text, icon = _WORDS["waiting_for_space"]
+            return {"text": text, "icon": icon, "stuck": False, "arriving": False}
+        return {"text": "Delayed", "icon": "i-circle-exclamation", "stuck": True, "arriving": False}
     if state in _SEARCHED:
         text, icon = _search_words(item), "i-magnifying-glass"
         if setup:

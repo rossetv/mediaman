@@ -95,7 +95,6 @@ OWN_RINGS = {
     ("_password.css", "var(--danger-text)"),
     ("_login.css", "var(--danger-text)"),
     ("_nav.css", "var(--t1)"),
-    ("_unsubscribe.css", "var(--t1)"),
     ("_profile_picture.css", "var(--t1)"),
     ("_play_on.css", "var(--accent)"),
     ("_setup_parts.css", "var(--danger-text)"),

@@ -181,7 +181,7 @@ def test_a_copy_that_may_be_another_titles_is_the_titles_one_row_and_asks_an_adm
     assert item["kept"] == {
         "download": ref, "file": "Ember.Coast.mkv", "videos": 1, "bytes": 4000,
         "why": "its name says Ember Coast (1998)", "replaces": [], "more": 0, "found": False,
-        "stops_pick": False,
+        "stops_pick": False, "pick": "", "evicts": False,
     }  # fmt: skip
     assert item["can"][-2:] == ["use", "remove"] and item["href"]
     # Which one it is about is the question: its year is told though no other has its name.
@@ -214,6 +214,74 @@ def test_a_release_found_in_doubt_asks_an_admin_and_a_viewer_reads_that_it_is_lo
     assert seen["can"] == ["forget"] and not {"stuck", "kept"} & seen.keys()
 
 
+@pytest.mark.parametrize("mode", ["on", "off"])
+def test_the_question_says_whether_a_yes_may_remove_titles_by_itself(conn, people, fake, mode):
+    insert_settings(conn, eviction_mode=mode)
+    fake.add_title(FILM)
+    fake.find_in_doubt(FILM, "Ember.Coast.1080p", "its name could also mean another")
+
+    asked = [
+        _one(conn),
+        titles.one(conn, titles.standing(conn), "movie-601", "alex", admin=True),
+    ]
+    titles.forget_built()  # read again without what only draws the list
+    asked.append(titles.one(conn, titles.standing(conn), "movie-601", "alex", admin=True))
+
+    assert [item["kept"]["evicts"] for item in asked] == [mode == "on"] * 3
+
+
+def test_a_kept_copy_is_asked_about_while_another_release_waits_for_room(conn, people, fake):
+    ref = _asks(fake)
+    fake.searched(FILM, outcome="no_space")
+
+    item = _one(conn)
+    assert (item["stuck"], item["kept"]["download"]) == ("doubt", ref)
+    assert {"use", "remove"} <= set(item["can"])
+
+
+def test_each_season_in_question_is_asked_about_until_its_own_answer(conn, people, fake):
+    fake.add_title(SHOW)
+    first = fake.find_in_doubt(SHOW, "One", "", 1)
+    second = fake.find_in_doubt(SHOW, "Two", "", 2)
+    item = _one(conn)
+    assert (item["kept"]["download"], item["kept"]["more"]) == (first, 1)
+
+    fake.answer_found(first, use=True)
+    titles.forget_built()
+    item = _one(conn)
+    assert (item["stuck"], item["kept"]["download"], item["kept"]["more"]) == ("doubt", second, 0)
+
+    fake.answer_found(second, use=True)
+    titles.forget_built()
+    assert "kept" not in _one(conn)
+
+
+def test_a_row_that_asks_names_the_season_room_is_still_to_be_made_for(conn, people, fake):
+    fake.add_title(SHOW)
+    first = fake.find_in_doubt(SHOW, "One", "", 1)
+    fake.find_in_doubt(SHOW, "Two", "", 2)
+    assert "room_for" not in _one(conn)
+
+    fake.answer_found(first, use=True)
+    titles.forget_built()
+    assert _one(conn)["room_for"] == "Season 1"
+    # A viewer is asked nothing, and makes no room.
+    _ask(conn, "mia", SHOW)
+    assert "room_for" not in _one(conn, "mia", admin=False)
+
+
+@pytest.mark.parametrize(
+    ("mode", "room", "evicts"), [("on", 10, True), ("on", None, False), ("off", 10, False)]
+)
+def test_the_question_of_a_download_says_whether_a_yes_may_remove_titles(
+    conn, people, fake, mode, room, evicts
+):
+    insert_settings(conn, eviction_mode=mode)
+    _asks(fake)
+    fake.make_room(room)
+    assert _one(conn)["kept"]["evicts"] is evicts
+
+
 def test_what_else_of_the_title_moves_or_is_stuck_keeps_its_say(conn, people, fake):
     ref = _asks(fake)
     fake.offer(_release(FILM, "Second"))
@@ -226,6 +294,24 @@ def test_what_else_of_the_title_moves_or_is_stuck_keeps_its_say(conn, people, fa
     item = _one(conn)
     # What stopped comes first, with its own buttons alone.
     assert item["stuck"] == "other" and "kept" not in item and "use" not in item["can"]
+
+
+def test_a_kept_copy_is_asked_about_while_a_picked_one_waits_for_room(conn, people, fake):
+    """Both can be answered now: whose the kept copy is, and what goes for the picked one."""
+    ref = _asks(fake)
+    fake.make_room(0)
+    picked = _release(FILM, "Picked")
+    fake.offer(picked)
+    waits = fake.grab(picked, replace_existing=True, picked=True, waits=True)
+
+    item = _one(conn)
+    assert (item["group"], item["stuck"], item["kept"]["download"]) == ("needs", "doubt", ref)
+    assert {"room", "use", "remove"} <= set(item["can"])
+
+    fake.remove_kept(ref)
+    titles.forget_built()
+    item = _one(conn)
+    assert item["stuck"] == "room" and "room" in item["can"] and waits
 
 
 def test_what_is_still_being_unpacked_reads_almost_ready_and_can_be_stopped(conn, people, fake):
