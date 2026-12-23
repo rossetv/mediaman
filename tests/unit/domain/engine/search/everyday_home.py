@@ -45,6 +45,8 @@ class Indexer:
         self.posts = list(posts)
         self.id = 0
         self.error: Exception | None = None
+        #: What a fetch of one of its NZBs fails with.
+        self.nzb_error: Exception | None = None
         self.hang: threading.Event | None = None
         self.searched = 0
 
@@ -80,6 +82,8 @@ class Indexer:
         return self._posted()[offset : offset + limit]
 
     def fetch_nzb(self, url: str) -> bytes:
+        if self.nzb_error is not None:
+            raise self.nzb_error
         return b"<nzb>example</nzb>"
 
 

@@ -13,15 +13,17 @@ import pytest
 
 from mediaman.domain.engine import current, failures
 from mediaman.domain.engine.api import EpisodeRef, TitleKey
+from mediaman.domain.engine.clients import nzbget
+from mediaman.domain.engine.clients.base import DownloadClientError
 from mediaman.domain.engine.clients.path_mapping import PathMapper
+from mediaman.domain.engine.decide import search_state
 from mediaman.domain.engine.decide.types import Unit
 from mediaman.domain.engine.indexers.newznab import NewznabCredentialsError, NewznabIndexerError
 from mediaman.domain.engine.library import namesakes, store
-from mediaman.domain.engine.live import actions
 from mediaman.domain.engine.live.engine import LiveEngine
 from mediaman.domain.engine.live.runtime import RuntimeParts
 from mediaman.domain.engine.migrate.rekey import REKEYED_KEY
-from mediaman.domain.media_actions import swap
+from mediaman.domain.media_actions import jobs, swap
 
 from .everyday_home import NOW, Home, Post, post
 
@@ -389,24 +391,18 @@ def test_a_download_client_that_is_down_gets_it_when_it_is_back(home):
     assert home.client.sent == [E1]
 
 
-@_xfail("stopping a download blocks nothing, so the next look takes it again")
-def test_a_download_a_person_stopped_is_not_taken_again(home):
-    unit = _show()(home)
-    home.indexer(post(E1))
-    home.press(unit)
-    ref = home.conn.execute("SELECT tracking_id FROM engine_grabs").fetchone()["tracking_id"]
+class _NoAnswer:
+    def __getattr__(self, name):
+        def ask(*_args, **_kwargs):
+            raise DownloadClientError("no answer")
 
-    actions.cancel(home.conn, "on", ref, now=home.now, client=None, mapper=PathMapper([]))
-    home.poll()
-    home.pass_time(2 * DAY)
-
-    assert home.client.sent == [E1]
+        return ask
 
 
-def test_a_copy_that_will_not_play_never_comes_back(home, monkeypatch):
-    first, second, third = E1, BRAVO, _ep(1, "1080p.WEB-DL.x264-CHARLIE")
-    home.show(have={1: first})
-    home.indexer(post(first, gb=3), post(second, gb=2), post(third))
+def _engine(home, monkeypatch):
+    """The engine as the app's buttons reach it."""
+    # A button's look at the engine asks the saved download client too.
+    monkeypatch.setattr(nzbget, "NzbgetClient", lambda *_a, **_k: _NoAnswer())
     runner, _, grabber = home.parts
     engine = LiveEngine(
         RuntimeParts(
@@ -416,6 +412,47 @@ def test_a_copy_that_will_not_play_never_comes_back(home, monkeypatch):
         ),
         clock=home.clock,
     )  # fmt: skip
+    monkeypatch.setattr(current, "engine", lambda: engine)
+    monkeypatch.setattr(current, "_published", [engine])
+    return engine
+
+
+def test_a_stopped_title_is_left_alone_until_it_is_asked_for_again(home, monkeypatch):
+    unit = home.film()
+    home.indexer(post(FILM, gb=8))
+    engine = _engine(home, monkeypatch)
+    home.press(unit)
+    tmdb_id = home.conn.execute("SELECT tmdb_id FROM engine_movies").fetchone()["tmdb_id"]
+    search_state.enqueue(home.conn, unit, "retry", home.now.isoformat())
+
+    jobs.stop_row(home.conn, jobs.find_row(home.conn, "secret", f"movie-{tmdb_id}"))
+    home.run_waiting()
+    home.poll()
+    home.pass_time(2 * DAY)
+    assert home.client.sent == [FILM]
+
+    engine.set_wanted(TitleKey("movie", tmdb_id), True, search=False)
+    home.press(unit)
+    assert home.client.sent == [FILM, FILM]
+
+
+def test_a_copy_the_first_indexer_will_not_hand_over_comes_from_the_next(home):
+    unit = _show()(home)
+    failing = home.indexer(post(E1, gb=2))
+    failing.nzb_error = NewznabIndexerError("HTTP 502 from the indexer", 502)
+    home.indexer(post(E1, gb=2), post(BRAVO))
+
+    home.press(unit)
+
+    assert home.client.sent == [E1]
+    assert home.conn.execute("SELECT COUNT(*) FROM engine_blocklist").fetchone()[0] == 0
+
+
+def test_a_copy_that_will_not_play_never_comes_back(home, monkeypatch):
+    first, second, third = E1, BRAVO, _ep(1, "1080p.WEB-DL.x264-CHARLIE")
+    home.show(have={1: first})
+    home.indexer(post(first, gb=3), post(second, gb=2), post(third))
+    engine = _engine(home, monkeypatch)
     tmdb_id = home.conn.execute("SELECT tmdb_id FROM engine_series").fetchone()["tmdb_id"]
     key = TitleKey("tv", tmdb_id)
     ids = engine.ids_of(key)
@@ -431,7 +468,6 @@ def test_a_copy_that_will_not_play_never_comes_back(home, monkeypatch):
     home.conn.execute("INSERT INTO engine_meta (key, value) VALUES (?, 'x')", (REKEYED_KEY,))
     home.conn.commit()
     ticks = itertools.count()
-    monkeypatch.setattr(current, "engine", lambda: engine)
     monkeypatch.setattr(swap, "now_utc", lambda: NOW + timedelta(seconds=next(ticks)))
     monkeypatch.setattr(swap, "_running", set())
 
